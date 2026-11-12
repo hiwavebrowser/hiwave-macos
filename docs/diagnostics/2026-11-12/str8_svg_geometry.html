@@ -1,0 +1,36 @@
+<!doctype html><html><head><meta charset=utf-8><style>body{margin:0}#out{display:none}</style></head><body>
+<svg id="s" width="400" height="300" viewBox="0 0 400 300">
+<circle id="circle" cx="50" cy="60" r="20" stroke="red" stroke-width="6"/>
+<rect id="rect" x="10" y="20" width="100" height="50"/>
+<rect id="rrect" x="10" y="20" width="100" height="50" rx="10"/>
+<ellipse id="ellipse" cx="200" cy="100" rx="30" ry="10"/>
+<line id="line" x1="10" y1="10" x2="40" y2="50"/>
+<polyline id="polyline" points="10,10 60,10 60,40"/>
+<polygon id="polygon" points="10,10 60,10 60,40"/>
+<path id="tri" d="M10 10 L110 10 L110 60 Z"/>
+<path id="rel" d="m10 10 h50 v30 l-20 20"/>
+<path id="cubic" d="M10 80 C 40 10, 65 10, 95 80 S 150 150, 180 80"/>
+<path id="quad" d="M10 10 Q 50 90 90 10 T 170 10"/>
+<path id="arc" d="M10 10 A 30 20 0 0 1 70 10"/>
+<path id="arcbig" d="M100 100 A 50 30 30 1 0 150 120"/>
+<g id="g"><rect x="10" y="10" width="20" height="20"/><circle cx="100" cy="50" r="10"/></g>
+<g id="gt" transform="translate(5 7)"><rect x="10" y="10" width="20" height="20"/></g>
+<rect id="empty" width="0" height="0"/>
+</svg>
+<pre id=out></pre>
+<script>
+var r = {};
+function bb(id){ var b = document.getElementById(id).getBBox(); return [b.x, b.y, b.width, b.height]; }
+['circle','rect','rrect','ellipse','line','polyline','polygon','tri','rel','cubic','quad','arc','arcbig','g','empty'].forEach(function(id){ r['bbox:'+id] = bb(id); });
+['circle','rect','rrect','ellipse','line','polyline','polygon','tri','rel','cubic','quad','arc','arcbig'].forEach(function(id){ r['len:'+id] = [document.getElementById(id).getTotalLength()]; });
+function pt(id, d){ var p = document.getElementById(id).getPointAtLength(d); return [p.x, p.y]; }
+r['pt:line:25'] = pt('line', 25);
+r['pt:tri:130'] = pt('tri', 130);
+r['pt:rect:0'] = pt('rect', 0);
+r['pt:rect:150'] = pt('rect', 150);
+r['pt:circle:0'] = pt('circle', 0);
+r['pt:cubic:100'] = pt('cubic', 100);
+r['pt:tri:999'] = pt('tri', 999);
+r['bbox:gt'] = bb('gt');
+document.getElementById('out').textContent = JSON.stringify(r);
+</script></body></html>

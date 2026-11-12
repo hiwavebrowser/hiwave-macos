@@ -102,6 +102,8 @@ mod shadow_tests;
 #[cfg(test)]
 mod raw_text_inner_html_tests;
 #[cfg(test)]
+mod svg_geometry_tests;
+#[cfg(test)]
 mod svg_name_case_tests;
 #[cfg(test)]
 mod rejection_event_tests;
