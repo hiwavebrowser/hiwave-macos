@@ -1178,6 +1178,9 @@ impl DomBindings {
         runtime.evaluate_script(include_str!("web_shadow.js"))?;
         // Reflected IDL attributes: link.href, script.type, img.alt, a.target, el.tabIndex, ... (web_reflect.js).
         runtime.evaluate_script(include_str!("web_reflect.js"))?;
+
+        // SVG getBBox / getTotalLength / getPointAtLength (web_svg_geometry.js, STR-8).
+        runtime.evaluate_script(include_str!("web_svg_geometry.js"))?;
         // NodeFilter, TreeWalker, NodeIterator, createTreeWalker/createNodeIterator (web_traversal.js).
         runtime.evaluate_script(include_str!("web_traversal.js"))?;
         // document.location/fonts/forms/visibilityState/..., FontFace (web_document.js) and
