@@ -412,3 +412,90 @@ fn structured_clone_through_post_message_matches_chrome() {
 fn short(v: &serde_json::Value) -> String {
     v.to_string().chars().take(160).collect()
 }
+
+// ---- fetch and XMLHttpRequest inside a worker. Expected: str4_worker_fetch_cft148.json.
+
+const FETCH_CASES: &str = include_str!("../../../docs/diagnostics/2026-11-13/str4_worker_fetch_cases.json");
+const CHROME_FETCH: &str = include_str!("../../../docs/diagnostics/2026-11-13/str4_worker_fetch_cft148.json");
+
+/// Answer one request of the page's bridge the way the Chrome measurement's server did.
+fn route(b: &DomBindings, worker: &str, r: crate::net_bridge::NetRequest) {
+    let path = r.url.trim_start_matches("http://a.test").to_string();
+    let body_text = r.body_b64.as_deref().map(|b| {
+        String::from_utf8(b64_decode(b)).unwrap_or_default()
+    });
+    let header = |name: &str| {
+        r.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.clone()).unwrap_or_default()
+    };
+    let (status, ctype, body): (u16, &str, Vec<u8>) = match path.as_str() {
+        "/w.js" => (200, "text/javascript", worker.as_bytes().to_vec()),
+        "/data.txt" => (200, "text/plain", b"hello worker".to_vec()),
+        "/data.json" => (200, "application/json", br#"{"a":[1,2],"b":"x"}"#.to_vec()),
+        "/bytes.bin" => (200, "application/octet-stream", vec![0, 1, 2, 253, 254, 255]),
+        "/echo" => (
+            200,
+            "text/plain",
+            format!("{}:{}:{}", r.method, body_text.unwrap_or_default(), header("x-test")).into_bytes(),
+        ),
+        "/slow" => return, // never answered: the worker aborts it
+        _ if r.url.starts_with("http://127.0.0.1:1/") => {
+            b.deliver_net_response(r.id, NetDelivery::Error("refused".into())).unwrap();
+            return;
+        }
+        _ => (404, "text/plain", b"no such file".to_vec()),
+    };
+    b.deliver_net_response(
+        r.id,
+        NetDelivery::Response {
+            url: r.url,
+            status,
+            status_text: if status == 200 { "OK" } else { "Not Found" }.into(),
+            headers: vec![("content-type".into(), ctype.into())],
+            body_b64: b64(&body),
+            kind: "basic".into(),
+            redirected: false,
+        },
+    )
+    .unwrap();
+}
+
+fn b64_decode(text: &str) -> Vec<u8> {
+    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = Vec::new();
+    let mut acc = 0u32;
+    let mut bits = 0;
+    for c in text.bytes().filter(|c| *c != b'=') {
+        acc = acc << 6 | T.iter().position(|t| *t == c).unwrap() as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits & 0xff) as u8);
+        }
+    }
+    out
+}
+
+#[test]
+fn fetch_and_xhr_in_a_worker_go_through_the_page_and_answer_as_in_chrome() {
+    let fixture: serde_json::Value = serde_json::from_str(FETCH_CASES).unwrap();
+    let worker = fixture["WORKER"].as_str().unwrap().to_string();
+    let b = bound();
+    b.evaluate(
+        "var res = null, w = new Worker('http://a.test/w.js'); w.onmessage = function (e) { res = e.data; };          w.onerror = function (e) { res = { workerError: e.message }; };",
+    )
+    .unwrap();
+    let end = Instant::now() + Duration::from_millis(5000);
+    while Instant::now() < end {
+        for r in b.take_net_requests() {
+            route(&b, &worker, r);
+        }
+        b.run_timers(0, 100).unwrap();
+        if ev(&b, "String(res !== null)") == "true" {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let want: serde_json::Value = serde_json::from_str(CHROME_FETCH).unwrap();
+    let got: serde_json::Value = serde_json::from_str(&ev(&b, "JSON.stringify(res)")).unwrap_or(serde_json::Value::Null);
+    assert_eq!(got, want);
+}

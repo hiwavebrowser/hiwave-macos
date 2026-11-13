@@ -1,0 +1,13 @@
+{
+ "types": "function,function,function,function,function",
+ "text": "200|true|OK|text/plain|data.txt|false|basic",
+ "body": "hello worker",
+ "json": "{\"a\":[1,2],\"b\":\"x\"}",
+ "missing": "404,false",
+ "missingBody": "no such file",
+ "bytes": "0,1,2,253,254,255",
+ "echo": "POST:posted:abc",
+ "netErr": "TypeError",
+ "xhr": "200|hello worker|text/plain",
+ "abort": "AbortError"
+}
