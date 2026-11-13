@@ -13,7 +13,7 @@
 use rustkit_js::{JsRuntime, JsValue, ViewControl, Watchdog};
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -36,8 +36,21 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 #[cfg(test)]
 pub(crate) static ENDED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
+/// What the page sends a worker, on one channel so a worker that waits for one kind of answer
+/// (`importScripts`) keeps the rest in order.
+enum ToWorker {
+    Message(String),
+    /// The answer to `importScripts`.
+    Reply(String),
+    /// A network answer for the worker's own `fetch` / XHR bridge, as JSON.
+    Net(String),
+}
+
 enum FromWorker {
     Message(String),
+    /// The requests the worker's own network bridge queued, as a JSON array: the page performs them
+    /// under its fetch policy and the shield, and answers with `Net`.
+    Net(String),
     /// An uncaught error, as JSON `{m, f, l, c}`.
     Error(String),
     /// `importScripts`: the worker waits for the page's answer.
@@ -45,8 +58,7 @@ enum FromWorker {
 }
 
 struct Handle {
-    to: Sender<String>,
-    reply: Sender<String>,
+    to: Sender<ToWorker>,
     from: Receiver<FromWorker>,
     control: Arc<ViewControl>,
     thread: JoinHandle<()>,
@@ -106,6 +118,7 @@ fn arg_id(args: &[JsValue]) -> u64 {
 fn item(m: FromWorker) -> Value {
     match m {
         FromWorker::Message(d) => json!({"k": "m", "d": d}),
+        FromWorker::Net(q) => json!({"k": "n", "q": q}),
         FromWorker::Error(m) => json!({"k": "e", "m": m}),
         FromWorker::Fetch { rid, urls } => json!({"k": "f", "r": rid, "u": urls}),
     }
@@ -126,22 +139,21 @@ pub fn install(runtime: &mut JsRuntime) -> Result<Guard, rustkit_js::JsError> {
             }
             let (source, name, loc) = (arg_str(args, 0), arg_str(args, 1), arg_str(args, 2));
             let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-            let (to, rx) = channel();
-            let (reply, reply_rx) = channel();
+            let (to, rx) = channel::<ToWorker>();
             let (tx, from) = channel();
             let control = Watchdog::shared().view_control();
             let c = control.clone();
             let thread = std::thread::Builder::new().name(format!("worker-{id}")).spawn(move || {
                 #[cfg(test)]
                 let label = name.clone();
-                worker_main(source, name, loc, rx, reply_rx, tx, c);
+                worker_main(source, name, loc, rx, tx, c);
                 #[cfg(test)]
                 ENDED.lock().unwrap_or_else(|e| e.into_inner()).push(label);
             });
             let Ok(thread) = thread else {
                 return JsValue::Number(0.0);
             };
-            r.workers.borrow_mut().insert(id, Handle { to, reply, from, control, thread });
+            r.workers.borrow_mut().insert(id, Handle { to, from, control, thread });
             JsValue::Number(id as f64)
         }),
     )?;
@@ -152,7 +164,19 @@ pub fn install(runtime: &mut JsRuntime) -> Result<Guard, rustkit_js::JsError> {
         Box::new(move |args| {
             let (id, json) = (arg_id(args), arg_str(args, 1));
             if let Some(h) = r.workers.borrow().get(&id) {
-                let _ = h.to.send(json);
+                let _ = h.to.send(ToWorker::Message(json));
+            }
+            JsValue::Undefined
+        }),
+    )?;
+    let r = reg.clone();
+    runtime.register_host_function(
+        "__rustkit_worker_net_reply",
+        2,
+        Box::new(move |args| {
+            let (id, json) = (arg_id(args), arg_str(args, 1));
+            if let Some(h) = r.workers.borrow().get(&id) {
+                let _ = h.to.send(ToWorker::Net(json));
             }
             JsValue::Undefined
         }),
@@ -164,7 +188,7 @@ pub fn install(runtime: &mut JsRuntime) -> Result<Guard, rustkit_js::JsError> {
         Box::new(move |args| {
             let (id, json) = (arg_id(args), arg_str(args, 2));
             if let Some(h) = r.workers.borrow().get(&id) {
-                let _ = h.reply.send(json);
+                let _ = h.to.send(ToWorker::Reply(json));
             }
             JsValue::Undefined
         }),
@@ -231,8 +255,7 @@ fn worker_main(
     source: String,
     name: String,
     location: String,
-    rx: Receiver<String>,
-    reply_rx: Receiver<String>,
+    rx: Receiver<ToWorker>,
     out: Sender<FromWorker>,
     control: Arc<ViewControl>,
 ) {
@@ -243,6 +266,9 @@ fn worker_main(
     rt.set_view_control(Some(control.clone()));
     let stamp = Watchdog::shared().thread_stamp();
     let closed = Rc::new(Cell::new(false));
+    // What arrived while `importScripts` waited for its answer.
+    let rx = Rc::new(rx);
+    let pending: Rc<RefCell<VecDeque<ToWorker>>> = Rc::default();
     {
         let tx = out.clone();
         let _ = rt.register_host_function(
@@ -263,7 +289,7 @@ fn worker_main(
             }),
         );
         // importScripts: ask the page, then wait for its answer (or the end).
-        let (tx, ctl) = (out.clone(), control.clone());
+        let (tx, ctl, rx, pending) = (out.clone(), control.clone(), rx.clone(), pending.clone());
         let rid_counter = Cell::new(0u64);
         let _ = rt.register_host_function(
             "__rk_worker_fetch",
@@ -276,8 +302,9 @@ fn worker_main(
                     if ctl.stops_all() {
                         return JsValue::String(String::new());
                     }
-                    match reply_rx.recv_timeout(Duration::from_millis(10)) {
-                        Ok(r) => return JsValue::String(r),
+                    match rx.recv_timeout(Duration::from_millis(10)) {
+                        Ok(ToWorker::Reply(r)) => return JsValue::String(r),
+                        Ok(other) => pending.borrow_mut().push_back(other),
                         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                         Err(_) => return JsValue::String(String::new()),
                     }
@@ -308,10 +335,14 @@ fn worker_main(
             .evaluate_script(&format!("__rk_worker_setup({}, {})", quoted(&name), quoted(&location)))
             .is_ok();
     if started {
+        // fetch, XMLHttpRequest, Headers, Request, Response, URL, Blob, streams and the text codecs:
+        // the page's own scripts over a bridge of the worker's own, whose requests go to the page.
+        install_network(&mut rt);
         if let Err(e) = rt.evaluate_script(&format!("__rk_worker_run({})", quoted(&source))) {
             report(e.to_string(), &control);
         }
         let _ = rt.run_jobs();
+        forward_net(&mut rt, &out);
     } else {
         report("the worker scope failed to start".into(), &control);
     }
@@ -323,21 +354,27 @@ fn worker_main(
             Ok(JsValue::Number(n)) if n >= 0.0 => Some(n as u64),
             _ => None,
         };
-        let message = match wait {
-            None => match rx.recv() {
+        let queued = pending.borrow_mut().pop_front();
+        let message = match (queued, wait) {
+            (Some(m), _) => Some(m),
+            (None, None) => match rx.recv() {
                 Ok(m) => Some(m),
                 Err(_) => break,
             },
-            Some(0) => None,
-            Some(ms) => match rx.recv_timeout(Duration::from_millis(ms)) {
+            (None, Some(0)) => None,
+            (None, Some(ms)) => match rx.recv_timeout(Duration::from_millis(ms)) {
                 Ok(m) => Some(m),
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
                 Err(_) => break,
             },
         };
         rt.begin_turn(&stamp, TURN_BUDGET);
-        if let Some(json) = message {
-            let call = format!("__rk_worker_dispatch({})", quoted(&json));
+        let call = match message {
+            Some(ToWorker::Message(json)) => Some(format!("__rk_worker_dispatch({})", quoted(&json))),
+            Some(ToWorker::Net(json)) => Some(format!("__rustkit_net.deliver({})", quoted(&json))),
+            Some(ToWorker::Reply(_)) | None => None,
+        };
+        if let Some(call) = call {
             if let Err(e) = rt.evaluate_script(&call) {
                 report(e.to_string(), &control);
             }
@@ -349,6 +386,37 @@ fn worker_main(
             }
             let _ = rt.run_jobs();
         }
+        forward_net(&mut rt, &out);
         rt.end_turn(&stamp);
+    }
+}
+
+/// Install the page's network surfaces in a worker's runtime. The scripts expect a `window`: it is
+/// the worker's global for the length of the install and gone after (a worker has no `window`).
+fn install_network(rt: &mut JsRuntime) {
+    let _ = rt.evaluate_script("globalThis.window = globalThis;");
+    let _ = rt.evaluate_with_host(include_str!("web_encoding.js"));
+    // URL: the parser is a host function, registered with the script.
+    let _ = crate::web_url::install(rt);
+    for source in [
+        include_str!("web_blob.js"),
+        include_str!("web_streams.js"),
+        include_str!("web_net_bridge.js"),
+        include_str!("web_xhr.js"),
+        include_str!("web_fetch.js"),
+    ] {
+        let _ = rt.evaluate_with_host(source);
+    }
+    let _ = rt.evaluate_script("delete globalThis.window;");
+}
+
+/// Send the page what the worker's bridge has queued since the last look.
+fn forward_net(rt: &mut JsRuntime, out: &Sender<FromWorker>) {
+    if let Ok(JsValue::String(queued)) =
+        rt.evaluate_script("typeof __rustkit_net === 'object' ? __rustkit_net.take() : '[]'")
+    {
+        if queued != "[]" {
+            let _ = out.send(FromWorker::Net(queued));
+        }
     }
 }

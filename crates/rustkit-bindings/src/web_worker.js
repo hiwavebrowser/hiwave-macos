@@ -10,7 +10,8 @@
     var g = globalThis;
     if (typeof g.__rustkit_worker_spawn !== 'function') return;
     var spawn = g.__rustkit_worker_spawn, post = g.__rustkit_worker_post,
-        poll = g.__rustkit_worker_poll, reply = g.__rustkit_worker_reply, terminate = g.__rustkit_worker_terminate;
+        poll = g.__rustkit_worker_poll, reply = g.__rustkit_worker_reply,
+        netReply = g.__rustkit_worker_net_reply, terminate = g.__rustkit_worker_terminate;
     var states = new WeakMap();
     var live = {};
     var MAX_QUEUED = 1024;
@@ -69,6 +70,30 @@
         });
     }
 
+    // The worker's own fetch / XMLHttpRequest: its bridge queued requests, and the page performs each
+    // one through its own bridge, so the page's fetch policy and the shield decide, and answers.
+    function forwardNet(st, queue) {
+        var net = g.__rustkit_net, id = st.id;
+        queue.forEach(function (q) {
+            var wid = q.id;
+            function answer(result) {
+                if (st.dead || st.id !== id) return;
+                netReply(id, JSON.stringify(Object.assign({ id: wid }, result)));
+            }
+            var nid = net ? net.request({
+                method: q.method, url: q.url, headers: q.headers, body_b64: q.body_b64,
+                mode: q.mode, credentials: q.credentials, redirect: q.redirect, destination: q.destination
+            }, function (r) {
+                if (!r.ok) { answer({ ok: false, error: String(r.error || 'network error') }); return; }
+                answer({
+                    ok: true, url: r.url, status: r.status, status_text: r.status_text, headers: r.headers,
+                    body_b64: r.body_b64, kind: r.kind, redirected: r.redirected
+                });
+            }) : 0;
+            if (!nid) answer({ ok: false, error: 'network unavailable' });
+        });
+    }
+
     function pump() {
         var ran = 0;
         for (var key in live) {
@@ -97,6 +122,8 @@
                     fire(st.w, ev);
                 } else if (it.k === 'f') {
                     serviceFetch(st, it.r, it.u);
+                } else if (it.k === 'n') {
+                    forwardNet(st, JSON.parse(it.q));
                 } else if (it.k === 'x') {
                     delete live[key];
                 }
