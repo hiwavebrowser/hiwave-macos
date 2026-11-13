@@ -499,3 +499,24 @@ fn fetch_and_xhr_in_a_worker_go_through_the_page_and_answer_as_in_chrome() {
     let got: serde_json::Value = serde_json::from_str(&ev(&b, "JSON.stringify(res)")).unwrap_or(serde_json::Value::Null);
     assert_eq!(got, want);
 }
+
+// ---- The live loop sleeps for `next_timer_delay()`; a page with no timers but a running worker
+// must still wake to pump what the worker sends (the pump runs on the timer pass).
+
+#[test]
+fn a_page_with_a_running_worker_and_no_timers_still_asks_to_be_woken() {
+    let b = bound();
+    assert_eq!(b.next_timer_delay(), None, "no timers, no worker");
+    b.evaluate("var w = new Worker('http://a.test/w.js');").unwrap();
+    serve(&b, "setInterval(function () {}, 1000);");
+    assert!(pump_until(&b, "true"));
+    // wait for the thread to be up
+    let end = Instant::now() + Duration::from_secs(2);
+    while b.worker_threads_running() == 0 && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let wake = b.next_timer_delay();
+    assert!(wake.is_some_and(|ms| ms <= 50), "a worker is running: wake within 50 ms, got {wake:?}");
+    b.evaluate("w.terminate();").unwrap();
+    assert_eq!(b.next_timer_delay(), None, "the worker is gone");
+}
