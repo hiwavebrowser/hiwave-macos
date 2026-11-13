@@ -72,9 +72,32 @@ struct Registry {
     workers: RefCell<HashMap<u64, Handle>>,
     /// Terminated workers whose threads have not ended yet.
     ending: RefCell<Vec<JoinHandle<()>>>,
+    /// When a message last crossed (either way): a worker that is talking is polled faster.
+    active: Cell<Option<std::time::Instant>>,
 }
 
+/// How soon the live loop should look again while a worker runs and its page has no timer: quickly
+/// while messages are crossing, slowly otherwise (an idle worker costs a wakeup every 25 ms).
+const WAKE_BUSY_MS: f64 = 4.0;
+const WAKE_IDLE_MS: f64 = 25.0;
+const BUSY_FOR: Duration = Duration::from_millis(250);
+
 impl Registry {
+    /// Milliseconds until the page should pump its workers, or -1 with none running.
+    fn wake_hint(&self) -> f64 {
+        if self.workers.borrow().values().all(|h| h.thread.is_finished()) {
+            return -1.0;
+        }
+        match self.active.get() {
+            Some(at) if at.elapsed() < BUSY_FOR => WAKE_BUSY_MS,
+            _ => WAKE_IDLE_MS,
+        }
+    }
+
+    fn touch(&self) {
+        self.active.set(Some(std::time::Instant::now()));
+    }
+
     fn running(&self) -> usize {
         self.ending.borrow_mut().retain(|t| !t.is_finished());
         self.ending.borrow().len() + self.workers.borrow().values().filter(|h| !h.thread.is_finished()).count()
@@ -153,6 +176,7 @@ pub fn install(runtime: &mut JsRuntime) -> Result<Guard, rustkit_js::JsError> {
             let Ok(thread) = thread else {
                 return JsValue::Number(0.0);
             };
+            r.touch();
             r.workers.borrow_mut().insert(id, Handle { to, from, control, thread });
             JsValue::Number(id as f64)
         }),
@@ -165,6 +189,7 @@ pub fn install(runtime: &mut JsRuntime) -> Result<Guard, rustkit_js::JsError> {
             let (id, json) = (arg_id(args), arg_str(args, 1));
             if let Some(h) = r.workers.borrow().get(&id) {
                 let _ = h.to.send(ToWorker::Message(json));
+                r.touch();
             }
             JsValue::Undefined
         }),
@@ -214,6 +239,9 @@ pub fn install(runtime: &mut JsRuntime) -> Result<Guard, rustkit_js::JsError> {
                 while let Ok(m) = h.from.try_recv() {
                     items.push(item(m));
                 }
+                if !items.is_empty() {
+                    r.touch();
+                }
                 done
             };
             if finished {
@@ -239,6 +267,12 @@ pub fn install(runtime: &mut JsRuntime) -> Result<Guard, rustkit_js::JsError> {
             }
             JsValue::Undefined
         }),
+    )?;
+    let r = reg.clone();
+    runtime.register_host_function(
+        "__rustkit_worker_wake",
+        0,
+        Box::new(move |_| JsValue::Number(r.wake_hint())),
     )?;
     runtime.register_host_function(
         "__rustkit_worker_running",

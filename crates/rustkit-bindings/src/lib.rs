@@ -2893,13 +2893,17 @@ impl DomBindings {
     /// Milliseconds until the page's next timer is due on the virtual clock
     /// (0 when one is overdue). `None` when no timer is set.
     pub fn next_timer_delay(&self) -> Option<u64> {
-        match self
-            .runtime
-            .borrow_mut()
-            .evaluate_bookkeeping("window.__rustkit_next_timer()")
-        {
+        let ask = |script: &str| match self.runtime.borrow_mut().evaluate_bookkeeping(script) {
             Ok(JsValue::Number(n)) if n >= 0.0 => Some(n as u64),
             _ => None,
+        };
+        let timer = ask("window.__rustkit_next_timer()");
+        // A running worker is a reason to come back even with no timer: what it posts is delivered
+        // on the timer pass (see `worker_host`).
+        let worker = ask("__rustkit_worker_wake()");
+        match (timer, worker) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
         }
     }
 
