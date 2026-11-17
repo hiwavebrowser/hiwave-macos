@@ -707,6 +707,8 @@ mod hidden_tiles_build_tests;
 #[cfg(all(test, feature = "headless"))]
 mod retained_style_tests;
 #[cfg(all(test, feature = "headless"))]
+mod design_miss_tests;
+#[cfg(all(test, feature = "headless"))]
 mod paint_only_web_font_tests;
 #[cfg(all(test, feature = "headless"))]
 mod animation_layer_reset_tests;
@@ -49002,8 +49004,12 @@ fn restyle_needs_layout(kept: &LayoutBox, fresh: &LayoutBox) -> Option<String> {
         return Some("boxes".to_string());
     }
     if !kept.style.differs_only_in_paint(&fresh.style) {
-        // Named for the log only, on the way to a full layout.
-        let (a, b) = (format!("{:#?}", kept.style), format!("{:#?}", fresh.style));
+        // Named for the log only, on the way to a full layout: the first field that differs once
+        // the paint properties are masked (the comparison `differs_only_in_paint` makes), not the
+        // first that differs at all, which named paint fields such as `color` (Design, 11-17).
+        let mut masked = (*fresh.style).clone();
+        masked.copy_paint_only(&kept.style);
+        let (a, b) = (format!("{:#?}", kept.style), format!("{:#?}", masked));
         // The pretty form has one top-level field per four-space line.
         let mut field = "?";
         for (a, b) in a.lines().zip(b.lines()) {
