@@ -285,3 +285,9 @@ fn css_escape_follows_cssom_serialize_an_identifier() {
         "a\\ b|\\31 a|-\\31 a|\\-|a\u{fffd}|a\\:b\\.c\\#d|\\7f |é_-x|--a"
     );
 }
+
+#[test]
+fn supports_font_size_adjust_grammar() {
+    let b = bound();
+    assert_eq!(ev(&b, r#"[CSS.supports('font-size-adjust','cap-height 0.5'),CSS.supports('font-size-adjust','from-font'),CSS.supports('font-size-adjust','-1'),CSS.supports('font-size-adjust','ic-height none')].join()"#), "true,true,false,false");
+}
