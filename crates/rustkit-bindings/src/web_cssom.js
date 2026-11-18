@@ -587,6 +587,7 @@
     }
     var VALUES = {
         display: displayOk,
+        'font-size-adjust': function (v) { return /^(none|inherit|initial|unset|revert|revert-layer)$/.test(v) || /^(?:(?:ex-height|cap-height|ch-width|ic-width|ic-height)\s+)?(?:from-font|(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)$/i.test(v); },
         position: function (v) { return /^(static|relative|absolute|fixed|sticky)$/.test(v); }
     };
     function balanced(v) {
