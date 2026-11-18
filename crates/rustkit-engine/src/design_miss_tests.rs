@@ -121,3 +121,85 @@ fn measure_designs_paint_only_hits_and_misses() {
         eprintln!("DESIGN-MISSES {name} | off: {} | boxes: {}", tally(&off), tally(&boxes));
     }
 }
+
+// ---- VISIBILITY-PAINT (pins: docs/diagnostics/2026-11-18/visibility_paint_chrome148.json) ----
+
+/// Design's tune at its most visible: every frame flips one clone between visible and hidden, beside
+/// the color and transform writes on every shown clone.
+const FLIP: &str = "var h = els[n % shown]; h.style.visibility = h.style.visibility == 'hidden' ? 'visible' : 'hidden';";
+
+/// The red: a frame whose writes flip `visibility` between visible and hidden (and change color and
+/// transform) moves no box (pin: every box equal, hidden and back), so it takes the paint-only path.
+/// It missed every time with `style: visibility`.
+#[test]
+fn a_visibility_flip_takes_the_paint_only_path() {
+    set_retained_styles_for_test(Some(RetainedStyles::Off));
+    let got = frames(&page(8, FLIP), 12);
+    set_retained_styles_for_test(None);
+    let misses: Vec<&String> = got.iter().skip(1).filter(|f| f.starts_with("miss")).collect();
+    assert!(misses.is_empty(), "frames after the first: {got:?}");
+}
+
+/// What a page reads and sees after each frame of visibility flips: the display list, what is hit at a
+/// few points (pin c/e: a visible child of a hidden box is hit, a hidden box's area gives what is under
+/// it), the stage's innerText (pin a: hidden text is left out) and each clone's computed visibility
+/// (pin f).
+fn flip_frames(paint_only: bool) -> Vec<String> {
+    set_script_restyle_for_test(paint_only);
+    let page = page(4, FLIP).replace(
+        "<div id=template style=\"left:128px;top:40px\">",
+        "<div id=template style=\"left:128px;top:40px\"><span id=keep style=\"visibility:visible\">keep</span>",
+    );
+    let (mut engine, view, _server) = load(&page);
+    let read = "(function () { var at = function (x, y) { var e = document.elementFromPoint(x, y); \
+                return e ? (e.id || e.tagName) + (e.textContent || '').slice(0, 8) : 'none'; }; \
+                return [at(200, 80), at(400, 200), at(640, 400), at(900, 600), \
+                  document.getElementById('stage').innerText.replace(/\\s+/g, ' '), \
+                  els.map(function (e) { return getComputedStyle(e).visibility; }).join(',')].join(' | '); })()";
+    let mut out = Vec::new();
+    for _ in 0..10 {
+        rt().block_on(engine.pump_live(view, 17));
+        let list = format!("{:?}", engine.views[&view].display_list.as_ref().expect("display list").commands);
+        out.push(format!("{} || {list}", engine.execute_script(view, read).expect("read")));
+    }
+    set_script_restyle_for_test(true);
+    out
+}
+
+/// The paint-only path paints, hits and reads what a full build does, frame by frame, while clones
+/// flip between visible and hidden.
+#[test]
+fn visibility_flips_paint_hit_and_read_as_a_full_build() {
+    let (short, full) = (flip_frames(true), flip_frames(false));
+    for (i, (a, b)) in short.iter().zip(&full).enumerate() {
+        let (ra, rb) = (a.split(" || ").next().unwrap(), b.split(" || ").next().unwrap());
+        assert_eq!(ra, rb, "frame {i}: reads differ (paint-only path vs full build)");
+        assert!(a == b, "frame {i}: the display list differs from the full build's");
+    }
+}
+
+/// Pin b: a focused element made hidden keeps focus in the frame of the write and loses it to body
+/// after a frame; a hidden element that is not focused cannot be focused. With either path.
+#[test]
+fn a_focused_element_made_hidden_loses_focus_after_a_frame() {
+    for paint_only in [true, false] {
+        set_script_restyle_for_test(paint_only);
+        let page = page(2, "").replace("<div id=stage>", "<div id=stage><button id=btn style=\"position:absolute;left:0;top:0\">b</button>");
+        let (mut engine, view, _server) = load(&page);
+        rt().block_on(engine.pump_live(view, 17));
+        let active = "(document.activeElement && (document.activeElement.id || document.activeElement.tagName))";
+        let sync = engine
+            .execute_script(view, &format!("var b = document.getElementById('btn'); b.focus(); b.style.visibility = 'hidden'; {active}"))
+            .expect("hide");
+        rt().block_on(engine.pump_live(view, 17));
+        rt().block_on(engine.pump_live(view, 17));
+        let after = engine.execute_script(view, active).expect("after");
+        let refocus = engine.execute_script(view, &format!("b.focus(); {active}")).expect("refocus");
+        set_script_restyle_for_test(true);
+        assert_eq!(
+            (sync.as_str(), after.as_str(), refocus.as_str()),
+            ("String(\"btn\")", "String(\"BODY\")", "String(\"BODY\")"),
+            "paint-only path {paint_only}"
+        );
+    }
+}
