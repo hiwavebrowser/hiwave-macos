@@ -1,0 +1,791 @@
+{
+  "chrome": "148.0.7778.216",
+  "platform": "win32",
+  "text": "HiWave analytics are 100% local and private. We track only domain names, never full URLs, page titles, or search queries. All data stays on your device and is never sent to any server.",
+  "cases": [
+    {
+      "label": "Arial: center: span after text",
+      "family": "Arial",
+      "style": "text-align:center",
+      "inner": "<b id=n>Lead</b> <span id=s>HiWave analytics are 100% local and private. We track only domain names, never full URLs, page titles, or search queries. All data stays on your device and is never sent to any server.</span>",
+      "block_height": 54,
+      "span": [
+        0.53125,
+        0,
+        498.921875,
+        53
+      ],
+      "span_fragments": [
+        [
+          60.125,
+          0,
+          421.53125,
+          17
+        ],
+        [
+          0.53125,
+          18,
+          498.921875,
+          17
+        ],
+        [
+          63.671875,
+          36,
+          372.640625,
+          17
+        ]
+      ],
+      "before": [
+        18.328125,
+        0,
+        37.34375,
+        17
+      ],
+      "after": null,
+      "float": null
+    },
+    {
+      "label": "Arial: center: span after text, text after it",
+      "family": "Arial",
+      "style": "text-align:center",
+      "inner": "<b id=n>Lead</b> <span id=s>HiWave analytics are 100% local and private. We track only domain names, never full URLs, page titles, or search queries. All data stays on your device and is never sent to any server.</span> <b id=t>tail</b>",
+      "block_height": 54,
+      "span": [
+        0.53125,
+        0,
+        498.921875,
+        53
+      ],
+      "span_fragments": [
+        [
+          60.125,
+          0,
+          421.53125,
+          17
+        ],
+        [
+          0.53125,
+          18,
+          498.921875,
+          17
+        ],
+        [
+          49.890625,
+          36,
+          372.640625,
+          17
+        ]
+      ],
+      "before": [
+        18.328125,
+        0,
+        37.34375,
+        17
+      ],
+      "after": [
+        426.984375,
+        36,
+        23.125,
+        17
+      ],
+      "float": null
+    },
+    {
+      "label": "Arial: right: span after text",
+      "family": "Arial",
+      "style": "text-align:right",
+      "inner": "<b id=n>Lead</b> <span id=s>HiWave analytics are 100% local and private. We track only domain names, never full URLs, page titles, or search queries. All data stays on your device and is never sent to any server.</span>",
+      "block_height": 54,
+      "span": [
+        1.078125,
+        0,
+        498.921875,
+        53
+      ],
+      "span_fragments": [
+        [
+          78.46875,
+          0,
+          421.53125,
+          17
+        ],
+        [
+          1.078125,
+          18,
+          498.921875,
+          17
+        ],
+        [
+          127.359375,
+          36,
+          372.640625,
+          17
+        ]
+      ],
+      "before": [
+        36.671875,
+        0,
+        37.34375,
+        17
+      ],
+      "after": null,
+      "float": null
+    },
+    {
+      "label": "Arial: right: span after text, text after it",
+      "family": "Arial",
+      "style": "text-align:right",
+      "inner": "<b id=n>Lead</b> <span id=s>HiWave analytics are 100% local and private. We track only domain names, never full URLs, page titles, or search queries. All data stays on your device and is never sent to any server.</span> <b id=t>tail</b>",
+      "block_height": 54,
+      "span": [
+        1.078125,
+        0,
+        498.921875,
+        53
+      ],
+      "span_fragments": [
+        [
+          78.46875,
+          0,
+          421.53125,
+          17
+        ],
+        [
+          1.078125,
+          18,
+          498.921875,
+          17
+        ],
+        [
+          99.78125,
+          36,
+          372.640625,
+          17
+        ]
+      ],
+      "before": [
+        36.671875,
+        0,
+        37.34375,
+        17
+      ],
+      "after": [
+        476.875,
+        36,
+        23.125,
+        17
+      ],
+      "float": null
+    },
+    {
+      "label": "Arial: left float: span after text",
+      "family": "Arial",
+      "style": "",
+      "inner": "<div id=f style=\"float:left;width:120px;height:40px\"></div><b id=n>Lead</b> <span id=s>HiWave analytics are 100% local and private. We track only domain names, never full URLs, page titles, or search queries. All data stays on your device and is never sent to any server.</span>",
+      "block_height": 72,
+      "span": [
+        0,
+        0,
+        497.078125,
+        71
+      ],
+      "span_fragments": [
+        [
+          161.796875,
+          0,
+          320.453125,
+          17
+        ],
+        [
+          120,
+          18,
+          368.765625,
+          17
+        ],
+        [
+          120,
+          36,
+          377.078125,
+          17
+        ],
+        [
+          0,
+          54,
+          222.34375,
+          17
+        ]
+      ],
+      "before": [
+        120,
+        0,
+        37.34375,
+        17
+      ],
+      "after": null,
+      "float": [
+        0,
+        0,
+        120,
+        40
+      ]
+    },
+    {
+      "label": "Arial: left float: span after text, text after it",
+      "family": "Arial",
+      "style": "",
+      "inner": "<div id=f style=\"float:left;width:120px;height:40px\"></div><b id=n>Lead</b> <span id=s>HiWave analytics are 100% local and private. We track only domain names, never full URLs, page titles, or search queries. All data stays on your device and is never sent to any server.</span> <b id=t>tail</b>",
+      "block_height": 72,
+      "span": [
+        0,
+        0,
+        497.078125,
+        71
+      ],
+      "span_fragments": [
+        [
+          161.796875,
+          0,
+          320.453125,
+          17
+        ],
+        [
+          120,
+          18,
+          368.765625,
+          17
+        ],
+        [
+          120,
+          36,
+          377.078125,
+          17
+        ],
+        [
+          0,
+          54,
+          222.34375,
+          17
+        ]
+      ],
+      "before": [
+        120,
+        0,
+        37.34375,
+        17
+      ],
+      "after": [
+        226.796875,
+        54,
+        23.125,
+        17
+      ],
+      "float": [
+        0,
+        0,
+        120,
+        40
+      ]
+    },
+    {
+      "label": "Arial: right float: span after text",
+      "family": "Arial",
+      "style": "",
+      "inner": "<div id=f style=\"float:right;width:120px;height:40px\"></div><b id=n>Lead</b> <span id=s>HiWave analytics are 100% local and private. We track only domain names, never full URLs, page titles, or search queries. All data stays on your device and is never sent to any server.</span>",
+      "block_height": 72,
+      "span": [
+        0,
+        0,
+        377.078125,
+        71
+      ],
+      "span_fragments": [
+        [
+          41.796875,
+          0,
+          320.453125,
+          17
+        ],
+        [
+          0,
+          18,
+          368.765625,
+          17
+        ],
+        [
+          0,
+          36,
+          377.078125,
+          17
+        ],
+        [
+          0,
+          54,
+          222.34375,
+          17
+        ]
+      ],
+      "before": [
+        0,
+        0,
+        37.34375,
+        17
+      ],
+      "after": null,
+      "float": [
+        380,
+        0,
+        120,
+        40
+      ]
+    },
+    {
+      "label": "Arial: right float: span after text, text after it",
+      "family": "Arial",
+      "style": "",
+      "inner": "<div id=f style=\"float:right;width:120px;height:40px\"></div><b id=n>Lead</b> <span id=s>HiWave analytics are 100% local and private. We track only domain names, never full URLs, page titles, or search queries. All data stays on your device and is never sent to any server.</span> <b id=t>tail</b>",
+      "block_height": 72,
+      "span": [
+        0,
+        0,
+        377.078125,
+        71
+      ],
+      "span_fragments": [
+        [
+          41.796875,
+          0,
+          320.453125,
+          17
+        ],
+        [
+          0,
+          18,
+          368.765625,
+          17
+        ],
+        [
+          0,
+          36,
+          377.078125,
+          17
+        ],
+        [
+          0,
+          54,
+          222.34375,
+          17
+        ]
+      ],
+      "before": [
+        0,
+        0,
+        37.34375,
+        17
+      ],
+      "after": [
+        226.796875,
+        54,
+        23.125,
+        17
+      ],
+      "float": [
+        380,
+        0,
+        120,
+        40
+      ]
+    },
+    {
+      "label": "'Segoe UI': center: span after text",
+      "family": "'Segoe UI'",
+      "style": "text-align:center",
+      "inner": "<b id=n>Lead</b> <span id=s>HiWave analytics are 100% local and private. We track only domain names, never full URLs, page titles, or search queries. All data stays on your device and is never sent to any server.</span>",
+      "block_height": 63,
+      "span": [
+        6.21875,
+        0,
+        487.546875,
+        63
+      ],
+      "span_fragments": [
+        [
+          63.359375,
+          0,
+          413.03125,
+          21
+        ],
+        [
+          6.21875,
+          21,
+          487.546875,
+          21
+        ],
+        [
+          67.296875,
+          42,
+          365.40625,
+          21
+        ]
+      ],
+      "before": [
+        23.609375,
+        0,
+        35.359375,
+        21
+      ],
+      "after": null,
+      "float": null
+    },
+    {
+      "label": "'Segoe UI': center: span after text, text after it",
+      "family": "'Segoe UI'",
+      "style": "text-align:center",
+      "inner": "<b id=n>Lead</b> <span id=s>HiWave analytics are 100% local and private. We track only domain names, never full URLs, page titles, or search queries. All data stays on your device and is never sent to any server.</span> <b id=t>tail</b>",
+      "block_height": 63,
+      "span": [
+        6.21875,
+        0,
+        487.546875,
+        63
+      ],
+      "span_fragments": [
+        [
+          63.359375,
+          0,
+          413.03125,
+          21
+        ],
+        [
+          6.21875,
+          21,
+          487.546875,
+          21
+        ],
+        [
+          53.125,
+          42,
+          365.40625,
+          21
+        ]
+      ],
+      "before": [
+        23.609375,
+        0,
+        35.359375,
+        21
+      ],
+      "after": [
+        422.921875,
+        42,
+        23.9375,
+        21
+      ],
+      "float": null
+    },
+    {
+      "label": "'Segoe UI': right: span after text",
+      "family": "'Segoe UI'",
+      "style": "text-align:right",
+      "inner": "<b id=n>Lead</b> <span id=s>HiWave analytics are 100% local and private. We track only domain names, never full URLs, page titles, or search queries. All data stays on your device and is never sent to any server.</span>",
+      "block_height": 63,
+      "span": [
+        12.453125,
+        0,
+        487.546875,
+        63
+      ],
+      "span_fragments": [
+        [
+          86.96875,
+          0,
+          413.03125,
+          21
+        ],
+        [
+          12.453125,
+          21,
+          487.546875,
+          21
+        ],
+        [
+          134.59375,
+          42,
+          365.40625,
+          21
+        ]
+      ],
+      "before": [
+        47.21875,
+        0,
+        35.359375,
+        21
+      ],
+      "after": null,
+      "float": null
+    },
+    {
+      "label": "'Segoe UI': right: span after text, text after it",
+      "family": "'Segoe UI'",
+      "style": "text-align:right",
+      "inner": "<b id=n>Lead</b> <span id=s>HiWave analytics are 100% local and private. We track only domain names, never full URLs, page titles, or search queries. All data stays on your device and is never sent to any server.</span> <b id=t>tail</b>",
+      "block_height": 63,
+      "span": [
+        12.453125,
+        0,
+        487.546875,
+        63
+      ],
+      "span_fragments": [
+        [
+          86.96875,
+          0,
+          413.03125,
+          21
+        ],
+        [
+          12.453125,
+          21,
+          487.546875,
+          21
+        ],
+        [
+          106.265625,
+          42,
+          365.40625,
+          21
+        ]
+      ],
+      "before": [
+        47.21875,
+        0,
+        35.359375,
+        21
+      ],
+      "after": [
+        476.0625,
+        42,
+        23.9375,
+        21
+      ],
+      "float": null
+    },
+    {
+      "label": "'Segoe UI': left float: span after text",
+      "family": "'Segoe UI'",
+      "style": "",
+      "inner": "<div id=f style=\"float:left;width:120px;height:40px\"></div><b id=n>Lead</b> <span id=s>HiWave analytics are 100% local and private. We track only domain names, never full URLs, page titles, or search queries. All data stays on your device and is never sent to any server.</span>",
+      "block_height": 84,
+      "span": [
+        0,
+        0,
+        499.5,
+        84
+      ],
+      "span_fragments": [
+        [
+          159.75,
+          0,
+          339.75,
+          21
+        ],
+        [
+          120,
+          21,
+          374.5625,
+          21
+        ],
+        [
+          0,
+          42,
+          472.1875,
+          21
+        ],
+        [
+          0,
+          63,
+          75.109375,
+          21
+        ]
+      ],
+      "before": [
+        120,
+        0,
+        35.359375,
+        21
+      ],
+      "after": null,
+      "float": [
+        0,
+        0,
+        120,
+        40
+      ]
+    },
+    {
+      "label": "'Segoe UI': left float: span after text, text after it",
+      "family": "'Segoe UI'",
+      "style": "",
+      "inner": "<div id=f style=\"float:left;width:120px;height:40px\"></div><b id=n>Lead</b> <span id=s>HiWave analytics are 100% local and private. We track only domain names, never full URLs, page titles, or search queries. All data stays on your device and is never sent to any server.</span> <b id=t>tail</b>",
+      "block_height": 84,
+      "span": [
+        0,
+        0,
+        499.5,
+        84
+      ],
+      "span_fragments": [
+        [
+          159.75,
+          0,
+          339.75,
+          21
+        ],
+        [
+          120,
+          21,
+          374.5625,
+          21
+        ],
+        [
+          0,
+          42,
+          472.1875,
+          21
+        ],
+        [
+          0,
+          63,
+          75.109375,
+          21
+        ]
+      ],
+      "before": [
+        120,
+        0,
+        35.359375,
+        21
+      ],
+      "after": [
+        79.5,
+        63,
+        23.9375,
+        21
+      ],
+      "float": [
+        0,
+        0,
+        120,
+        40
+      ]
+    },
+    {
+      "label": "'Segoe UI': right float: span after text",
+      "family": "'Segoe UI'",
+      "style": "",
+      "inner": "<div id=f style=\"float:right;width:120px;height:40px\"></div><b id=n>Lead</b> <span id=s>HiWave analytics are 100% local and private. We track only domain names, never full URLs, page titles, or search queries. All data stays on your device and is never sent to any server.</span>",
+      "block_height": 84,
+      "span": [
+        0,
+        0,
+        472.1875,
+        84
+      ],
+      "span_fragments": [
+        [
+          39.75,
+          0,
+          339.75,
+          21
+        ],
+        [
+          0,
+          21,
+          374.5625,
+          21
+        ],
+        [
+          0,
+          42,
+          472.1875,
+          21
+        ],
+        [
+          0,
+          63,
+          75.109375,
+          21
+        ]
+      ],
+      "before": [
+        0,
+        0,
+        35.359375,
+        21
+      ],
+      "after": null,
+      "float": [
+        380,
+        0,
+        120,
+        40
+      ]
+    },
+    {
+      "label": "'Segoe UI': right float: span after text, text after it",
+      "family": "'Segoe UI'",
+      "style": "",
+      "inner": "<div id=f style=\"float:right;width:120px;height:40px\"></div><b id=n>Lead</b> <span id=s>HiWave analytics are 100% local and private. We track only domain names, never full URLs, page titles, or search queries. All data stays on your device and is never sent to any server.</span> <b id=t>tail</b>",
+      "block_height": 84,
+      "span": [
+        0,
+        0,
+        472.1875,
+        84
+      ],
+      "span_fragments": [
+        [
+          39.75,
+          0,
+          339.75,
+          21
+        ],
+        [
+          0,
+          21,
+          374.5625,
+          21
+        ],
+        [
+          0,
+          42,
+          472.1875,
+          21
+        ],
+        [
+          0,
+          63,
+          75.109375,
+          21
+        ]
+      ],
+      "before": [
+        0,
+        0,
+        35.359375,
+        21
+      ],
+      "after": [
+        79.5,
+        63,
+        23.9375,
+        21
+      ],
+      "float": [
+        380,
+        0,
+        120,
+        40
+      ]
+    }
+  ]
+}

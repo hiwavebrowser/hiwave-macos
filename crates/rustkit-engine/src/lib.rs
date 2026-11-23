@@ -515,6 +515,8 @@ mod ua_control_margin_tests;
 mod svg_shape_visual_rect_tests;
 #[cfg(all(test, feature = "headless"))]
 mod inline_mid_line_tests;
+#[cfg(all(test, feature = "headless"))]
+mod inline_mid_line_2_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
 mod emoji_presentation_fallback_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
