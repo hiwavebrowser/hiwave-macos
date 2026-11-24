@@ -1017,12 +1017,32 @@ pub struct FloatExclusion {
 /// boxes). `left` and `width` are the line box's absolute left edge and
 /// width, `line_top` its absolute top, and `pen` how far along it the inline
 /// starts. Lines after the first start at `left`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+///
+/// INLINE-MID-LINE-2: beside floats each line box is its own band
+/// (CSS2 §9.5). `block_x` / `block_y` / `block_width` are the block's content
+/// box and `floats` its float context (relative to that box), so the inline
+/// takes each new line's band; without floats every line is `left`/`width`.
+#[derive(Debug, Clone)]
 pub(crate) struct InlineFlow {
     pub left: f32,
     pub width: f32,
     pub line_top: f32,
     pub pen: f32,
+    pub block_x: f32,
+    pub block_y: f32,
+    pub block_width: f32,
+    pub floats: Option<std::rc::Rc<FloatContext>>,
+}
+
+impl InlineFlow {
+    /// Move to the line box whose top is `line_top`: its band beside the floats.
+    fn reband(&mut self, line_top: f32, line_height: f32) {
+        if let Some(floats) = &self.floats {
+            let (left, width) = floats.line_band(line_top - self.block_y, line_height, self.block_width);
+            self.left = self.block_x + left;
+            self.width = width;
+        }
+    }
 }
 
 /// Float context for tracking float exclusions.
@@ -3226,11 +3246,12 @@ impl LayoutBox {
         // not fit the rest of the line was moved whole to the next line
         // (`<b>Lead</b> <span>long text</span>` one line taller than Chrome),
         // and a run after a wrapped child started every line at the cursor.
-        let flow = self.inline_flow.take();
+        let mut flow = self.inline_flow.take();
         self.inline_flow_end = None;
-        let start_pen = flow.map_or(0.0, |f| self.dimensions.content.x - f.left);
+        let start_pen = flow.as_ref().map_or(0.0, |f| self.dimensions.content.x - f.left);
         let mut pen = start_pen;
-        let mut line_top = flow.map_or(0.0, |f| f.line_top);
+        let mut line_top = flow.as_ref().map_or(0.0, |f| f.line_top);
+        let no_floats = FloatContext::new();
         let mut spanned = 1usize;
         let mut last_lh = 0.0f32;
         let mut first_line_end: Option<f32> = None;
@@ -3240,7 +3261,7 @@ impl LayoutBox {
             let kern = Self::seam_kern(seam.as_ref(), Self::seam_edge(child, false).as_ref());
             cursor_x += kern;
             seam = Self::seam_edge(child, true);
-            if let Some(f) = flow {
+            if let Some(f) = flow.as_mut() {
                 pen += kern;
                 let mut cb = self.dimensions.clone();
                 cb.content.x = f.left + pen;
@@ -3248,11 +3269,15 @@ impl LayoutBox {
                 cb.content.width = available_width;
                 cb.content.height = 0.0;
                 if Self::text_splits_inline(child, pen) && child.text_single_line_width() > f.width - pen + 0.01 {
+                    // The run breaks against the block's lines: its own band
+                    // beside the floats on each (`layout_text_in_flow`).
                     let mut line_cb = cb.clone();
-                    line_cb.content.x = f.left;
-                    line_cb.content.width = f.width;
-                    let (n, last_w) =
-                        child.layout_text_in_flow(&line_cb, line_top, pen, &FloatContext::new(), (0.0, f.width));
+                    line_cb.content.x = f.block_x;
+                    line_cb.content.y = f.block_y;
+                    line_cb.content.width = f.block_width;
+                    let floats = f.floats.as_deref().unwrap_or(&no_floats);
+                    let band = (f.left - f.block_x, f.width);
+                    let (n, last_w) = child.layout_text_in_flow(&line_cb, line_top, pen, floats, band);
                     if n > 1 {
                         let first = child.text_lines.as_ref().and_then(|l| l.first()).map_or(0.0, |l| l.width);
                         first_line_end.get_or_insert(pen + first);
@@ -3260,6 +3285,7 @@ impl LayoutBox {
                         spanned += n - 1;
                         line_top += (n - 1) as f32 * lh;
                         last_lh = lh;
+                        f.reband(line_top, lh);
                         pen = last_w;
                     } else {
                         pen += last_w;
@@ -3271,7 +3297,7 @@ impl LayoutBox {
                     && child.style.display == rustkit_css::Display::Inline
                     && !Self::holds_preserved_newline(child)
                 {
-                    child.inline_flow = Some(InlineFlow { left: f.left, width: f.width, line_top, pen });
+                    child.inline_flow = Some(InlineFlow { line_top, pen, ..f.clone() });
                 }
                 child.layout_with_definite_height(&cb, 0.0);
                 if matches!(child.position, Position::Absolute | Position::Fixed) {
@@ -3284,6 +3310,7 @@ impl LayoutBox {
                         spanned += n - 1;
                         line_top += (n - 1) as f32 * lh;
                         last_lh = lh;
+                        f.reband(line_top, lh);
                         pen = end - f.left;
                     }
                     None => pen += child.dimensions.margin_box().width,
@@ -3313,7 +3340,7 @@ impl LayoutBox {
         // 1. Use explicit CSS width if specified
         // 2. Otherwise use computed width from children
         // 3. Ensure minimum width for padding/border contribution
-        let wrapped_in_flow = flow.filter(|_| spanned > 1);
+        let wrapped_in_flow = flow.as_ref().filter(|_| spanned > 1);
         if let Some(f) = wrapped_in_flow {
             let d = &self.dimensions;
             let right = d.padding.right + d.border.right + d.margin.right;
@@ -6967,8 +6994,8 @@ impl LayoutBox {
         let container_width = self.dimensions.content.width;
         let text_align = self.style.text_align;
         // INLINE-MID-LINE: a non-atomic inline starts mid-line and wraps on
-        // left-aligned, left-to-right lines with no floats beside them. Centred
-        // and right-aligned lines, and lines beside floats, keep moving an
+        // left-aligned, left-to-right lines, beside floats too (INLINE-MID-LINE-2:
+        // each line its own band). Centred and right-aligned lines keep moving an
         // inline that does not fit to the next line for now.
         let inline_flows = matches!(text_align, TextAlign::Left)
             && self.style.direction == rustkit_css::Direction::Ltr;
@@ -7203,7 +7230,6 @@ impl LayoutBox {
                 cb.content.height = 0.0;
                 if inline_flows
                     && container_allows_wrap
-                    && floats.is_empty()
                     && matches!(child.box_type, BoxType::Inline)
                     && child.style.display == rustkit_css::Display::Inline
                     && !Self::holds_preserved_newline(child)
@@ -7213,6 +7239,10 @@ impl LayoutBox {
                         width: line_avail,
                         line_top: self.dimensions.content.y + cursor_y,
                         pen: cursor_x,
+                        block_x: self.dimensions.content.x,
+                        block_y: self.dimensions.content.y,
+                        block_width: container_width,
+                        floats: (!floats.is_empty()).then(|| std::rc::Rc::new(floats.clone())),
                     });
                 }
                 child.layout_with_percent_base(
@@ -8213,8 +8243,8 @@ impl LayoutBox {
         let container_width = self.dimensions.content.width;
         let text_align = self.style.text_align;
         // INLINE-MID-LINE: a non-atomic inline starts mid-line and wraps on
-        // left-aligned, left-to-right lines with no floats beside them. Centred
-        // and right-aligned lines, and lines beside floats, keep moving an
+        // left-aligned, left-to-right lines, beside floats too (INLINE-MID-LINE-2:
+        // each line its own band). Centred and right-aligned lines keep moving an
         // inline that does not fit to the next line for now.
         let inline_flows = matches!(text_align, TextAlign::Left)
             && self.style.direction == rustkit_css::Direction::Ltr;
@@ -8502,7 +8532,6 @@ impl LayoutBox {
                 cb.content.height = 0.0;
                 if inline_flows
                     && container_allows_wrap
-                    && floats.is_empty()
                     && matches!(child.box_type, BoxType::Inline)
                     && child.style.display == rustkit_css::Display::Inline
                     && !Self::holds_preserved_newline(child)
@@ -8512,6 +8541,10 @@ impl LayoutBox {
                         width: line_avail,
                         line_top: self.dimensions.content.y + cursor_y,
                         pen: cursor_x,
+                        block_x: self.dimensions.content.x,
+                        block_y: self.dimensions.content.y,
+                        block_width: container_width,
+                        floats: (!floats.is_empty()).then(|| std::rc::Rc::new(floats.clone())),
                     });
                 }
                 child.layout_with_collapse_in(&cb, margin_context, float_context, definite_height);
