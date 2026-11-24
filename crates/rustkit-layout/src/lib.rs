@@ -2794,7 +2794,12 @@ impl LayoutBox {
                 let content = b.dimensions.content;
                 let first_top = top.unwrap_or(content.y);
                 if f.len() > 1 {
-                    let line_height = content.height / f.len() as f32;
+                    // The lines step by the run's pitch where SET2 gave it one (the strut union,
+                    // taller than the run's own line-height); the last line is only the run's
+                    // own, so the average of the content height undercounts the drop
+                    // (WRAPPED-SPAN-STRUT: 58.07 for Chrome's 59.375). A run that starts mid-line
+                    // drops by its offset below the first fragment too (INLINE-MID-LINE).
+                    let line_height = b.text_line_pitch.unwrap_or(content.height / f.len() as f32);
                     let below = (content.y - first_top).max(0.0);
                     *drop = drop.max(below + (f.len() as f32 - 1.0) * line_height);
                     *reach = reach.max(content.y + content.height);
@@ -3262,7 +3267,10 @@ impl LayoutBox {
                     cursor_x = pen - start_pen;
                     continue;
                 }
-                if matches!(child.box_type, BoxType::Inline) && child.style.display == rustkit_css::Display::Inline {
+                if matches!(child.box_type, BoxType::Inline)
+                    && child.style.display == rustkit_css::Display::Inline
+                    && !Self::holds_preserved_newline(child)
+                {
                     child.inline_flow = Some(InlineFlow { left: f.left, width: f.width, line_top, pen });
                 }
                 child.layout_with_definite_height(&cb, 0.0);
@@ -3619,6 +3627,29 @@ impl LayoutBox {
         match inline.inline_flow_end {
             Some((n, end, lh)) => Some((n, (end - container_left).max(0.0), out.map_or(lh, |o| o.2))),
             None => out,
+        }
+    }
+
+    /// Whether `b` is, or holds among its inline content, a preserved newline (text whose
+    /// `white-space` keeps newlines). INLINE-MID-LINE's in-flow path does not carry a newline
+    /// across an inline's edge (`1 2 3<span>\n4 5\n</span>6 7 8` under pre-wrap lost a line: WPT
+    /// css-text/letter-spacing/letter-spacing-200, batch 124), so an inline that holds one is not
+    /// laid out in flow: if it does not fit the rest of the line it moves to the next line, as
+    /// before INLINE-MID-LINE. Other inlines in the same block still start mid-line. A `<br>` is
+    /// carried.
+    fn holds_preserved_newline(b: &LayoutBox) -> bool {
+        match &b.box_type {
+            BoxType::Text(text) => {
+                matches!(
+                    b.style.white_space,
+                    rustkit_css::WhiteSpace::Pre
+                        | rustkit_css::WhiteSpace::PreWrap
+                        | rustkit_css::WhiteSpace::PreLine
+                        | rustkit_css::WhiteSpace::BreakSpaces
+                ) && text.contains('\n')
+            }
+            BoxType::Inline => b.children.iter().any(Self::holds_preserved_newline),
+            _ => false,
         }
     }
 
@@ -7175,6 +7206,7 @@ impl LayoutBox {
                     && floats.is_empty()
                     && matches!(child.box_type, BoxType::Inline)
                     && child.style.display == rustkit_css::Display::Inline
+                    && !Self::holds_preserved_newline(child)
                 {
                     child.inline_flow = Some(InlineFlow {
                         left: self.dimensions.content.x + line_left,
@@ -7321,6 +7353,18 @@ impl LayoutBox {
                     {
                         // SET2 (see the split run): the strut union per line.
                         let (own, lh, pitch) = wrapped_pitch.unwrap_or(((0.0, 0.0), line_height, line_height));
+                        // WRAPPED-SPAN-STRUT: SET2 steps the lines by the strut union, but each
+                        // line's baseline is also the LARGER ascent below its top, and the span
+                        // was left at its own half-leading. When the strut reaches higher above
+                        // the baseline than the run's box, the run sits that much lower on every
+                        // line (Chrome for Testing 148: a 12.8px span with line-height 1.5 in a
+                        // 16px Segoe UI block sits 17 - 15 = 2 lower; under Arial the two are
+                        // equal). Only an inline that starts its line: one after other content
+                        // shares a baseline the recorded-lines pass seats.
+                        let seat = (strut.0 - own.0).max(0.0);
+                        if wrapped_pitch.is_some() && cursor_x == 0.0 && seat > 0.0 {
+                            crate::flex::translate_subtree(child, 0.0, seat);
+                        }
                         if let Some(start) = line_start_index {
                             lines.push((
                                 start,
@@ -8461,6 +8505,7 @@ impl LayoutBox {
                     && floats.is_empty()
                     && matches!(child.box_type, BoxType::Inline)
                     && child.style.display == rustkit_css::Display::Inline
+                    && !Self::holds_preserved_newline(child)
                 {
                     child.inline_flow = Some(InlineFlow {
                         left: self.dimensions.content.x + line_left,
@@ -8607,6 +8652,18 @@ impl LayoutBox {
                     {
                         // SET2 (see the split run): the strut union per line.
                         let (own, lh, pitch) = wrapped_pitch.unwrap_or(((0.0, 0.0), line_height, line_height));
+                        // WRAPPED-SPAN-STRUT: SET2 steps the lines by the strut union, but each
+                        // line's baseline is also the LARGER ascent below its top, and the span
+                        // was left at its own half-leading. When the strut reaches higher above
+                        // the baseline than the run's box, the run sits that much lower on every
+                        // line (Chrome for Testing 148: a 12.8px span with line-height 1.5 in a
+                        // 16px Segoe UI block sits 17 - 15 = 2 lower; under Arial the two are
+                        // equal). Only an inline that starts its line: one after other content
+                        // shares a baseline the recorded-lines pass seats.
+                        let seat = (strut.0 - own.0).max(0.0);
+                        if wrapped_pitch.is_some() && cursor_x == 0.0 && seat > 0.0 {
+                            crate::flex::translate_subtree(child, 0.0, seat);
+                        }
                         if let Some(start) = line_start_index {
                             lines.push((
                                 start,
