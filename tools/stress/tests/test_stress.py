@@ -12,6 +12,8 @@ import subprocess
 import sys
 import threading
 import urllib.request
+
+import pytest
 from http.server import ThreadingHTTPServer
 
 HERE = pathlib.Path(__file__).resolve().parents[1]
@@ -360,6 +362,7 @@ def test_the_pin_check_does_not_read_a_git_failure_as_clean(monkeypatch, tmp_pat
 
 # ── delta R1 on #1083 ──────────────────────────────────────────────────────
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="needs macOS's sandbox-exec (the run's sandbox is macOS-only)")
 def test_the_sandbox_lets_loopback_through_and_refuses_everything_else(tmp_path):
     import socket
     listener = socket.socket()
