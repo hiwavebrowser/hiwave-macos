@@ -200,6 +200,7 @@ fn padded_fixture() -> Vec<u8> {
 
 /// Every media request carries `Range`.
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "no AVFoundation off macOS: a <video> never fetches")]
 fn media_is_fetched_by_range() {
     let server = serve_media(vec![
         (
@@ -223,6 +224,7 @@ fn media_is_fetched_by_range() {
 /// The metadata of a resource with 8 MB it does not need is read from a few ranges: the
 /// header, and the `moov` atom at the end by a seek. Not the resource.
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "no AVFoundation off macOS: a <video> never fetches")]
 fn the_metadata_fetches_only_what_it_reads() {
     let big = padded_fixture();
     let total = big.len();
@@ -260,6 +262,7 @@ fn the_metadata_fetches_only_what_it_reads() {
 /// A server that ignores `Range` answers with the whole body: past the cap, the fetch is
 /// refused and the element errors with MEDIA_ERR_NETWORK.
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "no AVFoundation off macOS: a <video> never fetches")]
 fn a_whole_body_past_the_cap_is_a_network_error() {
     media::CAP_FOR_TESTS.with(|c| c.set(Some(4096)));
     let server = serve_media(vec![
@@ -290,6 +293,7 @@ fn a_whole_body_past_the_cap_is_a_network_error() {
 
 /// Within the cap, a server that ignores `Range` still works: its 200 is the resource.
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "no AVFoundation off macOS: a <video> never fetches")]
 fn a_server_that_ignores_range_still_loads() {
     let server = serve_media(vec![
         (
@@ -330,6 +334,7 @@ fn wait_for_fetch(engine: &mut Engine, view: EngineViewId, rt: &tokio::runtime::
 
 /// Removing a `<video>` mid-fetch drops its request and its bytes.
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "no AVFoundation off macOS: a <video> never fetches")]
 fn removing_a_video_cancels_its_fetch_and_frees_its_bytes() {
     let server = serve_media(vec![
         (
@@ -363,6 +368,7 @@ fn removing_a_video_cancels_its_fetch_and_frees_its_bytes() {
 
 /// A new `src` drops the old resource's request; the new one loads.
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "no AVFoundation off macOS: a <video> never fetches")]
 fn a_new_src_cancels_the_old_fetch() {
     let server = serve_media(vec![
         (
