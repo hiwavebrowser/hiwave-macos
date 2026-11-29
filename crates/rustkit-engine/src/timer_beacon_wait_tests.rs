@@ -35,8 +35,8 @@ fn site(path: &str, _: &str) -> (u16, &'static str, Vec<(&'static str, &'static 
         // 1 s before the horizon's end; and the 100 ms timer's quick fetch.
         _ => {
             let beacon = match path {
-                "/fetch" => "fetch('/slow', {method: 'POST', body: 'x'}).then(function () { L('slow answered'); }, function () { L('slow failed'); });",
-                "/keepalive" => "fetch('/slow', {method: 'POST', body: 'x', keepalive: true, mode: 'no-cors'}).then(function () { L('slow answered'); }, function () { L('slow failed'); });",
+                "/fetch" => "fetch('/slow', {method: 'POST', body: 'x'}).then(function () { L('slow answered'); }, function (e) { L('slow failed ' + e); });",
+                "/keepalive" => "fetch('/slow', {method: 'POST', body: 'x', keepalive: true, mode: 'no-cors'}).then(function () { L('slow answered'); }, function (e) { L('slow failed ' + e); });",
                 _ => "var x = new XMLHttpRequest(); x.open('POST', '/slow'); x.onload = function () { L('slow answered'); }; x.onerror = function () { L('slow failed'); }; x.send('x');",
             };
             (
@@ -78,4 +78,25 @@ fn a_capture_does_not_wait_out_a_slow_request_a_late_timer_started() {
         }
     }
     assert!(slow.is_empty(), "a timer's slow beacon held the capture: {slow:?}");
+}
+
+/// The request the capture did not wait for goes on as live work: the live
+/// loop that follows a load answers it, once, as it answers its own.
+#[test]
+fn the_request_past_the_horizon_is_answered_by_the_live_loop() {
+    let server = serve(site);
+    let (mut engine, view, rt) = engine();
+    rt.block_on(engine.load_url(view, server.url("/fetch"))).expect("load");
+    let started = Instant::now();
+    let log = loop {
+        rt.block_on(engine.pump_live(view, 16));
+        let log = text(&mut engine, view, "document.getElementById('log').textContent");
+        if log.contains("slow") {
+            break log;
+        }
+        assert!(started.elapsed() < Duration::from_secs(15), "never answered: {log}");
+        std::thread::sleep(Duration::from_millis(30));
+    };
+    assert!(log.contains("slow answered") && !log.contains("slow failed"), "{log}");
+    assert_eq!(server.requests().iter().filter(|(target, _)| target == "/slow").count(), 1);
 }
