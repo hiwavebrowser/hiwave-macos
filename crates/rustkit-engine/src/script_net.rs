@@ -203,6 +203,12 @@ async fn pump_with(
         // does not run. Before this the load waited for every answer up to the network cap
         // (LOAD-WAITS-ON-TIMER-BEACONS: a 4 s timer's beacon to an endpoint answering after 6 s
         // held the capture 6 s; lyft's analytics beacons held its board load ~10 s).
+        // - The real time is counted from this round's start (`taken_at`), not from when the
+        //   page made the request, so one queued earlier gets a little more than `horizon - t`.
+        // - A handed request keeps this pump's `deadline`: the live loop answers it only until
+        //   then, as it would fail one of its own at its timeout.
+        // - Only the timers' requests meet the cut: every lifecycle step's requests are answered
+        //   by its own pump before the horizon (`a_load_handler_request_is_still_waited_for`).
         let taken_at = tokio::time::Instant::now();
         let outcomes = futures::future::join_all(requests.iter().map(|request| {
             let cut = timers
@@ -242,7 +248,10 @@ async fn pump_with(
         for (request, outcome) in requests.iter().zip(outcomes) {
             let Some(outcome) = outcome else {
                 // Past what was left of the horizon: the live loop answers it, if one follows.
-                if bindings.shelve_net_request(request.id) && crate::console_log::enabled() {
+                if !bindings.shelve_net_request(request.id) {
+                    // The bridge no longer holds its callback: the live loop's answer finds none.
+                    debug!(id = request.id, method = %request.method, "handed request not shelved");
+                } else if crate::console_log::enabled() {
                     log_request(&request.method, &request.url, "-", "live (past the horizon)");
                 }
                 continue;

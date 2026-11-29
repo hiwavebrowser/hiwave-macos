@@ -31,6 +31,31 @@ fn site(path: &str, _: &str) -> (u16, &'static str, Vec<(&'static str, &'static 
             std::thread::sleep(Duration::from_millis(300));
             (200, "text/plain", vec![], "ok".into())
         }
+        // A load script's request and the `load` handler's: both answered in
+        // the load, as before, outside the timer horizon.
+        "/script" => (
+            200,
+            "text/html",
+            vec![],
+            r#"<pre id="log"></pre><script>
+function L(m) { document.getElementById('log').textContent += m + '|'; }
+fetch('/slow', {method: 'POST', body: 'x'}).then(function () { L('slow answered'); }, function (e) { L('slow failed ' + e); });
+</script>"#
+                .into(),
+        ),
+        "/onload" => (
+            200,
+            "text/html",
+            vec![],
+            r#"<pre id="log"></pre><script>
+function L(m) { document.getElementById('log').textContent += m + '|'; }
+window.onload = function () {
+  L('load fired');
+  fetch('/slow', {method: 'POST', body: 'x'}).then(function () { L('slow answered'); }, function (e) { L('slow failed ' + e); });
+};
+</script>"#
+                .into(),
+        ),
         // `/fetch`, `/keepalive`, `/xhr`: one slow beacon each, from a timer
         // 1 s before the horizon's end; and the 100 ms timer's quick fetch.
         _ => {
@@ -99,4 +124,34 @@ fn the_request_past_the_horizon_is_answered_by_the_live_loop() {
     };
     assert!(log.contains("slow answered") && !log.contains("slow failed"), "{log}");
     assert_eq!(server.requests().iter().filter(|(target, _)| target == "/slow").count(), 1);
+}
+
+/// A load script's request is answered before the lifecycle events, outside
+/// the timer horizon, and the load still waits for it (up to the network cap).
+#[test]
+fn a_load_script_request_is_still_waited_for() {
+    let server = serve(site);
+    let (mut engine, view, rt) = engine();
+    let started = Instant::now();
+    rt.block_on(engine.load_url(view, server.url("/script"))).expect("load");
+    let took = started.elapsed();
+    let log = text(&mut engine, view, "document.getElementById('log').textContent");
+    assert!(log.contains("slow answered") && !log.contains("slow failed"), "{log}");
+    assert!(took >= Duration::from_millis(SLOW_MS), "answered in {took:?}");
+}
+
+/// The `load` handler's request is answered by its lifecycle step's own pump,
+/// before the timer horizon: in a capture every step's requests are, so only
+/// the timers' requests reach the horizon's cut. The load waits for it.
+#[test]
+fn a_load_handler_request_is_still_waited_for() {
+    let server = serve(site);
+    let (mut engine, view, rt) = engine();
+    let started = Instant::now();
+    rt.block_on(engine.load_url(view, server.url("/onload"))).expect("load");
+    let took = started.elapsed();
+    let log = text(&mut engine, view, "document.getElementById('log').textContent");
+    assert!(log.contains("load fired"), "{log}");
+    assert!(log.contains("slow answered") && !log.contains("slow failed"), "{log}");
+    assert!(took >= Duration::from_millis(SLOW_MS), "answered in {took:?}");
 }
