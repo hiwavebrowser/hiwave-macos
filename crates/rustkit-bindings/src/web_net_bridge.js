@@ -32,7 +32,14 @@
     var create = Object.create, keys = Object.keys, stringify = JSON.stringify, parse = JSON.parse,
         setProto = Object.setPrototypeOf, defineOwn = Object.defineProperty, U8 = Uint8Array,
         text = String, number = Number, TypeErr = TypeError,
-        takeBytes = __rk.takeBytes, base64Encode = __rk.base64Encode;
+        takeBytes = __rk.takeBytes, base64Encode = __rk.base64Encode, floorOf = Math.floor;
+    // The timers' virtual clock (`__rk.now`), read when a request is made: the load's timer
+    // horizon gives a request what is left of it (LOAD-WAITS-ON-TIMER-BEACONS).
+    var clockNow = __rk.now;
+    function clockAt() {
+        var n = typeof clockNow === 'function' ? number(clockNow()) : 0;
+        return n > 0 ? floorOf(n) : 0;
+    }
     // Called on the host object: the realm's `error` event comes first.
     function reportError(e) { __rk.reportError(e); }
     function bare(o) { return setProto(o, null); }
@@ -89,7 +96,8 @@
                 mode: text(desc.mode || 'cors'),
                 credentials: text(desc.credentials || 'same-origin'),
                 redirect: text(desc.redirect || 'follow'),
-                destination: text(desc.destination || 'fetch')
+                destination: text(desc.destination || 'fetch'),
+                at_ms: clockAt()
             });
             // Reading `desc` may have run page script that asked again:
             // the slot is chosen now.
