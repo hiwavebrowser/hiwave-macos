@@ -205,6 +205,14 @@ struct Args {
     #[arg(long)]
     event_log: Option<String>,
 
+    /// FLIGHT-RECORDER: write the engine's event timeline (script turns, timers, requests,
+    /// relayouts, frames, the settle) to this file as JSON Lines, and its counts to the result's
+    /// `flight_summary`. Recording needs HIWAVE_FLIGHT_RECORDER=1 (this flag alone writes an empty
+    /// timeline); `tools/flight/diff.py` compares two. Numbers and fixed names only: no URLs or
+    /// page text.
+    #[arg(long)]
+    flight_log: Option<String>,
+
     /// Add `event_summary` to the result: counts over the Inspector events
     /// (console calls by level, script errors, unsupported APIs by member,
     /// requests by type and outcome, failures by stage).
@@ -357,6 +365,12 @@ struct CaptureResult {
     event_log_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     event_summary: Option<InspectorSummary>,
+    /// FLIGHT-RECORDER: where `--flight-log` wrote the timeline, and its counts by kind (plus
+    /// `dropped`, events a full ring let go). Absent when the recorder did not record.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    flight_log_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    flight_summary: Option<std::collections::BTreeMap<String, u64>>,
     /// `--diagnose` / `--diagnose-at` records, in argument order; `null`
     /// where nothing matched.
     #[serde(skip_serializing_if = "Option::is_none", default)]
@@ -466,6 +480,8 @@ impl CaptureResult {
             captures: None,
             action_results: None,
             event_log_path: None,
+            flight_log_path: None,
+            flight_summary: None,
             event_summary: None,
             diagnostics: None,
             diagnostics_path: None,
@@ -760,11 +776,13 @@ fn settle_stepped(
         // past the budget (the time spent plus the slowest turn so far) is not started.
         if began.elapsed() + Duration::from_millis(stats.max_turn_ms) > budget {
             stats.cut_short = true;
+            rustkit_engine::rustkit_flight::fr_event!(SettleCut, STEPPED_SETTLE_MS - left, budget.as_millis(), "real_budget");
             break;
         }
         let step = STEP_MS.min(left);
         in_flight = turn(&mut stats, step);
         left -= step;
+        rustkit_engine::rustkit_flight::fr_event!(SettleStep, STEPPED_SETTLE_MS - left, in_flight);
     }
     stats.virtual_ms = STEPPED_SETTLE_MS - left;
     stats.wait_ms = waited.as_millis() as u64;
@@ -1004,6 +1022,7 @@ fn run_capture(args: &Args) -> CaptureResult {
     let mut inspector: Option<Arc<Inspector>> = None;
     let mut result = capture(args, sink.as_ref(), &mut inspector);
     result.content_thread = std::thread::current().name() == Some("page");
+    write_flight(args, &mut result);
     if let Some(sink) = sink {
         let records = sink.records();
         if let Some(mut page) = result.page_report.take() {
@@ -1025,6 +1044,32 @@ fn run_capture(args: &Args) -> CaptureResult {
         }
     }
     result
+}
+
+/// FLIGHT-RECORDER: drain the timeline into `--flight-log` and the result's counts. Nothing when
+/// the recorder did not record (compiled out, or HIWAVE_FLIGHT_RECORDER not set).
+fn write_flight(args: &Args, result: &mut CaptureResult) {
+    use rustkit_engine::rustkit_flight;
+    if !rustkit_flight::on() {
+        if args.flight_log.is_some() {
+            warn!("--flight-log: the recorder is off (HIWAVE_FLIGHT_RECORDER=1 records), no timeline");
+        }
+        return;
+    }
+    let dump = rustkit_flight::drain();
+    let mut summary: std::collections::BTreeMap<String, u64> =
+        dump.counts().into_iter().map(|(k, n)| (k.to_string(), n)).collect();
+    let dropped: u64 = dump.dropped.iter().map(|(_, n)| n).sum();
+    if dropped > 0 {
+        summary.insert("dropped".into(), dropped);
+    }
+    if let Some(path) = &args.flight_log {
+        match fs::write(path, dump.to_jsonl()) {
+            Ok(()) => result.flight_log_path = Some(path.clone()),
+            Err(e) => error!("Failed to write the flight log: {:?}", e),
+        }
+    }
+    result.flight_summary = Some(summary);
 }
 
 fn write_event_log(path: &str, records: &[rustkit_engine::InspectorRecord]) -> std::io::Result<()> {
@@ -1222,6 +1267,9 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
                 }
                 let mut stats = settle_stepped(&rt, &mut engine, view_id, budget);
                 stats.fell_back = stats.cut_short && pre_settle.is_some();
+                if stats.fell_back {
+                    rustkit_engine::rustkit_flight::fr_event!(SettleCut, stats.virtual_ms, 0u64, "fell_back");
+                }
                 if !stats.fell_back {
                     // The settle finished its span: the outputs taken after it stand.
                     pre_settle = None;

@@ -26,6 +26,10 @@ pub struct NetRequest {
     pub redirect: String,
     /// `fetch` or `xhr`.
     pub destination: String,
+    /// The timers' virtual clock, in whole ms, when the page made it: where in the load's timer
+    /// horizon a timer's request started (LOAD-WAITS-ON-TIMER-BEACONS). 0 outside the timers.
+    #[serde(default)]
+    pub at_ms: u64,
 }
 
 /// The outcome of one request, as the engine hands it back.
@@ -77,15 +81,23 @@ impl DomBindings {
     pub fn take_net_requests(&self) -> Vec<NetRequest> {
         let taken = self.runtime.borrow_mut().evaluate_host_bookkeeping(
             "return __rk.net ? __rk.net.take() : '[]'");
-        match taken {
+        let requests: Vec<NetRequest> = match taken {
             Ok(JsValue::String(json)) => serde_json::from_str(&json).unwrap_or_default(),
             _ => Vec::new(),
+        };
+        for r in &requests {
+            rustkit_flight::fr_event!(RequestStart, r.id, 0u64, flight_destination(&r.destination));
         }
+        requests
     }
 
     /// Hand a request's outcome to the callback that waits for it. `false`
     /// when nothing waits (the page aborted it, or the bridge is off).
     pub fn deliver_net_response(&self, id: u64, outcome: NetDelivery) -> Result<bool, BindingError> {
+        match &outcome {
+            NetDelivery::Response { status, .. } => rustkit_flight::fr_event!(RequestResponse, id, *status),
+            NetDelivery::Error(_) => rustkit_flight::fr_event!(RequestEnd, id, 0u64, "error"),
+        }
         let payload = match outcome {
             NetDelivery::Response {
                 url,
@@ -180,5 +192,21 @@ impl DomBindings {
             Ok(JsValue::Number(n)) => n as usize,
             _ => 0,
         }
+    }
+}
+
+/// A request's destination as one of a few static names (FLIGHT-RECORDER events carry no page
+/// strings).
+fn flight_destination(destination: &str) -> &'static str {
+    match destination {
+        "fetch" => "fetch",
+        "xhr" => "xhr",
+        "beacon" => "beacon",
+        "script" => "script",
+        "style" => "style",
+        "image" => "image",
+        "document" | "iframe" => "document",
+        "" => "",
+        _ => "other",
     }
 }
