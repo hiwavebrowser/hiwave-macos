@@ -821,6 +821,8 @@ def flight_summary(path):
             ev = json.loads(line)
         except ValueError:
             continue
+        if not isinstance(ev, dict):
+            continue
         if "dropped" in ev:
             dropped += int(ev.get("dropped") or 0)
             continue
@@ -830,6 +832,26 @@ def flight_summary(path):
         threads.add(str(ev.get("thread")))
     return {"events": events, "by_kind": dict(sorted(by_kind.items())), "dropped": dropped,
             "threads": sorted(threads), "path": pathlib.Path(path).name}
+
+
+# What a run's work directory keeps beside its record (`<name>.work/`), and the one file kept
+# whatever the run: a FLIGHT-RECORDER dump exists only when the recorder was switched on, so it is
+# the point of the run (Prometheus R1 on #1521: it was deleted with the work directory).
+KEPT_FILES = ("app.log", "seed.log", "events.jsonl", "trace.json", "flight.jsonl")
+ALWAYS_KEPT = ("flight.jsonl",)
+
+
+def keep_work(work, out, name, keep):
+    """Copy the work directory's files worth keeping to `out/<name>.work/`: all of KEPT_FILES when
+    `keep`, else only ALWAYS_KEPT. Returns the names copied."""
+    kept = []
+    for f in KEPT_FILES:
+        if (work / f).is_file() and (keep or f in ALWAYS_KEPT):
+            dest = out / (name + ".work")
+            dest.mkdir(exist_ok=True)
+            shutil.copy(work / f, dest / f)
+            kept.append(f)
+    return kept
 
 
 def start_headless(binary, url, work, limit_s, extra_env, turn_budget=None, frame_stages=False):
@@ -1347,17 +1369,14 @@ def main():
         run["live_pacing"] = headless_pacing(binary)
         flight = flight_summary(work / "flight.jsonl")
         if flight is not None:
+            # Kept beside the record (keep_work, below), whatever the run.
+            flight["path"] = "%s.work/%s" % (name, flight["path"])
             run["flight"] = flight
     path = out / (name + ".json")
     path.write_text(json.dumps(run, indent=1) + "\n")
     if left:
         print("INVALID: this run was not offline: %s" % json.dumps(left), file=sys.stderr)
-    if args.keep or status != "ok" or args.frame_stages:
-        keep = out / (name + ".work")
-        for f in ("app.log", "seed.log", "events.jsonl", "trace.json"):
-            if (work / f).is_file():
-                keep.mkdir(exist_ok=True)
-                shutil.copy(work / f, keep / f)
+    keep_work(work, out, name, args.keep or status != "ok" or args.frame_stages)
     shutil.rmtree(work, ignore_errors=True)
     print("%s %s %s: %s%s%s score=%s wall=%ss errors=%d engine_errors=%d%s -> %s"
           % (args.suite, args.engine, label, status, "" if run["load_valid"] else " (load %.1f: score not valid)" % load_before[0],
