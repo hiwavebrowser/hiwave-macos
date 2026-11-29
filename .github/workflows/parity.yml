@@ -385,6 +385,14 @@ jobs:
           done
           exit $failed
 
+      - name: Script guards under pytest (the gate's runner)
+        # The Mac gate's scripts stage runs `pytest scripts/tests`, and this lane ran each file with
+        # python3 only: a file can pass one way and fail the other. Batch 147 went red on a module
+        # helper named tests_gz, which pytest collects as a test and python3 never calls. Both runners
+        # here, so CI sees what the gate will (rule 13: tools match). The python3 loop stays for the
+        # files whose script mode does more than their test functions (test_stress_tool.py).
+        run: python3 -m pytest -q -p no:cacheprovider scripts/tests
+
       - name: Background fraction against its numpy reference
         # numpy only as a reference, in its own venv: the guard loop above runs
         # without it, so the scripts' numpy-free paths (realsite_board's and
