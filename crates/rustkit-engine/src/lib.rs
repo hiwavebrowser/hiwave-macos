@@ -359,6 +359,21 @@ mod content_thread;
 /// built-in that recurses in Rust throws a `RangeError` (see `rustkit_js`). Call it first thing
 /// on a thread whose stack size is known.
 pub use rustkit_js::set_thread_native_stack_budget;
+/// FLIGHT-RECORDER: the event recorder, for hosts to switch on and drain (`rustkit_flight::drain`).
+pub use rustkit_flight;
+
+/// FLIGHT-RECORDER: records `kind` (a view's relayout or live turn ending) when dropped, so every
+/// return path ends the span; `b` is the microseconds since `started`. Compiled out, the drop is
+/// empty.
+struct FlightEndOnDrop(rustkit_flight::Kind, u64, std::time::Instant);
+
+impl Drop for FlightEndOnDrop {
+    fn drop(&mut self) {
+        if rustkit_flight::on() {
+            rustkit_flight::record(self.0, self.1, self.2.elapsed().as_micros() as u64, "");
+        }
+    }
+}
 
 /// Where the app stops a live script that is still running: 30 s (Pete,
 /// 2026-11-21, up from the 5 s turn allowance that also stopped scripts; a
@@ -518,6 +533,8 @@ mod attr_write_style_tests;
 mod pseudo_custom_props_var_tests;
 #[cfg(all(test, feature = "headless"))]
 mod keyframes_opacity_tests;
+#[cfg(all(test, feature = "headless"))]
+mod flight_recorder_tests;
 #[cfg(all(test, feature = "headless"))]
 mod float_margin_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -7563,6 +7580,8 @@ impl Engine {
     /// next turn at once. `real_clock`: see [`Self::pump_live_real`]; the
     /// tree's turn is on one clock, so its frames' turns take the same.
     async fn pump_live_on(&mut self, id: EngineViewId, elapsed_ms: u64, real_clock: bool) -> LivePump {
+        rustkit_flight::fr_event!(TurnStart, id.0, elapsed_ms, if real_clock { "real" } else { "live" });
+        let _flight_end = FlightEndOnDrop(rustkit_flight::Kind::TurnEnd, id.0, std::time::Instant::now());
         if one_animation_round() {
             // The tree's late rounds are the frames of their turns' time (CLOCK-AT-PRESENT).
             if let Some(bindings) = self.views.get(&id).and_then(|v| v.doc.bindings.as_ref()) {
@@ -12007,6 +12026,8 @@ impl Engine {
         if causes.is_empty() {
             causes.note(RelayoutCause::Other("unattributed"));
         }
+        rustkit_flight::fr_event!(RelayoutStart, id.0, causes.counts.iter().count(), causes.counts.iter().next().map_or("", |(kind, _)| kind));
+        let _flight_end = FlightEndOnDrop(rustkit_flight::Kind::RelayoutEnd, id.0, started);
         relayout_cause::set_last_build_reused_tree(false);
         relayout_cause::take_stage_ms();
 
@@ -26575,7 +26596,9 @@ impl Engine {
     pub fn render_view(&mut self, id: EngineViewId) -> Result<(), EngineError> {
         let _hold = wgate::hold("render_view");
         self.update_hover_after_layout(id);
-        self.render(id)
+        let rendered = self.render(id);
+        rustkit_flight::fr_event!(FrameCommit, id.0, 0u64, if rendered.is_ok() { "" } else { "failed" });
+        rendered
     }
 
     /// Render all views.

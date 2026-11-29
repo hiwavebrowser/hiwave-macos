@@ -5299,6 +5299,7 @@ dependencies = [
  "rustkit-core",
  "rustkit-css",
  "rustkit-dom",
+ "rustkit-flight",
  "rustkit-js",
  "serde",
  "serde_json",
@@ -5423,6 +5424,7 @@ dependencies = [
  "rustkit-core",
  "rustkit-css",
  "rustkit-dom",
+ "rustkit-flight",
  "rustkit-http",
  "rustkit-image",
  "rustkit-js",
@@ -5442,6 +5444,10 @@ dependencies = [
  "wgpu 24.0.5",
  "windows 0.58.0",
 ]
+
+[[package]]
+name = "rustkit-flight"
+version = "0.1.0"
 
 [[package]]
 name = "rustkit-html"
@@ -5517,6 +5523,7 @@ dependencies = [
  "base64",
  "boa_engine",
  "boa_gc",
+ "rustkit-flight",
  "rustkit-wasm",
  "serde_json",
  "thiserror 1.0.69",

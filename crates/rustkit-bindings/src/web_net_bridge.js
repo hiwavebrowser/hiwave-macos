@@ -17,6 +17,8 @@
     // per-page request budgets live in the policy; this bounds memory.
     // 1024: a page may start a few hundred requests in one turn (JetStream
     // 2.2's preload starts 315); at 64 the rest failed at once.
+    // FLIGHT-RECORDER: present only while the recorder is switched on (6: request ended).
+    var FR = __rk.fr;
     var MAX_QUEUED = 1024;
     // ... and in bytes: request bodies sit in the queue as base64 until the
     // engine takes it, and `take` serialises all of it in one call. 64 MiB
@@ -102,6 +104,7 @@
         // Abort: the callback is dropped (a response that still arrives is
         // ignored) and a request not yet taken never leaves the page.
         cancel: function (id) {
+            if (FR) FR(6, id, 0);
             delete pending[id];
             for (var i = 0; i < queued; i++) {
                 if (queue[i].id === id) {

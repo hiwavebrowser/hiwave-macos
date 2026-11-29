@@ -27,9 +27,9 @@ pub const RING_CAPACITY: usize = 64 * 1024;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u16)]
 pub enum Kind {
-    /// A script turn began (`a`: turn id).
+    /// A live turn began (`a`: view, `b`: ms of time it was given; `detail`: "live" or "real").
     TurnStart,
-    /// A script turn ended (`a`: turn id, `b`: microseconds it took).
+    /// A live turn ended (`a`: view, `b`: microseconds it took).
     TurnEnd,
     /// A timer was set (`a`: timer id, `b`: delay ms).
     TimerScheduled,
@@ -39,21 +39,22 @@ pub enum Kind {
     RequestStart,
     /// A response arrived (`a`: request id, `b`: status).
     RequestResponse,
-    /// A request was aborted or failed (`a`: request id; `detail`: why).
+    /// A request was aborted or failed (`a`: request id; `detail`: "error", or "script" for a
+    /// page's abort).
     RequestEnd,
-    /// A relayout began (`detail`: its cause).
+    /// A relayout began (`a`: view, `b`: how many causes; `detail`: the first cause).
     RelayoutStart,
-    /// A relayout ended (`a`: microseconds).
+    /// A relayout ended (`a`: view, `b`: microseconds).
     RelayoutEnd,
     /// A frame was painted (`a`: display-list items).
     Paint,
-    /// A frame was committed (`a`: frame number).
+    /// A view's frame was rendered (`a`: view; `detail`: "failed" when it was not).
     FrameCommit,
     /// A settle step ran (`a`: virtual ms reached).
     SettleStep,
     /// The settle was cut short (`a`: virtual ms reached; `detail`: "fell_back" when it did).
     SettleCut,
-    /// A budget stopped something (`a`: what it had used, `b`: the budget; `detail`: which).
+    /// A budget stopped a script (`detail`: which limit).
     BudgetStop,
     /// A path gave up or swallowed a failure instead of reporting it (`detail`: why).
     GaveUp,
@@ -62,6 +63,31 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// Every kind, in declaration order: `ALL[k as usize] == k`. Script-side events name a kind by
+    /// its index here (`__rk.fr`).
+    pub const ALL: [Kind; 16] = [
+        Kind::TurnStart,
+        Kind::TurnEnd,
+        Kind::TimerScheduled,
+        Kind::TimerFired,
+        Kind::RequestStart,
+        Kind::RequestResponse,
+        Kind::RequestEnd,
+        Kind::RelayoutStart,
+        Kind::RelayoutEnd,
+        Kind::Paint,
+        Kind::FrameCommit,
+        Kind::SettleStep,
+        Kind::SettleCut,
+        Kind::BudgetStop,
+        Kind::GaveUp,
+        Kind::Mark,
+    ];
+
+    pub fn from_index(index: u16) -> Option<Kind> {
+        Self::ALL.get(index as usize).copied()
+    }
+
     pub const fn name(self) -> &'static str {
         match self {
             Kind::TurnStart => "turn_start",
@@ -153,10 +179,18 @@ mod imp {
     thread_local! {
         static RING: RefCell<Option<Arc<Mutex<Ring>>>> = const { RefCell::new(None) };
         static VIRTUAL_US: Cell<i64> = const { Cell::new(-1) };
+        static THIS_THREAD: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub fn set_enabled_on_this_thread(on: bool) {
+        THIS_THREAD.with(|t| t.set(on));
     }
 
     #[inline]
     pub fn on() -> bool {
+        if THIS_THREAD.with(Cell::get) {
+            return true;
+        }
         match SWITCH.load(Ordering::Relaxed) {
             2 => true,
             1 => false,
@@ -308,6 +342,15 @@ pub fn on() -> bool {
 pub fn set_enabled(on: bool) {
     #[cfg(feature = "enabled")]
     imp::set_enabled(on);
+    #[cfg(not(feature = "enabled"))]
+    let _ = on;
+}
+
+/// Record on the calling thread only, whatever the process-wide switch says: a test in a binary
+/// shared with other tests records its own events without switching theirs on.
+pub fn set_enabled_on_this_thread(on: bool) {
+    #[cfg(feature = "enabled")]
+    imp::set_enabled_on_this_thread(on);
     #[cfg(not(feature = "enabled"))]
     let _ = on;
 }

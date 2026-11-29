@@ -628,6 +628,10 @@ const PAGE_LIFECYCLE_JS: &str = r#"
     // before page script can replace `Date.now`.
     var realNow = Date.now;
     var SHARED = __rk.shared;
+    // FLIGHT-RECORDER: the recorder's script-side hook, present only while it is switched on
+    // (kinds by index into rustkit_flight::Kind::ALL: 2 timer scheduled, 3 timer fired; 65535
+    // records nothing and only moves the recorder's copy of the page clock).
+    var FR = __rk.fr;
     var Q = SHARED.timerQueue;
     // The tree's first document makes the record; its time origin is the
     // page clock's zero.
@@ -636,6 +640,9 @@ const PAGE_LIFECYCLE_JS: &str = r#"
         Q = SHARED.timerQueue = objCreate(null);
         Q.now = 0; Q.nextId = 1; Q.timers = objCreate(null); Q.count = 0;
         Q.pumps = objCreate(null); Q.pumpCount = 0;
+        // A new page clock starts at 0: the recorder's copy too, or the first events of a page
+        // loaded after another carried the last page's time.
+        if (FR) FR(65535, 0, 0, 0);
         // The page clock's state (below), one for the tree as the timers'
         // clock is: every slot is made here, on a record that inherits
         // from nothing.
@@ -895,6 +902,7 @@ const PAGE_LIFECYCLE_JS: &str = r#"
         // The document that set it, and that document's own way to run it.
         timer.win = win; timer.run = call;
         timers[Q.count++] = timer;
+        if (FR && !frame) FR(2, id, delay, Q.now);
         return id;
     }
     function clearTimer(id) {
@@ -1063,7 +1071,7 @@ const PAGE_LIFECYCLE_JS: &str = r#"
             else removeAt(best);
             ran++;
             if (timer.frame) { Q.frameDue = timer.due; runFrame(timer); }
-            else { Q.taskFrom = Q.nextId; timer.run(timer); }
+            else { if (FR) FR(3, timer.id, 0, Q.now); Q.taskFrom = Q.nextId; timer.run(timer); }
         }
         return ran;
     }
@@ -1215,9 +1223,11 @@ const PAGE_LIFECYCLE_JS: &str = r#"
         var ran = runTimers(target, max, true, until);
         if (ran >= max) {
             if (Q.now < target) Q.now = target;
+            if (FR) FR(65535, 0, 0, Q.now);
             return ran;
         }
         if (Q.now < target) Q.now = target;
+        if (FR) FR(65535, 0, 0, Q.now);
         return frameRound(ran, max);
     };
     // Like `__rk.advanceTimers`, but stop between callbacks once
@@ -1266,6 +1276,7 @@ const PAGE_LIFECYCLE_JS: &str = r#"
             }
         } finally { Q.liveAt = -1; }
         if (Q.now < target) Q.now = target;
+        if (FR) FR(65535, 0, 0, Q.now);
         if (ran >= max) return yielded ? -ran : ran;
         ran = frameRound(ran, max);
         return yielded ? -ran : ran;

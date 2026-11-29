@@ -84,3 +84,31 @@ fn compiled_out_evaluates_nothing() {
     assert!(!COMPILED_IN && !on());
     assert!(drain().events.is_empty());
 }
+
+#[test]
+fn kinds_round_trip_through_their_index() {
+    for (i, k) in Kind::ALL.iter().enumerate() {
+        assert_eq!(*k as usize, i);
+        assert_eq!(Kind::from_index(i as u16), Some(*k));
+    }
+    assert_eq!(Kind::from_index(Kind::ALL.len() as u16), None);
+}
+
+#[cfg(feature = "enabled")]
+#[test]
+fn a_thread_can_record_while_the_process_switch_is_off() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    set_enabled(false);
+    let other = std::thread::Builder::new()
+        .name("flight-other".into())
+        .spawn(|| fr_event!(Mark, 1))
+        .unwrap();
+    other.join().unwrap();
+    set_enabled_on_this_thread(true);
+    fr_event!(Mark, 2);
+    set_enabled_on_this_thread(false);
+    let dump = drain();
+    assert_eq!(mine(&dump).iter().map(|e| e.a).collect::<Vec<_>>(), [2]);
+    assert!(!dump.events.iter().any(|(t, _)| t == "flight-other"), "the other thread recorded");
+    set_enabled(true);
+}
