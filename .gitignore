@@ -40,8 +40,9 @@ nul
 .ai/logs/
 .ai/*
 
-# Tools (ignore all except parity_oracle, real_window, element_diff, inspector, latency, stress, media_fixtures and replay)
+# Tools (ignore all except seat, parity_oracle, real_window, element_diff, inspector, latency, stress, media_fixtures, replay and site_ab)
 tools/*
+!tools/seat/
 !tools/parity_oracle/
 !tools/real_window/
 !tools/element_diff/
