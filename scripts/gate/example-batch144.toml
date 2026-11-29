@@ -1,0 +1,60 @@
+# Batch 144 written as a gate-tool config (the example; real configs live in the store's batches/).
+number = 144
+previous = 143
+base = "7816c9c38d6b442884d6b94f1bfaa1f31ca6a16d"
+base_tree = "496830056727bca99c0d205c6b22a1f9ff85630d"
+worktree = "~/Repos/.worktrees/ag-batch67"
+gate0_warnings = 42
+renderer_warnings = 4
+test_build_warnings = 123
+
+[floors]
+engine = 3014
+bindings = 801
+layout = 1010
+js = 284
+net = 113
+
+[[member]]
+pr = 1514
+head = "89730353c65742aff9961c92372007a5e1dcba75"
+tier = "full"
+movers = "toward-chrome"
+
+  [[member.test]]
+  cargo = "-p rustkit-engine --features headless --lib timer_beacon_wait_tests"
+  names = ["a_capture_does_not_wait_out_a_slow_request_a_late_timer_started",
+           "the_request_past_the_horizon_is_answered_by_the_live_loop",
+           "a_load_script_request_is_still_waited_for",
+           "a_load_handler_request_is_still_waited_for"]
+  passed = 4
+
+  [[member.test]]
+  cargo = "-p rustkit-engine --features headless --lib script_net"
+
+  [[member.test]]
+  cargo = "-p rustkit-bindings net_bridge"
+
+[[member]]
+pr = 1515
+head = "c827c71c551bf6e89d9fcca544b52e276295d7b9"
+tier = "full"
+movers = "none"
+build = ["rustkit-flight"]
+
+  [[member.test]]
+  cargo = "-p rustkit-engine --features headless --lib flight_recorder_tests"
+  names = ["two_runs_record_their_timers_in_order_and_part_where_the_order_was_planted"]
+  passed = 1
+
+  [[member.test]]
+  cargo = "-p rustkit-flight --features enabled"
+  names = ["a_full_ring_drops_the_oldest_and_counts_them", "compiled_in_says_so"]
+
+  [[member.test]]
+  cargo = "-p rustkit-flight"
+  names = ["compiled_out_evaluates_nothing"]
+
+  [[member.pytest]]
+  file = "scripts/tests/test_flight_diff.py"
+  names = ["test_the_planted_timer_swap_is_the_first_divergence"]
