@@ -958,6 +958,10 @@ mod text_control_select_tests;
 #[cfg(all(test, feature = "headless"))]
 mod leaving_input_tests;
 #[cfg(all(test, feature = "headless"))]
+mod letter_spacing_break_tests;
+#[cfg(all(test, feature = "headless"))]
+mod letter_spacing_edges_tests;
+#[cfg(all(test, feature = "headless"))]
 mod live_timer_slice_tests;
 #[cfg(all(test, feature = "headless"))]
 mod clock_chain_live_tests;
@@ -989,6 +993,8 @@ mod record_elapsed_tests;
 mod script_nav_image_wait_tests;
 #[cfg(all(test, feature = "headless"))]
 mod post_onload_requests_tests;
+#[cfg(all(test, feature = "headless"))]
+mod pre_wrap_newline_before_inline_tests;
 #[cfg(all(test, feature = "headless"))]
 mod pre_wrap_newline_inline_end_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -50144,8 +50150,9 @@ pub(crate) fn splices_for_test() -> (usize, String) {
     (SPLICES.with(std::cell::Cell::get), LAST_SPLICE_MISS.with(|m| m.borrow().clone()))
 }
 
-/// Children this thread's restyle builds have skipped and recorded so far (tests).
-#[cfg(test)]
+/// Children this thread's restyle builds have skipped and recorded so far (tests). Its only
+/// reader is `box_splice_style_tests`, a headless module.
+#[cfg(all(test, feature = "headless"))]
 pub(crate) fn skipped_siblings_for_test() -> usize {
     SKIPPED_SIBLINGS.with(std::cell::Cell::get)
 }

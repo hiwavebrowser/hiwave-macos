@@ -1,14 +1,13 @@
-//! INLINE-MID-LINE (#1422) + PRE-WRAP-NEWLINE-AT-INLINE-END (#1497): portable pins for the
-//! mid-line refuse and the preserved-newline break at an inline's end.
+//! PRE-WRAP-NEWLINE-AT-INLINE-END (#1497) + PRE-WRAP-NEWLINE-BEFORE-INLINE (#1503): portable
+//! pins for `inline_ends_with_preserved_newline`.
 //!
-//! The engine companions (`inline_mid_line_tests`, `pre_wrap_newline_inline_end_tests`) are
-//! `feature = "headless"` only, so default Linux `--lib` never exercised `holds_spaced_text` /
-//! `stays_out_of_flow` / `inline_ends_with_preserved_newline`. After PRE-WRAP-NEWLINE-AT-INLINE-END,
-//! a preserved newline no longer refuses mid-line (`stays_out_of_flow`); the line loops close via
-//! `inline_ends_with_preserved_newline` instead.
+//! The engine companions (`pre_wrap_newline_inline_end_tests`, `pre_wrap_newline_before_inline_tests`)
+//! are `feature = "headless"` only, so default Linux `--lib` never exercises the helper. Batch 141
+//! (#1491) put letter-/word-spacing on the in-flow path and dropped `holds_spaced_text` /
+//! `stays_out_of_flow`; those refuse pins are gone with them.
 
 use super::*;
-use rustkit_css::{Display, Length, WhiteSpace};
+use rustkit_css::{Display, WhiteSpace};
 
 fn text_run(text: &str) -> LayoutBox {
     LayoutBox::new(BoxType::Text(text.into()), ComputedStyle::new())
@@ -29,46 +28,9 @@ fn pre_wrap_text(text: &str) -> LayoutBox {
 }
 
 #[test]
-fn letter_or_word_spacing_marks_text_and_its_inline_parent() {
-    let mut spaced = text_run("456");
-    spaced.style.letter_spacing = Length::Em(1.0);
-    assert!(LayoutBox::holds_spaced_text(&spaced));
-    assert!(LayoutBox::stays_out_of_flow(&spaced));
-
-    let span = inline_holding(spaced);
-    assert!(
-        LayoutBox::holds_spaced_text(&span),
-        "a nested text run's spacing must refuse the parent inline"
-    );
-    assert!(LayoutBox::stays_out_of_flow(&span));
-
-    let mut worded = text_run("a b");
-    worded.style.word_spacing = Length::Px(4.0);
-    assert!(LayoutBox::holds_spaced_text(&worded));
-
-    let plain = text_run("456");
-    assert!(
-        !LayoutBox::holds_spaced_text(&plain),
-        "Auto / zero spacing must stay on the in-flow path"
-    );
-    assert!(!LayoutBox::stays_out_of_flow(&plain));
-
-    let mut zeroed = text_run("456");
-    zeroed.style.letter_spacing = Length::Px(0.0);
-    zeroed.style.word_spacing = Length::Auto;
-    assert!(!LayoutBox::holds_spaced_text(&zeroed));
-}
-
-#[test]
-fn a_preserved_newline_flows_mid_line_and_breaks_at_the_inline_end() {
-    // PRE-WRAP-NEWLINE-AT-INLINE-END: holding a newline is no longer a mid-line refuse; the break
-    // is carried when the inline's content ends with one.
+fn a_preserved_newline_breaks_at_the_inline_end() {
     let mid = pre_wrap_text("a\nb");
     let span_mid = inline_holding(mid);
-    assert!(
-        !LayoutBox::stays_out_of_flow(&span_mid),
-        "a preserved newline must take the in-flow mid-line path"
-    );
     assert!(
         !LayoutBox::inline_ends_with_preserved_newline(&span_mid),
         "a mid-run newline does not end the line by itself"
@@ -76,7 +38,6 @@ fn a_preserved_newline_flows_mid_line_and_breaks_at_the_inline_end() {
 
     let ending = pre_wrap_text("4 5\n");
     let span_end = inline_holding(ending);
-    assert!(!LayoutBox::stays_out_of_flow(&span_end));
     assert!(
         LayoutBox::inline_ends_with_preserved_newline(&span_end),
         "`1 2 3<span>\\n4 5\\n</span>6 7 8` must close after the span"
@@ -86,6 +47,23 @@ fn a_preserved_newline_flows_mid_line_and_breaks_at_the_inline_end() {
     assert!(
         LayoutBox::inline_ends_with_preserved_newline(&nested),
         "the ending newline is found at any inline depth"
+    );
+}
+
+#[test]
+fn a_bare_text_run_ending_in_a_preserved_newline_breaks_the_line() {
+    // PRE-WRAP-NEWLINE-BEFORE-INLINE (#1503): in-flow text is in the gate, so
+    // `1 2\n<span>4</span>6 7 8` under pre-wrap is 12 / 4678.
+    let bare = pre_wrap_text("a\n");
+    assert!(
+        LayoutBox::inline_ends_with_preserved_newline(&bare),
+        "a bare text run that ends with a preserved newline must end the line"
+    );
+
+    let mid = pre_wrap_text("a\nb");
+    assert!(
+        !LayoutBox::inline_ends_with_preserved_newline(&mid),
+        "a mid-run newline on bare text still does not end the line alone"
     );
 }
 
@@ -110,11 +88,10 @@ fn inline_ends_with_preserved_newline_refuses_collapsed_and_out_of_flow() {
     fixed.position = Position::Fixed;
     assert!(!LayoutBox::inline_ends_with_preserved_newline(&fixed));
 
-    // Bare text is not an inline box: develop's gate is Inline-only (PRE-WRAP-NEWLINE-BEFORE-INLINE
-    // on open #1503 / batch 139 widens this to in-flow text; leave that to its own pin after land).
-    let bare = pre_wrap_text("a\n");
+    let mut abs_text = pre_wrap_text("a\n");
+    abs_text.position = Position::Absolute;
     assert!(
-        !LayoutBox::inline_ends_with_preserved_newline(&bare),
-        "a bare text run is not an inline end-break on develop"
+        !LayoutBox::inline_ends_with_preserved_newline(&abs_text),
+        "absolute bare text is not in the flow break path"
     );
 }
