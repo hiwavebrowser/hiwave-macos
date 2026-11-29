@@ -11,6 +11,7 @@ script-guards job runs every scripts/tests/test_*.py; nothing in CI runs tools/s
 import importlib.util
 import json
 import pathlib
+import shutil
 import sys
 import tempfile
 import unittest
@@ -20,7 +21,8 @@ RUN = ROOT / "tools" / "stress" / "run.py"
 
 
 def load_run():
-    sys.path.insert(0, str(RUN.parent))
+    if str(RUN.parent) not in sys.path:
+        sys.path.insert(0, str(RUN.parent))
     spec = importlib.util.spec_from_file_location("stress_run", RUN)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -31,6 +33,7 @@ class FlightLog(unittest.TestCase):
     def setUp(self):
         self.run = load_run()
         self.work = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.work, True)
 
     def argv(self, flight):
         return self.run.headless_argv("parity-capture", "http://127.0.0.1:1/", self.work, 10, None, flight=flight)
@@ -61,6 +64,27 @@ class FlightLog(unittest.TestCase):
         self.assertEqual(summary["dropped"], 7)
         self.assertEqual(summary["threads"], ["page", "worker"])
         self.assertEqual(summary["path"], "flight.jsonl")
+
+    def test_a_line_that_is_not_an_event_is_skipped(self):
+        (self.work / "flight.jsonl").write_text('3\n[1, 2]\n{"seq": 0, "thread": "page", "kind": "mark"}\n')
+        self.assertEqual(self.run.flight_summary(self.work / "flight.jsonl")["by_kind"], {"mark": 1})
+
+    def test_the_dump_outlives_the_work_directory(self):
+        # Prometheus R1 HOLD: the dump was written into the work directory, which the run
+        # deletes, and the files it kept did not include it, even with --keep.
+        out = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, out, True)
+        for f in ("app.log", "events.jsonl", "flight.jsonl"):
+            (self.work / f).write_text(f)
+        self.assertEqual(self.run.keep_work(self.work, out, "run1", keep=False), ["flight.jsonl"])
+        self.assertEqual((out / "run1.work" / "flight.jsonl").read_text(), "flight.jsonl")
+        self.assertFalse((out / "run1.work" / "app.log").exists())
+        kept = self.run.keep_work(self.work, out, "run2", keep=True)
+        self.assertEqual(kept, ["app.log", "events.jsonl", "flight.jsonl"])
+        # With no dump and no --keep, nothing is kept (as before).
+        (self.work / "flight.jsonl").unlink()
+        self.assertEqual(self.run.keep_work(self.work, out, "run3", keep=False), [])
+        self.assertFalse((out / "run3.work").exists())
 
     def test_no_dump_is_no_summary(self):
         self.assertIsNone(self.run.flight_summary(self.work / "flight.jsonl"))
