@@ -124,16 +124,47 @@ def gh_pr(n: int) -> dict:
     return {"head": d["headRefOid"], "labels": [l["name"] for l in d["labels"]], "base": d["baseRefName"]}
 
 
+def conflicted_paths(merge_tree_out: str) -> list[str]:
+    """The conflicted paths from `git merge-tree --write-tree` output (its `<mode> <oid> <stage>\t<path>` lines)."""
+    paths = []
+    for l in merge_tree_out.split("\n\n", 1)[0].splitlines()[1:]:
+        if "\t" in l and (p := l.split("\t", 1)[1]) not in paths:
+            paths.append(p)
+    return paths
+
+
+def resolved_tree(wt: Path, tree: str, resolve: dict) -> str:
+    """`tree` (merge-tree's, with conflict markers) with each resolved path's blob replaced by its file's content."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        env = {**os.environ, "GIT_INDEX_FILE": str(Path(d) / "index")}
+        g = lambda *a: subprocess.run(["git", "-C", str(wt), *a], capture_output=True, text=True, env=env, check=True).stdout.strip()
+        g("read-tree", tree)
+        for path, src in resolve.items():
+            mode = (g("ls-files", "-s", "--", path).split() or ["100644"])[0]
+            g("update-index", "--cacheinfo", "%s,%s,%s" % (mode, g("hash-object", "-w", str(src)), path))
+        return g("write-tree")
+
+
 def plan_trees(wt: Path, base: str, members) -> list[tuple[int, str | None, str]]:
-    """The merge-tree dry run: [(pr, tree or None on conflict, detail)] in member order."""
+    """The merge-tree dry run: [(pr, tree or None on conflict, detail)] in member order. A member whose
+    config `resolve`s exactly the conflicted paths gets the tree with those files' resolved content."""
     out, cur = [], base
     for m in members:
         r = subprocess.run(["git", "-C", str(wt), "merge-tree", "--write-tree", cur, m.head], capture_output=True, text=True)
         tree = r.stdout.split("\n", 1)[0].strip()
-        if r.returncode:
+        resolve = getattr(m, "resolve", {}) or {}
+        if r.returncode and resolve and sorted(conflicted_paths(r.stdout)) == sorted(resolve) and all(Path(v).is_file() for v in resolve.values()):
+            tree = resolved_tree(wt, tree, resolve)
+            out.append((m.pr, tree, "resolved %s" % sorted(resolve)))
+        elif r.returncode:
             out.append((m.pr, None, r.stdout.strip()[:400]))
             break
-        out.append((m.pr, tree, "clean"))
+        elif resolve:
+            out.append((m.pr, None, "config resolves %s but the merge is clean" % sorted(resolve)))
+            break
+        else:
+            out.append((m.pr, tree, "clean"))
         cur = subprocess.run(["git", "-C", str(wt), "commit-tree", tree, "-p", cur, "-p", m.head, "-m", "dry"],
                              capture_output=True, text=True).stdout.strip()
     return out
@@ -174,9 +205,18 @@ def stage_merge(ctx) -> bool:
             return False
         r = subprocess.run(["git", "-C", str(ctx.wt), "merge", "--no-ff", "--no-edit", "-m",
                             "batch%d: merge #%d (%s)" % (b.number, m.pr, m.short), m.head], capture_output=True, text=True)
+        if r.returncode and m.resolve:
+            unmerged = git(ctx, "diff", "--name-only", "--diff-filter=U").splitlines()
+            if sorted(unmerged) == sorted(m.resolve):
+                for path, src in m.resolve.items():
+                    shutil.copyfile(src, ctx.wt / path)
+                    git(ctx, "add", "--", path)  # only the resolved paths, never add -A
+                git(ctx, "commit", "--no-edit", "-q")
+                ctx.note("#%d conflicts in %s resolved from the config's files" % (m.pr, sorted(m.resolve)))
+                r = subprocess.CompletedProcess(r.args, 0, r.stdout, r.stderr)
         if r.returncode:
             subprocess.run(["git", "-C", str(ctx.wt), "merge", "--abort"])
-            ctx.log("STOP: #%d conflicts (no resolver in the gate tool; resolve in the batch by hand): %s" % (m.pr, r.stdout[-300:]))
+            ctx.log("STOP: #%d conflicts not covered by its `resolve` (a resolution goes in the config): %s" % (m.pr, r.stdout[-300:]))
             return False
         tree, want = git(ctx, "rev-parse", "HEAD^{tree}"), plan["trees"][str(m.pr)]
         ctx.log("merge #%d -> %s tree %s (dry run %s)" % (m.pr, git(ctx, "rev-parse", "--short", "HEAD"), tree[:8], want[:8]))
@@ -616,7 +656,7 @@ def preflight(ctx, prune_older_than_s: float = 6 * 3600) -> list[str]:
             probs.append("dry run: #%d conflicts: %s" % (bad[0][0], bad[0][2][:300]))
         else:
             (ctx.dir / "plan.json").write_text(json.dumps({"trees": {str(p): t for p, t, _ in plan}}, indent=1))
-            ctx.note("dry run clean: %s" % " / ".join("#%d %s" % (p, t[:8]) for p, t, _ in plan))
+            ctx.note("dry run clean: %s" % " / ".join("#%d %s%s" % (p, t[:8], "" if d == "clean" else " (%s)" % d) for p, t, d in plan))
     if not ctx.offline:
         for m in b.members:
             try:

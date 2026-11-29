@@ -26,6 +26,8 @@ HARs) is resolved from the fixed store (store.py), never copied per batch.
     movers = "toward-chrome" # or "none": a capture moved by this member stops the gate
     build = ["rustkit-engine"]   # extra `cargo test --no-run -p` after this merge
     same_bin = false         # true for a test-only / tooling member: its capture bin must equal the one before it
+      [member.resolve]       # optional: a conflict with the merge so far, resolved by hand once: path -> file
+      ".gitignore" = "batch145-resolve/gitignore"   # (relative to this config); every conflicted path must be listed
       [[member.test]]
       cargo = "-p rustkit-engine --features headless --lib timer_beacon_wait_tests"
       names = ["a_load_script_request_is_still_waited_for"]
@@ -76,6 +78,7 @@ class Member:
     tests: list[CargoTest] = field(default_factory=list)
     pytests: list[PyTest] = field(default_factory=list)
     same_bin: bool = False   # test-only / tooling member: its capture bin must be byte-identical to the one before it
+    resolve: dict[str, Path] = field(default_factory=dict)   # conflicted path -> file holding its resolved content
 
     @property
     def short(self) -> str:
@@ -156,7 +159,10 @@ def parse(text: str, path: Path | None = None) -> Batch:
             raise ConfigError("%s: movers must be none or toward-chrome" % where)
         tests = [CargoTest(t["cargo"], list(t.get("names", [])), t.get("passed")) for t in m.get("test", [])]
         pytests = [PyTest(t["file"], list(t.get("names", []))) for t in m.get("pytest", [])]
-        members.append(Member(pr, head, tier, movers, list(m.get("build", [])), tests, pytests, bool(m.get("same_bin", False))))
+        base_dir = path.parent if path else Path.cwd()
+        resolve = {k: base_dir / os.path.expanduser(v) for k, v in m.get("resolve", {}).items()}
+        members.append(Member(pr, head, tier, movers, list(m.get("build", [])), tests, pytests, bool(m.get("same_bin", False)),
+                              resolve))
     if not members:
         raise ConfigError("batch: no [[member]]")
     floors = {k: int(v) for k, v in d.get("floors", {}).items()}

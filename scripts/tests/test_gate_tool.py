@@ -255,6 +255,16 @@ class DryRun(unittest.TestCase):
             plan = stages.plan_trees(r, base, [M(1, heads[0]), M(3, heads[2])])
             self.assertEqual(plan[-1][0], 3)
             self.assertIsNone(plan[-1][1])
+            # the same conflict, resolved by a file the config names: the tree carries that content
+            fix = r / "resolved.txt"
+            fix.write_text("1\n2\nXZ\n")
+            m3 = config.Member(3, heads[2], resolve={"f.txt": fix})
+            plan = stages.plan_trees(r, base, [M(1, heads[0]), m3])
+            self.assertEqual(plan[-1][2], "resolved ['f.txt']")
+            self.assertEqual(git(r, "cat-file", "-p", plan[-1][1] + ":f.txt"), "1\n2\nXZ")
+            # a resolve on a clean merge is refused
+            plan = stages.plan_trees(r, base, [config.Member(1, heads[0], resolve={"f.txt": fix})])
+            self.assertIsNone(plan[-1][1])
 
 
 class KnownFailures(unittest.TestCase):
