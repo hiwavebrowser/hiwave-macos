@@ -519,6 +519,10 @@ struct ScriptStats {
     /// unit the script budget is charged in (CAPTURE-SCRIPT-BUDGET).
     #[serde(default)]
     work_units: u64,
+    /// Elements laid out by the layouts the load's scripts forced, charged with `work_units` at
+    /// `script_budget_layout_units_per_element` each (CAPTURE-SCRIPT-BUDGET).
+    #[serde(default)]
+    forced_layout_elements: u64,
 }
 
 /// What the live loop did after the load (`--live-ms`).
@@ -1232,10 +1236,12 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
         }
         let load_began = Instant::now();
         let units_before = rustkit_engine::js_work_units();
+        let elements_before = rustkit_engine::forced_layout_elements();
         if let Err(e) = rt.block_on(engine.load_url(view_id, url)) {
             return result.failed("error", format!("Failed to load URL: {:?}", e));
         }
         let load_units = rustkit_engine::js_work_units().wrapping_sub(units_before);
+        let load_elements = rustkit_engine::forced_layout_elements().wrapping_sub(elements_before);
         // The engine shows a server's error page as the page, which is what
         // the app's user should see. A capture is of the site, not of its
         // error page: it fails as it did when the engine refused the
@@ -1300,7 +1306,11 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
             }
         }
         if let Some(log) = engine.script_log(view_id) {
-            result.script_stats = Some(ScriptStats { work_units: load_units, ..script_stats(log) });
+            result.script_stats = Some(ScriptStats {
+                work_units: load_units,
+                forced_layout_elements: load_elements,
+                ..script_stats(log)
+            });
             if let Some(ref path) = args.dump_scripts {
                 if let Err(e) = fs::write(path, script_log_json(log).to_string()) {
                     error!("Failed to write script log: {:?}", e);
@@ -2071,6 +2081,7 @@ fn script_stats(log: &[ScriptRecord]) -> ScriptStats {
         bytes: 0,
         elapsed_ms: 0,
         work_units: 0,
+        forced_layout_elements: 0,
     };
     for record in log {
         match record.outcome {
@@ -3886,11 +3897,12 @@ Connection: close
     /// CAPTURE-SCRIPT-BUDGET: whether a page's later scripts run must not depend on how fast the
     /// machine is. Walmart (2026-11-26, offline HAR): its scripts took 3.7 s on an idle machine, so
     /// its header scripts ran, and 5.3 to 11 s with the memo off or every core busy, so they were
-    /// over the 5 s budget and its frame changed. Here both pages run the same script, 40 style
-    /// writes each followed by a layout read, then a second script. On `/heavy` each layout is of
-    /// 1,500 paragraphs, so the first script takes far longer in real time while running the same
-    /// JavaScript, as a slower or busier machine takes longer for the same page. The second script
-    /// runs on both.
+    /// over the 5 s budget and its frame changed. Here both pages run the same script, 40 regular
+    /// expression tests, then a second script. On `/heavy` each test backtracks through millions of
+    /// steps (`^(a+)+b` on a run of `a`s), so the first script takes far longer in real time for the
+    /// same units of work (the regular expression engine runs no interrupt check, so a test is one
+    /// unit however long it runs), as a slower or busier machine takes longer for the same page. The second script runs on both. (The layouts a script forces are
+    /// counted work, by the elements they lay out, so they cannot stand in for a slow machine.)
     #[test]
     fn whether_a_later_script_runs_does_not_depend_on_how_long_the_earlier_one_took() {
         use std::io::{BufRead, BufReader};
@@ -3910,10 +3922,9 @@ Connection: close
                             break;
                         }
                     }
-                    let paragraphs = if line.contains("/heavy") { 1_500 } else { 1 };
+                    let run = "a".repeat(if line.contains("/heavy") { 22 } else { 1 });
                     let body = format!(
-                        "<html><body>{}<script>var w = 0; for (var i = 0; i < 40; i++) {{ document.body.style.width = (600 + i % 2) + 'px'; w += document.body.offsetWidth; }}</script><script>document.title = 'second script ran';</script></body></html>",
-                        "<p>some words in a paragraph</p>".repeat(paragraphs)
+                        "<html><body><p>alive</p><script>var w = 0; for (var i = 0; i < 40; i++) {{ if (/^(a+)+b/.test('{run}')) w++; }}</script><script>document.title = 'second script ran';</script></body></html>"
                     );
                     let _ = write!(
                         stream,

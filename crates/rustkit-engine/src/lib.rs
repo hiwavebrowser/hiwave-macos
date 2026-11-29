@@ -2214,6 +2214,14 @@ pub struct EngineConfig {
     /// app's: wall-clock time. Ignored with `interrupt_scripts_at_budget`, whose watchdog stops a
     /// script on real time. A live turn's budget stays wall-clock time.
     pub script_budget_unit_ns: Option<u64>,
+    /// With `script_budget_unit_ns`: the units of work charged for each element a layout forced by
+    /// script lays out (a geometry read after a write in the same execution, which builds the
+    /// document's styles and boxes before the script goes on). The units of JavaScript do not see
+    /// that work; on a layout-heavy page it is most of the script's time (squarespace's offline
+    /// replay, 2026-11-29: with layout uncounted its timers ran on to 405 callbacks and 35 relayouts,
+    /// where real time had stopped them at 256 and 9). A count, not a time, so a fixed replay stops
+    /// at the same place on every run. 0 leaves layout uncounted.
+    pub script_budget_layout_units_per_element: u64,
     /// With `script_budget_unit_ns`: the real time the load's scripts may still take, so a page whose
     /// time goes to work the units do not count (layout, native built-ins) still ends its load. The
     /// load's timers count too: on github's live page (2026-11-27) they ran 10 s of mostly native
@@ -2340,6 +2348,7 @@ impl Default for EngineConfig {
             virtual_load_frames: false,
             script_budget_ms: 5_000,
             script_budget_unit_ns: None,
+            script_budget_layout_units_per_element: SCRIPT_LAYOUT_UNITS_PER_ELEMENT,
             script_budget_wall_backstop_ms: 10_000,
             timer_horizon_ms: 5_000,
             script_loop_iteration_limit: 1_000_000_000,
@@ -3129,6 +3138,9 @@ struct ScriptJs {
     /// With `unit_ns`: real time the executions have taken, and the backstop it may reach.
     wall_spent_us: std::cell::Cell<u64>,
     wall_limit_us: std::cell::Cell<u64>,
+    /// With `unit_ns`: units charged per element a forced layout lays out
+    /// (`EngineConfig::script_budget_layout_units_per_element`).
+    layout_units: std::cell::Cell<u64>,
 }
 
 thread_local! {
@@ -3145,7 +3157,23 @@ thread_local! {
         unit_ns: std::cell::Cell::new(0),
         wall_spent_us: std::cell::Cell::new(0),
         wall_limit_us: std::cell::Cell::new(0),
+        layout_units: std::cell::Cell::new(0),
     }};
+    /// Elements laid out by layouts script forced on this thread so far (wrapping; take the
+    /// difference of two readings): what `ScriptJs::layout_units` charges.
+    static FORCED_LAYOUT_ELEMENTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The default of `EngineConfig::script_budget_layout_units_per_element`: 160, 80 us an element
+/// at parity-capture's 0.5 us a unit. Chosen on squarespace's offline replay with a pinned clock
+/// (Windows, 2026-11-29): at 160 its load stops where the wall-clock budget stopped it (256 timer
+/// callbacks and 9 relayouts, as `develop`); at 0, 10 and 40 it runs on (406, 392, 358 callbacks).
+pub const SCRIPT_LAYOUT_UNITS_PER_ELEMENT: u64 = 160;
+
+/// Elements laid out by layouts script forced on the calling thread so far (wrapping; take the
+/// difference of two readings), charged with the units of JavaScript (CAPTURE-SCRIPT-BUDGET).
+pub fn forced_layout_elements() -> u64 {
+    FORCED_LAYOUT_ELEMENTS.with(std::cell::Cell::get)
 }
 
 /// Charges JavaScript against `limit` until dropped. One load or one live
@@ -3170,6 +3198,7 @@ fn install_script_js(limit: std::time::Duration, stop: Option<std::time::Duratio
         js.unit_ns.set(0);
         js.wall_spent_us.set(0);
         js.wall_limit_us.set(0);
+        js.layout_units.set(0);
     });
     script_net::clear_parked_deliveries();
     ScriptJsInstall
@@ -3192,6 +3221,7 @@ fn charge_load_script_js_in_work(config: &EngineConfig) {
     SCRIPT_JS.with(|js| {
         js.unit_ns.set(unit_ns);
         js.wall_limit_us.set(config.script_budget_wall_backstop_ms.saturating_mul(1000).max(1));
+        js.layout_units.set(config.script_budget_layout_units_per_element);
     });
 }
 
@@ -3201,6 +3231,7 @@ impl Drop for ScriptJsInstall {
             js.limit_us.set(0);
             js.stop_us.set(0);
             js.unit_ns.set(0);
+            js.layout_units.set(0);
         });
     }
 }
@@ -3249,6 +3280,7 @@ fn with_script_js<R>(bindings: &DomBindings, body: impl FnOnce() -> R) -> (R, bo
     });
     let started = std::time::Instant::now();
     let units_before = rustkit_js::work_units();
+    let elements_before = forced_layout_elements();
     // A spent budget stops JavaScript; it never takes the watchdog away.
     // A lifecycle step (`DOMContentLoaded`, `load`, the load's timers) and
     // a module supplied late still run once the budget is gone, and a
@@ -3295,7 +3327,12 @@ fn with_script_js<R>(bindings: &DomBindings, body: impl FnOnce() -> R) -> (R, bo
             // time kept for the backstop; otherwise in real time.
             let unit_ns = js.unit_ns.get();
             let charged = if unit_ns > 0 {
-                let units = rustkit_js::work_units().wrapping_sub(units_before);
+                // The layouts the execution forced count with its JavaScript, by the elements
+                // they laid out.
+                let laid = forced_layout_elements().wrapping_sub(elements_before);
+                let units = rustkit_js::work_units()
+                    .wrapping_sub(units_before)
+                    .saturating_add(laid.saturating_mul(js.layout_units.get()));
                 js.wall_spent_us.set(js.wall_spent_us.get().saturating_add(elapsed_us));
                 units.saturating_mul(unit_ns) / 1000
             } else {
@@ -28209,6 +28246,8 @@ impl Engine {
             };
             let (build_sum, layout_sum) = lay.forced_stage_ms.get();
             lay.forced_stage_ms.set((build_sum + cost.build_ms, layout_sum + cost.layout_ms));
+            // CAPTURE-SCRIPT-BUDGET: the script that forced this build is charged for it.
+            FORCED_LAYOUT_ELEMENTS.with(|e| e.set(e.get().wrapping_add(u64::from(cost.elements))));
             forced_read_probe(id, &lay, &document, &writes.probe, &why, &cost);
             debug!(?id, ms = cost.took_ms, "Forced layout");
             // The geometry is built on the first read that needs it, as
