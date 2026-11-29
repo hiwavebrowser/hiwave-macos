@@ -44,14 +44,14 @@ head = "%s"
 """ % (SHA_A, SHA_B, extra, SHA_A))
 
 
-def tests_gz(names):
+def _tests_gz(names):
     return base64.b64encode(gzip.compress("\n".join(sorted(names)).encode())).decode()
 
 
 def verdict(tree=TREE, status="GREEN", engine_tests=("a::one", "a::two", "b::three"), passed=3, new=()):
     return {"type": "linux-verdict", "from": "talos", "batch": "batch-9", "candidate": SHA_B, "candidate_tree": tree,
             "status": status, "suites": {"engine": {"passed": passed, "failed": 1, "new": list(new)}},
-            "engine_tests_gz_b64": tests_gz(engine_tests)}
+            "engine_tests_gz_b64": _tests_gz(engine_tests)}
 
 
 def post(streams, writer, data, seq):
