@@ -1028,6 +1028,8 @@ mod document_title_tests;
 #[cfg(all(test, feature = "headless"))]
 mod template_in_head_tests;
 #[cfg(all(test, feature = "headless"))]
+mod timer_beacon_wait_tests;
+#[cfg(all(test, feature = "headless"))]
 mod dispatch_event_argument_tests;
 #[cfg(all(test, feature = "headless"))]
 mod submit_toggle_trusted_tests;
