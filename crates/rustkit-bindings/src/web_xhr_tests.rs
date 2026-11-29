@@ -381,3 +381,52 @@ fn open_after_a_finished_request_starts_over() {
     ok(&b, r2.id, 201, &[], b"two");
     assert_eq!(ev(&b, "x.status + ':' + x.responseText"), "201:two");
 }
+
+/// XHR-BLOB-URL: a blob URL is answered from the blob store, never from the network, as fetch
+/// answers it (web_fetch.js). JetStream hands every WebAssembly workload its binary as a blob URL
+/// read by XHR; the request went to the network and failed (status 0), so all five stalled.
+/// Expected values: Chrome for Testing 148.0.7778.216 (the same five requests, in order).
+#[test]
+fn a_blob_url_is_read_from_the_store_as_chrome_reads_it() {
+    let b = bindings();
+    b.evaluate(
+        "var out = []; \
+         function go(name, method, url, rt, done) { \
+           var x = new XMLHttpRequest(), evs = []; \
+           x.open(method, url, true); if (rt) x.responseType = rt; \
+           ['loadstart','progress','load','error','abort','loadend'].forEach(function (t) { x.addEventListener(t, function () { \
+             evs.push(t); \
+             if (t === 'loadend') { \
+               out.push(name + ' | ev=' + evs.join(',') + ' rs=' + x.readyState + ' status=' + x.status + ' st=' + JSON.stringify(x.statusText) \
+                 + ' url=' + (x.responseURL === urlNoFrag ? 'BLOB' : JSON.stringify(x.responseURL)) \
+                 + ' hdrs=' + JSON.stringify(x.getAllResponseHeaders()) + ' ct=' + x.getResponseHeader('content-type') \
+                 + ' body=' + (x.responseType === 'arraybuffer' ? (x.response ? 'ab' + x.response.byteLength : 'null') : JSON.stringify(x.responseText))); \
+               done(); } }); }); \
+           x.send(method === 'POST' ? 'body' : null); } \
+         var u = URL.createObjectURL(new Blob(['hello blob'], { type: 'text/x-probe' })); var urlNoFrag = u; \
+         var u2 = URL.createObjectURL(new Blob(['gone'])); URL.revokeObjectURL(u2); \
+         var steps = [ \
+           function (n) { go('GET text', 'GET', u, '', n); }, \
+           function (n) { go('GET arraybuffer', 'GET', u, 'arraybuffer', n); }, \
+           function (n) { go('GET with fragment', 'GET', u + '#frag', '', n); }, \
+           function (n) { go('POST', 'POST', u, '', n); }, \
+           function (n) { go('GET revoked', 'GET', u2, '', n); } ]; \
+         (function next(i) { if (i < steps.length) steps[i](function () { next(i + 1); }); })(0);",
+    )
+    .unwrap();
+    // Nothing reaches the network.
+    assert!(b.take_net_requests().is_empty(), "a blob URL went to the network");
+    let ok = "ev=loadstart,progress,load,loadend rs=4 status=200 st=\"OK\" url=BLOB \
+              hdrs=\"content-length: 10\\r\\ncontent-type: text/x-probe\\r\\n\" ct=text/x-probe";
+    assert_eq!(
+        ev(&b, "out.join('\\n')"),
+        [
+            format!("GET text | {ok} body=\"hello blob\""),
+            format!("GET arraybuffer | {ok} body=ab10"),
+            format!("GET with fragment | {ok} body=\"hello blob\""),
+            "POST | ev=error,loadend rs=4 status=0 st=\"\" url=\"\" hdrs=\"\" ct=null body=\"\"".to_string(),
+            "GET revoked | ev=loadstart,error,loadend rs=4 status=0 st=\"\" url=\"\" hdrs=\"\" ct=null body=\"\"".to_string(),
+        ]
+        .join("\n")
+    );
+}
