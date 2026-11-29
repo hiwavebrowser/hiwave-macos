@@ -493,6 +493,9 @@ fn on_host_stack(depth: usize, histogram: &str, frames: &str) {
 }
 
 fn on_interrupt(site: &'static str, message: &'static str, limit: &'static str) {
+    // FLIGHT-RECORDER: a budget stopped a script (which limit, in `detail`), whether or not this
+    // log is on.
+    rustkit_flight::fr_event!(BudgetStop, 0u64, 0u64, limit);
     if !enabled() {
         return;
     }

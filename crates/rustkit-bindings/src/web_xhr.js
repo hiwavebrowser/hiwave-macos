@@ -355,6 +355,15 @@
             throw domError("Failed to execute 'send' on 'XMLHttpRequest': The object's state must be OPENED.", 'InvalidStateError');
         }
         if (s.method === 'GET' || s.method === 'HEAD') body = null;
+        var blobUrl = /^blob:/i.test(s.url);
+        if (blobUrl && s.method !== 'GET') {
+            // A blob URL answers GET only (Fetch "scheme fetch"): anything else is a network error,
+            // which Chrome 148 reports as error and loadend with no loadstart before them.
+            s.sendFlag = true;
+            var failing = ++s.token;
+            Promise.resolve().then(function () { if (s.token === failing) finish(x, s, 'error', false); });
+            return;
+        }
         var encoded = encodeBody(body);
         s.sendFlag = true;
         var token = ++s.token;
@@ -370,6 +379,17 @@
         }
         Promise.resolve(encoded).then(function (enc) {
             if (s.token !== token) return; // aborted or reopened meanwhile
+            if (blobUrl) {
+                // XHR-BLOB-URL: answered from the blob store, never from the network, as fetch
+                // answers it; a URL nothing stands behind (revoked, another origin's) is a network
+                // error. s.url has no fragment, so neither has responseURL.
+                var blob = blobBehind(s.url);
+                if (!blob) { finish(x, s, 'error', hasBody); return; }
+                var bh = [['content-length', String(blob.bytes.length)]];
+                if (blob.type) bh.push(['content-type', blob.type]);
+                deliver(x, s, { status: 200, status_text: 'OK', url: s.url, headers: bh, bytes: blob.bytes }, hasBody);
+                return;
+            }
             var headers = s.headers.map(function (h) { return [h[0], h[1]]; });
             if (enc && enc.type && !hasHeader(s, 'content-type')) headers.push(['Content-Type', enc.type]);
             var id = net.request({

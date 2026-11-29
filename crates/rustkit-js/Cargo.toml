@@ -7,6 +7,8 @@ authors = ["HiWave Team"]
 license = "AGPL-3.0-or-later"
 
 [features]
+# FLIGHT-RECORDER: compile the event recorder in (rustkit-flight).
+flight-recorder = ["rustkit-flight/enabled"]
 default = ["boa"]
 # Use Boa (pure Rust, lightweight, good for development)
 boa = ["boa_engine", "rustkit-wasm"]
@@ -15,6 +17,7 @@ script-phase-tracing = ["boa"]
 # v8 = ["v8"]
 
 [dependencies]
+rustkit-flight = { path = "../rustkit-flight" }
 # Pure Rust JS engine (default)
 boa_engine = { version = "0.22", optional = true }
 # WebAssembly (WASM W1): the wasmi side, behind the same feature as Boa.
@@ -39,6 +42,7 @@ tracing = "0.1"
 tokio = { version = "1.42", features = ["sync", "time"] }
 
 [dev-dependencies]
+rustkit-flight = { path = "../rustkit-flight", features = ["enabled"] }
 # Only to force a collection in tests/gc_weak_cycle.rs.
 boa_gc = "0.22"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

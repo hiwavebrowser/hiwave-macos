@@ -7,6 +7,8 @@ authors = ["HiWave Team"]
 license = "AGPL-3.0-or-later"
 
 [features]
+# FLIGHT-RECORDER: compile the event recorder in (rustkit-flight).
+flight-recorder = ["rustkit-js/flight-recorder", "rustkit-flight/enabled"]
 profile-bundle = ["rustkit-js/script-phase-tracing"]
 
 [[example]]
@@ -14,6 +16,7 @@ name = "profile_bundle"
 required-features = ["profile-bundle"]
 
 [dependencies]
+rustkit-flight = { path = "../rustkit-flight" }
 # Core crates
 rustkit-common = { path = "../rustkit-common" }
 rustkit-dom = { path = "../rustkit-dom" }
@@ -41,5 +44,6 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 
 [dev-dependencies]
+rustkit-flight = { path = "../rustkit-flight", features = ["enabled"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
