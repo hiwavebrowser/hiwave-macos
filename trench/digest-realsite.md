@@ -5694,3 +5694,43 @@ TOP20 29/60   loads 15  readable 8  looks-right 6   (scorable 29/60)
 SCORABLE 35/72 on 24 sites
 trench/realsite/runs/20261129T0934Z-quiet-dev41354704
 ```
+
+## 2026-11-29 13:19 — daily QUIET board (quiet), develop 507753ce
+
+**29/60 (loads 16, readable 7, looks-right 6; scorable 29/60) · full list 35/78 (loads 19, readable 9, looks-right 7; scorable 35/72)** (load at start: { 3.24 4.40 4.24 })
+
+```
+google     PASS fail  78.1% PASS   1.1% (cc   0.8%)  2/3  
+youtube    PASS PASS  86.4% PASS   0.9% (cc   0.0%)  3/3  
+facebook   PASS PASS  91.3% PASS  11.0% (cc   7.4%)  3/3  
+instagram  fail fail   0.0% fail    -   (cc   8.1%)  0/3  blank frame (1.11% non-background)
+wikipedia  PASS fail  29.4% unst  41.2% (cc  42.1%)  1/3  
+lyft       PASS fail  58.1% PASS  13.3% (cc   0.0%)  2/3  
+reddit     fail fail   0.0% unst    -   (cc  22.2%)  0/3  blank frame (1.30% non-background)
+x          PASS PASS 100.0% fail  17.0% (cc   0.0%)  2/3  
+linkedin   PASS fail   0.0% unst  16.6% (cc  25.0%)  1/3  
+yahoo      PASS fail  49.6% unst   4.5% (cc  94.2%)  1/3  
+bing       PASS fail  14.0% fail  68.3% (cc   8.3%)  1/3  
+walmart    PASS fail  35.1% unst  92.2% (cc  80.7%)  1/3  
+microsoft  fail fail   0.0% fail    -   (cc   0.2%)  0/3  blank frame (0.87% non-background)
+apple      PASS PASS 100.0% fail  19.9% (cc   0.0%)  2/3  
+netflix    PASS PASS 100.0% PASS   9.4% (cc   0.0%)  3/3  
+github     PASS fail  43.8% PASS  13.3% (cc   0.1%)  2/3  
+shopify    PASS PASS  84.4% unst  82.3% (cc  62.1%)  2/3  
+squarespace PASS PASS  90.5% fail  82.7% (cc   8.0%)  2/3  
+cnn        fail fail   0.0% fail    -   (cc   0.0%)  0/3  capture exceeded 30000 ms
+weather    PASS fail  63.9% fail  22.2% (cc  12.4%)  1/3  
+chrono24   fail fail   0.0% fail    -   (cc   0.1%)  0/3  blocked:cloudflare (HTTP 403) — Failed to load URL: Navigati
+cargurus   PASS fail  49.1% fail  36.2% (cc   3.5%)  1/3  
+autotrader PASS PASS  81.8% fail  54.9% (cc  11.5%)  2/3  
+cars       fail fail   0.0% fail    -   (cc   0.0%)  0/3  blocked:cloudflare (HTTP 403) — Failed to load URL: Navigati
+bringatrailer fail fail   0.0% unst    -   (cc  17.2%)  0/3  capture exceeded 30000 ms
+simonwillison PASS PASS 100.0% PASS  10.9% (cc   0.0%)  3/3  
+------------------------------------------------------------------------------
+POINTS 35/78   loads 19  readable 9  looks-right 7   unstable: wikipedia, reddit, linkedin, yahoo, walmart, shopify, bringatrailer   oracle failed: none
+BLOCKED chrono24 (cloudflare/403), cars (cloudflare/403)
+ORACLE BLOCKED none
+TOP20 29/60   loads 16  readable 7  looks-right 6   (scorable 29/60)
+SCORABLE 35/72 on 24 sites
+trench/realsite/runs/20261129T1802Z-quiet-dev507753ce
+```
