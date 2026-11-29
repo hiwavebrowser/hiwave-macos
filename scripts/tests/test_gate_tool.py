@@ -107,6 +107,23 @@ class Readers(unittest.TestCase):
         self.assertTrue(parse.pytest_named_ok(t, "test_one"))
         self.assertFalse(parse.pytest_named_ok(t, "test_two"))
         self.assertEqual(parse.pytest_summary(t), (5, 1))
+        # -q prints the summary without the ===== rule (the scripts stage runs -q)
+        self.assertEqual(parse.pytest_summary("....\n670 passed, 13 skipped, 9 warnings in 58.04s\n"), (670, 0))
+        self.assertEqual(parse.pytest_summary("F.\n1 failed, 60 passed in 23.75s\n"), (60, 1))
+        self.assertEqual(parse.pytest_summary("test_x.py::test_y passed in setup in 2s\n"), (0, 0))
+
+    def test_the_scripts_floor_reads_the_pytest_summary(self):
+        class Ctx:
+            def __init__(self, logs, floors):
+                self.batch, self.logs, self.notes = cfg(), logs, []
+                self.batch.floors = floors
+            def logtext(self, name):
+                return self.logs.get(name, "")
+            def note(self, msg):
+                self.notes.append(msg)
+        logs = {"pscripts": "..\n===== 678 passed, 3 skipped in 40.1s =====", "net": "test result: ok. 113 passed; 0 failed; 0 ignored"}
+        self.assertTrue(stages.stage_counts(Ctx(logs, {"scripts": 678, "net": 113})))
+        self.assertFalse(stages.stage_counts(Ctx(logs, {"scripts": 679})))
 
     def test_an_ab_mover_needs_both_arms_stable_and_all_four_pairs_apart(self):
         t = ("netflix      within A 0.00%  within B 0.00%  across 0.31% 0.31% 0.31% 0.31%  failed: 0\n"
@@ -241,6 +258,16 @@ class DryRun(unittest.TestCase):
             self.assertTrue(all(len(p[1]) == 40 for p in plan))
             plan = stages.plan_trees(r, base, [M(1, heads[0]), M(3, heads[2])])
             self.assertEqual(plan[-1][0], 3)
+            self.assertIsNone(plan[-1][1])
+            # the same conflict, resolved by a file the config names: the tree carries that content
+            fix = r / "resolved.txt"
+            fix.write_text("1\n2\nXZ\n")
+            m3 = config.Member(3, heads[2], resolve={"f.txt": fix})
+            plan = stages.plan_trees(r, base, [M(1, heads[0]), m3])
+            self.assertEqual(plan[-1][2], "resolved ['f.txt']")
+            self.assertEqual(git(r, "cat-file", "-p", plan[-1][1] + ":f.txt"), "1\n2\nXZ")
+            # a resolve on a clean merge is refused
+            plan = stages.plan_trees(r, base, [config.Member(1, heads[0], resolve={"f.txt": fix})])
             self.assertIsNone(plan[-1][1])
 
 

@@ -76,6 +76,8 @@ def cmd_run(args, store):
     ctx = make_ctx(args, store)
     b = ctx.batch
     ctx.log("GATE START batch %d tier %s config %s" % (b.number, b.tier, b.digest))
+    # resuming at a stage after merge (--from X, or a plain rerun with merge done): HEAD is the candidate
+    ctx.resume_after_merge = args.from_stage != "merge" and "merge" in ctx.state().get("done", [])
     probs = stages.preflight(ctx)
     if probs:
         for p in probs:
