@@ -9,9 +9,19 @@
 //! committed to this repository.
 //!
 //! ```text
-//! cargo test -p rustkit-js --release --test jetstream_wasm -- --ignored --nocapture
+//! HIWAVE_WEBASSEMBLY=1 cargo test -p rustkit-js --test jetstream_wasm -- --ignored --nocapture
 //! JETSTREAM_WASM_ONLY=richards cargo test ...        # one test
 //! ```
+//!
+//! Each test runs on its own thread with a 64 MiB stack and, as every real script thread does
+//! (the app, parity-capture, the engine's content thread), half of it as Boa's native-stack
+//! budget. WASM-HASHSET-TSF: without that call a runtime gets Boa's 1 MiB, and HashSet and tsf,
+//! which recurse deeper than the other three, threw `RangeError: Maximum call stack size
+//! exceeded` from `main`; emscripten reported it to the silenced `printErr` and `abort`, so the
+//! harness saw only "no result".
+//!
+//! What JetStream's silenced `abort`/`quit`/`print` were told is always recorded (up to 40
+//! lines) and printed with a failure, so a failing run names its cause.
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -19,6 +29,9 @@ use std::time::Instant;
 use rustkit_js::JsRuntime;
 
 const TESTS: [&str; 5] = ["HashSet", "tsf", "quicksort", "gcc-loops", "richards"];
+
+/// The stack of the thread each test runs on, like the engine's script thread.
+const STACK: usize = 64 * 1024 * 1024;
 
 /// JetStream 2.2's `WasmBenchmark.prerunCode`, with `top.currentResolve`
 /// recording the result instead of resolving the driver's promise.
@@ -67,13 +80,12 @@ fn run(name: &str) -> Result<(f64, f64, u128), String> {
         .map_err(|e| format!("web_legacy.js: {e}"))?;
     rt.evaluate_script(&legacy).map_err(|e| format!("web_legacy: {e:?}"))?;
     rt.evaluate_script(PRERUN).map_err(|e| format!("prerun: {e:?}"))?;
-    // Diagnosis: what JetStream's silenced abort/quit/print were told (kept
-    // separately; the prerun itself is JetStream's, unchanged).
-    if std::env::var_os("JETSTREAM_WASM_LOG").is_some() {
-        rt.evaluate_script("globalThis.__jsLog = []; var __log = (k) => (...a) => { if (__jsLog.length < 40) __jsLog.push(k + ':' + a.join(' ')); }; \
-            abort = quit = __log('abort'); globalObject.print = globalObject.printErr = __log('print'); Module.print = __log('Mprint'); Module.printErr = __log('Merr');")
-            .map_err(|e| format!("log: {e:?}"))?;
-    }
+    // Diagnosis: what JetStream's silenced abort/quit/print were told, recorded
+    // instead of dropped (the prerun itself is JetStream's, unchanged), so a
+    // failure says why.
+    rt.evaluate_script("globalThis.__jsLog = []; var __log = (k) => (...a) => { if (__jsLog.length < 40) __jsLog.push(k + ':' + a.join(' ')); }; \
+        abort = quit = __log('abort'); globalObject.print = globalObject.printErr = __log('print'); Module.print = __log('Mprint'); Module.printErr = __log('Merr');")
+        .map_err(|e| format!("log: {e:?}"))?;
     let bytes: Vec<String> = wasm.iter().map(u8::to_string).collect();
     rt.evaluate_script(&format!("Module.wasmBinary = new Uint8Array([{}]).buffer;", bytes.join(",")))
         .map_err(|e| format!("binary: {e:?}"))?;
@@ -108,8 +120,11 @@ fn jetstream_wasm_tests_run_to_their_result() {
         // Each on its own big-stack thread, like the engine's script thread.
         let n = name.to_string();
         let result = std::thread::Builder::new()
-            .stack_size(64 * 1024 * 1024)
-            .spawn(move || run(&n))
+            .stack_size(STACK)
+            .spawn(move || {
+                rustkit_js::set_thread_native_stack_budget(Some(STACK / 2));
+                run(&n)
+            })
             .expect("thread")
             .join()
             .unwrap_or_else(|_| Err("panicked".into()));
