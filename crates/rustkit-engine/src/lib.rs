@@ -46159,6 +46159,38 @@ row.forEach(function () { row.forEach(function () { spun++; document.getElementB
         assert_eq!(run(1, 60_000, 1), vec![ScriptOutcome::Ran, ScriptOutcome::OverBudget]);
     }
 
+    // CAPTURE-SCRIPT-BUDGET (#1495, Atlas 2026-11-29): charged in units of work, the layouts a
+    // script forces count too, as a count of the elements each forced build laid out, so a script
+    // whose time goes to layout (squarespace's timers) is stopped by that work and not run on.
+    #[test]
+    fn a_budget_charged_in_units_of_work_counts_the_layouts_a_script_forces() {
+        let cells = "<div>cell</div>".repeat(400);
+        let page = format!(
+            "<html><body>{cells}<p id='p'>alive</p><script>var h = 0; var p = document.getElementById('p');
+for (var i = 0; i < 20; i++) {{ p.style.width = (100 + i) + 'px'; h += p.offsetWidth; }}</script>
+<script>var after = true;</script></body></html>"
+        );
+        let port = serve(vec![("/", "text/html", page)]);
+        let run = |budget_ms: u64| {
+            let config = EngineConfig {
+                script_budget_ms: budget_ms,
+                script_budget_unit_ns: Some(1_000),
+                script_budget_wall_backstop_ms: 60_000,
+                ..EngineConfig::default()
+            };
+            let (engine, view, _) = load_timed(config, port);
+            let forced = engine.relayout_stats(view).map_or(0, |s| s.forced_layouts);
+            (engine.script_log(view).unwrap().iter().map(|r| r.outcome.clone()).collect::<Vec<_>>(), forced)
+        };
+        // The script's own JavaScript is a few hundred units (a call or back-edge each): well inside
+        // 5 ms at 1 us a unit. Its 20 forced layouts of some 400 elements are not.
+        let (outcomes, forced) = run(5);
+        assert!(forced >= 10, "the first script forces its layouts: {forced}");
+        assert_eq!(outcomes, vec![ScriptOutcome::Ran, ScriptOutcome::OverBudget]);
+        // With room for the layouts, both run.
+        assert_eq!(run(60_000).0, vec![ScriptOutcome::Ran, ScriptOutcome::Ran]);
+    }
+
     #[test]
     fn runaway_promise_microtask_hits_iteration_limit_and_allows_subsequent_scripts() {
         let page = r#"<html><head>
