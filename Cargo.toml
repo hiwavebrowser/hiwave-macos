@@ -14,6 +14,7 @@ members = [
     "trench/devtools/tools/css_census",
     "crates/hiwave-mcp",
     "crates/rustkit-common",
+    "crates/rustkit-flight",
     "crates/rustkit-core",
     "crates/rustkit-viewhost",
     "crates/rustkit-compositor",

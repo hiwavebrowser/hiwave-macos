@@ -3124,6 +3124,16 @@ fn default_content_thread_on() {
     }
 }
 
+// FLIGHT-RECORDER: the shipped (release) app never has the event recorder compiled in. Only
+// parity-capture, stress and bench builds turn it on; a workspace-wide release build that builds
+// parity-capture beside the app would unify the feature into the app, so build the app on its own
+// (`cargo build -p hiwave-app --release`, as the gate does).
+#[cfg(not(debug_assertions))]
+const _: () = assert!(
+    !rustkit_engine::rustkit_flight::COMPILED_IN,
+    "the flight recorder is compiled into a release hiwave-app: build it on its own (-p hiwave-app)"
+);
+
 fn main() {
     #[cfg(target_os = "macos")]
     default_content_thread_on();
