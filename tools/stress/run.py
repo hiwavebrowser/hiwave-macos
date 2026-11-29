@@ -786,7 +786,7 @@ def app_turn_budget_env(turn_budget):
     return {TURN_BUDGET_ENV: str(turn_budget)}
 
 
-def headless_argv(launcher, url, work, limit_s, turn_budget, frame_stages=False):
+def headless_argv(launcher, url, work, limit_s, turn_budget, frame_stages=False, flight=False):
     argv = [str(launcher), "--url", url, "--width", "1280", "--height", "800",
             "--live-ms", str(int(limit_s * 1000)), "--timeout-ms", str(int((limit_s + 120) * 1000)),
             "--post-load-live", "--animations", "--script-budget-ms", "15000", "--interrupt-scripts",
@@ -796,7 +796,40 @@ def headless_argv(launcher, url, work, limit_s, turn_budget, frame_stages=False)
         argv += ["--live-turn-budget-ms", str(turn_budget)]
     if frame_stages:
         argv.append("--frame-stages")
+    if flight:
+        # FLIGHT-RECORDER: the engine's timeline, summarised into the record (`flight_summary`).
+        argv += ["--flight-log", str(work / "flight.jsonl")]
     return argv
+
+
+def flight_on(env):
+    """Whether the engine records its FLIGHT-RECORDER timeline: HIWAVE_FLIGHT_RECORDER=1 in the
+    environment it runs with (parity-capture compiles the recorder in, switched off)."""
+    return env.get("HIWAVE_FLIGHT_RECORDER") == "1"
+
+
+def flight_summary(path):
+    """A FLIGHT-RECORDER dump's counts for the record: events by kind, events a full ring dropped,
+    the threads, and the dump's file name (beside the record's work files). None with no dump."""
+    try:
+        lines = pathlib.Path(path).read_text(errors="replace").splitlines()
+    except OSError:
+        return None
+    by_kind, threads, dropped, events = {}, set(), 0, 0
+    for line in lines:
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if "dropped" in ev:
+            dropped += int(ev.get("dropped") or 0)
+            continue
+        events += 1
+        kind = str(ev.get("kind"))
+        by_kind[kind] = by_kind.get(kind, 0) + 1
+        threads.add(str(ev.get("thread")))
+    return {"events": events, "by_kind": dict(sorted(by_kind.items())), "dropped": dropped,
+            "threads": sorted(threads), "path": pathlib.Path(path).name}
 
 
 def start_headless(binary, url, work, limit_s, extra_env, turn_budget=None, frame_stages=False):
@@ -805,7 +838,7 @@ def start_headless(binary, url, work, limit_s, extra_env, turn_budget=None, fram
     for name in dropped:
         env.pop(name, None)
     env.update(forced)
-    argv = headless_argv(sandboxed(binary, work), url, work, limit_s, turn_budget, frame_stages)
+    argv = headless_argv(sandboxed(binary, work), url, work, limit_s, turn_budget, frame_stages, flight_on(env))
     return Proc(argv, work / "app.log", env=env, cwd=str(work))
 
 
@@ -1312,6 +1345,9 @@ def main():
     if args.engine == "hiwave-headless":
         run["headless_events"] = events
         run["live_pacing"] = headless_pacing(binary)
+        flight = flight_summary(work / "flight.jsonl")
+        if flight is not None:
+            run["flight"] = flight
     path = out / (name + ".json")
     path.write_text(json.dumps(run, indent=1) + "\n")
     if left:
