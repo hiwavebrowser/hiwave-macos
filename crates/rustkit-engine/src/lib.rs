@@ -1028,6 +1028,8 @@ mod document_title_tests;
 #[cfg(all(test, feature = "headless"))]
 mod template_in_head_tests;
 #[cfg(all(test, feature = "headless"))]
+mod timer_beacon_wait_tests;
+#[cfg(all(test, feature = "headless"))]
 mod dispatch_event_argument_tests;
 #[cfg(all(test, feature = "headless"))]
 mod submit_toggle_trusted_tests;
@@ -9634,11 +9636,14 @@ impl Engine {
         )
         .await;
         let parked = script_net::take_parked_deliveries();
+        let handed = script_net::take_handed_requests();
         if let Some(view) = self.views.get_mut(&id) {
             for delivery in parked {
                 view.live_requests
                     .push(Box::pin(std::future::ready(delivery)));
             }
+            // The timer horizon's requests still out (LOAD-WAITS-ON-TIMER-BEACONS).
+            view.live_requests.extend(handed);
         }
         if let Some(view) = self.views.get_mut(&id) {
             log.append(&mut view.script_log);

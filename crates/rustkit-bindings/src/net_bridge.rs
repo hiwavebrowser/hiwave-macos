@@ -26,6 +26,10 @@ pub struct NetRequest {
     pub redirect: String,
     /// `fetch` or `xhr`.
     pub destination: String,
+    /// The timers' virtual clock, in whole ms, when the page made it: where in the load's timer
+    /// horizon a timer's request started (LOAD-WAITS-ON-TIMER-BEACONS). 0 outside the timers.
+    #[serde(default)]
+    pub at_ms: u64,
 }
 
 /// The outcome of one request, as the engine hands it back.
