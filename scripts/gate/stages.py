@@ -642,7 +642,10 @@ def preflight(ctx, prune_older_than_s: float = 6 * 3600) -> list[str]:
         return probs
     if git(ctx, "status", "--porcelain"):
         probs.append("worktree is dirty")
-    if git(ctx, "rev-parse", "HEAD", check=False) != b.base:
+    merged = "merge" in ctx.state().get("done", []) and getattr(ctx, "resume_after_merge", False)
+    if merged:  # a resume past the merge stage: HEAD is this run's candidate, checked against the dry run below
+        pass
+    elif git(ctx, "rev-parse", "HEAD", check=False) != b.base:
         probs.append("worktree HEAD is not the base %s" % b.base[:8])
     if git(ctx, "rev-parse", "%s^{tree}" % b.base, check=False) != b.base_tree:
         probs.append("base %s does not have tree %s" % (b.base[:8], b.base_tree[:8]))
@@ -656,6 +659,8 @@ def preflight(ctx, prune_older_than_s: float = 6 * 3600) -> list[str]:
             probs.append("dry run: #%d conflicts: %s" % (bad[0][0], bad[0][2][:300]))
         else:
             (ctx.dir / "plan.json").write_text(json.dumps({"trees": {str(p): t for p, t, _ in plan}}, indent=1))
+            if merged and git(ctx, "rev-parse", "HEAD^{tree}", check=False) != plan[-1][1]:
+                probs.append("resume past merge: HEAD tree is not the dry run's candidate tree %s" % plan[-1][1][:8])
             ctx.note("dry run clean: %s" % " / ".join("#%d %s%s" % (p, t[:8], "" if d == "clean" else " (%s)" % d) for p, t, d in plan))
     if not ctx.offline:
         for m in b.members:

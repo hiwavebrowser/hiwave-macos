@@ -107,6 +107,10 @@ class Readers(unittest.TestCase):
         self.assertTrue(parse.pytest_named_ok(t, "test_one"))
         self.assertFalse(parse.pytest_named_ok(t, "test_two"))
         self.assertEqual(parse.pytest_summary(t), (5, 1))
+        # -q prints the summary without the ===== rule (the scripts stage runs -q)
+        self.assertEqual(parse.pytest_summary("....\n670 passed, 13 skipped, 9 warnings in 58.04s\n"), (670, 0))
+        self.assertEqual(parse.pytest_summary("F.\n1 failed, 60 passed in 23.75s\n"), (60, 1))
+        self.assertEqual(parse.pytest_summary("test_x.py::test_y passed in setup in 2s\n"), (0, 0))
 
     def test_the_scripts_floor_reads_the_pytest_summary(self):
         class Ctx:

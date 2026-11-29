@@ -50,10 +50,13 @@ def pytest_named_ok(text: str, name: str) -> bool:
 
 
 def pytest_summary(text: str) -> tuple[int, int]:
-    """(passed, failed+errors) from pytest's last summary line."""
+    """(passed, failed+errors) from pytest's last summary line: `===== 5 passed in 0.2s =====` (-v) or
+    `670 passed, 13 skipped in 58.04s` (-q, no rule)."""
     p = f = 0
     for l in text.splitlines():
-        if l.startswith("=") and (" passed" in l or " failed" in l or " error" in l):
+        body = l.strip("= ")
+        if re.match(r"^\d+ (passed|failed|errors?|skipped|deselected|xfailed|xpassed|warnings?)\b.* in [\d.]+s", body) and \
+                (" passed" in l or " failed" in l or " error" in l or body.startswith(("passed", "failed"))):
             p = int(m.group(1)) if (m := re.search(r"(\d+) passed", l)) else 0
             f = sum(int(x) for x in re.findall(r"(\d+) (?:failed|errors?)", l))
     return p, f
