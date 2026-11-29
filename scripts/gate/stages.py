@@ -260,7 +260,10 @@ def stage_builds(ctx) -> bool:
 def stage_counts(ctx) -> bool:
     ok = True
     for key, floor in ctx.batch.floors.items():
-        n = sum(parse.passed(ctx.logtext(l)) for l in FLOOR_LOGS.get(key, (key,)))
+        if key == "scripts":  # pytest scripts/tests, not a cargo suite
+            n = parse.pytest_summary(ctx.logtext("pscripts"))[0]
+        else:
+            n = sum(parse.passed(ctx.logtext(l)) for l in FLOOR_LOGS.get(key, (key,)))
         ctx.note("count %s: %d (floor %d)%s" % (key, n, floor, "" if n >= floor else "  <-- BELOW THE FLOOR"))
         ok = ok and n >= floor
     return ok
@@ -627,6 +630,9 @@ def preflight(ctx, prune_older_than_s: float = 6 * 3600) -> list[str]:
                 probs.append("#%d is based on %s, not develop" % (m.pr, live["base"]))
             if "no-check" in live["labels"]:
                 probs.append("#%d carries no-check" % m.pr)
+            elif not {"r1-clear", "r2-pass"} & set(live["labels"]):
+                # the merge stage refuses this too, but only after base gate 0 and the base capture build
+                probs.append("#%d labels %s: needs r1-clear or r2-pass" % (m.pr, live["labels"]))
     st = ctx.state()
     if st.get("config") != b.digest and st.get("done"):
         probs.append("run dir %s holds state from another config (%s); use a fresh run dir" % (ctx.dir, st.get("config")))

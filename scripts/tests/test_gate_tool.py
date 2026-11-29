@@ -108,6 +108,19 @@ class Readers(unittest.TestCase):
         self.assertFalse(parse.pytest_named_ok(t, "test_two"))
         self.assertEqual(parse.pytest_summary(t), (5, 1))
 
+    def test_the_scripts_floor_reads_the_pytest_summary(self):
+        class Ctx:
+            def __init__(self, logs, floors):
+                self.batch, self.logs, self.notes = cfg(), logs, []
+                self.batch.floors = floors
+            def logtext(self, name):
+                return self.logs.get(name, "")
+            def note(self, msg):
+                self.notes.append(msg)
+        logs = {"pscripts": "..\n===== 678 passed, 3 skipped in 40.1s =====", "net": "test result: ok. 113 passed; 0 failed; 0 ignored"}
+        self.assertTrue(stages.stage_counts(Ctx(logs, {"scripts": 678, "net": 113})))
+        self.assertFalse(stages.stage_counts(Ctx(logs, {"scripts": 679})))
+
     def test_an_ab_mover_needs_both_arms_stable_and_all_four_pairs_apart(self):
         t = ("netflix      within A 0.00%  within B 0.00%  across 0.31% 0.31% 0.31% 0.31%  failed: 0\n"
              "walmart      within A 98.37%  within B 0.00%  across 88.72% 88.72% 32.84% 32.84%  failed: 0\n"

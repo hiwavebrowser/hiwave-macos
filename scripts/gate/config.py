@@ -17,6 +17,7 @@ HARs) is resolved from the fixed store (store.py), never copied per batch.
     layout = 1010
     js = 284
     net = 113
+    scripts = 652     # pytest scripts/tests passed (the scripts stage's summary line)
 
     [[member]]
     pr = 1514
