@@ -278,6 +278,14 @@ impl Realm {
             .remove(&TypeId::of::<C>())
     }
 
+    /// HIWAVE DIAG (MEM-SPEEDO, local only): a probe answering whether this
+    /// realm is still reachable, without keeping it so.
+    #[must_use]
+    pub fn diag_weak(&self) -> Box<dyn Fn() -> bool> {
+        let weak = boa_gc::WeakGc::new(&self.inner);
+        Box::new(move || weak.is_upgradable())
+    }
+
     pub(crate) fn addr(&self) -> *const () {
         let ptr: *const _ = &raw const *self.inner;
         ptr.cast()

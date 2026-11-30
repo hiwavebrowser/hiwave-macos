@@ -602,6 +602,43 @@ impl RealmId {
     pub const MAIN: RealmId = RealmId(0);
 }
 
+/// HIWAVE DIAG (MEM-SPEEDO, local only): this thread's Boa heap and realm
+/// counts, for the 2-s memory sampler (`HIWAVE_MEM_DIAG`).
+#[cfg(feature = "boa")]
+pub mod mem_diag {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static PROBES: RefCell<Vec<Box<dyn Fn() -> bool>>> = RefCell::new(Vec::new());
+        static DROPPED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    pub(crate) fn created(realm: &boa_engine::realm::Realm) {
+        PROBES.with(|p| p.borrow_mut().push(realm.diag_weak()));
+    }
+
+    pub(crate) fn dropped() {
+        DROPPED.with(|d| d.set(d.get() + 1));
+    }
+
+    /// Force a full collection first when `collect` (so reachable means kept).
+    pub fn line(collect: bool) -> String {
+        if collect {
+            boa_engine::gc::force_collect();
+        }
+        let (bytes, boxes, collections, threshold) = boa_engine::gc::heap_stats();
+        let (made, alive) = PROBES.with(|p| {
+            let p = p.borrow();
+            (p.len(), p.iter().filter(|f| f()).count())
+        });
+        let dropped = DROPPED.with(std::cell::Cell::get);
+        format!(
+            "gc_box_mb={} gc_boxes={} collections={} threshold_mb={} realms_made={} realms_dropped={} realms_reachable={}",
+            bytes >> 20, boxes, collections, threshold >> 20, made, dropped, alive
+        )
+    }
+}
+
 /// JavaScript runtime that wraps the underlying engine.
 pub struct JsRuntime {
     /// The realms made so far, by id; `None` once dropped. `[0]` is the
@@ -838,6 +875,7 @@ impl JsRuntime {
                 .context
                 .create_realm()
                 .map_err(|e| JsError::ExecutionError(e.to_string()))?;
+            mem_diag::created(&realm);
             self.realms.push(Some(realm));
             let id = RealmId(self.realms.len() - 1);
             let outer = self.enter_realm(id);
@@ -937,6 +975,9 @@ impl JsRuntime {
                 *host = None;
             }
             let dropped = slot.take();
+            if dropped.is_some() {
+                mem_diag::dropped();
+            }
             self.diag.drop_realm(realm.0);
             if let Some(gone) = &dropped {
                 self.rejections.drop_realm(gone);

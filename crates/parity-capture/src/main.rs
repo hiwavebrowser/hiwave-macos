@@ -922,8 +922,44 @@ const HOST_ROWS_EVERY: u64 = 5;
 /// `--frame-stages`, for the live loop (`run_live`): set once in `main`.
 static FRAME_STAGES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// HIWAVE DIAG (MEM-SPEEDO, local only): the process's live heap bytes.
+struct CountingAlloc;
+static LIVE_HEAP: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+// SAFETY: forwards to the system allocator; only counts.
+unsafe impl std::alloc::GlobalAlloc for CountingAlloc {
+    unsafe fn alloc(&self, l: std::alloc::Layout) -> *mut u8 {
+        LIVE_HEAP.fetch_add(l.size() as isize, std::sync::atomic::Ordering::Relaxed);
+        unsafe { std::alloc::System.alloc(l) }
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: std::alloc::Layout) {
+        LIVE_HEAP.fetch_sub(l.size() as isize, std::sync::atomic::Ordering::Relaxed);
+        unsafe { std::alloc::System.dealloc(p, l) }
+    }
+    unsafe fn alloc_zeroed(&self, l: std::alloc::Layout) -> *mut u8 {
+        LIVE_HEAP.fetch_add(l.size() as isize, std::sync::atomic::Ordering::Relaxed);
+        unsafe { std::alloc::System.alloc_zeroed(l) }
+    }
+    unsafe fn realloc(&self, p: *mut u8, l: std::alloc::Layout, n: usize) -> *mut u8 {
+        LIVE_HEAP.fetch_add(n as isize - l.size() as isize, std::sync::atomic::Ordering::Relaxed);
+        unsafe { std::alloc::System.realloc(p, l, n) }
+    }
+}
+#[global_allocator]
+static GLOBAL: CountingAlloc = CountingAlloc;
+
 fn main() {
     let args = Args::parse();
+    if std::env::var_os("HIWAVE_MEM_DIAG").is_some() {
+        std::thread::spawn(|| loop {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            let unix_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            let heap = LIVE_HEAP.load(std::sync::atomic::Ordering::Relaxed);
+            eprintln!("memdiag heap unix_ms={unix_ms} heap_mb={}", heap >> 20);
+        });
+    }
     FRAME_STAGES.store(args.frame_stages, std::sync::atomic::Ordering::Relaxed);
     if let Some(budget) = args.live_turn_budget_ms {
         eprintln!(

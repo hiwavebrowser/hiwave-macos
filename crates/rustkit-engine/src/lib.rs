@@ -7701,9 +7701,31 @@ impl Engine {
     /// sets `src` again: Speedometer's runner between workloads) ask for the
     /// next turn at once. `real_clock`: see [`Self::pump_live_real`]; the
     /// tree's turn is on one clock, so its frames' turns take the same.
+    /// HIWAVE DIAG (MEM-SPEEDO, local only): with `HIWAVE_MEM_DIAG` set, one
+    /// `memdiag engine` line every 2 s of this thread's live turns: live views
+    /// and frames, and the Boa heap and realm counts (`=collect` forces a full
+    /// collection first).
+    fn mem_diag_sample(&self) {
+        thread_local!(static LAST: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) });
+        let Some(mode) = std::env::var_os("HIWAVE_MEM_DIAG") else { return };
+        let now = std::time::Instant::now();
+        if LAST.with(|l| l.get()).is_some_and(|t| now.duration_since(t).as_millis() < 2000) {
+            return;
+        }
+        LAST.with(|l| l.set(Some(now)));
+        let frames: usize = self.views.values().map(|v| v.frames.len()).sum();
+        let unix_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+        eprintln!(
+            "memdiag engine unix_ms={unix_ms} views={} frames={frames} {}",
+            self.views.len(),
+            rustkit_js::mem_diag::line(mode == "collect")
+        );
+    }
+
     async fn pump_live_on(&mut self, id: EngineViewId, elapsed_ms: u64, real_clock: bool) -> LivePump {
         rustkit_flight::fr_event!(TurnStart, id.0, elapsed_ms, if real_clock { "real" } else { "live" });
         let _flight_end = FlightEndOnDrop(rustkit_flight::Kind::TurnEnd, id.0, std::time::Instant::now());
+        self.mem_diag_sample();
         if one_animation_round() {
             // The tree's late rounds are the frames of their turns' time (CLOCK-AT-PRESENT).
             if let Some(bindings) = self.views.get(&id).and_then(|v| v.doc.bindings.as_ref()) {

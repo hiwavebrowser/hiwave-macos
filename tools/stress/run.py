@@ -208,6 +208,9 @@ def make_handler(root, record, inject_page, inject_html):
                 if url.path == "/__stress/progress":
                     data["t"] = record.at()
                     record.progress.append(data)
+                    if os.environ.get("MEM_DIAG_PROGRESS"):  # MEM-SPEEDO local diagnostic
+                        with open(os.environ["MEM_DIAG_PROGRESS"], "a", encoding="utf-8") as pf:
+                            pf.write(json.dumps(dict(data, unix_ms=int(time.time() * 1000))) + "\n")
                 elif url.path == "/__stress/error":
                     data["t"] = record.at()
                     record.errors.append(data)
