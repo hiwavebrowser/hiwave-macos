@@ -3238,12 +3238,14 @@ impl Drop for ScriptJsInstall {
 
 /// The installed budget is used up, so another execution must not start.
 fn script_js_exhausted() -> bool {
-    SCRIPT_JS.with(|js| {
-        let limit = js.limit_us.get();
-        limit > 0
-            && (js.spent_us.get() >= limit
-                || (js.unit_ns.get() > 0 && js.wall_spent_us.get() >= js.wall_limit_us.get()))
-    })
+    SCRIPT_JS.with(script_js_exhausted_in)
+}
+
+fn script_js_exhausted_in(js: &ScriptJs) -> bool {
+    let limit = js.limit_us.get();
+    limit > 0
+        && (js.spent_us.get() >= limit
+            || (js.unit_ns.get() > 0 && js.wall_spent_us.get() >= js.wall_limit_us.get()))
 }
 
 /// Whether an execution since install was stopped by the budget.
@@ -3323,6 +3325,8 @@ fn with_script_js<R>(bindings: &DomBindings, body: impl FnOnce() -> R) -> (R, bo
             js.spent_us.set(js.limit_us.get());
             js.stopped_us.set(elapsed_us);
         } else {
+            // Read before this execution is charged (its real time included).
+            let was_spent = script_js_exhausted_in(js);
             // In units of work when the load asks for it (CAPTURE-SCRIPT-BUDGET), with the real
             // time kept for the backstop; otherwise in real time.
             let unit_ns = js.unit_ns.get();
@@ -3334,12 +3338,27 @@ fn with_script_js<R>(bindings: &DomBindings, body: impl FnOnce() -> R) -> (R, bo
                     .wrapping_sub(units_before)
                     .saturating_add(laid.saturating_mul(js.layout_units.get()));
                 js.wall_spent_us.set(js.wall_spent_us.get().saturating_add(elapsed_us));
-                units.saturating_mul(unit_ns) / 1000
+                let charge = units.saturating_mul(unit_ns) / 1000;
+                // FLIGHT-RECORDER: what this execution was charged, and the budget after it.
+                let after = js.spent_us.get().saturating_add(charge).min(js.limit_us.get());
+                rustkit_flight::fr_event!(WorkCharged, units, after);
+                charge
             } else {
                 elapsed_us
             };
             let spent = js.spent_us.get().saturating_add(charged);
             js.spent_us.set(spent.min(js.limit_us.get()));
+            // FLIGHT-RECORDER: a budget counted in units of work stops no script mid-run; the
+            // execution that spends it is where the load's scripts stop (the next are skipped).
+            if js.unit_ns.get() > 0 && !was_spent && script_js_exhausted_in(js) {
+                let limit = if js.spent_us.get() >= js.limit_us.get() {
+                    "work units"
+                } else {
+                    "wall backstop"
+                };
+                let units = rustkit_js::work_units();
+                rustkit_flight::fr_event!(BudgetStop, units, js.spent_us.get(), limit);
+            }
         }
     });
     (result, stopped)
@@ -46228,6 +46247,73 @@ for (var i = 0; i < 20; i++) {{ p.style.width = (100 + i) + 'px'; h += p.offsetW
         assert_eq!(outcomes, vec![ScriptOutcome::Ran, ScriptOutcome::OverBudget]);
         // With room for the layouts, both run.
         assert_eq!(run(60_000).0, vec![ScriptOutcome::Ran, ScriptOutcome::Ran]);
+    }
+
+    // FLIGHT-RECORDER (work units, #1495 follow-up): a budget counted in units of work records what
+    // each execution was charged and the budget after it (`work_charged`), and a `budget_stop` at
+    // the execution that spent it: that budget stops no script mid-run, so without the stop event a
+    // flight log showed nothing where the load's scripts stopped. On a fixed page the charges are
+    // the same every run, so two runs' logs part only where their work does.
+    #[test]
+    fn a_budget_charged_in_units_of_work_records_each_charge_and_where_it_ran_out() {
+        use rustkit_flight::Kind;
+        let page = "<html><head><script>var spun = 0; var row = new Array(150).fill(0);
+row.forEach(function () { row.forEach(function () { spun++; document.getElementById('p'); }); });</script>
+<script>var after = true;</script></head><body><p>alive</p></body></html>";
+        let port = serve(vec![("/", "text/html", page.to_string())]);
+        let me = std::thread::current().name().unwrap().to_owned();
+        let run = || {
+            rustkit_flight::set_enabled_on_this_thread(true);
+            rustkit_flight::drain();
+            let units_before = rustkit_js::work_units();
+            let config = EngineConfig {
+                script_budget_ms: 1_000,
+                script_budget_unit_ns: Some(1_000_000),
+                script_budget_wall_backstop_ms: 60_000,
+                ..EngineConfig::default()
+            };
+            let (engine, view, _) = load_timed(config, port);
+            let log = engine.script_log(view).unwrap();
+            let outcomes: Vec<_> = log.iter().map(|r| r.outcome.clone()).collect();
+            let dump = rustkit_flight::drain();
+            rustkit_flight::set_enabled_on_this_thread(false);
+            let events: Vec<_> = dump
+                .events
+                .iter()
+                .filter(|(t, e)| *t == me && matches!(e.kind, Kind::WorkCharged | Kind::BudgetStop))
+                .map(|(_, e)| (e.kind.name(), e.a, e.b, e.detail))
+                .collect();
+            (outcomes, events, units_before)
+        };
+        let (outcomes, events, units_before) = run();
+        // At 1 ms a unit the first script is far past 1 s of budget (its 22,500 inner callbacks are
+        // a unit each before anything they call: about 158,000 units on legion5), so the second is
+        // skipped.
+        assert_eq!(outcomes, vec![ScriptOutcome::Ran, ScriptOutcome::OverBudget]);
+        let (first, stop) = (events.first().copied(), events.get(1).copied());
+        let Some(("work_charged", units, spent, _)) = first else {
+            panic!("no work_charged first: {events:?}")
+        };
+        // A unit per inner callback at least, before anything the callback calls.
+        assert!(units >= 22_500, "the first script's charge: {units} {events:?}");
+        assert_eq!(spent, 1_000_000, "the budget after it is all spent (us): {events:?}");
+        let Some(("budget_stop", thread_units, stop_spent, "work units")) = stop else {
+            panic!("no budget_stop right after the charge that spent the budget: {events:?}")
+        };
+        assert_eq!(stop_spent, 1_000_000, "{events:?}");
+        let thread_ran = thread_units.wrapping_sub(units_before);
+        assert!(thread_ran >= units, "the stop carries this thread's units: {events:?}");
+        let stops = events.iter().filter(|e| e.0 == "budget_stop").count();
+        assert_eq!(stops, 1, "one stop: {events:?}");
+        // A second run of the same page charges the same work in the same order (the thread's
+        // running total in the stop's `a` is the only number that grows).
+        let (_, again, _) = run();
+        let strip = |v: &[(&'static str, u64, u64, &'static str)]| {
+            v.iter()
+                .map(|e| if e.0 == "budget_stop" { (e.0, 0, e.2, e.3) } else { *e })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(strip(&again), strip(&events));
     }
 
     #[test]
