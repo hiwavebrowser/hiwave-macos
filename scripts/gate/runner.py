@@ -168,7 +168,7 @@ class Ctx:
 
     # ---- one stage, timed
     def timed(self, stage: str, fn) -> bool:
-        self._waits = {"load": 0.0, "lock": 0.0, "hid": 0.0}
+        self._waits = {"load": 0.0, "lock": 0.0, "hid": 0.0, "linux": 0.0}
         t0 = time.time()
         try:
             ok = bool(fn(self))
@@ -179,6 +179,7 @@ class Ctx:
         w = self._waits
         rec = {"stage": stage, "start": round(t0), "end": round(t1), "wall_s": round(t1 - t0, 1),
                "load_wait_s": round(w["load"], 1), "lock_wait_s": round(w["lock"], 1), "hid_wait_s": round(w["hid"], 1),
+               "linux_wait_s": round(w.get("linux", 0.0), 1),
                "run_s": round(t1 - t0 - sum(w.values()), 1), "rc": 0 if ok else 1}
         with open(self.timing, "a") as f:
             f.write(json.dumps(rec) + "\n")
@@ -190,11 +191,10 @@ def timing_summary(run_dir: Path) -> str:
     if not p.exists():
         return "no timing.jsonl in %s" % run_dir
     recs = [json.loads(line) for line in p.read_text().splitlines() if line.strip()]
-    tot = {k: sum(r[k] for r in recs) for k in ("wall_s", "run_s", "load_wait_s", "lock_wait_s", "hid_wait_s")}
-    lines = ["%-28s %8s %8s %8s %8s %8s %3s" % ("stage", "wall", "run", "load", "lock", "hid", "rc")]
+    keys = ("wall_s", "run_s", "load_wait_s", "lock_wait_s", "hid_wait_s", "linux_wait_s")  # linux: the Linux verdict wait
+    tot = {k: sum(r.get(k, 0) for r in recs) for k in keys}
+    lines = ["%-28s %8s %8s %8s %8s %8s %8s %3s" % ("stage", "wall", "run", "load", "lock", "hid", "linux", "rc")]
     for r in sorted(recs, key=lambda r: -r["wall_s"]):
-        lines.append("%-28s %8.0f %8.0f %8.0f %8.0f %8.0f %3d" % (r["stage"], r["wall_s"], r["run_s"], r["load_wait_s"],
-                                                                r["lock_wait_s"], r["hid_wait_s"], r["rc"]))
-    lines.append("%-28s %8.0f %8.0f %8.0f %8.0f %8.0f" % ("TOTAL", tot["wall_s"], tot["run_s"], tot["load_wait_s"],
-                                                         tot["lock_wait_s"], tot["hid_wait_s"]))
+        lines.append("%-28s %8.0f %8.0f %8.0f %8.0f %8.0f %8.0f %3d" % ((r["stage"],) + tuple(r.get(k, 0) for k in keys) + (r["rc"],)))
+    lines.append("%-28s %8.0f %8.0f %8.0f %8.0f %8.0f %8.0f" % (("TOTAL",) + tuple(tot[k] for k in keys)))
     return "\n".join(lines)

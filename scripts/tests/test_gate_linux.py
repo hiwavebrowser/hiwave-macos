@@ -143,6 +143,25 @@ class EngineStage(unittest.TestCase):
         self.assertNotIn("headless", offload)
         self.assertNotIn("r1", offload)
 
+    def test_with_a_linux_seat_the_engine_stage_runs_after_everything_that_does_not_need_the_verdict(self):
+        names = [n for n, _, _ in stages.stages(self.batch)]
+        self.assertEqual(names[-2:], ["engine", "counts"])
+        self.assertLess(names.index("campaign"), names.index("engine"))
+        self.assertLess(names.index("app3"), names.index("engine"))
+        full = [n for n, _, _ in stages.stages(cfg('linux_seat = "s"\ntier = "full"'))]
+        self.assertEqual(full[-3:], ["engine", "counts", "realwindow"])
+        self.assertLess(full.index("test262"), full.index("engine"))
+        plain = [n for n, _, _ in stages.stages(cfg())]
+        self.assertLess(plain.index("counts"), plain.index("campaign"))   # without the offload, as before
+
+    def test_the_verdict_wait_is_booked_as_a_wait(self):
+        ctx = FakeCtx(self.batch, Path(self.tmp.name), {})
+        ctx._waits = {"load": 0.0, "lock": 0.0, "hid": 0.0, "linux": 0.0}
+        self.batch.linux_wait_s = 0
+        self.assertIsNone(linux.wait_for_verdict(ctx, TREE, 0))
+        self.assertGreaterEqual(ctx._waits["linux"], 0.0)
+        self.assertTrue(any("NOT found" in n for n in ctx.notes), ctx.notes)
+
     def test_green_runs_exactly_the_mac_only_tests(self):
         post(self.streams, SEAT, verdict(), 1)
         ok, ctx = self.run_stage({"headless-mac-list": (0, MAC_LIST),
@@ -214,6 +233,22 @@ class Floors(unittest.TestCase):
         self.assertTrue(any("fallback" in n for n in ctx.notes), ctx.notes)
         ok, ctx = self.counts({"headless": "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out", "r1": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"})
         self.assertFalse(ok)
+
+    def test_with_an_engine_floor_the_fallback_is_held_to_it_and_the_offload_ignores_it(self):
+        # batch 149: the lists overlap but do not partition (Linux 2888 + Mac-only 267 > the Mac's 3016),
+        # so the full Mac suites after a fallback meet the full-Mac `engine` floor, not the sum
+        self.batch.floors["engine"] = 4
+        self.batch.floors["engine_linux"] = 30
+        full = {"headless": "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out",
+                "r1": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"}
+        ok, ctx = self.counts(full)
+        self.assertTrue(ok, ctx.notes)
+        self.assertTrue(any("floor engine = 4" in n for n in ctx.notes), ctx.notes)
+        ok, ctx = self.counts({**full, "r1": "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"})
+        self.assertFalse(ok)
+        self.batch.floors["engine_linux"] = 3
+        ok, ctx = self.counts({"headless-mac": "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"}, verdict(passed=3))
+        self.assertTrue(ok, ctx.notes)
 
 
 if __name__ == "__main__":
