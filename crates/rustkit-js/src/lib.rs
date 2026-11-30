@@ -200,6 +200,20 @@ pub fn vm_stats_report() -> String {
     String::new()
 }
 
+/// Units of JavaScript work this thread has run (HIWAVE PATCH (work count): one per function call
+/// and one per loop back-edge), wrapping. The same script on the same input counts the same units on
+/// any machine, so a capture's script budget can be charged in them (CAPTURE-SCRIPT-BUDGET).
+#[cfg(feature = "boa")]
+pub fn work_units() -> u64 {
+    boa_engine::vm_stats::work_units()
+}
+
+/// Without the Boa engine no script runs.
+#[cfg(not(feature = "boa"))]
+pub fn work_units() -> u64 {
+    0
+}
+
 /// HIWAVE PATCH (vm-stats): how many times the opcode named `name` ran on this thread, with
 /// `RUSTKIT_VM_STATS=1`; `None` when the counters are off or `name` is no opcode. Diagnostic only.
 #[cfg(feature = "boa")]
@@ -219,6 +233,19 @@ pub fn vm_stats_opcode_count(_name: &str) -> Option<u64> {
 #[doc(hidden)]
 pub fn code_block_flag_clashes() -> (Vec<&'static str>, usize) {
     boa_engine::vm::code_block_flag_clashes()
+}
+
+/// HIWAVE PATCH (ic-mono): inline-cache lookups that walked an entry list so far in this process,
+/// counted with `RUSTKIT_VM_STATS=1` (a monomorphic hit does not walk it). Tests.
+#[cfg(feature = "boa")]
+pub fn vm_stats_ic_list_lookups() -> u64 {
+    boa_engine::vm_stats::ic_list_lookups()
+}
+
+/// Without the Boa engine there are no caches.
+#[cfg(not(feature = "boa"))]
+pub fn vm_stats_ic_list_lookups() -> u64 {
+    0
 }
 
 /// How many times a regular expression pattern has been compiled to a matcher in this process (a

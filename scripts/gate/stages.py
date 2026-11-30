@@ -314,13 +314,19 @@ def offload_count(ctx, key: str):
 def stage_counts(ctx) -> bool:
     ok = True
     floors = dict(ctx.batch.floors)
-    if ("engine_linux" in floors or "engine_mac" in floors) and offload_count(ctx, "engine_linux") is None:
-        # FALLBACK ran the full Mac suites: hold them to the two floors together.
+    offload = "engine_linux" in floors or "engine_mac" in floors
+    if offload and offload_count(ctx, "engine_linux") is None:
+        # FALLBACK ran the full Mac suites. The Linux and Mac lists do not partition the Mac's tests (the Linux
+        # port names some modules differently), so the full Mac count is held to the `engine` floor when one is
+        # set, and only otherwise to the two offload floors together.
         n = sum(parse.passed(ctx.logtext(l)) for l in ("headless", "r1"))
-        want = floors.pop("engine_linux", 0) + floors.pop("engine_mac", 0)
-        ctx.note("count engine (fallback, full Mac suites): %d (floor engine_linux + engine_mac = %d)%s"
-                 % (n, want, "" if n >= want else "  <-- BELOW THE FLOOR"))
+        el, em = floors.pop("engine_linux", 0), floors.pop("engine_mac", 0)
+        want, what = (floors.pop("engine"), "engine") if "engine" in floors else (el + em, "engine_linux + engine_mac")
+        ctx.note("count engine (fallback, full Mac suites): %d (floor %s = %d)%s"
+                 % (n, what, want, "" if n >= want else "  <-- BELOW THE FLOOR"))
         ok = ok and n >= want
+    elif offload and "engine" in floors:
+        ctx.note("count engine: the Linux verdict was used; the full-Mac `engine` floor %d is not checked" % floors.pop("engine"))
     for key, floor in floors.items():
         if key == "scripts":  # pytest scripts/tests, not a cargo suite
             n = parse.pytest_summary(ctx.logtext("pscripts"))[0]
@@ -629,7 +635,24 @@ def rw_pass(ctx, k: int) -> str:
     ctx.note("rw%d rc %d tally %s" % (k, rc, tally))
     if seat.get("display_asleep") is not False or seat.get("screen_locked") is not False or total != b.rw_total:
         return "red: INVALID pass (seat %s, tally total %d != %d)" % (seat, total, b.rw_total)
+    for line in rw_fail_notes(k, d):  # only a valid pass's FAILs are worth a judgement
+        ctx.log(line)
     return "ok"
+
+
+def rw_fail_notes(k: int, result: dict) -> list[str]:
+    """A valid pass can still fail a check that no known blocker explains: one NOTE-JUDGE line each."""
+    return ["NOTE-JUDGE rw%d: %s FAIL (%s): %s" % (k, a.get("check"), a.get("name"), str(a.get("detail"))[:160])
+            for a in result.get("assertions") or [] if a.get("status") == "FAIL" and not a.get("blocked_by")]
+
+
+def replay_verdict(site: str, frames: dict) -> tuple[bool, str]:
+    """(identical, the times.txt line) for `gate.py replay`: frames maps (arm, k) to a frame hash or MISSING."""
+    same = len(set(frames.values())) == 1 and "MISSING" not in frames.values()
+    if same:
+        return True, "NOTE replay %s: base x2 = head x2 byte-identical (%s) -> a live variant, not a mover" % (site, next(iter(frames.values())))
+    return False, "NOTE-JUDGE replay %s: frames differ on replay %s -> bisect with --member and judge vs Chrome 148" % (
+        site, {"%s%d" % k: v for k, v in frames.items()})
 
 
 def stage_realwindow(ctx) -> bool:
@@ -646,16 +669,22 @@ def stage_realwindow(ctx) -> bool:
 def stages(batch) -> list[tuple[str, str, object]]:
     """[(name, tier, fn)] in order; the batch runs those of its tier and below, minus `stages_skip`."""
     out = [("merge", "light", stage_merge), ("members", "light", stage_members)]
+    rest = [("board", "full", stage_board), ("ab", "full", stage_ab), ("wpt", "full", stage_wpt), ("test262", "full", stage_test262)]
     if batch.linux_seat:  # LINUX-HEADLESS-OFFLOAD: the Linux verdict + the Mac-only tests replace headless + r1
         import linux
-        out.append(("engine", "light", lambda ctx: linux.stage_engine(ctx, git(ctx, "rev-parse", "HEAD^{tree}"))))
+        # The engine stage goes after everything that does not need the verdict, so those stages overlap the
+        # wait for it; then the counts (they read the verdict), then the real window.
         out += [(n, "light", suite(n, a, s)) for n, a, s in SUITES if n not in ("headless", "r1")]
+        out += [("scripts", "light", stage_scripts), ("builds", "light", stage_builds), ("campaign", "light", stage_campaign)]
+        out += rest
+        out += [("engine", "light", lambda ctx: linux.stage_engine(ctx, git(ctx, "rev-parse", "HEAD^{tree}"))),
+                ("counts", "light", stage_counts)]
     else:
         out += [(n, "light", suite(n, a, s)) for n, a, s in SUITES]
-    out += [("scripts", "light", stage_scripts), ("builds", "light", stage_builds), ("counts", "light", stage_counts),
-            ("campaign", "light", stage_campaign),
-            ("board", "full", stage_board), ("ab", "full", stage_ab), ("wpt", "full", stage_wpt),
-            ("test262", "full", stage_test262), ("realwindow", "full", stage_realwindow)]
+        out += [("scripts", "light", stage_scripts), ("builds", "light", stage_builds), ("counts", "light", stage_counts),
+                ("campaign", "light", stage_campaign)]
+        out += rest
+    out += [("realwindow", "full", stage_realwindow)]
     tiers = ("light",) if batch.tier == "light" else ("light", "full")
     return [s for s in out if s[1] in tiers and s[0] not in batch.stages_skip]
 

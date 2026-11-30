@@ -71,10 +71,15 @@ def mac_only(mac: set, linux_names: set, bound: int):
 def wait_for_verdict(ctx, tree: str, poll_s: float) -> dict | None:
     b = ctx.batch
     streams = Path(b.linux_exchange).expanduser() / "streams"
-    deadline = time.monotonic() + b.linux_wait_s
+    t0 = time.monotonic()
+    deadline = t0 + b.linux_wait_s
     while True:
         v = find_verdict(streams, b.linux_seat, tree)
         if v is not None or time.monotonic() >= deadline:
+            waits = getattr(ctx, "_waits", None)
+            if isinstance(waits, dict):  # booked as a wait in timing.jsonl (linux_wait_s), not as the gate's run time
+                waits["linux"] = waits.get("linux", 0.0) + time.monotonic() - t0
+            ctx.note("engine: Linux verdict %s after %ds" % ("found" if v is not None else "NOT found", time.monotonic() - t0))
             return v
         if shutil.which("null"):  # the daemon normally fetches on a ring; this is the fallback
             subprocess.run(["null", "exchange", "sync"], capture_output=True, timeout=120)
