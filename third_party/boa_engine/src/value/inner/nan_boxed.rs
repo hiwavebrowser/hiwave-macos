@@ -325,6 +325,24 @@ const_assert!(f64::from_bits(bits::MASK_STRING).is_nan());
 const_assert!(f64::from_bits(bits::MASK_SYMBOL).is_nan());
 const_assert!(f64::from_bits(bits::MASK_BIGINT).is_nan());
 
+// HIWAVE PATCH (value-drop-inline): `MASK_HEAP` picks out exactly the four kinds that own a heap
+// pointer, so the drop's one compare is only true for them (Prometheus's R1 on #1547).
+const_assert!(bits::MASK_OBJECT & bits::MASK_HEAP == bits::MASK_HEAP);
+const_assert!(bits::MASK_STRING & bits::MASK_HEAP == bits::MASK_HEAP);
+const_assert!(bits::MASK_SYMBOL & bits::MASK_HEAP == bits::MASK_HEAP);
+const_assert!(bits::MASK_BIGINT & bits::MASK_HEAP == bits::MASK_HEAP);
+const_assert!(bits::MASK_INT32 & bits::MASK_HEAP != bits::MASK_HEAP);
+const_assert!(bits::MASK_BOOLEAN & bits::MASK_HEAP != bits::MASK_HEAP);
+const_assert!(bits::MASK_OTHER & bits::MASK_HEAP != bits::MASK_HEAP);
+const_assert!(bits::VALUE_UNDEFINED & bits::MASK_HEAP != bits::MASK_HEAP);
+const_assert!(bits::VALUE_TRUE & bits::MASK_HEAP != bits::MASK_HEAP);
+const_assert!(bits::VALUE_NEGATIVE_ZERO & bits::MASK_HEAP != bits::MASK_HEAP);
+const_assert!(f64::NAN.to_bits() & bits::MASK_HEAP != bits::MASK_HEAP);
+const_assert!(f64::INFINITY.to_bits() & bits::MASK_HEAP != bits::MASK_HEAP);
+const_assert!(f64::NEG_INFINITY.to_bits() & bits::MASK_HEAP != bits::MASK_HEAP);
+const_assert!(f64::MAX.to_bits() & bits::MASK_HEAP != bits::MASK_HEAP);
+const_assert!(f64::MIN.to_bits() & bits::MASK_HEAP != bits::MASK_HEAP);
+
 /// A NaN-boxed [`JsValue`]'s inner.
 pub(crate) struct NanBoxedValue {
     #[cfg(target_pointer_width = "32")]
@@ -857,6 +875,7 @@ impl NanBoxedValue {
     #[inline(never)]
     fn drop_heap(&mut self) {
         match self.value() & bits::MASK_KIND {
+            // `Drop` drops an object inline, so this arm is reached only by a direct call; kept as a defence.
             bits::MASK_OBJECT => {
                 unsafe { ManuallyDrop::into_inner(self.as_object_unchecked()) };
             }
