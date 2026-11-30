@@ -1590,7 +1590,10 @@ Nothing can observe the object between `StoreObjectLiteral` and its last `StoreL
 slots hold `undefined` until then): it is in a register, unnamed, until the literal's value is
 used; a throw or a `yield` in a value leaves it unreachable or still unnamed.
 
-Pin: `crates/rustkit-js/tests/object_literal.rs`: key order, attributes, a repeated key,
-evaluation order, a throw part-way, a `yield` inside, a literal from a function called 1000 times,
-and each declined form (array-index keys, `__proto__`, an accessor, a computed symbol key,
-spread), against V8's output for the same script.
+Pin: `crates/rustkit-js/tests/object_literal.rs` runs `object_literal_probe.js`: key order,
+attributes, a repeated key, evaluation order, a throw part-way, a `yield` inside, a literal from a
+function called 1000 times, both `__proto__` forms (shorthand: an own property; string key: the
+prototype), and each declined form (array-index keys, `__proto__: v`, an accessor, a computed
+symbol key, spread), against Chrome for Testing 148.0.7778.216's result for the same file
+(`tools/parity_oracle/object_literal_log.mjs`). A second test runs the same literals in two realms
+and back: each takes its own realm's `Object.prototype`.
