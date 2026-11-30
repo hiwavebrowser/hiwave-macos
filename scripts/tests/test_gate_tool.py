@@ -76,6 +76,27 @@ class Config(unittest.TestCase):
     def test_skipped_stages_are_left_out(self):
         self.assertNotIn("app2", [n for n, _, _ in stages.stages(cfg('stages_skip = ["app2"]'))])
 
+    # DETERMINISTIC-AB (Atlas 2026-11-30): the A/B's clock is a batch setting, the real clock until a batch
+    # side by side has shown the pinned one's flake count and wall time.
+    def test_the_ab_clock_is_real_by_default_and_an_unknown_one_is_refused(self):
+        self.assertEqual(cfg().ab_clock, "real")
+        for clock in ("real", "pinned", "both"):
+            self.assertEqual(cfg('ab_clock = "%s"' % clock).ab_clock, clock)
+        with self.assertRaises(config.ConfigError):
+            cfg('ab_clock = "virtual"')
+
+    def test_the_ab_capture_pins_the_clock_only_when_asked(self):
+        real = stages.ab_capture_cmd("pc", "https://a.test/", Path("f.ppm"), pinned=False)
+        pinned = stages.ab_capture_cmd("pc", "https://a.test/", Path("f.ppm"), pinned=True)
+        self.assertNotIn("--deterministic-clock", real)
+        self.assertEqual(pinned, real + ["--deterministic-clock"])
+
+    def test_both_clocks_judge_the_real_table_and_keep_the_pinned_one_beside_it(self):
+        self.assertEqual(stages.ab_passes(cfg()), [("ab", False)])
+        self.assertEqual(stages.ab_passes(cfg('ab_clock = "pinned"')), [("ab", True)])
+        # The first pass is the judged one; the pinned pass is reported beside it with its own frames.
+        self.assertEqual(stages.ab_passes(cfg('ab_clock = "both"')), [("ab", False), ("ab-pinned", True)])
+
 
 class Readers(unittest.TestCase):
     LOG = "\n".join([
