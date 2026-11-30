@@ -1303,6 +1303,11 @@ impl RegExp {
 
         // 13.b. Let inputIndex be the index into input of the character that was obtained from element lastIndex of S.
         // 13.c. Let r be matcher(input, inputIndex).
+        // HIWAVE PATCH (regex-sticky): a sticky regex makes one attempt at lastIndex
+        // (`find_at_*`, added to the vendored regress) instead of searching the rest of the string
+        // and rejecting a match found further on (the check below stays). A failed sticky match
+        // was linear in the remaining length, so a sticky tokenizer or `split` (whose splitter is
+        // sticky) was quadratic.
         let r: Option<regress::Match> = match (full_unicode, input.as_str().variant()) {
             (true | false, JsStrVariant::Latin1(_)) => {
                 // TODO: Currently regress does not support latin1 encoding.
@@ -1312,13 +1317,25 @@ impl RegExp {
                 let input = latin1_as_ucs2(&input);
 
                 // NOTE: We can use the faster ucs2 variant since there will never be two byte unicode.
-                matcher.find_from_ucs2(&input, last_index as usize).next()
+                if sticky {
+                    matcher.find_at_ucs2(&input, last_index as usize)
+                } else {
+                    matcher.find_from_ucs2(&input, last_index as usize).next()
+                }
             }
             (true, JsStrVariant::Utf16(input)) => {
-                matcher.find_from_utf16(input, last_index as usize).next()
+                if sticky {
+                    matcher.find_at_utf16(input, last_index as usize)
+                } else {
+                    matcher.find_from_utf16(input, last_index as usize).next()
+                }
             }
             (false, JsStrVariant::Utf16(input)) => {
-                matcher.find_from_ucs2(input, last_index as usize).next()
+                if sticky {
+                    matcher.find_at_ucs2(input, last_index as usize)
+                } else {
+                    matcher.find_from_ucs2(input, last_index as usize).next()
+                }
             }
         };
 

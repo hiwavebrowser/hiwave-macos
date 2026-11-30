@@ -17,7 +17,7 @@ checked is in section 7 and in `docs/GATES.md`.
 
 1. Licences with source or file-level obligations (MPL-2.0)
 2. Works that are not Cargo crates (Chart.js, Unicode CLDR data, SQLite, the Rust standard library)
-3. Vendored and modified source (`third_party/`: Boa, with code ported from V8 and atoi_simd)
+3. Vendored and modified source (`third_party/`: Boa, with code ported from V8 and atoi_simd; regress)
 4. Rust crates in the dependency closure of the `hiwave` binary (394 crates), by licence, with each licence text once
 5. Crates under more than one licence at once, and licence files reproduced in full
 6. What is in the repository but does not ship
@@ -172,6 +172,16 @@ published crates contain no licence file, so the notice is given here:
 
 (from `LICENSE-MIT` in <https://github.com/boa-dev/boa> at `337a3668`). The
 crates are listed again with the other MIT crates in section 4.
+
+### regress
+
+`third_party/regress` started as the crates.io 0.12.0 release of regress (upstream
+`ridiculousfish/regress`), Boa's regular expression engine, and is wired in through
+`[patch.crates-io]`. **It is modified by HiWave**: the changes are marked `HIWAVE PATCH (...)`
+and described in `third_party/regress/PATCHES.md` (a start-anchored shortcut under the `utf16`
+feature, one-position matching for sticky regexes). Upstream licenses it `MIT OR Apache-2.0`;
+the crate's `LICENSE-MIT` and `LICENSE-APACHE` are kept in the directory, and it is listed
+again in section 4.
 
 ### Code ported from V8 into the vendored Boa
 
@@ -460,7 +470,7 @@ instead.
 - **regex 1.12.2** (declared `MIT OR Apache-2.0`). Copyright (c) 2014 The Rust Project Developers. <https://github.com/rust-lang/regex>
 - **regex-automata 0.4.13** (declared `MIT OR Apache-2.0`). Copyright (c) 2014 The Rust Project Developers. <https://github.com/rust-lang/regex>
 - **regex-syntax 0.8.8** (declared `MIT OR Apache-2.0`). Copyright (c) 2014 The Rust Project Developers. <https://github.com/rust-lang/regex> [a further licence file inside the crate is reproduced in section 5]
-- **regress 0.12.0** (declared `MIT OR Apache-2.0`). Copyright 2020 ridiculous_fish; Copyright (c) 2020 ridiculous_fish. <https://github.com/ridiculousfish/regress>
+- **regress 0.12.0** (declared `MIT OR Apache-2.0`). Copyright 2020 ridiculous_fish; Copyright (c) 2020 ridiculous_fish. <https://github.com/ridiculousfish/regress> [vendored in `third_party/regress` and modified by HiWave, see section 3]
 - **reqwest 0.12.28** (declared `MIT OR Apache-2.0`). Copyright 2016 Sean McArthur; Copyright (c) 2016-2025 Sean McArthur. <https://github.com/seanmonstar/reqwest>
 - **rfd 0.15.4** (declared `MIT`). Copyright (c) 2022 Bartłomiej Maryńczak. <https://github.com/PolyMeilex/rfd>
 - **rmp 0.8.14** (declared `MIT`). Copyright (c) 2017 Evgeny Safronov. <https://github.com/3Hren/msgpack-rust>
