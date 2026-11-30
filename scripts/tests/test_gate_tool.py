@@ -97,6 +97,52 @@ class Config(unittest.TestCase):
         # The first pass is the judged one; the pinned pass is reported beside it with its own frames.
         self.assertEqual(stages.ab_passes(cfg('ab_clock = "both"')), [("ab", False), ("ab-pinned", True)])
 
+    # Talos's R1 on #1533: a pinned table says its clock in the table itself, and each pass ends with one
+    # counted line (movers, failed captures, wall time), so `both` can be decided from two lines.
+    def test_a_pinned_table_says_its_clock_and_each_pass_ends_with_its_counts(self):
+        class Ctx:
+            def __init__(self, d):
+                self.dir, self.notes = Path(d), []
+            def note(self, msg):
+                self.notes.append(msg)
+        with tempfile.TemporaryDirectory() as d:
+            ctx = Ctx(d)
+            pinned = stages.ab_pass(ctx, [], "A", "B", "ab-pinned", True)
+            real = stages.ab_pass(ctx, [], "A", "B", "ab", False)
+            self.assertEqual(pinned.read_text().splitlines()[-1], "clock: pinned")
+            self.assertEqual(parse.ab_rows(pinned.read_text()), [])  # the clock line is not a row
+            self.assertNotIn("clock", real.read_text())  # the real table stays as it was
+        self.assertRegex(ctx.notes[0], r"^ab-pinned: clock pinned, movers 0, failed 0, \d+ s$")
+        t = ("netflix      within A 0.00%  within B 0.00%  across 0.31% 0.31% 0.31% 0.31%  failed: 0\n"
+             "walmart      within A 98.37%  within B 0.00%  across 88.72% 88.72% 32.84% 32.84%  failed: 1\n"
+             "cnn          within A n/a%  within B n/a%  across n/a% n/a% n/a% n/a%  failed: 4\n")
+        self.assertEqual(stages.ab_summary("ab", False, t, 512.4), "ab: clock real, movers 1 (netflix), failed 5, 512 s")
+
+
+class ScriptsStage(unittest.TestCase):
+    # Rule 13 (Talos's R1 on #1533): tools/site_ab/tests had no runner. The gate's scripts stage runs it
+    # beside tools/stress/tests, and CI runs it through scripts/tests/test_site_ab_tool.py with numpy.
+    def test_the_scripts_stage_runs_the_site_ab_tests(self):
+        class Ctx:
+            def __init__(self):
+                self.argvs, self.notes = [], []
+            def sh(self, name, argv, timeout_s=None):
+                self.argvs.append(argv)
+                return 0
+            def logtext(self, name):
+                return "1 passed in 0.1s"
+            def note(self, msg):
+                self.notes.append(msg)
+        ctx = Ctx()
+        self.assertTrue(stages.stage_scripts(ctx))
+        self.assertIn("tools/site_ab/tests", [a[-1] for a in ctx.argvs])
+
+    def test_ci_runs_the_site_ab_tests_with_numpy_required(self):
+        wf = (GATE.parents[1] / ".github/workflows/parity.yml").read_text(encoding="utf-8")
+        self.assertIn("SITE_AB_REQUIRE_NUMPY=1", wf)
+        self.assertIn("scripts/tests/test_site_ab_tool.py", wf)
+        self.assertTrue((GATE.parent / "tests/test_site_ab_tool.py").exists())
+
 
 class Readers(unittest.TestCase):
     LOG = "\n".join([
