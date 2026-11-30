@@ -75,11 +75,17 @@ def wait_for_verdict(ctx, tree: str, poll_s: float) -> dict | None:
     deadline = t0 + b.linux_wait_s
     while True:
         v = find_verdict(streams, b.linux_seat, tree)
-        if v is not None or time.monotonic() >= deadline:
+        # A STOPPED verdict (the Linux side could not test: its apply or its worktree failed) is not
+        # final: a later verdict for the same tree replaces it (find_verdict takes the latest), so the
+        # wait goes on to the deadline for one; at the deadline the STOPPED one is returned and the
+        # stage falls back as before (batch 151).
+        final = v is not None and v.get("status") != "STOPPED"
+        if final or time.monotonic() >= deadline:
             waits = getattr(ctx, "_waits", None)
             if isinstance(waits, dict):  # booked as a wait in timing.jsonl (linux_wait_s), not as the gate's run time
                 waits["linux"] = waits.get("linux", 0.0) + time.monotonic() - t0
-            ctx.note("engine: Linux verdict %s after %ds" % ("found" if v is not None else "NOT found", time.monotonic() - t0))
+            what = "found" if final else ("STOPPED (no later verdict by the deadline)" if v is not None else "NOT found")
+            ctx.note("engine: Linux verdict %s after %ds" % (what, time.monotonic() - t0))
             return v
         if shutil.which("null"):  # the daemon normally fetches on a ring; this is the fallback
             subprocess.run(["null", "exchange", "sync"], capture_output=True, timeout=120)
