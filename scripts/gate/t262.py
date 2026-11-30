@@ -15,14 +15,20 @@ import pathlib
 import sys
 import time
 
-REPO = pathlib.Path(__file__).resolve().parents[2]
+# The batch checkout (the gate runs this with cwd = the batch worktree): its vendored suite, its driver and the head
+# tree's expectations. The tool's own checkout may have no third_party/test262 (batch 148 ran 0 files from it).
+REPO = pathlib.Path.cwd() if (pathlib.Path.cwd() / "scripts" / "test262.py").is_file() else pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts"))
 import test262 as t  # noqa: E402
 
 
 def run(binary, out, jobs=6):
+    print("t262 repo %s (suite %s)" % (REPO, t.SUITE))
     jobs = t.jobs_within_budget(int(jobs), t.DEFAULT_MEM_MB, t.DEFAULT_TOTAL_MEM_MB)
     files = t.list_tests("test")
+    if not files:
+        print("t262: no test files under %s (is third_party/test262 checked out at trench/test262/PIN?)" % (t.SUITE / "test"))
+        return 2
     chunks = [files[i:i + t.CHUNK] for i in range(0, len(files), t.CHUNK)]
     t0, results = time.time(), {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
@@ -43,6 +49,7 @@ def load(p):
 
 
 def cmp(base_json, head_json, base_bin, head_bin):
+    print("t262 repo %s (expectations %s)" % (REPO, REPO / "trench" / "test262" / "expectations.txt"))
     a, b = load(base_json), load(head_json)
     P = lambda d: sum(1 for v in d.values() if v[0] == "PASS")
     print("base: runs %d pass %d" % (len(a), P(a)))

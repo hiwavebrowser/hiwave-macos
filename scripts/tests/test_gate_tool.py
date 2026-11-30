@@ -271,6 +271,59 @@ class DryRun(unittest.TestCase):
             self.assertIsNone(plan[-1][1])
 
 
+class Batch150Nits(unittest.TestCase):
+    def test_an_identical_replay_says_so_and_a_different_one_asks_for_a_judgement(self):
+        # batch 148: the identical branch raised TypeError (one %s, two arguments) after the frames were logged
+        same, line = stages.replay_verdict("yahoo", {("base", 1): "dc15", ("base", 2): "dc15", ("head", 1): "dc15", ("head", 2): "dc15"})
+        self.assertTrue(same)
+        self.assertIn("byte-identical (dc15)", line)
+        same, line = stages.replay_verdict("walmart", {("base", 1): "f63c", ("base", 2): "f63c", ("head", 1): "4cc1", ("head", 2): "4cc1"})
+        self.assertFalse(same)
+        self.assertTrue(line.startswith("NOTE-JUDGE replay walmart"))
+        self.assertIn("head1", line)
+        self.assertFalse(stages.replay_verdict("x", {("base", 1): "MISSING", ("head", 1): "MISSING"})[0])
+
+    def test_only_unblocked_real_window_fails_are_notes(self):
+        d = {"assertions": [{"check": "h2", "name": "resize", "status": "FAIL", "detail": "innerWidth at resize: []", "blocked_by": None},
+                            {"check": "b11", "name": "settings", "status": "FAIL", "detail": "A8", "blocked_by": "A8"},
+                            {"check": "a1", "name": "ok", "status": "PASS"}]}
+        notes = stages.rw_fail_notes(2, d)
+        self.assertEqual(len(notes), 1)
+        self.assertTrue(notes[0].startswith("NOTE-JUDGE rw2: h2 FAIL"))
+        # the notes come after the INVALID check: rw_pass returns before them for an invalid pass
+        src = Path(stages.__file__).read_text()
+        body = src[src.index("def rw_pass"):src.index("def rw_fail_notes")]
+        self.assertLess(body.index("INVALID pass"), body.index("rw_fail_notes(k, d)"))
+
+    def test_test262_prints_the_checkout_it_reads(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "scripts").mkdir()
+            (Path(d) / "scripts/test262.py").write_text(
+                "import pathlib\nSUITE = pathlib.Path(%r) / 'third_party/test262'\nDEFAULT_MEM_MB = DEFAULT_TOTAL_MEM_MB = 1\nCHUNK = 1\n"
+                "def jobs_within_budget(j, a, b): return j\ndef list_tests(area): return []\n" % d)
+            r = subprocess.run([sys.executable, str(GATE / "t262.py"), "run", "/nonexistent", str(Path(d) / "o.json")],
+                               cwd=d, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            first = r.stdout.splitlines()[0]
+            self.assertTrue(first.startswith("t262 repo "), r.stdout)
+            self.assertEqual(Path(first.split()[2]).resolve(), Path(d).resolve())   # the cwd checkout, not the tool's
+            self.assertIn("no test files", r.stdout)
+
+    def test_the_linux_wait_is_its_own_column(self):
+        with tempfile.TemporaryDirectory() as d:
+            ctx = runner.Ctx(cfg(), Store(Path(d) / "store"), Path(d) / "run", dry=True)
+
+            def stage(c):
+                c._waits["linux"] += 5.0
+                return True
+            ctx.timed("engine", stage)
+            rec = json.loads((Path(d) / "run/timing.jsonl").read_text())
+            self.assertEqual(rec["linux_wait_s"], 5.0)
+            self.assertLess(rec["run_s"], 0)
+            table = runner.timing_summary(Path(d) / "run")
+            self.assertIn("linux", table.splitlines()[0])
+
+
 class KnownFailures(unittest.TestCase):
     def test_a_run_publishes_its_failures_per_os_and_two_lists_diff(self):
         with tempfile.TemporaryDirectory() as d:

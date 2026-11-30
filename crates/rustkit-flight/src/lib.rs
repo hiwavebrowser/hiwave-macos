@@ -54,18 +54,25 @@ pub enum Kind {
     SettleStep,
     /// The settle was cut short (`a`: virtual ms reached; `detail`: "fell_back" when it did).
     SettleCut,
-    /// A budget stopped a script (`detail`: which limit).
+    /// A budget stopped a script (`a`: units of JavaScript work run on this thread so far, `b`: the
+    /// budget spent in microseconds when it is charged in units of work, else 0; `detail`: which
+    /// limit).
     BudgetStop,
     /// A path gave up or swallowed a failure instead of reporting it (`detail`: why).
     GaveUp,
     /// A marker for tests and one-off hunts (`detail`: what).
     Mark,
+    /// A script execution was charged to a budget counted in units of work (`a`: the units it was
+    /// charged, its JavaScript plus the layouts it forced; `b`: the budget spent after it, in
+    /// microseconds). On a fixed replay both are the same every run: the first one that is not is
+    /// where two runs' work parts.
+    WorkCharged,
 }
 
 impl Kind {
     /// Every kind, in declaration order: `ALL[k as usize] == k`. Script-side events name a kind by
     /// its index here (`__rk.fr`).
-    pub const ALL: [Kind; 16] = [
+    pub const ALL: [Kind; 17] = [
         Kind::TurnStart,
         Kind::TurnEnd,
         Kind::TimerScheduled,
@@ -82,6 +89,7 @@ impl Kind {
         Kind::BudgetStop,
         Kind::GaveUp,
         Kind::Mark,
+        Kind::WorkCharged,
     ];
 
     pub fn from_index(index: u16) -> Option<Kind> {
@@ -106,6 +114,7 @@ impl Kind {
             Kind::BudgetStop => "budget_stop",
             Kind::GaveUp => "gave_up",
             Kind::Mark => "mark",
+            Kind::WorkCharged => "work_charged",
         }
     }
 }
