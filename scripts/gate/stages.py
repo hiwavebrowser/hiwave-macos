@@ -267,6 +267,7 @@ def stage_members(ctx) -> bool:
 
 def suite(name, args, secs):
     def run(ctx) -> bool:
+        flaky.clear(ctx, name)
         rc = ctx.cargo(name, args, timeout_s=secs)
         text = ctx.logtext(name)
         ctx.note("%s: rc %d passed %d failed %s" % (name, rc, parse.passed(text), parse.failed_tests(text)[:10] or "none"))
@@ -737,6 +738,10 @@ def preflight(ctx, prune_older_than_s: float = 6 * 3600) -> list[str]:
             elif not {"r1-clear", "r2-pass"} & set(live["labels"]):
                 # the merge stage refuses this too, but only after base gate 0 and the base capture build
                 probs.append("#%d labels %s: needs r1-clear or r2-pass" % (m.pr, live["labels"]))
+    try:
+        flaky.load()
+    except flaky.FlakyListError as e:
+        probs.append(str(e))
     st = ctx.state()
     if st.get("config") != b.digest and st.get("done"):
         probs.append("run dir %s holds state from another config (%s); use a fresh run dir" % (ctx.dir, st.get("config")))

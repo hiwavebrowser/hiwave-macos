@@ -92,6 +92,7 @@ def run_full(ctx, why: str) -> bool:
     ctx.note("engine: FALLBACK to the full Mac suites: %s" % why)
     ok = True
     for name, args, secs in FULL:
+        flaky.clear(ctx, name)
         rc = ctx.cargo(name, args, timeout_s=secs)
         ok = ok and (rc == 0 or flaky.rerun(ctx, name, args))
     return ok
@@ -118,4 +119,5 @@ def stage_engine(ctx, tree: str, poll_s: float = 60.0) -> bool:
     ctx.note("engine: Linux verdict GREEN for tree %s (engine %s passed); the Mac runs its %d Mac-only tests"
              % (tree[:8], (v.get("suites") or {}).get("engine", {}).get("passed"), len(names)))
     args = HEADLESS + " -- --exact " + " ".join(names)
+    flaky.clear(ctx, "headless-mac")
     return ctx.cargo("headless-mac", args, timeout_s=1800) == 0 or flaky.rerun(ctx, "headless-mac", args)

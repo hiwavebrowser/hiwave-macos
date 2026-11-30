@@ -31,9 +31,11 @@ def ok_log(name):
 
 
 class Ctx:
-    def __init__(self, root, answers):
+    def __init__(self, root, answers, batch=150):
         self.dir, self.answers, self.calls, self.notes, self.logs = Path(root), answers, [], [], {}
         (self.dir / "logs").mkdir(parents=True, exist_ok=True)
+        self.store = type("S", (), {"root": Path(root) / "store"})()
+        self.batch = type("B", (), {"number": batch})()
 
     def cargo(self, name, args, timeout_s=3600, env=None):
         self.calls.append((name, args))
@@ -89,6 +91,72 @@ class Reruns(unittest.TestCase):
         self.assertTrue(run(ctx))
         self.assertEqual(ctx.calls[-1][1], "test -p rustkit-engine --features headless --lib -- --exact " + FST)
         self.assertEqual(flaky.count_passed(ctx, "headless"), 3013)
+
+
+class TalosHold(unittest.TestCase):
+    """#1554 R1 HOLD (Talos) and Prometheus's nits."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_an_entry_without_a_row_id_is_refused(self):
+        p = Path(self.tmp.name) / "list.txt"
+        p.write_text("# c\n%s  FLK-FST\n" % FST)
+        self.assertEqual(flaky.load(p), {FST: "FLK-FST"})
+        for bad in ("some::test\n", "some::test  ?\n", "some::test  flk-fst\n", "some::test  FLK-FST extra\n"):
+            p.write_text(bad)
+            with self.assertRaises(flaky.FlakyListError):
+                flaky.load(p)
+
+    def test_a_flake_recovered_in_3_of_the_last_5_batches_is_red(self):
+        args = linux.HEADLESS + " -- --exact " + FST
+        for batch, want in ((150, True), (152, True), (153, True), (154, False)):
+            ctx = Ctx(self.tmp.name, {"headless-mac": (101, failed_log(266, [FST])), "headless-mac-rerun0": (0, ok_log(FST))}, batch)
+            ctx.cargo("headless-mac", args)
+            got = flaky.rerun(ctx, "headless-mac", args, KNOWN)
+            if batch == 153:
+                # 150, 152, 153 = 3 of the last 5 (149..153)
+                self.assertFalse(got)
+                self.assertTrue(any("flaky has become failing" in n for n in ctx.notes), ctx.notes)
+                continue
+            if batch == 154:
+                self.assertFalse(got)   # 150, 152, 153, 154 are all within 150..154
+                continue
+            self.assertTrue(got, ctx.notes)
+        rows = (Path(self.tmp.name) / "store/flaky-recoveries.jsonl").read_text().splitlines()
+        self.assertEqual(len(rows), 4)
+        # far enough on, the old recoveries age out
+        ctx = Ctx(self.tmp.name, {"headless-mac": (101, failed_log(266, [FST])), "headless-mac-rerun0": (0, ok_log(FST))}, 160)
+        ctx.cargo("headless-mac", args)
+        self.assertTrue(flaky.rerun(ctx, "headless-mac", args, KNOWN), ctx.notes)
+
+    def test_the_r1_rerun_drops_the_r1_cases_filter(self):
+        r1 = "test -p rustkit-engine --features headless --lib computed_read_tests::r1_cases"
+        self.assertEqual(flaky.flags_only(r1), "test -p rustkit-engine --features headless --lib")
+        self.assertEqual(flaky.flags_only(linux.HEADLESS + " -- --skip x"), linux.HEADLESS)
+        ctx = Ctx(self.tmp.name, {"r1": (101, failed_log(0, [FST])), "r1-rerun0": (0, ok_log(FST))})
+        ctx.cargo("r1", r1)
+        self.assertTrue(flaky.rerun(ctx, "r1", r1, KNOWN))
+        self.assertEqual(ctx.calls[-1][1], "test -p rustkit-engine --features headless --lib -- --exact " + FST)
+
+    def test_a_stale_sidecar_from_an_earlier_attempt_does_not_count(self):
+        ctx = Ctx(self.tmp.name, {"headless": (0, "test result: ok. 3013 passed; 0 failed; 66 ignored; 0 measured; 0 filtered out")})
+        (Path(self.tmp.name) / "logs/headless.flaky.json").write_text('{"recovered": ["x"]}')
+        run = stages.suite("headless", "test -p rustkit-engine --features headless --lib", 60)
+        self.assertTrue(run(ctx))
+        self.assertEqual(flaky.count_passed(ctx, "headless"), 3013)
+
+    def test_two_listed_failures_where_the_second_fails_again_is_red_with_no_sidecar(self):
+        known = {FST: "FLK-FST", "b::two": "FLK-TWO"}
+        ctx = Ctx(self.tmp.name, {"headless-mac": (101, failed_log(265, [FST, "b::two"])),
+                                  "headless-mac-rerun0": (0, ok_log(FST)), "headless-mac-rerun1": (101, failed_log(0, ["b::two"]))})
+        ctx.cargo("headless-mac", linux.HEADLESS)
+        self.assertFalse(flaky.rerun(ctx, "headless-mac", linux.HEADLESS, known))
+        self.assertFalse((Path(self.tmp.name) / "logs/headless-mac.flaky.json").exists())
+        self.assertEqual(flaky.count_passed(ctx, "headless-mac"), 0)
 
 
 if __name__ == "__main__":
