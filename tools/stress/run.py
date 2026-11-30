@@ -825,10 +825,23 @@ def app_turn_budget_env(turn_budget):
     return {TURN_BUDGET_ENV: str(turn_budget)}
 
 
+# The headless engine's script budget (`--script-budget-ms`), which also caps one drain of the promise job
+# queue (rustkit-js executor, "Job queue execution timeout").
+SCRIPT_BUDGET_MS = 15000
+
+
+def script_budget_ms(turn_budget):
+    """The run's `--script-budget-ms`: the default, or a raised turn budget when that is higher. A raised
+    run is for finding the next blocker (report.py keeps it apart), and JetStream runs each benchmark from
+    an async function, so its job-queue drain would otherwise stop at 15 s whatever the turn budget."""
+    return max(SCRIPT_BUDGET_MS, turn_budget or 0)
+
+
 def headless_argv(launcher, url, work, limit_s, turn_budget, frame_stages=False, flight=False):
     argv = [str(launcher), "--url", url, "--width", "1280", "--height", "800",
             "--live-ms", str(int(limit_s * 1000)), "--timeout-ms", str(int((limit_s + 120) * 1000)),
-            "--post-load-live", "--animations", "--script-budget-ms", "15000", "--interrupt-scripts",
+            "--post-load-live", "--animations", "--script-budget-ms", str(script_budget_ms(turn_budget)),
+            "--interrupt-scripts",
             "--event-log", str(work / "events.jsonl"), "--event-summary",
             "--event-log-error-text", "--event-log-console-text"]
     if turn_budget is not None:
