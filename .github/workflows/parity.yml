@@ -220,9 +220,15 @@ jobs:
   # Like F2 (layout/engine), this lane is
   # BLOCKING: these crates are headless, fast, and verify the Boa 0.22 engine
   # and web bindings invariants.
+  #
+  # ubuntu-latest since 2026-11-30 (GitHub's macOS arm64 capacity ran out):
+  # rustkit-js and rustkit-bindings, and what they depend on (rustkit-dom,
+  # -css, -canvas, -image/-codecs, -core, -common, -flight, -wasm), have no
+  # macOS code; the one host-dependent test (navigator.platform) expects each
+  # OS's own value.
   js-suites:
     if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'batch/')  # batch-level CI: batch PR only
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -406,7 +412,7 @@ jobs:
           REALSITE_NUMPY_REFERENCE=1 "$RUNNER_TEMP/numpy-ref/bin/python" scripts/tests/test_realsite_background_fraction.py
 
   # ===========================================================================
-  # PR Gate: Sharded swarm (~30m total)
+  # PR Gate: Sharded swarm (2 shards on macOS)
   # ===========================================================================
   pr-swarm:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'batch/'))  # batch-level CI
@@ -418,11 +424,16 @@ jobs:
     # deliberate and generous. Wall-clock has NOT been measured on macos-15
     # from this seat (no macOS runner available) — the first PR run after this
     # lands is the measurement.
-    timeout-minutes: 35
+    # 4 -> 2 shards (2026-11-30): GitHub's macOS arm64 capacity ran out and 3 of
+    # batch 152's 4 shards never got a runner. Shards are balanced by cell
+    # (shard_work_units), so each now does about twice the swarm work: the
+    # 4-shard jobs took 7.5-16.5 min (batches 148-151, build included), so
+    # 35 -> 60 keeps the same headroom.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0, 1]
     steps:
       - uses: actions/checkout@v4
 
@@ -453,7 +464,7 @@ jobs:
           python3 scripts/parity_swarm.py \
             --jobs 2 \
             --shard-index ${{ matrix.shard }} \
-            --shard-count 4 \
+            --shard-count 2 \
             --scope all \
             --iterations 3 \
             --exploit-top 3 \

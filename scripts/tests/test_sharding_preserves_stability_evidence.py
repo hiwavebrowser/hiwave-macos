@@ -84,9 +84,9 @@ def cell(unit):
 
 
 def test_every_iteration_of_a_cell_lands_in_one_shard():
-    """The defect, stated directly. With iterations=3 and 4 shards the old
-    modulo scattered each cell across three shards, because 3 and 4 are
-    coprime — the two numbers the PR lane actually uses."""
+    """The defect, stated directly. With iterations=3 and 4 shards (the PR lane
+    until 2026-11-30; 2 since) the old modulo scattered each cell across three
+    shards, because 3 and 4 are coprime."""
     units = build_units(case_count=26, iterations=STABILITY_MIN_RUNS)
     shards = shard_all(units)
 
@@ -162,7 +162,7 @@ def test_single_iteration_runs_are_unaffected():
     """commit-gate still scouts once; that lane must shard exactly as before."""
     units = build_units(case_count=12, iterations=1)
     shards = shard_all(units)
-    assert [len(s) for s in shards] == [3, 3, 3, 3]
+    assert [len(s) for s in shards] == [12 // SHARD_COUNT] * SHARD_COUNT
     assert sum(len(s) for s in shards) == 12
 
 
