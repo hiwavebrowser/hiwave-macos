@@ -177,11 +177,11 @@ crates are listed again with the other MIT crates in section 4.
 
 `third_party/regress` started as the crates.io 0.12.0 release of regress (upstream
 `ridiculousfish/regress`), Boa's regular expression engine, and is wired in through
-`[patch.crates-io]`. **It is modified by HiWave**: the changes are marked `HIWAVE PATCH (...)` and
-described in `third_party/regress/PATCHES.md` (a start-anchored shortcut under the `utf16`
-feature, one-position matching for sticky regexes). Upstream licenses it `MIT OR Apache-2.0`; the
-crate's `LICENSE-MIT` and `LICENSE-APACHE` are kept in the directory, and it is listed again in
-section 4.
+`[patch.crates-io]`. **It is modified by HiWave**: the changes are marked `HIWAVE PATCH (...)`
+and described in `third_party/regress/PATCHES.md` (a start-anchored shortcut under the `utf16`
+feature, one-position matching for sticky regexes). Upstream licenses it `MIT OR Apache-2.0`;
+the crate's `LICENSE-MIT` and `LICENSE-APACHE` are kept in the directory, and it is listed
+again in section 4.
 
 ### Code ported from V8 into the vendored Boa
 
