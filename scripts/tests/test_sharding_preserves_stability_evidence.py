@@ -40,8 +40,15 @@ from parity_swarm import WorkUnit, shard_work_units  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
-# The PR lane's real geometry: 4 shards, scout at the stability minimum.
-SHARD_COUNT = 4
+# The PR lane's real geometry, read from the workflow so the two stay in step (4 shards until
+# 2026-11-30, then 2 when macOS runners ran short), scout at the stability minimum.
+def _pr_swarm_shards():
+    import yaml
+    jobs = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "parity.yml").read_text(encoding="utf-8"))["jobs"]
+    return len(jobs["pr-swarm"]["strategy"]["matrix"]["shard"])
+
+
+SHARD_COUNT = _pr_swarm_shards()
 
 
 def build_units(case_count, iterations, viewports=("800x600",)):
