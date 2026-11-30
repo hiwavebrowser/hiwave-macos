@@ -3,7 +3,9 @@
 `third_party/boa_gc` is the crates.io release of `boa_gc` 0.22.0 (upstream `boa-dev/boa` at
 `337a3668`, the same release as the vendored `boa_engine`, `boa_parser` and `boa_ast`), wired in
 through `[patch.crates-io]` in the workspace `Cargo.toml`. The first commit vendoring it is the
-published crate unmodified, so the patches below read as a diff against it. Each changed line is
+published crate unmodified (`diff -r` against the extracted `boa_gc-0.22.0.crate` differs only by
+cargo's `.cargo-ok` marker, removed in the next commit; the `.crate` file's SHA-256 is the checksum
+Cargo.lock recorded, `af82119558ab1002…`), so the patches below read as a diff against it. Each changed line is
 marked `HIWAVE PATCH (<name>)`.
 
 ## Patch: a `Gc` drop reads no thread-local outside a sweep (`gc-drop-tls`)
@@ -34,9 +36,12 @@ atomic load; on macOS the read is an opaque call either way. Only a Mac measurem
 the change pays there.
 
 **Tests.** `src/test/drop_guard.rs`: a value dropped by the sweep sees `false`, and the thread sees
-`true` before and after; a second thread asked while the first is inside its sweep sees `true`. On
+`true` before and after; a second thread asked while the first is inside its sweep sees `true`; an
+unreachable two-node cycle freed by one sweep drops each node's `Gc` to the other without touching
+it (both drops see `false`, the heap ends empty); a finalizer that drops its `Gc` field during
+collection sees `true` (finalizers run before the sweep frees anything) and the heap ends empty. On
 Apple targets they exercise the count; elsewhere they pin the upstream behaviour. With the count's
 answer forced to `true`, both fail. Every boa_gc test passes on Windows
-(`cargo test --manifest-path third_party/boa_gc/Cargo.toml`: 32 passed), and the crate and its tests
+(`cargo test --manifest-path third_party/boa_gc/Cargo.toml`: 34 passed), and the crate and its tests
 compile for `aarch64-apple-darwin` (`cargo check --target aarch64-apple-darwin --tests`) with no
 warnings.
