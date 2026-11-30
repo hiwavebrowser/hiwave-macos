@@ -39,6 +39,42 @@ creation ~18% (most of it the garbage collector, which the allocation triggers),
 backtrack stack growing from empty on every match ~10% (`RawVec::grow_one` under `try_at_pos`:
 regress makes a new `MatchAttempter`, with an empty `Vec`, per search).
 
+## JetStream workloads (rule 4)
+
+`docs/diagnostics/2026-11-15/run_tiers.py --engines rustkit`, base = origin/batch/151 `3e8394cf` (develop
+once #1545 lands; it has #1537), this change rebased onto it; release jsbench, both from one target
+directory; arms interleaved x3, 6 iterations each, steady = median of iterations 2-6; each cell is the
+median of the three rounds, then the rounds.
+
+| workload | batch 151 (ms, 3 rounds) | this PR (ms, 3 rounds) | change |
+|---|---|---|---|
+| richards | 670.6 (675, 671, 663) | 661.2 (675, 660, 661) | -1.4% |
+| delta-blue | 526.6 (527, 512, 527) | 515.5 (528, 515, 512) | -2.1% |
+| raytrace | 712.4 (715, 698, 712) | 700.5 (720, 696, 700) | -1.7% |
+| navier-stokes | 185.5 (189, 186, 185) | 184.0 (189, 181, 184) | -0.8% |
+| crypto | 383.1 (391, 379, 383) | 382.2 (384, 382, 381) | -0.2% |
+| splay | 333.2 (340, 320, 333) | 323.7 (326, 324, 319) | -2.9% |
+| earley-boyer | 573.2 (582, 573, 566) | 563.5 (564, 555, 566) | -1.7% |
+| Babylon | 248.2 (254, 246, 248) | 246.8 (247, 242, 247) | -0.6% |
+| Air | 220.7 (223, 220, 221) | 214.4 (221, 210, 214) | -2.8% |
+| Basic | 182.2 (182, 176, 185) | 175.8 (177, 173, 176) | -3.5% |
+| cdjs | 1043.1 (1076, 1027, 1043) | 1049.5 (1063, 1049, 1030) | +0.6% |
+| hash-map | 1040.9 (1051, 1041, 1030) | 1024.3 (1029, 1024, 1019) | -1.6% |
+| UniPoker | 272.9 (279, 267, 273) | 264.2 (264, 264, 264) | -3.2% |
+| ai-astar | 427.3 (431, 415, 427) | 424.1 (432, 424, 415) | -0.8% |
+| stanford-crypto-sha256 | 285.4 (292, 280, 285) | 285.2 (288, 285, 282) | -0.1% |
+| OfflineAssembler | 1354.9 (1415, 1355, 1329) | 1227.9 (1228, 1270, 1222) | -9.4% |
+
+geomean over 16 workloads: develop 435.4 ms, this PR 426.6 ms (-2.0%)
+without OfflineAssembler (15): -1.5%
+
+OfflineAssembler (-9.4%), Basic (-3.5%) and UniPoker (-3.2%) run regexes in their hot paths. The
+workloads that do not (richards, delta-blue, splay, ...) also read 1-3% lower; this change does not touch
+their code, so treat that part as run-to-run or build-layout noise, not as a gain. Micros in the same
+session (steady ms, two interleaved runs): 1M `exec` 1,737 / 1,720 -> 705 / 677; the `g` loop 2,911 /
+2,869 -> 1,463 / 1,484; 1M `test` 1,456 / 1,463 -> 631 / 630; the match/replace/split mix 9,601 /
+9,562 -> 5,269 / 5,266.
+
 ## What is left (rows)
 
 - **REGEX-BTS**: regress allocates and grows its backtrack stack on every search; reserving it
