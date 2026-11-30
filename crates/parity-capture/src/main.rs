@@ -1281,7 +1281,16 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
             let left_in_timeout = Duration::from_millis(args.timeout_ms)
                 .saturating_sub(capture_began.elapsed())
                 .saturating_sub(SETTLE_TIMEOUT_MARGIN);
-            let budget = SETTLE_REAL_BUDGET.min(left_in_timeout);
+            // DETERMINISTIC-AB: on the pinned clock (the A/B arms, both our binary) the stepped settle runs
+            // its whole virtual span however slow its turns are, so a fixed replay ends in one state; only
+            // the capture's timeout stops it. Walmart's replay (2026-11-30): the runs whose turns met the
+            // 5 s real budget were cut and gave another frame, 10 of 10. The Chrome board keeps the real
+            // budget, which matches Chrome's real wait.
+            let budget = if args.deterministic_clock && !args.animations {
+                left_in_timeout
+            } else {
+                SETTLE_REAL_BUDGET.min(left_in_timeout)
+            };
             if args.animations {
                 // The real clock: live loop turns for the same span, in real time, within the same budget.
                 if !budget.is_zero() {
@@ -3846,6 +3855,72 @@ Connection: close
         assert!(
             stats.wall_ms <= budget + stats.max_turn_ms,
             "the settle ran past its budget by more than its slowest turn: {stats:?}"
+        );
+    }
+
+    /// DETERMINISTIC-AB: with `--deterministic-clock` (the A/B arms, both our binary) the settle runs its
+    /// whole virtual span however slow its turns are in real time, so a fixed replay ends in the same
+    /// state on every run. Walmart's replay (2026-11-30, 10 of 10 runs): every run whose turns were slow
+    /// enough to meet the settle's 5 s real budget was cut and fell back to the load's frame, every other
+    /// run was not, so one page gave two frames on one binary. Here every turn spends real time in
+    /// regular expression backtracking (the pinned clock does not move inside a turn, so a `Date.now()`
+    /// spin would never end), about 23 s for the 100 turns on Windows: four times the old 5 s budget,
+    /// so a machine twice as fast still meets it, and the test checks it did (#1531 R1 nit). The
+    /// capture's own timeout stays the backstop; it is raised here so a slow runner does not meet it.
+    #[test]
+    fn a_settle_on_the_pinned_clock_runs_its_whole_span_however_slow_its_turns_are() {
+        let _one_at_a_time = LIVE_WAKE_IS_GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+        use std::io::{BufRead, BufReader};
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                std::thread::spawn(move || {
+                    let mut line = String::new();
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let _ = reader.read_line(&mut line);
+                    loop {
+                        let mut header = String::new();
+                        if reader.read_line(&mut header).unwrap_or(0) <= 2 {
+                            break;
+                        }
+                    }
+                    let body = "<html><body><p>x</p><script>var spun = 0; setTimeout(function () { setInterval(function () { for (var k = 0; k < 3; k++) { if (/^(a+)+b/.test('aaaaaaaaaaaaaaaaaaaaaa')) spun++; } }, 16); }, 4990);</script></body></html>";
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK
+Content-Type: text/html
+Content-Length: {}
+Connection: close
+
+{body}",
+                        body.len()
+                    );
+                });
+            }
+        });
+        let url = format!("http://127.0.0.1:{port}/");
+        let args = Args::try_parse_from([
+            "parity-capture",
+            "--url",
+            url.as_str(),
+            "--deterministic-clock",
+            "--timeout-ms",
+            "120000",
+        ])
+        .unwrap();
+        let result = run_capture(&args);
+        assert_eq!(result.status, "ok", "{:?}", result.error);
+        let stats = result.settle_stats.clone().expect("a stepped capture reports its settle");
+        assert!(!stats.cut_short && !stats.fell_back, "the settle was cut on the pinned clock: {stats:?}");
+        assert_eq!(stats.virtual_ms, STEPPED_SETTLE_MS, "{stats:?}");
+        // Only a settle that ran past the old real budget shows the cut is gone; on a machine fast
+        // enough to finish inside it, this test would guard nothing.
+        assert!(
+            stats.wall_ms > SETTLE_REAL_BUDGET.as_millis() as u64,
+            "the turns were too fast to meet the old real budget, so nothing was tested: {stats:?}"
         );
     }
 
