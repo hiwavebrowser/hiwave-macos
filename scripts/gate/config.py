@@ -106,6 +106,13 @@ class Batch:
     ab_flakes: list[str] = field(default_factory=lambda: ["walmart", "netflix", "linkedin", "yahoo", "facebook", "youtube"])
     ab_skip: list[str] = field(default_factory=lambda: ["cnn"])
     stages_skip: list[str] = field(default_factory=list)
+    # LINUX-HEADLESS-OFFLOAD (scripts/gate/linux.py): the seat whose `linux-verdict` replaces the Mac's
+    # headless + r1 suites ("" = off), the exchange clone it is read from, how long to wait for it,
+    # and the most Mac-only tests a trusted Linux list leaves.
+    linux_seat: str = ""
+    linux_exchange: str = "~/.null/exchange"
+    linux_wait_s: int = 3600
+    linux_mac_only_max: int = 100
     path: Path | None = None
     digest: str = ""
 
@@ -173,7 +180,7 @@ def parse(text: str, path: Path | None = None) -> Batch:
               previous=int(d.get("previous", number - 1)), members=members, floors=floors, tier_override=tier,
               path=path, digest=hashlib.sha1(text.encode()).hexdigest()[:12])
     for k in ("gate0_warnings", "renderer_warnings", "test_build_warnings", "disk_floor_gb", "hid_idle_s",
-              "rw_passes", "rw_total"):
+              "rw_passes", "rw_total", "linux_wait_s", "linux_mac_only_max"):
         if k in d:
             setattr(b, k, int(d[k]))
     if "load_max" in d:
@@ -181,6 +188,9 @@ def parse(text: str, path: Path | None = None) -> Batch:
     for k in ("ab_flakes", "ab_skip", "stages_skip"):
         if k in d:
             setattr(b, k, list(d[k]))
+    for k in ("linux_seat", "linux_exchange"):
+        if k in d:
+            setattr(b, k, str(d[k]))
     return b
 
 
