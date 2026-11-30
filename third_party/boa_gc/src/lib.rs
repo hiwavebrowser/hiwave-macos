@@ -37,6 +37,21 @@ pub use cell::{GcRef, GcRefCell, GcRefMut};
 pub use internals::GcBox;
 pub use pointers::{Ephemeron, Gc, GcErased, WeakGc, WeakMap};
 
+/// HIWAVE PATCH (gc-epoch): a process-wide count of collections, bumped at the start of every
+/// collection on any thread. Nothing is freed outside a collection's sweep, so a reader that saw
+/// the same value earlier and sees it again knows no `Gc` it observed alive in between has been
+/// freed. One relaxed load to read (a plain load on x86-64 and aarch64): no thread-local access,
+/// unlike the thread's own `collections` count. A collection on another thread also bumps it,
+/// which only makes readers re-check more often.
+static GC_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// HIWAVE PATCH (gc-epoch): the current collection epoch (see [`GC_EPOCH`]).
+#[inline]
+#[must_use]
+pub fn gc_epoch() -> u64 {
+    GC_EPOCH.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 type GcErasedPointer = NonNull<GcBox<NonTraceable>>;
 type EphemeronPointer = NonNull<dyn ErasedEphemeronBox>;
 type ErasedWeakMapBoxPointer = NonNull<dyn ErasedWeakMapBox>;
@@ -224,6 +239,10 @@ impl Collector {
     /// Run a collection on the full heap.
     fn collect(gc: &mut BoaGc) {
         gc.runtime.collections += 1;
+        // HIWAVE PATCH (gc-epoch): before anything can be freed. A reader compares epochs on the
+        // same thread as the collection that could free what it holds, so program order suffices;
+        // Relaxed is enough.
+        GC_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
         Self::trace_non_roots(gc);
 
@@ -497,6 +516,8 @@ impl Collector {
 
     // Clean up the heap when BoaGc is dropped
     fn dump(gc: &mut BoaGc) {
+        // HIWAVE PATCH (gc-epoch): this frees every node too (the thread's collector is going).
+        GC_EPOCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         // Weak maps have to be dropped first, since the process dereferences GcBoxes.
         // This can be done without initializing a dropguard since no GcBox's are being dropped.
         for node in mem::take(&mut gc.weak_maps) {
