@@ -277,7 +277,8 @@ def suite(name, args, secs):
 def stage_scripts(ctx) -> bool:
     ok = True
     for name, argv in (("pscripts", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "scripts/tests"]),
-                       ("stresspy", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tools/stress/tests"])):
+                       ("stresspy", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tools/stress/tests"]),
+                       ("sitepy", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tools/site_ab/tests"])):
         rc = ctx.sh(name, argv, timeout_s=1800)
         ctx.note("%s: rc %d %s" % (name, rc, parse.pytest_summary(ctx.logtext(name))))
         ok = ok and rc == 0
@@ -521,8 +522,21 @@ def ab_pass(ctx, sites, A, B, name, pinned):
         with open(table, "a") as f:
             f.write(line + "\n")
         ctx.note(line)
-    ctx.note("%s: clock %s, %.0f s" % (name, "pinned" if pinned else "real", time.time() - began))
+    if pinned:
+        # A pinned table says so itself (as ab.py's footer does); parse.ab_rows skips the line.
+        with open(table, "a") as f:
+            f.write("clock: pinned\n")
+    ctx.note(ab_summary(name, pinned, table.read_text(), time.time() - began))
     return table
+
+
+def ab_summary(name, pinned, text, secs):
+    """One counted line per A/B pass: its clock, movers (named), failed captures and wall time."""
+    rows = parse.ab_rows(text)
+    movers = [r["site"] for r in rows if r.get("mover")]
+    return "%s: clock %s, movers %d%s, failed %d, %.0f s" % (
+        name, "pinned" if pinned else "real", len(movers), " (%s)" % ", ".join(movers) if movers else "",
+        sum(r["failed"] for r in rows), secs)
 
 
 def stage_ab(ctx) -> bool:
