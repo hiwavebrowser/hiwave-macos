@@ -169,6 +169,10 @@ mod bits {
     pub(super) const MASK_SYMBOL: u64 = MASK_NAN | TAG_SYMBOL;
     pub(super) const MASK_BIGINT: u64 = MASK_NAN | TAG_BIGINT;
 
+    // HIWAVE PATCH (value-drop-inline): the four kinds that own a heap pointer (object, string,
+    // symbol, bigint) are the tags 0xC..=0xF, so one AND and one compare tell them from the rest.
+    pub(super) const MASK_HEAP: u64 = MASK_NAN | 0xC_0000_0000_0000;
+
     // The masks for the different kinds of values.
     const MASK_INT32_VALUE: u64 = 0xFFFF_FFFF;
     const MASK_POINTER_VALUE: u64 = 0x0000_FFFF_FFFF_FFFF;
@@ -833,8 +837,25 @@ impl NanBoxedValue {
 }
 
 impl Drop for NanBoxedValue {
+    // HIWAVE PATCH (value-drop-inline): the heap check and the object drop are inlined; an int, bool, undefined,
+    // null or float drop is one compare and no call. String, symbol and bigint drops are out of line.
     #[inline(always)]
     fn drop(&mut self) {
+        let value = self.value();
+        if value & bits::MASK_HEAP == bits::MASK_HEAP {
+            if value & bits::MASK_KIND == bits::MASK_OBJECT {
+                unsafe { ManuallyDrop::into_inner(self.as_object_unchecked()) };
+            } else {
+                self.drop_heap();
+            }
+        }
+    }
+}
+
+impl NanBoxedValue {
+    // HIWAVE PATCH (value-drop-inline): the drop of a value that owns a heap pointer.
+    #[inline(never)]
+    fn drop_heap(&mut self) {
         match self.value() & bits::MASK_KIND {
             bits::MASK_OBJECT => {
                 unsafe { ManuallyDrop::into_inner(self.as_object_unchecked()) };
