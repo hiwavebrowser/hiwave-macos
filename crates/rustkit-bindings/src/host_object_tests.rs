@@ -322,6 +322,10 @@ const HOST_NATIVES: &[&str] = &[
     "blobRevoke", "blobUrl", "takeBytes", "utf8Decode", "utf8Encode", "pixelsIn", "pixelsOut",
 ];
 
+/// Natives the runtime installs only sometimes: `fr`, while the FLIGHT-RECORDER is compiled in and
+/// switched on. Elsewhere the name reads `undefined` (the host object inherits nothing).
+const HOST_NATIVES_SOMETIMES: &[&str] = &["fr"];
+
 /// Every name this crate's sources read or write on the host object is a
 /// reserved slot or a native: a new one is added to `HOST_SLOTS` with it.
 #[test]
@@ -343,7 +347,10 @@ fn every_host_name_is_reserved() {
             let source = std::fs::read_to_string(&path).unwrap();
             for part in source.split("__rk.").skip(1) {
                 let member: String = part.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '$').collect();
-                if !member.is_empty() && !HOST_SLOTS.contains(&member.as_str()) && !HOST_NATIVES.contains(&member.as_str()) {
+                if !member.is_empty() && !HOST_SLOTS.contains(&member.as_str())
+                    && !HOST_NATIVES.contains(&member.as_str())
+                    && !HOST_NATIVES_SOMETIMES.contains(&member.as_str())
+                {
                     missing.insert(format!("{member} ({name})"));
                 }
             }

@@ -200,6 +200,20 @@ pub fn vm_stats_report() -> String {
     String::new()
 }
 
+/// Units of JavaScript work this thread has run (HIWAVE PATCH (work count): one per function call
+/// and one per loop back-edge), wrapping. The same script on the same input counts the same units on
+/// any machine, so a capture's script budget can be charged in them (CAPTURE-SCRIPT-BUDGET).
+#[cfg(feature = "boa")]
+pub fn work_units() -> u64 {
+    boa_engine::vm_stats::work_units()
+}
+
+/// Without the Boa engine no script runs.
+#[cfg(not(feature = "boa"))]
+pub fn work_units() -> u64 {
+    0
+}
+
 /// HIWAVE PATCH (vm-stats): how many times the opcode named `name` ran on this thread, with
 /// `RUSTKIT_VM_STATS=1`; `None` when the counters are off or `name` is no opcode. Diagnostic only.
 #[cfg(feature = "boa")]
@@ -219,6 +233,19 @@ pub fn vm_stats_opcode_count(_name: &str) -> Option<u64> {
 #[doc(hidden)]
 pub fn code_block_flag_clashes() -> (Vec<&'static str>, usize) {
     boa_engine::vm::code_block_flag_clashes()
+}
+
+/// HIWAVE PATCH (ic-mono): inline-cache lookups that walked an entry list so far in this process,
+/// counted with `RUSTKIT_VM_STATS=1` (a monomorphic hit does not walk it). Tests.
+#[cfg(feature = "boa")]
+pub fn vm_stats_ic_list_lookups() -> u64 {
+    boa_engine::vm_stats::ic_list_lookups()
+}
+
+/// Without the Boa engine there are no caches.
+#[cfg(not(feature = "boa"))]
+pub fn vm_stats_ic_list_lookups() -> u64 {
+    0
 }
 
 /// How many times a regular expression pattern has been compiled to a matcher in this process (a
@@ -2589,6 +2616,24 @@ fn host_object(
         .function(run_document_script, js_string!("runDocumentScript"), 1)
         .function(compile_document_function, js_string!("compileDocumentFunction"), 2);
     bytes::install(&mut host, byte_stash, blobs, pixels);
+    // FLIGHT-RECORDER: `fr(kind, a, b, now)` records a script-side event (kind: an index into
+    // `rustkit_flight::Kind::ALL`; now: the page clock in ms). Present only while the recorder is
+    // compiled in and switched on, so a call site guards with `if (__rk.fr)` and costs nothing else.
+    if rustkit_flight::on() {
+        let fr = NativeFunction::from_fn_ptr(|_this, args, _context| {
+            let num = |i: usize| args.get(i).and_then(boa_engine::JsValue::as_number).unwrap_or(0.0);
+            // The page clock first: a call with no kind (65535) only moves the recorder's copy of it,
+            // which the engine's own events (a relayout, a frame) then carry.
+            if let Some(now) = args.get(3).and_then(boa_engine::JsValue::as_number) {
+                rustkit_flight::set_virtual_ms(now);
+            }
+            if let Some(kind) = rustkit_flight::Kind::from_index(num(0) as u16) {
+                rustkit_flight::record(kind, num(1) as u64, num(2) as u64, "script");
+            }
+            Ok(boa_engine::JsValue::undefined())
+        });
+        host.function(fr, js_string!("fr"), 4);
+    }
     let host = host.build();
     // The host object inherits from nothing: a name it does not own reads
     // as `undefined` and a first write makes an own property, with no

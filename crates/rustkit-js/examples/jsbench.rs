@@ -9,6 +9,14 @@ use rustkit_js::JsRuntime;
 use std::time::Instant;
 
 fn main() {
+    // Rule 14 (harnesses make the product's setup calls): run on a script thread as every real
+    // host does (spawn_script_thread: its stack, and half of it as Boa's native-stack budget). On
+    // the main thread the runtime kept Boa's 1 MiB default, and earley-boyer's deep recursion
+    // threw "Maximum call stack size exceeded (native)" here though a page runs it.
+    rustkit_js::spawn_script_thread("jsbench", run).expect("script thread").join().expect("jsbench panicked");
+}
+
+fn run() {
     let mut iterations = 10usize;
     let mut files = Vec::new();
     // `--data path`: the file's text is what the workload's `read(path)` returns (a JetStream

@@ -24,7 +24,7 @@ can set.
 | `src/vm/mod.rs` | `Vm` gains `interrupt: Option<Arc<AtomicU64>>` and `interrupt_turn: u64`; `Context::check_interrupt` stops when the word is nonzero and equals `interrupt_turn` or `u64::MAX`; `check_runtime_limits` calls it first |
 | `src/vm/opcode/iteration/loop_ops.rs` | `IncrementLoopIteration` (every loop back-edge) calls `check_interrupt` |
 | `src/error/mod.rs` | `RuntimeLimitError::Interrupted` |
-| `src/context/mod.rs` | `Context::set_interrupt_word`, `Context::set_interrupt_turn` |
+| `src/context/mod.rs` | `Context::set_interrupt_word`, `Context::set_interrupt_turn`, and `Context::check_interrupt_now` (the same check, public, for code Boa doesn't run: rustkit-wasm checks it between WebAssembly fuel slices) |
 
 `check_runtime_limits` runs on every ordinary and native function call
 (`builtins/function/mod.rs`, `native_function/mod.rs`), and
@@ -1468,3 +1468,71 @@ kinds take the low bits of ToUint32 (non-finite is 0, truncate, modulo 2^32);
 
 **Tests.** `crates/rustkit-js/tests/typed_array_conversion.rs`, against Chrome
 for Testing 148's numbers (`docs/diagnostics/2026-11-24/typed_array_conversion_cft148.json`).
+
+## Patch: a monomorphic property read is one address compare, and borrows its receiver (`ic-mono`, `ic-hit`)
+
+**Why.** JS speed track S0-3 (INLINE-CACHE). A `GetPropertyByName` that hits its
+inline cache cost ~365 instructions on legion5 (callgrind, the `prop_read_hit`
+micro, empty-loop floor subtracted), 11x V8 Ignition's per-read time. Two parts
+of that were pure overhead on the common case of a site that has seen one shape:
+`InlineCache::get` borrowed the entry list, upgraded a weak shape per entry and
+cloned the matched one (~57), and `base_class` cloned the receiver's handle
+(a reference-count increment and decrement on every read).
+
+**What.**
+- `src/vm/inline_cache/mod.rs`: the site's first cached shape is also held
+  STRONGLY (`mono_shape`), with its address, slot and (for a prototype slot)
+  its prototype's shape and address beside it. Holding it strongly is what
+  makes the bare address compare sound: no other shape can get that address
+  while it is cached. It mirrors the first entry exactly: updated when that
+  entry's slot is, cleared when the entry is dropped as stale or the site goes
+  megamorphic. `mono_hit(addr)` is the one-compare check. Marked
+  `HIWAVE PATCH (ic-mono)`.
+- `src/value/mod.rs`, `inner/nan_boxed.rs`, `inner/legacy.rs`:
+  `JsValue::as_object_ref`, a borrowed, never-dropped view of the held object
+  (`ObjectRef`, lifetime tied to the value). Marked `HIWAVE PATCH (ic-hit)`.
+- `src/vm/opcode/get/property.rs`, `get_by_name`: an object receiver is
+  borrowed, not cloned; the mono check runs first (a prototype slot also
+  needs the prototype's shape now to be the cached one, as `get` checks), and
+  anything else takes the old lookup unchanged.
+- `src/vm/stats.rs`: `ic_list_lookups`, lookups that walked an entry list,
+  counted only with `RUSTKIT_VM_STATS=1`.
+
+**Cost.** A site keeps its first shape (and through it that shape's
+prototype) alive while the code block lives, where before it held it weakly.
+
+**Tests.** `crates/rustkit-js/tests/ic_mono_hit.rs`: 999 hits on one shape
+walk the list at most 3 times (1002 without the patch), each reads its own
+object's value, and a second shape still reads right. The existing IC tests
+(`ic_set_dedupe.rs` and the rest of rustkit-js) pass unchanged. The
+`jsvalue-enum` (legacy) representation is not built by default and was not
+compiled here.
+
+## Patch: a count of JavaScript work (`work count`)
+
+**Why.** A capture's script budget was wall-clock time, so whether a page's later scripts ran
+depended on the machine's speed and load (CAPTURE-SCRIPT-BUDGET: walmart's offline replay ran its
+scripts in 3.7 s idle and 5.3 to 11 s with every core busy, the 5 s budget between, and its frame
+changed with it). A count of the work run is the same on any machine.
+
+**What.** `src/vm/stats.rs`: a thread-local `WORK_UNITS`, `count_work_unit()` and the public
+`work_units()` (`boa_engine::vm_stats::work_units`). `src/vm/mod.rs`: `Context::check_interrupt`
+counts one unit first. That check runs on every ordinary and native function call and on every
+loop back-edge (see the interrupt patch), and in the native loops the interrupt patches reach
+(`Array`, `JSON`, `String`, promise and property-key loops). The cost is one thread-local increment
+there. Nothing else reads it.
+
+**Use.** `rustkit_js::work_units()`; the engine charges a load's script budget in these units when
+`EngineConfig::script_budget_unit_ns` is set (parity-capture sets it).
+
+**Pin.** `parity-capture` `whether_a_later_script_runs_does_not_depend_on_how_long_the_earlier_one_took`
+and `rustkit-engine` `a_budget_charged_in_units_of_work_is_spent_by_the_work_and_backed_by_real_time`.
+
+**Counted in a field (WORK-COUNT).** The Mac profile (docs/diagnostics/2026-11-29/regex1_mac_profile.md)
+put macOS thread-local access at 5-6% of script time: each access is a function call there, and the
+count touched one on every call and back-edge. `WORK_UNITS` is now an `Rc<Cell<u64>>` per thread;
+`Vm::work_units` holds a clone taken when the `Vm` is made (`stats::work_counter()`), and
+`check_interrupt` increments it as a field. The count is still the thread's (a `Context` never leaves
+the thread that made it), so `work_units()` and its readers are unchanged; `count_work_unit()` is gone.
+Pinned by `crates/rustkit-js/tests/work_unit_points.rs`: one unit a loop back-edge, and one an
+ordinary, method or native call.

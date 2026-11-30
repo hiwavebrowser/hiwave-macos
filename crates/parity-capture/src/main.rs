@@ -109,6 +109,12 @@ struct Args {
     #[arg(long)]
     script_budget_ms: Option<u64>,
 
+    /// Charge the load's script budget in wall-clock time, as before CAPTURE-SCRIPT-BUDGET, instead
+    /// of in units of JavaScript work. With it, whether a later script runs depends on the machine's
+    /// speed and load. A capture taken with it is not comparable with the board and must be labelled.
+    #[arg(long)]
+    script_budget_wall: bool,
+
     /// The live turn's allowance, in ms (`EngineConfig::live_turn_budget_ms`, 5000 by default): the turn's
     /// whole allowance of script time, so a raised value paces frames differently even when no single
     /// callback is long. A running callback is stopped at 30 s (`LIVE_SCRIPT_STOP_MS`), or at this
@@ -204,6 +210,14 @@ struct Args {
     /// docs/INSPECTOR_EVENT_LOG.md). URLs lose their query and fragment.
     #[arg(long)]
     event_log: Option<String>,
+
+    /// FLIGHT-RECORDER: write the engine's event timeline (script turns, timers, requests,
+    /// relayouts, frames, the settle) to this file as JSON Lines, and its counts to the result's
+    /// `flight_summary`. Recording needs HIWAVE_FLIGHT_RECORDER=1 (this flag alone writes an empty
+    /// timeline); `tools/flight/diff.py` compares two. Numbers and fixed names only: no URLs or
+    /// page text.
+    #[arg(long)]
+    flight_log: Option<String>,
 
     /// Add `event_summary` to the result: counts over the Inspector events
     /// (console calls by level, script errors, unsupported APIs by member,
@@ -357,6 +371,12 @@ struct CaptureResult {
     event_log_path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     event_summary: Option<InspectorSummary>,
+    /// FLIGHT-RECORDER: where `--flight-log` wrote the timeline, and its counts by kind (plus
+    /// `dropped`, events a full ring let go). Absent when the recorder did not record.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    flight_log_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    flight_summary: Option<std::collections::BTreeMap<String, u64>>,
     /// `--diagnose` / `--diagnose-at` records, in argument order; `null`
     /// where nothing matched.
     #[serde(skip_serializing_if = "Option::is_none", default)]
@@ -466,6 +486,8 @@ impl CaptureResult {
             captures: None,
             action_results: None,
             event_log_path: None,
+            flight_log_path: None,
+            flight_summary: None,
             event_summary: None,
             diagnostics: None,
             diagnostics_path: None,
@@ -493,6 +515,14 @@ struct ScriptStats {
     over_budget: u32,
     bytes: u64,
     elapsed_ms: u64,
+    /// Units of JavaScript work the load ran (one per function call and per loop back-edge), the
+    /// unit the script budget is charged in (CAPTURE-SCRIPT-BUDGET).
+    #[serde(default)]
+    work_units: u64,
+    /// Elements laid out by the layouts the load's scripts forced, charged with `work_units` at
+    /// `script_budget_layout_units_per_element` each (CAPTURE-SCRIPT-BUDGET).
+    #[serde(default)]
+    forced_layout_elements: u64,
 }
 
 /// What the live loop did after the load (`--live-ms`).
@@ -593,6 +623,15 @@ impl LivePacing {
 /// A/B test settled by `setTimeout`, an entrance reveal) has run by the time ours is taken. The same span on
 /// every run: the page clock in a stepped capture is virtual.
 const STEPPED_SETTLE_MS: u64 = 5_000;
+
+/// What one unit of JavaScript work (a function call or a loop back-edge, `js_work_units`) is charged
+/// as against the load's script budget (CAPTURE-SCRIPT-BUDGET): 0.5 us, so the 5 s budget is 10M
+/// units. Measured on Windows (2026-11-27, release build): the real-site board's top 20 ran their
+/// scripts at 0.24 to 3.5 us of script time a unit, median 0.60 (sites whose time goes to layout
+/// and native work, not counted, are dearer); walmart's offline replay at 0.89. The Mac is faster a
+/// unit, so the budget is set a little below the Windows median: on a median site it allows about
+/// what 5 s of real time did. The units of one page agree within 0.05% at any speed.
+const SCRIPT_WORK_UNIT_NS: u64 = 500;
 
 /// The most real time a stepped settle may take: the reference's own wait (5 s of real time). A settle
 /// whose turns are slow (a page that relays itself out on every step, at up to a second a turn) stops
@@ -760,11 +799,13 @@ fn settle_stepped(
         // past the budget (the time spent plus the slowest turn so far) is not started.
         if began.elapsed() + Duration::from_millis(stats.max_turn_ms) > budget {
             stats.cut_short = true;
+            rustkit_engine::rustkit_flight::fr_event!(SettleCut, STEPPED_SETTLE_MS - left, budget.as_millis(), "real_budget");
             break;
         }
         let step = STEP_MS.min(left);
         in_flight = turn(&mut stats, step);
         left -= step;
+        rustkit_engine::rustkit_flight::fr_event!(SettleStep, STEPPED_SETTLE_MS - left, in_flight);
     }
     stats.virtual_ms = STEPPED_SETTLE_MS - left;
     stats.wait_ms = waited.as_millis() as u64;
@@ -1004,6 +1045,7 @@ fn run_capture(args: &Args) -> CaptureResult {
     let mut inspector: Option<Arc<Inspector>> = None;
     let mut result = capture(args, sink.as_ref(), &mut inspector);
     result.content_thread = std::thread::current().name() == Some("page");
+    write_flight(args, &mut result);
     if let Some(sink) = sink {
         let records = sink.records();
         if let Some(mut page) = result.page_report.take() {
@@ -1025,6 +1067,32 @@ fn run_capture(args: &Args) -> CaptureResult {
         }
     }
     result
+}
+
+/// FLIGHT-RECORDER: drain the timeline into `--flight-log` and the result's counts. Nothing when
+/// the recorder did not record (compiled out, or HIWAVE_FLIGHT_RECORDER not set).
+fn write_flight(args: &Args, result: &mut CaptureResult) {
+    use rustkit_engine::rustkit_flight;
+    if !rustkit_flight::on() {
+        if args.flight_log.is_some() {
+            warn!("--flight-log: the recorder is off (HIWAVE_FLIGHT_RECORDER=1 records), no timeline");
+        }
+        return;
+    }
+    let dump = rustkit_flight::drain();
+    let mut summary: std::collections::BTreeMap<String, u64> =
+        dump.counts().into_iter().map(|(k, n)| (k.to_string(), n)).collect();
+    let dropped: u64 = dump.dropped.iter().map(|(_, n)| n).sum();
+    if dropped > 0 {
+        summary.insert("dropped".into(), dropped);
+    }
+    if let Some(path) = &args.flight_log {
+        match fs::write(path, dump.to_jsonl()) {
+            Ok(()) => result.flight_log_path = Some(path.clone()),
+            Err(e) => error!("Failed to write the flight log: {:?}", e),
+        }
+    }
+    result.flight_summary = Some(summary);
 }
 
 fn write_event_log(path: &str, records: &[rustkit_engine::InspectorRecord]) -> std::io::Result<()> {
@@ -1167,9 +1235,13 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
             );
         }
         let load_began = Instant::now();
+        let units_before = rustkit_engine::js_work_units();
+        let elements_before = rustkit_engine::forced_layout_elements();
         if let Err(e) = rt.block_on(engine.load_url(view_id, url)) {
             return result.failed("error", format!("Failed to load URL: {:?}", e));
         }
+        let load_units = rustkit_engine::js_work_units().wrapping_sub(units_before);
+        let load_elements = rustkit_engine::forced_layout_elements().wrapping_sub(elements_before);
         // The engine shows a server's error page as the page, which is what
         // the app's user should see. A capture is of the site, not of its
         // error page: it fails as it did when the engine refused the
@@ -1209,7 +1281,16 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
             let left_in_timeout = Duration::from_millis(args.timeout_ms)
                 .saturating_sub(capture_began.elapsed())
                 .saturating_sub(SETTLE_TIMEOUT_MARGIN);
-            let budget = SETTLE_REAL_BUDGET.min(left_in_timeout);
+            // DETERMINISTIC-AB: on the pinned clock (the A/B arms, both our binary) the stepped settle runs
+            // its whole virtual span however slow its turns are, so a fixed replay ends in one state; only
+            // the capture's timeout stops it. Walmart's replay (2026-11-30): the runs whose turns met the
+            // 5 s real budget were cut and gave another frame, 10 of 10. The Chrome board keeps the real
+            // budget, which matches Chrome's real wait.
+            let budget = if args.deterministic_clock && !args.animations {
+                left_in_timeout
+            } else {
+                SETTLE_REAL_BUDGET.min(left_in_timeout)
+            };
             if args.animations {
                 // The real clock: live loop turns for the same span, in real time, within the same budget.
                 if !budget.is_zero() {
@@ -1222,6 +1303,9 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
                 }
                 let mut stats = settle_stepped(&rt, &mut engine, view_id, budget);
                 stats.fell_back = stats.cut_short && pre_settle.is_some();
+                if stats.fell_back {
+                    rustkit_engine::rustkit_flight::fr_event!(SettleCut, stats.virtual_ms, 0u64, "fell_back");
+                }
                 if !stats.fell_back {
                     // The settle finished its span: the outputs taken after it stand.
                     pre_settle = None;
@@ -1231,7 +1315,11 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
             }
         }
         if let Some(log) = engine.script_log(view_id) {
-            result.script_stats = Some(script_stats(log));
+            result.script_stats = Some(ScriptStats {
+                work_units: load_units,
+                forced_layout_elements: load_elements,
+                ..script_stats(log)
+            });
             if let Some(ref path) = args.dump_scripts {
                 if let Err(e) = fs::write(path, script_log_json(log).to_string()) {
                     error!("Failed to write script log: {:?}", e);
@@ -2001,6 +2089,8 @@ fn script_stats(log: &[ScriptRecord]) -> ScriptStats {
         over_budget: 0,
         bytes: 0,
         elapsed_ms: 0,
+        work_units: 0,
+        forced_layout_elements: 0,
     };
     for record in log {
         match record.outcome {
@@ -2443,6 +2533,12 @@ fn capture_config(args: &Args, replay_proxy: Option<Url>) -> EngineConfig {
     }
     if let Some(budget) = args.script_budget_ms {
         config.script_budget_ms = budget;
+    }
+    // The load's script budget in units of JavaScript work, not real time (CAPTURE-SCRIPT-BUDGET),
+    // unless asked for real time: a capture's later scripts then run or not by what the earlier ones
+    // did, whatever the machine's speed or load.
+    if !args.script_budget_wall {
+        config.script_budget_unit_ns = Some(SCRIPT_WORK_UNIT_NS);
     }
     if let Some(budget) = args.live_turn_budget_ms {
         config.live_turn_budget_ms = budget;
@@ -2971,6 +3067,15 @@ mod tests {
             config.timer_horizon_ms,
             EngineConfig::for_parity_testing().timer_horizon_ms
         );
+    }
+
+    // CAPTURE-SCRIPT-BUDGET: a capture charges the load's script budget in units of JavaScript work;
+    // `--script-budget-wall` takes the real-time budget back. The app's config stays on real time.
+    #[test]
+    fn a_capture_charges_its_script_budget_in_units_of_work_unless_asked_for_real_time() {
+        assert_eq!(capture_config(&parsed(&[]), None).script_budget_unit_ns, Some(SCRIPT_WORK_UNIT_NS));
+        assert_eq!(capture_config(&parsed(&["--script-budget-wall"]), None).script_budget_unit_ns, None);
+        assert_eq!(EngineConfig::default().script_budget_unit_ns, None);
     }
 
     fn write_file(dir: &Path, rel: &str, content: &str) {
@@ -3753,6 +3858,72 @@ Connection: close
         );
     }
 
+    /// DETERMINISTIC-AB: with `--deterministic-clock` (the A/B arms, both our binary) the settle runs its
+    /// whole virtual span however slow its turns are in real time, so a fixed replay ends in the same
+    /// state on every run. Walmart's replay (2026-11-30, 10 of 10 runs): every run whose turns were slow
+    /// enough to meet the settle's 5 s real budget was cut and fell back to the load's frame, every other
+    /// run was not, so one page gave two frames on one binary. Here every turn spends real time in
+    /// regular expression backtracking (the pinned clock does not move inside a turn, so a `Date.now()`
+    /// spin would never end), about 23 s for the 100 turns on Windows: four times the old 5 s budget,
+    /// so a machine twice as fast still meets it, and the test checks it did (#1531 R1 nit). The
+    /// capture's own timeout stays the backstop; it is raised here so a slow runner does not meet it.
+    #[test]
+    fn a_settle_on_the_pinned_clock_runs_its_whole_span_however_slow_its_turns_are() {
+        let _one_at_a_time = LIVE_WAKE_IS_GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+        use std::io::{BufRead, BufReader};
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                std::thread::spawn(move || {
+                    let mut line = String::new();
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let _ = reader.read_line(&mut line);
+                    loop {
+                        let mut header = String::new();
+                        if reader.read_line(&mut header).unwrap_or(0) <= 2 {
+                            break;
+                        }
+                    }
+                    let body = "<html><body><p>x</p><script>var spun = 0; setTimeout(function () { setInterval(function () { for (var k = 0; k < 3; k++) { if (/^(a+)+b/.test('aaaaaaaaaaaaaaaaaaaaaa')) spun++; } }, 16); }, 4990);</script></body></html>";
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK
+Content-Type: text/html
+Content-Length: {}
+Connection: close
+
+{body}",
+                        body.len()
+                    );
+                });
+            }
+        });
+        let url = format!("http://127.0.0.1:{port}/");
+        let args = Args::try_parse_from([
+            "parity-capture",
+            "--url",
+            url.as_str(),
+            "--deterministic-clock",
+            "--timeout-ms",
+            "120000",
+        ])
+        .unwrap();
+        let result = run_capture(&args);
+        assert_eq!(result.status, "ok", "{:?}", result.error);
+        let stats = result.settle_stats.clone().expect("a stepped capture reports its settle");
+        assert!(!stats.cut_short && !stats.fell_back, "the settle was cut on the pinned clock: {stats:?}");
+        assert_eq!(stats.virtual_ms, STEPPED_SETTLE_MS, "{stats:?}");
+        // Only a settle that ran past the old real budget shows the cut is gone; on a machine fast
+        // enough to finish inside it, this test would guard nothing.
+        assert!(
+            stats.wall_ms > SETTLE_REAL_BUDGET.as_millis() as u64,
+            "the turns were too fast to meet the old real budget, so nothing was tested: {stats:?}"
+        );
+    }
+
     /// The settle does not start a turn that would likely end past its budget: it stops when the time spent
     /// plus the slowest turn so far would pass it (R1 LOW on #1104: a turn is not interrupted, so a slow
     /// one started just inside the budget overran it). Here every turn costs about 900 ms: the sixth
@@ -3796,6 +3967,63 @@ Connection: close
             stats.wall_ms <= SETTLE_REAL_BUDGET.as_millis() as u64,
             "a turn started that ended past the budget: {stats:?}"
         );
+    }
+
+    /// CAPTURE-SCRIPT-BUDGET: whether a page's later scripts run must not depend on how fast the
+    /// machine is. Walmart (2026-11-26, offline HAR): its scripts took 3.7 s on an idle machine, so
+    /// its header scripts ran, and 5.3 to 11 s with the memo off or every core busy, so they were
+    /// over the 5 s budget and its frame changed. Here both pages run the same script, 40 regular
+    /// expression tests, then a second script. On `/heavy` each test backtracks through millions of
+    /// steps (`^(a+)+b` on a run of `a`s), so the first script takes far longer in real time for the
+    /// same units of work (the regular expression engine runs no interrupt check, so a test is one
+    /// unit however long it runs), as a slower or busier machine takes longer for the same page. The second script runs on both. (The layouts a script forces are
+    /// counted work, by the elements they lay out, so they cannot stand in for a slow machine.)
+    #[test]
+    fn whether_a_later_script_runs_does_not_depend_on_how_long_the_earlier_one_took() {
+        use std::io::{BufRead, BufReader};
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                std::thread::spawn(move || {
+                    let mut line = String::new();
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let _ = reader.read_line(&mut line);
+                    loop {
+                        let mut header = String::new();
+                        if reader.read_line(&mut header).unwrap_or(0) <= 2 {
+                            break;
+                        }
+                    }
+                    let run = "a".repeat(if line.contains("/heavy") { 22 } else { 1 });
+                    let body = format!(
+                        "<html><body><p>alive</p><script>var w = 0; for (var i = 0; i < 40; i++) {{ if (/^(a+)+b/.test('{run}')) w++; }}</script><script>document.title = 'second script ran';</script></body></html>"
+                    );
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                });
+            }
+        });
+        let mut took = Vec::new();
+        for page in ["light", "heavy"] {
+            let url = format!("http://127.0.0.1:{port}/{page}");
+            let args =
+                Args::try_parse_from(["parity-capture", "--url", url.as_str(), "--script-budget-ms", "300"]).unwrap();
+            let result = run_capture(&args);
+            assert_eq!(result.status, "ok", "{page}: {:?}", result.error);
+            let stats = result.script_stats.as_ref().expect("a URL capture reports its scripts");
+            took.push((page, stats.elapsed_ms));
+            assert_eq!(
+                (stats.ran, stats.over_budget),
+                (2, 0),
+                "{page}: the second script's fate depended on the first one's real time ({took:?})"
+            );
+        }
     }
 
     /// A settle cut short must not freeze a page part-way through its own reveal (batch 75's A/B:
