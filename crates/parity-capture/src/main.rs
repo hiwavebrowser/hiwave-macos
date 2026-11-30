@@ -3801,6 +3801,65 @@ Connection: close
         );
     }
 
+    /// DETERMINISTIC-AB: with `--deterministic-clock` (the A/B arms, both our binary) the settle runs its
+    /// whole virtual span however slow its turns are in real time, so a fixed replay ends in the same
+    /// state on every run. Walmart's replay (2026-11-30, 10 of 10 runs): every run whose turns were slow
+    /// enough to meet the settle's 5 s real budget was cut and fell back to the load's frame, every other
+    /// run was not, so one page gave two frames on one binary. Here every turn spends real time in
+    /// regular expression backtracking (the pinned clock does not move inside a turn, so a `Date.now()`
+    /// spin would never end), about 11 s for the 100 turns on Windows. The capture's own timeout stays
+    /// the backstop; it is raised here so a slow runner does not meet it.
+    #[test]
+    fn a_settle_on_the_pinned_clock_runs_its_whole_span_however_slow_its_turns_are() {
+        let _one_at_a_time = LIVE_WAKE_IS_GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+        use std::io::{BufRead, BufReader};
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                std::thread::spawn(move || {
+                    let mut line = String::new();
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let _ = reader.read_line(&mut line);
+                    loop {
+                        let mut header = String::new();
+                        if reader.read_line(&mut header).unwrap_or(0) <= 2 {
+                            break;
+                        }
+                    }
+                    let body = "<html><body><p>x</p><script>var spun = 0; setTimeout(function () { setInterval(function () { for (var k = 0; k < 3; k++) { if (/^(a+)+b/.test('aaaaaaaaaaaaaaaaaaaaa')) spun++; } }, 16); }, 4990);</script></body></html>";
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK
+Content-Type: text/html
+Content-Length: {}
+Connection: close
+
+{body}",
+                        body.len()
+                    );
+                });
+            }
+        });
+        let url = format!("http://127.0.0.1:{port}/");
+        let args = Args::try_parse_from([
+            "parity-capture",
+            "--url",
+            url.as_str(),
+            "--deterministic-clock",
+            "--timeout-ms",
+            "120000",
+        ])
+        .unwrap();
+        let result = run_capture(&args);
+        assert_eq!(result.status, "ok", "{:?}", result.error);
+        let stats = result.settle_stats.clone().expect("a stepped capture reports its settle");
+        assert!(!stats.cut_short && !stats.fell_back, "the settle was cut on the pinned clock: {stats:?}");
+        assert_eq!(stats.virtual_ms, STEPPED_SETTLE_MS, "{stats:?}");
+    }
+
     /// The settle does not start a turn that would likely end past its budget: it stops when the time spent
     /// plus the slowest turn so far would pass it (R1 LOW on #1104: a turn is not interrupted, so a slow
     /// one started just inside the budget overran it). Here every turn costs about 900 ms: the sixth
