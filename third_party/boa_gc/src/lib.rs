@@ -100,8 +100,18 @@ impl Drop for BoaGc {
 #[derive(Debug, Clone)]
 struct DropGuard;
 
+// HIWAVE PATCH (gc-drop-tls): how many threads are inside a `DropGuard` right now, in the whole
+// process. Every `Gc` drop asks `finalizer_safe()`, and reading the thread-local `GC_DROPPING` is a
+// function call on macOS (`_tlv_get_addr`), on every value drop. Outside a sweep, which is nearly
+// always, this count is 0 and `finalizer_safe()` answers from it without the thread-local. A thread
+// raises the count before it sets its own flag and lowers it after clearing it, so a thread that
+// is sweeping always reads its own raise (program order) and falls back to its flag; another
+// thread may read a stale count either way, and its own flag is false, so the answer is the same.
+static SWEEPING_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 impl DropGuard {
     fn new() -> Self {
+        SWEEPING_THREADS.fetch_add(1, std::sync::atomic::Ordering::Relaxed); // HIWAVE PATCH (gc-drop-tls)
         GC_DROPPING.with(|dropping| dropping.set(true));
         Self
     }
@@ -110,6 +120,7 @@ impl DropGuard {
 impl Drop for DropGuard {
     fn drop(&mut self) {
         GC_DROPPING.with(|dropping| dropping.set(false));
+        SWEEPING_THREADS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed); // HIWAVE PATCH (gc-drop-tls)
     }
 }
 
@@ -117,6 +128,10 @@ impl Drop for DropGuard {
 #[must_use]
 #[inline]
 pub fn finalizer_safe() -> bool {
+    // HIWAVE PATCH (gc-drop-tls): no thread is sweeping, so this one is not either.
+    if SWEEPING_THREADS.load(std::sync::atomic::Ordering::Relaxed) == 0 {
+        return true;
+    }
     GC_DROPPING.with(|dropping| !dropping.get())
 }
 
