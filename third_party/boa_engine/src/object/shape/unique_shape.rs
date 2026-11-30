@@ -256,6 +256,14 @@ impl WeakUniqueShape {
     /// or [`None`] if the value was already garbage collected.
     #[inline]
     #[must_use]
+    /// HIWAVE PATCH (ic-weak-mono): whether the shape is still alive, without upgrading (no
+    /// reference count taken). boa_gc clears a dead key's weak before it frees the key, in the same
+    /// collection, so a live answer means the address it had still belongs to it.
+    #[inline]
+    pub(crate) fn is_alive(&self) -> bool {
+        self.inner.is_upgradable()
+    }
+
     pub(crate) fn upgrade(&self) -> Option<UniqueShape> {
         Some(UniqueShape {
             inner: self.inner.upgrade()?,
