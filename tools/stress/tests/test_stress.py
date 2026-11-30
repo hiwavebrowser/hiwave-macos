@@ -639,11 +639,12 @@ def test_a_motionmark_run_starts_the_engine_with_the_frames_flag_and_records_it(
     assert code == 0 and rec["status"] == "ok", outcome(code, rec)
     assert rec["engine_flags"]["HIWAVE_NESTED_CONTEXTS"] == "1", rec["engine_flags"]
     assert engine_saw(tmp_path / "mm") == ["fake engine sees nested=1"]
-    # another suite: not set, and the record says so by not listing it.
+    # speedometer (its runner frames every workload too, HEADLESS-SPEEDO-LINUX): on as well. The suites
+    # that are not framed get nothing (suite_env's test above).
     code, rec = run_with_fake_engine(monkeypatch, tmp_path / "sp", FLAG_ECHO, more_argv=("--keep",))
     assert code == 0 and rec["status"] == "ok", outcome(code, rec)
-    assert "HIWAVE_NESTED_CONTEXTS" not in rec["engine_flags"] and rec["engine_flags"]["HIWAVE_RUSTKIT_CHROME"] == "1", rec
-    assert engine_saw(tmp_path / "sp") == ["fake engine sees nested=unset"]
+    assert rec["engine_flags"]["HIWAVE_NESTED_CONTEXTS"] == "1" and rec["engine_flags"]["HIWAVE_RUSTKIT_CHROME"] == "1", rec
+    assert engine_saw(tmp_path / "sp") == ["fake engine sees nested=1"]
     # motionmark with the flag switched off by the caller: off, and recorded as off.
     code, rec = run_with_fake_engine(monkeypatch, tmp_path / "off", FLAG_ECHO, suite_name="motionmark",
                                      more_argv=("--keep", "--env", "HIWAVE_NESTED_CONTEXTS=0"))

@@ -75,12 +75,14 @@ CHROME_OWN_HOSTS = {"accounts.google.com", "clients2.google.com", "content-autof
 
 # Runner page (the one reporter.js is added to) and default time limits.
 SUITE = {
-    "speedometer": {"page": "/index.html", "timeout": 1500, "stall": 240},
-    # MotionMark's runner loads each test in an iframe and waits for its
-    # load event. The engine issues no request for a frame unless nested
-    # browsing contexts are on (off by default), so the suite never starts
-    # without the flag. `env` is what a suite's engine is started with
-    # (`suite_env`); the record lists it under `engine_flags`.
+    # MotionMark's and Speedometer's runners load each test in an iframe and
+    # wait for its load event. The engine issues no request for a frame unless
+    # nested browsing contexts are on (off by default), so neither suite starts
+    # without the flag (Speedometer: client-ready, then idle to the timeout).
+    # `env` is what a suite's engine is started with (`suite_env`); the record
+    # lists it under `engine_flags`.
+    "speedometer": {"page": "/index.html", "timeout": 1500, "stall": 240,
+                    "env": {"HIWAVE_NESTED_CONTEXTS": "1"}},
     "motionmark": {"page": "/MotionMark/index.html", "timeout": 900, "stall": 180,
                    "env": {"HIWAVE_NESTED_CONTEXTS": "1"}},
     "jetstream": {"page": "/index.html", "timeout": 3600, "stall": 600},
