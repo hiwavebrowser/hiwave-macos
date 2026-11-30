@@ -370,6 +370,15 @@ recursion that does not fit if a stop kept a frame or a host count),
 setters, a call of 1000). The existing `recursion_runtime_limit` and
 setter tests still fail through the frame check at the limit they set.
 
+**Sample held in the VM (RECURSION-SAMPLE).** Every frame push (`check_runtime_limits`) wrote the
+sample through a thread-local, which is a function call on macOS (5-6% of script time in thread-local
+access, docs/diagnostics/2026-11-29/regex1_mac_profile.md). `RECURSION_SAMPLE` is now an
+`Rc<Cell<RecursionSample>>` per thread; `Vm::recursion_sample` holds a clone taken when the `Vm` is
+made, and `observe_recursion` writes that field. The sample is still the thread's last check, from
+whichever runtime made it, so `recursion_sample()` and the interrupt log are unchanged. Pinned by
+`rustkit-js` `the_recursion_log_is_the_last_check_on_the_thread_whichever_runtime_made_it`. Same
+change as the work counter's (WORK-COUNT, #1538).
+
 ## Host-stack names
 
 `host_call_depth` counted re-entries and did not say which function was
