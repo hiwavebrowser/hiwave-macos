@@ -27,6 +27,6 @@ fn a_monomorphic_read_site_answers_hits_without_its_entry_list() {
     assert!(matches!(&got, JsValue::String(s) if *s == (999 * 1000 / 2).to_string()), "{got:?}");
     assert!(walked <= 3, "999 monomorphic hits walked the entry list {walked} times");
     // A second shape still misses the one-compare check, fills the list and reads right.
-    let other = rt.evaluate_script("String(f({ y: 1, x: 7 }) + f({ x: 8 }))").unwrap();
-    assert!(matches!(&other, JsValue::String(s) if s == "78"), "{other:?}");
+    let other = rt.evaluate_script("f({ y: 1, x: 7 }) + ',' + f({ x: 8 })").unwrap();
+    assert!(matches!(&other, JsValue::String(s) if s == "7,8"), "{other:?}");
 }

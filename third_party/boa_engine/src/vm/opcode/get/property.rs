@@ -35,13 +35,64 @@ fn get_by_name<const LENGTH: bool>(
     //
     //    To prevent the creation of a temporary JsObject, we directly retrieve the prototype that
     //    `to_object()` would produce, such as `Number.prototype`, `String.prototype`, etc.
-    let object = object.base_class(context)?;
+    //
+    // HIWAVE PATCH (ic-hit): an object receiver is borrowed from the value, not cloned through
+    // `base_class` (a reference-count increment and decrement on every read). The value is the
+    // handler's own clone of the register, alive for this whole call, getters included.
+    let owned;
+    let borrowed;
+    let object: &crate::JsObject = if let Some(view) = object.as_object_ref() {
+        borrowed = view;
+        &borrowed
+    } else {
+        owned = object.base_class(context)?;
+        &owned
+    };
 
     let ic = &context.vm.frame().code_block().ic[usize::from(index)];
     let object_borrowed = object.borrow();
+    // HIWAVE PATCH (ic-mono): the site's first shape first, by address: no list walk, no weak
+    // upgrade, no shape clone. A prototype slot also needs the prototype's shape now to be the one
+    // cached with it (as `InlineCache::get` checks). Anything else takes the full lookup below.
+    if ic.hit_is_get(object)
+        && let Some(slot) = ic.mono_hit(object_borrowed.shape().to_addr_usize())
+    {
+        let cached = if slot.attributes.contains(SlotAttributes::PROTOTYPE) {
+            object_borrowed.shape().prototype().and_then(|prototype| {
+                let prototype = prototype.borrow();
+                (prototype.shape().to_addr_usize() == ic.mono_holder_addr())
+                    .then(|| {
+                        prototype
+                            .properties()
+                            .storage
+                            .get(slot.index as usize)
+                            .cloned()
+                    })
+                    .flatten()
+            })
+        } else {
+            object_borrowed
+                .properties()
+                .storage
+                .get(slot.index as usize)
+                .cloned()
+        };
+        if let Some(mut result) = cached {
+            drop(object_borrowed);
+            if slot.attributes.has_get() && result.is_object() {
+                result = result.as_object().expect("should contain getter").call(
+                    receiver,
+                    &[],
+                    context,
+                )?;
+            }
+            context.vm.set_register(dst.into(), result);
+            return Ok(());
+        }
+    }
     // HIWAVE PATCH (ic-exotic-get): a hit only where it is what the object's [[Get]] would do (a
     // Proxy or a typed array can share an ordinary object's shape; see `InlineCache::hit_is_get`).
-    if ic.hit_is_get(&object)
+    if ic.hit_is_get(object)
         && let Some((shape, slot)) = ic.get(object_borrowed.shape())
     {
         // HIWAVE PATCH (ic-holder): the cached index is read with `get`; a slot that is not
