@@ -897,6 +897,7 @@ impl CodeBlock {
                 format!("has_exception:{has_exception}, exception:{exception}")
             }
             Instruction::SetAccumulator { src }
+            | Instruction::ReturnRegister { src }
             | Instruction::PushFromRegister { src }
             | Instruction::Throw { src }
             | Instruction::SetNameByLocator { src }
@@ -1036,8 +1037,7 @@ impl CodeBlock {
             | Instruction::Reserved55
             | Instruction::Reserved56
             | Instruction::Reserved57
-            | Instruction::Reserved58
-            | Instruction::Reserved59 => unreachable!("Reserved opcodes are unreachable"),
+            | Instruction::Reserved58 => unreachable!("Reserved opcodes are unreachable"),
         }
     }
 }
