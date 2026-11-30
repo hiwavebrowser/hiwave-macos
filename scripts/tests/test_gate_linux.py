@@ -215,6 +215,22 @@ class Floors(unittest.TestCase):
         ok, ctx = self.counts({"headless": "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out", "r1": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"})
         self.assertFalse(ok)
 
+    def test_with_an_engine_floor_the_fallback_is_held_to_it_and_the_offload_ignores_it(self):
+        # batch 149: the lists overlap but do not partition (Linux 2888 + Mac-only 267 > the Mac's 3016),
+        # so the full Mac suites after a fallback meet the full-Mac `engine` floor, not the sum
+        self.batch.floors["engine"] = 4
+        self.batch.floors["engine_linux"] = 30
+        full = {"headless": "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out",
+                "r1": "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"}
+        ok, ctx = self.counts(full)
+        self.assertTrue(ok, ctx.notes)
+        self.assertTrue(any("floor engine = 4" in n for n in ctx.notes), ctx.notes)
+        ok, ctx = self.counts({**full, "r1": "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"})
+        self.assertFalse(ok)
+        self.batch.floors["engine_linux"] = 3
+        ok, ctx = self.counts({"headless-mac": "test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"}, verdict(passed=3))
+        self.assertTrue(ok, ctx.notes)
+
 
 if __name__ == "__main__":
     unittest.main()

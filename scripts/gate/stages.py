@@ -314,13 +314,19 @@ def offload_count(ctx, key: str):
 def stage_counts(ctx) -> bool:
     ok = True
     floors = dict(ctx.batch.floors)
-    if ("engine_linux" in floors or "engine_mac" in floors) and offload_count(ctx, "engine_linux") is None:
-        # FALLBACK ran the full Mac suites: hold them to the two floors together.
+    offload = "engine_linux" in floors or "engine_mac" in floors
+    if offload and offload_count(ctx, "engine_linux") is None:
+        # FALLBACK ran the full Mac suites. The Linux and Mac lists do not partition the Mac's tests (the Linux
+        # port names some modules differently), so the full Mac count is held to the `engine` floor when one is
+        # set, and only otherwise to the two offload floors together.
         n = sum(parse.passed(ctx.logtext(l)) for l in ("headless", "r1"))
-        want = floors.pop("engine_linux", 0) + floors.pop("engine_mac", 0)
-        ctx.note("count engine (fallback, full Mac suites): %d (floor engine_linux + engine_mac = %d)%s"
-                 % (n, want, "" if n >= want else "  <-- BELOW THE FLOOR"))
+        el, em = floors.pop("engine_linux", 0), floors.pop("engine_mac", 0)
+        want, what = (floors.pop("engine"), "engine") if "engine" in floors else (el + em, "engine_linux + engine_mac")
+        ctx.note("count engine (fallback, full Mac suites): %d (floor %s = %d)%s"
+                 % (n, what, want, "" if n >= want else "  <-- BELOW THE FLOOR"))
         ok = ok and n >= want
+    elif offload and "engine" in floors:
+        ctx.note("count engine: the Linux verdict was used; the full-Mac `engine` floor %d is not checked" % floors.pop("engine"))
     for key, floor in floors.items():
         if key == "scripts":  # pytest scripts/tests, not a cargo suite
             n = parse.pytest_summary(ctx.logtext("pscripts"))[0]
