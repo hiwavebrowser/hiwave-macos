@@ -118,6 +118,75 @@ jobs:
           cat "$summary" >> "$GITHUB_STEP_SUMMARY"
           exit $status
 
+  # F2d — vendored crates' own suites (blocking). Added 2026-11-30 (REGEX1, rule 13).
+  # A crate vendored under third_party/ with its own Cargo.toml is excluded from
+  # the workspace, so `cargo test -p` never reaches it and its upstream suite ran
+  # nowhere. This job finds every such crate and runs its suite through its own
+  # manifest, so a newly vendored crate is picked up without editing this file.
+  # The vendored Boa (boa_engine, boa_parser, boa_ast) is skipped: its upstream
+  # suite is not set up to build standalone here, and its patches are pinned by
+  # the rustkit-js tests instead (third_party/boa_engine/PATCHES.md). regress also
+  # runs with `utf16`, the feature Boa builds it with. Same did-not-run guard as F2.
+  vendored-suites:
+    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'batch/')  # batch-level CI: batch PR only
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.91.0
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Vendored crates' own suites must PASS (F2d, blocking)
+        run: |
+          set -uo pipefail
+          summary="$RUNNER_TEMP/vendored-suites.md"
+          {
+            echo "## Vendored crates' own suites (blocking)"
+            echo
+            echo "Each crate under third_party/ with its own Cargo.toml, through its own manifest."
+            echo "| suite | result | verdict |"
+            echo "|---|---|---|"
+          } > "$summary"
+          status=0
+          found=0
+          for manifest in third_party/*/Cargo.toml; do
+            crate=$(basename "$(dirname "$manifest")")
+            case "$crate" in
+              boa_engine|boa_parser|boa_ast) continue ;;
+              regress) feature_sets=("" "--features utf16") ;;
+              *) feature_sets=("") ;;
+            esac
+            found=$((found + 1))
+            for feat in "${feature_sets[@]}"; do
+              name="$crate${feat:+ $feat}"
+              log="$RUNNER_TEMP/vendored-$crate${feat:+-features}.log"
+              echo "::group::cargo test --manifest-path $manifest $feat"
+              # shellcheck disable=SC2086
+              if cargo test --manifest-path "$manifest" --target-dir target/vendored $feat --no-fail-fast 2>&1 | tee "$log"; then rc=0; else rc=1; fi
+              echo "::endgroup::"
+              # One `test result:` line per test target; none means nothing ran.
+              ran=$(grep -cE '^test result:' "$log" || true)
+              passed=$(grep -E '^test result:' "$log" | sed -E 's/.* ([0-9]+) passed.*/\1/' | awk '{s+=$1} END {print s+0}')
+              failed=$(grep -E '^test result:' "$log" | sed -E 's/.* ([0-9]+) failed.*/\1/' | awk '{s+=$1} END {print s+0}')
+              line="$ran targets, $passed passed, $failed failed"
+              if [ "$ran" -eq 0 ]; then
+                echo "| \`$name\` | (none) | **DID NOT RUN** — no \`test result:\` line, so nothing executed |" >> "$summary"
+                status=1
+              elif [ "$rc" -ne 0 ]; then
+                echo "| \`$name\` | $line | **RED** |" >> "$summary"
+                status=1
+              else
+                echo "| \`$name\` | $line | green |" >> "$summary"
+              fi
+            done
+          done
+          if [ "$found" -eq 0 ]; then
+            echo "| (none) | no vendored crate found under third_party/ | **DID NOT RUN** |" >> "$summary"
+            status=1
+          fi
+          cat "$summary" >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+
   # F2b — renderer, image and viewhost suites (blocking). Added 2026-10-16 after
   # an outside review found the threads-plan work in these crates (P3, D1, M2)
   # was compiled on PRs but never executed. Same did-not-run guard as F2.
