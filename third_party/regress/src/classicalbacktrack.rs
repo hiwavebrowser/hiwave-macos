@@ -6,7 +6,6 @@ use crate::cursor;
 use crate::cursor::{Backward, Direction, Forward};
 use crate::exec;
 use crate::indexing::{AsciiInput, ElementType, InputIndexer, Utf8Input};
-#[cfg(not(feature = "utf16"))]
 use crate::insn::StartPredicate;
 use crate::insn::{CompiledRegex, Insn, LoopFields};
 use crate::matchers;
@@ -1039,7 +1038,8 @@ impl<Input: InputIndexer> BacktrackExecutor<'_, Input> {
 
     /// \return the next match for an anchored regex that only matches at the start.
     /// This avoids any string searching and only tries matching at the given position.
-    #[cfg(not(feature = "utf16"))]
+    /// HIWAVE PATCH (regex-anchored): compiled with the `utf16` feature too (it was
+    /// `cfg(not(feature = "utf16"))`); it searches no bytes, so it is encoding-independent.
     fn next_match_anchored(
         &mut self,
         pos: Input::Position,
@@ -1059,6 +1059,17 @@ impl<Input: InputIndexer> BacktrackExecutor<'_, Input> {
             // Anchored regex failed to match at this position, no more matches
             None
         }
+    }
+
+    /// HIWAVE PATCH (regex-sticky): a match that starts exactly at code unit `offset`, or None.
+    /// One attempt at that position and no search: what a sticky (`y`) regex asks for. A failed
+    /// sticky match used to search the rest of the string and then reject what it found.
+    #[cfg(feature = "utf16")]
+    pub(crate) fn match_at(&mut self, offset: usize) -> Option<Match> {
+        let inp = self.input;
+        let pos = inp.try_move_right(inp.left_end(), offset)?;
+        let end = self.matcher.try_at_pos(inp, 0, pos, Forward::new())?;
+        Some(self.successful_match(pos, end))
     }
 
     /// \return the next match, searching the remaining bytes using the given
@@ -1105,8 +1116,15 @@ impl<Input: InputIndexer> exec::MatchProducer for BacktrackExecutor<'_, Input> {
         next_start: &mut Option<Input::Position>,
     ) -> Option<Match> {
         // When UTF-16 support is active prefix search is not used due to the different encoding.
+        // HIWAVE PATCH (regex-anchored): but a regex anchored at the start (`^` first in every
+        // alternative, no `m` flag) still tries only the start position, as without the feature.
+        // Upstream tried every position, so a failing `/^x/` on a long string cost a scan of the
+        // whole string (OfflineAssembler's lexer: ~400k such matches per iteration).
         #[cfg(feature = "utf16")]
-        return self.next_match_with_prefix_search(pos, next_start, &bytesearch::EmptyString {});
+        return match &self.matcher.re.start_pred {
+            StartPredicate::StartAnchored => self.next_match_anchored(pos, next_start),
+            _ => self.next_match_with_prefix_search(pos, next_start, &bytesearch::EmptyString {}),
+        };
 
         #[cfg(not(feature = "utf16"))]
         match &self.matcher.re.start_pred {

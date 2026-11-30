@@ -533,6 +533,31 @@ impl Regex {
         )
     }
 
+    /// HIWAVE PATCH (regex-sticky): the match that starts exactly at index `start` of `text`
+    /// (UTF-16, surrogate pairs decoded when the regex is unicode), or None. Tries that one
+    /// position only, as a sticky (`y`) regex requires; `find_from_utf16` would search on.
+    #[cfg(feature = "utf16")]
+    pub fn find_at_utf16(&self, text: &[u16], start: usize) -> Option<Match> {
+        let input = Utf16Input::new(text, self.cr.flags.unicode);
+        super::classicalbacktrack::BacktrackExecutor::new(
+            input,
+            MatchAttempter::new(&self.cr, input.left_end()),
+        )
+        .match_at(start)
+    }
+
+    /// HIWAVE PATCH (regex-sticky): `find_at_utf16` for UCS-2 input (every code unit is one
+    /// character).
+    #[cfg(feature = "utf16")]
+    pub fn find_at_ucs2(&self, text: &[u16], start: usize) -> Option<Match> {
+        let input = Ucs2Input::new(text, self.cr.flags.unicode);
+        super::classicalbacktrack::BacktrackExecutor::new(
+            input,
+            MatchAttempter::new(&self.cr, input.left_end()),
+        )
+        .match_at(start)
+    }
+
     /// Replaces the first match of the regex in `text` with the replacement string.
     ///
     /// The replacement string may contain capture group references in the form `$1`, `$2`, etc.,
