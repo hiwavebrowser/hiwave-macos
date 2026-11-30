@@ -1527,3 +1527,12 @@ there. Nothing else reads it.
 
 **Pin.** `parity-capture` `whether_a_later_script_runs_does_not_depend_on_how_long_the_earlier_one_took`
 and `rustkit-engine` `a_budget_charged_in_units_of_work_is_spent_by_the_work_and_backed_by_real_time`.
+
+**Counted in a field (WORK-COUNT).** The Mac profile (docs/diagnostics/2026-11-29/regex1_mac_profile.md)
+put macOS thread-local access at 5-6% of script time: each access is a function call there, and the
+count touched one on every call and back-edge. `WORK_UNITS` is now an `Rc<Cell<u64>>` per thread;
+`Vm::work_units` holds a clone taken when the `Vm` is made (`stats::work_counter()`), and
+`check_interrupt` increments it as a field. The count is still the thread's (a `Context` never leaves
+the thread that made it), so `work_units()` and its readers are unchanged; `count_work_unit()` is gone.
+Pinned by `crates/rustkit-js/tests/work_unit_points.rs`: one unit a loop back-edge, and one an
+ordinary, method or native call.

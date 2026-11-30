@@ -51,20 +51,24 @@ pub fn ic_list_lookups() -> u64 {
 // counted: one thread-local increment next to the interrupt check. The same script on the same
 // input counts the same units however fast the machine runs it, so a capture can charge its script
 // budget in units instead of wall-clock time (CAPTURE-SCRIPT-BUDGET).
+//
+// WORK-COUNT: the count is the thread's, but each `Vm` holds its own handle to it (`work_counter`,
+// taken when the `Vm` is made; a `Context` never leaves its thread), so counting is a field
+// increment. A thread-local access on every call and back-edge is a function call on macOS.
 thread_local! {
-    static WORK_UNITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static WORK_UNITS: std::rc::Rc<std::cell::Cell<u64>> = std::rc::Rc::new(std::cell::Cell::new(0));
 }
 
-#[inline(always)]
-pub(crate) fn count_work_unit() {
-    WORK_UNITS.with(|units| units.set(units.get().wrapping_add(1)));
+/// This thread's work counter, for a `Vm` to hold and count into.
+pub(crate) fn work_counter() -> std::rc::Rc<std::cell::Cell<u64>> {
+    WORK_UNITS.with(std::rc::Rc::clone)
 }
 
 /// Units of JavaScript work run on this thread so far (wrapping): a caller takes the difference of
 /// two readings.
 #[must_use]
 pub fn work_units() -> u64 {
-    WORK_UNITS.with(std::cell::Cell::get)
+    WORK_UNITS.with(|units| units.get())
 }
 
 /// Whether the counters are on in this process.
