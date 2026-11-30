@@ -463,6 +463,8 @@ mod frame_parent_repaint_tests;
 mod frames_sync_blank_tests;
 #[cfg(test)]
 mod spare_wanted_tests;
+#[cfg(test)]
+mod script_budget_charge_unit_tests;
 #[cfg(all(test, feature = "headless"))]
 mod frame_round_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -3191,9 +3193,13 @@ pub fn forced_layout_elements() -> u64 {
 /// given, is where each execution is stopped instead of at what is left of
 /// `limit` (a live turn with `EngineConfig::live_script_stop_ms`): `limit`
 /// then only decides whether another execution starts.
-struct ScriptJsInstall;
+pub(crate) struct ScriptJsInstall;
 
-fn install_script_js(limit: std::time::Duration, stop: Option<std::time::Duration>, interrupt: bool) -> ScriptJsInstall {
+pub(crate) fn install_script_js(
+    limit: std::time::Duration,
+    stop: Option<std::time::Duration>,
+    interrupt: bool,
+) -> ScriptJsInstall {
     SCRIPT_JS.with(|js| {
         js.limit_us
             .set(limit.as_micros().min(u64::MAX as u128) as u64);
@@ -3220,10 +3226,25 @@ pub fn js_work_units() -> u64 {
     rustkit_js::work_units()
 }
 
+/// CAPTURE-SCRIPT-BUDGET: units one execution is charged = its JavaScript work Δ plus the
+/// elements layouts it forced × units per element.
+pub(crate) fn script_work_units_for_execution(
+    js_work_delta: u64,
+    laid_elements: u64,
+    layout_units_per_element: u64,
+) -> u64 {
+    js_work_delta.saturating_add(laid_elements.saturating_mul(layout_units_per_element))
+}
+
+/// CAPTURE-SCRIPT-BUDGET: microseconds charged for `units` at `unit_ns` nanoseconds each.
+pub(crate) fn script_work_charge_us(units: u64, unit_ns: u64) -> u64 {
+    units.saturating_mul(unit_ns) / 1000
+}
+
 /// CAPTURE-SCRIPT-BUDGET: the load budget just installed is charged in units of JavaScript work, as
 /// `config` asks (`EngineConfig::script_budget_unit_ns`); without it, or with the watchdog on, it
 /// stays wall-clock time.
-fn charge_load_script_js_in_work(config: &EngineConfig) {
+pub(crate) fn charge_load_script_js_in_work(config: &EngineConfig) {
     let Some(unit_ns) = config.script_budget_unit_ns.filter(|ns| *ns > 0) else { return };
     if config.interrupt_scripts_at_budget {
         return;
@@ -3233,6 +3254,18 @@ fn charge_load_script_js_in_work(config: &EngineConfig) {
         js.wall_limit_us.set(config.script_budget_wall_backstop_ms.saturating_mul(1000).max(1));
         js.layout_units.set(config.script_budget_layout_units_per_element);
     });
+}
+
+/// Units per forced-layout element installed for the current script budget (0 when wall-clock).
+#[cfg(test)]
+pub(crate) fn script_js_layout_units_for_test() -> u64 {
+    SCRIPT_JS.with(|js| js.layout_units.get())
+}
+
+/// Nanoseconds per work unit installed for the current script budget (0 when wall-clock).
+#[cfg(test)]
+pub(crate) fn script_js_unit_ns_for_test() -> u64 {
+    SCRIPT_JS.with(|js| js.unit_ns.get())
 }
 
 impl Drop for ScriptJsInstall {
@@ -3344,11 +3377,13 @@ fn with_script_js<R>(bindings: &DomBindings, body: impl FnOnce() -> R) -> (R, bo
                 // The layouts the execution forced count with its JavaScript, by the elements
                 // they laid out.
                 let laid = forced_layout_elements().wrapping_sub(elements_before);
-                let units = rustkit_js::work_units()
-                    .wrapping_sub(units_before)
-                    .saturating_add(laid.saturating_mul(js.layout_units.get()));
+                let units = script_work_units_for_execution(
+                    rustkit_js::work_units().wrapping_sub(units_before),
+                    laid,
+                    js.layout_units.get(),
+                );
                 js.wall_spent_us.set(js.wall_spent_us.get().saturating_add(elapsed_us));
-                let charge = units.saturating_mul(unit_ns) / 1000;
+                let charge = script_work_charge_us(units, unit_ns);
                 // FLIGHT-RECORDER: what this execution was charged, and the budget after it.
                 let after = js.spent_us.get().saturating_add(charge).min(js.limit_us.get());
                 rustkit_flight::fr_event!(WorkCharged, units, after);

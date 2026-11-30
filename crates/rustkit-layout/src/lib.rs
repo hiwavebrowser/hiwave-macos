@@ -118,6 +118,8 @@ mod clip_rect_unit_tests;
 mod wrapped_inline_align_unit_tests;
 #[cfg(test)]
 mod inline_mid_line_unit_tests;
+#[cfg(test)]
+mod spaced_width_hanging_unit_tests;
 
 pub use flex::{layout_flex_container, Axis, FlexItem, FlexLine};
 pub use forms::{

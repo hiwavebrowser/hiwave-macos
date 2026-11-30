@@ -2718,6 +2718,30 @@ where
 mod tests {
     use super::*;
 
+    /// WASM-HASHSET-TSF residual: a thread that set its native-stack budget before
+    /// `JsRuntime::new` must see that budget on the context; clearing it restores Boa's 1 MiB.
+    #[cfg(feature = "boa")]
+    #[test]
+    fn a_runtime_takes_the_thread_native_stack_budget() {
+        set_thread_native_stack_budget(Some(2 * 1024 * 1024));
+        let runtime = JsRuntime::new().unwrap();
+        assert_eq!(
+            runtime.context.runtime_limits().native_stack_budget(),
+            2 * 1024 * 1024,
+            "new() must copy the thread budget onto the context"
+        );
+        drop(runtime);
+
+        set_thread_native_stack_budget(None);
+        let runtime = JsRuntime::new().unwrap();
+        assert_eq!(
+            runtime.context.runtime_limits().native_stack_budget(),
+            1024 * 1024,
+            "cleared budget keeps Boa's 1 MiB default"
+        );
+        drop(runtime);
+    }
+
     /// M2 / #1005: dropping a runtime takes the stack getter so Boa GC can
     /// free the realm. Without this, getter → realm → natives → Diagnostics
     /// → getter keeps every navigated document's realm (~10 MB each).
