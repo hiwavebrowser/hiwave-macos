@@ -195,6 +195,7 @@ impl InlineCache {
         if self.megamorphic.get() {
             return None;
         }
+        crate::vm::stats::count_ic_list_lookup();
 
         let mut entries = self.entries.borrow_mut();
         let mut i = 0;
