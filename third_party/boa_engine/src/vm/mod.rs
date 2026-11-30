@@ -157,6 +157,9 @@ pub struct Vm {
     // promise bookkeeping is then entered even in a stopped turn.
     pub(crate) settling_promises: bool,
     // END HIWAVE PATCH
+    // HIWAVE PATCH (work count): this thread's work counter (`stats::work_counter`), held so
+    // `check_interrupt` counts with a field increment, not a thread-local access.
+    pub(crate) work_units: std::rc::Rc<Cell<u64>>,
 
     // HIWAVE PATCH (stop finally): how long the `finally` blocks a stop
     // unwinds through may run (`None`: they do not run, as upstream), and
@@ -547,6 +550,7 @@ impl Vm {
             interrupt_turn: 0,            // HIWAVE PATCH (interrupt)
             interrupt_exempt_once: false, // HIWAVE PATCH (interrupt)
             settling_promises: false,     // HIWAVE PATCH (interrupt)
+            work_units: stats::work_counter(), // HIWAVE PATCH (work count)
             stop_finally_grace: None,     // HIWAVE PATCH (stop finally)
             stop_unwind: None,            // HIWAVE PATCH (stop finally)
             stop_finally_blocked: false,  // HIWAVE PATCH (stop finally)
@@ -1327,7 +1331,8 @@ impl Context {
     // or is `u64::MAX` (every turn). 0 never stops anything.
     #[inline]
     pub(crate) fn check_interrupt(&self) -> JsResult<()> {
-        stats::count_work_unit(); // HIWAVE PATCH (work count)
+        // HIWAVE PATCH (work count): a field increment (WORK-COUNT).
+        self.vm.work_units.set(self.vm.work_units.get().wrapping_add(1));
         // HIWAVE PATCH (stop finally): while a stop runs `finally` blocks,
         // the word naming the stopped turn is what they run despite; the
         // grace's end stops them, and `u64::MAX` (Stop) still does.
