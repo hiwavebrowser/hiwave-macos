@@ -28,6 +28,49 @@ pub fn regexp_compiles() -> u64 {
     REGEXP_COMPILES.load(Ordering::Relaxed)
 }
 
+/// HIWAVE PATCH (ic-mono): inline-cache lookups that walked a site's entry list, counted while the
+/// counters are on (RUSTKIT_VM_STATS=1). A monomorphic hit takes the site's one-compare check and is
+/// not counted.
+static IC_LIST_LOOKUPS: AtomicU64 = AtomicU64::new(0);
+
+#[inline]
+pub(crate) fn count_ic_list_lookup() {
+    if enabled() {
+        IC_LIST_LOOKUPS.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Inline-cache lookups that walked an entry list so far in this process (counters on). Tests.
+#[must_use]
+pub fn ic_list_lookups() -> u64 {
+    IC_LIST_LOOKUPS.load(Ordering::Relaxed)
+}
+
+// HIWAVE PATCH (work count): units of JavaScript work this thread has run, one per function call
+// (ordinary and native) and one per loop back-edge, the two places `check_interrupt` runs. Always
+// counted: one thread-local increment next to the interrupt check. The same script on the same
+// input counts the same units however fast the machine runs it, so a capture can charge its script
+// budget in units instead of wall-clock time (CAPTURE-SCRIPT-BUDGET).
+//
+// WORK-COUNT: the count is the thread's, but each `Vm` holds its own handle to it (`work_counter`,
+// taken when the `Vm` is made; a `Context` never leaves its thread), so counting is a field
+// increment. A thread-local access on every call and back-edge is a function call on macOS.
+thread_local! {
+    static WORK_UNITS: std::rc::Rc<std::cell::Cell<u64>> = std::rc::Rc::new(std::cell::Cell::new(0));
+}
+
+/// This thread's work counter, for a `Vm` to hold and count into.
+pub(crate) fn work_counter() -> std::rc::Rc<std::cell::Cell<u64>> {
+    WORK_UNITS.with(std::rc::Rc::clone)
+}
+
+/// Units of JavaScript work run on this thread so far (wrapping): a caller takes the difference of
+/// two readings.
+#[must_use]
+pub fn work_units() -> u64 {
+    WORK_UNITS.with(|units| units.get())
+}
+
 /// Whether the counters are on in this process.
 pub(crate) fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();

@@ -1,0 +1,365 @@
+#!/usr/bin/env python3
+"""GATE-TOOL (scripts/gate/): the batch gate's config, store, readers, alarm, timing, known failures and
+preflight, without cargo or a browser.
+
+Pure Python standard library only (script-guards CI lane).
+Run: python3 scripts/tests/test_gate_tool.py
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+GATE = Path(__file__).resolve().parents[1] / "gate"
+sys.path.insert(0, str(GATE))
+import alarm  # noqa: E402
+import config  # noqa: E402
+import known  # noqa: E402
+import numeq  # noqa: E402
+import parse  # noqa: E402
+import runner  # noqa: E402
+import stages  # noqa: E402
+from store import Store, missing  # noqa: E402
+
+SHA_A, SHA_B = "a" * 40, "b" * 40
+
+
+def cfg(extra="", member_tier="light", movers="none"):
+    return config.parse("""
+number = 9
+base = "%s"
+base_tree = "%s"
+worktree = "/nonexistent/wt"
+%s
+[floors]
+engine = 10
+[[member]]
+pr = 1
+head = "%s"
+tier = "%s"
+movers = "%s"
+""" % (SHA_A, SHA_B, extra, SHA_A, member_tier, movers))
+
+
+class Config(unittest.TestCase):
+    def test_the_example_batch_parses_as_a_full_batch_with_one_mover_member(self):
+        b = config.load(GATE / "example-batch144.toml")
+        self.assertEqual((b.number, b.previous, b.tier), (144, 143, "full"))
+        self.assertEqual(b.movers_allowed(), {1514})
+        self.assertEqual(b.members[0].tests[0].passed, 4)
+        self.assertEqual(b.members[1].pytests[0].file, "scripts/tests/test_flight_diff.py")
+
+    def test_the_tier_is_the_highest_members_and_light_runs_no_full_stage(self):
+        light = cfg()
+        self.assertEqual(light.tier, "light")
+        names = [n for n, _, _ in stages.stages(light)]
+        self.assertIn("campaign", names)
+        for full in ("board", "ab", "wpt", "test262", "realwindow"):
+            self.assertNotIn(full, names)
+        self.assertEqual(cfg(member_tier="full").tier, "full")
+        self.assertIn("realwindow", [n for n, _, _ in stages.stages(cfg(member_tier="full"))])
+        self.assertEqual(cfg('tier = "full"').tier, "full")
+
+    def test_a_short_sha_a_repeated_pr_and_an_unknown_tier_are_refused(self):
+        with self.assertRaises(config.ConfigError):
+            config.parse('number = 1\nbase = "abc"\nbase_tree = "%s"\nworktree = "x"\n[[member]]\npr = 1\nhead = "%s"\n' % (SHA_B, SHA_A))
+        with self.assertRaises(config.ConfigError):
+            config.parse(('number = 1\nbase = "%s"\nbase_tree = "%s"\nworktree = "x"\n' % (SHA_A, SHA_B))
+                         + ('[[member]]\npr = 1\nhead = "%s"\n' % SHA_A) * 2)
+        with self.assertRaises(config.ConfigError):
+            cfg(member_tier="medium")
+
+    def test_skipped_stages_are_left_out(self):
+        self.assertNotIn("app2", [n for n, _, _ in stages.stages(cfg('stages_skip = ["app2"]'))])
+
+
+class Readers(unittest.TestCase):
+    LOG = "\n".join([
+        "test a::b::first ... ok",
+        "test a::b::second ... ",
+        "some other test's panic note",
+        "ok",
+        "test a::b::third ... FAILED",
+        "test a::b::fourth ... ignored",
+        "test result: ok. 12 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out",
+        "test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out",
+        "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out",
+    ])
+
+    def test_a_name_passes_on_its_own_line_or_with_its_ok_a_few_lines_on(self):
+        self.assertTrue(parse.named_ok(self.LOG, "first"))
+        self.assertTrue(parse.named_ok(self.LOG, "second"))
+        self.assertFalse(parse.named_ok(self.LOG, "third"))
+        self.assertFalse(parse.named_ok(self.LOG, "fourth"))
+        self.assertFalse(parse.named_ok(self.LOG, "irst"))  # a suffix of another name is not that name
+
+    def test_counts_take_only_ok_results_and_failures_are_listed(self):
+        self.assertEqual(parse.passed(self.LOG), 17)
+        self.assertEqual(parse.failed_tests(self.LOG), ["a::b::third"])
+        self.assertEqual(parse.ignored_tests(self.LOG), ["a::b::fourth"])
+
+    def test_pytest_names_and_summary(self):
+        t = "scripts/tests/x.py::C::test_one PASSED\nscripts/tests/x.py::C::test_two FAILED\n===== 1 failed, 5 passed in 0.2s ====="
+        self.assertTrue(parse.pytest_named_ok(t, "test_one"))
+        self.assertFalse(parse.pytest_named_ok(t, "test_two"))
+        self.assertEqual(parse.pytest_summary(t), (5, 1))
+        # -q prints the summary without the ===== rule (the scripts stage runs -q)
+        self.assertEqual(parse.pytest_summary("....\n670 passed, 13 skipped, 9 warnings in 58.04s\n"), (670, 0))
+        self.assertEqual(parse.pytest_summary("F.\n1 failed, 60 passed in 23.75s\n"), (60, 1))
+        self.assertEqual(parse.pytest_summary("test_x.py::test_y passed in setup in 2s\n"), (0, 0))
+
+    def test_the_scripts_floor_reads_the_pytest_summary(self):
+        class Ctx:
+            def __init__(self, logs, floors):
+                self.batch, self.logs, self.notes = cfg(), logs, []
+                self.batch.floors = floors
+            def logtext(self, name):
+                return self.logs.get(name, "")
+            def note(self, msg):
+                self.notes.append(msg)
+        logs = {"pscripts": "..\n===== 678 passed, 3 skipped in 40.1s =====", "net": "test result: ok. 113 passed; 0 failed; 0 ignored"}
+        self.assertTrue(stages.stage_counts(Ctx(logs, {"scripts": 678, "net": 113})))
+        self.assertFalse(stages.stage_counts(Ctx(logs, {"scripts": 679})))
+
+    def test_an_ab_mover_needs_both_arms_stable_and_all_four_pairs_apart(self):
+        t = ("netflix      within A 0.00%  within B 0.00%  across 0.31% 0.31% 0.31% 0.31%  failed: 0\n"
+             "walmart      within A 98.37%  within B 0.00%  across 88.72% 88.72% 32.84% 32.84%  failed: 0\n"
+             "cnn          within A n/a%  within B n/a%  across n/a% n/a% n/a% n/a%  failed: 4\n")
+        rows = {r["site"]: r for r in parse.ab_rows(t)}
+        self.assertTrue(rows["netflix"]["mover"])
+        self.assertFalse(rows["walmart"]["mover"])
+        self.assertFalse(rows["cnn"]["scored"])
+
+    def test_wpt_away_toward_and_a_changed_case_set(self):
+        base = {"cases": [{"id": "a", "status": "PASS", "diff_pct": 0.0}, {"id": "b", "status": "FAIL", "diff_pct": 5.0},
+                          {"id": "c", "status": "FAIL", "diff_pct": 2.0}]}
+        head = {"cases": [{"id": "a", "status": "FAIL", "diff_pct": 0.1}, {"id": "b", "status": "FAIL", "diff_pct": 4.0},
+                          {"id": "c", "status": "FAIL", "diff_pct": 2.0001}]}
+        g = parse.wpt_gate(base, head)
+        self.assertEqual([x[0] for x in g["away"]], ["a"])
+        self.assertEqual([x[0] for x in g["toward"]], ["b"])
+        self.assertEqual(g["bad"], 1)
+        head["cases"].append({"id": "d", "status": "PASS"})
+        self.assertEqual(parse.wpt_gate(base, head)["new"], ["d"])
+
+    def test_layout_numbers_within_8_ulps_are_equal_and_beyond_are_not(self):
+        import struct
+        x = 123.456
+        near = struct.unpack("<f", struct.pack("<I", struct.unpack("<I", struct.pack("<f", x))[0] + 8))[0]
+        far = struct.unpack("<f", struct.pack("<I", struct.unpack("<I", struct.pack("<f", x))[0] + 9))[0]
+        self.assertTrue(numeq.close_values({"w": x}, {"w": near})[0])
+        self.assertFalse(numeq.close_values({"w": x}, {"w": far})[0])
+        self.assertFalse(numeq.close_values({"w": x}, {"w": "x"})[0])
+
+
+class Alarm(unittest.TestCase):
+    def test_the_alarm_reports_from_its_offset_and_moves_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "times.txt").write_text("[01:00:00] old RED line before arming\n")
+            self.assertEqual(alarm.watch(d, once=True), [])          # armed at the end: the old line is not news
+            with open(d / "times.txt", "a") as f:
+                f.write("[01:00:01] START headless load 2\n")
+            self.assertEqual(alarm.watch(d, once=True), [])          # nothing that needs a person
+            with open(d / "times.txt", "a") as f:
+                f.write("[01:00:02] END headless rc=1 wall=3s\n  headless: rc 1 failed [x]\n[01:00:03] RED headless; GATE STOP\n")
+            hit = alarm.watch(d, once=True)
+            self.assertTrue(any(l.startswith("[01:00:03] RED") for l in hit))
+            self.assertTrue(any("rc=1" in l for l in hit))
+            self.assertEqual(alarm.watch(d, once=True), [])          # re-armed after what it reported
+
+    def test_note_judge_held_and_done_are_alarms(self):
+        for l in ("[1:2:3] NOTE-JUDGE board mover", "[1:2:3] HELD rw1: display asleep", "[1:2:3] GATE DONE batch 9",
+                  "[1:2:3] STOP disk", "[1:2:3] load gate (x): 60 min, load 9, STARTING ANYWAY"):
+            self.assertTrue(alarm.scan(l), l)
+        self.assertFalse(alarm.scan("[1:2:3] DONE headless"))
+
+
+class RunMachinery(unittest.TestCase):
+    def test_each_stage_logs_its_wall_time_and_its_waits_apart(self):
+        with tempfile.TemporaryDirectory() as d:
+            store = Store(Path(d) / "store")
+            ctx = runner.Ctx(cfg(), store, Path(d) / "run", dry=True)
+
+            def stage(c):
+                c._waits["load"] += 2.0
+                c._waits["hid"] += 1.0
+                time.sleep(0.05)
+                return True
+            self.assertTrue(ctx.timed("s1", stage))
+            self.assertFalse(ctx.timed("s2", lambda c: 1 / 0))   # a crash in a stage is a red, not an escape
+            recs = [json.loads(l) for l in (Path(d) / "run/timing.jsonl").read_text().splitlines()]
+            self.assertEqual([r["stage"] for r in recs], ["s1", "s2"])
+            self.assertEqual((recs[0]["load_wait_s"], recs[0]["hid_wait_s"], recs[0]["rc"]), (2.0, 1.0, 0))
+            self.assertLess(recs[0]["run_s"], 0)          # the fake waits are larger than the stage's wall time
+            self.assertEqual(recs[1]["rc"], 1)
+            self.assertIn("ZeroDivisionError", (Path(d) / "run/times.txt").read_text())
+            self.assertIn("TOTAL", runner.timing_summary(Path(d) / "run"))
+
+    def test_the_prune_drops_object_files_and_stale_incremental_dirs_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            t = Path(d)
+            (t / "debug/deps").mkdir(parents=True)
+            (t / "debug/incremental/old-1").mkdir(parents=True)
+            (t / "debug/incremental/new-1").mkdir(parents=True)
+            for n in ("a.o", "b.o", "libx.rlib", "y.d"):
+                (t / "debug/deps" / n).write_text("x")
+            old = time.time() - 10 * 3600
+            os.utime(t / "debug/incremental/old-1", (old, old))
+            r = runner.prune_target(t, 3 * 3600)
+            self.assertEqual(r, {"deps_o_deleted": 2, "incremental_dirs_deleted": 1})
+            self.assertEqual(sorted(p.name for p in (t / "debug/deps").iterdir()), ["libx.rlib", "y.d"])
+            self.assertEqual([p.name for p in (t / "debug/incremental").iterdir()], ["new-1"])
+
+    def test_the_store_names_every_carried_input_and_what_is_missing(self):
+        with tempfile.TemporaryDirectory() as d:
+            store = Store(Path(d))
+            b = cfg(member_tier="full")
+            labels = [l for l, _, _ in store.inputs(b, "full")]
+            for want in ("base arm", "WPT baseline", "test262 base runner", "chrome board base work", "hwdrive-pre"):
+                self.assertTrue(any(l.startswith(want) for l in labels), want)
+            bank = store.bank(8)
+            bank.mkdir(parents=True)
+            (bank / "parity-capture").write_text("#!/bin/sh\n")
+            (bank / "parity-capture").chmod(0o755)
+            miss = missing(store.inputs(b, "light"))
+            self.assertFalse(any("base arm" in m for m in miss))
+            self.assertTrue(any("WPT baseline" in m for m in missing(store.inputs(b, "full"))))
+
+
+def git(cwd, *a):
+    return subprocess.run(["git", "-C", str(cwd), *a], capture_output=True, text=True, check=True).stdout.strip()
+
+
+class DryRun(unittest.TestCase):
+    def test_the_dry_run_gives_each_members_tree_and_names_a_conflict(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = Path(d)
+            git(r, "init", "-q", "-b", "main")
+            git(r, "config", "user.email", "t@example.invalid")
+            git(r, "config", "user.name", "t")
+            (r / "f.txt").write_text("1\n2\n3\n")
+            git(r, "add", "f.txt")
+            git(r, "commit", "-q", "-m", "base")
+            base = git(r, "rev-parse", "HEAD")
+            heads = []
+            for name, text in (("x", "1\n2\nX\n"), ("y", "Y\n2\n3\n"), ("z", "1\n2\nZ\n")):
+                git(r, "checkout", "-q", "-b", name, base)
+                (r / "f.txt").write_text(text)
+                git(r, "commit", "-q", "-am", name)
+                heads.append(git(r, "rev-parse", "HEAD"))
+            M = lambda pr, h: config.Member(pr, h)
+            plan = stages.plan_trees(r, base, [M(1, heads[0]), M(2, heads[1])])
+            self.assertEqual([p[2] for p in plan], ["clean", "clean"])
+            self.assertTrue(all(len(p[1]) == 40 for p in plan))
+            plan = stages.plan_trees(r, base, [M(1, heads[0]), M(3, heads[2])])
+            self.assertEqual(plan[-1][0], 3)
+            self.assertIsNone(plan[-1][1])
+            # the same conflict, resolved by a file the config names: the tree carries that content
+            fix = r / "resolved.txt"
+            fix.write_text("1\n2\nXZ\n")
+            m3 = config.Member(3, heads[2], resolve={"f.txt": fix})
+            plan = stages.plan_trees(r, base, [M(1, heads[0]), m3])
+            self.assertEqual(plan[-1][2], "resolved ['f.txt']")
+            self.assertEqual(git(r, "cat-file", "-p", plan[-1][1] + ":f.txt"), "1\n2\nXZ")
+            # a resolve on a clean merge is refused
+            plan = stages.plan_trees(r, base, [config.Member(1, heads[0], resolve={"f.txt": fix})])
+            self.assertIsNone(plan[-1][1])
+
+
+class Batch150Nits(unittest.TestCase):
+    def test_an_identical_replay_says_so_and_a_different_one_asks_for_a_judgement(self):
+        # batch 148: the identical branch raised TypeError (one %s, two arguments) after the frames were logged
+        same, line = stages.replay_verdict("yahoo", {("base", 1): "dc15", ("base", 2): "dc15", ("head", 1): "dc15", ("head", 2): "dc15"})
+        self.assertTrue(same)
+        self.assertIn("byte-identical (dc15)", line)
+        same, line = stages.replay_verdict("walmart", {("base", 1): "f63c", ("base", 2): "f63c", ("head", 1): "4cc1", ("head", 2): "4cc1"})
+        self.assertFalse(same)
+        self.assertTrue(line.startswith("NOTE-JUDGE replay walmart"))
+        self.assertIn("head1", line)
+        self.assertFalse(stages.replay_verdict("x", {("base", 1): "MISSING", ("head", 1): "MISSING"})[0])
+
+    def test_only_unblocked_real_window_fails_are_notes(self):
+        d = {"assertions": [{"check": "h2", "name": "resize", "status": "FAIL", "detail": "innerWidth at resize: []", "blocked_by": None},
+                            {"check": "b11", "name": "settings", "status": "FAIL", "detail": "A8", "blocked_by": "A8"},
+                            {"check": "a1", "name": "ok", "status": "PASS"}]}
+        notes = stages.rw_fail_notes(2, d)
+        self.assertEqual(len(notes), 1)
+        self.assertTrue(notes[0].startswith("NOTE-JUDGE rw2: h2 FAIL"))
+        # the notes come after the INVALID check: rw_pass returns before them for an invalid pass
+        src = Path(stages.__file__).read_text()
+        body = src[src.index("def rw_pass"):src.index("def rw_fail_notes")]
+        self.assertLess(body.index("INVALID pass"), body.index("rw_fail_notes(k, d)"))
+
+    def test_test262_prints_the_checkout_it_reads(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "scripts").mkdir()
+            (Path(d) / "scripts/test262.py").write_text(
+                "import pathlib\nSUITE = pathlib.Path(%r) / 'third_party/test262'\nDEFAULT_MEM_MB = DEFAULT_TOTAL_MEM_MB = 1\nCHUNK = 1\n"
+                "def jobs_within_budget(j, a, b): return j\ndef list_tests(area): return []\n" % d)
+            r = subprocess.run([sys.executable, str(GATE / "t262.py"), "run", "/nonexistent", str(Path(d) / "o.json")],
+                               cwd=d, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            first = r.stdout.splitlines()[0]
+            self.assertTrue(first.startswith("t262 repo "), r.stdout)
+            self.assertEqual(Path(first.split()[2]).resolve(), Path(d).resolve())   # the cwd checkout, not the tool's
+            self.assertIn("no test files", r.stdout)
+
+    def test_the_linux_wait_is_its_own_column(self):
+        with tempfile.TemporaryDirectory() as d:
+            ctx = runner.Ctx(cfg(), Store(Path(d) / "store"), Path(d) / "run", dry=True)
+
+            def stage(c):
+                c._waits["linux"] += 5.0
+                return True
+            ctx.timed("engine", stage)
+            rec = json.loads((Path(d) / "run/timing.jsonl").read_text())
+            self.assertEqual(rec["linux_wait_s"], 5.0)
+            self.assertLess(rec["run_s"], 0)
+            table = runner.timing_summary(Path(d) / "run")
+            self.assertIn("linux", table.splitlines()[0])
+
+
+class KnownFailures(unittest.TestCase):
+    def test_a_run_publishes_its_failures_per_os_and_two_lists_diff(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = Path(d) / "run"
+            (run / "logs").mkdir(parents=True)
+            (run / "logs/headless.log").write_text(Readers.LOG)
+            (run / "t262-head.json").write_text(json.dumps({"a.js\tstrict": ["PASS", ""], "b.js\tstrict": ["FAIL", "x"]}))
+            (run / "wpt.json").write_text(json.dumps({"cases": [{"id": "w1", "status": "FAIL"}, {"id": "w2", "status": "PASS"}]}))
+            (run / "rw1").mkdir()
+            (run / "rw1/result.json").write_text(json.dumps({"assertions": [{"check": "a8", "name": "n", "status": "FAIL", "blocked_by": "A8",
+                                                                              "detail": "http://127.0.0.1:1/secret"}]}))
+            data = known.collect(run, "macos", 9, SHA_A, SHA_B)
+            self.assertEqual(data["cargo"]["failed"], ["a::b::third"])
+            self.assertEqual(data["test262"]["not_passing"], ["b.js\tstrict"])
+            self.assertEqual(data["wpt"]["not_pass"], {"w1": "FAIL"})
+            self.assertNotIn("127.0.0.1", json.dumps(data))             # no detail text (URLs) in a published list
+            store = Store(Path(d) / "store")
+            paths = known.publish(data, run, store)
+            self.assertTrue(all(p.exists() for p in paths))
+            self.assertTrue(str(store.known_failures(None, "macos")).endswith("macos/latest.json"))
+            linux = json.loads(json.dumps(data))
+            linux["os"] = "linux"
+            linux["cargo"]["failed"].append("text::shaping_test")
+            out = known.diff(data, linux)
+            self.assertIn("  + text::shaping_test", out)
+            self.assertEqual(known.diff(data, data), [])
+
+
+class Cli(unittest.TestCase):
+    def test_stages_prints_the_tier_and_the_list(self):
+        out = subprocess.run([sys.executable, str(GATE / "gate.py"), "stages", str(GATE / "example-batch144.toml")],
+                             capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("tier full", out.stdout)
+        self.assertIn("realwindow", out.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

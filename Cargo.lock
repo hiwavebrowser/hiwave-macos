@@ -5081,8 +5081,6 @@ checksum = "7a2d987857b319362043e95f5353c0535c1f58eec5336fdfcf626430af7def58"
 [[package]]
 name = "regress"
 version = "0.12.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "32eef8b209c3c1c15dbad02c1f30f9539f00dc7253e0cbcdaae442a50a09d7c1"
 dependencies = [
  "memchr",
 ]
@@ -5299,6 +5297,7 @@ dependencies = [
  "rustkit-core",
  "rustkit-css",
  "rustkit-dom",
+ "rustkit-flight",
  "rustkit-js",
  "serde",
  "serde_json",
@@ -5423,6 +5422,7 @@ dependencies = [
  "rustkit-core",
  "rustkit-css",
  "rustkit-dom",
+ "rustkit-flight",
  "rustkit-http",
  "rustkit-image",
  "rustkit-js",
@@ -5442,6 +5442,10 @@ dependencies = [
  "wgpu 24.0.5",
  "windows 0.58.0",
 ]
+
+[[package]]
+name = "rustkit-flight"
+version = "0.1.0"
 
 [[package]]
 name = "rustkit-html"
@@ -5517,6 +5521,7 @@ dependencies = [
  "base64",
  "boa_engine",
  "boa_gc",
+ "rustkit-flight",
  "rustkit-wasm",
  "serde_json",
  "thiserror 1.0.69",

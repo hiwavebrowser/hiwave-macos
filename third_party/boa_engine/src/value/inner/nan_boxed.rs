@@ -674,6 +674,19 @@ impl NanBoxedValue {
         }
     }
 
+    /// HIWAVE PATCH (ic-hit): the object, borrowed (see `JsValue::as_object_ref`).
+    #[must_use]
+    #[inline(always)]
+    pub(crate) fn as_object_ref(&self) -> Option<crate::value::ObjectRef<'_>> {
+        if self.is_object() {
+            // SAFETY: the tag says an object; the view borrows `self`, which keeps it alive and
+            // is never dropped through the view.
+            unsafe { Some(crate::value::ObjectRef::new(self.as_object_unchecked())) }
+        } else {
+            None
+        }
+    }
+
     /// Returns the value as a boxed [`JsObject`] without checking the inner tag.
     ///
     /// # Safety
