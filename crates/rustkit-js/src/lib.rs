@@ -248,6 +248,21 @@ pub fn vm_stats_ic_list_lookups() -> u64 {
     0
 }
 
+/// HIWAVE PATCH (regex-exec-result): on this thread, `(allocations, one-at-a-time property
+/// definitions)` that `RegExp.prototype.exec` made building its result objects. Tests.
+#[cfg(feature = "boa")]
+#[doc(hidden)]
+pub fn regexp_exec_result_counts() -> (u64, u64) {
+    boa_engine::vm_stats::regexp_exec_result_counts()
+}
+
+/// Without the Boa engine nothing is counted.
+#[cfg(not(feature = "boa"))]
+#[doc(hidden)]
+pub fn regexp_exec_result_counts() -> (u64, u64) {
+    (0, 0)
+}
+
 /// How many times a regular expression pattern has been compiled to a matcher in this process (a
 /// regex literal evaluated again, `new RegExp(...)`, `RegExp.prototype.compile`). Diagnostic and tests.
 #[cfg(feature = "boa")]

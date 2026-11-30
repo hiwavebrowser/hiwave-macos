@@ -71,6 +71,28 @@ pub fn work_units() -> u64 {
     WORK_UNITS.with(|units| units.get())
 }
 
+thread_local! {
+    /// HIWAVE PATCH (regex-exec-result): on this thread, the objects `RegExpBuiltinExec` allocated
+    /// for its results (the match array, index pairs, the indices array) and the properties it
+    /// defined on the match and indices arrays one at a time (each a full `[[DefineOwnProperty]]`).
+    /// Always counted; read by tests.
+    static REGEXP_EXEC_RESULT: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+pub(crate) fn count_regexp_exec_result(allocations: u64, defines: u64) {
+    REGEXP_EXEC_RESULT.with(|c| {
+        let (a, d) = c.get();
+        c.set((a + allocations, d + defines));
+    });
+}
+
+/// `(allocations, one-at-a-time property definitions)` made by `RegExpBuiltinExec` for its result
+/// objects on this thread so far (see `count_regexp_exec_result`). Diagnostic and tests.
+#[must_use]
+pub fn regexp_exec_result_counts() -> (u64, u64) {
+    REGEXP_EXEC_RESULT.with(std::cell::Cell::get)
+}
+
 /// Whether the counters are on in this process.
 pub(crate) fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();

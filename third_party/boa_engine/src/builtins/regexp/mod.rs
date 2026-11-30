@@ -1536,6 +1536,18 @@ impl RegExp {
             a.create_data_property_or_throw(js_string!("indices"), indices, context)?;
         }
 
+        // HIWAVE PATCH (regex-exec-result): counted, so a test can see what building the result
+        // costs. Allocations: A, the match index pair, the indices list, and one pair per defined
+        // capture with `d`. Defines: index, input, 0, groups and each capture on A; 0 and groups on
+        // the indices list, and each capture with `d`; `indices` with `d`.
+        let defined = (1..=n).filter(|&i| match_value.group(i as usize).is_some()).count() as u64;
+        let (allocs, defines) = if has_indices {
+            (3 + defined, 4 + n + 2 + n + 1)
+        } else {
+            (3, 4 + n + 2)
+        };
+        crate::vm::stats::count_regexp_exec_result(allocs, defines);
+
         // 35. Return A.
         Ok(Some(a))
     }
