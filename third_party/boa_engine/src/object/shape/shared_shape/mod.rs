@@ -205,8 +205,12 @@ impl SharedShape {
         };
         let new_shape = Self::new(new_inner_shape);
 
-        self.forward_transitions()
-            .insert_prototype(prototype, &new_shape.inner);
+        // MEM-SPEEDO local experiment: no prototype-transition cache (its
+        // key holds the prototype strongly from the shape it hangs off).
+        if std::env::var_os("MEM_NO_PROTO_CACHE").is_none() {
+            self.forward_transitions()
+                .insert_prototype(prototype, &new_shape.inner);
+        }
 
         new_shape
     }

@@ -637,6 +637,44 @@ pub mod mem_diag {
             bytes >> 20, boxes, collections, threshold >> 20, made, dropped, alive
         )
     }
+
+    #[test]
+    fn probe_bisect_realm_root() {
+        let mut ctx = boa_engine::Context::default();
+        let hooks = ctx.host_hooks();
+        let r1 = boa_engine::realm::Realm::create(hooks.as_ref(), ctx.root_shape()).unwrap();
+        let p1 = r1.diag_weak();
+        drop(r1);
+        boa_engine::gc::force_collect();
+        eprintln!("PROBE realm-create-only: reachable={}", p1());
+        let r2 = boa_engine::realm::Realm::create(hooks.as_ref(), ctx.root_shape()).unwrap();
+        let p2 = r2.diag_weak();
+        let old = ctx.enter_realm(r2);
+        let r2 = ctx.enter_realm(old);
+        drop(r2);
+        boa_engine::gc::force_collect();
+        eprintln!("PROBE realm-create-enter-leave: reachable={}", p2());
+        drop(ctx);
+    }
+
+    #[test]
+    fn probe_control_bare_context() {
+        let mut ctx = boa_engine::Context::default();
+        let realm = ctx.create_realm().unwrap();
+        let probe = realm.diag_weak();
+        drop(realm);
+        boa_engine::gc::force_collect();
+        eprintln!("PROBE bare-create-drop: reachable={}", probe());
+        let realm = ctx.create_realm().unwrap();
+        let probe2 = realm.diag_weak();
+        let old = ctx.enter_realm(realm);
+        ctx.enter_realm(old);
+        boa_engine::gc::force_collect();
+        eprintln!("PROBE bare-enter-leave: reachable={}", probe2());
+        drop(ctx);
+        boa_engine::gc::force_collect();
+        eprintln!("PROBE bare-after-context-drop: reachable={} {}", probe2(), probe());
+    }
 }
 
 /// JavaScript runtime that wraps the underlying engine.
