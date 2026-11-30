@@ -28,6 +28,24 @@ pub fn regexp_compiles() -> u64 {
     REGEXP_COMPILES.load(Ordering::Relaxed)
 }
 
+/// HIWAVE PATCH (ic-mono): inline-cache lookups that walked a site's entry list, counted while the
+/// counters are on (RUSTKIT_VM_STATS=1). A monomorphic hit takes the site's one-compare check and is
+/// not counted.
+static IC_LIST_LOOKUPS: AtomicU64 = AtomicU64::new(0);
+
+#[inline]
+pub(crate) fn count_ic_list_lookup() {
+    if enabled() {
+        IC_LIST_LOOKUPS.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Inline-cache lookups that walked an entry list so far in this process (counters on). Tests.
+#[must_use]
+pub fn ic_list_lookups() -> u64 {
+    IC_LIST_LOOKUPS.load(Ordering::Relaxed)
+}
+
 // HIWAVE PATCH (work count): units of JavaScript work this thread has run, one per function call
 // (ordinary and native) and one per loop back-edge, the two places `check_interrupt` runs. Always
 // counted: one thread-local increment next to the interrupt check. The same script on the same
