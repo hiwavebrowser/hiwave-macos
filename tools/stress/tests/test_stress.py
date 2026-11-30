@@ -517,6 +517,19 @@ def test_the_turn_budget_is_raised_only_when_its_variable_is_set(monkeypatch, tm
             pass
 
 
+def test_a_raised_turn_budget_raises_the_job_queue_budget_with_it(tmp_path):
+    # A promise job's drain is capped by --script-budget-ms (rustkit-js executor: "Job queue execution
+    # timeout"), a second limit next to the live-turn watchdog. JetStream runs each benchmark from an
+    # async function, so with only the turn budget raised UniPoker still stopped at 15 s (batch 151's
+    # parity-capture, --skip WSL, HIWAVE_STRESS_TURN_BUDGET_MS=600000). A raised run raises both.
+    def budget(argv):
+        return int(argv[argv.index("--script-budget-ms") + 1])
+    assert budget(run.headless_argv(pathlib.Path("pc"), "http://127.0.0.1:1/", tmp_path, 60, None)) == 15000
+    assert budget(run.headless_argv(pathlib.Path("pc"), "http://127.0.0.1:1/", tmp_path, 60, 600000)) == 600000
+    # Never below the default.
+    assert budget(run.headless_argv(pathlib.Path("pc"), "http://127.0.0.1:1/", tmp_path, 60, 5000)) == 15000
+
+
 def test_a_raised_budget_run_never_enters_a_default_comparison(tmp_path):
     # Same suite, engine and label: a raised-budget run is still not folded into the default median.
     record(tmp_path, "motionmark", "base", 100.0, 0)
