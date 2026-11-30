@@ -185,8 +185,8 @@ def cmd_replay(args, store):
             frames[(arm, k)] = stages.sha1(f)[:12] if f.exists() else "MISSING"
             ctx.note("replay %s %s%d: frame %s" % (site, arm, k, frames[(arm, k)]))
     same = len(set(frames.values())) == 1 and "MISSING" not in frames.values()
-    ctx.log(("NOTE replay %s: base x2 = head x2 byte-identical -> a live variant, not a mover" if same else
-             "NOTE-JUDGE replay %s: frames differ on replay %s -> bisect with --member and judge vs Chrome 148") % (site, frames if not same else ""))
+    ctx.log("NOTE replay %s: base x2 = head x2 byte-identical (%s) -> a live variant, not a mover" % (site, frames[("base", 1)]) if same else
+            "NOTE-JUDGE replay %s: frames differ on replay %s -> bisect with --member and judge vs Chrome 148" % (site, frames))
     print("identical" if same else json.dumps({"%s%d" % k: v for k, v in frames.items()}))
     return 0 if same else 1
 

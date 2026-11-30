@@ -627,6 +627,9 @@ def rw_pass(ctx, k: int) -> str:
     seat, tally = d.get("seat") or {}, d.get("tally") or {}
     total = sum(v for t, v in tally.items() if t in ("PASS", "FAIL", "NOT RUN"))
     ctx.note("rw%d rc %d tally %s" % (k, rc, tally))
+    for a in d.get("assertions") or []:  # a valid pass can still fail a check that is not A8-blocked: a person judges it
+        if a.get("status") == "FAIL" and not a.get("blocked_by"):
+            ctx.log("NOTE-JUDGE rw%d: %s FAIL (%s): %s" % (k, a.get("check"), a.get("name"), str(a.get("detail"))[:160]))
     if seat.get("display_asleep") is not False or seat.get("screen_locked") is not False or total != b.rw_total:
         return "red: INVALID pass (seat %s, tally total %d != %d)" % (seat, total, b.rw_total)
     return "ok"
