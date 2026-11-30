@@ -4,7 +4,10 @@ use boa_gc::{Finalize, Trace};
 use boa_string::JsString;
 use thin_vec::ThinVec;
 
-use super::source_info::{NativeSourceInfo, SourceInfo};
+use super::{
+    CallFrame,
+    source_info::{NativeSourceInfo, SourceInfo},
+};
 
 #[derive(Debug, Default, Clone, Trace, Finalize)]
 pub(crate) struct Backtrace {
@@ -134,9 +137,26 @@ impl Display for DisplayShadowEntry<'_> {
     }
 }
 
+// HIWAVE PATCH (frame-source): a live bytecode entry keeps only its pc. Its
+// source info is the code block of the frame it was pushed with, read when a
+// backtrace is taken, so a call no longer clones (and a return no longer
+// drops) an `Rc` per frame. Every `Vm::push_frame` pushes one bytecode entry
+// and every `Vm::pop_frame` pops one, so the k-th bytecode entry from the
+// bottom belongs to `frames[k + 1]` (`frames[0]` is the dummy frame).
+#[derive(Debug, Clone)]
+enum LiveEntry {
+    Native {
+        function_name: Option<JsString>,
+        source_info: NativeSourceInfo,
+    },
+    Bytecode {
+        pc: u32,
+    },
+}
+
 #[derive(Debug, Default, Clone)]
 pub(crate) struct ShadowStack {
-    stack: ThinVec<ShadowEntry>,
+    stack: ThinVec<LiveEntry>,
 }
 
 impl ShadowStack {
@@ -150,40 +170,77 @@ impl ShadowStack {
         let last_pc = last_pc.saturating_sub(1);
 
         match self.stack.last_mut() {
-            Some(ShadowEntry::Bytecode { pc, .. }) => *pc = last_pc,
-            Some(ShadowEntry::Native { source_info, .. }) => *source_info = native_source_info,
+            Some(LiveEntry::Bytecode { pc }) => *pc = last_pc,
+            Some(LiveEntry::Native { source_info, .. }) => *source_info = native_source_info,
             _ => {}
         }
-        self.stack.push(ShadowEntry::Native {
+        self.stack.push(LiveEntry::Native {
             function_name: Some(function_name),
             source_info: native_source_info,
         });
     }
 
-    pub(crate) fn push_bytecode(&mut self, last_pc: u32, source_info: SourceInfo) {
+    #[inline]
+    pub(crate) fn push_bytecode(&mut self, last_pc: u32) {
         // NOTE: pc points to the next opcode, so we offset by -1 to put it within range.
         let last_pc = last_pc.saturating_sub(1);
 
-        if let Some(ShadowEntry::Bytecode { pc, .. }) = self.stack.last_mut() {
+        if let Some(LiveEntry::Bytecode { pc }) = self.stack.last_mut() {
             *pc = last_pc;
         }
-        self.stack
-            .push(ShadowEntry::Bytecode { pc: 0, source_info });
+        self.stack.push(LiveEntry::Bytecode { pc: 0 });
     }
 
-    pub(crate) fn pop(&mut self) -> Option<ShadowEntry> {
-        self.stack.pop()
+    #[inline]
+    pub(crate) fn pop(&mut self) {
+        self.stack.pop();
     }
 
-    pub(crate) fn take(&self, n: usize, last_pc: u32) -> Backtrace {
-        let mut stack = self
-            .stack
-            .iter()
-            .rev()
-            .take(n)
-            .rev()
-            .cloned()
-            .collect::<ThinVec<_>>();
+    /// The top `n` entries after skipping the top `skip`, bottom first, each
+    /// bytecode entry with the source info of its frame.
+    fn snapshot(&self, frames: &[CallFrame], skip: usize, n: usize) -> ThinVec<ShadowEntry> {
+        debug_assert_eq!(
+            self.stack
+                .iter()
+                .filter(|entry| matches!(entry, LiveEntry::Bytecode { .. }))
+                .count()
+                + 1,
+            frames.len(),
+            "one bytecode entry per frame above the dummy frame"
+        );
+        let mut frame = frames.len();
+        let mut out = Vec::with_capacity(n.min(self.stack.len()));
+        for (depth, entry) in self.stack.iter().rev().enumerate() {
+            if depth >= skip + n {
+                break;
+            }
+            let entry = match entry {
+                LiveEntry::Native {
+                    function_name,
+                    source_info,
+                } => Some(ShadowEntry::Native {
+                    function_name: function_name.clone(),
+                    source_info: *source_info,
+                }),
+                LiveEntry::Bytecode { pc } => {
+                    frame = frame.saturating_sub(1);
+                    frames.get(frame).map(|f| ShadowEntry::Bytecode {
+                        pc: *pc,
+                        source_info: f.code_block().source_info.clone(),
+                    })
+                }
+            };
+            if depth >= skip
+                && let Some(entry) = entry
+            {
+                out.push(entry);
+            }
+        }
+        out.into_iter().rev().collect()
+    }
+
+    pub(crate) fn take(&self, n: usize, last_pc: u32, frames: &[CallFrame]) -> Backtrace {
+        let mut stack = self.snapshot(frames, 0, n);
 
         if let Some(ShadowEntry::Bytecode { pc, .. }) = stack.last_mut() {
             // NOTE: pc points to the next opcode, so we offset by -1 to put it within range.
@@ -192,16 +249,15 @@ impl ShadowStack {
         Backtrace { stack }
     }
 
-    pub(crate) fn take_and_push(&self, n: usize, last_pc: u32, value: ShadowEntry) -> Backtrace {
-        let mut stack = self
-            .stack
-            .iter()
-            .rev()
-            .take(n)
-            .rev()
-            .cloned()
-            .chain(std::iter::once(value))
-            .collect::<ThinVec<_>>();
+    pub(crate) fn take_and_push(
+        &self,
+        n: usize,
+        last_pc: u32,
+        value: ShadowEntry,
+        frames: &[CallFrame],
+    ) -> Backtrace {
+        let mut stack = self.snapshot(frames, 0, n);
+        stack.push(value);
 
         let last = stack.len() - 2;
         if let Some(ShadowEntry::Bytecode { pc, .. }) = stack.get_mut(last) {
@@ -211,26 +267,19 @@ impl ShadowStack {
         Backtrace { stack }
     }
 
-    pub(crate) fn caller_position(&self, n: usize) -> Backtrace {
+    pub(crate) fn caller_position(&self, n: usize, frames: &[CallFrame]) -> Backtrace {
         // NOTE: We push the function that is currently executing, so skip the last one.
-        let stack = self
-            .stack
-            .iter()
-            .rev()
-            .skip(1)
-            .take(n)
-            .rev()
-            .cloned()
-            .collect::<ThinVec<_>>();
-
-        Backtrace { stack }
+        Backtrace {
+            stack: self.snapshot(frames, 1, n),
+        }
     }
 
     #[cfg(feature = "native-backtrace")]
     pub(crate) fn patch_last_native(&mut self, new_source_info: NativeSourceInfo) {
-        let Some(ShadowEntry::Native { source_info, .. }) = self.stack.last_mut() else {
+        let Some(LiveEntry::Native { source_info, .. }) = self.stack.last_mut() else {
             return;
         };
         *source_info = new_source_info;
     }
 }
+// END HIWAVE PATCH

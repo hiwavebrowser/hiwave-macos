@@ -170,7 +170,10 @@ impl Error {
     /// Get the position from the last called function.
     pub(crate) fn with_caller_position(tag: ErrorKind, context: &Context) -> Self {
         let limit = context.runtime_limits().backtrace_limit();
-        let backtrace = context.vm.shadow_stack.caller_position(limit);
+        let backtrace = context
+            .vm
+            .shadow_stack
+            .caller_position(limit, &context.vm.frames);
         Self {
             tag,
             stack: IgnoreEq(ErrorStack::Backtrace(backtrace)),

@@ -775,8 +775,9 @@ impl Vm {
         }
 
         let current_pc = self.frame().pc;
-        self.shadow_stack
-            .push_bytecode(current_pc, frame.code_block().source_info.clone());
+        // HIWAVE PATCH (frame-source): the entry's source info is read from
+        // this frame when a backtrace is taken.
+        self.shadow_stack.push_bytecode(current_pc);
 
         self.frames.push(frame);
     }
@@ -976,7 +977,11 @@ impl Context {
             err.backtrace = Some(
                 self.vm
                     .shadow_stack
-                    .take(self.vm.runtime_limits.backtrace_limit(), self.vm.frame().pc),
+                    .take(
+                        self.vm.runtime_limits.backtrace_limit(),
+                        self.vm.frame().pc,
+                        &self.vm.frames,
+                    ),
             );
         }
 
@@ -1037,6 +1042,7 @@ impl Context {
                 self.vm.runtime_limits.backtrace_limit(),
                 self.vm.frame().pc,
                 position.clone(),
+                &self.vm.frames,
             );
             native.stack.0 = ErrorStack::Backtrace(backtrace);
         }
@@ -1118,7 +1124,7 @@ impl Context {
         {
             let pc = self.vm.frames.last().expect("frame must exist").pc;
             let limit = self.vm.runtime_limits.backtrace_limit();
-            let backtrace = self.vm.shadow_stack.take(limit, pc);
+            let backtrace = self.vm.shadow_stack.take(limit, pc, &self.vm.frames);
             self.vm
                 .pending_exception
                 .as_mut()
