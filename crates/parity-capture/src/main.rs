@@ -1254,7 +1254,16 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
             let left_in_timeout = Duration::from_millis(args.timeout_ms)
                 .saturating_sub(capture_began.elapsed())
                 .saturating_sub(SETTLE_TIMEOUT_MARGIN);
-            let budget = SETTLE_REAL_BUDGET.min(left_in_timeout);
+            // DETERMINISTIC-AB: on the pinned clock (the A/B arms, both our binary) the stepped settle runs
+            // its whole virtual span however slow its turns are, so a fixed replay ends in one state; only
+            // the capture's timeout stops it. Walmart's replay (2026-11-30): the runs whose turns met the
+            // 5 s real budget were cut and gave another frame, 10 of 10. The Chrome board keeps the real
+            // budget, which matches Chrome's real wait.
+            let budget = if args.deterministic_clock && !args.animations {
+                left_in_timeout
+            } else {
+                SETTLE_REAL_BUDGET.min(left_in_timeout)
+            };
             if args.animations {
                 // The real clock: live loop turns for the same span, in real time, within the same budget.
                 if !budget.is_zero() {
