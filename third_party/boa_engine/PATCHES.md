@@ -370,6 +370,15 @@ recursion that does not fit if a stop kept a frame or a host count),
 setters, a call of 1000). The existing `recursion_runtime_limit` and
 setter tests still fail through the frame check at the limit they set.
 
+**Sample held in the VM (RECURSION-SAMPLE).** Every frame push (`check_runtime_limits`) wrote the
+sample through a thread-local, which is a function call on macOS (5-6% of script time in thread-local
+access, docs/diagnostics/2026-11-29/regex1_mac_profile.md). `RECURSION_SAMPLE` is now an
+`Rc<Cell<RecursionSample>>` per thread; `Vm::recursion_sample` holds a clone taken when the `Vm` is
+made, and `observe_recursion` writes that field. The sample is still the thread's last check, from
+whichever runtime made it, so `recursion_sample()` and the interrupt log are unchanged. Pinned by
+`rustkit-js` `the_recursion_log_is_the_last_check_on_the_thread_whichever_runtime_made_it`. Same
+change as the work counter's (WORK-COUNT, #1538).
+
 ## Host-stack names
 
 `host_call_depth` counted re-entries and did not say which function was
@@ -1536,3 +1545,24 @@ count touched one on every call and back-edge. `WORK_UNITS` is now an `Rc<Cell<u
 the thread that made it), so `work_units()` and its readers are unchanged; `count_work_unit()` is gone.
 Pinned by `crates/rustkit-js/tests/work_unit_points.rs`: one unit a loop back-edge, and one an
 ordinary, method or native call.
+
+## Patch: a sticky regex tries one position (`regex-sticky`)
+
+**What.** `RegExpBuiltinExec` (`src/builtins/regexp/mod.rs`) emulated the `y` flag by searching
+from `lastIndex` and rejecting a match that started later, so a failing sticky match searched the
+rest of the string (and `split`, whose splitter is sticky, was quadratic). It now calls
+`find_at_ucs2`/`find_at_utf16`, added to the vendored regress (`third_party/regress/PATCHES.md`),
+which make one attempt at `lastIndex`. The start check after it stays. Marked
+`HIWAVE PATCH (regex-sticky)`.
+
+The same PR enables regress's start-anchored shortcut under its `utf16` feature
+(`regex-anchored`, in the vendored regress): a failing `/^x/` no longer scans the string. That was
+the cause of OfflineAssembler's ~430x against V8's interpreter; the per-site literal cache
+(`regex-literal-cache`, above) had removed the compile cost but not this.
+
+Pin: `crates/rustkit-js/tests/regex_anchor_sticky.rs`: 200 failing `^` and sticky matches against
+a 1M-character string (one-byte and two-byte) within 250 ms (1.0-2.0 s before), `split` of 100k
+characters within 1 s (5.7 s before), and 18 cases from Chrome for Testing 148.0.7778.216
+(`tools/parity_oracle/regex_anchor_sticky_cases.json`: anchoring with `g`, `m`, alternatives,
+lookaround; sticky with `^`, `g`, empty matches, captures, lookbehind, two-byte and astral input,
+past the end; `split`; a sticky tokenizer loop).
