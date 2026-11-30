@@ -21,6 +21,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import numeq
@@ -483,23 +484,32 @@ def pdiff(a, b):
     return float((abs(a - b).max(axis=2) > 8).mean() * 100)
 
 
-def stage_ab(ctx) -> bool:
-    sites = [s for s in json.loads((ctx.wt / "websuite/realsite-top20.json").read_text())["sites"] if s["id"] not in ctx.batch.ab_skip]
-    A, B = ctx.store.bank(ctx.batch.previous) / "parity-capture", ctx.dir / "bins/parity-capture"
-    X = ctx.dir / "ab"
+def ab_capture_cmd(binary, url, frame, pinned):
+    """One A/B capture's command line; `pinned` puts it on parity-capture's pinned page clock."""
+    return ([str(binary), "--url", url, "--width", "1280", "--height", "800", "--timeout-ms", "30000",
+             "--dump-frame", str(frame)] + (["--deterministic-clock"] if pinned else []))
+
+
+def ab_passes(batch):
+    """[(name, pinned)]: the A/B passes `batch.ab_clock` asks for. The first one's table (<name>.txt) is
+    judged; with "both", the pinned pass is reported beside it (DETERMINISTIC-AB's side by side)."""
+    return {"real": [("ab", False)], "pinned": [("ab", True)], "both": [("ab", False), ("ab-pinned", True)]}[batch.ab_clock]
+
+
+def ab_pass(ctx, sites, A, B, name, pinned):
+    """Capture every site A, B, A, B into <run>/<name>/ and write <run>/<name>.txt; returns the table path."""
+    X = ctx.dir / name
     X.mkdir(exist_ok=True)
-    table = ctx.dir / "ab.txt"
+    table = ctx.dir / (name + ".txt")
     table.write_text("")
-    ctx.wait_lock("ab")
-    ctx.wait_load("ab")
     fmt = lambda v: "n/a" if v is None else "%.2f" % v
+    began = time.time()
     for s in sites:
         shots, failed = [], 0
         for i, binary in enumerate([A, B, A, B]):
             frame = X / ("%s-%d.ppm" % (s["id"], i))
             frame.unlink(missing_ok=True)
-            subprocess.run([str(binary), "--url", s["url"], "--width", "1280", "--height", "800", "--timeout-ms", "30000",
-                            "--dump-frame", str(frame)], capture_output=True, text=True, timeout=180)
+            subprocess.run(ab_capture_cmd(binary, s["url"], frame, pinned), capture_output=True, text=True, timeout=180)
             if frame.exists():
                 shots.append(ppm_pixels(frame))
             else:
@@ -511,6 +521,17 @@ def stage_ab(ctx) -> bool:
         with open(table, "a") as f:
             f.write(line + "\n")
         ctx.note(line)
+    ctx.note("%s: clock %s, %.0f s" % (name, "pinned" if pinned else "real", time.time() - began))
+    return table
+
+
+def stage_ab(ctx) -> bool:
+    sites = [s for s in json.loads((ctx.wt / "websuite/realsite-top20.json").read_text())["sites"] if s["id"] not in ctx.batch.ab_skip]
+    A, B = ctx.store.bank(ctx.batch.previous) / "parity-capture", ctx.dir / "bins/parity-capture"
+    ctx.wait_lock("ab")
+    ctx.wait_load("ab")
+    tables = [ab_pass(ctx, sites, A, B, name, pinned) for name, pinned in ab_passes(ctx.batch)]
+    table = tables[0]
     ok = True
     for r in parse.ab_rows(table.read_text()):
         if not r["scored"] or not r["mover"]:

@@ -85,6 +85,9 @@ class Member:
         return self.head[:8]
 
 
+AB_CLOCKS = ("real", "pinned", "both")
+
+
 @dataclass
 class Batch:
     number: int
@@ -105,6 +108,10 @@ class Batch:
     rw_total: int = 573
     ab_flakes: list[str] = field(default_factory=lambda: ["walmart", "netflix", "linkedin", "yahoo", "facebook", "youtube"])
     ab_skip: list[str] = field(default_factory=lambda: ["cnn"])
+    # DETERMINISTIC-AB: the clock the A/B captures on. "real" (the default until a batch side by side has
+    # shown the pinned clock's flake count and wall time), "pinned" (parity-capture --deterministic-clock),
+    # or "both": the real-clock table is judged and the pinned one is reported beside it.
+    ab_clock: str = "real"
     stages_skip: list[str] = field(default_factory=list)
     # LINUX-HEADLESS-OFFLOAD (scripts/gate/linux.py): the seat whose `linux-verdict` replaces the Mac's
     # headless + r1 suites ("" = off), the exchange clone it is read from, how long to wait for it,
@@ -191,6 +198,10 @@ def parse(text: str, path: Path | None = None) -> Batch:
     for k in ("linux_seat", "linux_exchange"):
         if k in d:
             setattr(b, k, str(d[k]))
+    if "ab_clock" in d:
+        if d["ab_clock"] not in AB_CLOCKS:
+            raise ConfigError("batch: ab_clock must be one of %s" % (AB_CLOCKS,))
+        b.ab_clock = d["ab_clock"]
     return b
 
 
