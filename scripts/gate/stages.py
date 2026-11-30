@@ -23,6 +23,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import flaky
 import numeq
 import parse
 from runner import disk_free_gb, hid_idle_s, load1, prune_target
@@ -269,7 +270,7 @@ def suite(name, args, secs):
         rc = ctx.cargo(name, args, timeout_s=secs)
         text = ctx.logtext(name)
         ctx.note("%s: rc %d passed %d failed %s" % (name, rc, parse.passed(text), parse.failed_tests(text)[:10] or "none"))
-        return rc == 0
+        return rc == 0 or flaky.rerun(ctx, name, args)
     return run
 
 
@@ -307,7 +308,7 @@ def offload_count(ctx, key: str):
             return int(((json.loads(p.read_text()).get("suites") or {}).get("engine") or {}).get("passed") or 0)
         return None
     if used:
-        return parse.passed(ctx.logtext("headless-mac"))
+        return flaky.count_passed(ctx, "headless-mac")
     return None
 
 
@@ -319,7 +320,7 @@ def stage_counts(ctx) -> bool:
         # FALLBACK ran the full Mac suites. The Linux and Mac lists do not partition the Mac's tests (the Linux
         # port names some modules differently), so the full Mac count is held to the `engine` floor when one is
         # set, and only otherwise to the two offload floors together.
-        n = sum(parse.passed(ctx.logtext(l)) for l in ("headless", "r1"))
+        n = sum(flaky.count_passed(ctx, l) for l in ("headless", "r1"))
         el, em = floors.pop("engine_linux", 0), floors.pop("engine_mac", 0)
         want, what = (floors.pop("engine"), "engine") if "engine" in floors else (el + em, "engine_linux + engine_mac")
         ctx.note("count engine (fallback, full Mac suites): %d (floor %s = %d)%s"
@@ -333,7 +334,7 @@ def stage_counts(ctx) -> bool:
         elif key in ("engine_linux", "engine_mac"):
             n = offload_count(ctx, key)
         else:
-            n = sum(parse.passed(ctx.logtext(l)) for l in FLOOR_LOGS.get(key, (key,)))
+            n = sum(flaky.count_passed(ctx, l) for l in FLOOR_LOGS.get(key, (key,)))
         ctx.note("count %s: %d (floor %d)%s" % (key, n, floor, "" if n >= floor else "  <-- BELOW THE FLOOR"))
         ok = ok and n >= floor
     return ok

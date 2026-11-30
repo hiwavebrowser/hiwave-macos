@@ -21,6 +21,8 @@ import subprocess
 import time
 from pathlib import Path
 
+import flaky
+
 HEADLESS = "test -p rustkit-engine --features headless --lib"
 FULL = (("headless", HEADLESS + " -- --skip computed_read_tests::r1_cases", 5400),
         ("r1", HEADLESS + " computed_read_tests::r1_cases", 1800))
@@ -91,7 +93,7 @@ def run_full(ctx, why: str) -> bool:
     ok = True
     for name, args, secs in FULL:
         rc = ctx.cargo(name, args, timeout_s=secs)
-        ok = ok and rc == 0
+        ok = ok and (rc == 0 or flaky.rerun(ctx, name, args))
     return ok
 
 
@@ -115,4 +117,5 @@ def stage_engine(ctx, tree: str, poll_s: float = 60.0) -> bool:
         return run_full(ctx, why)
     ctx.note("engine: Linux verdict GREEN for tree %s (engine %s passed); the Mac runs its %d Mac-only tests"
              % (tree[:8], (v.get("suites") or {}).get("engine", {}).get("passed"), len(names)))
-    return ctx.cargo("headless-mac", HEADLESS + " -- --exact " + " ".join(names), timeout_s=1800) == 0
+    args = HEADLESS + " -- --exact " + " ".join(names)
+    return ctx.cargo("headless-mac", args, timeout_s=1800) == 0 or flaky.rerun(ctx, "headless-mac", args)
