@@ -16,7 +16,7 @@ fn a_monomorphic_hit_checks_its_shape_only_after_a_collection() {
     rt.evaluate_script(
         "var f = function (o) { return o.x };\
          var run = function (g, n) { var s = 0; for (var i = 1; i < n; i++) s = s + g({ x: i }); return s };\
-         f({ x: 0 });",
+         var keep = { x: -1 }; f(keep);",
     )
     .unwrap();
     // 999 hits with no collection in between: no weak checks (a few for the script's own setup).
@@ -25,8 +25,10 @@ fn a_monomorphic_hit_checks_its_shape_only_after_a_collection() {
     let checks = rustkit_js::vm_stats_ic_mono_weak_checks() - before;
     assert!(matches!(&got, JsValue::String(s) if *s == (999 * 1000 / 2).to_string()), "{got:?}");
     assert!(checks <= 3, "999 hits in one GC epoch checked the shape's weak {checks} times");
-    // After a collection the site's shape is still alive (`f`'s objects share it): the next hits
-    // check it once, keep hitting, and read the right values.
+    // After a collection the site's shape is still alive (`keep` holds an object of it, so the
+    // new objects get the same shape): the next hits check the weak once, keep hitting, and read
+    // the right values. (Without `keep` the shape dies with the objects, the next run builds a new
+    // one, and the miss path refills the site: no hit-path check at all.)
     boa_gc::force_collect();
     let before = rustkit_js::vm_stats_ic_mono_weak_checks();
     let got = rt.evaluate_script("String(run(f, 1000))").unwrap();

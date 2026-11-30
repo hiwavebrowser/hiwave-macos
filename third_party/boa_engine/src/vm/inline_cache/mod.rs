@@ -66,6 +66,11 @@ pub(crate) struct InlineCache {
     mono_holder_addr: Cell<usize>,
     #[unsafe_ignore_trace]
     mono_slot: Cell<Option<Slot>>,
+    /// HIWAVE PATCH (ic-mono-epoch): the GC epoch (vendored boa_gc's `gc_epoch`) at which the mono
+    /// shape was last known alive. While the epoch is unchanged no collection has run, so nothing
+    /// has been freed and the shape still owns `mono_addr`: a hit needs no look at the weak.
+    #[unsafe_ignore_trace]
+    mono_epoch: Cell<u64>,
 
     /// HIWAVE PATCH (ic-exotic-get): whether `name` is a canonical numeric string (an array index,
     /// `Infinity`, `NaN`, `-0`, `1.5`, ...), the names for which a typed array's [[Get]] reads its
@@ -107,6 +112,7 @@ impl InlineCache {
             mono_addr: Cell::new(0),
             mono_holder_addr: Cell::new(0),
             mono_slot: Cell::new(None),
+            mono_epoch: Cell::new(0),
             numeric_name,
         }
     }
@@ -115,14 +121,24 @@ impl InlineCache {
     /// `shape_addr` is that shape: the address matches and the cached shape is still alive (a dead
     /// one's address may since belong to another shape). For a prototype slot the caller must also
     /// check `mono_holder_addr` against the prototype's shape now (as `get` does).
+    ///
+    /// HIWAVE PATCH (ic-mono-epoch): "still alive" is the GC epoch unchanged since the shape was last
+    /// known alive (no collection, so nothing freed): one load and compare, the shape and its weak
+    /// untouched. After a collection the weak is checked once, and a live shape re-records the epoch.
     #[inline(always)]
     pub(crate) fn mono_hit(&self, shape_addr: usize) -> Option<Slot> {
         let addr = self.mono_addr.get();
-        if addr != 0 && addr == shape_addr && self.mono_alive_on_hit() {
-            self.mono_slot.get()
-        } else {
-            None
+        if addr == 0 || addr != shape_addr {
+            return None;
         }
+        let epoch = boa_gc::gc_epoch();
+        if self.mono_epoch.get() != epoch {
+            if !self.mono_alive_on_hit() {
+                return None;
+            }
+            self.mono_epoch.set(epoch);
+        }
+        self.mono_slot.get()
     }
 
     #[inline(always)]
@@ -146,6 +162,8 @@ impl InlineCache {
     fn mono_set(&self, shape: &Shape, weak: WeakShape, slot: Slot, holder: Option<&Shape>) {
         *self.mono_weak.borrow_mut() = Some(weak);
         self.mono_addr.set(shape.to_addr_usize());
+        // HIWAVE PATCH (ic-mono-epoch): the shape is alive now (the caller holds it).
+        self.mono_epoch.set(boa_gc::gc_epoch());
         self.mono_holder_addr
             .set(holder.map_or(0, Shape::to_addr_usize));
         self.mono_slot.set(Some(slot));
