@@ -297,11 +297,35 @@ def stage_builds(ctx) -> bool:
     return True
 
 
+def offload_count(ctx, key: str):
+    """LINUX-HEADLESS-OFFLOAD floors: `engine_linux` from the Linux verdict, `engine_mac` from the Mac-only
+    run. After a FALLBACK (no verdict used) both are checked against the full Mac suites' total instead."""
+    p = ctx.dir / "linux-verdict.json"
+    used = p.exists() and ctx.logtext("headless-mac")
+    if key == "engine_linux":
+        if used:
+            return int(((json.loads(p.read_text()).get("suites") or {}).get("engine") or {}).get("passed") or 0)
+        return None
+    if used:
+        return parse.passed(ctx.logtext("headless-mac"))
+    return None
+
+
 def stage_counts(ctx) -> bool:
     ok = True
-    for key, floor in ctx.batch.floors.items():
+    floors = dict(ctx.batch.floors)
+    if ("engine_linux" in floors or "engine_mac" in floors) and offload_count(ctx, "engine_linux") is None:
+        # FALLBACK ran the full Mac suites: hold them to the two floors together.
+        n = sum(parse.passed(ctx.logtext(l)) for l in ("headless", "r1"))
+        want = floors.pop("engine_linux", 0) + floors.pop("engine_mac", 0)
+        ctx.note("count engine (fallback, full Mac suites): %d (floor engine_linux + engine_mac = %d)%s"
+                 % (n, want, "" if n >= want else "  <-- BELOW THE FLOOR"))
+        ok = ok and n >= want
+    for key, floor in floors.items():
         if key == "scripts":  # pytest scripts/tests, not a cargo suite
             n = parse.pytest_summary(ctx.logtext("pscripts"))[0]
+        elif key in ("engine_linux", "engine_mac"):
+            n = offload_count(ctx, key)
         else:
             n = sum(parse.passed(ctx.logtext(l)) for l in FLOOR_LOGS.get(key, (key,)))
         ctx.note("count %s: %d (floor %d)%s" % (key, n, floor, "" if n >= floor else "  <-- BELOW THE FLOOR"))
@@ -622,7 +646,12 @@ def stage_realwindow(ctx) -> bool:
 def stages(batch) -> list[tuple[str, str, object]]:
     """[(name, tier, fn)] in order; the batch runs those of its tier and below, minus `stages_skip`."""
     out = [("merge", "light", stage_merge), ("members", "light", stage_members)]
-    out += [(n, "light", suite(n, a, s)) for n, a, s in SUITES]
+    if batch.linux_seat:  # LINUX-HEADLESS-OFFLOAD: the Linux verdict + the Mac-only tests replace headless + r1
+        import linux
+        out.append(("engine", "light", lambda ctx: linux.stage_engine(ctx, git(ctx, "rev-parse", "HEAD^{tree}"))))
+        out += [(n, "light", suite(n, a, s)) for n, a, s in SUITES if n not in ("headless", "r1")]
+    else:
+        out += [(n, "light", suite(n, a, s)) for n, a, s in SUITES]
     out += [("scripts", "light", stage_scripts), ("builds", "light", stage_builds), ("counts", "light", stage_counts),
             ("campaign", "light", stage_campaign),
             ("board", "full", stage_board), ("ab", "full", stage_ab), ("wpt", "full", stage_wpt),
