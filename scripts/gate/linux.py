@@ -9,9 +9,13 @@ Mac's ~20 min `headless` + `r1` suites:
 - a verdict for the candidate's TREE, RED: the batch fails (a Linux test failed);
 - GREEN: the Mac runs only the tests the Linux port does not have (its `--list` minus the verdict's,
   run with --exact): the macOS-only modules (text and font metrics) and any single cfg(macos) test;
-- no verdict within `linux_wait_s`, the Linux apply STOPPED, or a Mac-only set empty or above
+- STOPPED (the Linux side could not test: its apply or its worktree failed): not final; the wait
+  goes on to `linux_wait_s` for a later verdict for the same tree, which replaces it;
+- no verdict within `linux_wait_s`, only a STOPPED one by then, or a Mac-only set empty or above
   `linux_mac_only_max` (a stale list): the Mac runs its full suites, as without the offload, and
-  says so (FALLBACK).
+  says so (FALLBACK). A STOPPED verdict with nothing after it (say a real apply conflict in the
+  candidate) therefore costs the full `linux_wait_s` before the fallback; `linux_wait_s` is the
+  knob if that ever hurts.
 """
 import base64
 import gzip
