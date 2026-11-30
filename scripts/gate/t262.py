@@ -23,6 +23,7 @@ import test262 as t  # noqa: E402
 
 
 def run(binary, out, jobs=6):
+    print("t262 repo %s (suite %s)" % (REPO, t.SUITE))
     jobs = t.jobs_within_budget(int(jobs), t.DEFAULT_MEM_MB, t.DEFAULT_TOTAL_MEM_MB)
     files = t.list_tests("test")
     if not files:
@@ -48,6 +49,7 @@ def load(p):
 
 
 def cmp(base_json, head_json, base_bin, head_bin):
+    print("t262 repo %s (expectations %s)" % (REPO, REPO / "trench" / "test262" / "expectations.txt"))
     a, b = load(base_json), load(head_json)
     P = lambda d: sum(1 for v in d.values() if v[0] == "PASS")
     print("base: runs %d pass %d" % (len(a), P(a)))

@@ -633,12 +633,26 @@ def rw_pass(ctx, k: int) -> str:
     seat, tally = d.get("seat") or {}, d.get("tally") or {}
     total = sum(v for t, v in tally.items() if t in ("PASS", "FAIL", "NOT RUN"))
     ctx.note("rw%d rc %d tally %s" % (k, rc, tally))
-    for a in d.get("assertions") or []:  # a valid pass can still fail a check that is not A8-blocked: a person judges it
-        if a.get("status") == "FAIL" and not a.get("blocked_by"):
-            ctx.log("NOTE-JUDGE rw%d: %s FAIL (%s): %s" % (k, a.get("check"), a.get("name"), str(a.get("detail"))[:160]))
     if seat.get("display_asleep") is not False or seat.get("screen_locked") is not False or total != b.rw_total:
         return "red: INVALID pass (seat %s, tally total %d != %d)" % (seat, total, b.rw_total)
+    for line in rw_fail_notes(k, d):  # only a valid pass's FAILs are worth a judgement
+        ctx.log(line)
     return "ok"
+
+
+def rw_fail_notes(k: int, result: dict) -> list[str]:
+    """A valid pass can still fail a check that no known blocker explains: one NOTE-JUDGE line each."""
+    return ["NOTE-JUDGE rw%d: %s FAIL (%s): %s" % (k, a.get("check"), a.get("name"), str(a.get("detail"))[:160])
+            for a in result.get("assertions") or [] if a.get("status") == "FAIL" and not a.get("blocked_by")]
+
+
+def replay_verdict(site: str, frames: dict) -> tuple[bool, str]:
+    """(identical, the times.txt line) for `gate.py replay`: frames maps (arm, k) to a frame hash or MISSING."""
+    same = len(set(frames.values())) == 1 and "MISSING" not in frames.values()
+    if same:
+        return True, "NOTE replay %s: base x2 = head x2 byte-identical (%s) -> a live variant, not a mover" % (site, next(iter(frames.values())))
+    return False, "NOTE-JUDGE replay %s: frames differ on replay %s -> bisect with --member and judge vs Chrome 148" % (
+        site, {"%s%d" % k: v for k, v in frames.items()})
 
 
 def stage_realwindow(ctx) -> bool:
@@ -655,16 +669,22 @@ def stage_realwindow(ctx) -> bool:
 def stages(batch) -> list[tuple[str, str, object]]:
     """[(name, tier, fn)] in order; the batch runs those of its tier and below, minus `stages_skip`."""
     out = [("merge", "light", stage_merge), ("members", "light", stage_members)]
+    rest = [("board", "full", stage_board), ("ab", "full", stage_ab), ("wpt", "full", stage_wpt), ("test262", "full", stage_test262)]
     if batch.linux_seat:  # LINUX-HEADLESS-OFFLOAD: the Linux verdict + the Mac-only tests replace headless + r1
         import linux
-        out.append(("engine", "light", lambda ctx: linux.stage_engine(ctx, git(ctx, "rev-parse", "HEAD^{tree}"))))
+        # The engine stage goes after everything that does not need the verdict, so those stages overlap the
+        # wait for it; then the counts (they read the verdict), then the real window.
         out += [(n, "light", suite(n, a, s)) for n, a, s in SUITES if n not in ("headless", "r1")]
+        out += [("scripts", "light", stage_scripts), ("builds", "light", stage_builds), ("campaign", "light", stage_campaign)]
+        out += rest
+        out += [("engine", "light", lambda ctx: linux.stage_engine(ctx, git(ctx, "rev-parse", "HEAD^{tree}"))),
+                ("counts", "light", stage_counts)]
     else:
         out += [(n, "light", suite(n, a, s)) for n, a, s in SUITES]
-    out += [("scripts", "light", stage_scripts), ("builds", "light", stage_builds), ("counts", "light", stage_counts),
-            ("campaign", "light", stage_campaign),
-            ("board", "full", stage_board), ("ab", "full", stage_ab), ("wpt", "full", stage_wpt),
-            ("test262", "full", stage_test262), ("realwindow", "full", stage_realwindow)]
+        out += [("scripts", "light", stage_scripts), ("builds", "light", stage_builds), ("counts", "light", stage_counts),
+                ("campaign", "light", stage_campaign)]
+        out += rest
+    out += [("realwindow", "full", stage_realwindow)]
     tiers = ("light",) if batch.tier == "light" else ("light", "full")
     return [s for s in out if s[1] in tiers and s[0] not in batch.stages_skip]
 

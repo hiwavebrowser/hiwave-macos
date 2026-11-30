@@ -143,6 +143,25 @@ class EngineStage(unittest.TestCase):
         self.assertNotIn("headless", offload)
         self.assertNotIn("r1", offload)
 
+    def test_with_a_linux_seat_the_engine_stage_runs_after_everything_that_does_not_need_the_verdict(self):
+        names = [n for n, _, _ in stages.stages(self.batch)]
+        self.assertEqual(names[-2:], ["engine", "counts"])
+        self.assertLess(names.index("campaign"), names.index("engine"))
+        self.assertLess(names.index("app3"), names.index("engine"))
+        full = [n for n, _, _ in stages.stages(cfg('linux_seat = "s"\ntier = "full"'))]
+        self.assertEqual(full[-3:], ["engine", "counts", "realwindow"])
+        self.assertLess(full.index("test262"), full.index("engine"))
+        plain = [n for n, _, _ in stages.stages(cfg())]
+        self.assertLess(plain.index("counts"), plain.index("campaign"))   # without the offload, as before
+
+    def test_the_verdict_wait_is_booked_as_a_wait(self):
+        ctx = FakeCtx(self.batch, Path(self.tmp.name), {})
+        ctx._waits = {"load": 0.0, "lock": 0.0, "hid": 0.0, "linux": 0.0}
+        self.batch.linux_wait_s = 0
+        self.assertIsNone(linux.wait_for_verdict(ctx, TREE, 0))
+        self.assertGreaterEqual(ctx._waits["linux"], 0.0)
+        self.assertTrue(any("NOT found" in n for n in ctx.notes), ctx.notes)
+
     def test_green_runs_exactly_the_mac_only_tests(self):
         post(self.streams, SEAT, verdict(), 1)
         ok, ctx = self.run_stage({"headless-mac-list": (0, MAC_LIST),
