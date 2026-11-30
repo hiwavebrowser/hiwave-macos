@@ -589,11 +589,15 @@ def test_a_raised_budget_run_says_so_and_records_it(monkeypatch, tmp_path, capsy
     assert "TURN BUDGET RAISED" not in cap.err + cap.out, cap
 
 
-def test_motionmark_is_given_the_frames_flag_and_the_other_suites_are_not():
-    # MotionMark's runner loads each test in an iframe and waits for its load event; the engine makes
-    # no request for a frame unless HIWAVE_NESTED_CONTEXTS=1, so without it the suite never starts.
-    assert run.suite_env("motionmark", {}) == {"HIWAVE_NESTED_CONTEXTS": "1"}
-    for other in ("speedometer", "jetstream", "control"):
+def test_the_suites_that_run_in_frames_are_given_the_frames_flag_and_the_others_are_not():
+    # MotionMark's and Speedometer's runners load each test in an iframe and wait for its load event;
+    # the engine makes no request for a frame unless HIWAVE_NESTED_CONTEXTS=1, so without it neither
+    # suite starts. Speedometer (HEADLESS-SPEEDO-LINUX, 2026-11-30): on legion5, without the flag, a
+    # headless run reported client-ready and then idled to its timeout every time; with it, TodoMVC-ES5
+    # scored. The batch gate passed the flag itself, which is why the Mac never saw it.
+    for framed in ("motionmark", "speedometer"):
+        assert run.suite_env(framed, {}) == {"HIWAVE_NESTED_CONTEXTS": "1"}, framed
+    for other in ("jetstream", "control"):
         assert run.suite_env(other, {}) == {}, other
     # The caller's --env is applied over the suite's (a run that looks at the suite without frames) ...
     assert run.suite_env("motionmark", {"HIWAVE_NESTED_CONTEXTS": "0", "KEEP": "me"}) == \
