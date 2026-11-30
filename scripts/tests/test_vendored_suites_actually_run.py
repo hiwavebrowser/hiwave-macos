@@ -14,7 +14,7 @@ matcher, ran nowhere (rule 13). This guard holds the `vendored-suites` lane
 2. regress also runs with `--features utf16`, the feature Boa builds it with.
 3. Every vendored crate with its own Cargo.toml is reached: only the vendored
    Boa (boa_engine, boa_parser, boa_ast) may be skipped, and only by name.
-4. It is BLOCKING, runs on macos-15, publishes receipts to
+4. It is BLOCKING, publishes receipts to
    `$GITHUB_STEP_SUMMARY`, and keeps the did-not-run guard.
 5. It is not conditioned away beyond the batch-level rule.
 
@@ -71,7 +71,6 @@ def test_the_lane_is_blocking_and_reports():
     lane, run = _lane(), _run()
     assert not lane.get("continue-on-error"), "vendored-suites has continue-on-error; it must be blocking"
     assert not any(s.get("continue-on-error") for s in lane["steps"]), "a vendored-suites step has continue-on-error"
-    assert lane["runs-on"] == "macos-15", "vendored-suites must run on macos-15"
     assert "$GITHUB_STEP_SUMMARY" in run, "vendored-suites does not write receipts to $GITHUB_STEP_SUMMARY"
     assert "DID NOT RUN" in run and "^test result:" in run, "the did-not-run guard is missing"
 

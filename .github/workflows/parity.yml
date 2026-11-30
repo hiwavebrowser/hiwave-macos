@@ -127,9 +127,11 @@ jobs:
   # suite is not set up to build standalone here, and its patches are pinned by
   # the rustkit-js tests instead (third_party/boa_engine/PATCHES.md). regress also
   # runs with `utf16`, the feature Boa builds it with. Same did-not-run guard as F2.
+  # On ubuntu-latest: these are pure-Rust crates with no platform code, and Linux
+  # minutes cost a fraction of macOS ones.
   vendored-suites:
     if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'batch/')  # batch-level CI: batch PR only
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
