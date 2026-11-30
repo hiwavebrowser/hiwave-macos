@@ -3265,6 +3265,38 @@ mod tests {
         assert!(runtime.script_source("inline#2").is_none());
     }
 
+    /// Each frame line of a backtrace names its own function and position
+    /// when the throw passes a native call (`map`, `next`), a resumed
+    /// generator, and frames that returned before it, for an error the
+    /// script throws, one the engine raises in bytecode, and one a native
+    /// raises. Guards the shadow stack reading each bytecode entry's source
+    /// from its frame (frame-source, PATCHES.md). Runs in
+    /// `cargo test -p rustkit-js --lib` (CI and the batch gate).
+    #[test]
+    fn backtrace_frames_name_their_own_function_through_natives_and_generators() {
+        let mut runtime = JsRuntime::new().unwrap();
+        let err = runtime
+            .evaluate_script_named(
+                "function done() { return 1; }\nfunction* gen() { yield 1; inner(); }\nfunction inner() { throw 'boom'; }\nfunction viaMap() { [1].map(function mapped() { done(); const g = gen(); g.next(); g.next(); }); }\ndone();\nviaMap();",
+                "inline#bt",
+            )
+            .unwrap_err()
+            .to_string();
+        let frames = "boom\n    at inner (inline#bt:3:26)\n    at gen (inline#bt:2:33)\n    at next (native)\n    at mapped (inline#bt:4:90)\n    at map (native)\n    at viaMap (inline#bt:4:28)\n    at <main> (inline#bt:6:7)";
+        assert!(err.ends_with(frames), "{err}");
+        let err = runtime
+            .evaluate_script_named("function f() { done(); return null.x; }\nf();", "inline#bt2")
+            .unwrap_err()
+            .to_string();
+        assert!(err.ends_with("\n    at f (inline#bt2:1:36)\n    at <main> (inline#bt2:2:2)"), "{err}");
+        let err = runtime
+            .evaluate_script_named("function g() { done(); JSON.parse('{'); }\n[1].map(g);", "inline#bt3")
+            .unwrap_err()
+            .to_string();
+        let frames = "\n    at g (inline#bt3:1:34)\n    at map (native)\n    at <main> (inline#bt3:2:8)";
+        assert!(err.ends_with(frames), "{err}");
+    }
+
     /// A thrown value that is not an error is described (`[object Object]`,
     /// the string itself), never pretty-printed with its properties, and
     /// keeps its frames; an error-like object (a prototype of
