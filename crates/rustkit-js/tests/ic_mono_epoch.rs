@@ -1,0 +1,36 @@
+//! IC-MONO-V2, HIWAVE PATCH (ic-mono-epoch): a monomorphic hit checks its shape's weak reference only
+//! after a collection, not on every hit. #1544 checked it on every hit (a dependent load into the
+//! weak's box), which on the Mac cost the whole gain of the one-compare check (batch 152). With the
+//! GC epoch (vendored boa_gc, `gc-epoch`), a hit is the address compare plus an epoch compare; the
+//! weak is checked once after each collection. The count is the vm-stats weak-check counter, on
+//! for this process (one test in this file: the counters are per process). Runs in rustkit-js's
+//! integration tests.
+
+use rustkit_js::{JsRuntime, JsValue};
+
+#[test]
+fn a_monomorphic_hit_checks_its_shape_only_after_a_collection() {
+    unsafe { std::env::set_var("RUSTKIT_VM_STATS", "1") };
+    let mut rt = JsRuntime::new().unwrap();
+    // One read site (`o.x` in `f`); `run` keeps its own state local, as in ic_mono_hit.rs.
+    rt.evaluate_script(
+        "var f = function (o) { return o.x };\
+         var run = function (g, n) { var s = 0; for (var i = 1; i < n; i++) s = s + g({ x: i }); return s };\
+         f({ x: 0 });",
+    )
+    .unwrap();
+    // 999 hits with no collection in between: no weak checks (a few for the script's own setup).
+    let before = rustkit_js::vm_stats_ic_mono_weak_checks();
+    let got = rt.evaluate_script("String(run(f, 1000))").unwrap();
+    let checks = rustkit_js::vm_stats_ic_mono_weak_checks() - before;
+    assert!(matches!(&got, JsValue::String(s) if *s == (999 * 1000 / 2).to_string()), "{got:?}");
+    assert!(checks <= 3, "999 hits in one GC epoch checked the shape's weak {checks} times");
+    // After a collection the site's shape is still alive (`f`'s objects share it): the next hits
+    // check it once, keep hitting, and read the right values.
+    boa_gc::force_collect();
+    let before = rustkit_js::vm_stats_ic_mono_weak_checks();
+    let got = rt.evaluate_script("String(run(f, 1000))").unwrap();
+    let checks = rustkit_js::vm_stats_ic_mono_weak_checks() - before;
+    assert!(matches!(&got, JsValue::String(s) if *s == (999 * 1000 / 2).to_string()), "{got:?}");
+    assert!((1..=3).contains(&checks), "after a collection: {checks} weak checks (want 1-3)");
+}

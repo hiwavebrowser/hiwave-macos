@@ -118,7 +118,7 @@ impl InlineCache {
     #[inline(always)]
     pub(crate) fn mono_hit(&self, shape_addr: usize) -> Option<Slot> {
         let addr = self.mono_addr.get();
-        if addr != 0 && addr == shape_addr && self.mono_alive() {
+        if addr != 0 && addr == shape_addr && self.mono_alive_on_hit() {
             self.mono_slot.get()
         } else {
             None
@@ -128,6 +128,13 @@ impl InlineCache {
     #[inline(always)]
     fn mono_alive(&self) -> bool {
         self.mono_weak.borrow().as_ref().is_some_and(WeakShape::is_alive)
+    }
+
+    /// `mono_alive` on the hit path, counted (vm-stats) so a test can see how often a hit pays it.
+    #[inline(always)]
+    fn mono_alive_on_hit(&self) -> bool {
+        crate::vm::stats::count_ic_mono_weak_check();
+        self.mono_alive()
     }
 
     /// HIWAVE PATCH (ic-mono): the prototype shape a prototype-slot hit requires (see `mono_hit`).
