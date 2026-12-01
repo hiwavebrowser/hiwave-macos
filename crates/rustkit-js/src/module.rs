@@ -335,7 +335,7 @@ impl JsRuntime {
         let load = module.load(&mut self.context);
         // The engine's promise, not the page's: a failure is the module's
         // error, never an unhandled rejection.
-        self.rejections.forget(&JsObject::from(load.clone()));
+        self.rejections.forget(&JsObject::from(load.clone()), &realm);
         let _ = self.context.run_jobs();
         self.consume_interrupt();
         self.modules.entries.insert(
@@ -492,7 +492,7 @@ impl JsRuntime {
             self.context.reset_recursion_max();
             let evaluation = match module.evaluate(&mut self.context) {
                 Ok(p) => {
-                    self.rejections.forget(&JsObject::from(p.clone()));
+                    self.rejections.forget(&JsObject::from(p.clone()), module.realm());
                     p
                 }
                 Err(e) => {

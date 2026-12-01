@@ -65,8 +65,10 @@ pub(crate) struct RejectionHooks {
     /// The runtime announces rejections to the embedder's scripts.
     pub(crate) events: Cell<bool>,
     pending: RefCell<VecDeque<Rejected>>,
-    /// Engine-owned promises: never reported.
-    ignored: RefCell<VecDeque<JsObject>>,
+    /// Engine-owned promises: never reported. Each with the realm it was made for, so a dropped
+    /// realm's entries go with it (REALM-RETAINED: these held module roots' promises, and through
+    /// them their realms, after the frame was gone).
+    ignored: RefCell<VecDeque<Rejected>>,
     /// The promise whose `unhandledrejection` is being dispatched, and
     /// whether it got a handler meanwhile.
     dispatching: RefCell<Option<(JsObject, bool)>>,
@@ -99,7 +101,7 @@ impl HostHooks for RejectionHooks {
             return;
         }
         let promise = promise.clone().upcast();
-        if self.ignored.borrow().iter().any(|p| JsObject::equals(p, &promise)) {
+        if self.ignored.borrow().iter().any(|(p, _)| JsObject::equals(p, &promise)) {
             return;
         }
         match operation {
@@ -146,14 +148,14 @@ impl RejectionHooks {
         self.tracking.get() || self.events.get()
     }
 
-    /// `promise` is the engine's own: drop it if it is pending, and never
-    /// report it.
-    pub(crate) fn forget(&self, promise: &JsObject) {
+    /// `promise` is the engine's own, made for `realm`: drop it if it is pending, and never
+    /// report it. Kept until `realm` is dropped (or the bounded list rolls over).
+    pub(crate) fn forget(&self, promise: &JsObject, realm: &Realm) {
         if !self.active() {
             return;
         }
         self.pending.borrow_mut().retain(|(p, _)| !JsObject::equals(p, promise));
-        push_bounded(&mut self.ignored.borrow_mut(), promise.clone(), MAX_IGNORED);
+        push_bounded(&mut self.ignored.borrow_mut(), (promise.clone(), realm.clone()), MAX_IGNORED);
     }
 
     /// The reasons of the rejections to report, oldest first, each with
@@ -211,7 +213,7 @@ impl RejectionHooks {
     /// `realm` is gone: nothing of it is announced, and nothing here keeps
     /// it alive.
     pub(crate) fn drop_realm(&self, realm: &Realm) {
-        for queue in [&self.pending, &self.outstanding, &self.handled] {
+        for queue in [&self.pending, &self.ignored, &self.outstanding, &self.handled] {
             queue.borrow_mut().retain(|(_, r)| r != realm);
         }
     }
