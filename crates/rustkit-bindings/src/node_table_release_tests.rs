@@ -228,3 +228,26 @@ fn a_freed_nodes_id_is_never_reused() {
         assert!(*id > highest, "id {id} was given out again (the highest before was {highest})");
     }
 }
+
+/// A node made and then written (an attribute, its text) in the same turn is in the nursery
+/// twice: the `Rc` it was made as and the one the write made. The sweep must let go of the first,
+/// which no table names any more, instead of passing it on as another document's root for 64
+/// sweeps (in Speedometer, ~47k such nodes held, and 2.6M passes, over one suite run).
+#[test]
+fn a_node_written_in_the_turn_it_was_made_leaves_nothing_for_later_sweeps() {
+    let (b, _doc) = page();
+    b.evaluate(
+        "var keep = [];\
+         for (var i = 0; i < 50; i++) {\
+           var e = document.createElement('div'); e.setAttribute('a', 'x' + i); keep.push(e);\
+           var t = document.createTextNode('t'); t.data = 'u' + i; keep.push(t);\
+         } 1",
+    )
+    .unwrap();
+    turn_end_and_collect(&b);
+    assert!(
+        !rustkit_dom::detached_pending(),
+        "the sweep passed on nodes replaced in their own turn"
+    );
+    assert_eq!(text(&b, "keep[98].getAttribute('a') + keep[99].data"), "x49u49");
+}
