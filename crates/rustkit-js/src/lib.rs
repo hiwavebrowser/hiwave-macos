@@ -465,6 +465,18 @@ pub type HostFunction = Box<dyn Fn(&[JsValue]) -> JsValue>;
 /// ([`JsRuntime::register_handle_function`]); `None` answers `null`.
 pub type HandleFunction = Box<dyn Fn(&[JsValue]) -> Option<Box<dyn std::any::Any>>>;
 
+/// One group for a [`GroupFunction`]: the keys of the objects that go to a group's token, and
+/// the Rust value the token's own handle owns (DOM-NODE-TABLE: a detached tree's root, its
+/// wrapped nodes, and the root's pin).
+pub struct HandleGroup {
+    pub key: u32,
+    pub members: Vec<u32>,
+    pub payload: Box<dyn std::any::Any>,
+}
+
+/// The groups a [`JsRuntime::register_group_function`] call moves.
+pub type GroupFunction = Box<dyn Fn(&[JsValue]) -> Vec<HandleGroup>>;
+
 /// A [`HostFunction`] that is also told where in the page's script it was
 /// called from ([`JsRuntime::register_host_function_with_caller`]).
 pub type HostFunctionWithCaller = Box<dyn Fn(&[JsValue], Option<ScriptPosition>) -> JsValue>;
@@ -2287,9 +2299,11 @@ impl JsRuntime {
     }
 
     /// Register `name` in the current realm: a function that answers with a
-    /// native handle (see [`handle`]): an opaque object owning the Rust value
+    /// native handle (see [`handle`]): an object owning the Rust value
     /// `function` returns, released after the object is collected; `null` when
-    /// `function` returns `None` (DOM-NODE-TABLE).
+    /// `function` returns `None` (DOM-NODE-TABLE). An object as the call's last
+    /// argument is the handle's prototype (otherwise it has none), so a handle
+    /// can be the script-facing object itself rather than a second object.
     pub fn register_handle_function(
         &mut self,
         name: &str,
@@ -2306,15 +2320,130 @@ impl JsRuntime {
                 NativeFunction::from_closure(move |_this, args, context| {
                     // Refused past the script budget, as every host function is.
                     refuse_past_deadline(&deadline, context)?;
+                    let proto = args.last().and_then(boa_engine::JsValue::as_object);
                     let args: Vec<JsValue> = args.iter().map(from_boa_value).collect();
                     Ok(match function(&args) {
                         Some(payload) => boa_engine::JsObject::from_proto_and_data(
-                            None,
+                            proto,
                             handle::NativeHandle::new(payload),
                         )
                         .into(),
                         None => boa_engine::JsValue::null(),
                     })
+                })
+            };
+            self.context
+                .register_global_callable(JsString::from(name), length, native)
+                .map_err(|e| JsError::ExecutionError(e.to_string()))
+        }
+        #[cfg(not(feature = "boa"))]
+        {
+            let _ = (name, length, function);
+            Err(JsError::NotInitialized)
+        }
+    }
+
+    /// Register `name` in the current realm: the DOM-NODE-TABLE sweep's move, done natively
+    /// (in script it cost ~2 us per object in Boa). Called as
+    /// `name(...args, table, tokens, slot, existing)`: `function(args)` names the groups; for
+    /// each, every member `table[k]` (an object, when there is one) moves to the group's token:
+    /// `table[k]` is deleted, `member[slot].tok` is set to the token, and the token's `ws` gets
+    /// it. A key with a token in `tokens` takes `existing(key)` (the live token or null) and
+    /// adds to it; otherwise a new token `{ root, ws, n, byId: null, r }` is made, whose `r` is
+    /// a handle owning the group's payload. Answers `[key, token, ...]` for the new tokens.
+    /// Everything it writes is an own data property of the caller's own null-prototype objects,
+    /// so no script-visible accessor runs.
+    pub fn register_group_function(
+        &mut self,
+        name: &str,
+        length: usize,
+        function: GroupFunction,
+    ) -> Result<(), JsError> {
+        #[cfg(feature = "boa")]
+        {
+            use boa_engine::object::builtins::JsArray;
+            use boa_engine::{js_string, JsObject, JsString, NativeFunction};
+            // SAFETY: the closure captures only `function` (no GC-managed data in or out of it)
+            // and the deadline; the objects it handles are the call's arguments.
+            let deadline = self.deadline.clone();
+            let native = unsafe {
+                NativeFunction::from_closure(move |_this, args, context| {
+                    refuse_past_deadline(&deadline, context)?;
+                    let n = args.len();
+                    if n < 4 {
+                        return Ok(boa_engine::JsValue::null());
+                    }
+                    let (table, tokens, slot, existing) =
+                        (&args[n - 4], &args[n - 3], &args[n - 2], &args[n - 1]);
+                    let (Some(table), Some(tokens)) = (table.as_object(), tokens.as_object()) else {
+                        return Ok(boa_engine::JsValue::null());
+                    };
+                    let Some(slot) = slot.as_symbol() else {
+                        return Ok(boa_engine::JsValue::null());
+                    };
+                    let converted: Vec<JsValue> = args[..n - 4].iter().map(from_boa_value).collect();
+                    let groups = function(&converted);
+                    let made = JsArray::new(context)?;
+                    let mut made_len = 0u32;
+                    let (k_root, k_ws, k_n, k_by_id, k_r, k_tok) = (
+                        js_string!("root"),
+                        js_string!("ws"),
+                        js_string!("n"),
+                        js_string!("byId"),
+                        js_string!("r"),
+                        js_string!("tok"),
+                    );
+                    for group in groups {
+                        let mut token = None;
+                        if !tokens.get(group.key, context)?.is_undefined() {
+                            if let Some(existing) = existing.as_object() {
+                                let found = existing.call(
+                                    &boa_engine::JsValue::undefined(),
+                                    &[group.key.into()],
+                                    context,
+                                )?;
+                                token = found.as_object();
+                            }
+                        }
+                        let fresh = token.is_none();
+                        let token = match token {
+                            Some(t) => t,
+                            None => {
+                                let t = JsObject::with_null_proto();
+                                t.create_data_property_or_throw(k_root.clone(), group.key, context)?;
+                                // `ws` is index-keyed with no prototype: an append never meets a script setter.
+                                t.create_data_property_or_throw(k_ws.clone(), JsObject::with_null_proto(), context)?;
+                                t.create_data_property_or_throw(k_n.clone(), 0, context)?;
+                                t.create_data_property_or_throw(k_by_id.clone(), boa_engine::JsValue::null(), context)?;
+                                let r = JsObject::from_proto_and_data(None, handle::NativeHandle::new(group.payload));
+                                t.create_data_property_or_throw(k_r.clone(), r, context)?;
+                                t
+                            }
+                        };
+                        let ws = token.get(k_ws.clone(), context)?;
+                        let Some(ws) = ws.as_object() else { continue };
+                        let by_id = token.get(k_by_id.clone(), context)?.as_object();
+                        let mut count = token.get(k_n.clone(), context)?.as_number().unwrap_or(0.0) as u32;
+                        for key in group.members {
+                            let member = table.get(key, context)?;
+                            let Some(member) = member.as_object() else { continue };
+                            let Some(record) = member.get(slot.clone(), context)?.as_object() else { continue };
+                            record.create_data_property_or_throw(k_tok.clone(), token.clone(), context)?;
+                            ws.create_data_property_or_throw(count, member.clone(), context)?;
+                            count += 1;
+                            if let Some(by_id) = &by_id {
+                                by_id.create_data_property_or_throw(key, member.clone(), context)?;
+                            }
+                            table.delete_property_or_throw(key, context)?;
+                        }
+                        token.create_data_property_or_throw(k_n.clone(), count, context)?;
+                        if fresh {
+                            made.create_data_property_or_throw(made_len, group.key, context)?;
+                            made.create_data_property_or_throw(made_len + 1, token, context)?;
+                            made_len += 2;
+                        }
+                    }
+                    Ok(made.into())
                 })
             };
             self.context

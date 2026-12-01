@@ -1159,6 +1159,12 @@ impl Document {
         drop(made);
     }
 
+    /// DOM-NODE-TABLE: the nodes made since the last sweep, let go of by the nursery (the
+    /// caller holds them while it looks at the detached ones).
+    pub fn take_nursery(&self) -> Vec<Rc<Node>> {
+        std::mem::take(&mut *self.nursery.borrow_mut())
+    }
+
     /// How many nodes of this document are alive: in its tree, or held by
     /// script or the engine (DOM-NODE-TABLE; a test's count).
     pub fn live_node_count(&self) -> usize {
@@ -1178,8 +1184,8 @@ impl Document {
         self.next_id.set(id.raw() + 1);
         let node = Node::new(id, node_type);
         self.table_insert(&node);
-        // DOM-NODE-TABLE: made detached, so the bindings' next sweep sees it; held until then.
-        note_detached(&node);
+        // DOM-NODE-TABLE: made detached; held in the nursery until the bindings' next sweep,
+        // which looks at the ones still without a parent (`take_nursery`).
         self.nursery.borrow_mut().push(node.clone());
         node
     }

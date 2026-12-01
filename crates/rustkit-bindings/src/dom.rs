@@ -2259,22 +2259,31 @@ pub(crate) fn install(
             Some(Box::new(NodeHandle(Rc::downgrade(document), node.id)))
         }),
     )?;
-    // `__rustkit_dom_sweep(gen)`: the detached roots of this document that only script holds,
-    // each with its wrapped nodes, as `root:id,id;root:id`; null when there are none. A root
-    // something in Rust holds (template content, an engine reference) is kept for the next sweep.
+    // `__rustkit_dom_sweep(gen, cache, tokens, slot, existing)`: moves the wrappers of each
+    // detached tree of this document that only script holds into the tree's token (see
+    // `JsRuntime::register_group_function`; the token's handle pins the root). Answers the new
+    // tokens as `[root, token, ...]`. A root something in Rust holds (template content, an
+    // engine reference) is kept for the next sweep.
     let h = host.clone();
-    runtime.register_host_function(
+    runtime.register_group_function(
         "__rustkit_dom_sweep",
-        1,
+        5,
         Box::new(move |args| {
             let host = h.borrow();
             let Some(document) = args.first().and_then(|g| host.document_for(g)) else {
-                return JsValue::Null;
+                return Vec::new();
             };
-            // The turn's new nodes have their wrappers (or tree) by now.
-            document.clear_nursery();
+            // The turn's new nodes have their wrappers (or tree) by now; the nursery lets go of
+            // them, and the ones still without a parent are detached roots.
+            let made = document.take_nursery();
             let mut candidates = rustkit_dom::take_detached();
             let mut seen: std::collections::HashSet<*const Node> = candidates.iter().map(Rc::as_ptr).collect();
+            for node in &made {
+                if node.parent().is_none() && seen.insert(Rc::as_ptr(node)) {
+                    candidates.push(node.clone());
+                }
+            }
+            drop(made);
             for root in host.held_roots.borrow_mut().drain(..).filter_map(|w| w.upgrade()) {
                 if seen.insert(Rc::as_ptr(&root)) {
                     candidates.push(root);
@@ -2301,19 +2310,22 @@ pub(crate) fn install(
                     held.push(Rc::downgrade(&root));
                     continue;
                 }
-                let ids: Vec<String> = ids.iter().map(|i| i.raw().to_string()).collect();
-                out.push(format!("{}:{}", root.id.raw(), ids.join(",")));
+                // The token's handle pins the root, whose tree holds the rest.
+                if !document.pin(root.id) {
+                    continue;
+                }
+                out.push(rustkit_js::HandleGroup {
+                    key: root.id.raw() as u32,
+                    members: ids.iter().map(|i| i.raw() as u32).collect(),
+                    payload: Box::new(NodeHandle(Rc::downgrade(document), root.id)),
+                });
             }
             // Another document's roots wait for its own sweep.
             for root in &foreign {
                 rustkit_dom::note_detached(root);
             }
             host.held_roots.borrow_mut().extend(held);
-            if out.is_empty() {
-                JsValue::Null
-            } else {
-                JsValue::String(out.join(";"))
-            }
+            out
         }),
     )?;
     // `__rustkit_dom_tree_root(gen, id)`: the root of the detached tree the node is in, or -1.
@@ -3538,42 +3550,25 @@ const WRAPPERS_JS: &str = r#"
         return s && s.gen === gen ? s.id : -1;
     };
     // The wrappers by node id. An object with index keys, not a Map: Boa reads, writes and
-    // deletes an index property without a call, where each `Map` method is a native call (the
-    // sweep below does one of each per wrapper it moves).
+    // deletes an index property without a call, where each `Map` method is a native call.
     var cache = objCreate(null);
-    // DOM-NODE-TABLE. A wrapper keeps its node (`rec.h`, a native handle). `cache` holds the
-    // wrappers of nodes in the document (and of detached trees not yet swept, or held from Rust)
-    // strongly. A detached tree only script holds has its wrappers in a token instead: the token
-    // holds the root's handle and every wrapper of the tree, each wrapper holds the token, and
-    // `TOKENS` holds the token weakly. The tree then lives while script can reach any of its
-    // wrappers, and goes as one when it cannot (Chrome's lifetime for a detached tree). A wrapper
-    // in a token is found through its tree's root (`tokenFind`), so a sweep makes one weak
-    // reference per tree, not one per wrapper.
-    var TOKENS = new Map();
+    // DOM-NODE-TABLE. A wrapper keeps its node: it is itself a native handle (`N.handle` with its
+    // prototype). `cache` holds the wrappers of nodes in the document (and of detached trees not
+    // yet swept, or held from Rust) strongly. A detached tree only script holds has its wrappers
+    // in a token instead: the token holds a handle on the tree's root and every wrapper of the
+    // tree, each wrapper holds the token (`rec.tok`), and `TOKENS` holds the token weakly, by
+    // root id. The tree then lives while script can reach any of its wrappers, and goes as one
+    // when it cannot (Chrome's lifetime for a detached tree). The sweep's move is native
+    // (`N.sweep`); a wrapper in a token is found through its tree's root (`tokenOf`).
+    var TOKENS = objCreate(null), tokCount = 0;
     var WeakRefCtor = g.WeakRef, wrDeref = uncurry(g.WeakRef.prototype.deref);
-    // Boa's `Map.prototype.delete` shifts every later entry (O(n)), so these maps are never
-    // deleted from: a dropped entry is set to null, and a map is rebuilt from its live entries
-    // once the nulls outnumber them (O(1) amortised). Readers treat null as absent.
-    var deadIn = { tokens: 0 };
-    function drop(map, id, which) {
-        if (map.get(id) == null) return;
-        map.set(id, null);
-        var dead = deadIn[which] + 1;
-        if (dead > 4096 && dead * 2 > map.size) {
-            var live = [];
-            map.forEach(function (v, k) { if (v != null) live.push(k, v); });
-            map.clear();
-            for (var i = 0; i < live.length; i += 2) map.set(live[i], live[i + 1]);
-            dead = 0;
-        }
-        deadIn[which] = dead;
-    }
-    function weakGet(map, id, which) {
-        var r = map.get(id);
+    // The live token of the detached tree rooted at `root`, or null (a dead one's entry goes).
+    function tokenAt(root) {
+        var r = TOKENS[root];
         if (!r) return null;
-        var v = wrDeref(r);
-        if (!v) drop(map, id, which);
-        return v || null;
+        var t = wrDeref(r);
+        if (!t) { delete TOKENS[root]; tokCount--; }
+        return t || null;
     }
     // The wrapper of node `id` in token `t`, or null. The index is built on the first lookup:
     // most swept trees are never looked into again.
@@ -3590,9 +3585,9 @@ const WRAPPERS_JS: &str = r#"
     // The live token of the detached tree node `id` is in, or null. Asks for the tree's root only
     // while some token may live.
     function tokenOf(id) {
-        if (!TOKENS.size) return null;
+        if (!tokCount) return null;
         var root = N.treeRoot(gen, id);
-        return root >= 0 ? weakGet(TOKENS, root, 'tokens') : null;
+        return root >= 0 ? tokenAt(root) : null;
     }
     // Put a token's wrappers back in `cache` and look at its tree again at the next sweep: done
     // before any tree write that involves a node of the tree, so a tree that goes back in the
@@ -3604,35 +3599,15 @@ const WRAPPERS_JS: &str = r#"
             var r = t.ws[i][SLOT];
             if (r.tok === t) { r.tok = null; cache[r.id] = t.ws[i]; }
         }
-        drop(TOKENS, t.root, 'tokens');
+        if (tokenAt(t.root) === t) { delete TOKENS[t.root]; tokCount--; }
         N.noteDetached(gen, t.root);
     }
     __rk.sweepNodes = function () {
-        var out = N.sweep(gen);
-        if (typeof out !== 'string' || out === '') return;
-        var roots = out.split(';');
-        for (var i = 0; i < roots.length; i++) {
-            var parts = roots[i].split(':'), root = +parts[0], ids = parts[1] ? parts[1].split(',') : [];
-            // A tree swept before keeps its token; its wrappers made since join it.
-            var t = weakGet(TOKENS, root, 'tokens');
-            if (!t) {
-                t = objCreate(null);
-                t.root = root; t.ws = []; t.n = 0; t.byId = null;
-                // The root's own wrapper, when it has one, pins it already.
-                t.r = cache[root] ? null : N.handle(gen, root);
-                TOKENS.set(root, new WeakRefCtor(t));
-            }
-            var ws = t.ws, n = t.n, byId = t.byId;
-            for (var j = 0; j < ids.length; j++) {
-                // A wrapper not in `cache` is in this token already, or was never made.
-                var id = +ids[j], w = cache[id];
-                if (!w) continue;
-                w[SLOT].tok = t;
-                ws[n++] = w;
-                if (byId) byId[id] = w;
-                delete cache[id];
-            }
-            t.n = n;
+        var made = N.sweep(gen, cache, TOKENS, SLOT, tokenAt);
+        if (!made) return;
+        for (var i = 0; i < made.length; i += 2) {
+            if (!TOKENS[made[i]]) tokCount++;
+            TOKENS[made[i]] = new WeakRefCtor(made[i + 1]);
         }
     };
 
@@ -3848,9 +3823,9 @@ const WRAPPERS_JS: &str = r#"
                   : t === 3 ? Text.prototype : t === 9 ? Document.prototype
                   : t === 8 ? Comment.prototype : t === 11 ? fragmentProto(id)
                   : Node.prototype;
-        w = objCreate(proto);
+        // The wrapper is its node's handle; a node no document pins gets a plain object.
+        w = N.handle(gen, id, proto) || objCreate(proto);
         var rec = slotRecord(id);
-        rec.h = N.handle(gen, id);
         defineOwn(w, SLOT, { value: rec });
         if (tok) {
             rec.tok = tok;
@@ -8138,8 +8113,8 @@ const WRAPPERS_JS: &str = r#"
     __rk.domReset = function (newGen) {
         gen = newGen;
         cache = objCreate(null);
-        TOKENS = new Map();
-        deadIn.tokens = 0;
+        TOKENS = objCreate(null);
+        tokCount = 0;
         var root = N.root(gen, 'document');
         Object.defineProperty(doc, SLOT, { value: slotRecord(root), configurable: true });
         if (typeof root === 'number') cache[root] = doc;
