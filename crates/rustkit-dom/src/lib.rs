@@ -207,9 +207,83 @@ pub struct Node {
     /// reader that needs to know must treat 0 as "not the page's". See
     /// `set_owner`.
     owner: Cell<usize>,
+    /// DOM-NODE-TABLE: script has a wrapper for this node (the bindings set it when they make
+    /// one), so a sweep of a detached subtree looks for this node's wrapper.
+    wrapped: Cell<bool>,
+}
+
+thread_local! {
+    /// DOM-NODE-TABLE: nodes that became the root of a detached subtree (made detached, or
+    /// removed from their parent) since the bindings last swept (`take_detached`).
+    static DETACHED: RefCell<Vec<Weak<Node>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// DOM-NODE-TABLE: note `node` as a detached root again (the bindings re-log a tree whose
+/// wrappers they put back, for the next sweep to look at it afresh).
+pub fn note_detached(node: &Rc<Node>) {
+    DETACHED.with(|d| d.borrow_mut().push(Rc::downgrade(node)));
+}
+
+/// DOM-NODE-TABLE: the nodes that became a detached root since the last call, still alive and
+/// still without a parent (a node inserted again since is left out), each once.
+pub fn take_detached() -> Vec<Rc<Node>> {
+    let noted = DETACHED.with(|d| std::mem::take(&mut *d.borrow_mut()));
+    let mut out: Vec<Rc<Node>> = Vec::new();
+    for weak in noted {
+        if let Some(node) = weak.upgrade() {
+            if node.parent().is_none() && !out.iter().any(|n| Rc::ptr_eq(n, &node)) {
+                out.push(node);
+            }
+        }
+    }
+    out
+}
+
+/// DOM-NODE-TABLE: whether any node became a detached root since the last `take_detached`.
+pub fn detached_pending() -> bool {
+    DETACHED.with(|d| !d.borrow().is_empty())
 }
 
 impl Node {
+    /// DOM-NODE-TABLE: script has a wrapper for this node.
+    pub fn set_wrapped(&self) {
+        self.wrapped.set(true);
+    }
+
+    /// DOM-NODE-TABLE: the root of the detached tree this node is in, or `None` when it is in
+    /// a document (its root is a Document node).
+    pub fn detached_root(self: &Rc<Self>) -> Option<Rc<Node>> {
+        let mut at = self.clone();
+        loop {
+            let up = at.parent().or_else(|| at.shadow_host());
+            match up {
+                Some(p) => at = p,
+                None => break,
+            }
+        }
+        (!matches!(at.node_type, NodeType::Document)).then_some(at)
+    }
+
+    /// DOM-NODE-TABLE: the ids of this node and its descendants (shadow trees included) that
+    /// script has wrappers for, in tree order.
+    pub fn wrapped_ids(&self) -> Vec<NodeId> {
+        let mut out = Vec::new();
+        self.collect_wrapped(&mut out);
+        out
+    }
+
+    fn collect_wrapped(&self, out: &mut Vec<NodeId>) {
+        if self.wrapped.get() {
+            out.push(self.id);
+        }
+        if let Some(root) = self.shadow_root() {
+            root.collect_wrapped(out);
+        }
+        for child in self.children.borrow().iter() {
+            child.collect_wrapped(out);
+        }
+    }
+
     /// Create a new node.
     pub fn new(id: NodeId, node_type: NodeType) -> Rc<Self> {
         Rc::new(Self {
@@ -226,6 +300,7 @@ impl Node {
             connection_generation: Cell::new(0),
             adopted_generation: Cell::new(0),
             owner: Cell::new(0),
+            wrapped: Cell::new(false),
         })
     }
 
@@ -461,6 +536,8 @@ impl Node {
             *self.parent.borrow_mut() = None;
             *self.prev_sibling.borrow_mut() = None;
             *self.next_sibling.borrow_mut() = None;
+            // DOM-NODE-TABLE: a new detached root, for the bindings' next sweep.
+            note_detached(self);
         }
     }
 
@@ -503,9 +580,23 @@ pub struct Document {
     root: Rc<Node>,
     /// All nodes indexed by ID. A `RefCell` so script can create nodes and
     /// replace a node's data through a shared `Rc<Document>`.
-    nodes: RefCell<HashMap<NodeId, Rc<Node>>>,
-    /// Elements indexed by ID attribute.
-    elements_by_id: RefCell<HashMap<String, Rc<Node>>>,
+    ///
+    /// DOM-NODE-TABLE: held weakly. A node lives while the tree, the engine or a script wrapper
+    /// (through its native handle) holds it; a node nothing holds is freed, and its id answers
+    /// `None` from then on. Ids are never reused (`next_id` only grows).
+    nodes: RefCell<HashMap<NodeId, Weak<Node>>>,
+    /// Inserts since the table last dropped its dead entries.
+    nodes_since_prune: Cell<usize>,
+    /// DOM-NODE-TABLE: the nodes made since the bindings' last sweep, held until then. A host
+    /// call that makes a node answers its id, and the wrapper that takes a handle on it comes
+    /// after the call returns; until the turn's end nothing else may be holding it.
+    nursery: RefCell<Vec<Rc<Node>>>,
+    /// DOM-NODE-TABLE: the nodes script's wrappers hold, by id, with how many handles hold each.
+    /// A handle names its node by id, not by `Rc`, because `replace_node_data` swaps the `Node`
+    /// behind an id (an attribute or text write); the pin follows the swap.
+    pinned: RefCell<HashMap<NodeId, (Rc<Node>, u32)>>,
+    /// Elements indexed by ID attribute (weakly, as `nodes`).
+    elements_by_id: RefCell<HashMap<String, Weak<Node>>>,
     /// Next node ID.
     next_id: Cell<usize>,
     /// How many shadow roots were ever attached in this document. Zero
@@ -638,7 +729,7 @@ impl DocumentSink {
         self.doc.next_id.set(self.doc.next_id.get() + 1);
 
         let node = Node::new(id, node_type);
-        self.doc.nodes.borrow_mut().insert(id, node.clone());
+        self.doc.table_insert(&node);
         node
     }
 }
@@ -683,7 +774,7 @@ impl rustkit_html::TreeSink for DocumentSink {
             self.doc
                 .elements_by_id
                 .borrow_mut()
-                .insert(id.to_string(), node.clone());
+                .insert(id.to_string(), Rc::downgrade(&node));
         }
 
         parent.append_child(node.clone());
@@ -818,11 +909,14 @@ impl Document {
     pub fn new() -> Self {
         let root = Node::new(NodeId::new(0), NodeType::Document);
         let mut nodes = HashMap::new();
-        nodes.insert(NodeId::new(0), root.clone());
+        nodes.insert(NodeId::new(0), Rc::downgrade(&root));
 
         Self {
             root,
             nodes: RefCell::new(nodes),
+            nodes_since_prune: Cell::new(0),
+            nursery: RefCell::new(Vec::new()),
+            pinned: RefCell::new(HashMap::new()),
             elements_by_id: RefCell::new(HashMap::new()),
             next_id: Cell::new(1),
             shadow_roots: Cell::new(0),
@@ -958,7 +1052,33 @@ impl Document {
 
     /// Get element by ID.
     pub fn get_element_by_id(&self, id: &str) -> Option<Rc<Node>> {
-        self.elements_by_id.borrow().get(id).cloned()
+        self.elements_by_id.borrow().get(id).and_then(Weak::upgrade)
+    }
+
+    /// DOM-NODE-TABLE: put `node` in the id table, first in wins, unless the entry's element was
+    /// freed.
+    fn by_id_first(&self, key: &str, node: &Rc<Node>) {
+        let mut by_id = self.elements_by_id.borrow_mut();
+        match by_id.get(key) {
+            Some(held) if held.strong_count() > 0 => {}
+            _ => {
+                by_id.insert(key.to_string(), Rc::downgrade(node));
+            }
+        }
+    }
+
+    /// DOM-NODE-TABLE: put `node` in the node table (weakly), and every so often drop the
+    /// entries of freed nodes (amortised: after as many inserts as the table has entries).
+    fn table_insert(&self, node: &Rc<Node>) {
+        let mut table = self.nodes.borrow_mut();
+        table.insert(node.id, Rc::downgrade(node));
+        let since = self.nodes_since_prune.get() + 1;
+        if since >= table.len().max(4096) {
+            table.retain(|_, w| w.strong_count() > 0);
+            self.nodes_since_prune.set(0);
+        } else {
+            self.nodes_since_prune.set(since);
+        }
     }
 
     /// Get elements by tag name, in document order.
@@ -994,15 +1114,59 @@ impl Document {
         result
     }
 
+    /// DOM-NODE-TABLE: a script handle now holds node `id` (whatever `Node` the id names from
+    /// now on). `false` when the id names no live node.
+    pub fn pin(&self, id: NodeId) -> bool {
+        let mut pinned = self.pinned.borrow_mut();
+        if let Some(entry) = pinned.get_mut(&id) {
+            entry.1 += 1;
+            return true;
+        }
+        match self.get_node(id) {
+            Some(node) => {
+                pinned.insert(id, (node, 1));
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// DOM-NODE-TABLE: a script handle let node `id` go.
+    pub fn unpin(&self, id: NodeId) {
+        let mut pinned = self.pinned.borrow_mut();
+        if let Some(entry) = pinned.get_mut(&id) {
+            entry.1 -= 1;
+            if entry.1 == 0 {
+                let gone = pinned.remove(&id);
+                drop(pinned);
+                drop(gone);
+            }
+        }
+    }
+
+    /// DOM-NODE-TABLE: how many owners other than script's pins hold `node`, not counting the
+    /// caller's own `node`: the tree, the engine, a template, the nursery.
+    pub fn held_from_rust(&self, node: &Rc<Node>) -> usize {
+        let pinned = self.pinned.borrow().get(&node.id).is_some_and(|(n, _)| Rc::ptr_eq(n, node));
+        (Rc::strong_count(node) - 1).saturating_sub(usize::from(pinned))
+    }
+
+    /// DOM-NODE-TABLE: let go of the nodes made since the last sweep (the bindings' sweep, at a
+    /// turn's end, by when script has wrapped what it keeps).
+    pub fn clear_nursery(&self) {
+        let made = std::mem::take(&mut *self.nursery.borrow_mut());
+        drop(made);
+    }
+
     /// How many nodes of this document are alive: in its tree, or held by
     /// script or the engine (DOM-NODE-TABLE; a test's count).
     pub fn live_node_count(&self) -> usize {
-        self.nodes.borrow().len()
+        self.nodes.borrow().values().filter(|w| w.strong_count() > 0).count()
     }
 
-    /// Get node by ID.
+    /// Get node by ID: `None` for an id whose node was freed (DOM-NODE-TABLE).
     pub fn get_node(&self, id: NodeId) -> Option<Rc<Node>> {
-        self.nodes.borrow().get(&id).cloned()
+        self.nodes.borrow().get(&id).and_then(Weak::upgrade)
     }
 
     /// Create a detached node with a fresh NodeId (`createElement`,
@@ -1012,7 +1176,10 @@ impl Document {
         let id = NodeId::new(self.next_id.get());
         self.next_id.set(id.raw() + 1);
         let node = Node::new(id, node_type);
-        self.nodes.borrow_mut().insert(id, node.clone());
+        self.table_insert(&node);
+        // DOM-NODE-TABLE: made detached, so the bindings' next sweep sees it; held until then.
+        note_detached(&node);
+        self.nursery.borrow_mut().push(node.clone());
         node
     }
 
@@ -1074,13 +1241,18 @@ impl Document {
         *new.parent.borrow_mut() = parent;
         shadow::move_link(&old, &new);
 
-        self.nodes.borrow_mut().insert(id, new.clone());
-        let mut by_id = self.elements_by_id.borrow_mut();
-        by_id.retain(|_, n| n.id != id);
-        if let Some(value) = new.get_attribute("id").filter(|v| !v.is_empty()) {
-            by_id.entry(value.to_string()).or_insert_with(|| new.clone());
+        self.table_insert(&new);
+        // DOM-NODE-TABLE: the pin and the nursery follow the swap.
+        if let Some(entry) = self.pinned.borrow_mut().get_mut(&id) {
+            entry.0 = new.clone();
         }
-        drop(by_id);
+        self.nursery.borrow_mut().push(new.clone());
+        self.elements_by_id
+            .borrow_mut()
+            .retain(|_, n| n.upgrade().is_some_and(|n| n.id != id));
+        if let Some(value) = new.get_attribute("id").filter(|v| !v.is_empty()) {
+            self.by_id_first(value, &new);
+        }
         Some(new)
     }
 
@@ -1158,10 +1330,7 @@ impl Document {
     fn adopt_subtree(&self, node: &Rc<Node>) -> Rc<Node> {
         let copy = self.create_node(node.node_type.clone());
         if let Some(value) = copy.get_attribute("id").filter(|v| !v.is_empty()) {
-            self.elements_by_id
-                .borrow_mut()
-                .entry(value.to_string())
-                .or_insert_with(|| copy.clone());
+            self.by_id_first(value, &copy);
         }
         for child in node.children() {
             copy.append_child(self.adopt_subtree(&child));

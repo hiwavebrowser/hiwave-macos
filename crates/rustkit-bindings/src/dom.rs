@@ -304,6 +304,9 @@ pub(crate) const FORCED_LAYOUTS_PER_TASK: u64 = 256;
 #[derive(Default)]
 pub(crate) struct DomHost {
     document: Option<Rc<Document>>,
+    /// DOM-NODE-TABLE: detached roots with wrappers that something in Rust still held at the last
+    /// sweep (their wrappers stay strong); looked at again at every sweep.
+    held_roots: RefCell<Vec<std::rc::Weak<Node>>>,
     generation: u32,
     /// The injected selector matcher (`DomBindings::set_selector_matcher`).
     pub(crate) matcher: Option<SelectorMatchFn>,
@@ -805,6 +808,11 @@ impl DomHost {
 
     pub(crate) fn take_inserted_scripts(&mut self) -> Vec<crate::InsertedScript> {
         std::mem::take(&mut self.inserted_scripts)
+    }
+
+    /// DOM-NODE-TABLE: no detached root is waiting on Rust's hold.
+    pub(crate) fn held_roots_empty(&self) -> bool {
+        self.held_roots.borrow().is_empty()
     }
 
     fn document_for(&self, generation: &JsValue) -> Option<&Rc<Document>> {
@@ -1884,6 +1892,18 @@ fn clone_node(
     copy
 }
 
+/// DOM-NODE-TABLE: what a wrapper's native handle owns: a pin on its node in the document (by
+/// id, so it follows `replace_node_data`'s swap), released when the wrapper is collected.
+struct NodeHandle(std::rc::Weak<Document>, rustkit_dom::NodeId);
+
+impl Drop for NodeHandle {
+    fn drop(&mut self) {
+        if let Some(document) = self.0.upgrade() {
+            document.unpin(self.1);
+        }
+    }
+}
+
 fn node_id(node: Option<Rc<Node>>) -> JsValue {
     node.map_or(JsValue::Null, |n| JsValue::Number(n.id.raw() as f64))
 }
@@ -2219,6 +2239,102 @@ pub(crate) fn install(
                 Ok(u) => JsValue::String(u.to_string()),
                 Err(_) => JsValue::Null,
             }
+        }),
+    )?;
+
+    // DOM-NODE-TABLE. `__rustkit_dom_handle(gen, id)`: the native handle a wrapper keeps, which
+    // holds its node alive while the wrapper lives (the node table holds nodes weakly).
+    let h = host.clone();
+    runtime.register_handle_function(
+        "__rustkit_dom_handle",
+        2,
+        Box::new(move |args| {
+            let host = h.borrow();
+            let node = host.node(args)?;
+            let document = host.document.as_ref()?;
+            if !document.pin(node.id) {
+                return None;
+            }
+            node.set_wrapped();
+            Some(Box::new(NodeHandle(Rc::downgrade(document), node.id)))
+        }),
+    )?;
+    // `__rustkit_dom_sweep(gen)`: the detached roots of this document that only script holds,
+    // each with its wrapped nodes, as `root:id,id;root:id`; null when there are none. A root
+    // something in Rust holds (template content, an engine reference) is kept for the next sweep.
+    let h = host.clone();
+    runtime.register_host_function(
+        "__rustkit_dom_sweep",
+        1,
+        Box::new(move |args| {
+            let host = h.borrow();
+            let Some(document) = args.first().and_then(|g| host.document_for(g)) else {
+                return JsValue::Null;
+            };
+            // The turn's new nodes have their wrappers (or tree) by now.
+            document.clear_nursery();
+            let mut candidates = rustkit_dom::take_detached();
+            for root in host.held_roots.borrow_mut().drain(..).filter_map(|w| w.upgrade()) {
+                if !candidates.iter().any(|c| Rc::ptr_eq(c, &root)) {
+                    candidates.push(root);
+                }
+            }
+            let (mut out, mut foreign, mut held) = (Vec::new(), Vec::new(), Vec::new());
+            for root in candidates {
+                let ours = document.get_node(root.id).is_some_and(|n| Rc::ptr_eq(&n, &root));
+                if !ours {
+                    foreign.push(root);
+                    continue;
+                }
+                if root.parent().is_some()
+                    || root.shadow_host().is_some()
+                    || matches!(root.node_type, NodeType::Document)
+                {
+                    continue;
+                }
+                let ids = root.wrapped_ids();
+                if ids.is_empty() {
+                    continue;
+                }
+                if document.held_from_rust(&root) > 0 {
+                    held.push(Rc::downgrade(&root));
+                    continue;
+                }
+                let ids: Vec<String> = ids.iter().map(|i| i.raw().to_string()).collect();
+                out.push(format!("{}:{}", root.id.raw(), ids.join(",")));
+            }
+            // Another document's roots wait for its own sweep.
+            for root in &foreign {
+                rustkit_dom::note_detached(root);
+            }
+            host.held_roots.borrow_mut().extend(held);
+            if out.is_empty() {
+                JsValue::Null
+            } else {
+                JsValue::String(out.join(";"))
+            }
+        }),
+    )?;
+    // `__rustkit_dom_tree_root(gen, id)`: the root of the detached tree the node is in, or -1.
+    let h = host.clone();
+    runtime.register_host_function(
+        "__rustkit_dom_tree_root",
+        2,
+        Box::new(move |args| {
+            let node = h.borrow().node(args);
+            JsValue::Number(node.and_then(|n| n.detached_root()).map_or(-1.0, |r| r.id.raw() as f64))
+        }),
+    )?;
+    // `__rustkit_dom_note_detached(gen, id)`: look at this detached root again at the next sweep.
+    let h = host.clone();
+    runtime.register_host_function(
+        "__rustkit_dom_note_detached",
+        2,
+        Box::new(move |args| {
+            if let Some(node) = h.borrow().node(args) {
+                rustkit_dom::note_detached(&node);
+            }
+            JsValue::Undefined
         }),
     )?;
 
@@ -3137,12 +3253,15 @@ const WRAPPERS_JS: &str = r#"
         scrollElement: __rustkit_dom_scroll_element,
         animate: __rustkit_dom_animate, cssAnimations: __rustkit_dom_css_animations,
         cssControl: __rustkit_dom_css_control, animated: __rustkit_dom_animated,
-        styleRead: __rustkit_style_read, styleWrite: __rustkit_style_write
+        styleRead: __rustkit_style_read, styleWrite: __rustkit_style_write,
+        handle: __rustkit_dom_handle, sweep: __rustkit_dom_sweep,
+        treeRoot: __rustkit_dom_tree_root, noteDetached: __rustkit_dom_note_detached
     };
     delete g.__rustkit_style_read;
     delete g.__rustkit_style_write;
     ['root', 'by_id', 'collect', 'info', 'attr', 'mutate', 'write', 'matches', 'value', 'resolve', 'checked', 'submit', 'navigate',
-        'inserted_script', 'hit', 'svg_hit', 'note_wheel', 'wheel_attribute', 'range_text_rects', 'set_adopted', 'set_sheet_disabled', 'register_property', 'scroll_element', 'animate', 'css_animations', 'css_control', 'animated'].forEach(function (n) {
+        'inserted_script', 'hit', 'svg_hit', 'note_wheel', 'wheel_attribute', 'range_text_rects', 'set_adopted', 'set_sheet_disabled', 'register_property', 'scroll_element', 'animate', 'css_animations', 'css_control', 'animated',
+        'handle', 'sweep', 'tree_root', 'note_detached'].forEach(function (n) {
         delete g['__rustkit_dom_' + n];
     });
     // The DOM's dirty flag (a native registered as a global), for
@@ -3412,6 +3531,53 @@ const WRAPPERS_JS: &str = r#"
         return s && s.gen === gen ? s.id : -1;
     };
     var cache = new Map();
+    // DOM-NODE-TABLE. A wrapper keeps its node (`rec.h`, a native handle). `cache` holds the
+    // wrappers of nodes in the document (and of detached trees not yet swept, or held from Rust)
+    // strongly. A detached tree only script holds has its wrappers in a token instead: the token
+    // holds the root's handle and every wrapper of the tree, each wrapper holds the token, and
+    // `WEAK` / `TOKENS` hold them weakly. The tree then lives while script can reach any of its
+    // wrappers, and goes as one when it cannot (Chrome's lifetime for a detached tree).
+    var WEAK = new Map(), TOKENS = new Map();
+    var WeakRefCtor = g.WeakRef, wrDeref = uncurry(g.WeakRef.prototype.deref);
+    function weakGet(map, id) {
+        var r = map.get(id);
+        if (!r) return null;
+        var v = wrDeref(r);
+        if (!v) map.delete(id);
+        return v || null;
+    }
+    // Put a token's wrappers back in `cache` and look at its tree again at the next sweep: done
+    // before any tree write that involves a node of the tree, so a tree that goes back in the
+    // document (or is changed) is never held weakly while it is in it.
+    function promote(o) {
+        var rec = o != null ? o[SLOT] : undefined, t = rec && rec.gen === gen && rec.tok;
+        if (!t) return;
+        for (var i = 0; i < t.ws.length; i++) {
+            var r = t.ws[i][SLOT];
+            if (r.tok === t) { r.tok = null; cache.set(r.id, t.ws[i]); WEAK.delete(r.id); }
+        }
+        TOKENS.delete(t.root);
+        N.noteDetached(gen, t.root);
+    }
+    __rk.sweepNodes = function () {
+        var out = N.sweep(gen);
+        if (typeof out !== 'string' || out === '') return;
+        var roots = out.split(';');
+        for (var i = 0; i < roots.length; i++) {
+            var parts = roots[i].split(':'), root = +parts[0], ids = parts[1] ? parts[1].split(',') : [];
+            var t = objCreate(null);
+            t.root = root; t.r = N.handle(gen, root); t.ws = [];
+            for (var j = 0; j < ids.length; j++) {
+                var id = +ids[j], w = cache.get(id) || weakGet(WEAK, id);
+                if (!w) continue;
+                w[SLOT].tok = t;
+                t.ws.push(w);
+                cache.delete(id);
+                WEAK.set(id, new WeakRefCtor(w));
+            }
+            TOKENS.set(root, new WeakRefCtor(t));
+        }
+    };
 
     function illegal() { throw new TypeError('Illegal constructor'); }
     function iface(name, parent) {
@@ -3614,14 +3780,32 @@ const WRAPPERS_JS: &str = r#"
         if (typeof id !== 'number') return null;
         var w = cache.get(id);
         if (w) return w;
+        if (WEAK.size) {
+            w = weakGet(WEAK, id);
+            if (w) return w;
+        }
         var t = N.info(gen, id, 'type');
         var proto = t === 1 ? elementProto(id)
                   : t === 3 ? Text.prototype : t === 9 ? Document.prototype
                   : t === 8 ? Comment.prototype : t === 11 ? fragmentProto(id)
                   : Node.prototype;
         w = objCreate(proto);
-        defineOwn(w, SLOT, { value: slotRecord(id) });
-        cache.set(id, w);
+        var rec = slotRecord(id);
+        rec.h = N.handle(gen, id);
+        defineOwn(w, SLOT, { value: rec });
+        // A node of a detached tree held weakly joins that tree's token.
+        var t = null;
+        if (TOKENS.size) {
+            var root = N.treeRoot(gen, id);
+            if (root >= 0) t = weakGet(TOKENS, root);
+        }
+        if (t) {
+            rec.tok = t;
+            t.ws.push(w);
+            WEAK.set(id, new WeakRefCtor(w));
+        } else {
+            cache.set(id, w);
+        }
         return w;
     }
     // A wrapper from an older document answers null/empty: its gen no
@@ -3796,6 +3980,8 @@ const WRAPPERS_JS: &str = r#"
         // the host answer NotFoundError instead of reusing its bare id.
         function here(s) { return s.gen === gen ? s.id : -1; }
         var p = slotOf(parent), n = nodeArg(node, method);
+        // DOM-NODE-TABLE: a tree held weakly goes back to strong before it changes.
+        promote(parent); promote(node); if (child != null) promote(child);
         var c = child == null ? null : here(nodeArg(child, method));
         var m = HOOKS.mutation && HOOKS.mutation.tree(op, parent, node, child);
         var inserted = op === 'insert' && HOOKS.scripts && HOOKS.scripts.inserting(node, parent);
@@ -7890,6 +8076,8 @@ const WRAPPERS_JS: &str = r#"
     __rk.domReset = function (newGen) {
         gen = newGen;
         cache = new Map();
+        WEAK = new Map();
+        TOKENS = new Map();
         var root = N.root(gen, 'document');
         Object.defineProperty(doc, SLOT, { value: slotRecord(root), configurable: true });
         if (typeof root === 'number') cache.set(root, doc);

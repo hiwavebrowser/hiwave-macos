@@ -17,9 +17,13 @@
 
 use super::*;
 
-fn collect() {
+/// What a turn's end does (the engine's `sweep_nodes`), then a collection, then the next entry
+/// point's release of what the collection freed.
+fn turn_end_and_collect(b: &DomBindings) {
+    b.sweep_nodes();
     boa_gc::force_collect();
     boa_gc::force_collect();
+    b.evaluate("1").unwrap();
 }
 
 fn page() -> (DomBindings, Rc<Document>) {
@@ -47,7 +51,7 @@ fn nodes_removed_by_inner_html_are_freed() {
     let mut counts = Vec::new();
     for _ in 0..5 {
         b.evaluate(FILL).unwrap();
-        collect();
+        turn_end_and_collect(&b);
         counts.push(doc.live_node_count());
     }
     // 1000 items of 5 nodes each, five times: 25000 were made. What is left
@@ -67,7 +71,7 @@ fn a_removed_node_script_holds_stays_usable() {
          window.held = l.firstChild; l.innerHTML = ''; 'ok'",
     );
     assert_eq!(got, "ok");
-    collect();
+    turn_end_and_collect(&b);
     assert_eq!(
         text(&b, "var l = document.getElementById('l'); var t = held.textContent + '|' + held.firstChild.tagName;\
                   l.appendChild(held); t + '|' + l.children.length + '|' + (document.getElementById('a') === held)"),
@@ -85,7 +89,7 @@ fn a_detached_subtrees_listeners_and_expandos_survive_its_reinsertion() {
          btn = null; window.detached = l; l.remove(); 1",
     )
     .unwrap();
-    collect();
+    turn_end_and_collect(&b);
     assert_eq!(
         text(&b, "document.body.appendChild(detached); var b2 = detached.querySelector('button');\
                   b2.click(); clicks + '|' + b2.mark"),
@@ -97,6 +101,6 @@ fn a_detached_subtrees_listeners_and_expandos_survive_its_reinsertion() {
 fn a_connected_elements_expando_survives_a_collection() {
     let (b, _doc) = page();
     b.evaluate("document.getElementById('l').note = 'n'; 1").unwrap();
-    collect();
+    turn_end_and_collect(&b);
     assert_eq!(text(&b, "String(document.getElementById('l').note)"), "n");
 }
