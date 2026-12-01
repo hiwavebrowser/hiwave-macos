@@ -1493,7 +1493,8 @@ cloned the matched one (~57), and `base_class` cloned the receiver's handle
   its address, slot and (for a prototype slot) its prototype's shape address,
   with a WEAK reference to it (`mono_weak`, a clone of its entry's own weak:
   one ephemeron for both). `mono_hit(addr)` is the address compare plus
-  `WeakShape::is_alive`, a check of the weak's key without upgrading it. It
+  an epoch compare (`ic-mono-epoch`, below); the weak's key is checked only
+  after a collection (`WeakShape::is_alive`, no upgrade). It
   mirrors the first entry exactly: updated when that entry's slot is, cleared
   when the entry is dropped as stale or the site goes megamorphic, and refilled
   by the next fill after its shape died. Marked `HIWAVE PATCH (ic-mono)` and
@@ -1514,6 +1515,19 @@ cloned the matched one (~57), and `base_class` cloned the receiver's handle
   anything else takes the old lookup unchanged.
 - `src/vm/stats.rs`: `ic_list_lookups`, lookups that walked an entry list,
   counted only with `RUSTKIT_VM_STATS=1`.
+- `ic-mono-epoch` (IC-MONO-V2): checking the weak on every hit (#1544) was a
+  GcRefCell borrow plus a dependent load into the ephemeron box, and on the Mac
+  it cost the whole gain of the one-compare check (batch 152). The mono entry
+  now records the GC epoch (`boa_gc::gc_epoch`, the vendored boa_gc's
+  `gc-epoch` patch) at which its shape was last known alive. A hit is the
+  address compare plus that epoch compare: with no collection since, nothing
+  has been freed, so the shape still owns its address. After a collection the
+  first hit checks the weak once: alive, it re-records the epoch; dead, it
+  misses and the miss path refills the site. `vm/stats.rs`:
+  `ic_mono_weak_checks` counts the hit-path weak checks (counters on). Tests:
+  `crates/rustkit-js/tests/ic_mono_epoch.rs` (999 in-epoch hits check the weak
+  at most 3 times, was 999; after a collection 1-3 checks and the values stay
+  right), `gc_epoch.rs` (the epoch contract).
 
 **Cost.** None held: the first version (#1532) kept the shape STRONGLY, and a
 shape keeps its prototype through every prune of the root shape's
