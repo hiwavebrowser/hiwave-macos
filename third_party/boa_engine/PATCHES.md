@@ -33,6 +33,7 @@ on a stale index or a `## Patch` section here.
 - [eval-var-per-call](patches/eval-var-per-call.md): a var declared by one call's direct eval belongs to that call (`eval-var-per-call`)
 - [global-lexical-scope-across-scripts](patches/global-lexical-scope-across-scripts.md): global lexical scope across scripts
 - [ic-exotic-get](patches/ic-exotic-get.md): a name-read cache hit only where it is what [[Get]] would do (`ic-exotic-get`)
+- [ic-holder-weak](patches/ic-holder-weak.md): an inline cache holds a prototype slot's holder shape weakly (`ic-holder-weak`)
 - [ic-holder](patches/ic-holder.md): an inline cache entry is valid only while its slot is (`ic-holder`)
 - [ic-mono](patches/ic-mono.md): a monomorphic property read is one address compare, and borrows its receiver (`ic-mono`, `ic-hit`)
 - [ic-set-dedupe](patches/ic-set-dedupe.md): one inline cache entry per shape (`ic-set-dedupe`)
