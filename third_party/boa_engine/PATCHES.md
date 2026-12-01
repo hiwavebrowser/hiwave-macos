@@ -370,6 +370,15 @@ recursion that does not fit if a stop kept a frame or a host count),
 setters, a call of 1000). The existing `recursion_runtime_limit` and
 setter tests still fail through the frame check at the limit they set.
 
+**Sample held in the VM (RECURSION-SAMPLE).** Every frame push (`check_runtime_limits`) wrote the
+sample through a thread-local, which is a function call on macOS (5-6% of script time in thread-local
+access, docs/diagnostics/2026-11-29/regex1_mac_profile.md). `RECURSION_SAMPLE` is now an
+`Rc<Cell<RecursionSample>>` per thread; `Vm::recursion_sample` holds a clone taken when the `Vm` is
+made, and `observe_recursion` writes that field. The sample is still the thread's last check, from
+whichever runtime made it, so `recursion_sample()` and the interrupt log are unchanged. Pinned by
+`rustkit-js` `the_recursion_log_is_the_last_check_on_the_thread_whichever_runtime_made_it`. Same
+change as the work counter's (WORK-COUNT, #1538).
+
 ## Host-stack names
 
 `host_call_depth` counted re-entries and did not say which function was
@@ -1480,33 +1489,53 @@ cloned the matched one (~57), and `base_class` cloned the receiver's handle
 (a reference-count increment and decrement on every read).
 
 **What.**
-- `src/vm/inline_cache/mod.rs`: the site's first cached shape is also held
-  STRONGLY (`mono_shape`), with its address, slot and (for a prototype slot)
-  its prototype's shape and address beside it. Holding it strongly is what
-  makes the bare address compare sound: no other shape can get that address
-  while it is cached. It mirrors the first entry exactly: updated when that
-  entry's slot is, cleared when the entry is dropped as stale or the site goes
-  megamorphic. `mono_hit(addr)` is the one-compare check. Marked
-  `HIWAVE PATCH (ic-mono)`.
+- `src/vm/inline_cache/mod.rs`: the site's first cached shape is also kept as
+  its address, slot and (for a prototype slot) its prototype's shape address,
+  with a WEAK reference to it (`mono_weak`, a clone of its entry's own weak:
+  one ephemeron for both). `mono_hit(addr)` is the address compare plus
+  `WeakShape::is_alive`, a check of the weak's key without upgrading it. It
+  mirrors the first entry exactly: updated when that entry's slot is, cleared
+  when the entry is dropped as stale or the site goes megamorphic, and refilled
+  by the next fill after its shape died. Marked `HIWAVE PATCH (ic-mono)` and
+  `(ic-weak-mono)`; `is_alive` is in `object/shape/{mod,shared_shape/mod,
+  unique_shape}.rs`.
+- Why the weak check is sound: boa_gc clears a dead key's ephemeron
+  (`mark_heap`'s pending list, then `finalize_and_clear`) before the same
+  collection's sweep frees the key, so a live weak means the address still
+  belongs to that shape. The holder's address is sound because the mirrored
+  entry's own strong `holder` keeps it alive while the entry exists.
 - `src/value/mod.rs`, `inner/nan_boxed.rs`, `inner/legacy.rs`:
   `JsValue::as_object_ref`, a borrowed, never-dropped view of the held object
   (`ObjectRef`, lifetime tied to the value). Marked `HIWAVE PATCH (ic-hit)`.
 - `src/vm/opcode/get/property.rs`, `get_by_name`: an object receiver is
-  borrowed, not cloned; the mono check runs first (a prototype slot also
+  borrowed, not cloned (one fewer handle clone per read: the handler's own
+  clone of the register remains); the mono check runs first (a prototype slot also
   needs the prototype's shape now to be the cached one, as `get` checks), and
   anything else takes the old lookup unchanged.
 - `src/vm/stats.rs`: `ic_list_lookups`, lookups that walked an entry list,
   counted only with `RUSTKIT_VM_STATS=1`.
 
-**Cost.** A site keeps its first shape (and through it that shape's
-prototype) alive while the code block lives, where before it held it weakly.
+**Cost.** None held: the first version (#1532) kept the shape STRONGLY, and a
+shape keeps its prototype through every prune of the root shape's
+prototype-transition table (strong prototype key, weak child-shape value), so a
+site kept the first prototype it saw, and everything that reaches, for as long
+as its code lived. A runner's site that read one object from an iframe kept the
+iframe's realm; batch 150 measured four Speedometer workloads 7-29% slower
+(IC-POLY-REGRESS). `ic-weak-mono` holds nothing; write sites (filled by
+`SetPropertyByName` through `set`) are covered the same way.
 
-**Tests.** `crates/rustkit-js/tests/ic_mono_hit.rs`: 999 hits on one shape
+**Tests.** `crates/rustkit-js/tests/ic_site_retention.rs` (ic-weak-mono): a
+read site does not keep the prototype of an object it read, through a
+collection, a prune and a collection; red with the strong hold.
+`crates/rustkit-js/tests/ic_mono_hit.rs`: 999 hits on one shape
 walk the list at most 3 times (1002 without the patch), each reads its own
 object's value, and a second shape still reads right. The existing IC tests
 (`ic_set_dedupe.rs` and the rest of rustkit-js) pass unchanged. The
-`jsvalue-enum` (legacy) representation is not built by default and was not
-compiled here.
+`jsvalue-enum` (legacy) representation is not built by default; it compiles
+(`cargo check -p rustkit-js --features boa_engine/jsvalue-enum`, #1532).
+`ic_unique_holder.rs` relies on Boa's `TRANSITION_COUNT_MAX` (1024) to make its
+1100-property objects unique; with the holder compare removed its two holder
+tests go red, which shows they reach a unique holder.
 
 ## Patch: a count of JavaScript work (`work count`)
 
@@ -1536,6 +1565,27 @@ count touched one on every call and back-edge. `WORK_UNITS` is now an `Rc<Cell<u
 the thread that made it), so `work_units()` and its readers are unchanged; `count_work_unit()` is gone.
 Pinned by `crates/rustkit-js/tests/work_unit_points.rs`: one unit a loop back-edge, and one an
 ordinary, method or native call.
+
+## Patch: a sticky regex tries one position (`regex-sticky`)
+
+**What.** `RegExpBuiltinExec` (`src/builtins/regexp/mod.rs`) emulated the `y` flag by searching
+from `lastIndex` and rejecting a match that started later, so a failing sticky match searched the
+rest of the string (and `split`, whose splitter is sticky, was quadratic). It now calls
+`find_at_ucs2`/`find_at_utf16`, added to the vendored regress (`third_party/regress/PATCHES.md`),
+which make one attempt at `lastIndex`. The start check after it stays. Marked
+`HIWAVE PATCH (regex-sticky)`.
+
+The same PR enables regress's start-anchored shortcut under its `utf16` feature
+(`regex-anchored`, in the vendored regress): a failing `/^x/` no longer scans the string. That was
+the cause of OfflineAssembler's ~430x against V8's interpreter; the per-site literal cache
+(`regex-literal-cache`, above) had removed the compile cost but not this.
+
+Pin: `crates/rustkit-js/tests/regex_anchor_sticky.rs`: 200 failing `^` and sticky matches against
+a 1M-character string (one-byte and two-byte) within 250 ms (1.0-2.0 s before), `split` of 100k
+characters within 1 s (5.7 s before), and 18 cases from Chrome for Testing 148.0.7778.216
+(`tools/parity_oracle/regex_anchor_sticky_cases.json`: anchoring with `g`, `m`, alternatives,
+lookaround; sticky with `^`, `g`, empty matches, captures, lookbehind, two-byte and astral input,
+past the end; `split`; a sticky tokenizer loop).
 
 ## Patch: a value drop is one inline compare unless the value owns a heap pointer (`value-drop-inline`)
 

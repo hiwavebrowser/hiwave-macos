@@ -480,6 +480,15 @@ pub(crate) struct WeakSharedShape {
 }
 
 impl WeakSharedShape {
+    /// HIWAVE PATCH (ic-weak-mono): whether the shape is still alive, without upgrading (no
+    /// reference count taken). boa_gc clears a dead key's weak before it frees the key, in the same
+    /// collection, so a live answer means the address it had still belongs to it.
+    #[inline]
+    #[must_use]
+    pub(crate) fn is_alive(&self) -> bool {
+        self.inner.is_upgradable()
+    }
+
     /// Upgrade returns a [`SharedShape`] pointer for the internal value if the pointer is still live,
     /// or [`None`] if the value was already garbage collected.
     #[inline]
