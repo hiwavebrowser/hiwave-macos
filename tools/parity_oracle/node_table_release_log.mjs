@@ -73,4 +73,22 @@ await page.evaluate(() => { gc(); gc(); });
 console.log('moved ' + await page.evaluate(() => {
   var i = document.body.lastChild.firstChild.firstChild; i.click(); return hits + '|' + i.mark;
 }));
+// An image nothing holds while its load is out (crates/rustkit-engine/src/image_load_event_tests.rs).
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACgAAAAeCAIAAADRv8uKAAAAKElEQVR4nO3NMQEAAAwCINPaP4IxtgMKkB6JWCwWi8VisVgsFov/xgPgw5qsBw4nKgAAAABJRU5ErkJggg==', 'base64');
+page = await browser.newPage();
+await page.route('http://oracle.test/**', async (route) => {
+  if (route.request().url().includes('/a.png')) {
+    await new Promise((r) => setTimeout(r, 200));
+    return route.fulfill({ status: 200, contentType: 'image/png', body: PNG });
+  }
+  return route.fulfill({ status: 200, contentType: 'text/html', body: '<p>x</p>' });
+});
+await page.goto('http://oracle.test/');
+await page.evaluate(() => {
+  window.L = [];
+  window.ev = function (t, i) { L.push(t + '{' + [i.complete, i.naturalWidth, i.naturalHeight, (i.currentSrc || '').replace(location.origin, '').slice(0, 24)].join(',') + '}'); };
+  (function () { var p = new Image(); p.onload = function () { ev('unheld.load', p); }; p.src = '/a.png?delay=200'; })();
+});
+for (let k = 0; k < 15; k++) { await page.evaluate(() => gc()); await new Promise((r) => setTimeout(r, 30)); }
+console.log('unheld-image ' + await page.evaluate(() => L.join(' | ')));
 await browser.close();

@@ -585,3 +585,24 @@ fn a_detached_image_picks_its_srcset_candidate_for_the_dpr() {
     assert_eq!(page.server.served("/two.png").len(), 1, "the 2x candidate is fetched at DPR 2");
     assert!(page.server.served("/one.png").is_empty(), "and the 1x one is not");
 }
+
+/// DOM-NODE-TABLE: an image script no longer holds, whose load is still out, hears `load`: a
+/// pending load keeps its element (Chrome 148: `unheld.load{true,40,30,/a.png?delay=200}`,
+/// with `gc()` between turns; tools/parity_oracle/node_table_release_log.mjs). The preloader
+/// and the tracking pixel are written this way. A collection is forced between the turns.
+#[test]
+fn an_image_nothing_holds_hears_load_while_its_load_is_out() {
+    let mut page = load("<p>x</p>", vec![a("/a.png?delay=200")], Mode::App, 5_000);
+    page.run("(function(){var p=new Image();p.onload=function(){ev('unheld.load',p)};p.src='/a.png?delay=200';})();0");
+    let rt = runtime();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let turn = rt.block_on(page.engine.pump_live(page.view, 16));
+        boa_gc::force_collect();
+        if turn.in_flight == 0 && !turn.yielded_for_frame && page.log().contains("unheld") {
+            break;
+        }
+    }
+    assert!(page.log().contains("unheld.load{true,40,30,/a.png?delay=200}"), "{}", page.log());
+}
