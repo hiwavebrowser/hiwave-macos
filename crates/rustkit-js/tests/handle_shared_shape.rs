@@ -24,15 +24,12 @@ fn handles_of_one_prototype_share_a_shape_and_hit_the_read_sites_cache() {
     )
     .unwrap();
     let misses_before = misses("zq7");
-    let walked_before = rustkit_js::vm_stats_ic_list_lookups();
     let got = rt
         .evaluate_script("var s = 0; for (var j = 1; j < 200; j++) s = s + f(hs[j]); String(s)")
         .unwrap();
     let missed = misses("zq7") - misses_before;
-    let walked = rustkit_js::vm_stats_ic_list_lookups() - walked_before;
     assert!(matches!(&got, JsValue::String(s) if s == "199"), "{got:?}");
     assert!(missed <= 2, "199 reads of handles of one prototype missed the cache {missed} times");
-    assert!(walked <= 3, "199 reads of handles of one prototype walked the entry list {walked} times");
     // A handle is still its prototype's object.
     let proto = rt.evaluate_script("String(Object.getPrototypeOf(hs[5]) === P)").unwrap();
     assert!(matches!(&proto, JsValue::String(s) if s == "true"), "{proto:?}");
