@@ -34,6 +34,9 @@ pub use host_calls::{
 };
 #[cfg(feature = "boa")]
 mod bytes;
+/// Native handles (DOM-NODE-TABLE): a JS object owning a Rust value while it lives.
+#[cfg(feature = "boa")]
+pub mod handle;
 mod source_context;
 #[cfg(feature = "boa")]
 pub use diag::{standard_name, STANDARD_ERROR_NAMES};
@@ -458,6 +461,10 @@ pub type TimerCallback = Box<dyn FnOnce() + Send + 'static>;
 /// function can capture Rust state freely but can never hold a JS object.
 pub type HostFunction = Box<dyn Fn(&[JsValue]) -> JsValue>;
 
+/// A function answering with a native handle's value
+/// ([`JsRuntime::register_handle_function`]); `None` answers `null`.
+pub type HandleFunction = Box<dyn Fn(&[JsValue]) -> Option<Box<dyn std::any::Any>>>;
+
 /// A [`HostFunction`] that is also told where in the page's script it was
 /// called from ([`JsRuntime::register_host_function_with_caller`]).
 pub type HostFunctionWithCaller = Box<dyn Fn(&[JsValue], Option<ScriptPosition>) -> JsValue>;
@@ -687,6 +694,7 @@ pub struct JsRuntime {
 impl Drop for JsRuntime {
     fn drop(&mut self) {
         self.diag.stack_getter.borrow_mut().take();
+        handle::release_collected();
     }
 }
 
@@ -971,6 +979,7 @@ impl JsRuntime {
     pub fn run_jobs(&mut self) -> Result<(), JsError> {
         #[cfg(feature = "boa")]
         {
+            handle::release_collected();
             let _job = DiagJob::enter("microtask");
             let result = self.context.run_jobs();
             self.consume_interrupt();
@@ -1492,6 +1501,8 @@ impl JsRuntime {
 
     fn call_with_host(&mut self, source: &str, args: &[&str], turn: bool) -> Result<JsValue, JsError> {
         self.realm_gone()?;
+        #[cfg(feature = "boa")]
+        handle::release_collected();
         if let Some(tap) = self.source_tap.as_ref() {
             tap(source);
         }
@@ -1691,6 +1702,8 @@ impl JsRuntime {
 
     fn evaluate(&mut self, source: &str, path: Option<&str>, documents: bool) -> Result<JsValue, JsError> {
         self.realm_gone()?;
+        #[cfg(feature = "boa")]
+        handle::release_collected();
         trace!(len = source.len(), "Evaluating script");
         if let Some(tap) = self.source_tap.as_ref() {
             tap(source);
@@ -2013,6 +2026,8 @@ impl JsRuntime {
     pub fn evaluate_host_bookkeeping(&mut self, body: &str) -> Result<JsValue, JsError> {
         self.realm_gone()?;
         #[cfg(feature = "boa")]
+        handle::release_collected();
+        #[cfg(feature = "boa")]
         {
             let armed = self.deadline.armed.get();
             self.arm(false);
@@ -2269,6 +2284,45 @@ impl JsRuntime {
         function: HostFunction,
     ) -> Result<(), JsError> {
         self.register_native(name, length, Box::new(move |args, _| function(args)), false, Some(op_arg))
+    }
+
+    /// Register `name` in the current realm: a function that answers with a
+    /// native handle (see [`handle`]): an opaque object owning the Rust value
+    /// `function` returns, released after the object is collected; `null` when
+    /// `function` returns `None` (DOM-NODE-TABLE).
+    pub fn register_handle_function(
+        &mut self,
+        name: &str,
+        length: usize,
+        function: HandleFunction,
+    ) -> Result<(), JsError> {
+        #[cfg(feature = "boa")]
+        {
+            use boa_engine::{JsString, NativeFunction};
+            // SAFETY: the closure captures only `function`, which sees and returns no GC-managed
+            // data (the crate's own `JsValue` in, a Rust value out).
+            let native = unsafe {
+                NativeFunction::from_closure(move |_this, args, _context| {
+                    let args: Vec<JsValue> = args.iter().map(from_boa_value).collect();
+                    Ok(match function(&args) {
+                        Some(payload) => boa_engine::JsObject::from_proto_and_data(
+                            None,
+                            handle::NativeHandle::new(payload),
+                        )
+                        .into(),
+                        None => boa_engine::JsValue::null(),
+                    })
+                })
+            };
+            self.context
+                .register_global_callable(JsString::from(name), length, native)
+                .map_err(|e| JsError::ExecutionError(e.to_string()))
+        }
+        #[cfg(not(feature = "boa"))]
+        {
+            let _ = (name, length, function);
+            Err(JsError::NotInitialized)
+        }
     }
 
     /// [`register_host_function`](Self::register_host_function), also
