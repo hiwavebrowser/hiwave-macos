@@ -3188,11 +3188,17 @@ const WRAPPERS_JS: &str = r#"
     // of some window of the frame tree, not only this one's: an event made
     // in a frame and dispatched here keeps the canceled flag, not a
     // `defaultPrevented` property. Each realm adds its own prototype when
-    // its `Event` is defined (below).
+    // its `Event` is defined (below), and a frame's realm takes its own out
+    // when the frame goes (`dropEventProto`; REALM-LEAK-FIX: the shared
+    // table held every dropped frame's realm alive). A gone realm's slot is
+    // null until a new realm takes it.
     var isProto = uncurry(Object.prototype.isPrototypeOf);
     var EVENT_PROTOS = SHARED.eventProtos || (SHARED.eventProtos = []);
     function isRealEvent(ev) {
-        for (var k = 0; k < EVENT_PROTOS.length; k++) if (isProto(EVENT_PROTOS[k], ev)) return true;
+        for (var k = 0; k < EVENT_PROTOS.length; k++) {
+            var proto = EVENT_PROTOS[k];
+            if (proto !== null && isProto(proto, ev)) return true;
+        }
         return false;
     }
     // Give an event object its `isTrusted`: an own accessor with no setter
@@ -7744,8 +7750,17 @@ const WRAPPERS_JS: &str = r#"
         this.detail = detail === undefined ? null : detail;
     };
     g.Event = Event;
-    // Defined by index: no array method of another window's realm runs.
-    fixed(EVENT_PROTOS, EVENT_PROTOS.length, Event.prototype);
+    // Defined by index: no array method of another window's realm runs. The
+    // first slot a gone realm left, else a new one (REALM-LEAK-FIX).
+    var ownProto = Event.prototype, ownProtoSlot = 0;
+    while (ownProtoSlot < EVENT_PROTOS.length && EVENT_PROTOS[ownProtoSlot] !== null) ownProtoSlot++;
+    if (ownProtoSlot < EVENT_PROTOS.length) EVENT_PROTOS[ownProtoSlot] = ownProto;
+    else fixed(EVENT_PROTOS, ownProtoSlot, ownProto);
+    // This realm's document is going away (`DomBindings::drop_child`): its
+    // `Event.prototype` leaves the table every realm of the tree shares.
+    __rk.dropEventProto = function () {
+        if (EVENT_PROTOS[ownProtoSlot] === ownProto) EVENT_PROTOS[ownProtoSlot] = null;
+    };
     g.CustomEvent = CustomEvent;
     __rk.keepCtor('Event', Event);
     __rk.keepCtor('CustomEvent', CustomEvent);
