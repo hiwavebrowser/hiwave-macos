@@ -538,7 +538,7 @@ delete globalThis.__rustkit_app_read;
 pub(crate) const HOST_SLOTS: &[&str] = &[
     "FocusEvent", "adoptTo", "advanceTimers", "advanceTimersFramed", "animatedStyle", "animationNow", "animationRound", "becomeFrame", "builtins",
     "canvasCall", "canvasSlot", "compose",
-    "decodeWait", "dispatchTo", "domDirty", "domHooks", "domReset", "dragStore", "dropTimers", "editKey",
+    "decodeWait", "dispatchTo", "domDirty", "domHooks", "domReset", "dragStore", "dropEventProto", "dropTimers", "editKey",
     "finishComposing", "fire", "fireAnimation", "fireDrag", "fireError", "fireInput", "fireKey", "fireMouse", "fireOn",
     "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "followLink", "fragmentNavigation", "framePending", "frameRounds", "hasCtor", "historyReset",
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
@@ -2337,8 +2337,12 @@ impl DomBindings {
         if let Some(spare) = child.take_spare() {
             child.drop_child(spare);
         }
-        // Its timers are in the tree's queue: they go with it.
-        let _ = child.runtime.borrow_mut().evaluate_host_bookkeeping("if (__rk.dropTimers) __rk.dropTimers();");
+        // Its timers are in the tree's queue: they go with it. Its
+        // `Event.prototype` leaves the tree's shared table, which would keep
+        // the realm alive (REALM-LEAK-FIX).
+        let _ = child.runtime.borrow_mut().evaluate_host_bookkeeping(
+            "if (__rk.dropTimers) __rk.dropTimers(); if (__rk.dropEventProto) __rk.dropEventProto();",
+        );
         let realm = child.runtime.realm;
         drop(child);
         self.runtime.shared.borrow_mut().drop_realm(realm)
