@@ -34,6 +34,7 @@ fn deleting_every_entry_of_a_map_or_set_is_not_quadratic() {
         "var s = new Set(); for (var i = 0; i < 60000; i++) s.add(i); 0",
         "for (var i = 0; i < 60000; i++) s.delete(i); s.size",
     );
+    eprintln!("delete phase / insert phase: Map {map:.2}x, Set {set:.2}x");
     assert!(
         map < 25.0 && set < 25.0,
         "delete phase / insert phase: Map {map:.1}x, Set {set:.1}x (want < 25x)"
