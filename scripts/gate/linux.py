@@ -95,6 +95,9 @@ def wait_for_verdict(ctx, tree: str, poll_s: float) -> dict | None:
             return v
         if shutil.which("null"):  # the daemon normally fetches on a ring; this is the fallback
             subprocess.run(["null", "exchange", "sync"], capture_output=True, timeout=120)
+        elif (Path(b.linux_exchange).expanduser() / ".git").exists():  # no Null (Aftermath): a read-only clone
+            subprocess.run(["git", "-C", str(Path(b.linux_exchange).expanduser()), "pull", "-q", "--ff-only"],
+                           capture_output=True, timeout=120)
         time.sleep(poll_s)
 
 

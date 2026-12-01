@@ -324,6 +324,28 @@ class Batch150Nits(unittest.TestCase):
             self.assertIn("linux", table.splitlines()[0])
 
 
+class MachineSettings(unittest.TestCase):
+    def test_machine_toml_sets_cargo_jobs_and_a_path_suffix(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d) / "store"
+            root.mkdir()
+            self.assertEqual(Store(root).cargo_jobs, 2)
+            self.assertEqual(Store(root).path_prefix, [])
+            (root / "machine.toml").write_text('cargo_jobs = 14\npath = ["/opt/homebrew/bin", "~/x"]\n')
+            s = Store(root)
+            self.assertEqual(s.cargo_jobs, 14)
+            self.assertEqual(s.path_prefix, ["/opt/homebrew/bin", os.path.expanduser("~/x")])
+            ctx = runner.Ctx(cfg(), s, Path(d) / "run")
+            ctx.wt = Path(d)
+            out = Path(d) / "env.txt"
+            ctx.sh("envdump", ["/bin/sh", "-c", 'echo "$PATH" > %s; echo "$CARGO_BUILD_JOBS" >> %s' % (out, out)], wait=False,
+                   env={"PATH": "/stub:/usr/bin:/bin", "CARGO_BUILD_JOBS": str(s.cargo_jobs)})
+            path, jobs = out.read_text().splitlines()
+            self.assertTrue(path.startswith("/stub:"), path)          # a stage's own PATH entries win
+            self.assertTrue(path.endswith(":/opt/homebrew/bin:" + os.path.expanduser("~/x")), path)
+            self.assertEqual(jobs, "14")
+
+
 class KnownFailures(unittest.TestCase):
     def test_a_run_publishes_its_failures_per_os_and_two_lists_diff(self):
         with tempfile.TemporaryDirectory() as d:
