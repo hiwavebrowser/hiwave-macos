@@ -24,7 +24,8 @@ fn eval(context: &mut Context, src: &str) -> JsValue {
 fn a_prototype_entry_whose_holder_died_misses_and_reads_afresh() {
     // Several attempts at the dangerous case: P's NEW shape landing on the dead holder's address
     // (the allocator reuses a just-freed block of the same size first). Every attempt must read the
-    // right value; the falsifier (an address compare trusted across collections) fails here.
+    // right value. (An address compare trusted across collections did NOT fail it on legion5: see
+    // the LIMIT note above.)
     let mut wrong = Vec::new();
     for attempt in 0..20 {
         let mut context = Context::default();
