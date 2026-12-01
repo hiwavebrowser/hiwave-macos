@@ -235,7 +235,11 @@ def stage_merge(ctx) -> bool:
             ctx.note("#%d capture bin byte-identical to %s (same_bin)" % (m.pr, before.name))
         prev = m.pr
     shutil.copy2(ctx.dir / "bins" / ("pc-after%d" % b.members[-1].pr), ctx.dir / "bins/parity-capture")
-    ctx.log("MERGES DONE: candidate %s tree %s" % (git(ctx, "rev-parse", "HEAD"), git(ctx, "rev-parse", "HEAD^{tree}")))
+    sha, tree = git(ctx, "rev-parse", "HEAD"), git(ctx, "rev-parse", "HEAD^{tree}")
+    ctx.log("MERGES DONE: candidate %s tree %s" % (sha, tree))
+    if not ctx.dry:
+        import announce
+        announce.announce(ctx, sha, tree)  # linux_announce: push batch/<N> and ask the Linux seat (never a red)
     return True
 
 
