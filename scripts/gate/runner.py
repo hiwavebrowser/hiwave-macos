@@ -154,9 +154,9 @@ class Ctx:
         else:
             with open(log, "w") as f:
                 full = {**os.environ, **(env or {})}
-                if self.store.path_prefix:  # machine.toml `path`: e.g. Homebrew and rustup over a non-login SSH shell.
+                if self.store.path_suffix:  # machine.toml `path`: e.g. Homebrew and rustup over a non-login SSH shell.
                     # Appended, not prepended, so a stage's own PATH entries (the campaign's stub cargo) still win.
-                    full["PATH"] = os.pathsep.join([full.get("PATH", "")] + self.store.path_prefix)
+                    full["PATH"] = os.pathsep.join(p for p in [full.get("PATH", "")] + self.store.path_suffix if p)
                 rc = subprocess.run(cmd, cwd=str(cwd or self.wt), env=full,
                                     stdout=f, stderr=subprocess.STDOUT).returncode
         self.log("END %s rc=%d wall=%ds load %.2f" % (name, rc, time.time() - t0, load1()))

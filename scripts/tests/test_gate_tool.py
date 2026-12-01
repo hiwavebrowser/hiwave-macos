@@ -330,20 +330,23 @@ class MachineSettings(unittest.TestCase):
             root = Path(d) / "store"
             root.mkdir()
             self.assertEqual(Store(root).cargo_jobs, 2)
-            self.assertEqual(Store(root).path_prefix, [])
-            (root / "machine.toml").write_text('cargo_jobs = 14\npath = ["/opt/homebrew/bin", "~/x"]\n')
+            self.assertEqual(Store(root).path_suffix, [])
+            out = Path(d) / "env.txt"
+            stub = Path(d) / "cargo-stub"   # stands in for cargo-serial: dumps what Ctx.cargo() gave it
+            stub.write_text('#!/bin/sh\necho "$PATH" > %s\necho "$CARGO_BUILD_JOBS" >> %s\n' % (out, out))
+            stub.chmod(0o755)
+            (root / "machine.toml").write_text('cargo_jobs = 14\npath = ["/opt/homebrew/bin", "~/x"]\ncargo = "%s"\n' % stub)
             s = Store(root)
             self.assertEqual(s.cargo_jobs, 14)
-            self.assertEqual(s.path_prefix, ["/opt/homebrew/bin", os.path.expanduser("~/x")])
+            self.assertEqual(s.path_suffix, ["/opt/homebrew/bin", os.path.expanduser("~/x")])
             ctx = runner.Ctx(cfg(), s, Path(d) / "run")
             ctx.wt = Path(d)
-            out = Path(d) / "env.txt"
-            ctx.sh("envdump", ["/bin/sh", "-c", 'echo "$PATH" > %s; echo "$CARGO_BUILD_JOBS" >> %s' % (out, out)], wait=False,
-                   env={"PATH": "/stub:/usr/bin:/bin", "CARGO_BUILD_JOBS": str(s.cargo_jobs)})
+            ctx._waits = {"load": 0.0, "lock": 0.0, "hid": 0.0, "linux": 0.0}
+            ctx.cargo("envdump", "build", env={"PATH": "/stub:/usr/bin:/bin"})
             path, jobs = out.read_text().splitlines()
+            self.assertEqual(jobs, "14")                                # Ctx.cargo() -> store.cargo_jobs
             self.assertTrue(path.startswith("/stub:"), path)          # a stage's own PATH entries win
             self.assertTrue(path.endswith(":/opt/homebrew/bin:" + os.path.expanduser("~/x")), path)
-            self.assertEqual(jobs, "14")
 
 
 class KnownFailures(unittest.TestCase):

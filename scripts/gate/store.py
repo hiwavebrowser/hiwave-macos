@@ -78,7 +78,7 @@ class Store:
         return int(self.machine.get("cargo_jobs", 2))
 
     @property
-    def path_prefix(self) -> list[str]:
+    def path_suffix(self) -> list[str]:
         return [os.path.expanduser(p) for p in self.machine.get("path", [])]
 
     @property

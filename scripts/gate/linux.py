@@ -79,6 +79,7 @@ def wait_for_verdict(ctx, tree: str, poll_s: float) -> dict | None:
     streams = Path(b.linux_exchange).expanduser() / "streams"
     t0 = time.monotonic()
     deadline = t0 + b.linux_wait_s
+    pull_fails = 0
     while True:
         v = find_verdict(streams, b.linux_seat, tree)
         # A STOPPED verdict (the Linux side could not test: its apply or its worktree failed) is not
@@ -96,9 +97,24 @@ def wait_for_verdict(ctx, tree: str, poll_s: float) -> dict | None:
         if shutil.which("null"):  # the daemon normally fetches on a ring; this is the fallback
             subprocess.run(["null", "exchange", "sync"], capture_output=True, timeout=120)
         elif (Path(b.linux_exchange).expanduser() / ".git").exists():  # no Null (Aftermath): a read-only clone
-            subprocess.run(["git", "-C", str(Path(b.linux_exchange).expanduser()), "pull", "-q", "--ff-only"],
-                           capture_output=True, timeout=120)
+            try:
+                r = subprocess.run(["git", "-C", str(Path(b.linux_exchange).expanduser()), "pull", "-q", "--ff-only"],
+                                   capture_output=True, text=True, timeout=120)
+                rc, err = r.returncode, (r.stderr or "").strip()
+            except subprocess.TimeoutExpired:
+                rc, err = 124, "timed out after 120 s"
+            if rc:
+                pull_fails += 1
+                ctx.log("NOTE engine: exchange pull failed (rc %d, %d in a row): %s" % (rc, pull_fails, err[:200]))
+                if pull_fails >= PULL_FAILS_MAX:  # a broken clone is not "no verdict yet": stop waiting, fall back
+                    ctx.note("engine: %d exchange pulls failed in a row; no verdict can arrive" % pull_fails)
+                    return find_verdict(streams, b.linux_seat, tree)
+            else:
+                pull_fails = 0
         time.sleep(poll_s)
+
+
+PULL_FAILS_MAX = 3
 
 
 def run_full(ctx, why: str) -> bool:
