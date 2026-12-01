@@ -213,28 +213,42 @@ pub struct Node {
 }
 
 thread_local! {
-    /// DOM-NODE-TABLE: nodes that became the root of a detached subtree (made detached, or
-    /// removed from their parent) since the bindings last swept (`take_detached`).
-    static DETACHED: RefCell<Vec<Weak<Node>>> = const { RefCell::new(Vec::new()) };
+    /// DOM-NODE-TABLE: nodes that became the root of a detached subtree (removed from their
+    /// parent, or put back by the bindings) since the bindings last swept (`take_detached`),
+    /// each held until then: a wrapper of a node in the document has no handle of its own (the
+    /// tree holds the node), so a removed tree must live until the sweep gives its wrappers a
+    /// token. The count is how many sweeps of other documents passed it on.
+    static DETACHED: RefCell<Vec<(Rc<Node>, u8)>> = const { RefCell::new(Vec::new()) };
 }
+
+/// How many sweeps of other documents a detached root is passed on by before it is let go: its
+/// own document's sweep comes within its next turn, so a root still unclaimed is one whose
+/// document is gone.
+const DETACHED_PASSES: u8 = 64;
 
 /// DOM-NODE-TABLE: note `node` as a detached root again (the bindings re-log a tree whose
 /// wrappers they put back, for the next sweep to look at it afresh).
 pub fn note_detached(node: &Rc<Node>) {
-    DETACHED.with(|d| d.borrow_mut().push(Rc::downgrade(node)));
+    DETACHED.with(|d| d.borrow_mut().push((node.clone(), 0)));
 }
 
-/// DOM-NODE-TABLE: the nodes that became a detached root since the last call, still alive and
-/// still without a parent (a node inserted again since is left out), each once.
-pub fn take_detached() -> Vec<Rc<Node>> {
+/// DOM-NODE-TABLE: pass `node` on to the next sweep (another document's root, seen by a sweep
+/// that is not its own); let go of it once it has been passed on `DETACHED_PASSES` times.
+pub fn pass_detached(node: &Rc<Node>, passes: u8) {
+    if passes < DETACHED_PASSES {
+        DETACHED.with(|d| d.borrow_mut().push((node.clone(), passes + 1)));
+    }
+}
+
+/// DOM-NODE-TABLE: the nodes that became a detached root since the last call, still without a
+/// parent (a node inserted again since is left out), each once, with its pass count.
+pub fn take_detached() -> Vec<(Rc<Node>, u8)> {
     let noted = DETACHED.with(|d| std::mem::take(&mut *d.borrow_mut()));
     let mut seen = std::collections::HashSet::with_capacity(noted.len());
-    let mut out: Vec<Rc<Node>> = Vec::new();
-    for weak in noted {
-        if let Some(node) = weak.upgrade() {
-            if node.parent().is_none() && seen.insert(Rc::as_ptr(&node)) {
-                out.push(node);
-            }
+    let mut out = Vec::new();
+    for (node, passes) in noted {
+        if node.parent().is_none() && seen.insert(Rc::as_ptr(&node)) {
+            out.push((node, passes));
         }
     }
     out
@@ -1163,6 +1177,11 @@ impl Document {
     /// caller holds them while it looks at the detached ones).
     pub fn take_nursery(&self) -> Vec<Rc<Node>> {
         std::mem::take(&mut *self.nursery.borrow_mut())
+    }
+
+    /// DOM-NODE-TABLE: whether the nursery holds any node (the bindings' sweep then has work).
+    pub fn nursery_pending(&self) -> bool {
+        !self.nursery.borrow().is_empty()
     }
 
     /// How many nodes of this document are alive: in its tree, or held by

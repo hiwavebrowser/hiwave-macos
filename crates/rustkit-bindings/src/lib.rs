@@ -2336,7 +2336,11 @@ impl DomBindings {
     /// trees' tokens, so a tree script can no longer reach is freed by the next collection. The
     /// engine calls it after each turn; it costs nothing when no node was detached since.
     pub fn sweep_nodes(&self) {
-        if !rustkit_dom::detached_pending() && self.dom_host.borrow().held_roots_empty() {
+        let host = self.dom_host.borrow();
+        // Nothing removed, nothing made, nothing Rust held last time: no work.
+        let idle = !rustkit_dom::detached_pending() && host.held_roots_empty() && !host.nursery_pending();
+        drop(host);
+        if idle {
             return;
         }
         let _ = self

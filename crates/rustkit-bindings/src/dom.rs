@@ -815,6 +815,11 @@ impl DomHost {
         self.held_roots.borrow().is_empty()
     }
 
+    /// DOM-NODE-TABLE: whether the bound document made nodes since the last sweep.
+    pub(crate) fn nursery_pending(&self) -> bool {
+        self.document.as_ref().is_some_and(|d| d.nursery_pending())
+    }
+
     fn document_for(&self, generation: &JsValue) -> Option<&Rc<Document>> {
         match generation {
             JsValue::Number(n) if *n == self.generation as f64 => self.document.as_ref(),
@@ -2277,23 +2282,24 @@ pub(crate) fn install(
             // them, and the ones still without a parent are detached roots.
             let made = document.take_nursery();
             let mut candidates = rustkit_dom::take_detached();
-            let mut seen: std::collections::HashSet<*const Node> = candidates.iter().map(Rc::as_ptr).collect();
+            let mut seen: std::collections::HashSet<*const Node> =
+                candidates.iter().map(|(n, _)| Rc::as_ptr(n)).collect();
             for node in &made {
                 if node.parent().is_none() && seen.insert(Rc::as_ptr(node)) {
-                    candidates.push(node.clone());
+                    candidates.push((node.clone(), 0));
                 }
             }
             drop(made);
             for root in host.held_roots.borrow_mut().drain(..).filter_map(|w| w.upgrade()) {
                 if seen.insert(Rc::as_ptr(&root)) {
-                    candidates.push(root);
+                    candidates.push((root, 0));
                 }
             }
             let (mut out, mut foreign, mut held) = (Vec::new(), Vec::new(), Vec::new());
-            for root in candidates {
+            for (root, passes) in candidates {
                 let ours = document.get_node(root.id).is_some_and(|n| Rc::ptr_eq(&n, &root));
                 if !ours {
-                    foreign.push(root);
+                    foreign.push((root, passes));
                     continue;
                 }
                 if root.parent().is_some()
@@ -2321,8 +2327,8 @@ pub(crate) fn install(
                 });
             }
             // Another document's roots wait for its own sweep.
-            for root in &foreign {
-                rustkit_dom::note_detached(root);
+            for (root, passes) in &foreign {
+                rustkit_dom::pass_detached(root, *passes);
             }
             host.held_roots.borrow_mut().extend(held);
             out
@@ -2533,6 +2539,21 @@ pub(crate) fn install(
             }
             let host = h.borrow();
             match (host.node(args), field) {
+                // DOM-NODE-TABLE: the bindings make a wrapper for this node. Its type, plus 256
+                // when the node is not in the bound document's tree (detached, or another
+                // document's): only such a wrapper needs a handle of its own.
+                (Some(node), Some("wrap")) => {
+                    node.set_wrapped();
+                    let mut top = node.clone();
+                    while let Some(up) = top.parent().or_else(|| top.shadow_host()) {
+                        top = up;
+                    }
+                    let in_page = host.document.as_ref().is_some_and(|d| Rc::ptr_eq(d.root(), &top));
+                    let JsValue::Number(t) = node_info(&node, "type", &host.templates.borrow(), None) else {
+                        return JsValue::Null;
+                    };
+                    JsValue::Number(if in_page { t } else { t + 256.0 })
+                }
                 (Some(_), Some("stale")) => {
                     JsValue::String(if d.written_since_layout() { "1".into() } else { String::new() })
                 }
@@ -3524,7 +3545,7 @@ const WRAPPERS_JS: &str = r#"
     var SLOT = Symbol('rustkit.node');
     // The record behind a wrapper: engine-owned, so it inherits nothing (a page's Object.prototype
     // cannot answer for a field it does not have). Fields: id, gen, and the children caches.
-    function slotRecord(id) { var r = objCreate(null); r.id = id; r.gen = gen; return r; }
+    function slotRecord(id) { var r = objCreate(null); r.id = id; r.gen = gen; r.tok = null; return r; }
     // Hooks web_shadow.js fills in so that events and tree queries can cross
     // a shadow boundary: `shadowParent(root, event)` is the host a composed
     // event goes on to from a shadow root, `retarget(target, against)` the
@@ -3812,19 +3833,24 @@ const WRAPPERS_JS: &str = r#"
         if (typeof id !== 'number') return null;
         var w = cache[id];
         if (w) return w;
-        // A node of a detached tree held weakly: its wrapper, or the token a new one joins.
-        var tok = tokenOf(id);
-        if (tok) {
-            w = tokenFind(tok, id);
-            if (w) return w;
+        // Marks the node wrapped; 256 is added for a node off the page's tree.
+        var t = N.info(gen, id, 'wrap'), off = t >= 256, tok = null;
+        if (off) {
+            t -= 256;
+            // A node of a detached tree held weakly: its wrapper, or the token a new one joins.
+            tok = tokenOf(id);
+            if (tok) {
+                w = tokenFind(tok, id);
+                if (w) return w;
+            }
         }
-        var t = N.info(gen, id, 'type');
         var proto = t === 1 ? elementProto(id)
                   : t === 3 ? Text.prototype : t === 9 ? Document.prototype
                   : t === 8 ? Comment.prototype : t === 11 ? fragmentProto(id)
                   : Node.prototype;
-        // The wrapper is its node's handle; a node no document pins gets a plain object.
-        w = N.handle(gen, id, proto) || objCreate(proto);
+        // A node in the page's tree is held by the tree (and, once removed, until the sweep
+        // gives it a token). Off the tree, the wrapper is the node's handle.
+        w = (off && N.handle(gen, id, proto)) || objCreate(proto);
         var rec = slotRecord(id);
         defineOwn(w, SLOT, { value: rec });
         if (tok) {

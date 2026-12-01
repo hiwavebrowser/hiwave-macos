@@ -2347,7 +2347,8 @@ impl JsRuntime {
     /// (in script it cost ~2 us per object in Boa). Called as
     /// `name(...args, table, tokens, slot, existing)`: `function(args)` names the groups; for
     /// each, every member `table[k]` (an object, when there is one) moves to the group's token:
-    /// `table[k]` is deleted, `member[slot].tok` is set to the token, and the token's `ws` gets
+    /// `table[k]` is deleted, `member[slot].tok` (an existing data property of the caller's
+    /// record) is set to the token, and the token's `ws` gets
     /// it. A key with a token in `tokens` takes `existing(key)` (the live token or null) and
     /// adds to it; otherwise a new token `{ root, ws, n, byId: null, r }` is made, whose `r` is
     /// a handle owning the group's payload. Answers `[key, token, ...]` for the new tokens.
@@ -2428,7 +2429,7 @@ impl JsRuntime {
                             let member = table.get(key, context)?;
                             let Some(member) = member.as_object() else { continue };
                             let Some(record) = member.get(slot.clone(), context)?.as_object() else { continue };
-                            record.create_data_property_or_throw(k_tok.clone(), token.clone(), context)?;
+                            record.set(k_tok.clone(), token.clone(), false, context)?;
                             ws.create_data_property_or_throw(count, member.clone(), context)?;
                             count += 1;
                             if let Some(by_id) = &by_id {
