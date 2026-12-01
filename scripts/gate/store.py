@@ -22,6 +22,8 @@ machine.toml (all optional, with these defaults):
     cargo = "~/.claude/bin/cargo-serial"       # the cross-checkout cargo serialiser
     wallclock = "~/.claude/bin/wallclock"      # the wall-clock limiter
     lock = "~/.claude/realwindow.lock"         # the real-window lock (a directory)
+    load_max = 6.0                             # the load gate's 1-min load limit (a batch config's load_max wins);
+                                               # ~12 on Aftermath's 18 cores, whose own builds reach 5-7
     cargo_jobs = 2                             # CARGO_BUILD_JOBS for the gate's cargo runs (2 on a shared Mac;
                                                # more on a gate-only machine such as Aftermath)
     path = []                                  # appended to PATH for every command; on Aftermath (a non-login
@@ -72,6 +74,10 @@ class Store:
     @property
     def wallclock(self) -> Path:
         return self._m("wallclock", Path.home() / ".claude/bin/wallclock")
+
+    @property
+    def load_max(self) -> float:
+        return float(self.machine.get("load_max", 6.0))
 
     @property
     def cargo_jobs(self) -> int:

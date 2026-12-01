@@ -100,6 +100,11 @@ class Ctx:
     def save(self, st: dict):
         self.state_path.write_text(json.dumps(st, indent=1))
 
+    @property
+    def load_max(self) -> float:
+        """The batch config's load_max, else the machine's (machine.toml), else 6."""
+        return self.batch.load_max if self.batch.load_max is not None else self.store.load_max
+
     # ---- waits (each returns the seconds it waited and adds them to the current stage's split)
     def wait_lock(self, what: str) -> float:
         t0, said = time.time(), False
@@ -115,7 +120,7 @@ class Ctx:
         return w
 
     def wait_load(self, what: str, limit: float | None = None, cap_s: int = 3600) -> float:
-        limit = limit or self.batch.load_max
+        limit = limit or self.load_max
         t0 = time.time()
         while load1() >= limit:
             if time.time() - t0 >= cap_s:

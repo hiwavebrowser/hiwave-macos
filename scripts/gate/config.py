@@ -98,7 +98,7 @@ class Batch:
     gate0_warnings: int = 42
     renderer_warnings: int = 4
     test_build_warnings: int | None = None   # engine `cargo test --no-run` warnings, when pinned
-    load_max: float = 6.0
+    load_max: float | None = None   # the load gate's 1-min limit; unset: machine.toml `load_max`, else 6
     disk_floor_gb: int = 60
     hid_idle_s: int = 180
     rw_passes: int = 2

@@ -345,6 +345,10 @@ class MachineSettings(unittest.TestCase):
             ctx.cargo("envdump", "build", env={"PATH": "/stub:/usr/bin:/bin"})
             path, jobs = out.read_text().splitlines()
             self.assertEqual(jobs, "14")                                # Ctx.cargo() -> store.cargo_jobs
+            self.assertEqual(ctx.load_max, 6.0)                         # no machine load_max: the old limit
+            (root / "machine.toml").write_text('load_max = 12\n')
+            self.assertEqual(runner.Ctx(cfg(), Store(root), Path(d) / "run2").load_max, 12.0)
+            self.assertEqual(runner.Ctx(cfg("load_max = 4"), Store(root), Path(d) / "run3").load_max, 4.0)  # the batch wins
             self.assertTrue(path.startswith("/stub:"), path)          # a stage's own PATH entries win
             self.assertTrue(path.endswith(":/opt/homebrew/bin:" + os.path.expanduser("~/x")), path)
 
