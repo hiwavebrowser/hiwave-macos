@@ -280,11 +280,17 @@ pub mod nt_diag {
     pub const HANDLES_DROPPED: usize = 15;
     pub const DOCS_MADE: usize = 16;
     pub const DOCS_DROPPED: usize = 17;
-    const N: usize = 18;
+    pub const FOREIGN_BOUND: usize = 18;
+    pub const FOREIGN_UNBOUND: usize = 19;
+    pub const FOREIGN_WRAPPED: usize = 20;
+    pub const AGED_OUT: usize = 21;
+    pub const F_STALE: usize = 22;
+    pub const F_FIRST: usize = 23;
+    const N: usize = 24;
     const NAMES: [&str; N] = [
         "sweeps", "idle", "sweep_ms", "host_sweep_ms", "cand", "foreign", "groups", "members",
         "wrap_info", "wrap_off", "walk", "created", "replaced", "nursery_taken", "handles_made",
-        "handles_dropped", "docs_made", "docs_dropped",
+        "handles_dropped", "docs_made", "docs_dropped", "f_bound", "f_unbound", "f_wrapped", "aged_out", "f_stale", "f_first",
     ];
 
     thread_local! {
@@ -309,6 +315,43 @@ pub mod nt_diag {
         }
     }
 
+    thread_local! {
+        static BOUND: std::cell::RefCell<Vec<std::rc::Weak<super::Document>>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// A document a bindings host bound (its sweep runs while the host lives).
+    pub fn bound(d: &std::rc::Rc<super::Document>) {
+        BOUND.with(|b| {
+            let mut b = b.borrow_mut();
+            b.retain(|w| w.strong_count() > 0);
+            b.push(std::rc::Rc::downgrade(d));
+        });
+    }
+
+    /// Whether `root` is a node of a bound document that is still alive.
+    pub fn owner_bound(root: &std::rc::Rc<super::Node>) -> bool {
+        BOUND.with(|b| {
+            b.borrow().iter().filter_map(|w| w.upgrade()).any(|d| {
+                d.get_node(root.id).is_some_and(|n| std::rc::Rc::ptr_eq(&n, root))
+            })
+        })
+    }
+
+    /// DETACHED now: entries whose document is bound / not, wrapped roots, nodes held in all.
+    fn detached_breakdown() -> String {
+        super::DETACHED.with(|d| {
+            let d = d.borrow();
+            let (mut b, mut u, mut w, mut nodes, mut old) = (0, 0, 0, 0usize, 0);
+            for (root, passes) in d.iter() {
+                if owner_bound(root) { b += 1 } else { u += 1 }
+                if !root.wrapped_ids().is_empty() { w += 1 }
+                if *passes >= 32 { old += 1 }
+                nodes += root.subtree_len();
+            }
+            format!("det_bound={b} det_unbound={u} det_wrapped={w} det_old={old} det_nodes={nodes}")
+        })
+    }
+
     pub fn line() -> String {
         C.with(|c| {
             let mut s = String::new();
@@ -320,7 +363,7 @@ pub mod nt_diag {
                     s.push_str(&format!("{}={} ", NAMES[i], v));
                 }
             }
-            s.push_str(&format!("detached={}", super::DETACHED.with(|d| d.borrow().len())));
+            s.push_str(&format!("detached={} {}", super::DETACHED.with(|d| d.borrow().len()), detached_breakdown()));
             s
         })
     }
@@ -337,6 +380,8 @@ pub fn note_detached(node: &Rc<Node>) {
 pub fn pass_detached(node: &Rc<Node>, passes: u8) {
     if passes < DETACHED_PASSES {
         DETACHED.with(|d| d.borrow_mut().push((node.clone(), passes + 1)));
+    } else {
+        nt_diag::add(nt_diag::AGED_OUT, 1);
     }
 }
 

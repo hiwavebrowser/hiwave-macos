@@ -766,6 +766,7 @@ impl DomHost {
         // is made or moved in later takes its document from there.
         document.root().set_owner(document.root().id.raw());
         adopt_template_contents(&document, document.root(), templates);
+        rustkit_dom::nt_diag::bound(&document);
         self.document = Some(document);
         self.generation += 1;
         // The engine installs one for the new document with its first layout.
@@ -2295,7 +2296,10 @@ pub(crate) fn install(
             let mut seen: std::collections::HashSet<*const Node> =
                 candidates.iter().map(|(n, _)| Rc::as_ptr(n)).collect();
             for node in &made {
-                if node.parent().is_none() && seen.insert(Rc::as_ptr(node)) {
+                // A node whose data was replaced since it was made is no longer the one its id
+                // names (`replace_node_data` made a new `Rc`, also in the nursery): let it go.
+                let current = document.get_node(node.id).is_some_and(|n| Rc::ptr_eq(&n, node));
+                if current && node.parent().is_none() && seen.insert(Rc::as_ptr(node)) {
                     candidates.push((node.clone(), 0));
                 }
             }
@@ -2310,6 +2314,23 @@ pub(crate) fn install(
             for (root, passes) in candidates {
                 let ours = document.get_node(root.id).is_some_and(|n| Rc::ptr_eq(&n, &root));
                 if !ours {
+                    {
+                        use rustkit_dom::nt_diag;
+                        if nt_diag::flags().stats {
+                            nt_diag::add(if nt_diag::owner_bound(&root) { nt_diag::FOREIGN_BOUND } else { nt_diag::FOREIGN_UNBOUND }, 1);
+                            if !root.wrapped_ids().is_empty() {
+                                nt_diag::add(nt_diag::FOREIGN_WRAPPED, 1);
+                            }
+                            // The id names a node here, but another Rc: a stale entry (the data was
+                            // replaced after the node was noted).
+                            if document.get_node(root.id).is_some() {
+                                nt_diag::add(nt_diag::F_STALE, 1);
+                            }
+                            if passes == 0 {
+                                nt_diag::add(nt_diag::F_FIRST, 1);
+                            }
+                        }
+                    }
                     foreign.push((root, passes));
                     continue;
                 }
