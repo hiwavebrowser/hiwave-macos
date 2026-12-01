@@ -265,18 +265,14 @@ impl ModuleHandle {
     }
 }
 
-/// The engine's own promise (a module root's load or evaluation): give it a do-nothing rejection
-/// handler, so a rejection of it is never an unhandled one (`[[PromiseIsHandled]]`). Its failure is
-/// reported as the module's error. Nothing outside the heap holds it: a list of these promises
-/// kept every frame that ran a module script alive (REALM-RETAINED).
+/// The engine's own promise (a module root's load or evaluation): mark it handled
+/// (`[[PromiseIsHandled]]`, HTML's "mark as handled"), so a rejection of it is never an unhandled
+/// one; its failure is reported as the module's error. No reaction, no derived promise, no page
+/// code (a `catch` read the page's `constructor` and `@@species`, #1572 R1). Nothing outside the
+/// heap holds it: a list of these promises kept every frame that ran a module script alive
+/// (REALM-RETAINED).
 pub(crate) fn mark_engine_owned(promise: &JsPromise, context: &mut Context) {
-    let nothing = boa_engine::object::FunctionObjectBuilder::new(
-        context.realm(),
-        boa_engine::NativeFunction::from_fn_ptr(|_, _, _| Ok(JsValue::undefined())),
-    )
-    .build();
-    // Fails only if the turn's interrupt stops it; the promise is then left as it was.
-    let _ = promise.catch(nothing, context);
+    promise.mark_as_handled(context);
 }
 
 fn describe(error: &boa_engine::JsError, context: &mut Context) -> String {
