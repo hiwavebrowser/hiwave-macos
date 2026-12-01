@@ -2285,7 +2285,10 @@ pub(crate) fn install(
             let mut seen: std::collections::HashSet<*const Node> =
                 candidates.iter().map(|(n, _)| Rc::as_ptr(n)).collect();
             for node in &made {
-                if node.parent().is_none() && seen.insert(Rc::as_ptr(node)) {
+                // A node whose data was replaced since it was made is no longer the one its id
+                // names (`replace_node_data` put the new `Rc` in the nursery too): let it go.
+                let current = document.get_node(node.id).is_some_and(|n| Rc::ptr_eq(&n, node));
+                if current && node.parent().is_none() && seen.insert(Rc::as_ptr(node)) {
                     candidates.push((node.clone(), 0));
                 }
             }
