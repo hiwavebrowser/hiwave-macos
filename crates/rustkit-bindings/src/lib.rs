@@ -2057,6 +2057,7 @@ impl DomBindings {
     /// The child outlives neither the runtime nor its realm: drop it with
     /// [`Self::drop_child`].
     pub fn new_child(&self) -> Result<Self, BindingError> {
+        if std::env::var_os("HIWAVE_GC_MARK").is_some() { eprintln!("GCMARK t={} {}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis()), rustkit_js::mem_diag::line(false)); } // DIAG
         let realm = self.runtime.shared.borrow_mut().create_realm()?;
         Self::build_in(PageRuntime { shared: Rc::clone(&self.runtime.shared), realm }, false, false, true, Some(self.clock_origin))
     }
