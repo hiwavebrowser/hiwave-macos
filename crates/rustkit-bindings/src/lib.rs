@@ -2055,6 +2055,7 @@ impl DomBindings {
     /// The child outlives neither the runtime nor its realm: drop it with
     /// [`Self::drop_child`].
     pub fn new_child(&self) -> Result<Self, BindingError> {
+        self.nt_stat("new_child.parent");
         let realm = self.runtime.shared.borrow_mut().create_realm()?;
         Self::build_in(PageRuntime { shared: Rc::clone(&self.runtime.shared), realm }, false, false, true, Some(self.clock_origin))
     }
@@ -2340,19 +2341,48 @@ impl DomBindings {
         // Nothing removed, nothing made, nothing Rust held last time: no work.
         let idle = !rustkit_dom::detached_pending() && host.held_roots_empty() && !host.nursery_pending();
         drop(host);
-        if idle {
+        use rustkit_dom::nt_diag;
+        if idle || nt_diag::flags().nosweep {
+            nt_diag::add(nt_diag::SWEEP_IDLE, 1);
             return;
         }
+        let started = std::time::Instant::now();
         let _ = self
             .runtime
             .borrow_mut()
             .evaluate_host_bookkeeping("if (__rk.sweepNodes) __rk.sweepNodes();");
+        nt_diag::add(nt_diag::SWEEP_CALLS, 1);
+        nt_diag::add(nt_diag::SWEEP_NS, started.elapsed().as_nanos() as u64);
+    }
+
+    /// DIAG-1561: one `NTSTAT` line for this page (its document's tables, its realm's cache and
+    /// token map) and the thread's counters, when HIWAVE_NT_STATS is set.
+    pub fn nt_stat(&self, what: &str) {
+        if !rustkit_dom::nt_diag::flags().stats {
+            return;
+        }
+        let doc = self.dom_host.borrow().nt_stats();
+        let js = match self
+            .runtime
+            .borrow_mut()
+            .evaluate_host_bookkeeping("return __rk.ntStats ? __rk.ntStats() : '';")
+        {
+            Ok(JsValue::String(s)) => s.to_string(),
+            _ => String::new(),
+        };
+        eprintln!(
+            "NTSTAT {what} t_ms={} realm={:?} {doc} {js} | {}",
+            self.clock_origin.elapsed().as_millis(),
+            self.runtime.realm,
+            rustkit_dom::nt_diag::line()
+        );
     }
 
     /// End a child made with [`Self::new_child`]: its realm can no longer be
     /// evaluated in. Objects of it the parent still holds stay alive. Its own
     /// spare, if it holds one, is ended with it (a realm of the same runtime).
     pub fn drop_child(&self, child: DomBindings) -> bool {
+        child.nt_stat("drop_child");
         if let Some(spare) = child.take_spare() {
             child.drop_child(spare);
         }

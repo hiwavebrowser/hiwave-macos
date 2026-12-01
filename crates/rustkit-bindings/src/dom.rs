@@ -820,6 +820,11 @@ impl DomHost {
         self.document.as_ref().is_some_and(|d| d.nursery_pending())
     }
 
+    /// DIAG-1561: the bound document's table sizes.
+    pub(crate) fn nt_stats(&self) -> String {
+        self.document.as_ref().map(|d| d.nt_stats()).unwrap_or_default()
+    }
+
     fn document_for(&self, generation: &JsValue) -> Option<&Rc<Document>> {
         match generation {
             JsValue::Number(n) if *n == self.generation as f64 => self.document.as_ref(),
@@ -2280,6 +2285,7 @@ pub(crate) fn install(
             };
             // The turn's new nodes have their wrappers (or tree) by now; the nursery lets go of
             // them, and the ones still without a parent are detached roots.
+            let started = std::time::Instant::now();
             let made = document.take_nursery();
             let mut candidates = rustkit_dom::take_detached();
             let mut seen: std::collections::HashSet<*const Node> =
@@ -2295,6 +2301,7 @@ pub(crate) fn install(
                     candidates.push((root, 0));
                 }
             }
+            rustkit_dom::nt_diag::add(rustkit_dom::nt_diag::CANDIDATES, candidates.len() as u64);
             let (mut out, mut foreign, mut held) = (Vec::new(), Vec::new(), Vec::new());
             for (root, passes) in candidates {
                 let ours = document.get_node(root.id).is_some_and(|n| Rc::ptr_eq(&n, &root));
@@ -2331,6 +2338,13 @@ pub(crate) fn install(
                 rustkit_dom::pass_detached(root, *passes);
             }
             host.held_roots.borrow_mut().extend(held);
+            {
+                use rustkit_dom::nt_diag;
+                nt_diag::add(nt_diag::FOREIGN, foreign.len() as u64);
+                nt_diag::add(nt_diag::GROUPS, out.len() as u64);
+                nt_diag::add(nt_diag::MEMBERS, out.iter().map(|g| g.members.len() as u64).sum());
+                nt_diag::add(nt_diag::HOST_SWEEP_NS, started.elapsed().as_nanos() as u64);
+            }
             out
         }),
     )?;
@@ -2544,11 +2558,23 @@ pub(crate) fn install(
                 // document's): only such a wrapper needs a handle of its own.
                 (Some(node), Some("wrap")) => {
                     node.set_wrapped();
-                    let mut top = node.clone();
-                    while let Some(up) = top.parent().or_else(|| top.shadow_host()) {
-                        top = up;
+                    use rustkit_dom::nt_diag;
+                    nt_diag::add(nt_diag::WRAP_INFO, 1);
+                    let in_page = if nt_diag::flags().inpage {
+                        true
+                    } else {
+                        let mut top = node.clone();
+                        let mut steps = 0u64;
+                        while let Some(up) = top.parent().or_else(|| top.shadow_host()) {
+                            top = up;
+                            steps += 1;
+                        }
+                        nt_diag::add(nt_diag::WALK_STEPS, steps);
+                        host.document.as_ref().is_some_and(|d| Rc::ptr_eq(d.root(), &top))
+                    };
+                    if !in_page {
+                        nt_diag::add(nt_diag::WRAP_OFF, 1);
                     }
-                    let in_page = host.document.as_ref().is_some_and(|d| Rc::ptr_eq(d.root(), &top));
                     let JsValue::Number(t) = node_info(&node, "type", &host.templates.borrow(), None) else {
                         return JsValue::Null;
                     };
@@ -3623,6 +3649,13 @@ const WRAPPERS_JS: &str = r#"
         if (tokenAt(t.root) === t) { delete TOKENS[t.root]; tokCount--; }
         N.noteDetached(gen, t.root);
     }
+    // DIAG-1561: this realm's wrapper cache and token map sizes.
+    __rk.ntStats = function () {
+        var c = 0, t = 0, dead = 0, k;
+        for (k in cache) c++;
+        for (k in TOKENS) { t++; if (!TOKENS[k].deref()) dead++; }
+        return 'cache=' + c + ' tokens=' + t + ' deadtok=' + dead + ' tokCount=' + tokCount;
+    };
     __rk.sweepNodes = function () {
         var made = N.sweep(gen, cache, TOKENS, SLOT, tokenAt);
         if (!made) return;

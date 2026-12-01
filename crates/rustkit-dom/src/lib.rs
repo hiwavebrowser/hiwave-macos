@@ -226,6 +226,85 @@ thread_local! {
 /// document is gone.
 const DETACHED_PASSES: u8 = 64;
 
+/// DIAG-1561 (toggle build only): env switches and counters for the chartjs build-up hunt.
+/// HIWAVE_NT_NOSWEEP, HIWAVE_NT_NONURSERY, HIWAVE_NT_STRONG, HIWAVE_NT_INPAGE switch parts of
+/// DOM-NODE-TABLE off; HIWAVE_NT_STATS=1 prints an `NTSTAT` line at each frame made and dropped.
+pub mod nt_diag {
+    use std::cell::Cell;
+    use std::sync::OnceLock;
+
+    pub struct Flags {
+        pub nosweep: bool,
+        pub nonursery: bool,
+        pub strong: bool,
+        pub inpage: bool,
+        pub stats: bool,
+    }
+
+    pub fn flags() -> &'static Flags {
+        static F: OnceLock<Flags> = OnceLock::new();
+        F.get_or_init(|| {
+            let on = |k: &str| std::env::var(k).is_ok_and(|v| !v.is_empty() && v != "0");
+            let f = Flags {
+                nosweep: on("HIWAVE_NT_NOSWEEP"),
+                nonursery: on("HIWAVE_NT_NONURSERY"),
+                strong: on("HIWAVE_NT_STRONG"),
+                inpage: on("HIWAVE_NT_INPAGE"),
+                stats: on("HIWAVE_NT_STATS"),
+            };
+            eprintln!(
+                "NTSTAT flags nosweep={} nonursery={} strong={} inpage={} stats={}",
+                f.nosweep, f.nonursery, f.strong, f.inpage, f.stats
+            );
+            f
+        })
+    }
+
+    pub const SWEEP_CALLS: usize = 0; // sweep_nodes calls that ran the JS sweep
+    pub const SWEEP_IDLE: usize = 1; // sweep_nodes calls with nothing to do
+    pub const SWEEP_NS: usize = 2; // total ns in the JS sweep (host call included)
+    pub const HOST_SWEEP_NS: usize = 3; // ns in the native group function
+    pub const CANDIDATES: usize = 4;
+    pub const FOREIGN: usize = 5;
+    pub const GROUPS: usize = 6;
+    pub const MEMBERS: usize = 7;
+    pub const WRAP_INFO: usize = 8; // wrap() calls that reached the host (cache misses)
+    pub const WRAP_OFF: usize = 9; // of those, off the page's tree
+    pub const WALK_STEPS: usize = 10; // parent steps of the in-page walk
+    pub const CREATED: usize = 11;
+    pub const REPLACED: usize = 12;
+    pub const NURSERY_TAKEN: usize = 13;
+    const N: usize = 14;
+    const NAMES: [&str; N] = [
+        "sweeps", "idle", "sweep_ms", "host_sweep_ms", "cand", "foreign", "groups", "members",
+        "wrap_info", "wrap_off", "walk", "created", "replaced", "nursery_taken",
+    ];
+
+    thread_local! {
+        static C: [Cell<u64>; N] = Default::default();
+    }
+
+    pub fn add(i: usize, v: u64) {
+        C.with(|c| c[i].set(c[i].get() + v));
+    }
+
+    pub fn line() -> String {
+        C.with(|c| {
+            let mut s = String::new();
+            for i in 0..N {
+                let v = c[i].get();
+                if i == SWEEP_NS || i == HOST_SWEEP_NS {
+                    s.push_str(&format!("{}={:.1} ", NAMES[i], v as f64 / 1e6));
+                } else {
+                    s.push_str(&format!("{}={} ", NAMES[i], v));
+                }
+            }
+            s.push_str(&format!("detached={}", super::DETACHED.with(|d| d.borrow().len())));
+            s
+        })
+    }
+}
+
 /// DOM-NODE-TABLE: note `node` as a detached root again (the bindings re-log a tree whose
 /// wrappers they put back, for the next sweep to look at it afresh).
 pub fn note_detached(node: &Rc<Node>) {
@@ -606,6 +685,8 @@ pub struct Document {
     /// call that makes a node answers its id, and the wrapper that takes a handle on it comes
     /// after the call returns; until the turn's end nothing else may be holding it.
     nursery: RefCell<Vec<Rc<Node>>>,
+    /// DIAG-1561: every node ever in the table, held (HIWAVE_NT_STRONG).
+    nt_strong: RefCell<Vec<Rc<Node>>>,
     /// DOM-NODE-TABLE: the nodes script's wrappers hold, by id, with how many handles hold each.
     /// A handle names its node by id, not by `Rc`, because `replace_node_data` swaps the `Node`
     /// behind an id (an attribute or text write); the pin follows the swap.
@@ -931,6 +1012,7 @@ impl Document {
             nodes: RefCell::new(nodes),
             nodes_since_prune: Cell::new(0),
             nursery: RefCell::new(Vec::new()),
+            nt_strong: RefCell::new(Vec::new()),
             pinned: RefCell::new(HashMap::new()),
             elements_by_id: RefCell::new(HashMap::new()),
             next_id: Cell::new(1),
@@ -1087,6 +1169,9 @@ impl Document {
     fn table_insert(&self, node: &Rc<Node>) {
         let mut table = self.nodes.borrow_mut();
         table.insert(node.id, Rc::downgrade(node));
+        if nt_diag::flags().strong {
+            self.nt_strong.borrow_mut().push(node.clone());
+        }
         let since = self.nodes_since_prune.get() + 1;
         if since >= table.len().max(4096) {
             table.retain(|_, w| w.strong_count() > 0);
@@ -1176,7 +1261,25 @@ impl Document {
     /// DOM-NODE-TABLE: the nodes made since the last sweep, let go of by the nursery (the
     /// caller holds them while it looks at the detached ones).
     pub fn take_nursery(&self) -> Vec<Rc<Node>> {
-        std::mem::take(&mut *self.nursery.borrow_mut())
+        let v = std::mem::take(&mut *self.nursery.borrow_mut());
+        nt_diag::add(nt_diag::NURSERY_TAKEN, v.len() as u64);
+        v
+    }
+
+    /// DIAG-1561: this document's table sizes, one line.
+    pub fn nt_stats(&self) -> String {
+        let t = self.nodes.borrow();
+        let live = t.values().filter(|w| w.strong_count() > 0).count();
+        format!(
+            "table={} live={} pinned={} nursery={} strong={} next_id={} by_id={}",
+            t.len(),
+            live,
+            self.pinned.borrow().len(),
+            self.nursery.borrow().len(),
+            self.nt_strong.borrow().len(),
+            self.next_id.get(),
+            self.elements_by_id.borrow().len()
+        )
     }
 
     /// DOM-NODE-TABLE: whether the nursery holds any node (the bindings' sweep then has work).
@@ -1205,7 +1308,10 @@ impl Document {
         self.table_insert(&node);
         // DOM-NODE-TABLE: made detached; held in the nursery until the bindings' next sweep,
         // which looks at the ones still without a parent (`take_nursery`).
-        self.nursery.borrow_mut().push(node.clone());
+        nt_diag::add(nt_diag::CREATED, 1);
+        if !nt_diag::flags().nonursery {
+            self.nursery.borrow_mut().push(node.clone());
+        }
         node
     }
 
@@ -1272,7 +1378,10 @@ impl Document {
         if let Some(entry) = self.pinned.borrow_mut().get_mut(&id) {
             entry.0 = new.clone();
         }
-        self.nursery.borrow_mut().push(new.clone());
+        nt_diag::add(nt_diag::REPLACED, 1);
+        if !nt_diag::flags().nonursery {
+            self.nursery.borrow_mut().push(new.clone());
+        }
         self.elements_by_id
             .borrow_mut()
             .retain(|_, n| n.upgrade().is_some_and(|n| n.id != id));
