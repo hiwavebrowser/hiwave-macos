@@ -45,6 +45,8 @@ const SPECIES_GETTER: &str = "globalThis.seen = 0; \
 
 #[test]
 fn a_module_root_reads_no_page_species_getter() {
+    // Every case runs; the failures are reported together (Prometheus's nit on #1572).
+    let mut wrong = Vec::new();
     for (name, source) in [
         ("ok.js", "export const a = 1;"),
         ("bad.js", "import './missing.js';"),
@@ -54,17 +56,21 @@ fn a_module_root_reads_no_page_species_getter() {
         rt.set_error_reports(true, true);
         rt.evaluate_script(SPECIES_GETTER).expect("setup");
         let _ = run_root(&mut rt, &format!("https://site.test/page/{name}"), source);
-        assert_eq!(
-            number(&mut rt, "seen"),
-            0.0,
-            "{name}: the page's species getter ran"
-        );
-        assert_eq!(rejection_reports(&mut rt), 0, "{name}");
+        let seen = number(&mut rt, "seen");
+        let rejections = rejection_reports(&mut rt);
+        if seen != 0.0 || rejections != 0 {
+            wrong.push(format!(
+                "{name}: species getter called {seen} times, {rejections} rejection reports"
+            ));
+        }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[test]
 fn a_page_without_a_usable_promise_constructor_gets_no_false_unhandled_rejection() {
+    // Every case runs; the failures are reported together (Prometheus's nit on #1572).
+    let mut wrong = Vec::new();
     for (name, source) in [
         ("bad.js", "import './missing.js';"),
         ("throws.js", "throw new Error('x');"),
@@ -78,19 +84,14 @@ fn a_page_without_a_usable_promise_constructor_gets_no_false_unhandled_rejection
         )
         .expect("setup");
         let state = run_root(&mut rt, &format!("https://site.test/page/{name}"), source);
-        assert!(
-            matches!(state, ModuleState::Failed(_) | ModuleState::Threw(_)),
-            "{name}: {state:?}"
-        );
-        assert_eq!(
-            number(&mut rt, "seen"),
-            0.0,
-            "{name}: the page's constructor getter ran"
-        );
-        assert_eq!(
-            rejection_reports(&mut rt),
-            0,
-            "{name}: the module's failure came out as an unhandled rejection"
-        );
+        let seen = number(&mut rt, "seen");
+        let rejections = rejection_reports(&mut rt);
+        if !matches!(state, ModuleState::Failed(_) | ModuleState::Threw(_))
+            || seen != 0.0
+            || rejections != 0
+        {
+            wrong.push(format!("{name}: {state:?}, constructor getter called {seen} times, {rejections} rejection reports"));
+        }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
