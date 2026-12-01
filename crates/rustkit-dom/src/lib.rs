@@ -228,10 +228,11 @@ pub fn note_detached(node: &Rc<Node>) {
 /// still without a parent (a node inserted again since is left out), each once.
 pub fn take_detached() -> Vec<Rc<Node>> {
     let noted = DETACHED.with(|d| std::mem::take(&mut *d.borrow_mut()));
+    let mut seen = std::collections::HashSet::with_capacity(noted.len());
     let mut out: Vec<Rc<Node>> = Vec::new();
     for weak in noted {
         if let Some(node) = weak.upgrade() {
-            if node.parent().is_none() && !out.iter().any(|n| Rc::ptr_eq(n, &node)) {
+            if node.parent().is_none() && seen.insert(Rc::as_ptr(&node)) {
                 out.push(node);
             }
         }

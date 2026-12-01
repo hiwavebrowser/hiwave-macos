@@ -2274,8 +2274,9 @@ pub(crate) fn install(
             // The turn's new nodes have their wrappers (or tree) by now.
             document.clear_nursery();
             let mut candidates = rustkit_dom::take_detached();
+            let mut seen: std::collections::HashSet<*const Node> = candidates.iter().map(Rc::as_ptr).collect();
             for root in host.held_roots.borrow_mut().drain(..).filter_map(|w| w.upgrade()) {
-                if !candidates.iter().any(|c| Rc::ptr_eq(c, &root)) {
+                if seen.insert(Rc::as_ptr(&root)) {
                     candidates.push(root);
                 }
             }
@@ -3539,11 +3540,28 @@ const WRAPPERS_JS: &str = r#"
     // wrappers, and goes as one when it cannot (Chrome's lifetime for a detached tree).
     var WEAK = new Map(), TOKENS = new Map();
     var WeakRefCtor = g.WeakRef, wrDeref = uncurry(g.WeakRef.prototype.deref);
-    function weakGet(map, id) {
+    // Boa's `Map.prototype.delete` shifts every later entry (O(n)), so these maps are never
+    // deleted from: a dropped entry is set to null, and a map is rebuilt from its live entries
+    // once the nulls outnumber them (O(1) amortised). Readers treat null as absent.
+    var deadIn = { cache: 0, weak: 0, tokens: 0 };
+    function drop(map, id, which) {
+        if (map.get(id) == null) return;
+        map.set(id, null);
+        var dead = deadIn[which] + 1;
+        if (dead > 4096 && dead * 2 > map.size) {
+            var live = [];
+            map.forEach(function (v, k) { if (v != null) live.push(k, v); });
+            map.clear();
+            for (var i = 0; i < live.length; i += 2) map.set(live[i], live[i + 1]);
+            dead = 0;
+        }
+        deadIn[which] = dead;
+    }
+    function weakGet(map, id, which) {
         var r = map.get(id);
         if (!r) return null;
         var v = wrDeref(r);
-        if (!v) map.delete(id);
+        if (!v) drop(map, id, which);
         return v || null;
     }
     // Put a token's wrappers back in `cache` and look at its tree again at the next sweep: done
@@ -3554,9 +3572,9 @@ const WRAPPERS_JS: &str = r#"
         if (!t) return;
         for (var i = 0; i < t.ws.length; i++) {
             var r = t.ws[i][SLOT];
-            if (r.tok === t) { r.tok = null; cache.set(r.id, t.ws[i]); WEAK.delete(r.id); }
+            if (r.tok === t) { r.tok = null; cache.set(r.id, t.ws[i]); drop(WEAK, r.id, 'weak'); }
         }
-        TOKENS.delete(t.root);
+        drop(TOKENS, t.root, 'tokens');
         N.noteDetached(gen, t.root);
     }
     __rk.sweepNodes = function () {
@@ -3566,13 +3584,15 @@ const WRAPPERS_JS: &str = r#"
         for (var i = 0; i < roots.length; i++) {
             var parts = roots[i].split(':'), root = +parts[0], ids = parts[1] ? parts[1].split(',') : [];
             var t = objCreate(null);
-            t.root = root; t.r = N.handle(gen, root); t.ws = [];
+            // The root's own wrapper, when it has one, pins it already.
+            t.root = root; t.ws = [];
+            t.r = (cache.get(root) || weakGet(WEAK, root, 'weak')) ? null : N.handle(gen, root);
             for (var j = 0; j < ids.length; j++) {
-                var id = +ids[j], w = cache.get(id) || weakGet(WEAK, id);
+                var id = +ids[j], w = cache.get(id) || weakGet(WEAK, id, 'weak');
                 if (!w) continue;
                 w[SLOT].tok = t;
                 t.ws.push(w);
-                cache.delete(id);
+                drop(cache, id, 'cache');
                 WEAK.set(id, new WeakRefCtor(w));
             }
             TOKENS.set(root, new WeakRefCtor(t));
@@ -3781,7 +3801,7 @@ const WRAPPERS_JS: &str = r#"
         var w = cache.get(id);
         if (w) return w;
         if (WEAK.size) {
-            w = weakGet(WEAK, id);
+            w = weakGet(WEAK, id, 'weak');
             if (w) return w;
         }
         var t = N.info(gen, id, 'type');
@@ -3797,7 +3817,7 @@ const WRAPPERS_JS: &str = r#"
         var t = null;
         if (TOKENS.size) {
             var root = N.treeRoot(gen, id);
-            if (root >= 0) t = weakGet(TOKENS, root);
+            if (root >= 0) t = weakGet(TOKENS, root, 'tokens');
         }
         if (t) {
             rec.tok = t;
@@ -8078,6 +8098,7 @@ const WRAPPERS_JS: &str = r#"
         cache = new Map();
         WEAK = new Map();
         TOKENS = new Map();
+        deadIn.cache = deadIn.weak = deadIn.tokens = 0;
         var root = N.root(gen, 'document');
         Object.defineProperty(doc, SLOT, { value: slotRecord(root), configurable: true });
         if (typeof root === 'number') cache.set(root, doc);
