@@ -45,5 +45,7 @@ serde_json = "1.0"
 
 [dev-dependencies]
 rustkit-flight = { path = "../rustkit-flight", features = ["enabled"] }
+# Only to force a collection in child_realm_release_tests.
+boa_gc = "0.22"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
