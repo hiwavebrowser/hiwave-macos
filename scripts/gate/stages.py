@@ -762,9 +762,10 @@ def preflight(ctx, prune_older_than_s: float = 6 * 3600) -> list[str]:
                 import review
                 anc = lambda s, h: subprocess.run(["git", "-C", str(ctx.wt), "merge-base", "--is-ancestor", s, h],
                                                   capture_output=True).returncode == 0
-                probs += review.check(m, review.gh_review_doc(m.pr), anc)
-            except RuntimeError as e:
-                probs.append(str(e))
+                probs += review.check(m, review.gh_review_doc(m.pr), anc, develop_merge=lambda c: review.is_develop_merge(ctx.wt, c),
+                                      after=lambda s, h: review.commits_after(ctx.wt, s, h))
+            except (RuntimeError, ValueError) as e:
+                probs.append("#%d review check: %s" % (m.pr, e))
     try:
         flaky.load()
     except flaky.FlakyListError as e:

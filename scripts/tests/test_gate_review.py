@@ -44,8 +44,26 @@ class Verdicts(unittest.TestCase):
 
     def test_an_r1_clear_on_the_head_or_an_ancestor_passes(self):
         self.assertTrue(review.r1_ok({"comments": [comment("**Atlas R1: CLEAR** @ `a0208361`")]}, HEAD, anc)[0])
-        self.assertTrue(review.r1_ok({"reviews": [rev("**R1: CLEAR** at the current head (Talos)", OLD)]}, HEAD, anc)[0])
         self.assertTrue(review.r1_ok({"reviews": [rev("lgtm", HEAD, state="APPROVED")]}, HEAD, anc)[0])
+
+    def test_an_older_head_counts_only_when_every_later_commit_is_a_develop_merge(self):
+        doc = {"reviews": [rev("**R1: CLEAR** at the current head (Talos)", OLD)]}
+        ok, why = review.r1_ok(doc, HEAD, anc, develop_merge=lambda c: True, after=lambda s, h: ["m1", "m2"])
+        self.assertTrue(ok, why)
+        ok, why = review.r1_ok(doc, HEAD, anc, develop_merge=lambda c: c != "code", after=lambda s, h: ["m1", "code"])
+        self.assertFalse(ok)
+        self.assertIn("older head", why)
+
+    def test_block_and_changes_requested_fail(self):
+        for d in ({"reviews": [rev("**R1: BLOCK** at the current head", HEAD, "2026-12-01T11:00:00Z")]},
+                  {"reviews": [rev("needs work", HEAD, "2026-12-01T11:00:00Z", state="CHANGES_REQUESTED")]}):
+            d["comments"] = [comment("**Atlas R1: CLEAR** @ `a0208361`", "2026-12-01T09:00:00Z")]
+            self.assertFalse(review.r1_ok(d, HEAD, anc)[0], d)
+
+    def test_a_comment_sha_is_taken_after_at_and_a_number_is_not_a_sha(self):
+        self.assertEqual(review.comment_sha("**Atlas R1: CLEAR** (delta from 6129054890) @ `a0208361`"), "a0208361")
+        self.assertEqual(review.comment_sha("R1 CLEAR, review 6129054890, head a0208361c8"), "a0208361c8")
+        self.assertIsNone(review.comment_sha("R1 CLEAR, review 6129054890"))
 
     def test_no_verdict_a_verdict_on_another_head_or_without_a_sha_fails(self):
         self.assertFalse(review.r1_ok({}, HEAD, anc)[0])

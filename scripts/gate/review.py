@@ -1,11 +1,13 @@
 """Preflight review checks (rule 10, rule 8): a member must not be a draft, and must carry an R1 CLEAR on its
-current head or on an ancestor head it was merged from. Each has a per-member override in the batch config
-(`allow_draft = true`, `allow_no_r1 = true`).
+current head, or on an older head of its branch when every commit after that head is a merge of develop.
+Each has a per-member override in the batch config (`allow_draft = true`, `allow_no_r1 = true`).
 
-An R1 verdict is an APPROVED review, or a review or PR comment whose first line reads like
-"**Prometheus R1: CLEAR WITH NITS** @ `abc1234`", "**Atlas delta R1: CLEAR**", "### R1 Review: CLEAR" or
-"**R1: HOLD** ...". A review's head is its commit; a comment's head is the first sha it names (a comment that
-names none does not count). The latest verdict on the head or an ancestor decides: CLEAR passes, HOLD fails.
+An R1 verdict is an APPROVED review (CLEAR) or CHANGES_REQUESTED review (HOLD), or a review or PR comment whose
+first line reads like "**Prometheus R1: CLEAR WITH NITS** @ `abc1234`", "**Atlas delta R1: CLEAR**",
+"### R1 Review: CLEAR", "**R1: HOLD** ..." or "R1: BLOCK". Any verdict word other than CLEAR fails.
+A review's head is its commit. A comment's head is the sha after `@` (or `headRefOid:`), else the first hex
+token with a letter in it (so a review id like 6129054890 is not taken for a sha); a comment naming none does
+not count. The latest verdict on the head or an accepted older head decides.
 """
 from __future__ import annotations
 
@@ -13,8 +15,9 @@ import json
 import re
 import subprocess
 
-VERDICT = re.compile(r"^(?:[A-Za-z]+\s+)?(?:delta\s+)?R1\b[^\n]{0,40}?\b(CLEAR|HOLD)\b", re.I)
-SHA = re.compile(r"\b([0-9a-f]{7,40})\b")
+VERDICT = re.compile(r"^(?:[A-Za-z]+\s+)?(?:delta\s+)?R1\b[^\n]{0,40}?\b(CLEAR|HOLD|BLOCK|BLOCKED|FAIL|REJECT|CHANGES)\b", re.I)
+AT_SHA = re.compile(r"(?:@|headRefOid:)\s*`?([0-9a-f]{7,40})\b")
+ANY_SHA = re.compile(r"\b(?=[0-9a-f]*[a-f])([0-9a-f]{7,40})\b")
 
 
 def first_line(body: str) -> str:
@@ -22,13 +25,19 @@ def first_line(body: str) -> str:
     return re.sub(r"^[#*\s>]+", "", line).replace("*", "").strip()
 
 
+def comment_sha(body: str) -> str | None:
+    m = AT_SHA.search(body or "") or ANY_SHA.search(body or "")
+    return m.group(1) if m else None
+
+
 def verdicts(pr: dict) -> list[tuple[str, str, str | None]]:
-    """[(time, CLEAR|HOLD, sha or None)] from a `gh pr view --json reviews,comments` document."""
+    """[(time, CLEAR|<other>, sha or None)] from a `gh pr view --json reviews,comments` document."""
     out = []
     for r in pr.get("reviews") or []:
         sha = (r.get("commit") or {}).get("oid")
-        if (r.get("state") or "").upper() == "APPROVED":
-            out.append((r.get("submittedAt") or "", "CLEAR", sha))
+        state = (r.get("state") or "").upper()
+        if state in ("APPROVED", "CHANGES_REQUESTED"):
+            out.append((r.get("submittedAt") or "", "CLEAR" if state == "APPROVED" else "HOLD", sha))
             continue
         m = VERDICT.match(first_line(r.get("body")))
         if m:
@@ -36,18 +45,44 @@ def verdicts(pr: dict) -> list[tuple[str, str, str | None]]:
     for c in pr.get("comments") or []:
         m = VERDICT.match(first_line(c.get("body")))
         if m:
-            s = SHA.search(c.get("body") or "")
-            out.append((c.get("createdAt") or "", m.group(1).upper(), s.group(1) if s else None))
+            out.append((c.get("createdAt") or "", m.group(1).upper(), comment_sha(c.get("body"))))
     return sorted(out)
 
 
-def r1_ok(pr: dict, head: str, is_ancestor) -> tuple[bool, str]:
-    """(ok, why). `is_ancestor(sha, head)` says whether `sha` (possibly short) is `head` or an ancestor of it."""
-    on = [(t, v, s) for t, v, s in verdicts(pr) if s and (head.startswith(s) or is_ancestor(s, head))]
+def r1_ok(pr: dict, head: str, is_ancestor, develop_merge=None, after=None) -> tuple[bool, str]:
+    """(ok, why). `is_ancestor(sha, head)`: sha is head or an ancestor of it. An older head counts only when
+    every commit after it (`after(sha, head)`) is a merge of develop (`develop_merge(commit)`)."""
+    on = []
+    for t, v, s in verdicts(pr):
+        if not s:
+            continue
+        if head.startswith(s):
+            on.append((t, v, s, ""))
+        elif is_ancestor(s, head):
+            extra = after(s, head) if after else []
+            if develop_merge and all(develop_merge(c) for c in extra):
+                on.append((t, v, s, " (older head; only develop merges since)"))
+            else:
+                on.append((t, "OLDER-HEAD", s, " (R1 is on an older head; %d commit(s) after it are not develop merges)"
+                           % sum(1 for c in extra if not (develop_merge and develop_merge(c)))))
     if not on:
-        return False, "no R1 verdict on %s or an ancestor head" % head[:8]
-    t, v, s = on[-1]
-    return (v == "CLEAR"), "latest R1 %s @ %s (%s)" % (v, s[:8], t)
+        return False, "no R1 verdict on %s or an older head of it" % head[:8]
+    t, v, s, note = on[-1]
+    return (v == "CLEAR"), "latest R1 %s @ %s (%s)%s" % (v, s[:8], t, note)
+
+
+def commits_after(wt, sha: str, head: str) -> list[str]:
+    r = subprocess.run(["git", "-C", str(wt), "rev-list", "%s..%s" % (sha, head)], capture_output=True, text=True)
+    return r.stdout.split()
+
+
+def is_develop_merge(wt, commit: str) -> bool:
+    """A merge commit one of whose non-first parents is on origin/develop."""
+    parents = subprocess.run(["git", "-C", str(wt), "rev-list", "--parents", "-n", "1", commit],
+                             capture_output=True, text=True).stdout.split()[1:]
+    return len(parents) >= 2 and any(
+        subprocess.run(["git", "-C", str(wt), "merge-base", "--is-ancestor", p, "origin/develop"], capture_output=True).returncode == 0
+        for p in parents[1:])
 
 
 def gh_review_doc(n: int) -> dict:
@@ -58,12 +93,12 @@ def gh_review_doc(n: int) -> dict:
     return json.loads(out.stdout)
 
 
-def check(member, doc: dict, is_ancestor) -> list[str]:
+def check(member, doc: dict, is_ancestor, develop_merge=None, after=None) -> list[str]:
     probs = []
     if doc.get("isDraft") and not getattr(member, "allow_draft", False):
         probs.append("#%d is still a draft (rule 10: the author un-drafts it; `allow_draft = true` overrides)" % member.pr)
     if not getattr(member, "allow_no_r1", False):
-        ok, why = r1_ok(doc, member.head, is_ancestor)
+        ok, why = r1_ok(doc, member.head, is_ancestor, develop_merge, after)
         if not ok:
             probs.append("#%d has no R1 CLEAR on its head: %s (`allow_no_r1 = true` overrides)" % (member.pr, why))
     return probs
