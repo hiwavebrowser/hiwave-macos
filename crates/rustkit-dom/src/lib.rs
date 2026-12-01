@@ -276,10 +276,15 @@ pub mod nt_diag {
     pub const CREATED: usize = 11;
     pub const REPLACED: usize = 12;
     pub const NURSERY_TAKEN: usize = 13;
-    const N: usize = 14;
+    pub const HANDLES_MADE: usize = 14;
+    pub const HANDLES_DROPPED: usize = 15;
+    pub const DOCS_MADE: usize = 16;
+    pub const DOCS_DROPPED: usize = 17;
+    const N: usize = 18;
     const NAMES: [&str; N] = [
         "sweeps", "idle", "sweep_ms", "host_sweep_ms", "cand", "foreign", "groups", "members",
-        "wrap_info", "wrap_off", "walk", "created", "replaced", "nursery_taken",
+        "wrap_info", "wrap_off", "walk", "created", "replaced", "nursery_taken", "handles_made",
+        "handles_dropped", "docs_made", "docs_dropped",
     ];
 
     thread_local! {
@@ -288,6 +293,20 @@ pub mod nt_diag {
 
     pub fn add(i: usize, v: u64) {
         C.with(|c| c[i].set(c[i].get() + v));
+    }
+
+    /// A document's life, counted (a field, so Document needs no Drop).
+    pub struct DocGuard;
+    impl DocGuard {
+        pub fn new() -> Self {
+            add(DOCS_MADE, 1);
+            DocGuard
+        }
+    }
+    impl Drop for DocGuard {
+        fn drop(&mut self) {
+            add(DOCS_DROPPED, 1);
+        }
     }
 
     pub fn line() -> String {
@@ -689,6 +708,7 @@ pub struct Document {
     nursery: RefCell<Vec<Rc<Node>>>,
     /// DIAG-1561: every node ever in the table, held (HIWAVE_NT_STRONG).
     nt_strong: RefCell<Vec<Rc<Node>>>,
+    nt_guard: nt_diag::DocGuard,
     /// DOM-NODE-TABLE: the nodes script's wrappers hold, by id, with how many handles hold each.
     /// A handle names its node by id, not by `Rc`, because `replace_node_data` swaps the `Node`
     /// behind an id (an attribute or text write); the pin follows the swap.
@@ -1015,6 +1035,7 @@ impl Document {
             nodes_since_prune: Cell::new(0),
             nursery: RefCell::new(Vec::new()),
             nt_strong: RefCell::new(Vec::new()),
+            nt_guard: nt_diag::DocGuard::new(),
             pinned: RefCell::new(HashMap::new()),
             elements_by_id: RefCell::new(HashMap::new()),
             next_id: Cell::new(1),

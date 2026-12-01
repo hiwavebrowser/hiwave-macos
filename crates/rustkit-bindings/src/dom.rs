@@ -1908,6 +1908,7 @@ struct NodeHandle(std::rc::Weak<Document>, rustkit_dom::NodeId);
 
 impl Drop for NodeHandle {
     fn drop(&mut self) {
+        rustkit_dom::nt_diag::add(rustkit_dom::nt_diag::HANDLES_DROPPED, 1);
         if let Some(document) = self.0.upgrade() {
             document.unpin(self.1);
         }
@@ -2269,7 +2270,7 @@ pub(crate) fn install(
                 return None;
             }
             node.set_wrapped();
-            Some(Box::new(NodeHandle(Rc::downgrade(document), node.id)))
+            Some({ rustkit_dom::nt_diag::add(rustkit_dom::nt_diag::HANDLES_MADE, 1); Box::new(NodeHandle(Rc::downgrade(document), node.id)) })
         }),
     )?;
     // `__rustkit_dom_sweep(gen, cache, tokens, slot, existing)`: moves the wrappers of each
@@ -2333,7 +2334,7 @@ pub(crate) fn install(
                 out.push(rustkit_js::HandleGroup {
                     key: root.id.raw() as u32,
                     members: ids.iter().map(|i| i.raw() as u32).collect(),
-                    payload: Box::new(NodeHandle(Rc::downgrade(document), root.id)),
+                    payload: { rustkit_dom::nt_diag::add(rustkit_dom::nt_diag::HANDLES_MADE, 1); Box::new(NodeHandle(Rc::downgrade(document), root.id)) },
                 });
             }
             // Another document's roots wait for its own sweep.
