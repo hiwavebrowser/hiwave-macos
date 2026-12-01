@@ -65,7 +65,7 @@ def main(argv):
     for p in problems:
         print("boa_patches_index: " + p)
     path = BOA / "PATCHES.md"
-    path.write_text(render(path.read_text(), lines))
+    path.write_text(render(path.read_text(), lines), newline="\n")  # LF on every platform (Windows wrote CRLF)
     print("boa_patches_index: %d patches indexed" % len(lines))
     return 1 if problems else 0
 
