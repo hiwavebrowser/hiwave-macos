@@ -351,8 +351,48 @@ impl std::io::Write for Captured {
     }
 }
 
+/// FLK-FST: a process-wide subscriber that records nothing and says "sometimes" to every
+/// callsite at INFO and above, installed once. tracing-core rebuilds callsite interest from the
+/// dispatchers alive; with a capture's scoped subscriber the only one, it asks the rebuilding
+/// thread's own default instead (`Rebuilder::JustOne`), and a thread with none made every callsite
+/// "never", so the capture lost its lines. With this one global, every rebuild hears a "sometimes",
+/// and each event is then asked of the thread's own subscriber: the capture's on its thread,
+/// this one (enabled: false) elsewhere.
+fn keep_log_interest() {
+    struct KeepInterest;
+    impl tracing::Subscriber for KeepInterest {
+        fn register_callsite(&self, meta: &'static tracing::Metadata<'static>) -> tracing::subscriber::Interest {
+            if *meta.level() <= tracing::Level::INFO {
+                tracing::subscriber::Interest::sometimes()
+            } else {
+                tracing::subscriber::Interest::never()
+            }
+        }
+        fn max_level_hint(&self) -> Option<tracing::level_filters::LevelFilter> {
+            Some(tracing::level_filters::LevelFilter::INFO)
+        }
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            false
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, _: &tracing::Event<'_>) {}
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        // Another test may have set one already; any global keeps the interest the same way.
+        let _ = tracing::subscriber::set_global_default(KeepInterest);
+    });
+}
+
 /// Log lines that contain `needle` while `run` ran on this thread.
 pub(crate) fn capture_lines(needle: &str, run: impl FnOnce()) -> Vec<String> {
+    keep_log_interest();
     let captured = Captured::default();
     let writer = captured.clone();
     let subscriber = tracing_subscriber::fmt()
@@ -372,6 +412,39 @@ pub(crate) fn capture_lines(needle: &str, run: impl FnOnce()) -> Vec<String> {
         .filter(|line| line.contains(needle))
         .map(str::to_string)
         .collect()
+}
+
+/// FLK-FST: the capture keeps seeing this thread's lines while another thread rebuilds tracing's
+/// callsite interest. With the capture's subscriber the only one alive, tracing-core rebuilds the
+/// interest through the rebuilding thread's own default (`Rebuilder::JustOne`); a thread with none
+/// set every callsite to "never", and the capture lost every line after it: in the Mac-only engine
+/// run, `frame_stage_timer_tests::a_frame_documents_relayout_books_each_stage_on_the_page_thread`
+/// saw 32 relayouts happen and none of their 32 `relayout cause=` lines (batches 152, 154; 3 of 8
+/// local runs of the 267 Mac-only tests).
+#[test]
+fn a_capture_keeps_its_lines_while_another_thread_rebuilds_the_interest() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let stop = std::sync::Arc::new(AtomicBool::new(false));
+    let rebuilder = {
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                tracing::callsite::rebuild_interest_cache();
+                std::thread::yield_now();
+            }
+        })
+    };
+    let lines = capture_lines("flk-fst probe", || {
+        for i in 0..2000 {
+            tracing::info!("flk-fst probe {i}");
+            if i % 100 == 0 {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+    });
+    stop.store(true, Ordering::Relaxed);
+    rebuilder.join().unwrap();
+    assert_eq!(lines.len(), 2000, "the capture lost lines while another thread rebuilt the interest");
 }
 
 /// The `relayout cause=` lines logged while `run` ran on this thread.

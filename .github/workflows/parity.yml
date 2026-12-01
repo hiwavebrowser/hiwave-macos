@@ -39,7 +39,9 @@ jobs:
   # compiles every test target without executing the suite.
   f1-test-compile:
     runs-on: macos-15
-    timeout-minutes: 25
+    # 45, not 25: successful runs took 9-22 min over the last 30 (cold caches,
+    # loaded runners) and #1554's head was killed at 25 while compiling (2026-12-01).
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.91.0
