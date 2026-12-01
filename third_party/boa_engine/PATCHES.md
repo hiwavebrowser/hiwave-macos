@@ -1566,3 +1566,35 @@ characters within 1 s (5.7 s before), and 18 cases from Chrome for Testing 148.0
 (`tools/parity_oracle/regex_anchor_sticky_cases.json`: anchoring with `g`, `m`, alternatives,
 lookaround; sticky with `^`, `g`, empty matches, captures, lookbehind, two-byte and astral input,
 past the end; `split`; a sticky tokenizer loop).
+
+## Patch: a shape's prototype transitions do not keep the prototype (`proto-transition-weak`)
+
+**What (an upstream bug; boa main has the same code as of 2026-11-30).** A shape caches its
+prototype transitions in `ForwardTransition` (`src/object/shape/shared_shape/forward_transition.rs`).
+Upstream keyed that cache with `TransitionMap<JsPrototype>`, which holds the prototype itself
+strongly and only the target shape weakly. The root shape lives as long as the `Context`, and
+`Realm::create` changes the prototype of every intrinsic's objects off it. So each realm's
+prototypes were keys in the root shape's table, and through them the whole realm was reachable for
+the life of the `Context`. No realm the `Context` made was ever collected, even with nothing else
+holding it. Every same-origin iframe gets a realm (`JsRuntime::create_realm`), so a removed frame
+was never freed: Speedometer kept all 20 workload frames, about 1.2 GB an iteration
+(docs/diagnostics/2026-11-30/mem_speedo/). Upstream's periodic prune (`retain(is_upgradable)`
+every 256 inserts) could not help, because the key keeps the shape's prototype alive, and with it
+the shape.
+
+**Change.** The prototype transitions are a `PrototypeTransitions`. The `null` prototype has its
+own slot, and an object prototype is the key of a `boa_gc::WeakMap`: the ephemeron table a
+JavaScript `WeakMap` uses. The entry keeps neither the prototype nor the shape alive, and an
+entry whose prototype was collected goes with the sweep. A lookup whose shape was collected
+misses, and the insert after it replaces the entry, so the prune call in
+`change_prototype_transition` is gone. Property transitions are unchanged. Marked
+`HIWAVE PATCH (proto-transition-weak)`. Upstream's `test_prune_prototype_on_counter_limit`
+counted the old table's entries; it is replaced by two tests: a transition is reused while its
+prototype lives, and a transition does not keep its prototype alive.
+
+Pins:
+- `crates/rustkit-js/tests/realm_release.rs`: a dropped realm, empty or after its script ran, is
+  collected (10 of 10 were reachable before).
+- `crates/rustkit-bindings/src/child_realm_release_tests.rs` and
+  `crates/rustkit-engine/src/frame_release_tests.rs`: the frame-level cases. Those need the
+  bindings half of REALM-LEAK-FIX too.

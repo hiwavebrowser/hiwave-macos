@@ -191,8 +191,8 @@ impl SharedShape {
             if let Some(inner) = shape.upgrade() {
                 return Self { inner };
             }
-
-            self.forward_transitions().prune_prototype_transitions();
+            // HIWAVE PATCH (proto-transition-weak): no prune; a collected
+            // shape's entry is replaced by the insert below.
         }
         let new_inner_shape = Inner {
             forward_transitions: ForwardTransition::default(),
