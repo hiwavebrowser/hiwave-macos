@@ -3537,19 +3537,24 @@ const WRAPPERS_JS: &str = r#"
         var s = el != null ? el[SLOT] : undefined;
         return s && s.gen === gen ? s.id : -1;
     };
-    var cache = new Map();
+    // The wrappers by node id. An object with index keys, not a Map: Boa reads, writes and
+    // deletes an index property without a call, where each `Map` method is a native call (the
+    // sweep below does one of each per wrapper it moves).
+    var cache = objCreate(null);
     // DOM-NODE-TABLE. A wrapper keeps its node (`rec.h`, a native handle). `cache` holds the
     // wrappers of nodes in the document (and of detached trees not yet swept, or held from Rust)
     // strongly. A detached tree only script holds has its wrappers in a token instead: the token
     // holds the root's handle and every wrapper of the tree, each wrapper holds the token, and
-    // `WEAK` / `TOKENS` hold them weakly. The tree then lives while script can reach any of its
-    // wrappers, and goes as one when it cannot (Chrome's lifetime for a detached tree).
-    var WEAK = new Map(), TOKENS = new Map();
+    // `TOKENS` holds the token weakly. The tree then lives while script can reach any of its
+    // wrappers, and goes as one when it cannot (Chrome's lifetime for a detached tree). A wrapper
+    // in a token is found through its tree's root (`tokenFind`), so a sweep makes one weak
+    // reference per tree, not one per wrapper.
+    var TOKENS = new Map();
     var WeakRefCtor = g.WeakRef, wrDeref = uncurry(g.WeakRef.prototype.deref);
     // Boa's `Map.prototype.delete` shifts every later entry (O(n)), so these maps are never
     // deleted from: a dropped entry is set to null, and a map is rebuilt from its live entries
     // once the nulls outnumber them (O(1) amortised). Readers treat null as absent.
-    var deadIn = { cache: 0, weak: 0, tokens: 0 };
+    var deadIn = { tokens: 0 };
     function drop(map, id, which) {
         if (map.get(id) == null) return;
         map.set(id, null);
@@ -3570,15 +3575,34 @@ const WRAPPERS_JS: &str = r#"
         if (!v) drop(map, id, which);
         return v || null;
     }
+    // The wrapper of node `id` in token `t`, or null. The index is built on the first lookup:
+    // most swept trees are never looked into again.
+    function tokenFind(t, id) {
+        if (!t.byId) {
+            t.byId = objCreate(null);
+            for (var i = 0; i < t.n; i++) {
+                var r = t.ws[i][SLOT];
+                if (r.tok === t) t.byId[r.id] = t.ws[i];
+            }
+        }
+        return t.byId[id] || null;
+    }
+    // The live token of the detached tree node `id` is in, or null. Asks for the tree's root only
+    // while some token may live.
+    function tokenOf(id) {
+        if (!TOKENS.size) return null;
+        var root = N.treeRoot(gen, id);
+        return root >= 0 ? weakGet(TOKENS, root, 'tokens') : null;
+    }
     // Put a token's wrappers back in `cache` and look at its tree again at the next sweep: done
     // before any tree write that involves a node of the tree, so a tree that goes back in the
     // document (or is changed) is never held weakly while it is in it.
     function promote(o) {
         var rec = o != null ? o[SLOT] : undefined, t = rec && rec.gen === gen && rec.tok;
         if (!t) return;
-        for (var i = 0; i < t.ws.length; i++) {
+        for (var i = 0; i < t.n; i++) {
             var r = t.ws[i][SLOT];
-            if (r.tok === t) { r.tok = null; cache.set(r.id, t.ws[i]); drop(WEAK, r.id, 'weak'); }
+            if (r.tok === t) { r.tok = null; cache[r.id] = t.ws[i]; }
         }
         drop(TOKENS, t.root, 'tokens');
         N.noteDetached(gen, t.root);
@@ -3589,19 +3613,26 @@ const WRAPPERS_JS: &str = r#"
         var roots = out.split(';');
         for (var i = 0; i < roots.length; i++) {
             var parts = roots[i].split(':'), root = +parts[0], ids = parts[1] ? parts[1].split(',') : [];
-            var t = objCreate(null);
-            // The root's own wrapper, when it has one, pins it already.
-            t.root = root; t.ws = [];
-            t.r = (cache.get(root) || weakGet(WEAK, root, 'weak')) ? null : N.handle(gen, root);
+            // A tree swept before keeps its token; its wrappers made since join it.
+            var t = weakGet(TOKENS, root, 'tokens');
+            if (!t) {
+                t = objCreate(null);
+                t.root = root; t.ws = []; t.n = 0; t.byId = null;
+                // The root's own wrapper, when it has one, pins it already.
+                t.r = cache[root] ? null : N.handle(gen, root);
+                TOKENS.set(root, new WeakRefCtor(t));
+            }
+            var ws = t.ws, n = t.n, byId = t.byId;
             for (var j = 0; j < ids.length; j++) {
-                var id = +ids[j], w = cache.get(id) || weakGet(WEAK, id, 'weak');
+                // A wrapper not in `cache` is in this token already, or was never made.
+                var id = +ids[j], w = cache[id];
                 if (!w) continue;
                 w[SLOT].tok = t;
-                t.ws.push(w);
-                drop(cache, id, 'cache');
-                WEAK.set(id, new WeakRefCtor(w));
+                ws[n++] = w;
+                if (byId) byId[id] = w;
+                delete cache[id];
             }
-            TOKENS.set(root, new WeakRefCtor(t));
+            t.n = n;
         }
     };
 
@@ -3804,10 +3835,12 @@ const WRAPPERS_JS: &str = r#"
     var fragmentProto = function () { return DocumentFragment.prototype; };
     function wrap(id) {
         if (typeof id !== 'number') return null;
-        var w = cache.get(id);
+        var w = cache[id];
         if (w) return w;
-        if (WEAK.size) {
-            w = weakGet(WEAK, id, 'weak');
+        // A node of a detached tree held weakly: its wrapper, or the token a new one joins.
+        var tok = tokenOf(id);
+        if (tok) {
+            w = tokenFind(tok, id);
             if (w) return w;
         }
         var t = N.info(gen, id, 'type');
@@ -3819,18 +3852,12 @@ const WRAPPERS_JS: &str = r#"
         var rec = slotRecord(id);
         rec.h = N.handle(gen, id);
         defineOwn(w, SLOT, { value: rec });
-        // A node of a detached tree held weakly joins that tree's token.
-        var t = null;
-        if (TOKENS.size) {
-            var root = N.treeRoot(gen, id);
-            if (root >= 0) t = weakGet(TOKENS, root, 'tokens');
-        }
-        if (t) {
-            rec.tok = t;
-            t.ws.push(w);
-            WEAK.set(id, new WeakRefCtor(w));
+        if (tok) {
+            rec.tok = tok;
+            tok.ws[tok.n++] = w;
+            if (tok.byId) tok.byId[id] = w;
         } else {
-            cache.set(id, w);
+            cache[id] = w;
         }
         return w;
     }
@@ -8110,13 +8137,12 @@ const WRAPPERS_JS: &str = r#"
 
     __rk.domReset = function (newGen) {
         gen = newGen;
-        cache = new Map();
-        WEAK = new Map();
+        cache = objCreate(null);
         TOKENS = new Map();
-        deadIn.cache = deadIn.weak = deadIn.tokens = 0;
+        deadIn.tokens = 0;
         var root = N.root(gen, 'document');
         Object.defineProperty(doc, SLOT, { value: slotRecord(root), configurable: true });
-        if (typeof root === 'number') cache.set(root, doc);
+        if (typeof root === 'number') cache[root] = doc;
     };
     __rk.domReset(0);
 })(globalThis);
