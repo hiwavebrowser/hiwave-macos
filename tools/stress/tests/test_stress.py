@@ -589,11 +589,15 @@ def test_a_raised_budget_run_says_so_and_records_it(monkeypatch, tmp_path, capsy
     assert "TURN BUDGET RAISED" not in cap.err + cap.out, cap
 
 
-def test_motionmark_is_given_the_frames_flag_and_the_other_suites_are_not():
-    # MotionMark's runner loads each test in an iframe and waits for its load event; the engine makes
-    # no request for a frame unless HIWAVE_NESTED_CONTEXTS=1, so without it the suite never starts.
-    assert run.suite_env("motionmark", {}) == {"HIWAVE_NESTED_CONTEXTS": "1"}
-    for other in ("speedometer", "jetstream", "control"):
+def test_the_suites_that_run_in_frames_are_given_the_frames_flag_and_the_others_are_not():
+    # MotionMark's and Speedometer's runners load each test in an iframe and wait for its load event;
+    # the engine makes no request for a frame unless HIWAVE_NESTED_CONTEXTS=1, so without it neither
+    # suite starts. Speedometer (HEADLESS-SPEEDO-LINUX, 2026-11-30): on legion5, without the flag, a
+    # headless run reported client-ready and then idled to its timeout every time; with it, TodoMVC-ES5
+    # scored. The batch gate passed the flag itself, which is why the Mac never saw it.
+    for framed in ("motionmark", "speedometer"):
+        assert run.suite_env(framed, {}) == {"HIWAVE_NESTED_CONTEXTS": "1"}, framed
+    for other in ("jetstream", "control"):
         assert run.suite_env(other, {}) == {}, other
     # The caller's --env is applied over the suite's (a run that looks at the suite without frames) ...
     assert run.suite_env("motionmark", {"HIWAVE_NESTED_CONTEXTS": "0", "KEEP": "me"}) == \
@@ -635,11 +639,18 @@ def test_a_motionmark_run_starts_the_engine_with_the_frames_flag_and_records_it(
     assert code == 0 and rec["status"] == "ok", outcome(code, rec)
     assert rec["engine_flags"]["HIWAVE_NESTED_CONTEXTS"] == "1", rec["engine_flags"]
     assert engine_saw(tmp_path / "mm") == ["fake engine sees nested=1"]
-    # another suite: not set, and the record says so by not listing it.
+    # speedometer (its runner frames every workload too, HEADLESS-SPEEDO-LINUX): on as well. The suites
+    # that are not framed get nothing (suite_env's test above).
     code, rec = run_with_fake_engine(monkeypatch, tmp_path / "sp", FLAG_ECHO, more_argv=("--keep",))
     assert code == 0 and rec["status"] == "ok", outcome(code, rec)
+    assert rec["engine_flags"]["HIWAVE_NESTED_CONTEXTS"] == "1" and rec["engine_flags"]["HIWAVE_RUSTKIT_CHROME"] == "1", rec
+    assert engine_saw(tmp_path / "sp") == ["fake engine sees nested=1"]
+    # a suite that is not framed (jetstream): not set, and the record says so by not listing it
+    # (Prometheus's #1548 nit: the end-to-end test keeps a run without the flag).
+    code, rec = run_with_fake_engine(monkeypatch, tmp_path / "js", FLAG_ECHO, suite_name="jetstream", more_argv=("--keep",))
+    assert code == 0 and rec["status"] == "ok", outcome(code, rec)
     assert "HIWAVE_NESTED_CONTEXTS" not in rec["engine_flags"] and rec["engine_flags"]["HIWAVE_RUSTKIT_CHROME"] == "1", rec
-    assert engine_saw(tmp_path / "sp") == ["fake engine sees nested=unset"]
+    assert engine_saw(tmp_path / "js") == ["fake engine sees nested=unset"]
     # motionmark with the flag switched off by the caller: off, and recorded as off.
     code, rec = run_with_fake_engine(monkeypatch, tmp_path / "off", FLAG_ECHO, suite_name="motionmark",
                                      more_argv=("--keep", "--env", "HIWAVE_NESTED_CONTEXTS=0"))
