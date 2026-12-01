@@ -3817,6 +3817,23 @@ mod tests {
         let attribution = interrupt_attribution();
         assert!(attribution.contains(&line), "{attribution}");
     }
+
+    /// The interrupt hook has no context, so the sample is the thread's: the last check of any
+    /// runtime on this thread. Holding it in each VM (RECURSION-SAMPLE) must keep that.
+    #[test]
+    fn the_recursion_log_is_the_last_check_on_the_thread_whichever_runtime_made_it() {
+        let mut first = JsRuntime::new().unwrap();
+        first.context.runtime_limits_mut().set_recursion_limit(3000);
+        let mut second = JsRuntime::new().unwrap();
+        second.context.runtime_limits_mut().set_recursion_limit(4000);
+        let recurse = "function f(n) { return n <= 0 ? 0 : f(n - 1); } f(5)";
+        first.evaluate_script(recurse).unwrap();
+        assert!(recursion_depth_log().contains("recursion_limit=3000"), "{}", recursion_depth_log());
+        second.evaluate_script(recurse).unwrap();
+        assert!(recursion_depth_log().contains("recursion_limit=4000"), "{}", recursion_depth_log());
+        first.evaluate_script(recurse).unwrap();
+        assert!(recursion_depth_log().contains("recursion_limit=3000"), "{}", recursion_depth_log());
+    }
 }
 
 #[cfg(all(test, feature = "boa"))]
