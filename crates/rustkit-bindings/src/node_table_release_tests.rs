@@ -104,3 +104,85 @@ fn a_connected_elements_expando_survives_a_collection() {
     turn_end_and_collect(&b);
     assert_eq!(text(&b, "String(document.getElementById('l').note)"), "n");
 }
+
+/// Talos, #1561 (1): a node something in Rust holds (here a template's content, owned by the
+/// template element) keeps its wrapper, so its expandos and listeners survive a collection, as
+/// Chrome keeps a wrapper while its node is reachable from anything.
+#[test]
+fn a_node_rust_holds_keeps_its_wrappers_expandos_and_listeners() {
+    let (b, _doc) = page();
+    b.evaluate(
+        "var l = document.getElementById('l'); l.innerHTML = '<template id=t><p><button>b</button></p></template>';\
+         var btn = document.getElementById('t').content.firstChild.firstChild; window.hits = 0;\
+         btn.addEventListener('click', function () { hits++; }); btn.note = 'kept'; btn = null; 1",
+    )
+    .unwrap();
+    turn_end_and_collect(&b);
+    turn_end_and_collect(&b);
+    assert_eq!(
+        text(&b, "var b2 = document.getElementById('t').content.firstChild.firstChild; b2.click(); hits + '|' + b2.note"),
+        "1|kept"
+    );
+}
+
+/// Talos, #1561 (2): a listener whose closure holds its own element, on a removed subtree that
+/// nothing else holds, is a cycle wholly in JS: it is collected with the subtree.
+#[test]
+fn a_removed_subtree_whose_listener_holds_it_is_freed() {
+    let (b, doc) = page();
+    let start = doc.live_node_count();
+    b.evaluate(
+        "var l = document.getElementById('l'); l.innerHTML = '<li><button>x</button></li><li>y</li>';\
+         var btn = l.querySelector('button'); btn.addEventListener('click', function () { btn.textContent = 'z'; });\
+         btn = null; l.innerHTML = ''; 1",
+    )
+    .unwrap();
+    turn_end_and_collect(&b);
+    turn_end_and_collect(&b);
+    assert!(doc.live_node_count() <= start + 2, "{} nodes left (started with {start})", doc.live_node_count());
+}
+
+/// Talos, #1561 (3): a subtree moved from one detached tree into another, and from a detached
+/// tree into the document, keeps its listeners and expandos on both sides of a collection.
+#[test]
+fn subtrees_moved_between_detached_trees_and_into_the_document_keep_their_state() {
+    let (b, _doc) = page();
+    b.evaluate(
+        "window.hits = 0; var a = document.createElement('div'), c = document.createElement('div');\
+         a.innerHTML = '<p><i>1</i></p><p><i>2</i></p>';\
+         var i1 = a.firstChild.firstChild; i1.mark = 'one'; i1.addEventListener('click', function () { hits++; });\
+         var i2 = a.lastChild.firstChild; i2.mark = 'two'; i2.addEventListener('click', function () { hits += 10; });\
+         i1 = null; i2 = null; window.keepA = a; window.keepC = c; 1",
+    )
+    .unwrap();
+    turn_end_and_collect(&b);
+    // Move the first <p> from a's tree into c's (both detached), and drop the hold on a.
+    b.evaluate("keepC.appendChild(keepA.firstChild); window.keepA = null; 1").unwrap();
+    turn_end_and_collect(&b);
+    turn_end_and_collect(&b);
+    // Move c's tree into the document.
+    b.evaluate("document.body.appendChild(keepC); window.keepC = null; 1").unwrap();
+    turn_end_and_collect(&b);
+    turn_end_and_collect(&b);
+    assert_eq!(
+        text(&b, "var i = document.body.lastChild.firstChild.firstChild; i.click(); hits + '|' + i.mark"),
+        "1|one"
+    );
+}
+
+/// Atlas, #1561 (1): a freed node's id is never given to another node, so a stale id held
+/// anywhere names nothing rather than someone else.
+#[test]
+fn a_freed_nodes_id_is_never_reused() {
+    let (b, doc) = page();
+    b.evaluate("var l = document.getElementById('l'); l.innerHTML = '<li>a</li><li>b</li>'; 1").unwrap();
+    let before: Vec<usize> = (0..200).filter(|i| doc.get_node(rustkit_dom::NodeId::new(*i)).is_some()).collect();
+    let highest = *before.iter().max().unwrap();
+    b.evaluate("document.getElementById('l').innerHTML = ''; 1").unwrap();
+    turn_end_and_collect(&b);
+    b.evaluate("var l = document.getElementById('l'); l.innerHTML = '<li>c</li><li>d</li>'; l.appendChild(document.createElement('b')); 1").unwrap();
+    let after: Vec<usize> = (0..400).filter(|i| doc.get_node(rustkit_dom::NodeId::new(*i)).is_some()).collect();
+    for id in after.iter().filter(|id| !before.contains(id)) {
+        assert!(*id > highest, "id {id} was given out again (the highest before was {highest})");
+    }
+}

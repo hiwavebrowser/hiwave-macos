@@ -47,4 +47,30 @@ page = await fresh();
 await page.evaluate(() => { document.getElementById('l').note = 'n'; });
 await page.evaluate(() => { gc(); gc(); });
 console.log('connected ' + await page.evaluate(() => String(document.getElementById('l').note)));
+page = await fresh();
+await page.evaluate(() => {
+  var l = document.getElementById('l'); l.innerHTML = '<template id=t><p><button>b</button></p></template>';
+  var btn = document.getElementById('t').content.firstChild.firstChild; window.hits = 0;
+  btn.addEventListener('click', function () { hits++; }); btn.note = 'kept'; btn = null;
+});
+await page.evaluate(() => { gc(); gc(); });
+console.log('template ' + await page.evaluate(() => {
+  var b2 = document.getElementById('t').content.firstChild.firstChild; b2.click(); return hits + '|' + b2.note;
+}));
+page = await fresh();
+await page.evaluate(() => {
+  window.hits = 0; var a = document.createElement('div'), c = document.createElement('div');
+  a.innerHTML = '<p><i>1</i></p><p><i>2</i></p>';
+  var i1 = a.firstChild.firstChild; i1.mark = 'one'; i1.addEventListener('click', function () { hits++; });
+  var i2 = a.lastChild.firstChild; i2.mark = 'two'; i2.addEventListener('click', function () { hits += 10; });
+  i1 = null; i2 = null; window.keepA = a; window.keepC = c;
+});
+await page.evaluate(() => { gc(); gc(); });
+await page.evaluate(() => { keepC.appendChild(keepA.firstChild); window.keepA = null; });
+await page.evaluate(() => { gc(); gc(); });
+await page.evaluate(() => { document.body.appendChild(keepC); window.keepC = null; });
+await page.evaluate(() => { gc(); gc(); });
+console.log('moved ' + await page.evaluate(() => {
+  var i = document.body.lastChild.firstChild.firstChild; i.click(); return hits + '|' + i.mark;
+}));
 await browser.close();
