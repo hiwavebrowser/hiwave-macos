@@ -56,7 +56,14 @@ impl Finalize for NativeHandle {
 pub fn release_collected() -> usize {
     let released = RELEASED.with(|q| std::mem::take(&mut *q.borrow_mut()));
     let n = released.len();
+    let t = std::time::Instant::now();
     drop(released);
+    if n > 0 && std::env::var_os("HIWAVE_GCX").is_some() {
+        let us = t.elapsed().as_micros();
+        if us >= 200 {
+            eprintln!("RELX n={n} us={us}");
+        }
+    }
     n
 }
 
