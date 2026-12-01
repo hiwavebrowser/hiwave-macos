@@ -2259,6 +2259,9 @@ pub(crate) fn install(
         "__rustkit_dom_handle",
         2,
         Box::new(move |args| {
+            if rustkit_dom::nt_diag::flags().nohandle {
+                return None;
+            }
             let host = h.borrow();
             let node = host.node(args)?;
             let document = host.document.as_ref()?;

@@ -238,6 +238,7 @@ pub mod nt_diag {
         pub nonursery: bool,
         pub strong: bool,
         pub inpage: bool,
+        pub nohandle: bool,
         pub stats: bool,
     }
 
@@ -250,11 +251,12 @@ pub mod nt_diag {
                 nonursery: on("HIWAVE_NT_NONURSERY"),
                 strong: on("HIWAVE_NT_STRONG"),
                 inpage: on("HIWAVE_NT_INPAGE"),
+                nohandle: on("HIWAVE_NT_NOHANDLE"),
                 stats: on("HIWAVE_NT_STATS"),
             };
             eprintln!(
-                "NTSTAT flags nosweep={} nonursery={} strong={} inpage={} stats={}",
-                f.nosweep, f.nonursery, f.strong, f.inpage, f.stats
+                "NTSTAT flags nosweep={} nonursery={} strong={} inpage={} nohandle={} stats={}",
+                f.nosweep, f.nonursery, f.strong, f.inpage, f.nohandle, f.stats
             );
             f
         })
