@@ -460,6 +460,8 @@ mod mem_leak_probe_tests;
 #[cfg(test)]
 mod frame_parent_repaint_tests;
 #[cfg(all(test, feature = "headless"))]
+mod frame_hold_probe_tests;
+#[cfg(all(test, feature = "headless"))]
 mod frame_release_tests;
 #[cfg(test)]
 mod frames_sync_blank_tests;
