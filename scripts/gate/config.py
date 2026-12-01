@@ -110,6 +110,7 @@ class Batch:
     # headless + r1 suites ("" = off), the exchange clone it is read from, how long to wait for it,
     # and the most Mac-only tests a trusted Linux list leaves.
     linux_seat: str = ""
+    linux_announce: bool = False   # after the merges: push batch/<N> and request the verdict (scripts/gate/announce.py)
     linux_exchange: str = "~/.null/exchange"
     linux_wait_s: int = 3600
     linux_mac_only_max: int = 100
@@ -188,6 +189,8 @@ def parse(text: str, path: Path | None = None) -> Batch:
     for k in ("ab_flakes", "ab_skip", "stages_skip"):
         if k in d:
             setattr(b, k, list(d[k]))
+    if "linux_announce" in d:
+        b.linux_announce = bool(d["linux_announce"])
     for k in ("linux_seat", "linux_exchange"):
         if k in d:
             setattr(b, k, str(d[k]))

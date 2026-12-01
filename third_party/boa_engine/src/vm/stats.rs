@@ -40,6 +40,23 @@ pub(crate) fn count_ic_list_lookup() {
     }
 }
 
+/// HIWAVE PATCH (ic-mono-epoch): how many times a monomorphic hit checked its shape's weak reference
+/// (counters on). With the GC epoch a hit checks it only after a collection. Tests.
+static IC_MONO_WEAK_CHECKS: AtomicU64 = AtomicU64::new(0);
+
+#[inline]
+pub(crate) fn count_ic_mono_weak_check() {
+    if enabled() {
+        IC_MONO_WEAK_CHECKS.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Monomorphic hits that checked their shape's weak reference so far in this process. Tests.
+#[must_use]
+pub fn ic_mono_weak_checks() -> u64 {
+    IC_MONO_WEAK_CHECKS.load(Ordering::Relaxed)
+}
+
 /// Inline-cache lookups that walked an entry list so far in this process (counters on). Tests.
 #[must_use]
 pub fn ic_list_lookups() -> u64 {
