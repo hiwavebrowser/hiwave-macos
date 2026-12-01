@@ -994,6 +994,12 @@ impl Document {
         result
     }
 
+    /// How many nodes of this document are alive: in its tree, or held by
+    /// script or the engine (DOM-NODE-TABLE; a test's count).
+    pub fn live_node_count(&self) -> usize {
+        self.nodes.borrow().len()
+    }
+
     /// Get node by ID.
     pub fn get_node(&self, id: NodeId) -> Option<Rc<Node>> {
         self.nodes.borrow().get(&id).cloned()
