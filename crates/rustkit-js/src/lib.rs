@@ -248,7 +248,7 @@ pub fn vm_stats_ic_list_lookups() -> u64 {
     0
 }
 
-/// HIWAVE PATCH (regex-exec-result): on this thread, `(allocations, one-at-a-time property
+/// HIWAVE PATCH (regex-exec-result): in this process, `(allocations, one-at-a-time property
 /// definitions)` that `RegExp.prototype.exec` made building its result objects. Tests.
 #[cfg(feature = "boa")]
 #[doc(hidden)]

@@ -20,9 +20,10 @@ Observably the same: A is a fresh, extensible array whose own properties (elemen
 attributes, an unmatched capture is an own property holding undefined, and no setter on
 `Array.prototype` runs (CreateDataProperty does not call setters either).
 
-`src/vm/stats.rs`, `rustkit-js` `regexp_exec_result_counts()`: a thread-local count of the
+`src/vm/stats.rs`, `rustkit-js` `regexp_exec_result_counts()`: a process-wide count of the
 objects exec allocates for its results and the properties it defines on them one at a time, the
-pin's counter.
+pin's counter: relaxed atomic adds like `REGEXP_COMPILES`, no thread-local (a thread-local access
+is a call on macOS; R1 nit on #1550). The pin's file holds one test, so nothing else counts meanwhile.
 
 **Pin.** `crates/rustkit-js/tests/regex_exec_result.rs`: 1000 plain execs make at most 1000
 allocations and no one-at-a-time defines (3000 and 8000 before); with `d` and a named group no

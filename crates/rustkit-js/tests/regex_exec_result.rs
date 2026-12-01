@@ -6,8 +6,9 @@
 //! `exec` calls on the Mac put ~80% of the time in that construction and ~10% in the matcher
 //! (`docs/diagnostics/2026-11-30/regex_exec_profile.md`).
 //!
-//! `rustkit_js::regexp_exec_result_counts()` counts, on this thread, the objects exec allocated for
-//! its results and the properties it defined one at a time. The semantics are pinned against
+//! `rustkit_js::regexp_exec_result_counts()` counts, in this process, the objects exec allocated for
+//! its results and the properties it defined one at a time; the count is process-wide, so this file
+//! holds one test (nothing else runs an exec while it counts). The semantics are pinned against
 //! Chrome for Testing 148.0.7778.216 (`tools/parity_oracle/regex_exec_result_cases.json`,
 //! `js_cases_log.mjs --write`): the result's keys in order, descriptors, prototype, undefined
 //! captures, named groups, `d` indices, `lastIndex` with `g`/`y`, independence of results, no
@@ -33,7 +34,7 @@ fn counted(rt: &mut JsRuntime, js: &str, want: &str) -> (u64, u64) {
 }
 
 #[test]
-fn an_exec_result_is_one_allocation_with_no_property_definitions() {
+fn an_exec_result_is_one_allocation_with_no_property_definitions_and_matches_chrome() {
     let mut rt = JsRuntime::new().unwrap();
     let mut wrong = Vec::new();
     // 1000 successful execs of a two-capture regex, no `d` flag, no named groups.
@@ -55,15 +56,10 @@ fn an_exec_result_is_one_allocation_with_no_property_definitions() {
     if defines > 0 {
         wrong.push(format!("d flag: {defines} one-at-a-time defines for 1000 execs (want 0; {allocs} allocations)"));
     }
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-}
 
-#[test]
-fn exec_results_match_chrome() {
-    let mut rt = JsRuntime::new().unwrap();
+    // The semantics, against Chrome.
     let data: serde_json::Value =
         serde_json::from_str(include_str!("../../../tools/parity_oracle/regex_exec_result_cases.json")).expect("cases");
-    let mut wrong = Vec::new();
     for c in data["cases"].as_array().expect("cases") {
         let chrome = c["chrome"].as_str().expect("run js_cases_log.mjs --write");
         let got = run(&mut rt, c["js"].as_str().unwrap());
