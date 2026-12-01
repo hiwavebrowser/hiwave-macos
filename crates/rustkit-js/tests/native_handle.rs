@@ -72,3 +72,17 @@ fn dropping_the_runtime_releases_every_value() {
     handle::release_collected();
     assert!(made.borrow().iter().all(|w| w.strong_count() == 0));
 }
+
+/// A handle function is a host function: past the script budget it is refused before it runs,
+/// with an error script cannot catch (as `register_host_function`'s are; `refuse_past_deadline`).
+#[test]
+fn a_handle_function_is_refused_past_the_script_budget() {
+    let (mut rt, made) = runtime_with_handles();
+    rt.set_execution_deadline(Some(std::time::Instant::now() - std::time::Duration::from_millis(1)));
+    let result = rt.evaluate_script("try { __handle('late'); 'ran' } catch (e) { 'caught' }");
+    assert!(result.is_err(), "the call past the budget was not refused: {result:?}");
+    assert!(made.borrow().is_empty(), "the handle function ran past the budget");
+    rt.set_execution_deadline(None);
+    rt.evaluate_script("__handle('after'); 1").unwrap();
+    assert_eq!(made.borrow().len(), 1);
+}

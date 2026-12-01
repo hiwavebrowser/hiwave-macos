@@ -2300,9 +2300,12 @@ impl JsRuntime {
         {
             use boa_engine::{JsString, NativeFunction};
             // SAFETY: the closure captures only `function`, which sees and returns no GC-managed
-            // data (the crate's own `JsValue` in, a Rust value out).
+            // data (the crate's own `JsValue` in, a Rust value out), and the deadline.
+            let deadline = self.deadline.clone();
             let native = unsafe {
-                NativeFunction::from_closure(move |_this, args, _context| {
+                NativeFunction::from_closure(move |_this, args, context| {
+                    // Refused past the script budget, as every host function is.
+                    refuse_past_deadline(&deadline, context)?;
                     let args: Vec<JsValue> = args.iter().map(from_boa_value).collect();
                     Ok(match function(&args) {
                         Some(payload) => boa_engine::JsObject::from_proto_and_data(
@@ -2358,31 +2361,7 @@ impl JsRuntime {
             let deadline = self.deadline.clone();
             let native = unsafe {
                 NativeFunction::from_closure(move |_this, args, context| {
-                    // No deadline (the default): the clock is not read. A
-                    // `finally` the stop is running is answered: it was
-                    // entered past the deadline, and has a grace of its own.
-                    let passed = deadline.at.get().and_then(|at| {
-                        let now = std::time::Instant::now();
-                        (now >= at).then(|| now - at)
-                    });
-                    let passed = passed.filter(|_| !context.stop_finally_running());
-                    if let Some(late) = passed {
-                        // Logged here, at the first refusal, and not only
-                        // by whoever started the script: if the stack then
-                        // takes long to unwind, the log still says when.
-                        if !deadline.hit.replace(true) {
-                            deadline.late.set(Some(late));
-                            note_deadline_trip();
-                            tracing::warn!(
-                                late_ms = late.as_millis() as u64,
-                                "Script budget spent: host calls are refused until the script has unwound"
-                            );
-                        }
-                        // Boa's runtime-limit errors are the ones script
-                        // cannot catch, and it has none for time; `hit`
-                        // says which limit this was.
-                        return Err(boa_engine::error::RuntimeLimitError::LoopIteration.into());
-                    }
+                    refuse_past_deadline(&deadline, context)?;
                     // SCRIPT-SPLIT: timed from here (conversions included) when on.
                     let mut call = host_calls::enter(slot);
                     let args: Vec<JsValue> = args.iter().map(from_boa_value).collect();
@@ -2561,6 +2540,35 @@ impl JsRuntime {
 }
 
 #[cfg(feature = "boa")]
+/// A host call past the script budget is refused with an error script cannot catch, until the
+/// script has unwound (every host function and handle function runs this first). No deadline
+/// (the default): the clock is not read. A `finally` the stop is running is answered: it was
+/// entered past the deadline, and has a grace of its own.
+#[cfg(feature = "boa")]
+fn refuse_past_deadline(deadline: &ExecutionDeadline, context: &boa_engine::Context) -> boa_engine::JsResult<()> {
+    let passed = deadline.at.get().and_then(|at| {
+        let now = std::time::Instant::now();
+        (now >= at).then(|| now - at)
+    });
+    let passed = passed.filter(|_| !context.stop_finally_running());
+    if let Some(late) = passed {
+        // Logged here, at the first refusal, and not only by whoever started the script: if
+        // the stack then takes long to unwind, the log still says when.
+        if !deadline.hit.replace(true) {
+            deadline.late.set(Some(late));
+            note_deadline_trip();
+            tracing::warn!(
+                late_ms = late.as_millis() as u64,
+                "Script budget spent: host calls are refused until the script has unwound"
+            );
+        }
+        // Boa's runtime-limit errors are the ones script cannot catch, and it has none for
+        // time; `hit` says which limit this was.
+        return Err(boa_engine::error::RuntimeLimitError::LoopIteration.into());
+    }
+    Ok(())
+}
+
 fn to_boa_value(value: JsValue) -> boa_engine::JsValue {
     use boa_engine::{JsString, JsValue as BoaValue};
 
