@@ -5289,6 +5289,7 @@ dependencies = [
 name = "rustkit-bindings"
 version = "0.1.0"
 dependencies = [
+ "boa_gc",
  "num_cpus",
  "rustkit-canvas",
  "rustkit-common",
