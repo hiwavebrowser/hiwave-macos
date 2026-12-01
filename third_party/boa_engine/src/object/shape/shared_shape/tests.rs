@@ -58,9 +58,59 @@ fn test_prune_property_on_counter_limit() {
     );
 }
 
-// HIWAVE PATCH (proto-transition-weak): upstream's
-// `test_prune_prototype_on_counter_limit` counted entries of the strongly
-// keyed map; the map is now an ephemeron table, so these test what it is for.
+#[test]
+fn test_prune_prototype_on_counter_limit() {
+    let shape = SharedShape::root();
+
+    assert_eq!(
+        shape.forward_transitions().prototype_transitions_count(),
+        (0, 0)
+    );
+
+    for i in 0..255 {
+        assert_eq!(
+            shape.forward_transitions().prototype_transitions_count(),
+            (i, i as u8)
+        );
+
+        shape.change_prototype_transition(Some(JsObject::with_null_proto()));
+    }
+
+    boa_gc::force_collect();
+
+    assert_eq!(
+        shape.forward_transitions().prototype_transitions_count(),
+        (255, 255)
+    );
+
+    {
+        shape.change_prototype_transition(Some(JsObject::with_null_proto()));
+    }
+
+    assert_eq!(
+        shape.forward_transitions().prototype_transitions_count(),
+        (1, 0)
+    );
+
+    {
+        shape.change_prototype_transition(Some(JsObject::with_null_proto()));
+    }
+
+    assert_eq!(
+        shape.forward_transitions().prototype_transitions_count(),
+        (2, 1)
+    );
+
+    boa_gc::force_collect();
+
+    assert_eq!(
+        shape.forward_transitions().prototype_transitions_count(),
+        (2, 1)
+    );
+}
+
+// HIWAVE PATCH (proto-transition-weak): a prototype transition is reused
+// while its prototype lives, and does not keep its prototype alive.
 
 #[test]
 fn test_prototype_transition_is_reused_while_its_prototype_lives() {

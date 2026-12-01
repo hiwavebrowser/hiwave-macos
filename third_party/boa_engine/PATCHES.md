@@ -1582,15 +1582,26 @@ was never freed: Speedometer kept all 20 workload frames, about 1.2 GB an iterat
 every 256 inserts) could not help, because the key keeps the shape's prototype alive, and with it
 the shape.
 
-**Change.** The prototype transitions are a `PrototypeTransitions`. The `null` prototype has its
-own slot, and an object prototype is the key of a `boa_gc::WeakMap`: the ephemeron table a
-JavaScript `WeakMap` uses. The entry keeps neither the prototype nor the shape alive, and an
-entry whose prototype was collected goes with the sweep. A lookup whose shape was collected
-misses, and the insert after it replaces the entry, so the prune call in
-`change_prototype_transition` is gone. Property transitions are unchanged. Marked
-`HIWAVE PATCH (proto-transition-weak)`. Upstream's `test_prune_prototype_on_counter_limit`
-counted the old table's entries; it is replaced by two tests: a transition is reused while its
-prototype lives, and a transition does not keep its prototype alive.
+**Change.** The prototype-transition table is keyed by the prototype's address (`prototype_key`,
+0 for `null`), not by the prototype itself. An address holds nothing. The weak shape makes it
+safe: a live shape holds its prototype, so its address cannot have been reused, and
+`change_prototype_transition` checks that the shape's prototype is the object asked for before
+reusing it. A collected shape's entry is a miss, and upstream's prune (every 256 inserts) now
+removes it, because nothing keeps the shape alive any more. Property transitions are unchanged.
+Marked `HIWAVE PATCH (proto-transition-weak)`. Two tests are added beside upstream's: a
+transition is reused while its prototype lives, and a transition does not keep its prototype
+alive.
+
+A first version keyed the table with an ephemeron table (`boa_gc::WeakMap`). It cost +3.4%
+`Object.create`, +2.1% class instances and +11% for a new prototype each time
+(`jsbench`, Windows). Keyed by address, it measured, with develop as the baseline:
+
+| micro | change |
+|---|---|
+| `Object.create` | +0.7% |
+| `setPrototypeOf` | +1.7% |
+| class instances | +1.6% (the runs overlap) |
+| a new prototype each time | -0.4% |
 
 Pins:
 - `crates/rustkit-js/tests/realm_release.rs`: a dropped realm, empty or after its script ran, is

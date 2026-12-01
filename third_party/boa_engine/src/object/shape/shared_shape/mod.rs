@@ -188,11 +188,16 @@ impl SharedShape {
     /// Create a [`SharedShape`] change prototype transition.
     pub(crate) fn change_prototype_transition(&self, prototype: JsPrototype) -> Self {
         if let Some(shape) = self.forward_transitions().get_prototype(&prototype) {
-            if let Some(inner) = shape.upgrade() {
+            // HIWAVE PATCH (proto-transition-weak): the table is keyed by
+            // the prototype's address; a live shape's prototype is alive, so
+            // a match here is the same object.
+            if let Some(inner) = shape.upgrade()
+                && inner.prototype == prototype
+            {
                 return Self { inner };
             }
-            // HIWAVE PATCH (proto-transition-weak): no prune; a collected
-            // shape's entry is replaced by the insert below.
+
+            self.forward_transitions().prune_prototype_transitions();
         }
         let new_inner_shape = Inner {
             forward_transitions: ForwardTransition::default(),
@@ -206,7 +211,7 @@ impl SharedShape {
         let new_shape = Self::new(new_inner_shape);
 
         self.forward_transitions()
-            .insert_prototype(prototype, &new_shape.inner);
+            .insert_prototype(&prototype, &new_shape.inner);
 
         new_shape
     }
