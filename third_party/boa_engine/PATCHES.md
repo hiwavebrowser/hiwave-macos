@@ -29,6 +29,7 @@ on a stale index or a `## Patch` section here.
 - [class-source-text](patches/class-source-text.md): a class constructor's `toString()` is the class's source text (`class-source-text`)
 - [cyclic-to-primitive](patches/cyclic-to-primitive.md): cyclic ToPrimitive and Array join (cyclic to-primitive)
 - [error-detail](patches/error-detail.md): code blocks carry their script's error-detail flag (`error-detail`)
+- [eval-function-locals](patches/eval-function-locals.md): a function in eval code keeps its own locals in registers (`eval-function-locals`)
 - [eval-order](patches/eval-order.md): a left operand is read before the right one can assign (`eval-order`)
 - [eval-var-per-call](patches/eval-var-per-call.md): a var declared by one call's direct eval belongs to that call (`eval-var-per-call`)
 - [global-lexical-scope-across-scripts](patches/global-lexical-scope-across-scripts.md): global lexical scope across scripts
