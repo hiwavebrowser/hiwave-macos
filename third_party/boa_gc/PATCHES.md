@@ -2,7 +2,8 @@
 
 Source: crates.io `boa_gc` 0.22.0 (upstream `boa-dev/boa`, `core/gc`), the version `Cargo.lock`
 pins and the vendored Boa depends on. The first commit that added this directory is the crate
-exactly as published (it is byte-identical to the registry's `boa_gc-0.22.0`); every change since is
+exactly as published (byte-identical to the registry's `boa_gc-0.22.0`, plus cargo's `.cargo-ok`
+extraction marker, since removed); every change since is
 marked `HIWAVE PATCH (...)` and described here. Wired in through `[patch.crates-io]` in the
 workspace `Cargo.toml` and excluded from the workspace, like the vendored Boa. Licence as upstream
 (Unlicense OR MIT, see `Cargo.toml`).

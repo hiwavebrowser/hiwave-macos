@@ -3,7 +3,9 @@
 //! weak's box), which on the Mac cost the whole gain of the one-compare check (batch 152). With the
 //! GC epoch (vendored boa_gc, `gc-epoch`), a hit is the address compare plus an epoch compare; the
 //! weak is checked once after each collection. The count is the vm-stats weak-check counter, on
-//! for this process (one test in this file: the counters are per process). Runs in rustkit-js's
+//! for this process (one test in this file: the counters are per process). Keep it the only test
+//! in this binary: the GC epoch is process-wide, so a collection on another test's thread would add
+//! weak checks and break the `<= 3` bounds (Prometheus, #1559 nit 3). Runs in rustkit-js's
 //! integration tests.
 
 use rustkit_js::{JsRuntime, JsValue};
