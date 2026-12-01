@@ -15,6 +15,11 @@
    "name": "many_deletes_then_order",
    "js": "(function(){ var m = new Map(); for (var i = 0; i < 100; i++) m.set(i, i); for (var i = 0; i < 100; i += 3) m.delete(i); m.set(0, 'z'); var k = [...m.keys()]; return k.length + ':' + k.slice(0, 5).join(',') + ':' + k[k.length - 1]; })()",
    "chrome": "67:1,2,4,5,7:0"
+  },
+  {
+   "name": "order_across_compaction",
+   "js": "(function(){ var m = new Map(); var s = new Set(); for (var i = 0; i < 100; i++) { m.set(i, i); s.add(i); } for (var i = 0; i < 100; i += 2) { m.delete(i); s.delete(i); } m.set(0, 'z'); s.add(0); for (var i = 1; i < 40; i += 2) { m.delete(i); s.delete(i); } m.set(1, 'y'); s.add(1); var mk = [...m.keys()], sk = [...s]; return mk.length + ':' + mk.slice(0, 4).join(',') + ':' + mk.slice(-2).join(',') + '|' + sk.length + ':' + sk.slice(0, 4).join(',') + ':' + sk.slice(-2).join(',') + '|' + m.get(0) + m.get(1); })()",
+   "chrome": "32:41,43,45,47:0,1|32:41,43,45,47:0,1|zy"
   }
  ],
  "chrome_version": "148.0.7778.216"
