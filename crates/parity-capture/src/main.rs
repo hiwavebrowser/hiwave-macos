@@ -944,10 +944,30 @@ unsafe impl std::alloc::GlobalAlloc for CountingAlloc {
         unsafe { std::alloc::System.realloc(p, l, n) }
     }
 }
+#[cfg(not(feature = "dhat-heap"))]
 #[global_allocator]
 static GLOBAL: CountingAlloc = CountingAlloc;
+#[cfg(feature = "dhat-heap")]
+#[global_allocator]
+static GLOBAL: dhat::Alloc = dhat::Alloc;
+#[cfg(feature = "dhat-heap")]
+static DHAT_PROFILER: std::sync::Mutex<Option<dhat::Profiler>> = std::sync::Mutex::new(None);
 
 fn main() {
+    // MEM-SPEEDO: the profile is written when the profiler drops: at DHAT_STOP_MS, or at a normal exit.
+    #[cfg(feature = "dhat-heap")]
+    {
+        let profiler = dhat::Profiler::builder().file_name(std::env::var("DHAT_OUT").unwrap_or_else(|_| "dhat-heap.json".into())).trim_backtraces(Some(24)).build();
+        *DHAT_PROFILER.lock().unwrap() = Some(profiler);
+        if let Some(ms) = std::env::var("DHAT_STOP_MS").ok().and_then(|v| v.parse::<u64>().ok()) {
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+                let p = DHAT_PROFILER.lock().unwrap().take();
+                drop(p);
+                eprintln!("memdiag dhat profile written");
+            });
+        }
+    }
     let args = Args::parse();
     if std::env::var_os("HIWAVE_MEM_DIAG").is_some() {
         std::thread::spawn(|| loop {
@@ -1039,6 +1059,8 @@ fn main() {
 
     // Output JSON result
     println!("{}", serde_json::to_string(&result).unwrap());
+    #[cfg(feature = "dhat-heap")]
+    drop(DHAT_PROFILER.lock().unwrap().take());
 
     // Exit with appropriate code
     if result.status == "ok" {

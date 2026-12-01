@@ -174,6 +174,8 @@ mod web_named_access_tests;
 #[cfg(test)]
 mod child_realm_tests;
 #[cfg(test)]
+mod mem_node_table_probe_tests;
+#[cfg(test)]
 mod mem_realm_probe_tests;
 #[cfg(test)]
 mod child_realm_hardening_tests;

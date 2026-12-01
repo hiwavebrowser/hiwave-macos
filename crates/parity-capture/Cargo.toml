@@ -25,8 +25,11 @@ png = "0.17"
 base64 = "0.22"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# MEM-SPEEDO local diagnostic: a heap profile by allocation site (feature dhat-heap).
+dhat = { version = "0.3", optional = true }
 
 [features]
 # FLIGHT-RECORDER compiled in by default; it records only with HIWAVE_FLIGHT_RECORDER=1.
 default = ["flight-recorder"]
 flight-recorder = ["rustkit-engine/flight-recorder"]
+dhat-heap = ["dep:dhat"]
