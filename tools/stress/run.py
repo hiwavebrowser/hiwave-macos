@@ -125,6 +125,45 @@ def runner_url(base, suite, args):
     return base + "/index.html" + q
 
 
+# JetStream with tests left out (`--skip`, e.g. WSL, which runs first and stops at the live turn's 30 s
+# script limit, so nothing after it is measured). The driver (JetStreamDriver.js) reads a global
+# `testList` before its default list and takes group names in it; this getter, added to the runner page
+# ahead of the driver, gives it the default list (its groups, in its order, under its own `runX`
+# switches, which it declares before it reads `testList`) less the skipped tests or groups. The suite
+# on disk is not edited.
+JETSTREAM_SKIP_JS = """(function (skip) {
+  var groups = ["ARES", "CDJS", "CodeLoad", "Octane", "RexBench", "SeaMonster", "Simple", "SunSpider",
+                "Wasm", "WorkerTests", "WSL", "WTB"];
+  function on() {
+    return {ARES: runARES, CDJS: runCDJS, CodeLoad: runCodeLoad, Octane: runOctane, RexBench: runRexBench,
+            SeaMonster: runSeaMonster, Simple: runSimple, SunSpider: runSunSpider, Wasm: runWasm,
+            WorkerTests: runWorkerTests, WSL: runWSL, WTB: runWTB};
+  }
+  Object.defineProperty(window, "testList", {configurable: true, get: function () {
+    var flags = on(), list = [];
+    groups.forEach(function (g) {
+      if (!flags[g] || skip.indexOf(g) >= 0) return;
+      (testsByGroup.get(Symbol.for(g)) || []).forEach(function (t) {
+        if (skip.indexOf(t) < 0) list.push(t);
+      });
+    });
+    window.__stressTests = list;
+    return list;
+  }});
+})(%s);"""
+
+
+def runner_inject(args):
+    """What is added to the runner page's head: the run's settings and reporter.js, and with --skip the
+    JetStream test list without the skipped tests."""
+    html = ('<script>window.__stress=%s;</script><script src="/__stress/reporter.js"></script>'
+            % json.dumps({"suite": args.suite, "trace": args.trace,
+                          "start": args.suite == "motionmark" and not args.only}))
+    if getattr(args, "skip", None):
+        html += "<script>%s</script>" % (JETSTREAM_SKIP_JS % json.dumps(args.skip))
+    return html
+
+
 # ── the loopback server ────────────────────────────────────────────────────
 
 class Record:
@@ -788,10 +827,23 @@ def app_turn_budget_env(turn_budget):
     return {TURN_BUDGET_ENV: str(turn_budget)}
 
 
+# The headless engine's script budget (`--script-budget-ms`), which also caps one drain of the promise job
+# queue (rustkit-js executor, "Job queue execution timeout").
+SCRIPT_BUDGET_MS = 15000
+
+
+def script_budget_ms(turn_budget):
+    """The run's `--script-budget-ms`: the default, or a raised turn budget when that is higher. A raised
+    run is for finding the next blocker (report.py keeps it apart), and JetStream runs each benchmark from
+    an async function, so its job-queue drain would otherwise stop at 15 s whatever the turn budget."""
+    return max(SCRIPT_BUDGET_MS, turn_budget or 0)
+
+
 def headless_argv(launcher, url, work, limit_s, turn_budget, frame_stages=False, flight=False):
     argv = [str(launcher), "--url", url, "--width", "1280", "--height", "800",
             "--live-ms", str(int(limit_s * 1000)), "--timeout-ms", str(int((limit_s + 120) * 1000)),
-            "--post-load-live", "--animations", "--script-budget-ms", "15000", "--interrupt-scripts",
+            "--post-load-live", "--animations", "--script-budget-ms", str(script_budget_ms(turn_budget)),
+            "--interrupt-scripts",
             "--event-log", str(work / "events.jsonl"), "--event-summary",
             "--event-log-error-text", "--event-log-console-text"]
     if turn_budget is not None:
@@ -1102,6 +1154,9 @@ def main():
     ap.add_argument("--stall", type=int, help="seconds with nothing from the page before the run is called hung")
     ap.add_argument("--only", action="append", help="one workload/subtest (repeatable); a partial run, never a suite score")
     ap.add_argument("--iterations", type=int, help="speedometer iterationCount (default: upstream's 10); partial")
+    ap.add_argument("--skip", action="append", default=[],
+                    help="jetstream: leave out this test or group (repeatable; e.g. WSL), run the rest in the "
+                         "driver's own order; partial")
     ap.add_argument("--test-interval", type=int, help="motionmark --only: seconds per subtest (default 30)")
     ap.add_argument("--complexity", type=int,
                     help="motionmark --only: hold the subtest at this complexity (the suite's fixed controller) "
@@ -1124,6 +1179,8 @@ def main():
 
     if args.complexity is not None and not (args.suite == "motionmark" and args.only):
         sys.exit("--complexity is for one motionmark subtest (--only)")
+    if args.skip and (args.suite != "jetstream" or args.only):
+        sys.exit("--skip is for a jetstream run of the whole suite (not with --only)")
     if args.frame_stages and args.engine == "hiwave":
         sys.exit("--frame-stages: the app has no per-turn stage line yet; use hiwave-headless (the real window's "
                  "present cost is the real-window pass's to measure)")
@@ -1177,9 +1234,7 @@ def main():
     work = pathlib.Path(tempfile.mkdtemp(prefix="stress-" + name + "-"))
 
     record = Record()
-    inject = ('<script>window.__stress=%s;</script><script src="/__stress/reporter.js"></script>'
-              % json.dumps({"suite": args.suite, "trace": args.trace,
-                            "start": args.suite == "motionmark" and not args.only}))
+    inject = runner_inject(args)
     pages = {SUITE[args.suite]["page"], "/MotionMark/developer.html", "/MotionMark/", "/"} if args.suite == "motionmark" \
         else {SUITE[args.suite]["page"], "/"}
     pages = {p for p in pages if (root / p.lstrip("/")).is_file()}
@@ -1277,7 +1332,7 @@ def main():
 
     wall = round(time.time() - started, 1)
     score, sub, detail = scores(args.suite, record)
-    partial = bool(args.only or args.iterations or args.test_interval or args.complexity is not None) \
+    partial = bool(args.only or args.skip or args.iterations or args.test_interval or args.complexity is not None) \
         or args.suite == "control"
     if status == "ok" and score is None:
         status = "failed"
@@ -1315,6 +1370,7 @@ def main():
         "label": label,
         "url": url.replace(base, "http://127.0.0.1:<port>"),
         "complexity": args.complexity,
+        "skipped": args.skip,
         "partial": partial,
         "status": status,
         "score": score,

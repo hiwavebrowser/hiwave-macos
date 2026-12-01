@@ -146,6 +146,59 @@ def test_jetstream_score_is_the_geomean_of_its_report():
     assert abs(score - 6.0) < 1e-9 and sub == {"a": 4.0, "b": 9.0}
 
 
+# ── JetStream without WSL (--skip) ─────────────────────────────────────────
+
+class Args:
+    def __init__(self, suite, skip=(), only=None, trace=False):
+        self.suite, self.skip, self.only, self.trace = suite, list(skip), only, trace
+
+
+def test_the_runner_page_gets_a_test_list_only_when_tests_are_skipped():
+    plain = run.runner_inject(Args("jetstream"))
+    assert "testList" not in plain and "/__stress/reporter.js" in plain
+    skipping = run.runner_inject(Args("jetstream", ["WSL"]))
+    assert skipping.startswith(plain) and 'defineProperty(window, "testList"' in skipping
+    assert '(["WSL"])' in skipping
+
+
+# The driver's own shape, as JetStreamDriver.js at the pin has it: `let` switches and a test map
+# declared before it reads `testList`, group names accepted in that list. A stub, so this runs without
+# the suite checkout; the real driver is exercised by a run (the PR names it).
+DRIVER_STUB = """
+let testsByGroup = new Map([[Symbol.for("ARES"), ["Air", "Basic"]], [Symbol.for("Octane"), ["richards"]],
+  [Symbol.for("Wasm"), ["tsf-wasm"]], [Symbol.for("WSL"), ["WSL"]], [Symbol.for("WTB"), ["typescript"]]]);
+let runARES = true, runCDJS = true, runCodeLoad = true, runOctane = true, runRexBench = true,
+    runSeaMonster = true, runSimple = true, runSunSpider = true, runWasm = false, runWorkerTests = true,
+    runWSL = true, runWTB = true;
+console.log(JSON.stringify(typeof testList !== "undefined" ? testList : null));
+"""
+
+
+@pytest.mark.skipif(not __import__("shutil").which("node"), reason="node is not installed")
+def test_the_skip_list_is_the_drivers_default_order_less_the_skipped(tmp_path):
+    def listed(skip):
+        page = tmp_path / ("p%d.js" % len(skip))
+        script = run.JETSTREAM_SKIP_JS % json.dumps(skip)
+        # A browser's window is the global object; the driver's `let`s are global lexical bindings.
+        page.write_text("var window = globalThis;\n" + script + "\n" + DRIVER_STUB)
+        out = subprocess.run(["node", str(page)], capture_output=True, text=True, timeout=30)
+        assert out.returncode == 0, out.stderr
+        return json.loads(out.stdout)
+    # Nothing skipped: the default groups, in order, under the driver's switches (no Wasm here).
+    assert listed([]) == ["Air", "Basic", "richards", "WSL", "typescript"]
+    # A test or a whole group can be left out.
+    assert listed(["WSL"]) == ["Air", "Basic", "richards", "typescript"]
+    assert listed(["ARES", "typescript"]) == ["richards", "WSL"]
+
+
+def test_skip_is_for_a_whole_jetstream_run_and_makes_it_partial(monkeypatch, tmp_path):
+    for argv in (["--suite", "speedometer", "--skip", "WSL"], ["--suite", "jetstream", "--only", "Air", "--skip", "WSL"]):
+        monkeypatch.setattr(sys, "argv", ["run.py", "--engine", "hiwave-headless", "--binary", "x", *argv])
+        with pytest.raises(SystemExit) as e:
+            run.main()
+        assert "--skip is for a jetstream run" in str(e.value)
+
+
 # ── R1 on #1083 ────────────────────────────────────────────────────────────
 
 class Clock:
@@ -462,6 +515,19 @@ def test_the_turn_budget_is_raised_only_when_its_variable_is_set(monkeypatch, tm
             raise AssertionError("accepted %r" % bad)
         except SystemExit:
             pass
+
+
+def test_a_raised_turn_budget_raises_the_job_queue_budget_with_it(tmp_path):
+    # A promise job's drain is capped by --script-budget-ms (rustkit-js executor: "Job queue execution
+    # timeout"), a second limit next to the live-turn watchdog. JetStream runs each benchmark from an
+    # async function, so with only the turn budget raised UniPoker still stopped at 15 s (batch 151's
+    # parity-capture, --skip WSL, HIWAVE_STRESS_TURN_BUDGET_MS=600000). A raised run raises both.
+    def budget(argv):
+        return int(argv[argv.index("--script-budget-ms") + 1])
+    assert budget(run.headless_argv(pathlib.Path("pc"), "http://127.0.0.1:1/", tmp_path, 60, None)) == 15000
+    assert budget(run.headless_argv(pathlib.Path("pc"), "http://127.0.0.1:1/", tmp_path, 60, 600000)) == 600000
+    # Never below the default.
+    assert budget(run.headless_argv(pathlib.Path("pc"), "http://127.0.0.1:1/", tmp_path, 60, 5000)) == 15000
 
 
 def test_a_raised_budget_run_never_enters_a_default_comparison(tmp_path):
