@@ -551,6 +551,16 @@ impl Collector {
     }
 }
 
+/// HIWAVE PATCH (gc-threshold-policy): this thread's bytes in live `GcBox`es and its current
+/// collection threshold (a collection runs when an allocation finds the first above the second).
+#[must_use]
+pub fn heap_threshold() -> (usize, usize) {
+    BOA_GC.with(|gc| {
+        let gc = gc.borrow();
+        (gc.runtime.bytes_allocated, gc.config.threshold)
+    })
+}
+
 /// Forcefully runs a garbage collection of all inaccessible nodes.
 pub fn force_collect() {
     BOA_GC.with(|current| {
