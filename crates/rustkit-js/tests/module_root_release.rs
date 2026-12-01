@@ -81,3 +81,81 @@ fn a_dropped_realm_that_ran_a_module_root_is_collected_with_rejection_events_off
         "the realm is still alive after a collection"
     );
 }
+
+/// A child realm with a module root waiting on `./missing.js` (its load promise is on the "never
+/// report" list, for this realm).
+fn realm_waiting_on_missing(rt: &mut JsRuntime, name: &str) -> (RealmId, rustkit_js::ModuleHandle) {
+    let realm = rt.create_realm().expect("realm");
+    let outer = rt.enter_realm(realm);
+    let handle = rt
+        .begin_module(
+            &format!("https://site.test/{name}/root.js"),
+            "import './missing.js';",
+        )
+        .expect("begin_module");
+    assert!(matches!(rt.poll_module(&handle), ModuleState::Loading));
+    rt.enter_realm(outer);
+    (realm, handle)
+}
+
+/// Retention check (Atlas, #1572): dropping a realm that is still loading a module root does not
+/// turn the engine's own promises into page rejections. Realm A is dropped while its root waits on
+/// an import: the loader cancels A's wait and A's load promise rejects ("Module fetch cancelled").
+/// Realm B's import then fails. Neither is an unhandled rejection: both are the engine's own. (The
+/// first version of this fix keyed the "never report" list by realm and cleared A's entries with
+/// A, so A's cancellation came out as an unhandled rejection; this test caught it.)
+#[test]
+fn dropping_one_realm_keeps_another_realms_engine_promises_unreported() {
+    let mut rt = JsRuntime::new().expect("runtime");
+    rt.set_error_reports(true, true);
+    let (a, _) = realm_waiting_on_missing(&mut rt, "a");
+    let (b, handle_b) = realm_waiting_on_missing(&mut rt, "b");
+    let mut asked = rt.take_module_requests();
+    asked.sort();
+    assert_eq!(
+        asked,
+        vec![
+            "https://site.test/a/missing.js",
+            "https://site.test/b/missing.js"
+        ]
+    );
+    assert!(rt.drop_realm(a));
+    rt.supply_module("https://site.test/b/missing.js", Err("status 404".into()));
+    let outer = rt.enter_realm(b);
+    assert!(matches!(rt.poll_module(&handle_b), ModuleState::Failed(_)));
+    rt.run_jobs().ok();
+    rt.enter_realm(outer);
+    let rejections: Vec<_> = rt
+        .take_error_reports()
+        .into_iter()
+        .filter(|r| r.rejection)
+        .collect();
+    assert!(
+        rejections.is_empty(),
+        "the engine's own promise was reported: {rejections:?}"
+    );
+}
+
+/// Retention check (Atlas, #1572): after another realm is dropped, a page promise rejected with no
+/// handler in a live realm is still reported.
+#[test]
+fn a_page_rejection_in_a_live_realm_is_still_reported_after_another_realm_is_dropped() {
+    let mut rt = JsRuntime::new().expect("runtime");
+    rt.set_error_reports(true, true);
+    let (a, _) = realm_ran_module(&mut rt);
+    let b = rt.create_realm().expect("realm");
+    assert!(rt.drop_realm(a));
+    let outer = rt.enter_realm(b);
+    rt.evaluate_script("Promise.reject(new TypeError('late rejection')); 1")
+        .expect("script");
+    rt.run_jobs().ok();
+    rt.enter_realm(outer);
+    let rejections: Vec<_> = rt
+        .take_error_reports()
+        .into_iter()
+        .filter(|r| r.rejection)
+        .collect();
+    assert_eq!(rejections.len(), 1, "{rejections:?}");
+    assert_eq!(rejections[0].name, Some("TypeError"));
+    assert_eq!(rejections[0].message.as_deref(), Some("late rejection"));
+}
