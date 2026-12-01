@@ -374,6 +374,39 @@ pub(crate) fn capture_lines(needle: &str, run: impl FnOnce()) -> Vec<String> {
         .collect()
 }
 
+/// FLK-FST: the capture keeps seeing this thread's lines while another thread rebuilds tracing's
+/// callsite interest. With the capture's subscriber the only one alive, tracing-core rebuilds the
+/// interest through the rebuilding thread's own default (`Rebuilder::JustOne`); a thread with none
+/// set every callsite to "never", and the capture lost every line after it: in the Mac-only engine
+/// run, `frame_stage_timer_tests::a_frame_documents_relayout_books_each_stage_on_the_page_thread`
+/// saw 32 relayouts happen and none of their 32 `relayout cause=` lines (batches 152, 154; 3 of 8
+/// local runs of the 267 Mac-only tests).
+#[test]
+fn a_capture_keeps_its_lines_while_another_thread_rebuilds_the_interest() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let stop = std::sync::Arc::new(AtomicBool::new(false));
+    let rebuilder = {
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                tracing::callsite::rebuild_interest_cache();
+                std::thread::yield_now();
+            }
+        })
+    };
+    let lines = capture_lines("flk-fst probe", || {
+        for i in 0..2000 {
+            tracing::info!("flk-fst probe {i}");
+            if i % 100 == 0 {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+    });
+    stop.store(true, Ordering::Relaxed);
+    rebuilder.join().unwrap();
+    assert_eq!(lines.len(), 2000, "the capture lost lines while another thread rebuilt the interest");
+}
+
 /// The `relayout cause=` lines logged while `run` ran on this thread.
 pub(crate) fn relayout_lines(run: impl FnOnce()) -> Vec<String> {
     capture_lines("relayout cause=", run)
