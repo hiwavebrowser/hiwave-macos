@@ -186,7 +186,11 @@ impl InlineCache {
         self.mono_weak.borrow().as_ref().is_some_and(WeakShape::is_alive)
     }
 
-    /// HIWAVE PATCH (ic-holder-weak): no holder (an own slot), or a live one.
+    /// HIWAVE PATCH (ic-holder-weak): no holder (an own slot), or a live one. Called only when the
+    /// GC epoch has moved since `mono_epoch` (see `mono_hit`): while it has not, no collection has
+    /// run, the holder is still alive and still owns `mono_holder_addr`, so the address compare
+    /// alone is sound; after a collection this weak check comes first, so a dead holder (whose
+    /// address another shape may now have) never matches. The same invariant as `Holder::valid`.
     #[inline]
     fn mono_holder_alive(&self) -> bool {
         self.mono_holder_addr.get() == 0 || self.mono_holder_weak.borrow().as_ref().is_some_and(WeakShape::is_alive)
