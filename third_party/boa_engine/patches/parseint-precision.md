@@ -14,6 +14,9 @@ its own output check in the page (stress run of batch 151's parity-capture, `--s
   (`u128 as f64` rounds to nearest, ties to even) and an exact power-of-two scale;
 - other radixes (approximation allowed): V8's own approximation (32-bit parts, then
   `result * multiplier + part` in f64), so a long base-36 string reads as Chrome reads it.
+  Chrome for Testing 148 itself is that approximation, not exact: `parseInt('16zl2p4ri3kv4vdmo', 36)`
+  is 9.503632606791925e+24 there (exact rounding: ...927e+24; a newer V8 in Node 25 rounds
+  exactly). Pinned with seven other long base-3/7/36 strings.
 
 **Pin.** `crates/rustkit-js/tests/parse_int_precision.rs`: 10 groups of cases from Chrome for
 Testing 148.0.7778.216 (`tools/parity_oracle/parseint_cases.json`): OfflineAssembler's constant,

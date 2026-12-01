@@ -49,6 +49,11 @@
    "name": "small_values_unchanged",
    "js": "[parseInt(\"42\"),parseInt(\"-7\",8),parseInt(\"ff\",16),parseInt(\"0x1A\"),parseInt(\"z\",36),parseInt(\"\"),parseInt(\"abc\"),parseInt(\"12\",1),parseInt(\"12\",37),parseInt(\"9007199254740991\")].map(String).join(' | ')",
    "chrome": "42 | -7 | 255 | 26 | 35 | NaN | NaN | NaN | NaN | 9007199254740991"
+  },
+  {
+   "name": "long_radix_3_7_36_as_chrome_148",
+   "js": "[parseInt(\"16zl2p4ri3kv4vdmo\",36),parseInt(\"zzzzzzzzzzzzzzzzzz\",36),parseInt(\"1y2p0ij32e8e7\",36),parseInt(\"2222222222222222222222222222222222222\",3),parseInt(\"1212121212121212121212121212121212121212\",3),parseInt(\"6666666666666666666666666\",7),parseInt(\"1234561234561234561234561\",7),parseInt(\"10000000000000000000000000000000000001\",3)].map(String).join(' | ')",
+   "chrome": "9.503632606791925e+24 | 1.0314424798490537e+28 | 9223372036854776000 | 450283905890997400 | 7598540911910580000 | 1.341068619663965e+21 | 260751943720362400000 | 450283905890997400"
   }
  ],
  "chrome_version": "148.0.7778.216"
