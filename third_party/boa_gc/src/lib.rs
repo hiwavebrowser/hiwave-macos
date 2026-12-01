@@ -258,8 +258,9 @@ fn parse_policy(value: Option<&str>) -> ThresholdPolicy {
             .split_once(',')
             .and_then(|(k, floor)| {
                 let k: f64 = k.trim().parse().ok()?;
-                let floor: usize = floor.trim().parse().ok()?;
-                (k >= 1.0 && k.is_finite()).then_some(ThresholdPolicy::Scaled { k, floor: floor << 20 })
+                // MiB to bytes, refused (so the default is used) if it would overflow.
+                let floor: usize = floor.trim().parse::<usize>().ok()?.checked_mul(1 << 20)?;
+                (k >= 1.0 && k.is_finite()).then_some(ThresholdPolicy::Scaled { k, floor })
             })
             .unwrap_or(DEFAULT_POLICY),
         None => DEFAULT_POLICY,

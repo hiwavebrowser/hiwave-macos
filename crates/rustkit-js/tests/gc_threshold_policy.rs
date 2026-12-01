@@ -16,6 +16,12 @@ const FLOOR: usize = 64 << 20;
 
 #[test]
 fn after_collections_of_garbage_the_threshold_is_at_least_the_floor() {
+    // The policy is read from the process environment once: with an override set, this run is
+    // measuring something else (Prometheus's nit on #1577).
+    if std::env::var_os("HIWAVE_GC_POLICY").is_some() {
+        eprintln!("HIWAVE_GC_POLICY is set: skipped (this test checks the default policy)");
+        return;
+    }
     let mut rt = JsRuntime::new().expect("runtime");
     // Several MB of short-lived garbage: past upstream's 1 MiB start, so collections run.
     rt.evaluate_script("var n = 0; for (var i = 0; i < 200000; i++) { var o = { a: i, b: [i, i, i] }; n += o.b.length; } n")
@@ -54,7 +60,8 @@ fn the_threshold_is_live_times_k_with_a_floor() {
         Some(80 * mib)
     );
     assert_eq!(boa_gc::threshold_for(Some("upstream"), 40 * mib), None);
-    for unusable in ["", "x", "0.5,64", "2", "2,x", "NaN,64"] {
+    let overflow = format!("2,{}", usize::MAX);
+    for unusable in ["", "x", "0.5,64", "2", "2,x", "NaN,64", overflow.as_str()] {
         assert_eq!(
             boa_gc::threshold_for(Some(unusable), 100 * mib),
             Some(150 * mib),
