@@ -48,12 +48,15 @@ def write_index(boa=BOA, lines=None):
     if lines is None:
         lines, problems = index_lines(boa)
     path = boa / "PATCHES.md"
-    path.write_text(render(read(path), lines))
+    text = render(read(path), lines)
+    # UTF-8 and LF on every platform: the defaults are the locale's (cp1252 and CRLF on Windows).
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
     return problems
 
 
 def read(path):
-    return path.read_text()
+    return path.read_text(encoding="utf-8")
 
 
 def check(boa=BOA):
