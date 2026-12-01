@@ -20,6 +20,26 @@
    "name": "order_across_compaction",
    "js": "(function(){ var m = new Map(); var s = new Set(); for (var i = 0; i < 100; i++) { m.set(i, i); s.add(i); } for (var i = 0; i < 100; i += 2) { m.delete(i); s.delete(i); } m.set(0, 'z'); s.add(0); for (var i = 1; i < 40; i += 2) { m.delete(i); s.delete(i); } m.set(1, 'y'); s.add(1); var mk = [...m.keys()], sk = [...s]; return mk.length + ':' + mk.slice(0, 4).join(',') + ':' + mk.slice(-2).join(',') + '|' + sk.length + ':' + sk.slice(0, 4).join(',') + ':' + sk.slice(-2).join(',') + '|' + m.get(0) + m.get(1); })()",
    "chrome": "32:41,43,45,47:0,1|32:41,43,45,47:0,1|zy"
+  },
+  {
+   "name": "isSubsetOf_has_deletes_an_earlier_element",
+   "js": "(function(){ var s = new Set([1,2,3,4,5,6]); var calls = []; var other = { size: 100, has: function (v) { calls.push(v); if (v === 3) s.delete(1); return true; }, keys: function () { return [][Symbol.iterator](); } }; var r = s.isSubsetOf(other); return calls.join(',') + ':' + (r instanceof Set ? [...r].join(',') : String(r)); })()",
+   "chrome": "1,2,3,4,5,6:true"
+  },
+  {
+   "name": "intersection_has_deletes_an_earlier_element",
+   "js": "(function(){ var s = new Set([1,2,3,4,5,6]); var calls = []; var other = { size: 100, has: function (v) { calls.push(v); if (v === 3) s.delete(1); return true; }, keys: function () { return [][Symbol.iterator](); } }; var r = s.intersection(other); return calls.join(',') + ':' + (r instanceof Set ? [...r].join(',') : String(r)); })()",
+   "chrome": "1,2,3,4,5,6:1,2,3,4,5,6"
+  },
+  {
+   "name": "isDisjointFrom_has_deletes_an_earlier_element",
+   "js": "(function(){ var s = new Set([1,2,3,4,5,6]); var calls = []; var other = { size: 100, has: function (v) { calls.push(v); if (v === 3) s.delete(1); return false; }, keys: function () { return [][Symbol.iterator](); } }; var r = s.isDisjointFrom(other); return calls.join(',') + ':' + (r instanceof Set ? [...r].join(',') : String(r)); })()",
+   "chrome": "1,2,3,4,5,6:true"
+  },
+  {
+   "name": "isSubsetOf_has_deletes_enough_earlier_elements_to_compact",
+   "js": "(function(){ var a = []; for (var i = 1; i <= 40; i++) a.push(i); var s = new Set(a); var calls = []; var other = { size: 100, has: function (v) { calls.push(v); if (v === 30) for (var k = 1; k <= 20; k++) s.delete(k); return true; }, keys: function () { return [][Symbol.iterator](); } }; var r = s.isSubsetOf(other); return calls.length + ':' + calls.slice(28).join(',') + ':' + r + ':' + s.size; })()",
+   "chrome": "40:29,30,31,32,33,34,35,36,37,38,39,40:true:20"
   }
  ],
  "chrome_version": "148.0.7778.216"
