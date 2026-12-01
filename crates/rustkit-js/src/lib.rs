@@ -2323,8 +2323,8 @@ impl JsRuntime {
                     let proto = args.last().and_then(boa_engine::JsValue::as_object);
                     let args: Vec<JsValue> = args.iter().map(from_boa_value).collect();
                     Ok(match function(&args) {
-                        // A shared shape, as `Object.create(proto)` gives: a unique shape per
-                        // handle keeps every wrapper off the property caches.
+                        // The shared shape `Object.create(proto)` gives: with a unique shape per
+                        // handle, a read site missed its inline cache on every new wrapper.
                         Some(payload) => boa_engine::JsObject::<handle::NativeHandle>::new(
                             context.root_shape(),
                             proto,
