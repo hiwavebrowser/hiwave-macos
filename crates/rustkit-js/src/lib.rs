@@ -248,6 +248,19 @@ pub fn vm_stats_ic_list_lookups() -> u64 {
     0
 }
 
+/// HIWAVE PATCH (ic-mono-epoch): monomorphic inline-cache hits that checked their shape's weak
+/// reference so far in this process, counted with `RUSTKIT_VM_STATS=1`. Tests.
+#[cfg(feature = "boa")]
+pub fn vm_stats_ic_mono_weak_checks() -> u64 {
+    boa_engine::vm_stats::ic_mono_weak_checks()
+}
+
+/// Without the Boa engine there are no caches.
+#[cfg(not(feature = "boa"))]
+pub fn vm_stats_ic_mono_weak_checks() -> u64 {
+    0
+}
+
 /// How many times a regular expression pattern has been compiled to a matcher in this process (a
 /// regex literal evaluated again, `new RegExp(...)`, `RegExp.prototype.compile`). Diagnostic and tests.
 #[cfg(feature = "boa")]

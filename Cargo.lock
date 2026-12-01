@@ -679,8 +679,6 @@ dependencies = [
 [[package]]
 name = "boa_gc"
 version = "0.22.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "af82119558ab1002d1978c8459b53a3ebb506177d29a3aca37c07c1777b1d966"
 dependencies = [
  "arrayvec",
  "boa_macros",
@@ -5291,6 +5289,7 @@ dependencies = [
 name = "rustkit-bindings"
 version = "0.1.0"
 dependencies = [
+ "boa_gc",
  "num_cpus",
  "rustkit-canvas",
  "rustkit-common",
