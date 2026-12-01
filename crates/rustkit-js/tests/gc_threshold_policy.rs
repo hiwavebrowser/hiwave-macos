@@ -7,8 +7,8 @@
 //! 2 rounds interleaved), the new policy took develop from 0.431/0.437 to 0.459/0.452, collections
 //! 82 -> 28, longest pause 342 -> 374 ms, pauses over 200 ms 13 -> 13, peak RSS +1%.
 //!
-//! Runs in `cargo test -p rustkit-js` (CI and the batch). One test in this binary: the GC state is
-//! per thread, and the threshold read here is this thread's.
+//! Runs in `cargo test -p rustkit-js` (CI and the batch). The GC state is per thread, so the
+//! threshold read in the first test is its own thread's.
 
 use rustkit_js::JsRuntime;
 
@@ -27,4 +27,38 @@ fn after_collections_of_garbage_the_threshold_is_at_least_the_floor() {
         threshold >> 10,
         live >> 10
     );
+}
+
+/// The policy itself: max(floor, live x k), the default k = 1.5 and floor 64 MiB; a
+/// `HIWAVE_GC_POLICY=<k>,<floor MiB>` override; `upstream` restores upstream's ratchet; anything
+/// unusable is the default.
+#[test]
+fn the_threshold_is_live_times_k_with_a_floor() {
+    let mib = 1usize << 20;
+    assert_eq!(
+        boa_gc::threshold_for(None, mib),
+        Some(FLOOR),
+        "a small heap: the floor"
+    );
+    assert_eq!(
+        boa_gc::threshold_for(None, 100 * mib),
+        Some(150 * mib),
+        "a large heap: live x 1.5"
+    );
+    assert_eq!(
+        boa_gc::threshold_for(Some("2,32"), 10 * mib),
+        Some(32 * mib)
+    );
+    assert_eq!(
+        boa_gc::threshold_for(Some("2,32"), 40 * mib),
+        Some(80 * mib)
+    );
+    assert_eq!(boa_gc::threshold_for(Some("upstream"), 40 * mib), None);
+    for unusable in ["", "x", "0.5,64", "2", "2,x", "NaN,64"] {
+        assert_eq!(
+            boa_gc::threshold_for(Some(unusable), 100 * mib),
+            Some(150 * mib),
+            "{unusable:?}"
+        );
+    }
 }
