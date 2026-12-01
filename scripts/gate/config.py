@@ -78,6 +78,8 @@ class Member:
     tests: list[CargoTest] = field(default_factory=list)
     pytests: list[PyTest] = field(default_factory=list)
     same_bin: bool = False   # test-only / tooling member: its capture bin must be byte-identical to the one before it
+    allow_draft: bool = False   # preflight refuses a draft member unless this is set (rule 10)
+    allow_no_r1: bool = False   # preflight refuses a member with no R1 CLEAR on its head unless this is set
     resolve: dict[str, Path] = field(default_factory=dict)   # conflicted path -> file holding its resolved content
 
     @property
@@ -168,8 +170,11 @@ def parse(text: str, path: Path | None = None) -> Batch:
         pytests = [PyTest(t["file"], list(t.get("names", []))) for t in m.get("pytest", [])]
         base_dir = path.parent if path else Path.cwd()
         resolve = {k: base_dir / os.path.expanduser(v) for k, v in m.get("resolve", {}).items()}
-        members.append(Member(pr, head, tier, movers, list(m.get("build", [])), tests, pytests, bool(m.get("same_bin", False)),
-                              resolve))
+        mem = Member(pr, head, tier, movers, list(m.get("build", [])), tests, pytests, bool(m.get("same_bin", False)),
+                     resolve)
+        mem.allow_draft = bool(m.get("allow_draft", False))
+        mem.allow_no_r1 = bool(m.get("allow_no_r1", False))
+        members.append(mem)
     if not members:
         raise ConfigError("batch: no [[member]]")
     floors = {k: int(v) for k, v in d.get("floors", {}).items()}
