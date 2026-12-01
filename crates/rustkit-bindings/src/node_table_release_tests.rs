@@ -62,6 +62,48 @@ fn nodes_removed_by_inner_html_are_freed() {
     );
 }
 
+/// A wrapper of a node in the document has no handle of its own (the tree holds the node), so a
+/// removed tree is held from its removal until the sweep gives its wrappers a token. Collections
+/// between the removal and the sweep (a page's own turn can run many) must not free it. The
+/// answer is the held test's own, Chrome for Testing 148.0.7778.216 (`held`).
+#[test]
+fn a_removed_node_survives_collections_before_the_sweep() {
+    let (b, _doc) = page();
+    // Made in an earlier turn: the nursery has let go of them.
+    b.evaluate("document.getElementById('l').innerHTML = '<li id=a><b>kept</b> text</li><li>other</li>'; 1").unwrap();
+    turn_end_and_collect(&b);
+    let got = text(&b, "var l = document.getElementById('l'); window.held = l.firstChild; l.innerHTML = ''; 'ok'");
+    assert_eq!(got, "ok");
+    // No sweep: collections and release points only.
+    for _ in 0..3 {
+        boa_gc::force_collect();
+        b.evaluate("1").unwrap();
+    }
+    assert_eq!(
+        text(&b, "var l = document.getElementById('l'); var t = held.textContent + '|' + held.firstChild.tagName;                  l.appendChild(held); t + '|' + l.children.length + '|' + (document.getElementById('a') === held)"),
+        "kept text|B|1|true"
+    );
+}
+
+/// A turn that only makes nodes (and removes none) still ends with the sweep letting go of the
+/// ones nothing took: the nursery holds a made node only until then.
+#[test]
+fn nodes_made_and_dropped_in_a_turn_that_removes_nothing_are_freed() {
+    let (b, doc) = page();
+    let mut counts = Vec::new();
+    for _ in 0..4 {
+        b.evaluate("for (var i = 0; i < 500; i++) document.createElement('div'); 1").unwrap();
+        turn_end_and_collect(&b);
+        counts.push(doc.live_node_count());
+    }
+    // The last round's tokens live until the next turn clears the WeakRef keep list (one
+    // round's slack, as in `nodes_removed_by_inner_html_are_freed`); the count must not grow.
+    assert!(
+        counts.iter().all(|&n| n <= counts[0] + 10),
+        "made nodes nothing holds are kept: {counts:?}"
+    );
+}
+
 #[test]
 fn a_removed_node_script_holds_stays_usable() {
     let (b, _doc) = page();
