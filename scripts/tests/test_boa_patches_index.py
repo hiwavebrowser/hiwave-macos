@@ -36,6 +36,28 @@ class Index(unittest.TestCase):
             (boa / "PATCHES.md").write_text(idx.render((boa / "PATCHES.md").read_text(), lines))
             self.assertEqual(idx.check(boa), [])
 
+    def test_the_index_is_written_with_lf_line_endings_on_every_platform(self):
+        # Path.write_text translates "\n" to os.linesep, so on Windows the index came out CRLF
+        # (Athena, 2026-12-01). The write must say newline="\n". Checked through the call, since
+        # CPython fixes the translation when the file opens and it can't be switched on here.
+        with tempfile.TemporaryDirectory() as tmp:
+            boa = boa_dir(tmp, HEAD % "", {"alpha.md": "# Patch: a\n"})
+            writes = []
+            real = pathlib.Path.write_text
+
+            def recording(path, data, *args, **kwargs):
+                writes.append((path.name, kwargs.get("newline", args[2] if len(args) > 2 else None)))
+                return real(path, data, *args, **kwargs)
+
+            old_boa, pathlib.Path.write_text = idx.BOA, recording
+            idx.BOA = boa
+            try:
+                idx.main([])
+            finally:
+                idx.BOA, pathlib.Path.write_text = old_boa, real
+            self.assertEqual(writes, [("PATCHES.md", "\n")])
+            self.assertNotIn(b"\r\n", (boa / "PATCHES.md").read_bytes())
+
     def test_a_section_appended_to_patches_md_or_a_file_without_its_title_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
             boa = boa_dir(tmp, HEAD % "" + "\n## Patch: appended here\n", {"x.md": "no title\n"})
