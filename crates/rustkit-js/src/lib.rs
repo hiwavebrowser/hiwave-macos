@@ -250,6 +250,19 @@ pub fn vm_stats_ic_list_lookups() -> u64 {
 
 /// HIWAVE PATCH (ic-mono-epoch): monomorphic inline-cache hits that checked their shape's weak
 /// reference so far in this process, counted with `RUSTKIT_VM_STATS=1`. Tests.
+/// HIWAVE PATCH (ic-proto-chain): deep reads recorded at read sites so far (a chain walk and a
+/// guard each), counted with `RUSTKIT_VM_STATS=1`. Tests.
+#[cfg(feature = "boa")]
+pub fn vm_stats_ic_deep_records() -> u64 {
+    boa_engine::vm_stats::ic_deep_records()
+}
+
+/// Without the Boa engine there is nothing to count.
+#[cfg(not(feature = "boa"))]
+pub fn vm_stats_ic_deep_records() -> u64 {
+    0
+}
+
 #[cfg(feature = "boa")]
 pub fn vm_stats_ic_mono_weak_checks() -> u64 {
     boa_engine::vm_stats::ic_mono_weak_checks()

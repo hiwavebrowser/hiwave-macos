@@ -191,6 +191,7 @@ impl InlineCache {
                 let Some(guard) = ChainGuard::capture_prefix(first, depth) else {
                     return;
                 };
+                crate::vm::stats::count_ic_deep_record();
                 *self.deep.borrow_mut() = Some(DeepEntry {
                     recv_addr: shape.to_addr_usize(),
                     recv: shape.into(),

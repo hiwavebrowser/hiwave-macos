@@ -51,6 +51,23 @@ pub(crate) fn count_ic_mono_weak_check() {
     }
 }
 
+/// HIWAVE PATCH (ic-proto-chain): how many times a read site recorded a deep read (a chain walk,
+/// a guard and weak references made), counted while the counters are on. Tests.
+static IC_DEEP_RECORDS: AtomicU64 = AtomicU64::new(0);
+
+#[inline]
+pub(crate) fn count_ic_deep_record() {
+    if enabled() {
+        IC_DEEP_RECORDS.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Deep reads recorded so far in this process (counters on). Tests.
+#[must_use]
+pub fn ic_deep_records() -> u64 {
+    IC_DEEP_RECORDS.load(Ordering::Relaxed)
+}
+
 /// Monomorphic hits that checked their shape's weak reference so far in this process. Tests.
 #[must_use]
 pub fn ic_mono_weak_checks() -> u64 {
