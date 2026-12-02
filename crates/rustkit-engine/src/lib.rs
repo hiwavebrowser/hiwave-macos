@@ -25086,6 +25086,11 @@ impl SelectorMatcher {
                 SiblingContext::SOLE.with_children(Engine::node_has_children(node)),
             ));
         }
+        // QUERY-SCOPE: an element its own compound turns away (`div p` at a
+        // <span>) needs no ancestor or sibling context to say so.
+        if prepared.subject_rejects(self, &tag, attributes) {
+            return Some(false);
+        }
         #[cfg(test)]
         QUERY_CONTEXT_BUILDS.with(|n| n.set(n.get() + 1));
         // An ancestor's earlier siblings are read from the DOM, with this
@@ -46386,6 +46391,20 @@ impl PreparedSelector {
     /// True when matching reads only the element's own tag, attributes and
     /// child-ness: no combinator and no structural or state pseudo-class,
     /// so no ancestor or sibling is consulted.
+    /// True when no member can match an element with this tag and these
+    /// attributes, decided from each member's subject compound alone where
+    /// that compound reads no context. False when unsure.
+    fn subject_rejects(&self, engine: &SelectorMatcher, tag: &str, attributes: &rustkit_dom::AttrMap) -> bool {
+        match self {
+            PreparedSelector::Never => true,
+            PreparedSelector::List(members) => members.iter().all(|m| m.subject_rejects(engine, tag, attributes)),
+            PreparedSelector::Complex { subject, .. } => {
+                subject.is_context_free()
+                    && !subject.matches(engine, tag, attributes, &[], &[], SiblingContext::SOLE)
+            }
+        }
+    }
+
     fn is_context_free(&self) -> bool {
         match self {
             PreparedSelector::Never => true,

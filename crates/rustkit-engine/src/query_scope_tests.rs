@@ -52,13 +52,14 @@ fn counted(engine: &mut Engine, view: EngineViewId, script: &str) -> (String, u6
 #[test]
 fn query_selector_stops_at_the_first_match() {
     let (mut engine, view) = loaded();
-    // 800 elements under #pre come first; the first <p> is its first child.
+    // 800 elements under #pre come first; the first <p> is its first child,
+    // after the validity check and html, head, body and #pre in tree order.
     let (out, visits, _) = counted(&mut engine, view, "document.querySelector('p').parentNode.id");
     assert_eq!(out, "pre");
-    assert!(visits <= 4, "querySelector('p') asked about {visits} elements");
+    assert!(visits <= 8, "querySelector('p') asked about {visits} elements");
     let (out, visits, _) = counted(&mut engine, view, "document.querySelector('div p').parentNode.id");
     assert_eq!(out, "pre");
-    assert!(visits <= 4, "querySelector('div p') asked about {visits} elements");
+    assert!(visits <= 8, "querySelector('div p') asked about {visits} elements");
 }
 
 #[test]
