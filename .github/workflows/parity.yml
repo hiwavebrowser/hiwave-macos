@@ -66,6 +66,13 @@ jobs:
   # keeps its target dir is waste). scripts/parity_lib.py reads CARGO_TARGET_DIR
   # to find the parity-capture binary the swarm runs.
   #
+  # The self-hosted runner's rustup is Homebrew's. dtolnay/rust-toolchain sees
+  # rustup on PATH, skips its own install and the PATH line that goes with it,
+  # then runs `rustc +<version>`, which needs rustup's PROXY; Homebrew keeps the
+  # proxies in /opt/homebrew/opt/rustup/bin, off PATH. So each routed job puts
+  # that directory on PATH in a self-hosted-only step BEFORE the toolchain step
+  # (the first trial run failed there with `rustc: command not found`).
+  #
   # pr-swarm also needs node, Python and cargo. On GitHub's runners they come
   # from setup-node, setup-python and the image, as before. On the self-hosted
   # runner the setup actions are skipped (setup-python's prebuilt Pythons expect
@@ -89,6 +96,14 @@ jobs:
       - name: Persistent cargo target dir (self-hosted runner only)
         if: runner.environment == 'self-hosted'
         run: echo "CARGO_TARGET_DIR=$HOME/ci-target" >> "$GITHUB_ENV"
+      - name: Homebrew rustup proxies on PATH (self-hosted runner only)
+        if: runner.environment == 'self-hosted'
+        run: |
+          if [ ! -x /opt/homebrew/opt/rustup/bin/rustc ]; then
+            echo "::error::/opt/homebrew/opt/rustup/bin/rustc is not executable on the self-hosted runner. The routed jobs need Homebrew's rustup with its proxies (rustc, cargo) in /opt/homebrew/opt/rustup/bin; dtolnay/rust-toolchain runs rustc through the proxy and does not install one when rustup is already on PATH."
+            exit 1
+          fi
+          echo "/opt/homebrew/opt/rustup/bin" >> "$GITHUB_PATH"
       - uses: dtolnay/rust-toolchain@1.91.0
       - uses: Swatinem/rust-cache@v2
         if: runner.environment == 'github-hosted'
@@ -130,6 +145,14 @@ jobs:
       - name: Persistent cargo target dir (self-hosted runner only)
         if: runner.environment == 'self-hosted'
         run: echo "CARGO_TARGET_DIR=$HOME/ci-target" >> "$GITHUB_ENV"
+      - name: Homebrew rustup proxies on PATH (self-hosted runner only)
+        if: runner.environment == 'self-hosted'
+        run: |
+          if [ ! -x /opt/homebrew/opt/rustup/bin/rustc ]; then
+            echo "::error::/opt/homebrew/opt/rustup/bin/rustc is not executable on the self-hosted runner. The routed jobs need Homebrew's rustup with its proxies (rustc, cargo) in /opt/homebrew/opt/rustup/bin; dtolnay/rust-toolchain runs rustc through the proxy and does not install one when rustup is already on PATH."
+            exit 1
+          fi
+          echo "/opt/homebrew/opt/rustup/bin" >> "$GITHUB_PATH"
       - uses: dtolnay/rust-toolchain@1.91.0
       - uses: Swatinem/rust-cache@v2
         if: runner.environment == 'github-hosted'
@@ -253,6 +276,14 @@ jobs:
       - name: Persistent cargo target dir (self-hosted runner only)
         if: runner.environment == 'self-hosted'
         run: echo "CARGO_TARGET_DIR=$HOME/ci-target" >> "$GITHUB_ENV"
+      - name: Homebrew rustup proxies on PATH (self-hosted runner only)
+        if: runner.environment == 'self-hosted'
+        run: |
+          if [ ! -x /opt/homebrew/opt/rustup/bin/rustc ]; then
+            echo "::error::/opt/homebrew/opt/rustup/bin/rustc is not executable on the self-hosted runner. The routed jobs need Homebrew's rustup with its proxies (rustc, cargo) in /opt/homebrew/opt/rustup/bin; dtolnay/rust-toolchain runs rustc through the proxy and does not install one when rustup is already on PATH."
+            exit 1
+          fi
+          echo "/opt/homebrew/opt/rustup/bin" >> "$GITHUB_PATH"
       - uses: dtolnay/rust-toolchain@1.91.0
       - uses: Swatinem/rust-cache@v2
         if: runner.environment == 'github-hosted'
@@ -307,6 +338,14 @@ jobs:
       - name: Persistent cargo target dir (self-hosted runner only)
         if: runner.environment == 'self-hosted'
         run: echo "CARGO_TARGET_DIR=$HOME/ci-target" >> "$GITHUB_ENV"
+      - name: Homebrew rustup proxies on PATH (self-hosted runner only)
+        if: runner.environment == 'self-hosted'
+        run: |
+          if [ ! -x /opt/homebrew/opt/rustup/bin/rustc ]; then
+            echo "::error::/opt/homebrew/opt/rustup/bin/rustc is not executable on the self-hosted runner. The routed jobs need Homebrew's rustup with its proxies (rustc, cargo) in /opt/homebrew/opt/rustup/bin; dtolnay/rust-toolchain runs rustc through the proxy and does not install one when rustup is already on PATH."
+            exit 1
+          fi
+          echo "/opt/homebrew/opt/rustup/bin" >> "$GITHUB_PATH"
       - uses: dtolnay/rust-toolchain@1.91.0
       - uses: Swatinem/rust-cache@v2
         if: runner.environment == 'github-hosted'
@@ -589,6 +628,14 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Homebrew rustup proxies on PATH (self-hosted runner only)
+        if: runner.environment == 'self-hosted'
+        run: |
+          if [ ! -x /opt/homebrew/opt/rustup/bin/rustc ]; then
+            echo "::error::/opt/homebrew/opt/rustup/bin/rustc is not executable on the self-hosted runner. The routed jobs need Homebrew's rustup with its proxies (rustc, cargo) in /opt/homebrew/opt/rustup/bin; dtolnay/rust-toolchain runs rustc through the proxy and does not install one when rustup is already on PATH."
+            exit 1
+          fi
+          echo "/opt/homebrew/opt/rustup/bin" >> "$GITHUB_PATH"
       - uses: dtolnay/rust-toolchain@1.91.0
         if: runner.environment == 'self-hosted'
 
