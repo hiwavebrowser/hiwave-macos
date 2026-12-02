@@ -84,7 +84,14 @@ pub(crate) struct InlineCache {
     pub(crate) numeric_name: bool,
     /// HIWAVE PATCH (ic-add-transition): a cached property ADD at this site (see `AddEntry`).
     pub(crate) add: GcRefCell<Option<AddEntry>>,
+    /// HIWAVE PATCH (ic-add-transition): adds recorded at this site; past `ADD_RECORD_MAX` the
+    /// site is polymorphic for adds and records no more (each record walks the chain and
+    /// allocates a guard, which a site seeing a new shape on every miss would pay every time).
+    add_records: Cell<u8>,
 }
+
+/// HIWAVE PATCH (ic-add-transition): see `InlineCache::add_records`.
+const ADD_RECORD_MAX: u8 = 4;
 
 /// HIWAVE PATCH (ic-add-transition): a property add cached at a `SetPropertyByName` site: an object
 /// with shape `old` that gains this site's name by an ordinary [[Set]] ends with shape `new`, the
@@ -122,6 +129,12 @@ impl fmt::Display for InlineCache {
 }
 
 impl InlineCache {
+    /// HIWAVE PATCH (ic-add-transition): whether this site has a cached add, and whether it may
+    /// still record one. A site with neither skips the add path on every miss.
+    pub(crate) fn add_state(&self) -> (bool, bool) {
+        (self.add.borrow().is_some(), self.add_records.get() < ADD_RECORD_MAX)
+    }
+
     /// HIWAVE PATCH (ic-add-transition): if an object with `shape` (extensible, with `len` values in
     /// storage, prototype `prototype`) gaining this site's name is the cached add, the shape it
     /// ends with and the slot its value goes in.
@@ -149,6 +162,9 @@ impl InlineCache {
     /// enumerable, configurable data property in the slot after the old ones, and a chain from
     /// the prototype that a `ChainGuard` can cover with the name absent all the way.
     pub(crate) fn record_add(&self, old: &Shape, new: &Shape, index: usize) {
+        if self.add_records.get() >= ADD_RECORD_MAX {
+            return;
+        }
         if self.numeric_name || old.is_unique() || new.is_unique() || old.to_addr_usize() == new.to_addr_usize() {
             return;
         }
@@ -172,6 +188,7 @@ impl InlineCache {
         {
             return;
         }
+        self.add_records.set(self.add_records.get() + 1);
         let Some(guard) = ChainGuard::capture(prototype, Some(&key)) else {
             return;
         };
@@ -203,6 +220,7 @@ impl InlineCache {
             mono_slot: Cell::new(None),
             mono_epoch: Cell::new(0),
             add: GcRefCell::new(None),
+            add_records: Cell::new(0),
             numeric_name,
         }
     }

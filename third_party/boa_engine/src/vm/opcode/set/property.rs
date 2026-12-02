@@ -130,21 +130,30 @@ fn set_by_name(
     // nothing up its chain has gained the name since (the entry's ChainGuard), the ordinary [[Set]]
     // would walk the chain, find nothing, and CreateDataProperty on the object: the same shape
     // transition and a new storage slot. Done here directly.
-    let add_eligible =
-        receiver_is_object && has_ordinary_set(&object) && has_ordinary_define_own_property(&object);
+    // A site with no cached add that may record no more (polymorphic for adds) skips this.
+    let (has_add, may_record) = ic.add_state();
+    let add_eligible = (has_add || may_record)
+        && receiver_is_object
+        && has_ordinary_set(&object)
+        && has_ordinary_define_own_property(&object);
     let mut add_before = None;
     if add_eligible {
-        let mut borrowed = object.borrow_mut();
+        let borrowed = object.borrow();
         if borrowed.extensible {
-            let shape = borrowed.shape().clone();
             let len = borrowed.properties().storage.len();
-            if let Some(new) = ic.add_target(&shape, len, shape.prototype()) {
+            let shape = borrowed.shape();
+            let hit = if has_add { ic.add_target(shape, len, shape.prototype()) } else { None };
+            if let Some(new) = hit {
+                drop(borrowed);
+                let mut borrowed = object.borrow_mut();
                 let properties = borrowed.properties_mut();
                 properties.shape = new;
                 properties.storage.push(value);
                 return Ok(());
             }
-            add_before = Some((shape, len));
+            if may_record {
+                add_before = Some((shape.clone(), len));
+            }
         }
     }
 
