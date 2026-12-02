@@ -85,9 +85,18 @@ pub(crate) struct InlineCache {
     pub(crate) numeric_name: bool,
     /// HIWAVE PATCH (ic-add-transition): a cached property ADD at this site (see `AddEntry`).
     pub(crate) add: GcRefCell<Option<AddEntry>>,
-    /// HIWAVE PATCH (ic-proto-chain): a cached read found two or more prototypes up (see `DeepEntry`).
-    pub(crate) deep: GcRefCell<Option<DeepEntry>>,
+    /// HIWAVE PATCH (ic-proto-chain): cached reads found two or more prototypes up (see
+    /// `DeepEntry`), one per receiver shape, at most `PIC_CAPACITY`.
+    pub(crate) deep: GcRefCell<ArrayVec<DeepEntry, PIC_CAPACITY>>,
+    /// HIWAVE PATCH (ic-proto-chain): how many more deep reads this site may record. Each record
+    /// walks the chain and makes a guard and weak references on the GC heap, so a site that sees
+    /// more receiver shapes than it holds stops recording instead of paying that on every miss.
+    #[unsafe_ignore_trace]
+    deep_budget: Cell<u8>,
 }
+
+/// HIWAVE PATCH (ic-proto-chain): the deep reads a site may record over its life.
+const DEEP_RECORD_BUDGET: u8 = 8;
 
 /// HIWAVE PATCH (ic-proto-chain): a read cached at a `GetPropertyByName` site whose property was
 /// found two or more prototypes up the receiver's chain: a receiver with shape `recv` reads slot
@@ -148,11 +157,9 @@ impl InlineCache {
     /// HIWAVE PATCH (ic-proto-chain): if a receiver with `shape` reading this site's name is the
     /// cached deep read, the holder and the slot to read in it.
     pub(crate) fn deep_hit(&self, shape: &Shape) -> Option<(crate::JsObject, Slot)> {
-        let entry = self.deep.borrow();
-        let entry = entry.as_ref()?;
-        if shape.to_addr_usize() != entry.recv_addr {
-            return None;
-        }
+        let entries = self.deep.borrow();
+        let addr = shape.to_addr_usize();
+        let entry = entries.iter().find(|e| e.recv_addr == addr)?;
         let epoch = boa_gc::gc_epoch();
         if entry.epoch.get() != epoch {
             if !entry.recv.is_alive() {
@@ -169,9 +176,11 @@ impl InlineCache {
     /// receiver shape (a unique one gains properties in place, at the same address) and a chain
     /// a prefix `ChainGuard` can cover from the receiver's prototype to the holder.
     pub(crate) fn record_deep(&self, shape: &Shape) {
-        if self.numeric_name || shape.is_unique() || shape.lookup(&self.name.clone().into()).is_some() {
+        let budget = self.deep_budget.get();
+        if budget == 0 || self.numeric_name || shape.is_unique() || shape.lookup(&self.name.clone().into()).is_some() {
             return;
         }
+        self.deep_budget.set(budget - 1);
         let key: PropertyKey = self.name.clone().into();
         let first = shape.prototype();
         let mut next = first.clone();
@@ -192,13 +201,23 @@ impl InlineCache {
                     return;
                 };
                 crate::vm::stats::count_ic_deep_record();
-                *self.deep.borrow_mut() = Some(DeepEntry {
+                let entry = DeepEntry {
                     recv_addr: shape.to_addr_usize(),
                     recv: shape.into(),
                     slot,
                     guard,
                     epoch: Cell::new(boa_gc::gc_epoch()),
-                });
+                };
+                let mut entries = self.deep.borrow_mut();
+                // An entry for this receiver shape whose guard failed is replaced; a new shape takes
+                // a free place; with none free the site keeps what it has.
+                if let Some(old) = entries.iter_mut().find(|e| e.recv_addr == entry.recv_addr) {
+                    *old = entry;
+                } else if !entries.is_full() {
+                    entries.push(entry);
+                } else {
+                    self.deep_budget.set(0);
+                }
                 return;
             }
             next = s.prototype();
@@ -286,7 +305,8 @@ impl InlineCache {
             mono_slot: Cell::new(None),
             mono_epoch: Cell::new(0),
             add: GcRefCell::new(None),
-            deep: GcRefCell::new(None),
+            deep: GcRefCell::new(ArrayVec::new()),
+            deep_budget: Cell::new(DEEP_RECORD_BUDGET),
             numeric_name,
         }
     }
