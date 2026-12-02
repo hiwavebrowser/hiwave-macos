@@ -6169,7 +6169,10 @@ const WRAPPERS_JS: &str = r#"
         if (typeof r === 'string') {
             throw new DOMException("Failed to execute 'createElement' on 'Document'.", r);
         }
-        var lt = tag.toLowerCase();
+        // The host lowercases ASCII only (`to_ascii_lowercase`); toLowerCase would also fold the
+        // Kelvin sign. createElement makes an HTML element in every document, so its interface is
+        // what elementProto gives the HTML namespace (node_apis.js answers base(id) for it).
+        var lt = /[A-Z]/.test(tag) ? tag.replace(/[A-Z]+/g, function (c) { return c.toLowerCase(); }) : tag;
         var el = wrapNew(r, 1, elementProtos[lt] || HTMLElement.prototype);
         if (HOOKS.scripts) HOOKS.scripts.created(el);
         return el;
@@ -8275,7 +8278,7 @@ const WRAPPERS_JS: &str = r#"
         TOKENS = objCreate(null);
         tokCount = 0;
         var root = N.root(gen, 'document');
-        Object.defineProperty(doc, SLOT, { value: slotRecord(root), configurable: true });
+        Object.defineProperty(doc, SLOT, { value: slotRecord(root, 9), configurable: true });
         if (typeof root === 'number') cache[root] = doc;
     };
     __rk.domReset(0);
