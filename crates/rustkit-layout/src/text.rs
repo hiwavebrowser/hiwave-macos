@@ -1359,6 +1359,46 @@ fn shaped_key(
         style as u8, stretch as u8, size.to_bits())
 }
 
+/// One view of a shaped-text key, owned or borrowed (ALLOC-SOURCES, as TEXT-MEMO-KEY did for the
+/// measure memo): both hash and compare through `parts`, so a lookup with borrowed text and family
+/// names finds the owned entry and builds no key. `String` and `&str`, `Vec<String>` and
+/// `&[String]`, hash alike, so `parts` hashes as the owned tuple's derived `Hash` does.
+trait ShapedKeyLike {
+    fn parts(&self) -> (&str, &str, &[String], u16, u8, u8, u32);
+}
+
+impl ShapedKeyLike for ShapedKey {
+    fn parts(&self) -> (&str, &str, &[String], u16, u8, u8, u32) {
+        (&self.0, &self.1, &self.2, self.3, self.4, self.5, self.6)
+    }
+}
+
+impl ShapedKeyLike for (&str, &str, &[String], u16, u8, u8, u32) {
+    fn parts(&self) -> (&str, &str, &[String], u16, u8, u8, u32) {
+        *self
+    }
+}
+
+impl std::hash::Hash for dyn ShapedKeyLike + '_ {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        self.parts().hash(h)
+    }
+}
+
+impl PartialEq for dyn ShapedKeyLike + '_ {
+    fn eq(&self, other: &Self) -> bool {
+        self.parts() == other.parts()
+    }
+}
+
+impl Eq for dyn ShapedKeyLike + '_ {}
+
+impl<'a> std::borrow::Borrow<dyn ShapedKeyLike + 'a> for std::rc::Rc<ShapedKey> {
+    fn borrow(&self) -> &(dyn ShapedKeyLike + 'a) {
+        &**self
+    }
+}
+
 fn shaped_key_heap_bytes(key: &ShapedKey) -> usize {
     key.0.capacity() + key.1.capacity()
         + key.2.capacity() * std::mem::size_of::<String>()
@@ -1911,11 +1951,21 @@ impl TextShaper {
         }
 
         let generation = rustkit_text::webfonts::generation();
-        let key = shaped_key(text, font_chain, weight, style, stretch, size);
+        // A hit is answered from a borrowed view of the key; only a miss builds the owned key it
+        // stores (ALLOC-SOURCES).
+        let view = (
+            text,
+            font_chain.primary.as_str(),
+            font_chain.fallbacks.as_slice(),
+            weight.0,
+            style as u8,
+            stretch as u8,
+            size.to_bits(),
+        );
         let cached = SHAPED_MEMO.with(|m| {
             let mut m = m.borrow_mut();
             m.sync_generation(generation);
-            m.get(&key)
+            m.get_by(&view as &dyn ShapedKeyLike)
         });
         if let Some(run) = cached {
             return Ok((*run).clone());
@@ -1923,6 +1973,7 @@ impl TextShaper {
         #[cfg(test)]
         MISSES.with(|c| c.set(c.get() + 1));
         let run = self.shape_uncached(text, font_chain, weight, style, stretch, size)?;
+        let key = shaped_key(text, font_chain, weight, style, stretch, size);
         SHAPED_MEMO.with(|m| {
             m.borrow_mut()
                 .insert(key, std::rc::Rc::new(run.clone()))
