@@ -344,3 +344,48 @@ fn a_child_detached_by_a_text_write_on_a_swept_tree_stays_usable() {
         );
     }
 }
+
+/// Pollux, #1561 delta R1 (2), and a parity bug of its own: the CharacterData `data` accessors
+/// brand-check their receiver (WebIDL: `Illegal invocation`), and `nodeValue` is Node's, not
+/// CharacterData's (an element's is null and a write to it does nothing). Before, the `data` setter
+/// called on an element reached the native `setText`, replacing its children with no promote.
+/// Chrome for Testing 148.0.7778.216 (tools/parity_oracle/node_table_promote_log.mjs, `brand`).
+#[test]
+fn character_data_accessors_refuse_other_nodes() {
+    let (b, _doc) = page();
+    assert_eq!(
+        text(&b, "var d = document.getElementById('l'); d.innerHTML = '<b>x</b>'; var out = [];\
+                  var desc = Object.getOwnPropertyDescriptor(CharacterData.prototype, 'data');\
+                  try { desc.set.call(d, 'z'); out.push('set-ok'); } catch (e) { out.push(e.name + ':' + e.message); }\
+                  try { desc.get.call(d); out.push('get-ok'); } catch (e) { out.push(e.name + ':' + e.message); }\
+                  out.push(String(Object.getOwnPropertyDescriptor(CharacterData.prototype, 'nodeValue')));\
+                  d.nodeValue = 'z'; out.push(d.childNodes.length + '/' + d.nodeValue + '/' + d.textContent);\
+                  out.join('|')"),
+        "TypeError:Illegal invocation|TypeError:Illegal invocation|undefined|1/null/x"
+    );
+}
+
+/// Pollux, #1561 delta R1 (1): `attachShadow` taking over a declarative shadow root clears the
+/// root's children. On a host whose tree left the document and was swept into one token, a child
+/// script holds must be swept as a root of its own, not freed with the old token.
+/// Chrome for Testing 148.0.7778.216 (tools/parity_oracle/node_table_promote_log.mjs, `dsd`).
+#[test]
+fn a_child_cleared_from_a_declarative_root_of_a_swept_host_stays_usable() {
+    let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+    b.set_document(Rc::new(
+        Document::parse_html("<html><body><div id=h><template shadowrootmode=open><p id=in>in</p></template></div><ul id=l></ul></body></html>")
+            .unwrap(),
+    ))
+    .unwrap();
+    b.evaluate("window.h = document.getElementById('h'); window.p = h.shadowRoot.firstChild; p.mark = 'm'; 1").unwrap();
+    turn_end_and_collect(&b);
+    b.evaluate("h.remove(); 1").unwrap();
+    turn_end_and_collect(&b);
+    b.evaluate("var r = h.attachShadow({ mode: 'open' }); window.kids = r.childNodes.length; 1").unwrap();
+    turn_end_and_collect(&b);
+    turn_end_and_collect(&b);
+    assert_eq!(
+        text(&b, "document.getElementById('l').appendChild(p); kids + '|' + p.id + p.textContent + p.mark + '|' + p.parentNode.id"),
+        "0|ininm|l"
+    );
+}
