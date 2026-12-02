@@ -291,18 +291,35 @@ def stage_scripts(ctx) -> bool:
     return ok
 
 
-def stage_builds(ctx) -> bool:
-    for name, args, src, dst in (("release", "build --release -p hiwave-app --features rustkit", "hiwave", "hiwave"),
-                                 ("releaseth", "build --release -p hiwave-app --features rustkit,test-hooks", "hiwave", "hiwave-th"),
-                                 ("pc", "build --release -p parity-capture", "parity-capture", "parity-capture")):
+BUILDS = (("release", "build --release -p hiwave-app --features rustkit", "hiwave", "hiwave"),
+          ("releaseth", "build --release -p hiwave-app --features rustkit,test-hooks", "hiwave", "hiwave-th"),
+          ("pc", "build --release -p parity-capture", "parity-capture", "parity-capture"))
+
+
+def build_bins(ctx, names) -> bool:
+    """The release builds named, each copied into the run's bins/."""
+    for name, args, src, dst in BUILDS:
+        if name not in names:
+            continue
         if ctx.cargo(name, args):
             return False
-        shutil.copy2(ctx.wt / "target/release" / src, ctx.dir / "bins" / dst)
+        shutil.copy2(ctx.target / "release" / src, ctx.dir / "bins" / dst)
         ctx.note("%s: bins/%s sha1 %s" % (name, dst, sha1(ctx.dir / "bins" / dst)[:8]))
-    last = ctx.dir / "bins" / ("pc-after%d" % ctx.batch.members[-1].pr)
-    if last.exists() and sha1(last) != sha1(ctx.dir / "bins/parity-capture"):
-        ctx.note("parity-capture build differs from pc-after%d (same tree; report-only)" % ctx.batch.members[-1].pr)
+    if "pc" in names:
+        last = ctx.dir / "bins" / ("pc-after%d" % ctx.batch.members[-1].pr)
+        if last.exists() and sha1(last) != sha1(ctx.dir / "bins/parity-capture"):
+            ctx.note("parity-capture build differs from pc-after%d (same tree; report-only)" % ctx.batch.members[-1].pr)
     return True
+
+
+def stage_builds(ctx) -> bool:
+    # With lanes the capture binary is built before they start (prebuild_pc): the campaign in another lane puts
+    # its arms at target/release/parity-capture and reads bins/parity-capture, so neither may change under it.
+    return build_bins(ctx, [n for n, *_ in BUILDS if n not in ctx.prebuilt])
+
+
+def prebuild_pc(ctx) -> bool:
+    return build_bins(ctx, ["pc"])
 
 
 def offload_count(ctx, key: str):
@@ -520,6 +537,7 @@ def ab_pass(ctx, sites, A, B, name, pinned):
     for s in sites:
         shots, failed = [], 0
         for i, binary in enumerate([A, B, A, B]):
+            ctx.check_cancel()
             frame = X / ("%s-%d.ppm" % (s["id"], i))
             frame.unlink(missing_ok=True)
             subprocess.run(ab_capture_cmd(binary, s["url"], frame, pinned), capture_output=True, text=True, timeout=180)
@@ -582,7 +600,10 @@ def stage_wpt(ctx) -> bool:
     lr = ctx.wt / "trench/wpt/last-run.json"
     if lr.exists():
         shutil.copy2(lr, ctx.dir / "wpt.json")
-    subprocess.run(["git", "-C", str(ctx.wt), "checkout", "-q", "--", "trench/wpt/last-run.json"])
+    for _ in range(5):  # another lane's git command may hold the index lock for a moment
+        if subprocess.run(["git", "-C", str(ctx.wt), "checkout", "-q", "--", "trench/wpt/last-run.json"], capture_output=True).returncode == 0:
+            break
+        time.sleep(2)
     if rc or not (ctx.dir / "wpt.json").exists():
         ctx.log("RED wpt: runner rc %d" % rc)
         return False
@@ -605,11 +626,19 @@ def stage_wpt(ctx) -> bool:
 
 # ------------------------------------------------------------------ test262 (head and base runner over the pinned suite)
 
-def stage_test262(ctx) -> bool:
+def prebuild_t262(ctx) -> bool:
+    """The head test262 runner, built and copied into bins/. With lanes this runs before they start, so the
+    test262 lane itself runs no cargo (one cargo target dir, one lane that builds in it)."""
     if ctx.cargo("t262-build", "build --release -p rustkit-js --example test262"):
         return False
+    shutil.copy2(ctx.target / "release/examples/test262", ctx.dir / "bins/test262-runner")
+    return True
+
+
+def stage_test262(ctx) -> bool:
+    if "t262-build" not in ctx.prebuilt and not prebuild_t262(ctx):
+        return False
     head = ctx.dir / "bins/test262-runner"
-    shutil.copy2(ctx.wt / "target/release/examples/test262", head)
     base = ctx.store.bank(ctx.batch.previous) / "test262-runner"
     here = Path(__file__).resolve().parent
     for arm, binary in (("head", head), ("base", base)):
