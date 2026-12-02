@@ -3045,6 +3045,12 @@ impl ComputedStyle {
         self.webkit_text_fill_color = from.webkit_text_fill_color;
         self.box_shadows = from.box_shadows.clone();
         self.outline = from.outline.clone();
+        // VISIBILITY-PAINT: between `visible` and `hidden`, a box keeps its place and size; only its
+        // own painting and hit testing change. `collapse` is laid out on table rows and columns
+        // (the row's space goes), so a change to or from it is not paint.
+        if !self.visibility_collapses(from) {
+            self.visibility = from.visibility;
+        }
         self.transition_property = from.transition_property.clone();
         self.transition_duration = from.transition_duration;
         self.transition_timing_function = from.transition_timing_function.clone();
@@ -3105,6 +3111,7 @@ impl ComputedStyle {
             && self.webkit_text_fill_color == other.webkit_text_fill_color
             && self.box_shadows == other.box_shadows
             && self.outline == other.outline
+            && self.visibility == other.visibility
             && self.transition_property == other.transition_property
             && self.transition_duration == other.transition_duration
             && self.transition_timing_function == other.transition_timing_function
@@ -3122,6 +3129,12 @@ impl ComputedStyle {
         let mut masked = other.clone();
         masked.copy_paint_only(self);
         masked == *self
+    }
+
+    /// VISIBILITY-PAINT: whether either style is `visibility: collapse` (see
+    /// [`Self::copy_paint_only`]).
+    fn visibility_collapses(&self, other: &ComputedStyle) -> bool {
+        self.visibility == Visibility::Collapse || other.visibility == Visibility::Collapse
     }
 }
 
