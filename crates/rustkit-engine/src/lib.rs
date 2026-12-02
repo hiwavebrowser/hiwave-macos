@@ -54339,6 +54339,37 @@ impl VarSource for MaskedVars<'_> {
     }
 }
 
+/// How deep `var()` substitution may go: fallbacks inside fallbacks, and variables whose values
+/// refer to other variables, together.
+const VAR_MAX_NESTING: u32 = 100;
+
+thread_local! {
+    static VAR_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// One level of [`substitute_css_vars`]; `None` past [`VAR_MAX_NESTING`]. Dropping it leaves the
+/// level, on every return path.
+struct VarDepth;
+
+impl VarDepth {
+    fn enter() -> Option<Self> {
+        VAR_DEPTH.with(|d| {
+            if d.get() >= VAR_MAX_NESTING {
+                None
+            } else {
+                d.set(d.get() + 1);
+                Some(VarDepth)
+            }
+        })
+    }
+}
+
+impl Drop for VarDepth {
+    fn drop(&mut self) {
+        VAR_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
+    }
+}
+
 /// Left-to-right `var()` substitution. The text a substitution produces is
 /// already fully resolved, so it is appended and never re-scanned; `stack`
 /// holds the variables being resolved (cycle detection). Every byte written
@@ -54376,6 +54407,13 @@ fn substitute_css_vars<'a>(
         let word = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '%' | '#');
         matches!((before, after), (Some(b), Some(a)) if word(b) && word(a))
     }
+    // A fallback inside a fallback, or a variable whose value refers to another, is one level
+    // deeper: past VAR_MAX_NESTING the reference is invalid at computed-value time, as an unset one
+    // with no fallback is. Chrome 148 resolves deeper (2000 levels); no stylesheet nests that far.
+    let Some(_level) = VarDepth::enter() else {
+        *invalid = true;
+        return String::new();
+    };
     let mut out = String::with_capacity(value.len().min(*budget));
     let mut rest = value;
     while let Some(start) = rest.find("var(") {
