@@ -48866,13 +48866,15 @@ enum StyleShared {
 struct StyleShare {
     verify: bool,
     /// The styles computed so far, each with its share id.
-    styles: HashMap<StyleShareKey, (u64, ComputedStyle)>,
+    // HASHER-SWAP: the key carries the tag, the inline style and hint strings, so seeded.
+    styles: rustkit_layout::hashers::SeededMap<StyleShareKey, (u64, ComputedStyle)>,
     /// The enclosing elements whose children are being built, innermost
     /// last: the address of the style their children inherit from, and its
     /// share id when it has one.
     parents: Vec<(*const ComputedStyle, Option<u64>)>,
     /// Verify mode: the first parent style seen under each share id.
-    parent_styles: HashMap<u64, ComputedStyle>,
+    // HASHER-SWAP: share ids from `next_id`, engine-made: Fx.
+    parent_styles: rustkit_layout::hashers::FxHashMap<u64, ComputedStyle>,
     /// The share id of the style the cascade last produced, for the walk.
     last_id: Option<u64>,
     next_id: u64,
@@ -49700,9 +49702,9 @@ impl StyleShareScope {
         }
         let share = StyleShare {
             verify: mode == StyleShareMode::Verify,
-            styles: HashMap::new(),
+            styles: Default::default(),
             parents: Vec::new(),
-            parent_styles: HashMap::new(),
+            parent_styles: Default::default(),
             last_id: None,
             next_id: 0,
             hits: 0,

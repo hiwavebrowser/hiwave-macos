@@ -186,9 +186,10 @@ pub enum LayoutError {
 thread_local! {
     /// Memo for [`normal_line_height`]: shaping a probe glyph per box per layout
     /// pass showed up as real time, and the answer only depends on the font.
+    /// HASHER-SWAP: keyed by a font family string, so seeded.
     static NORMAL_LINE_HEIGHT_CACHE: std::cell::RefCell<
-        std::collections::HashMap<(String, u32, u16, u8), f32>,
-    > = std::cell::RefCell::new(std::collections::HashMap::new());
+        crate::hashers::SeededMap<(String, u32, u16, u8), f32>,
+    > = std::cell::RefCell::new(crate::hashers::SeededMap::default());
 }
 
 /// The font's own `line-height: normal`, in px, matching Blink's model:
