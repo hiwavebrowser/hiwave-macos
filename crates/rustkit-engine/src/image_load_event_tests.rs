@@ -606,3 +606,31 @@ fn an_image_nothing_holds_hears_load_while_its_load_is_out() {
     }
     assert!(page.log().contains("unheld.load{true,40,30,/a.png?delay=200}"), "{}", page.log());
 }
+
+/// DOM-NODE-TABLE: the pending activity that keeps an unheld image ends with its load: once it has
+/// heard `load`, nothing holds it, and the next sweeps and collections free it. (The image above
+/// is kept by the engine's list of detached images with a load out; an entry leaves that list when
+/// its image hears, so the keep must not outlive it.)
+#[test]
+fn an_unheld_image_is_freed_once_its_load_is_done() {
+    let mut page = load("<p>x</p>", vec![a("/a.png?delay=200")], Mode::App, 5_000);
+    let rt = runtime();
+    let live = |page: &Page| page.engine.views[&page.view].document.as_ref().expect("document").live_node_count();
+    let turns = |page: &mut Page, n: usize| {
+        for _ in 0..n {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            let _ = rt.block_on(page.engine.pump_live(page.view, 16));
+            boa_gc::force_collect();
+        }
+    };
+    turns(&mut page, 3);
+    let before = live(&page);
+    page.run("(function(){var p=new Image();p.onload=function(){ev('unheld.load',p)};p.src='/a.png?delay=200';})();0");
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while std::time::Instant::now() < end && !page.log().contains("unheld") {
+        turns(&mut page, 1);
+    }
+    assert!(page.log().contains("unheld.load"), "{}", page.log());
+    turns(&mut page, 5);
+    assert!(live(&page) <= before, "{} nodes live after the load, {before} before the image", live(&page));
+}

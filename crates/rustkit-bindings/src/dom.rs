@@ -2315,7 +2315,14 @@ pub(crate) fn install(
                 if ids.is_empty() {
                     continue;
                 }
-                if document.held_from_rust(&root) > 0 {
+                // Held from Rust, or holding a node with pending activity (an image whose load
+                // is out, or whose `src` write the engine has not taken yet): strong, and looked
+                // at again at the next sweep.
+                let loading = || {
+                    let writes = host.image_writes.borrow();
+                    document.tree_holds_any(&root, writes.iter().map(|&raw| NodeId::new(raw)))
+                };
+                if document.held_from_rust(&root) > 0 || document.tree_has_busy(&root) || loading() {
                     held.push(Rc::downgrade(&root));
                     continue;
                 }

@@ -610,6 +610,9 @@ pub struct Document {
     /// A handle names its node by id, not by `Rc`, because `replace_node_data` swaps the `Node`
     /// behind an id (an attribute or text write); the pin follows the swap.
     pinned: RefCell<HashMap<NodeId, (Rc<Node>, u32)>>,
+    /// DOM-NODE-TABLE: nodes with pending activity, by id (`set_busy`): a detached tree holding
+    /// one stays strong at the bindings' sweep, as one Rust holds does.
+    busy: RefCell<Vec<NodeId>>,
     /// Elements indexed by ID attribute (weakly, as `nodes`).
     elements_by_id: RefCell<HashMap<String, Weak<Node>>>,
     /// Next node ID.
@@ -932,6 +935,7 @@ impl Document {
             nodes_since_prune: Cell::new(0),
             nursery: RefCell::new(Vec::new()),
             pinned: RefCell::new(HashMap::new()),
+            busy: RefCell::new(Vec::new()),
             elements_by_id: RefCell::new(HashMap::new()),
             next_id: Cell::new(1),
             shadow_roots: Cell::new(0),
@@ -1164,6 +1168,35 @@ impl Document {
     pub fn held_from_rust(&self, node: &Rc<Node>) -> usize {
         let pinned = self.pinned.borrow().get(&node.id).is_some_and(|(n, _)| Rc::ptr_eq(n, node));
         (Rc::strong_count(node) - 1).saturating_sub(usize::from(pinned))
+    }
+
+    /// DOM-NODE-TABLE: the nodes with pending activity now, by id, replacing the last set: an
+    /// `<img>` outside the document whose load is still out (HTML's "pending activity" keeps the
+    /// element, so a preloader nothing holds still hears `load`). The engine sets it before each
+    /// sweep; by id, because an attribute write swaps the `Node` behind one.
+    pub fn set_busy(&self, ids: impl IntoIterator<Item = NodeId>) {
+        let mut busy = self.busy.borrow_mut();
+        busy.clear();
+        busy.extend(ids);
+    }
+
+    /// DOM-NODE-TABLE: whether the tree `root` heads holds a node with pending activity.
+    pub fn tree_has_busy(&self, root: &Rc<Node>) -> bool {
+        let busy = self.busy.borrow();
+        self.tree_holds_any(root, busy.iter().copied())
+    }
+
+    /// DOM-NODE-TABLE: whether the tree `root` heads holds any of the nodes `ids` name.
+    pub fn tree_holds_any(&self, root: &Rc<Node>, ids: impl IntoIterator<Item = NodeId>) -> bool {
+        ids.into_iter().any(|id| {
+            let Some(mut top) = self.get_node(id) else {
+                return false;
+            };
+            while let Some(parent) = top.parent() {
+                top = parent;
+            }
+            Rc::ptr_eq(&top, root)
+        })
     }
 
     /// DOM-NODE-TABLE: let go of the nodes made since the last sweep (the bindings' sweep, at a
