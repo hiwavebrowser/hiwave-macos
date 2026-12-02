@@ -615,6 +615,8 @@ pub struct Document {
     busy: RefCell<Vec<NodeId>>,
     /// Elements indexed by ID attribute (weakly, as `nodes`).
     elements_by_id: RefCell<HashMap<String, Weak<Node>>>,
+    /// Inserts into `elements_by_id` since its freed entries were last dropped (`by_id_first`).
+    by_id_since_prune: Cell<usize>,
     /// Next node ID.
     next_id: Cell<usize>,
     /// How many shadow roots were ever attached in this document. Zero
@@ -937,6 +939,7 @@ impl Document {
             pinned: RefCell::new(HashMap::new()),
             busy: RefCell::new(Vec::new()),
             elements_by_id: RefCell::new(HashMap::new()),
+            by_id_since_prune: Cell::new(0),
             next_id: Cell::new(1),
             shadow_roots: Cell::new(0),
             scripting: Cell::new(false),
@@ -1082,6 +1085,19 @@ impl Document {
             Some(held) if held.strong_count() > 0 => {}
             _ => {
                 by_id.insert(key.to_string(), Rc::downgrade(node));
+                // The entries of freed elements go every so often (amortised, as `table_insert`
+                // does): a data write no longer scans the table, which used to drop them.
+                let since = self.by_id_since_prune.get() + 1;
+                if since >= by_id.len().max(1024) {
+                    by_id.retain(|_, w| {
+                        #[cfg(test)]
+                        BY_ID_VISITS.with(|v| v.set(v.get() + 1));
+                        w.strong_count() > 0
+                    });
+                    self.by_id_since_prune.set(0);
+                } else {
+                    self.by_id_since_prune.set(since);
+                }
             }
         }
     }
@@ -1311,13 +1327,28 @@ impl Document {
             entry.0 = new.clone();
         }
         self.nursery.borrow_mut().push(new.clone());
-        self.elements_by_id.borrow_mut().retain(|_, n| {
-            #[cfg(test)]
-            BY_ID_VISITS.with(|v| v.set(v.get() + 1));
-            n.upgrade().is_some_and(|n| n.id != id)
-        });
-        if let Some(value) = new.get_attribute("id").filter(|v| !v.is_empty()) {
-            self.by_id_first(value, &new);
+        // The id table in O(1) (#1488): a write used to scan every entry. Only this node's old
+        // and new id can name it.
+        let old_key = old.get_attribute("id").filter(|v| !v.is_empty());
+        let new_key = new.get_attribute("id").filter(|v| !v.is_empty());
+        if old_key != new_key {
+            if let Some(key) = old_key {
+                let mut by_id = self.elements_by_id.borrow_mut();
+                if by_id.get(key).and_then(Weak::upgrade).is_some_and(|n| n.id == id) {
+                    by_id.remove(key);
+                }
+            }
+        }
+        if let Some(key) = new_key {
+            // The same id: the entry that named the old data names the new. A missing or freed
+            // entry is put back, as the scan's remove-then-insert did; another live element that
+            // holds the id keeps it (first in wins).
+            let mine = self.elements_by_id.borrow().get(key).and_then(Weak::upgrade).is_some_and(|n| n.id == id);
+            if mine {
+                self.elements_by_id.borrow_mut().insert(key.to_string(), Rc::downgrade(&new));
+            } else {
+                self.by_id_first(key, &new);
+            }
         }
         Some(new)
     }
