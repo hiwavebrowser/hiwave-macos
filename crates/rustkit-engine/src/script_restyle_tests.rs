@@ -142,6 +142,72 @@ fn the_short_path_paints_what_the_full_rebuild_paints() {
     }
 }
 
+/// VISIBILITY-PAINT: `visibility` between `visible` and `hidden` moves no box (a hidden box keeps its
+/// place and size; only its own painting and hit testing go), so a script write of it is paint and
+/// takes the short path. MotionMark Design hides and shows copies of its text as it tunes its
+/// complexity; each toggle was a full build of every copy (a miss named `style: visibility`, and
+/// misses in a row sit out the path).
+const VISIBILITY: &str = "el.style.visibility = (n + k) % 2 ? 'hidden' : 'visible';";
+
+/// Tiles with a child that inherits the tile's `visibility`.
+fn nested_page(tiles: usize, write: &str) -> String {
+    page(tiles, write).replace("\"></div>", "\"><i>x</i></div>")
+}
+
+#[test]
+fn a_visibility_write_takes_the_short_path() {
+    let (mut engine, view, _server) = load(&nested_page(2_000, VISIBILITY));
+    for _ in 0..3 {
+        frame(&mut engine, view);
+    }
+    let before = engine.relayout_stats(view).expect("view").script_restyles;
+    for _ in 0..5 {
+        frame(&mut engine, view);
+    }
+    let after = engine.relayout_stats(view).expect("view").script_restyles;
+    assert_eq!(after - before, 5, "frames on the short path (last miss {:?})", last_restyle_miss_for_test());
+}
+
+/// The short path paints for a `visibility` write exactly what the full rebuild paints, the
+/// inherited `visibility` of the tile's child included.
+#[test]
+fn a_visibility_write_paints_what_the_full_rebuild_paints() {
+    let lists = |on: bool| {
+        set_script_restyle_for_test(on);
+        let (mut engine, view, _server) = load(&nested_page(300, VISIBILITY));
+        let mut out = Vec::new();
+        for _ in 0..8 {
+            frame(&mut engine, view);
+            out.push(format!("{:?}", engine.views[&view].display_list.as_ref().expect("display list").commands));
+        }
+        set_script_restyle_for_test(true);
+        (out, engine.relayout_stats(view).expect("view").script_restyles)
+    };
+    let ((short, took), (full, none)) = (lists(true), lists(false));
+    assert!(took >= 6, "the short path ran {took} times of 8 frames (the first builds in full; last miss {:?})", last_restyle_miss_for_test());
+    assert_eq!(none, 0, "the path was off in the other arm");
+    for (i, (a, b)) in short.iter().zip(&full).enumerate() {
+        assert!(a == b, "frame {i}: the short path's display list differs from the full rebuild's");
+    }
+}
+
+/// `visibility: collapse` stays out: on a table row or column Chrome lays it out (the row's space
+/// goes), so a write to or from it is not paint.
+#[test]
+fn a_collapse_write_is_not_paint() {
+    let collapse = "el.style.visibility = (n + k) % 2 ? 'collapse' : 'visible';";
+    let (mut engine, view, _server) = load(&nested_page(300, collapse));
+    for _ in 0..3 {
+        frame(&mut engine, view);
+    }
+    let before = engine.relayout_stats(view).expect("view").script_restyles;
+    for _ in 0..3 {
+        frame(&mut engine, view);
+    }
+    let after = engine.relayout_stats(view).expect("view").script_restyles;
+    assert_eq!(after - before, 0, "collapse frames on the short path");
+}
+
 /// LPF2's starting point: what the engine reports today (a full rebuild) for the transform and
 /// opacity probe Chrome is pinned on (`transform_paint_probe_cft148.json`). Printed, not asserted.
 #[test]
