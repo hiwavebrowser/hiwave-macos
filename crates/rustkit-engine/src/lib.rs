@@ -25252,12 +25252,26 @@ impl SelectorMatcher {
 
         let has_children = Engine::node_has_children(node);
         let mut siblings_before: Vec<SiblingKey> = Vec::new();
+        // Placing the element among its siblings reads every child of its
+        // parent, so a query that visits each of N siblings pays N^2 (Suits'
+        // `#shape-k path` over a few thousand particles: seconds). Only a
+        // sibling combinator and the `*-child` / `*-of-type` pseudo-classes
+        // read the place; `:has()` and an escape are kept on the full path
+        // rather than parsed here. An attribute value that happens to hold
+        // one of these only costs the walk.
+        let reads_siblings = selector.contains(['+', '~', '\\'])
+            || selector.contains("child")
+            || selector.contains("of-type")
+            || selector.contains(":has");
         let sib = match node.parent() {
             None => SiblingContext::SOLE.with_children(has_children),
+            Some(_) if !reads_siblings => SiblingContext::SOLE.with_children(has_children),
             Some(parent) => {
                 let (mut count, mut type_index, mut type_count) = (0, 0, 0);
                 let mut before = true;
                 for c in parent.children() {
+                    #[cfg(test)]
+                    QUERY_SIBLING_VISITS.with(|n| n.set(n.get() + 1));
                     let NodeType::Element { tag_name, attributes, .. } = &c.node_type else {
                         continue;
                     };
@@ -43362,6 +43376,9 @@ thread_local! {
     /// How many times a script query built an element's ancestor and
     /// sibling context (see `SelectorMatcher::node_matches`).
     static QUERY_CONTEXT_BUILDS: Cell<u64> = const { Cell::new(0) };
+    /// How many of its parent's children a script query read to place an
+    /// element among its siblings (see `SelectorMatcher::node_matches`).
+    static QUERY_SIBLING_VISITS: Cell<u64> = const { Cell::new(0) };
     /// How many times a script query copied an element's tag name to lowercase it
     /// (`SelectorMatcher::node_matches`; ALLOC-SOURCES).
     static QUERY_TAG_COPIES: Cell<u64> = const { Cell::new(0) };
@@ -55970,6 +55987,44 @@ mod script_selector_tests {
             QUERY_CONTEXT_BUILDS.with(|n| n.set(0));
             assert_eq!(js(&format!("document.querySelectorAll({selector:?}).length")), want, "{selector}");
             assert!(QUERY_CONTEXT_BUILDS.with(|n| n.get()) > 0, "{selector} reads the tree");
+        }
+    }
+
+    // MotionMark Suits asks `querySelector('#shape-k path')` for every
+    // particle it makes, with every particle a sibling under one <svg>. A
+    // query that placed each candidate among its siblings read all of them
+    // for each: N^2 per query, 18.7 ms at 400 particles, and the ramp hung.
+    // A selector that never asks where an element sits among its siblings
+    // reads none of them. Counts: Chrome for Testing 148.0.7778.216.
+    #[test]
+    fn a_query_that_ignores_sibling_position_does_not_read_the_siblings() {
+        let mut html = String::from("<html><body><div id='s'>");
+        for i in 0..400 {
+            html.push_str(if i == 7 { "<p class='k'></p>" } else { "<p></p>" });
+        }
+        html.push_str("</div></body></html>");
+        let (mut engine, view) = loaded(&html);
+        let mut js = |s: &str| eval(&mut engine, view, s);
+        for (selector, want) in [("#s p", "400"), ("div p", "400"), ("#s > p", "400"), ("#s p[data-x]", "0")] {
+            QUERY_SIBLING_VISITS.with(|n| n.set(0));
+            assert_eq!(js(&format!("document.querySelectorAll({selector:?}).length")), want, "{selector}");
+            let visits = QUERY_SIBLING_VISITS.with(|n| n.get());
+            assert_eq!(visits, 0, "{selector} read {visits} siblings");
+        }
+        // Selectors that do read sibling position still answer as Chrome does.
+        for (selector, want) in [
+            ("#s p:first-child", "1"),
+            ("#s p:last-child", "1"),
+            ("#s p + p", "399"),
+            ("#s .k ~ p", "392"),
+            ("#s p:nth-child(2n+1)", "200"),
+            ("#s p:nth-of-type(3)", "1"),
+            ("#s p:only-child", "0"),
+            ("#s p:not(:first-child)", "399"),
+            ("#s p:is(:last-child)", "1"),
+            ("#s p[data-x='a+b']", "0"),
+        ] {
+            assert_eq!(js(&format!("document.querySelectorAll({selector:?}).length")), want, "{selector}");
         }
     }
 
