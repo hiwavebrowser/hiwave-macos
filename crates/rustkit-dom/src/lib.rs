@@ -1311,9 +1311,11 @@ impl Document {
             entry.0 = new.clone();
         }
         self.nursery.borrow_mut().push(new.clone());
-        self.elements_by_id
-            .borrow_mut()
-            .retain(|_, n| n.upgrade().is_some_and(|n| n.id != id));
+        self.elements_by_id.borrow_mut().retain(|_, n| {
+            #[cfg(test)]
+            BY_ID_VISITS.with(|v| v.set(v.get() + 1));
+            n.upgrade().is_some_and(|n| n.id != id)
+        });
         if let Some(value) = new.get_attribute("id").filter(|v| !v.is_empty()) {
             self.by_id_first(value, &new);
         }
@@ -1902,6 +1904,12 @@ mod windows_parser_pins {
 }
 
 #[cfg(test)]
+thread_local! {
+    /// #1488: how many id-table entries data writes visited (`Document::replace_node_data`).
+    static BY_ID_VISITS: Cell<u64> = const { Cell::new(0) };
+}
+
+#[cfg(test)]
 mod svg_name_case_tests;
 #[cfg(test)]
 mod attr_cost_bench;
@@ -1966,6 +1974,87 @@ mod node_write_tests {
         assert_eq!(doc.get_element_by_id("b").unwrap().id, id);
         doc.replace_node_data(id, element("div", &[])).unwrap();
         assert!(doc.get_element_by_id("b").is_none());
+    }
+
+    /// The element whose `class` is `class` (the parser indexes a repeated id last-in-wins, so the
+    /// duplicate-id tests find their elements by class).
+    fn by_class(doc: &Document, class: &str) -> Rc<Node> {
+        let mut found = None;
+        doc.traverse(|node| {
+            if found.is_none() && node.get_attribute("class") == Some(class) {
+                found = Some(node.clone());
+            }
+        });
+        found.expect(class)
+    }
+
+    /// #1488: a data write keeps the id table right without visiting it. Develop scanned every entry
+    /// on every write (27 us a write at 10,000 ids, `attr_cost_bench::data_write_cost`).
+    #[test]
+    fn a_data_write_visits_no_other_id_table_entry() {
+        let mut page = String::from("<html><body><div id=t></div><div class=n></div>");
+        for i in 0..1_000 {
+            page.push_str(&format!("<p id=p{i}>x</p>"));
+        }
+        let doc = Document::parse_html(&(page + "</body></html>")).unwrap();
+        let t = doc.get_element_by_id("t").unwrap().id;
+        let n = doc.get_element_by_id("p0").unwrap().parent().unwrap().children()[1].id;
+        BY_ID_VISITS.with(|v| v.set(0));
+        for k in 0..100 {
+            let class = if k % 2 == 0 { "a" } else { "b" };
+            doc.replace_node_data(t, element("div", &[("id", "t"), ("class", class)])).unwrap();
+            doc.replace_node_data(n, element("div", &[("class", class)])).unwrap();
+        }
+        let visits = BY_ID_VISITS.with(|v| v.get());
+        assert_eq!(visits, 0, "200 writes visited {visits} id-table entries");
+        assert_eq!(doc.get_element_by_id("t").unwrap().id, t);
+    }
+
+    /// #1488 (Prometheus's nit on the first version): A and B share an id; A's id moves away, so
+    /// the entry goes; a later write to B (keeping the id) puts B in the table, as the scan did.
+    #[test]
+    fn a_write_to_the_other_holder_of_a_freed_id_puts_it_back() {
+        let doc = Document::parse_html("<html><body><div id=x class=a></div><div id=x class=b></div></body></html>").unwrap();
+        let (a, b) = (by_class(&doc, "a"), by_class(&doc, "b"));
+        doc.replace_node_data(a.id, element("div", &[("id", "y"), ("class", "a")])).unwrap();
+        assert_eq!(doc.get_element_by_id("y").unwrap().id, a.id);
+        doc.replace_node_data(b.id, element("div", &[("id", "x"), ("class", "c")])).unwrap();
+        let found = doc.get_element_by_id("x").expect("x names B after B's write");
+        assert_eq!(found.id, b.id);
+        assert_eq!(found.get_attribute("class"), Some("c"));
+    }
+
+    /// #1488: a write that keeps the id points the table at the new data; a write to the other
+    /// holder of an id leaves the holder in the table.
+    #[test]
+    fn a_same_id_write_keeps_the_first_holder() {
+        let doc = Document::parse_html("<html><body><div id=x class=a></div><div id=x class=b></div></body></html>").unwrap();
+        let (a, b) = (by_class(&doc, "a"), by_class(&doc, "b"));
+        let held = doc.get_element_by_id("x").unwrap().id;
+        let other = if held == a.id { b.id } else { a.id };
+        let new_held = doc.replace_node_data(held, element("div", &[("id", "x"), ("class", "h")])).unwrap();
+        assert!(Rc::ptr_eq(&doc.get_element_by_id("x").unwrap(), &new_held));
+        doc.replace_node_data(other, element("div", &[("id", "x"), ("class", "o")])).unwrap();
+        assert!(Rc::ptr_eq(&doc.get_element_by_id("x").unwrap(), &new_held), "the holder keeps the id");
+    }
+
+    /// #1488: entries of freed elements do not pile up in the id table once writes no longer scan
+    /// it: 2,000 fragments with ids are made and dropped, then elements are given new ids.
+    #[test]
+    fn freed_elements_leave_the_id_table() {
+        let doc = Document::parse_html("<html><body><div id=t></div></body></html>").unwrap();
+        for i in 0..2_000 {
+            drop(doc.parse_fragment(&format!("<p id=f{i}>x</p>"), "div").unwrap());
+        }
+        // The turn ends: what the nursery held and nothing else holds is freed (DOM-NODE-TABLE).
+        doc.clear_nursery();
+        let t = doc.get_element_by_id("t").unwrap().id;
+        for i in 0..3_000 {
+            doc.replace_node_data(t, element("div", &[("id", &format!("t{i}"))])).unwrap();
+        }
+        let kept = doc.elements_by_id.borrow().len();
+        assert!(kept < 1_100, "{kept} id-table entries kept after the fragments were freed");
+        assert_eq!(doc.get_element_by_id("t2999").unwrap().id, t);
     }
 
     #[test]
