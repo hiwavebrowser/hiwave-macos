@@ -22,7 +22,13 @@ c. No other job, in any workflow file, mentions a self-hosted runner.
 d. Each routed job points cargo at the persistent target dir, in a step that
    runs only on the self-hosted runner, straight after checkout (checkout wipes
    the workspace, `target/` included), and uses rust-cache only on GitHub's
-   runners.
+   runners. The step runs scripts/ci_self_hosted_target_dir.sh, which also
+   caps the directory: cargo never collects old artifacts, so before choosing
+   `$HOME/ci-target` the script deletes it when it holds more than 80 GB or
+   its volume has under 150 GB free. It deletes that one path and nothing
+   else, refuses to run when HOME is unset, empty, relative, missing or the
+   root directory, and prints sizes in GB without paths. The script is RUN
+   here against a temporary HOME with stub `du` and `df`.
 e. The swarm finds the binary it just built: scripts/parity_lib.py reads
    CARGO_TARGET_DIR, and is unchanged when it is unset.
 f. pr-swarm, the one routed job that needs node and Python, gets them the old
@@ -176,14 +182,221 @@ def test_each_routed_job_sets_the_target_dir_on_the_self_hosted_runner_only():
         assert at > 0 and str(steps[at - 1].get("uses", "")).startswith("actions/checkout@"), (
             f"{name}: the target-dir step must come straight after checkout"
         )
-        # Every write of CARGO_TARGET_DIR in the job is that step: an ungated
-        # one would move GitHub-hosted builds out of the directory rust-cache saves.
+        # CARGO_TARGET_DIR is set by the script that step runs and nowhere in
+        # the job itself: an ungated write would move GitHub-hosted builds out
+        # of the directory rust-cache saves. Nothing else runs the script.
         writers = [i for i, step in enumerate(steps) if "CARGO_TARGET_DIR" in json.dumps(step)]
-        assert writers == [at], f"{name}: CARGO_TARGET_DIR is set outside the self-hosted step (steps {writers})"
+        assert writers == [], f"{name}: CARGO_TARGET_DIR is set in the job, outside the script (steps {writers})"
+        callers = [i for i, step in enumerate(steps) if routing.TARGET_DIR_SCRIPT in json.dumps(step)]
+        assert callers == [at], f"{name}: {routing.TARGET_DIR_SCRIPT} is run outside the self-hosted step (steps {callers})"
         cargo = [i for i, step in enumerate(steps)
                  if "cargo " in str(step.get("run", "")) or "parity_swarm.py" in str(step.get("run", ""))]
         assert cargo, f"{name}: no step runs cargo"
         assert at < min(cargo), f"{name}: cargo runs before the target dir is set"
+
+
+def test_only_the_routed_jobs_run_the_target_dir_script():
+    for path in _workflow_files():
+        for name, job in _jobs(path).items():
+            if path == PARITY and name in routing.ROUTED_JOBS:
+                continue
+            assert routing.TARGET_DIR_SCRIPT not in json.dumps(job), (
+                f"{path.name}:{name} runs {routing.TARGET_DIR_SCRIPT}; it deletes a directory and belongs "
+                "to the self-hosted step of the routed jobs only"
+            )
+
+
+def _target_dir_script():
+    path = REPO_ROOT / routing.TARGET_DIR_SCRIPT
+    assert path.is_file(), f"no {routing.TARGET_DIR_SCRIPT}; the routed jobs' target-dir step runs it"
+    return path
+
+
+def _code_lines(text):
+    return [line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith("#")]
+
+
+def test_the_target_dir_script_pins_its_path_its_limits_and_its_one_rm():
+    lines = _code_lines(_target_dir_script().read_text(encoding="utf-8"))
+    assert lines.count(f"max_used_gb={routing.MAX_USED_GB}") == 1, f"the size cap is not {routing.MAX_USED_GB} GB"
+    assert lines.count(f"min_free_gb={routing.MIN_FREE_GB}") == 1, f"the free-space floor is not {routing.MIN_FREE_GB} GB"
+    for variable in ("max_used_gb=", "min_free_gb=", "target="):
+        assigned = [line for line in lines if line.startswith(variable)]
+        assert len(assigned) == 1, f"`{variable}` is assigned {len(assigned)} times: {assigned}"
+    assert routing.TARGET_DIR_ASSIGNMENT in lines, f"the target dir is not `{routing.TARGET_DIR_ASSIGNMENT}`"
+    # One deletion in the whole script, of exactly the target dir.
+    removers = [line for line in lines
+                if any(word in line.replace(";", " ").split() for word in ("rm", "rmdir", "unlink", "find", "mv"))]
+    assert removers == [routing.TARGET_DIR_RM], f"the script's deleting commands are {removers}, want only `{routing.TARGET_DIR_RM}`"
+    assert lines.count(routing.TARGET_DIR_ENV_LINE) == 1, f"the script does not end in `{routing.TARGET_DIR_ENV_LINE}`"
+    assert lines[-1] == routing.TARGET_DIR_ENV_LINE, "the script does something after choosing the target dir"
+    # The HOME check comes before the path is built or anything is deleted.
+    text = "\n".join(lines)
+    refuse = text.find("::error::")
+    assert 0 <= refuse < text.find(routing.TARGET_DIR_ASSIGNMENT) < text.find(routing.TARGET_DIR_RM), (
+        "the script must refuse a bad HOME before it builds the path, and build the path before it deletes"
+    )
+
+
+GB_KB = 1024 * 1024
+
+
+def _run_target_dir_script(home="real", used_kb=13 * GB_KB, free_kb=400 * GB_KB, make_dir=True,
+                           du_output=None, df_output=None):
+    """Run the target-dir script against a temporary HOME with stub `du`, `df` and `rm`.
+
+    `home` is "real" (the temporary home), None (HOME unset) or the literal
+    value to give HOME. The `rm` stub records its arguments and deletes only
+    below the temporary directory, so a broken script cannot delete anything
+    of this host's. Returns a dict: rc, out, env (lines written to
+    $GITHUB_ENV), rm (the stub's calls), target_exists, sibling_exists, home.
+    """
+    script = _target_dir_script()
+    bash = posix_bash()
+    real_rm = shutil.which("rm")
+    if bash is None or real_rm is None or os.name == "nt":
+        raise NoBash("no POSIX bash and rm on this host (see posix_bash.py)")
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp).resolve()
+        real_home = tmp / "home"
+        target = real_home / "ci-target"
+        sibling = real_home / "keep" / "file"
+        sibling.parent.mkdir(parents=True)
+        sibling.write_text("keep", encoding="utf-8")
+        relative = tmp / "relhome" / "ci-target" / "debug"
+        relative.mkdir(parents=True)
+        if make_dir:
+            (target / "debug").mkdir(parents=True)
+            (target / "debug" / "artifact.o").write_text("x", encoding="utf-8")
+        stubs = tmp / "stubs"
+        stubs.mkdir()
+        rm_log = tmp / "rm.log"
+        if du_output is None:
+            du_output = f"{used_kb}\tci-target"
+        if df_output is None:
+            df_output = ("Filesystem 1024-blocks Used Available Capacity Mounted on\n"
+                         f"/dev/stub {free_kb * 2} {free_kb} {free_kb} 50% /stub")
+        (stubs / "du").write_bytes(f"#!{bash}\nprintf '%s\\n' '{du_output}'\n".encode("utf-8"))
+        (stubs / "df").write_bytes(f"#!{bash}\nprintf '%b\\n' '{df_output}'\n".encode("utf-8"))
+        (stubs / "rm").write_bytes((
+            f"#!{bash}\n"
+            f"echo \"$*\" >> '{rm_log}'\n"
+            "for arg in \"$@\"; do\n"
+            "  case \"$arg\" in\n"
+            f"    -*|'{tmp}'/*) ;;\n"
+            "    *) echo 'stub rm: refused a path outside the test directory' >&2; exit 1 ;;\n"
+            "  esac\n"
+            "done\n"
+            f"exec '{real_rm}' \"$@\"\n"
+        ).encode("utf-8"))
+        for stub in stubs.iterdir():
+            stub.chmod(0o755)
+        github_env = tmp / "github_env"
+        github_env.touch()
+        env = {"PATH": f"{stubs}{os.pathsep}{os.environ.get('PATH', '/usr/bin:/bin')}",
+               "GITHUB_ENV": str(github_env)}
+        if home == "real":
+            env["HOME"] = str(real_home)
+        elif home is not None:
+            env["HOME"] = home
+        proc = subprocess.run([bash, str(script)], capture_output=True, text=True, env=env, cwd=str(tmp))
+        return {
+            "rc": proc.returncode,
+            "out": proc.stdout + proc.stderr,
+            "env": github_env.read_text(encoding="utf-8").splitlines(),
+            "rm": rm_log.read_text(encoding="utf-8").splitlines() if rm_log.exists() else [],
+            "target_exists": target.exists(),
+            "sibling_exists": sibling.exists(),
+            "relative_exists": relative.exists(),
+            "home": str(real_home),
+        }
+
+
+def _assert_chose_the_target_dir_and_printed_no_path(label, result):
+    assert result["rc"] == 0, f"{label}: the script failed (rc={result['rc']})\n{result['out']}"
+    assert result["env"] == [f"CARGO_TARGET_DIR={result['home']}/ci-target"], f"{label}: $GITHUB_ENV got {result['env']}"
+    assert result["sibling_exists"], f"{label}: something beside the target dir was deleted"
+    assert result["home"] not in result["out"] and "ci-target" not in result["out"], (
+        f"{label}: the script printed a path\n{result['out']}"
+    )
+
+
+def test_the_target_dir_is_kept_under_both_limits():
+    try:
+        cases = {
+            "13 GB used, 400 GB free": dict(used_kb=13 * GB_KB, free_kb=400 * GB_KB),
+            "exactly at the cap": dict(used_kb=routing.MAX_USED_GB * GB_KB, free_kb=400 * GB_KB),
+            "exactly at the floor": dict(used_kb=13 * GB_KB, free_kb=routing.MIN_FREE_GB * GB_KB),
+        }
+        for label, sizes in cases.items():
+            result = _run_target_dir_script(**sizes)
+            _assert_chose_the_target_dir_and_printed_no_path(label, result)
+            assert result["target_exists"] and result["rm"] == [], f"{label}: the target dir was deleted\n{result['out']}"
+            assert "kept" in result["out"] and "GB" in result["out"], f"{label}: no line saying it was kept\n{result['out']}"
+        result = _run_target_dir_script(make_dir=False)
+        _assert_chose_the_target_dir_and_printed_no_path("no target dir yet", result)
+        assert result["rm"] == [], f"no target dir yet: rm ran: {result['rm']}"
+    except NoBash as exc:
+        _skip_or_raise(exc)
+
+
+def test_the_target_dir_is_deleted_over_the_size_cap_or_under_the_free_space_floor():
+    try:
+        over = _run_target_dir_script(used_kb=routing.MAX_USED_GB * GB_KB + 1, free_kb=400 * GB_KB)
+        low = _run_target_dir_script(used_kb=13 * GB_KB, free_kb=routing.MIN_FREE_GB * GB_KB - 1)
+        big = _run_target_dir_script(used_kb=95 * GB_KB + GB_KB // 2, free_kb=400 * GB_KB)
+        for label, result in (("over the size cap", over), ("under the free-space floor", low), ("95.5 GB", big)):
+            _assert_chose_the_target_dir_and_printed_no_path(label, result)
+            assert not result["target_exists"], f"{label}: the target dir is still there\n{result['out']}"
+            assert result["rm"] == [f"-rf -- {result['home']}/ci-target"], f"{label}: rm was called with {result['rm']}"
+            said = [line for line in result["out"].splitlines() if line.strip()]
+            assert len(said) == 1 and "wiped" in said[0], f"{label}: want one line saying it was wiped\n{result['out']}"
+        assert f"{routing.MAX_USED_GB} GB cap" in over["out"] and "floor" not in over["out"], over["out"]
+        assert f"{routing.MIN_FREE_GB} GB floor" in low["out"] and "cap" not in low["out"], low["out"]
+        assert "freed 13.0 GB" in low["out"], f"the line does not give the size freed\n{low['out']}"
+        assert "95.5 GB" in big["out"] and "freed 95.5 GB" in big["out"], big["out"]
+    except NoBash as exc:
+        _skip_or_raise(exc)
+
+
+def test_the_target_dir_is_left_alone_when_a_size_cannot_be_read():
+    try:
+        cases = {
+            "du prints nothing usable": dict(du_output="du: cannot read"),
+            "df prints nothing usable": dict(df_output="df: no such volume"),
+        }
+        for label, outputs in cases.items():
+            result = _run_target_dir_script(used_kb=500 * GB_KB, free_kb=1 * GB_KB, **outputs)
+            _assert_chose_the_target_dir_and_printed_no_path(label, result)
+            assert result["target_exists"] and result["rm"] == [], f"{label}: deleted on a size it could not read"
+            assert "::warning::" in result["out"], f"{label}: no warning\n{result['out']}"
+    except NoBash as exc:
+        _skip_or_raise(exc)
+
+
+def test_the_target_dir_script_refuses_a_home_that_could_widen_the_path():
+    try:
+        # Every case would be over the cap, so a script that went ahead would delete.
+        homes = {
+            "HOME unset": None,
+            "HOME empty": "",
+            "HOME is the root": "/",
+            "HOME is the root, doubled": "//",
+            "HOME resolves to the root": "/.",
+            "HOME is relative": "relhome",
+            "HOME does not exist": "/nonexistent-home-for-this-guard",
+        }
+        for label, home in homes.items():
+            result = _run_target_dir_script(home=home, used_kb=500 * GB_KB, free_kb=1 * GB_KB)
+            assert result["rc"] != 0, f"{label}: the script went ahead\n{result['out']}"
+            assert "::error::" in result["out"], f"{label}: refused without saying why\n{result['out']}"
+            assert result["rm"] == [], f"{label}: rm was called with {result['rm']}"
+            assert result["env"] == [], f"{label}: $GITHUB_ENV got {result['env']}"
+            assert result["relative_exists"] and result["target_exists"] and result["sibling_exists"], (
+                f"{label}: something was deleted"
+            )
+    except NoBash as exc:
+        _skip_or_raise(exc)
 
 
 def test_rust_cache_runs_only_on_github_hosted_runners_in_routed_jobs():

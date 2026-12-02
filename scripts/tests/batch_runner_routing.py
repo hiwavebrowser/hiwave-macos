@@ -45,8 +45,18 @@ SELF_HOSTED_WORDS = ("self-hosted", "aftermath")
 SELF_HOSTED_IF = "runner.environment == 'self-hosted'"
 GITHUB_HOSTED_IF = "runner.environment == 'github-hosted'"
 
+# The target-dir step runs one script, so its five copies are one line each.
+# The script chooses $HOME/ci-target, and first deletes it when it has grown
+# past MAX_USED_GB or its volume has under MIN_FREE_GB free: cargo never
+# collects old artifacts, and the directory was 13 GB after one run.
 TARGET_DIR_STEP_IF = SELF_HOSTED_IF
-TARGET_DIR_STEP_RUN = 'echo "CARGO_TARGET_DIR=$HOME/ci-target" >> "$GITHUB_ENV"'
+TARGET_DIR_SCRIPT = "scripts/ci_self_hosted_target_dir.sh"
+TARGET_DIR_STEP_RUN = f"bash {TARGET_DIR_SCRIPT}"
+TARGET_DIR_ASSIGNMENT = 'target="$HOME/ci-target"'
+TARGET_DIR_RM = 'rm -rf -- "$target"'
+TARGET_DIR_ENV_LINE = 'echo "CARGO_TARGET_DIR=$target" >> "$GITHUB_ENV"'
+MAX_USED_GB = 80
+MIN_FREE_GB = 150
 
 # pr-swarm is the one routed job that needs node and Python. On the
 # self-hosted runner it takes them from Homebrew instead of the setup actions.
