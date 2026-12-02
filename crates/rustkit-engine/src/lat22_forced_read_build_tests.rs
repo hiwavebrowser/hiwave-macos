@@ -6,6 +6,15 @@
 use super::*;
 use crate::script_net_tests::serve_routes;
 
+/// Pins this thread's builds to the full-build path (incremental layout and retained styles off):
+/// the tests below count the work a full build does (shadow cascades, the rule index, sheet
+/// reads), which the shipped defaults let a relayout skip. Per thread, not the environment, which
+/// is process-wide under parallel tests; each test runs on its own thread.
+fn full_build_path() {
+    crate::incremental_layout::set_mode_for_test(Some(crate::incremental_layout::Mode::Off));
+    set_retained_styles_for_test(Some(RetainedStyles::Off));
+}
+
 fn rt() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
 }
@@ -320,6 +329,7 @@ fn shadow_tree_elements_cascade_through_a_rule_index() {
 /// trees, with and without it, is the same box for box.
 #[test]
 fn the_shadow_rule_index_builds_the_same_boxes() {
+    full_build_path();
     for page in [indexed_selectors_page(), component_page(12, 30, "<div id=a></div><p id=t>text</p>")] {
         set_tree_rule_index_off_for_test(true);
         let (without, unindexed) = built_dump(&page);
@@ -382,6 +392,7 @@ fn roots_with_differing_sheets_of_one_shape_match_their_own() {
 /// none.
 #[test]
 fn a_later_build_reads_no_shadow_sheet_text() {
+    full_build_path();
     let (mut engine, view, _server) = load(&component_page(40, 50, "<div id=a></div><p id=t>text</p>"));
     for i in 0..2 {
         engine

@@ -45,8 +45,22 @@ fn one_relayout_of_a_deeply_nested_page() {
     }
 }
 
-/// The margin-collapse walk's work in one relayout of the chain (`rustkit_layout::margin_walks`).
-fn margin_walks_for(depth: usize) -> u64 {
+/// The margin-collapse walk's work in one relayout of the chain (`rustkit_layout::margin_walks`), with
+/// incremental layout and retained styles set for this thread: `full` is the full-build path (both
+/// off), otherwise the shipped defaults (incremental on, retained boxes). Set here, not from the
+/// environment, which is process-wide under parallel tests; cleared again before returning.
+fn margin_walks_for(depth: usize, full: bool) -> u64 {
+    use crate::incremental_layout::{set_mode_for_test, Mode};
+    let (mode, styles) = if full { (Mode::Off, RetainedStyles::Off) } else { (Mode::On, RetainedStyles::Boxes) };
+    set_mode_for_test(Some(mode));
+    set_retained_styles_for_test(Some(styles));
+    let walks = margin_walks_with_modes_set(depth);
+    set_mode_for_test(None);
+    set_retained_styles_for_test(None);
+    walks
+}
+
+fn margin_walks_with_modes_set(depth: usize) -> u64 {
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
     let view = engine.create_headless_view(Bounds::new(0, 0, 800, 600)).expect("view");
     engine.load_html(view, &page(depth, "")).expect("load_html");
@@ -62,13 +76,20 @@ fn margin_walks_for(depth: usize) -> u64 {
 fn the_margin_walk_grows_no_faster_than_the_square_of_the_depth() {
     // Its own thread with a large stack: a debug build of a 100-deep page overflows a test thread's
     // (DEPTH1: the box-tree builder has no nesting cap).
-    let (at_50, at_100) = std::thread::Builder::new()
+    let (at_50, at_100, incremental_100) = std::thread::Builder::new()
         .stack_size(64 << 20)
-        .spawn(|| (margin_walks_for(50), margin_walks_for(100)))
+        .spawn(|| (margin_walks_for(50, true), margin_walks_for(100, true), margin_walks_for(100, false)))
         .unwrap()
         .join()
         .unwrap();
+    // The full build (what a first layout, or any relayout incremental layout hands back, runs).
     assert!(at_50 > 0, "the walk was not counted");
     let ratio = at_100 as f64 / at_50 as f64;
     assert!(ratio <= 4.5, "50 deep: {at_50} calls, 100 deep: {at_100} (x{ratio:.1}; the square of the depth is x4)");
+    // The shipped defaults (incremental layout on, retained boxes): a relayout of the same page walks
+    // no more than the full build does, whatever part of it the retained tree lets it skip.
+    assert!(
+        incremental_100 <= at_100,
+        "100 deep, the incremental relayout walked {incremental_100} times, more than the full build's {at_100}"
+    );
 }
