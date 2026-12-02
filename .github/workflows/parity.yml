@@ -50,10 +50,10 @@ jobs:
   # Every other job, and these five on any non-batch PR, push, schedule or
   # workflow_dispatch, stay on GitHub-hosted runners.
   #
-  # These conditions are ROUTING, not a security boundary: a fork PR runs the
-  # fork's copy of this file and can ask for any label. What keeps outside code
-  # off the self-hosted machine is the repository setting "Require approval for
-  # all external contributors" (Settings > Actions > General), which is set.
+  # These conditions are ROUTING only, not a security boundary: a pull request
+  # from a fork runs the fork's copy of this file. Fork workflows therefore
+  # must require maintainer approval before they run (a repository setting,
+  # Settings > Actions > General); nothing in this file can enforce that.
   #
   # The `env` context is not available in `runs-on`, so the expression is
   # written out in each of the five jobs; keep the copies textually identical
@@ -65,6 +65,14 @@ jobs:
   # skips Swatinem/rust-cache (uploading a multi-GB cache from a machine that
   # keeps its target dir is waste). scripts/parity_lib.py reads CARGO_TARGET_DIR
   # to find the parity-capture binary the swarm runs.
+  #
+  # pr-swarm also needs node, Python and cargo. On GitHub's runners they come
+  # from setup-node, setup-python and the image, as before. On the self-hosted
+  # runner the setup actions are skipped (setup-python's prebuilt Pythons expect
+  # GitHub's tool-cache path) and the job uses the machine's own: Homebrew's
+  # node and Python 3.11 put on PATH, the pinned Rust toolchain installed by
+  # dtolnay/rust-toolchain, and a step that prints the versions and fails
+  # unless python3 is 3.11.x and node is 18 or newer.
   # ---------------------------------------------------------------------------
 
   # F1 — dual-build falsifier (banked after Linux #59, missed on the #110
@@ -572,12 +580,63 @@ jobs:
         run: echo "CARGO_TARGET_DIR=$HOME/ci-target" >> "$GITHUB_ENV"
 
       - uses: actions/setup-node@v4
+        if: runner.environment == 'github-hosted'
         with:
           node-version: "20"
 
       - uses: actions/setup-python@v5
+        if: runner.environment == 'github-hosted'
         with:
           python-version: "3.11"
+
+      - uses: dtolnay/rust-toolchain@1.91.0
+        if: runner.environment == 'self-hosted'
+
+      - name: Homebrew node and Python 3.11 on PATH (self-hosted runner only)
+        if: runner.environment == 'self-hosted'
+        # Each line written to $GITHUB_PATH is put in FRONT of PATH, so the last
+        # line wins: the Python 3.11 directory (unversioned `python3`) is written
+        # second to come before any other python3 in /opt/homebrew/bin. The
+        # change only reaches LATER steps, hence the separate check below.
+        run: |
+          echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
+          echo "/opt/homebrew/opt/python@3.11/libexec/bin" >> "$GITHUB_PATH"
+
+      - name: Tool versions (self-hosted runner only)
+        if: runner.environment == 'self-hosted'
+        run: |
+          set -uo pipefail
+          for tool in python3 node npm cargo; do
+            if ! command -v "$tool" >/dev/null 2>&1; then
+              echo "::error::$tool is not on PATH on the self-hosted runner"
+              exit 1
+            fi
+            # Versions only: a resolved path would put the runner account's
+            # home directory in a public log.
+            echo "$tool: $("$tool" --version 2>&1 | head -1)"
+          done
+          py="$(python3 --version 2>&1 | head -1)"
+          case "$py" in
+            "Python 3.11."*) ;;
+            *)
+              echo "::error::python3 on the self-hosted runner is '$py'; pr-swarm needs Python 3.11.x (the version setup-python installs on GitHub's runners)"
+              exit 1
+              ;;
+          esac
+          node_version="$(node --version 2>&1 | head -1)"
+          node_major="${node_version#v}"
+          node_major="${node_major%%.*}"
+          case "$node_major" in
+            ''|*[!0-9]*)
+              echo "::error::cannot read a version from 'node --version' on the self-hosted runner: '$node_version'"
+              exit 1
+              ;;
+          esac
+          if [ "$node_major" -lt 18 ]; then
+            echo "::error::node on the self-hosted runner is $node_version; pr-swarm needs node 18 or newer"
+            exit 1
+          fi
+          echo "OK: $py, node $node_version"
 
       - name: Install oracle deps
         working-directory: tools/parity_oracle
