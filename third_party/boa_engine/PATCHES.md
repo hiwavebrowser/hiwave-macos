@@ -32,6 +32,7 @@ on a stale index or a `## Patch` section here.
 - [eval-order](patches/eval-order.md): a left operand is read before the right one can assign (`eval-order`)
 - [eval-var-per-call](patches/eval-var-per-call.md): a var declared by one call's direct eval belongs to that call (`eval-var-per-call`)
 - [global-lexical-scope-across-scripts](patches/global-lexical-scope-across-scripts.md): global lexical scope across scripts
+- [ic-add-transition](patches/ic-add-transition.md): a property add is cached behind a prototype-chain guard (`chain-guard`, `ic-add-transition`)
 - [ic-exotic-get](patches/ic-exotic-get.md): a name-read cache hit only where it is what [[Get]] would do (`ic-exotic-get`)
 - [ic-holder-weak](patches/ic-holder-weak.md): an inline cache holds a prototype slot's holder shape weakly (`ic-holder-weak`)
 - [ic-holder](patches/ic-holder.md): an inline cache entry is valid only while its slot is (`ic-holder`)
