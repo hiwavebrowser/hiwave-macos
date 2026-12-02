@@ -118,6 +118,32 @@ class Verdicts(unittest.TestCase):
         self.assertIn("5 > 2", why)
 
 
+class ExchangeClone(unittest.TestCase):
+    """Aftermath: no `null`; the Linux wait pulls a read-only exchange clone (git), and a broken clone stops the wait."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self._which = linux.shutil.which
+        linux.shutil.which = lambda name: None
+
+    def tearDown(self):
+        linux.shutil.which = self._which
+        self.tmp.cleanup()
+
+    def test_a_failing_pull_is_logged_and_three_in_a_row_end_the_wait(self):
+        ex = Path(self.tmp.name) / "exchange-ro"
+        (ex / ".git").mkdir(parents=True)       # looks like a clone, but git pull fails
+        (ex / "streams").mkdir()
+        b = cfg('linux_seat = "%s"\nlinux_exchange = "%s"\nlinux_wait_s = 3600' % (SEAT, ex))
+        ctx = FakeCtx(b, Path(self.tmp.name), {})
+        ctx._waits = {"load": 0.0, "lock": 0.0, "hid": 0.0, "linux": 0.0}
+        self.assertIsNone(linux.wait_for_verdict(ctx, TREE, 0))
+        fails = [n for n in ctx.notes if "exchange pull failed" in n]
+        self.assertEqual(len(fails), linux.PULL_FAILS_MAX)
+        self.assertIn("rc ", fails[0])
+        self.assertTrue(any("no verdict can arrive" in n for n in ctx.notes), ctx.notes)
+
+
 class EngineStage(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
