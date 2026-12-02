@@ -191,6 +191,36 @@ fn a_visibility_write_paints_what_the_full_rebuild_paints() {
     }
 }
 
+/// Hit testing follows a `visibility` write the short path took: a hidden tile (and the child that
+/// inherits it) is not hit, a tile shown again is. Hit testing reads the laid-out box's style
+/// (`is_hit_target`), which the short path replaces with the new build's.
+#[test]
+fn a_tile_hidden_on_the_short_path_is_not_hit() {
+    let (mut engine, view, _server) = load(&nested_page(300, VISIBILITY));
+    for _ in 0..3 {
+        frame(&mut engine, view);
+    }
+    let before = engine.relayout_stats(view).expect("view").script_restyles;
+    for _ in 0..8 {
+        frame(&mut engine, view);
+    }
+    let took = engine.relayout_stats(view).expect("view").script_restyles - before;
+    assert!(took >= 6, "the short path ran {took} times of 8 frames");
+    let check = "var wrong = [], hidden = 0; \
+        for (var i = 0; i < tiles.length; i++) { \
+          var t = tiles[i], r = t.getBoundingClientRect(), h = document.elementFromPoint(r.x + 6, r.y + 6); \
+          var shown = t.style.visibility != 'hidden', hit = h == t || (h != null && h.parentNode == t); \
+          if (!shown) hidden++; if (hit != shown) wrong.push(i); } \
+        [hidden, wrong.length, wrong.slice(0, 5)].join('|')";
+    let out = format!("{:?}", engine.execute_script(view, check).unwrap());
+    let out = out.replace(['\\', '"'], "");
+    let out = out.trim_start_matches("String(").trim_end_matches(')').to_string();
+    let mut parts = out.split('|');
+    let hidden: usize = parts.next().unwrap().parse().unwrap_or_else(|_| panic!("the check answered {out}"));
+    assert!(hidden > 0, "no tile is hidden: {out}");
+    assert_eq!(parts.next(), Some("0"), "tiles hit when hidden, or not hit when shown: {out}");
+}
+
 /// `visibility: collapse` stays out: on a table row or column Chrome lays it out (the row's space
 /// goes), so a write to or from it is not paint.
 #[test]
