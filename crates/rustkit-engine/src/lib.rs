@@ -872,6 +872,8 @@ mod css_transitions_individual_transforms_tests;
 mod css_transitions_sizes_tests;
 #[cfg(all(test, feature = "headless"))]
 mod css_transitions_visibility_tests;
+#[cfg(test)]
+mod css_var_depth_tests;
 #[cfg(all(test, feature = "headless"))]
 mod css_transitions_property_tests;
 #[cfg(all(test, feature = "headless"))]
