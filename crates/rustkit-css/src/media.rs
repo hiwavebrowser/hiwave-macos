@@ -741,8 +741,15 @@ fn query_matches(query: &str, width: f32, height: f32) -> bool {
             q = rest;
         }
     }
+    let mut typed = negate;
     if let Some(rest) = strip_word(q, "only") {
         q = rest;
+        typed = true;
+    }
+    // A query-level `not` or `only` takes a media type: `not not (...)` and `only (...)` do not
+    // parse (`not all`, false in Chrome 148).
+    if typed && (q.starts_with('(') || strip_word(q, "not").is_some()) {
+        return false;
     }
     let matched = if q.starts_with('(') || q.starts_with("not") {
         condition_matches(q, width, height)
@@ -765,6 +772,10 @@ fn query_matches(query: &str, width: f32, height: f32) -> bool {
 fn condition_matches(cond: &str, width: f32, height: f32) -> bool {
     let cond = cond.trim();
     if let Some(rest) = strip_word(cond, "not") {
+        // `<media-not> = not <media-in-parens>`: anything else after `not` does not parse.
+        if !rest.starts_with('(') {
+            return false;
+        }
         return !condition_matches(rest, width, height);
     }
     let ands = split_top_level_word(cond, "and");

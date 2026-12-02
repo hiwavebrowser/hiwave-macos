@@ -1052,6 +1052,8 @@ mod document_title_tests;
 mod template_in_head_tests;
 #[cfg(all(test, feature = "headless"))]
 mod timer_beacon_wait_tests;
+#[cfg(test)]
+mod track_size_nesting_tests;
 #[cfg(all(test, feature = "headless"))]
 mod dispatch_event_argument_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -31977,6 +31979,12 @@ fn parse_track_size(value: &str) -> Option<rustkit_css::TrackSize> {
             if let Some(comma) = content.find(',') {
                 let min_str = content[..comma].trim();
                 let max_str = content[comma + 1..].trim();
+                // `minmax()` takes breadths (CSS Grid 1 §7.2.1): another `minmax()` or a
+                // `fit-content()` inside it does not parse (Chrome 148 alike).
+                let track_fn = |s: &str| s.starts_with("minmax(") || s.starts_with("fit-content(");
+                if track_fn(min_str) || track_fn(max_str) {
+                    return None;
+                }
                 if let (Some(min), Some(max)) =
                     (parse_track_size(min_str), parse_track_size(max_str))
                 {

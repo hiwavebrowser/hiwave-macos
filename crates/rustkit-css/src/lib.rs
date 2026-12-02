@@ -4336,7 +4336,7 @@ impl Drop for ColorDepth {
 
 /// How deep math functions (calc, min, max, clamp) and their parentheses may nest: Chrome 148's
 /// limit (100 nested calc() parse, 101 do not).
-const MATH_MAX_NESTING: usize = 100;
+pub(crate) const MATH_MAX_NESTING: usize = 100;
 
 /// How deep the parentheses of `value` nest at their deepest.
 pub(crate) fn nesting_depth(value: &str) -> usize {
