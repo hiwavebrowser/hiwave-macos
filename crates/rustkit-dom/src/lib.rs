@@ -2088,6 +2088,28 @@ mod node_write_tests {
         assert_eq!(doc.get_element_by_id("t2999").unwrap().id, t);
     }
 
+    /// #1488 (Prometheus's delta R1, blocking): markup churn alone, `innerHTML` of id'd elements
+    /// replaced round after round, with data writes that carry no id, keeps the id table bounded.
+    /// The tree builder's inserts count toward the prune, as a data write's do; develop dropped
+    /// freed entries on every data write.
+    #[test]
+    fn markup_churn_with_no_id_writes_keeps_the_id_table_bounded() {
+        let doc = Document::parse_html("<html><body><div class=n></div></body></html>").unwrap();
+        let n = by_class(&doc, "n").id;
+        for round in 0..60 {
+            let mut html = String::new();
+            for i in 0..100 {
+                html.push_str(&format!("<p id=r{round}i{i}>x</p>"));
+            }
+            drop(doc.parse_fragment(&html, "div").unwrap());
+            doc.clear_nursery();
+            let class = if round % 2 == 0 { "a" } else { "b" };
+            doc.replace_node_data(n, element("div", &[("class", class)])).unwrap();
+        }
+        let kept = doc.elements_by_id.borrow().len();
+        assert!(kept <= 2_100, "{kept} id-table entries after 6,000 freed id'd elements");
+    }
+
     #[test]
     fn replacing_text_data_changes_the_parents_text() {
         let doc = Document::parse_html("<html><body><p id=p>old</p></body></html>").unwrap();
