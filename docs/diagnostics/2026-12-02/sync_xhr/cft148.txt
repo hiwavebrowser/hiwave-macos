@@ -1,0 +1,87 @@
+chrome 148.0.7778.216
+
+## basic
+ev readystatechange rs=1
+open ok:undefined
+rs after open=1
+ev readystatechange rs=4
+ev load rs=4 lc=false loaded=9 total=0
+ev loadend rs=4 lc=false loaded=9 total=0
+send ok:undefined
+rs=4 status=200 statusText=OK type=""
+text="sync body" response="sync body"
+ctype=text/plain url=/text
+console error: Failed to load resource: the server responded with a status of 404 (Not Found)
+
+## load_and_eval
+status=200
+eval ok:undefined
+fromCode=code ran
+
+## json_before_open
+open throw:InvalidAccessError:DOMException
+rs=0 type=json
+
+## json_after_open
+set throw:InvalidAccessError:DOMException
+type=""
+set text throw:InvalidAccessError:DOMException
+type=""
+send ok:undefined
+status=200 text="sync body"
+
+## arraybuffer_after_open
+set throw:InvalidAccessError:DOMException
+type=""
+
+## timeout_before_open
+open throw:InvalidAccessError:DOMException
+rs=0 timeout=500
+send throw:InvalidStateError:DOMException
+status=0
+
+## timeout_after_open
+set throw:InvalidAccessError:DOMException
+timeout=0
+
+## status_404
+ev readystatechange rs=1
+ev readystatechange rs=4
+ev load rs=4 lc=false loaded=9 total=0
+ev loadend rs=4 lc=false loaded=9 total=0
+send ok:undefined
+rs=4 status=404 text="not found"
+console error: Failed to load resource: the server responded with a status of 404 (Not Found)
+
+## network_error
+ev readystatechange rs=1
+send throw:NetworkError:DOMException
+rs=4 status=0 text=""
+console error: Failed to load resource: net::ERR_EMPTY_RESPONSE
+
+## redirect
+status=200 url=/text text="sync body"
+
+## post_echo
+ev readystatechange rs=1
+ev readystatechange rs=4
+ev load rs=4 lc=false loaded=14 total=0
+ev loadend rs=4 lc=false loaded=14 total=0
+send ok:undefined
+status=200 text="got:hello sync"
+
+## blocks
+blocked>=400ms=true timer fired during send=false status=200
+timer ran
+after: fired=true
+
+## reuse_and_abort
+rs after reopen=1 text=""
+first="sync body" second has fromCode=true
+abort ok:undefined
+rs after abort=0 status=0
+
+## async_abort_after_done
+done rs=4 status=200
+abort ok:undefined
+rs after abort=0 status=0 text="" headers=""

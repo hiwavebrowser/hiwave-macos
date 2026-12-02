@@ -145,6 +145,39 @@ impl DomBindings {
         Ok(matches!(delivered?, JsValue::Boolean(true)))
     }
 
+    /// SYNC-XHR: answer synchronous requests (`__rk.net.requestSync`) with `handler`, in this
+    /// page and every frame sharing its runtime. The handler runs while page script is running
+    /// and blocks it until it returns: it gets the request (its `id` is 0) and returns the
+    /// outcome; it must not use these bindings. The body travels inline as base64 (the byte
+    /// stash would need the runtime script is using). `None` removes it; a sync request then
+    /// fails as a network error.
+    pub fn set_sync_net_handler(&self, handler: Option<std::rc::Rc<dyn Fn(NetRequest) -> NetDelivery>>) {
+        let wrapped = handler.map(|handler| {
+            std::rc::Rc::new(move |json: &str| -> String {
+                let outcome = match serde_json::from_str::<NetRequest>(json) {
+                    Ok(request) => handler(request),
+                    Err(_) => NetDelivery::Error("malformed request".into()),
+                };
+                let payload = match outcome {
+                    NetDelivery::Response { url, status, status_text, headers, body_b64, kind, redirected } => serde_json::json!({
+                        "id": 0,
+                        "ok": true,
+                        "url": url,
+                        "status": status,
+                        "status_text": status_text,
+                        "headers": headers,
+                        "kind": kind,
+                        "redirected": redirected,
+                        "body_b64": body_b64,
+                    }),
+                    NetDelivery::Error(reason) => serde_json::json!({ "id": 0, "ok": false, "error": reason }),
+                };
+                payload.to_string()
+            }) as std::rc::Rc<dyn Fn(&str) -> String>
+        });
+        self.runtime.borrow_mut().set_sync_net_handler(wrapped);
+    }
+
     /// Set `id`'s callback aside so a later [`Self::fail_pending_net_requests`]
     /// does not settle it. The engine delivers the answer on a turn that
     /// still has JavaScript budget. `false` when nothing is waiting for `id`.

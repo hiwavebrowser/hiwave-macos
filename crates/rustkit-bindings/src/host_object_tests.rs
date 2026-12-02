@@ -320,6 +320,8 @@ const HOST_NATIVES: &[&str] = &[
     "compileDocumentFunction", "runDocumentScript",
     "reportError", "unsupported", "base64Decode", "base64Encode", "binaryDecode", "binaryEncode", "blobGet",
     "blobRevoke", "blobUrl", "takeBytes", "utf8Decode", "utf8Encode", "pixelsIn", "pixelsOut",
+    // SYNC-XHR: a synchronous request (`__rk.net.requestSync`).
+    "netSync",
 ];
 
 /// Natives the runtime installs only sometimes: `fr`, while the FLIGHT-RECORDER is compiled in and
