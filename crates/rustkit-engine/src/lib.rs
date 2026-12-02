@@ -318,6 +318,8 @@ mod text_input;
 pub use text_input::{TextInputCaret, TextInputState};
 #[cfg(test)]
 mod selection_tests;
+#[cfg(all(test, feature = "headless"))]
+mod box_splice_style_tests;
 #[cfg(test)]
 mod button_background_tests;
 #[cfg(test)]
@@ -357,6 +359,21 @@ mod content_thread;
 /// built-in that recurses in Rust throws a `RangeError` (see `rustkit_js`). Call it first thing
 /// on a thread whose stack size is known.
 pub use rustkit_js::set_thread_native_stack_budget;
+/// FLIGHT-RECORDER: the event recorder, for hosts to switch on and drain (`rustkit_flight::drain`).
+pub use rustkit_flight;
+
+/// FLIGHT-RECORDER: records `kind` (a view's relayout or live turn ending) when dropped, so every
+/// return path ends the span; `b` is the microseconds since `started`. Compiled out, the drop is
+/// empty.
+struct FlightEndOnDrop(rustkit_flight::Kind, u64, std::time::Instant);
+
+impl Drop for FlightEndOnDrop {
+    fn drop(&mut self) {
+        if rustkit_flight::on() {
+            rustkit_flight::record(self.0, self.1, self.2.elapsed().as_micros() as u64, "");
+        }
+    }
+}
 
 /// Where the app stops a live script that is still running: 30 s (Pete,
 /// 2026-11-21, up from the 5 s turn allowance that also stopped scripts; a
@@ -439,6 +456,10 @@ mod script_net_body_size_tests;
 #[cfg(test)]
 mod frames_stage2_tests;
 #[cfg(test)]
+mod frame_parent_repaint_tests;
+#[cfg(all(test, feature = "headless"))]
+mod frame_release_tests;
+#[cfg(test)]
 mod frames_sync_blank_tests;
 #[cfg(all(test, feature = "headless"))]
 mod frame_round_tests;
@@ -489,6 +510,8 @@ mod resource_url_log_tests;
 #[cfg(all(test, feature = "headless"))]
 mod font_face_src_tests;
 #[cfg(all(test, feature = "headless"))]
+mod module_rejection_engine_tests;
+#[cfg(all(test, feature = "headless"))]
 mod redirect_base_tests;
 #[cfg(all(test, feature = "headless"))]
 mod script_loading_tests;
@@ -515,6 +538,8 @@ mod pseudo_custom_props_var_tests;
 #[cfg(all(test, feature = "headless"))]
 mod keyframes_opacity_tests;
 #[cfg(all(test, feature = "headless"))]
+mod flight_recorder_tests;
+#[cfg(all(test, feature = "headless"))]
 mod float_margin_tests;
 #[cfg(all(test, feature = "headless"))]
 mod ua_em_margin_tests;
@@ -528,6 +553,8 @@ mod wrapped_span_strut_tests;
 mod ch_font_size_tests;
 #[cfg(all(test, feature = "headless"))]
 mod svg_shape_visual_rect_tests;
+#[cfg(all(test, feature = "headless"))]
+mod inline_mid_line_tests;
 #[cfg(all(test, feature = "headless"))]
 mod logical_size_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -622,6 +649,8 @@ mod sheet_reuse_tests;
 mod script_fresh_layout_tests;
 #[cfg(all(test, feature = "headless"))]
 mod load_geometry_read_tests;
+#[cfg(test)]
+mod load_virtual_frame_tests;
 #[cfg(all(test, feature = "headless"))]
 mod forced_layout_cause_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -906,6 +935,8 @@ mod chrome_bridge_tests;
 #[cfg(all(test, feature = "headless"))]
 mod waapi_layer_tests;
 #[cfg(test)]
+mod wasm_engine_tests;
+#[cfg(test)]
 mod clock_live_timer_tests;
 #[cfg(test)]
 mod clock_flag_tests;
@@ -938,6 +969,10 @@ mod text_control_select_tests;
 #[cfg(all(test, feature = "headless"))]
 mod leaving_input_tests;
 #[cfg(all(test, feature = "headless"))]
+mod letter_spacing_break_tests;
+#[cfg(all(test, feature = "headless"))]
+mod letter_spacing_edges_tests;
+#[cfg(all(test, feature = "headless"))]
 mod live_timer_slice_tests;
 #[cfg(all(test, feature = "headless"))]
 mod clock_chain_live_tests;
@@ -945,6 +980,8 @@ mod clock_chain_live_tests;
 mod inserted_script_live_tests;
 #[cfg(all(test, feature = "headless"))]
 mod vm_interrupt_tests;
+#[cfg(all(test, feature = "headless"))]
+mod layout_memo_exact_tests;
 #[cfg(all(test, feature = "headless"))]
 mod layout_once_tests;
 #[cfg(test)]
@@ -967,6 +1004,10 @@ mod record_elapsed_tests;
 mod script_nav_image_wait_tests;
 #[cfg(all(test, feature = "headless"))]
 mod post_onload_requests_tests;
+#[cfg(all(test, feature = "headless"))]
+mod pre_wrap_newline_before_inline_tests;
+#[cfg(all(test, feature = "headless"))]
+mod pre_wrap_newline_inline_end_tests;
 #[cfg(all(test, feature = "headless"))]
 mod form_action_url_tests;
 #[cfg(test)]
@@ -1007,6 +1048,8 @@ mod form_setter_calls_tests;
 mod document_title_tests;
 #[cfg(all(test, feature = "headless"))]
 mod template_in_head_tests;
+#[cfg(all(test, feature = "headless"))]
+mod timer_beacon_wait_tests;
 #[cfg(all(test, feature = "headless"))]
 mod dispatch_event_argument_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -2146,6 +2189,13 @@ pub struct EngineConfig {
     /// every run, however long its turns take in real time. Frame callbacks' timestamps and
     /// `performance.now()` still flow. Off by default: a live page's timeline is its frames' stamps.
     pub grid_frame_stamps: bool,
+    /// The load's timer horizon is cut into frames of virtual time (LOAD-VIRTUAL-TIME): the page is
+    /// laid out and its observers are told between timers of different 16 ms frames of the timers'
+    /// clock, never inside one. Off, a slice ends once 16 ms of real time has passed, so where the
+    /// layouts and observer callbacks fall among the timers depends on how fast the engine runs
+    /// (walmart: a faster layout put more timers in a slice, and the page opened a dialog it did not
+    /// open at the slower speed). Off by default: a window publishes frames on the real clock.
+    pub virtual_load_frames: bool,
     /// How long the page's scripts may execute on the load path. Only
     /// JavaScript counts: a fetch, a module load, or any other network
     /// wait does not. Once the executions so far have used it, a script
@@ -2159,6 +2209,30 @@ pub struct EngineConfig {
     /// `readyState` `complete` until that script has run and fired `load`
     /// or `error`.
     pub script_budget_ms: u64,
+    /// CAPTURE-SCRIPT-BUDGET: charge the load's `script_budget_ms` in units of JavaScript work
+    /// (`rustkit_js::work_units`: one per function call and one per loop back-edge), each counted as
+    /// this many nanoseconds, instead of in wall-clock time. Whether a later script runs then depends
+    /// on the work the earlier ones did, not on how fast the machine did it (walmart's offline replay,
+    /// 2026-11-26: 3.7 s of script idle, 5.3 to 11 s with the memo off or every core busy, the 5 s
+    /// budget in between, and its header scripts ran only in the first). `None`, the default and the
+    /// app's: wall-clock time. Ignored with `interrupt_scripts_at_budget`, whose watchdog stops a
+    /// script on real time. A live turn's budget stays wall-clock time.
+    pub script_budget_unit_ns: Option<u64>,
+    /// With `script_budget_unit_ns`: the units of work charged for each element a layout forced by
+    /// script lays out (a geometry read after a write in the same execution, which builds the
+    /// document's styles and boxes before the script goes on). The units of JavaScript do not see
+    /// that work; on a layout-heavy page it is most of the script's time (squarespace's offline
+    /// replay, 2026-11-29: with layout uncounted its timers ran on to 405 callbacks and 35 relayouts,
+    /// where real time had stopped them at 256 and 9). A count, not a time, so a fixed replay stops
+    /// at the same place on every run. 0 leaves layout uncounted.
+    pub script_budget_layout_units_per_element: u64,
+    /// With `script_budget_unit_ns`: the real time the load's scripts may still take, so a page whose
+    /// time goes to work the units do not count (layout, native built-ins) still ends its load. The
+    /// load's timers count too: on github's live page (2026-11-27) they ran 10 s of mostly native
+    /// work, where the 5 s wall-clock budget had stopped them, and lyft's capture then passed the
+    /// board's 30 s timeout. 10 s, twice the default budget: above walmart's script time with every
+    /// core busy and the layout memo on (6.2 s), below a capture's timeout.
+    pub script_budget_wall_backstop_ms: u64,
     /// How far the page's virtual timer clock runs after `load`.
     pub timer_horizon_ms: u64,
     /// Iterations any single loop in a page script may run before Boa
@@ -2191,6 +2265,10 @@ pub struct EngineConfig {
     /// Off by default: an iframe stays an empty box with `contentWindow`
     /// null, as before.
     pub nested_contexts: bool,
+    /// `WebAssembly` in every realm (WASM W1, docs/design/WASM-W1.md). Off
+    /// unless `HIWAVE_WEBASSEMBLY=1`: defining it changes what real pages do
+    /// (they take their wasm path), and W1 has stated gaps (no memory grow).
+    pub webassembly: bool,
     /// With nested contexts on: pre-built spare frames, so a frame inserted
     /// by script has its about:blank document at once (JETSTREAM-IFRAME-SYNC).
     /// On unless `HIWAVE_FRAME_SPARES=0`: the switch for the cost gate's
@@ -2271,7 +2349,11 @@ impl Default for EngineConfig {
             disable_animations: false,
             deterministic_page_clock: false,
             grid_frame_stamps: false,
+            virtual_load_frames: false,
             script_budget_ms: 5_000,
+            script_budget_unit_ns: None,
+            script_budget_layout_units_per_element: SCRIPT_LAYOUT_UNITS_PER_ELEMENT,
+            script_budget_wall_backstop_ms: 10_000,
             timer_horizon_ms: 5_000,
             script_loop_iteration_limit: 1_000_000_000,
             device_pixel_ratio: 1.0,
@@ -2281,6 +2363,7 @@ impl Default for EngineConfig {
             // Off unless `HIWAVE_NESTED_CONTEXTS=1`: the switch for trying
             // frames in a built app or parity-capture before the flip.
             nested_contexts: std::env::var("HIWAVE_NESTED_CONTEXTS").ok().as_deref() == Some("1"),
+            webassembly: std::env::var("HIWAVE_WEBASSEMBLY").ok().as_deref() == Some("1"),
             frame_spares: std::env::var("HIWAVE_FRAME_SPARES").ok().as_deref() != Some("0"),
             replay_proxy: None,
             interrupt_scripts_at_budget: false,
@@ -3053,6 +3136,15 @@ struct ScriptJs {
     overrun: std::cell::RefCell<Option<std::time::Duration>>,
     /// Monotonic start of the open execution; 0 when none is open.
     exec_started_us: std::cell::Cell<u64>,
+    /// CAPTURE-SCRIPT-BUDGET: nanoseconds one unit of JavaScript work is charged as; 0 charges
+    /// wall-clock time (`EngineConfig::script_budget_unit_ns`).
+    unit_ns: std::cell::Cell<u64>,
+    /// With `unit_ns`: real time the executions have taken, and the backstop it may reach.
+    wall_spent_us: std::cell::Cell<u64>,
+    wall_limit_us: std::cell::Cell<u64>,
+    /// With `unit_ns`: units charged per element a forced layout lays out
+    /// (`EngineConfig::script_budget_layout_units_per_element`).
+    layout_units: std::cell::Cell<u64>,
 }
 
 thread_local! {
@@ -3066,7 +3158,26 @@ thread_local! {
         stopped_us: std::cell::Cell::new(0),
         overrun: std::cell::RefCell::new(None),
         exec_started_us: std::cell::Cell::new(0),
+        unit_ns: std::cell::Cell::new(0),
+        wall_spent_us: std::cell::Cell::new(0),
+        wall_limit_us: std::cell::Cell::new(0),
+        layout_units: std::cell::Cell::new(0),
     }};
+    /// Elements laid out by layouts script forced on this thread so far (wrapping; take the
+    /// difference of two readings): what `ScriptJs::layout_units` charges.
+    static FORCED_LAYOUT_ELEMENTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The default of `EngineConfig::script_budget_layout_units_per_element`: 160, 80 us an element
+/// at parity-capture's 0.5 us a unit. Chosen on squarespace's offline replay with a pinned clock
+/// (Windows, 2026-11-29): at 160 its load stops where the wall-clock budget stopped it (256 timer
+/// callbacks and 9 relayouts, as `develop`); at 0, 10 and 40 it runs on (406, 392, 358 callbacks).
+pub const SCRIPT_LAYOUT_UNITS_PER_ELEMENT: u64 = 160;
+
+/// Elements laid out by layouts script forced on the calling thread so far (wrapping; take the
+/// difference of two readings), charged with the units of JavaScript (CAPTURE-SCRIPT-BUDGET).
+pub fn forced_layout_elements() -> u64 {
+    FORCED_LAYOUT_ELEMENTS.with(std::cell::Cell::get)
 }
 
 /// Charges JavaScript against `limit` until dropped. One load or one live
@@ -3088,9 +3199,34 @@ fn install_script_js(limit: std::time::Duration, stop: Option<std::time::Duratio
         js.stopped.set(false);
         js.stopped_us.set(0);
         *js.overrun.borrow_mut() = None;
+        js.unit_ns.set(0);
+        js.wall_spent_us.set(0);
+        js.wall_limit_us.set(0);
+        js.layout_units.set(0);
     });
     script_net::clear_parked_deliveries();
     ScriptJsInstall
+}
+
+/// Units of JavaScript work run on the calling thread so far (wrapping; take the difference of two
+/// readings): the unit `EngineConfig::script_budget_unit_ns` charges (CAPTURE-SCRIPT-BUDGET).
+pub fn js_work_units() -> u64 {
+    rustkit_js::work_units()
+}
+
+/// CAPTURE-SCRIPT-BUDGET: the load budget just installed is charged in units of JavaScript work, as
+/// `config` asks (`EngineConfig::script_budget_unit_ns`); without it, or with the watchdog on, it
+/// stays wall-clock time.
+fn charge_load_script_js_in_work(config: &EngineConfig) {
+    let Some(unit_ns) = config.script_budget_unit_ns.filter(|ns| *ns > 0) else { return };
+    if config.interrupt_scripts_at_budget {
+        return;
+    }
+    SCRIPT_JS.with(|js| {
+        js.unit_ns.set(unit_ns);
+        js.wall_limit_us.set(config.script_budget_wall_backstop_ms.saturating_mul(1000).max(1));
+        js.layout_units.set(config.script_budget_layout_units_per_element);
+    });
 }
 
 impl Drop for ScriptJsInstall {
@@ -3098,16 +3234,22 @@ impl Drop for ScriptJsInstall {
         SCRIPT_JS.with(|js| {
             js.limit_us.set(0);
             js.stop_us.set(0);
+            js.unit_ns.set(0);
+            js.layout_units.set(0);
         });
     }
 }
 
 /// The installed budget is used up, so another execution must not start.
 fn script_js_exhausted() -> bool {
-    SCRIPT_JS.with(|js| {
-        let limit = js.limit_us.get();
-        limit > 0 && js.spent_us.get() >= limit
-    })
+    SCRIPT_JS.with(script_js_exhausted_in)
+}
+
+fn script_js_exhausted_in(js: &ScriptJs) -> bool {
+    let limit = js.limit_us.get();
+    limit > 0
+        && (js.spent_us.get() >= limit
+            || (js.unit_ns.get() > 0 && js.wall_spent_us.get() >= js.wall_limit_us.get()))
 }
 
 /// Whether an execution since install was stopped by the budget.
@@ -3143,6 +3285,8 @@ fn with_script_js<R>(bindings: &DomBindings, body: impl FnOnce() -> R) -> (R, bo
         js.exec_started_us.set(rustkit_js::mono_us());
     });
     let started = std::time::Instant::now();
+    let units_before = rustkit_js::work_units();
+    let elements_before = forced_layout_elements();
     // A spent budget stops JavaScript; it never takes the watchdog away.
     // A lifecycle step (`DOMContentLoaded`, `load`, the load's timers) and
     // a module supplied late still run once the budget is gone, and a
@@ -3185,8 +3329,40 @@ fn with_script_js<R>(bindings: &DomBindings, body: impl FnOnce() -> R) -> (R, bo
             js.spent_us.set(js.limit_us.get());
             js.stopped_us.set(elapsed_us);
         } else {
-            let spent = js.spent_us.get().saturating_add(elapsed_us);
+            // Read before this execution is charged (its real time included).
+            let was_spent = script_js_exhausted_in(js);
+            // In units of work when the load asks for it (CAPTURE-SCRIPT-BUDGET), with the real
+            // time kept for the backstop; otherwise in real time.
+            let unit_ns = js.unit_ns.get();
+            let charged = if unit_ns > 0 {
+                // The layouts the execution forced count with its JavaScript, by the elements
+                // they laid out.
+                let laid = forced_layout_elements().wrapping_sub(elements_before);
+                let units = rustkit_js::work_units()
+                    .wrapping_sub(units_before)
+                    .saturating_add(laid.saturating_mul(js.layout_units.get()));
+                js.wall_spent_us.set(js.wall_spent_us.get().saturating_add(elapsed_us));
+                let charge = units.saturating_mul(unit_ns) / 1000;
+                // FLIGHT-RECORDER: what this execution was charged, and the budget after it.
+                let after = js.spent_us.get().saturating_add(charge).min(js.limit_us.get());
+                rustkit_flight::fr_event!(WorkCharged, units, after);
+                charge
+            } else {
+                elapsed_us
+            };
+            let spent = js.spent_us.get().saturating_add(charged);
             js.spent_us.set(spent.min(js.limit_us.get()));
+            // FLIGHT-RECORDER: a budget counted in units of work stops no script mid-run; the
+            // execution that spends it is where the load's scripts stop (the next are skipped).
+            if js.unit_ns.get() > 0 && !was_spent && script_js_exhausted_in(js) {
+                let limit = if js.spent_us.get() >= js.limit_us.get() {
+                    "work units"
+                } else {
+                    "wall backstop"
+                };
+                let units = rustkit_js::work_units();
+                rustkit_flight::fr_event!(BudgetStop, units, js.spent_us.get(), limit);
+            }
         }
     });
     (result, stopped)
@@ -7134,7 +7310,9 @@ impl Engine {
                 .and_then(|_| child.set_location(&target))
                 .and_then(|_| child.set_dimensions(width, height))
                 .and_then(|_| child.enable_net_bridge())
-                .and_then(|_| if self.config.nested_contexts { child.enable_frames() } else { Ok(()) });
+                .and_then(|_| if self.config.nested_contexts { child.enable_frames() } else { Ok(()) })
+                // A frame's realm has WebAssembly too, with the flag on.
+                .and_then(|_| if self.config.webassembly { child.enable_webassembly() } else { Ok(()) });
             if bound.is_ok() && blank {
                 if let Some(parent) = parent_of(self, id) {
                     child.inherit_origin_from(parent);
@@ -7408,7 +7586,9 @@ impl Engine {
             .set_document(Rc::new(document))
             .and_then(|_| child.set_location(&blank))
             .and_then(|_| child.enable_net_bridge())
-            .and_then(|_| child.enable_frames());
+            .and_then(|_| child.enable_frames())
+            // As the drain's frames do: a spare becomes a frame's realm.
+            .and_then(|_| if self.config.webassembly { child.enable_webassembly() } else { Ok(()) });
         if bound.is_err() {
             parent.drop_child(child);
             return;
@@ -7461,11 +7641,59 @@ impl Engine {
             };
         }
         if all.relaid_out {
-            if let Err(e) = self.relayout_for(id, RelayoutCause::Timer) {
-                debug!(error = %e, "frames: the parent's layout after a frame's failed");
+            // NO-MUTATION-RELAYOUT: the parent's paint includes its frames', and that is all that
+            // changed: paint it again over its laid-out boxes. Anything else pending for it (a
+            // mutation of its own, a resize) still takes the relayout.
+            match self.repaint_over_layout(id) {
+                Ok(true) => {}
+                _ => {
+                    if let Err(e) = self.relayout_for(id, RelayoutCause::Timer) {
+                        debug!(error = %e, "frames: the parent's layout after a frame's failed");
+                    }
+                }
             }
         }
         all
+    }
+
+    /// NO-MUTATION-RELAYOUT: build view `id`'s display list again over the boxes it last laid out
+    /// and paint it, with no build and no layout: what a parent needs when only its frames' paint
+    /// changed (`display_list_for` splices each frame's current list in at its iframe). `false` when
+    /// the view needs a relayout instead: nothing laid out yet, a relayout or restyle pending, or its
+    /// size changed (the same guards as `paint_animation_frame`).
+    fn repaint_over_layout(&mut self, id: EngineViewId) -> Result<bool, EngineError> {
+        let Some(view) = self.views.get(&id) else {
+            return Ok(false);
+        };
+        let (Some(_), Some(laid), Some(_)) = (view.laid_with.as_ref(), view.layout.clone(), view.display_list.as_ref())
+        else {
+            return Ok(false);
+        };
+        if !view.relayout_pending.is_empty() || view.pending_dirty.is_some() || view.pointer_restyle {
+            return Ok(false);
+        }
+        let size = match view.headless_bounds {
+            Some(b) => (b.width, b.height),
+            None => match self.presenter.as_mut().map(|p| p.host_bounds(self.views[&id].viewhost_id)) {
+                Some(Ok(b)) => (b.width, b.height),
+                _ => return Ok(false),
+            },
+        };
+        if self.views[&id].laid_with.as_ref().is_some_and(|w| w.size != size) {
+            return Ok(false);
+        }
+        let display_list = self.display_list_for(id, &laid);
+        let view = self.views.get_mut(&id).ok_or(EngineError::ViewNotFound(id))?;
+        view.display_list = Some(Arc::new(display_list));
+        // The images this list paints are the ones laid out, as for an animation frame.
+        let planned = view.images_planned_for == view.frame_generation;
+        view.frame_generation += 1;
+        if planned {
+            view.images_planned_for = view.frame_generation;
+        }
+        view.relayout_stats.layouts_skipped = view.relayout_stats.layouts_skipped.saturating_add(1);
+        self.render(id)?;
+        Ok(true)
     }
 
     /// One live turn of view `id` and, with nested browsing contexts on,
@@ -7478,6 +7706,8 @@ impl Engine {
     /// next turn at once. `real_clock`: see [`Self::pump_live_real`]; the
     /// tree's turn is on one clock, so its frames' turns take the same.
     async fn pump_live_on(&mut self, id: EngineViewId, elapsed_ms: u64, real_clock: bool) -> LivePump {
+        rustkit_flight::fr_event!(TurnStart, id.0, elapsed_ms, if real_clock { "real" } else { "live" });
+        let _flight_end = FlightEndOnDrop(rustkit_flight::Kind::TurnEnd, id.0, std::time::Instant::now());
         if one_animation_round() {
             // The tree's late rounds are the frames of their turns' time (CLOCK-AT-PRESENT).
             if let Some(bindings) = self.views.get(&id).and_then(|v| v.doc.bindings.as_ref()) {
@@ -7665,6 +7895,7 @@ impl Engine {
                 None,
                 self.config.interrupt_scripts_at_budget,
             );
+            charge_load_script_js_in_work(&self.config);
             self.advance_load_tail(id).await;
         }
         // The turn that fired `load` ran the load's timer horizon.
@@ -9532,6 +9763,7 @@ impl Engine {
         // callback and microtask drain arms the watchdog on its own; the
         // fetches between them do not.
         let _js = install_script_js(budget, None, self.config.interrupt_scripts_at_budget);
+        charge_load_script_js_in_work(&self.config);
         // Out of the view, except while a safe point lends the engine out
         // between two scripts (LAT15): then the view holds them again, so
         // the window's input reaches the page's listeners.
@@ -9549,11 +9781,14 @@ impl Engine {
         )
         .await;
         let parked = script_net::take_parked_deliveries();
+        let handed = script_net::take_handed_requests();
         if let Some(view) = self.views.get_mut(&id) {
             for delivery in parked {
                 view.live_requests
                     .push(Box::pin(std::future::ready(delivery)));
             }
+            // The timer horizon's requests still out (LOAD-WAITS-ON-TIMER-BEACONS).
+            view.live_requests.extend(handed);
         }
         if let Some(view) = self.views.get_mut(&id) {
             log.append(&mut view.script_log);
@@ -10411,6 +10646,8 @@ impl Engine {
         // cut short: the slice stops between callbacks.
         if !yielded && !poisoned.get() && !nav_cancel::cancelled(watch) {
             let mut remaining = MAX_TIMER_CALLBACKS;
+            // Slices of virtual time, not real time (LOAD-VIRTUAL-TIME).
+            let virtual_frames = self.config.virtual_load_frames;
             // The script time of every slice, for the errors the timers reported (H19c).
             let mut timers_ms: u64 = 0;
             loop {
@@ -10422,7 +10659,11 @@ impl Engine {
                 let (caught, stopped) = with_script_js(bindings, || {
                     let _job = rustkit_js::DiagJob::enter("timer");
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        bindings.run_timers_for_frame(horizon_ms, remaining, LIVE_FRAME_MS)
+                        if virtual_frames {
+                            bindings.run_timers_for_virtual_frame(horizon_ms, remaining, LIVE_FRAME_MS)
+                        } else {
+                            bindings.run_timers_for_frame(horizon_ms, remaining, LIVE_FRAME_MS)
+                        }
                     }))
                 });
                 let slice_ms = step_started.elapsed().as_millis() as u64;
@@ -11068,6 +11309,11 @@ impl Engine {
                     warn!(error = %e, "nested browsing contexts: the frame bindings did not install");
                 }
             }
+            if self.config.webassembly {
+                if let Err(e) = bindings.enable_webassembly() {
+                    warn!(error = %e, "WebAssembly did not install");
+                }
+            }
             if let Some(view) = self.views.get_mut(&id) {
                 view.canvases = Some(bindings.canvas_source());
             }
@@ -11575,6 +11821,11 @@ impl Engine {
                     warn!(error = %e, "nested browsing contexts: the frame bindings did not install");
                 }
             }
+            if self.config.webassembly {
+                if let Err(e) = bindings.enable_webassembly() {
+                    warn!(error = %e, "WebAssembly did not install");
+                }
+            }
             if let Some(view) = self.views.get_mut(&id) {
                 view.canvases = Some(bindings.canvas_source());
             }
@@ -11696,6 +11947,7 @@ impl Engine {
         bindings.set_armed_max_job_iterations(armed_microtask_job_cap(&self.config));
         let budget = std::time::Duration::from_millis(self.config.script_budget_ms);
         let _js = install_script_js(budget, None, self.config.interrupt_scripts_at_budget);
+        charge_load_script_js_in_work(&self.config);
 
         // Counted as `fetch_page_scripts` counts them, so `inline#n` names
         // the same element on either path.
@@ -11906,6 +12158,8 @@ impl Engine {
         if causes.is_empty() {
             causes.note(RelayoutCause::Other("unattributed"));
         }
+        rustkit_flight::fr_event!(RelayoutStart, id.0, causes.counts.iter().count(), causes.counts.iter().next().map_or("", |(kind, _)| kind));
+        let _flight_end = FlightEndOnDrop(rustkit_flight::Kind::RelayoutEnd, id.0, started);
         relayout_cause::set_last_build_reused_tree(false);
         relayout_cause::take_stage_ms();
 
@@ -16501,7 +16755,15 @@ impl layout_ctx::LayoutCtx {
                 // Match sharing keys a child's matches on its ancestor chain.
                 let share_chain = MatchShareChain::enter(stylesheets, ancestors, &child_ancestors);
                 let table_hints = TableHintScope::enter(&tag_lower, attributes);
+                // BOX-REBUILD-ON-STYLE: a restyle build records a skipped child only for the children
+                // after it that it builds, so it stops after the last child it builds or walks (a
+                // write on the first of thousands of siblings skipped and recorded every other one).
+                // An ordinary build has no skipped child: `last_needed` is the last child.
+                let last_needed = restyle_last_needed(node.id.raw(), &child_nodes);
                 for (child_index, child) in child_nodes.iter().enumerate() {
+                    if last_needed.is_none_or(|last| child_index > last) {
+                        break;
+                    }
                     let restyle = restyle_child(node.id.raw(), child.id.raw());
                     if restyle == RestyleChild::Skip {
                         // A restyle build skips what no root is under: the
@@ -16509,6 +16771,8 @@ impl layout_ctx::LayoutCtx {
                         // earlier one (S22: a feed of hundreds of posts
                         // paid a selector path, a children clone and a
                         // placeholder style per post, twice per move).
+                        #[cfg(test)]
+                        SKIPPED_SIBLINGS.with(|n| n.set(n.get() + 1));
                         if let NodeType::Element { tag_name, attributes, .. } = &child.node_type {
                             let t = lower_tag(tag_name);
                             *type_seen.entry(t.clone()).or_insert(0) += 1;
@@ -24621,8 +24885,9 @@ impl layout_ctx::LayoutCtx {
     /// the same keys, so the two can never disagree about a candidate.
     fn subject_keys(&self, selector: &str) -> Rc<Vec<SubjectKey>> {
         thread_local! {
-            static KEYS: std::cell::RefCell<HashMap<String, Rc<Vec<SubjectKey>>>> =
-                std::cell::RefCell::new(HashMap::new());
+            // HASHER-SWAP: keyed by a page's selector text, so seeded.
+            static KEYS: std::cell::RefCell<rustkit_layout::hashers::SeededMap<String, Rc<Vec<SubjectKey>>>> =
+                std::cell::RefCell::new(rustkit_layout::hashers::SeededMap::default());
         }
 
         // Mirrors the per-branch requirements of
@@ -25121,8 +25386,9 @@ impl SelectorMatcher {
     /// index (#256, #257).
     fn prepared_selector(&self, selector: &str) -> Rc<PreparedSelector> {
         thread_local! {
-            static PREPARED: std::cell::RefCell<HashMap<String, Rc<PreparedSelector>>> =
-                std::cell::RefCell::new(HashMap::new());
+            // HASHER-SWAP: keyed by a page's selector text, so seeded.
+            static PREPARED: std::cell::RefCell<rustkit_layout::hashers::SeededMap<String, Rc<PreparedSelector>>> =
+                std::cell::RefCell::new(rustkit_layout::hashers::SeededMap::default());
         }
 
         let prepare = || {
@@ -26464,7 +26730,9 @@ impl Engine {
     pub fn render_view(&mut self, id: EngineViewId) -> Result<(), EngineError> {
         let _hold = wgate::hold("render_view");
         self.update_hover_after_layout(id);
-        self.render(id)
+        let rendered = self.render(id);
+        rustkit_flight::fr_event!(FrameCommit, id.0, 0u64, if rendered.is_ok() { "" } else { "failed" });
+        rendered
     }
 
     /// Render all views.
@@ -28003,6 +28271,8 @@ impl Engine {
             };
             let (build_sum, layout_sum) = lay.forced_stage_ms.get();
             lay.forced_stage_ms.set((build_sum + cost.build_ms, layout_sum + cost.layout_ms));
+            // CAPTURE-SCRIPT-BUDGET: the script that forced this build is charged for it.
+            FORCED_LAYOUT_ELEMENTS.with(|e| e.set(e.get().wrapping_add(u64::from(cost.elements))));
             forced_read_probe(id, &lay, &document, &writes.probe, &why, &cost);
             debug!(?id, ms = cost.took_ms, "Forced layout");
             // The geometry is built on the first read that needs it, as
@@ -45926,6 +46196,132 @@ row.forEach(function () { row.forEach(function () { spun++; document.getElementB
         assert_eq!(engine.execute_script(view, "spun").unwrap(), "Number(22500.0)");
     }
 
+    // CAPTURE-SCRIPT-BUDGET: charged in units of work, the budget is spent by what the scripts did
+    // (a call per callback here), not by how long they took; and the real-time backstop still
+    // ends a load whose time went to work the units do not count.
+    #[test]
+    fn a_budget_charged_in_units_of_work_is_spent_by_the_work_and_backed_by_real_time() {
+        let page = "<html><head><script>var spun = 0; var row = new Array(150).fill(0);
+row.forEach(function () { row.forEach(function () { spun++; document.getElementById('p'); }); });</script>
+<script>var after = true;</script></head><body><p>alive</p></body></html>";
+        let port = serve(vec![("/", "text/html", page.to_string())]);
+        let run = |unit_ns: u64, budget_ms: u64, backstop_ms: u64| {
+            let config = EngineConfig {
+                script_budget_ms: budget_ms,
+                script_budget_unit_ns: Some(unit_ns),
+                script_budget_wall_backstop_ms: backstop_ms,
+                ..EngineConfig::default()
+            };
+            let (engine, view, _) = load_timed(config, port);
+            engine.script_log(view).unwrap().iter().map(|r| r.outcome.clone()).collect::<Vec<_>>()
+        };
+        // About 45,000 units (two per inner callback) at 1 ns: 45 us, inside 1 ms however slow the run.
+        assert_eq!(run(1, 1, 60_000), vec![ScriptOutcome::Ran, ScriptOutcome::Ran]);
+        // At 1 ms a unit the first script alone is far past 1 s of budget.
+        assert_eq!(run(1_000_000, 1_000, 60_000), vec![ScriptOutcome::Ran, ScriptOutcome::OverBudget]);
+        // A backstop of 1 ms of real time is spent by the first script, whatever its units.
+        assert_eq!(run(1, 60_000, 1), vec![ScriptOutcome::Ran, ScriptOutcome::OverBudget]);
+    }
+
+    // CAPTURE-SCRIPT-BUDGET (#1495, Atlas 2026-11-29): charged in units of work, the layouts a
+    // script forces count too, as a count of the elements each forced build laid out, so a script
+    // whose time goes to layout (squarespace's timers) is stopped by that work and not run on.
+    #[test]
+    fn a_budget_charged_in_units_of_work_counts_the_layouts_a_script_forces() {
+        let cells = "<div>cell</div>".repeat(400);
+        let page = format!(
+            "<html><body>{cells}<p id='p'>alive</p><script>var h = 0; var p = document.getElementById('p');
+for (var i = 0; i < 20; i++) {{ p.style.width = (100 + i) + 'px'; h += p.offsetWidth; }}</script>
+<script>var after = true;</script></body></html>"
+        );
+        let port = serve(vec![("/", "text/html", page)]);
+        let run = |budget_ms: u64| {
+            let config = EngineConfig {
+                script_budget_ms: budget_ms,
+                script_budget_unit_ns: Some(1_000),
+                script_budget_wall_backstop_ms: 60_000,
+                ..EngineConfig::default()
+            };
+            let (engine, view, _) = load_timed(config, port);
+            let forced = engine.relayout_stats(view).map_or(0, |s| s.forced_layouts);
+            (engine.script_log(view).unwrap().iter().map(|r| r.outcome.clone()).collect::<Vec<_>>(), forced)
+        };
+        // The script's own JavaScript is a few hundred units (a call or back-edge each): well inside
+        // 5 ms at 1 us a unit. Its 20 forced layouts of some 400 elements are not.
+        let (outcomes, forced) = run(5);
+        assert!(forced >= 10, "the first script forces its layouts: {forced}");
+        assert_eq!(outcomes, vec![ScriptOutcome::Ran, ScriptOutcome::OverBudget]);
+        // With room for the layouts, both run.
+        assert_eq!(run(60_000).0, vec![ScriptOutcome::Ran, ScriptOutcome::Ran]);
+    }
+
+    // FLIGHT-RECORDER (work units, #1495 follow-up): a budget counted in units of work records what
+    // each execution was charged and the budget after it (`work_charged`), and a `budget_stop` at
+    // the execution that spent it: that budget stops no script mid-run, so without the stop event a
+    // flight log showed nothing where the load's scripts stopped. On a fixed page the charges are
+    // the same every run, so two runs' logs part only where their work does.
+    #[test]
+    fn a_budget_charged_in_units_of_work_records_each_charge_and_where_it_ran_out() {
+        use rustkit_flight::Kind;
+        let page = "<html><head><script>var spun = 0; var row = new Array(150).fill(0);
+row.forEach(function () { row.forEach(function () { spun++; document.getElementById('p'); }); });</script>
+<script>var after = true;</script></head><body><p>alive</p></body></html>";
+        let port = serve(vec![("/", "text/html", page.to_string())]);
+        let me = std::thread::current().name().unwrap().to_owned();
+        let run = || {
+            rustkit_flight::set_enabled_on_this_thread(true);
+            rustkit_flight::drain();
+            let units_before = rustkit_js::work_units();
+            let config = EngineConfig {
+                script_budget_ms: 1_000,
+                script_budget_unit_ns: Some(1_000_000),
+                script_budget_wall_backstop_ms: 60_000,
+                ..EngineConfig::default()
+            };
+            let (engine, view, _) = load_timed(config, port);
+            let log = engine.script_log(view).unwrap();
+            let outcomes: Vec<_> = log.iter().map(|r| r.outcome.clone()).collect();
+            let dump = rustkit_flight::drain();
+            rustkit_flight::set_enabled_on_this_thread(false);
+            let events: Vec<_> = dump
+                .events
+                .iter()
+                .filter(|(t, e)| *t == me && matches!(e.kind, Kind::WorkCharged | Kind::BudgetStop))
+                .map(|(_, e)| (e.kind.name(), e.a, e.b, e.detail))
+                .collect();
+            (outcomes, events, units_before)
+        };
+        let (outcomes, events, units_before) = run();
+        // At 1 ms a unit the first script is far past 1 s of budget (its 22,500 inner callbacks are
+        // a unit each before anything they call: about 158,000 units on legion5), so the second is
+        // skipped.
+        assert_eq!(outcomes, vec![ScriptOutcome::Ran, ScriptOutcome::OverBudget]);
+        let (first, stop) = (events.first().copied(), events.get(1).copied());
+        let Some(("work_charged", units, spent, _)) = first else {
+            panic!("no work_charged first: {events:?}")
+        };
+        // A unit per inner callback at least, before anything the callback calls.
+        assert!(units >= 22_500, "the first script's charge: {units} {events:?}");
+        assert_eq!(spent, 1_000_000, "the budget after it is all spent (us): {events:?}");
+        let Some(("budget_stop", thread_units, stop_spent, "work units")) = stop else {
+            panic!("no budget_stop right after the charge that spent the budget: {events:?}")
+        };
+        assert_eq!(stop_spent, 1_000_000, "{events:?}");
+        let thread_ran = thread_units.wrapping_sub(units_before);
+        assert!(thread_ran >= units, "the stop carries this thread's units: {events:?}");
+        let stops = events.iter().filter(|e| e.0 == "budget_stop").count();
+        assert_eq!(stops, 1, "one stop: {events:?}");
+        // A second run of the same page charges the same work in the same order (the thread's
+        // running total in the stop's `a` is the only number that grows).
+        let (_, again, _) = run();
+        let strip = |v: &[(&'static str, u64, u64, &'static str)]| {
+            v.iter()
+                .map(|e| if e.0 == "budget_stop" { (e.0, 0, e.2, e.3) } else { *e })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(strip(&again), strip(&events));
+    }
+
     #[test]
     fn runaway_promise_microtask_hits_iteration_limit_and_allows_subsequent_scripts() {
         let page = r#"<html><head>
@@ -46359,11 +46755,13 @@ thread_local! {
     /// same anchor once for every `.c` under it. The address, not the
     /// NodeId: a frame's document built inside the build numbers its nodes
     /// from 1 too, and every node outlives the build.
-    static HAS_MEMO: std::cell::RefCell<Option<HashMap<(usize, String), bool>>> =
+    // HASHER-SWAP: the key carries a page's selector text, so seeded.
+    static HAS_MEMO: std::cell::RefCell<Option<rustkit_layout::hashers::SeededMap<(usize, String), bool>>> =
         const { std::cell::RefCell::new(None) };
     /// Where each element the walk named sits among its siblings, by node address, for
     /// one build (CH2.E51; installed and cleared with [`HAS_MEMO`] by `HasMemoScope`).
-    static STRUCTURAL_CONTEXT: std::cell::RefCell<Option<HashMap<usize, SiblingContext>>> =
+    // HASHER-SWAP: node addresses, engine-made: Fx.
+    static STRUCTURAL_CONTEXT: std::cell::RefCell<Option<rustkit_layout::hashers::FxHashMap<usize, SiblingContext>>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -46639,8 +47037,8 @@ impl HasMemoScope {
             let mut m = m.borrow_mut();
             let fresh = m.is_none();
             if fresh {
-                *m = Some(HashMap::new());
-                STRUCTURAL_CONTEXT.with(|c| *c.borrow_mut() = Some(HashMap::new()));
+                *m = Some(Default::default());
+                STRUCTURAL_CONTEXT.with(|c| *c.borrow_mut() = Some(Default::default()));
             }
             fresh
         }))
@@ -48103,8 +48501,9 @@ thread_local! {
     /// (`RuleIndex::source_of`). Until 2026-11-12 an element in a shadow
     /// tree was matched against every rule of its tree's sheets: a build of
     /// 300 hosts sharing 1500 rules took 595 ms, 11.5 ms with none.
-    static TREE_RULE_INDEXES: std::cell::RefCell<HashMap<(usize, usize, usize), TreeRuleIndexEntry>> =
-        std::cell::RefCell::new(HashMap::new());
+    // HASHER-SWAP: addresses and counts, engine-made: Fx.
+    static TREE_RULE_INDEXES: std::cell::RefCell<rustkit_layout::hashers::FxHashMap<(usize, usize, usize), TreeRuleIndexEntry>> =
+        std::cell::RefCell::new(rustkit_layout::hashers::FxHashMap::default());
     /// Test switch: build without the shadow trees' indexes.
     static TREE_RULE_INDEX_OFF: Cell<bool> = const { Cell::new(false) };
     /// LAT22 probe: element cascades of the build in progress that had no
@@ -48128,7 +48527,7 @@ pub(crate) fn set_tree_rule_index_off_for_test(off: bool) {
 /// key, names them until the build ends) and the index.
 type TreeRuleIndexEntry = (Rc<Vec<Stylesheet>>, Rc<RuleIndex>);
 
-struct TreeRuleIndexScope(HashMap<(usize, usize, usize), TreeRuleIndexEntry>);
+struct TreeRuleIndexScope(rustkit_layout::hashers::FxHashMap<(usize, usize, usize), TreeRuleIndexEntry>);
 
 impl TreeRuleIndexScope {
     fn install() -> Self {
@@ -48469,13 +48868,15 @@ enum StyleShared {
 struct StyleShare {
     verify: bool,
     /// The styles computed so far, each with its share id.
-    styles: HashMap<StyleShareKey, (u64, ComputedStyle)>,
+    // HASHER-SWAP: the key carries the tag, the inline style and hint strings, so seeded.
+    styles: rustkit_layout::hashers::SeededMap<StyleShareKey, (u64, ComputedStyle)>,
     /// The enclosing elements whose children are being built, innermost
     /// last: the address of the style their children inherit from, and its
     /// share id when it has one.
     parents: Vec<(*const ComputedStyle, Option<u64>)>,
     /// Verify mode: the first parent style seen under each share id.
-    parent_styles: HashMap<u64, ComputedStyle>,
+    // HASHER-SWAP: share ids from `next_id`, engine-made: Fx.
+    parent_styles: rustkit_layout::hashers::FxHashMap<u64, ComputedStyle>,
     /// The share id of the style the cascade last produced, for the walk.
     last_id: Option<u64>,
     next_id: u64,
@@ -49303,9 +49704,9 @@ impl StyleShareScope {
         }
         let share = StyleShare {
             verify: mode == StyleShareMode::Verify,
-            styles: HashMap::new(),
+            styles: Default::default(),
             parents: Vec::new(),
-            parent_styles: HashMap::new(),
+            parent_styles: Default::default(),
             last_id: None,
             next_id: 0,
             hits: 0,
@@ -49965,6 +50366,9 @@ thread_local! {
     static CASCADES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Elements the builds on this thread walked into (the element arm of the build), for tests.
     static BUILT_ELEMENTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Children a restyle build on this thread skipped and recorded as a later sibling's earlier
+    /// one (BOX-REBUILD-ON-STYLE), for tests.
+    static SKIPPED_SIBLINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Builds this thread spliced into a kept box tree (PR 3), for tests.
     static SPLICES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Splices a `boxes-verify` build found different from the full build beside them, for tests.
@@ -49993,6 +50397,13 @@ pub(crate) fn splice_mismatches_for_test() -> usize {
 #[cfg(test)]
 pub(crate) fn splices_for_test() -> (usize, String) {
     (SPLICES.with(std::cell::Cell::get), LAST_SPLICE_MISS.with(|m| m.borrow().clone()))
+}
+
+/// Children this thread's restyle builds have skipped and recorded so far (tests). Its only
+/// reader is `box_splice_style_tests`, a headless module.
+#[cfg(all(test, feature = "headless"))]
+pub(crate) fn skipped_siblings_for_test() -> usize {
+    SKIPPED_SIBLINGS.with(std::cell::Cell::get)
 }
 
 /// Elements this thread's builds have walked into so far (tests).
@@ -50208,6 +50619,22 @@ enum RestyleChild {
     Walk,
     /// A root: built, and its box kept in `found`.
     Root,
+}
+
+/// BOX-REBUILD-ON-STYLE: the index of the last of `children` (of `parent`) a build must reach. In a
+/// restyle build under a parent on its path, the last child that is on the path or a root (after
+/// it every child is skipped); otherwise the last child. Read only: `restyle_child` counts the
+/// children it reaches down in `pending`, so this must not call it.
+fn restyle_last_needed(parent: usize, children: &[Rc<rustkit_dom::Node>]) -> Option<usize> {
+    RESTYLE_BUILD.with(|build| {
+        let build = build.borrow();
+        match build.as_ref() {
+            Some(build) if build.path.contains(&parent) => children
+                .iter()
+                .rposition(|c| build.roots.contains(&c.id.raw()) || build.path.contains(&c.id.raw())),
+            _ => children.len().checked_sub(1),
+        }
+    })
 }
 
 fn restyle_child(parent: usize, child: usize) -> RestyleChild {

@@ -39,6 +39,8 @@ mod source_context;
 pub use diag::{standard_name, STANDARD_ERROR_NAMES};
 #[cfg(all(test, feature = "boa"))]
 mod module_tests;
+#[cfg(all(test, feature = "boa"))]
+mod wasm_tests;
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -198,6 +200,20 @@ pub fn vm_stats_report() -> String {
     String::new()
 }
 
+/// Units of JavaScript work this thread has run (HIWAVE PATCH (work count): one per function call
+/// and one per loop back-edge), wrapping. The same script on the same input counts the same units on
+/// any machine, so a capture's script budget can be charged in them (CAPTURE-SCRIPT-BUDGET).
+#[cfg(feature = "boa")]
+pub fn work_units() -> u64 {
+    boa_engine::vm_stats::work_units()
+}
+
+/// Without the Boa engine no script runs.
+#[cfg(not(feature = "boa"))]
+pub fn work_units() -> u64 {
+    0
+}
+
 /// HIWAVE PATCH (vm-stats): how many times the opcode named `name` ran on this thread, with
 /// `RUSTKIT_VM_STATS=1`; `None` when the counters are off or `name` is no opcode. Diagnostic only.
 #[cfg(feature = "boa")]
@@ -217,6 +233,47 @@ pub fn vm_stats_opcode_count(_name: &str) -> Option<u64> {
 #[doc(hidden)]
 pub fn code_block_flag_clashes() -> (Vec<&'static str>, usize) {
     boa_engine::vm::code_block_flag_clashes()
+}
+
+/// HIWAVE PATCH (ic-mono): inline-cache lookups that walked an entry list so far in this process,
+/// counted with `RUSTKIT_VM_STATS=1` (a monomorphic hit does not walk it). Tests.
+#[cfg(feature = "boa")]
+pub fn vm_stats_ic_list_lookups() -> u64 {
+    boa_engine::vm_stats::ic_list_lookups()
+}
+
+/// Without the Boa engine there are no caches.
+#[cfg(not(feature = "boa"))]
+pub fn vm_stats_ic_list_lookups() -> u64 {
+    0
+}
+
+/// HIWAVE PATCH (ic-mono-epoch): monomorphic inline-cache hits that checked their shape's weak
+/// reference so far in this process, counted with `RUSTKIT_VM_STATS=1`. Tests.
+#[cfg(feature = "boa")]
+pub fn vm_stats_ic_mono_weak_checks() -> u64 {
+    boa_engine::vm_stats::ic_mono_weak_checks()
+}
+
+/// Without the Boa engine there are no caches.
+#[cfg(not(feature = "boa"))]
+pub fn vm_stats_ic_mono_weak_checks() -> u64 {
+    0
+}
+
+/// HIWAVE PATCH (regex-exec-result): in this process, `(allocations, one-at-a-time property
+/// definitions)` that `RegExp.prototype.exec` made building its result objects. Tests.
+#[cfg(feature = "boa")]
+#[doc(hidden)]
+pub fn regexp_exec_result_counts() -> (u64, u64) {
+    boa_engine::vm_stats::regexp_exec_result_counts()
+}
+
+/// Without the Boa engine nothing is counted.
+#[cfg(not(feature = "boa"))]
+#[doc(hidden)]
+pub fn regexp_exec_result_counts() -> (u64, u64) {
+    (0, 0)
 }
 
 /// How many times a regular expression pattern has been compiled to a matcher in this process (a
@@ -583,6 +640,11 @@ pub struct JsRuntime {
     current_realm: RealmId,
     #[cfg(feature = "boa")]
     context: boa_engine::Context,
+    /// Each realm's WebAssembly store (WASM W1), by realm index: owned here
+    /// and dropped with its realm (`drop_realm`), so it never roots a realm
+    /// from inside the garbage-collected graph.
+    #[cfg(feature = "boa")]
+    wasm: std::collections::HashMap<usize, std::rc::Rc<rustkit_wasm::WasmRealm>>,
     /// The module host (see `module`): imports the graph asks for are
     /// recorded here for the embedder to fetch.
     #[cfg(feature = "boa")]
@@ -746,6 +808,8 @@ impl JsRuntime {
             #[cfg(feature = "boa")]
             context,
             #[cfg(feature = "boa")]
+            wasm: std::collections::HashMap::new(),
+            #[cfg(feature = "boa")]
             modules,
             #[cfg(feature = "boa")]
             executor,
@@ -895,6 +959,8 @@ impl JsRuntime {
         #[cfg(feature = "boa")]
         if let Some(slot) = self.realms.get_mut(realm.0) {
             self.blobs.borrow_mut().drop_realm(realm.0);
+            // Its WebAssembly store, and the JS imports it held, with it.
+            self.wasm.remove(&realm.0);
             if let Some(host) = self.realm_hosts.get_mut(realm.0) {
                 *host = None;
             }
@@ -1584,6 +1650,36 @@ impl JsRuntime {
                 .map_err(|e| JsError::ExecutionError(e.to_string()))?;
         }
         Ok(())
+    }
+
+    /// Install `WebAssembly` in the current realm (WASM W1,
+    /// docs/design/WASM-W1.md). The bindings call it per realm when the
+    /// engine's flag is on.
+    pub fn enable_webassembly(&mut self) -> Result<(), JsError> {
+        #[cfg(feature = "boa")]
+        {
+            self.realm_gone()?;
+            let realm = rustkit_wasm::WasmRealm::new();
+            let natives = rustkit_wasm::natives(&mut self.context, &realm).map_err(|e| JsError::ExecutionError(e.to_string()))?;
+            // The prelude runs through this runtime's own script path, with
+            // the natives handed over on a key nothing else uses and removed
+            // before the call returns.
+            let key = boa_engine::js_string!("__rustkit_wasm_natives");
+            let global = self.context.global_object();
+            global
+                .set(key.clone(), natives, false, &mut self.context)
+                .map_err(|e| JsError::ExecutionError(e.to_string()))?;
+            let installed = self.evaluate_script(&format!(
+                "(function () {{ var n = globalThis.__rustkit_wasm_natives; delete globalThis.__rustkit_wasm_natives; ({})(n); }})()",
+                rustkit_wasm::PRELUDE
+            ));
+            let _ = global.delete_property_or_throw(key, &mut self.context);
+            installed?;
+            self.wasm.insert(self.current_realm.0, realm);
+            Ok(())
+        }
+        #[cfg(not(feature = "boa"))]
+        Err(JsError::NotInitialized)
     }
 
     /// Evaluate JavaScript code as one of the embedder's own scripts: its
@@ -2548,6 +2644,24 @@ fn host_object(
         .function(run_document_script, js_string!("runDocumentScript"), 1)
         .function(compile_document_function, js_string!("compileDocumentFunction"), 2);
     bytes::install(&mut host, byte_stash, blobs, pixels);
+    // FLIGHT-RECORDER: `fr(kind, a, b, now)` records a script-side event (kind: an index into
+    // `rustkit_flight::Kind::ALL`; now: the page clock in ms). Present only while the recorder is
+    // compiled in and switched on, so a call site guards with `if (__rk.fr)` and costs nothing else.
+    if rustkit_flight::on() {
+        let fr = NativeFunction::from_fn_ptr(|_this, args, _context| {
+            let num = |i: usize| args.get(i).and_then(boa_engine::JsValue::as_number).unwrap_or(0.0);
+            // The page clock first: a call with no kind (65535) only moves the recorder's copy of it,
+            // which the engine's own events (a relayout, a frame) then carry.
+            if let Some(now) = args.get(3).and_then(boa_engine::JsValue::as_number) {
+                rustkit_flight::set_virtual_ms(now);
+            }
+            if let Some(kind) = rustkit_flight::Kind::from_index(num(0) as u16) {
+                rustkit_flight::record(kind, num(1) as u64, num(2) as u64, "script");
+            }
+            Ok(boa_engine::JsValue::undefined())
+        });
+        host.function(fr, js_string!("fr"), 4);
+    }
     let host = host.build();
     // The host object inherits from nothing: a name it does not own reads
     // as `undefined` and a first write makes an own property, with no
@@ -3730,6 +3844,23 @@ mod tests {
         assert!(max >= 20, "{line}");
         let attribution = interrupt_attribution();
         assert!(attribution.contains(&line), "{attribution}");
+    }
+
+    /// The interrupt hook has no context, so the sample is the thread's: the last check of any
+    /// runtime on this thread. Holding it in each VM (RECURSION-SAMPLE) must keep that.
+    #[test]
+    fn the_recursion_log_is_the_last_check_on_the_thread_whichever_runtime_made_it() {
+        let mut first = JsRuntime::new().unwrap();
+        first.context.runtime_limits_mut().set_recursion_limit(3000);
+        let mut second = JsRuntime::new().unwrap();
+        second.context.runtime_limits_mut().set_recursion_limit(4000);
+        let recurse = "function f(n) { return n <= 0 ? 0 : f(n - 1); } f(5)";
+        first.evaluate_script(recurse).unwrap();
+        assert!(recursion_depth_log().contains("recursion_limit=3000"), "{}", recursion_depth_log());
+        second.evaluate_script(recurse).unwrap();
+        assert!(recursion_depth_log().contains("recursion_limit=4000"), "{}", recursion_depth_log());
+        first.evaluate_script(recurse).unwrap();
+        assert!(recursion_depth_log().contains("recursion_limit=3000"), "{}", recursion_depth_log());
     }
 }
 

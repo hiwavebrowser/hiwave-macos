@@ -1337,16 +1337,65 @@ pub(crate) const SHAPED_TEXT_MEMO_BYTES: usize = 32 << 20;
 
 type ShapedKey = (String, String, Vec<String>, u16, u8, u8, u32);
 
+fn shaped_key(
+    text: &str, chain: &FontFamilyChain, weight: FontWeight, style: FontStyle,
+    stretch: FontStretch, size: f32,
+) -> ShapedKey {
+    (text.to_owned(), chain.primary.clone(), chain.fallbacks.clone(), weight.0,
+        style as u8, stretch as u8, size.to_bits())
+}
+
+fn shaped_key_heap_bytes(key: &ShapedKey) -> usize {
+    key.0.capacity() + key.1.capacity()
+        + key.2.capacity() * std::mem::size_of::<String>()
+        + key.2.iter().map(String::capacity).sum::<usize>()
+}
+
+#[derive(Hash, PartialEq, Eq)]
+struct WrapKey {
+    shape: ShapedKey,
+    first_width: u32,
+    width: u32,
+    word_break: u8,
+    overflow_wrap: u8,
+    starts_mid_line: bool,
+    preserve_spaces: bool,
+    /// The shaper's letter-spacing and word-spacing (bits): they move the breaks
+    /// (LETTER-SPACING-BREAK).
+    letter_spacing: u32,
+    word_spacing: u32,
+}
+
+struct LineSpan {
+    start: usize,
+    end: usize,
+    width: f32,
+}
+
+// Store offsets relative to the segment. Glyphs and faces are already held by the shape memo.
+type LineSpans = std::rc::Rc<[LineSpan]>;
+const WRAP_MEMO_BYTES: usize = 2 << 20;
+
+fn wrap_entry_bytes(key: &WrapKey, spans: &LineSpans) -> usize {
+    use std::mem::{size_of, size_of_val};
+    size_of::<WrapKey>() + shaped_key_heap_bytes(&key.shape)
+        + 2 * size_of::<usize>() + size_of_val(&**spans)
+        + crate::text_memo::bookkeeping_bytes::<WrapKey, LineSpans>()
+}
+
+thread_local! {
+    static WRAP_MEMO: std::cell::RefCell<crate::text_memo::TextMemo<WrapKey, LineSpans>> =
+        std::cell::RefCell::new(crate::text_memo::TextMemo::with_byte_budget(
+            WRAP_MEMO_BYTES, wrap_entry_bytes,
+        ));
+}
+
 /// What one shaped-memo entry costs: the key and the run with everything
 /// they own on the heap (texts, family names, glyphs, face name) and the
 /// memo's per-entry bookkeeping. Allocator rounding is not counted.
 fn shaped_entry_bytes(key: &ShapedKey, run: &std::rc::Rc<ShapedRun>) -> usize {
     use std::mem::size_of;
-    let key_bytes = size_of::<ShapedKey>()
-        + key.0.capacity()
-        + key.1.capacity()
-        + key.2.capacity() * size_of::<String>()
-        + key.2.iter().map(String::capacity).sum::<usize>();
+    let key_bytes = size_of::<ShapedKey>() + shaped_key_heap_bytes(key);
     let run_bytes = 2 * size_of::<usize>()
         + size_of::<ShapedRun>()
         + run.text.capacity()
@@ -1380,6 +1429,10 @@ pub(crate) fn shaped_memo_bytes() -> usize {
 pub struct TextShaper {
     #[allow(dead_code)]
     cache: FontCache,
+    /// `letter-spacing` and `word-spacing` in px that the wrap functions fit lines with
+    /// (LETTER-SPACING-BREAK). The runs they return are still unspaced: the spacing is applied
+    /// where the lines are shaped for paint (`ShapedRun::apply_spacing`).
+    spacing: (f32, f32),
 }
 
 impl TextShaper {
@@ -1387,7 +1440,61 @@ impl TextShaper {
     pub fn new() -> Self {
         Self {
             cache: FontCache::new(),
+            spacing: (0.0, 0.0),
         }
+    }
+
+    /// This shaper with the `letter-spacing` and `word-spacing` (px) its wrap functions fit
+    /// lines with. The spacing is part of the content's width (CSS Text 3 §8), so a line breaks
+    /// where its spaced width no longer fits: without it `1 2` at `letter-spacing:1em` in a 5em
+    /// box stayed on one line 6em wide (WPT css-text/letter-spacing/letter-spacing-200).
+    pub fn with_spacing(mut self, letter_spacing: f32, word_spacing: f32) -> Self {
+        self.spacing = (letter_spacing, word_spacing);
+        self
+    }
+
+    /// `run`'s width with this shaper's spacing, as `ShapedRun::apply_spacing` would make it:
+    /// the letter-spacing after every glyph and the word-spacing after every white-space glyph.
+    /// The two must count the same units (per glyph, so a ligature or a cluster takes one
+    /// letter-spacing): if they disagree, lines are fitted at one width and painted at another.
+    fn fit_width(&self, run: &ShapedRun) -> f32 {
+        let (letter, word) = self.spacing;
+        if letter == 0.0 && word == 0.0 {
+            return run.metrics.width;
+        }
+        let spaces = if word == 0.0 {
+            0
+        } else {
+            run.glyphs.iter().filter(|g| g.character.is_whitespace()).count()
+        };
+        run.metrics.width + letter * run.glyphs.len() as f32 + word * spaces as f32
+    }
+
+    /// `line`'s width with this shaper's spacing: what it takes on its line box, and what
+    /// `text-align` aligns. The wrap functions fit lines with it but return their unspaced width
+    /// (LETTER-SPACING-BREAK).
+    ///
+    /// Spaces that hang off the line's end are not in `line.width` (`line_ink_width`), so they
+    /// take no spacing here either: Chrome centres `1 2 3 ` at `letter-spacing:0.5em` (Ahem 20px)
+    /// as 150px, where spacing the hanging space too made it 160.
+    pub fn spaced_width(&self, line: &WrappedLine) -> f32 {
+        let (letter, word) = self.spacing;
+        if letter == 0.0 && word == 0.0 {
+            return line.width;
+        }
+        let extra: f32 = line.runs.iter().map(|r| self.fit_width(r) - r.metrics.width).sum();
+        let unspaced: f32 = line.runs.iter().map(|r| r.metrics.width).sum();
+        let hanging = line.runs.last().map_or(0, |r| {
+            let trailing = r.glyphs.iter().rev().take_while(|g| is_collapsible_space(g.character));
+            let (count, advance) = trailing.fold((0usize, 0.0f32), |(n, a), g| (n + 1, a + g.advance));
+            // They hang only where the wrap left them out of the line's width.
+            if count > 0 && unspaced - line.width >= advance - 0.01 {
+                count
+            } else {
+                0
+            }
+        });
+        line.width + extra - hanging as f32 * (letter + word)
     }
 
     /// Whether `c`, a character the primary face lacks, takes the emoji
@@ -1790,15 +1897,7 @@ impl TextShaper {
         }
 
         let generation = rustkit_text::webfonts::generation();
-        let key: ShapedKey = (
-            text.to_string(),
-            font_chain.primary.clone(),
-            font_chain.fallbacks.clone(),
-            weight.0,
-            style as u8,
-            stretch as u8,
-            size.to_bits(),
-        );
+        let key = shaped_key(text, font_chain, weight, style, stretch, size);
         let cached = SHAPED_MEMO.with(|m| {
             let mut m = m.borrow_mut();
             m.sync_generation(generation);
@@ -2864,6 +2963,46 @@ impl TextShaper {
         }
 
         let mut lines = Vec::new();
+        // Short strings already fit cheaply through the shape memo. Long paragraphs often
+        // repeat at identical widths in successive intrinsic and final layout passes.
+        let cacheable = (512..WRAP_MEMO_BYTES).contains(&text.len());
+        #[cfg(test)]
+        let cacheable = cacheable && !WRAP_WINDOW_OFF.with(|off| off.get());
+        let key = cacheable.then(|| WrapKey {
+            shape: shaped_key(text, font_chain, weight, style, stretch, size),
+            first_width: first_line_max_width.to_bits(),
+            width: max_width.to_bits(),
+            word_break: breaker.word_break as u8,
+            overflow_wrap: breaker.overflow_wrap as u8,
+            starts_mid_line,
+            preserve_spaces,
+            letter_spacing: self.spacing.0.to_bits(),
+            word_spacing: self.spacing.1.to_bits(),
+        });
+        if let Some(key) = &key {
+            let spans = WRAP_MEMO.with(|memo| {
+                let mut memo = memo.borrow_mut();
+                memo.sync_generation(rustkit_text::webfonts::generation());
+                memo.get(key)
+            });
+            if let Some(spans) = spans {
+                lines.reserve_exact(spans.len());
+                for span in spans.iter() {
+                    let runs = if span.start == span.end {
+                        Vec::new() // Empty first line when the run begins mid-line.
+                    } else {
+                        vec![self.shape(&text[span.start..span.end], font_chain, weight,
+                            style, stretch, size)?]
+                    };
+                    lines.push(WrappedLine {
+                        runs, width: span.width,
+                        start_offset: base_offset + span.start,
+                        end_offset: base_offset + span.end,
+                    });
+                }
+                return Ok(lines);
+            }
+        }
         let mut line_start = 0;
         // Collapsible white space at a break point is consumed by the
         // break; a PRESERVED space (break-spaces) is content on the next
@@ -2896,7 +3035,7 @@ impl TextShaper {
             let remaining = &text[line_start..];
             let (window, shaped) = self.overflowing_window(remaining, font_chain, weight, style, stretch, size, cur_max)?;
 
-            if window.len() == remaining.len() && shaped.metrics.width <= cur_max + Self::FIT_EPSILON {
+            if window.len() == remaining.len() && self.fit_width(&shaped) <= cur_max + Self::FIT_EPSILON {
                 // Entire remaining text fits on one line
                 let width = shaped.metrics.width;
                 lines.push(WrappedLine {
@@ -2962,7 +3101,7 @@ impl TextShaper {
                             stretch,
                             size,
                         )?;
-                        if shaped_prefix.metrics.width <= cur_max + Self::FIT_EPSILON {
+                        if self.fit_width(&shaped_prefix) <= cur_max + Self::FIT_EPSILON {
                             fitted = offset;
                         } else {
                             break;
@@ -3023,6 +3162,16 @@ impl TextShaper {
             }
         }
 
+        if let Some(key) = key {
+            if lines.len() > 1 && lines.len() <= WRAP_MEMO_BYTES / std::mem::size_of::<LineSpan>() {
+                let spans = lines.iter().map(|line| LineSpan {
+                    start: line.start_offset - base_offset,
+                    end: line.end_offset - base_offset,
+                    width: line.width,
+                }).collect();
+                WRAP_MEMO.with(|memo| memo.borrow_mut().insert(key, spans));
+            }
+        }
         Ok(lines)
     }
 
@@ -3056,7 +3205,7 @@ impl TextShaper {
             let end = remaining.char_indices().nth(chars).map_or(remaining.len(), |(i, _)| i);
             let window = &remaining[..end];
             let shaped = self.shape(window, font_chain, weight, style, stretch, size)?;
-            if end == remaining.len() || shaped.metrics.width > enough {
+            if end == remaining.len() || self.fit_width(&shaped) > enough {
                 return Ok((window, shaped));
             }
             chars *= 2;
@@ -3076,13 +3225,11 @@ impl TextShaper {
         hang_trailing_spaces: bool,
         truncated: bool,
     ) -> Result<usize, TextError> {
-        // Get all break opportunities
-        let break_offsets = breaker.break_offsets(text);
-
         // Find the last break that fits
         let mut best_break = 0;
 
-        for &offset in &break_offsets {
+        for opportunity in breaker.break_opportunities(text) {
+            let offset = opportunity.offset;
             if offset == 0 {
                 continue;
             }
@@ -3114,9 +3261,7 @@ impl TextShaper {
             let fits = if prefix.is_empty() {
                 true
             } else {
-                self.shape(prefix, font_chain, weight, style, stretch, size)?
-                    .metrics
-                    .width
+                self.fit_width(&self.shape(prefix, font_chain, weight, style, stretch, size)?)
                     <= max_width + Self::FIT_EPSILON
             };
 
@@ -3511,10 +3656,106 @@ mod tests {
         };
         for (label, text, first, ws, wb, ow) in cases {
             let windowed = wrap(text, first, ws, wb, ow, false);
+            let repeated = wrap(text, first, ws, wb, ow, false);
             let whole = wrap(text, first, ws, wb, ow, true);
             assert!(windowed.len() > 3, "{label}: {} lines", windowed.len());
             assert_eq!(windowed, whole, "{label}: the window breaks where the whole text does");
+            assert_eq!(repeated, whole, "{label}: reused breaks agree with the whole text");
         }
+    }
+
+    /// LETTER-SPACING-BREAK and the wrap memo (#1487): a paragraph's breaks depend on its
+    /// letter-spacing and word-spacing, so the same paragraph wrapped at another spacing must not
+    /// reuse the breaks of the first. Each spaced wrap follows an unspaced wrap of the same text
+    /// (which fills the memo) and must break where an uncached wrap (`WRAP_WINDOW_OFF`) does.
+    #[test]
+    fn a_paragraph_at_another_spacing_does_not_reuse_its_breaks() {
+        let text = "1 2 3 4 5 6 7 8 9 ".repeat(40);
+        let chain = FontFamilyChain::from_css_value("Arial, sans-serif");
+        let wrap = |shaper: &TextShaper, uncached: bool| {
+            WRAP_WINDOW_OFF.with(|w| w.set(uncached));
+            let lines = shaper
+                .wrap_text_mid_line_white_space(
+                    &text,
+                    &chain,
+                    FontWeight::NORMAL,
+                    FontStyle::Normal,
+                    FontStretch::Normal,
+                    20.0,
+                    300.0,
+                    300.0,
+                    CssWordBreak::Normal,
+                    CssOverflowWrap::Normal,
+                    WhiteSpace::Normal,
+                )
+                .expect("wrap");
+            WRAP_WINDOW_OFF.with(|w| w.set(false));
+            lines.iter().map(|l| (l.start_offset, l.end_offset)).collect::<Vec<_>>()
+        };
+        for (label, letter, word) in [("letter-spacing 20px", 20.0, 0.0), ("word-spacing 30px", 0.0, 30.0)] {
+            let unspaced = wrap(&TextShaper::new(), false);
+            let spaced = TextShaper::new().with_spacing(letter, word);
+            let after_unspaced = wrap(&spaced, false);
+            let uncached = wrap(&spaced, true);
+            assert!(uncached.len() > unspaced.len(), "{label}: spacing should add lines");
+            assert_eq!(after_unspaced, uncached, "{label}: the spaced wrap reused the unspaced breaks");
+        }
+    }
+
+    #[test]
+    fn repeated_paragraph_wrap_only_shapes_emitted_lines() {
+        let shaper = TextShaper::new();
+        let chain = FontFamilyChain::from_css_value("Arial, sans-serif");
+        let text = "Une fenêtre ouverte sur le jardin. ".repeat(40);
+        let breaker = LineBreaker::default_rules();
+        let wrap = |base, width| shaper.wrap_segment(
+            &text, &chain, FontWeight::NORMAL, FontStyle::Normal, FontStretch::Normal,
+            16.0, 1.0, width, &breaker, base, true, false,
+        ).unwrap();
+
+        let cold = wrap(0, 180.0);
+        assert!(cold[0].runs.is_empty());
+        let before = shaped_chars();
+        let warm = wrap(31, 180.0);
+        let emitted_chars: usize = cold.iter().flat_map(|line| &line.runs)
+            .map(|run| run.text.chars().count()).sum();
+        assert_eq!(shaped_chars() - before, emitted_chars);
+        assert_eq!(cold.len(), warm.len());
+        for (first, second) in cold.iter().zip(&warm) {
+            assert_eq!(second.start_offset, first.start_offset + 31);
+            assert_eq!(second.end_offset, first.end_offset + 31);
+            assert_eq!(second.width.to_bits(), first.width.to_bits());
+            assert_eq!(second.runs.len(), first.runs.len());
+            if let Some(run) = second.runs.first() {
+                assert_eq!(run.text, first.runs[0].text);
+                assert_eq!(run.glyphs.len(), first.runs[0].glyphs.len());
+            }
+        }
+        assert!(wrap(0, 75.0).len() > cold.len());
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+        {
+            rustkit_text::webfonts::install("wrap-memo-generation-test", &[]);
+            let before = shaped_chars();
+            let _ = wrap(0, 180.0);
+            assert!(shaped_chars() - before > emitted_chars, "new faces require new breaks");
+        }
+    }
+
+    #[test]
+    #[ignore = "manual release timing"]
+    fn time_repeated_paragraph_wrap() {
+        use std::hint::black_box;
+        let shaper = TextShaper::new();
+        let chain = FontFamilyChain::from_css_value("Arial, sans-serif");
+        let text = "Une fenêtre ouverte sur le jardin. ".repeat(80);
+        let breaker = LineBreaker::default_rules();
+        let start = std::time::Instant::now();
+        for _ in 0..200 {
+            black_box(shaper.wrap_segment(black_box(&text), &chain, FontWeight::NORMAL,
+                FontStyle::Normal, FontStretch::Normal, 16.0, 400.0, 400.0,
+                &breaker, 0, false, false).unwrap());
+        }
+        eprintln!("200 paragraph wraps: {:.3} ms", start.elapsed().as_secs_f64() * 1000.0);
     }
 
     #[test]

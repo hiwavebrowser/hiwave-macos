@@ -291,6 +291,37 @@ Each of these cost a batch re-cut, a regression or a lost day in the week of
    against, or keep it out of the hosted suites. A x6 bound on a ~x4 ratio
    reddened `develop` on 11-25 (#1474).
 
+## Process rules (added 2026-11-29, from batches 132-144)
+
+In the week of 2026-11-23 most lost time was waiting and rework, not
+computing: a clean batch takes about 3.5 h of Mac time, but PRs spent most of
+their life between handoffs.
+
+8. **One assigned reviewer per PR.** The lead names the R1 reviewer when a PR
+   is ready; that reviewer also does every delta R1 on later heads. Other
+   seats don't review it unless asked. (#1514 got two R1s and three delta R1s
+   for one reviewer's job.)
+9. **Design questions get an answer by the next check, or the default goes
+   ahead.** A seat that asks the lead to choose states its default; if no
+   answer arrives by the lead's next check, the seat proceeds with the
+   default and says so. (A question on #1495 sat 36 h.)
+10. **The author marks a PR ready.** Once R1 is CLEAR and R2 passes, the
+    author takes it out of draft without being asked.
+11. **Gate by risk.** Test-only, tooling and docs PRs take the light gate
+    (gate 0, counts, the suites, the campaign) and batch together in any
+    number. PRs that change engine behaviour take the full gate (adds the
+    board, the 19-site A/B, WPT, test262 and the real window) in batches of
+    2-3. A red in a light batch is bisected; a red in a full batch drops the
+    member.
+12. **Settle board movers on replay first.** A live-site mover is replayed
+    offline before anyone spends time on it; live captures only confirm.
+13. **Every new test names what runs it.** The PR says which suite or gate
+    stage runs the test; a test nothing runs does not count as evidence.
+14. **Harnesses make the product's setup calls.** A test harness that hosts
+    the engine (JS runtime, capture tool, benchmark runner) sets the same
+    stack budget, clocks, fonts and flags a real host does. Three of the
+    week's hunts were harness bugs (#1505, #1511).
+
 ## Pull requests labelled `no-check`
 
 A pull request carrying the GitHub label `no-check` is a standing or parked PR

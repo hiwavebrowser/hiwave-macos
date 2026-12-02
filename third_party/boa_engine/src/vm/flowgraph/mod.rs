@@ -297,6 +297,8 @@ impl CodeBlock {
                 | Instruction::StoreFalse { .. }
                 | Instruction::StoreUndefined { .. }
                 | Instruction::StoreEmptyObject { .. }
+                | Instruction::StoreObjectLiteral { .. }
+                | Instruction::StoreLiteralSlot { .. }
                 | Instruction::StoreClassPrototype { .. }
                 | Instruction::SetClassPrototype { .. }
                 | Instruction::SetHomeObject { .. }
@@ -375,9 +377,7 @@ impl CodeBlock {
                 Instruction::Return => {
                     graph.add_node(previous_pc, NodeShape::Diamond, label.into(), Color::Red);
                 }
-                Instruction::Reserved1
-                | Instruction::Reserved2
-                | Instruction::Reserved3
+                Instruction::Reserved3
                 | Instruction::Reserved4
                 | Instruction::Reserved5
                 | Instruction::Reserved6

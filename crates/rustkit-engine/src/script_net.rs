@@ -93,8 +93,21 @@ thread_local! {
     static PARKED: std::cell::RefCell<Vec<(u64, NetDelivery)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+thread_local! {
+    /// Requests a timer of the load's horizon started that were still out when what was left of
+    /// the horizon ran out (LOAD-WAITS-ON-TIMER-BEACONS). Still running: the load hands them to
+    /// the live loop, which answers them as it does its own.
+    static HANDED: std::cell::RefCell<Vec<LiveRequest>> = std::cell::RefCell::new(Vec::new());
+}
+
 pub(crate) fn clear_parked_deliveries() {
     PARKED.with(|parked| parked.borrow_mut().clear());
+    HANDED.with(|handed| handed.borrow_mut().clear());
+}
+
+/// The horizon's requests still out, for the view's live requests.
+pub(crate) fn take_handed_requests() -> Vec<LiveRequest> {
+    HANDED.with(|handed| std::mem::take(&mut *handed.borrow_mut()))
 }
 
 pub(crate) fn take_parked_deliveries() -> Vec<(u64, NetDelivery)> {
@@ -136,10 +149,31 @@ pub(crate) struct Pump {
 /// not arm the watchdog and it does not refuse a host call. A delivery
 /// whose JavaScript budget is already spent is parked for a later turn
 /// instead of being run or failed.
+///
+/// The load calls [`pump_all`], which can hand a timer's request to the live loop; this is the
+/// same pump without that, for the tests that drive one directly.
+#[cfg(test)]
 pub(crate) async fn pump(
     bindings: &DomBindings,
     policy: &FetchPolicy,
     loader: &ResourceLoader,
+    deadline: tokio::time::Instant,
+    rounds: u32,
+    timers: Option<(u64, u32)>,
+    inspector: &Arc<Inspector>,
+    leave_waiting: bool,
+) -> Pump {
+    pump_with(bindings, policy, loader, None, deadline, rounds, timers, inspector, leave_waiting).await
+}
+
+/// [`pump`], with the shared policy and loader a request handed to the live loop runs on. Without
+/// them a timer's request is waited for to the network cap, as before LOAD-WAITS-ON-TIMER-BEACONS.
+#[allow(clippy::too_many_arguments)]
+async fn pump_with(
+    bindings: &DomBindings,
+    policy: &FetchPolicy,
+    loader: &ResourceLoader,
+    live: Option<(&Arc<FetchPolicy>, &Arc<ResourceLoader>)>,
     deadline: tokio::time::Instant,
     rounds: u32,
     timers: Option<(u64, u32)>,
@@ -162,15 +196,48 @@ pub(crate) async fn pump(
         out.rounds += 1;
         out.requests += requests.len();
 
+        // In the load's timer horizon (`timers`), a request a timer started at `t` ms of it gets
+        // what is left of the horizon, `horizon - t` ms, in real time. One still out then goes on
+        // as live work: it is handed to the live loop ([`take_handed_requests`]) and its callback
+        // is set aside, so the load neither waits for it nor fails it, and the page's error path
+        // does not run. Before this the load waited for every answer up to the network cap
+        // (LOAD-WAITS-ON-TIMER-BEACONS: a 4 s timer's beacon to an endpoint answering after 6 s
+        // held the capture 6 s; lyft's analytics beacons held its board load ~10 s).
+        // - The real time is counted from this round's start (`taken_at`), not from when the
+        //   page made the request, so one queued earlier gets a little more than `horizon - t`.
+        // - A handed request keeps this pump's `deadline`: the live loop answers it only until
+        //   then, as it would fail one of its own at its timeout.
+        // - Only the timers' requests meet the cut: every lifecycle step's requests are answered
+        //   by its own pump before the horizon (`a_load_handler_request_is_still_waited_for`).
+        let taken_at = tokio::time::Instant::now();
         let outcomes = futures::future::join_all(requests.iter().map(|request| {
-            execute(
-                policy,
-                loader,
-                deadline,
-                request,
-                inspector,
-                FailureStage::Timeout,
-            )
+            let cut = timers
+                .zip(live)
+                .map(|((horizon_ms, _), shared)| {
+                    let at = taken_at + std::time::Duration::from_millis(horizon_ms.saturating_sub(request.at_ms));
+                    (at, shared)
+                })
+                .filter(|(at, _)| *at < deadline);
+            async move {
+                let Some((cut, (shared_policy, shared_loader))) = cut else {
+                    return Some(execute(policy, loader, deadline, request, inspector, FailureStage::Timeout).await);
+                };
+                let mut live = start_live(
+                    Arc::clone(shared_policy),
+                    Arc::clone(shared_loader),
+                    request.clone(),
+                    deadline,
+                    Arc::clone(inspector),
+                    0,
+                );
+                match tokio::time::timeout_at(cut, &mut live).await {
+                    Ok((_, outcome)) => Some(outcome),
+                    Err(_) => {
+                        HANDED.with(|handed| handed.borrow_mut().push(live));
+                        None
+                    }
+                }
+            }
         }))
         .await;
 
@@ -179,6 +246,16 @@ pub(crate) async fn pump(
         // for a turn that still has some. Delivering now would resume the
         // page under a stop, and the bridge would forget the request.
         for (request, outcome) in requests.iter().zip(outcomes) {
+            let Some(outcome) = outcome else {
+                // Past what was left of the horizon: the live loop answers it, if one follows.
+                if !bindings.shelve_net_request(request.id) {
+                    // The bridge no longer holds its callback: the live loop's answer finds none.
+                    debug!(id = request.id, method = %request.method, "handed request not shelved");
+                } else if crate::console_log::enabled() {
+                    log_request(&request.method, &request.url, "-", "live (past the horizon)");
+                }
+                continue;
+            };
             // Exhausted, or so little left that resuming the page's async
             // function would land in a turn the watchdog stops at once.
             if super::script_js_exhausted() || super::script_js_resume_would_be_stopped() {
@@ -1007,8 +1084,8 @@ pub(crate) fn start_live_modules(
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn pump_all(
     bindings: &DomBindings,
-    policy: &FetchPolicy,
-    loader: &ResourceLoader,
+    policy: &Arc<FetchPolicy>,
+    loader: &Arc<ResourceLoader>,
     deadline: tokio::time::Instant,
     rounds: u32,
     timers: Option<(u64, u32)>,
@@ -1024,7 +1101,10 @@ pub(crate) async fn pump_all(
         // Without `requests` the page's fetches stay queued for the live
         // loop (`pump_live` takes them), and nothing here fails them.
         let net = match requests {
-            true => pump(bindings, policy, loader, deadline, rounds, timers, inspector, leave_waiting).await,
+            true => {
+                let live = Some((policy, loader));
+                pump_with(bindings, policy, loader, live, deadline, rounds, timers, inspector, leave_waiting).await
+            }
             false => Pump::default(),
         };
         let modules = match document {

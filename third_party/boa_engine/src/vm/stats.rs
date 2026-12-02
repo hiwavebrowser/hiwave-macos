@@ -28,6 +28,88 @@ pub fn regexp_compiles() -> u64 {
     REGEXP_COMPILES.load(Ordering::Relaxed)
 }
 
+/// HIWAVE PATCH (ic-mono): inline-cache lookups that walked a site's entry list, counted while the
+/// counters are on (RUSTKIT_VM_STATS=1). A monomorphic hit takes the site's one-compare check and is
+/// not counted.
+static IC_LIST_LOOKUPS: AtomicU64 = AtomicU64::new(0);
+
+#[inline]
+pub(crate) fn count_ic_list_lookup() {
+    if enabled() {
+        IC_LIST_LOOKUPS.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// HIWAVE PATCH (ic-mono-epoch): how many times a monomorphic hit checked its shape's weak reference
+/// (counters on). With the GC epoch a hit checks it only after a collection. Tests.
+static IC_MONO_WEAK_CHECKS: AtomicU64 = AtomicU64::new(0);
+
+#[inline]
+pub(crate) fn count_ic_mono_weak_check() {
+    if enabled() {
+        IC_MONO_WEAK_CHECKS.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Monomorphic hits that checked their shape's weak reference so far in this process. Tests.
+#[must_use]
+pub fn ic_mono_weak_checks() -> u64 {
+    IC_MONO_WEAK_CHECKS.load(Ordering::Relaxed)
+}
+
+/// Inline-cache lookups that walked an entry list so far in this process (counters on). Tests.
+#[must_use]
+pub fn ic_list_lookups() -> u64 {
+    IC_LIST_LOOKUPS.load(Ordering::Relaxed)
+}
+
+// HIWAVE PATCH (work count): units of JavaScript work this thread has run, one per function call
+// (ordinary and native) and one per loop back-edge, the two places `check_interrupt` runs. Always
+// counted: one thread-local increment next to the interrupt check. The same script on the same
+// input counts the same units however fast the machine runs it, so a capture can charge its script
+// budget in units instead of wall-clock time (CAPTURE-SCRIPT-BUDGET).
+//
+// WORK-COUNT: the count is the thread's, but each `Vm` holds its own handle to it (`work_counter`,
+// taken when the `Vm` is made; a `Context` never leaves its thread), so counting is a field
+// increment. A thread-local access on every call and back-edge is a function call on macOS.
+thread_local! {
+    static WORK_UNITS: std::rc::Rc<std::cell::Cell<u64>> = std::rc::Rc::new(std::cell::Cell::new(0));
+}
+
+/// This thread's work counter, for a `Vm` to hold and count into.
+pub(crate) fn work_counter() -> std::rc::Rc<std::cell::Cell<u64>> {
+    WORK_UNITS.with(std::rc::Rc::clone)
+}
+
+/// Units of JavaScript work run on this thread so far (wrapping): a caller takes the difference of
+/// two readings.
+#[must_use]
+pub fn work_units() -> u64 {
+    WORK_UNITS.with(|units| units.get())
+}
+
+/// HIWAVE PATCH (regex-exec-result): in this process, the objects `RegExpBuiltinExec` allocated
+/// for its results (the match array, index pairs, the indices array) and the properties it defined
+/// on the match and indices arrays one at a time (each a full `[[DefineOwnProperty]]`). Always
+/// counted, as `REGEXP_COMPILES` is: two relaxed atomic adds, no thread-local (a thread-local read is
+/// a call on macOS). Read by tests.
+static REGEXP_EXEC_ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
+static REGEXP_EXEC_DEFINES: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn count_regexp_exec_result(allocations: u64, defines: u64) {
+    REGEXP_EXEC_ALLOCATIONS.fetch_add(allocations, Ordering::Relaxed);
+    if defines != 0 {
+        REGEXP_EXEC_DEFINES.fetch_add(defines, Ordering::Relaxed);
+    }
+}
+
+/// `(allocations, one-at-a-time property definitions)` made by `RegExpBuiltinExec` for its result
+/// objects in this process so far (see `count_regexp_exec_result`). Diagnostic and tests.
+#[must_use]
+pub fn regexp_exec_result_counts() -> (u64, u64) {
+    (REGEXP_EXEC_ALLOCATIONS.load(Ordering::Relaxed), REGEXP_EXEC_DEFINES.load(Ordering::Relaxed))
+}
+
 /// Whether the counters are on in this process.
 pub(crate) fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
