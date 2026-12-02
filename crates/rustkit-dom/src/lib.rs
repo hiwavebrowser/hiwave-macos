@@ -615,7 +615,7 @@ pub struct Document {
     busy: RefCell<Vec<NodeId>>,
     /// Elements indexed by ID attribute (weakly, as `nodes`).
     elements_by_id: RefCell<HashMap<String, Weak<Node>>>,
-    /// Inserts into `elements_by_id` since its freed entries were last dropped (`by_id_first`).
+    /// Inserts into `elements_by_id` since its freed entries were last dropped (`by_id_put`).
     by_id_since_prune: Cell<usize>,
     /// Next node ID.
     next_id: Cell<usize>,
@@ -791,10 +791,7 @@ impl rustkit_html::TreeSink for DocumentSink {
 
         // Index by ID attribute
         if let Some(id) = node.get_attribute("id") {
-            self.doc
-                .elements_by_id
-                .borrow_mut()
-                .insert(id.to_string(), Rc::downgrade(&node));
+            self.doc.by_id_put(id, &node);
         }
 
         parent.append_child(node.clone());
@@ -1080,25 +1077,32 @@ impl Document {
     /// DOM-NODE-TABLE: put `node` in the id table, first in wins, unless the entry's element was
     /// freed.
     fn by_id_first(&self, key: &str, node: &Rc<Node>) {
+        let held = self.elements_by_id.borrow().get(key).is_some_and(|held| held.strong_count() > 0);
+        if !held {
+            self.by_id_put(key, node);
+        }
+    }
+
+    /// Put `node` in the id table under `key`, whoever held it. Every insert goes through here
+    /// (the tree builder's, fragments included, and a data write's), and every so often the
+    /// entries of freed elements go, amortised as `table_insert` does: a data write no longer
+    /// scans the table, which used to drop them (#1488).
+    fn by_id_put(&self, key: &str, node: &Rc<Node>) {
         let mut by_id = self.elements_by_id.borrow_mut();
-        match by_id.get(key) {
-            Some(held) if held.strong_count() > 0 => {}
-            _ => {
-                by_id.insert(key.to_string(), Rc::downgrade(node));
-                // The entries of freed elements go every so often (amortised, as `table_insert`
-                // does): a data write no longer scans the table, which used to drop them.
-                let since = self.by_id_since_prune.get() + 1;
-                if since >= by_id.len().max(1024) {
-                    by_id.retain(|_, w| {
-                        #[cfg(test)]
-                        BY_ID_VISITS.with(|v| v.set(v.get() + 1));
-                        w.strong_count() > 0
-                    });
-                    self.by_id_since_prune.set(0);
-                } else {
-                    self.by_id_since_prune.set(since);
-                }
-            }
+        by_id.insert(key.to_string(), Rc::downgrade(node));
+        // Against the entries there were before these inserts, not the table's size: after a
+        // prune that keeps live entries the count starts again from 0 while the size does not, so
+        // `since >= len` would never come round again.
+        let since = self.by_id_since_prune.get() + 1;
+        if since >= by_id.len().saturating_sub(since).max(1024) {
+            by_id.retain(|_, w| {
+                #[cfg(test)]
+                BY_ID_VISITS.with(|v| v.set(v.get() + 1));
+                w.strong_count() > 0
+            });
+            self.by_id_since_prune.set(0);
+        } else {
+            self.by_id_since_prune.set(since);
         }
     }
 
@@ -1345,7 +1349,7 @@ impl Document {
             // holds the id keeps it (first in wins).
             let mine = self.elements_by_id.borrow().get(key).and_then(Weak::upgrade).is_some_and(|n| n.id == id);
             if mine {
-                self.elements_by_id.borrow_mut().insert(key.to_string(), Rc::downgrade(&new));
+                self.by_id_put(key, &new);
             } else {
                 self.by_id_first(key, &new);
             }
@@ -2037,7 +2041,10 @@ mod node_write_tests {
             doc.replace_node_data(n, element("div", &[("class", class)])).unwrap();
         }
         let visits = BY_ID_VISITS.with(|v| v.get());
-        assert_eq!(visits, 0, "200 writes visited {visits} id-table entries");
+        // Inserts now count toward an amortised prune of freed entries, one pass over the table at
+        // most here; develop visited every entry on every write (200,200).
+        let entries = doc.elements_by_id.borrow().len() as u64;
+        assert!(visits <= entries, "200 writes visited {visits} id-table entries; the table has {entries}");
         assert_eq!(doc.get_element_by_id("t").unwrap().id, t);
     }
 
