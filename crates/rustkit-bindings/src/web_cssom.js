@@ -680,9 +680,26 @@
         }
         return false;   // <general-enclosed>: valid, but not supported
     }
+    // A condition's parentheses nest at most SUPPORTS_MAX_NESTING deep here; deeper is false.
+    // condition() and inParens() call each other once per level, and an answer must never be an
+    // exception. (Chrome 148 answers true to 10000 levels of `(display: block)`; no page asks that.)
+    var SUPPORTS_MAX_NESTING = 100;
+    function nestingDepth(v) {
+        var depth = 0, deepest = 0, q = null;
+        for (var i = 0; i < v.length; i++) {
+            var c = v[i];
+            if (q) { if (c === '\\') i++; else if (c === q) q = null; continue; }
+            if (c === '"' || c === "'") q = c;
+            else if (c === '(') { if (++depth > deepest) deepest = depth; }
+            else if (c === ')') depth--;
+        }
+        return deepest;
+    }
     function supports(a, b) {
         if (arguments.length >= 2) return supportsDecl(a, b);
-        var s = String(a), v = condition(s);
+        var s = String(a);
+        if (nestingDepth(s) > SUPPORTS_MAX_NESTING) return false;
+        var v = condition(s);
         if (v === null) v = condition('(' + s + ')');
         return v === true;
     }
