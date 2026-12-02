@@ -90,6 +90,16 @@ thread_local! {
     static DIAG_STAMP: std::cell::RefCell<Option<Arc<control::ThreadStamp>>> =
         const { std::cell::RefCell::new(None) };
     static DEADLINE_TRIP_US: Cell<u64> = const { Cell::new(0) };
+    /// SYNC-XHR: microseconds this thread has spent inside script waiting outside it (a
+    /// synchronous request's network wait), ever; see [`outside_script_us`].
+    static OUTSIDE_SCRIPT_US: Cell<u64> = const { Cell::new(0) };
+}
+
+/// SYNC-XHR: microseconds this thread has spent, while running script, waiting outside it (a
+/// synchronous request's network wait), counted since the thread started. An embedder that
+/// charges script time reads it before and after an execution and leaves the difference out.
+pub fn outside_script_us() -> u64 {
+    OUTSIDE_SCRIPT_US.with(Cell::get)
 }
 
 fn note_deadline_trip() {
@@ -673,6 +683,10 @@ pub struct JsRuntime {
     /// Canvas pixels on their way to or from script (see `bytes::PixelSlot`).
     #[cfg(feature = "boa")]
     pixel_slot: bytes::PixelSlot,
+    /// SYNC-XHR: the embedder's handler for a synchronous network request
+    /// (`__rk.netSync`), shared by every realm of this runtime.
+    #[cfg(feature = "boa")]
+    sync_net: SyncNet,
     /// What stands behind the page's blob URLs (see `bytes::Blobs`).
     #[cfg(feature = "boa")]
     blobs: bytes::Blobs,
@@ -772,8 +786,10 @@ impl JsRuntime {
         let blobs = bytes::Blobs::default();
         #[cfg(feature = "boa")]
         let pixel_slot = bytes::PixelSlot::default();
+        let sync_net = SyncNet::default();
+        let deadline: std::rc::Rc<ExecutionDeadline> = std::rc::Rc::default();
         #[cfg(feature = "boa")]
-        let host = host_object(&diag, &byte_stash, &blobs, &pixel_slot, &mut context);
+        let host = host_object(&diag, &byte_stash, &blobs, &pixel_slot, &sync_net, &deadline, &mut context);
         // One object every realm's host object holds as `shared`:
         // what the documents of a frame tree must agree on (which events
         // are the engine's) is kept there, not once per realm. Like the
@@ -805,7 +821,7 @@ impl JsRuntime {
             console_live: None,
             timers: Arc::new(Mutex::new(HashMap::new())),
             globals: HashMap::new(),
-            deadline: std::rc::Rc::default(),
+            deadline,
             #[cfg(feature = "boa")]
             rejections,
             #[cfg(feature = "boa")]
@@ -820,6 +836,7 @@ impl JsRuntime {
             byte_stash,
             #[cfg(feature = "boa")]
             pixel_slot,
+            sync_net,
             #[cfg(feature = "boa")]
             blobs,
             sources: source_context::ScriptSources::default(),
@@ -856,7 +873,7 @@ impl JsRuntime {
             let outer = self.enter_realm(id);
             let console = self.setup_console();
             // The new realm's own host object, made in it.
-            let host = host_object(&self.diag, &self.byte_stash, &self.blobs, &self.pixel_slot, &mut self.context);
+            let host = host_object(&self.diag, &self.byte_stash, &self.blobs, &self.pixel_slot, &self.sync_net, &self.deadline, &mut self.context);
             if let Ok(shared) = self.host.get(boa_engine::js_string!("shared"), &mut self.context) {
                 let _ = host.set(boa_engine::js_string!("shared"), shared, false, &mut self.context);
             }
@@ -2166,6 +2183,18 @@ impl JsRuntime {
             .expect("reentry probe");
     }
 
+    /// SYNC-XHR: set the handler `__rk.netSync(json)` calls for a synchronous request, in every
+    /// realm of this runtime: it takes the bridge's request JSON and returns the answer's JSON,
+    /// blocking. `None` removes it (`netSync` then returns `null`).
+    pub fn set_sync_net_handler(&mut self, handler: Option<std::rc::Rc<dyn Fn(&str) -> String>>) {
+        #[cfg(feature = "boa")]
+        {
+            *self.sync_net.borrow_mut() = handler;
+        }
+        #[cfg(not(feature = "boa"))]
+        let _ = handler;
+    }
+
     /// Leave `bytes` for the embedder's scripts to take once with
     /// `__rk.takeBytes(key)`, as an `ArrayBuffer`. Whoever stashes also
     /// tells script the key; bytes nobody takes are dropped with
@@ -2534,6 +2563,10 @@ fn to_boa_value(value: JsValue) -> boa_engine::JsValue {
     }
 }
 
+/// SYNC-XHR: the slot behind `__rk.netSync` (see [`JsRuntime::set_sync_net_handler`]).
+#[cfg(feature = "boa")]
+type SyncNet = std::rc::Rc<std::cell::RefCell<Option<std::rc::Rc<dyn Fn(&str) -> String>>>>;
+
 /// The host object [`JsRuntime::evaluate_with_host`] hands the embedder's
 /// scripts: natives that write into `diag`, built here, before any script.
 #[cfg(feature = "boa")]
@@ -2542,6 +2575,8 @@ fn host_object(
     byte_stash: &bytes::Stash,
     blobs: &bytes::Blobs,
     pixels: &bytes::PixelSlot,
+    sync_net: &SyncNet,
+    deadline: &std::rc::Rc<ExecutionDeadline>,
     context: &mut boa_engine::Context,
 ) -> boa_engine::JsObject {
     use boa_engine::{js_string, object::ObjectInitializer, NativeFunction};
@@ -2629,6 +2664,37 @@ fn host_object(
         .function(run_document_script, js_string!("runDocumentScript"), 1)
         .function(compile_document_function, js_string!("compileDocumentFunction"), 2);
     bytes::install(&mut host, byte_stash, blobs, pixels);
+    // SYNC-XHR: `netSync(json)` hands one request (the bridge's request JSON) to the embedder's
+    // handler and returns its answer (JSON), blocking until it has one; `null` when no handler is
+    // set. The handler is cloned out of the slot first, so a handler that set a new one would not
+    // be holding the slot's borrow.
+    // The wait is not script: the open turn's watchdog stamp is paused through it, and the
+    // execution's deadline and the engine's charge (`outside_script_us`) are moved by it.
+    let slot = sync_net.clone();
+    let open = deadline.clone();
+    // SAFETY: the closure holds `Rc`s to plain Rust state (no GC handles).
+    let net_sync = unsafe {
+        NativeFunction::from_closure(move |_this, args, _context| {
+            let Some(handler) = slot.borrow().clone() else {
+                return Ok(boa_engine::JsValue::null());
+            };
+            let request = args.first().and_then(boa_engine::JsValue::as_string).map(|s| s.to_std_string_escaped()).unwrap_or_default();
+            let stamp = open.stamp.borrow().clone();
+            let paused = stamp.as_ref().map_or(0, |stamp| stamp.pause_turn());
+            let began = std::time::Instant::now();
+            let answer = handler(&request);
+            let waited = began.elapsed();
+            if let Some(stamp) = stamp.as_ref() {
+                stamp.resume_turn(paused, waited.as_micros() as u64);
+            }
+            if let Some(at) = open.at.get() {
+                open.at.set(Some(at + waited));
+            }
+            OUTSIDE_SCRIPT_US.with(|total| total.set(total.get().saturating_add(waited.as_micros() as u64)));
+            Ok(boa_engine::JsValue::from(boa_engine::JsString::from(answer.as_str())))
+        })
+    };
+    host.function(net_sync, js_string!("netSync"), 1);
     // FLIGHT-RECORDER: `fr(kind, a, b, now)` records a script-side event (kind: an index into
     // `rustkit_flight::Kind::ALL`; now: the page clock in ms). Present only while the recorder is
     // compiled in and switched on, so a call site guards with `if (__rk.fr)` and costs nothing else.

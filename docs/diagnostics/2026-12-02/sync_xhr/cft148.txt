@@ -80,3 +80,8 @@ rs after reopen=1 text=""
 first="sync body" second has fromCode=true
 abort ok:undefined
 rs after abort=0 status=0
+
+## async_abort_after_done
+done rs=4 status=200
+abort ok:undefined
+rs after abort=0 status=0 text="" headers=""

@@ -3285,6 +3285,8 @@ fn with_script_js<R>(bindings: &DomBindings, body: impl FnOnce() -> R) -> (R, bo
         js.exec_started_us.set(rustkit_js::mono_us());
     });
     let started = std::time::Instant::now();
+    // SYNC-XHR: a synchronous request's network wait inside this execution is not script time.
+    let outside_before = rustkit_js::outside_script_us();
     let units_before = rustkit_js::work_units();
     let elements_before = forced_layout_elements();
     // A spent budget stops JavaScript; it never takes the watchdog away.
@@ -3319,7 +3321,8 @@ fn with_script_js<R>(bindings: &DomBindings, body: impl FnOnce() -> R) -> (R, bo
     };
     let result = body();
     let stopped = armed.finish();
-    let elapsed_us = started.elapsed().as_micros() as u64;
+    let elapsed_us = (started.elapsed().as_micros() as u64)
+        .saturating_sub(rustkit_js::outside_script_us().wrapping_sub(outside_before));
     if stopped {
         wgate::script_stopped();
     }
@@ -11365,6 +11368,16 @@ impl Engine {
                 bindings
                     .enable_net_bridge()
                     .map_err(|e| EngineError::JsError(e.to_string()))?;
+                // SYNC-XHR: synchronous requests (this page's and its frames', which share its
+                // runtime) go through the same policy, loader and Inspector, answered while the
+                // page's script waits.
+                if let Some(policy) = script_policy.clone() {
+                    let loader = self.loader.clone();
+                    let inspector = inspector.clone();
+                    bindings.set_sync_net_handler(Some(std::rc::Rc::new(move |request| {
+                        script_net::execute_sync(policy.clone(), loader.clone(), request, inspector.clone())
+                    })));
+                }
             }
 
             let view = self

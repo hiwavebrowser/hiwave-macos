@@ -21,13 +21,17 @@ function watch(x){['readystatechange','loadstart','progress','load','loadend','e
 /// Load `body` (the case's script) as the page at `/`, with `/text` and
 /// `/code.js` as fixed routes, and return the page's log lines.
 fn run_case(body: &str) -> Vec<String> {
+    run_case_with(EngineConfig::default(), body)
+}
+
+fn run_case_with(config: EngineConfig, body: &str) -> Vec<String> {
     let page = format!("<!doctype html><html><head>{HARNESS}</head><body>{body}</body></html>");
     let server = serve_routes(vec![
         ("/", "text/html", page),
         ("/text", "text/plain", "sync body".to_string()),
         ("/code.js", "text/javascript", "function fromCode(){return \"code ran\";}".to_string()),
     ]);
-    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let mut engine = Engine::new(config).expect("engine");
     let view = engine
         .create_headless_view(Bounds { x: 0, y: 0, width: 200, height: 100 })
         .expect("view");
@@ -35,8 +39,21 @@ fn run_case(body: &str) -> Vec<String> {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     rt.block_on(engine.load_url(view, url)).expect("load_url");
     let log = engine.execute_script(view, "L.join('\\n')").unwrap();
-    let log = log.strip_prefix("String(\"").and_then(|s| s.strip_suffix("\")")).unwrap_or(&log).to_string();
-    log.split("\\n").map(str::to_string).collect()
+    // The value comes back as `String("...")`, escaped as a Rust debug string.
+    let quoted = log.strip_prefix("String(\"").and_then(|s| s.strip_suffix("\")")).unwrap_or(&log);
+    let mut text = String::new();
+    let mut chars = quoted.chars();
+    while let Some(c) = chars.next() {
+        match (c, c == '\\') {
+            (_, true) => match chars.next() {
+                Some('n') => text.push('\n'),
+                Some(other) => text.push(other),
+                None => {}
+            },
+            (c, false) => text.push(c),
+        }
+    }
+    text.split('\n').map(str::to_string).collect()
 }
 
 fn lines(expected: &str) -> Vec<String> {
@@ -245,4 +262,44 @@ fn a_finished_sync_request_can_be_reopened_and_aborted() {
             "#
         )
     );
+}
+
+#[test]
+fn abort_after_an_async_request_finished_resets_the_response_too() {
+    // The control case for the one above: Chrome 148 resets an asynchronous request's response
+    // when abort() finds it DONE, as it does a synchronous one's.
+    let got = run_case(
+        r#"<script>
+        var x=new XMLHttpRequest();x.open('GET','/text');x.onloadend=function(){
+          log('done rs='+x.readyState+' status='+x.status);
+          log('abort '+R(function(){x.abort();}));log('rs after abort='+x.readyState+' status='+x.status+' text='+JSON.stringify(x.responseText)+' headers='+JSON.stringify(x.getAllResponseHeaders()));
+        };x.send();</script>"#,
+    );
+    assert_eq!(
+        got,
+        lines(
+            r#"
+            done rs=4 status=200
+            abort ok:undefined
+            rs after abort=0 status=0 text="" headers=""
+            "#
+        )
+    );
+}
+
+#[test]
+fn the_network_wait_is_not_charged_to_the_script_budget() {
+    // A load budget of 150 ms with scripts stopped at it, and a request that takes 300 ms: the
+    // wait is not script, so the script goes on past it (its next host call is not stopped) and
+    // the next script still runs. Charged, the DOM write after send() would stop the script and
+    // the second script would be over budget.
+    let config = EngineConfig { script_budget_ms: 150, interrupt_scripts_at_budget: true, ..EngineConfig::default() };
+    let got = run_case_with(
+        config,
+        r#"<script>
+        var x=new XMLHttpRequest();x.open('GET','/slow',false);x.send();
+        document.body.setAttribute('data-after','1');log('after send status='+x.status);
+        </script><script>log('second script ran');</script>"#,
+    );
+    assert_eq!(got, lines("after send status=200\nsecond script ran"));
 }

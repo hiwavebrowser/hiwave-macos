@@ -38,6 +38,7 @@
     // The timers' virtual clock (`__rk.now`), read when a request is made: the load's timer
     // horizon gives a request what is left of it (LOAD-WAITS-ON-TIMER-BEACONS).
     var clockNow = __rk.now;
+    var netSync = __rk.netSync;
     function clockAt() {
         var n = typeof clockNow === 'function' ? number(clockNow()) : 0;
         return n > 0 ? floorOf(n) : 0;
@@ -82,6 +83,28 @@
         // desc: { method, url, headers: [[name, value]], body_b64, mode,
         // credentials, redirect, destination }. `done` is called once with the
         // delivered result. Returns the request id, or 0 when refused.
+        // SYNC-XHR: one request answered before this returns (the engine's
+        // handler blocks the page's script meanwhile): the result object
+        // `deliver` would hand a callback, the body as `body_b64`; `null`
+        // when the engine answers no synchronous request here.
+        requestSync: function (desc) {
+            if (typeof netSync !== 'function') return null;
+            var item = bare({
+                id: 0,
+                method: text(desc.method || 'GET'),
+                url: text(desc.url),
+                headers: pairs(desc.headers),
+                body_b64: desc.body_b64 == null ? null : text(desc.body_b64),
+                mode: text(desc.mode || 'cors'),
+                credentials: text(desc.credentials || 'same-origin'),
+                redirect: text(desc.redirect || 'follow'),
+                destination: text(desc.destination || 'fetch'),
+                at_ms: clockAt()
+            });
+            var out = netSync(stringify(item));
+            return out == null ? null : bare(parse(out));
+        },
+
         request: function (desc, done) {
             if (typeof done !== 'function') throw new TypeErr('a request needs a callback');
             if (queued >= MAX_QUEUED) return 0;

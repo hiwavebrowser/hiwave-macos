@@ -105,6 +105,12 @@ const CASES = {
     log('first='+JSON.stringify(a)+' second has fromCode='+(x.responseText.indexOf('fromCode')>=0));
     log('abort '+R(function(){x.abort();}));log('rs after abort='+x.readyState+' status='+x.status);
     done();</script>`,
+  // Control for abort() after a finished request, asynchronous: whether status resets there too.
+  async_abort_after_done: `<script>
+    var x=new XMLHttpRequest();x.open('GET','/text');x.onloadend=function(){
+      log('done rs='+x.readyState+' status='+x.status);
+      log('abort '+R(function(){x.abort();}));log('rs after abort='+x.readyState+' status='+x.status+' text='+JSON.stringify(x.responseText)+' headers='+JSON.stringify(x.getAllResponseHeaders()));
+      done();};x.send();</script>`,
 };
 
 const reports = {};

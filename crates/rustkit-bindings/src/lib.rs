@@ -499,7 +499,7 @@ pub const UNSUPPORTED_MEMBERS: [(&str, &str); 11] = [
     ("CSSAnimation", "currentTime"),
     ("CSSAnimation", "playbackRate"),
     ("CSSTransition", "pause"),
-    ("XMLHttpRequest", "open(async=false)"),
+    ("XMLHttpRequest", "send(sync, Blob or FormData body)"),
     ("XMLHttpRequest", "responseXML"),
     ("CustomElementRegistry", "define(extends)"),
     ("ReadableStream", "getReader(byob)"),

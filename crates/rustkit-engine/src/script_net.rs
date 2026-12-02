@@ -619,6 +619,51 @@ pub(crate) fn start_live(
     })
 }
 
+/// SYNC-XHR: one synchronous request (`XMLHttpRequest.open(..., false)`), answered before this
+/// returns. It runs as a live request does ([`execute`]: the policy, its slots and budgets,
+/// Shield, the Inspector record), on the network runtime when there is one, else on a thread of
+/// its own, while the page's thread waits here: nothing else runs on the page thread meanwhile,
+/// as in Chrome. The wait is bounded by [`SYNC_REQUEST_TIMEOUT`] (a network error after it).
+pub(crate) fn execute_sync(
+    policy: Arc<FetchPolicy>,
+    loader: Arc<ResourceLoader>,
+    request: NetRequest,
+    inspector: Arc<Inspector>,
+) -> NetDelivery {
+    let (answer, outcome) = std::sync::mpsc::channel();
+    let deadline = tokio::time::Instant::now() + SYNC_REQUEST_TIMEOUT;
+    let work = async move {
+        let delivered = execute(&policy, &loader, deadline, &request, &inspector, FailureStage::Timeout).await;
+        let _ = answer.send(delivered);
+    };
+    match net_runtime() {
+        Some(net) => {
+            net.spawn(DiagContext::new(work));
+        }
+        None => {
+            let spawned = std::thread::Builder::new().name("rustkit-sync-xhr".into()).spawn(move || {
+                match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+                    Ok(rt) => rt.block_on(work),
+                    // `work` (and its sender) drops: the wait below ends in an error.
+                    Err(_) => drop(work),
+                }
+            });
+            if spawned.is_err() {
+                return NetDelivery::Error(NETWORK_ERROR.into());
+            }
+        }
+    }
+    // The request ends itself at the deadline; the margin is for a task that never answers.
+    match outcome.recv_timeout(SYNC_REQUEST_TIMEOUT + std::time::Duration::from_secs(5)) {
+        Ok(delivered) => delivered,
+        Err(_) => NetDelivery::Error(NETWORK_ERROR.into()),
+    }
+}
+
+/// SYNC-XHR: how long a synchronous request may take before it is a network error (a live
+/// request's own cap).
+pub(crate) const SYNC_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Send the requests a page that is leaving made before it left (LAT17).
 /// As in Chromium, a `fetch` the page started before it asked to navigate
 /// reaches the network even though its answer goes nowhere: the old
