@@ -41,7 +41,9 @@
 //! text-heavy page) refills it within about one lap: the first lap clears the
 //! old marks, the second replaces them.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
+
+use crate::hashers::SeededMap;
 use std::hash::Hash;
 use std::rc::Rc;
 
@@ -58,7 +60,7 @@ pub(crate) fn bookkeeping_bytes<K, V>() -> usize {
 
 /// A bounded memo with CLOCK eviction (see the module documentation).
 pub(crate) struct TextMemo<K, V> {
-    entries: HashMap<Rc<K>, Entry<V>>,
+    entries: SeededMap<Rc<K>, Entry<V>>,
     /// The keys in clock order; a slot is `None` after its entry was evicted
     /// to make room for a larger one (reused through `free`).
     ring: Vec<Option<Rc<K>>>,
@@ -71,7 +73,7 @@ pub(crate) struct TextMemo<K, V> {
     /// lookups (oldest dropped first; see the module documentation).
     /// `recent_order` may still name a string that left `recent` (promoted
     /// into the clock); such names are skipped when they come up.
-    recent: HashMap<Rc<K>, (V, usize)>,
+    recent: SeededMap<Rc<K>, (V, usize)>,
     recent_order: VecDeque<Rc<K>>,
     recent_budget: usize,
     recent_used: usize,
@@ -109,13 +111,13 @@ impl<K: Hash + Eq, V: Clone> TextMemo<K, V> {
 
     fn with_budget(budget: usize, recent_budget: usize, weigh: fn(&K, &V) -> usize) -> Self {
         Self {
-            entries: HashMap::new(),
+            entries: SeededMap::default(),
             ring: Vec::new(),
             free: Vec::new(),
             hand: 0,
             budget,
             used: 0,
-            recent: HashMap::new(),
+            recent: SeededMap::default(),
             recent_order: VecDeque::new(),
             recent_budget,
             recent_used: 0,

@@ -21,6 +21,7 @@ pub mod fragment;
 pub mod grid;
 pub mod incremental;
 pub mod images;
+pub mod hashers;
 pub mod intrinsic_cache;
 pub mod layout_memo;
 pub mod margin_collapse;
@@ -185,9 +186,10 @@ pub enum LayoutError {
 thread_local! {
     /// Memo for [`normal_line_height`]: shaping a probe glyph per box per layout
     /// pass showed up as real time, and the answer only depends on the font.
+    /// HASHER-SWAP: keyed by a font family string, so seeded.
     static NORMAL_LINE_HEIGHT_CACHE: std::cell::RefCell<
-        std::collections::HashMap<(String, u32, u16, u8), f32>,
-    > = std::cell::RefCell::new(std::collections::HashMap::new());
+        crate::hashers::SeededMap<(String, u32, u16, u8), f32>,
+    > = std::cell::RefCell::new(crate::hashers::SeededMap::default());
 }
 
 /// The font's own `line-height: normal`, in px, matching Blink's model:
@@ -1013,6 +1015,19 @@ pub struct PositionOffsets {
 pub struct FloatExclusion {
     pub rect: Rect,
     pub float_type: Float,
+}
+
+/// INLINE-MID-LINE: the line a non-atomic inline starts on, handed down by
+/// the block's inline loop (CSS2 §9.4.2: an inline box is split across line
+/// boxes). `left` and `width` are the line box's absolute left edge and
+/// width, `line_top` its absolute top, and `pen` how far along it the inline
+/// starts. Lines after the first start at `left`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct InlineFlow {
+    pub left: f32,
+    pub width: f32,
+    pub line_top: f32,
+    pub pen: f32,
 }
 
 /// Float context for tracking float exclusions.
@@ -2073,6 +2088,16 @@ pub struct LayoutBox {
     /// visual line" — a mid-line first fragment must never be re-aligned
     /// as if it owned its whole line.
     pub text_flow_first_offset: Option<f32>,
+    /// INLINE-MID-LINE: set by a block's inline loop just before it lays out
+    /// a non-atomic inline, so the inline's text can start at the current
+    /// pen position and wrap at the line box's width (`layout_inline`).
+    /// Taken (cleared) by the layout that reads it.
+    pub(crate) inline_flow: Option<InlineFlow>,
+    /// INLINE-MID-LINE: what an inline laid out with `inline_flow` left
+    /// behind when its content wrapped: `(line boxes it spans, absolute x
+    /// where its last line ends, the last wrapped run's line height)`.
+    /// `None` when it stayed on one line (or was not laid out in flow).
+    pub(crate) inline_flow_end: Option<(usize, f32, f32)>,
     /// Set by the parent before it lays this box out: the parent's height
     /// depends on its content, so a percentage `height` here computes to
     /// `auto` (CSS 2.1 §10.5) instead of taking the viewport fallback. Only
@@ -2331,6 +2356,8 @@ impl LayoutBox {
             node_id: None,
             text_lines: None,
             text_flow_first_offset: None,
+            inline_flow: None,
+            inline_flow_end: None,
             percent_height_is_auto: false,
             children_laid_at: None,
             abspos_cb_hint: None,
@@ -2760,18 +2787,51 @@ impl LayoutBox {
         // box starts: `(line_count - 1) * line_height`, the largest over the
         // wrapped descendants. `reach` is the bottom of the last line box.
         // `frags` collects the horizontal extents only.
-        fn collect(b: &LayoutBox, frags: &mut Vec<Rect>, drop: &mut f32, reach: &mut f32) {
+        //
+        // A run laid out mid-line (INLINE-MID-LINE) can start on a later line
+        // than the inline's first, after a run before it wrapped, so its
+        // drop is counted from the top of the inline's first run, not its own.
+        //
+        // `skip` is how far the first run's leading EMPTY lines reach below the inline's top: a
+        // run that starts with a forced break at a line end (pre-wrap `1 2 3<span>\n4 5\n</span>`)
+        // has a zero-width fragment on that line, and Chrome's union skips empty rects
+        // (SPAN-UNION-SKIPS-EMPTY: 40 for the span's `4` and `5` lines, where counting the empty
+        // first line gave 60). Empty fragments add nothing horizontally either.
+        fn collect(
+            b: &LayoutBox,
+            frags: &mut Vec<Rect>,
+            drop: &mut f32,
+            reach: &mut f32,
+            top: &mut Option<f32>,
+            skip: &mut Option<f32>,
+        ) {
+            let first_run = matches!(b.box_type, BoxType::Text(_)) && top.is_none();
+            if matches!(b.box_type, BoxType::Text(_)) {
+                top.get_or_insert(b.dimensions.content.y);
+            }
             if let Some(f) = b.text_line_fragments() {
+                let content = b.dimensions.content;
+                let first_top = top.unwrap_or(content.y);
                 if f.len() > 1 {
-                    let content = b.dimensions.content;
                     // The lines step by the run's pitch where SET2 gave it one (the strut union,
                     // taller than the run's own line-height); the last line is only the run's
                     // own, so the average of the content height undercounts the drop
-                    // (WRAPPED-SPAN-STRUT: 58.07 for Chrome's 59.375).
+                    // (WRAPPED-SPAN-STRUT: 58.07 for Chrome's 59.375). A run that starts mid-line
+                    // drops by its offset below the first fragment too (INLINE-MID-LINE).
                     let line_height = b.text_line_pitch.unwrap_or(content.height / f.len() as f32);
-                    *drop = drop.max((f.len() as f32 - 1.0) * line_height);
+                    let below = (content.y - first_top).max(0.0);
+                    *drop = drop.max(below + (f.len() as f32 - 1.0) * line_height);
                     *reach = reach.max(content.y + content.height);
-                    frags.extend(f);
+                    if first_run {
+                        // One `line_height` per leading empty fragment: they are forced-break
+                        // lines of this run, each one pitch tall. A run whose lines differ in
+                        // height (a taller inline inside one) would need the fragments' own tops.
+                        let lead = f.iter().take_while(|r| r.width <= 0.0).count();
+                        if lead < f.len() {
+                            *skip = Some(lead as f32 * line_height);
+                        }
+                    }
+                    frags.extend(f.into_iter().filter(|r| r.width > 0.0));
                 }
             }
             // Descend through inline formatting only. A block descendant has
@@ -2780,7 +2840,7 @@ impl LayoutBox {
             // too-wide rect instead of removing a too-small one.
             for c in &b.children {
                 if matches!(c.box_type, BoxType::Inline | BoxType::Text(_)) {
-                    collect(c, frags, drop, reach);
+                    collect(c, frags, drop, reach, top, skip);
                 }
             }
         }
@@ -2788,7 +2848,8 @@ impl LayoutBox {
         let mut frags = Vec::new();
         let mut drop = 0.0f32;
         let mut reach = f32::NEG_INFINITY;
-        collect(self, &mut frags, &mut drop, &mut reach);
+        let mut skip = None;
+        collect(self, &mut frags, &mut drop, &mut reach, &mut None, &mut skip);
         if frags.is_empty() {
             return None;
         }
@@ -2818,6 +2879,22 @@ impl LayoutBox {
         // `pre > code`'s width by 1.5e-5px — nothing, but a second rect whose
         // unextended axes are merely almost the first one gives every reader
         // a difference to explain, and this one is avoidable.
+        // An inline whose own fragment is empty (it sits at a line end, its text after a forced
+        // break) is not part of Chrome's union: the rect starts at its first non-empty line and
+        // spans only its fragments (SPAN-UNION-SKIPS-EMPTY).
+        if bb.width <= 0.0 {
+            if let Some(skip) = skip.filter(|s| *s > 0.0) {
+                let left = frags.iter().map(|f| f.x).fold(f32::INFINITY, f32::min);
+                let right = frags.iter().map(|f| f.right()).fold(f32::NEG_INFINITY, f32::max);
+                return Some(Rect {
+                    x: left,
+                    y: bb.y + skip,
+                    width: right - left,
+                    height: bb.height + drop - skip,
+                });
+            }
+        }
+
         let mut left = bb.x;
         let mut right = bb.right();
         let mut widened = false;
@@ -3207,10 +3284,77 @@ impl LayoutBox {
         let mut max_height = 0.0f32;
         let mut seam: Option<SeamEdge> = None;
 
+        // INLINE-MID-LINE (CSS2 §9.4.2): laid out on a line the block's
+        // inline loop described, the inline's text starts at the pen and
+        // wraps at the line box's width, and what follows a wrapped run
+        // starts where that run's last line ends. Without it a span that did
+        // not fit the rest of the line was moved whole to the next line
+        // (`<b>Lead</b> <span>long text</span>` one line taller than Chrome),
+        // and a run after a wrapped child started every line at the cursor.
+        let flow = self.inline_flow.take();
+        self.inline_flow_end = None;
+        let start_pen = flow.map_or(0.0, |f| self.dimensions.content.x - f.left);
+        let mut pen = start_pen;
+        let mut line_top = flow.map_or(0.0, |f| f.line_top);
+        let mut spanned = 1usize;
+        let mut last_lh = 0.0f32;
+        let mut first_line_end: Option<f32> = None;
+
         for child in &mut self.children {
             // Cross-node shaping inside the inline (`seam_kern`).
-            cursor_x += Self::seam_kern(seam.as_ref(), Self::seam_edge(child, false).as_ref());
+            let kern = Self::seam_kern(seam.as_ref(), Self::seam_edge(child, false).as_ref());
+            cursor_x += kern;
             seam = Self::seam_edge(child, true);
+            if let Some(f) = flow {
+                pen += kern;
+                let mut cb = self.dimensions.clone();
+                cb.content.x = f.left + pen;
+                cb.content.y = line_top;
+                cb.content.width = available_width;
+                cb.content.height = 0.0;
+                if Self::text_splits_inline(child, pen) && child.text_single_line_width() > f.width - pen + 0.01 {
+                    let mut line_cb = cb.clone();
+                    line_cb.content.x = f.left;
+                    line_cb.content.width = f.width;
+                    let (n, last_w) =
+                        child.layout_text_in_flow(&line_cb, line_top, pen, &FloatContext::new(), (0.0, f.width));
+                    if n > 1 {
+                        let first = child.text_lines.as_ref().and_then(|l| l.first()).map_or(0.0, |l| l.width);
+                        first_line_end.get_or_insert(pen + first);
+                        let lh = child.get_line_height();
+                        spanned += n - 1;
+                        line_top += (n - 1) as f32 * lh;
+                        last_lh = lh;
+                        pen = last_w;
+                    } else {
+                        pen += last_w;
+                    }
+                    cursor_x = pen - start_pen;
+                    continue;
+                }
+                if matches!(child.box_type, BoxType::Inline)
+                    && child.style.display == rustkit_css::Display::Inline
+                {
+                    child.inline_flow = Some(InlineFlow { left: f.left, width: f.width, line_top, pen });
+                }
+                child.layout_with_definite_height(&cb, 0.0);
+                if matches!(child.position, Position::Absolute | Position::Fixed) {
+                    continue;
+                }
+                match child.inline_flow_end {
+                    Some((n, end, lh)) => {
+                        let d = &child.dimensions;
+                        first_line_end.get_or_insert(d.content.x - f.left + d.content.width);
+                        spanned += n - 1;
+                        line_top += (n - 1) as f32 * lh;
+                        last_lh = lh;
+                        pen = end - f.left;
+                    }
+                    None => pen += child.dimensions.margin_box().width,
+                }
+                cursor_x = pen - start_pen;
+                continue;
+            }
             let mut cb = self.dimensions.clone();
             cb.content.x = self.dimensions.content.x + cursor_x;
             cb.content.width = available_width; // Pass parent's available width
@@ -3233,8 +3377,18 @@ impl LayoutBox {
         // 1. Use explicit CSS width if specified
         // 2. Otherwise use computed width from children
         // 3. Ensure minimum width for padding/border contribution
+        let wrapped_in_flow = flow.filter(|_| spanned > 1);
+        if let Some(f) = wrapped_in_flow {
+            let d = &self.dimensions;
+            let right = d.padding.right + d.border.right + d.margin.right;
+            self.inline_flow_end = Some((spanned, f.left + pen + right, last_lh));
+        }
         let computed_width = if let Some(w) = explicit_width {
             w
+        } else if let (Some(_), Some(end)) = (wrapped_in_flow, first_line_end) {
+            // The box is its FIRST fragment, as the block-path text it
+            // replaces was; `inline_fragment_union` adds the others.
+            (end - start_pen).max(0.0)
         } else if cursor_x > 0.0 {
             cursor_x
         } else {
@@ -3396,7 +3550,8 @@ impl LayoutBox {
             } else {
                 f32::INFINITY
             };
-            let shaper = TextShaper::new();
+            // Lines fit with their spacing (LETTER-SPACING-BREAK).
+            let shaper = TextShaper::new().with_spacing(letter_spacing, word_spacing);
             let chain = FontFamilyChain::from_css_value(&self.style.font_family);
             if let Ok(lines) = shaper.wrap_text_white_space(
                 &text,
@@ -3414,20 +3569,19 @@ impl LayoutBox {
                 // still line-box text: the break character must not reach
                 // the single-line path's measurement.
                 if lines.len() > 1 || has_segment_breaks {
-                    // Known phase-1 gap: wrap_text shapes without letter/word-
-                    // spacing, so spaced text may break slightly late. Ledgered.
-                    //
                     // IFC Slice A: alignment is a property of the LINE, owned
                     // by the parent's apply_text_align_offset — leaves never
                     // self-align (x_offset stays 0 here; the parent pass sets
                     // per-line offsets). Two alignment sources meant mixed
                     // runs double-shifted or half-shifted depending on which
                     // path a child happened to take.
+                    // Each line's width is its spaced width, as on the in-flow path: it is
+                    // what the parent's `text-align` pass aligns (LETTER-SPACING-BREAK).
                     let text_lines: Vec<TextLine> = lines
                         .iter()
                         .map(|l| TextLine {
                             text: l.text(),
-                            width: l.width,
+                            width: shaper.spaced_width(l),
                             x_offset: 0.0,
                             justify_space: 0.0,
                         })
@@ -3530,7 +3684,46 @@ impl LayoutBox {
         }
         let mut out = None;
         walk(inline, container_left, &mut out);
-        out
+        // Laid out in flow (INLINE-MID-LINE), the inline knows how many line
+        // boxes it spans and where its last line ends, across ALL its wrapped
+        // runs; the last run alone undercounts when two of them wrap. The
+        // pitch still comes from the last run (SET2 writes it there).
+        match inline.inline_flow_end {
+            Some((n, end, lh)) => Some((n, (end - container_left).max(0.0), out.map_or(lh, |o| o.2))),
+            None => out,
+        }
+    }
+
+    /// PRE-WRAP-NEWLINE-AT-INLINE-END: whether `b`, a non-atomic inline in the flow, ends with a
+    /// preserved newline (its last content is text whose `white-space` keeps newlines and which
+    /// ends with one, at any depth). That newline ends the line, so the content after the inline
+    /// starts the next line box, as after a `<br>` (Chrome 148:
+    /// `1 2 3<span>\n4 5\n</span>6 7 8` under pre-wrap is 123 / 45 / 678). With nothing after it,
+    /// it adds no line. PRE-WRAP-NEWLINE-BEFORE-INLINE: a text run in the flow that ends with one
+    /// ends the line the same way (`1 2\n<span>4</span>6 7 8` under pre-wrap is 12 / 4678; the run
+    /// kept the line open when it had room).
+    fn inline_ends_with_preserved_newline(b: &LayoutBox) -> bool {
+        fn ends(b: &LayoutBox) -> bool {
+            match &b.box_type {
+                BoxType::Text(text) => {
+                    matches!(
+                        b.style.white_space,
+                        rustkit_css::WhiteSpace::Pre
+                            | rustkit_css::WhiteSpace::PreWrap
+                            | rustkit_css::WhiteSpace::PreLine
+                            | rustkit_css::WhiteSpace::BreakSpaces
+                    ) && text.ends_with('\n')
+                }
+                BoxType::Inline => b.children.last().is_some_and(ends),
+                _ => false,
+            }
+        }
+        let in_flow = match b.box_type {
+            BoxType::Inline => b.style.display == rustkit_css::Display::Inline,
+            BoxType::Text(_) => true,
+            _ => false,
+        };
+        in_flow && !matches!(b.position, Position::Absolute | Position::Fixed) && ends(b)
     }
 
     /// Whether a text child that does NOT fit the remaining line space
@@ -3657,7 +3850,9 @@ impl LayoutBox {
             _ => 16.0,
         };
 
-        let shaper = TextShaper::new();
+        // Lines fit with their spacing (LETTER-SPACING-BREAK).
+        let (letter, word) = style_spacing_px(&self.style, font_size);
+        let shaper = TextShaper::new().with_spacing(letter, word);
         let chain = FontFamilyChain::from_css_value(&self.style.font_family);
         // A run that starts at an inline cursor past the line start says so
         // explicitly: with a zero-wide container the first and full budgets
@@ -3755,7 +3950,7 @@ impl LayoutBox {
                 .enumerate()
                 .map(|(i, l)| TextLine {
                     text: l.text(),
-                    width: l.width,
+                    width: shaper.spaced_width(l),
                     x_offset: if i == 0 {
                         first_left + first_line_offset
                     } else {
@@ -6910,6 +7105,12 @@ impl LayoutBox {
         let mut line_extents = (0.0_f32, 0.0_f32);
         let container_width = self.dimensions.content.width;
         let text_align = self.style.text_align;
+        // INLINE-MID-LINE: a non-atomic inline starts mid-line and wraps on
+        // left-aligned, left-to-right lines with no floats beside them. Centred
+        // and right-aligned lines, and lines beside floats, keep moving an
+        // inline that does not fit to the next line for now.
+        let inline_flows = matches!(text_align, TextAlign::Left)
+            && self.style.direction == rustkit_css::Direction::Ltr;
         let strut_descent = self.inline_strut_descent();
         let strut = Self::text_line_box_extents(&self.style);
         // A `<br>` on an otherwise empty line still produces a line box of
@@ -6969,7 +7170,34 @@ impl LayoutBox {
         // that opens starts at it, so it is aligned with that line.
         let mut pending_oof: Option<usize> = None;
 
+        // PRE-WRAP-NEWLINE-AT-INLINE-END: the inline before this child ended with a preserved
+        // newline, so this child starts the next line box (`inline_ends_with_preserved_newline`).
+        let mut break_after_inline = false;
         for (i, child) in self.children.iter_mut().enumerate() {
+            if std::mem::take(&mut break_after_inline) {
+                seam = None;
+                if let Some(start) = line_start_index {
+                    lines.push((
+                        start,
+                        i,
+                        line_width,
+                        floats.line_band(cursor_y, empty_line_height, container_width),
+                    ));
+                }
+                cursor_y += if cursor_x > 0.0 || line_height > 0.0 {
+                    line_advance(line_height, line_below_baseline, line_extents, strut)
+                } else {
+                    empty_line_height
+                };
+                cursor_x = 0.0;
+                line_height = 0.0;
+                line_below_baseline = 0.0;
+                line_extents = (0.0, 0.0);
+                line_start_index = None;
+                line_width = 0.0;
+                pending_oof = None;
+            }
+            break_after_inline = Self::inline_ends_with_preserved_newline(child);
             // Skip absolutely/fixed positioned children for flow layout.
             // The stand-in's height is the flow cursor (static position);
             // `bottom`/`inset` are re-resolved against the real padding box
@@ -7139,6 +7367,19 @@ impl LayoutBox {
                 // Children self-position at cb.y + cb.height; the cursor is
                 // already baked into cb.y, so the height term must be zero.
                 cb.content.height = 0.0;
+                if inline_flows
+                    && container_allows_wrap
+                    && floats.is_empty()
+                    && matches!(child.box_type, BoxType::Inline)
+                    && child.style.display == rustkit_css::Display::Inline
+                {
+                    child.inline_flow = Some(InlineFlow {
+                        left: self.dimensions.content.x + line_left,
+                        width: line_avail,
+                        line_top: self.dimensions.content.y + cursor_y,
+                        pen: cursor_x,
+                    });
+                }
                 child.layout_with_percent_base(
                     &cb,
                     definite_height.or((cb.content.height > 0.0).then_some(cb.content.height)),
@@ -7156,7 +7397,13 @@ impl LayoutBox {
                 };
 
                 // Check if child fits on current line (nowrap/pre never soft-wrap)
-                if container_allows_wrap && cursor_x > 0.0 && cursor_x + child_width > line_avail {
+                // An inline that started here and wrapped in flow is already
+                // split across the lines (INLINE-MID-LINE).
+                if container_allows_wrap
+                    && cursor_x > 0.0
+                    && cursor_x + child_width > line_avail
+                    && child.inline_flow_end.is_none()
+                {
                     // Record completed line for text-align
                     if let Some(start) = line_start_index {
                         lines.push((
@@ -8130,6 +8377,12 @@ impl LayoutBox {
         let mut line_extents = (0.0_f32, 0.0_f32);
         let container_width = self.dimensions.content.width;
         let text_align = self.style.text_align;
+        // INLINE-MID-LINE: a non-atomic inline starts mid-line and wraps on
+        // left-aligned, left-to-right lines with no floats beside them. Centred
+        // and right-aligned lines, and lines beside floats, keep moving an
+        // inline that does not fit to the next line for now.
+        let inline_flows = matches!(text_align, TextAlign::Left)
+            && self.style.direction == rustkit_css::Direction::Ltr;
         let strut_descent = self.inline_strut_descent();
         let strut = Self::text_line_box_extents(&self.style);
         // See layout_block_children: a `<br>` on an empty line is a line box.
@@ -8195,7 +8448,33 @@ impl LayoutBox {
         // Once this box is final, reanchor_absolute_children re-resolves the
         // child against the real padding box (CSS 2.1 §10.1).
 
+        // PRE-WRAP-NEWLINE-AT-INLINE-END (see layout_block_children).
+        let mut break_after_inline = false;
         for (i, child) in self.children.iter_mut().enumerate() {
+            if std::mem::take(&mut break_after_inline) {
+                seam = None;
+                if let Some(start) = line_start_index {
+                    lines.push((
+                        start,
+                        i,
+                        line_width,
+                        floats.line_band(cursor_y, empty_line_height, container_width),
+                    ));
+                }
+                cursor_y += if cursor_x > 0.0 || line_height > 0.0 {
+                    line_advance(line_height, line_below_baseline, line_extents, strut)
+                } else {
+                    empty_line_height
+                };
+                cursor_x = 0.0;
+                line_height = 0.0;
+                line_below_baseline = 0.0;
+                line_extents = (0.0, 0.0);
+                line_start_index = None;
+                line_width = 0.0;
+                pending_oof = None;
+            }
+            break_after_inline = Self::inline_ends_with_preserved_newline(child);
             // Skip absolutely/fixed positioned children for flow layout
             if child.position == Position::Absolute || child.position == Position::Fixed {
                 // Out-of-flow boxes do not participate in margin collapsing
@@ -8412,6 +8691,19 @@ impl LayoutBox {
                 // Children self-position at cb.y + cb.height; the cursor is
                 // already baked into cb.y, so the height term must be zero.
                 cb.content.height = 0.0;
+                if inline_flows
+                    && container_allows_wrap
+                    && floats.is_empty()
+                    && matches!(child.box_type, BoxType::Inline)
+                    && child.style.display == rustkit_css::Display::Inline
+                {
+                    child.inline_flow = Some(InlineFlow {
+                        left: self.dimensions.content.x + line_left,
+                        width: line_avail,
+                        line_top: self.dimensions.content.y + cursor_y,
+                        pen: cursor_x,
+                    });
+                }
                 child.layout_with_collapse_in(&cb, margin_context, float_context, definite_height);
 
                 let child_width = child.dimensions.margin_box().width;
@@ -8426,7 +8718,13 @@ impl LayoutBox {
                 };
 
                 // Check if child fits on current line (nowrap/pre never soft-wrap)
-                if container_allows_wrap && cursor_x > 0.0 && cursor_x + child_width > line_avail {
+                // An inline that started here and wrapped in flow is already
+                // split across the lines (INLINE-MID-LINE).
+                if container_allows_wrap
+                    && cursor_x > 0.0
+                    && cursor_x + child_width > line_avail
+                    && child.inline_flow_end.is_none()
+                {
                     // Record completed line for text-align
                     if let Some(start) = line_start_index {
                         lines.push((
@@ -15409,6 +15707,17 @@ fn shape_text_metrics(
     }
 }
 
+/// `style`'s `letter-spacing` and `word-spacing` in px at `font_size`.
+fn style_spacing_px(style: &rustkit_css::ComputedStyle, font_size: f32) -> (f32, f32) {
+    let px = |l: &Length| match *l {
+        Length::Px(px) => px,
+        Length::Em(em) => em * font_size,
+        Length::Rem(rem) => rem * rustkit_css::root_font_px(),
+        _ => 0.0,
+    };
+    (px(&style.letter_spacing), px(&style.word_spacing))
+}
+
 /// One line of `text` shaped in `style`, letter/word-spacing applied: the
 /// single shape call behind `shape_line_advances` and `shape_line_run`.
 fn shape_line(
@@ -15416,18 +15725,7 @@ fn shape_line(
     style: &rustkit_css::ComputedStyle,
     font_size: f32,
 ) -> Option<ShapedRun> {
-    let letter_spacing = match style.letter_spacing {
-        Length::Px(px) => px,
-        Length::Em(em) => em * font_size,
-        Length::Rem(rem) => rem * rustkit_css::root_font_px(),
-        _ => 0.0,
-    };
-    let word_spacing = match style.word_spacing {
-        Length::Px(px) => px,
-        Length::Em(em) => em * font_size,
-        Length::Rem(rem) => rem * rustkit_css::root_font_px(),
-        _ => 0.0,
-    };
+    let (letter_spacing, word_spacing) = style_spacing_px(style, font_size);
     let shaper = TextShaper::new();
     let chain = FontFamilyChain::from_css_value(&style.font_family);
     let mut run = shaper

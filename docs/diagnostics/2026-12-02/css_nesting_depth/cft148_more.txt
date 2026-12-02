@@ -1,0 +1,52 @@
+chrome 148.0.7778.216
+rgb-calc 1: true rgb(255, 0, 0) (8 ms)
+rgb-calc 10: true rgb(255, 0, 0) (7 ms)
+rgb-calc 98: true rgb(255, 0, 0) (7 ms)
+rgb-calc 99: true rgb(255, 0, 0) (5 ms)
+rgb-calc 100: false rgb(0, 0, 0) (5 ms)
+rgb-calc 101: false rgb(0, 0, 0) (5 ms)
+rgb-calc 1000: false rgb(0, 0, 0) (5 ms)
+media "not (min-width: 1px)": not (min-width: 1px) matches=false (4 ms)
+media "not not (min-width: 1px)": not all matches=false (4 ms)
+media "not not not (min-width: 1px)": not all matches=false (4 ms)
+media "not (not (min-width: 1px))": not (not (min-width: 1px)) matches=true (5 ms)
+media "not not not not not not not not not not ...(416)": not all matches=false (6 ms)
+media "not (not (not (not (not (not (not (not (...(320)": not (not (not (not (not (not (not (not ( matches=false (7 ms)
+supports-parens 1: true (5 ms)
+supports-not 1: true (5 ms)
+supports-parens 10: true (5 ms)
+supports-not 10: false (5 ms)
+supports-parens 100: true (4 ms)
+supports-not 100: false (7 ms)
+supports-parens 1000: true (5 ms)
+supports-not 1000: false (20 ms)
+supports-parens 10000: true (6 ms)
+supports-not 10000: false (1436 ms)
+nested-media 1: rgb(0, 128, 0) rules=1 (13 ms)
+nested-supports 1: rgb(0, 128, 0) (4 ms)
+nesting-rule 1: rgb(0, 128, 0) (5 ms)
+nested-media 10: rgb(0, 128, 0) rules=1 (5 ms)
+nested-supports 10: rgb(0, 128, 0) (4 ms)
+nesting-rule 10: rgb(0, 128, 0) (14 ms)
+nested-media 100: rgb(0, 128, 0) rules=1 (5 ms)
+nested-supports 100: rgb(0, 128, 0) (5 ms)
+nesting-rule 100: rgb(0, 128, 0) (14 ms)
+nested-media 1000: rgb(0, 128, 0) rules=1 (6 ms)
+nested-supports 1000: rgb(0, 128, 0) (7 ms)
+nesting-rule 1000: rgb(0, 128, 0) (1472 ms)
+nested-media 5000: rgb(0, 128, 0) rules=1 (11 ms)
+nested-supports 5000: rgb(0, 128, 0) (14 ms)
+node:internal/modules/run_main:107
+    triggerUncaughtException(
+    ^
+
+page.evaluate: Target page, context or browser has been closed
+    at page (/home/petec/repos/.talos-wt/css-depth/tools/parity_oracle/css_nesting_depth_more_log.mjs:15:21)
+    at async file:///home/petec/repos/.talos-wt/css-depth/tools/parity_oracle/css_nesting_depth_more_log.mjs:33:44
+
+Node.js v24.22.2
+track minmax(1px, 2px): true
+track minmax(1px, minmax(1px, 2px)): false
+track minmax(minmax(1px, 2px), 3px): false
+track repeat(2, minmax(1px, 2px)): true
+track fit-content(minmax(1px, 2px)): false

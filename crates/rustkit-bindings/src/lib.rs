@@ -176,6 +176,10 @@ mod child_realm_tests;
 #[cfg(test)]
 mod child_realm_hardening_tests;
 #[cfg(test)]
+mod node_table_release_tests;
+#[cfg(test)]
+mod child_realm_release_tests;
+#[cfg(test)]
 mod internal_names_tests;
 #[cfg(test)]
 mod engine_event_origin_tests;
@@ -497,7 +501,7 @@ pub const UNSUPPORTED_MEMBERS: [(&str, &str); 11] = [
     ("CSSAnimation", "currentTime"),
     ("CSSAnimation", "playbackRate"),
     ("CSSTransition", "pause"),
-    ("XMLHttpRequest", "open(async=false)"),
+    ("XMLHttpRequest", "send(sync, Blob or FormData body)"),
     ("XMLHttpRequest", "responseXML"),
     ("CustomElementRegistry", "define(extends)"),
     ("ReadableStream", "getReader(byob)"),
@@ -536,7 +540,7 @@ delete globalThis.__rustkit_app_read;
 pub(crate) const HOST_SLOTS: &[&str] = &[
     "FocusEvent", "adoptTo", "advanceTimers", "advanceTimersFramed", "animatedStyle", "animationNow", "animationRound", "becomeFrame", "builtins",
     "canvasCall", "canvasSlot", "compose",
-    "decodeWait", "dispatchTo", "domDirty", "domHooks", "domReset", "dragStore", "dropTimers", "editKey",
+    "decodeWait", "dispatchTo", "domDirty", "domHooks", "domReset", "dragStore", "dropEventProto", "dropTimers", "editKey",
     "finishComposing", "fire", "fireAnimation", "fireDrag", "fireError", "fireInput", "fireKey", "fireMouse", "fireOn",
     "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "followLink", "fragmentNavigation", "framePending", "frameRounds", "hasCtor", "historyReset",
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
@@ -544,7 +548,7 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaEvent", "net", "newTextEvent", "nextTimer",
     "now", "observersTick", "pendingFrameRound", "perfNow", "pickOption", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
-    "setSheetDisabled", "sheetGeneration", "styleNative", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timelineNow", "treeTurn", "trust", "turnFrameAt", "userEdit",
+    "setSheetDisabled", "sheetGeneration", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timelineNow", "treeTurn", "trust", "turnFrameAt", "userEdit",
     "userScrolled", "userScrolledElement", "viewFocused", "wakeSoon", "wheelBlocks",
     // Installed only in an app page loaded for its reads (`new_internal_page`).
     "appRead",
@@ -628,6 +632,10 @@ const PAGE_LIFECYCLE_JS: &str = r#"
     // before page script can replace `Date.now`.
     var realNow = Date.now;
     var SHARED = __rk.shared;
+    // FLIGHT-RECORDER: the recorder's script-side hook, present only while it is switched on
+    // (kinds by index into rustkit_flight::Kind::ALL: 2 timer scheduled, 3 timer fired; 65535
+    // records nothing and only moves the recorder's copy of the page clock).
+    var FR = __rk.fr;
     var Q = SHARED.timerQueue;
     // The tree's first document makes the record; its time origin is the
     // page clock's zero.
@@ -636,6 +644,9 @@ const PAGE_LIFECYCLE_JS: &str = r#"
         Q = SHARED.timerQueue = objCreate(null);
         Q.now = 0; Q.nextId = 1; Q.timers = objCreate(null); Q.count = 0;
         Q.pumps = objCreate(null); Q.pumpCount = 0;
+        // A new page clock starts at 0: the recorder's copy too, or the first events of a page
+        // loaded after another carried the last page's time.
+        if (FR) FR(65535, 0, 0, 0);
         // The page clock's state (below), one for the tree as the timers'
         // clock is: every slot is made here, on a record that inherits
         // from nothing.
@@ -895,6 +906,7 @@ const PAGE_LIFECYCLE_JS: &str = r#"
         // The document that set it, and that document's own way to run it.
         timer.win = win; timer.run = call;
         timers[Q.count++] = timer;
+        if (FR && !frame) FR(2, id, delay, Q.now);
         return id;
     }
     function clearTimer(id) {
@@ -1063,7 +1075,7 @@ const PAGE_LIFECYCLE_JS: &str = r#"
             else removeAt(best);
             ran++;
             if (timer.frame) { Q.frameDue = timer.due; runFrame(timer); }
-            else { Q.taskFrom = Q.nextId; timer.run(timer); }
+            else { if (FR) FR(3, timer.id, 0, Q.now); Q.taskFrom = Q.nextId; timer.run(timer); }
         }
         return ran;
     }
@@ -1160,14 +1172,32 @@ const PAGE_LIFECYCLE_JS: &str = r#"
     // The load's clock, one callback at a time, so the host can publish a
     // frame between them. A negative return is `-callbacks` and means the
     // horizon still has timers due. Zero frame budget never stops early.
-    __rk.runTimersFramed = function (horizon, max, frameMs) {
+    //
+    // `virtual` (LOAD-VIRTUAL-TIME): the frames are the timers' clock's, `frameMs` of virtual time
+    // each: the call returns before the first timer of a later frame than the one its first
+    // callback ran in, however much real time the callbacks took. Without it a frame ends once
+    // `frameMs` of real time has passed, so where the host's layout and observer delivery fall
+    // among the timers depends on the engine's speed.
+    __rk.runTimersFramed = function (horizon, max, frameMs, virtual) {
         var start = realNow();
         var ran = 0;
+        var byClock = !!virtual && frameMs > 0;
+        // The virtual frame the call's first callback ran in.
+        var frame = -1;
         while (ran < max) {
+            if (byClock && frame >= 0) {
+                var next = -1;
+                for (var i = 0; i < Q.count; i++) {
+                    if (next < 0 || timers[i].due < next) next = timers[i].due;
+                }
+                if (next >= 0 && next <= horizon && floorOf(next / frameMs) > frame) return -ran;
+            }
             var n = runTimers(horizon, 1, false);
             if (n === 0) break;
             ran += n;
-            if (frameMs > 0 && (realNow() - start) >= frameMs) return -ran;
+            if (byClock) {
+                if (frame < 0) frame = floorOf(Q.now / frameMs);
+            } else if (frameMs > 0 && (realNow() - start) >= frameMs) return -ran;
         }
         return ran;
     };
@@ -1197,9 +1227,11 @@ const PAGE_LIFECYCLE_JS: &str = r#"
         var ran = runTimers(target, max, true, until);
         if (ran >= max) {
             if (Q.now < target) Q.now = target;
+            if (FR) FR(65535, 0, 0, Q.now);
             return ran;
         }
         if (Q.now < target) Q.now = target;
+        if (FR) FR(65535, 0, 0, Q.now);
         return frameRound(ran, max);
     };
     // Like `__rk.advanceTimers`, but stop between callbacks once
@@ -1248,6 +1280,7 @@ const PAGE_LIFECYCLE_JS: &str = r#"
             }
         } finally { Q.liveAt = -1; }
         if (Q.now < target) Q.now = target;
+        if (FR) FR(65535, 0, 0, Q.now);
         if (ran >= max) return yielded ? -ran : ran;
         ran = frameRound(ran, max);
         return yielded ? -ran : ran;
@@ -2040,6 +2073,13 @@ impl DomBindings {
             .map_err(Into::into)
     }
 
+    /// Install `WebAssembly` in this realm (WASM W1; the engine's
+    /// `webassembly` flag, docs/design/WASM-W1.md).
+    pub fn enable_webassembly(&self) -> Result<(), BindingError> {
+        self.runtime.borrow_mut().enable_webassembly()?;
+        Ok(())
+    }
+
     /// Turn on the page half of `<iframe>` (web_frames.js): frame requests
     /// are queued for [`Self::take_frame_requests`] and `contentWindow` /
     /// `contentDocument` answer the windows [`Self::attach_frame`] gave.
@@ -2091,6 +2131,28 @@ impl DomBindings {
                     return JsValue::Boolean(true);
                 }
                 JsValue::Null
+            }),
+        )?;
+        // A frame's blank request still in the queue becomes `prebuilt`: the
+        // page half attached the spare at the first read of its window
+        // (SPARE-COST). False once the request has been drained (the engine
+        // gave the frame its own window) or when there is none.
+        let queue = self.frame_requests.clone();
+        runtime.register_host_function(
+            "__rustkit_frame_prebuild",
+            1,
+            Box::new(move |args| {
+                let Some(JsValue::Number(node)) = args.first() else { return JsValue::Boolean(false) };
+                let node = *node as usize;
+                let mut queue = queue.borrow_mut();
+                let pending = queue.iter_mut().rev().find(|r| r.node == node);
+                match pending {
+                    Some(r) if !r.prebuilt && r.sandbox.is_none() && r.url.as_deref() == Some("about:blank") => {
+                        r.prebuilt = true;
+                        JsValue::Boolean(true)
+                    }
+                    _ => JsValue::Boolean(false),
+                }
             }),
         )?;
         runtime.evaluate_with_host(include_str!("web_frames.js"))?;
@@ -2270,6 +2332,23 @@ impl DomBindings {
         )
     }
 
+    /// DOM-NODE-TABLE: put the wrappers of detached trees that only script holds in their
+    /// trees' tokens, so a tree script can no longer reach is freed by the next collection. The
+    /// engine calls it after each turn; it costs nothing when no node was detached since.
+    pub fn sweep_nodes(&self) {
+        let host = self.dom_host.borrow();
+        // Nothing removed, nothing made, nothing Rust held last time: no work.
+        let idle = !rustkit_dom::detached_pending() && host.held_roots_empty() && !host.nursery_pending();
+        drop(host);
+        if idle {
+            return;
+        }
+        let _ = self
+            .runtime
+            .borrow_mut()
+            .evaluate_host_bookkeeping("if (__rk.sweepNodes) __rk.sweepNodes();");
+    }
+
     /// End a child made with [`Self::new_child`]: its realm can no longer be
     /// evaluated in. Objects of it the parent still holds stay alive. Its own
     /// spare, if it holds one, is ended with it (a realm of the same runtime).
@@ -2277,8 +2356,12 @@ impl DomBindings {
         if let Some(spare) = child.take_spare() {
             child.drop_child(spare);
         }
-        // Its timers are in the tree's queue: they go with it.
-        let _ = child.runtime.borrow_mut().evaluate_host_bookkeeping("if (__rk.dropTimers) __rk.dropTimers();");
+        // Its timers are in the tree's queue: they go with it. Its
+        // `Event.prototype` leaves the tree's shared table, which would keep
+        // the realm alive (REALM-LEAK-FIX).
+        let _ = child.runtime.borrow_mut().evaluate_host_bookkeeping(
+            "if (__rk.dropTimers) __rk.dropTimers(); if (__rk.dropEventProto) __rk.dropEventProto();",
+        );
         let realm = child.runtime.realm;
         drop(child);
         self.runtime.shared.borrow_mut().drop_realm(realm)
@@ -4237,9 +4320,32 @@ impl DomBindings {
         max_callbacks: u32,
         frame_ms: u64,
     ) -> Result<(u32, bool), BindingError> {
+        self.run_timers_framed(horizon_ms, max_callbacks, frame_ms, false)
+    }
+
+    /// [`Self::run_timers_for_frame`] with frames of virtual time (LOAD-VIRTUAL-TIME): it stops
+    /// before the first timer of a later `frame_ms` frame of the timers' clock than the one it began
+    /// in, however long the callbacks took in real time. `true` means the horizon still has timers
+    /// due.
+    pub fn run_timers_for_virtual_frame(
+        &self,
+        horizon_ms: u64,
+        max_callbacks: u32,
+        frame_ms: u64,
+    ) -> Result<(u32, bool), BindingError> {
+        self.run_timers_framed(horizon_ms, max_callbacks, frame_ms, true)
+    }
+
+    fn run_timers_framed(
+        &self,
+        horizon_ms: u64,
+        max_callbacks: u32,
+        frame_ms: u64,
+        virtual_frames: bool,
+    ) -> Result<(u32, bool), BindingError> {
         let ran = self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "return __rk.runTimersFramed({}, {}, {})",
-            horizon_ms, max_callbacks, frame_ms
+            "return __rk.runTimersFramed({}, {}, {}, {})",
+            horizon_ms, max_callbacks, frame_ms, virtual_frames
         ), &[])?;
         Ok(match ran {
             JsValue::Number(n) if n < 0.0 => ((-n) as u32, true),
