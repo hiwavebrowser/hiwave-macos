@@ -1942,13 +1942,32 @@ impl TextShaper {
         stretch: FontStretch,
         size: f32,
     ) -> Result<ShapedRun, TextError> {
+        let run = self.shape_shared(text, font_chain, weight, style, stretch, size)?;
+        #[cfg(test)]
+        if std::rc::Rc::strong_count(&run) > 1 {
+            RUN_COPIES.with(|c| c.set(c.get() + 1));
+        }
+        Ok(std::rc::Rc::unwrap_or_clone(run))
+    }
+
+    /// [`Self::shape`], answered with the memo's own run (ALLOC-SOURCES): a caller that only reads
+    /// the run (its metrics, its width) takes no copy of its glyphs and text.
+    pub fn shape_shared(
+        &self,
+        text: &str,
+        font_chain: &FontFamilyChain,
+        weight: FontWeight,
+        style: FontStyle,
+        stretch: FontStretch,
+        size: f32,
+    ) -> Result<std::rc::Rc<ShapedRun>, TextError> {
         #[cfg(test)]
         SHAPED_CHARS.with(|c| c.set(c.get() + text.chars().count()));
         // `font-size: 0`: no glyph, no advance, no extent. Core Text is not
         // asked: it answers a size of 0 with its default size, so text that
         // a page had hidden this way was measured about 12px tall.
         if size <= 0.0 {
-            return Ok(ShapedRun {
+            return Ok(std::rc::Rc::new(ShapedRun {
                 text: text.to_string(),
                 glyphs: Vec::new(),
                 font_family: font_chain.primary.clone(),
@@ -1959,7 +1978,7 @@ impl TextShaper {
                 metrics: TextMetrics::with_font_size(0.0),
                 direction: TextDirection::Ltr,
                 face: None,
-            });
+            }));
         }
 
         let generation = rustkit_text::webfonts::generation();
@@ -1980,18 +1999,13 @@ impl TextShaper {
             m.get_by(&view as &dyn ShapedKeyLike)
         });
         if let Some(run) = cached {
-            #[cfg(test)]
-            RUN_COPIES.with(|c| c.set(c.get() + 1));
-            return Ok((*run).clone());
+            return Ok(run);
         }
         #[cfg(test)]
         MISSES.with(|c| c.set(c.get() + 1));
-        let run = self.shape_uncached(text, font_chain, weight, style, stretch, size)?;
+        let run = std::rc::Rc::new(self.shape_uncached(text, font_chain, weight, style, stretch, size)?);
         let key = shaped_key(text, font_chain, weight, style, stretch, size);
-        SHAPED_MEMO.with(|m| {
-            m.borrow_mut()
-                .insert(key, std::rc::Rc::new(run.clone()))
-        });
+        SHAPED_MEMO.with(|m| m.borrow_mut().insert(key, run.clone()));
         Ok(run)
     }
 
@@ -2604,8 +2618,8 @@ impl TextShaper {
         size: f32,
     ) -> Result<TextMetrics, TextError> {
         let chain = FontFamilyChain::from_css_value(font_family);
-        let run = self.shape(text, &chain, weight, style, stretch, size)?;
-        Ok(run.metrics)
+        let run = self.shape_shared(text, &chain, weight, style, stretch, size)?;
+        Ok(run.metrics.clone())
     }
 
     /// Shape text with bidirectional text support.
@@ -3172,7 +3186,7 @@ impl TextShaper {
                         rustkit_text::segmentation::grapheme_boundaries(window);
                     let mut fitted = 0usize;
                     for &offset in boundaries.iter().skip(1) {
-                        let shaped_prefix = self.shape(
+                        let shaped_prefix = self.shape_shared(
                             &remaining[..offset],
                             font_chain,
                             weight,
@@ -3340,7 +3354,7 @@ impl TextShaper {
             let fits = if prefix.is_empty() {
                 true
             } else {
-                self.fit_width(&self.shape(prefix, font_chain, weight, style, stretch, size)?)
+                self.fit_width(&*self.shape_shared(prefix, font_chain, weight, style, stretch, size)?)
                     <= max_width + Self::FIT_EPSILON
             };
 
