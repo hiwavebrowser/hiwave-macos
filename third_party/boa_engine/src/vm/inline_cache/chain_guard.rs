@@ -48,6 +48,11 @@ struct Link {
 #[derive(Clone, Debug, Trace, Finalize)]
 pub(crate) struct ChainGuard {
     links: Vec<Link>,
+    /// HIWAVE PATCH (ic-proto-chain): whether the guard covers the chain to its end (`capture`) or
+    /// only its first links (`capture_prefix`, a read found up the chain: what lies above the
+    /// holder cannot change the read).
+    #[unsafe_ignore_trace]
+    to_end: bool,
     /// The GC epoch at which every link's shape was last known alive.
     #[unsafe_ignore_trace]
     epoch: Cell<u64>,
@@ -93,7 +98,7 @@ impl ChainGuard {
             });
             next = shape.prototype();
         }
-        Some(Self { links, epoch: Cell::new(boa_gc::gc_epoch()) })
+        Some(Self { links, to_end: true, epoch: Cell::new(boa_gc::gc_epoch()) })
     }
 
     /// Whether every object from `first` still has the shape (and unique version) recorded, and the
@@ -118,6 +123,66 @@ impl ChainGuard {
             }
             next = shape.prototype();
         }
-        next.is_none()
+        !self.to_end || next.is_none()
+    }
+
+    /// HIWAVE PATCH (ic-proto-chain): a guard over exactly the first `len` objects of the chain
+    /// from `first` (a read site's receiver's prototype up to the holder of the property it
+    /// read), if each is plain and `len` is at most `CHAIN_GUARD_MAX`. A held guard proves those
+    /// objects have the shapes (and unique versions) they had at capture, so the objects below
+    /// the holder still lack the name and the holder still has it in the same slot; what lies
+    /// above the holder is not covered, since it cannot change the read.
+    pub(crate) fn capture_prefix(first: JsPrototype, len: usize) -> Option<Self> {
+        if len == 0 || len > CHAIN_GUARD_MAX {
+            return None;
+        }
+        let mut links = Vec::with_capacity(len);
+        let mut next = first;
+        while links.len() < len {
+            let object = next?;
+            if !is_plain(&object) {
+                return None;
+            }
+            let borrowed = object.borrow();
+            let shape: &Shape = borrowed.shape();
+            links.push(Link {
+                addr: shape.to_addr_usize(),
+                weak: shape.into(),
+                version: shape.unique_version(),
+            });
+            next = shape.prototype();
+        }
+        Some(Self { links, to_end: false, epoch: Cell::new(boa_gc::gc_epoch()) })
+    }
+
+    /// HIWAVE PATCH (ic-proto-chain): the last object the guard covers, if the guard holds from
+    /// `first` (for a prefix guard, the holder of the property the read site cached).
+    pub(crate) fn holds_to_last(&self, first: JsPrototype) -> Option<JsObject> {
+        let epoch = boa_gc::gc_epoch();
+        if self.epoch.get() != epoch {
+            if !self.links.iter().all(|link| link.weak.is_alive()) {
+                return None;
+            }
+            self.epoch.set(epoch);
+        }
+        let mut next = first;
+        let mut last = None;
+        for link in &self.links {
+            let object = next?;
+            let proto = {
+                let borrowed = object.borrow();
+                let shape = borrowed.shape();
+                if shape.to_addr_usize() != link.addr || shape.unique_version() != link.version {
+                    return None;
+                }
+                shape.prototype()
+            };
+            last = Some(object);
+            next = proto;
+        }
+        if self.to_end && next.is_some() {
+            return None;
+        }
+        last
     }
 }

@@ -125,6 +125,26 @@ fn get_by_name<const LENGTH: bool>(
             return Ok(());
         }
     }
+    // HIWAVE PATCH (ic-proto-chain): a read found two or more prototypes up, cached with a guard
+    // over the chain from the receiver's prototype to the holder; the value is read from the
+    // holder's storage each time.
+    if ic.hit_is_get(object)
+        && let Some((holder, slot)) = ic.deep_hit(object_borrowed.shape())
+    {
+        let cached = holder.borrow().properties().storage.get(slot.index as usize).cloned();
+        if let Some(mut result) = cached {
+            drop(object_borrowed);
+            if slot.attributes.has_get() && result.is_object() {
+                result = result.as_object().expect("should contain getter").call(
+                    receiver,
+                    &[],
+                    context,
+                )?;
+            }
+            context.vm.set_register(dst.into(), result);
+            return Ok(());
+        }
+    }
     drop(object_borrowed);
 
     let key: PropertyKey = ic.name.clone().into();
@@ -148,6 +168,14 @@ fn get_by_name<const LENGTH: bool>(
         let object_borrowed = object.borrow();
         let shape = object_borrowed.shape();
         ic.set(shape, slot);
+    } else if slot.attributes.contains(SlotAttributes::FOUND | SlotAttributes::PROTOTYPE) {
+        // HIWAVE PATCH (ic-proto-chain): found two or more prototypes up (upstream's NOT_CACHEABLE
+        // for a prototype's prototype): cache it behind a chain guard, for an ordinary [[Get]].
+        let ic = &context.vm.frame().code_block.ic[usize::from(index)];
+        if ic.hit_is_get(object) {
+            let object_borrowed = object.borrow();
+            ic.record_deep(object_borrowed.shape());
+        }
     }
 
     context.vm.set_register(dst.into(), result);

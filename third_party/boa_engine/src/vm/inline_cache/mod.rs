@@ -20,6 +20,7 @@ mod tests;
 // HIWAVE PATCH (chain-guard): a guard over a prototype chain (IC-ADD-TRANSITION, IC-PROTO-CHAIN).
 mod chain_guard;
 pub(crate) use chain_guard::ChainGuard;
+use chain_guard::CHAIN_GUARD_MAX;
 
 pub(crate) const PIC_CAPACITY: usize = 4;
 
@@ -84,6 +85,28 @@ pub(crate) struct InlineCache {
     pub(crate) numeric_name: bool,
     /// HIWAVE PATCH (ic-add-transition): a cached property ADD at this site (see `AddEntry`).
     pub(crate) add: GcRefCell<Option<AddEntry>>,
+    /// HIWAVE PATCH (ic-proto-chain): a cached read found two or more prototypes up (see `DeepEntry`).
+    pub(crate) deep: GcRefCell<Option<DeepEntry>>,
+}
+
+/// HIWAVE PATCH (ic-proto-chain): a read cached at a `GetPropertyByName` site whose property was
+/// found two or more prototypes up the receiver's chain: a receiver with shape `recv` reads slot
+/// `slot` of the last object `guard` covers (the holder), while `guard` holds over the chain from
+/// the receiver's prototype to the holder. Upstream marked such a slot NOT_CACHEABLE, so every
+/// DOM wrapper read of `nodeType` / `parentNode` / `getAttribute` (Node.prototype and
+/// Element.prototype, 3-4 levels up) walked the chain (IC-PROTO-CHAIN). Only the property's
+/// location is cached: the value (or getter) is read from the holder's storage on every hit.
+/// `recv` is held weakly, its address trusted while the GC epoch is unchanged, as in `ChainGuard`.
+#[derive(Clone, Debug, Trace, Finalize)]
+pub(crate) struct DeepEntry {
+    #[unsafe_ignore_trace]
+    recv_addr: usize,
+    recv: WeakShape,
+    #[unsafe_ignore_trace]
+    slot: Slot,
+    guard: ChainGuard,
+    #[unsafe_ignore_trace]
+    epoch: Cell<u64>,
 }
 
 /// HIWAVE PATCH (ic-add-transition): a property add cached at a `SetPropertyByName` site: an object
@@ -122,6 +145,65 @@ impl fmt::Display for InlineCache {
 }
 
 impl InlineCache {
+    /// HIWAVE PATCH (ic-proto-chain): if a receiver with `shape` reading this site's name is the
+    /// cached deep read, the holder and the slot to read in it.
+    pub(crate) fn deep_hit(&self, shape: &Shape) -> Option<(crate::JsObject, Slot)> {
+        let entry = self.deep.borrow();
+        let entry = entry.as_ref()?;
+        if shape.to_addr_usize() != entry.recv_addr {
+            return None;
+        }
+        let epoch = boa_gc::gc_epoch();
+        if entry.epoch.get() != epoch {
+            if !entry.recv.is_alive() {
+                return None;
+            }
+            entry.epoch.set(epoch);
+        }
+        let holder = entry.guard.holds_to_last(shape.prototype())?;
+        Some((holder, entry.slot))
+    }
+
+    /// HIWAVE PATCH (ic-proto-chain): record the read the ordinary [[Get]] just made when it found
+    /// this site's name two or more prototypes up from a receiver of `shape`. Only for a shared
+    /// receiver shape (a unique one gains properties in place, at the same address) and a chain
+    /// a prefix `ChainGuard` can cover from the receiver's prototype to the holder.
+    pub(crate) fn record_deep(&self, shape: &Shape) {
+        if self.numeric_name || shape.is_unique() || shape.lookup(&self.name.clone().into()).is_some() {
+            return;
+        }
+        let key: PropertyKey = self.name.clone().into();
+        let first = shape.prototype();
+        let mut next = first.clone();
+        let mut depth = 0;
+        while let Some(object) = next {
+            depth += 1;
+            if depth > CHAIN_GUARD_MAX {
+                return;
+            }
+            let borrowed = object.borrow();
+            let s = borrowed.shape();
+            if let Some(slot) = s.lookup(&key) {
+                drop(borrowed);
+                if depth < 2 {
+                    return;
+                }
+                let Some(guard) = ChainGuard::capture_prefix(first, depth) else {
+                    return;
+                };
+                *self.deep.borrow_mut() = Some(DeepEntry {
+                    recv_addr: shape.to_addr_usize(),
+                    recv: shape.into(),
+                    slot,
+                    guard,
+                    epoch: Cell::new(boa_gc::gc_epoch()),
+                });
+                return;
+            }
+            next = s.prototype();
+        }
+    }
+
     /// HIWAVE PATCH (ic-add-transition): if an object with `shape` (extensible, with `len` values in
     /// storage, prototype `prototype`) gaining this site's name is the cached add, the shape it
     /// ends with and the slot its value goes in.
@@ -203,6 +285,7 @@ impl InlineCache {
             mono_slot: Cell::new(None),
             mono_epoch: Cell::new(0),
             add: GcRefCell::new(None),
+            deep: GcRefCell::new(None),
             numeric_name,
         }
     }
