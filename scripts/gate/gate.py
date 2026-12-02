@@ -4,9 +4,11 @@
     gate.py stages     <config>                  the stages this batch runs (its tier: light or full)
     gate.py preflight  <config> [--offline]      every input, the checkout, the PR heads, the dry-run merge,
                                                  a deps/*.o + stale incremental prune, the disk floor
-    gate.py run        <config> [--offline] [--from STAGE] [--dry]
+    gate.py run        <config> [--offline] [--from STAGE] [--dry] [--lanes]
                                                  preflight, then the stages in order; stops on the first red.
                                                  Rerunning resumes after the last green stage of this run dir.
+                                                 --lanes: the crate suites, the capture stages and test262 side
+                                                 by side (lanes.py); off by default
     gate.py alarm      <run dir>                 block until a line needs a person (RED, STOP, HELD, INVALID,
                                                  NOTE-JUDGE, GATE DONE); run it in the background, re-arm after
     gate.py timing     <run dir>                 where the time went: per stage wall, run, load / lock / HID waits
@@ -33,6 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import alarm  # noqa: E402
 import config  # noqa: E402
 import known  # noqa: E402
+import lanes  # noqa: E402
 import runner  # noqa: E402
 import stages  # noqa: E402
 from store import Store, os_name  # noqa: E402
@@ -56,7 +59,7 @@ def cmd_stages(args, store):
     b = open_batch(args.config, store)
     print("batch %d tier %s (%s)" % (b.number, b.tier, ", ".join("#%d %s" % (m.pr, m.tier) for m in b.members)))
     for name, tier, _ in stages.stages(b):
-        print("  %-12s %s" % (name, tier))
+        print("  %-12s %-6s %s" % (name, tier, (lanes.lane_of(name) or "") if getattr(args, "lanes", False) else ""))
     return 0
 
 
@@ -70,6 +73,34 @@ def cmd_preflight(args, store):
     ctx.log("PREFLIGHT %s" % ("OK" if not probs else "STOP (%d problems)" % len(probs)))
     print("preflight", "OK" if not probs else "STOP")
     return 0 if not probs else 1
+
+
+def make_step(st: dict, b, config_arg: str):
+    """The gate's one-stage step over the run state `st`: `step(ctx, name, fn) -> bool`."""
+    def step(c, name, fn) -> bool:
+        """One stage on Ctx `c` (the run's, or a lane's copy of it): True = green or already done."""
+        if name in st["done"]:
+            c.log("skip %s (done in this run dir)" % name)
+            return True
+        if name != "merge" and runner.disk_free_gb(c.wt) < b.disk_floor_gb:
+            if not c.lane:  # never under a lane: another lane's cargo may be writing the target dir
+                runner.prune_target(c.target, 3 * 3600, c.note)
+            if runner.disk_free_gb(c.wt) < b.disk_floor_gb:
+                c.log("STOP disk: %d GB free < %d before %s%s" % (runner.disk_free_gb(c.wt), b.disk_floor_gb, name, "" if c.lane else " (after a prune)"))
+                c.save(st)
+                return False
+        ok = c.timed(name, fn)
+        if not ok and c.cut:
+            c.log("lane stopped at %s (another lane went red); %s is not done" % (name, name))
+            return False
+        if not ok:
+            c.log("RED %s; GATE STOP (resume: gate.py run %s %s)" % (name, config_arg, "--lanes" if c.lane else "--from " + name))
+            c.save(st)
+            return False
+        c.mark_done(st, name)
+        c.log("DONE %s" % name)
+        return True
+    return step
 
 
 def cmd_run(args, store):
@@ -89,6 +120,8 @@ def cmd_run(args, store):
     todo = stages.stages(b)
     if ctx.dry:  # preflight only, then the plan: merges and stages touch the checkout, so a dry run runs none
         ctx.log("DRY: would run %s" % " ".join(n for n, _, _ in todo if n not in st["done"]))
+        if args.lanes:
+            ctx.log("DRY lanes: %s" % lanes.plan_text(lanes.split([s for s in todo if s[0] not in st["done"]])[1]))
         return 0
     names = [n for n, _, _ in todo]
     if args.from_stage:
@@ -97,24 +130,17 @@ def cmd_run(args, store):
             return 2
         todo = todo[names.index(args.from_stage):]
         st["done"] = [d for d in st["done"] if d not in names[names.index(args.from_stage):]]
-    for name, tier, fn in todo:
-        if name in st["done"]:
-            ctx.log("skip %s (done in this run dir)" % name)
-            continue
-        if name != "merge" and runner.disk_free_gb(ctx.wt) < b.disk_floor_gb:
-            runner.prune_target(ctx.wt / "target", 3 * 3600, ctx.note)
-            if runner.disk_free_gb(ctx.wt) < b.disk_floor_gb:
-                ctx.log("STOP disk: %d GB free < %d before %s (after a prune)" % (runner.disk_free_gb(ctx.wt), b.disk_floor_gb, name))
-                ctx.save(st)
-                return 1
-        ok = ctx.timed(name, fn)
-        if not ok:
-            ctx.log("RED %s; GATE STOP (resume: gate.py run %s --from %s)" % (name, args.config, name))
-            ctx.save(st)
+    step = make_step(st, b, args.config)
+    before, side, after = lanes.split(todo) if args.lanes else (todo, {}, [])
+    for name, tier, fn in before:
+        if not step(ctx, name, fn):
             return 1
-        st["done"].append(name)
+    if side and not lanes.run(ctx, side, st, step):
         ctx.save(st)
-        ctx.log("DONE %s" % name)
+        return 1
+    for name, tier, fn in after:
+        if not step(ctx, name, fn):
+            return 1
     head = subprocess.run(["git", "-C", str(ctx.wt), "rev-parse", "HEAD", "HEAD^{tree}"], capture_output=True, text=True).stdout.split()
     data = known.collect(ctx.dir, os_name(), b.number, head[0] if head else "", head[1] if len(head) > 1 else "")
     for p in known.publish(data, ctx.dir, store):
@@ -235,6 +261,8 @@ def main(argv=None):
         if name == "run":
             p.add_argument("--from", dest="from_stage")
             p.add_argument("--dry", action="store_true", help="preflight and the stage plan; run no stage")
+        if name in ("run", "stages"):
+            p.add_argument("--lanes", action="store_true", help="run the crate suites, the capture stages and test262 side by side (lanes.py)")
         if name == "replay":
             p.add_argument("site")
             p.add_argument("--member", type=int)

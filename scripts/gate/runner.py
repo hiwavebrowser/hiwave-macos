@@ -5,18 +5,55 @@ Every stage gets one line in timing.jsonl:
 where run_s = wall_s minus the three waits, so a batch's time splits into "the machine was busy",
 "another seat held the real window", "someone was at the keyboard" and "the gate itself".
 times.txt carries the human-readable lines the alarm (alarm.py) watches.
+
+With `gate.py run --lanes` (lanes.py) some stages run side by side. A lane works through a copy of the run's Ctx
+(`Ctx.for_lane`): its lines carry the lane's name, `(crates) START app1 ...`, and go to lanes/<lane>.txt as well;
+its timing records carry "lane"; its commands run in their own process group so that a red in another lane can
+stop them (`Cancelled`); and its per-command load gate is off, because the load is the other lanes'.
 """
 from __future__ import annotations
 
+import copy
 import json
 import os
 import shlex
 import shutil
+import signal
 import subprocess
+import threading
 import time
 from pathlib import Path
 
 ALARM_WORDS = ("RED ", "STOP", "GATE DONE", "HELD", "INVALID", "NOTE-JUDGE")
+
+
+class Cancelled(Exception):
+    """A lane's command was stopped (or not started) because another lane went red."""
+
+
+def tree_groups(pid: int) -> set[int]:
+    """The process groups of `pid` and everything descended from it, never this process's own group."""
+    out = subprocess.run(["ps", "-axo", "pid=,ppid=,pgid="], capture_output=True, text=True).stdout
+    kids, pgid = {}, {}
+    for line in out.splitlines():
+        f = line.split()
+        if len(f) == 3 and all(x.isdigit() for x in f):
+            kids.setdefault(int(f[1]), []).append(int(f[0]))
+            pgid[int(f[0])] = int(f[2])
+    tree, todo = [pid], [pid]
+    while todo:
+        for k in kids.get(todo.pop(), []):
+            tree.append(k)
+            todo.append(k)
+    return {pgid[x] for x in tree if x in pgid} - {os.getpgrp(), 0, 1}
+
+
+def signal_groups(groups, sig) -> None:
+    for g in groups:
+        try:
+            os.killpg(g, sig)
+        except (ProcessLookupError, PermissionError):
+            pass
 
 
 def load1() -> float:
@@ -81,12 +118,40 @@ class Ctx:
         self.state_path = self.dir / "state.json"
         self.wt = batch.worktree
         self._waits = {"load": 0.0, "lock": 0.0, "hid": 0.0}
+        self.lane = None             # a lane's name on the copies `for_lane` makes; None on the run's own Ctx
+        self.cancel = None           # lanes only: a threading.Event, set when a lane goes red
+        self.prebuilt = frozenset()  # lanes only: the builds done before the lanes started (stages.py reads it)
+        self._io = threading.Lock()  # one writer at a time on times.txt / timing.jsonl / state.json
+        self.cut = False
+
+    def for_lane(self, lane: str, cancel) -> "Ctx":
+        """This run's Ctx for one lane: same run dir, store and locks; its own name and its own wait split."""
+        c = copy.copy(self)
+        c.lane, c.cancel = lane, cancel
+        c._waits = {"load": 0.0, "lock": 0.0, "hid": 0.0}
+        (self.dir / "lanes").mkdir(exist_ok=True)
+        return c
+
+    def check_cancel(self):
+        """In a lane: raise Cancelled once another lane has gone red. Outside lanes: nothing."""
+        if self.cancel is not None and self.cancel.is_set():
+            raise Cancelled("stopped: another lane went red")
+
+    @property
+    def target(self) -> Path:
+        """The cargo target dir of this run's checkout."""
+        return self.wt / "target"
 
     # ---- logging
     def log(self, msg: str, stamp: bool = True):
-        line = ("[%s] %s" % (time.strftime("%H:%M:%S"), msg)) if stamp else ("  " + msg)
-        with open(self.times, "a") as f:
-            f.write(line + "\n")
+        tag = "(%s) " % self.lane if self.lane else ""
+        head = ("[%s] " % time.strftime("%H:%M:%S")) if stamp else "  "
+        with self._io:
+            with open(self.times, "a") as f:
+                f.write(head + tag + msg + "\n")
+            if self.lane:
+                with open(self.dir / "lanes" / (self.lane + ".txt"), "a") as f:
+                    f.write(head + msg + "\n")
 
     def note(self, msg: str):
         self.log(msg, stamp=False)
@@ -98,7 +163,16 @@ class Ctx:
         return {"config": self.batch.digest, "done": [], "results": {}}
 
     def save(self, st: dict):
-        self.state_path.write_text(json.dumps(st, indent=1))
+        with self._io:
+            self.state_path.write_text(json.dumps(st, indent=1))
+
+    def mark_done(self, st: dict, stage: str):
+        """Record a green stage in the run state and save it. Lanes call this from their threads at the same time;
+        the append is under the same lock as the log and the state file, so every save writes a whole list
+        (a bare list.append is atomic on CPython anyway, but the lock does not lean on that)."""
+        with self._io:
+            st["done"].append(stage)
+        self.save(st)
 
     @property
     def load_max(self) -> float:
@@ -109,6 +183,7 @@ class Ctx:
     def wait_lock(self, what: str) -> float:
         t0, said = time.time(), False
         while self.store.lock.exists():
+            self.check_cancel()
             if not said:
                 self.log("real-window lock held by another seat; waiting before %s" % what)
                 said = True
@@ -120,6 +195,8 @@ class Ctx:
         return w
 
     def wait_load(self, what: str, limit: float | None = None, cap_s: int = 3600) -> float:
+        if self.lane:  # the load here is the other lanes'; lanes.py gates the load once, before they start
+            return 0.0
         limit = limit or self.load_max
         t0 = time.time()
         while load1() >= limit:
@@ -146,6 +223,7 @@ class Ctx:
            wait: bool = True) -> int:
         """Run argv under the wall-clock limiter, output to logs/<name>.log; returns the exit code.
         Waits for the real-window lock and the load gate first (wait=False skips both)."""
+        self.check_cancel()
         if wait:
             self.wait_lock(name)
             self.wait_load(name)
@@ -162,14 +240,43 @@ class Ctx:
                 if self.store.path_suffix:  # machine.toml `path`: e.g. Homebrew and rustup over a non-login SSH shell.
                     # Appended, not prepended, so a stage's own PATH entries (the campaign's stub cargo) still win.
                     full["PATH"] = os.pathsep.join(p for p in [full.get("PATH", "")] + self.store.path_suffix if p)
-                rc = subprocess.run(cmd, cwd=str(cwd or self.wt), env=full,
-                                    stdout=f, stderr=subprocess.STDOUT).returncode
+                if self.cancel is None:
+                    rc = subprocess.run(cmd, cwd=str(cwd or self.wt), env=full,
+                                        stdout=f, stderr=subprocess.STDOUT).returncode
+                else:
+                    rc, stopped = self._run_cancellable(cmd, str(cwd or self.wt), full, f)
         self.log("END %s rc=%d wall=%ds load %.2f" % (name, rc, time.time() - t0, load1()))
+        # Cut, not red, only when this command was stopped for another lane's red. A command that ended on its own
+        # with a non-zero code is this stage's red, even when another lane went red in the same instant.
+        if rc and self.cancel is not None and stopped:
+            raise Cancelled("%s stopped: another lane went red" % name)
         return rc
+
+    def _run_cancellable(self, cmd, cwd, env, out) -> tuple[int, bool]:
+        """A lane's command, in its own session. When another lane goes red, every process group under it gets
+        SIGTERM, then SIGKILL after 15 s: the command, and what it started (the wall-clock limiter runs the real
+        command in a group of its own, so the command's group alone would leave the work running).
+        Returns (exit code, whether this call stopped the command)."""
+        p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+        groups, killed_at, hard = set(), None, False
+        while True:
+            try:
+                return p.wait(timeout=0.5), killed_at is not None
+            except subprocess.TimeoutExpired:
+                pass
+            if not self.cancel.is_set():
+                continue
+            if killed_at is None:
+                killed_at = time.time()
+                groups = tree_groups(p.pid)
+                signal_groups(groups, signal.SIGTERM)
+            elif not hard and time.time() - killed_at > 15:
+                hard = True
+                signal_groups(groups | tree_groups(p.pid), signal.SIGKILL)
 
     def cargo(self, name: str, args: str, timeout_s: int = 3600, env: dict | None = None) -> int:
         return self.sh(name, ["nice", "-n", "19", self.store.cargo, *shlex.split(args)], timeout_s=timeout_s,
-                       env={"CARGO_TARGET_DIR": str(self.wt / "target"), "CARGO_BUILD_JOBS": str(self.store.cargo_jobs), **(env or {})})
+                       env={"CARGO_TARGET_DIR": str(self.target), "CARGO_BUILD_JOBS": str(self.store.cargo_jobs), **(env or {})})
 
     def logtext(self, name: str) -> str:
         p = self.dir / "logs" / (name + ".log")
@@ -178,9 +285,12 @@ class Ctx:
     # ---- one stage, timed
     def timed(self, stage: str, fn) -> bool:
         self._waits = {"load": 0.0, "lock": 0.0, "hid": 0.0, "linux": 0.0}
-        t0 = time.time()
+        t0, cut = time.time(), False
         try:
             ok = bool(fn(self))
+        except Cancelled as e:  # not this stage's red: lanes.py names the lane that went red
+            self.note("%s cancelled: %s" % (stage, e))
+            ok, cut = False, True
         except Exception as e:  # a crash in the gate tool is a red, with its reason
             self.note("%s raised %s: %s" % (stage, type(e).__name__, e))
             ok = False
@@ -190,8 +300,14 @@ class Ctx:
                "load_wait_s": round(w["load"], 1), "lock_wait_s": round(w["lock"], 1), "hid_wait_s": round(w["hid"], 1),
                "linux_wait_s": round(w.get("linux", 0.0), 1),
                "run_s": round(t1 - t0 - sum(w.values()), 1), "rc": 0 if ok else 1}
-        with open(self.timing, "a") as f:
-            f.write(json.dumps(rec) + "\n")
+        if self.lane:
+            rec["lane"] = self.lane
+        if cut:
+            rec["cancelled"] = True
+        self.cut = cut  # the stage was stopped for another lane's red (gate.py's step reads it)
+        with self._io:
+            with open(self.timing, "a") as f:
+                f.write(json.dumps(rec) + "\n")
         return ok
 
 
@@ -204,6 +320,16 @@ def timing_summary(run_dir: Path) -> str:
     tot = {k: sum(r.get(k, 0) for r in recs) for k in keys}
     lines = ["%-28s %8s %8s %8s %8s %8s %8s %3s" % ("stage", "wall", "run", "load", "lock", "hid", "linux", "rc")]
     for r in sorted(recs, key=lambda r: -r["wall_s"]):
-        lines.append("%-28s %8.0f %8.0f %8.0f %8.0f %8.0f %8.0f %3d" % ((r["stage"],) + tuple(r.get(k, 0) for k in keys) + (r["rc"],)))
+        lines.append("%-28s %8.0f %8.0f %8.0f %8.0f %8.0f %8.0f %3d%s" % ((r["stage"],) + tuple(r.get(k, 0) for k in keys) + (r["rc"],)
+                                                                        + ("  " + r["lane"] if r.get("lane") else "",)))
     lines.append("%-28s %8.0f %8.0f %8.0f %8.0f %8.0f %8.0f" % (("TOTAL",) + tuple(tot[k] for k in keys)))
+    lj = Path(run_dir) / "lanes.json"
+    if lj.exists():  # stages ran side by side: TOTAL above adds their walls up; this is what the clock saw
+        for blk in json.loads(lj.read_text()):
+            in_lanes = sum(blk["lanes"].values())
+            # Not the saving against a run in a row: a stage is slower beside two others. That number takes both runs.
+            lines.append("lanes block: wall %.0f s; the lanes' own walls add up to %.0f s (%s), %.0f s more than the clock saw"
+                         % (blk["wall_s"], in_lanes, ", ".join("%s %.0f" % kv for kv in blk["lanes"].items()), in_lanes - blk["wall_s"]))
+        gate_wall = tot["wall_s"] - sum(sum(b["lanes"].values()) - b["wall_s"] for b in json.loads(lj.read_text()))
+        lines.append("%-28s %8.0f   (the gate's own wall with the lanes side by side)" % ("ELAPSED", gate_wall))
     return "\n".join(lines)
