@@ -1328,15 +1328,24 @@ fn linear_gradient_bands(
             SpreadMethod::Pad => cuts.extend(offsets.iter().copied()),
             SpreadMethod::Repeat | SpreadMethod::Reflect => {
                 let (first, last) = (lo.floor(), hi.floor());
-                if (last - first + 1.0) * (offsets.len() + 1) as f64 > MAX_GRADIENT_BANDS as f64 {
+                // Past 2^52 neighbouring periods are not distinct f64s
+                // (k + 1.0 == k): such a gradient repeats finer than its
+                // position can be told apart, so it takes the grid. The
+                // periods are counted, not stepped, so the loop ends
+                // (Pollux, #1592 R1).
+                const DISTINCT: f64 = 4_503_599_627_370_496.0; // 2^52
+                if !(first.abs() < DISTINCT && last.abs() < DISTINCT) {
                     return None;
                 }
-                let mut k = first;
-                while k <= last {
+                let periods = (last - first) as usize + 1;
+                if periods.saturating_mul(offsets.len() + 1) > MAX_GRADIENT_BANDS {
+                    return None;
+                }
+                for i in 0..periods {
+                    let k = first + i as f64;
                     cuts.push(k);
                     let mirrored = gradient.spread == SpreadMethod::Reflect && (k as i64).rem_euclid(2) == 1;
                     cuts.extend(offsets.iter().map(|&o| if mirrored { k + 1.0 - o } else { k + o }));
-                    k += 1.0;
                 }
             }
         }
