@@ -639,8 +639,9 @@ def rw_pass(ctx, k: int) -> str:
     seat, tally = d.get("seat") or {}, d.get("tally") or {}
     total = sum(v for t, v in tally.items() if t in ("PASS", "FAIL", "NOT RUN"))
     ctx.note("rw%d rc %d tally %s" % (k, rc, tally))
-    if seat.get("display_asleep") is not False or seat.get("screen_locked") is not False or total != b.rw_total:
-        return "red: INVALID pass (seat %s, tally total %d != %d)" % (seat, total, b.rw_total)
+    bad = rw_invalid(b, d)
+    if bad:
+        return "red: INVALID pass (seat %s; %s)" % (seat, bad)
     for line in rw_fail_notes(k, d):  # only a valid pass's FAILs are worth a judgement
         ctx.log(line)
     return "ok"
@@ -661,8 +662,39 @@ def replay_verdict(site: str, frames: dict) -> tuple[bool, str]:
         site, {"%s%d" % k: v for k, v in frames.items()})
 
 
+def rw_smoke_checks(path: Path = Path(__file__).resolve().parent / "rw_smoke.txt") -> list[str]:
+    """The smoke set's check ids, in file order."""
+    return [l.split()[0] for l in path.read_text().splitlines() if l.strip() and not l.startswith("#")]
+
+
+def rw_invalid(b, d: dict) -> str:
+    """Why a pass is not a valid measurement, or "". Full: the seat awake and unlocked and every assertion counted
+    (rw_total). Smoke: the seat, every smoke check present, and none of its assertions NOT RUN."""
+    seat, tally = d.get("seat") or {}, d.get("tally") or {}
+    if seat.get("display_asleep") is not False or seat.get("screen_locked") is not False:
+        return "display asleep or screen locked"
+    if getattr(b, "rw_set", "full") == "smoke":
+        ran = {a.get("check") for a in d.get("assertions") or []}
+        missing = [c for c in rw_smoke_checks() if c not in ran]
+        if missing:
+            return "smoke checks missing: %s" % missing
+        if tally.get("NOT RUN"):
+            return "%d assertions NOT RUN" % tally["NOT RUN"]
+        return ""
+    total = sum(v for t, v in tally.items() if t in ("PASS", "FAIL", "NOT RUN"))
+    return "" if total == b.rw_total else "tally total %d != %d" % (total, b.rw_total)
+
+
 def stage_realwindow(ctx) -> bool:
-    for k in range(1, ctx.batch.rw_passes + 1):
+    # smoke: one pass of the smoke set (the driver reads HIWAVE_RW_CHECKS); full: every check, rw_passes passes
+    if getattr(ctx.batch, "rw_set", "full") == "smoke":
+        os.environ["HIWAVE_RW_CHECKS"] = ",".join(rw_smoke_checks())
+        passes = 1
+        ctx.note("real window: SMOKE set, one pass: %s" % os.environ["HIWAVE_RW_CHECKS"])
+    else:
+        os.environ.pop("HIWAVE_RW_CHECKS", None)
+        passes = ctx.batch.rw_passes
+    for k in range(1, passes + 1):
         r = rw_pass(ctx, k)
         if r != "ok":
             ctx.log(("HELD rw%d: " if r.startswith("held") else "RED rw%d: ") % k + r)

@@ -103,6 +103,7 @@ class Batch:
     hid_idle_s: int = 180
     rw_passes: int = 2
     rw_total: int = 573
+    rw_set: str = "full"   # "smoke": one pass of scripts/gate/rw_smoke.txt per batch (the full suite runs nightly)
     ab_flakes: list[str] = field(default_factory=lambda: ["walmart", "netflix", "linkedin", "yahoo", "facebook", "youtube"])
     ab_skip: list[str] = field(default_factory=lambda: ["cnn"])
     stages_skip: list[str] = field(default_factory=list)
@@ -191,6 +192,10 @@ def parse(text: str, path: Path | None = None) -> Batch:
             setattr(b, k, list(d[k]))
     if "linux_announce" in d:
         b.linux_announce = bool(d["linux_announce"])
+    if "rw_set" in d:
+        if d["rw_set"] not in ("smoke", "full"):
+            raise ConfigError("batch: rw_set must be smoke or full")
+        b.rw_set = d["rw_set"]
     for k in ("linux_seat", "linux_exchange"):
         if k in d:
             setattr(b, k, str(d[k]))
