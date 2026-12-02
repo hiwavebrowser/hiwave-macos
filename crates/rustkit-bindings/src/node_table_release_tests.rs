@@ -251,3 +251,96 @@ fn a_node_written_in_the_turn_it_was_made_leaves_nothing_for_later_sweeps() {
     );
     assert_eq!(text(&b, "keep[98].getAttribute('a') + keep[99].data"), "x49u49");
 }
+
+/// Pollux, #1561 R1 (1a): a data write (`setAttribute`, `className`, `data`) replaces the node's
+/// data, and the new node must keep `wrapped`: a wrapper is made once (a later `wrap` takes the
+/// cache), so a connected element wrapped, then written, then removed while script holds it would
+/// otherwise have no wrapped id for the sweep, and be freed under script's hand.
+#[test]
+fn a_removed_node_written_after_it_was_wrapped_stays_usable() {
+    let (b, _doc) = page();
+    b.evaluate("document.getElementById('l').innerHTML = '<li id=a>x</li>'; window.held = document.getElementById('a'); 1")
+        .unwrap();
+    turn_end_and_collect(&b);
+    b.evaluate("held.setAttribute('data-k', 'v'); held.className = 'completed'; held.mark = 'm'; held.remove(); 1")
+        .unwrap();
+    turn_end_and_collect(&b);
+    assert_eq!(
+        text(&b, "var l = document.getElementById('l'); l.appendChild(held);\
+                  held.getAttribute('data-k') + '|' + held.className + '|' + held.mark + '|' + (document.getElementById('a') === held)"),
+        "v|completed|m|true"
+    );
+}
+
+/// Pollux, #1561 R1 (1b): TodoMVC's step (mark an item completed, then remove it) must let the
+/// item's wrapper go once nothing holds it: a written node that lost `wrapped` was never put in a
+/// token, so its wrapper stayed in the wrapper cache for good (the node itself is freed; the cache
+/// entry is what leaks, so the test watches the wrappers through WeakRefs).
+#[test]
+fn wrappers_of_removed_nodes_written_after_they_were_wrapped_are_freed() {
+    let (b, _doc) = page();
+    b.evaluate(
+        "var l = document.getElementById('l'), h = '';\
+         for (var i = 0; i < 50; i++) h += '<li><label>item</label></li>'; l.innerHTML = h;\
+         window.refs = []; var items = l.querySelectorAll('li');\
+         for (var i = 0; i < items.length; i++) refs.push(new WeakRef(items[i])); items = null; 1",
+    )
+    .unwrap();
+    turn_end_and_collect(&b);
+    b.evaluate("var l = document.getElementById('l'); while (l.firstChild) { var li = l.firstChild; li.className = 'completed'; li.remove(); } li = null; 1")
+        .unwrap();
+    turn_end_and_collect(&b);
+    turn_end_and_collect(&b);
+    assert_eq!(
+        text(&b, "String(refs.filter(function (w) { return w.deref() !== undefined; }).length)"),
+        "0",
+        "wrappers of written, removed items nothing holds are kept"
+    );
+}
+
+/// Pollux, #1561 R1 (1b): the same for nodes made detached and written in a later turn.
+#[test]
+fn wrappers_of_detached_nodes_written_in_a_later_turn_are_freed() {
+    let (b, _doc) = page();
+    b.evaluate("window.made = []; window.refs = []; for (var i = 0; i < 50; i++) { var e = document.createElement('div'); made.push(e); refs.push(new WeakRef(e)); } e = null; 1").unwrap();
+    turn_end_and_collect(&b);
+    b.evaluate("for (var i = 0; i < made.length; i++) made[i].setAttribute('a', 'b'); made = null; 1").unwrap();
+    turn_end_and_collect(&b);
+    turn_end_and_collect(&b);
+    assert_eq!(
+        text(&b, "String(refs.filter(function (w) { return w.deref() !== undefined; }).length)"),
+        "0",
+        "wrappers of written detached nodes nothing holds are kept"
+    );
+}
+
+/// Pollux, #1561 R1 (2): a write that detaches children outside the tree-mutation path
+/// (`textContent`, `innerHTML`, `innerText`) of a parent already in a detached tree's token must
+/// hand the children's wrappers on. Wrapped while connected (a wrapper of a node in the document
+/// has no handle of its own), then the tree is removed and swept into one token; a text write then
+/// detaches a child script holds, and the sweep must give that child a token of its own, or the
+/// child is freed with nothing pinning it.
+#[test]
+fn a_child_detached_by_a_text_write_on_a_swept_tree_stays_usable() {
+    let (b, _doc) = page();
+    let cases = [("textContent = 'z'", "Bxm|Iy"), ("innerHTML = ''", "Bxm|Iy"), ("innerText = 'z'", "Bxm|Iy")];
+    for (write, want) in cases {
+        b.evaluate(
+            "var l = document.getElementById('l'); l.innerHTML = '<li id=d><b>x</b><i>y</i></li>';\
+             window.d = document.getElementById('d'); window.c = d.firstChild; c.mark = 'm'; window.e = d.lastChild; 1",
+        )
+        .unwrap();
+        turn_end_and_collect(&b);
+        b.evaluate("d.remove(); 1").unwrap();
+        turn_end_and_collect(&b);
+        b.evaluate(&format!("d.{write}; d = null; 1")).unwrap();
+        turn_end_and_collect(&b);
+        turn_end_and_collect(&b);
+        assert_eq!(
+            text(&b, "var l = document.getElementById('l'); l.innerHTML = ''; l.appendChild(c); l.appendChild(e);\
+                      c.tagName + c.textContent + c.mark + '|' + e.tagName + e.textContent"),
+            want,
+            "after d.{write}"
+        );
+    }
+}
