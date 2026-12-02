@@ -1176,6 +1176,15 @@ fn fill_gradient(
     if det == 0.0 || !det.is_finite() {
         return;
     }
+    // A linear gradient's colour is linear between two stops, so each piece
+    // is cut where the colour's slope changes and painted with a colour per
+    // point (SVG-GRADIENT-SHADED). The grid below stays for radial ones.
+    if let GradientGeometry::Linear { x1, y1, x2, y2 } = gradient.geometry {
+        if let Some(bands) = linear_gradient_bands(&pieces, gradient, (a, b, c, d, e, f), det, (x1, y1, x2, y2), opacity) {
+            commands.extend(bands);
+            return;
+        }
+    }
     let position = |x: f32, y: f32| -> f32 {
         let (dx, dy) = (x as f64 - e, y as f64 - f);
         let (gx, gy) = ((d * dx - c * dy) / det, (a * dy - b * dx) / det);
@@ -1258,6 +1267,159 @@ fn ellipse_outline(cx: f32, cy: f32, rx: f32, ry: f32) -> Vec<(f32, f32)> {
             (cx + rx * angle.cos(), cy + ry * angle.sin())
         })
         .collect()
+}
+
+/// The most bands a linear gradient fill is cut into; past it (a repeating
+/// gradient with a period of a pixel or two) the fill takes the grid.
+const MAX_GRADIENT_BANDS: usize = 512;
+
+/// A linear gradient over convex device-space `pieces`, as the polygons the
+/// renderer paints exactly: each piece cut along the lines where the colour
+/// stops changing linearly (every stop's offset, and with `repeat` or
+/// `reflect` each period's), and each band a `GradientPolygon` with the
+/// gradient's colour at its points, or a `FillPolygon` where it is one
+/// colour (past the ends of a padded gradient). The renderer's triangles
+/// interpolate the colours per pixel, which is what Chrome paints.
+///
+/// `m` is gradient space -> device space (`a b c d e f`, `det` its
+/// determinant, non-zero), `line` the gradient vector in gradient space.
+/// `None` when the fill would need more than `MAX_GRADIENT_BANDS` bands.
+fn linear_gradient_bands(
+    pieces: &[Vec<(f32, f32)>],
+    gradient: &Gradient,
+    m: (f64, f64, f64, f64, f64, f64),
+    det: f64,
+    line: (f32, f32, f32, f32),
+    opacity: f32,
+) -> Option<Vec<DisplayCommand>> {
+    let (a, b, c, d, e, f) = m;
+    let (x1, y1) = (line.0 as f64, line.1 as f64);
+    let (vx, vy) = (line.2 as f64 - x1, line.3 as f64 - y1);
+    let len = vx * vx + vy * vy;
+    // t = ((gx - x1) * vx + (gy - y1) * vy) / len, with (gx, gy) the device
+    // point taken back to gradient space: affine in the device point, so
+    // t = tx * x + ty * y + t0. A vector of no length is t = 1 everywhere.
+    let (tx, ty, t0) = if len == 0.0 {
+        (0.0, 0.0, 1.0)
+    } else {
+        let (gxx, gxy, gx0) = (d / det, -c / det, (c * f - d * e) / det);
+        let (gyx, gyy, gy0) = (-b / det, a / det, (b * e - a * f) / det);
+        (
+            (gxx * vx + gyx * vy) / len,
+            (gxy * vx + gyy * vy) / len,
+            ((gx0 - x1) * vx + (gy0 - y1) * vy) / len,
+        )
+    };
+    let t_at = |p: (f32, f32)| tx * p.0 as f64 + ty * p.1 as f64 + t0;
+    let offsets: Vec<f64> = gradient.stops.iter().map(|s| s.0 as f64).collect();
+
+    let mut out = Vec::new();
+    let mut bands = 0;
+    for piece in pieces {
+        let (lo, hi) = piece
+            .iter()
+            .map(|&p| t_at(p))
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), t| (lo.min(t), hi.max(t)));
+        if !(lo.is_finite() && hi.is_finite()) {
+            continue;
+        }
+        let mut cuts: Vec<f64> = Vec::new();
+        match gradient.spread {
+            SpreadMethod::Pad => cuts.extend(offsets.iter().copied()),
+            SpreadMethod::Repeat | SpreadMethod::Reflect => {
+                let (first, last) = (lo.floor(), hi.floor());
+                if (last - first + 1.0) * (offsets.len() + 1) as f64 > MAX_GRADIENT_BANDS as f64 {
+                    return None;
+                }
+                let mut k = first;
+                while k <= last {
+                    cuts.push(k);
+                    let mirrored = gradient.spread == SpreadMethod::Reflect && (k as i64).rem_euclid(2) == 1;
+                    cuts.extend(offsets.iter().map(|&o| if mirrored { k + 1.0 - o } else { k + o }));
+                    k += 1.0;
+                }
+            }
+        }
+        cuts.retain(|&t| t > lo && t < hi);
+        cuts.sort_by(f64::total_cmp);
+        cuts.dedup();
+        bands += cuts.len() + 1;
+        if bands > MAX_GRADIENT_BANDS {
+            return None;
+        }
+        let mut rest = piece.clone();
+        let mut from = lo;
+        for to in cuts.into_iter().chain(std::iter::once(hi)) {
+            let (band, above) = if to < hi { split_at_t(&rest, &t_at, to) } else { (std::mem::take(&mut rest), Vec::new()) };
+            rest = above;
+            push_band(band, gradient, &t_at, (from, to), opacity, &mut out);
+            from = to;
+        }
+    }
+    Some(out)
+}
+
+/// A convex polygon split along the line `t_at(p) == at`: the part below,
+/// the part above.
+fn split_at_t(
+    polygon: &[(f32, f32)],
+    t_at: &impl Fn((f32, f32)) -> f64,
+    at: f64,
+) -> (Vec<(f32, f32)>, Vec<(f32, f32)>) {
+    let (mut below, mut above) = (Vec::new(), Vec::new());
+    for i in 0..polygon.len() {
+        let (p, q) = (polygon[i], polygon[(i + 1) % polygon.len()]);
+        let (tp, tq) = (t_at(p), t_at(q));
+        if tp <= at {
+            below.push(p);
+        }
+        if tp >= at {
+            above.push(p);
+        }
+        if (tp < at && tq > at) || (tp > at && tq < at) {
+            let k = ((at - tp) / (tq - tp)) as f32;
+            let x = (p.0 + (q.0 - p.0) * k, p.1 + (q.1 - p.1) * k);
+            below.push(x);
+            above.push(x);
+        }
+    }
+    (below, above)
+}
+
+/// One band of a linear gradient fill, `t` running `from..to` across it, as
+/// the command that paints it.
+fn push_band(
+    band: Vec<(f32, f32)>,
+    gradient: &Gradient,
+    t_at: &impl Fn((f32, f32)) -> f64,
+    (from, to): (f64, f64),
+    opacity: f32,
+    out: &mut Vec<DisplayCommand>,
+) {
+    if band.len() < 3 || polygon_area(&band) < 1e-6 {
+        return;
+    }
+    // Each point takes the colour just inside the band, so a band ending
+    // where a repeating gradient starts over (or at a hard stop) keeps its
+    // own side's colour there.
+    let inset = (to - from) * 1e-4;
+    let colors: Vec<Color> = band
+        .iter()
+        .map(|&p| {
+            let t = t_at(p).clamp(from + inset, to - inset);
+            let color = gradient.color_at(t as f32);
+            Color { a: (color.a * opacity).clamp(0.0, 1.0), ..color }
+        })
+        .collect();
+    if colors.iter().all(|c| c.a <= 0.0) {
+        return;
+    }
+    let first = colors[0];
+    if colors.iter().all(|c| (c.r, c.g, c.b) == (first.r, first.g, first.b) && (c.a - first.a).abs() < 1.0 / 512.0) {
+        out.push(DisplayCommand::FillPolygon { points: band, color: first });
+    } else {
+        out.push(DisplayCommand::GradientPolygon { points: band, colors });
+    }
 }
 
 /// Bounding box `(x, y, width, height)` of a set of points.
@@ -2966,7 +3128,9 @@ mod tests {
         commands
             .iter()
             .filter_map(|c| match c {
-                DisplayCommand::FillPolygon { points, .. } => Some(points),
+                DisplayCommand::FillPolygon { points, .. } | DisplayCommand::GradientPolygon { points, .. } => {
+                    Some(points)
+                }
                 _ => None,
             })
             .map(|pts| (1..pts.len() - 1).filter(|&i| in_tri(pts[0], pts[i], pts[i + 1])).count().min(1))
@@ -3113,13 +3277,36 @@ mod tests {
         assert_eq!(black, 1, "render() must still resolve currentColor to black: {plain:?}");
     }
 
-    /// The colors the renderer's triangle fans paint at `p`, in paint order.
+    /// The colors the renderer's triangle fans paint at `p`, in paint order:
+    /// a `GradientPolygon`'s blended from its points' colours as its
+    /// triangle interpolates them.
     fn fan_colors(commands: &[DisplayCommand], p: (f32, f32)) -> Vec<Color> {
         commands
             .iter()
             .filter(|c| fan_coverage(std::slice::from_ref(*c), p) == 1)
             .filter_map(|c| match c {
                 DisplayCommand::FillPolygon { color, .. } => Some(*color),
+                DisplayCommand::GradientPolygon { points, colors } => (1..points.len() - 1).find_map(|i| {
+                    let (a, b, c) = (points[0], points[i], points[i + 1]);
+                    let det = (b.1 - c.1) * (a.0 - c.0) + (c.0 - b.0) * (a.1 - c.1);
+                    if det == 0.0 {
+                        return None;
+                    }
+                    let wa = ((b.1 - c.1) * (p.0 - c.0) + (c.0 - b.0) * (p.1 - c.1)) / det;
+                    let wb = ((c.1 - a.1) * (p.0 - c.0) + (a.0 - c.0) * (p.1 - c.1)) / det;
+                    let wc = 1.0 - wa - wb;
+                    if wa < -1e-4 || wb < -1e-4 || wc < -1e-4 {
+                        return None;
+                    }
+                    let (ca, cb, cc) = (colors[0], colors[i], colors[i + 1]);
+                    let mix = |x: u8, y: u8, z: u8| (wa * x as f32 + wb * y as f32 + wc * z as f32).round() as u8;
+                    Some(Color::new(
+                        mix(ca.r, cb.r, cc.r),
+                        mix(ca.g, cb.g, cc.g),
+                        mix(ca.b, cb.b, cc.b),
+                        wa * ca.a + wb * cb.a + wc * cc.a,
+                    ))
+                }),
                 _ => None,
             })
             .collect()

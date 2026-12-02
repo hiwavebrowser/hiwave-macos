@@ -27292,6 +27292,7 @@ impl Engine {
                 Cmd::Line { .. } => "line",
                 Cmd::Polyline { .. } => "polyline",
                 Cmd::FillPolygon { .. } => "fill_polygon",
+                Cmd::GradientPolygon { .. } => "gradient_polygon",
                 Cmd::StrokePolygon { .. } => "stroke_polygon",
                 _ => "unknown",
             }

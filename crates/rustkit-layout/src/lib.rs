@@ -11476,6 +11476,16 @@ pub enum DisplayCommand {
         points: Vec<(f32, f32)>,
         color: Color,
     },
+    /// Fill a convex polygon whose colour varies linearly across it: one
+    /// colour per point (`colors[i]` at `points[i]`), blended between them
+    /// as the renderer's triangles interpolate, non-premultiplied. An SVG
+    /// linear gradient between two neighbouring stops is exactly this, so a
+    /// gradient fill is a few of these instead of one flat polygon per
+    /// pixel (SVG-GRADIENT-SHADED).
+    GradientPolygon {
+        points: Vec<(f32, f32)>,
+        colors: Vec<Color>,
+    },
     /// Stroke a polygon.
     StrokePolygon {
         points: Vec<(f32, f32)>,
@@ -11804,6 +11814,11 @@ pub fn tint_mask_commands(commands: &mut [DisplayCommand], color: Color) {
             DisplayCommand::LinearGradient { stops, .. }
             | DisplayCommand::RadialGradient { stops, .. }
             | DisplayCommand::ConicGradient { stops, .. } => tint_stops(stops),
+            DisplayCommand::GradientPolygon { colors, .. } => {
+                for c in colors {
+                    tint(c);
+                }
+            }
             _ => {}
         }
     }
@@ -11874,6 +11889,16 @@ pub fn clip_vector_command(
 
     match command {
         C::FillPolygon { points, color } => fill(points, color, out),
+        C::GradientPolygon { points, colors } => {
+            let b = bounds(&points, 0.0);
+            if points.len() < 3 || points.len() != colors.len() || misses(b) {
+                return;
+            }
+            let (points, colors) = if within(b) { (points, colors) } else { clip_gradient_polygon(points, colors, clip) };
+            if points.len() >= 3 {
+                out.push(C::GradientPolygon { points, colors });
+            }
+        }
         C::FillRect { rect, color } => {
             let (x0, y0) = (rect.x.max(left), rect.y.max(top));
             let (x1, y1) = ((rect.x + rect.width).min(right), (rect.y + rect.height).min(bottom));
@@ -11979,6 +12004,51 @@ pub fn clip_polygon(points: Vec<(f32, f32)>, clip: Rect) -> Vec<(f32, f32)> {
         }
     }
     output
+}
+
+/// The part of the convex polygon `points` inside `clip`, as
+/// [`clip_polygon`] cuts it, with a colour carried on each point.
+pub fn clip_gradient_polygon(
+    points: Vec<(f32, f32)>,
+    colors: Vec<Color>,
+    clip: Rect,
+) -> (Vec<(f32, f32)>, Vec<Color>) {
+    // `clip_polygon` with a colour carried on each point: a point made on a
+    // clip edge takes the colour that far along its side, which is the
+    // polygon's own (its colour is linear across it).
+    let lerp = |a: Color, b: Color, t: f32| {
+        let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round().clamp(0.0, 255.0) as u8;
+        Color::new(m(a.r, b.r), m(a.g, b.g), m(a.b, b.b), a.a + (b.a - a.a) * t)
+    };
+    let edges = [
+        (true, clip.x, true),
+        (true, clip.x + clip.width, false),
+        (false, clip.y, true),
+        (false, clip.y + clip.height, false),
+    ];
+    let mut output: Vec<((f32, f32), Color)> = points.into_iter().zip(colors).collect();
+    for (vertical, bound, keep_from) in edges {
+        let input = std::mem::take(&mut output);
+        let Some(&last) = input.last() else {
+            break;
+        };
+        let along = |p: (f32, f32)| if vertical { p.0 } else { p.1 };
+        let inside = |p: (f32, f32)| if keep_from { along(p) >= bound } else { along(p) <= bound };
+        let mut previous = last;
+        for &current in &input {
+            if inside(current.0) != inside(previous.0) {
+                let t = (bound - along(previous.0)) / (along(current.0) - along(previous.0));
+                let x = previous.0 .0 + (current.0 .0 - previous.0 .0) * t;
+                let y = previous.0 .1 + (current.0 .1 - previous.0 .1) * t;
+                output.push((if vertical { (bound, y) } else { (x, bound) }, lerp(previous.1, current.1, t)));
+            }
+            if inside(current.0) {
+                output.push(current);
+            }
+            previous = current;
+        }
+    }
+    output.into_iter().unzip()
 }
 
 /// Where each copy of a background image goes: the tiles intersecting
