@@ -265,7 +265,15 @@ def make_handler(root, record, inject_page, inject_html):
 
 class Server(ThreadingHTTPServer):
     """The loopback server. An engine that drops a connection mid-body (a
-    cancelled or refused request) is its business, not a traceback here."""
+    cancelled or refused request) is its business, not a traceback here.
+
+    The listen backlog is socketserver's 5 by default. Speedometer's main.mjs
+    imports six modules at once; on a fast machine (Aftermath, M5 Max) the
+    sixth connect found the backlog full and was refused, so the engine
+    reported "Failed to fetch dynamically imported module: network error" and
+    the run hung. 128 leaves room for any suite's parallel fetches."""
+
+    request_queue_size = 128
 
     def handle_error(self, request, client_address):
         if isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError)):
