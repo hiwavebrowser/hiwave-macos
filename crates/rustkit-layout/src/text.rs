@@ -1308,6 +1308,18 @@ pub(crate) fn shape_memo_misses() -> usize {
 
 #[cfg(test)]
 thread_local! {
+    /// Test-only: owned shaped-text keys built on this thread (ALLOC-SOURCES).
+    static SHAPED_KEYS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Test-only: owned shaped-text keys built on this thread so far.
+#[cfg(test)]
+pub(crate) fn shaped_keys_built() -> usize {
+    SHAPED_KEYS.with(|c| c.get())
+}
+
+#[cfg(test)]
+thread_local! {
     /// Test-only: characters passed to `TextShaper::shape` on this thread (WRAP-WINDOW).
     static SHAPED_CHARS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -1341,6 +1353,8 @@ fn shaped_key(
     text: &str, chain: &FontFamilyChain, weight: FontWeight, style: FontStyle,
     stretch: FontStretch, size: f32,
 ) -> ShapedKey {
+    #[cfg(test)]
+    SHAPED_KEYS.with(|c| c.set(c.get() + 1));
     (text.to_owned(), chain.primary.clone(), chain.fallbacks.clone(), weight.0,
         style as u8, stretch as u8, size.to_bits())
 }
