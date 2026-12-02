@@ -7,7 +7,7 @@
 //! Each deep case runs on a thread with an 8 MB stack (a main thread's), so the result does not
 //! depend on the test harness's own thread size. Runs in `cargo test -p rustkit-css`.
 
-use rustkit_css::{Length, media_query_list_matches, parse_color, parse_length};
+use rustkit_css::{Length, media_query_list_matches, media_query_list_serialize, parse_color, parse_length};
 
 fn on_main_sized_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
     std::thread::Builder::new().stack_size(8 << 20).spawn(f).unwrap().join().unwrap()
@@ -88,4 +88,51 @@ fn nested_media_conditions_at_a_sane_depth_match_as_in_chrome() {
     assert!(!at(nest("not (", "(min-width: 1px)", ")", 1)));
     assert!(at(nest("not (", "(min-width: 1px)", ")", 10)));
     assert!(at(nest("(", "(min-width: 1px)", ")", 10)));
+}
+
+fn channel_calc(parens: usize) -> String {
+    format!("rgb(calc({}255{}), 0, 0)", "(".repeat(parens), ")".repeat(parens))
+}
+
+#[test]
+fn deeply_nested_channel_math_gets_an_answer() {
+    let deep = channel_calc(100_000);
+    assert_eq!(on_main_sized_stack(move || parse_color(&deep)), None);
+}
+
+#[test]
+fn channel_math_nesting_stops_where_chrome_stops() {
+    // Chrome 148: rgb(calc(<99 parentheses>255...), 0, 0) is rgb(255, 0, 0); 100 parentheses
+    // inside the calc( (101 levels from it) are invalid.
+    let at = |n: usize| on_main_sized_stack(move || parse_color(&channel_calc(n)).map(|c| (c.r, c.g, c.b)));
+    assert_eq!(at(99), Some((255, 0, 0)));
+    assert_eq!(at(100), None);
+}
+
+#[test]
+fn a_not_must_be_followed_by_a_condition_in_parentheses_as_in_chrome() {
+    // Chrome 148, at width 800: `not` before a condition needs the condition in parentheses; a
+    // query-level `not` needs a media type after it. So `not not (...)` is `not all` (false) and
+    // `not (not (...))` is valid (true).
+    let cases = [
+        ("not (min-width: 1px)", false, "not (min-width: 1px)"),
+        ("not not (min-width: 1px)", false, "not all"),
+        ("not not not (min-width: 1px)", false, "not all"),
+        ("not (not (min-width: 1px))", true, "not (not (min-width: 1px))"),
+    ];
+    for (query, matches, serialized) in cases {
+        assert_eq!(media_query_list_matches(query, 800.0, 600.0), matches, "{query}");
+        assert_eq!(media_query_list_serialize(query), serialized, "{query}");
+    }
+}
+
+#[test]
+fn a_long_chain_of_not_gets_an_answer() {
+    // Chrome 148: `not not ... (min-width: 1px)` is `not all`.
+    let chain = format!("{}(min-width: 1px)", "not ".repeat(100_000));
+    let (matched, serialized) = on_main_sized_stack(move || {
+        (media_query_list_matches(&chain, 800.0, 600.0), media_query_list_serialize(&chain))
+    });
+    assert!(!matched);
+    assert_eq!(serialized, "not all");
 }
