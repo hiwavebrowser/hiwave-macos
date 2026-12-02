@@ -554,6 +554,8 @@ mod ch_font_size_tests;
 #[cfg(all(test, feature = "headless"))]
 mod svg_shape_visual_rect_tests;
 #[cfg(all(test, feature = "headless"))]
+mod sync_xhr_tests;
+#[cfg(all(test, feature = "headless"))]
 mod inline_mid_line_tests;
 #[cfg(all(test, feature = "headless"))]
 mod logical_size_tests;
@@ -872,6 +874,8 @@ mod css_transitions_individual_transforms_tests;
 mod css_transitions_sizes_tests;
 #[cfg(all(test, feature = "headless"))]
 mod css_transitions_visibility_tests;
+#[cfg(test)]
+mod css_var_depth_tests;
 #[cfg(all(test, feature = "headless"))]
 mod css_transitions_property_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1050,6 +1054,8 @@ mod document_title_tests;
 mod template_in_head_tests;
 #[cfg(all(test, feature = "headless"))]
 mod timer_beacon_wait_tests;
+#[cfg(test)]
+mod track_size_nesting_tests;
 #[cfg(all(test, feature = "headless"))]
 mod dispatch_event_argument_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -3285,6 +3291,8 @@ fn with_script_js<R>(bindings: &DomBindings, body: impl FnOnce() -> R) -> (R, bo
         js.exec_started_us.set(rustkit_js::mono_us());
     });
     let started = std::time::Instant::now();
+    // SYNC-XHR: a synchronous request's network wait inside this execution is not script time.
+    let outside_before = rustkit_js::outside_script_us();
     let units_before = rustkit_js::work_units();
     let elements_before = forced_layout_elements();
     // A spent budget stops JavaScript; it never takes the watchdog away.
@@ -3319,7 +3327,8 @@ fn with_script_js<R>(bindings: &DomBindings, body: impl FnOnce() -> R) -> (R, bo
     };
     let result = body();
     let stopped = armed.finish();
-    let elapsed_us = started.elapsed().as_micros() as u64;
+    let elapsed_us = (started.elapsed().as_micros() as u64)
+        .saturating_sub(rustkit_js::outside_script_us().wrapping_sub(outside_before));
     if stopped {
         wgate::script_stopped();
     }
@@ -11365,6 +11374,16 @@ impl Engine {
                 bindings
                     .enable_net_bridge()
                     .map_err(|e| EngineError::JsError(e.to_string()))?;
+                // SYNC-XHR: synchronous requests (this page's and its frames', which share its
+                // runtime) go through the same policy, loader and Inspector, answered while the
+                // page's script waits.
+                if let Some(policy) = script_policy.clone() {
+                    let loader = self.loader.clone();
+                    let inspector = inspector.clone();
+                    bindings.set_sync_net_handler(Some(std::rc::Rc::new(move |request| {
+                        script_net::execute_sync(policy.clone(), loader.clone(), request, inspector.clone())
+                    })));
+                }
             }
 
             let view = self
@@ -25039,7 +25058,16 @@ impl SelectorMatcher {
         let NodeType::Element { tag_name, attributes, .. } = &node.node_type else {
             return Some(false);
         };
-        let tag = tag_name.to_lowercase();
+        // The name lowercased; borrowed when it is lowercase already (an HTML document's always
+        // are), so a query does not copy every element's name (ALLOC-SOURCES).
+        let tag: std::borrow::Cow<'_, str> =
+            if tag_name.chars().all(|c| c.to_lowercase().eq(std::iter::once(c))) {
+                std::borrow::Cow::Borrowed(tag_name.as_str())
+            } else {
+                #[cfg(test)]
+                QUERY_TAG_COPIES.with(|n| n.set(n.get() + 1));
+                std::borrow::Cow::Owned(tag_name.to_lowercase())
+            };
         // `:checked` reads the attribute map; a control whose checkedness
         // has left its attribute is matched with the attribute as it would
         // be (the cascade does the same, `Engine::live_attributes`).
@@ -31977,6 +32005,12 @@ fn parse_track_size(value: &str) -> Option<rustkit_css::TrackSize> {
             if let Some(comma) = content.find(',') {
                 let min_str = content[..comma].trim();
                 let max_str = content[comma + 1..].trim();
+                // `minmax()` takes breadths (CSS Grid 1 §7.2.1): another `minmax()` or a
+                // `fit-content()` inside it does not parse (Chrome 148 alike).
+                let track_fn = |s: &str| s.starts_with("minmax(") || s.starts_with("fit-content(");
+                if track_fn(min_str) || track_fn(max_str) {
+                    return None;
+                }
                 if let (Some(min), Some(max)) =
                     (parse_track_size(min_str), parse_track_size(max_str))
                 {
@@ -43230,6 +43264,9 @@ thread_local! {
     /// How many times a script query built an element's ancestor and
     /// sibling context (see `SelectorMatcher::node_matches`).
     static QUERY_CONTEXT_BUILDS: Cell<u64> = const { Cell::new(0) };
+    /// How many times a script query copied an element's tag name to lowercase it
+    /// (`SelectorMatcher::node_matches`; ALLOC-SOURCES).
+    static QUERY_TAG_COPIES: Cell<u64> = const { Cell::new(0) };
     /// How many rule-index candidates were tried against an element on this
     /// thread (the cascade's and the `::before`/`::after` lists').
     static CANDIDATE_VISITS: Cell<u64> = const { Cell::new(0) };
@@ -54344,6 +54381,11 @@ impl VarSource for MaskedVars<'_> {
     }
 }
 
+/// How deep `var()` substitution may go: fallbacks inside fallbacks and variables whose values
+/// refer to other variables, together. Chrome 148 resolves a fallback chain 10000 deep and a chain
+/// of 5000 custom properties; past roughly that it stops answering in any useful time.
+const VAR_MAX_NESTING: usize = 10_000;
+
 /// Left-to-right `var()` substitution. The text a substitution produces is
 /// already fully resolved, so it is appended and never re-scanned; `stack`
 /// holds the variables being resolved (cycle detection). Every byte written
@@ -54354,8 +54396,12 @@ impl VarSource for MaskedVars<'_> {
 /// over the ones it inherited). `cycle` is set when a reference was refused
 /// because its variable was already on the stack. `invalid` is set when a
 /// reference to an unset (or itself invalid) variable had no fallback.
-fn substitute_css_vars<'a>(
-    value: &str,
+///
+/// The nesting (a variable's value, a fallback) is walked with a stack of frames, not by recursion:
+/// a page nests as deep as it likes. Past [`VAR_MAX_NESTING`] levels a reference is invalid at
+/// computed-value time, as an unset one with no fallback is.
+fn substitute_css_vars<'a: 'v, 'v>(
+    value: &'v str,
     layers: &[&'a dyn VarSource],
     stack: &mut Vec<&'a str>,
     budget: &mut usize,
@@ -54381,71 +54427,170 @@ fn substitute_css_vars<'a>(
         let word = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '%' | '#');
         matches!((before, after), (Some(b), Some(a)) if word(b) && word(a))
     }
-    let mut out = String::with_capacity(value.len().min(*budget));
-    let mut rest = value;
-    while let Some(start) = rest.find("var(") {
-        if *budget == 0 {
-            return out;
+    /// What a frame's text is, once it is done.
+    enum Role<'v> {
+        /// The value asked for.
+        Top,
+        /// A variable's own value (the variable is on `stack` meanwhile): if it is invalid, the
+        /// reference takes `fallback`.
+        Value { fallback: Option<&'v str> },
+        /// A reference's fallback: its invalid flag is the referring text's.
+        Fallback,
+    }
+    /// One text being substituted: what is left of it, what it has produced, whether it is
+    /// invalid (a reference in it with no value and no fallback), and what it is for.
+    struct Frame<'v> {
+        rest: &'v str,
+        out: String,
+        invalid: bool,
+        role: Role<'v>,
+        /// The text this one is part of (the value, or a variable's own value), in `sources`.
+        source: usize,
+    }
+    /// A text references are read from, with the close of each of its parentheses found once
+    /// (`u32::MAX`: none), so a reference nested deep is not rescanned at every level: the work is
+    /// linear in the text, not in its length times its depth. Every text a frame reads is a whole
+    /// source or a balanced part of one (a reference's fallback), where this table and a fresh
+    /// `matching_close_paren` agree.
+    struct Source<'v> {
+        text: &'v str,
+        close: Vec<u32>,
+    }
+    fn source<'v>(sources: &mut Vec<Source<'v>>, text: &'v str) -> usize {
+        if let Some(i) = sources.iter().position(|s| std::ptr::eq(s.text, text)) {
+            return i;
         }
-        push(&mut out, &rest[..start], budget);
+        let mut close = vec![u32::MAX; text.len()];
+        let mut open = Vec::new();
+        for (i, b) in text.bytes().enumerate() {
+            match b {
+                b'(' => open.push(i),
+                b')' => {
+                    if let Some(at) = open.pop() {
+                        close[at] = i as u32;
+                    }
+                }
+                _ => {}
+            }
+        }
+        sources.push(Source { text, close });
+        sources.len() - 1
+    }
+    fn frame<'v>(text: &'v str, role: Role<'v>, source: usize) -> Frame<'v> {
+        Frame { rest: text, out: String::new(), invalid: false, role, source }
+    }
+    /// Append a substituted value to the text that referred to it. Substitution is token-level
+    /// (CSS Variables 1 §3): a substituted value never fuses with the text beside it. Tailwind v4
+    /// writes `translate:var(--tw-translate-x)var(--tw-translate-y)`; spliced as text, `0` and
+    /// `-200%` became the single invalid `0-200%`. Its bytes were charged where they were made.
+    fn splice(parent: &mut Frame<'_>, piece: &str) {
+        if piece.is_empty() {
+            return;
+        }
+        if fuses(parent.out.chars().next_back(), piece.chars().next()) {
+            parent.out.push(' ');
+        }
+        parent.out.push_str(piece);
+        if fuses(piece.chars().next_back(), parent.rest.chars().next()) {
+            parent.out.push(' ');
+        }
+    }
+    /// Start a reference's fallback, or, with none, make the referring text invalid (CSS
+    /// Variables 1 §3). A custom property must honour that: the "space toggle"
+    /// `--on: var(--unset) red` is how sites switch themes, and substituting "" turned lyft's
+    /// dark theme on.
+    fn fall_back<'v>(frames: &mut Vec<Frame<'v>>, fallback: Option<&'v str>) {
+        let parent = frames.last_mut().expect("a referring frame");
+        match fallback {
+            Some(f) => {
+                let source = parent.source;
+                frames.push(nested(frames.len(), f, Role::Fallback, source));
+            }
+            None => parent.invalid = true,
+        }
+    }
+    /// A frame one level deeper; past VAR_MAX_NESTING one that is already done and invalid.
+    fn nested<'v>(depth: usize, text: &'v str, role: Role<'v>, source: usize) -> Frame<'v> {
+        if depth >= VAR_MAX_NESTING {
+            Frame { rest: "", out: String::new(), invalid: true, role, source }
+        } else {
+            frame(text, role, source)
+        }
+    }
+
+    let mut sources: Vec<Source<'v>> = Vec::new();
+    let top_source = source(&mut sources, value);
+    let mut frames = vec![frame(value, Role::Top, top_source)];
+    frames[0].out.reserve(value.len().min(*budget));
+    loop {
+        let top = frames.last_mut().expect("the value's own frame");
+        // The next reference in this text, unless the budget is spent at it or there is none.
+        let reference = top.rest.find("var(").filter(|_| *budget != 0);
+        let at_reference = top.rest.find("var(").is_some();
+        let Some(start) = reference else {
+            // Done: the rest of the text (none when the budget ran out at a reference).
+            if !at_reference {
+                let rest = top.rest;
+                push(&mut top.out, rest, budget);
+            }
+            let done = frames.pop().expect("the frame just read");
+            match done.role {
+                Role::Top => {
+                    if done.invalid {
+                        *invalid = true;
+                    }
+                    return done.out;
+                }
+                Role::Value { fallback } => {
+                    stack.pop();
+                    if done.invalid {
+                        // A variable whose own value is invalid counts as unset.
+                        fall_back(&mut frames, fallback);
+                    } else {
+                        splice(frames.last_mut().expect("the referring frame"), &done.out);
+                    }
+                }
+                Role::Fallback => {
+                    let parent = frames.last_mut().expect("the referring frame");
+                    parent.invalid |= done.invalid;
+                    splice(parent, &done.out);
+                }
+            }
+            continue;
+        };
+        let rest = top.rest;
+        push(&mut top.out, &rest[..start], budget);
         let after = &rest[start + 4..];
-        let Some(end) = matching_close_paren(after) else {
+        // The `(` of this `var(`, where its source's table has it.
+        let src = &sources[top.source];
+        let open = after.as_ptr() as usize - src.text.as_ptr() as usize - 1;
+        let close = src.close[open];
+        let end = (close != u32::MAX).then(|| close as usize - open - 1);
+        let Some(end) = end else {
             // Malformed var(): keep the remainder verbatim, as before.
-            push(&mut out, &rest[start..], budget);
-            return out;
+            push(&mut top.out, &rest[start..], budget);
+            top.rest = "";
+            continue;
         };
         let content = &after[..end];
         let (name, fallback) = match content.find(',') {
             Some(i) => (content[..i].trim(), Some(content[i + 1..].trim())),
             None => (content.trim(), None),
         };
-        let found = layers.iter().find_map(|l| l.var(name));
-        let resolved = match found {
+        top.rest = &after[end + 1..];
+        match layers.iter().find_map(|l| l.var(name)) {
             Some((key, raw)) if !stack.contains(&key) => {
                 stack.push(key);
-                let mut raw_invalid = false;
-                let r = substitute_css_vars(raw, layers, stack, budget, cycle, &mut raw_invalid);
-                stack.pop();
-                // A variable whose own value is invalid counts as unset.
-                (!raw_invalid).then_some(r)
+                let raw_source = source(&mut sources, raw);
+                frames.push(nested(frames.len(), raw, Role::Value { fallback }, raw_source));
             }
             Some(_) => {
                 *cycle = true;
-                None
+                fall_back(&mut frames, fallback);
             }
-            None => None,
-        };
-        // Unset, invalid or part of a cycle: the fallback applies. With no
-        // fallback the value is invalid at computed-value time (CSS
-        // Variables 1 §3). A custom property must honour that: the "space
-        // toggle" `--on: var(--unset) red` is how sites switch themes, and
-        // substituting "" turned lyft's dark theme on.
-        let piece = match (resolved, fallback) {
-            (Some(r), _) => r,
-            (None, Some(f)) => substitute_css_vars(f, layers, stack, budget, cycle, invalid),
-            (None, None) => {
-                *invalid = true;
-                String::new()
-            }
-        };
-        // Substitution is token-level (CSS Variables 1 §3): a substituted
-        // value never fuses with the text beside it. Tailwind v4 writes
-        // `translate:var(--tw-translate-x)var(--tw-translate-y)`; spliced as
-        // text, `0` and `-200%` became the single invalid `0-200%`.
-        rest = &after[end + 1..];
-        if !piece.is_empty() {
-            if fuses(out.chars().next_back(), piece.chars().next()) {
-                out.push(' ');
-            }
-            // The nested call already charged its bytes; appending is free.
-            out.push_str(&piece);
-            if fuses(piece.chars().next_back(), rest.chars().next()) {
-                out.push(' ');
-            }
+            None => fall_back(&mut frames, fallback),
         }
     }
-    push(&mut out, rest, budget);
-    out
 }
 
 // ── url() in an external stylesheet resolves against THAT SHEET's URL
@@ -55713,6 +55858,26 @@ mod script_selector_tests {
             QUERY_CONTEXT_BUILDS.with(|n| n.set(0));
             assert_eq!(js(&format!("document.querySelectorAll({selector:?}).length")), want, "{selector}");
             assert!(QUERY_CONTEXT_BUILDS.with(|n| n.get()) > 0, "{selector} reads the tree");
+        }
+    }
+
+    /// ALLOC-SOURCES: a query visits every element, and copied each one's tag name to lowercase
+    /// it, though an HTML document's names are lowercase already (the Mac's TodoMVC-jQuery profile:
+    /// 22 ms of `to_lowercase` under `node_matches`). Over a lowercase document, no copy; the
+    /// answers are the same.
+    #[test]
+    fn a_query_over_lowercase_tags_copies_no_tag_name() {
+        let mut html = String::from("<html><body>");
+        for i in 0..60 {
+            html.push_str(&format!("<div class='card c{}'><p>t</p></div>", i % 3));
+        }
+        html.push_str("</body></html>");
+        let (mut engine, view) = loaded(&html);
+        let mut js = |s: &str| eval(&mut engine, view, s);
+        for (selector, want) in [("div", "60"), (".card", "60"), ("div p", "60"), ("p:first-child", "60")] {
+            QUERY_TAG_COPIES.with(|n| n.set(0));
+            assert_eq!(js(&format!("document.querySelectorAll({selector:?}).length")), want, "{selector}");
+            assert_eq!(QUERY_TAG_COPIES.with(|n| n.get()), 0, "{selector}: no tag name copied");
         }
     }
 

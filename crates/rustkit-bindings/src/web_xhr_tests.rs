@@ -192,7 +192,10 @@ fn the_state_rules_throw_the_right_errors() {
     assert_eq!(name("var x = new XMLHttpRequest(); x.send();"), "InvalidStateError");
     assert_eq!(name("var x = new XMLHttpRequest(); x.open('GET', '/'); x.send(); x.send();"), "InvalidStateError");
     assert_eq!(name("var x = new XMLHttpRequest(); x.open('GET', '/'); x.send(); x.setRequestHeader('A', 'b');"), "InvalidStateError");
-    assert_eq!(name("var x = new XMLHttpRequest(); x.open('GET', '/', false);"), "NotSupportedError");
+    // SYNC-XHR: a synchronous open is allowed; with a timeout or a response type set it is not.
+    assert_eq!(name("var x = new XMLHttpRequest(); x.open('GET', '/', false);"), "no error");
+    assert_eq!(name("var x = new XMLHttpRequest(); x.timeout = 5; x.open('GET', '/', false);"), "InvalidAccessError");
+    assert_eq!(name("var x = new XMLHttpRequest(); x.responseType = 'json'; x.open('GET', '/', false);"), "InvalidAccessError");
     assert_eq!(name("var x = new XMLHttpRequest(); x.open('TRACE', '/');"), "SecurityError");
     assert_eq!(name("var x = new XMLHttpRequest(); x.open('B A D', '/');"), "SyntaxError");
     assert_eq!(name("var x = new XMLHttpRequest(); x.open('GET', 'http://');"), "SyntaxError");
