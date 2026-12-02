@@ -324,6 +324,20 @@ class Batch150Nits(unittest.TestCase):
             self.assertIn("linux", table.splitlines()[0])
 
 
+class T262Progressions(unittest.TestCase):
+    def test_a_progressions_file_names_tests_with_or_without_a_mode(self):
+        sys.path.insert(0, str(GATE))
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("t262_for_test", GATE / "t262.py")
+        src = (GATE / "t262.py").read_text()
+        ns = {}
+        exec(src[src.index("def progressions"):src.index("def cmp")], {"pathlib": __import__("pathlib")}, ns)
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "p.txt"
+            f.write_text("# comment\ntest/a.js\ntest/b.js [strict]  # note\n\n")
+            self.assertEqual(ns["progressions"](str(f)), {("test/a.js", "*"), ("test/b.js", "strict")})
+        self.assertEqual(ns["progressions"](""), set())
+
 class MachineSettings(unittest.TestCase):
     def test_machine_toml_sets_cargo_jobs_and_a_path_suffix(self):
         with tempfile.TemporaryDirectory() as d:
