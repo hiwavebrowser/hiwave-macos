@@ -2419,7 +2419,13 @@ const MAX_COLOR_LEN: usize = 512;
 
 /// Parse SVG color.
 fn parse_svg_color(s: &str) -> Option<Color> {
-    let s = s.trim().to_lowercase();
+    // A colour is a short string; a longer one is not one (and is not
+    // copied to find that out).
+    let s = s.trim();
+    if s.len() > MAX_COLOR_LEN {
+        return None;
+    }
+    let s = s.to_lowercase();
 
     // Hex colors
     if let Some(hex) = s.strip_prefix('#') {
@@ -2475,9 +2481,7 @@ fn parse_svg_color(s: &str) -> Option<Color> {
         // Everything else CSS Color 4 has (hsl(), hwb(), the rest of the
         // named colours, ...): an SVG paint is a CSS <color>. Suits' stops
         // are all hsl() and painted black (SVG-GRADIENT-SHADED).
-        // `currentcolor` stays None here: the paint resolves it. A colour is
-        // a short string; a longer one is not handed on.
-        _ if s.len() > MAX_COLOR_LEN => None,
+        // `currentcolor` stays None here: the paint resolves it.
         _ => rustkit_css::parse_color(&s),
     }
 }
