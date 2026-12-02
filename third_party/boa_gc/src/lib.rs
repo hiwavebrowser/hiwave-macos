@@ -204,16 +204,84 @@ impl Allocator {
         if gc.runtime.bytes_allocated > gc.config.threshold {
             Collector::collect(gc);
 
-            // Post collection check
-            // If the allocated bytes are still above the threshold, increase the threshold.
-            if gc.runtime.bytes_allocated
-                > gc.config.threshold / 100 * gc.config.used_space_percentage
-            {
-                gc.config.threshold =
-                    gc.runtime.bytes_allocated / gc.config.used_space_percentage * 100;
+            // HIWAVE PATCH (gc-threshold-policy): after every collection the threshold is
+            // max(floor, live x k): by default k = 1.5, floor 64 MiB (`ThresholdPolicy`). Upstream
+            // (kept as `HIWAVE_GC_POLICY=upstream`) only raised it, to live / 0.7, when a
+            // collection left more than 70% of it live, so a heap of mostly garbage kept the
+            // 1 MiB start and collected over and over (GC-THRESHOLD, see PATCHES.md).
+            match threshold_policy() {
+                ThresholdPolicy::Upstream => {
+                    // Post collection check
+                    // If the allocated bytes are still above the threshold, increase the threshold.
+                    if gc.runtime.bytes_allocated
+                        > gc.config.threshold / 100 * gc.config.used_space_percentage
+                    {
+                        gc.config.threshold =
+                            gc.runtime.bytes_allocated / gc.config.used_space_percentage * 100;
+                    }
+                }
+                ThresholdPolicy::Scaled { k, floor } => {
+                    gc.config.threshold = scaled_threshold(gc.runtime.bytes_allocated, k, floor);
+                }
             }
         }
     }
+}
+
+/// HIWAVE PATCH (gc-threshold-policy): how the threshold is set after a collection.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ThresholdPolicy {
+    /// Upstream's: raise it to live / 0.7 when a collection leaves more than 70% of it live.
+    Upstream,
+    /// max(floor, live x k), recomputed after every collection (it may go down).
+    Scaled { k: f64, floor: usize },
+}
+
+/// HIWAVE PATCH (gc-threshold-policy): the default: k = 1.5, floor 64 MiB. Chosen on Speedometer
+/// 3.1 (legion5, 2026-12-01) as the modest setting: +5% score for +9% longest pause, the same
+/// count of pauses over 200 ms, +1% peak RSS. Higher k is faster and pauses longer.
+const DEFAULT_POLICY: ThresholdPolicy = ThresholdPolicy::Scaled { k: 1.5, floor: 64 << 20 };
+
+/// HIWAVE PATCH (gc-threshold-policy): the policy, read once per process.
+/// `HIWAVE_GC_POLICY=upstream` restores upstream's; `HIWAVE_GC_POLICY=<k>,<floor MiB>` sets
+/// another scaled one (for measurement); anything else, or unset, is the default.
+fn threshold_policy() -> ThresholdPolicy {
+    static POLICY: std::sync::OnceLock<ThresholdPolicy> = std::sync::OnceLock::new();
+    *POLICY.get_or_init(|| parse_policy(std::env::var("HIWAVE_GC_POLICY").ok().as_deref()))
+}
+
+/// HIWAVE PATCH (gc-threshold-policy): `HIWAVE_GC_POLICY`'s value as a policy.
+fn parse_policy(value: Option<&str>) -> ThresholdPolicy {
+    match value.map(str::trim) {
+        Some("upstream") => ThresholdPolicy::Upstream,
+        Some(v) => v
+            .split_once(',')
+            .and_then(|(k, floor)| {
+                let k: f64 = k.trim().parse().ok()?;
+                // MiB to bytes, refused (so the default is used) if it would overflow.
+                let floor: usize = floor.trim().parse::<usize>().ok()?.checked_mul(1 << 20)?;
+                (k >= 1.0 && k.is_finite()).then_some(ThresholdPolicy::Scaled { k, floor })
+            })
+            .unwrap_or(DEFAULT_POLICY),
+        None => DEFAULT_POLICY,
+    }
+}
+
+/// HIWAVE PATCH (gc-threshold-policy): for tests and measurement: the threshold `policy` (a
+/// `HIWAVE_GC_POLICY` value, `None` for unset) sets after a collection that leaves `live` bytes;
+/// `None` for upstream's policy, which depends on the previous threshold.
+#[doc(hidden)]
+#[must_use]
+pub fn threshold_for(policy: Option<&str>, live: usize) -> Option<usize> {
+    match parse_policy(policy) {
+        ThresholdPolicy::Upstream => None,
+        ThresholdPolicy::Scaled { k, floor } => Some(scaled_threshold(live, k, floor)),
+    }
+}
+
+/// HIWAVE PATCH (gc-threshold-policy): max(floor, live x k).
+fn scaled_threshold(live: usize, k: f64, floor: usize) -> usize {
+    ((live as f64 * k) as usize).max(floor)
 }
 
 struct Unreachables {
@@ -549,6 +617,16 @@ impl Collector {
             let _unmarked_node = unsafe { Box::from_raw(node.as_ptr()) };
         }
     }
+}
+
+/// HIWAVE PATCH (gc-threshold-policy): this thread's bytes in live `GcBox`es and its current
+/// collection threshold (a collection runs when an allocation finds the first above the second).
+#[must_use]
+pub fn heap_threshold() -> (usize, usize) {
+    BOA_GC.with(|gc| {
+        let gc = gc.borrow();
+        (gc.runtime.bytes_allocated, gc.config.threshold)
+    })
 }
 
 /// Forcefully runs a garbage collection of all inaccessible nodes.

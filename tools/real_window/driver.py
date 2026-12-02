@@ -113,6 +113,14 @@ MAGENTA, CYAN = (255, 0, 255), (0, 255, 255)
 
 # ── fixture server ──────────────────────────────────────────────────────────
 
+def lsappinfo_pid(text):
+    """The pid from `lsappinfo info -only pid <ASN>`: macOS 26 prints `"pid"=2429`, macOS 27 prints a record with
+    `pid = 2429`. The old `=(\\d+)` read None on 27, so every real-window run stopped with "not frontmost
+    (frontmost None)" (batch 159, Aftermath)."""
+    m = re.search(r'\bpid"?\s*=\s*(\d+)', text or "")
+    return int(m.group(1)) if m else None
+
+
 class HidUnsafe(Exception):
     """The seat is not safe to drive: the app is not frontmost, or a person is using it."""
 
@@ -465,10 +473,27 @@ def resize_relayouts(log, t0):
     return got
 
 
+def open_srgb(png_path):
+    """A screen capture as sRGB pixels. `screencapture` tags the PNG with the display's ICC profile; reading it with
+    a bare `.convert("RGB")` keeps display-space values, so on a display whose profile is not sRGB (Aftermath's,
+    before 2026-12-01) every exact-colour check counted zero. Convert through the embedded profile when there is one."""
+    import io
+    from PIL import Image, ImageCms
+    img = Image.open(png_path)
+    icc = img.info.get("icc_profile")
+    if icc:
+        try:
+            src = ImageCms.ImageCmsProfile(io.BytesIO(icc))
+            return ImageCms.profileToProfile(img.convert("RGB"), src, ImageCms.createProfile("sRGB"), outputMode="RGB")
+        except (ImageCms.PyCMSError, OSError, ValueError):
+            pass
+    return img.convert("RGB")
+
+
 def count_colours(png_path, colours, tolerance=48):
     """How many pixels of the frame are within `tolerance` of each colour."""
     from PIL import Image
-    img = Image.open(png_path).convert("RGB")
+    img = open_srgb(png_path)
     counts = {c: 0 for c in colours}
     for (n, rgb) in img.getcolors(maxcolors=img.width * img.height):
         for c in colours:
@@ -528,13 +553,12 @@ class Driver:
     def frontmost_pid():
         r = subprocess.run(["lsappinfo", "info", "-only", "pid", subprocess.run(
             ["lsappinfo", "front"], capture_output=True, text=True).stdout.strip()], capture_output=True, text=True)
-        m = re.search(r"=(\d+)", r.stdout)
-        return int(m.group(1)) if m else None
+        return lsappinfo_pid(r.stdout)
 
     @staticmethod
     def hid_idle_seconds():
         r = subprocess.run(["ioreg", "-c", "IOHIDSystem"], capture_output=True, text=True)
-        m = re.search(r'"HIDIdleTime" = (\d+)', r.stdout)
+        m = re.search(r'"HIDIdleTime"\s*=\s*(\d+)', r.stdout)   # spaces optional, as for lsappinfo below
         return int(m.group(1)) / 1e9 if m else 0.0
 
     def hid_guard(self, argv):
@@ -927,7 +951,7 @@ class Driver:
             path = self.out / ("%s.%s.png" % (c, name))
             code, w = self.hw("window", pid)
             subprocess.run(["/usr/sbin/screencapture", "-x", "-o", "-l", str(w.get("id", 0)), str(path)])
-            img = Image.open(path).convert("RGB")
+            img = open_srgb(path)
             sx = img.width / float(w["w"])
             # The toolbar row: window y 80..124 (32 px title bar), right of the sidebar.
             band = img.crop((int(230 * sx), int(80 * sx), img.width - int(10 * sx), int(124 * sx)))
@@ -1548,7 +1572,7 @@ class Driver:
             code, win = self.hw("window", self.app.proc.pid)
             subprocess.run(["/usr/sbin/screencapture", "-x", "-o", "-l", str(win.get("id", 0)), str(path)])
             from PIL import Image
-            img = Image.open(path).convert("RGB")
+            img = open_srgb(path)
             # The window's own title bar is 32 px; the tab strip and toolbar
             # are the next ~100 px, right of the 220 px sidebar.
             band = img.crop((230, 36, img.width - 10, 128))
@@ -1869,7 +1893,7 @@ class Driver:
         if not path.is_file():
             return None
         from PIL import Image
-        img = Image.open(path).convert("RGB")
+        img = open_srgb(path)
         return img, img.width / float(win["w"]), win
 
     @staticmethod
@@ -2805,7 +2829,7 @@ class Driver:
             subprocess.run(["/usr/sbin/screencapture", "-x", "-o", "-l", str(sw["id"]), str(path)], capture_output=True)
             if path.is_file():
                 from PIL import Image
-                img = Image.open(path).convert("RGB")
+                img = open_srgb(path)
                 colours = len(img.getcolors(maxcolors=img.width * img.height + 1) or [])
                 self.expect(c, "the settings window is not blank", colours > 50, "%d colours" % colours)
         return {"pid": pid, "shown": shown, "at": at, "page_h": shown["size"][1]}
