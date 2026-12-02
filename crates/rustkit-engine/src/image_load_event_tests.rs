@@ -576,6 +576,37 @@ fn the_detached_list_is_pruned_after_a_give_up() {
 /// same E54b rule as one in the document, so `new Image()` with a `srcset` at DPR 2 fetches the 2x
 /// candidate and never the 1x (detached_img_elements goes through pick_image_source with the
 /// view's Env, not the old first-candidate pick).
+/// HTML 4.8.4.3.5 (update the image data): a `src` that is empty or only spaces names no image,
+/// so the element hears `error`, whether the parser set it or script did, in the document or out,
+/// and also after an earlier image loaded. An `<img>` with no `src` hears nothing.
+/// Chrome for Testing 148.0.7778.216 (probe `_bin/mm/shadowimg/empty.html`):
+/// `after.error|after.load|attached.error|new.error:false:true:true:0|parsed.error|spaces.error`,
+/// `parsed.complete=true`.
+#[test]
+fn an_empty_src_hears_error() {
+    let mut page = load(
+        "<img id=parsed src=''><img id=spaces src='  '><img id=nosrc>\
+         <script>watch($('parsed'),'parsed');watch($('spaces'),'spaces');watch($('nosrc'),'nosrc');</script>",
+        vec![a("/a.png")],
+        Mode::App,
+        5_000,
+    );
+    page.run(
+        "(function(){var p=watch(new Image(),'new');p.src='';})();\
+         (function(){var p=watch(document.createElement('img'),'attached');document.body.appendChild(p);p.src='';})();\
+         (function(){var p=new Image();p.addEventListener('error',function(){ev('after.error',p)});\
+         p.addEventListener('load',function(){ev('after.load');p.src=''});p.src='/a.png';})();0",
+    );
+    page.settle();
+    let log = page.log();
+    for heard in ["parsed.error{true,0,0,}", "spaces.error{true,0,0,}", "new.error{true,0,0,}", "attached.error{true,0,0,}", "after.load", "after.error{true,0,0,}"] {
+        assert!(log.contains(heard), "no {heard}: {log}");
+    }
+    assert!(!log.contains("nosrc"), "{log}");
+    assert!(!log.contains(".load{"), "{log}");
+    assert_eq!(page.run("String([$('parsed').complete, $('nosrc').complete])"), "true,true");
+}
+
 #[test]
 fn a_detached_image_picks_its_srcset_candidate_for_the_dpr() {
     let config = EngineConfig { device_pixel_ratio: 2.0, subresource_budget_ms: 5_000, ..EngineConfig::default() };
