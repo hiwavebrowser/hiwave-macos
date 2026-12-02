@@ -97,8 +97,7 @@ def make_step(st: dict, b, config_arg: str):
             c.log("RED %s; GATE STOP (resume: gate.py run %s %s)" % (name, config_arg, "--lanes" if c.lane else "--from " + name))
             c.save(st)
             return False
-        st["done"].append(name)
-        c.save(st)
+        c.mark_done(st, name)
         c.log("DONE %s" % name)
         return True
     return step

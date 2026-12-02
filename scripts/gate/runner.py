@@ -166,6 +166,14 @@ class Ctx:
         with self._io:
             self.state_path.write_text(json.dumps(st, indent=1))
 
+    def mark_done(self, st: dict, stage: str):
+        """Record a green stage in the run state and save it. Lanes call this from their threads at the same time;
+        the append is under the same lock as the log and the state file, so every save writes a whole list
+        (a bare list.append is atomic on CPython anyway, but the lock does not lean on that)."""
+        with self._io:
+            st["done"].append(stage)
+        self.save(st)
+
     @property
     def load_max(self) -> float:
         """The batch config's load_max, else the machine's (machine.toml), else 6."""
@@ -236,21 +244,24 @@ class Ctx:
                     rc = subprocess.run(cmd, cwd=str(cwd or self.wt), env=full,
                                         stdout=f, stderr=subprocess.STDOUT).returncode
                 else:
-                    rc = self._run_cancellable(cmd, str(cwd or self.wt), full, f)
+                    rc, stopped = self._run_cancellable(cmd, str(cwd or self.wt), full, f)
         self.log("END %s rc=%d wall=%ds load %.2f" % (name, rc, time.time() - t0, load1()))
-        if rc and self.cancel is not None and self.cancel.is_set():
+        # Cut, not red, only when this command was stopped for another lane's red. A command that ended on its own
+        # with a non-zero code is this stage's red, even when another lane went red in the same instant.
+        if rc and self.cancel is not None and stopped:
             raise Cancelled("%s stopped: another lane went red" % name)
         return rc
 
-    def _run_cancellable(self, cmd, cwd, env, out) -> int:
+    def _run_cancellable(self, cmd, cwd, env, out) -> tuple[int, bool]:
         """A lane's command, in its own session. When another lane goes red, every process group under it gets
         SIGTERM, then SIGKILL after 15 s: the command, and what it started (the wall-clock limiter runs the real
-        command in a group of its own, so the command's group alone would leave the work running)."""
+        command in a group of its own, so the command's group alone would leave the work running).
+        Returns (exit code, whether this call stopped the command)."""
         p = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
         groups, killed_at, hard = set(), None, False
         while True:
             try:
-                return p.wait(timeout=0.5)
+                return p.wait(timeout=0.5), killed_at is not None
             except subprocess.TimeoutExpired:
                 pass
             if not self.cancel.is_set():

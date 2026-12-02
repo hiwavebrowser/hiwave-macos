@@ -296,6 +296,53 @@ class Run(unittest.TestCase):
             with self.assertRaises(runner.Cancelled):
                 lane.sh("t2", ["true"], wait=False)                         # after another lane's red nothing starts
 
+    def test_a_command_that_ends_red_on_its_own_is_red_although_another_lane_just_went_red(self):
+        with tempfile.TemporaryDirectory() as d:
+            bed = Bed(d)
+            ev = threading.Event()
+            lane = bed.ctx.for_lane("crates", ev)
+            threading.Timer(0.05, ev.set).start()                           # another lane's red, while this one runs
+            # the command ends by itself (exit 3) before the lane runner looks at the cancel flag (every 0.5 s),
+            # so nothing stopped it: its exit code is its own red, not a cut
+            self.assertEqual(lane.sh("own", ["bash", "-c", "sleep 0.2; exit 3"], wait=False), 3)
+            # a command the cancel does stop is a cut
+            ev2 = threading.Event()
+            lane2 = bed.ctx.for_lane("captures", ev2)
+            threading.Timer(0.3, ev2.set).start()
+            with self.assertRaises(runner.Cancelled):
+                lane2.sh("stopped", ["sleep", "20"], wait=False)
+
+    def test_two_lanes_red_in_the_same_instant_are_both_red_and_the_first_names_the_gate(self):
+        with tempfile.TemporaryDirectory() as d:
+            bed = Bed(d)
+            both = threading.Barrier(2)
+
+            def red(c):
+                both.wait(5)                                                # both lanes go red together
+                return False
+            side = {"crates": [("js", "light", red)], "captures": [("campaign", "light", red)]}
+            self.assertFalse(lanes.run(bed.ctx, side, bed.st, bed.step))
+            times = bed.times()
+            self.assertRegex(times, r"\(crates\) RED js; GATE STOP")
+            self.assertRegex(times, r"\(captures\) RED campaign; GATE STOP")
+            self.assertNotIn("lane stopped at", times)                     # neither red is logged as a cut
+            block = json.loads((bed.ctx.dir / "lanes.json").read_text())[0]
+            reds = [block["red"]] + block["also_red"]
+            self.assertEqual(sorted(map(tuple, reds)), [("captures", "campaign"), ("crates", "js")])
+            self.assertRegex(times, r"RED lanes: lane %s went red at %s; the other lanes were stopped; also red: %s at %s;"
+                             % (reds[0][0], reds[0][1], reds[1][0], reds[1][1]))
+            self.assertNotIn("cancelled", json.dumps(bed.timing()))
+
+    def test_lanes_marking_stages_done_at_once_keep_every_stage_in_the_saved_state(self):
+        with tempfile.TemporaryDirectory() as d:
+            bed = Bed(d)
+            names = ["s%02d" % i for i in range(40)]
+            side = {lane: [(n, "light", lambda c: True) for n in names[i::4]]
+                    for i, lane in enumerate(["crates", "captures", "test262", "extra"])}
+            self.assertTrue(lanes.run(bed.ctx, side, bed.st, bed.step))
+            self.assertEqual(sorted(bed.st["done"]), names)
+            self.assertEqual(sorted(json.loads(bed.ctx.state_path.read_text())["done"]), names)
+
 
 if __name__ == "__main__":
     unittest.main()

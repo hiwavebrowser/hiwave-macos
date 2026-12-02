@@ -110,15 +110,16 @@ def run(ctx, lanes: dict, st: dict, step) -> bool:
                     break
                 if not step(lctx, name, fn):
                     with guard:
-                        if not cancel.is_set():  # the first red is the gate's red; the rest were cut short by it
+                        # A stage cut short for another lane's red (lctx.cut) is not a red. Any other False is: a
+                        # red in the same instant as another lane's is kept too. The first red names the gate's red.
+                        if not lctx.cut:
                             red.append((lane, name))
-                            cancel.set()
+                        cancel.set()
                     break
         except BaseException as e:  # a crash in the tool inside a lane is that lane's red
             with guard:
-                if not cancel.is_set():
-                    red.append((lane, "%s: %s" % (type(e).__name__, e)))
-                    cancel.set()
+                red.append((lane, "%s: %s" % (type(e).__name__, e)))
+                cancel.set()
         finally:
             walls[lane] = round(time.time() - t0, 1)
 
@@ -145,10 +146,13 @@ def run(ctx, lanes: dict, st: dict, step) -> bool:
         marker.unlink(missing_ok=True)
     t1 = time.time()
     blocks = json.loads((ctx.dir / "lanes.json").read_text()) if (ctx.dir / "lanes.json").exists() else []
-    blocks.append({"start": round(t0), "end": round(t1), "wall_s": round(t1 - t0, 1), "lanes": walls, "red": list(red[0]) if red else None})
+    blocks.append({"start": round(t0), "end": round(t1), "wall_s": round(t1 - t0, 1), "lanes": walls,
+                   "red": list(red[0]) if red else None, "also_red": [list(r) for r in red[1:]]})
     (ctx.dir / "lanes.json").write_text(json.dumps(blocks, indent=1))
     if red:
-        ctx.log("RED lanes: lane %s went red at %s; the other lanes were stopped; GATE STOP (rerun the same command to resume)" % red[0])
+        also = "; also red: %s" % ", ".join("%s at %s" % r for r in red[1:]) if red[1:] else ""
+        ctx.log("RED lanes: lane %s went red at %s; the other lanes were stopped%s; GATE STOP (rerun the same command to resume)"
+                % (red[0] + (also,)))
         return False
     ctx.log("LANES DONE in %ds (%s)" % (t1 - t0, ", ".join("%s %ds" % (l, w) for l, w in walls.items())))
     return True
