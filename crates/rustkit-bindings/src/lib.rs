@@ -2334,6 +2334,9 @@ impl DomBindings {
     /// evaluated in. Objects of it the parent still holds stay alive. Its own
     /// spare, if it holds one, is ended with it (a realm of the same runtime).
     pub fn drop_child(&self, child: DomBindings) -> bool {
+        { let r = rustkit_js::vm_stats_report(); if !r.is_empty() { eprintln!("VMSTATS-BEGIN
+{r}
+VMSTATS-END"); } }
         if let Some(spare) = child.take_spare() {
             child.drop_child(spare);
         }

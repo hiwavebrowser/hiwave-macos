@@ -4185,6 +4185,7 @@ dependencies = [
  "hiwave-shield-intercept",
  "png",
  "rustkit-engine",
+ "rustkit-js",
  "rustkit-layout",
  "rustkit-net",
  "rustkit-viewhost",
