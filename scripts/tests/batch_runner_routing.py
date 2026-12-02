@@ -40,8 +40,27 @@ CONDITIONS = (
 # Words that must not appear in a job outside the routing itself.
 SELF_HOSTED_WORDS = ("self-hosted", "aftermath")
 
-TARGET_DIR_STEP_IF = "runner.environment == 'self-hosted'"
+# The only two step conditions on the runner's kind. A step with the first
+# runs on the self-hosted runner alone; one with the second on GitHub's alone.
+SELF_HOSTED_IF = "runner.environment == 'self-hosted'"
+GITHUB_HOSTED_IF = "runner.environment == 'github-hosted'"
+
+TARGET_DIR_STEP_IF = SELF_HOSTED_IF
 TARGET_DIR_STEP_RUN = 'echo "CARGO_TARGET_DIR=$HOME/ci-target" >> "$GITHUB_ENV"'
+
+# pr-swarm is the one routed job that needs node and Python. On the
+# self-hosted runner it takes them from Homebrew instead of the setup actions.
+# The order matters: each line written to $GITHUB_PATH goes in FRONT of PATH,
+# so the last line wins, and the Python 3.11 directory has to win over any
+# other python3 in /opt/homebrew/bin.
+SWARM_JOB = "pr-swarm"
+HOMEBREW_MARK = "/opt/homebrew"
+PATH_STEP_NAME = "Homebrew node and Python 3.11 on PATH (self-hosted runner only)"
+PATH_STEP_RUN_LINES = [
+    'echo "/opt/homebrew/bin" >> "$GITHUB_PATH"',
+    'echo "/opt/homebrew/opt/python@3.11/libexec/bin" >> "$GITHUB_PATH"',
+]
+VERSION_STEP_NAME = "Tool versions (self-hosted runner only)"
 
 _ROUTING = re.compile(
     r"^\$\{\{ \((?P<conditions>[^()]*(?:\([^()]*\)[^()]*)*)\) && "
@@ -101,6 +120,16 @@ def github_hosted_runner(runs_on, where):
             assert word not in runs_on, f"{where}: runs-on names a self-hosted runner outright: {runs_on!r}"
         return runs_on
     return assert_guarded_routing(runs_on, where)["fallback"]
+
+
+def step_kind(step):
+    """A short name for a step: `target-dir`, the action it uses (no version), or its name."""
+    if is_target_dir_step(step):
+        return "target-dir"
+    uses = str(step.get("uses", ""))
+    if uses:
+        return uses.split("@", 1)[0]
+    return str(step.get("name", "")).strip()
 
 
 def is_target_dir_step(step):

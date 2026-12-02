@@ -25,6 +25,18 @@ d. Each routed job points cargo at the persistent target dir, in a step that
    runners.
 e. The swarm finds the binary it just built: scripts/parity_lib.py reads
    CARGO_TARGET_DIR, and is unchanged when it is unset.
+f. pr-swarm, the one routed job that needs node and Python, gets them the old
+   way on GitHub's runners (setup-node 20, setup-python 3.11, the image's
+   Rust) and from the machine on the self-hosted runner: the setup actions are
+   skipped there, the pinned Rust toolchain is installed there only, Homebrew's
+   node and Python 3.11 go on PATH there only, and a later step fails the job
+   unless python3 is 3.11.x and node is 18 or newer. That last step is RUN
+   here against stub tools, not just read.
+g. The steps conditioned on the runner's kind are exactly the ones listed in
+   EXPECTED_GATES, in every workflow file, and no Homebrew path appears
+   anywhere outside a step that runs on the self-hosted runner only: a
+   GitHub-hosted job must not start resolving tools from a path that exists
+   on one machine.
 
 The conditions are routing, not a security boundary: a fork PR runs the fork's
 copy of the workflow. The protection there is the repository setting "Require
@@ -35,7 +47,10 @@ Run: python3 scripts/tests/test_batch_macos_runner_routing.py
 """
 import json
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import yaml
@@ -44,6 +59,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import batch_runner_routing as routing  # noqa: E402
 import parity_lib  # noqa: E402
+from posix_bash import posix_bash  # noqa: E402
+
+
+class NoBash(Exception):
+    """The step's shell cannot run here: the behavioural cases are skipped, said so."""
+
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = REPO_ROOT / ".github" / "workflows"
@@ -121,16 +142,20 @@ def test_no_other_job_in_any_workflow_mentions_a_self_hosted_runner():
 
 
 def test_a_routed_job_mentions_the_self_hosted_runner_only_in_its_routing():
-    # In a routed job the words belong to `runs-on` and to the target-dir step
-    # (its name and its condition on runner.environment), nowhere else: no
-    # second label list, no other step gated on the self-hosted runner.
+    # In a routed job the words belong to `runs-on` and to the steps whose
+    # condition is exactly `runner.environment == 'self-hosted'` (their names
+    # say so too), nowhere else: no second label list, no script naming it.
+    # Which steps carry that condition is pinned by EXPECTED_GATES below.
     for name, job in _routed().items():
         rest = dict(job)
         rest.pop("runs-on")
-        rest["steps"] = [step for step in job["steps"] if not routing.is_target_dir_step(step)]
+        rest["steps"] = [step for step in job["steps"]
+                         if str(step.get("if", "")).strip() != routing.SELF_HOSTED_IF]
         text = json.dumps(rest)
         for word in routing.SELF_HOSTED_WORDS:
-            assert word not in text, f"{name} mentions `{word}` outside runs-on and the target-dir step"
+            assert word not in text, (
+                f"{name} mentions `{word}` outside runs-on and its self-hosted-only steps"
+            )
 
 
 def test_each_routed_job_sets_the_target_dir_on_the_self_hosted_runner_only():
@@ -162,6 +187,216 @@ def test_rust_cache_runs_only_on_github_hosted_runners_in_routed_jobs():
                 assert str(step.get("if", "")).strip() == "runner.environment == 'github-hosted'", (
                     f"{name}: rust-cache must run only on GitHub-hosted runners (if: {step.get('if')!r})"
                 )
+
+
+SH = routing.SELF_HOSTED_IF
+GH = routing.GITHUB_HOSTED_IF
+_SUITE_GATES = [("target-dir", SH), ("Swatinem/rust-cache", GH)]
+# Every step, in any workflow file, whose text mentions `runner.environment`:
+# job -> [(step, condition)] in step order. Anything else conditioned on the
+# runner's kind fails, in a routed job or out of one.
+EXPECTED_GATES = {
+    "f1-test-compile": _SUITE_GATES,
+    "unit-suites": _SUITE_GATES,
+    "render-suites": _SUITE_GATES,
+    "capture-suites": _SUITE_GATES,
+    "pr-swarm": [
+        ("target-dir", SH),
+        ("actions/setup-node", GH),
+        ("actions/setup-python", GH),
+        ("dtolnay/rust-toolchain", SH),
+        (routing.PATH_STEP_NAME, SH),
+        (routing.VERSION_STEP_NAME, SH),
+    ],
+}
+
+
+def _swarm_steps():
+    return _routed()[routing.SWARM_JOB]["steps"]
+
+
+def _one_step(steps, kind):
+    found = [(i, step) for i, step in enumerate(steps) if routing.step_kind(step) == kind]
+    assert len(found) == 1, f"{routing.SWARM_JOB}: want one `{kind}` step, found {len(found)}"
+    return found[0]
+
+
+def test_the_steps_conditioned_on_the_runner_kind_are_exactly_the_known_ones():
+    for path in _workflow_files():
+        for name, job in _jobs(path).items():
+            gated = [
+                (routing.step_kind(step), str(step.get("if", "")).strip())
+                for step in job.get("steps") or []
+                if "runner.environment" in json.dumps(step)
+            ]
+            want = EXPECTED_GATES.get(name, []) if path == PARITY else []
+            assert gated == want, (
+                f"{path.name}:{name}: steps conditioned on the runner's kind are {gated}; want {want}"
+            )
+            rest = {k: v for k, v in job.items() if k != "steps"}
+            assert "runner.environment" not in json.dumps(rest), (
+                f"{path.name}:{name} mentions runner.environment outside its steps"
+            )
+
+
+def test_pr_swarm_uses_the_setup_actions_on_github_hosted_runners_only_and_unchanged():
+    steps = _swarm_steps()
+    _, node = _one_step(steps, "actions/setup-node")
+    _, python = _one_step(steps, "actions/setup-python")
+    for step in (node, python):
+        assert str(step.get("if", "")).strip() == GH, (
+            f"pr-swarm: {step['uses']} must run only on GitHub-hosted runners (if: {step.get('if')!r})"
+        )
+    # What a GitHub-hosted run gets is what it got before the routing.
+    assert node == {"uses": "actions/setup-node@v4", "if": GH, "with": {"node-version": "20"}}, node
+    assert python == {"uses": "actions/setup-python@v5", "if": GH, "with": {"python-version": "3.11"}}, python
+
+
+def test_only_pr_swarm_installs_its_toolchain_on_the_self_hosted_runner_alone():
+    for name, job in _routed().items():
+        toolchains = [s for s in job["steps"] if str(s.get("uses", "")).startswith("dtolnay/rust-toolchain@")]
+        assert len(toolchains) == 1, f"{name}: want one rust-toolchain step, found {len(toolchains)}"
+        step = toolchains[0]
+        assert step["uses"] == "dtolnay/rust-toolchain@1.91.0", f"{name}: {step['uses']}"
+        if name == routing.SWARM_JOB:
+            # pr-swarm had no toolchain step: GitHub's image supplies cargo. A
+            # step that also ran there would change the GitHub-hosted job.
+            assert str(step.get("if", "")).strip() == SH, (
+                f"pr-swarm: the toolchain step must run only on the self-hosted runner (if: {step.get('if')!r})"
+            )
+        else:
+            assert "if" not in step, f"{name}: the toolchain step has always run on every runner (if: {step['if']!r})"
+
+
+def test_pr_swarm_puts_homebrew_on_path_then_checks_versions_before_using_the_tools():
+    steps = _swarm_steps()
+    writers = [i for i, step in enumerate(steps) if "GITHUB_PATH" in json.dumps(step)]
+    at_path, path_step = _one_step(steps, routing.PATH_STEP_NAME)
+    assert writers == [at_path], f"pr-swarm: steps writing $GITHUB_PATH are {writers}, want only step {at_path}"
+    assert str(path_step.get("if", "")).strip() == SH, f"pr-swarm: PATH step is not self-hosted only: {path_step.get('if')!r}"
+    lines = [line.strip() for line in str(path_step.get("run", "")).splitlines() if line.strip()]
+    assert lines == routing.PATH_STEP_RUN_LINES, (
+        f"pr-swarm: the PATH step runs {lines}; want {routing.PATH_STEP_RUN_LINES} "
+        "(in this order: the last line written to $GITHUB_PATH comes first on PATH)"
+    )
+    at_check, check = _one_step(steps, routing.VERSION_STEP_NAME)
+    assert str(check.get("if", "")).strip() == SH, f"pr-swarm: version check is not self-hosted only: {check.get('if')!r}"
+    at_toolchain, _ = _one_step(steps, "dtolnay/rust-toolchain")
+    # A $GITHUB_PATH write reaches later steps only, so the check is its own
+    # step after the PATH step; cargo comes from the toolchain step before it.
+    assert at_toolchain < at_check and at_path < at_check, (at_toolchain, at_path, at_check)
+    users = [i for i, step in enumerate(steps)
+             if i != at_check and any(tool in str(step.get("run", "")) for tool in ("npm ", "cargo ", "python3 "))]
+    assert users, "pr-swarm: no step uses npm, cargo or python3"
+    assert at_check < min(users), f"pr-swarm: step {min(users)} uses the tools before the version check (step {at_check})"
+
+
+def _strip_self_hosted_steps(node):
+    """A copy of a parsed workflow without the steps that run on the self-hosted runner only."""
+    if isinstance(node, dict):
+        out = {}
+        for key, value in node.items():
+            if key == "steps" and isinstance(value, list):
+                value = [s for s in value
+                         if not (isinstance(s, dict) and str(s.get("if", "")).strip() == SH)]
+            out[str(key)] = _strip_self_hosted_steps(value)
+        return out
+    if isinstance(node, list):
+        return [_strip_self_hosted_steps(item) for item in node]
+    return node
+
+
+def test_no_homebrew_path_outside_a_self_hosted_only_step():
+    seen = 0
+    for path in _workflow_files():
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        seen += json.dumps(document).count(routing.HOMEBREW_MARK)
+        rest = json.dumps(_strip_self_hosted_steps(document))
+        assert routing.HOMEBREW_MARK not in rest, (
+            f"{path.name}: `{routing.HOMEBREW_MARK}` appears outside a step with `if: {SH}`; "
+            "a GitHub-hosted job must not depend on that machine's paths"
+        )
+    assert seen == len(routing.PATH_STEP_RUN_LINES), (
+        f"`{routing.HOMEBREW_MARK}` appears {seen} times in the workflows; want only the PATH step's "
+        f"{len(routing.PATH_STEP_RUN_LINES)} lines"
+    )
+
+
+def _run_version_check(tools):
+    """Run pr-swarm's version-check step with stub tools. `tools` maps name -> `--version` output.
+
+    PATH holds the stubs and `head` and nothing else, so a tool left out of
+    `tools` is missing, whatever this host has installed. Returns (exit status, output).
+    """
+    _, step = _one_step(_swarm_steps(), routing.VERSION_STEP_NAME)
+    bash = posix_bash()
+    head = shutil.which("head")
+    if bash is None or head is None or os.name == "nt":
+        raise NoBash("no POSIX bash and head on this host (see posix_bash.py)")
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        bin_dir = tmp / "bin"
+        bin_dir.mkdir()
+        os.symlink(head, bin_dir / "head")
+        for tool, version in tools.items():
+            stub = bin_dir / tool
+            stub.write_bytes(f"#!{bash}\necho '{version}'\n".encode("utf-8"))
+            stub.chmod(0o755)
+        script = tmp / "step.sh"
+        script.write_bytes(str(step["run"]).encode("utf-8"))
+        proc = subprocess.run([bash, str(script)], capture_output=True, text=True,
+                              env={"PATH": str(bin_dir)})
+        return proc.returncode, proc.stdout + proc.stderr
+
+
+GOOD_TOOLS = {"python3": "Python 3.11.9", "node": "v26.1.0", "npm": "11.3.0", "cargo": "cargo 1.91.0 (ea2d97820 2025-10-10)"}
+
+
+def _skip_or_raise(exc):
+    if "pytest" in sys.modules and __name__ != "__main__":
+        import pytest
+        pytest.skip(str(exc))
+    raise exc
+
+
+def test_the_version_check_passes_python_311_and_node_18_or_newer():
+    try:
+        rc, out = _run_version_check(GOOD_TOOLS)
+        assert rc == 0, f"the version check failed a good machine (rc={rc})\n{out}"
+        for version in GOOD_TOOLS.values():
+            assert version in out, f"`{version}` is not printed\n{out}"
+        rc, out = _run_version_check({**GOOD_TOOLS, "node": "v18.0.0", "python3": "Python 3.11.0"})
+        assert rc == 0, f"node 18.0.0 with Python 3.11.0 must pass (rc={rc})\n{out}"
+    except NoBash as exc:
+        _skip_or_raise(exc)
+
+
+def test_the_version_check_fails_a_wrong_python_an_old_node_or_a_missing_tool():
+    wrong = {
+        "python 3.9 (the system one)": {**GOOD_TOOLS, "python3": "Python 3.9.6"},
+        "python 3.13": {**GOOD_TOOLS, "python3": "Python 3.13.1"},
+        "python 3.110": {**GOOD_TOOLS, "python3": "Python 3.110.0"},
+        "python 2": {**GOOD_TOOLS, "python3": "Python 2.7.18"},
+        "node 17": {**GOOD_TOOLS, "node": "v17.9.1"},
+        "node 8": {**GOOD_TOOLS, "node": "v8.17.0"},
+        "node unreadable": {**GOOD_TOOLS, "node": "not a version"},
+    }
+    for tool in GOOD_TOOLS:
+        wrong[f"{tool} missing"] = {k: v for k, v in GOOD_TOOLS.items() if k != tool}
+    try:
+        for label, tools in wrong.items():
+            rc, out = _run_version_check(tools)
+            assert rc != 0, f"{label}: the version check passed\n{out}"
+            assert "::error::" in out, f"{label}: the check failed without saying why\n{out}"
+            assert "OK:" not in out, f"{label}: the check printed OK and failed\n{out}"
+        rc, out = _run_version_check({**GOOD_TOOLS, "python3": "Python 3.9.6"})
+        assert "3.11" in out and "3.9.6" in out, f"the Python message does not name both versions\n{out}"
+        rc, out = _run_version_check({**GOOD_TOOLS, "node": "v17.9.1"})
+        assert "18" in out and "v17.9.1" in out, f"the node message does not name both versions\n{out}"
+        rc, out = _run_version_check({k: v for k, v in GOOD_TOOLS.items() if k != "cargo"})
+        assert "cargo is not on PATH" in out, out
+    except NoBash as exc:
+        _skip_or_raise(exc)
 
 
 def test_a_plain_self_hosted_label_or_an_unknown_expression_is_refused():
@@ -223,6 +458,8 @@ if __name__ == "__main__":
             try:
                 fn()
                 print(f"ok  {name}")
+            except NoBash as exc:
+                print(f"skip {name}: {exc}")
             except AssertionError as exc:
                 failed = 1
                 print(f"FAIL {name}: {exc}")
