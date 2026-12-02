@@ -88,6 +88,28 @@ pub fn work_units() -> u64 {
     WORK_UNITS.with(|units| units.get())
 }
 
+/// HIWAVE PATCH (regex-exec-result): in this process, the objects `RegExpBuiltinExec` allocated
+/// for its results (the match array, index pairs, the indices array) and the properties it defined
+/// on the match and indices arrays one at a time (each a full `[[DefineOwnProperty]]`). Always
+/// counted, as `REGEXP_COMPILES` is: two relaxed atomic adds, no thread-local (a thread-local read is
+/// a call on macOS). Read by tests.
+static REGEXP_EXEC_ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
+static REGEXP_EXEC_DEFINES: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn count_regexp_exec_result(allocations: u64, defines: u64) {
+    REGEXP_EXEC_ALLOCATIONS.fetch_add(allocations, Ordering::Relaxed);
+    if defines != 0 {
+        REGEXP_EXEC_DEFINES.fetch_add(defines, Ordering::Relaxed);
+    }
+}
+
+/// `(allocations, one-at-a-time property definitions)` made by `RegExpBuiltinExec` for its result
+/// objects in this process so far (see `count_regexp_exec_result`). Diagnostic and tests.
+#[must_use]
+pub fn regexp_exec_result_counts() -> (u64, u64) {
+    (REGEXP_EXEC_ALLOCATIONS.load(Ordering::Relaxed), REGEXP_EXEC_DEFINES.load(Ordering::Relaxed))
+}
+
 /// Whether the counters are on in this process.
 pub(crate) fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();

@@ -1,0 +1,16 @@
+# The real-window SMOKE set: one pass per batch (config rw_set = "smoke"; Pete, 2026-12-01). The full suite (63 checks,
+# two passes) runs nightly on Aftermath. Picked on coverage and on what the per-batch runs have caught: in 99 full passes
+# over batches 60-158 the only non-blocked FAILs were i0a_close / i0a_layout (batch 71, input-to-paint timing) and the
+# flakes h2 (FLK-RW-SIDEPANEL-RESIZE) and e3_cut_copy (pasteboard); i0a_script caught #666's blocker in October.
+# One check id per line: <check>  <reason>
+h3              hover and press restyle and repaint (pointer input on the page)
+h6              scrolling reaches and paints the page (wheel input, scroll paint)
+h16_click_nav   a click navigates: links, forms and history in a real window (51 assertions: the widest single check)
+i0a_script      a script-heavy page answers Cmd+T and resize while busy (caught #666's blocker, 2026-10)
+i0a_close       Cmd+W closes in time (failed on timing in batch 71: input-to-close latency)
+i0a_layout      a resize relayouts in time (failed on timing in batch 71: input-to-layout latency)
+e22_focus_ring  keyboard focus moves and draws its ring (Tab traversal, focus paint)
+h2              the page hears resize when the window and side panel change width (layout on resize; flaky, see FLK-RW-SIDEPANEL-RESIZE)
+e4_contextmenu  a right-click opens the page's context menu (the chrome/page split over the page)
+e9_redirect     a redirect loads its target in the window (network + navigation path)
+h19_spin        a long script keeps the window responsive (spin, frame delivery while busy)

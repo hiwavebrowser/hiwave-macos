@@ -3749,7 +3749,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--app", help="path to the built hiwave binary")
     ap.add_argument("--out", default=str(HERE / "out"), help="directory for logs, frames and result.json")
-    ap.add_argument("--checks", default=",".join(Driver.CHECKS))
+    # HIWAVE_RW_CHECKS (comma-separated) sets the default: the gate's smoke set (scripts/gate/rw_smoke.txt).
+    ap.add_argument("--checks", default=os.environ.get("HIWAVE_RW_CHECKS") or ",".join(Driver.CHECKS))
     ap.add_argument("--hwdrive", help="a prebuilt hwdrive (default: compile hwdrive.swift into --out)")
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--record", action="store_true",
