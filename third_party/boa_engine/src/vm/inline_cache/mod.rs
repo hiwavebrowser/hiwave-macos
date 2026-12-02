@@ -2,11 +2,11 @@ use arrayvec::ArrayVec;
 use itertools::Itertools;
 use std::{cell::Cell, fmt};
 
-use boa_gc::GcRefCell;
-use boa_macros::{Finalize, Trace};
+use boa_gc::{Finalize, GcRefCell, Trace};
 
 use crate::{
     JsString,
+    object::JsPrototype,
     object::shape::{
         Shape, WeakShape,
         slot::{Slot, SlotAttributes},
@@ -16,6 +16,10 @@ use crate::{
 
 #[cfg(test)]
 mod tests;
+
+// HIWAVE PATCH (chain-guard): a guard over a prototype chain (IC-ADD-TRANSITION, IC-PROTO-CHAIN).
+mod chain_guard;
+pub(crate) use chain_guard::ChainGuard;
 
 pub(crate) const PIC_CAPACITY: usize = 4;
 
@@ -117,6 +121,35 @@ pub(crate) struct InlineCache {
     /// can answer from its parameter map. Worked out once here so a hit does not parse the name.
     #[unsafe_ignore_trace]
     pub(crate) numeric_name: bool,
+    /// HIWAVE PATCH (ic-add-transition): a cached property ADD at this site (see `AddEntry`).
+    pub(crate) add: GcRefCell<Option<AddEntry>>,
+    /// HIWAVE PATCH (ic-add-transition): adds recorded at this site; past `ADD_RECORD_MAX` the
+    /// site is polymorphic for adds and records no more (each record walks the chain and
+    /// allocates a guard, which a site seeing a new shape on every miss would pay every time).
+    add_records: Cell<u8>,
+}
+
+/// HIWAVE PATCH (ic-add-transition): see `InlineCache::add_records`.
+const ADD_RECORD_MAX: u8 = 4;
+
+/// HIWAVE PATCH (ic-add-transition): a property add cached at a `SetPropertyByName` site: an object
+/// with shape `old` that gains this site's name by an ordinary [[Set]] ends with shape `new`, the
+/// value in storage slot `index`. Valid while `guard` holds over the chain from the object's
+/// prototype (nothing up the chain has gained the name: no setter, no read-only property, no
+/// Proxy). Both shapes are held weakly; `old`'s address compare is trusted while the GC epoch is
+/// the one at which it was last seen alive, as `ChainGuard` does. Upstream marked every add
+/// NOT_CACHEABLE, so each walked the whole [[Set]] path (IC-ADD-TRANSITION).
+#[derive(Clone, Debug, Trace, Finalize)]
+pub(crate) struct AddEntry {
+    #[unsafe_ignore_trace]
+    old_addr: usize,
+    old: WeakShape,
+    new: WeakShape,
+    #[unsafe_ignore_trace]
+    index: usize,
+    guard: ChainGuard,
+    #[unsafe_ignore_trace]
+    epoch: Cell<u64>,
 }
 
 impl fmt::Display for InlineCache {
@@ -135,6 +168,79 @@ impl fmt::Display for InlineCache {
 }
 
 impl InlineCache {
+    /// HIWAVE PATCH (ic-add-transition): whether this site has a cached add, and whether it may
+    /// still record one. A site with neither skips the add path on every miss.
+    pub(crate) fn add_state(&self) -> (bool, bool) {
+        (self.add.borrow().is_some(), self.add_records.get() < ADD_RECORD_MAX)
+    }
+
+    /// HIWAVE PATCH (ic-add-transition): if an object with `shape` (extensible, with `len` values in
+    /// storage, prototype `prototype`) gaining this site's name is the cached add, the shape it
+    /// ends with and the slot its value goes in.
+    pub(crate) fn add_target(&self, shape: &Shape, len: usize, prototype: JsPrototype) -> Option<Shape> {
+        let entry = self.add.borrow();
+        let entry = entry.as_ref()?;
+        if shape.to_addr_usize() != entry.old_addr || len != entry.index {
+            return None;
+        }
+        let epoch = boa_gc::gc_epoch();
+        if entry.epoch.get() != epoch {
+            if !entry.old.is_alive() {
+                return None;
+            }
+            entry.epoch.set(epoch);
+        }
+        let new = entry.new.upgrade()?;
+        entry.guard.holds(prototype).then_some(new)
+    }
+
+    /// HIWAVE PATCH (ic-add-transition): record the add an ordinary [[Set]] just made: an object of
+    /// shape `old` gained this site's name and now has shape `new`, the value in slot `index`.
+    /// Only a plain add is recorded: both shapes shared (a unique shape changes in place, so old
+    /// and new would be one address), the same prototype, the new property a writable,
+    /// enumerable, configurable data property in the slot after the old ones, and a chain from
+    /// the prototype that a `ChainGuard` can cover with the name absent all the way.
+    pub(crate) fn record_add(&self, old: &Shape, new: &Shape, index: usize) {
+        if self.add_records.get() >= ADD_RECORD_MAX {
+            return;
+        }
+        if self.numeric_name || old.is_unique() || new.is_unique() || old.to_addr_usize() == new.to_addr_usize() {
+            return;
+        }
+        let prototype = old.prototype();
+        let same_prototype = match (&prototype, &new.prototype()) {
+            (None, None) => true,
+            (Some(a), Some(b)) => crate::JsObject::equals(a, b),
+            _ => false,
+        };
+        if !same_prototype {
+            return;
+        }
+        let key: PropertyKey = self.name.clone().into();
+        let Some(slot) = new.lookup(&key) else {
+            return;
+        };
+        let plain = SlotAttributes::WRITABLE | SlotAttributes::ENUMERABLE | SlotAttributes::CONFIGURABLE;
+        if slot.index as usize != index
+            || slot.attributes.is_accessor_descriptor()
+            || !slot.attributes.contains(plain)
+        {
+            return;
+        }
+        self.add_records.set(self.add_records.get() + 1);
+        let Some(guard) = ChainGuard::capture(prototype, Some(&key)) else {
+            return;
+        };
+        *self.add.borrow_mut() = Some(AddEntry {
+            old_addr: old.to_addr_usize(),
+            old: old.into(),
+            new: new.into(),
+            index,
+            guard,
+            epoch: Cell::new(boa_gc::gc_epoch()),
+        });
+    }
+
     pub(crate) fn new(name: JsString) -> Self {
         // A canonical numeric string is ToString of a Number: it starts with a digit, `-`, `I`
         // (`Infinity`) or `N` (`NaN`). Every other name, nearly all of them, skips the parse.
@@ -153,6 +259,8 @@ impl InlineCache {
             mono_holder_weak: GcRefCell::new(None),
             mono_slot: Cell::new(None),
             mono_epoch: Cell::new(0),
+            add: GcRefCell::new(None),
+            add_records: Cell::new(0),
             numeric_name,
         }
     }

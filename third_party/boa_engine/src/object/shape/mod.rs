@@ -82,6 +82,16 @@ impl Shape {
     /// NOTE: This only applies to [`SharedShape`].
     const TRANSITION_COUNT_MAX: u16 = 1024;
 
+    /// HIWAVE PATCH (chain-guard): a unique shape's in-place change count; `None` for a shared
+    /// shape (whose address alone names its layout: every change to it makes another shape).
+    #[must_use]
+    pub(crate) fn unique_version(&self) -> Option<u64> {
+        match &self.inner {
+            Inner::Shared(_) => None,
+            Inner::Unique(shape) => Some(shape.version()),
+        }
+    }
+
     /// Returns `true` if it's a shared shape, `false` otherwise.
     #[inline]
     #[must_use]

@@ -15,7 +15,9 @@ use crate::{
     context::intrinsics::{Intrinsics, StandardConstructor, StandardConstructors},
     error::JsNativeError,
     js_string,
-    object::{CONSTRUCTOR, JsObject, internal_methods::get_prototype_from_constructor},
+    object::{
+        CONSTRUCTOR, IndexedProperties, JsObject, internal_methods::get_prototype_from_constructor,
+    },
     property::Attribute,
     realm::Realm,
     string::{CodePoint, CommonJsStringBuilder, JsStrVariant, StaticJsStrings},
@@ -25,8 +27,9 @@ use crate::{
 use boa_gc::{Finalize, Trace};
 use boa_macros::{js_str, utf16};
 use boa_parser::lexer::regex::RegExpFlags;
-use regress::{Flags, Range, Regex};
+use regress::{Flags, Regex};
 use std::{cell::RefCell, rc::Rc};
+use thin_vec::ThinVec;
 use std::str::FromStr;
 
 use super::{BuiltInBuilder, BuiltInConstructor, IntrinsicObject};
@@ -1396,145 +1399,96 @@ impl RegExp {
         // 19. Assert: n < 232 - 1.
         debug_assert!(n < (1u64 << 32) - 1);
 
-        // 20. Let A be ! ArrayCreate(n + 1).
-        // 21. Assert: The mathematical value of A's "length" property is n + 1.
-        let a = Array::array_create(n + 1, None, context)?;
+        // HIWAVE PATCH (regex-exec-result): steps 20-34 build A from a cached shape in one step:
+        // its elements (the match and each capture) as dense storage and `index`, `input`,
+        // `groups` (and `indices`) as the shape's slots, in the order CreateDataPropertyOrThrow
+        // would add them. Upstream made A with ArrayCreate and defined every property through
+        // [[DefineOwnProperty]], and built the indices list (and the match's index pair) on every
+        // call, with or without `d`. Observably the same: A is a fresh extensible array whose own
+        // properties are all writable, enumerable and configurable data properties, and no setter
+        // on Array.prototype runs (CreateDataProperty does not call them either). A sample of 1M
+        // execs had ~80% of the time in that construction.
 
-        // 22. Perform ! CreateDataPropertyOrThrow(A, "index", 𝔽(lastIndex)).
-        a.create_data_property_or_throw(js_string!("index"), last_index, context)?;
-
-        // 23. Perform ! CreateDataPropertyOrThrow(A, "input", S).
-        a.create_data_property_or_throw(js_string!("input"), input.clone(), context)?;
-
-        // 24. Let match be the Match Record { [[StartIndex]]: lastIndex, [[EndIndex]]: e }.
-        // Immediately convert it to an array according to 22.2.7.7 GetMatchIndexPair(S, match)
-        // 1. Assert: match.[[StartIndex]] ≤ match.[[EndIndex]] ≤ the length of S.
-        // 2. Return CreateArrayFromList(« 𝔽(match.[[StartIndex]]), 𝔽(match.[[EndIndex]]) »).
-        let match_record = Array::create_array_from_list(
-            [match_value.start().into(), match_value.end().into()],
-            context,
-        );
-
-        // 25. Let indices be a new empty List.
-        let indices = Array::array_create(n + 1, None, context)?;
-
-        // 27. Append match to indices.
-        indices.create_data_property_or_throw(0, match_record, context)?;
-
+        // 20, 22, 23, 28, 29, 33: the elements, then `index` and `input`.
+        let mut elements: ThinVec<JsValue> = ThinVec::with_capacity(n as usize + 1);
         // 28. Let matchedSubstr be GetMatchString(S, match).
-        let matched_substr = input.get_expect((last_index as usize)..(e));
+        elements.push(input.get_expect((last_index as usize)..e).into());
+        for i in 1..=n {
+            // 33.a-d. captureI, or undefined.
+            elements.push(match_value.group(i as usize).map_or_else(JsValue::undefined, |range| {
+                js_string!(input.get_expect(range)).into()
+            }));
+        }
 
-        // 29. Perform ! CreateDataPropertyOrThrow(A, "0", matchedSubstr).
-        a.create_data_property_or_throw(0, matched_substr, context)?;
-
-        let named_groups = match_value
-            .named_groups()
-            .collect::<Vec<(&str, Option<Range>)>>();
-
-        // Combines:
-        // 26. Let groupNames be a new empty List.
-        // 30. If R contains any GroupName, then
-        // 31. Else,
-        // 33. For each integer i such that 1 ≤ i ≤ n, in ascending order, do
-        #[allow(clippy::if_not_else)]
-        let (groups, group_names) = if !named_groups.clone().is_empty() {
-            // a. Let groups be OrdinaryObjectCreate(null).
+        // 30-32 and MakeMatchIndicesIndexPairArray: `groups`, and with `d` its index pairs.
+        let mut allocations = 1;
+        let named_groups = match_value.named_groups();
+        let (groups, group_names) = if named_groups.clone().next().is_some() {
+            // 30.a. Let groups be OrdinaryObjectCreate(null).
             let groups = JsObject::with_null_proto();
-            let group_names = JsObject::with_null_proto();
-
-            // e. If the ith capture of R was defined with a GroupName, then
-            // i. Let s be the CapturingGroupName of that GroupName.
-            // ii. Perform ! CreateDataPropertyOrThrow(groups, s, capturedValue).
-            // iii. Append s to groupNames.
+            let group_names = has_indices.then(JsObject::with_null_proto);
             for (name, range) in named_groups {
                 let name = js_string!(name);
-                if let Some(range) = range {
-                    let value = input.get_expect(range.clone());
-
-                    groups.create_data_property_or_throw(name.clone(), value, context)?;
-
-                    // 22.2.7.8 MakeMatchIndicesIndexPairArray ( S, indices, groupNames, hasGroups )
-                    // a. Let matchIndices be indices[i].
-                    // b. If matchIndices is not undefined, then
-                    // i. Let matchIndexPair be GetMatchIndexPair(S, matchIndices).
-                    // d. Perform ! CreateDataPropertyOrThrow(A, ! ToString(𝔽(i)), matchIndexPair).
-                    group_names.create_data_property_or_throw(
-                        name.clone(),
-                        Array::create_array_from_list(
-                            [range.start.into(), range.end.into()],
-                            context,
-                        ),
-                        context,
-                    )?;
-                } else {
-                    groups.create_data_property_or_throw(
-                        name.clone(),
-                        JsValue::undefined(),
-                        context,
-                    )?;
-
-                    // 22.2.7.8 MakeMatchIndicesIndexPairArray ( S, indices, groupNames, hasGroups )
-                    // c. Else,
-                    // i. Let matchIndexPair be undefined.
-                    // d. Perform ! CreateDataPropertyOrThrow(A, ! ToString(𝔽(i)), matchIndexPair).
-                    group_names.create_data_property_or_throw(
-                        name,
-                        JsValue::undefined(),
-                        context,
-                    )?;
+                let (value, pair) = match range {
+                    Some(range) => {
+                        let pair = has_indices.then(|| {
+                            allocations += 1;
+                            Array::create_array_from_list([range.start.into(), range.end.into()], context)
+                                .into()
+                        });
+                        (input.get_expect(range).into(), pair)
+                    }
+                    None => (JsValue::undefined(), has_indices.then(JsValue::undefined)),
+                };
+                // 33.e.ii. Perform ! CreateDataPropertyOrThrow(groups, s, capturedValue).
+                groups.create_data_property_or_throw(name.clone(), value, context)?;
+                if let (Some(group_names), Some(pair)) = (&group_names, pair) {
+                    group_names.create_data_property_or_throw(name, pair, context)?;
                 }
             }
-
-            (groups.into(), group_names.into())
+            (groups.into(), group_names.map_or_else(JsValue::undefined, Into::into))
         } else {
-            // a. Let groups be undefined.
+            // 31.a. Let groups be undefined.
             (JsValue::undefined(), JsValue::undefined())
         };
 
-        // 22.2.7.8 MakeMatchIndicesIndexPairArray ( S, indices, groupNames, hasGroups )
-        // 8. Perform ! CreateDataPropertyOrThrow(A, "groups", groups).
-        indices.create_data_property_or_throw(js_string!("groups"), group_names, context)?;
-
-        // 32. Perform ! CreateDataPropertyOrThrow(A, "groups", groups).
-        a.create_data_property_or_throw(js_string!("groups"), groups, context)?;
-
-        // 27. For each integer i such that i ≥ 1 and i ≤ n, in ascending order, do
-        for i in 1..=n {
-            // a. Let captureI be ith element of r's captures List.
-            let capture = match_value.group(i as usize);
-
-            // b. If captureI is undefined, let capturedValue be undefined.
-            // c. Else if fullUnicode is true, then
-            // d. Else,
-            let captured_value = capture.clone().map_or_else(JsValue::undefined, |range| {
-                js_string!(input.get_expect(range)).into()
-            });
-
-            // e. Perform ! CreateDataPropertyOrThrow(A, ! ToString(𝔽(i)), capturedValue).
-            a.create_data_property_or_throw(i, captured_value.clone(), context)?;
-
-            // 22.2.7.8 MakeMatchIndicesIndexPairArray ( S, indices, groupNames, hasGroups )
-            if has_indices {
-                // b. If matchIndices is not undefined, then
-                // i. Let matchIndexPair be GetMatchIndexPair(S, matchIndices).
-                // c. Else,
-                // i. Let matchIndexPair be undefined.
-                let indices_range = capture.map_or_else(JsValue::undefined, |range| {
-                    Array::create_array_from_list([range.start.into(), range.end.into()], context)
-                        .into()
-                });
-
-                // d. Perform ! CreateDataPropertyOrThrow(A, ! ToString(𝔽(i)), matchIndexPair).
-                indices.create_data_property_or_throw(i, indices_range, context)?;
+        let length = JsValue::new(n + 1);
+        let index = JsValue::from(last_index);
+        let a = if has_indices {
+            // 24-27 and 34: the indices list, its pairs from the match and each capture.
+            let mut pairs: ThinVec<JsValue> = ThinVec::with_capacity(n as usize + 1);
+            pairs.push(
+                Array::create_array_from_list([match_value.start().into(), match_value.end().into()], context)
+                    .into(),
+            );
+            for i in 1..=n {
+                pairs.push(match_value.group(i as usize).map_or_else(JsValue::undefined, |range| {
+                    allocations += 1;
+                    Array::create_array_from_list([range.start.into(), range.end.into()], context).into()
+                }));
             }
-        }
+            allocations += 2;
+            let templates = context.intrinsics().templates();
+            let indices = templates.regexp_indices_array().create_with_indexed_properties(
+                Array,
+                vec![length.clone(), group_names],
+                IndexedProperties::from_dense_js_value(pairs),
+            );
+            templates.regexp_exec_array_with_indices().create_with_indexed_properties(
+                Array,
+                vec![length, index, input.clone().into(), groups, indices.into()],
+                IndexedProperties::from_dense_js_value(elements),
+            )
+        } else {
+            context.intrinsics().templates().regexp_exec_array().create_with_indexed_properties(
+                Array,
+                vec![length, index, input.clone().into(), groups],
+                IndexedProperties::from_dense_js_value(elements),
+            )
+        };
 
-        // 34. If hasIndices is true, then
-        // a. Let indicesArray be MakeMatchIndicesIndexPairArray(S, indices, groupNames, hasGroups).
-        // b. Perform ! CreateDataPropertyOrThrow(A, "indices", indicesArray).
-        if has_indices {
-            a.create_data_property_or_throw(js_string!("indices"), indices, context)?;
-        }
+        // Counted, so a test can see what building the result costs (none one at a time now).
+        crate::vm::stats::count_regexp_exec_result(allocations, 0);
 
         // 35. Return A.
         Ok(Some(a))
