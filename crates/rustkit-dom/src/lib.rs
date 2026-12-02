@@ -615,6 +615,8 @@ pub struct Document {
     busy: RefCell<Vec<NodeId>>,
     /// Elements indexed by ID attribute (weakly, as `nodes`).
     elements_by_id: RefCell<HashMap<String, Weak<Node>>>,
+    /// Inserts into `elements_by_id` since its freed entries were last dropped (`by_id_put`).
+    by_id_since_prune: Cell<usize>,
     /// Next node ID.
     next_id: Cell<usize>,
     /// How many shadow roots were ever attached in this document. Zero
@@ -789,10 +791,7 @@ impl rustkit_html::TreeSink for DocumentSink {
 
         // Index by ID attribute
         if let Some(id) = node.get_attribute("id") {
-            self.doc
-                .elements_by_id
-                .borrow_mut()
-                .insert(id.to_string(), Rc::downgrade(&node));
+            self.doc.by_id_put(id, &node);
         }
 
         parent.append_child(node.clone());
@@ -937,6 +936,7 @@ impl Document {
             pinned: RefCell::new(HashMap::new()),
             busy: RefCell::new(Vec::new()),
             elements_by_id: RefCell::new(HashMap::new()),
+            by_id_since_prune: Cell::new(0),
             next_id: Cell::new(1),
             shadow_roots: Cell::new(0),
             scripting: Cell::new(false),
@@ -1077,12 +1077,32 @@ impl Document {
     /// DOM-NODE-TABLE: put `node` in the id table, first in wins, unless the entry's element was
     /// freed.
     fn by_id_first(&self, key: &str, node: &Rc<Node>) {
+        let held = self.elements_by_id.borrow().get(key).is_some_and(|held| held.strong_count() > 0);
+        if !held {
+            self.by_id_put(key, node);
+        }
+    }
+
+    /// Put `node` in the id table under `key`, whoever held it. Every insert goes through here
+    /// (the tree builder's, fragments included, and a data write's), and every so often the
+    /// entries of freed elements go, amortised as `table_insert` does: a data write no longer
+    /// scans the table, which used to drop them (#1488).
+    fn by_id_put(&self, key: &str, node: &Rc<Node>) {
         let mut by_id = self.elements_by_id.borrow_mut();
-        match by_id.get(key) {
-            Some(held) if held.strong_count() > 0 => {}
-            _ => {
-                by_id.insert(key.to_string(), Rc::downgrade(node));
-            }
+        by_id.insert(key.to_string(), Rc::downgrade(node));
+        // Against the entries there were before these inserts, not the table's size: after a
+        // prune that keeps live entries the count starts again from 0 while the size does not, so
+        // `since >= len` would never come round again.
+        let since = self.by_id_since_prune.get() + 1;
+        if since >= by_id.len().saturating_sub(since).max(1024) {
+            by_id.retain(|_, w| {
+                #[cfg(test)]
+                BY_ID_VISITS.with(|v| v.set(v.get() + 1));
+                w.strong_count() > 0
+            });
+            self.by_id_since_prune.set(0);
+        } else {
+            self.by_id_since_prune.set(since);
         }
     }
 
@@ -1261,7 +1281,7 @@ impl Document {
         note_mutation();
         let new = Node::new(id, node_type);
         new.event_target.adopt_listeners(&old.event_target);
-        *new.adopted_styles.borrow_mut() = old.adopted_styles.borrow().clone();
+        *new.adopted_styles.borrow_mut() = std::mem::take(&mut *old.adopted_styles.borrow_mut());
         new.adopted_generation.set(old.adopted_generation.get());
         // An attribute change keeps a <style>'s sheet; new data in a Text
         // child ends its parent's.
@@ -1298,6 +1318,7 @@ impl Document {
             for slot in p.children.borrow_mut().iter_mut() {
                 if Rc::ptr_eq(slot, &old) {
                     *slot = new.clone();
+                    break;
                 }
             }
         }
@@ -1310,11 +1331,28 @@ impl Document {
             entry.0 = new.clone();
         }
         self.nursery.borrow_mut().push(new.clone());
-        self.elements_by_id
-            .borrow_mut()
-            .retain(|_, n| n.upgrade().is_some_and(|n| n.id != id));
-        if let Some(value) = new.get_attribute("id").filter(|v| !v.is_empty()) {
-            self.by_id_first(value, &new);
+        // The id table in O(1) (#1488): a write used to scan every entry. Only this node's old
+        // and new id can name it.
+        let old_key = old.get_attribute("id").filter(|v| !v.is_empty());
+        let new_key = new.get_attribute("id").filter(|v| !v.is_empty());
+        if old_key != new_key {
+            if let Some(key) = old_key {
+                let mut by_id = self.elements_by_id.borrow_mut();
+                if by_id.get(key).and_then(Weak::upgrade).is_some_and(|n| n.id == id) {
+                    by_id.remove(key);
+                }
+            }
+        }
+        if let Some(key) = new_key {
+            // The same id: the entry that named the old data names the new. A missing or freed
+            // entry is put back, as the scan's remove-then-insert did; another live element that
+            // holds the id keeps it (first in wins).
+            let mine = self.elements_by_id.borrow().get(key).and_then(Weak::upgrade).is_some_and(|n| n.id == id);
+            if mine {
+                self.by_id_put(key, &new);
+            } else {
+                self.by_id_first(key, &new);
+            }
         }
         Some(new)
     }
@@ -1901,6 +1939,12 @@ mod windows_parser_pins {
 }
 
 #[cfg(test)]
+thread_local! {
+    /// #1488: how many id-table entries data writes visited (`Document::replace_node_data`).
+    static BY_ID_VISITS: Cell<u64> = const { Cell::new(0) };
+}
+
+#[cfg(test)]
 mod svg_name_case_tests;
 #[cfg(test)]
 mod attr_cost_bench;
@@ -1965,6 +2009,112 @@ mod node_write_tests {
         assert_eq!(doc.get_element_by_id("b").unwrap().id, id);
         doc.replace_node_data(id, element("div", &[])).unwrap();
         assert!(doc.get_element_by_id("b").is_none());
+    }
+
+    /// The element whose `class` is `class` (the parser indexes a repeated id last-in-wins, so the
+    /// duplicate-id tests find their elements by class).
+    fn by_class(doc: &Document, class: &str) -> Rc<Node> {
+        let mut found = None;
+        doc.traverse(|node| {
+            if found.is_none() && node.get_attribute("class") == Some(class) {
+                found = Some(node.clone());
+            }
+        });
+        found.expect(class)
+    }
+
+    /// #1488: a data write keeps the id table right without visiting it. Develop scanned every entry
+    /// on every write (27 us a write at 10,000 ids, `attr_cost_bench::data_write_cost`).
+    #[test]
+    fn a_data_write_visits_no_other_id_table_entry() {
+        let mut page = String::from("<html><body><div id=t></div><div class=n></div>");
+        for i in 0..1_000 {
+            page.push_str(&format!("<p id=p{i}>x</p>"));
+        }
+        let doc = Document::parse_html(&(page + "</body></html>")).unwrap();
+        let t = doc.get_element_by_id("t").unwrap().id;
+        let n = doc.get_element_by_id("p0").unwrap().parent().unwrap().children()[1].id;
+        BY_ID_VISITS.with(|v| v.set(0));
+        for k in 0..100 {
+            let class = if k % 2 == 0 { "a" } else { "b" };
+            doc.replace_node_data(t, element("div", &[("id", "t"), ("class", class)])).unwrap();
+            doc.replace_node_data(n, element("div", &[("class", class)])).unwrap();
+        }
+        let visits = BY_ID_VISITS.with(|v| v.get());
+        // Inserts now count toward an amortised prune of freed entries, one pass over the table at
+        // most here; develop visited every entry on every write (200,200).
+        let entries = doc.elements_by_id.borrow().len() as u64;
+        assert!(visits <= entries, "200 writes visited {visits} id-table entries; the table has {entries}");
+        assert_eq!(doc.get_element_by_id("t").unwrap().id, t);
+    }
+
+    /// #1488 (Prometheus's nit on the first version): A and B share an id; A's id moves away, so
+    /// the entry goes; a later write to B (keeping the id) puts B in the table, as the scan did.
+    #[test]
+    fn a_write_to_the_other_holder_of_a_freed_id_puts_it_back() {
+        let doc = Document::parse_html("<html><body><div id=x class=a></div><div id=x class=b></div></body></html>").unwrap();
+        let (a, b) = (by_class(&doc, "a"), by_class(&doc, "b"));
+        doc.replace_node_data(a.id, element("div", &[("id", "y"), ("class", "a")])).unwrap();
+        assert_eq!(doc.get_element_by_id("y").unwrap().id, a.id);
+        doc.replace_node_data(b.id, element("div", &[("id", "x"), ("class", "c")])).unwrap();
+        let found = doc.get_element_by_id("x").expect("x names B after B's write");
+        assert_eq!(found.id, b.id);
+        assert_eq!(found.get_attribute("class"), Some("c"));
+    }
+
+    /// #1488: a write that keeps the id points the table at the new data; a write to the other
+    /// holder of an id leaves the holder in the table.
+    #[test]
+    fn a_same_id_write_keeps_the_first_holder() {
+        let doc = Document::parse_html("<html><body><div id=x class=a></div><div id=x class=b></div></body></html>").unwrap();
+        let (a, b) = (by_class(&doc, "a"), by_class(&doc, "b"));
+        let held = doc.get_element_by_id("x").unwrap().id;
+        let other = if held == a.id { b.id } else { a.id };
+        let new_held = doc.replace_node_data(held, element("div", &[("id", "x"), ("class", "h")])).unwrap();
+        assert!(Rc::ptr_eq(&doc.get_element_by_id("x").unwrap(), &new_held));
+        doc.replace_node_data(other, element("div", &[("id", "x"), ("class", "o")])).unwrap();
+        assert!(Rc::ptr_eq(&doc.get_element_by_id("x").unwrap(), &new_held), "the holder keeps the id");
+    }
+
+    /// #1488: entries of freed elements do not pile up in the id table once writes no longer scan
+    /// it: 2,000 fragments with ids are made and dropped, then elements are given new ids.
+    #[test]
+    fn freed_elements_leave_the_id_table() {
+        let doc = Document::parse_html("<html><body><div id=t></div></body></html>").unwrap();
+        for i in 0..2_000 {
+            drop(doc.parse_fragment(&format!("<p id=f{i}>x</p>"), "div").unwrap());
+        }
+        // The turn ends: what the nursery held and nothing else holds is freed (DOM-NODE-TABLE).
+        doc.clear_nursery();
+        let t = doc.get_element_by_id("t").unwrap().id;
+        for i in 0..3_000 {
+            doc.replace_node_data(t, element("div", &[("id", &format!("t{i}"))])).unwrap();
+        }
+        let kept = doc.elements_by_id.borrow().len();
+        assert!(kept < 1_100, "{kept} id-table entries kept after the fragments were freed");
+        assert_eq!(doc.get_element_by_id("t2999").unwrap().id, t);
+    }
+
+    /// #1488 (Prometheus's delta R1, blocking): markup churn alone, `innerHTML` of id'd elements
+    /// replaced round after round, with data writes that carry no id, keeps the id table bounded.
+    /// The tree builder's inserts count toward the prune, as a data write's do; develop dropped
+    /// freed entries on every data write.
+    #[test]
+    fn markup_churn_with_no_id_writes_keeps_the_id_table_bounded() {
+        let doc = Document::parse_html("<html><body><div class=n></div></body></html>").unwrap();
+        let n = by_class(&doc, "n").id;
+        for round in 0..60 {
+            let mut html = String::new();
+            for i in 0..100 {
+                html.push_str(&format!("<p id=r{round}i{i}>x</p>"));
+            }
+            drop(doc.parse_fragment(&html, "div").unwrap());
+            doc.clear_nursery();
+            let class = if round % 2 == 0 { "a" } else { "b" };
+            doc.replace_node_data(n, element("div", &[("class", class)])).unwrap();
+        }
+        let kept = doc.elements_by_id.borrow().len();
+        assert!(kept <= 2_100, "{kept} id-table entries after 6,000 freed id'd elements");
     }
 
     #[test]
