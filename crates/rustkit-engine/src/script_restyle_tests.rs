@@ -210,7 +210,8 @@ fn a_tile_hidden_on_the_short_path_is_not_hit() {
         for (var i = 0; i < tiles.length; i++) { \
           var t = tiles[i], r = t.getBoundingClientRect(), h = document.elementFromPoint(r.x + 6, r.y + 6); \
           var shown = t.style.visibility != 'hidden', hit = h == t || (h != null && h.parentNode == t); \
-          if (!shown) hidden++; if (hit != shown) wrong.push(i); } \
+          var computed = getComputedStyle(t).visibility == (shown ? 'visible' : 'hidden'); \
+          if (!shown) hidden++; if (hit != shown || !computed) wrong.push(i); } \
         [hidden, wrong.length, wrong.slice(0, 5)].join('|')";
     let out = format!("{:?}", engine.execute_script(view, check).unwrap());
     let out = out.replace(['\\', '"'], "");
