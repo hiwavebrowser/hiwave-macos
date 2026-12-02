@@ -27,11 +27,14 @@ AB = HERE.parent / 'ab.py'
 #   urlstall     like timeout, but the last script is an external URL with a query
 #   crash        exits 101 with nothing on stdout
 #   cnnonly      timeout for a URL containing 'cnn', ok-255 for any other
+# Every call appends its arguments, one JSON list a line, to <its own path>.argv.
 FAKE = textwrap.dedent("""\
     #!{python}
     import json, pathlib, sys
     mode = pathlib.Path(sys.argv[0]).name
     args = sys.argv[1:]
+    with open(sys.argv[0] + '.argv', 'a') as f:
+        f.write(json.dumps(args) + '\\n')
     def arg(k):
         return args[args.index(k) + 1]
     tmo = int(arg('--timeout-ms'))
@@ -93,10 +96,10 @@ class Switch:
         self.path.chmod(0o755)
 
 
-def run_ab(wt, a, b, *sites, timeout_ms=30000):
+def run_ab(wt, a, b, *sites, timeout_ms=30000, extra=()):
     out = wt / 'out'
     r = subprocess.run([sys.executable, str(AB), str(wt), 't40', str(wt / 'bins' / a), str(wt / 'bins' / b),
-                        *sites, '--out', str(out), '--timeout-ms', str(timeout_ms)],
+                        *sites, '--out', str(out), '--timeout-ms', str(timeout_ms), *extra],
                        capture_output=True, text=True, timeout=120)
     assert r.returncode == 0, r.stderr
     table = (out / 'ab-t40.txt').read_text()
@@ -178,3 +181,29 @@ def test_runs_stalled_in_one_place_collapse_to_a_forced_layout_range():
     runs[3]['hint'] = 'stalled in inline#2'
     assert ab.failure_note(runs, 30000).endswith(
         'stalled in inline#10 after 96–104 forced layouts | stalled in inline#2')
+
+
+def captures(wt, binary):
+    """The argument lists the fake `binary` was called with, in order."""
+    return [json.loads(l) for l in (wt / 'bins' / (binary + '.argv')).read_text().splitlines()]
+
+
+# DETERMINISTIC-AB (Atlas 2026-11-30): both arms of the A/B are our binary, so a pinned page clock
+# removes noise without skewing a comparison with Chrome. It is an option first, off by default,
+# until one batch side by side shows the flake count and the stage's wall time.
+def test_the_ab_captures_on_the_real_clock_by_default(wt):
+    run_ab(wt, 'ok-255', 'ok-0', 'alpha')
+    for binary in ('ok-255', 'ok-0'):
+        runs = captures(wt, binary)
+        assert len(runs) == 2, runs
+        assert all('--deterministic-clock' not in args for args in runs), runs
+
+
+def test_the_pinned_clock_option_pins_every_capture_on_both_arms(wt):
+    table = run_ab(wt, 'ok-255', 'ok-0', 'alpha', extra=('--deterministic-clock',))
+    for binary in ('ok-255', 'ok-0'):
+        runs = captures(wt, binary)
+        assert len(runs) == 2, runs
+        assert all('--deterministic-clock' in args for args in runs), runs
+    # The table says which clock it was taken on, so two tables are not compared across clocks.
+    assert 'clock: pinned' in table.splitlines()[-1], table
