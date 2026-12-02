@@ -889,6 +889,8 @@ mod css_transitions_grid_tests;
 #[cfg(all(test, feature = "headless"))]
 mod svg_computed_paint_tests;
 #[cfg(all(test, feature = "headless"))]
+mod svg_gradient_fill_tests;
+#[cfg(all(test, feature = "headless"))]
 mod block_replaced_margin_tests;
 #[cfg(all(test, feature = "headless"))]
 mod css_transitions_svg_paint_tests;
@@ -13038,15 +13040,19 @@ impl Engine {
         {
             let laid = Rc::make_mut(&mut laid);
             for root in &boxed {
-                let (Some(_), Some(fresh)) = (box_of_node(&unlaid, *root), found.get(root)) else {
+                if box_of_node(&unlaid, *root).is_none() {
+                    continue;
+                }
+                // Moved, not copied: `found` is done with after this (RESTYLE-CHECK-CLONES).
+                let Some(fresh) = found.remove(root) else {
                     continue;
                 };
                 if let Some(laid) = box_of_node_mut(laid, *root) {
-                    copy_all_paint(laid, fresh);
-                    copy_transform_and_opacity(laid, fresh);
+                    copy_all_paint(laid, &fresh);
+                    copy_transform_and_opacity(laid, &fresh);
                 }
                 if let Some(kept) = box_of_node_mut(&mut unlaid, *root) {
-                    *kept = fresh.clone();
+                    *kept = fresh;
                 }
             }
         }
@@ -22870,15 +22876,14 @@ impl Engine {
             .map(|link| link.url.clone())
             .collect();
 
-        // Fetch concurrently, but keep DOCUMENT ORDER in the result: the
-        // cascade depends on stylesheet order, so `buffered` (ordered) is
-        // load-bearing here where images use `buffer_unordered`.
+        // link_sheets reconstructs the cascade from the links in document order.
+        // Refill a network slot as soon as any sheet completes.
         use futures::stream::StreamExt;
         const MAX_CONCURRENT_CSS_LOADS: usize = 6;
 
         let deadline = self.subresource_deadline();
         let referrer = self.subresource_referrer(id);
-        let fetches: Vec<_> = urls
+        let fetches = urls
             .into_iter()
             .map(|url| {
                 let mut fetch: script_net::LiveFuture<Option<Stylesheet>> = Box::pin(Self::fetch_stylesheet(
@@ -22897,13 +22902,11 @@ impl Engine {
                         }
                     }
                 }
-            })
-            .collect();
+            });
         let fetched: Vec<_> = futures::stream::iter(fetches)
-            .buffered(MAX_CONCURRENT_CSS_LOADS)
+            .buffer_unordered(MAX_CONCURRENT_CSS_LOADS)
             .collect()
             .await;
-
         let mut sheets = std::collections::HashMap::new();
         let mut late = Vec::new();
         for (url, outcome) in fetched {
@@ -24221,9 +24224,11 @@ impl Engine {
         // Web fonts: faces declared in the external sheets that just arrived
         // (plus any inline data: faces not yet loaded), then the network ones.
         let fonts = wgate::bucket(wgate::HoldBucket::Fonts);
-        let local_fonts = self.load_local_web_fonts(id);
+        let rules = self.view_font_face_rules(id);
+        let base = self.views.get(&id).and_then(|v| v.url.as_ref());
+        let local_fonts = self.load_local_web_fonts_from(base, &rules);
         let Some(remote_fonts) =
-            nav_cancel::unless_cancelled(watch, self.load_remote_web_fonts(id)).await
+            nav_cancel::unless_cancelled(watch, self.load_remote_web_fonts(id, rules)).await
         else {
             return Ok(());
         };
@@ -24398,25 +24403,29 @@ impl Engine {
     }
 
     /// Fetch the view's http(s)-sourced faces. Returns how many newly loaded.
-    async fn load_remote_web_fonts(&mut self, id: EngineViewId) -> usize {
+    async fn load_remote_web_fonts(
+        &self,
+        id: EngineViewId,
+        rules: Vec<rustkit_css::FontFaceRule>,
+    ) -> usize {
         let base = self.views.get(&id).and_then(|v| v.url.clone());
         let partition = Self::font_partition(base.as_ref());
         let mut targets = Vec::new();
-        for rule in self.view_font_face_rules(id) {
+        for rule in rules {
             let face = Self::layout_font_face(&rule);
             let key = rustkit_layout::FontCacheKey::new(partition.clone(), &face);
             if self.lctx.font_loader.is_loaded_key(&key) || self.lctx.font_loader.is_failed(&key) {
                 continue;
             }
             if let FontSource::Remote(url) = resolve_font_source(base.as_ref(), &rule.src) {
-                targets.push((key, rule.family.clone(), url));
+                targets.push((key, rule.family, url));
             }
         }
 
         // Fetch concurrently. One at a time, YouTube's 135 declared faces
         // took 23s — most of the page's 31s and past the real-site board's
-        // 30s LOADS budget. `buffered` (not unordered) keeps results in rule
-        // order, so the cache is filled exactly as the sequential loop did.
+        // 30s LOADS budget. Collect in completion order to keep the slots busy,
+        // then apply in declaration order (several faces can share a cache key).
         use futures::stream::{self, StreamExt};
         const MAX_IN_FLIGHT: usize = 16;
         let loader = &self.loader;
@@ -24425,7 +24434,7 @@ impl Engine {
         let referrer = &referrer;
         let inspector = self.views.get(&id).map(|v| v.inspector.clone());
         let inspector = &inspector;
-        let fetched: Vec<_> = stream::iter(targets.into_iter().map(|(key, family, url)| async move {
+        let fetches = targets.into_iter().enumerate().map(|(index, (key, family, url))| async move {
             info!(%family, url = %url_for_log(&url), "Loading web font");
             let load = async {
                 let guard = inspector
@@ -24465,14 +24474,16 @@ impl Engine {
             let outcome = tokio::time::timeout_at(deadline, load)
                 .await
                 .unwrap_or_else(|_| Err("Web font over the subresource budget".to_string()));
-            (key, family, url, outcome)
-        }))
-        .buffered(MAX_IN_FLIGHT)
-        .collect()
-        .await;
+            (index, key, family, url, outcome)
+        });
+        let mut fetched: Vec<_> = stream::iter(fetches)
+            .buffer_unordered(MAX_IN_FLIGHT)
+            .collect()
+            .await;
 
+        fetched.sort_unstable_by_key(|entry| entry.0);
         let mut loaded = 0;
-        for (key, family, url, outcome) in fetched {
+        for (_, key, family, url, outcome) in fetched {
             match outcome {
                 Ok(bytes) => {
                     self.lctx.font_loader.insert_loaded(key, bytes);
@@ -25250,12 +25261,26 @@ impl SelectorMatcher {
 
         let has_children = Engine::node_has_children(node);
         let mut siblings_before: Vec<SiblingKey> = Vec::new();
+        // Placing the element among its siblings reads every child of its
+        // parent, so a query that visits each of N siblings pays N^2 (Suits'
+        // `#shape-k path` over a few thousand particles: seconds). Only a
+        // sibling combinator and the `*-child` / `*-of-type` pseudo-classes
+        // read the place; `:has()` and an escape are kept on the full path
+        // rather than parsed here. An attribute value that happens to hold
+        // one of these only costs the walk.
+        let reads_siblings = selector.contains(['+', '~', '\\'])
+            || selector.contains("child")
+            || selector.contains("of-type")
+            || selector.contains(":has");
         let sib = match node.parent() {
             None => SiblingContext::SOLE.with_children(has_children),
+            Some(_) if !reads_siblings => SiblingContext::SOLE.with_children(has_children),
             Some(parent) => {
                 let (mut count, mut type_index, mut type_count) = (0, 0, 0);
                 let mut before = true;
                 for c in parent.children() {
+                    #[cfg(test)]
+                    QUERY_SIBLING_VISITS.with(|n| n.set(n.get() + 1));
                     let NodeType::Element { tag_name, attributes, .. } = &c.node_type else {
                         continue;
                     };
@@ -27414,6 +27439,7 @@ impl Engine {
                 Cmd::Line { .. } => "line",
                 Cmd::Polyline { .. } => "polyline",
                 Cmd::FillPolygon { .. } => "fill_polygon",
+                Cmd::GradientPolygon { .. } => "gradient_polygon",
                 Cmd::StrokePolygon { .. } => "stroke_polygon",
                 _ => "unknown",
             }
@@ -43359,6 +43385,9 @@ thread_local! {
     /// How many times a script query built an element's ancestor and
     /// sibling context (see `SelectorMatcher::node_matches`).
     static QUERY_CONTEXT_BUILDS: Cell<u64> = const { Cell::new(0) };
+    /// How many of its parent's children a script query read to place an
+    /// element among its siblings (see `SelectorMatcher::node_matches`).
+    static QUERY_SIBLING_VISITS: Cell<u64> = const { Cell::new(0) };
     /// How many times a script query copied an element's tag name to lowercase it
     /// (`SelectorMatcher::node_matches`; ALLOC-SOURCES).
     static QUERY_TAG_COPIES: Cell<u64> = const { Cell::new(0) };
@@ -45628,7 +45657,8 @@ mod remote_font_tests {
             .build()
             .unwrap();
         let started = Instant::now();
-        let loaded = rt.block_on(engine.load_remote_web_fonts(view));
+        let rules = engine.view_font_face_rules(view);
+        let loaded = rt.block_on(engine.load_remote_web_fonts(view, rules));
         let elapsed = started.elapsed();
 
         assert_eq!(loaded, FACES, "every face should be fetched");
@@ -46098,7 +46128,7 @@ document.currentScript.remove();
             .build()
             .unwrap();
         let started = std::time::Instant::now();
-        let loaded = rt.block_on(engine.load_remote_web_fonts(view));
+        let loaded = rt.block_on(engine.load_remote_web_fonts(view, rules));
         let took = started.elapsed();
 
         assert_eq!(loaded, 0, "a stalled face must not count as loaded");
@@ -50504,6 +50534,29 @@ pub(crate) fn last_restyle_miss_for_test() -> String {
     LAST_RESTYLE_MISS.with(|why| why.borrow().clone())
 }
 
+thread_local! {
+    /// RESTYLE-CHECK-CLONES, tests only in effect: the boxes the script restyle's short path has
+    /// copied on this thread to compare or keep them (a box and everything under it counts each).
+    static SCRIPT_RESTYLE_BOXES_CLONED: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Counts `tree`'s boxes into [`SCRIPT_RESTYLE_BOXES_CLONED`] (a copy of it was made).
+fn note_boxes_cloned(tree: &LayoutBox) {
+    fn count(b: &LayoutBox) -> u64 {
+        1 + b.children.iter().map(count).sum::<u64>()
+    }
+    if cfg!(test) {
+        let n = count(tree);
+        SCRIPT_RESTYLE_BOXES_CLONED.with(|c| c.set(c.get() + n));
+    }
+}
+
+/// RESTYLE-CHECK-CLONES: the boxes the script restyle's short path has copied on this thread.
+#[cfg(test)]
+pub(crate) fn script_restyle_boxes_cloned_for_test() -> u64 {
+    SCRIPT_RESTYLE_BOXES_CLONED.with(|c| c.get())
+}
+
 #[cfg(test)]
 thread_local! {
     /// Replays a verifying retained build found wrong, over all builds on this thread, for tests.
@@ -51169,21 +51222,15 @@ fn keeps_what_it_establishes(kept: &ComputedStyle, fresh: &ComputedStyle) -> boo
 
 /// [`restyle_needs_layout`] for a script write (LPF2): where a box keeps what it establishes, its
 /// transform, transform origin and opacity are compared as paint.
+///
+/// RESTYLE-CHECK-CLONES: compared in place, box by box; nothing is copied unless a box's style
+/// needs layout, and then only to name the property on the way to a full build.
 fn script_restyle_needs_layout(kept: &LayoutBox, fresh: &LayoutBox) -> Option<String> {
     if !built_alike(kept, fresh) {
         return Some("boxes".to_string());
     }
-    let mut masked = fresh.clone();
-    masked.children.clear();
-    if keeps_what_it_establishes(&kept.style, &fresh.style) {
-        masked.style.transform = kept.style.transform.clone();
-        masked.style.transform_origin = kept.style.transform_origin.clone();
-        masked.style.opacity = kept.style.opacity;
-    }
-    let mut shallow = kept.clone();
-    shallow.children.clear();
-    if let Some(why) = restyle_needs_layout(&shallow, &masked) {
-        return Some(why);
+    if !script_paint_only(&kept.style, &fresh.style) {
+        return Some(script_restyle_reason(kept, fresh));
     }
     if kept.children.len() != fresh.children.len() {
         return Some("boxes".to_string());
@@ -51192,6 +51239,42 @@ fn script_restyle_needs_layout(kept: &LayoutBox, fresh: &LayoutBox) -> Option<St
         .iter()
         .zip(&fresh.children)
         .find_map(|(kept, fresh)| script_restyle_needs_layout(kept, fresh))
+}
+
+/// Whether `fresh` differs from `kept` only in paint, where a transform, transform origin or opacity
+/// that keeps what the box establishes is paint too (LPF2). The style is copied only when one of
+/// those three differs.
+fn script_paint_only(kept: &ComputedStyle, fresh: &ComputedStyle) -> bool {
+    let masks = keeps_what_it_establishes(kept, fresh)
+        && (kept.transform != fresh.transform
+            || kept.transform_origin != fresh.transform_origin
+            || kept.opacity != fresh.opacity);
+    if !masks {
+        return kept.differs_only_in_paint(fresh);
+    }
+    let mut masked = fresh.clone();
+    masked.transform = kept.transform.clone();
+    masked.transform_origin = kept.transform_origin.clone();
+    masked.opacity = kept.opacity;
+    kept.differs_only_in_paint(&masked)
+}
+
+/// Why a box's style needs layout, for the miss line: [`restyle_needs_layout`] on copies of the two
+/// boxes without their children, with what [`script_paint_only`] counts as paint masked. Only on the
+/// way to a full build.
+fn script_restyle_reason(kept: &LayoutBox, fresh: &LayoutBox) -> String {
+    note_boxes_cloned(fresh);
+    let mut masked = fresh.clone();
+    masked.children.clear();
+    if keeps_what_it_establishes(&kept.style, &fresh.style) {
+        masked.style.transform = kept.style.transform.clone();
+        masked.style.transform_origin = kept.style.transform_origin.clone();
+        masked.style.opacity = kept.style.opacity;
+    }
+    note_boxes_cloned(kept);
+    let mut shallow = kept.clone();
+    shallow.children.clear();
+    restyle_needs_layout(&shallow, &masked).unwrap_or_else(|| "style".to_string())
 }
 
 /// LPF1 R1: copy onto `laid` every box's paint from `fresh` (one shape), whether or not it differs
@@ -55967,6 +56050,44 @@ mod script_selector_tests {
             QUERY_CONTEXT_BUILDS.with(|n| n.set(0));
             assert_eq!(js(&format!("document.querySelectorAll({selector:?}).length")), want, "{selector}");
             assert!(QUERY_CONTEXT_BUILDS.with(|n| n.get()) > 0, "{selector} reads the tree");
+        }
+    }
+
+    // MotionMark Suits asks `querySelector('#shape-k path')` for every
+    // particle it makes, with every particle a sibling under one <svg>. A
+    // query that placed each candidate among its siblings read all of them
+    // for each: N^2 per query, 18.7 ms at 400 particles, and the ramp hung.
+    // A selector that never asks where an element sits among its siblings
+    // reads none of them. Counts: Chrome for Testing 148.0.7778.216.
+    #[test]
+    fn a_query_that_ignores_sibling_position_does_not_read_the_siblings() {
+        let mut html = String::from("<html><body><div id='s'>");
+        for i in 0..400 {
+            html.push_str(if i == 7 { "<p class='k'></p>" } else { "<p></p>" });
+        }
+        html.push_str("</div></body></html>");
+        let (mut engine, view) = loaded(&html);
+        let mut js = |s: &str| eval(&mut engine, view, s);
+        for (selector, want) in [("#s p", "400"), ("div p", "400"), ("#s > p", "400"), ("#s p[data-x]", "0")] {
+            QUERY_SIBLING_VISITS.with(|n| n.set(0));
+            assert_eq!(js(&format!("document.querySelectorAll({selector:?}).length")), want, "{selector}");
+            let visits = QUERY_SIBLING_VISITS.with(|n| n.get());
+            assert_eq!(visits, 0, "{selector} read {visits} siblings");
+        }
+        // Selectors that do read sibling position still answer as Chrome does.
+        for (selector, want) in [
+            ("#s p:first-child", "1"),
+            ("#s p:last-child", "1"),
+            ("#s p + p", "399"),
+            ("#s .k ~ p", "392"),
+            ("#s p:nth-child(2n+1)", "200"),
+            ("#s p:nth-of-type(3)", "1"),
+            ("#s p:only-child", "0"),
+            ("#s p:not(:first-child)", "399"),
+            ("#s p:is(:last-child)", "1"),
+            ("#s p[data-x='a+b']", "0"),
+        ] {
+            assert_eq!(js(&format!("document.querySelectorAll({selector:?}).length")), want, "{selector}");
         }
     }
 

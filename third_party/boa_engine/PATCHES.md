@@ -24,6 +24,7 @@ on a stale index or a `## Patch` section here.
 - [arraybuffer-detach-key](patches/arraybuffer-detach-key.md): an ArrayBuffer made by the host can carry a detach key (`arraybuffer-detach-key`)
 - [arraybuffer-transfer](patches/arraybuffer-transfer.md): ArrayBuffer transfer without `experimental` (arraybuffer transfer)
 - [arrow-this](patches/arrow-this.md): `boa_ast` `this` through nested arrow functions (arrow this)
+- [call-path](patches/call-path.md): `return <expression>` is one opcode when nothing runs on the way out (`call-path`)
 - [catchable-stack-overflow](patches/catchable-stack-overflow.md): a catchable stack overflow (STR-10)
 - [class-element-eval](patches/class-element-eval.md): a direct eval in a class element keeps the bindings around the class (`class-element-eval`)
 - [class-source-text](patches/class-source-text.md): a class constructor's `toString()` is the class's source text (`class-source-text`)
