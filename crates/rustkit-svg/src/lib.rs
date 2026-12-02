@@ -2243,6 +2243,9 @@ fn extract_attr(tag: &str, name: &str) -> Option<String> {
     None
 }
 
+/// The longest colour string `parse_svg_color` hands to the CSS parser.
+const MAX_COLOR_LEN: usize = 512;
+
 /// Parse SVG color.
 fn parse_svg_color(s: &str) -> Option<Color> {
     let s = s.trim().to_lowercase();
@@ -2301,7 +2304,9 @@ fn parse_svg_color(s: &str) -> Option<Color> {
         // Everything else CSS Color 4 has (hsl(), hwb(), the rest of the
         // named colours, ...): an SVG paint is a CSS <color>. Suits' stops
         // are all hsl() and painted black (SVG-GRADIENT-SHADED).
-        // `currentcolor` stays None here: the paint resolves it.
+        // `currentcolor` stays None here: the paint resolves it. A colour is
+        // a short string; a longer one is not handed on.
+        _ if s.len() > MAX_COLOR_LEN => None,
         _ => rustkit_css::parse_color(&s),
     }
 }
