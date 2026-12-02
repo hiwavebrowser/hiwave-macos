@@ -54339,36 +54339,10 @@ impl VarSource for MaskedVars<'_> {
     }
 }
 
-/// How deep `var()` substitution may go: fallbacks inside fallbacks, and variables whose values
-/// refer to other variables, together.
-const VAR_MAX_NESTING: u32 = 100;
-
-thread_local! {
-    static VAR_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-}
-
-/// One level of [`substitute_css_vars`]; `None` past [`VAR_MAX_NESTING`]. Dropping it leaves the
-/// level, on every return path.
-struct VarDepth;
-
-impl VarDepth {
-    fn enter() -> Option<Self> {
-        VAR_DEPTH.with(|d| {
-            if d.get() >= VAR_MAX_NESTING {
-                None
-            } else {
-                d.set(d.get() + 1);
-                Some(VarDepth)
-            }
-        })
-    }
-}
-
-impl Drop for VarDepth {
-    fn drop(&mut self) {
-        VAR_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
-    }
-}
+/// How deep `var()` substitution may go: fallbacks inside fallbacks and variables whose values
+/// refer to other variables, together. Chrome 148 resolves a fallback chain 10000 deep and a chain
+/// of 5000 custom properties; past roughly that it stops answering in any useful time.
+const VAR_MAX_NESTING: usize = 10_000;
 
 /// Left-to-right `var()` substitution. The text a substitution produces is
 /// already fully resolved, so it is appended and never re-scanned; `stack`
@@ -54380,8 +54354,12 @@ impl Drop for VarDepth {
 /// over the ones it inherited). `cycle` is set when a reference was refused
 /// because its variable was already on the stack. `invalid` is set when a
 /// reference to an unset (or itself invalid) variable had no fallback.
-fn substitute_css_vars<'a>(
-    value: &str,
+///
+/// The nesting (a variable's value, a fallback) is walked with a stack of frames, not by recursion:
+/// a page nests as deep as it likes. Past [`VAR_MAX_NESTING`] levels a reference is invalid at
+/// computed-value time, as an unset one with no fallback is.
+fn substitute_css_vars<'a: 'v, 'v>(
+    value: &'v str,
     layers: &[&'a dyn VarSource],
     stack: &mut Vec<&'a str>,
     budget: &mut usize,
@@ -54407,78 +54385,170 @@ fn substitute_css_vars<'a>(
         let word = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '%' | '#');
         matches!((before, after), (Some(b), Some(a)) if word(b) && word(a))
     }
-    // A fallback inside a fallback, or a variable whose value refers to another, is one level
-    // deeper: past VAR_MAX_NESTING the reference is invalid at computed-value time, as an unset one
-    // with no fallback is. Chrome 148 resolves deeper (2000 levels); no stylesheet nests that far.
-    let Some(_level) = VarDepth::enter() else {
-        *invalid = true;
-        return String::new();
-    };
-    let mut out = String::with_capacity(value.len().min(*budget));
-    let mut rest = value;
-    while let Some(start) = rest.find("var(") {
-        if *budget == 0 {
-            return out;
+    /// What a frame's text is, once it is done.
+    enum Role<'v> {
+        /// The value asked for.
+        Top,
+        /// A variable's own value (the variable is on `stack` meanwhile): if it is invalid, the
+        /// reference takes `fallback`.
+        Value { fallback: Option<&'v str> },
+        /// A reference's fallback: its invalid flag is the referring text's.
+        Fallback,
+    }
+    /// One text being substituted: what is left of it, what it has produced, whether it is
+    /// invalid (a reference in it with no value and no fallback), and what it is for.
+    struct Frame<'v> {
+        rest: &'v str,
+        out: String,
+        invalid: bool,
+        role: Role<'v>,
+        /// The text this one is part of (the value, or a variable's own value), in `sources`.
+        source: usize,
+    }
+    /// A text references are read from, with the close of each of its parentheses found once
+    /// (`u32::MAX`: none), so a reference nested deep is not rescanned at every level: the work is
+    /// linear in the text, not in its length times its depth. Every text a frame reads is a whole
+    /// source or a balanced part of one (a reference's fallback), where this table and a fresh
+    /// `matching_close_paren` agree.
+    struct Source<'v> {
+        text: &'v str,
+        close: Vec<u32>,
+    }
+    fn source<'v>(sources: &mut Vec<Source<'v>>, text: &'v str) -> usize {
+        if let Some(i) = sources.iter().position(|s| std::ptr::eq(s.text, text)) {
+            return i;
         }
-        push(&mut out, &rest[..start], budget);
+        let mut close = vec![u32::MAX; text.len()];
+        let mut open = Vec::new();
+        for (i, b) in text.bytes().enumerate() {
+            match b {
+                b'(' => open.push(i),
+                b')' => {
+                    if let Some(at) = open.pop() {
+                        close[at] = i as u32;
+                    }
+                }
+                _ => {}
+            }
+        }
+        sources.push(Source { text, close });
+        sources.len() - 1
+    }
+    fn frame<'v>(text: &'v str, role: Role<'v>, source: usize) -> Frame<'v> {
+        Frame { rest: text, out: String::new(), invalid: false, role, source }
+    }
+    /// Append a substituted value to the text that referred to it. Substitution is token-level
+    /// (CSS Variables 1 §3): a substituted value never fuses with the text beside it. Tailwind v4
+    /// writes `translate:var(--tw-translate-x)var(--tw-translate-y)`; spliced as text, `0` and
+    /// `-200%` became the single invalid `0-200%`. Its bytes were charged where they were made.
+    fn splice(parent: &mut Frame<'_>, piece: &str) {
+        if piece.is_empty() {
+            return;
+        }
+        if fuses(parent.out.chars().next_back(), piece.chars().next()) {
+            parent.out.push(' ');
+        }
+        parent.out.push_str(piece);
+        if fuses(piece.chars().next_back(), parent.rest.chars().next()) {
+            parent.out.push(' ');
+        }
+    }
+    /// Start a reference's fallback, or, with none, make the referring text invalid (CSS
+    /// Variables 1 §3). A custom property must honour that: the "space toggle"
+    /// `--on: var(--unset) red` is how sites switch themes, and substituting "" turned lyft's
+    /// dark theme on.
+    fn fall_back<'v>(frames: &mut Vec<Frame<'v>>, fallback: Option<&'v str>) {
+        let parent = frames.last_mut().expect("a referring frame");
+        match fallback {
+            Some(f) => {
+                let source = parent.source;
+                frames.push(nested(frames.len(), f, Role::Fallback, source));
+            }
+            None => parent.invalid = true,
+        }
+    }
+    /// A frame one level deeper; past VAR_MAX_NESTING one that is already done and invalid.
+    fn nested<'v>(depth: usize, text: &'v str, role: Role<'v>, source: usize) -> Frame<'v> {
+        if depth >= VAR_MAX_NESTING {
+            Frame { rest: "", out: String::new(), invalid: true, role, source }
+        } else {
+            frame(text, role, source)
+        }
+    }
+
+    let mut sources: Vec<Source<'v>> = Vec::new();
+    let top_source = source(&mut sources, value);
+    let mut frames = vec![frame(value, Role::Top, top_source)];
+    frames[0].out.reserve(value.len().min(*budget));
+    loop {
+        let top = frames.last_mut().expect("the value's own frame");
+        // The next reference in this text, unless the budget is spent at it or there is none.
+        let reference = top.rest.find("var(").filter(|_| *budget != 0);
+        let at_reference = top.rest.find("var(").is_some();
+        let Some(start) = reference else {
+            // Done: the rest of the text (none when the budget ran out at a reference).
+            if !at_reference {
+                let rest = top.rest;
+                push(&mut top.out, rest, budget);
+            }
+            let done = frames.pop().expect("the frame just read");
+            match done.role {
+                Role::Top => {
+                    if done.invalid {
+                        *invalid = true;
+                    }
+                    return done.out;
+                }
+                Role::Value { fallback } => {
+                    stack.pop();
+                    if done.invalid {
+                        // A variable whose own value is invalid counts as unset.
+                        fall_back(&mut frames, fallback);
+                    } else {
+                        splice(frames.last_mut().expect("the referring frame"), &done.out);
+                    }
+                }
+                Role::Fallback => {
+                    let parent = frames.last_mut().expect("the referring frame");
+                    parent.invalid |= done.invalid;
+                    splice(parent, &done.out);
+                }
+            }
+            continue;
+        };
+        let rest = top.rest;
+        push(&mut top.out, &rest[..start], budget);
         let after = &rest[start + 4..];
-        let Some(end) = matching_close_paren(after) else {
+        // The `(` of this `var(`, where its source's table has it.
+        let src = &sources[top.source];
+        let open = after.as_ptr() as usize - src.text.as_ptr() as usize - 1;
+        let close = src.close[open];
+        let end = (close != u32::MAX).then(|| close as usize - open - 1);
+        let Some(end) = end else {
             // Malformed var(): keep the remainder verbatim, as before.
-            push(&mut out, &rest[start..], budget);
-            return out;
+            push(&mut top.out, &rest[start..], budget);
+            top.rest = "";
+            continue;
         };
         let content = &after[..end];
         let (name, fallback) = match content.find(',') {
             Some(i) => (content[..i].trim(), Some(content[i + 1..].trim())),
             None => (content.trim(), None),
         };
-        let found = layers.iter().find_map(|l| l.var(name));
-        let resolved = match found {
+        top.rest = &after[end + 1..];
+        match layers.iter().find_map(|l| l.var(name)) {
             Some((key, raw)) if !stack.contains(&key) => {
                 stack.push(key);
-                let mut raw_invalid = false;
-                let r = substitute_css_vars(raw, layers, stack, budget, cycle, &mut raw_invalid);
-                stack.pop();
-                // A variable whose own value is invalid counts as unset.
-                (!raw_invalid).then_some(r)
+                let raw_source = source(&mut sources, raw);
+                frames.push(nested(frames.len(), raw, Role::Value { fallback }, raw_source));
             }
             Some(_) => {
                 *cycle = true;
-                None
+                fall_back(&mut frames, fallback);
             }
-            None => None,
-        };
-        // Unset, invalid or part of a cycle: the fallback applies. With no
-        // fallback the value is invalid at computed-value time (CSS
-        // Variables 1 §3). A custom property must honour that: the "space
-        // toggle" `--on: var(--unset) red` is how sites switch themes, and
-        // substituting "" turned lyft's dark theme on.
-        let piece = match (resolved, fallback) {
-            (Some(r), _) => r,
-            (None, Some(f)) => substitute_css_vars(f, layers, stack, budget, cycle, invalid),
-            (None, None) => {
-                *invalid = true;
-                String::new()
-            }
-        };
-        // Substitution is token-level (CSS Variables 1 §3): a substituted
-        // value never fuses with the text beside it. Tailwind v4 writes
-        // `translate:var(--tw-translate-x)var(--tw-translate-y)`; spliced as
-        // text, `0` and `-200%` became the single invalid `0-200%`.
-        rest = &after[end + 1..];
-        if !piece.is_empty() {
-            if fuses(out.chars().next_back(), piece.chars().next()) {
-                out.push(' ');
-            }
-            // The nested call already charged its bytes; appending is free.
-            out.push_str(&piece);
-            if fuses(piece.chars().next_back(), rest.chars().next()) {
-                out.push(' ');
-            }
+            None => fall_back(&mut frames, fallback),
         }
     }
-    push(&mut out, rest, budget);
-    out
 }
 
 // ── url() in an external stylesheet resolves against THAT SHEET's URL

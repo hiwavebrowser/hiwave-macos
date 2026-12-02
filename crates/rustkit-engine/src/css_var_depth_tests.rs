@@ -1,7 +1,9 @@
 //! `var()` substitution answers however deeply a page nests fallbacks or chains its custom
-//! properties. At sane depths it resolves as Chrome for Testing 148.0.7778.216 does: a fallback
-//! chain of unset variables ends in its innermost fallback (`green`, computed `rgb(0, 128, 0)`, at
-//! every depth Chrome was asked: 1 to 2000; `tools/parity_oracle/css_nesting_depth_log.mjs`).
+//! properties, and resolves as Chrome for Testing 148.0.7778.216 does as deep as Chrome answers:
+//! a fallback chain of unset variables ends in its innermost fallback (`green`, computed
+//! `rgb(0, 128, 0)`, at depths 1 to 10000), and a chain of custom properties each referring to the
+//! next resolves to the last one's value (`green` at 100, 1000 and 5000; Chrome gave no answer
+//! within two minutes at 10000 and past it).
 //! Each deep case runs on a thread with an 8 MB stack (a main thread's).
 //! Runs in `cargo test -p rustkit-engine --lib`.
 
@@ -29,8 +31,9 @@ fn fallback_chain(n: usize) -> String {
 }
 
 #[test]
-fn a_fallback_chain_at_a_sane_depth_ends_in_its_innermost_fallback() {
+fn a_fallback_chain_ends_in_its_innermost_fallback_as_deep_as_chrome_answers() {
     assert_eq!(resolve(fallback_chain(64), HashMap::new()), "green");
+    assert_eq!(resolve(fallback_chain(5_000), HashMap::new()), "green");
 }
 
 #[test]
@@ -47,5 +50,6 @@ fn a_long_chain_of_custom_properties_gets_an_answer() {
         vars
     };
     assert_eq!(resolve("var(--v0)".to_string(), chain(10)), "green");
+    assert_eq!(resolve("var(--v0)".to_string(), chain(1_000)), "green");
     let _ = resolve("var(--v0)".to_string(), chain(100_000));
 }
