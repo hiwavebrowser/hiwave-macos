@@ -3359,6 +3359,31 @@ mod tests {
     }
 
     #[test]
+    fn test_a_repeating_gradient_far_from_its_origin_still_paints() {
+        // Pollux, #1592 R1: past 2^53 a period count k + 1.0 == k, so a loop
+        // over periods by k += 1.0 never ended (a page could hang the paint
+        // with one gradientTransform). A gradient that far out repeats
+        // finer than f64 can tell apart; it must paint and return.
+        for spread in ["repeat", "reflect"] {
+            let markup = format!(
+                r##"<svg width="20" height="20"><defs><linearGradient id="g" spreadMethod="{spread}" gradientUnits="userSpaceOnUse"
+                x1="0" y1="0" x2="10" y2="0" gradientTransform="translate(-1e20, 0)">
+                <stop offset="0" stop-color="#ff0000"/><stop offset="1" stop-color="#0000ff"/>
+                </linearGradient></defs><rect width="20" height="20" fill="url(#g)"/></svg>"##
+            );
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let doc = SvgDocument::parse(&markup).expect("parse");
+                let _ = tx.send(doc.render(0.0, 0.0, 20.0, 20.0));
+            });
+            let commands = rx
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap_or_else(|_| panic!("{spread}: rendering a gradient 1e20 from its origin did not return in 10 s"));
+            assert!(fan_coverage(&commands, (10.3, 10.3)) >= 1, "{spread}: the rect is painted");
+        }
+    }
+
+    #[test]
     fn test_radial_gradient_takes_stops_from_its_href_and_may_follow_its_use() {
         let doc = SvgDocument::parse(
             r##"<svg width="20" height="20" xmlns:xlink="http://www.w3.org/1999/xlink">
