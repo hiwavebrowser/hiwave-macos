@@ -21,6 +21,7 @@ pub mod fragment;
 pub mod grid;
 pub mod incremental;
 pub mod images;
+pub mod hashers;
 pub mod intrinsic_cache;
 pub mod layout_memo;
 pub mod margin_collapse;
