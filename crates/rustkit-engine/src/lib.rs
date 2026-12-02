@@ -23726,11 +23726,12 @@ impl Engine {
             .collect()
     }
 
-    /// Whether `node` is in the document's own tree.
+    /// Whether `node` is in the document's own tree, a shadow tree's host
+    /// standing for it (as `img_elements` lists shadow-including).
     fn in_document_tree(document: &Document, node: &Rc<Node>) -> bool {
         let mut top = node.clone();
-        while let Some(parent) = top.parent() {
-            top = parent;
+        while let Some(up) = top.parent().or_else(|| top.shadow_host()) {
+            top = up;
         }
         Rc::ptr_eq(&top, document.root())
     }
@@ -23853,6 +23854,9 @@ impl Engine {
         let mut elements = Self::img_elements(document.as_ref(), view.url.as_ref(), &env);
         let detached = Self::detached_img_elements(document.as_ref(), view.url.as_ref(), &loaded.detached, &elements, &env);
         elements.extend(detached);
+        // The images with something to load now; a detached one not among them (its `src`
+        // cleared, empty or no URL) has no load out.
+        let active: std::collections::HashSet<usize> = elements.iter().map(|(node, _, _)| *node).collect();
         let mut still_failed = std::collections::HashSet::new();
         let mut still_loaded = std::collections::HashSet::new();
         let mut still_gave_up = std::collections::HashSet::new();
@@ -23905,7 +23909,8 @@ impl Engine {
         // An image outside the document that has heard, or that the engine
         // gave up on, is done with; so is one whose node is gone (R1 nit 2).
         loaded.detached.retain(|node| {
-            !still_failed.contains(node)
+            active.contains(node)
+                && !still_failed.contains(node)
                 && !still_loaded.contains(node)
                 && !still_gave_up.contains(node)
                 && document.get_node(rustkit_dom::NodeId::new(*node)).is_some()

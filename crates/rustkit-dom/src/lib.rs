@@ -1192,8 +1192,9 @@ impl Document {
             let Some(mut top) = self.get_node(id) else {
                 return false;
             };
-            while let Some(parent) = top.parent() {
-                top = parent;
+            // Through a shadow root to its host, as the sweep's roots are hosts, not shadow roots.
+            while let Some(up) = top.parent().or_else(|| top.shadow_host()) {
+                top = up;
             }
             Rc::ptr_eq(&top, root)
         })
