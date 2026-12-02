@@ -484,6 +484,14 @@ jobs:
           "$RUNNER_TEMP/numpy-ref/bin/pip" install --disable-pip-version-check numpy
           REALSITE_NUMPY_REFERENCE=1 "$RUNNER_TEMP/numpy-ref/bin/python" scripts/tests/test_realsite_background_fraction.py
 
+      - name: Site A/B tool tests (need numpy)
+        # tools/site_ab/ab.py imports numpy, so the guard loop above skips scripts/tests/test_site_ab_tool.py;
+        # here it runs in the numpy venv, and SITE_AB_REQUIRE_NUMPY=1 makes a missing numpy a failure (rule 13).
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/numpy-ref/bin/pip" install --disable-pip-version-check pytest
+          SITE_AB_REQUIRE_NUMPY=1 "$RUNNER_TEMP/numpy-ref/bin/python" scripts/tests/test_site_ab_tool.py
+
   # ===========================================================================
   # PR Gate: Sharded swarm (2 shards on macOS)
   # ===========================================================================

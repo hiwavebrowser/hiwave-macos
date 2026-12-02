@@ -664,6 +664,8 @@ mod lifted_clip_tests;
 #[cfg(all(test, feature = "headless"))]
 mod hit_test_cost_tests;
 #[cfg(all(test, feature = "headless"))]
+mod query_scope_tests;
+#[cfg(all(test, feature = "headless"))]
 mod range_hit_tests;
 #[cfg(test)]
 mod content_string_tests;
@@ -7717,6 +7719,19 @@ impl Engine {
     async fn pump_live_on(&mut self, id: EngineViewId, elapsed_ms: u64, real_clock: bool) -> LivePump {
         rustkit_flight::fr_event!(TurnStart, id.0, elapsed_ms, if real_clock { "real" } else { "live" });
         let _flight_end = FlightEndOnDrop(rustkit_flight::Kind::TurnEnd, id.0, std::time::Instant::now());
+        // DOM-NODE-TABLE: the last turn's detached trees that only script holds go to their
+        // tokens, so the next collection frees the ones script can no longer reach.
+        if let Some(view) = self.views.get(&id) {
+            // An image outside the document whose load is out has pending activity: its tree
+            // stays strong until the load settles (it then leaves `detached`).
+            if let Some(document) = view.document.as_ref() {
+                let ids = view.lay.loaded_images.borrow().detached.iter().map(|&raw| rustkit_dom::NodeId::new(raw)).collect::<Vec<_>>();
+                document.set_busy(ids);
+            }
+            if let Some(bindings) = view.doc.bindings.as_ref() {
+                bindings.sweep_nodes();
+            }
+        }
         if one_animation_round() {
             // The tree's late rounds are the frames of their turns' time (CLOCK-AT-PRESENT).
             if let Some(bindings) = self.views.get(&id).and_then(|v| v.doc.bindings.as_ref()) {
@@ -23159,6 +23174,15 @@ impl Engine {
                 });
             }
         }
+        // IMG-EMPTY-SRC: an `<img>` whose `src` names nothing and has not
+        // heard `error` for it: events are due.
+        {
+            let nothing = Self::img_naming_nothing(document.as_ref(), base_url, &view.lay.loaded_images.borrow().detached, &env);
+            let mut failed = view.lay.failed_images.borrow_mut();
+            if nothing.iter().any(|node| !failed.nothing_heard.contains(node)) {
+                failed.due = true;
+            }
+        }
         // The `<img>` elements asking for a URL that has failed: who is
         // owed an `error` (LAT9-r1). Nothing is collected on a page with
         // no failed image.
@@ -23732,13 +23756,58 @@ impl Engine {
             .collect()
     }
 
-    /// Whether `node` is in the document's own tree.
+    /// Whether `node` is in the document's own tree, a shadow tree's host
+    /// standing for it (as `img_elements` lists shadow-including).
     fn in_document_tree(document: &Document, node: &Rc<Node>) -> bool {
         let mut top = node.clone();
-        while let Some(parent) = top.parent() {
-            top = parent;
+        while let Some(up) = top.parent().or_else(|| top.shadow_host()) {
+            top = up;
         }
         Rc::ptr_eq(&top, document.root())
+    }
+
+    /// IMG-EMPTY-SRC: the `<img>` elements, in the document (shadow trees
+    /// included) and outside it (`detached`), whose `src` names nothing and
+    /// that nothing else gives a source: `src` is there but empty, only
+    /// spaces, or no URL, and no `srcset` or `<picture>` source is picked.
+    /// HTML's "update the image data" fires `error` at them (Chrome for
+    /// Testing 148.0.7778.216 does, for each of these). An `<img>` with no
+    /// `src` at all is not one: it hears nothing.
+    fn img_naming_nothing(document: &Document, base_url: Option<&Url>, detached: &[usize], env: &image_source::Env) -> Vec<usize> {
+        let names_nothing = |node: &Rc<Node>| {
+            let NodeType::Element { attributes, .. } = &node.node_type else {
+                return false;
+            };
+            if !attributes.contains_key("src") {
+                return false;
+            }
+            match Self::pick_image_source(node, attributes, env) {
+                None => true,
+                Some(pick) => match base_url {
+                    Some(base) => base.join(&pick.url).is_err(),
+                    None => Url::parse(&pick.url).is_err(),
+                },
+            }
+        };
+        let mut nodes: Vec<usize> = document
+            .get_elements_by_tag_name_shadow_including("img")
+            .iter()
+            .filter(|node| names_nothing(node))
+            .map(|node| node.id.raw())
+            .collect();
+        for &raw in detached {
+            if nodes.contains(&raw) {
+                continue;
+            }
+            let Some(node) = document.get_node(rustkit_dom::NodeId::new(raw)) else {
+                continue;
+            };
+            let is_img = node.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("img"));
+            if is_img && !Self::in_document_tree(document, &node) && names_nothing(&node) {
+                nodes.push(raw);
+            }
+        }
+        nodes
     }
 
     /// E54: script wrote these `<img>` elements' `src` or `srcset`
@@ -23778,6 +23847,7 @@ impl Engine {
             loaded.heard.remove(&raw);
             loaded.gave_up_heard.remove(&raw);
             failed.heard.remove(&raw);
+            failed.nothing_heard.remove(&raw);
             let outside = document
                 .get_node(rustkit_dom::NodeId::new(raw))
                 .is_some_and(|node| !Self::in_document_tree(document.as_ref(), &node));
@@ -23859,6 +23929,9 @@ impl Engine {
         let mut elements = Self::img_elements(document.as_ref(), view.url.as_ref(), &env);
         let detached = Self::detached_img_elements(document.as_ref(), view.url.as_ref(), &loaded.detached, &elements, &env);
         elements.extend(detached);
+        // The images with something to load now; a detached one not among them (its `src`
+        // cleared, empty or no URL) has no load out.
+        let active: std::collections::HashSet<usize> = elements.iter().map(|(node, _, _)| *node).collect();
         let mut still_failed = std::collections::HashSet::new();
         let mut still_loaded = std::collections::HashSet::new();
         let mut still_gave_up = std::collections::HashSet::new();
@@ -23905,13 +23978,24 @@ impl Engine {
                 events.push(ImageEvent::Load { node, width, height, url });
             }
         }
+        // IMG-EMPTY-SRC: an `<img>` whose `src` names nothing hears `error`
+        // once for it; it has no load out, so it leaves the detached list.
+        let nothing = Self::img_naming_nothing(document.as_ref(), view.url.as_ref(), &loaded.detached, &env);
+        failed.nothing_heard.retain(|node| nothing.contains(node));
+        for node in nothing {
+            still_failed.insert(node);
+            if failed.nothing_heard.insert(node) {
+                events.push(ImageEvent::Error { node });
+            }
+        }
         failed.heard.retain(|node, _| still_failed.contains(node));
         loaded.heard.retain(|node, _| still_loaded.contains(node));
         loaded.gave_up_heard.retain(|node, _| still_gave_up.contains(node));
         // An image outside the document that has heard, or that the engine
         // gave up on, is done with; so is one whose node is gone (R1 nit 2).
         loaded.detached.retain(|node| {
-            !still_failed.contains(node)
+            active.contains(node)
+                && !still_failed.contains(node)
                 && !still_loaded.contains(node)
                 && !still_gave_up.contains(node)
                 && document.get_node(rustkit_dom::NodeId::new(*node)).is_some()
@@ -24001,6 +24085,7 @@ impl Engine {
                 }
                 ImageEvent::Error { node } => {
                     failed.heard.remove(node);
+                    failed.nothing_heard.remove(node);
                     *node
                 }
                 ImageEvent::GaveUp { node } => {
@@ -25048,6 +25133,8 @@ impl SelectorMatcher {
         selector: &str,
         checked: &HashMap<usize, bool>,
     ) -> Option<bool> {
+        #[cfg(test)]
+        QUERY_NODE_VISITS.with(|n| n.set(n.get() + 1));
         let selector = selector.trim();
         // A query asks this for every node of the tree with one selector, so
         // the selector is validated and prepared once, not once per node.
@@ -25110,6 +25197,11 @@ impl SelectorMatcher {
                 &[],
                 SiblingContext::SOLE.with_children(Engine::node_has_children(node)),
             ));
+        }
+        // QUERY-SCOPE: an element its own compound turns away (`div p` at a
+        // <span>) needs no ancestor or sibling context to say so.
+        if prepared.subject_rejects(self, &tag, attributes) {
+            return Some(false);
         }
         #[cfg(test)]
         QUERY_CONTEXT_BUILDS.with(|n| n.set(n.get() + 1));
@@ -43259,6 +43351,9 @@ mod visual_rect_tests {
 
 #[cfg(test)]
 thread_local! {
+    /// How many elements a script query asked the matcher about (see
+    /// `SelectorMatcher::node_matches`).
+    static QUERY_NODE_VISITS: Cell<u64> = const { Cell::new(0) };
     /// How many times the full selector matcher ran on this thread.
     static FULL_SELECTOR_MATCHES: Cell<u64> = const { Cell::new(0) };
     /// How many times a script query built an element's ancestor and
@@ -46415,6 +46510,20 @@ enum PreparedSelector {
 }
 
 impl PreparedSelector {
+    /// True when no member can match an element with this tag and these
+    /// attributes, decided from each member's subject compound alone where
+    /// that compound reads no context. False when unsure.
+    fn subject_rejects(&self, engine: &SelectorMatcher, tag: &str, attributes: &rustkit_dom::AttrMap) -> bool {
+        match self {
+            PreparedSelector::Never => true,
+            PreparedSelector::List(members) => members.iter().all(|m| m.subject_rejects(engine, tag, attributes)),
+            PreparedSelector::Complex { subject, .. } => {
+                subject.is_context_free()
+                    && !subject.matches(engine, tag, attributes, &[], &[], SiblingContext::SOLE)
+            }
+        }
+    }
+
     /// True when matching reads only the element's own tag, attributes and
     /// child-ness: no combinator and no structural or state pseudo-class,
     /// so no ancestor or sibling is consulted.

@@ -108,6 +108,9 @@
             throw new TypeError("Failed to execute 'attachShadow' on 'Element': The provided value '" + mode + "' is not a valid enum value of type ShadowRootMode.");
         }
         var flags = (init.delegatesFocus ? 'd' : '') + (init.slotAssignment === 'manual' ? 'm' : '');
+        // DOM-NODE-TABLE: taking over a declarative root clears its children natively; a tree held
+        // weakly goes back to strong first, so they are swept as roots of their own (#1561 delta R1).
+        if (HOOKS.promote) HOOKS.promote(this);
         var id = S.call('attach', this, mode, flags);
         if (typeof id !== 'number') {
             var why = S.call('root', this) !== null
