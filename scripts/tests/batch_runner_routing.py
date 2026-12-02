@@ -62,6 +62,17 @@ PATH_STEP_RUN_LINES = [
 ]
 VERSION_STEP_NAME = "Tool versions (self-hosted runner only)"
 
+# All five routed jobs run dtolnay/rust-toolchain, which calls `rustc +<version>`
+# and so needs rustup's PROXY on PATH. The self-hosted runner's rustup is
+# Homebrew's: the action sees rustup, skips its own install (and the PATH line
+# that goes with it), and Homebrew keeps the proxies in a directory that is not
+# on PATH. The first trial run failed there with `rustc: command not found`.
+# So each routed job puts that directory on PATH BEFORE the toolchain step, and
+# says so clearly when the proxy is missing.
+RUSTUP_BIN = "/opt/homebrew/opt/rustup/bin"
+RUSTUP_STEP_NAME = "Homebrew rustup proxies on PATH (self-hosted runner only)"
+RUSTUP_STEP_PATH_LINE = f'echo "{RUSTUP_BIN}" >> "$GITHUB_PATH"'
+
 _ROUTING = re.compile(
     r"^\$\{\{ \((?P<conditions>[^()]*(?:\([^()]*\)[^()]*)*)\) && "
     r"fromJSON\('(?P<labels>\[[^']*\])'\) \|\| '(?P<fallback>[^']*)' \}\}$"
@@ -122,10 +133,34 @@ def github_hosted_runner(runs_on, where):
     return assert_guarded_routing(runs_on, where)["fallback"]
 
 
+def is_rustup_path_step(step):
+    """The step that puts Homebrew's rustup proxies on PATH on the self-hosted runner.
+
+    Matched line by line (the wording of the error message aside): it checks
+    the proxy is executable, fails with an ::error:: line when it is not, and
+    only then writes the directory to $GITHUB_PATH.
+    """
+    if str(step.get("if", "")).strip() != SELF_HOSTED_IF:
+        return False
+    if str(step.get("name", "")).strip() != RUSTUP_STEP_NAME:
+        return False
+    lines = [line.strip() for line in str(step.get("run", "")).splitlines() if line.strip()]
+    return (
+        len(lines) == 5
+        and lines[0] == f"if [ ! -x {RUSTUP_BIN}/rustc ]; then"
+        and lines[1].startswith('echo "::error::') and lines[1].endswith('"')
+        and lines[2] == "exit 1"
+        and lines[3] == "fi"
+        and lines[4] == RUSTUP_STEP_PATH_LINE
+    )
+
+
 def step_kind(step):
-    """A short name for a step: `target-dir`, the action it uses (no version), or its name."""
+    """A short name for a step: `target-dir`, `rustup-path`, the action it uses (no version), or its name."""
     if is_target_dir_step(step):
         return "target-dir"
+    if is_rustup_path_step(step):
+        return "rustup-path"
     uses = str(step.get("uses", ""))
     if uses:
         return uses.split("@", 1)[0]
@@ -141,12 +176,14 @@ def is_target_dir_step(step):
 
 
 def lane_run_steps(job):
-    """A job's `run` steps, the self-hosted target-dir step left out.
+    """A job's `run` steps, the two self-hosted set-up steps left out.
 
     The suite guards hold their lane to ONE run step (the one that runs the
-    suites and writes the receipt). The target-dir step is a second `run` that
-    does not run on GitHub's runners at all, and only writes one line to
-    $GITHUB_ENV on the self-hosted one; it is matched exactly, so no other
-    step can hide here.
+    suites and writes the receipt). The target-dir step and the rustup-path
+    step are further `run`s that do not run on GitHub's runners at all; on the
+    self-hosted one the first writes one line to $GITHUB_ENV and the second
+    one line to $GITHUB_PATH. Both are matched line by line, so no other step
+    can hide here.
     """
-    return [s for s in job["steps"] if "run" in s and not is_target_dir_step(s)]
+    return [s for s in job["steps"]
+            if "run" in s and not is_target_dir_step(s) and not is_rustup_path_step(s)]

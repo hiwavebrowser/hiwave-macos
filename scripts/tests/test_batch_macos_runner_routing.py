@@ -37,6 +37,12 @@ g. The steps conditioned on the runner's kind are exactly the ones listed in
    anywhere outside a step that runs on the self-hosted runner only: a
    GitHub-hosted job must not start resolving tools from a path that exists
    on one machine.
+h. Each routed job puts Homebrew's rustup proxies on PATH, on the self-hosted
+   runner only, BEFORE its dtolnay/rust-toolchain step, and fails with a clear
+   message when the proxy is not there. The action calls `rustc +<version>`
+   and does not add a proxy directory when rustup is already installed; the
+   first trial run (2026-12-02) failed in it with `rustc: command not found`.
+   The step is RUN here against a stand-in directory.
 
 The conditions are routing, not a security boundary: a fork PR runs the fork's
 copy of the workflow. The protection there is the repository setting "Require
@@ -191,7 +197,7 @@ def test_rust_cache_runs_only_on_github_hosted_runners_in_routed_jobs():
 
 SH = routing.SELF_HOSTED_IF
 GH = routing.GITHUB_HOSTED_IF
-_SUITE_GATES = [("target-dir", SH), ("Swatinem/rust-cache", GH)]
+_SUITE_GATES = [("target-dir", SH), ("rustup-path", SH), ("Swatinem/rust-cache", GH)]
 # Every step, in any workflow file, whose text mentions `runner.environment`:
 # job -> [(step, condition)] in step order. Anything else conditioned on the
 # runner's kind fails, in a routed job or out of one.
@@ -204,6 +210,7 @@ EXPECTED_GATES = {
         ("target-dir", SH),
         ("actions/setup-node", GH),
         ("actions/setup-python", GH),
+        ("rustup-path", SH),
         ("dtolnay/rust-toolchain", SH),
         (routing.PATH_STEP_NAME, SH),
         (routing.VERSION_STEP_NAME, SH),
@@ -272,7 +279,13 @@ def test_pr_swarm_puts_homebrew_on_path_then_checks_versions_before_using_the_to
     steps = _swarm_steps()
     writers = [i for i, step in enumerate(steps) if "GITHUB_PATH" in json.dumps(step)]
     at_path, path_step = _one_step(steps, routing.PATH_STEP_NAME)
-    assert writers == [at_path], f"pr-swarm: steps writing $GITHUB_PATH are {writers}, want only step {at_path}"
+    at_rustup, _ = _one_step(steps, "rustup-path")
+    # The rustup-path step writes first, so the Python 3.11 line is still the
+    # last one written and `python3` still resolves there.
+    assert writers == [at_rustup, at_path], (
+        f"pr-swarm: steps writing $GITHUB_PATH are {writers}, want the rustup-path step "
+        f"({at_rustup}) and then the PATH step ({at_path})"
+    )
     assert str(path_step.get("if", "")).strip() == SH, f"pr-swarm: PATH step is not self-hosted only: {path_step.get('if')!r}"
     lines = [line.strip() for line in str(path_step.get("run", "")).splitlines() if line.strip()]
     assert lines == routing.PATH_STEP_RUN_LINES, (
@@ -307,19 +320,96 @@ def _strip_self_hosted_steps(node):
 
 
 def test_no_homebrew_path_outside_a_self_hosted_only_step():
-    seen = 0
     for path in _workflow_files():
         document = yaml.safe_load(path.read_text(encoding="utf-8"))
-        seen += json.dumps(document).count(routing.HOMEBREW_MARK)
+        # The steps that name a Homebrew path are the two known ones.
+        for name, job in (document.get("jobs") or {}).items():
+            for step in job.get("steps") or []:
+                if routing.HOMEBREW_MARK in json.dumps(step):
+                    kind = routing.step_kind(step)
+                    assert path == PARITY and name in routing.ROUTED_JOBS and (
+                        kind == "rustup-path" or (name == routing.SWARM_JOB and kind == routing.PATH_STEP_NAME)
+                    ), f"{path.name}:{name}: step `{kind}` names a Homebrew path"
         rest = json.dumps(_strip_self_hosted_steps(document))
         assert routing.HOMEBREW_MARK not in rest, (
             f"{path.name}: `{routing.HOMEBREW_MARK}` appears outside a step with `if: {SH}`; "
             "a GitHub-hosted job must not depend on that machine's paths"
         )
-    assert seen == len(routing.PATH_STEP_RUN_LINES), (
-        f"`{routing.HOMEBREW_MARK}` appears {seen} times in the workflows; want only the PATH step's "
-        f"{len(routing.PATH_STEP_RUN_LINES)} lines"
-    )
+
+
+def test_each_routed_job_puts_the_rustup_proxies_on_path_before_the_toolchain_step():
+    copies = {}
+    for name, job in _routed().items():
+        steps = job["steps"]
+        found = [i for i, step in enumerate(steps) if routing.is_rustup_path_step(step)]
+        assert len(found) == 1, (
+            f"{name}: want one `{routing.RUSTUP_STEP_NAME}` step (if: {SH}; checks "
+            f"{routing.RUSTUP_BIN}/rustc, then `{routing.RUSTUP_STEP_PATH_LINE}`), found {len(found)}"
+        )
+        at = found[0]
+        toolchain = [i for i, step in enumerate(steps)
+                     if str(step.get("uses", "")).startswith("dtolnay/rust-toolchain@")]
+        assert len(toolchain) == 1, f"{name}: want one rust-toolchain step, found {len(toolchain)}"
+        assert at < toolchain[0], (
+            f"{name}: the rustup-path step (step {at}) must come before dtolnay/rust-toolchain "
+            f"(step {toolchain[0]}): the action runs `rustc +<version>` and a $GITHUB_PATH write "
+            "reaches later steps only"
+        )
+        # Every mention of the proxy directory in the job is that step.
+        mentions = [i for i, step in enumerate(steps) if routing.RUSTUP_BIN in json.dumps(step)]
+        assert mentions == [at], f"{name}: {routing.RUSTUP_BIN} is named outside the rustup-path step (steps {mentions})"
+        copies[name] = steps[at]
+    first = copies[routing.ROUTED_JOBS[0]]
+    for name, step in copies.items():
+        assert step == first, f"the rustup-path step in {name} differs from the one in {routing.ROUTED_JOBS[0]}"
+
+
+def _run_rustup_path_step(proxy):
+    """Run the rustup-path step with the proxy directory replaced by a temporary one.
+
+    `proxy` is "executable", "plain" (a file without the execute bit) or
+    "missing". Returns (exit status, output, lines written to $GITHUB_PATH, the directory).
+    """
+    step = next(s for s in _routed()["unit-suites"]["steps"] if routing.is_rustup_path_step(s))
+    bash = posix_bash()
+    if bash is None or os.name == "nt":
+        raise NoBash("no POSIX bash on this host (see posix_bash.py)")
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        bin_dir = tmp / "rustup" / "bin"
+        bin_dir.mkdir(parents=True)
+        if proxy != "missing":
+            rustc = bin_dir / "rustc"
+            rustc.write_bytes(b"#!/bin/sh\n")
+            rustc.chmod(0o755 if proxy == "executable" else 0o644)
+        run = str(step["run"])
+        assert routing.RUSTUP_BIN in run
+        script = tmp / "step.sh"
+        script.write_bytes(run.replace(routing.RUSTUP_BIN, str(bin_dir)).encode("utf-8"))
+        github_path = tmp / "github_path"
+        github_path.touch()
+        proc = subprocess.run([bash, str(script)], capture_output=True, text=True,
+                              env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                                   "GITHUB_PATH": str(github_path)})
+        written = github_path.read_text(encoding="utf-8").splitlines()
+        return proc.returncode, proc.stdout + proc.stderr, written, str(bin_dir)
+
+
+def test_the_rustup_path_step_adds_the_proxies_and_fails_clearly_without_them():
+    try:
+        rc, out, written, bin_dir = _run_rustup_path_step("executable")
+        assert rc == 0, f"the step failed with an executable rustc proxy (rc={rc})\n{out}"
+        assert written == [bin_dir], f"$GITHUB_PATH got {written}, want [{bin_dir!r}]"
+        assert "::error::" not in out, out
+        for proxy in ("missing", "plain"):
+            rc, out, written, bin_dir = _run_rustup_path_step(proxy)
+            assert rc != 0, f"rustc proxy {proxy}: the step passed\n{out}"
+            assert "::error::" in out and f"{bin_dir}/rustc" in out, (
+                f"rustc proxy {proxy}: the step failed without naming the file it wants\n{out}"
+            )
+            assert written == [], f"rustc proxy {proxy}: the step still wrote {written} to $GITHUB_PATH"
+    except NoBash as exc:
+        _skip_or_raise(exc)
 
 
 def _run_version_check(tools):
