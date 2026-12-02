@@ -600,7 +600,7 @@ def rw_pass(ctx, k: int) -> str:
         ctx.wait_lock("rw%d" % k)
         ctx.wait_load("rw%d" % k)
         ctx.wait_hid("rw%d" % k)
-        if load1() < b.load_max and not lock.exists():
+        if load1() < ctx.load_max and not lock.exists():
             break
     pf = subprocess.run([str(ctx.store.hwdrive_pre), "preflight"], capture_output=True, text=True).stdout
     try:
@@ -631,7 +631,7 @@ def rw_pass(ctx, k: int) -> str:
         lock.rmdir()
     log = ctx.logtext("rw%d" % k)
     if "STOP (HID safety)" in log:
-        return "held: the driver stopped on HID safety (someone at the machine); not retried"
+        return "held: " + hid_stop_reason(log)
     try:
         d = json.loads((out / "result.json").read_text())
     except (OSError, ValueError) as e:
@@ -683,6 +683,22 @@ def rw_invalid(b, d: dict) -> str:
         return ""
     total = sum(v for t, v in tally.items() if t in ("PASS", "FAIL", "NOT RUN"))
     return "" if total == b.rw_total else "tally total %d != %d" % (total, b.rw_total)
+
+
+def hid_stop_reason(log: str) -> str:
+    """The driver's `STOP (HID safety): {...}` line, said plainly: a window over the click point (named), or input."""
+    for line in log.splitlines():
+        if "STOP (HID safety)" not in line:
+            continue
+        try:
+            d = json.loads(line[line.index("{"):])
+        except ValueError:
+            break
+        if "window is over the point" in str(d.get("error", "")):
+            return ("the driver stopped on HID safety: a window of %s (pid %s) is over the click point %s; "
+                    "not touched, not retried" % (d.get("owner_name") or "?", d.get("owner") or "?", d.get("at")))
+        return "the driver stopped on HID safety: %s; not retried" % (d.get("error") or "someone at the machine")
+    return "the driver stopped on HID safety (someone at the machine); not retried"
 
 
 def stage_realwindow(ctx) -> bool:
@@ -774,6 +790,14 @@ def preflight(ctx, prune_older_than_s: float = 6 * 3600) -> list[str]:
             elif not {"r1-clear", "r2-pass"} & set(live["labels"]):
                 # the merge stage refuses this too, but only after base gate 0 and the base capture build
                 probs.append("#%d labels %s: needs r1-clear or r2-pass" % (m.pr, live["labels"]))
+            try:
+                import review
+                anc = lambda s, h: subprocess.run(["git", "-C", str(ctx.wt), "merge-base", "--is-ancestor", s, h],
+                                                  capture_output=True).returncode == 0
+                probs += review.check(m, review.gh_review_doc(m.pr), anc, develop_merge=lambda c: review.is_develop_merge(ctx.wt, c),
+                                      after=lambda s, h: review.commits_after(ctx.wt, s, h))
+            except (RuntimeError, ValueError) as e:
+                probs.append("#%d review check: %s" % (m.pr, e))
     try:
         flaky.load()
     except flaky.FlakyListError as e:
