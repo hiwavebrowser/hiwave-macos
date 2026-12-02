@@ -46390,9 +46390,6 @@ enum PreparedSelector {
 }
 
 impl PreparedSelector {
-    /// True when matching reads only the element's own tag, attributes and
-    /// child-ness: no combinator and no structural or state pseudo-class,
-    /// so no ancestor or sibling is consulted.
     /// True when no member can match an element with this tag and these
     /// attributes, decided from each member's subject compound alone where
     /// that compound reads no context. False when unsure.
@@ -46407,6 +46404,9 @@ impl PreparedSelector {
         }
     }
 
+    /// True when matching reads only the element's own tag, attributes and
+    /// child-ness: no combinator and no structural or state pseudo-class,
+    /// so no ancestor or sibling is consulted.
     fn is_context_free(&self) -> bool {
         match self {
             PreparedSelector::Never => true,
