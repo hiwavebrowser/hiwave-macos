@@ -282,3 +282,24 @@ fn a_shape_memo_hit_builds_no_key() {
         assert_eq!(run.glyphs.len(), first.glyphs.len());
     }
 }
+
+/// ALLOC-SOURCES: a caller that only reads a shaped run (its metrics, its width) takes the memo's
+/// run as it is, without a copy of its glyphs and text. The Mac's NewsSite-Next profile put 80 ms
+/// of String/Vec copies in `TextShaper::shape`, most of them hits copied out of the memo for a
+/// width read: line breaking probes one prefix per break opportunity.
+#[test]
+fn reading_a_shaped_runs_metrics_copies_no_run() {
+    let shaper = TextShaper::new();
+    let measure = || {
+        shaper
+            .measure("metrics copy probe", "sans-serif", FontWeight(400), FontStyle::Normal, FontStretch::Normal, 15.0)
+            .expect("measure")
+    };
+    let first = measure();
+    let before = crate::text::shaped_run_copies();
+    let again: Vec<_> = (0..3).map(|_| measure()).collect();
+    assert_eq!(crate::text::shaped_run_copies() - before, 0, "a metrics read copies no run");
+    for m in again {
+        assert_eq!(m.width, first.width);
+    }
+}

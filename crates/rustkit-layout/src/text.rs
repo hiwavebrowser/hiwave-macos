@@ -1320,6 +1320,18 @@ pub(crate) fn shaped_keys_built() -> usize {
 
 #[cfg(test)]
 thread_local! {
+    /// Test-only: shaped runs copied out of the memo on this thread (ALLOC-SOURCES).
+    static RUN_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Test-only: shaped runs copied out of the memo on this thread so far.
+#[cfg(test)]
+pub(crate) fn shaped_run_copies() -> usize {
+    RUN_COPIES.with(|c| c.get())
+}
+
+#[cfg(test)]
+thread_local! {
     /// Test-only: characters passed to `TextShaper::shape` on this thread (WRAP-WINDOW).
     static SHAPED_CHARS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -1968,6 +1980,8 @@ impl TextShaper {
             m.get_by(&view as &dyn ShapedKeyLike)
         });
         if let Some(run) = cached {
+            #[cfg(test)]
+            RUN_COPIES.with(|c| c.set(c.get() + 1));
             return Ok((*run).clone());
         }
         #[cfg(test)]
