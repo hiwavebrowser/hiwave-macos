@@ -4,11 +4,68 @@ use boa_ast::{
     expression::literal::{ObjectLiteral, PropertyDefinition},
     property::{MethodDefinitionKind, PropertyName},
 };
+use crate::{bytecompiler::ToJsString, property::PropertyKey, vm::LiteralSite};
 use boa_interner::Sym;
 use thin_vec::ThinVec;
 
 impl ByteCompiler<'_> {
+    /// HIWAVE PATCH (obj-literal): a literal whose properties are all plain
+    /// data properties with string keys (`name: value`, shorthand `name`; no
+    /// `__proto__`, computed key, method, accessor, spread or array-index
+    /// key) is created from a template of its final shape and each value is
+    /// stored in its slot, in source order. A repeated key keeps its first
+    /// slot and its last value, as the per-property defines do. Nothing can
+    /// observe the object before its last value is stored: it is in a
+    /// register, unnamed, until the literal's value is used.
+    fn compile_object_literal_from_template(&mut self, literal: &ObjectLiteral, dst: &Register) -> bool {
+        let mut keys: Vec<PropertyKey> = Vec::new();
+        let mut slots = Vec::with_capacity(literal.properties().len());
+        for property in literal.properties() {
+            let sym = match property {
+                PropertyDefinition::IdentifierReference(ident) => ident.sym(),
+                PropertyDefinition::Property(PropertyName::Literal(name), _) if *name != Sym::__PROTO__ => name.sym(),
+                _ => return false,
+            };
+            let key = PropertyKey::from(sym.to_js_string(self.interner()));
+            if matches!(key, PropertyKey::Index(_)) {
+                return false;
+            }
+            let slot = match keys.iter().position(|k| *k == key) {
+                Some(slot) => slot,
+                None => {
+                    keys.push(key);
+                    keys.len() - 1
+                }
+            };
+            slots.push(slot as u32);
+        }
+        if keys.is_empty() {
+            return false;
+        }
+        let site = self.literal_sites.len() as u32;
+        self.literal_sites.push(LiteralSite::new(keys.into_boxed_slice()));
+        self.bytecode.emit_store_object_literal(dst.variable(), site.into());
+        for (property, slot) in literal.properties().iter().zip(slots) {
+            let value = self.register_allocator.alloc();
+            match property {
+                PropertyDefinition::IdentifierReference(ident) => {
+                    self.access_get(Access::Variable { name: *ident }, &value);
+                }
+                PropertyDefinition::Property(_, expr) => self.compile_expr(expr, &value),
+                _ => unreachable!("checked above"),
+            }
+            self.bytecode.emit_store_literal_slot(dst.variable(), value.variable(), slot.into());
+            self.register_allocator.dealloc(value);
+        }
+        true
+    }
+
     pub(crate) fn compile_object_literal(&mut self, literal: &ObjectLiteral, dst: &Register) {
+        // HIWAVE PATCH (obj-literal)
+        if self.compile_object_literal_from_template(literal, dst) {
+            return;
+        }
+        // END HIWAVE PATCH
         self.bytecode.emit_store_empty_object(dst.variable());
 
         for property in literal.properties() {

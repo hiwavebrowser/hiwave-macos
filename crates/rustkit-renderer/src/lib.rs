@@ -3292,6 +3292,7 @@ impl Renderer {
             cmd,
             DisplayCommand::Line { .. }
                 | DisplayCommand::FillPolygon { .. }
+                | DisplayCommand::GradientPolygon { .. }
                 | DisplayCommand::FillCircle { .. }
                 | DisplayCommand::StrokeCircle { .. }
                 | DisplayCommand::FillEllipse { .. }
@@ -3747,6 +3748,29 @@ impl Renderer {
                     }
                     
                     // Triangle fan
+                    for i in 1..points.len() as u32 - 1 {
+                        self.color_indices.extend_from_slice(&[base, base + i, base + i + 1]);
+                    }
+                }
+            }
+
+            DisplayCommand::GradientPolygon { points, colors } => {
+                // A triangle fan like FillPolygon's, each point with its own
+                // colour; the triangles interpolate between them.
+                if points.len() >= 3 && points.len() == colors.len() {
+                    let m = self.current_transform();
+                    let base = self.color_vertices.len() as u32;
+                    for ((x, y), color) in points.iter().zip(colors) {
+                        self.color_vertices.push(ColorVertex {
+                            position: [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]],
+                            color: [
+                                color.r as f32 / 255.0,
+                                color.g as f32 / 255.0,
+                                color.b as f32 / 255.0,
+                                color.a,
+                            ],
+                        });
+                    }
                     for i in 1..points.len() as u32 - 1 {
                         self.color_indices.extend_from_slice(&[base, base + i, base + i + 1]);
                     }

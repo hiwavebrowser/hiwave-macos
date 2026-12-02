@@ -82,6 +82,16 @@ impl Shape {
     /// NOTE: This only applies to [`SharedShape`].
     const TRANSITION_COUNT_MAX: u16 = 1024;
 
+    /// HIWAVE PATCH (chain-guard): a unique shape's in-place change count; `None` for a shared
+    /// shape (whose address alone names its layout: every change to it makes another shape).
+    #[must_use]
+    pub(crate) fn unique_version(&self) -> Option<u64> {
+        match &self.inner {
+            Inner::Shared(_) => None,
+            Inner::Unique(shape) => Some(shape.version()),
+        }
+    }
+
     /// Returns `true` if it's a shared shape, `false` otherwise.
     #[inline]
     #[must_use]
@@ -256,6 +266,16 @@ impl WeakShape {
         match self {
             WeakShape::Shared(shape) => Some(shape.upgrade()?.into()),
             WeakShape::Unique(shape) => Some(shape.upgrade()?.into()),
+        }
+    }
+
+    /// HIWAVE PATCH (ic-weak-mono): whether the shape is still alive, without upgrading it.
+    #[inline]
+    #[must_use]
+    pub(crate) fn is_alive(&self) -> bool {
+        match self {
+            WeakShape::Shared(shape) => shape.is_alive(),
+            WeakShape::Unique(shape) => shape.is_alive(),
         }
     }
 }

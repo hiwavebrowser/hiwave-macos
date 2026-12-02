@@ -75,12 +75,14 @@ CHROME_OWN_HOSTS = {"accounts.google.com", "clients2.google.com", "content-autof
 
 # Runner page (the one reporter.js is added to) and default time limits.
 SUITE = {
-    "speedometer": {"page": "/index.html", "timeout": 1500, "stall": 240},
-    # MotionMark's runner loads each test in an iframe and waits for its
-    # load event. The engine issues no request for a frame unless nested
-    # browsing contexts are on (off by default), so the suite never starts
-    # without the flag. `env` is what a suite's engine is started with
-    # (`suite_env`); the record lists it under `engine_flags`.
+    # MotionMark's and Speedometer's runners load each test in an iframe and
+    # wait for its load event. The engine issues no request for a frame unless
+    # nested browsing contexts are on (off by default), so neither suite starts
+    # without the flag (Speedometer: client-ready, then idle to the timeout).
+    # `env` is what a suite's engine is started with (`suite_env`); the record
+    # lists it under `engine_flags`.
+    "speedometer": {"page": "/index.html", "timeout": 1500, "stall": 240,
+                    "env": {"HIWAVE_NESTED_CONTEXTS": "1"}},
     "motionmark": {"page": "/MotionMark/index.html", "timeout": 900, "stall": 180,
                    "env": {"HIWAVE_NESTED_CONTEXTS": "1"}},
     "jetstream": {"page": "/index.html", "timeout": 3600, "stall": 600},
@@ -121,6 +123,45 @@ def runner_url(base, suite, args):
     for t in args.only or []:
         q += "&test=" + t
     return base + "/index.html" + q
+
+
+# JetStream with tests left out (`--skip`, e.g. WSL, which runs first and stops at the live turn's 30 s
+# script limit, so nothing after it is measured). The driver (JetStreamDriver.js) reads a global
+# `testList` before its default list and takes group names in it; this getter, added to the runner page
+# ahead of the driver, gives it the default list (its groups, in its order, under its own `runX`
+# switches, which it declares before it reads `testList`) less the skipped tests or groups. The suite
+# on disk is not edited.
+JETSTREAM_SKIP_JS = """(function (skip) {
+  var groups = ["ARES", "CDJS", "CodeLoad", "Octane", "RexBench", "SeaMonster", "Simple", "SunSpider",
+                "Wasm", "WorkerTests", "WSL", "WTB"];
+  function on() {
+    return {ARES: runARES, CDJS: runCDJS, CodeLoad: runCodeLoad, Octane: runOctane, RexBench: runRexBench,
+            SeaMonster: runSeaMonster, Simple: runSimple, SunSpider: runSunSpider, Wasm: runWasm,
+            WorkerTests: runWorkerTests, WSL: runWSL, WTB: runWTB};
+  }
+  Object.defineProperty(window, "testList", {configurable: true, get: function () {
+    var flags = on(), list = [];
+    groups.forEach(function (g) {
+      if (!flags[g] || skip.indexOf(g) >= 0) return;
+      (testsByGroup.get(Symbol.for(g)) || []).forEach(function (t) {
+        if (skip.indexOf(t) < 0) list.push(t);
+      });
+    });
+    window.__stressTests = list;
+    return list;
+  }});
+})(%s);"""
+
+
+def runner_inject(args):
+    """What is added to the runner page's head: the run's settings and reporter.js, and with --skip the
+    JetStream test list without the skipped tests."""
+    html = ('<script>window.__stress=%s;</script><script src="/__stress/reporter.js"></script>'
+            % json.dumps({"suite": args.suite, "trace": args.trace,
+                          "start": args.suite == "motionmark" and not args.only}))
+    if getattr(args, "skip", None):
+        html += "<script>%s</script>" % (JETSTREAM_SKIP_JS % json.dumps(args.skip))
+    return html
 
 
 # ── the loopback server ────────────────────────────────────────────────────
@@ -224,7 +265,15 @@ def make_handler(root, record, inject_page, inject_html):
 
 class Server(ThreadingHTTPServer):
     """The loopback server. An engine that drops a connection mid-body (a
-    cancelled or refused request) is its business, not a traceback here."""
+    cancelled or refused request) is its business, not a traceback here.
+
+    The listen backlog is socketserver's 5 by default. Speedometer's main.mjs
+    imports six modules at once; on a fast machine (Aftermath, M5 Max) the
+    sixth connect found the backlog full and was refused, so the engine
+    reported "Failed to fetch dynamically imported module: network error" and
+    the run hung. 128 leaves room for any suite's parallel fetches."""
+
+    request_queue_size = 128
 
     def handle_error(self, request, client_address):
         if isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError)):
@@ -786,17 +835,85 @@ def app_turn_budget_env(turn_budget):
     return {TURN_BUDGET_ENV: str(turn_budget)}
 
 
-def headless_argv(launcher, url, work, limit_s, turn_budget, frame_stages=False):
+# The headless engine's script budget (`--script-budget-ms`), which also caps one drain of the promise job
+# queue (rustkit-js executor, "Job queue execution timeout").
+SCRIPT_BUDGET_MS = 15000
+
+
+def script_budget_ms(turn_budget):
+    """The run's `--script-budget-ms`: the default, or a raised turn budget when that is higher. A raised
+    run is for finding the next blocker (report.py keeps it apart), and JetStream runs each benchmark from
+    an async function, so its job-queue drain would otherwise stop at 15 s whatever the turn budget."""
+    return max(SCRIPT_BUDGET_MS, turn_budget or 0)
+
+
+def headless_argv(launcher, url, work, limit_s, turn_budget, frame_stages=False, flight=False):
     argv = [str(launcher), "--url", url, "--width", "1280", "--height", "800",
             "--live-ms", str(int(limit_s * 1000)), "--timeout-ms", str(int((limit_s + 120) * 1000)),
-            "--post-load-live", "--animations", "--script-budget-ms", "15000", "--interrupt-scripts",
+            "--post-load-live", "--animations", "--script-budget-ms", str(script_budget_ms(turn_budget)),
+            "--interrupt-scripts",
             "--event-log", str(work / "events.jsonl"), "--event-summary",
             "--event-log-error-text", "--event-log-console-text"]
     if turn_budget is not None:
         argv += ["--live-turn-budget-ms", str(turn_budget)]
     if frame_stages:
         argv.append("--frame-stages")
+    if flight:
+        # FLIGHT-RECORDER: the engine's timeline, summarised into the record (`flight_summary`).
+        argv += ["--flight-log", str(work / "flight.jsonl")]
     return argv
+
+
+def flight_on(env):
+    """Whether the engine records its FLIGHT-RECORDER timeline: HIWAVE_FLIGHT_RECORDER=1 in the
+    environment it runs with (parity-capture compiles the recorder in, switched off)."""
+    return env.get("HIWAVE_FLIGHT_RECORDER") == "1"
+
+
+def flight_summary(path):
+    """A FLIGHT-RECORDER dump's counts for the record: events by kind, events a full ring dropped,
+    the threads, and the dump's file name (beside the record's work files). None with no dump."""
+    try:
+        lines = pathlib.Path(path).read_text(errors="replace").splitlines()
+    except OSError:
+        return None
+    by_kind, threads, dropped, events = {}, set(), 0, 0
+    for line in lines:
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(ev, dict):
+            continue
+        if "dropped" in ev:
+            dropped += int(ev.get("dropped") or 0)
+            continue
+        events += 1
+        kind = str(ev.get("kind"))
+        by_kind[kind] = by_kind.get(kind, 0) + 1
+        threads.add(str(ev.get("thread")))
+    return {"events": events, "by_kind": dict(sorted(by_kind.items())), "dropped": dropped,
+            "threads": sorted(threads), "path": pathlib.Path(path).name}
+
+
+# What a run's work directory keeps beside its record (`<name>.work/`), and the one file kept
+# whatever the run: a FLIGHT-RECORDER dump exists only when the recorder was switched on, so it is
+# the point of the run (Prometheus R1 on #1521: it was deleted with the work directory).
+KEPT_FILES = ("app.log", "seed.log", "events.jsonl", "trace.json", "flight.jsonl")
+ALWAYS_KEPT = ("flight.jsonl",)
+
+
+def keep_work(work, out, name, keep):
+    """Copy the work directory's files worth keeping to `out/<name>.work/`: all of KEPT_FILES when
+    `keep`, else only ALWAYS_KEPT. Returns the names copied."""
+    kept = []
+    for f in KEPT_FILES:
+        if (work / f).is_file() and (keep or f in ALWAYS_KEPT):
+            dest = out / (name + ".work")
+            dest.mkdir(exist_ok=True)
+            shutil.copy(work / f, dest / f)
+            kept.append(f)
+    return kept
 
 
 def start_headless(binary, url, work, limit_s, extra_env, turn_budget=None, frame_stages=False):
@@ -805,7 +922,7 @@ def start_headless(binary, url, work, limit_s, extra_env, turn_budget=None, fram
     for name in dropped:
         env.pop(name, None)
     env.update(forced)
-    argv = headless_argv(sandboxed(binary, work), url, work, limit_s, turn_budget, frame_stages)
+    argv = headless_argv(sandboxed(binary, work), url, work, limit_s, turn_budget, frame_stages, flight_on(env))
     return Proc(argv, work / "app.log", env=env, cwd=str(work))
 
 
@@ -907,6 +1024,26 @@ def scores(suite, record):
     if suite == "control":
         return r.get("score"), {}, None
     return r.get("score"), r.get("tests") or {}, {"failedTest": r.get("failedTest")}
+
+
+# The engine's running totals of frame spares (rustkit-engine refill_spare, SPARE-COST): one INFO line
+# per spare built, "frames spare built: total N in M ms". The last one is the run's total.
+SPARE_LINE = re.compile(r"frames spare built: total (\d+) in ([0-9.]+) ms")
+
+
+def log_spares(path):
+    """The record's `frame_spares`: {"built": N, "ms": M} from the engine log's last spare line, zeros when
+    the log has none (no spare was built), None when there is no log to read."""
+    try:
+        text = pathlib.Path(path).read_text(errors="replace")
+    except OSError:
+        return None
+    last = None
+    for m in SPARE_LINE.finditer(text):
+        last = m
+    if last is None:
+        return {"built": 0, "ms": 0.0}
+    return {"built": int(last.group(1)), "ms": round(float(last.group(2)), 1)}
 
 
 def log_findings(path):
@@ -1025,6 +1162,9 @@ def main():
     ap.add_argument("--stall", type=int, help="seconds with nothing from the page before the run is called hung")
     ap.add_argument("--only", action="append", help="one workload/subtest (repeatable); a partial run, never a suite score")
     ap.add_argument("--iterations", type=int, help="speedometer iterationCount (default: upstream's 10); partial")
+    ap.add_argument("--skip", action="append", default=[],
+                    help="jetstream: leave out this test or group (repeatable; e.g. WSL), run the rest in the "
+                         "driver's own order; partial")
     ap.add_argument("--test-interval", type=int, help="motionmark --only: seconds per subtest (default 30)")
     ap.add_argument("--complexity", type=int,
                     help="motionmark --only: hold the subtest at this complexity (the suite's fixed controller) "
@@ -1047,6 +1187,8 @@ def main():
 
     if args.complexity is not None and not (args.suite == "motionmark" and args.only):
         sys.exit("--complexity is for one motionmark subtest (--only)")
+    if args.skip and (args.suite != "jetstream" or args.only):
+        sys.exit("--skip is for a jetstream run of the whole suite (not with --only)")
     if args.frame_stages and args.engine == "hiwave":
         sys.exit("--frame-stages: the app has no per-turn stage line yet; use hiwave-headless (the real window's "
                  "present cost is the real-window pass's to measure)")
@@ -1100,9 +1242,7 @@ def main():
     work = pathlib.Path(tempfile.mkdtemp(prefix="stress-" + name + "-"))
 
     record = Record()
-    inject = ('<script>window.__stress=%s;</script><script src="/__stress/reporter.js"></script>'
-              % json.dumps({"suite": args.suite, "trace": args.trace,
-                            "start": args.suite == "motionmark" and not args.only}))
+    inject = runner_inject(args)
     pages = {SUITE[args.suite]["page"], "/MotionMark/developer.html", "/MotionMark/", "/"} if args.suite == "motionmark" \
         else {SUITE[args.suite]["page"], "/"}
     pages = {p for p in pages if (root / p.lstrip("/")).is_file()}
@@ -1200,7 +1340,7 @@ def main():
 
     wall = round(time.time() - started, 1)
     score, sub, detail = scores(args.suite, record)
-    partial = bool(args.only or args.iterations or args.test_interval or args.complexity is not None) \
+    partial = bool(args.only or args.skip or args.iterations or args.test_interval or args.complexity is not None) \
         or args.suite == "control"
     if status == "ok" and score is None:
         status = "failed"
@@ -1238,6 +1378,7 @@ def main():
         "label": label,
         "url": url.replace(base, "http://127.0.0.1:<port>"),
         "complexity": args.complexity,
+        "skipped": args.skip,
         "partial": partial,
         "status": status,
         "score": score,
@@ -1260,6 +1401,7 @@ def main():
         "log_findings": findings,
         # Uncaught exceptions and rejections in the engine's own log (the app's console log).
         "engine_errors": log_uncaught(work / "app.log") if handle is not None else [],
+        "frame_spares": log_spares(work / "app.log") if handle is not None and args.engine != "chrome" else None,
         # Console lines that read like such a record but not behind the engine's own prefix: left out
         # of `engine_errors`, counted here. Not zero = a record was dropped or imitated; read the log.
         "engine_errors_refused": log_console_refused(work / "app.log") if handle is not None else 0,
@@ -1291,16 +1433,16 @@ def main():
     if args.engine == "hiwave-headless":
         run["headless_events"] = events
         run["live_pacing"] = headless_pacing(binary)
+        flight = flight_summary(work / "flight.jsonl")
+        if flight is not None:
+            # Kept beside the record (keep_work, below), whatever the run.
+            flight["path"] = "%s.work/%s" % (name, flight["path"])
+            run["flight"] = flight
     path = out / (name + ".json")
     path.write_text(json.dumps(run, indent=1) + "\n")
     if left:
         print("INVALID: this run was not offline: %s" % json.dumps(left), file=sys.stderr)
-    if args.keep or status != "ok" or args.frame_stages:
-        keep = out / (name + ".work")
-        for f in ("app.log", "seed.log", "events.jsonl", "trace.json"):
-            if (work / f).is_file():
-                keep.mkdir(exist_ok=True)
-                shutil.copy(work / f, keep / f)
+    keep_work(work, out, name, args.keep or status != "ok" or args.frame_stages)
     shutil.rmtree(work, ignore_errors=True)
     print("%s %s %s: %s%s%s score=%s wall=%ss errors=%d engine_errors=%d%s -> %s"
           % (args.suite, args.engine, label, status, "" if run["load_valid"] else " (load %.1f: score not valid)" % load_before[0],

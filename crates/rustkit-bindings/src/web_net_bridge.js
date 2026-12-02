@@ -17,6 +17,8 @@
     // per-page request budgets live in the policy; this bounds memory.
     // 1024: a page may start a few hundred requests in one turn (JetStream
     // 2.2's preload starts 315); at 64 the rest failed at once.
+    // FLIGHT-RECORDER: present only while the recorder is switched on (6: request ended).
+    var FR = __rk.fr;
     var MAX_QUEUED = 1024;
     // ... and in bytes: request bodies sit in the queue as base64 until the
     // engine takes it, and `take` serialises all of it in one call. 64 MiB
@@ -32,7 +34,15 @@
     var create = Object.create, keys = Object.keys, stringify = JSON.stringify, parse = JSON.parse,
         setProto = Object.setPrototypeOf, defineOwn = Object.defineProperty, U8 = Uint8Array,
         text = String, number = Number, TypeErr = TypeError,
-        takeBytes = __rk.takeBytes, base64Encode = __rk.base64Encode;
+        takeBytes = __rk.takeBytes, base64Encode = __rk.base64Encode, floorOf = Math.floor;
+    // The timers' virtual clock (`__rk.now`), read when a request is made: the load's timer
+    // horizon gives a request what is left of it (LOAD-WAITS-ON-TIMER-BEACONS).
+    var clockNow = __rk.now;
+    var netSync = __rk.netSync;
+    function clockAt() {
+        var n = typeof clockNow === 'function' ? number(clockNow()) : 0;
+        return n > 0 ? floorOf(n) : 0;
+    }
     // Called on the host object: the realm's `error` event comes first.
     function reportError(e) { __rk.reportError(e); }
     function bare(o) { return setProto(o, null); }
@@ -73,6 +83,28 @@
         // desc: { method, url, headers: [[name, value]], body_b64, mode,
         // credentials, redirect, destination }. `done` is called once with the
         // delivered result. Returns the request id, or 0 when refused.
+        // SYNC-XHR: one request answered before this returns (the engine's
+        // handler blocks the page's script meanwhile): the result object
+        // `deliver` would hand a callback, the body as `body_b64`; `null`
+        // when the engine answers no synchronous request here.
+        requestSync: function (desc) {
+            if (typeof netSync !== 'function') return null;
+            var item = bare({
+                id: 0,
+                method: text(desc.method || 'GET'),
+                url: text(desc.url),
+                headers: pairs(desc.headers),
+                body_b64: desc.body_b64 == null ? null : text(desc.body_b64),
+                mode: text(desc.mode || 'cors'),
+                credentials: text(desc.credentials || 'same-origin'),
+                redirect: text(desc.redirect || 'follow'),
+                destination: text(desc.destination || 'fetch'),
+                at_ms: clockAt()
+            });
+            var out = netSync(stringify(item));
+            return out == null ? null : bare(parse(out));
+        },
+
         request: function (desc, done) {
             if (typeof done !== 'function') throw new TypeErr('a request needs a callback');
             if (queued >= MAX_QUEUED) return 0;
@@ -89,7 +121,8 @@
                 mode: text(desc.mode || 'cors'),
                 credentials: text(desc.credentials || 'same-origin'),
                 redirect: text(desc.redirect || 'follow'),
-                destination: text(desc.destination || 'fetch')
+                destination: text(desc.destination || 'fetch'),
+                at_ms: clockAt()
             });
             // Reading `desc` may have run page script that asked again:
             // the slot is chosen now.
@@ -102,6 +135,7 @@
         // Abort: the callback is dropped (a response that still arrives is
         // ignored) and a request not yet taken never leaves the page.
         cancel: function (id) {
+            if (FR) FR(6, id, 0);
             delete pending[id];
             for (var i = 0; i < queued; i++) {
                 if (queue[i].id === id) {
