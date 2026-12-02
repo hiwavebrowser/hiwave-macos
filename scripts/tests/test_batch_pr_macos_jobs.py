@@ -15,12 +15,25 @@ PR (`pull_request` with head `batch/...`) starts, matrix shards included, and
 holds the count at the set below. A new macOS job on batch PRs must be added
 here, with the reason, or it fails.
 
+Since 2026-12-02 these jobs' `runs-on` is the batch-PR routing expression
+(parity.yml, "Batch-PR runner routing"): with the repository variable
+AFTERMATH_RUNNER on, a same-repository batch PR runs them on the self-hosted
+runner and asks GitHub for none; with it off (the default) they run on
+`macos-15` as before. This guard counts the switch-off case, the one that
+depends on GitHub's capacity: a job is "on macOS" when the label it falls back
+to starts with `macos`. A `runs-on` that is neither a plain label nor that
+expression fails here instead of going uncounted
+(batch_runner_routing.github_hosted_runner).
+
 Run: python3 scripts/tests/test_batch_pr_macos_jobs.py
 """
 import sys
 from pathlib import Path
 
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from batch_runner_routing import ROUTED_JOBS, github_hosted_runner, parse_routing  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "parity.yml"
@@ -54,6 +67,11 @@ def _runs_on_batch_pr(job):
     return False
 
 
+def _on_macos(name, job):
+    """Whether the job asks GitHub for a macOS runner when it is not routed to the self-hosted one."""
+    return github_hosted_runner(job.get("runs-on", ""), name).startswith("macos")
+
+
 def _runners(job):
     matrix = (job.get("strategy") or {}).get("matrix") or {}
     n = 1
@@ -65,9 +83,20 @@ def _runners(job):
 
 def test_only_the_jobs_that_need_macos_run_on_it_for_a_batch_pr():
     on_mac = {name for name, job in _jobs().items()
-              if _runs_on_batch_pr(job) and str(job.get("runs-on", "")).startswith("macos")}
+              if _runs_on_batch_pr(job) and _on_macos(name, job)}
     extra = on_mac - set(MACOS_ON_BATCH_PR)
     assert not extra, f"batch-PR jobs on macOS without a reason here: {sorted(extra)} (Linux unless they need the Mac)"
+
+
+def test_the_jobs_routed_to_the_self_hosted_runner_are_the_batch_pr_macos_jobs():
+    # The self-hosted runner stands in for GitHub's macOS runners on a batch
+    # PR, so the routed set is this file's set: a job with a reason to be on
+    # the Mac is routed, and nothing else is.
+    assert set(ROUTED_JOBS) == set(MACOS_ON_BATCH_PR), (sorted(ROUTED_JOBS), sorted(MACOS_ON_BATCH_PR))
+    routed = {name for name, job in _jobs().items() if parse_routing(job.get("runs-on", "")) is not None}
+    assert routed == set(MACOS_ON_BATCH_PR), (
+        f"jobs with the routing expression: {sorted(routed)}; want {sorted(MACOS_ON_BATCH_PR)}"
+    )
 
 
 def test_the_pr_swarm_runs_in_two_shards_and_says_so_to_the_swarm():
@@ -80,7 +109,7 @@ def test_the_pr_swarm_runs_in_two_shards_and_says_so_to_the_swarm():
 
 def test_a_batch_pr_starts_at_most_six_macos_runners():
     count = sum(_runners(job) for name, job in _jobs().items()
-                if _runs_on_batch_pr(job) and str(job.get("runs-on", "")).startswith("macos"))
+                if _runs_on_batch_pr(job) and _on_macos(name, job))
     assert count <= 6, f"a batch PR starts {count} macOS runners (was 9 before 2026-11-30; want at most 6)"
 
 
