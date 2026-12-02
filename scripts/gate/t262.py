@@ -11,6 +11,7 @@
 """
 import concurrent.futures
 import json
+import os
 import pathlib
 import sys
 import time
@@ -48,6 +49,19 @@ def load(p):
     return {tuple(k.split("\t")): v for k, v in json.loads(pathlib.Path(p).read_text()).items()}
 
 
+def progressions(path: str) -> set:
+    """{(test path, mode)} from a progressions file; mode "*" when a line names no mode."""
+    out = set()
+    if not path:
+        return out
+    for line in pathlib.Path(path).read_text().splitlines():
+        line = line.split("#", 1)[0].strip()
+        if line:
+            parts = line.split()
+            out.add((parts[0], parts[1].strip("[]") if len(parts) > 1 else "*"))
+    return out
+
+
 def cmp(base_json, head_json, base_bin, head_bin):
     print("t262 repo %s (expectations %s)" % (REPO, REPO / "trench" / "test262" / "expectations.txt"))
     a, b = load(base_json), load(head_json)
@@ -74,11 +88,19 @@ def cmp(base_json, head_json, base_bin, head_bin):
     notp = {k for k, v in b.items() if v[0] != "PASS"}
     reg = sorted(k for k in notp if k not in exp)
     stale = sorted(k for k in exp if b.get(k, ("PASS",))[0] == "PASS")
+    # A member's declared progression: listed runs it makes pass are not a red. GATE_T262_PROGRESSIONS names a
+    # file of "<test path> [mode]" lines (no mode: both modes); the gate seat writes it into the run dir when a
+    # coordinator approves the progression, and the expectations line is removed in a follow-up PR.
+    allowed = progressions(os.environ.get("GATE_T262_PROGRESSIONS", ""))
+    progressed = [k for k in stale if k in allowed or (k[0], "*") in allowed]
+    stale = [k for k in stale if k not in progressed]
     print("head vs expectations.txt (%d listed): not passing and not listed %d; listed but passing %d" % (len(exp), len(reg), len(stale)))
     for k in reg[:40]:
         print("  UNLISTED FAIL %s [%s]" % k)
     for k in stale[:40]:
         print("  STALE LISTING %s [%s]" % k)
+    for k in progressed:
+        print("  PROGRESSION (allowed) %s [%s]: listed as failing, passes now" % k)
     print("T262 %s: new failures standing %d" % ("OK" if not stand and not reg and not stale else "RED", stand))
     return 1 if stand or reg or stale else 0
 
