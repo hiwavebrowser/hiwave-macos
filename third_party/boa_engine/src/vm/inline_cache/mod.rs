@@ -28,12 +28,48 @@ pub(crate) struct CacheEntry {
     // shape when the entry was made. The entry is keyed on the receiver's shape alone, which does
     // not change when the prototype's properties do; a hit also requires the prototype's shape now
     // to be this one, so a deleted or redefined prototype property (which gives the prototype a
-    // new shape) misses instead of indexing a slot that has moved or gone. Held strongly, so its
-    // address cannot be reused by another shape while the entry exists, and the check on a hit
-    // is one address comparison; a stale entry is dropped on its next lookup.
-    pub(crate) holder: Option<Shape>,
+    // new shape) misses instead of indexing a slot that has moved or gone. A stale entry is
+    // dropped on its next lookup.
+    // HIWAVE PATCH (ic-holder-weak): held WEAKLY (`Holder`), not strongly: a strong prototype
+    // shape holds its own prototype, so a parent-realm site that read an accessor off a child
+    // realm's prototype (`frame.contentDocument.body`) kept up to four old child realms alive
+    // across navigations (IC-HOLDER-WEAK).
+    pub(crate) holder: Option<Holder>,
     #[unsafe_ignore_trace]
     pub(crate) slot: Slot,
+}
+
+/// HIWAVE PATCH (ic-holder-weak): a prototype slot's holder shape, by address, with a weak reference
+/// and the GC epoch at which it was last known alive. While the epoch is unchanged no collection
+/// has run, so the shape is still alive and owns `addr`: the freshness check is an address compare.
+/// After a collection the weak is checked once (`valid`); a dead holder makes the entry stale.
+#[derive(Clone, Debug, Trace, Finalize)]
+pub(crate) struct Holder {
+    #[unsafe_ignore_trace]
+    addr: usize,
+    weak: WeakShape,
+    #[unsafe_ignore_trace]
+    epoch: u64,
+}
+
+impl Holder {
+    fn new(shape: &Shape) -> Self {
+        Self { addr: shape.to_addr_usize(), weak: shape.into(), epoch: boa_gc::gc_epoch() }
+    }
+
+    /// Whether the holder shape is still alive (so `addr` is still its address).
+    #[inline]
+    fn valid(&mut self) -> bool {
+        let epoch = boa_gc::gc_epoch();
+        if self.epoch == epoch {
+            return true;
+        }
+        if !self.weak.is_alive() {
+            return false;
+        }
+        self.epoch = epoch;
+        true
+    }
 }
 
 /// An inline cache entry for a property access.
@@ -64,8 +100,16 @@ pub(crate) struct InlineCache {
     mono_addr: Cell<usize>,
     #[unsafe_ignore_trace]
     mono_holder_addr: Cell<usize>,
+    /// HIWAVE PATCH (ic-holder-weak): the mono holder, weakly; re-checked with the mono shape when
+    /// the GC epoch has moved (it is no longer kept alive by a strong entry holder).
+    pub(crate) mono_holder_weak: GcRefCell<Option<WeakShape>>,
     #[unsafe_ignore_trace]
     mono_slot: Cell<Option<Slot>>,
+    /// HIWAVE PATCH (ic-mono-epoch): the GC epoch (vendored boa_gc's `gc_epoch`) at which the mono
+    /// shape was last known alive. While the epoch is unchanged no collection has run, so nothing
+    /// has been freed and the shape still owns `mono_addr`: a hit needs no look at the weak.
+    #[unsafe_ignore_trace]
+    mono_epoch: Cell<u64>,
 
     /// HIWAVE PATCH (ic-exotic-get): whether `name` is a canonical numeric string (an array index,
     /// `Infinity`, `NaN`, `-0`, `1.5`, ...), the names for which a typed array's [[Get]] reads its
@@ -106,7 +150,9 @@ impl InlineCache {
             mono_weak: GcRefCell::new(None),
             mono_addr: Cell::new(0),
             mono_holder_addr: Cell::new(0),
+            mono_holder_weak: GcRefCell::new(None),
             mono_slot: Cell::new(None),
+            mono_epoch: Cell::new(0),
             numeric_name,
         }
     }
@@ -115,19 +161,46 @@ impl InlineCache {
     /// `shape_addr` is that shape: the address matches and the cached shape is still alive (a dead
     /// one's address may since belong to another shape). For a prototype slot the caller must also
     /// check `mono_holder_addr` against the prototype's shape now (as `get` does).
+    ///
+    /// HIWAVE PATCH (ic-mono-epoch): "still alive" is the GC epoch unchanged since the shape was last
+    /// known alive (no collection, so nothing freed): one load and compare, the shape and its weak
+    /// untouched. After a collection the weak is checked once, and a live shape re-records the epoch.
     #[inline(always)]
     pub(crate) fn mono_hit(&self, shape_addr: usize) -> Option<Slot> {
         let addr = self.mono_addr.get();
-        if addr != 0 && addr == shape_addr && self.mono_alive() {
-            self.mono_slot.get()
-        } else {
-            None
+        if addr == 0 || addr != shape_addr {
+            return None;
         }
+        let epoch = boa_gc::gc_epoch();
+        if self.mono_epoch.get() != epoch {
+            if !self.mono_alive_on_hit() || !self.mono_holder_alive() {
+                return None;
+            }
+            self.mono_epoch.set(epoch);
+        }
+        self.mono_slot.get()
     }
 
     #[inline(always)]
     fn mono_alive(&self) -> bool {
         self.mono_weak.borrow().as_ref().is_some_and(WeakShape::is_alive)
+    }
+
+    /// HIWAVE PATCH (ic-holder-weak): no holder (an own slot), or a live one. Called only when the
+    /// GC epoch has moved since `mono_epoch` (see `mono_hit`): while it has not, no collection has
+    /// run, the holder is still alive and still owns `mono_holder_addr`, so the address compare
+    /// alone is sound; after a collection this weak check comes first, so a dead holder (whose
+    /// address another shape may now have) never matches. The same invariant as `Holder::valid`.
+    #[inline]
+    fn mono_holder_alive(&self) -> bool {
+        self.mono_holder_addr.get() == 0 || self.mono_holder_weak.borrow().as_ref().is_some_and(WeakShape::is_alive)
+    }
+
+    /// `mono_alive` on the hit path, counted (vm-stats) so a test can see how often a hit pays it.
+    #[inline(always)]
+    fn mono_alive_on_hit(&self) -> bool {
+        crate::vm::stats::count_ic_mono_weak_check();
+        self.mono_alive()
     }
 
     /// HIWAVE PATCH (ic-mono): the prototype shape a prototype-slot hit requires (see `mono_hit`).
@@ -136,11 +209,13 @@ impl InlineCache {
         self.mono_holder_addr.get()
     }
 
-    fn mono_set(&self, shape: &Shape, weak: WeakShape, slot: Slot, holder: Option<&Shape>) {
+    fn mono_set(&self, shape: &Shape, weak: WeakShape, slot: Slot, holder: Option<&Holder>) {
         *self.mono_weak.borrow_mut() = Some(weak);
+        *self.mono_holder_weak.borrow_mut() = holder.map(|h| h.weak.clone());
         self.mono_addr.set(shape.to_addr_usize());
-        self.mono_holder_addr
-            .set(holder.map_or(0, Shape::to_addr_usize));
+        // HIWAVE PATCH (ic-mono-epoch): the shape is alive now (the caller holds it).
+        self.mono_epoch.set(boa_gc::gc_epoch());
+        self.mono_holder_addr.set(holder.map_or(0, |h| h.addr));
         self.mono_slot.set(Some(slot));
     }
 
@@ -149,6 +224,7 @@ impl InlineCache {
         self.mono_holder_addr.set(0);
         self.mono_slot.set(None);
         *self.mono_weak.borrow_mut() = None;
+        *self.mono_holder_weak.borrow_mut() = None;
     }
 
     /// HIWAVE PATCH (ic-exotic-get): whether a read that hits this cache on `object` is what
@@ -231,7 +307,7 @@ impl InlineCache {
             .find(|e| e.shape.upgrade().is_some_and(|s| s.to_addr_usize() == shape_addr))
         {
             entry.slot = slot;
-            entry.holder = holder;
+            entry.holder = holder.as_ref().map(Holder::new);
             // HIWAVE PATCH (ic-mono): the fast check mirrors this entry if it is the first shape.
             if self.mono_addr.get() == shape_addr {
                 self.mono_set(shape, entry.shape.clone(), slot, entry.holder.as_ref());
@@ -244,13 +320,14 @@ impl InlineCache {
         // fast path for good.
         let weak: WeakShape = shape.into();
         if entries.is_empty() || self.mono_addr.get() == 0 || !self.mono_alive() {
-            self.mono_set(shape, weak.clone(), slot, holder.as_ref());
+            let h = holder.as_ref().map(Holder::new);
+            self.mono_set(shape, weak.clone(), slot, h.as_ref());
         }
         // Add a new entry if there's space.
         if entries
             .try_push(CacheEntry {
                 shape: weak,
-                holder,
+                holder: holder.as_ref().map(Holder::new),
                 slot,
             })
             .is_err()
@@ -282,10 +359,13 @@ impl InlineCache {
                     // HIWAVE PATCH (ic-holder): a prototype entry hits only while the prototype
                     // still has the shape it had when the entry was made; otherwise the entry is
                     // stale for good and goes.
-                    if let Some(holder) = &entries[i].holder {
-                        let fresh = upgraded.prototype().is_some_and(|prototype| {
-                            holder.to_addr_usize() == prototype.borrow().shape().to_addr_usize()
-                        });
+                    if let Some(holder) = &mut entries[i].holder {
+                        // HIWAVE PATCH (ic-holder-weak): the address compare is sound only while
+                        // the holder lives; a dead one makes the entry stale.
+                        let fresh = holder.valid()
+                            && upgraded.prototype().is_some_and(|prototype| {
+                                holder.addr == prototype.borrow().shape().to_addr_usize()
+                            });
                         if !fresh {
                             entries.swap_remove(i);
                             // HIWAVE PATCH (ic-mono): and the fast check, if it mirrored this entry.

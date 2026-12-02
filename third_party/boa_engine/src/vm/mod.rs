@@ -82,6 +82,7 @@ pub use {
 };
 
 pub(crate) use code_block::GlobalFunctionBinding;
+pub(crate) use code_block::LiteralSite; // HIWAVE PATCH (obj-literal)
 
 mod call_frame;
 mod code_block;
