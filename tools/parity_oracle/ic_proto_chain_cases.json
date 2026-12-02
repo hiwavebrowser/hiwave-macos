@@ -1,0 +1,126 @@
+{
+ "note": "IC-PROTO-CHAIN: a read site warmed on 50 objects reading a property 4 prototypes up (L1 -> L2 -> L3 -> L4 holder), then one change on the chain; Chrome's answer for each. js_cases_log.mjs --write.",
+ "cases": [
+  {
+   "name": "warm_read",
+   "js": "(function () {var L4 = { x: 'L4' }, L3 = Object.create(L4), L2 = Object.create(L3), L1 = Object.create(L2);function f(o) { return o.x }var os = []; for (var i = 0; i < 50; i++) { os.push(Object.create(L1)); f(os[i]); }function rd() { return f(os[0]) + '|' + f(os[49]) + '|' + f(Object.create(L1)) }return (function () {return rd()})()})()",
+   "chrome": "L4|L4|L4"
+  },
+  {
+   "name": "value_written_on_holder",
+   "js": "(function () {var L4 = { x: 'L4' }, L3 = Object.create(L4), L2 = Object.create(L3), L1 = Object.create(L2);function f(o) { return o.x }var os = []; for (var i = 0; i < 50; i++) { os.push(Object.create(L1)); f(os[i]); }function rd() { return f(os[0]) + '|' + f(os[49]) + '|' + f(Object.create(L1)) }return (function () {L4.x = 'L4b'; return rd()})()})()",
+   "chrome": "L4b|L4b|L4b"
+  },
+  {
+   "name": "shadowed_on_l2_below_holder",
+   "js": "(function () {var L4 = { x: 'L4' }, L3 = Object.create(L4), L2 = Object.create(L3), L1 = Object.create(L2);function f(o) { return o.x }var os = []; for (var i = 0; i < 50; i++) { os.push(Object.create(L1)); f(os[i]); }function rd() { return f(os[0]) + '|' + f(os[49]) + '|' + f(Object.create(L1)) }return (function () {L2.x = 'L2'; return rd()})()})()",
+   "chrome": "L2|L2|L2"
+  },
+  {
+   "name": "shadowed_on_l1",
+   "js": "(function () {var L4 = { x: 'L4' }, L3 = Object.create(L4), L2 = Object.create(L3), L1 = Object.create(L2);function f(o) { return o.x }var os = []; for (var i = 0; i < 50; i++) { os.push(Object.create(L1)); f(os[i]); }function rd() { return f(os[0]) + '|' + f(os[49]) + '|' + f(Object.create(L1)) }return (function () {L1.x = 'L1'; return rd()})()})()",
+   "chrome": "L1|L1|L1"
+  },
+  {
+   "name": "shadowed_on_one_receiver",
+   "js": "(function () {var L4 = { x: 'L4' }, L3 = Object.create(L4), L2 = Object.create(L3), L1 = Object.create(L2);function f(o) { return o.x }var os = []; for (var i = 0; i < 50; i++) { os.push(Object.create(L1)); f(os[i]); }function rd() { return f(os[0]) + '|' + f(os[49]) + '|' + f(Object.create(L1)) }return (function () {os[0].x = 'own'; return rd()})()})()",
+   "chrome": "own|L4|L4"
+  },
+  {
+   "name": "deleted_on_holder",
+   "js": "(function () {var L4 = { x: 'L4' }, L3 = Object.create(L4), L2 = Object.create(L3), L1 = Object.create(L2);function f(o) { return o.x }var os = []; for (var i = 0; i < 50; i++) { os.push(Object.create(L1)); f(os[i]); }function rd() { return f(os[0]) + '|' + f(os[49]) + '|' + f(Object.create(L1)) }return (function () {delete L4.x; return rd()})()})()",
+   "chrome": "undefined|undefined|undefined"
+  },
+  {
+   "name": "deleted_on_holder_found_on_object_prototype",
+   "js": "(function () {var L4 = { x: 'L4' }, L3 = Object.create(L4), L2 = Object.create(L3), L1 = Object.create(L2);function f(o) { return o.x }var os = []; for (var i = 0; i < 50; i++) { os.push(Object.create(L1)); f(os[i]); }function rd() { return f(os[0]) + '|' + f(os[49]) + '|' + f(Object.create(L1)) }return (function () {Object.prototype.x = 'OP'; delete L4.x; var r = rd(); delete Object.prototype.x; return r})()})()",
+   "chrome": "OP|OP|OP"
+  },
+  {
+   "name": "added_above_holder_does_not_win",
+   "js": "(function () {var L4 = { x: 'L4' }, L3 = Object.create(L4), L2 = Object.create(L3), L1 = Object.create(L2);function f(o) { return o.x }var os = []; for (var i = 0; i < 50; i++) { os.push(Object.create(L1)); f(os[i]); }function rd() { return f(os[0]) + '|' + f(os[49]) + '|' + f(Object.create(L1)) }return (function () {Object.prototype.x = 'OP'; var r = rd(); delete Object.prototype.x; return r})()})()",
+   "chrome": "L4|L4|L4"
+  },
+  {
+   "name": "holder_turned_accessor",
+   "js": "(function () {var L4 = { x: 'L4' }, L3 = Object.create(L4), L2 = Object.create(L3), L1 = Object.create(L2);function f(o) { return o.x }var os = []; for (var i = 0; i < 50; i++) { os.push(Object.create(L1)); f(os[i]); }function rd() { return f(os[0]) + '|' + f(os[49]) + '|' + f(Object.create(L1)) }return (function () {Object.defineProperty(L4, 'x', { get: function () { return 'get:' + (this === os[0] || this === os[49] || Object.getPrototypeOf(this) === L1) }, configurable: true }); return rd()})()})()",
+   "chrome": "get:true|get:true|get:true"
+  },
+  {
+   "name": "accessor_on_holder_sees_receiver",
+   "js": "(function () {var L4 = { x: 'L4' }, L3 = Object.create(L4), L2 = Object.create(L3), L1 = Object.create(L2);function f(o) { return o.x }var os = []; for (var i = 0; i < 50; i++) { os.push(Object.create(L1)); f(os[i]); }function rd() { return f(os[0]) + '|' + f(os[49]) + '|' + f(Object.create(L1)) }return (function () {Object.defineProperty(L4, 'y', { get: function () { return this.tag }, configurable: true }); function g(o) { return o.y } os.forEach(function (o, i) { o.tag = 't' + i; g(o); }); return g(os[3]) + '|' + g(os[7])})()})()",
+   "chrome": "t3|t7"
+  },
+  {
+   "name": "accessor_on_l3_installed_below_holder",
+   "js": "(function () {var L4 = { x: 'L4' }, L3 = Object.create(L4), L2 = Object.create(L3), L1 = Object.create(L2);function f(o) { return o.x }var os = []; for (var i = 0; i < 50; i++) { os.push(Object.create(L1)); f(os[i]); }function rd() { return f(os[0]) + '|' + f(os[49]) + '|' + f(Object.create(L1)) }return (function () {Object.defineProperty(L3, 'x', { get: function () { return 'L3get' }, configurable: true }); return rd()})()})()",
+   "chrome": "L3get|L3get|L3get"
+  },
+  {
+   "name": "prototype_of_l2_changed",
+   "js": "(function () {var L4 = { x: 'L4' }, L3 = Object.create(L4), L2 = Object.create(L3), L1 = Object.create(L2);function f(o) { return o.x }var os = []; for (var i = 0; i < 50; i++) { os.push(Object.create(L1)); f(os[i]); }function rd() { return f(os[0]) + '|' + f(os[49]) + '|' + f(Object.create(L1)) }return (function () {Object.setPrototypeOf(L2, { x: 'other' }); return rd()})()})()",
+   "chrome": "other|other|other"
+  },
+  {
+   "name": "prototype_of_l2_set_to_null",
+   "js": "(function () {var L4 = { x: 'L4' }, L3 = Object.create(L4), L2 = Object.create(L3), L1 = Object.create(L2);function f(o) { return o.x }var os = []; for (var i = 0; i < 50; i++) { os.push(Object.create(L1)); f(os[i]); }function rd() { return f(os[0]) + '|' + f(os[49]) + '|' + f(Object.create(L1)) }return (function () {Object.setPrototypeOf(L2, null); return rd()})()})()",
+   "chrome": "undefined|undefined|undefined"
+  },
+  {
+   "name": "prototype_of_receiver_changed",
+   "js": "(function () {var L4 = { x: 'L4' }, L3 = Object.create(L4), L2 = Object.create(L3), L1 = Object.create(L2);function f(o) { return o.x }var os = []; for (var i = 0; i < 50; i++) { os.push(Object.create(L1)); f(os[i]); }function rd() { return f(os[0]) + '|' + f(os[49]) + '|' + f(Object.create(L1)) }return (function () {Object.setPrototypeOf(os[0], { x: 'mine' }); return rd()})()})()",
+   "chrome": "mine|L4|L4"
+  },
+  {
+   "name": "proxy_inserted_below_holder",
+   "js": "(function () {var L4 = { x: 'L4' }, L3 = Object.create(L4), L2 = Object.create(L3), L1 = Object.create(L2);function f(o) { return o.x }var os = []; for (var i = 0; i < 50; i++) { os.push(Object.create(L1)); f(os[i]); }function rd() { return f(os[0]) + '|' + f(os[49]) + '|' + f(Object.create(L1)) }return (function () {var n = 0; Object.setPrototypeOf(L2, new Proxy(L3, { get: function (t, k, r) { n++; return Reflect.get(t, k, r) } })); var r = rd(); return r + '|' + (n >= 3)})()})()",
+   "chrome": "L4|L4|L4|true"
+  },
+  {
+   "name": "dictionary_mode_l2_gains_name_in_place",
+   "js": "(function () {var L4 = { x: 'L4' }, L3 = Object.create(L4), L2 = Object.create(L3), L1 = Object.create(L2);function f(o) { return o.x }var os = []; for (var i = 0; i < 50; i++) { os.push(Object.create(L1)); f(os[i]); }function rd() { return f(os[0]) + '|' + f(os[49]) + '|' + f(Object.create(L1)) }return (function () {for (var i = 0; i < 1100; i++) L2['k' + i] = i; f(os[0]); f(os[1]); L2.x = 'L2dict'; return rd()})()})()",
+   "chrome": "L2dict|L2dict|L2dict"
+  },
+  {
+   "name": "dictionary_mode_holder_value_and_delete",
+   "js": "(function () {var L4 = { x: 'L4' }, L3 = Object.create(L4), L2 = Object.create(L3), L1 = Object.create(L2);function f(o) { return o.x }var os = []; for (var i = 0; i < 50; i++) { os.push(Object.create(L1)); f(os[i]); }function rd() { return f(os[0]) + '|' + f(os[49]) + '|' + f(Object.create(L1)) }return (function () {for (var i = 0; i < 1100; i++) L4['k' + i] = i; f(os[0]); f(os[1]); L4.x = 'L4dict'; var a = rd(); delete L4.x; return a + '/' + rd()})()})()",
+   "chrome": "L4dict|L4dict|L4dict/undefined|undefined|undefined"
+  },
+  {
+   "name": "dictionary_mode_l3_deletes_other_then_gains_name",
+   "js": "(function () {var L4 = { x: 'L4' }, L3 = Object.create(L4), L2 = Object.create(L3), L1 = Object.create(L2);function f(o) { return o.x }var os = []; for (var i = 0; i < 50; i++) { os.push(Object.create(L1)); f(os[i]); }function rd() { return f(os[0]) + '|' + f(os[49]) + '|' + f(Object.create(L1)) }return (function () {for (var i = 0; i < 1100; i++) L3['k' + i] = i; f(os[0]); f(os[1]); delete L3.k3; var a = rd(); L3.x = 'L3dict'; return a + '/' + rd()})()})()",
+   "chrome": "L4|L4|L4/L3dict|L3dict|L3dict"
+  },
+  {
+   "name": "frozen_chain_reads",
+   "js": "(function () {var L4 = { x: 'L4' }, L3 = Object.create(L4), L2 = Object.create(L3), L1 = Object.create(L2);function f(o) { return o.x }var os = []; for (var i = 0; i < 50; i++) { os.push(Object.create(L1)); f(os[i]); }function rd() { return f(os[0]) + '|' + f(os[49]) + '|' + f(Object.create(L1)) }return (function () {Object.freeze(L1); Object.freeze(L2); Object.freeze(L3); return rd()})()})()",
+   "chrome": "L4|L4|L4"
+  },
+  {
+   "name": "two_receiver_shapes_one_site",
+   "js": "(function () {var L4 = { x: 'L4' }, L3 = Object.create(L4), L2 = Object.create(L3), L1 = Object.create(L2);function f(o) { return o.x }var os = []; for (var i = 0; i < 50; i++) { os.push(Object.create(L1)); f(os[i]); }function rd() { return f(os[0]) + '|' + f(os[49]) + '|' + f(Object.create(L1)) }return (function () {var other = Object.create(L1); other.z = 1; f(other); f(other); os[0].w = 1; return rd() + '|' + f(other)})()})()",
+   "chrome": "L4|L4|L4|L4"
+  },
+  {
+   "name": "method_on_object_prototype_three_up",
+   "js": "(function () {var L4 = { x: 'L4' }, L3 = Object.create(L4), L2 = Object.create(L3), L1 = Object.create(L2);function f(o) { return o.x }var os = []; for (var i = 0; i < 50; i++) { os.push(Object.create(L1)); f(os[i]); }function rd() { return f(os[0]) + '|' + f(os[49]) + '|' + f(Object.create(L1)) }return (function () {function h(o) { return o.hasOwnProperty('x') } os.forEach(h); var a = String(h(os[0])); Object.prototype.hasOwnProperty = function () { return 'mine' }; return a + '|' + h(os[0])})()})()",
+   "chrome": "false|mine"
+  },
+  {
+   "name": "tostring_on_object_prototype_redefined_as_accessor",
+   "js": "(function () {var L4 = { x: 'L4' }, L3 = Object.create(L4), L2 = Object.create(L3), L1 = Object.create(L2);function f(o) { return o.x }var os = []; for (var i = 0; i < 50; i++) { os.push(Object.create(L1)); f(os[i]); }function rd() { return f(os[0]) + '|' + f(os[49]) + '|' + f(Object.create(L1)) }return (function () {function s(o) { return typeof o.toString } os.forEach(s); var a = s(os[0]); Object.defineProperty(Object.prototype, 'toString', { get: function () { return 7 }, configurable: true }); return a + '|' + s(os[0])})()})()",
+   "chrome": "function|number"
+  },
+  {
+   "name": "class_hierarchy_method_four_up",
+   "js": "(function () {var L4 = { x: 'L4' }, L3 = Object.create(L4), L2 = Object.create(L3), L1 = Object.create(L2);function f(o) { return o.x }var os = []; for (var i = 0; i < 50; i++) { os.push(Object.create(L1)); f(os[i]); }function rd() { return f(os[0]) + '|' + f(os[49]) + '|' + f(Object.create(L1)) }return (function () {class A { m() { return 'A' } } class B extends A {} class C extends B {} class D extends C {} function c(o) { return o.m() } var ds = []; for (var i = 0; i < 50; i++) { ds.push(new D()); c(ds[i]); } var a = c(ds[0]); B.prototype.m = function () { return 'B' }; return a + '|' + c(ds[0]) + '|' + c(new D())})()})()",
+   "chrome": "A|B|B"
+  },
+  {
+   "name": "missing_name_reads_undefined",
+   "js": "(function () {var L4 = { x: 'L4' }, L3 = Object.create(L4), L2 = Object.create(L3), L1 = Object.create(L2);function f(o) { return o.x }var os = []; for (var i = 0; i < 50; i++) { os.push(Object.create(L1)); f(os[i]); }function rd() { return f(os[0]) + '|' + f(os[49]) + '|' + f(Object.create(L1)) }return (function () {function q(o) { return o.nope } os.forEach(q); var a = String(q(os[0])); L3.nope = 'now'; return a + '|' + q(os[0])})()})()",
+   "chrome": "undefined|now"
+  }
+ ],
+ "chrome_version": "148.0.7778.216"
+}
