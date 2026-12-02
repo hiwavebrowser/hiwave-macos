@@ -723,6 +723,21 @@ fn script_phase<T>(phase: &'static str, bytes: usize, run: impl FnOnce() -> T) -
 
 impl JsRuntime {
     /// Create a new JavaScript runtime.
+    /// DIAG (local only): `__shapeKind(o)` answers "unique" or "shared" for o's shape.
+    #[cfg(feature = "boa")]
+    pub fn install_shape_kind_diag(&mut self) {
+        let native = boa_engine::NativeFunction::from_fn_ptr(|_this, args, _ctx| {
+            let kind = match args.first().and_then(boa_engine::JsValue::as_object) {
+                Some(o) => if o.borrow().shape().is_unique() { "unique" } else { "shared" },
+                None => "not-object",
+            };
+            Ok(boa_engine::JsValue::from(boa_engine::JsString::from(kind)))
+        });
+        self.context
+            .register_global_callable(boa_engine::js_string!("__shapeKind"), 1, native)
+            .expect("shape diag");
+    }
+
     pub fn new() -> Result<Self, JsError> {
         Self::with_config(JsRuntimeConfig::default())
     }

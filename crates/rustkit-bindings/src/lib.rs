@@ -97,6 +97,8 @@ mod style_value_url_tests;
 #[cfg(test)]
 mod attr_write_tests;
 #[cfg(test)]
+mod shape_kind_diag_tests;
+#[cfg(test)]
 mod node_apis_tests;
 #[cfg(test)]
 mod form_controls_tests;
