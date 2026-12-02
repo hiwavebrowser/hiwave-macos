@@ -26,3 +26,30 @@ re-check more often. Marked `HIWAVE PATCH (gc-epoch)`.
 **Tests.** `crates/rustkit-js/tests/gc_epoch.rs`: dropping the last handle neither frees the value
 nor moves the epoch; `force_collect` advances the epoch and frees it. (boa_gc's own suite needs
 dev-dependencies that are not in every seat's offline cache; the rustkit-js test runs everywhere.)
+
+## Patch: the collection threshold follows the live heap (`gc-threshold-policy`)
+
+**Why.** GC-THRESHOLD. Upstream starts the threshold at 1 MiB and, after a collection, raises it
+to live / 0.7 only when the collection left more than 70% of it live; it never lowers it. A heap
+of mostly short-lived garbage therefore keeps the 1 MiB start and collects again and again, and a
+heap that stops leaking (the DOM node table, #1561) keeps a lower threshold than a leaking one and
+collects more often late in a long run. On Speedometer 3.1 (legion5, 2026-12-01; develop 20f0d17c,
+full suite, 2 rounds interleaved) develop ran 82 collections, most of their time in marking.
+
+**What.** `src/lib.rs`, `Collector::manage_state`: after every collection the threshold is
+`max(floor, live x k)`, by default k = 1.5 and floor 64 MiB (`DEFAULT_POLICY`); it may go down.
+`HIWAVE_GC_POLICY=upstream` restores upstream's rule (for A/B runs); `HIWAVE_GC_POLICY=<k>,<floor
+MiB>` sets another (for measurement); an unusable value is the default. Read once per process.
+`heap_threshold()` (live bytes, threshold) and `threshold_for(policy, live)` (doc-hidden) are for
+tests. The 1 MiB starting threshold is upstream's, unchanged. Marked
+`HIWAVE PATCH (gc-threshold-policy)`.
+
+**Measured** (score / longest pause / pauses over 200 ms / peak RSS, develop; then #1561's diag):
+upstream 0.431,0.437 / 342 ms / 13 / 1257 MB; this default 0.459,0.452 / 374 ms / 13 / 1271 MB,
+82 -> 28 collections; #1561 0.423,0.414 -> 0.446,0.445. Higher k is faster with longer pauses
+(k = 3, floor 64: develop 0.487,0.479, longest pause 579 ms, RSS 1445 MB). The modest k was chosen
+because latency comes right after speed in priority (Atlas).
+
+**Tests.** `crates/rustkit-js/tests/gc_threshold_policy.rs`: after several MB of garbage the
+threshold is at least the floor (red with upstream's rule: 1024 KiB); the policy's values for
+small and large heaps, an override, `upstream`, and unusable values.

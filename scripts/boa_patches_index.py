@@ -25,7 +25,7 @@ END = "<!-- end of patch index -->"
 def index_lines(boa=BOA):
     lines, problems = [], []
     for path in sorted((boa / "patches").glob("*.md")):
-        first = path.read_text().split("\n", 1)[0]
+        first = read(path).split("\n", 1)[0]
         if not first.startswith("# Patch: "):
             problems.append("%s: the first line is not '# Patch: <title>'" % path.relative_to(boa))
             continue
@@ -42,10 +42,27 @@ def render(text, lines):
     return head + BEGIN + "\n" + "\n".join(lines) + "\n" + END + tail
 
 
+def write_index(boa=BOA, lines=None):
+    """Rewrite PATCHES.md's index; returns the problems with the patch files."""
+    problems = []
+    if lines is None:
+        lines, problems = index_lines(boa)
+    path = boa / "PATCHES.md"
+    text = render(read(path), lines)
+    # UTF-8 and LF on every platform: the defaults are the locale's (cp1252 and CRLF on Windows).
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    return problems
+
+
+def read(path):
+    return path.read_text(encoding="utf-8")
+
+
 def check(boa=BOA):
     """Problems with the index and the patch files; empty when all is well."""
     lines, problems = index_lines(boa)
-    text = (boa / "PATCHES.md").read_text()
+    text = read(boa / "PATCHES.md")
     if any(l.startswith("## Patch") for l in text.split("\n")):
         problems.append("PATCHES.md has a '## Patch' section: describe a new patch in its own file under patches/")
     if BEGIN not in text or END not in text:
@@ -64,8 +81,7 @@ def main(argv):
     lines, problems = index_lines()
     for p in problems:
         print("boa_patches_index: " + p)
-    path = BOA / "PATCHES.md"
-    path.write_text(render(path.read_text(), lines))
+    write_index(BOA, lines)
     print("boa_patches_index: %d patches indexed" % len(lines))
     return 1 if problems else 0
 

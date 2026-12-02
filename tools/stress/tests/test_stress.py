@@ -1109,3 +1109,23 @@ def test_the_table_says_not_at_target_fps_instead_of_a_score(tmp_path):
     p = subprocess.run([sys.executable, str(HERE / "report.py"), str(tmp_path)], capture_output=True, text=True)
     line = [l for l in p.stdout.splitlines() if l.startswith("motionmark")][0]
     assert "not at target fps" in line and "223" not in line, p.stdout
+
+
+def test_the_server_takes_a_burst_of_parallel_connects_without_refusing():
+    """Speedometer's main.mjs fetches six modules at once; socketserver's default listen backlog of 5 refused
+    the sixth on Aftermath (M5 Max) and the run hung. The server's backlog leaves room for a burst."""
+    import socket
+    from http.server import SimpleHTTPRequestHandler
+    assert run.Server.request_queue_size >= 64
+    srv = run.Server(("127.0.0.1", 0), SimpleHTTPRequestHandler)
+    socks = []
+    try:
+        # no accept loop running: every connect must still be queued by the kernel (the default backlog stops at 5)
+        for _ in range(32):
+            s = socket.create_connection(srv.server_address, timeout=2)
+            socks.append(s)
+        assert len(socks) == 32
+    finally:
+        for s in socks:
+            s.close()
+        srv.server_close()
