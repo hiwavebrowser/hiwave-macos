@@ -50,6 +50,47 @@ fn frame(engine: &mut Engine, view: EngineViewId) {
 
 const BACKGROUND: &str = "el.style.backgroundColor = 'hsl(' + (n * 37 % 360) + ',60%,50%)';";
 
+/// RESTYLE-CHECK-CLONES: MotionMark Design's shape. Each frame writes the colour and transform of
+/// `copies` positioned copies of a 4x3 table of words. The short path compares each written copy's
+/// boxes as built now against the boxes kept from the last build, then keeps the new ones. On
+/// develop 46dcb9a3 the comparison copied every subtree once per level of its depth (a deep clone,
+/// then the children cleared), and keeping the new boxes copied them again: at 100 copies that was
+/// 24.4 ms of a 47.5 ms frame on Windows, more than the build. Comparing in place and moving the
+/// new boxes copies none.
+#[test]
+fn a_paint_only_write_copies_no_boxes_to_compare_or_keep_them() {
+    let copies = 20;
+    let mut p = String::from(
+        "<!doctype html><style>body{margin:0}#stage{position:relative;width:800px;height:600px}\
+         #stage div{position:absolute;width:80%;height:90%}</style><div id=stage>",
+    );
+    for _ in 0..copies {
+        p.push_str(
+            "<div><table><tbody><tr><td>a</td><td>b</td><td>c</td></tr><tr><td>d</td><td>e</td><td>f</td></tr>\
+             <tr><td>g</td><td>h</td><td>i</td></tr><tr><td>j</td><td>k</td><td>l</td></tr></tbody></table></div>",
+        );
+    }
+    p.push_str(
+        "</div><script>var els = document.querySelectorAll('#stage > div'), n = 0; \
+         requestAnimationFrame(function f() { n++; for (var i = 0; i < els.length; i++) { \
+         els[i].style.color = 'rgb(' + (n * 7 % 256) + ',' + (i * 11 % 256) + ',90)'; \
+         els[i].style.transform = 'translate(' + (n % 9) + 'px,' + (i % 5) + 'px)'; } requestAnimationFrame(f); });</script>",
+    );
+    let (mut engine, view, _server) = load(&p);
+    for _ in 0..3 {
+        frame(&mut engine, view);
+    }
+    let before = engine.relayout_stats(view).expect("view").script_restyles;
+    let cloned = script_restyle_boxes_cloned_for_test();
+    for _ in 0..5 {
+        frame(&mut engine, view);
+    }
+    let short = engine.relayout_stats(view).expect("view").script_restyles - before;
+    assert_eq!(short, 5, "frames on the short path (last miss {:?})", last_restyle_miss_for_test());
+    let cloned = script_restyle_boxes_cloned_for_test() - cloned;
+    assert_eq!(cloned, 0, "boxes copied in 5 frames of {copies} written copies");
+}
+
 /// After the first write (which builds the page in full and keeps the tree it built), every frame
 /// whose writes change only a written tile's paint takes the short path: no full build, and the
 /// build goes into a handful of elements (the written tiles and the path down to them), not the

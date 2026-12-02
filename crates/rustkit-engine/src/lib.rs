@@ -13012,6 +13012,7 @@ impl Engine {
                     copy_transform_and_opacity(laid, fresh);
                 }
                 if let Some(kept) = box_of_node_mut(&mut unlaid, *root) {
+                    note_boxes_cloned(fresh);
                     *kept = fresh.clone();
                 }
             }
@@ -50358,6 +50359,29 @@ pub(crate) fn last_restyle_miss_for_test() -> String {
     LAST_RESTYLE_MISS.with(|why| why.borrow().clone())
 }
 
+thread_local! {
+    /// RESTYLE-CHECK-CLONES, tests only in effect: the boxes the script restyle's short path has
+    /// copied on this thread to compare or keep them (a box and everything under it counts each).
+    static SCRIPT_RESTYLE_BOXES_CLONED: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Counts `tree`'s boxes into [`SCRIPT_RESTYLE_BOXES_CLONED`] (a copy of it was made).
+fn note_boxes_cloned(tree: &LayoutBox) {
+    fn count(b: &LayoutBox) -> u64 {
+        1 + b.children.iter().map(count).sum::<u64>()
+    }
+    if cfg!(test) {
+        let n = count(tree);
+        SCRIPT_RESTYLE_BOXES_CLONED.with(|c| c.set(c.get() + n));
+    }
+}
+
+/// RESTYLE-CHECK-CLONES: the boxes the script restyle's short path has copied on this thread.
+#[cfg(test)]
+pub(crate) fn script_restyle_boxes_cloned_for_test() -> u64 {
+    SCRIPT_RESTYLE_BOXES_CLONED.with(|c| c.get())
+}
+
 #[cfg(test)]
 thread_local! {
     /// Replays a verifying retained build found wrong, over all builds on this thread, for tests.
@@ -51027,6 +51051,7 @@ fn script_restyle_needs_layout(kept: &LayoutBox, fresh: &LayoutBox) -> Option<St
     if !built_alike(kept, fresh) {
         return Some("boxes".to_string());
     }
+    note_boxes_cloned(fresh);
     let mut masked = fresh.clone();
     masked.children.clear();
     if keeps_what_it_establishes(&kept.style, &fresh.style) {
@@ -51034,6 +51059,7 @@ fn script_restyle_needs_layout(kept: &LayoutBox, fresh: &LayoutBox) -> Option<St
         masked.style.transform_origin = kept.style.transform_origin.clone();
         masked.style.opacity = kept.style.opacity;
     }
+    note_boxes_cloned(kept);
     let mut shallow = kept.clone();
     shallow.children.clear();
     if let Some(why) = restyle_needs_layout(&shallow, &masked) {
