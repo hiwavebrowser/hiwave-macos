@@ -19,8 +19,13 @@ measures, how it is timed, and its pass/report rule. (a) is built first.
 
 ## (a) RW-SITES-LATENCY: input-to-paint on replayed top sites
 
-**Sites.** The first 10 of `websuite/realsite-top20.json` with a recording in the newest board run
-(`trench/realsite/runs/<ts>/<site>/rustkit.har.gz`). A site without a recording is listed as
+**Sites.** The first 10 of `websuite/realsite-top20.json`. **Recordings must be made first.** On
+2026-12-01 the only `rustkit.har.gz` files on the gate Mac were walmart, netflix and yahoo (in
+`gate-store/har/`); the board's run directories keep none. So step 0 records the 10 sites once,
+through the existing board tool and its site list: `scripts/realsite_board.py` with
+`REALSITE_ARCHIVE_INPUTS=1`. That is the approved live-site path, and it records both
+`rustkit.har.gz` and `chrome.har.gz`. The recordings then live in a dated directory on Aftermath,
+are named in each result, and are re-recorded only on request. A site without a recording is listed as
 `not run: no recording`, not skipped silently. No live network: the app goes through the replay
 proxy, and its request log is checked for any request that did not reach the proxy (that makes the
 site's result invalid).
