@@ -1,0 +1,39 @@
+// The object-literal probe (OBJ-LITERAL): run by crates/rustkit-js/tests/object_literal.rs and,
+// for its expected text, by tools/parity_oracle/object_literal_log.mjs in Chrome for Testing.
+(function () {
+  var out = [];
+  function d(o, k) { var p = Object.getOwnPropertyDescriptor(o, k); return [p.writable, p.enumerable, p.configurable].join(''); }
+  var x = 7, y = 'y';
+  var a = { a: 1, b: 2 };
+  out.push(JSON.stringify(a), d(a, 'a') + d(a, 'b'));
+  var dup = { a: 1, b: 2, a: 3 };
+  out.push(Object.keys(dup).join(','), JSON.stringify(dup));
+  var sh = { x, y, z: x + 1 };
+  out.push(JSON.stringify(sh));
+  var num = { 1: 'one', a: 'A', 0: 'zero' };
+  out.push(Object.keys(num).join(','));
+  var pr = { __proto__: null, a: 1 };
+  out.push(String(Object.getPrototypeOf(pr)), Object.keys(pr).join(','));
+  var acc = { a: 1, get b() { return 2; } };
+  out.push(acc.b, typeof Object.getOwnPropertyDescriptor(acc, 'b').get);
+  var order = [];
+  var ev = { p: order.push('p'), q: order.push('q'), p: order.push('p2') };
+  out.push(order.join(','), JSON.stringify(ev));
+  try { ({ a: 1, b: (function () { throw new Error('mid'); })() }); } catch (e) { out.push(e.message); }
+  function* g() { var o = { a: yield 1, b: 2 }; return o; }
+  var it = g(); it.next(); out.push(JSON.stringify(it.next('A').value));
+  function mk(i) { return { k: i, v: i * 2 }; }
+  var s = 0; for (var i = 0; i < 1000; i++) { var o = mk(i); s += o.k + o.v; } out.push(s);
+  var m = mk(1); m.extra = 1; delete m.k; out.push(Object.keys(m).join(','));
+  var proto = Object.getPrototypeOf(mk(2)) === Object.prototype; out.push(proto);
+  var fn = { f: function () {}, g: () => 1 }; out.push(fn.f.name + ',' + fn.g.name);
+  var sym = Symbol('s'); var withSym = { a: 1, [sym]: 2 }; out.push(Object.getOwnPropertySymbols(withSym).length);
+  var sp = { ...{ a: 1 }, b: 2 }; out.push(JSON.stringify(sp));
+  var nested = { a: { b: { c: 1 } } }; out.push(JSON.stringify(nested));
+  out.push(Object.isExtensible(mk(3)), Object.isFrozen(Object.freeze(mk(4))));
+  var __proto__ = 5; var shp = { __proto__ };
+  out.push(Object.getPrototypeOf(shp) === Object.prototype, Object.keys(shp).join(','), Object.getOwnPropertyDescriptor(shp, '__proto__').value);
+  var strp = { "__proto__": null, a: 1 };
+  out.push(String(Object.getPrototypeOf(strp)), Object.keys(strp).join(','));
+  return out.join('|');
+})()
