@@ -42,7 +42,9 @@ on a stale index or a `## Patch` section here.
 - [js-perf2-index-access](patches/js-perf2-index-access.md): `a[i]` and `a[i] = v` without the general path (`js-perf2`, item 2)
 - [js-perf2-register-copies](patches/js-perf2-register-copies.md): fewer register copies in the bytecode compiler (`js-perf2`, item 6)
 - [native-recursion](patches/native-recursion.md): a native-stack budget for built-ins that recurse in Rust (native recursion)
+- [obj-literal](patches/obj-literal.md): an object literal is made from a template of its shape (`obj-literal`)
 - [paren-no-clone](patches/paren-no-clone.md): a parenthesized expression is moved, not copied (`paren-no-clone`)
+- [parseint-precision](patches/parseint-precision.md): `parseInt` of a long digit string is rounded once (`parseint-precision`)
 - [parser-binding-list-newline](patches/parser-binding-list-newline.md): `boa_parser` binding list across a newline (STR-5)
 - [proto-transition-weak](patches/proto-transition-weak.md): a shape's prototype transitions do not keep the prototype (`proto-transition-weak`)
 - [regex-input-copy](patches/regex-input-copy.md): native string loops cost what the string is long, and the turn budget stops them (`regex-input-copy`, `string-search`, `native-loop-interrupt`)
@@ -62,6 +64,7 @@ on a stale index or a `## Patch` section here.
 - [typed-array-conversion](patches/typed-array-conversion.md): typed array element conversion wraps (ToInt8 ... ToUint32) and rounds half to even (ToUint8Clamp)
 - [update-conversion](patches/update-conversion.md): `++`/`--` convert their operand, and a throwing conversion keeps it (`update-conversion`)
 - [using-bindings](patches/using-bindings.md): `using` declarations outside a block are bound (`using-bindings`)
+- [value-drop-inline](patches/value-drop-inline.md): a value drop is one inline compare unless the value owns a heap pointer (`value-drop-inline`)
 - [vm-stats](patches/vm-stats.md): interpreter statistics (`vm-stats`, JS-PERF2 item 4)
 - [work-count](patches/work-count.md): a count of JavaScript work (`work count`)
 <!-- end of patch index -->

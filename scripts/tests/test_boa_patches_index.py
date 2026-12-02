@@ -43,6 +43,22 @@ class Index(unittest.TestCase):
             self.assertIn("## Patch", problems)
             self.assertIn("x.md", problems)
 
+    def test_the_index_is_written_as_utf8_with_lf_line_ends_on_every_platform(self):
+        # Red on Windows before the fix: Path.read_text/write_text used the locale's encoding (cp1252)
+        # and CRLF line ends, so PATCHES.md came back with every line changed and a non-ASCII title
+        # garbled. The same bytes on macOS and Linux either way.
+        title = "a × b — c"
+        with tempfile.TemporaryDirectory() as tmp:
+            boa = pathlib.Path(tmp)
+            (boa / "patches").mkdir()
+            (boa / "PATCHES.md").write_bytes((HEAD % "").encode("utf-8"))
+            (boa / "patches" / "x.md").write_bytes(("# Patch: " + title + "\n").encode("utf-8"))
+            self.assertEqual(idx.write_index(boa), [])
+            data = (boa / "PATCHES.md").read_bytes()
+            self.assertNotIn(b"\r", data)
+            self.assertIn(("- [x](patches/x.md): " + title + "\n").encode("utf-8"), data)
+            self.assertEqual(idx.check(boa), [])
+
 
 if __name__ == "__main__":
     unittest.main()
