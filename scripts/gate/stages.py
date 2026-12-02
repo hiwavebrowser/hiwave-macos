@@ -592,6 +592,14 @@ def stage_test262(ctx) -> bool:
 
 # ------------------------------------------------------------------ real window (two passes)
 
+def rw_driver() -> str:
+    """The real-window driver: the batch checkout's own, or GATE_RW_DRIVER (an absolute path to a driver.py in
+    another checkout) when the test equipment needs a fix the candidate does not carry. The batch checkout stays
+    untouched (its preflight requires it clean) and the run's times.txt names the driver it used."""
+    d = os.environ.get("GATE_RW_DRIVER", "")
+    return d if d else "tools/real_window/driver.py"
+
+
 def rw_pass(ctx, k: int) -> str:
     """One real-window pass. Returns "ok", "red: ..." or "held: ...". Never wakes the display, never
     clicks, never dismisses a dialog; holds instead."""
@@ -615,9 +623,10 @@ def rw_pass(ctx, k: int) -> str:
         return rw_pass(ctx, k)
     out = ctx.dir / ("rw%d" % k)
     try:
-        ctx.log("START rw%d idle=%ds load %.2f preflight awake/unlocked" % (k, hid_idle_s(), load1()))
+        driver = rw_driver()
+        ctx.log("START rw%d idle=%ds load %.2f preflight awake/unlocked driver %s" % (k, hid_idle_s(), load1(), driver))
         with open(ctx.dir / "logs" / ("rw%d.log" % k), "w") as f:
-            p = subprocess.Popen([sys.executable, "tools/real_window/driver.py", "--app", str(ctx.dir / "bins/hiwave-th"), "--out", str(out)],
+            p = subprocess.Popen([sys.executable, driver, "--app", str(ctx.dir / "bins/hiwave-th"), "--out", str(out)],
                                  cwd=str(ctx.wt), env={**os.environ, "HIWAVE_TEST_HOOKS": "1"}, stdout=f, stderr=subprocess.STDOUT,
                                  start_new_session=True)
             try:

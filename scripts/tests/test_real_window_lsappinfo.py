@@ -30,5 +30,21 @@ class LsappinfoPid(unittest.TestCase):
         self.assertIsNone(driver.lsappinfo_pid(None))
 
 
+class GateDriverOverride(unittest.TestCase):
+    def test_the_gate_runs_the_batch_drivers_unless_told_otherwise(self):
+        import os
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "gate"))
+        import stages
+        old = os.environ.pop("GATE_RW_DRIVER", None)
+        try:
+            self.assertEqual(stages.rw_driver(), "tools/real_window/driver.py")
+            os.environ["GATE_RW_DRIVER"] = "/elsewhere/tools/real_window/driver.py"
+            self.assertEqual(stages.rw_driver(), "/elsewhere/tools/real_window/driver.py")
+        finally:
+            os.environ.pop("GATE_RW_DRIVER", None)
+            if old is not None:
+                os.environ["GATE_RW_DRIVER"] = old
+
+
 if __name__ == "__main__":
     unittest.main()
