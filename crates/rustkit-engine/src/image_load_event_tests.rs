@@ -594,17 +594,37 @@ fn an_empty_src_hears_error() {
     page.run(
         "(function(){var p=watch(new Image(),'new');p.src='';})();\
          (function(){var p=watch(document.createElement('img'),'attached');document.body.appendChild(p);p.src='';})();\
+         (function(){var p=watch(new Image(),'bad');p.src='http://[';})();\
          (function(){var p=new Image();p.addEventListener('error',function(){ev('after.error',p)});\
          p.addEventListener('load',function(){ev('after.load');p.src=''});p.src='/a.png';})();0",
     );
     page.settle();
     let log = page.log();
-    for heard in ["parsed.error{true,0,0,}", "spaces.error{true,0,0,}", "new.error{true,0,0,}", "attached.error{true,0,0,}", "after.load", "after.error{true,0,0,}"] {
+    for heard in ["parsed.error{true,0,0,}", "spaces.error{true,0,0,}", "new.error{true,0,0,}", "attached.error{true,0,0,}", "after.load", "after.error{true,0,0,}", "bad.error{true,0,0,http://[}"] {
         assert!(log.contains(heard), "no {heard}: {log}");
     }
     assert!(!log.contains("nosrc"), "{log}");
     assert!(!log.contains(".load{"), "{log}");
     assert_eq!(page.run("String([$('parsed').complete, $('nosrc').complete])"), "true,true");
+}
+
+/// IMG-EMPTY-SRC (R1, Pollux): an empty `src`'s `error` that the turn budget leaves for the next
+/// turn is still heard there, once per element, as a failed image's is
+/// (`image_handlers_past_the_turn_budget_wait_for_the_next_turn`).
+#[test]
+fn an_empty_src_error_past_the_turn_budget_waits_for_the_next_turn() {
+    let config = EngineConfig { post_load_requests_live: true, live_turn_budget_ms: 60, ..EngineConfig::default() };
+    let mut page = load_with("<div id=box></div>", vec![a("/a.png")], config);
+    page.run(
+        "for(var k=0;k<6;k++){var i=document.createElement('img');i.onerror=function(){\
+         var t=Date.now(),n=0;while(Date.now()-t<40&&n<200000)n++;ev('slow');};i.src='';$('box').appendChild(i);}0",
+    );
+    let turn = runtime().block_on(page.engine.pump_live(page.view, 16));
+    let first = page.log().matches("slow").count();
+    assert!((1..6).contains(&first), "the first turn fired some and left some: {first}");
+    assert_eq!(turn.next_timer_ms, Some(0), "the rest are due at once");
+    page.settle();
+    assert_eq!(page.log().matches("slow").count(), 6, "{}", page.log());
 }
 
 #[test]
