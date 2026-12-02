@@ -533,6 +533,8 @@ pub struct ByteCompiler<'ctx> {
     code_block_flags: CodeBlockFlags,
     handlers: ThinVec<Handler>,
     pub(crate) ic: Vec<InlineCache>,
+    /// HIWAVE PATCH (obj-literal)
+    pub(crate) literal_sites: Vec<crate::vm::LiteralSite>,
     literals_map: FxHashMap<Literal, u32>,
     names_map: FxHashMap<Sym, u32>,
     bindings_map: FxHashMap<BindingLocator, u32>,
@@ -669,6 +671,7 @@ impl<'ctx> ByteCompiler<'ctx> {
             code_block_flags,
             handlers: ThinVec::default(),
             ic: Vec::default(),
+            literal_sites: Vec::default(),
 
             literals_map: FxHashMap::default(),
             names_map: FxHashMap::default(),
@@ -3093,6 +3096,7 @@ impl<'ctx> ByteCompiler<'ctx> {
             }),
             // END HIWAVE PATCH
             ic: self.ic.into_boxed_slice(),
+            literal_sites: self.literal_sites.into_boxed_slice(),
             source_info: SourceInfo::new(
                 SourceMap::new(source_map_entries, self.source_path),
                 self.function_name,

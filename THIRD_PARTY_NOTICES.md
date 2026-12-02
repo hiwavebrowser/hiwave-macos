@@ -17,7 +17,7 @@ checked is in section 7 and in `docs/GATES.md`.
 
 1. Licences with source or file-level obligations (MPL-2.0)
 2. Works that are not Cargo crates (Chart.js, Unicode CLDR data, SQLite, the Rust standard library)
-3. Vendored and modified source (`third_party/`: Boa, with code ported from V8 and atoi_simd)
+3. Vendored and modified source (`third_party/`: Boa, with code ported from V8 and atoi_simd; regress)
 4. Rust crates in the dependency closure of the `hiwave` binary (394 crates), by licence, with each licence text once
 5. Crates under more than one licence at once, and licence files reproduced in full
 6. What is in the repository but does not ship
@@ -152,14 +152,14 @@ reproduced here.
 
 ## 3. Vendored and modified source
 
-`third_party/boa_engine`, `third_party/boa_parser` and `third_party/boa_ast`
-started as the crates.io 0.22.0 releases of the Boa JavaScript engine (upstream
+`third_party/boa_engine`, `third_party/boa_parser`, `third_party/boa_ast` and
+`third_party/boa_gc` started as the crates.io 0.22.0 releases of the Boa JavaScript engine (upstream
 `boa-dev/boa` at `337a3668`) and are wired in through `[patch.crates-io]`.
 
-**All three are modified by HiWave.** The changes are marked `HIWAVE PATCH (...)`
+**All four are modified by HiWave.** The changes are marked `HIWAVE PATCH (...)`
 in the source and each patch is described in
 `third_party/boa_engine/PATCHES.md` (which also covers the `boa_parser` and
-`boa_ast` changes): a cross-thread interrupt and its follow-ups, recursion
+`boa_ast` changes) and `third_party/boa_gc/PATCHES.md`: a cross-thread interrupt and its follow-ups, recursion
 and native-stack limits, V8's sort order, evaluation-order and
 temporal-dead-zone fixes, interpreter statistics and performance paths, among
 others. They are not the software Boa published; do not report their
@@ -172,6 +172,16 @@ published crates contain no licence file, so the notice is given here:
 
 (from `LICENSE-MIT` in <https://github.com/boa-dev/boa> at `337a3668`). The
 crates are listed again with the other MIT crates in section 4.
+
+### regress
+
+`third_party/regress` started as the crates.io 0.12.0 release of regress (upstream
+`ridiculousfish/regress`), Boa's regular expression engine, and is wired in through
+`[patch.crates-io]`. **It is modified by HiWave**: the changes are marked `HIWAVE PATCH (...)`
+and described in `third_party/regress/PATCHES.md` (a start-anchored shortcut under the `utf16`
+feature, one-position matching for sticky regexes). Upstream licenses it `MIT OR Apache-2.0`;
+the crate's `LICENSE-MIT` and `LICENSE-APACHE` are kept in the directory, and it is listed
+again in section 4.
 
 ### Code ported from V8 into the vendored Boa
 
@@ -253,7 +263,7 @@ instead.
 - **block2 0.6.2** (declared `MIT`). No copyright line in the published crate; Cargo.toml authors: Mads Marquart. <https://github.com/madsmtm/objc2>
 - **boa_ast 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa> [vendored in `third_party/boa_ast` and modified by HiWave, see section 3]
 - **boa_engine 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa> [vendored in `third_party/boa_engine` and modified by HiWave, see section 3]
-- **boa_gc 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa>
+- **boa_gc 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa> [vendored in `third_party/boa_gc` and modified by HiWave, see section 3]
 - **boa_interner 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa>
 - **boa_macros 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
 - **boa_parser 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa> [vendored in `third_party/boa_parser` and modified by HiWave, see section 3]
@@ -460,7 +470,7 @@ instead.
 - **regex 1.12.2** (declared `MIT OR Apache-2.0`). Copyright (c) 2014 The Rust Project Developers. <https://github.com/rust-lang/regex>
 - **regex-automata 0.4.13** (declared `MIT OR Apache-2.0`). Copyright (c) 2014 The Rust Project Developers. <https://github.com/rust-lang/regex>
 - **regex-syntax 0.8.8** (declared `MIT OR Apache-2.0`). Copyright (c) 2014 The Rust Project Developers. <https://github.com/rust-lang/regex> [a further licence file inside the crate is reproduced in section 5]
-- **regress 0.12.0** (declared `MIT OR Apache-2.0`). Copyright 2020 ridiculous_fish; Copyright (c) 2020 ridiculous_fish. <https://github.com/ridiculousfish/regress>
+- **regress 0.12.0** (declared `MIT OR Apache-2.0`). Copyright 2020 ridiculous_fish; Copyright (c) 2020 ridiculous_fish. <https://github.com/ridiculousfish/regress> [vendored in `third_party/regress` and modified by HiWave, see section 3]
 - **reqwest 0.12.28** (declared `MIT OR Apache-2.0`). Copyright 2016 Sean McArthur; Copyright (c) 2016-2025 Sean McArthur. <https://github.com/seanmonstar/reqwest>
 - **rfd 0.15.4** (declared `MIT`). Copyright (c) 2022 Bartłomiej Maryńczak. <https://github.com/PolyMeilex/rfd>
 - **rmp 0.8.14** (declared `MIT`). Copyright (c) 2017 Evgeny Safronov. <https://github.com/3Hren/msgpack-rust>

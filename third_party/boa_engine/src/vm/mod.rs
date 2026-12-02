@@ -55,14 +55,11 @@ pub struct RecursionSample {
     pub max_frames: usize,
 }
 
+// RECURSION-SAMPLE: the sample is the thread's, but each `Vm` holds its own handle to it
+// (`recursion_sample`, taken when the `Vm` is made; a `Context` never leaves its thread), so the
+// check on every call writes a field. A thread-local access there is a function call on macOS.
 thread_local! {
-    static RECURSION_SAMPLE: Cell<RecursionSample> = const { Cell::new(RecursionSample {
-        frames: 0,
-        host: 0,
-        recursion_limit: 0,
-        host_limit: 0,
-        max_frames: 0,
-    }) };
+    static RECURSION_SAMPLE: std::rc::Rc<Cell<RecursionSample>> = std::rc::Rc::default();
 }
 
 /// The last recursion check on this thread.
@@ -73,6 +70,11 @@ pub fn recursion_sample() -> RecursionSample {
     RECURSION_SAMPLE.with(|sample| sample.get())
 }
 
+/// This thread's recursion sample, for a `Vm` to hold and write.
+fn recursion_sample_cell() -> std::rc::Rc<Cell<RecursionSample>> {
+    RECURSION_SAMPLE.with(std::rc::Rc::clone)
+}
+
 pub use {
     call_frame::{CallFrame, GeneratorResumeKind},
     code_block::CodeBlock,
@@ -80,6 +82,7 @@ pub use {
 };
 
 pub(crate) use code_block::GlobalFunctionBinding;
+pub(crate) use code_block::LiteralSite; // HIWAVE PATCH (obj-literal)
 
 mod call_frame;
 mod code_block;
@@ -194,6 +197,9 @@ pub struct Vm {
     ///
     /// HIWAVE PATCH (recursion)
     pub(crate) max_frame_depth: Cell<usize>,
+    // HIWAVE PATCH (recursion): this thread's sample (`recursion_sample_cell`), held so the check
+    // on every call writes a field, not a thread-local.
+    pub(crate) recursion_sample: std::rc::Rc<Cell<RecursionSample>>,
 
     pub(crate) shadow_stack: ShadowStack,
 
@@ -559,6 +565,7 @@ impl Vm {
             host_frames: Vec::new(),      // HIWAVE PATCH (host stack)
             host_stack_logged: 0,         // HIWAVE PATCH (host stack)
             max_frame_depth: Cell::new(0), // HIWAVE PATCH (recursion)
+            recursion_sample: recursion_sample_cell(), // HIWAVE PATCH (recursion)
             shadow_stack: ShadowStack::default(),
             #[cfg(feature = "trace")]
             trace: false,
@@ -1316,14 +1323,12 @@ impl Context {
         let host = self.vm.host_call_depth;
         let max = self.vm.max_frame_depth.get().max(frames);
         self.vm.max_frame_depth.set(max);
-        RECURSION_SAMPLE.with(|sample| {
-            sample.set(RecursionSample {
-                frames,
-                host,
-                recursion_limit: self.vm.runtime_limits.recursion_limit(),
-                host_limit: self.vm.runtime_limits.host_recursion_limit(),
-                max_frames: max,
-            });
+        self.vm.recursion_sample.set(RecursionSample {
+            frames,
+            host,
+            recursion_limit: self.vm.runtime_limits.recursion_limit(),
+            host_limit: self.vm.runtime_limits.host_recursion_limit(),
+            max_frames: max,
         });
     }
 

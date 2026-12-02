@@ -118,6 +118,32 @@ class Verdicts(unittest.TestCase):
         self.assertIn("5 > 2", why)
 
 
+class ExchangeClone(unittest.TestCase):
+    """Aftermath: no `null`; the Linux wait pulls a read-only exchange clone (git), and a broken clone stops the wait."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self._which = linux.shutil.which
+        linux.shutil.which = lambda name: None
+
+    def tearDown(self):
+        linux.shutil.which = self._which
+        self.tmp.cleanup()
+
+    def test_a_failing_pull_is_logged_and_three_in_a_row_end_the_wait(self):
+        ex = Path(self.tmp.name) / "exchange-ro"
+        (ex / ".git").mkdir(parents=True)       # looks like a clone, but git pull fails
+        (ex / "streams").mkdir()
+        b = cfg('linux_seat = "%s"\nlinux_exchange = "%s"\nlinux_wait_s = 3600' % (SEAT, ex))
+        ctx = FakeCtx(b, Path(self.tmp.name), {})
+        ctx._waits = {"load": 0.0, "lock": 0.0, "hid": 0.0, "linux": 0.0}
+        self.assertIsNone(linux.wait_for_verdict(ctx, TREE, 0))
+        fails = [n for n in ctx.notes if "exchange pull failed" in n]
+        self.assertEqual(len(fails), linux.PULL_FAILS_MAX)
+        self.assertIn("rc ", fails[0])
+        self.assertTrue(any("no verdict can arrive" in n for n in ctx.notes), ctx.notes)
+
+
 class EngineStage(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -161,6 +187,33 @@ class EngineStage(unittest.TestCase):
         self.assertIsNone(linux.wait_for_verdict(ctx, TREE, 0))
         self.assertGreaterEqual(ctx._waits["linux"], 0.0)
         self.assertTrue(any("NOT found" in n for n in ctx.notes), ctx.notes)
+
+    def test_a_stopped_verdict_keeps_the_wait_going_for_a_later_one(self):
+        # A STOPPED verdict means the Linux side could not test (batch 151: its own tool's apply
+        # failed, twice), not that the batch is bad; a later verdict for the same tree replaces it
+        # (find_verdict takes the latest). The wait goes on to linux_wait_s for one. Atlas row,
+        # 2026-11-30. The exchange sync is switched off: a test must not touch a real exchange.
+        import threading
+        from unittest import mock
+        post(self.streams, SEAT, verdict(status="STOPPED"), 1)
+        self.batch.linux_wait_s = 10
+        ctx = FakeCtx(self.batch, Path(self.tmp.name), {})
+        later = threading.Timer(0.3, lambda: post(self.streams, SEAT, verdict(), 2))
+        later.start()
+        try:
+            with mock.patch.object(linux.shutil, "which", return_value=None):
+                v = linux.wait_for_verdict(ctx, TREE, 0.05)
+        finally:
+            later.cancel()
+        self.assertEqual(v["status"], "GREEN", ctx.notes)
+        # With nothing later, the wait ends at linux_wait_s with the STOPPED one (and the stage
+        # falls back, as before).
+        post(self.streams, SEAT, verdict(status="STOPPED"), 3)
+        self.batch.linux_wait_s = 0.2
+        with mock.patch.object(linux.shutil, "which", return_value=None):
+            v = linux.wait_for_verdict(ctx, TREE, 0.05)
+        self.assertEqual(v["status"], "STOPPED")
+        self.assertTrue(any("STOPPED" in n for n in ctx.notes), ctx.notes)
 
     def test_green_runs_exactly_the_mac_only_tests(self):
         post(self.streams, SEAT, verdict(), 1)

@@ -294,7 +294,7 @@ fn input_fingerprint(b: &LayoutBox) -> u64 {
             walk(c, h, roots, floats);
         }
     }
-    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let mut h = crate::hashers::fingerprint_hasher();
     let (mut roots, mut floats) = (Vec::new(), false);
     walk(b, &mut h, &mut roots, &mut floats);
     floats.hash(&mut h);
@@ -307,7 +307,7 @@ fn input_fingerprint(b: &LayoutBox) -> u64 {
 
 fn key_for(b: &LayoutBox, definite_height: Option<f32>, margin: &MarginCollapseContext) -> MemoKey {
     use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let mut h = crate::hashers::fingerprint_hasher();
     let d = &b.dimensions;
     hash_edges(&d.padding, &mut h);
     hash_edges(&d.border, &mut h);
@@ -853,7 +853,7 @@ fn flex_key(
     resolved: Option<f32>,
 ) -> MemoKey {
     use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let mut h = crate::hashers::fingerprint_hasher();
     "flex".hash(&mut h);
     for d in [Some(container_box), positioning_cb].into_iter().flatten() {
         hash_edges(&d.padding, &mut h);
