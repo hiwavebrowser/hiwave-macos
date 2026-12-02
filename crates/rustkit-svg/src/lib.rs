@@ -2298,7 +2298,11 @@ fn parse_svg_color(s: &str) -> Option<Color> {
         "pink" => Some(Color::from_rgb(255, 192, 203)),
         "brown" => Some(Color::from_rgb(165, 42, 42)),
         "transparent" => Some(Color::TRANSPARENT),
-        _ => None,
+        // Everything else CSS Color 4 has (hsl(), hwb(), the rest of the
+        // named colours, ...): an SVG paint is a CSS <color>. Suits' stops
+        // are all hsl() and painted black (SVG-GRADIENT-SHADED).
+        // `currentcolor` stays None here: the paint resolves it.
+        _ => rustkit_css::parse_color(&s),
     }
 }
 
