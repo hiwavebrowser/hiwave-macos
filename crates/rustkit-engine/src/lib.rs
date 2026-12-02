@@ -25129,8 +25129,20 @@ impl SelectorMatcher {
 
         let has_children = Engine::node_has_children(node);
         let mut siblings_before: Vec<SiblingKey> = Vec::new();
+        // Placing the element among its siblings reads every child of its
+        // parent, so a query that visits each of N siblings pays N^2 (Suits'
+        // `#shape-k path` over a few thousand particles: seconds). Only a
+        // sibling combinator and the `*-child` / `*-of-type` pseudo-classes
+        // read the place; `:has()` and an escape are kept on the full path
+        // rather than parsed here. An attribute value that happens to hold
+        // one of these only costs the walk.
+        let reads_siblings = selector.contains(['+', '~', '\\'])
+            || selector.contains("child")
+            || selector.contains("of-type")
+            || selector.contains(":has");
         let sib = match node.parent() {
             None => SiblingContext::SOLE.with_children(has_children),
+            Some(_) if !reads_siblings => SiblingContext::SOLE.with_children(has_children),
             Some(parent) => {
                 let (mut count, mut type_index, mut type_count) = (0, 0, 0);
                 let mut before = true;
