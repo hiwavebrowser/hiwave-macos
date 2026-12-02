@@ -146,6 +146,59 @@ def test_jetstream_score_is_the_geomean_of_its_report():
     assert abs(score - 6.0) < 1e-9 and sub == {"a": 4.0, "b": 9.0}
 
 
+# ── JetStream without WSL (--skip) ─────────────────────────────────────────
+
+class Args:
+    def __init__(self, suite, skip=(), only=None, trace=False):
+        self.suite, self.skip, self.only, self.trace = suite, list(skip), only, trace
+
+
+def test_the_runner_page_gets_a_test_list_only_when_tests_are_skipped():
+    plain = run.runner_inject(Args("jetstream"))
+    assert "testList" not in plain and "/__stress/reporter.js" in plain
+    skipping = run.runner_inject(Args("jetstream", ["WSL"]))
+    assert skipping.startswith(plain) and 'defineProperty(window, "testList"' in skipping
+    assert '(["WSL"])' in skipping
+
+
+# The driver's own shape, as JetStreamDriver.js at the pin has it: `let` switches and a test map
+# declared before it reads `testList`, group names accepted in that list. A stub, so this runs without
+# the suite checkout; the real driver is exercised by a run (the PR names it).
+DRIVER_STUB = """
+let testsByGroup = new Map([[Symbol.for("ARES"), ["Air", "Basic"]], [Symbol.for("Octane"), ["richards"]],
+  [Symbol.for("Wasm"), ["tsf-wasm"]], [Symbol.for("WSL"), ["WSL"]], [Symbol.for("WTB"), ["typescript"]]]);
+let runARES = true, runCDJS = true, runCodeLoad = true, runOctane = true, runRexBench = true,
+    runSeaMonster = true, runSimple = true, runSunSpider = true, runWasm = false, runWorkerTests = true,
+    runWSL = true, runWTB = true;
+console.log(JSON.stringify(typeof testList !== "undefined" ? testList : null));
+"""
+
+
+@pytest.mark.skipif(not __import__("shutil").which("node"), reason="node is not installed")
+def test_the_skip_list_is_the_drivers_default_order_less_the_skipped(tmp_path):
+    def listed(skip):
+        page = tmp_path / ("p%d.js" % len(skip))
+        script = run.JETSTREAM_SKIP_JS % json.dumps(skip)
+        # A browser's window is the global object; the driver's `let`s are global lexical bindings.
+        page.write_text("var window = globalThis;\n" + script + "\n" + DRIVER_STUB)
+        out = subprocess.run(["node", str(page)], capture_output=True, text=True, timeout=30)
+        assert out.returncode == 0, out.stderr
+        return json.loads(out.stdout)
+    # Nothing skipped: the default groups, in order, under the driver's switches (no Wasm here).
+    assert listed([]) == ["Air", "Basic", "richards", "WSL", "typescript"]
+    # A test or a whole group can be left out.
+    assert listed(["WSL"]) == ["Air", "Basic", "richards", "typescript"]
+    assert listed(["ARES", "typescript"]) == ["richards", "WSL"]
+
+
+def test_skip_is_for_a_whole_jetstream_run_and_makes_it_partial(monkeypatch, tmp_path):
+    for argv in (["--suite", "speedometer", "--skip", "WSL"], ["--suite", "jetstream", "--only", "Air", "--skip", "WSL"]):
+        monkeypatch.setattr(sys, "argv", ["run.py", "--engine", "hiwave-headless", "--binary", "x", *argv])
+        with pytest.raises(SystemExit) as e:
+            run.main()
+        assert "--skip is for a jetstream run" in str(e.value)
+
+
 # ── R1 on #1083 ────────────────────────────────────────────────────────────
 
 class Clock:
@@ -464,6 +517,19 @@ def test_the_turn_budget_is_raised_only_when_its_variable_is_set(monkeypatch, tm
             pass
 
 
+def test_a_raised_turn_budget_raises_the_job_queue_budget_with_it(tmp_path):
+    # A promise job's drain is capped by --script-budget-ms (rustkit-js executor: "Job queue execution
+    # timeout"), a second limit next to the live-turn watchdog. JetStream runs each benchmark from an
+    # async function, so with only the turn budget raised UniPoker still stopped at 15 s (batch 151's
+    # parity-capture, --skip WSL, HIWAVE_STRESS_TURN_BUDGET_MS=600000). A raised run raises both.
+    def budget(argv):
+        return int(argv[argv.index("--script-budget-ms") + 1])
+    assert budget(run.headless_argv(pathlib.Path("pc"), "http://127.0.0.1:1/", tmp_path, 60, None)) == 15000
+    assert budget(run.headless_argv(pathlib.Path("pc"), "http://127.0.0.1:1/", tmp_path, 60, 600000)) == 600000
+    # Never below the default.
+    assert budget(run.headless_argv(pathlib.Path("pc"), "http://127.0.0.1:1/", tmp_path, 60, 5000)) == 15000
+
+
 def test_a_raised_budget_run_never_enters_a_default_comparison(tmp_path):
     # Same suite, engine and label: a raised-budget run is still not folded into the default median.
     record(tmp_path, "motionmark", "base", 100.0, 0)
@@ -589,11 +655,15 @@ def test_a_raised_budget_run_says_so_and_records_it(monkeypatch, tmp_path, capsy
     assert "TURN BUDGET RAISED" not in cap.err + cap.out, cap
 
 
-def test_motionmark_is_given_the_frames_flag_and_the_other_suites_are_not():
-    # MotionMark's runner loads each test in an iframe and waits for its load event; the engine makes
-    # no request for a frame unless HIWAVE_NESTED_CONTEXTS=1, so without it the suite never starts.
-    assert run.suite_env("motionmark", {}) == {"HIWAVE_NESTED_CONTEXTS": "1"}
-    for other in ("speedometer", "jetstream", "control"):
+def test_the_suites_that_run_in_frames_are_given_the_frames_flag_and_the_others_are_not():
+    # MotionMark's and Speedometer's runners load each test in an iframe and wait for its load event;
+    # the engine makes no request for a frame unless HIWAVE_NESTED_CONTEXTS=1, so without it neither
+    # suite starts. Speedometer (HEADLESS-SPEEDO-LINUX, 2026-11-30): on legion5, without the flag, a
+    # headless run reported client-ready and then idled to its timeout every time; with it, TodoMVC-ES5
+    # scored. The batch gate passed the flag itself, which is why the Mac never saw it.
+    for framed in ("motionmark", "speedometer"):
+        assert run.suite_env(framed, {}) == {"HIWAVE_NESTED_CONTEXTS": "1"}, framed
+    for other in ("jetstream", "control"):
         assert run.suite_env(other, {}) == {}, other
     # The caller's --env is applied over the suite's (a run that looks at the suite without frames) ...
     assert run.suite_env("motionmark", {"HIWAVE_NESTED_CONTEXTS": "0", "KEEP": "me"}) == \
@@ -635,11 +705,18 @@ def test_a_motionmark_run_starts_the_engine_with_the_frames_flag_and_records_it(
     assert code == 0 and rec["status"] == "ok", outcome(code, rec)
     assert rec["engine_flags"]["HIWAVE_NESTED_CONTEXTS"] == "1", rec["engine_flags"]
     assert engine_saw(tmp_path / "mm") == ["fake engine sees nested=1"]
-    # another suite: not set, and the record says so by not listing it.
+    # speedometer (its runner frames every workload too, HEADLESS-SPEEDO-LINUX): on as well. The suites
+    # that are not framed get nothing (suite_env's test above).
     code, rec = run_with_fake_engine(monkeypatch, tmp_path / "sp", FLAG_ECHO, more_argv=("--keep",))
     assert code == 0 and rec["status"] == "ok", outcome(code, rec)
+    assert rec["engine_flags"]["HIWAVE_NESTED_CONTEXTS"] == "1" and rec["engine_flags"]["HIWAVE_RUSTKIT_CHROME"] == "1", rec
+    assert engine_saw(tmp_path / "sp") == ["fake engine sees nested=1"]
+    # a suite that is not framed (jetstream): not set, and the record says so by not listing it
+    # (Prometheus's #1548 nit: the end-to-end test keeps a run without the flag).
+    code, rec = run_with_fake_engine(monkeypatch, tmp_path / "js", FLAG_ECHO, suite_name="jetstream", more_argv=("--keep",))
+    assert code == 0 and rec["status"] == "ok", outcome(code, rec)
     assert "HIWAVE_NESTED_CONTEXTS" not in rec["engine_flags"] and rec["engine_flags"]["HIWAVE_RUSTKIT_CHROME"] == "1", rec
-    assert engine_saw(tmp_path / "sp") == ["fake engine sees nested=unset"]
+    assert engine_saw(tmp_path / "js") == ["fake engine sees nested=unset"]
     # motionmark with the flag switched off by the caller: off, and recorded as off.
     code, rec = run_with_fake_engine(monkeypatch, tmp_path / "off", FLAG_ECHO, suite_name="motionmark",
                                      more_argv=("--keep", "--env", "HIWAVE_NESTED_CONTEXTS=0"))
@@ -1032,3 +1109,23 @@ def test_the_table_says_not_at_target_fps_instead_of_a_score(tmp_path):
     p = subprocess.run([sys.executable, str(HERE / "report.py"), str(tmp_path)], capture_output=True, text=True)
     line = [l for l in p.stdout.splitlines() if l.startswith("motionmark")][0]
     assert "not at target fps" in line and "223" not in line, p.stdout
+
+
+def test_the_server_takes_a_burst_of_parallel_connects_without_refusing():
+    """Speedometer's main.mjs fetches six modules at once; socketserver's default listen backlog of 5 refused
+    the sixth on Aftermath (M5 Max) and the run hung. The server's backlog leaves room for a burst."""
+    import socket
+    from http.server import SimpleHTTPRequestHandler
+    assert run.Server.request_queue_size >= 64
+    srv = run.Server(("127.0.0.1", 0), SimpleHTTPRequestHandler)
+    socks = []
+    try:
+        # no accept loop running: every connect must still be queued by the kernel (the default backlog stops at 5)
+        for _ in range(32):
+            s = socket.create_connection(srv.server_address, timeout=2)
+            socks.append(s)
+        assert len(socks) == 32
+    finally:
+        for s in socks:
+            s.close()
+        srv.server_close()
