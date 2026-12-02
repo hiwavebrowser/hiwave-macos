@@ -600,7 +600,7 @@ def rw_pass(ctx, k: int) -> str:
         ctx.wait_lock("rw%d" % k)
         ctx.wait_load("rw%d" % k)
         ctx.wait_hid("rw%d" % k)
-        if load1() < b.load_max and not lock.exists():
+        if load1() < ctx.load_max and not lock.exists():
             break
     pf = subprocess.run([str(ctx.store.hwdrive_pre), "preflight"], capture_output=True, text=True).stdout
     try:

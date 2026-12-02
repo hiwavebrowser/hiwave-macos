@@ -324,6 +324,35 @@ class Batch150Nits(unittest.TestCase):
             self.assertIn("linux", table.splitlines()[0])
 
 
+class MachineSettings(unittest.TestCase):
+    def test_machine_toml_sets_cargo_jobs_and_a_path_suffix(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d) / "store"
+            root.mkdir()
+            self.assertEqual(Store(root).cargo_jobs, 2)
+            self.assertEqual(Store(root).path_suffix, [])
+            out = Path(d) / "env.txt"
+            stub = Path(d) / "cargo-stub"   # stands in for cargo-serial: dumps what Ctx.cargo() gave it
+            stub.write_text('#!/bin/sh\necho "$PATH" > %s\necho "$CARGO_BUILD_JOBS" >> %s\n' % (out, out))
+            stub.chmod(0o755)
+            (root / "machine.toml").write_text('cargo_jobs = 14\npath = ["/opt/homebrew/bin", "~/x"]\ncargo = "%s"\n' % stub)
+            s = Store(root)
+            self.assertEqual(s.cargo_jobs, 14)
+            self.assertEqual(s.path_suffix, ["/opt/homebrew/bin", os.path.expanduser("~/x")])
+            ctx = runner.Ctx(cfg(), s, Path(d) / "run")
+            ctx.wt = Path(d)
+            ctx._waits = {"load": 0.0, "lock": 0.0, "hid": 0.0, "linux": 0.0}
+            ctx.cargo("envdump", "build", env={"PATH": "/stub:/usr/bin:/bin"})
+            path, jobs = out.read_text().splitlines()
+            self.assertEqual(jobs, "14")                                # Ctx.cargo() -> store.cargo_jobs
+            self.assertEqual(ctx.load_max, 6.0)                         # no machine load_max: the old limit
+            (root / "machine.toml").write_text('load_max = 12\n')
+            self.assertEqual(runner.Ctx(cfg(), Store(root), Path(d) / "run2").load_max, 12.0)
+            self.assertEqual(runner.Ctx(cfg("load_max = 4"), Store(root), Path(d) / "run3").load_max, 4.0)  # the batch wins
+            self.assertTrue(path.startswith("/stub:"), path)          # a stage's own PATH entries win
+            self.assertTrue(path.endswith(":/opt/homebrew/bin:" + os.path.expanduser("~/x")), path)
+
+
 class KnownFailures(unittest.TestCase):
     def test_a_run_publishes_its_failures_per_os_and_two_lists_diff(self):
         with tempfile.TemporaryDirectory() as d:
