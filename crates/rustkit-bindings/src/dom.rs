@@ -3994,7 +3994,11 @@ const WRAPPERS_JS: &str = r#"
     // textContent = null writes the empty string (DOM: [LegacyNullToEmptyString]).
     function text(v) { return v === null ? '' : String(v); }
     accessor(Node.prototype, 'textContent', function () { return info(this, 'text'); },
-        function (v) { setData(this, 'setText', text(v), null, 'textContent'); });
+        // DOM-NODE-TABLE: a write that replaces the node's children (this, innerHTML, innerText)
+        // changes its tree, as a tree write does: a tree held weakly goes back to strong first, so
+        // the children it detaches are swept as roots of their own (Pollux, #1561 R1). In the
+        // setters, not in setData: an attribute or style write must not pay the check.
+        function (v) { promote(this); setData(this, 'setText', text(v), null, 'textContent'); });
     getter(Node.prototype, 'parentNode', function () { return related(this, 'parent'); });
     getter(Node.prototype, 'parentElement', function () {
         var p = related(this, 'parent'); return p && p.nodeType === 1 ? p : null;
@@ -4261,7 +4265,7 @@ const WRAPPERS_JS: &str = r#"
 
     getter(Element.prototype, 'tagName', function () { return info(this, 'name'); });
     accessor(Element.prototype, 'innerHTML', function () { return info(this, 'innerHTML'); },
-        function (v) { setData(this, 'setHTML', text(v), null, 'innerHTML'); });
+        function (v) { promote(this); setData(this, 'setHTML', text(v), null, 'innerHTML'); });
     // The outerHTML setter: the markup, parsed in the context of the
     // element's parent by a holder of the element's document, replaces the
     // element. As Chrome for Testing 148, and not as the HTML spec (which
@@ -4288,7 +4292,7 @@ const WRAPPERS_JS: &str = r#"
     });
     getter(Element.prototype, 'localName', function () { return info(this, 'local'); });
     accessor(HTMLElement.prototype, 'innerText', function () { return info(this, 'innerText'); },
-        function (v) { setData(this, 'setInnerText', text(v), null, 'innerText'); });
+        function (v) { promote(this); setData(this, 'setInnerText', text(v), null, 'innerText'); });
     // `id` and `className` read the attribute with the engine native and write it with the same
     // write `setAttribute` makes (the mutation record included), without the steps that only act
     // on another name (`on<type>` handlers, `async`, `src`): neither name is one.

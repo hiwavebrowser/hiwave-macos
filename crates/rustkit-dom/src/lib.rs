@@ -1235,6 +1235,9 @@ impl Document {
         new.connection_generation.set(old.connection_generation.get());
         // A data write keeps the node's document.
         new.owner.set(old.owner.get());
+        // DOM-NODE-TABLE: and its wrapper (made once; a later wrap takes the cache), so the sweep
+        // still finds it in a detached tree (Pollux, #1561 R1).
+        new.wrapped.set(old.wrapped.get());
         if let Some(p) = old.parent() {
             p.end_sheet();
         }
