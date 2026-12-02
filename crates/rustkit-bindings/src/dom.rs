@@ -3564,6 +3564,7 @@ const WRAPPERS_JS: &str = r#"
     var HOOKS = objCreate(null);
     HOOKS.shadowParent = HOOKS.retarget = HOOKS.hostOf = HOOKS.mutation = HOOKS.scripts = undefined;
     HOOKS.windowNamed = HOOKS.hasListener = HOOKS.loadSnapshot = HOOKS.loadReplay = HOOKS.nodeId = HOOKS.byTag = HOOKS.frames = HOOKS.attrs = HOOKS.watched = undefined;
+    HOOKS.promote = undefined;
     // On the host object, for the embedder's other scripts.
     __rk.domHooks = HOOKS;
     var gen = 0;
@@ -3626,6 +3627,8 @@ const WRAPPERS_JS: &str = r#"
         if (tokenAt(t.root) === t) { delete TOKENS[t.root]; tokCount--; }
         N.noteDetached(gen, t.root);
     }
+    // For web_shadow.js: attachShadow taking over a declarative root clears its children natively.
+    HOOKS.promote = promote;
     __rk.sweepNodes = function () {
         var made = N.sweep(gen, cache, TOKENS, SLOT, tokenAt);
         if (!made) return;
@@ -4257,10 +4260,23 @@ const WRAPPERS_JS: &str = r#"
             n = next;
         }
     };
-    ['data', 'nodeValue'].forEach(function (k) {
-        accessor(CharacterData.prototype, k, function () { return info(this, 'text'); },
-            function (v) { setData(this, 'setText', text(v), null, k); });
-    });
+    // `data` is CharacterData's and brand-checks its receiver (WebIDL: Illegal invocation); the
+    // native `setText` on an element or fragment replaces its children, so an unchecked setter
+    // reached it with no promote (Pollux, #1561 delta R1). `nodeValue` is Node's: a CharacterData
+    // node's data, null (and a write that does nothing) for the rest. Chrome for Testing
+    // 148.0.7778.216 (tools/parity_oracle/node_table_promote_log.mjs).
+    function isCharData(o) { var t = info(o, 'type'); return t === 3 || t === 8 || t === 4 || t === 7; }
+    accessor(CharacterData.prototype, 'data',
+        function () { if (!isCharData(this)) throw new TypeError('Illegal invocation'); return info(this, 'text'); },
+        function (v) {
+            if (!isCharData(this)) throw new TypeError('Illegal invocation');
+            // Every caller of setText promotes first (textContent too), so none detaches children
+            // of a tree held weakly.
+            promote(this); setData(this, 'setText', text(v), null, 'data');
+        });
+    accessor(Node.prototype, 'nodeValue',
+        function () { return isCharData(this) ? info(this, 'text') : null; },
+        function (v) { if (isCharData(this)) { promote(this); setData(this, 'setText', text(v), null, 'nodeValue'); } });
     getter(CharacterData.prototype, 'length', function () { return (info(this, 'text') || '').length; });
 
     getter(Element.prototype, 'tagName', function () { return info(this, 'name'); });
