@@ -229,3 +229,42 @@ assertion on pixels. Expect to fix things the first time they run.
 
 Limits: one display scale seen (1x); the app is started as a bare binary, not
 a bundle; one window; the fixture is plain HTTP on 127.0.0.1.
+
+## Retired from per-batch (2026-12-01)
+
+Pete approved trimming the per-batch real window (2026-12-01). A batch now runs the **smoke set**, one pass of the
+11 checks in `scripts/gate/rw_smoke.txt` (gate config `rw_set = "smoke"`, about 3 min), and the **full suite** (all
+63 checks, two passes) runs **nightly on Aftermath** through its queue runner, outside batches, and posts any failure.
+
+Why: in 99 full passes over batches 60-158 the per-batch full suite's only non-blocked FAILs were `i0a_close` and
+`i0a_layout` (batch 71, input timing), and the flakes `h2` (FLK-RW-SIDEPANEL-RESIZE) and `e3_cut_copy` (pasteboard);
+`b11_settings_save` has always been A8-blocked. Two passes cost about 19 minutes a batch. The smoke set keeps pointer,
+scroll, click-navigation, keyboard, focus, resize, context-menu, redirect and busy-page coverage, and the two checks
+that did catch something; everything else is still run every night.
+
+Moved to nightly (52 checks):
+
+- `a2`: `a2_chrome_boots`, `a2_chrome_navigate`, `a2_chrome_typed_url`
+- `a3`: `a3_passthrough_click`, `a3_dropdown_over_page`, `a3_cmd_l_from_page`, `a3_resize`
+- `a3b`: `a3b_context_menu_over_page`, `a3b_unlisted_popup_over_page`
+- `a3c`: `a3c_shadow_over_page`, `a3c_rounded_corner`, `a3c_find_dims_page`, `a3c_chrome_band`
+- `a4`: `a4_shelf`, `a4_inspector`, `a4_settings`, `a4_private`
+- `a6`: `a6_url_log`
+- `a7`: `a7_no_bridge_in_content`
+- `b11`: `b11_settings_save`
+- `e12`: `e12_input_select_all`
+- `e19`: `e19_icon_hover`
+- `e3`: `e3_dead_key`, `e3_dead_key_no_field`, `e3_paste`, `e3_cut_copy`, `e3_undo`, `e3_cmd_key_to_page`, `e3_chrome_paste_url`
+- `e4`: `e4_contextmenu_prevented`, `e4_dblclick_selects_word`, `e4_drag`, `e4_cursor_hand`, `e4_tooltip`, `e4_chrome_tab`
+- `e6b`: `e6b_select_over_page`
+- `e9`: `e9_redirect_webkit`
+- `h1`: `h1`, `h1_slow`
+- `h4`: `h4`, `h4_slow`
+- `h6`: `h6_extent`
+- `h8`: `h8`
+- `i0a`: `i0a_nav`
+- `m1`: `m1_cmd_w_repeat`, `m1_cmd_w_after_clicks`
+- `m1d`: `m1d_tab_shortcuts`, `m1d_page_keeps_cmd_digits`, `m1d_cmd_l_while_loading`
+- `m1e`: `m1e_page_keeps_cmd_l`
+- `m1f`: `m1f_escape_stops_with_sidebar`
+- `m1g`: `m1g_cmd_l_slow_listener`
