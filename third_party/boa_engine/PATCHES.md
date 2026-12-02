@@ -51,6 +51,7 @@ on a stale index or a `## Patch` section here.
 - [parser-binding-list-newline](patches/parser-binding-list-newline.md): `boa_parser` binding list across a newline (STR-5)
 - [promise-mark-handled](patches/promise-mark-handled.md): a promise can be marked handled without running page code (`promise-mark-handled`)
 - [proto-transition-weak](patches/proto-transition-weak.md): a shape's prototype transitions do not keep the prototype (`proto-transition-weak`)
+- [regex-exec-result](patches/regex-exec-result.md): an exec result is built from a cached shape (`regex-exec-result`)
 - [regex-input-copy](patches/regex-input-copy.md): native string loops cost what the string is long, and the turn budget stops them (`regex-input-copy`, `string-search`, `native-loop-interrupt`)
 - [regex-literal-cache](patches/regex-literal-cache.md): a regex literal compiles once per code block (`regex-literal-cache`)
 - [regex-sticky](patches/regex-sticky.md): a sticky regex tries one position (`regex-sticky`)
