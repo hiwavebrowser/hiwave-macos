@@ -4048,6 +4048,9 @@ pub use selector_escape::{css_ident, css_string_value, encode_selector_escapes};
 
 /// Parse a color value.
 pub fn parse_color(value: &str) -> Option<Color> {
+    // A colour function may take colours (color-mix): at most COLOR_MAX_NESTING deep. Chrome 148
+    // parses deeper (2000 levels); nothing a page draws nests a colour that far.
+    let _depth = ColorDepth::enter()?;
     let value = value.trim();
 
     // Named colors (CSS Color Level 4)
@@ -4301,6 +4304,56 @@ fn hue_to_rgb(p: f64, q: f64, mut t: f64) -> f64 {
     p
 }
 
+/// How deep colour functions may nest inside each other (`parse_color` re-entered).
+const COLOR_MAX_NESTING: u32 = 100;
+
+thread_local! {
+    static COLOR_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// One level of `parse_color`; `None` past [`COLOR_MAX_NESTING`]. Leaving the level (the guard's
+/// drop) takes it back off, on every return path.
+struct ColorDepth;
+
+impl ColorDepth {
+    fn enter() -> Option<Self> {
+        COLOR_DEPTH.with(|d| {
+            if d.get() >= COLOR_MAX_NESTING {
+                None
+            } else {
+                d.set(d.get() + 1);
+                Some(ColorDepth)
+            }
+        })
+    }
+}
+
+impl Drop for ColorDepth {
+    fn drop(&mut self) {
+        COLOR_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
+    }
+}
+
+/// How deep math functions (calc, min, max, clamp) and their parentheses may nest: Chrome 148's
+/// limit (100 nested calc() parse, 101 do not).
+const MATH_MAX_NESTING: usize = 100;
+
+/// How deep the parentheses of `value` nest at their deepest.
+pub(crate) fn nesting_depth(value: &str) -> usize {
+    let (mut depth, mut deepest) = (0usize, 0usize);
+    for b in value.bytes() {
+        match b {
+            b'(' => {
+                depth += 1;
+                deepest = deepest.max(depth);
+            }
+            b')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    deepest
+}
+
 /// Parse a length value.
 pub fn parse_length(value: &str) -> Option<Length> {
     let value = value.trim();
@@ -4318,6 +4371,12 @@ pub fn parse_length(value: &str) -> Option<Length> {
     // the getComputedStyle gap read) read a bare `0` as unset (CH2.B14).
     if value == "0" {
         return Some(Length::Px(0.0));
+    }
+
+    // Math functions nest at most MATH_MAX_NESTING deep, counting their parentheses too, as in
+    // Chrome 148 (100 nested calc() parse, 101 do not; min/max/clamp alike).
+    if value.contains('(') && nesting_depth(value) > MATH_MAX_NESTING {
+        return None;
     }
 
     // Handle min(), max(), clamp() CSS math functions
@@ -4488,6 +4547,7 @@ pub fn parse_opacity(value: &str) -> Option<f32> {
         let bare = inner.replace("calc", "");
         // `%` belongs to its number; the unit splitter would trim a space away.
         if !bare.chars().all(|c| c.is_ascii_digit() || " .+-*/()%e".contains(c))
+            || nesting_depth(&value) > MATH_MAX_NESTING
             || inner.contains(" %")
             || calc_mixes_percent(&inner)
         {
@@ -4631,13 +4691,15 @@ fn parse_calc_sum(input: &str) -> Option<CalcSum> {
     }
     let bytes = s.as_bytes();
 
-    // Split on top-level ' + ' / ' - ', right to left, so the left operand
-    // keeps its own additions and the sign applies to one product.
+    // Split on top-level ' + ' / ' - ': the first product, then each sign and the product after
+    // it, folded left to right (((p0 ± p1) ± p2) ...). A loop, not a recursion per term: a sum is
+    // as long as its author makes it (Chrome 148 parses 100000 terms).
     let mut depth = 0i32;
-    for i in (0..bytes.len()).rev() {
+    let mut cuts: Vec<(usize, f32)> = Vec::new();
+    for i in 0..bytes.len() {
         match bytes[i] {
-            b')' => depth += 1,
-            b'(' => depth -= 1,
+            b'(' => depth += 1,
+            b')' => depth -= 1,
             b'+' | b'-' if depth == 0 => {
                 let prev = bytes.get(i.wrapping_sub(1)).copied();
                 let next = bytes.get(i + 1).copied();
@@ -4646,15 +4708,18 @@ fn parse_calc_sum(input: &str) -> Option<CalcSum> {
                 if !spaced || i == 0 {
                     continue;
                 }
-                let lhs = parse_calc_sum(&s[..i])?;
-                let rhs = parse_calc_product(&s[i + 1..])?;
-                let sign = if bytes[i] == b'+' { 1.0 } else { -1.0 };
-                return Some(lhs.add(rhs, sign));
+                cuts.push((i, if bytes[i] == b'+' { 1.0 } else { -1.0 }));
             }
             _ => {}
         }
     }
-    parse_calc_product(s)
+    let first_end = cuts.first().map_or(s.len(), |&(i, _)| i);
+    let mut sum = parse_calc_product(&s[..first_end])?;
+    for (k, &(i, sign)) in cuts.iter().enumerate() {
+        let end = cuts.get(k + 1).map_or(s.len(), |&(j, _)| j);
+        sum = sum.add(parse_calc_product(&s[i + 1..end])?, sign);
+    }
+    Some(sum)
 }
 
 /// One `product` of the calc grammar: a unit scaled by plain numbers.
@@ -4663,37 +4728,58 @@ fn parse_calc_product(input: &str) -> Option<CalcSum> {
     if s.is_empty() {
         return None;
     }
-    let bytes = s.as_bytes();
-
-    let mut depth = 0i32;
-    for i in (0..bytes.len()).rev() {
-        match bytes[i] {
-            b')' => depth += 1,
-            b'(' => depth -= 1,
-            b'*' | b'/' if depth == 0 => {
-                let lhs = &s[..i];
-                let rhs = &s[i + 1..];
-                if bytes[i] == b'/' {
-                    // css-values-3 §8.1: the right side of `/` must be a number.
-                    let divisor = parse_plain_number(rhs)?;
-                    if divisor == 0.0 {
-                        return None;
+    // The rightmost top-level `*` or `/` first, as the grammar reads it; each step takes a plain
+    // number off one side and goes on with the other. A loop, not a recursion per factor: a
+    // product is as long as its author makes it (Chrome 148 parses 100000 factors). The scales
+    // apply innermost first, as the recursion applied them.
+    let mut s = s;
+    let mut scales: Vec<f32> = Vec::new();
+    'outer: loop {
+        let bytes = s.as_bytes();
+        let mut depth = 0i32;
+        for i in (0..bytes.len()).rev() {
+            match bytes[i] {
+                b')' => depth += 1,
+                b'(' => depth -= 1,
+                b'*' | b'/' if depth == 0 => {
+                    let lhs = &s[..i];
+                    let rhs = &s[i + 1..];
+                    if bytes[i] == b'/' {
+                        // css-values-3 §8.1: the right side of `/` must be a number.
+                        let divisor = parse_plain_number(rhs)?;
+                        if divisor == 0.0 {
+                            return None;
+                        }
+                        scales.push(1.0 / divisor);
+                        s = lhs.trim();
+                        continue 'outer;
                     }
-                    return Some(parse_calc_product(lhs)?.scaled(1.0 / divisor));
+                    // `*` takes a number on exactly one side.
+                    if let Some(k) = parse_plain_number(rhs) {
+                        scales.push(k);
+                        s = lhs.trim();
+                        continue 'outer;
+                    }
+                    if let Some(k) = parse_plain_number(lhs) {
+                        scales.push(k);
+                        s = rhs.trim();
+                        continue 'outer;
+                    }
+                    return None;
                 }
-                // `*` takes a number on exactly one side.
-                if let Some(k) = parse_plain_number(rhs) {
-                    return Some(parse_calc_product(lhs)?.scaled(k));
-                }
-                if let Some(k) = parse_plain_number(lhs) {
-                    return Some(parse_calc_product(rhs)?.scaled(k));
-                }
-                return None;
+                _ => {}
             }
-            _ => {}
         }
+        break;
     }
-    parse_calc_unit(s)
+    if s.is_empty() {
+        return None;
+    }
+    let mut product = parse_calc_unit(s)?;
+    for k in scales.into_iter().rev() {
+        product = product.scaled(k);
+    }
+    Some(product)
 }
 
 /// One `unit`: a parenthesised sum, or a single length/percentage/number.
