@@ -25038,9 +25038,16 @@ impl SelectorMatcher {
         let NodeType::Element { tag_name, attributes, .. } = &node.node_type else {
             return Some(false);
         };
-        #[cfg(test)]
-        QUERY_TAG_COPIES.with(|n| n.set(n.get() + 1));
-        let tag = tag_name.to_lowercase();
+        // The name lowercased; borrowed when it is lowercase already (an HTML document's always
+        // are), so a query does not copy every element's name (ALLOC-SOURCES).
+        let tag: std::borrow::Cow<'_, str> =
+            if tag_name.chars().all(|c| c.to_lowercase().eq(std::iter::once(c))) {
+                std::borrow::Cow::Borrowed(tag_name.as_str())
+            } else {
+                #[cfg(test)]
+                QUERY_TAG_COPIES.with(|n| n.set(n.get() + 1));
+                std::borrow::Cow::Owned(tag_name.to_lowercase())
+            };
         // `:checked` reads the attribute map; a control whose checkedness
         // has left its attribute is matched with the attribute as it would
         // be (the cascade does the same, `Engine::live_attributes`).
