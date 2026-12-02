@@ -147,7 +147,7 @@ fn the_short_path_paints_what_the_full_rebuild_paints() {
 /// takes the short path. MotionMark Design hides and shows copies of its text as it tunes its
 /// complexity; each toggle was a full build of every copy (a miss named `style: visibility`, and
 /// misses in a row sit out the path).
-const VISIBILITY: &str = "el.style.visibility = (n + k) % 2 ? 'hidden' : 'visible';";
+const VISIBILITY: &str = "el.style.visibility = el.style.visibility == 'hidden' ? 'visible' : 'hidden';";
 
 /// Tiles with a child that inherits the tile's `visibility`.
 fn nested_page(tiles: usize, write: &str) -> String {
@@ -184,7 +184,7 @@ fn a_visibility_write_paints_what_the_full_rebuild_paints() {
         (out, engine.relayout_stats(view).expect("view").script_restyles)
     };
     let ((short, took), (full, none)) = (lists(true), lists(false));
-    assert!(took >= 6, "the short path ran {took} times of 8 frames (the first builds in full; last miss {:?})", last_restyle_miss_for_test());
+    assert!(took >= 6, "the short path ran {took} times of 8 frames (the first builds in full)");
     assert_eq!(none, 0, "the path was off in the other arm");
     for (i, (a, b)) in short.iter().zip(&full).enumerate() {
         assert!(a == b, "frame {i}: the short path's display list differs from the full rebuild's");
@@ -195,7 +195,7 @@ fn a_visibility_write_paints_what_the_full_rebuild_paints() {
 /// goes), so a write to or from it is not paint.
 #[test]
 fn a_collapse_write_is_not_paint() {
-    let collapse = "el.style.visibility = (n + k) % 2 ? 'collapse' : 'visible';";
+    let collapse = "el.style.visibility = el.style.visibility == 'collapse' ? 'visible' : 'collapse';";
     let (mut engine, view, _server) = load(&nested_page(300, collapse));
     for _ in 0..3 {
         frame(&mut engine, view);
