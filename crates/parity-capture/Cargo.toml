@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 rustkit-engine = { path = "../rustkit-engine", features = ["headless"] }
+rustkit-js = { path = "../rustkit-js" }
 rustkit-viewhost = { path = "../rustkit-viewhost" }
 rustkit-layout = { path = "../rustkit-layout" }
 hiwave-shield-intercept = { path = "../hiwave-shield-intercept" }

@@ -990,7 +990,15 @@ fn main() {
             // Half the stack is the native-recursion budget: the 1 MiB fallback would throw on
             // pages Chrome renders and show up as false diffs.
             rustkit_engine::set_thread_native_stack_budget(Some(worker_stack / 2));
-            run_capture(&args_clone)
+            let r = run_capture(&args_clone);
+            // DIAG (local only): the VM counters of this thread, when RUSTKIT_VM_STATS=1.
+            let report = rustkit_js::vm_stats_report();
+            if !report.is_empty() {
+                eprintln!("VMSTATS-BEGIN
+{report}
+VMSTATS-END");
+            }
+            r
         })
         .expect("failed to spawn capture worker thread");
     let mut result = match handler.join() {
