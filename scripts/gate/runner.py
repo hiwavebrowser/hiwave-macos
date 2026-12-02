@@ -100,6 +100,11 @@ class Ctx:
     def save(self, st: dict):
         self.state_path.write_text(json.dumps(st, indent=1))
 
+    @property
+    def load_max(self) -> float:
+        """The batch config's load_max, else the machine's (machine.toml), else 6."""
+        return self.batch.load_max if self.batch.load_max is not None else self.store.load_max
+
     # ---- waits (each returns the seconds it waited and adds them to the current stage's split)
     def wait_lock(self, what: str) -> float:
         t0, said = time.time(), False
@@ -115,7 +120,7 @@ class Ctx:
         return w
 
     def wait_load(self, what: str, limit: float | None = None, cap_s: int = 3600) -> float:
-        limit = limit or self.batch.load_max
+        limit = limit or self.load_max
         t0 = time.time()
         while load1() >= limit:
             if time.time() - t0 >= cap_s:
@@ -153,14 +158,18 @@ class Ctx:
             rc = 0
         else:
             with open(log, "w") as f:
-                rc = subprocess.run(cmd, cwd=str(cwd or self.wt), env={**os.environ, **(env or {})},
+                full = {**os.environ, **(env or {})}
+                if self.store.path_suffix:  # machine.toml `path`: e.g. Homebrew and rustup over a non-login SSH shell.
+                    # Appended, not prepended, so a stage's own PATH entries (the campaign's stub cargo) still win.
+                    full["PATH"] = os.pathsep.join(p for p in [full.get("PATH", "")] + self.store.path_suffix if p)
+                rc = subprocess.run(cmd, cwd=str(cwd or self.wt), env=full,
                                     stdout=f, stderr=subprocess.STDOUT).returncode
         self.log("END %s rc=%d wall=%ds load %.2f" % (name, rc, time.time() - t0, load1()))
         return rc
 
     def cargo(self, name: str, args: str, timeout_s: int = 3600, env: dict | None = None) -> int:
         return self.sh(name, ["nice", "-n", "19", self.store.cargo, *shlex.split(args)], timeout_s=timeout_s,
-                       env={"CARGO_TARGET_DIR": str(self.wt / "target"), "CARGO_BUILD_JOBS": "2", **(env or {})})
+                       env={"CARGO_TARGET_DIR": str(self.wt / "target"), "CARGO_BUILD_JOBS": str(self.store.cargo_jobs), **(env or {})})
 
     def logtext(self, name: str) -> str:
         p = self.dir / "logs" / (name + ".log")

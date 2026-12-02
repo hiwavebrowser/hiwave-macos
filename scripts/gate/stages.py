@@ -23,6 +23,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import flaky
 import numeq
 import parse
 from runner import disk_free_gb, hid_idle_s, load1, prune_target
@@ -234,7 +235,11 @@ def stage_merge(ctx) -> bool:
             ctx.note("#%d capture bin byte-identical to %s (same_bin)" % (m.pr, before.name))
         prev = m.pr
     shutil.copy2(ctx.dir / "bins" / ("pc-after%d" % b.members[-1].pr), ctx.dir / "bins/parity-capture")
-    ctx.log("MERGES DONE: candidate %s tree %s" % (git(ctx, "rev-parse", "HEAD"), git(ctx, "rev-parse", "HEAD^{tree}")))
+    sha, tree = git(ctx, "rev-parse", "HEAD"), git(ctx, "rev-parse", "HEAD^{tree}")
+    ctx.log("MERGES DONE: candidate %s tree %s" % (sha, tree))
+    if not ctx.dry:
+        import announce
+        announce.announce(ctx, sha, tree)  # linux_announce: push batch/<N> and ask the Linux seat (never a red)
     return True
 
 
@@ -266,10 +271,11 @@ def stage_members(ctx) -> bool:
 
 def suite(name, args, secs):
     def run(ctx) -> bool:
+        flaky.clear(ctx, name)
         rc = ctx.cargo(name, args, timeout_s=secs)
         text = ctx.logtext(name)
         ctx.note("%s: rc %d passed %d failed %s" % (name, rc, parse.passed(text), parse.failed_tests(text)[:10] or "none"))
-        return rc == 0
+        return rc == 0 or flaky.rerun(ctx, name, args)
     return run
 
 
@@ -307,7 +313,7 @@ def offload_count(ctx, key: str):
             return int(((json.loads(p.read_text()).get("suites") or {}).get("engine") or {}).get("passed") or 0)
         return None
     if used:
-        return parse.passed(ctx.logtext("headless-mac"))
+        return flaky.count_passed(ctx, "headless-mac")
     return None
 
 
@@ -319,7 +325,7 @@ def stage_counts(ctx) -> bool:
         # FALLBACK ran the full Mac suites. The Linux and Mac lists do not partition the Mac's tests (the Linux
         # port names some modules differently), so the full Mac count is held to the `engine` floor when one is
         # set, and only otherwise to the two offload floors together.
-        n = sum(parse.passed(ctx.logtext(l)) for l in ("headless", "r1"))
+        n = sum(flaky.count_passed(ctx, l) for l in ("headless", "r1"))
         el, em = floors.pop("engine_linux", 0), floors.pop("engine_mac", 0)
         want, what = (floors.pop("engine"), "engine") if "engine" in floors else (el + em, "engine_linux + engine_mac")
         ctx.note("count engine (fallback, full Mac suites): %d (floor %s = %d)%s"
@@ -333,7 +339,7 @@ def stage_counts(ctx) -> bool:
         elif key in ("engine_linux", "engine_mac"):
             n = offload_count(ctx, key)
         else:
-            n = sum(parse.passed(ctx.logtext(l)) for l in FLOOR_LOGS.get(key, (key,)))
+            n = sum(flaky.count_passed(ctx, l) for l in FLOOR_LOGS.get(key, (key,)))
         ctx.note("count %s: %d (floor %d)%s" % (key, n, floor, "" if n >= floor else "  <-- BELOW THE FLOOR"))
         ok = ok and n >= floor
     return ok
@@ -594,7 +600,7 @@ def rw_pass(ctx, k: int) -> str:
         ctx.wait_lock("rw%d" % k)
         ctx.wait_load("rw%d" % k)
         ctx.wait_hid("rw%d" % k)
-        if load1() < b.load_max and not lock.exists():
+        if load1() < ctx.load_max and not lock.exists():
             break
     pf = subprocess.run([str(ctx.store.hwdrive_pre), "preflight"], capture_output=True, text=True).stdout
     try:
@@ -625,7 +631,7 @@ def rw_pass(ctx, k: int) -> str:
         lock.rmdir()
     log = ctx.logtext("rw%d" % k)
     if "STOP (HID safety)" in log:
-        return "held: the driver stopped on HID safety (someone at the machine); not retried"
+        return "held: " + hid_stop_reason(log)
     try:
         d = json.loads((out / "result.json").read_text())
     except (OSError, ValueError) as e:
@@ -653,6 +659,22 @@ def replay_verdict(site: str, frames: dict) -> tuple[bool, str]:
         return True, "NOTE replay %s: base x2 = head x2 byte-identical (%s) -> a live variant, not a mover" % (site, next(iter(frames.values())))
     return False, "NOTE-JUDGE replay %s: frames differ on replay %s -> bisect with --member and judge vs Chrome 148" % (
         site, {"%s%d" % k: v for k, v in frames.items()})
+
+
+def hid_stop_reason(log: str) -> str:
+    """The driver's `STOP (HID safety): {...}` line, said plainly: a window over the click point (named), or input."""
+    for line in log.splitlines():
+        if "STOP (HID safety)" not in line:
+            continue
+        try:
+            d = json.loads(line[line.index("{"):])
+        except ValueError:
+            break
+        if "window is over the point" in str(d.get("error", "")):
+            return ("the driver stopped on HID safety: a window of %s (pid %s) is over the click point %s; "
+                    "not touched, not retried" % (d.get("owner_name") or "?", d.get("owner") or "?", d.get("at")))
+        return "the driver stopped on HID safety: %s; not retried" % (d.get("error") or "someone at the machine")
+    return "the driver stopped on HID safety (someone at the machine); not retried"
 
 
 def stage_realwindow(ctx) -> bool:
@@ -736,6 +758,18 @@ def preflight(ctx, prune_older_than_s: float = 6 * 3600) -> list[str]:
             elif not {"r1-clear", "r2-pass"} & set(live["labels"]):
                 # the merge stage refuses this too, but only after base gate 0 and the base capture build
                 probs.append("#%d labels %s: needs r1-clear or r2-pass" % (m.pr, live["labels"]))
+            try:
+                import review
+                anc = lambda s, h: subprocess.run(["git", "-C", str(ctx.wt), "merge-base", "--is-ancestor", s, h],
+                                                  capture_output=True).returncode == 0
+                probs += review.check(m, review.gh_review_doc(m.pr), anc, develop_merge=lambda c: review.is_develop_merge(ctx.wt, c),
+                                      after=lambda s, h: review.commits_after(ctx.wt, s, h))
+            except (RuntimeError, ValueError) as e:
+                probs.append("#%d review check: %s" % (m.pr, e))
+    try:
+        flaky.load()
+    except flaky.FlakyListError as e:
+        probs.append(str(e))
     st = ctx.state()
     if st.get("config") != b.digest and st.get("done"):
         probs.append("run dir %s holds state from another config (%s); use a fresh run dir" % (ctx.dir, st.get("config")))

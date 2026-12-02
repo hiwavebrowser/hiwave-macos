@@ -6716,10 +6716,6 @@ FAIL	test/staging/sm/RegExp/unicode-ignoreCase-escape.js	sloppy
 FAIL	test/staging/sm/RegExp/unicode-ignoreCase-escape.js	strict
 FAIL	test/staging/sm/RegExp/unicode-lead-trail.js	sloppy
 FAIL	test/staging/sm/RegExp/unicode-lead-trail.js	strict
-FAIL	test/staging/sm/Set/intersection.js	sloppy
-FAIL	test/staging/sm/Set/intersection.js	strict
-FAIL	test/staging/sm/Set/is-subset-of.js	sloppy
-FAIL	test/staging/sm/Set/is-subset-of.js	strict
 FAIL	test/staging/sm/String/matchAll.js	sloppy
 FAIL	test/staging/sm/String/matchAll.js	strict
 FAIL	test/staging/sm/String/string-upper-lower-mapping.js	sloppy
