@@ -125,6 +125,29 @@ fn set_by_name(
     }
     drop(object_borrowed);
 
+    // HIWAVE PATCH (ic-add-transition): a cached ADD. When the object is the receiver, sets and
+    // defines the ordinary way, is extensible, has the shape a recorded add started from, and
+    // nothing up its chain has gained the name since (the entry's ChainGuard), the ordinary [[Set]]
+    // would walk the chain, find nothing, and CreateDataProperty on the object: the same shape
+    // transition and a new storage slot. Done here directly.
+    let add_eligible =
+        receiver_is_object && has_ordinary_set(&object) && has_ordinary_define_own_property(&object);
+    let mut add_before = None;
+    if add_eligible {
+        let mut borrowed = object.borrow_mut();
+        if borrowed.extensible {
+            let shape = borrowed.shape().clone();
+            let len = borrowed.properties().storage.len();
+            if let Some(new) = ic.add_target(&shape, len, shape.prototype()) {
+                let properties = borrowed.properties_mut();
+                properties.shape = new;
+                properties.storage.push(value);
+                return Ok(());
+            }
+            add_before = Some((shape, len));
+        }
+    }
+
     let name: PropertyKey = ic.name.clone().into();
 
     let context = &mut InternalMethodPropertyContext::new(context);
@@ -133,6 +156,15 @@ fn set_by_name(
         return Err(JsNativeError::typ()
             .with_message(format!("cannot set non-writable property: {name}"))
             .into());
+    }
+
+    // HIWAVE PATCH (ic-add-transition): record an add the ordinary [[Set]] just made.
+    if succeeded && let Some((old, len)) = add_before {
+        let borrowed = object.borrow();
+        if borrowed.properties().storage.len() == len + 1 {
+            let ic = &context.vm.frame().code_block.ic[usize::from(index)];
+            ic.record_add(&old, borrowed.shape(), len);
+        }
     }
 
     // Cache the property.
