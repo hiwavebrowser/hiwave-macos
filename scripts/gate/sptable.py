@@ -41,6 +41,46 @@ def arm_runs(d: Path, label: str, raised: bool = False) -> tuple[list[dict], dic
     return scored, left
 
 
+BIMODAL_GAP = 0.15
+
+
+def per_run(rs: list[dict]) -> dict:
+    """{workload: [ms of each scored run]} (report.sub_medians' runs, before the median)."""
+    out = {}
+    for r in rs:
+        for k, v in (r.get("sub_scores") or {}).items():
+            if isinstance(v, (int, float)):
+                out.setdefault(k, []).append(v)
+    return out
+
+
+def ranges_overlap(a: list[float], b: list[float]) -> bool:
+    return max(a) >= min(b) and max(b) >= min(a)
+
+
+def modes(v: list[float]):
+    """(low count, high count) when the sorted runs split at a gap over BIMODAL_GAP (relative to the lower value),
+    else None. Needs at least 3 runs."""
+    if len(v) < 3:
+        return None
+    s = sorted(v)
+    gaps = [(s[i + 1] / s[i] - 1, i) for i in range(len(s) - 1) if s[i] > 0]
+    if not gaps:
+        return None
+    g, i = max(gaps)
+    return (i + 1, len(s) - i - 1) if g > BIMODAL_GAP else None
+
+
+def cell(v: list[float]) -> str:
+    if not v:
+        return "missing"
+    return "%.0f [%.0f-%.0f]" % (statistics.median(v), min(v), max(v)) if len(v) > 1 else "%.0f" % v[0]
+
+
+def pct(v, b) -> str:
+    return "-" if v is None or b is None else "%+.1f%%" % ((v / b - 1) * 100)
+
+
 def table(d: Path, base: str, head: str, arms: list[str] | tuple = (), raised: bool = False) -> str:
     labels = [base, head, *arms]
     runs, left = {}, {}
@@ -57,20 +97,30 @@ def table(d: Path, base: str, head: str, arms: list[str] | tuple = (), raised: b
             lab, " / ".join("%.4f" % r["score"] for r in runs[lab]), s,
             " (higher is better)" if lab == base else " (%+.2f%%, higher is better)" % ((s - sb) / sb * 100),
             "; left out: %s" % why if why else ""))
-    subs = {lab: report.sub_medians(runs[lab]) for lab in labels}
-    work = sorted(set().union(*(subs[lab].keys() for lab in labels)))
-    cell = lambda v: "missing" if v is None else "%.0f" % v
-    pct = lambda v, b: "-" if v is None or b is None else "%+.1f%%" % ((v / b - 1) * 100)
-    hdr = "| workload | %s (ms) | %s (ms) | change |%s" % (base, head, "".join(" %s (ms) | vs base |" % a for a in arms))
-    sep = "|---|---|---|---|" + "---|---|" * len(arms)
+    vals = {lab: per_run(runs[lab]) for lab in labels}
+    work = sorted(set().union(*(vals[lab].keys() for lab in labels)))
+    med = lambda v: statistics.median(v) if v else None
+    hdr = "| workload | %s (ms) | %s (ms) | change | signal |%s" % (base, head, "".join(" %s (ms) | vs base |" % a for a in arms))
+    sep = "|---|---|---|---|---|" + "---|---|" * len(arms)
     rows = []
     for w in work:
-        b, h = subs[base].get(w), subs[head].get(w)
-        extra = "".join(" %s | %s |" % (cell(subs[a].get(w)), pct(subs[a].get(w), b)) for a in arms)
+        vb, vh = vals[base].get(w, []), vals[head].get(w, [])
+        b, h = med(vb), med(vh)
+        flags = []
+        if vb and vh and ranges_overlap(vb, vh):
+            flags.append("~ ranges overlap")
+        for lab, v in ((base, vb), (head, vh)):
+            m = modes(v)
+            if m:
+                flags.append("bimodal %s %d+%d" % (lab, m[0], m[1]))
+        extra = "".join(" %s | %s |" % (cell(vals[a].get(w, [])), pct(med(vals[a].get(w, [])), b)) for a in arms)
         key = (h / b - 1) if (b and h is not None) else float("inf")
-        rows.append((key, w, "| %s | %s | %s | %s |%s" % (w, cell(b), cell(h), pct(h, b), extra)))
+        rows.append((key, w, "| %s | %s | %s | %s | %s |%s" % (w, cell(vb), cell(vh), pct(h, b), "; ".join(flags) or "", extra)))
     out += ["", hdr, sep] + [r for _, _, r in sorted(rows)]
-    out.append("\n(median ms over each arm's scored runs; change = arm / base - 1, negative is faster)")
+    out.append("\n(median ms [min-max] over each arm's scored runs; change = arm / base - 1, negative is faster. "
+               "~ : the arms' per-run ranges overlap, so the change is no signal. bimodal: the runs split into two clusters "
+               "(a gap over %d%% between sorted values), counts given low+high mode; the median then picks a mode, not a speed.)"
+               % int(BIMODAL_GAP * 100))
     return "\n".join(out)
 
 
