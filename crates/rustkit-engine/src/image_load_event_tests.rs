@@ -576,6 +576,57 @@ fn the_detached_list_is_pruned_after_a_give_up() {
 /// same E54b rule as one in the document, so `new Image()` with a `srcset` at DPR 2 fetches the 2x
 /// candidate and never the 1x (detached_img_elements goes through pick_image_source with the
 /// view's Env, not the old first-candidate pick).
+/// HTML 4.8.4.3.5 (update the image data): a `src` that is empty or only spaces names no image,
+/// so the element hears `error`, whether the parser set it or script did, in the document or out,
+/// and also after an earlier image loaded. An `<img>` with no `src` hears nothing.
+/// Chrome for Testing 148.0.7778.216 (probe `_bin/mm/shadowimg/empty.html`):
+/// `after.error|after.load|attached.error|new.error:false:true:true:0|parsed.error|spaces.error`,
+/// `parsed.complete=true`.
+#[test]
+fn an_empty_src_hears_error() {
+    let mut page = load(
+        "<img id=parsed src=''><img id=spaces src='  '><img id=nosrc>\
+         <script>watch($('parsed'),'parsed');watch($('spaces'),'spaces');watch($('nosrc'),'nosrc');</script>",
+        vec![a("/a.png")],
+        Mode::App,
+        5_000,
+    );
+    page.run(
+        "(function(){var p=watch(new Image(),'new');p.src='';})();\
+         (function(){var p=watch(document.createElement('img'),'attached');document.body.appendChild(p);p.src='';})();\
+         (function(){var p=watch(new Image(),'bad');p.src='http://[';})();\
+         (function(){var p=new Image();p.addEventListener('error',function(){ev('after.error',p)});\
+         p.addEventListener('load',function(){ev('after.load');p.src=''});p.src='/a.png';})();0",
+    );
+    page.settle();
+    let log = page.log();
+    for heard in ["parsed.error{true,0,0,}", "spaces.error{true,0,0,}", "new.error{true,0,0,}", "attached.error{true,0,0,}", "after.load", "after.error{true,0,0,}", "bad.error{true,0,0,http://[}"] {
+        assert!(log.contains(heard), "no {heard}: {log}");
+    }
+    assert!(!log.contains("nosrc"), "{log}");
+    assert!(!log.contains(".load{"), "{log}");
+    assert_eq!(page.run("String([$('parsed').complete, $('nosrc').complete])"), "true,true");
+}
+
+/// IMG-EMPTY-SRC (R1, Pollux): an empty `src`'s `error` that the turn budget leaves for the next
+/// turn is still heard there, once per element, as a failed image's is
+/// (`image_handlers_past_the_turn_budget_wait_for_the_next_turn`).
+#[test]
+fn an_empty_src_error_past_the_turn_budget_waits_for_the_next_turn() {
+    let config = EngineConfig { post_load_requests_live: true, live_turn_budget_ms: 60, ..EngineConfig::default() };
+    let mut page = load_with("<div id=box></div>", vec![a("/a.png")], config);
+    page.run(
+        "for(var k=0;k<6;k++){var i=document.createElement('img');i.onerror=function(){\
+         var t=Date.now(),n=0;while(Date.now()-t<40&&n<200000)n++;ev('slow');};i.src='';$('box').appendChild(i);}0",
+    );
+    let turn = runtime().block_on(page.engine.pump_live(page.view, 16));
+    let first = page.log().matches("slow").count();
+    assert!((1..6).contains(&first), "the first turn fired some and left some: {first}");
+    assert_eq!(turn.next_timer_ms, Some(0), "the rest are due at once");
+    page.settle();
+    assert_eq!(page.log().matches("slow").count(), 6, "{}", page.log());
+}
+
 #[test]
 fn a_detached_image_picks_its_srcset_candidate_for_the_dpr() {
     let config = EngineConfig { device_pixel_ratio: 2.0, subresource_budget_ms: 5_000, ..EngineConfig::default() };

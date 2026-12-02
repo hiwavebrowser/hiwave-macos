@@ -245,8 +245,9 @@
         def(I, 'currentSrc', function () {
             var mark = loaded(this);
             if (mark) return mark[4];
+            // A `src` of only spaces names nothing: it reads '' (Chrome 148).
             var v = this.getAttribute('src');
-            return v && failed(this) ? resolve(v) : '';
+            return v && v.replace(/[\t\n\f\r ]+/g, '') && failed(this) ? resolve(v) : '';
         });
         // True for an image that is in, one whose load failed (a broken
         // image is complete with a naturalWidth of 0), and one that names
