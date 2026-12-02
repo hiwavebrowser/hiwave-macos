@@ -664,6 +664,8 @@ mod lifted_clip_tests;
 #[cfg(all(test, feature = "headless"))]
 mod hit_test_cost_tests;
 #[cfg(all(test, feature = "headless"))]
+mod query_scope_tests;
+#[cfg(all(test, feature = "headless"))]
 mod range_hit_tests;
 #[cfg(test)]
 mod content_string_tests;
@@ -25048,6 +25050,8 @@ impl SelectorMatcher {
         selector: &str,
         checked: &HashMap<usize, bool>,
     ) -> Option<bool> {
+        #[cfg(test)]
+        QUERY_NODE_VISITS.with(|n| n.set(n.get() + 1));
         let selector = selector.trim();
         // A query asks this for every node of the tree with one selector, so
         // the selector is validated and prepared once, not once per node.
@@ -25110,6 +25114,11 @@ impl SelectorMatcher {
                 &[],
                 SiblingContext::SOLE.with_children(Engine::node_has_children(node)),
             ));
+        }
+        // QUERY-SCOPE: an element its own compound turns away (`div p` at a
+        // <span>) needs no ancestor or sibling context to say so.
+        if prepared.subject_rejects(self, &tag, attributes) {
+            return Some(false);
         }
         #[cfg(test)]
         QUERY_CONTEXT_BUILDS.with(|n| n.set(n.get() + 1));
@@ -43259,6 +43268,9 @@ mod visual_rect_tests {
 
 #[cfg(test)]
 thread_local! {
+    /// How many elements a script query asked the matcher about (see
+    /// `SelectorMatcher::node_matches`).
+    static QUERY_NODE_VISITS: Cell<u64> = const { Cell::new(0) };
     /// How many times the full selector matcher ran on this thread.
     static FULL_SELECTOR_MATCHES: Cell<u64> = const { Cell::new(0) };
     /// How many times a script query built an element's ancestor and
@@ -46415,6 +46427,20 @@ enum PreparedSelector {
 }
 
 impl PreparedSelector {
+    /// True when no member can match an element with this tag and these
+    /// attributes, decided from each member's subject compound alone where
+    /// that compound reads no context. False when unsure.
+    fn subject_rejects(&self, engine: &SelectorMatcher, tag: &str, attributes: &rustkit_dom::AttrMap) -> bool {
+        match self {
+            PreparedSelector::Never => true,
+            PreparedSelector::List(members) => members.iter().all(|m| m.subject_rejects(engine, tag, attributes)),
+            PreparedSelector::Complex { subject, .. } => {
+                subject.is_context_free()
+                    && !subject.matches(engine, tag, attributes, &[], &[], SiblingContext::SOLE)
+            }
+        }
+    }
+
     /// True when matching reads only the element's own tag, attributes and
     /// child-ness: no combinator and no structural or state pseudo-class,
     /// so no ancestor or sibling is consulted.

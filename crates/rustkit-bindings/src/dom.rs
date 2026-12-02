@@ -868,14 +868,63 @@ impl DomHost {
     }
 }
 
-/// The elements under `scope` in document order, `scope` excluded.
-fn descendant_elements(scope: &Rc<Node>, out: &mut Vec<Rc<Node>>) {
-    for child in scope.children() {
-        if child.is_element() {
+/// The elements under `node` a query asks the matcher about, in document
+/// order, into `out`: all of them while `inside`, else only those under an
+/// element whose id is `anchor`. With `first`, stops at the first match and
+/// answers true.
+fn query_walk(
+    node: &Rc<Node>,
+    anchor: Option<&str>,
+    inside: bool,
+    first: bool,
+    test: &dyn Fn(&Rc<Node>) -> bool,
+    out: &mut Vec<Rc<Node>>,
+) -> bool {
+    for child in node.children() {
+        let element = child.is_element();
+        if element && inside && test(&child) {
             out.push(child.clone());
+            if first {
+                return true;
+            }
         }
-        descendant_elements(&child, out);
+        let child_inside = inside || (element && anchor.is_some_and(|id| has_id_like(&child, id)));
+        if query_walk(&child, anchor, child_inside, first, test, out) {
+            return true;
+        }
     }
+    false
+}
+
+/// The id a selector is anchored to: `#id` then a descendant or child
+/// combinator (`#a p`, `#a > p .b`), so every match is under an element
+/// with that id. None for anything else: a list, a sibling combinator after
+/// the id, a compound with more than the id (`#a.b p`), an escape in it.
+fn query_id_anchor(selector: &str) -> Option<&str> {
+    let s = selector.trim();
+    if s.contains(',') {
+        return None;
+    }
+    let rest = s.strip_prefix('#')?;
+    let end = rest
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+        .unwrap_or(rest.len());
+    let (id, after) = rest.split_at(end);
+    if id.is_empty() || id.starts_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    let combinator = after.trim_start();
+    if combinator.is_empty() || after.len() == combinator.len() && !combinator.starts_with('>') {
+        return None;
+    }
+    (!combinator.starts_with(['+', '~', '|'])).then_some(id)
+}
+
+/// Does `node`'s id equal `id`, ignoring ASCII case? A superset of what
+/// matches (quirks-mode documents compare ids that way): the matcher still
+/// decides each element.
+fn has_id_like(node: &Rc<Node>, id: &str) -> bool {
+    node.get_attribute("id").is_some_and(|v| v.eq_ignore_ascii_case(id))
 }
 
 /// Is `node` in `document`'s tree? Removed nodes stay in the Document's
@@ -2282,7 +2331,8 @@ pub(crate) fn install(
                 return JsValue::Null;
             };
             let arg = string_arg(args, 3).unwrap_or("");
-            if let (Some("selector"), Some(matcher)) = (string_arg(args, 2), host.matcher.as_ref())
+            if let (Some(kind @ ("selector" | "selector1")), Some(matcher)) =
+                (string_arg(args, 2), host.matcher.as_ref())
             {
                 // The scope itself decides validity, so an invalid selector
                 // throws even where nothing could match. Matching reads each
@@ -2291,9 +2341,18 @@ pub(crate) fn install(
                 if matcher(&scope, arg, &host.checked).is_none() {
                     return JsValue::Boolean(false);
                 }
-                let mut all = Vec::new();
-                descendant_elements(&scope, &mut all);
-                return id_list(all.into_iter().filter(|n| matcher(n, arg, &host.checked) == Some(true)));
+                // QUERY-SCOPE: `selector1` (querySelector) stops at the first
+                // match, and a selector led by `#id` and a descendant or
+                // child combinator is asked only about elements under an
+                // element with that id (one above the scope covers it all).
+                let anchor = query_id_anchor(arg);
+                let inside = anchor.is_some_and(|id| {
+                    std::iter::successors(Some(scope.clone()), |n| n.parent()).any(|n| has_id_like(&n, id))
+                });
+                let mut found = Vec::new();
+                let test = |n: &Rc<Node>| matcher(n, arg, &host.checked) == Some(true);
+                query_walk(&scope, anchor, anchor.is_none() || inside, kind == "selector1", &test, &mut found);
+                return id_list(found.into_iter());
             }
             // HTML §7.2.2.3 named access on the Window object: the elements
             // whose id is `arg`, or whose name is `arg` on an embed, form,
@@ -2326,7 +2385,7 @@ pub(crate) fn install(
                 }
                 Some("tag") => document.get_elements_by_tag_name(arg),
                 Some("class") => document.get_elements_by_class_name(arg),
-                Some("selector") => QuerySelector::select(document, arg),
+                Some("selector" | "selector1") => QuerySelector::select(document, arg),
                 _ => return JsValue::Null,
             };
             if scope.id == document.root().id {
@@ -5742,8 +5801,8 @@ const WRAPPERS_JS: &str = r#"
 
     // querySelector/All, getElementsBy* on both Document and Element. The
     // collections are static snapshots (pin §4: live HTMLCollection later).
-    function select(o, sel, method) {
-        var ids = collect(o, 'selector', sel);
+    function select(o, sel, method, kind) {
+        var ids = collect(o, kind || 'selector', sel);
         if (ids === false) {
             throw new DOMException("Failed to execute '" + method + "': '" + sel +
                 "' is not a valid selector.", 'SyntaxError');
@@ -5752,7 +5811,7 @@ const WRAPPERS_JS: &str = r#"
     }
     var queries = {
         querySelector: function (sel) {
-            var ids = select(this, sel, 'querySelector');
+            var ids = select(this, sel, 'querySelector', 'selector1');
             return ids ? wrap(Number(ids.split(' ')[0])) : null;
         },
         querySelectorAll: function (sel) {
