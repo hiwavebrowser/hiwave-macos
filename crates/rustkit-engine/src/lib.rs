@@ -662,6 +662,8 @@ mod lifted_clip_tests;
 #[cfg(all(test, feature = "headless"))]
 mod hit_test_cost_tests;
 #[cfg(all(test, feature = "headless"))]
+mod query_scope_tests;
+#[cfg(all(test, feature = "headless"))]
 mod range_hit_tests;
 #[cfg(test)]
 mod content_string_tests;
@@ -25028,6 +25030,8 @@ impl SelectorMatcher {
         selector: &str,
         checked: &HashMap<usize, bool>,
     ) -> Option<bool> {
+        #[cfg(test)]
+        QUERY_NODE_VISITS.with(|n| n.set(n.get() + 1));
         let selector = selector.trim();
         // A query asks this for every node of the tree with one selector, so
         // the selector is validated and prepared once, not once per node.
@@ -43228,6 +43232,9 @@ thread_local! {
     /// How many times a script query built an element's ancestor and
     /// sibling context (see `SelectorMatcher::node_matches`).
     static QUERY_CONTEXT_BUILDS: Cell<u64> = const { Cell::new(0) };
+    /// How many elements a script query asked the matcher about (see
+    /// `SelectorMatcher::node_matches`).
+    static QUERY_NODE_VISITS: Cell<u64> = const { Cell::new(0) };
     /// How many rule-index candidates were tried against an element on this
     /// thread (the cascade's and the `::before`/`::after` lists').
     static CANDIDATE_VISITS: Cell<u64> = const { Cell::new(0) };
