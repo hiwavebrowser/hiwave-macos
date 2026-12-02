@@ -24883,8 +24883,9 @@ impl layout_ctx::LayoutCtx {
     /// the same keys, so the two can never disagree about a candidate.
     fn subject_keys(&self, selector: &str) -> Rc<Vec<SubjectKey>> {
         thread_local! {
-            static KEYS: std::cell::RefCell<HashMap<String, Rc<Vec<SubjectKey>>>> =
-                std::cell::RefCell::new(HashMap::new());
+            // HASHER-SWAP: keyed by a page's selector text, so seeded.
+            static KEYS: std::cell::RefCell<rustkit_layout::hashers::SeededMap<String, Rc<Vec<SubjectKey>>>> =
+                std::cell::RefCell::new(rustkit_layout::hashers::SeededMap::default());
         }
 
         // Mirrors the per-branch requirements of
@@ -25383,8 +25384,9 @@ impl SelectorMatcher {
     /// index (#256, #257).
     fn prepared_selector(&self, selector: &str) -> Rc<PreparedSelector> {
         thread_local! {
-            static PREPARED: std::cell::RefCell<HashMap<String, Rc<PreparedSelector>>> =
-                std::cell::RefCell::new(HashMap::new());
+            // HASHER-SWAP: keyed by a page's selector text, so seeded.
+            static PREPARED: std::cell::RefCell<rustkit_layout::hashers::SeededMap<String, Rc<PreparedSelector>>> =
+                std::cell::RefCell::new(rustkit_layout::hashers::SeededMap::default());
         }
 
         let prepare = || {
@@ -46751,11 +46753,13 @@ thread_local! {
     /// same anchor once for every `.c` under it. The address, not the
     /// NodeId: a frame's document built inside the build numbers its nodes
     /// from 1 too, and every node outlives the build.
-    static HAS_MEMO: std::cell::RefCell<Option<HashMap<(usize, String), bool>>> =
+    // HASHER-SWAP: the key carries a page's selector text, so seeded.
+    static HAS_MEMO: std::cell::RefCell<Option<rustkit_layout::hashers::SeededMap<(usize, String), bool>>> =
         const { std::cell::RefCell::new(None) };
     /// Where each element the walk named sits among its siblings, by node address, for
     /// one build (CH2.E51; installed and cleared with [`HAS_MEMO`] by `HasMemoScope`).
-    static STRUCTURAL_CONTEXT: std::cell::RefCell<Option<HashMap<usize, SiblingContext>>> =
+    // HASHER-SWAP: node addresses, engine-made: Fx.
+    static STRUCTURAL_CONTEXT: std::cell::RefCell<Option<rustkit_layout::hashers::FxHashMap<usize, SiblingContext>>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -47031,8 +47035,8 @@ impl HasMemoScope {
             let mut m = m.borrow_mut();
             let fresh = m.is_none();
             if fresh {
-                *m = Some(HashMap::new());
-                STRUCTURAL_CONTEXT.with(|c| *c.borrow_mut() = Some(HashMap::new()));
+                *m = Some(Default::default());
+                STRUCTURAL_CONTEXT.with(|c| *c.borrow_mut() = Some(Default::default()));
             }
             fresh
         }))
@@ -48495,8 +48499,9 @@ thread_local! {
     /// (`RuleIndex::source_of`). Until 2026-11-12 an element in a shadow
     /// tree was matched against every rule of its tree's sheets: a build of
     /// 300 hosts sharing 1500 rules took 595 ms, 11.5 ms with none.
-    static TREE_RULE_INDEXES: std::cell::RefCell<HashMap<(usize, usize, usize), TreeRuleIndexEntry>> =
-        std::cell::RefCell::new(HashMap::new());
+    // HASHER-SWAP: addresses and counts, engine-made: Fx.
+    static TREE_RULE_INDEXES: std::cell::RefCell<rustkit_layout::hashers::FxHashMap<(usize, usize, usize), TreeRuleIndexEntry>> =
+        std::cell::RefCell::new(rustkit_layout::hashers::FxHashMap::default());
     /// Test switch: build without the shadow trees' indexes.
     static TREE_RULE_INDEX_OFF: Cell<bool> = const { Cell::new(false) };
     /// LAT22 probe: element cascades of the build in progress that had no
@@ -48520,7 +48525,7 @@ pub(crate) fn set_tree_rule_index_off_for_test(off: bool) {
 /// key, names them until the build ends) and the index.
 type TreeRuleIndexEntry = (Rc<Vec<Stylesheet>>, Rc<RuleIndex>);
 
-struct TreeRuleIndexScope(HashMap<(usize, usize, usize), TreeRuleIndexEntry>);
+struct TreeRuleIndexScope(rustkit_layout::hashers::FxHashMap<(usize, usize, usize), TreeRuleIndexEntry>);
 
 impl TreeRuleIndexScope {
     fn install() -> Self {
