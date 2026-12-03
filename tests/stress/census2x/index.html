@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>census2x runner</title>
+<style>html,body{margin:0;padding:0;background:#fff}iframe{position:fixed;left:0;top:0;width:1280px;height:800px;border:0}
+#status{font:12px Menlo,monospace;padding:8px}</style>
+<script>
+/* The Census2x runner (docs/design/CENSUS2X_BENCH.md), served by tools/stress/run.py.
+ *
+ *   index.html?plan=<file>,<file>,...&it=<iterations>[&from=<run>][&nav=frame|top][&retry=1]
+ *
+ * Run k is file floor(k / it), iteration k % it. nav=frame (the timing passes) loads each run in a
+ * fresh 1280x800 iframe and waits for the page's parent.c2xDone(); nav=top (HiWave's counter pass,
+ * whose hook is on the top-level window only) navigates to each page, which comes back here with
+ * from=k+1. With retry=1, a script-mode run that does not pass is run again at half the size until
+ * one passes or the size reaches 1 (`retry_of` in its record names the run it retries). After the
+ * last run the runner posts /__stress/result, and run.py builds the result from the pages' records.
+ * Old-style script, like bench.js.
+ */
+(function () {
+    'use strict';
+    var q = {};
+    location.search.replace(/^\?/, '').split('&').forEach(function (kv) {
+        var i = kv.indexOf('=');
+        if (i > 0) q[decodeURIComponent(kv.slice(0, i))] = decodeURIComponent(kv.slice(i + 1));
+    });
+    var plan = (q.plan || '').split(',').filter(function (s) { return s; });
+    var it = Math.max(1, parseInt(q.it || '1', 10));
+    var total = plan.length * it;
+    var nav = q.nav === 'top' ? 'top' : 'frame';
+    var retrySeq = 0;
+
+    function post(kind, obj) {
+        var body = JSON.stringify(obj);
+        try {
+            var x = new XMLHttpRequest();
+            x.open('POST', '/__stress/' + kind, false);
+            x.send(body);
+            if (x.status === 200) return;
+        } catch (e) { /* the GET below */ }
+        try {
+            var g = new XMLHttpRequest();
+            g.open('GET', '/__stress/' + kind + '?json=' + encodeURIComponent(body), false);
+            g.send(null);
+        } catch (e) { /* nothing left */ }
+    }
+
+    function status(s) {
+        var el = document.getElementById('status');
+        if (el) el.textContent = s;
+    }
+
+    function finish() {
+        post('result', { suite: 'census2x', done: true, runs: total, nav: nav });
+        try {
+            var g = new XMLHttpRequest();
+            g.open('GET', '/__stress/done?score=done', true);
+            g.send(null);
+        } catch (e) { /* the POST is the record */ }
+        status('census2x: done, ' + total + ' runs');
+    }
+
+    function src(file, run, iter, extra) {
+        return file + '.html?run=' + run + '&it=' + iter + (extra || '');
+    }
+
+    function runFrame(k) {
+        if (k >= total) { finish(); return; }
+        var file = plan[Math.floor(k / it)], iter = k % it;
+        status('census2x: run ' + k + ' of ' + total + ': ' + file + ' #' + iter);
+        frameRun(src(file, k, iter), function (s) {
+            if (q.retry === '1' && s && s.status !== 'ok' && s.mode === 'script' && iter === 0 && s.n > 1) {
+                retryHalf(file, k, s.n, function () { runFrame(k + 1); });
+            } else {
+                runFrame(k + 1);
+            }
+        });
+    }
+
+    // Halve the size until a run passes: the record then has the last size that passed and the first
+    // that broke (the run being retried).
+    function retryHalf(file, of, n, then) {
+        var half = Math.floor(n / 2);
+        if (half < 1) { then(); return; }
+        var run = 100000 + of * 100 + (++retrySeq % 100);
+        frameRun(src(file, run, 0, '&n=' + half + '&retry_of=' + of), function (s) {
+            if (s && s.status !== 'ok' && half > 1) retryHalf(file, of, half, then);
+            else then();
+        });
+    }
+
+    function frameRun(url, then) {
+        var f = document.createElement('iframe'), settled = false;
+        window.c2xDone = function (s) {
+            if (settled) return;
+            settled = true;
+            // Leave the page's own event turn before the frame goes.
+            setTimeout(function () {
+                f.parentNode.removeChild(f);
+                setTimeout(function () { then(s); }, 50);
+            }, 0);
+        };
+        f.setAttribute('src', url);
+        document.body.appendChild(f);
+    }
+
+    function runTop(k) {
+        if (k >= total) { finish(); return; }
+        var file = plan[Math.floor(k / it)], iter = k % it;
+        var back = 'index.html?plan=' + encodeURIComponent(q.plan) + '&it=' + it + '&nav=top&from=' + (k + 1);
+        location.replace(src(file, k, iter, '&back=' + encodeURIComponent(back)));
+    }
+
+    window.addEventListener('load', function () {
+        var from = Math.max(0, parseInt(q.from || '0', 10));
+        if (!plan.length) { status('census2x: no plan'); return; }
+        if (nav === 'top') runTop(from); else runFrame(from);
+    });
+})();
+</script></head>
+<body><div id="status">census2x runner</div></body></html>

@@ -26,6 +26,7 @@ Full shas, licences and build notes are in `pins.json`.
   checkout that is dirty or off its pin). It wraps the suite's own client
   callbacks and POSTs progress, errors and the result to the serving origin.
 - `report.py`: median, min-max and N per suite, and base vs candidate.
+- `census2x.py`: the fourth suite, our own pages (below).
 
 ## Commands
 
@@ -283,3 +284,35 @@ Real-window runs check that the seat is idle (HID idle >= 180 s) when they
 take the lock, waiting for it if need be, and once more immediately before
 the app starts, after the load wait. There is no time-of-day rule: the
 owner removed the evening no-window rule on 2026-11-16.
+
+## Census2x: our own pages, 2x the heaviest site
+
+The design is `docs/design/CENSUS2X_BENCH.md`. The pages are generated, not pinned:
+`tests/stress/census2x/generate.js` (node) writes them from `targets.json` and its seed under
+`$STRESS_SUITES/census2x/<page-set sha>/`, and the page-set sha stands in for the pin. The pages
+time themselves (`bench.js`, performance.now(), phase by phase) and post each run's record to this
+server as progress (`c2x-run`); `census2x.py` turns the records into the result.
+
+```bash
+python3 tools/stress/run.py --suite census2x --engine chrome --binary "<CfT 148>" --quick
+python3 tools/stress/run.py --suite census2x --engine hiwave-headless --binary target/parity/parity-capture \
+    --quick --chrome-ref <chrome census2x result>.json
+python3 tools/stress/run.py --suite census2x --engine hiwave-headless --binary <parity-capture> --counters
+python3 tools/stress/run.py --suite census2x --engine hiwave-headless --ab <base> <head> --chrome-ref <chrome>.json
+```
+
+- `--quick` (the default): 1x and 2x, 3 iterations. `--full`: every scale, 10 iterations.
+  `--counters` (HiWave): 1x once, each page top-level with `HIWAVE_BENCH_HOOKS=1`; a counter pass,
+  never scored. `--only svg-inline` (or a page file stem) runs part of the set.
+- The result opens with a flat `summary` block whose keys are a contract (`census2x.py` lists them;
+  the Aftermath c2x job reads them): `score`, `totals`, `cold`, `status`, `broken`, `flags`, the
+  build, page set, mode and machine. The detail follows under `census2x`.
+- `score` = 100 x geomean over the 2x pages of (Chrome warm ms / this engine's), pages broken on
+  either side left out and listed. It needs `--chrome-ref`, which is refused (exit 2) when that
+  result ran another page set.
+- A page that posts nothing for 60 s is a HANG in its last phase, an engine that exits a CRASH;
+  the runner is started again from the next run. A script-mode page that breaks is retried at half
+  the size until one passes (`last_passed_n`, `first_broke_n`).
+- Exit code: 0 the set ran (broken pages are in the summary), 1 the run failed (hung, crashed or
+  timed out past the relaunches), 2 it could not start.
+
