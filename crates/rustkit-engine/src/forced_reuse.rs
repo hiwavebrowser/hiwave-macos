@@ -25,15 +25,20 @@
 //!   image cache's and the SVG image cache's generation);
 //! - the hovered, pressed and focus chains and `:focus-visible`;
 //! - control state (`:checked`, values, selections);
-//! - element scroll offsets, and the animation clock and the script
-//!   animation layer.
+//! - element scroll offsets and the script animation layer;
+//! - the `<link>` sheets by identity (an empty list is any empty list).
+//!
+//! The animation clock is not in it: it moves between a read and the frame
+//! in a live turn, and a build reads it only for what animates, which
+//! refuses the tree anyway (below).
 //!
 //! A relayout refuses the tree for itself (`Engine::relayout`) when a cause
 //! other than a script's writes asked for it (a resize, a sheet, font or
 //! image arriving, a hover, an animation frame), when a pointer restyle is
 //! pending, or when the task scrolled (sticky boxes are placed from the
 //! scroll offsets). The animation state refuses it too: a running or
-//! starting transition or animation, an svg paint transition, a pending
+//! starting transition, any CSS animation on record (one waiting out its
+//! delay starts on the clock alone), an svg paint transition, a pending
 //! animation control, or any captured animation baseline (the forced build
 //! leaves the baseline as the view painted it, and only a build that paints
 //! sets it).
@@ -145,7 +150,6 @@ pub(crate) struct Stamp {
     controls: u64,
     element_scrolls: u64,
     animated: u64,
-    clock: u64,
     animations_disabled: bool,
 }
 
@@ -166,8 +170,8 @@ impl Stamp {
             viewport: building.viewport.map(|(w, h)| (w.to_bits(), h.to_bits())),
             dpr: building.dpr.to_bits(),
             focus: building.focus.map(|n| n.raw()),
-            sheets: Rc::as_ptr(&building.external_sheets) as usize,
-            sheet_owners: Rc::as_ptr(&building.external_sheet_owners) as usize,
+            sheets: identity(&building.external_sheets),
+            sheet_owners: identity(&building.external_sheet_owners),
             fonts: rustkit_layout::webfonts::generation(),
             images: lctx.image_generation(),
             hover: lay.hover_chain.borrow().clone(),
@@ -178,7 +182,6 @@ impl Stamp {
             controls: controls_fingerprint(lay),
             element_scrolls: lay.element_scrolls.borrow().generation,
             animated: lay.animated.borrow().generation,
-            clock: anims.clock_ms.to_bits(),
             animations_disabled: anims.disabled,
         }
     }
@@ -210,10 +213,19 @@ impl Stamp {
             controls => "miss:controls",
             element_scrolls => "miss:element_scroll",
             animated => "miss:script_animation",
-            clock => "miss:animation_clock",
             animations_disabled => "miss:animations_disabled",
         );
         "hit"
+    }
+}
+
+/// A shared list by identity; every empty list is the same (a view with no `<link>` sheets makes a
+/// new empty one for each build).
+fn identity<T>(list: &Rc<Vec<T>>) -> usize {
+    if list.is_empty() {
+        0
+    } else {
+        Rc::as_ptr(list) as usize
     }
 }
 
@@ -244,6 +256,9 @@ pub(crate) fn animations_refuse(lay: &ViewLayout) -> Option<&'static str> {
     let anims = lay.animations.borrow();
     if anims.running() || anims.svg_moving() {
         return Some("miss:animations_running");
+    }
+    if anims.has_css_animations() {
+        return Some("miss:css_animations");
     }
     if !anims.svg_lane_empty() {
         return Some("miss:svg_transitions");

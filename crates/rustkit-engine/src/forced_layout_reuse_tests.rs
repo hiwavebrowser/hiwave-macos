@@ -25,6 +25,7 @@ const PAGE: &str = "<!doctype html><html><head><style id=s>\
     #f { width: 100px } #f:focus { width: 55px }\
     #box { height: 30px; overflow: auto } #box div { height: 100px }\
     .tr { transition: width 1s linear }\
+    @keyframes grow { to { width: 200px } } .an { animation: grow 1s linear 10s }\
     </style></head><body><div id=stick></div><div id=t></div><input id=f><div id=box><div></div></div>\
     <div id=list></div><div style='height: 2000px'></div>\
     <script>for (var i = 0; i < 40; i++) { var d = document.createElement('div'); d.className = 'row';\
@@ -234,6 +235,14 @@ fn a_transition_the_forced_build_started_is_built() {
     let before = reuses(&engine, view);
     engine.execute_script(view, start).unwrap();
     assert_eq!(reuses(&engine, view) - before, 0, "a transition runs");
+}
+
+#[test]
+fn a_css_animation_waiting_out_its_delay_is_built() {
+    // It starts on the clock alone, which may move between the read and the frame.
+    let (mut engine, view) = engine_with(PAGE);
+    engine.execute_script(view, "document.getElementById('t').className = 'an';").unwrap();
+    assert_eq!(task(&mut engine, view, ""), 0);
 }
 
 #[test]

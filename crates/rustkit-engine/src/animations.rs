@@ -1427,6 +1427,12 @@ impl Animations {
     /// Whether a transition or an animation is moving: a build must then
     /// walk the DOM, since a kept box tree would carry the overlaid value
     /// of one frame. (A paused or filled animation holds its value.)
+    /// Whether any CSS animation is on record, moving or not (one waiting out its delay is not
+    /// moving, and starts on the clock alone).
+    pub(crate) fn has_css_animations(&self) -> bool {
+        !self.css.is_empty()
+    }
+
     pub(crate) fn running(&self) -> bool {
         !self.transitions.is_empty() || self.css.iter().any(CssAnimation::moving)
     }
