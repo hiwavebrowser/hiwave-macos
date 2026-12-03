@@ -264,3 +264,51 @@ def test_a_record_without_a_binary_sha1_is_named_not_a_crash(tmp_path):
     rec(d, "cand", 3, 1.5, {"Vue": 236.0}, binary=None)
     rc, so, se = run_report("--paired", "base", "cand", d)
     assert rc == 1 and "binaries" in so and "Traceback" not in se
+
+
+def test_no_record_or_control_carries_the_home_directory(monkeypatch, tmp_path):
+    import os
+    import run
+    home = str(pathlib.Path.home())
+    monkeypatch.setattr(run, "raw_hardware_id", lambda: RAW)
+    # a salt problem: the record says what and where in fixed words, never an expanded path
+    salt = pathlib.Path(home) / ".config" / "hiwave" / "hwid-salt-test-never-made"
+    monkeypatch.setattr(run, "HWID_SALT_FILE", tmp_path / "hwid-salt")
+    (tmp_path / "hwid-salt").write_text("x")
+    os.chmod(tmp_path / "hwid-salt", 0o644)
+    h = run.host_info()
+    text = json.dumps(h)
+    assert h["hw_id"] is None and h["hw_id_problem"].startswith("salt-mode:")
+    assert "~/.config/hiwave/hwid-salt" in text and home not in text and str(tmp_path) not in text
+    monkeypatch.setattr(run, "HWID_SALT_FILE", salt.parent / "no-such-dir" / "x" / "hwid-salt")
+    monkeypatch.setattr(run.tempfile, "mkstemp", lambda **kw: (_ for _ in ()).throw(PermissionError(13, "denied", home)))
+    h = run.host_info()
+    assert h["hw_id"] is None and h["hw_id_problem"].startswith("salt-io:") and home not in json.dumps(h)
+
+
+def test_a_control_is_not_made_from_runs_without_a_good_hw_id(tmp_path):
+    d = tmp_path / "ctl"
+    d.mkdir()
+    for i in (1, 2, 3):
+        rec(d, "ctlA", i, 1.5, {"Vue": 236.0}, hw=None)
+        rec(d, "ctlB", i, 1.5, {"Vue": 236.0}, hw=None)
+    rc, so, se = run_report("--make-control", "ctlA", "ctlB", "--control-out", tmp_path / "c.json", d)
+    assert rc != 0 and not (tmp_path / "c.json").exists() and "hw_id" in se
+    # a record with a salt problem is refused even when --hardware-id is given
+    p = d / "speedometer_hiwave-headless_ctlA_r01.json"
+    r = json.loads(p.read_text())
+    r["host"]["hw_id_problem"] = "salt-mode: ~/.config/hiwave/hwid-salt is not mode 600"
+    p.write_text(json.dumps(r))
+    rc, so, se = run_report("--make-control", "ctlA", "ctlB", "--hardware-id", "0123456789abcdef", "--control-out",
+                            tmp_path / "c.json", d)
+    assert rc != 0 and not (tmp_path / "c.json").exists()
+
+
+def test_the_committed_controls_carry_no_home_path():
+    home = str(pathlib.Path.home())
+    for f in (HERE / "controls").glob("*.json"):
+        text = f.read_text()
+        assert home not in text and "/Users/" not in text and "/home/" not in text, f.name
+        doc = json.loads(text)
+        for c in (doc if isinstance(doc, list) else [doc]):
+            assert c["host"].get("hw_id") and not c["host"].get("hw_id_problem"), f.name
