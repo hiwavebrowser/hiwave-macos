@@ -78,11 +78,193 @@ fn a_first_layout_shapes_each_distinct_word_about_once() {
         "{PARAGRAPHS} paragraphs, {total} characters, {words} in distinct words: the first \
          layout and display list handed {shaped} characters to the platform shaper"
     );
-    // Each distinct word once, a font probe per font (a few hundred characters), and room for
-    // text that is not shaped word by word; far below the text's own length.
+    // Each distinct word once, the face's warm-up (shaped whole until it is worth probing), its
+    // probe (a few thousand characters), and room for text that is not shaped word by word; far
+    // below the text's own length.
+    let warmup = crate::text::WORD_SHAPE_WARMUP_CHARS;
+    let stored = crate::text::word_store_bytes();
     assert!(
-        shaped <= 4 * words + 2_000,
+        stored > 0 && stored <= crate::text::WORD_SHAPE_MEMO_BYTES,
+        "the word store holds {stored} bytes"
+    );
+    assert!(
+        shaped <= 4 * words + warmup + 4_000,
         "the first layout shaped {shaped} characters through the platform shaper for \
          {words} characters of distinct words ({total} characters of text)"
     );
+}
+
+
+fn chain(family: &str) -> crate::text::FontFamilyChain {
+    crate::text::FontFamilyChain {
+        primary: family.into(),
+        fallbacks: vec![],
+    }
+}
+
+const FAMILIES: [&str; 8] = [
+    "Times", "Helvetica", "Arial", "Georgia", "Verdana", "Menlo", "-apple-system", "sans-serif",
+];
+
+/// The fonts pages use most kern with a space only by pairs, which the word shaper carries: they
+/// shape word by word (Times, Helvetica and Arial kern " A", "T " and the like).
+#[test]
+fn the_common_system_fonts_shape_word_by_word() {
+    for family in FAMILIES {
+        assert!(
+            crate::text::TextShaper::new().word_safe_for_test(&chain(family), 16.0),
+            "{family} shapes word by word"
+        );
+    }
+}
+
+/// A small deterministic generator (no dependency).
+struct Lcg(u64);
+impl Lcg {
+    fn next(&mut self, n: usize) -> usize {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((self.0 >> 33) as usize) % n
+    }
+}
+
+/// Composed from words, a run is the run shaping it whole gives, glyph for glyph and float for
+/// float: prose, punctuation, Latin-1, runs of spaces, leading and trailing spaces, and random
+/// strings over every word-shapeable character (every pair across a space), in several fonts,
+/// sizes, weights and styles.
+#[test]
+fn a_run_composed_from_words_is_the_run_shaped_whole() {
+    use rustkit_css::{FontStretch, FontStyle, FontWeight};
+    let shapeable: Vec<char> = (0x21u32..0x2100)
+        .filter_map(char::from_u32)
+        .filter(|&c| {
+            matches!(c, '\u{21}'..='\u{7E}' | '\u{A1}'..='\u{AC}' | '\u{AE}'..='\u{FF}'
+                | '\u{2013}' | '\u{2014}' | '\u{2018}' | '\u{2019}' | '\u{201C}' | '\u{201D}'
+                | '\u{2026}')
+        })
+        .collect();
+    let mut rng = Lcg(20261203);
+    let mut texts: Vec<String> = vec![
+        PARA.to_string(),
+        paragraph(7),
+        "\u{201C}Quoted,\u{201D} she said \u{2014} \u{2018}AV To Ty\u{2019} \u{2026} (fin).".into(),
+        "Caf\u{E9} na\u{EF}ve \u{C5}ngstr\u{F6}m \u{C6}sir \u{BF}Qu\u{E9}? \u{A1}S\u{ED}! 50\u{B0} \u{A9} 2026".into(),
+        "  two  spaces, then   three   ".into(),
+        " A T V W Y . , ; : f j ' \" ".into(),
+    ];
+    for _ in 0..300 {
+        let words = 2 + rng.next(10);
+        let t: Vec<String> = (0..words)
+            .map(|_| (0..1 + rng.next(6)).map(|_| shapeable[rng.next(shapeable.len())]).collect())
+            .collect();
+        texts.push(t.join(" "));
+    }
+    let shaper = crate::text::TextShaper::new();
+    let mut checked = 0;
+    for family in FAMILIES {
+        for (size, weight, style) in [
+            (16.0, 400, FontStyle::Normal),
+            (13.0, 700, FontStyle::Normal),
+            (23.5, 400, FontStyle::Italic),
+        ] {
+            for text in &texts {
+                let composed = shaper
+                    .shape_by_words_for_test(text, &chain(family), FontWeight(weight), style, size);
+                let whole = shaper
+                    .shape_whole_for_test(text, &chain(family), FontWeight(weight), style,
+                        FontStretch::Normal, size)
+                    .expect("shapes");
+                // A part with a fallback face's extents is shaped whole; anything else composes.
+                if let Some(run) = composed {
+                    assert_eq!(
+                        format!("{run:?}"),
+                        format!("{whole:?}"),
+                        "{family} {size}px {weight} {style:?}: {text:?}"
+                    );
+                    checked += 1;
+                }
+            }
+        }
+    }
+    eprintln!("{checked} composed runs equal their whole shapes");
+    assert!(checked > texts.len() * FAMILIES.len() * 2, "most runs compose ({checked})");
+}
+
+/// A run of one word is the word memo's, which is the word shaped whole.
+#[test]
+fn one_word_is_the_word_memos_and_shaped_whole() {
+    use rustkit_css::{FontStretch, FontStyle, FontWeight};
+    let shaper = crate::text::TextShaper::new();
+    for word in ["oneword", "AVATAR", "f", "co-operate,", "Caf\u{E9}"] {
+        let memo = shaper
+            .shape_by_words_for_test(word, &chain("Times"), FontWeight(400), FontStyle::Normal, 16.0)
+            .expect("a word-shapeable word is the word memo's");
+        let whole = shaper
+            .shape_whole_for_test(word, &chain("Times"), FontWeight(400), FontStyle::Normal,
+                FontStretch::Normal, 16.0)
+            .expect("shapes");
+        assert_eq!(format!("{memo:?}"), format!("{whole:?}"), "{word:?}");
+    }
+}
+
+/// Text outside the word-shapeable set is shaped whole: other scripts, combining marks, emoji,
+/// joiners, no-break spaces.
+#[test]
+fn complex_text_is_shaped_whole() {
+    use rustkit_css::{FontStyle, FontWeight};
+    let shaper = crate::text::TextShaper::new();
+    for text in [
+        "\u{41F}\u{440}\u{438}\u{432}\u{435}\u{442} \u{43C}\u{438}\u{440}",
+        "e\u{301}t\u{E9} combining",
+        "coffee \u{2615} break",
+        "family \u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} here",
+        "no\u{A0}break here",
+        "\u{5E9}\u{5DC}\u{5D5}\u{5DD} world",
+    ] {
+        assert!(
+            shaper
+                .shape_by_words_for_test(text, &chain("Times"), FontWeight(400), FontStyle::Normal, 16.0)
+                .is_none(),
+            "{text:?} is shaped whole"
+        );
+    }
+}
+
+
+/// A web font installed under a family name is shaped from that face's own words (this thread's,
+/// keyed by its web-font generation); when the set is cleared the system face's words answer
+/// again. Each answer is the run shaped whole.
+#[test]
+fn a_web_font_under_a_family_name_has_its_own_words() {
+    use rustkit_css::{FontStretch, FontStyle, FontWeight};
+    let shaper = crate::text::TextShaper::new();
+    let text = "Hello wide world";
+    let both = |label: &str| {
+        let words = shaper
+            .shape_by_words_for_test(text, &chain("Helvetica"), FontWeight(400), FontStyle::Normal, 16.0)
+            .expect("composes");
+        let whole = shaper
+            .shape_whole_for_test(text, &chain("Helvetica"), FontWeight(400), FontStyle::Normal,
+                FontStretch::Normal, 16.0)
+            .expect("shapes");
+        assert_eq!(format!("{words:?}"), format!("{whole:?}"), "{label}");
+        words.metrics.width
+    };
+    let system = both("the system face");
+    let installed = rustkit_text::webfonts::install(
+        "word-store-web-face",
+        &[rustkit_text::webfonts::WebFontFace {
+            family: "Helvetica".into(),
+            weight: 400,
+            italic: false,
+            data: std::sync::Arc::new(
+                include_bytes!("../../rustkit-text/tests/fixtures/Ahem.ttf").to_vec(),
+            ),
+        }],
+    );
+    assert_eq!(installed, 1, "Ahem installs");
+    let web = both("Ahem under the name Helvetica");
+    // Ahem: every glyph is 1em, so 16 characters at 16px.
+    assert_eq!(web, 16.0 * 16.0, "the web face's words, not the system face's");
+    rustkit_text::webfonts::clear();
+    assert_eq!(both("the system face again"), system);
 }
