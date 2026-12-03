@@ -81,6 +81,15 @@
         } catch (e) { return false; }
     }
 
+    // The clock check's posts: one right before a timed span starts and one right after it ends,
+    // outside the span. The server stamps each on arrival; run.py compares the page's span (`ms`,
+    // performance.now()) with the server's gap between the two arrivals (its own wall clock).
+    function edge(label, which, ms) {
+        var o = { event: 'c2x-edge', span: label, edge: which };
+        if (which === 'end') o.ms = ms;
+        send(o);
+    }
+
     function line(s) {
         try { console.log('C2X ' + s); } catch (e) { /* no console */ }
     }
@@ -279,9 +288,15 @@
                 if (k === 10) { refs.steps = steps; var sum = 0; for (var i = 0; i < steps.length; i++) sum += steps[i]; done(sum); return; }
                 k++;
                 requestAnimationFrame(function () {
+                    edge('scroll.' + k, 'start');
                     var t = now();
                     window.scrollTo(0, Math.round(max * k / 10));
-                    afterFrame(function () { steps.push(now() - t); step(); });
+                    afterFrame(function () {
+                        var ms = now() - t;
+                        edge('scroll.' + k, 'end', ms);
+                        steps.push(ms);
+                        step();
+                    });
                 });
             }
             step();
@@ -411,10 +426,12 @@
             // mark, snapshot, clock: the measure covers the timed span (a frame phase's rAF wait is outside).
             pmark('c2x:' + name + ':start');
             var c0 = snapshot();
+            if (name !== 'scroll') edge(name, 'start');
             var t0 = now();
             try {
                 spec.run(function (measured) {
                     var t1 = now();
+                    if (name !== 'scroll') edge(name, 'end', t1 - t0);
                     var c1 = snapshot();
                     afterPhase(p, typeof measured === 'number' ? measured : t1 - t0, c0, c1, function () { runPhase(i + 1); });
                 });
@@ -430,8 +447,9 @@
 
     // Load mode: the three phases the page lived through before any script of ours ran again.
     function loadPhases() {
-        var spans = [['parse', marks.start, marks.parsed], ['to-load', marks.parsed, marks.load],
-                     ['first-frame', marks.load, marks['first-frame']]];
+        // Each span starts after its clock-check post (edge), so the post is outside it.
+        var spans = [['parse', marks.start, marks.parsed], ['to-load', marks.toLoadStart, marks.load],
+                     ['first-frame', marks.firstFrameStart, marks['first-frame']]];
         for (var i = 0; i < spans.length; i++) {
             var p = phaseRecord(spans[i][0]);
             send({ event: 'c2x-phase', phase: p.name, state: 'start' });
@@ -453,6 +471,12 @@
 
     function begin() {
         detect();
+        // The clock check's calibration: three empty spans, whose server gaps are the posts' own cost.
+        for (var z = 0; z < 3; z++) {
+            edge('null.' + z, 'start');
+            var tz = now();
+            edge('null.' + z, 'end', now() - tz);
+        }
         if (cfg.mode === 'load') {
             if (!loadPhases()) { finish(); return; }
             phaseList = SHARED.slice();
@@ -625,9 +649,10 @@
     // ── entry points ─────────────────────────────────────────────────────
 
     function config(c) {
+        cfg = c;
+        if (c.mode === 'load') edge('parse', 'start');
         marks.start = now();
         pmark('c2x:parse:start');
-        cfg = c;
         var n = c.n, custom = false;
         if (c.mode === 'script' && (q.n || q.scale)) {
             n = q.n ? Math.max(1, parseInt(q.n, 10) || c.n) : Math.max(1, Math.round(c.census_max * parseFloat(q.scale)));
@@ -649,10 +674,18 @@
         document.addEventListener('DOMContentLoaded', function () { marks.dcl = now(); });
         window.addEventListener('load', function () {
             marks.load = now();
+            if (c.mode === 'load') edge('to-load', 'end', marks.load - marks.toLoadStart);
             pmark('c2x:to-load:end');
             pmark('c2x:first-frame:start');
+            if (c.mode === 'load') edge('first-frame', 'start');
+            marks.firstFrameStart = now();
             if (c.mode === 'load' && typeof requestAnimationFrame === 'function' && typeof MessageChannel === 'function') {
-                frame(function () { marks['first-frame'] = now(); pmark('c2x:first-frame:end'); setTimeout(begin, 0); });
+                frame(function () {
+                    marks['first-frame'] = now();
+                    edge('first-frame', 'end', marks['first-frame'] - marks.firstFrameStart);
+                    pmark('c2x:first-frame:end');
+                    setTimeout(begin, 0);
+                });
             } else {
                 setTimeout(begin, 0);
             }
@@ -662,7 +695,13 @@
     // Load mode's inline mark at the end of the content (C2X.mark("parsed")).
     function mark(name) {
         marks[name] = now();
-        if (name === 'parsed') { pmark('c2x:parse:end'); pmark('c2x:to-load:start'); }
+        if (name === 'parsed') {
+            edge('parse', 'end', marks.parsed - marks.start);
+            pmark('c2x:parse:end');
+            pmark('c2x:to-load:start');
+            edge('to-load', 'start');
+            marks.toLoadStart = now();
+        }
     }
 
     window.C2X = {

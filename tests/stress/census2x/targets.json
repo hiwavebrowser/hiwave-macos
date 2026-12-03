@@ -1,5 +1,5 @@
 {
-  "_comment": "Census2x targets (docs/design/CENSUS2X_BENCH.md). generate.js reads only this file: a re-census updates the numbers here and the pages are generated again; nobody edits a page by hand. Each page's knob is `census_max` x scale; a page whose census_max is null uses `placeholder` until Census measures it, and every record says so (`pending`).",
+  "_comment": "Census2x targets (docs/design/CENSUS2X_BENCH.md). generate.js reads only this file: a re-census updates the numbers here and the pages are generated again; nobody edits a page by hand. Each page's knob is `census_max` x scale; a page whose census_max is null uses `placeholder` until Census measures it, and every record says so (`pending`). `breadth` holds the next pages' census maxima (the breadth row generates them); `pending` ones wait for Census's offline replays.",
   "schema": 1,
   "source": {
     "census": "real-site census sweep, 95 sites",
@@ -8,8 +8,16 @@
     "receipt": "ZeuzGb census digest 2026-12-03 13:45 UTC, relayed by the coordinator 2026-12-03"
   },
   "factor": 2,
-  "scales": [0.5, 1, 2, 4],
-  "quick_scales": [1, 2],
+  "scales": [
+    0.5,
+    1,
+    2,
+    4
+  ],
+  "quick_scales": [
+    1,
+    2
+  ],
   "seed": 20261203,
   "zipf_classes": 300,
   "pages": {
@@ -43,6 +51,75 @@
     "grid_columns": {
       "what": "icon cells per row (28 px each) on the svg pages",
       "value": 40
+    }
+  },
+  "breadth_source": {
+    "census": "census2x shapes from the archived census sweep, 92 sites",
+    "engine_sha": "bd10a85d",
+    "receipt": "ZeuzGb 2026-12-03 14:36 UTC, FINDINGS-CENSUS-census2x-shapes.json (field names as docs/design/CENSUS2X_BENCH.md), relayed by the coordinator; transcribed by hand"
+  },
+  "breadth": {
+    "css-rules": {
+      "what": "stylesheet rules",
+      "census_max": 52475,
+      "site": "ibm",
+      "note": "sheet text 13.2M chars on that site"
+    },
+    "transforms": {
+      "what": "elements with a 2D transform",
+      "census_max": 394,
+      "site": "cloudflare"
+    },
+    "opacity": {
+      "what": "elements with opacity < 1",
+      "census_max": 257,
+      "site": "cloudflare"
+    },
+    "will-change": {
+      "what": "elements with will-change",
+      "census_max": 320,
+      "site": "nbc"
+    },
+    "shadow": {
+      "what": "shadow roots",
+      "census_max": 1150,
+      "site": "googlecalendar",
+      "note": "41 of 92 sites have at least one"
+    },
+    "images": {
+      "what": "<img> elements",
+      "census_max": 534,
+      "site": "abc"
+    },
+    "depth": {
+      "what": "deepest DOM nesting",
+      "census_max": null,
+      "pending": true
+    },
+    "fanout": {
+      "what": "most children of one element",
+      "census_max": null,
+      "pending": true
+    },
+    "text": {
+      "what": "text characters",
+      "census_max": null,
+      "pending": true
+    },
+    "svg-bytes": {
+      "what": "inline SVG bytes",
+      "census_max": null,
+      "pending": true
+    },
+    "animations": {
+      "what": "running animations",
+      "census_max": null,
+      "pending": true
+    },
+    "twins": {
+      "what": "per-site histograms for the twin pages",
+      "census_max": null,
+      "pending": true
     }
   }
 }

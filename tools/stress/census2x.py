@@ -10,6 +10,9 @@ The summary's keys are a contract (the Aftermath c2x job reads them); add keys, 
   score        100 x geomean over the 2x pages of (Chrome warm ms / this engine's warm ms); higher is
                better. Pages broken in either browser are left out (and listed in `broken`). None on a
                chrome run or without --chrome-ref.
+  score_void   why the score is None although a Chrome reference was given (CLOCK SUSPECT pages), or None
+  clock_suspect  True when any page's clock check failed (its timed spans disagree with this server's
+               wall clock by more than 5% or 2 ms): the run's times are not wall time
   score_basis  where the Chrome times came from, or None
   totals       {page: warm ms | None}: the median of iterations 2..N (the first alone with one), None
                when the page broke
@@ -34,11 +37,12 @@ ITERATIONS = {"quick": 3, "full": 10, "counters": 1}
 STATUSES = ("ok", "BREAK", "ERROR", "SKIP", "HANG", "CRASH", "CLOCK SUSPECT")
 NOISY_SPREAD = 0.10        # warm spread (max - min) / median above this: NOISY
 SUPERLINEAR = 2.2          # 2x warm / 1x warm above this: SUPERLINEAR
-# The clock check: the page's clock against this server's over the same span (the run's first
-# post to its record). Suspect above 5% of the span, with a 25 ms floor for the loopback posts'
-# own jitter on short runs.
+# The clock check, per timed span: the page's own duration (performance.now()) against this
+# server's wall-clock gap between the posts the page makes right before the span starts and right
+# after it ends (bench.js edge()). A span off by more than 5% or 2 ms, whichever is larger, is CLOCK
+# SUSPECT, and a run with one has no score.
 CLOCK_TOLERANCE = 0.05
-CLOCK_FLOOR_MS = 25.0
+CLOCK_FLOOR_MS = 2.0
 
 
 def node_binary():
@@ -131,17 +135,34 @@ def runs_from_progress(progress):
 
 
 def clock_check(events):
-    """(page ms, harness ms, suspect, page Date.now() ms) over the span from a run's first post to its
-    record. The page's performance.now() is checked against this server's arrival clock; Date.now()
-    in the page is kept beside it (a third clock, free of the posts' transport)."""
-    posts = [e for e in events if isinstance(e.get("pt"), (int, float)) and isinstance(e.get("t_ms"), (int, float))]
-    if len(posts) < 2:
-        return None, None, False, None
-    page = posts[-1]["pt"] - posts[0]["pt"]
-    harness = posts[-1]["t_ms"] - posts[0]["t_ms"]
-    date = posts[-1]["dt"] - posts[0]["dt"] if all(isinstance(e.get("dt"), (int, float)) for e in (posts[0], posts[-1])) else None
-    suspect = abs(page - harness) > max(CLOCK_TOLERANCE * harness, CLOCK_FLOOR_MS)
-    return round(page, 2), round(harness, 2), suspect, date
+    """Every timed span's clock check from a run's posts: {"spans": n, "post_cost_ms": c, "suspect": [...],
+    "worst": {...}}. The page's empty calibration spans ("null.*") give the posts' own cost c (the
+    median of their server gap less their page time); each timed span's server gap less c is the
+    wall time it took, against which the page's ms is checked. Entry: span label, the page's ms, the
+    server's wall ms (gap less c), and their difference."""
+    starts, spans = {}, []
+    for e in events:
+        if e.get("event") != "c2x-edge" or not isinstance(e.get("t_ms"), (int, float)):
+            continue
+        if e.get("edge") == "start":
+            starts[e.get("span")] = e["t_ms"]
+        elif e.get("edge") == "end" and e.get("span") in starts and isinstance(e.get("ms"), (int, float)):
+            spans.append((str(e["span"]), e["ms"], e["t_ms"] - starts.pop(e["span"])))
+    costs = [gap - ms for label, ms, gap in spans if label.startswith("null.")]
+    cost = median(costs) if costs else 0.0
+    checked, suspect, worst = 0, [], None
+    for label, ms, gap in spans:
+        if label.startswith("null."):
+            continue
+        wall = gap - cost
+        diff = ms - wall
+        entry = {"span": label, "page_ms": round(ms, 3), "harness_ms": round(wall, 3), "diff_ms": round(diff, 3)}
+        checked += 1
+        if worst is None or abs(diff) > abs(worst["diff_ms"]):
+            worst = entry
+        if abs(diff) > max(CLOCK_TOLERANCE * wall, CLOCK_FLOOR_MS):
+            suspect.append(entry)
+    return {"spans": checked, "post_cost_ms": round(cost, 3), "suspect": suspect, "worst": worst}
 
 
 def stopped_in(events):
@@ -181,9 +202,8 @@ def page_runs(files, iterations, runs, lost):
                        "breaks": [{"kind": lost[run]["kind"], "phase": lost[run].get("phase"),
                                    "detail": lost[run].get("detail", "")}], "flags": []}
             if rec is not None:
-                page_ms, harness_ms, suspect, date_ms = clock_check(slot["events"]) if slot else (None, None, False, None)
-                rec = dict(rec, run=run, clock={"page_ms": page_ms, "harness_ms": harness_ms, "date_ms": date_ms,
-                                                "suspect": suspect})
+                clock = clock_check(slot["events"]) if slot else {"spans": 0, "suspect": [], "worst": None}
+                rec = dict(rec, run=run, clock=clock)
             its.append(rec)
         retries = sorted((r for r, s in runs.items() if s["record"] and s["record"].get("retry_of") is not None
                           and i * iterations <= s["record"]["retry_of"] < (i + 1) * iterations),
@@ -216,8 +236,10 @@ def summarise_page(entry):
             break
         if r["clock"]["suspect"]:
             status = "CLOCK SUSPECT"
-            first_break = {"kind": status, "phase": None,
-                           "detail": "page clock %s ms vs harness %s ms" % (r["clock"]["page_ms"], r["clock"]["harness_ms"])}
+            w = r["clock"]["suspect"][0]
+            first_break = {"kind": status, "phase": w["span"].split(".")[0],
+                           "detail": "%s: page clock %s ms, harness %s ms (%d span(s) off)"
+                                     % (w["span"], w["page_ms"], w["harness_ms"], len(r["clock"]["suspect"]))}
             break
     totals = [r["total_ms"] for r in done if r.get("status") == "ok" and isinstance(r.get("total_ms"), (int, float))]
     cold = totals[0] if its and its[0] is not None and its[0].get("status") == "ok" else None
@@ -317,8 +339,16 @@ def build_result(files, iterations, progress, lost, meta, chrome_ref=None, chrom
         chrome_broken = sorted(k for k, v in (chrome_ref.get("status") or {}).items() if v != "ok")
     else:
         chrome_broken = []
+    clock_bad = sorted(k for k, v in status.items() if v == "CLOCK SUSPECT")
+    void = None
+    if clock_bad:
+        # A clock that does not keep wall time makes every time in the run doubtful, not only that page's.
+        void = "CLOCK SUSPECT on %s" % ", ".join(clock_bad)
+        sc = None
     summary = {
         "score": sc,
+        "score_void": void,
+        "clock_suspect": bool(clock_bad),
         "score_basis": basis,
         "score_pages": used,
         "totals": totals,

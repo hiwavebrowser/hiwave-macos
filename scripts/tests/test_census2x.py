@@ -153,13 +153,23 @@ def record(total, phases=None, status="ok", flags=(), n=1550):
             "breaks": [] if status == "ok" else [{"kind": status, "phase": "layout", "detail": "sentinel"}]}
 
 
-def progress(runs):
-    """Posts as the page makes them: a phase start, then the run's record, 10 ms apart on both clocks."""
+def progress(runs, span_ms=10.0, cost=1.5):
+    """Posts as the page makes them: the clock check's calibration (empty spans whose server gap is
+    the posts' cost), a phase start, the posts around its span (server gap = span + cost), then the
+    run's record."""
     out = []
     for k, rec in runs.items():
-        out.append({"event": "c2x-phase", "run": k, "phase": "layout", "state": "start", "pt": 100.0, "t_ms": 1000.0 * k})
+        base = 1000.0 * k
+        for z in range(3):
+            out.append({"event": "c2x-edge", "run": k, "span": "null.%d" % z, "edge": "start", "t_ms": base + 3 * z})
+            out.append({"event": "c2x-edge", "run": k, "span": "null.%d" % z, "edge": "end", "ms": 0.0,
+                        "t_ms": base + 3 * z + cost})
+        out.append({"event": "c2x-phase", "run": k, "phase": "layout", "state": "start", "pt": 100.0, "t_ms": base + 10})
+        out.append({"event": "c2x-edge", "run": k, "span": "layout", "edge": "start", "t_ms": base + 11})
+        out.append({"event": "c2x-edge", "run": k, "span": "layout", "edge": "end", "ms": span_ms,
+                    "t_ms": base + 11 + span_ms + cost})
         if rec is not None:
-            out.append({"event": "c2x-run", "run": k, "record": rec, "pt": 110.0, "t_ms": 1000.0 * k + 10})
+            out.append({"event": "c2x-run", "run": k, "record": rec, "pt": 110.0, "t_ms": 1000.0 * k + 20})
     return out
 
 
@@ -219,12 +229,25 @@ class Summary(unittest.TestCase):
         self.assertIn("NOISY", s["flags"]["svg-inline-load-2x"])
         self.assertNotIn("elements-load-2x", s["flags"])
 
-    def test_clock_suspect(self):
+    def test_clock_suspect_voids_the_score(self):
+        runs = {k: record(40) for k in range(9)}
+        ref = {"engine": "chrome", "totals": {"svg-inline-load-2x": 40.0, "elements-load-2x": 40.0}, "status": {}}
+        s, _ = self.c2x.build_result(self.files, 3, progress(runs), {}, dict(META), ref, "chrome.json")
+        self.assertEqual(s["score"], 100.0)
+        self.assertIsNone(s["score_void"])
+        posts = progress(runs)
+        posts[8]["ms"] = 13.0  # the page read 13 ms over a span the server saw take 10: over 2 ms off
+        s, d = self.c2x.build_result(self.files, 3, posts, {}, dict(META), ref, "chrome.json")
+        self.assertEqual(s["status"]["svg-inline-load-1x"], "CLOCK SUSPECT")
+        self.assertIsNone(s["score"])
+        self.assertIn("svg-inline-load-1x", s["score_void"])
+
+    def test_clock_within_the_floor_passes(self):
         runs = {k: record(40) for k in range(9)}
         posts = progress(runs)
-        posts[1]["t_ms"] += 500  # the harness saw 510 ms where the page saw 10
+        posts[8]["ms"] = 11.5  # 1.5 ms off a 10 ms span: inside the 2 ms floor
         s, _ = self.c2x.build_result(self.files, 3, posts, {}, dict(META))
-        self.assertEqual(s["status"]["svg-inline-load-1x"], "CLOCK SUSPECT")
+        self.assertEqual(s["status"]["svg-inline-load-1x"], "ok")
 
     def test_chrome_ref_from_another_page_set_is_refused(self):
         tmp = pathlib.Path(tempfile.mkdtemp())
