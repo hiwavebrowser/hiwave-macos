@@ -83,6 +83,20 @@ fn a_literal_of_locals_runs_one_opcode() {
         worst = worst.max(per);
         assert!(moves < 0.01, "{name}: a literal of locals copies them first\n{report}");
     }
+    // The one-opcode path is capped at 16 properties (OBJECT_LITERAL_TEMPLATE_MAX): one more and
+    // the literal takes the per-property defines, so a big data literal keeps no value live in a
+    // register beyond its own define.
+    let literal = |n: usize| {
+        let props: Vec<String> = (0..n).map(|i| format!("p{i}: v")).collect();
+        format!("(function (v) {{ var o = {{ {} }}; return o.p0; }})(1)", props.join(", "))
+    };
+    let (_, at_cap) = run(&literal(16));
+    let (_, past_cap) = run(&literal(17));
+    report.push_str(&format!("16 properties: {at_cap:?}\n17 properties: {past_cap:?}\n"));
+    assert_eq!(at_cap.get("StoreObjectLiteral"), Some(&1), "{report}");
+    assert_eq!(at_cap.get("DefineOwnPropertyByName"), None, "{report}");
+    assert_eq!(past_cap.get("StoreObjectLiteral"), None, "{report}");
+    assert_eq!(past_cap.get("DefineOwnPropertyByName"), Some(&17), "{report}");
     println!("{report}");
     // Before: 5.0 (StoreObjectLiteral, 2 Move + 2 StoreLiteralSlot and the Move into `o`, less the
     // plain loop's one Move). After: 0, the literal is one opcode in place of the plain loop's Move.

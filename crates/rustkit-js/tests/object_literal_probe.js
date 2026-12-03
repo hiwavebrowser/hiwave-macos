@@ -50,5 +50,8 @@
   let l12 = 1; const k12 = 2; l12 = { l: l12, k: k12 }; out.push(JSON.stringify(l12));
   var x13 = 1; var r13 = { a: x13, b: { c: x13, d: (x13 = 4) }, e: x13 }; out.push(JSON.stringify(r13));
   var x14 = { a: 1 }; x14 = { a: x14.a + 1, b: x14 }; out.push(JSON.stringify(x14));
+  var p15 = 1, q15 = 1; var r15 = { a: q15, b: p15, c: (q15 = 2), d: q15 }; out.push(JSON.stringify(r15));
+  var a16 = 1, b16 = 2; var r16 = { k: a16, m: b16, k: b16 }; var s16 = { k: a16, k: b16, m: (b16 = 5) }; out.push(JSON.stringify(r16), JSON.stringify(s16));
+  var n17 = 1; var r17 = { p0: n17, p1: n17, p2: n17, p3: n17, p4: n17, p5: n17, p6: n17, p7: n17, p8: n17, p9: n17, p10: n17, p11: n17, p12: n17, p13: n17, p14: n17, p15: n17, p16: (n17 = 2), p0: n17 }; out.push(JSON.stringify(r17));
   return out.join('|');
 })()
