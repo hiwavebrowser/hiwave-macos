@@ -27,9 +27,12 @@
 #      that is dirty or off the pin.
 #   3. Installs the Rust toolchain the pin's rust-toolchain.toml names (rustup, minimal profile), for this
 #      build only.
-#   4. Meta/ladybird.py build with the Release preset (vcpkg builds the dependencies: Qt, Skia, ANGLE, ffmpeg,
-#      ICU, curl and the rest), then reconfigures with LADYBIRD_ENABLE_UPDATE_CHECK=OFF and rebuilds, so the
-#      browser has no update check and no Sparkle: it asks nothing of the network by itself.
+#   4. Meta/ladybird.py build with the Release preset (vcpkg builds the dependencies: Skia, ANGLE, ffmpeg, ICU,
+#      curl and the rest), with LADYBIRD_ENABLE_UPDATE_CHECK and LADYBIRD_ENABLE_SPARKLE off from the start:
+#      ladybird.py has no way to pass CMake options, and its dependency step picks vcpkg features from the build
+#      directory's CMakeCache.txt, so the script seeds that cache with both OFF before the first configure. The
+#      browser then has no update check and no Sparkle (it asks nothing of the network by itself), and vcpkg does
+#      not build the Sparkle port, the one dependency that needs full Xcode (its portfile stops without it).
 #   5. Checks the result (the app's executable exists, the update check is off, no Sparkle.framework in the
 #      bundle) and writes $LADYBIRD_SRC/../build-receipt.json: the sha, the compiler, the options and the
 #      executable's sha1.
@@ -135,19 +138,28 @@ if [ -n "$channel" ]; then
   [ "$default_before" = "$default_after" ] || { echo "STOP: the rustup default moved" >&2; exit 5; }
 fi
 
-# 4. build, then again with the update check off
+# 4. build, with the update check and Sparkle off from the first configure
 cd "$src"
+cache="$src/Build/release/CMakeCache.txt"
+mkdir -p "$src/Build/release"
+touch "$cache"
+for opt in LADYBIRD_ENABLE_UPDATE_CHECK LADYBIRD_ENABLE_SPARKLE; do
+  if grep -q "^$opt:" "$cache"; then
+    sed -i '' "s/^$opt:.*/$opt:BOOL=OFF/" "$cache"
+  else
+    echo "$opt:BOOL=OFF" >> "$cache"
+  fi
+done
 j=${jobs:+--jobs $jobs}
 BUILD_PRESET=Release python3 Meta/ladybird.py build $j
-cmake -S "$src" -B "$src/Build/release" -DLADYBIRD_ENABLE_UPDATE_CHECK=OFF -DLADYBIRD_ENABLE_SPARKLE=OFF
-ninja -C "$src/Build/release" ${jobs:+-j $jobs}
 
 # 5. check and receipt
 app="$src/Build/release/bin/Ladybird.app"
 exe="$app/Contents/MacOS/Ladybird"
 [ -x "$exe" ] || { echo "no executable at $exe" >&2; exit 1; }
-grep -q '^LADYBIRD_ENABLE_UPDATE_CHECK:BOOL=OFF$' "$src/Build/release/CMakeCache.txt" \
-  || { echo "the update check is not off in the build's CMakeCache.txt" >&2; exit 1; }
+for opt in LADYBIRD_ENABLE_UPDATE_CHECK LADYBIRD_ENABLE_SPARKLE; do
+  grep -q "^$opt:BOOL=OFF$" "$cache" || { echo "$opt is not off in the build's CMakeCache.txt" >&2; exit 1; }
+done
 [ ! -e "$app/Contents/Frameworks/Sparkle.framework" ] || { echo "Sparkle.framework is in the bundle" >&2; exit 1; }
 cxx=$(sed -n 's/^CMAKE_CXX_COMPILER:[A-Z]*=//p' "$src/Build/release/CMakeCache.txt")
 python3 - "$src" "$sha" "$exe" "$cxx" > "$(dirname "$src")/build-receipt.json" <<'PY'

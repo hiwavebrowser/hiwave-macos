@@ -248,9 +248,12 @@ says to publish, like Chrome's).
   a timed run): `tools/stress/ladybird_build.sh --install-deps` into
   `~/zg-measure/ladybird/src` (`$LADYBIRD_SRC`). It installs the Homebrew
   build tools Ladybird documents for macOS, the Rust toolchain the pin
-  names, runs `Meta/ladybird.py build` (Release; vcpkg builds Qt, Skia,
-  ANGLE, ffmpeg, ICU and the rest), then rebuilds with the update check
-  and Sparkle off, checks the bundle, and writes
+  names, runs `Meta/ladybird.py build` (Release; vcpkg builds Skia,
+  ANGLE, ffmpeg, ICU and the rest) with the update check and Sparkle off
+  from the first configure (seeded in the build's `CMakeCache.txt`, which
+  is where ladybird.py's dependency step reads its vcpkg features; the
+  Sparkle port is the one that needs full Xcode, so it is never built),
+  checks the bundle, and writes
   `~/zg-measure/ladybird/build-receipt.json` (sha, compiler, options, the
   executable's sha1). A run records the receipt's sha and whether its
   executable is the one the receipt names (`ladybird.built_sha`,
