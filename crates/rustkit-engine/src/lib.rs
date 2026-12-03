@@ -1003,6 +1003,8 @@ mod navigation_release_tests;
 #[cfg(all(test, feature = "headless"))]
 mod script_budget_tests;
 #[cfg(all(test, feature = "headless"))]
+mod button_fit_content_tests;
+#[cfg(all(test, feature = "headless"))]
 mod button_line_height_tests;
 #[cfg(all(test, feature = "headless"))]
 mod button_width_tests;

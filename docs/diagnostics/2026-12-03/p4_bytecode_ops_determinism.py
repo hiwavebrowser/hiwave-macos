@@ -1,5 +1,5 @@
 """P4: run the 26 campaign cases twice with RUSTKIT_WORK_COUNTERS=1 and compare the counters.
-Usage: python p4_determinism.py <repo> <parity-capture binary> [extra args...]"""
+Usage: python p4_bytecode_ops_determinism.py <repo> <parity-capture binary> [extra args...]"""
 import json, os, subprocess, sys, tempfile
 repo, binary = sys.argv[1], sys.argv[2]
 extra = sys.argv[3:]
