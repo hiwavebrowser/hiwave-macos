@@ -524,7 +524,10 @@ window.canary = 'done';
         stopped[0].elapsed_ms >= 300,
         "the listener is stopped at the live stop (400 ms), not the budget or the 50 ms grace\n{log}"
     );
-    assert!(took < Duration::from_secs(20), "the load ended: {took:?}\n{log}");
+    // The load ended (it returned). Wall time only bounds a hang: run beside the other budget and
+    // live-turn tests on Windows, the same load took 25 to 38 s on e9019e02's code as well, waiting
+    // outside its scripts (rule 7: wall-clock bounds carry margin).
+    assert!(took < Duration::from_secs(120), "the load ended: {took:?}\n{log}");
 }
 
 /// Load budget fix B, R1 (#1612): the live stop is paid once per load. After

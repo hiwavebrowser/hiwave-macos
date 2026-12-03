@@ -3048,7 +3048,7 @@ row.forEach(function () { row.forEach(function () { spun++; }); });</script>\
         view.wry_load_url(&base).unwrap();
         // `loading` is set by the thread's first event; give it a moment.
         let _ = wake_while(&view, Duration::from_millis(300), |_| false);
-        let ended = wake_while(&view, Duration::from_secs(40), |v| !loading(v));
+        let ended = wake_while(&view, Duration::from_secs(60), |v| !loading(v));
         assert!(ended.is_some(), "the load never ended: {}", view_log(&view, mark));
         let log = view_log(&view, mark);
         (view, started.elapsed(), log)
@@ -3072,8 +3072,9 @@ row.forEach(function () { row.forEach(function () { spun++; }); });</script>\
     }
 
     /// [`budget_stops`] of the page's scripts only. Once a load script has
-    /// spent the budget, every lifecycle step after it (`event:*`, the
-    /// load's `timers`) runs with the 50 ms stop grace, and one the page
+    /// been stopped, every lifecycle step after it (`event:*`, the load's
+    /// `timers`) runs with the 50 ms stop grace (#1612: a load pays the 30 s
+    /// live stop once), and one the page
     /// thread is held in past that (heavy machine load: #1015, #1034) logs
     /// a stop of its own. That is a claim about the step, not the script
     /// (T44).
@@ -3085,35 +3086,37 @@ row.forEach(function () { row.forEach(function () { spun++; }); });</script>\
     }
 
     /// Stage 1 (watchdog): h19_spin.html's script, during the load, on the
-    /// content thread with the app's builder. Stopped at the 15 s load
-    /// budget, and the log names it and how long it ran.
+    /// content thread with the app's builder. A started load script is
+    /// stopped at the 30 s live stop, not at the 15 s load budget (load
+    /// budget fix B, Pete 2026-12-02, #1612), and the log names it and how
+    /// long it ran.
     #[test]
-    fn content_thread_a_load_script_that_never_ends_is_stopped_at_the_15_s_budget_and_logged() {
+    fn content_thread_a_load_script_that_never_ends_is_stopped_at_the_30_s_live_stop_and_logged() {
         let (_view, took, log) = load_spin(H19_PAGE);
         let stops = script_stops(&log);
         assert_eq!(stops.len(), 1, "{log}");
         assert_eq!(stops[0].0, "inline#1", "{log}");
-        assert!((15_000..16_000).contains(&stops[0].1), "stopped after {} ms", stops[0].1);
-        assert!(took < Duration::from_secs(25), "the load took {took:?}");
+        assert!((30_000..32_000).contains(&stops[0].1), "stopped after {} ms", stops[0].1);
+        assert!(took < Duration::from_secs(45), "the load took {took:?}");
     }
 
     /// Stage 1: pure JavaScript, no host call and no loop statement (so
     /// neither the deadline's host-call check nor the loop limit can end
-    /// it): the watchdog stops it at the 15 s budget.
+    /// it): the watchdog stops it at the 30 s live stop (#1612).
     #[test]
-    fn content_thread_a_pure_js_spin_with_no_host_call_is_stopped_at_the_15_s_budget() {
+    fn content_thread_a_pure_js_spin_with_no_host_call_is_stopped_at_the_30_s_live_stop() {
         let (view, took, log) = load_spin(PURE_CALLBACK_SPIN_PAGE);
         let stops = script_stops(&log);
         assert_eq!(stops.len(), 1, "{log}");
-        assert!((15_000..16_000).contains(&stops[0].1), "stopped after {} ms", stops[0].1);
-        assert!(took < Duration::from_secs(25), "the load took {took:?}");
+        assert!((30_000..32_000).contains(&stops[0].1), "stopped after {} ms", stops[0].1);
+        assert!(took < Duration::from_secs(45), "the load took {took:?}");
         // The page still runs script once the load is over.
         assert_eq!(read(&view, "String(typeof window.spun)"), r#"String("number")"#);
     }
 
     /// Stage 1: a bare `while (true) {}`. The 10M loop-iteration count that
     /// used to end it first is gone (JS1: the limit is now a 1G backstop), so
-    /// the load-script budget (about 15 s) ends it, and the log says so
+    /// the live stop (about 30 s, #1612) ends it, and the log says so
     /// (until H19 nothing in the log said why the load just took longer).
     #[test]
     fn content_thread_a_bare_while_true_in_a_load_script_is_stopped_and_the_log_says_why() {
@@ -3122,7 +3125,8 @@ row.forEach(function () { row.forEach(function () { spun++; }); });</script>\
 
     /// T44: the same bare loop, with a `load` listener that outlives the
     /// 50 ms stop grace (`rustkit_js::control::STOP_GRACE`) a lifecycle step
-    /// gets once the loop has spent the budget. The step's own stop line
+    /// gets once the loop has been stopped (a load pays the 30 s live stop
+    /// once, #1612). The step's own stop line
     /// (`source=event:load`) is the one a page thread held past 50 ms in
     /// that step writes under heavy machine load (#1015 at load ~20, #1034
     /// at 29): it is not a second line about the loop.
@@ -3148,7 +3152,7 @@ row.forEach(function () { row.forEach(function () { spun++; }); });</script>\
     fn assert_bare_spin_stopped_and_said(page: &'static str, source: &str) -> String {
         let mark = log_mark();
         let (view, took, _) = load_spin(page);
-        assert!(took < Duration::from_secs(25), "the load took {took:?}");
+        assert!(took < Duration::from_secs(45), "the load took {took:?}");
         let _ = wake_while(&view, Duration::from_secs(10), |v| !script_stops(&view_log(v, mark)).is_empty());
         let log = view_log(&view, mark);
         let why = script_stops(&log);
