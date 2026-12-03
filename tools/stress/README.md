@@ -234,6 +234,26 @@ wake on it), so headless load-to-script latencies (`scripts/diagnose.py`,
 `tools/parity_oracle/img_load_log.mjs`) can move by up to one 50 ms tick
 against earlier runs.
 
+## Profiling a run (P7)
+
+Where a suite's time goes, by function, crate and engine area, from a sampling profile of the
+headless engine (samply, `cargo install samply`; dev tooling, not shipped):
+
+```bash
+python3 scripts/profile_capture.py build      # release + line tables, in target/profiling
+python3 scripts/profile_capture.py stress --out /tmp/prof/jquery -- --suite speedometer --only TodoMVC-jQuery --iterations 3
+HIWAVE_STRESS_TURN_BUDGET_MS=3600000 \
+python3 scripts/profile_capture.py stress --out /tmp/prof/richards -- --suite jetstream --only richards
+```
+
+`run.py --profile OUT.json.gz` (what `stress` passes) starts the engine under the sampler, inside the
+loopback sandbox (macOS drops `DYLD_` variables at sandbox-exec, so the sampler must be inside it);
+the run stops the engine, not the sampler, so the profile is written and nothing is orphaned. The
+record carries `profile` (sampler, path, rate, whether it was saved) and `report.py` never counts a
+profiled run as a score. The reports (`report.txt`, `report.json`, `folded.txt`) and how time is
+split into areas are described in `scripts/profile_capture.py`'s header; `samply load
+OUT/profile.json.gz` opens the flame graph.
+
 ## Raising the live-turn watchdog (blocker hunts only)
 
 Since 2026-11-21 (Pete) a running live script is stopped at 30 s (`rustkit_engine::LIVE_SCRIPT_STOP_MS`,

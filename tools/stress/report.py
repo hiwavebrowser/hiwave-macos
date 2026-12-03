@@ -61,6 +61,9 @@ def load(dirs, partial, raised=False):
             # own, never beside or against default runs.
             if (r.get("live_turn_budget_ms") is not None) != raised:
                 continue
+            # A run under a sampler (run.py --profile) measured the sampler too: never a score.
+            if r.get("profile"):
+                continue
             r["_file"] = f.name
             # The Mac's load rule: a run that started at a 1-minute load of
             # SCORE_LOAD or more keeps its record but not its score.

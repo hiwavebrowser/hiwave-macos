@@ -43,6 +43,7 @@ import os
 import pathlib
 import platform
 import re
+import shlex
 import shutil
 import signal
 import socket
@@ -448,16 +449,26 @@ def host_info():
     return {"cpus": os.cpu_count(), "machine": u.machine, "os": (u.system + " " + u.version) if WINDOWS else u.release}
 
 
-def sandboxed(binary, work):
+def sandboxed(binary, work, prefix=()):
     """A launcher for `binary` under SANDBOX_PROFILE. It `exec`s, so the
     process the caller starts and stops is the engine itself. Off macOS there
-    is no sandbox-exec: the binary itself (see SANDBOXED)."""
-    if not SANDBOXED:
+    is no sandbox-exec: the binary itself (see SANDBOXED).
+
+    `prefix` (--profile): a command the engine runs under, inside the
+    sandbox (the sampler, `samply record ... --`). Inside, because macOS
+    drops DYLD_ variables when it starts sandbox-exec, so a sampler outside
+    could not reach the engine; then the process started is the sampler and
+    the engine is its child (ProfiledProc)."""
+    if not SANDBOXED and not prefix:
         return binary
-    profile = work / "loopback-only.sb"
-    profile.write_text(SANDBOX_PROFILE)
     launcher = work / ("sandboxed-" + pathlib.Path(binary).name)
-    launcher.write_text('#!/bin/sh\nexec %s -f "%s" "%s" "$@"\n' % (SANDBOX_EXEC, profile, binary))
+    head = ""
+    if SANDBOXED:
+        profile = work / "loopback-only.sb"
+        profile.write_text(SANDBOX_PROFILE)
+        head = '%s -f "%s" ' % (SANDBOX_EXEC, profile)
+    launcher.write_text('#!/bin/sh\nexec %s%s"%s" "$@"\n'
+                        % (head, "".join(shlex.quote(str(a)) + " " for a in prefix), binary))
     launcher.chmod(0o755)
     return launcher
 
@@ -700,6 +711,74 @@ class Proc:
         return self.proc.returncode
 
 
+def child_pids(pid, ps_text):
+    """The pids whose parent is `pid`, from `ps -axo pid=,ppid=` output."""
+    kids = []
+    for line in ps_text.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[0].isdigit() and parts[1] == str(pid):
+            kids.append(int(parts[0]))
+    return kids
+
+
+# How long a sampler may take, after its engine ended, to read symbols and write its profile.
+SAMPLER_SAVE_S = 300
+
+
+class ProfiledProc(Proc):
+    """An engine started under a sampler (--profile): the process started is the sampler and the
+    engine is its child. stop() ends the engine (its pid, found among the sampler's children), so the
+    sampler sees it exit and writes its profile, and only then the sampler if it is still there.
+    Stopping the sampler first would lose the profile and leave the engine running."""
+
+    def engine_pids(self):
+        try:
+            ps = subprocess.run(["ps", "-axo", "pid=,ppid="], capture_output=True, text=True, timeout=10).stdout
+        except (OSError, subprocess.SubprocessError):
+            return []
+        return child_pids(self.proc.pid, ps)
+
+    def stop(self):
+        if self.proc.poll() is None:
+            for pid in self.engine_pids():
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+            try:
+                self.proc.wait(timeout=SAMPLER_SAVE_S)
+            except subprocess.TimeoutExpired:
+                pass
+        return super().stop()
+
+
+def wait_for_engine_pid(handle, wait_s=10.0):
+    """The engine's pid under a sampler: the sampler's first child, once it has one (or None)."""
+    deadline = time.time() + wait_s
+    while time.time() < deadline and handle.alive():
+        pids = handle.engine_pids()
+        if pids:
+            return pids[0]
+        time.sleep(0.1)
+    return None
+
+
+def find_sampler(asked):
+    """The sampler to run (--sampler, else samply on PATH or in ~/.cargo/bin), or None."""
+    if asked:
+        return asked if pathlib.Path(asked).is_file() else shutil.which(asked)
+    found = shutil.which("samply")
+    cargo = pathlib.Path.home() / ".cargo" / "bin" / "samply"
+    return found or (str(cargo) if cargo.is_file() else None)
+
+
+def sampler_prefix(sampler, out, rate):
+    """samply's command line before the engine's: saved, not served, with its symbol sidecar
+    (`<out minus .gz>.syms.json`) so the profile reads without the binary (scripts/profile_capture.py)."""
+    return [str(sampler), "record", "--save-only", "--unstable-presymbolicate", "--rate", str(rate),
+            "-o", str(out), "--"]
+
+
 FILTER_LISTS = pathlib.Path(os.environ.get(
     "STRESS_FILTER_LISTS", pathlib.Path.home() / "Library" / "Application Support" / "hiwave" / "filter-lists"))
 
@@ -916,14 +995,16 @@ def keep_work(work, out, name, keep):
     return kept
 
 
-def start_headless(binary, url, work, limit_s, extra_env, turn_budget=None, frame_stages=False):
+def start_headless(binary, url, work, limit_s, extra_env, turn_budget=None, frame_stages=False, sampler=None):
+    """`sampler`: the command prefix the engine runs under (sampler_prefix), or None."""
     forced, dropped = engine_env(extra_env)
     env = dict(os.environ)
     for name in dropped:
         env.pop(name, None)
     env.update(forced)
-    argv = headless_argv(sandboxed(binary, work), url, work, limit_s, turn_budget, frame_stages, flight_on(env))
-    return Proc(argv, work / "app.log", env=env, cwd=str(work))
+    launcher = sandboxed(binary, work, prefix=sampler or ())
+    argv = headless_argv(launcher, url, work, limit_s, turn_budget, frame_stages, flight_on(env))
+    return (ProfiledProc if sampler else Proc)(argv, work / "app.log", env=env, cwd=str(work))
 
 
 # Chrome's own trace for the per-frame stage split (--frame-stages): startup tracing, so nothing
@@ -1183,6 +1264,10 @@ def main():
     ap.add_argument("--until-exit", action="store_true",
                     help="hiwave-headless: never stop the engine early, so its event log (requests, script errors) is written")
     ap.add_argument("--keep", action="store_true", help="keep the work directory (profile, logs)")
+    ap.add_argument("--profile", help="hiwave-headless: run the engine under a sampler (samply) and write its "
+                    "profile here (.json.gz, with a .syms.json beside it); the run is never a score")
+    ap.add_argument("--sampler", help="the sampler executable for --profile (default: samply on PATH or ~/.cargo/bin)")
+    ap.add_argument("--profile-rate", type=int, default=1000, help="--profile: samples per second (default 1000)")
     args = ap.parse_args()
 
     if args.complexity is not None and not (args.suite == "motionmark" and args.only):
@@ -1192,6 +1277,14 @@ def main():
     if args.frame_stages and args.engine == "hiwave":
         sys.exit("--frame-stages: the app has no per-turn stage line yet; use hiwave-headless (the real window's "
                  "present cost is the real-window pass's to measure)")
+    sampler = None
+    if args.profile:
+        if args.engine != "hiwave-headless":
+            sys.exit("--profile is for --engine hiwave-headless only (the app and Chrome are not run under a sampler)")
+        sampler = find_sampler(args.sampler)
+        if sampler is None:
+            sys.exit("--profile: no sampler found (cargo install samply, or --sampler PATH)")
+        pathlib.Path(args.profile).resolve().parent.mkdir(parents=True, exist_ok=True)
     asked = dict(kv.split("=", 1) for kv in args.env)
     if TURN_BUDGET_ENV in asked:
         # Through --env it would reach the app unrecorded: no flag, no raised-budget line, no clamp.
@@ -1297,8 +1390,16 @@ def main():
                         sys.exit(2)
                     record.t0 = record.last = started = time.time()
                 elif args.engine == "hiwave-headless":
-                    handle = start_headless(binary, url, work, limit, extra_env, turn_budget, args.frame_stages)
+                    prefix = sampler_prefix(sampler, pathlib.Path(args.profile).resolve(), args.profile_rate) \
+                        if sampler else None
+                    handle = start_headless(binary, url, work, limit, extra_env, turn_budget, args.frame_stages,
+                                            prefix)
                     watch.add(handle.proc.pid)
+                    if sampler:
+                        # The sockets are the engine's, a child of the sampler.
+                        engine_pid = wait_for_engine_pid(handle)
+                        if engine_pid is not None:
+                            watch.add(engine_pid)
                 else:
                     trace = (work / "trace.json", trace_seconds) if args.frame_stages else None
                     handle = start_chrome(binary, url, work, args.headed, sink, trace)
@@ -1413,6 +1514,10 @@ def main():
         "engine_flags": flags,
         # Set only when the run raised the live-turn watchdog (HIWAVE_STRESS_TURN_BUDGET_MS).
         "live_turn_budget_ms": turn_budget,
+        # Set only for a run under a sampler (--profile); report.py never counts it as a score.
+        "profile": ({"sampler": str(sampler), "path": str(pathlib.Path(args.profile).resolve()),
+                     "rate_hz": args.profile_rate, "saved": pathlib.Path(args.profile).resolve().is_file()}
+                    if sampler else None),
         "offline_checks": (["sink_proxy"] if sink is not None else
                            (["loopback-only sandbox"] if SANDBOXED else [])
                            + [
