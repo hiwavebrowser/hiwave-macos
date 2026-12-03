@@ -82,3 +82,27 @@ fn a_getter_that_changes_the_receiver_is_not_cached_past_its_change() {
     );
     assert_eq!(got, "1,true,none,p,x");
 }
+
+/// The delta R1 on #1615's two cases: a getter three levels up that defines the name on an object
+/// BELOW the holder but above the receiver (Mid.prototype), and a holder whose getter replaces its
+/// own property with a data property whose value is a function (a stale getter slot
+/// would call it). Each read must answer what [[Get]] answers after the change.
+#[test]
+fn a_getter_that_changes_the_chain_below_or_at_the_holder_is_seen() {
+    let mut rt = JsRuntime::new().unwrap();
+    let got = s(
+        &mut rt,
+        "var runs = 0;\
+         class Top { get k() { runs++; Object.defineProperty(Mid.prototype, 'k', { value: 'mid', configurable: true }); return 'top' } }\
+         class Mid extends Top {} class Low extends Mid {} class Leaf extends Low {}\
+         var read = function (o) { return o.k };\
+         var o = new Leaf(); var a = read(o); var b = read(o); var c = read(new Leaf());\
+         var self = 0;\
+         class H { get h() { self++; Object.defineProperty(H.prototype, 'h', { value: function () { return 'called' }, configurable: true }); return 'getter' } }\
+         class H2 extends H {} class H3 extends H2 {}\
+         var rh = function (o) { return o.h };\
+         var p = new H3(); var d = rh(p); var e = typeof rh(p); var f = typeof rh(new H3());\
+         [runs, a, b, c, self, d, e, f].join(',')",
+    );
+    assert_eq!(got, "1,top,mid,mid,1,getter,function,function");
+}
