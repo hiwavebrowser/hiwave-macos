@@ -3226,6 +3226,12 @@ pub fn js_work_units() -> u64 {
     rustkit_js::work_units()
 }
 
+/// P4 work counters: bytecode ops run on the calling thread so far (wrapping; take the difference
+/// of two readings), with `RUSTKIT_WORK_COUNTERS=1` in the environment; `None` with it off.
+pub fn js_bytecode_ops() -> Option<u64> {
+    rustkit_js::bytecode_ops()
+}
+
 /// CAPTURE-SCRIPT-BUDGET: the load budget just installed is charged in units of JavaScript work, as
 /// `config` asks (`EngineConfig::script_budget_unit_ns`); without it, or with the watchdog on, it
 /// stays wall-clock time.
