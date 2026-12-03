@@ -31,5 +31,18 @@
       "build": "none",
       "runner": "index.html?report=true (starts itself 4 s after load, POSTs its results JSON to /report on the serving origin)"
     }
+  },
+  "comparators": {
+    "_comment": "Pinned comparator browsers for the stress category. Comparators only: built or fetched outside this repository, never vendored, linked or redistributed, so no THIRD_PARTY_NOTICES entry. Their numbers stay internal until Pete says to publish.",
+    "ladybird": {
+      "repo": "https://github.com/LadybirdBrowser/ladybird.git",
+      "ref": "master",
+      "sha": "f50dd44debbdeee03e6cb808d947cd576caf8af3",
+      "commit_date": "2026-12-03T14:40:17+01:00",
+      "version": "Ladybird master @ f50dd44d (no release tag)",
+      "licence": "BSD 2-Clause (LICENSE in the repo; its vcpkg dependencies carry their own, LGPL among them). Comparator only: built by tools/stress/ladybird_build.sh outside this tree (default ~/zg-measure/ladybird), never vendored or redistributed.",
+      "build": "tools/stress/ladybird_build.sh: Meta/ladybird.py build (preset Release, dependencies by vcpkg), then reconfigured with LADYBIRD_ENABLE_UPDATE_CHECK=OFF (no update check, no Sparkle) so the browser asks nothing of the network on its own",
+      "binary": "<src>/Build/release/bin/Ladybird.app (run.py --engine ladybird --binary takes the .app or Contents/MacOS/Ladybird)"
+    }
   }
 }
