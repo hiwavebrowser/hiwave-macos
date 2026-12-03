@@ -1630,6 +1630,7 @@ def main():
         run = dict({"summary": c2_summary}, **run)
         run["census2x"] = c2_detail
         run["census2x_launches"] = census.launches
+        run["census2x_abandoned"] = census.abandoned
     if status not in ("ok",):
         run["log_tail"] = tail
     if sink is not None:

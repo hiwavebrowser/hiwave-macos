@@ -34,7 +34,7 @@ import tempfile
 HERE = pathlib.Path(__file__).resolve().parent
 PAGES_SRC = HERE.parent.parent / "tests" / "stress" / "census2x"
 ITERATIONS = {"quick": 3, "full": 10, "counters": 1}
-STATUSES = ("ok", "BREAK", "ERROR", "SKIP", "HANG", "CRASH", "CLOCK SUSPECT")
+STATUSES = ("ok", "BREAK", "ERROR", "SKIP", "HANG", "CRASH", "CLOCK SUSPECT", "NOT RUN")
 NOISY_SPREAD = 0.10        # warm spread (max - min) / median above this: NOISY
 SUPERLINEAR = 2.2          # 2x warm / 1x warm above this: SUPERLINEAR
 # The clock check, per timed span: the page's own duration (performance.now()) against this
@@ -112,7 +112,8 @@ def plan(manifest, mode, only=None):
 # RUNS_PER_LAUNCH runs: a page file's iterations, split when there are more. Launch-first runs are
 # marked, and warm times leave them out.
 RUNS_PER_LAUNCH = 3
-MAX_LOST_LAUNCHES = 8   # launches lost to a HANG or CRASH before the run gives up
+MAX_LOST_LAUNCHES = 24  # launches lost to a HANG or CRASH before the run gives up
+LOST_PER_FILE = 2       # launches one page file may lose before its other runs are left out (NOT RUN)
 
 
 class Launches:
@@ -131,6 +132,7 @@ class Launches:
                 self.queue.append({"a": a, "b": min(a + per, first + iterations)})
         self.current = self.queue.pop(0)
         self.launches, self.lost_launches, self.lost, self.first_in_launch = 0, 0, {}, {self.current["a"]}
+        self.lost_by_file, self.abandoned = {}, {}
         self.complete = False
         self.retry_seq = {}
 
@@ -166,6 +168,13 @@ class Launches:
                 self.lost_launches += 1
                 if "retry_of" not in self.current and stuck + 1 < self.current["b"]:
                     self.queue.insert(0, {"a": stuck + 1, "b": self.current["b"]})
+                f = self.file_of(self.current)
+                self.lost_by_file[f] = self.lost_by_file.get(f, 0) + 1
+                if self.lost_by_file[f] >= LOST_PER_FILE:
+                    # One page that keeps hanging must not cost the others their runs.
+                    left = [q for q in self.queue if self.file_of(q) == f]
+                    self.queue = [q for q in self.queue if self.file_of(q) != f]
+                    self.abandoned[self.files[f]] = "%d launches lost; %d launch(es) left out" % (self.lost_by_file[f], len(left))
         self.queue_retry(runs)
         self.launches += 1
         if not self.queue:
@@ -177,6 +186,9 @@ class Launches:
         if "a" in self.current:
             self.first_in_launch.add(self.current["a"])
         return True
+
+    def file_of(self, c):
+        return (c["retry_of"] if "retry_of" in c else c["a"]) // self.iterations
 
     def queue_retry(self, runs):
         """A script-mode page whose first iteration did not pass: run it again at half the size (the
@@ -377,7 +389,9 @@ def summarise_page(entry):
     first_break = None
     for r in its:
         if r is None:
-            status, first_break = "CRASH", {"kind": "CRASH", "phase": None, "detail": "no record (not run)"}
+            # A run with no record and no loss recorded never started: its launch was left out (a page
+            # file that lost LOST_PER_FILE launches, or the run gave up).
+            status, first_break = "NOT RUN", {"kind": "NOT RUN", "phase": None, "detail": "no record (not run)"}
             break
         if r.get("status") != "ok":
             status = r.get("status") if r.get("status") in STATUSES else "ERROR"

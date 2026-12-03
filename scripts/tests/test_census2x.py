@@ -327,6 +327,16 @@ class LaunchPlan(unittest.TestCase):
         self.assertEqual(L.current["n"], 387)
         self.assertFalse(L.after("ok", progress + self.rec_posts(L.current["run"], "ok", n=387)))
 
+    def test_a_page_that_keeps_hanging_is_left_and_the_next_page_runs(self):
+        L = self.c2x.Launches(["a-load-1x", "b-load-1x"], 3, "quick")
+        self.assertTrue(L.after("hung", self.rec_posts(0, edge_only=True)))       # run 0 lost; 1-2 next
+        self.assertEqual((L.current["a"], L.current["b"]), (1, 3))
+        self.assertTrue(L.after("hung", self.rec_posts(1, edge_only=True)))       # second loss: a is left
+        self.assertEqual((L.current["a"], L.current["b"]), (3, 6))
+        self.assertIn("a-load-1x", L.abandoned)
+        self.assertFalse(L.after("ok", sum((self.rec_posts(r) for r in (3, 4, 5)), [])))
+        self.assertTrue(L.complete)
+
     def test_load_pages_are_not_retried(self):
         L = self.c2x.Launches(["s-load-2x"], 3, "quick")
         progress = self.rec_posts(0, status="BREAK") + self.rec_posts(1, "BREAK") + self.rec_posts(2, "BREAK")
