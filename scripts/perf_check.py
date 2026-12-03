@@ -252,11 +252,16 @@ def main():
     parser.add_argument("--baseline", default=str(DEFAULT_BASELINE_FILE),
                         help="Baseline file for regression detection")
     parser.add_argument("--update-baseline", action="store_true",
-                        help="Update baseline with current values")
+                        help="disabled: this script is history (see the docstring)")
     parser.add_argument("--json", action="store_true",
                         help="Output JSON instead of formatted text")
     
     args = parser.parse_args()
+    if args.update_baseline:
+        # History (see the docstring): a rewritten baseline would look current and is not a measure of anything.
+        print("perf_check.py is history: --update-baseline is disabled so perf_baseline.json cannot pass for a "
+              "current baseline. Speed is judged by tools/stress.", file=sys.stderr)
+        return 2
     
     results = run_checks(
         Path(args.perf_dir),
