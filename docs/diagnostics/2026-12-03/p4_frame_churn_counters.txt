@@ -1,0 +1,30 @@
+P4 counter gate input: frame churn (tools/work_counters/frame_churn/), the counters, run twice
+
+commit:   parity-capture at 3dc761b47 (perf/work-counters-engine, #1621 with gc_final_live_bytes);
+          the page and runner as in this branch
+machine:  the MacBook seat: Darwin (macOS 27.2.1), arm64, Mac14,6 (Apple M2 Max), rustc 1.91.0;
+          not the Mac Studio
+build:    cargo build --profile parity -p parity-capture
+command:  python3 tools/work_counters/frame_churn.py --capture <worktree>/target/parity/parity-capture --runs 2
+          (loopback 127.0.0.1 only, HIWAVE_NESTED_CONTEXTS=1, RUSTKIT_WORK_COUNTERS=1,
+          --deterministic-clock, 800x600, one process per run)
+load:     the Mac was shared with other seats' builds; counters are not timing
+
+churn.html (ten same-origin frames loaded and removed; nothing kept):
+SAME frame-churn ['ok', 'ok']
+{"input": "frame-churn", "bytecode_ops": 5092657, "gc_allocations": 499019, "gc_allocated_bytes": 50026888, "gc_collections": 1, "gc_survivor_bytes": 963736, "gc_peak_survivor_bytes": 963736, "gc_final_live_bytes": 2559192, "style_recalcs": 33, "elements_restyled": 86, "layout_passes": 33, "boxes_laid_out": 96, "display_lists": 33, "display_items": 83}
+
+Sensitivity check (not part of the input set; a temporary copy, deleted after the run): the same
+page keeping each removed frame's window (`kept.push(f.contentWindow)` before `f.remove()`):
+SAME frame-churn ['ok', 'ok']
+{"input": "frame-churn", "bytecode_ops": 5093270, "gc_allocations": 499027, "gc_allocated_bytes": 50027104, "gc_collections": 1, "gc_survivor_bytes": 963736, "gc_peak_survivor_bytes": 963736, "gc_final_live_bytes": 44636624, "style_recalcs": 33, "elements_restyled": 86, "layout_passes": 33, "boxes_laid_out": 96, "display_lists": 33, "display_items": 83}
+
+Reading:
+- Every counter is the same on both runs of each page.
+- Ten kept realms: gc_final_live_bytes 2,559,192 -> 44,636,624 (+42.1 MB, ~4.2 MB per frame and
+  its 20,000 objects). gc_survivor_bytes and gc_peak_survivor_bytes do not move (963,736 both):
+  the only collection ran early in the load, before any frame was removed (the 64 MiB threshold
+  floor). Without the final collection the counters could not see this leak; with it, a #1532-
+  or #1558-class realm leak on this input is a ~17x move.
+- The campaign pages leave 2.40-2.46 MB alive (p4_work_counters_determinism.txt), so with nothing
+  kept the ten frames leave ~0.1-0.16 MB more than a page without frames.
