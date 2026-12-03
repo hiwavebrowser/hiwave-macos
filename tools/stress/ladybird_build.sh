@@ -7,13 +7,26 @@
 # ~/zg-measure/ladybird/src). Nothing of Ladybird is vendored, linked or redistributed by HiWave, so there is
 # no THIRD_PARTY_NOTICES entry. macOS only (the stress category's comparator machine is aftermath).
 #
+# It leaves the machine's own toolchain as it was (aftermath also runs the gate's builds):
+#   - Disk: logged before and after; it does not start with less than MIN_FREE_GB (default 210) free, so the
+#     machine stays above 150 GB with the build's ~40-60 GB on disk.
+#   - Homebrew: only formulae that are missing are installed (HOMEBREW_NO_AUTO_UPDATE, NO_INSTALL_UPGRADE,
+#     NO_INSTALLED_DEPENDENTS_CHECK), after a dry run; if the dry run would upgrade anything already installed
+#     it stops (exit 5) and names it. Every formula the install added is then unlinked, so nothing new appears
+#     in $(brew --prefix)/bin for other builds (a cmake or pkg-config on the gate's PATH could change how a
+#     -sys crate builds); this script puts their opt/<formula>/bin on its own PATH instead.
+#   - Rust: the pin's toolchain is installed beside the others and selected for this build only
+#     (RUSTUP_TOOLCHAIN); never `rustup default` or `override`. The default is logged before and after and the
+#     script fails if it moved.
+#
 # What it does:
 #   1. Checks the build tools Ladybird's BuildInstructionsLadybird.md lists for macOS (Homebrew: autoconf
 #      autoconf-archive automake ccache cmake libtool make nasm ninja pkg-config). With --install-deps it
-#      `brew install`s the missing ones and says which; without it, it stops and names them (exit 3).
+#      installs the missing ones as above and says which; without it, it stops and names them (exit 3).
 #   2. Fetches exactly the pinned commit (a shallow fetch; the history is not needed) and refuses a checkout
 #      that is dirty or off the pin.
-#   3. Installs the Rust toolchain the pin's rust-toolchain.toml names (rustup, minimal profile).
+#   3. Installs the Rust toolchain the pin's rust-toolchain.toml names (rustup, minimal profile), for this
+#      build only.
 #   4. Meta/ladybird.py build with the Release preset (vcpkg builds the dependencies: Qt, Skia, ANGLE, ffmpeg,
 #      ICU, curl and the rest), then reconfigures with LADYBIRD_ENABLE_UPDATE_CHECK=OFF and rebuilds, so the
 #      browser has no update check and no Sparkle: it asks nothing of the network by itself.
@@ -39,6 +52,11 @@ done
 [ "$(uname -s)" = Darwin ] || { echo "macOS only" >&2; exit 2; }
 
 src=${LADYBIRD_SRC:-$HOME/zg-measure/ladybird/src}
+min_free=${MIN_FREE_GB:-210}
+free_gb() { df -g "$1" | awk 'NR==2 {print $4}'; }
+mkdir -p "$(dirname "$src")"
+echo "disk before: $(free_gb "$(dirname "$src")") GB free"
+[ "$(free_gb "$(dirname "$src")")" -ge "$min_free" ] || { echo "less than $min_free GB free: not building" >&2; exit 4; }
 read -r repo sha < <(python3 -c '
 import json, sys
 p = json.load(open(sys.argv[1]))["comparators"]["ladybird"]
@@ -46,21 +64,45 @@ print(p["repo"], p["sha"])' "$here/pins.json")
 echo "ladybird pin $sha from $repo into $src"
 
 # 1. build tools
-need="autoconf autoconf-archive automake ccache cmake libtool make nasm ninja pkg-config"
+need="autoconf autoconf-archive automake ccache cmake libtool make nasm ninja pkgconf"
 command -v brew >/dev/null || { echo "no Homebrew: the build tools come from it" >&2; exit 3; }
+export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_UPGRADE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
+export HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_ENV_HINTS=1
 missing=""
 for p in $need; do brew list --versions "$p" >/dev/null 2>&1 || missing="$missing $p"; done
 if [ -n "$missing" ]; then
   if [ $install_deps = 1 ]; then
+    plan=$(brew install --dry-run $missing 2>&1) || { echo "$plan" >&2; echo "brew install --dry-run failed" >&2; exit 5; }
+    echo "$plan" | grep -E '^==> Would (install|upgrade)|^[a-z0-9@+._-]+ +[0-9]' || true
+    if echo "$plan" | grep -qi 'upgrad'; then
+      echo "STOP: installing$missing would upgrade a formula already on this machine:" >&2
+      echo "$plan" | grep -i -A20 'upgrad' >&2
+      exit 5
+    fi
+    before=$(brew list --formula -1 | sort)
     echo "brew install:$missing"
-    HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install $missing
+    brew install $missing
+    added=$(comm -13 <(echo "$before") <(brew list --formula -1 | sort))
+    echo "added formulae: $(echo $added)"
+    # Nothing new in $(brew --prefix)/bin, lib or share for anyone else: this build uses their opt/ paths.
+    for f in $added; do brew unlink "$f" >/dev/null 2>&1 || true; done
+    echo "$added" > "$(dirname "$src")/brew-added.txt"
   else
-    echo "missing build tools:$missing (brew install$missing, or run with --install-deps)" >&2
+    echo "missing build tools:$missing (or run with --install-deps)" >&2
     exit 3
   fi
 fi
-export PATH="$(brew --prefix)/bin:$PATH"
-for t in cmake ninja nasm pkg-config; do command -v "$t" >/dev/null || { echo "no $t on PATH after the install" >&2; exit 3; }; done
+opt=$(brew --prefix)/opt
+for f in $need m4; do [ -d "$opt/$f/bin" ] && PATH="$opt/$f/bin:$PATH"; done
+export PATH
+aclocal_path=""
+for f in autoconf-archive libtool pkgconf automake autoconf; do
+  [ -d "$opt/$f/share/aclocal" ] && aclocal_path="${aclocal_path:+$aclocal_path:}$opt/$f/share/aclocal"
+done
+export ACLOCAL_PATH="$aclocal_path${ACLOCAL_PATH:+:$ACLOCAL_PATH}"
+for t in cmake ninja nasm pkg-config autoconf automake glibtoolize; do
+  command -v "$t" >/dev/null || { echo "no $t on this build's PATH" >&2; exit 3; }
+done
 
 # 2. the pinned commit
 mkdir -p "$src"
@@ -80,11 +122,17 @@ if [ -n "$(git -C "$src" status --porcelain)" ]; then
   echo "DIRTY: $src differs from $sha:" >&2; git -C "$src" status --porcelain | head -10 >&2; exit 1
 fi
 
-# 3. Rust (the pin builds some crates with cargo)
+# 3. Rust (the pin builds some crates with cargo), for this build only
 channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$src/rust-toolchain.toml" 2>/dev/null || true)
 if [ -n "$channel" ]; then
   command -v rustup >/dev/null || { echo "rust-toolchain.toml wants $channel but there is no rustup" >&2; exit 3; }
-  rustup toolchain install "$channel" --profile minimal
+  default_before=$(rustup default 2>&1)
+  echo "rustup default before: $default_before"
+  rustup toolchain install "$channel" --profile minimal --no-self-update
+  export RUSTUP_TOOLCHAIN="$channel"
+  default_after=$(env -u RUSTUP_TOOLCHAIN rustup default 2>&1)
+  echo "rustup default after:  $default_after"
+  [ "$default_before" = "$default_after" ] || { echo "STOP: the rustup default moved" >&2; exit 5; }
 fi
 
 # 4. build, then again with the update check off
@@ -117,5 +165,7 @@ print(json.dumps({
     "built": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
 }, indent=1))
 PY
+echo "disk after: $(free_gb "$src") GB free"
+[ -z "${default_before:-}" ] || echo "rustup default at the end: $(env -u RUSTUP_TOOLCHAIN rustup default 2>&1) (was $default_before)"
 echo "ok  ladybird $sha  $exe"
 cat "$(dirname "$src")/build-receipt.json"
