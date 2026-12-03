@@ -1178,7 +1178,7 @@ def headless_events(path):
 
 # ── census2x (census2x.py has the pages' side) ─────────────────────────────
 
-CENSUS2X_MAX_LAUNCHES = 8
+CENSUS2X_MAX_LAUNCHES = 8  # launches lost to a HANG or CRASH before the run gives up
 
 
 def census2x_relaunch(args, census, record, status):
@@ -1205,15 +1205,16 @@ def census2x_relaunch(args, census, record, status):
     census["lost"][stuck] = {
         "kind": kind, "phase": phase, "launch": census["launches"],
         "detail": ("%s in %s (the last progress post)" % (kind, phase)) if phase else
-                  ("%s before the page's first post (load mode: during parse or load)" % kind)}
+                  ("%s before the page's first post (while it loaded: parse, load, or the frame never started it)" % kind)}
     print("census2x: run %d %s%s; going on from the next run" % (stuck, kind, " in " + phase if phase else ""),
           file=sys.stderr)
     nxt = (stuck - 100000) // 100 + 1 if stuck >= 100000 else stuck + 1  # a retry: index.html's numbering
     census["launches"] += 1
+    census["lost_launches"] = census.get("lost_launches", 0) + 1
     if nxt >= total:
         census["complete"] = True
         return False
-    if census["launches"] >= CENSUS2X_MAX_LAUNCHES:
+    if census["lost_launches"] >= CENSUS2X_MAX_LAUNCHES:
         return False
     args.c2x_from = nxt
     return True
@@ -1509,10 +1510,16 @@ def main():
                     if args.frame_stages and args.engine == "chrome" and handle is not None and handle.alive():
                         # The trace is written when its duration ends, after the result.
                         await_file(work / "trace.json", started + trace_seconds + 60)
-                    if census is None or status not in ("hung", "exited"):
+                    if census is None or status not in ("hung", "exited", "ok"):
                         break
-                    # census2x: a page hung or took the engine down. Name it, then go on from the next run.
-                    if not census2x_relaunch(args, census, record, status):
+                    if status == "ok":
+                        # census2x's counter pass: one launch per page, the next one if any is left.
+                        if args.c2x_mode != "counters" or args.c2x_from + 1 >= len(args.c2x_files):
+                            break
+                        args.c2x_from += 1
+                        census["launches"] += 1
+                    elif not census2x_relaunch(args, census, record, status):
+                        # census2x: a page hung or took the engine down. It is named; go on from the next run.
                         break
                     watch_peers = (watch_peers or []) + (watch.close() if watch is not None else [])
                     watch = None

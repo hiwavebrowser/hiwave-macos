@@ -25,7 +25,7 @@
  * Other browsers have no hook, and nothing changes for them.
  *
  * Query: ?n=<count> or ?scale=<x> (script mode: generate that size instead), ?only=<phase,...>,
- * ?pause=<phase> (stop before it; continue from the panel or with C2X.resume()). ?run= ?it= ?retry_of= ?back= are the
+ * ?pause=<phase> (stop before it; continue from the panel or with C2X.resume()). ?run= ?it= ?retry_of= ?solo= are the
  * runner's.
  *
  * Old-style script on purpose, like tools/stress/reporter.js: it has to run in an engine that fails
@@ -63,6 +63,7 @@
     function send(obj) {
         if (q.run === undefined) return false;
         obj.pt = now();
+        obj.dt = Date.now();
         obj.run = +q.run;
         var body;
         try { body = JSON.stringify(obj); } catch (e) { body = JSON.stringify({ event: obj.event, unserializable: String(e) }); }
@@ -405,9 +406,10 @@
             return;
         }
         send({ event: 'c2x-phase', phase: name, state: 'start' });
-        pmark('c2x:' + name + ':start');
         current = p;
         function start() {
+            // mark, snapshot, clock: the measure covers the timed span (a frame phase's rAF wait is outside).
+            pmark('c2x:' + name + ':start');
             var c0 = snapshot();
             var t0 = now();
             try {
@@ -442,7 +444,7 @@
             var bad = null;
             for (var k = 0; k < p.checks.length; k++) if (!p.checks[k].ok) { bad = p.checks[k]; break; }
             if (bad) stop('BREAK', p, bad.what + ': expected ' + bad.want + ', got ' + bad.got);
-            else { p.ms = spans[i][2] - spans[i][1]; p.status = 'ok'; }
+            else { p.ms = spans[i][2] - spans[i][1]; p.status = 'ok'; pmeasure(p.name); }
             send({ event: 'c2x-phase', phase: p.name, state: 'end', status: p.status, ms: p.ms });
             if (p.status !== 'ok') return false;
         }
@@ -492,8 +494,20 @@
                 window.parent.c2xDone({ page: rec.page, mode: rec.mode, n: rec.n, status: rec.status, total_ms: rec.total_ms,
                                         run: rec.run, it: rec.it });
         } catch (e) { /* not under the runner */ }
-        // The runner's top-level pass (nav=top): back to it for the next run.
-        if (q.back && /^index\.html\?/.test(q.back)) setTimeout(function () { location.replace(q.back); }, 0);
+        // Opened alone (?solo=1, HiWave's counter pass: one launch per page): the run's end is the result.
+        if (q.solo === '1') {
+            try {
+                var x = new XMLHttpRequest();
+                x.open('POST', '/__stress/result', false);
+                x.send(JSON.stringify({ suite: 'census2x', done: true, solo: true, run: rec.run }));
+            } catch (e) {
+                try {
+                    var g = new XMLHttpRequest();
+                    g.open('GET', '/__stress/result?json=' + encodeURIComponent(JSON.stringify({ suite: 'census2x', done: true, solo: true })), false);
+                    g.send(null);
+                } catch (e2) { /* the stall ends it */ }
+            }
+        }
     }
 
     window.addEventListener('error', function (ev) {
@@ -612,6 +626,7 @@
 
     function config(c) {
         marks.start = now();
+        pmark('c2x:parse:start');
         cfg = c;
         var n = c.n, custom = false;
         if (c.mode === 'script' && (q.n || q.scale)) {
@@ -634,15 +649,21 @@
         document.addEventListener('DOMContentLoaded', function () { marks.dcl = now(); });
         window.addEventListener('load', function () {
             marks.load = now();
+            pmark('c2x:to-load:end');
+            pmark('c2x:first-frame:start');
             if (c.mode === 'load' && typeof requestAnimationFrame === 'function' && typeof MessageChannel === 'function') {
-                frame(function () { marks['first-frame'] = now(); setTimeout(begin, 0); });
+                frame(function () { marks['first-frame'] = now(); pmark('c2x:first-frame:end'); setTimeout(begin, 0); });
             } else {
                 setTimeout(begin, 0);
             }
         });
     }
 
-    function mark(name) { marks[name] = now(); }
+    // Load mode's inline mark at the end of the content (C2X.mark("parsed")).
+    function mark(name) {
+        marks[name] = now();
+        if (name === 'parsed') { pmark('c2x:parse:end'); pmark('c2x:to-load:start'); }
+    }
 
     window.C2X = {
         config: config,

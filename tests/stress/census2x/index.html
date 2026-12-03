@@ -5,12 +5,11 @@
 <script>
 /* The Census2x runner (docs/design/CENSUS2X_BENCH.md), served by tools/stress/run.py.
  *
- *   index.html?plan=<file>,<file>,...&it=<iterations>[&from=<run>][&nav=frame|top][&retry=1]
+ *   index.html?plan=<file>,<file>,...&it=<iterations>[&from=<run>][&retry=1]
  *
- * Run k is file floor(k / it), iteration k % it. nav=frame (the timing passes) loads each run in a
- * fresh 1280x800 iframe and waits for the page's parent.c2xDone(); nav=top (HiWave's counter pass,
- * whose hook is on the top-level window only) navigates to each page, which comes back here with
- * from=k+1. With retry=1, a script-mode run that does not pass is run again at half the size until
+ * Run k is file floor(k / it), iteration k % it, each in a fresh 1280x800 iframe; the runner waits
+ * for the page's parent.c2xDone(). (HiWave's counter pass opens each page top-level instead, one
+ * engine launch per page, with ?solo=1: run.py does that, not this runner.) With retry=1, a script-mode run that does not pass is run again at half the size until
  * one passes or the size reaches 1 (`retry_of` in its record names the run it retries). After the
  * last run the runner posts /__stress/result, and run.py builds the result from the pages' records.
  * Old-style script, like bench.js.
@@ -25,7 +24,6 @@
     var plan = (q.plan || '').split(',').filter(function (s) { return s; });
     var it = Math.max(1, parseInt(q.it || '1', 10));
     var total = plan.length * it;
-    var nav = q.nav === 'top' ? 'top' : 'frame';
     var retrySeq = 0;
 
     function post(kind, obj) {
@@ -49,7 +47,7 @@
     }
 
     function finish() {
-        post('result', { suite: 'census2x', done: true, runs: total, nav: nav });
+        post('result', { suite: 'census2x', done: true, runs: total });
         try {
             var g = new XMLHttpRequest();
             g.open('GET', '/__stress/done?score=done', true);
@@ -102,17 +100,10 @@
         document.body.appendChild(f);
     }
 
-    function runTop(k) {
-        if (k >= total) { finish(); return; }
-        var file = plan[Math.floor(k / it)], iter = k % it;
-        var back = 'index.html?plan=' + encodeURIComponent(q.plan) + '&it=' + it + '&nav=top&from=' + (k + 1);
-        location.replace(src(file, k, iter, '&back=' + encodeURIComponent(back)));
-    }
-
     window.addEventListener('load', function () {
         var from = Math.max(0, parseInt(q.from || '0', 10));
         if (!plan.length) { status('census2x: no plan'); return; }
-        if (nav === 'top') runTop(from); else runFrame(from);
+        runFrame(from);
     });
 })();
 </script></head>

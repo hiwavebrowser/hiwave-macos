@@ -103,12 +103,13 @@ def plan(manifest, mode, only=None):
 
 
 def runner_query(files, iterations, mode, start=0):
-    q = "?plan=%s&it=%d&from=%d" % (",".join(files), iterations, start)
+    """The URL path an engine launch opens. Timing passes: the runner (index.html), every run in an
+    iframe. The counter pass: one page top-level (HiWave's hook is on the top-level window only, and
+    a page cannot be reached from the runner by script navigation in every engine), one launch each;
+    the page posts the result itself (?solo=1)."""
     if mode == "counters":
-        q += "&nav=top"
-    else:
-        q += "&retry=1"
-    return "/index.html" + q
+        return "/%s.html?run=%d&it=0&solo=1" % (files[start // iterations], start)
+    return "/index.html?plan=%s&it=%d&from=%d&retry=1" % (",".join(files), iterations, start)
 
 
 # ── turning the pages' posts into runs ─────────────────────────────────────
@@ -130,14 +131,17 @@ def runs_from_progress(progress):
 
 
 def clock_check(events):
-    """(page ms, harness ms, suspect) over the span from a run's first post to its record."""
+    """(page ms, harness ms, suspect, page Date.now() ms) over the span from a run's first post to its
+    record. The page's performance.now() is checked against this server's arrival clock; Date.now()
+    in the page is kept beside it (a third clock, free of the posts' transport)."""
     posts = [e for e in events if isinstance(e.get("pt"), (int, float)) and isinstance(e.get("t_ms"), (int, float))]
     if len(posts) < 2:
-        return None, None, False
+        return None, None, False, None
     page = posts[-1]["pt"] - posts[0]["pt"]
     harness = posts[-1]["t_ms"] - posts[0]["t_ms"]
+    date = posts[-1]["dt"] - posts[0]["dt"] if all(isinstance(e.get("dt"), (int, float)) for e in (posts[0], posts[-1])) else None
     suspect = abs(page - harness) > max(CLOCK_TOLERANCE * harness, CLOCK_FLOOR_MS)
-    return round(page, 2), round(harness, 2), suspect
+    return round(page, 2), round(harness, 2), suspect, date
 
 
 def stopped_in(events):
@@ -177,8 +181,9 @@ def page_runs(files, iterations, runs, lost):
                        "breaks": [{"kind": lost[run]["kind"], "phase": lost[run].get("phase"),
                                    "detail": lost[run].get("detail", "")}], "flags": []}
             if rec is not None:
-                page_ms, harness_ms, suspect = clock_check(slot["events"]) if slot else (None, None, False)
-                rec = dict(rec, run=run, clock={"page_ms": page_ms, "harness_ms": harness_ms, "suspect": suspect})
+                page_ms, harness_ms, suspect, date_ms = clock_check(slot["events"]) if slot else (None, None, False, None)
+                rec = dict(rec, run=run, clock={"page_ms": page_ms, "harness_ms": harness_ms, "date_ms": date_ms,
+                                                "suspect": suspect})
             its.append(rec)
         retries = sorted((r for r, s in runs.items() if s["record"] and s["record"].get("retry_of") is not None
                           and i * iterations <= s["record"]["retry_of"] < (i + 1) * iterations),
@@ -245,6 +250,8 @@ def summarise_page(entry):
         "retries": [{"run": r["run"], "n": r.get("n"), "status": r.get("status"), "total_ms": r.get("total_ms")}
                     for r in entry["retries"]],
         "timer_us": next((r.get("timer_us") for r in done if r.get("timer_us") is not None), None),
+        # The clock check per iteration: the page's clock and this server's over the same span.
+        "clock": [r.get("clock") for r in done],
     }
 
 
