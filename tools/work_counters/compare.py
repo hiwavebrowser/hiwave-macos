@@ -142,8 +142,8 @@ def fmt_pct(p):
 def render(report, base, cand, all_rows=False, strict=False):
     out = []
     host = base.get("host") or {}
-    out.append("counter gate (report only): %s vs %s on hw_id %s (%s %s)" % (
-        base.get("label", "base"), cand.get("label", "candidate"), host.get("hw_id"), host.get("os", "?"),
+    out.append("counter gate (%s): %s vs %s on hw_id %s (%s %s)" % (
+        "--strict" if strict else "report only", base.get("label", "base"), cand.get("label", "candidate"), host.get("hw_id"), host.get("os", "?"),
         host.get("machine", "?")))
     moved = [r for r in report["rows"] if r["base"] != r["cand"]]
     shown = report["rows"] if all_rows else moved
