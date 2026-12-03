@@ -1092,6 +1092,9 @@ thread_local! {
     pub(crate) static INLINE_SVG_MARKUP_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Svg elements whose author paint style was computed afresh (SVG-PREPASS-CACHE's tests).
     pub(crate) static SVG_PAINT_COMPUTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Svg paint rule selector lists split into members, or members' specificities
+    /// computed, on this thread (SVG-PAINT-SELECTOR-CACHE's tests).
+    pub(crate) static SVG_PAINT_SELECTOR_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 #[cfg(all(test, feature = "headless"))]
 mod drag_drop_tests;
@@ -2299,7 +2302,10 @@ pub struct EngineConfig {
     /// is not one), with an error the script cannot catch. Off by default: the board is
     /// measured with scripts that run to their end, and a script cut at
     /// the budget is a different frame. The live app turns it on, where a
-    /// script that does not end is a window that does not answer.
+    /// script that does not end is a window that does not answer. With
+    /// [`Self::live_script_stop_ms`] set (the app) a started script is
+    /// stopped there instead, and the spent budget only keeps the next one
+    /// in that phase from starting (each load phase installs its budget).
     pub interrupt_scripts_at_budget: bool,
     /// How long the script of one live-loop turn may execute
     /// (`pump_live`: timer callbacks and response handlers), and how long
@@ -2325,6 +2331,10 @@ pub struct EngineConfig {
     /// still starts no further callback once its allowance is spent. Never
     /// below the allowance: a raised allowance raises the stop with it.
     /// `None` (the engine's default): the stop is the allowance, as before.
+    ///
+    /// A load's executions are stopped here too, never below
+    /// [`Self::script_budget_ms`], which then only decides whether the next
+    /// one starts (load budget fix B, Pete 2026-12-02).
     pub live_script_stop_ms: Option<u64>,
     /// Copy, cut and paste use the system clipboard (macOS `NSPasteboard`,
     /// CH2.E3) instead of an in-memory one. Off by default: tests and
@@ -2989,11 +2999,15 @@ pub enum LoadYield {
 /// had run, and how long it ran on past the budget before the host call
 /// that ended it. The window is frozen for all of `elapsed_ms`.
 fn log_script_stopped(source: &str, elapsed_ms: u64, late: Option<std::time::Duration>) {
+    // What it was stopped at (#1612): the live stop (30 s in the app), the
+    // 50 ms grace (a load that already paid its stop, or a spent budget with
+    // no stop), or the script budget (no live stop configured).
+    let kind = SCRIPT_JS.with(|js| js.stop_kind.get());
     warn!(
         %source,
         elapsed_ms,
         late_ms = late.map(|late| late.as_millis() as u64).unwrap_or(0),
-        "Script stopped at the script budget"
+        "Script stopped at the {kind}"
     );
 }
 
@@ -3053,6 +3067,23 @@ fn live_stop_ms(config: &EngineConfig) -> u64 {
     config
         .live_script_stop_ms
         .map_or(config.live_turn_budget_ms, |stop| stop.max(config.live_turn_budget_ms))
+}
+
+/// Where one execution of a load's script is stopped (load budget fix B, Pete 2026-12-02): the
+/// live stop, never below the load budget. The load budget then only decides whether the next
+/// execution starts (`script_js_exhausted`), as a live turn's allowance does; a script, callback or
+/// microtask drain that has started runs to its end or to the stop. Develop stopped it at what was
+/// left of the budget, so an async function resumed with a millisecond left was stopped past its
+/// own `try`/`catch` and rejected for good ("async function was interrupted", #2358). `None`
+/// without `live_script_stop_ms` (the engine's default): the stop is what is left, as before.
+///
+/// The worst a load can then take in script is its budget plus one live stop: once an execution
+/// of the load is ended by force, the load's later executions get `STOP_GRACE` (`LOAD_STOPPED`).
+/// In the app that is 15 s + 30 s, plus 50 ms for each lifecycle step after the stop.
+fn load_stop(config: &EngineConfig) -> Option<std::time::Duration> {
+    config
+        .live_script_stop_ms
+        .map(|stop| std::time::Duration::from_millis(stop.max(config.script_budget_ms)))
 }
 
 /// Starts the live stop ([`live_stop_ms`]) for the script about to run on
@@ -3161,6 +3192,12 @@ struct ScriptJs {
     /// With `unit_ns`: units charged per element a forced layout lays out
     /// (`EngineConfig::script_budget_layout_units_per_element`).
     layout_units: std::cell::Cell<u64>,
+    /// The view whose load this install is (`install_load_script_js`); 0 for
+    /// a live turn's. Keys `LOAD_STOPPED`.
+    load_view: std::cell::Cell<u64>,
+    /// What the open execution is stopped at, for its log line
+    /// (`log_script_stopped`): "script budget", "live stop" or "stop grace".
+    stop_kind: std::cell::Cell<&'static str>,
 }
 
 thread_local! {
@@ -3178,7 +3215,19 @@ thread_local! {
         wall_spent_us: std::cell::Cell::new(0),
         wall_limit_us: std::cell::Cell::new(0),
         layout_units: std::cell::Cell::new(0),
+        load_view: std::cell::Cell::new(0),
+        stop_kind: std::cell::Cell::new("script budget"),
     }};
+    /// The views on this thread whose current load has had an execution
+    /// ended by force: the watchdog's stop, the host deadline, or the loop
+    /// or recursion limit. Kept across the load's installs (the page-script
+    /// phase, then a yielding load's tail) and cleared when the view's next
+    /// load starts or the view goes: the live stop is paid once per load, and
+    /// every later execution of it gets `STOP_GRACE`. By view, not by thread:
+    /// engines can share the window thread, and one engine holds several
+    /// views (#1612 R1).
+    static LOAD_STOPPED: std::cell::RefCell<std::collections::HashSet<u64>> =
+        std::cell::RefCell::new(std::collections::HashSet::new());
     /// Elements laid out by layouts script forced on this thread so far (wrapping; take the
     /// difference of two readings): what `ScriptJs::layout_units` charges.
     static FORCED_LAYOUT_ELEMENTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -3219,9 +3268,43 @@ fn install_script_js(limit: std::time::Duration, stop: Option<std::time::Duratio
         js.wall_spent_us.set(0);
         js.wall_limit_us.set(0);
         js.layout_units.set(0);
+        js.load_view.set(0);
     });
     script_net::clear_parked_deliveries();
     ScriptJsInstall
+}
+
+/// [`install_script_js`] for one of `view`'s load phases: the load budget,
+/// each execution stopped at [`load_stop`]. `fresh` when the load starts here
+/// (its page scripts), not when it goes on (a yielding load's tail): a fresh
+/// load forgets that the view's previous one had an execution stopped.
+fn install_load_script_js(
+    config: &EngineConfig,
+    budget: std::time::Duration,
+    view: EngineViewId,
+    fresh: bool,
+) -> ScriptJsInstall {
+    let install = install_script_js(budget, load_stop(config), config.interrupt_scripts_at_budget);
+    SCRIPT_JS.with(|js| js.load_view.set(view.0));
+    if fresh {
+        forget_load_stop(view);
+    }
+    install
+}
+
+/// `view`'s load has had no forced end (a fresh load, or the view is gone).
+fn forget_load_stop(view: EngineViewId) {
+    LOAD_STOPPED.with(|stopped| stopped.borrow_mut().remove(&view.0));
+}
+
+/// An execution of the open load install was ended by force: its view's load
+/// has paid its one stop. Called for the watchdog's stop and for the loop or
+/// recursion limit (`inspector_glue::log_script`). No-op outside a load.
+pub(crate) fn note_load_forced_end() {
+    let view = SCRIPT_JS.with(|js| js.load_view.get());
+    if view != 0 {
+        LOAD_STOPPED.with(|stopped| stopped.borrow_mut().insert(view));
+    }
 }
 
 /// Units of JavaScript work run on the calling thread so far (wrapping; take the difference of two
@@ -3258,6 +3341,7 @@ impl Drop for ScriptJsInstall {
             js.stop_us.set(0);
             js.unit_ns.set(0);
             js.layout_units.set(0);
+            js.load_view.set(0);
         });
     }
 }
@@ -3320,18 +3404,25 @@ fn with_script_js<R>(bindings: &DomBindings, body: impl FnOnce() -> R) -> (R, bo
     // pending async function under an immediate stop, which Boa reports as
     // "async function was interrupted". Deliveries that would land in a
     // turn this short are parked instead (`script_js_resume_would_be_stopped`).
-    let allowance = if allowance.is_zero() {
-        rustkit_js::control::STOP_GRACE
+    let (allowance, kind) = if allowance.is_zero() {
+        (rustkit_js::control::STOP_GRACE, "stop grace")
     } else {
-        allowance
+        (allowance, "script budget")
     };
     // With a stop of its own (a live turn, Pete 2026-11-21) the execution
     // runs to that, whatever is left of the allowance: the allowance only
     // decides whether the next one starts (`script_js_exhausted`).
-    let allowance = match SCRIPT_JS.with(|js| js.stop_us.get()) {
-        0 => allowance,
-        stop => std::time::Duration::from_micros(stop),
+    // A load pays the live stop once (#1612 R1): after one of its
+    // executions was stopped, the rest (its later lifecycle steps) get the
+    // grace, or a page with N spinning listeners would hold its load N stops.
+    let load_stopped = SCRIPT_JS.with(|js| js.load_view.get());
+    let load_stopped = load_stopped != 0 && LOAD_STOPPED.with(|stopped| stopped.borrow().contains(&load_stopped));
+    let (allowance, kind) = match (SCRIPT_JS.with(|js| js.stop_us.get()), load_stopped) {
+        (0, _) => (allowance, kind),
+        (_, true) => (rustkit_js::control::STOP_GRACE, "stop grace"),
+        (stop, false) => (std::time::Duration::from_micros(stop), "live stop"),
     };
+    SCRIPT_JS.with(|js| js.stop_kind.set(kind));
     if interrupt {
         bindings.set_execution_deadline(Some(std::time::Instant::now() + allowance));
         begin_script_turn(bindings, allowance);
@@ -3347,6 +3438,7 @@ fn with_script_js<R>(bindings: &DomBindings, body: impl FnOnce() -> R) -> (R, bo
         .saturating_sub(rustkit_js::outside_script_us().wrapping_sub(outside_before));
     if stopped {
         wgate::script_stopped();
+        note_load_forced_end();
     }
     SCRIPT_JS.with(|js| {
         if stopped {
@@ -3469,6 +3561,11 @@ pub(crate) fn script_budget_attribution() -> String {
 /// function. A turn that short is stopped by the watchdog before the
 /// function's body runs, which rejects it with "async function was
 /// interrupted". The answer waits for a later turn.
+///
+/// With a stop installed (a live turn, or a load with `live_script_stop_ms`)
+/// the delivery would run to that stop, so the park is more careful than it
+/// needs to be there. It is kept: a parked delivery only waits for the next
+/// turn, and dropping the park would change live turns as well (#1612 R1).
 fn script_js_resume_would_be_stopped() -> bool {
     SCRIPT_JS.with(|js| {
         let limit = js.limit_us.get();
@@ -4663,6 +4760,7 @@ impl Engine {
             .ok_or(EngineError::ViewNotFound(id))?;
         self.lctx.image_manager.forget_view(id.0);
         self.page_commits.remove(&id);
+        forget_load_stop(id);
         // The svg frames this view's transitions parsed (`svg_transient_keys`) leave the
         // shared cache with it: no later pass of this view would evict them.
         let mut svgs = self.lctx.svg_cache.borrow_mut();
@@ -7928,10 +8026,11 @@ impl Engine {
             .get(&id)
             .is_some_and(|view| view.load_tail.is_some());
         if tail_open {
-            let _tail_js = install_script_js(
+            let _tail_js = install_load_script_js(
+                &self.config,
                 std::time::Duration::from_millis(self.config.script_budget_ms),
-                None,
-                self.config.interrupt_scripts_at_budget,
+                id,
+                false,
             );
             charge_load_script_js_in_work(&self.config);
             self.advance_load_tail(id).await;
@@ -9800,7 +9899,7 @@ impl Engine {
         // One budget of JavaScript time for the phase. Each script,
         // callback and microtask drain arms the watchdog on its own; the
         // fetches between them do not.
-        let _js = install_script_js(budget, None, self.config.interrupt_scripts_at_budget);
+        let _js = install_load_script_js(&self.config, budget, id, true);
         charge_load_script_js_in_work(&self.config);
         // Out of the view, except while a safe point lends the engine out
         // between two scripts (LAT15): then the view holds them again, so
@@ -11994,7 +12093,7 @@ impl Engine {
         bindings.set_max_job_iterations(microtask_job_cap(&self.config));
         bindings.set_armed_max_job_iterations(armed_microtask_job_cap(&self.config));
         let budget = std::time::Duration::from_millis(self.config.script_budget_ms);
-        let _js = install_script_js(budget, None, self.config.interrupt_scripts_at_budget);
+        let _js = install_load_script_js(&self.config, budget, id, true);
         charge_load_script_js_in_work(&self.config);
 
         // Counted as `fetch_page_scripts` counts them, so `inline#n` names
@@ -22284,11 +22383,13 @@ impl layout_ctx::LayoutCtx {
                 SheetRef::External(i) => &external[i].rules[rule],
             }
         };
-        // (order, rule, the subject keys of its selector list)
-        let paint_rules: Vec<(usize, &rustkit_css::Rule, Rc<Vec<SubjectKey>>)> = rules
+        // (order, rule, the subject keys of its selector list, its members with their specificities)
+        let paint_rules: Vec<(usize, &rustkit_css::Rule, Rc<Vec<SubjectKey>>, Rc<Vec<SelectorMember>>)> = rules
             .paint
             .iter()
-            .map(|(order, source, rule, keys)| (*order, sheet_rule(*source, *rule), keys.clone()))
+            .map(|(order, source, rule, keys, members)| {
+                (*order, sheet_rule(*source, *rule), keys.clone(), members.clone())
+            })
             .collect();
         let root_vars = &rules.root_vars;
         if paint_rules.is_empty() {
@@ -22313,15 +22414,17 @@ impl layout_ctx::LayoutCtx {
             let mut won: Vec<(bool, (usize, usize, usize), usize, &str, String)> = Vec::new();
             // A2.2: the `transition*` declarations, ranked the same way.
             let mut transitions: Vec<(bool, (usize, usize, usize), usize, &str, String)> = Vec::new();
-            for (order, rule, keys) in &paint_rules {
+            for (order, rule, keys, members) in &paint_rules {
                 let (order, rule) = (*order, *rule);
                 if !Engine::keys_may_match_keyed(keys, &keyed) {
                     continue;
                 }
-                let specificity = SelectorMatcher::split_top_level_commas(&rule.selector)
-                    .into_iter()
-                    .filter(|member| SelectorMatcher.node_matches(n, member, checked) == Some(true))
-                    .map(|member| SelectorMatcher.selector_specificity(member))
+                // SVG-PAINT-SELECTOR-CACHE: the members and their specificities were worked out
+                // once, when the rule set was read (`svg_paint_rules`).
+                let specificity = members
+                    .iter()
+                    .filter(|(member, _)| SelectorMatcher.node_matches(n, member, checked) == Some(true))
+                    .map(|(_, specificity)| *specificity)
                     .max();
                 let Some(specificity) = specificity else { continue };
                 for decl in &rule.declarations {
@@ -22462,7 +22565,8 @@ impl layout_ctx::LayoutCtx {
                     SVG_PAINT_PROPERTIES.contains(&d.property.as_str())
                         || SVG_TRANSITION_PROPERTIES.contains(&d.property.as_str())
                 }) {
-                    paint.push((order, source, index, self.subject_keys(&rule.selector)));
+                    let keys = self.subject_keys(&rule.selector);
+                    paint.push((order, source, index, keys, selector_members(&rule.selector)));
                 }
                 if selects_the_root(&rule.selector) {
                     for decl in &rule.declarations {
@@ -22482,7 +22586,7 @@ impl layout_ctx::LayoutCtx {
         const NON_LOCAL: &[&str] = &[
             "+", "~", ":has", ":nth", ":first", ":last", ":only", ":empty", ":defined", ":target", ":scope",
         ];
-        let local = paint.iter().all(|(_, source, index, _)| {
+        let local = paint.iter().all(|(_, source, index, ..)| {
             let selector = match *source {
                 SheetRef::Inline(i) => &inline[i].rules[*index].selector,
                 SheetRef::External(i) => &external[i].rules[*index].selector,
@@ -22493,7 +22597,7 @@ impl layout_ctx::LayoutCtx {
         // follows the pointer, the focus and checkedness; conservative, by
         // the selector text.
         const STATE: &[&str] = &[":hover", ":active", ":focus", ":checked"];
-        let reads_state = paint.iter().any(|(_, source, index, _)| {
+        let reads_state = paint.iter().any(|(_, source, index, ..)| {
             let selector = match *source {
                 SheetRef::Inline(i) => &inline[i].rules[*index].selector,
                 SheetRef::External(i) => &external[i].rules[*index].selector,
@@ -22533,6 +22637,27 @@ pub(crate) enum SheetRef {
     External(usize),
 }
 
+/// One member of a paint rule's selector list and its specificity (SVG-PAINT-SELECTOR-CACHE).
+type SelectorMember = (String, (usize, usize, usize));
+
+/// `selector`'s top-level members, each with its specificity: what an svg paint style's
+/// computation used to work out from the text for every element and every candidate rule.
+/// Read once per kept rule set (`svg_paint_rules`).
+fn selector_members(selector: &str) -> Rc<Vec<SelectorMember>> {
+    #[cfg(test)]
+    SVG_PAINT_SELECTOR_PARSES.with(|c| c.set(c.get() + 1));
+    Rc::new(
+        SelectorMatcher::split_top_level_commas(selector)
+            .into_iter()
+            .map(|member| {
+                #[cfg(test)]
+                SVG_PAINT_SELECTOR_PARSES.with(|c| c.set(c.get() + 1));
+                (member.to_string(), SelectorMatcher.selector_specificity(member))
+            })
+            .collect(),
+    )
+}
+
 /// The paint rules of one set of sheets (`svg_paint_rules`).
 pub(crate) struct SvgPaintRules {
     inline: Vec<Rc<Stylesheet>>,
@@ -22540,8 +22665,8 @@ pub(crate) struct SvgPaintRules {
     viewport: Option<(u32, u32)>,
     /// The sheets' cascade order and link media (`sheet_document_order`).
     order: Vec<(SheetRef, String)>,
-    /// (cascade order, sheet, rule index, subject keys)
-    paint: Vec<(usize, SheetRef, usize, Rc<Vec<SubjectKey>>)>,
+    /// (cascade order, sheet, rule index, subject keys, selector members with their specificities)
+    paint: Vec<(usize, SheetRef, usize, Rc<Vec<SubjectKey>>, Rc<Vec<SelectorMember>>)>,
     root_vars: HashMap<String, String>,
     /// No paint rule reads more than the element and its ancestors.
     pub(crate) local: bool,
@@ -46300,11 +46425,26 @@ again();
         assert!(took < std::time::Duration::from_secs(5), "navigation hung: {took:?}");
 
         let log = engine.script_log(view).unwrap();
-        assert!(
-            matches!(&log[0].outcome, ScriptOutcome::Threw(m) if m.contains("timeout")),
-            "{log:#?}"
-        );
-        assert_eq!(log[1].outcome, ScriptOutcome::OverBudget, "{log:#?}");
+        // Two forced ends can stop the runaway chain, and both are valid stops: the executor's
+        // wall-clock job timeout (the 200 ms budget: "Job queue execution timeout") and the job
+        // queue's iteration cap ("Job queue iteration limit (100000) exceeded"). Which one wins
+        // depends on engine speed: batch 168's JS speedups ran 100 000 jobs in 195 ms, so the cap
+        // won there. The point of this test is that either one ends the chain and the load goes on.
+        let by_timeout = matches!(&log[0].outcome, ScriptOutcome::Threw(m) if m.contains("timeout"));
+        let by_cap = matches!(&log[0].outcome, ScriptOutcome::Threw(m) if m.contains("iteration limit"));
+        assert!(by_timeout || by_cap, "the runaway chain was not ended by either stop: {log:#?}");
+        // The script after it: a timeout means the budget is spent, so it is skipped; the cap can
+        // end the chain with budget left, and then it runs (or is skipped if the budget ran out
+        // by the time it was reached).
+        let after_ran = log[1].outcome == ScriptOutcome::Ran;
+        if by_timeout {
+            assert_eq!(log[1].outcome, ScriptOutcome::OverBudget, "{log:#?}");
+        } else {
+            assert!(after_ran || log[1].outcome == ScriptOutcome::OverBudget, "{log:#?}");
+        }
+        if after_ran {
+            assert_eq!(engine.execute_script(view, "after").unwrap(), "Boolean(true)");
+        }
 
         // Tab close / destroy_view stays completely responsive
         engine.destroy_view(view).expect("destroy_view / tab close must succeed promptly");
