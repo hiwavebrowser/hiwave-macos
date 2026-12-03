@@ -74,4 +74,5 @@ on a stale index or a `## Patch` section here.
 - [value-drop-inline](patches/value-drop-inline.md): a value drop is one inline compare unless the value owns a heap pointer (`value-drop-inline`)
 - [vm-stats](patches/vm-stats.md): interpreter statistics (`vm-stats`, JS-PERF2 item 4)
 - [work-count](patches/work-count.md): a count of JavaScript work (`work count`)
+- [work-counters](patches/work-counters.md): bytecode ops counted for the work-counter gate (`work counters`, P4)
 <!-- end of patch index -->

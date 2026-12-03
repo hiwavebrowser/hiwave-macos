@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <link rel="stylesheet" href="../../common/parity-reset.css">
+  <title>Buttons with children</title>
+  <!--
+    A <button> with width: auto is as wide as its fit-content size whatever
+    its display (HTML rendering §15.5.3); an svg whose used width or height
+    is 0 paints nothing (SVG 2 §8.2). The first row is eBay's header shape
+    (2026-12-02): a display:flex button holding a label and a sprite-icon
+    chevron in a 2px-wide flyout target. RustKit made the button 2px wide,
+    flexed the svg to 0, and drew the chevron across the 300x150 default
+    viewport.
+  -->
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font: 16px/20px system-ui, sans-serif; padding: 20px; background: #f5f5f5; }
+    button { font: 16px/20px Arial; color: #111; background: #dde7f3; border: 1px solid #335; padding: 2px 6px; }
+    .icon { width: 12px; height: 12px; fill: none; stroke: #111; stroke-width: 1.5; }
+    .target { width: 2px; height: 60px; margin-bottom: 20px; }
+    .row { width: 600px; margin-bottom: 16px; }
+  </style>
+</head>
+<body>
+  <svg style="display:none"><symbol id="chev" viewBox="0 0 12 12"><path d="M2 4l4 4 4-4"/></symbol></svg>
+  <div class="target"><button style="display:flex;align-items:center;gap:4px"><span>Shop by category</span><svg class="icon"><use href="#chev"></use></svg></button></div>
+  <div class="row"><button style="display:flex;align-items:center;gap:4px"><span>Watchlist</span><svg class="icon"><use href="#chev"></use></svg></button></div>
+  <div class="row"><button style="display:block"><b>Block</b> button</button></div>
+  <div class="row"><button style="display:grid"><span>Grid</span><span>button</span></button></div>
+  <div class="row"><button style="display:flex;width:300px;justify-content:space-between"><span>Fixed 300px</span><svg class="icon"><use href="#chev"></use></svg></button></div>
+  <div class="row" style="height:20px"><svg class="icon" style="width:0"><use href="#chev"></use></svg><svg class="icon" style="height:0"><use href="#chev"></use></svg></div>
+</body>
+</html>

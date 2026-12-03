@@ -278,6 +278,14 @@ impl SvgDocument {
         height: f32,
         current_color: Color,
     ) -> Vec<DisplayCommand> {
+        // SVG 2 §8.2: a zero width or height disables rendering. A 0-wide
+        // viewport also has no user units for a root without a viewBox, and
+        // `for_viewport` fell back to the 300x150 default: eBay's header
+        // chevron (`<svg><use href="#icon"/></svg>` flexed to 0 wide) drew
+        // its 12-unit symbol at x12.5 across the header.
+        if !(width > 0.0 && height > 0.0) {
+            return Vec::new();
+        }
         if let Some(sized) = self.for_viewport(width, height) {
             return sized.render_with_color(x, y, width, height, current_color);
         }
