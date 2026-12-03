@@ -63,6 +63,10 @@ fn a_first_layout_shapes_each_distinct_word_about_once() {
     let mut body = page();
     let total: usize = (0..PARAGRAPHS).map(|i| paragraph(i).chars().count()).sum();
     let words = distinct_word_chars();
+    // The face is probed here, on this thread, so the count is the same every run (in the
+    // browser a system face's probe runs off the layout thread: see
+    // `a_system_face_is_probed_off_the_layout_thread`).
+    crate::text::WORD_PROBE_INLINE.with(|c| c.set(true));
     let before = platform_shaped_chars();
     let cb = Dimensions {
         content: Rect::new(0.0, 0.0, 400.0, 0.0),
@@ -78,17 +82,15 @@ fn a_first_layout_shapes_each_distinct_word_about_once() {
         "{PARAGRAPHS} paragraphs, {total} characters, {words} in distinct words: the first \
          layout and display list handed {shaped} characters to the platform shaper"
     );
-    // Each distinct word once, the face's warm-up (shaped whole until it is worth probing), its
-    // probe (a few thousand characters), and room for text that is not shaped word by word; far
-    // below the text's own length.
-    let warmup = crate::text::WORD_SHAPE_WARMUP_CHARS;
+    // Each distinct word once, the face's probe (a few thousand characters), and room for text
+    // that is not shaped word by word; far below the text's own length.
     let stored = crate::text::word_store_bytes();
     assert!(
         stored > 0 && stored <= crate::text::WORD_SHAPE_MEMO_BYTES,
         "the word store holds {stored} bytes"
     );
     assert!(
-        shaped <= 4 * words + warmup + 4_000,
+        shaped <= 4 * words + 4_000,
         "the first layout shaped {shaped} characters through the platform shaper for \
          {words} characters of distinct words ({total} characters of text)"
     );
@@ -267,4 +269,37 @@ fn a_web_font_under_a_family_name_has_its_own_words() {
     assert_eq!(web, 16.0 * 16.0, "the web face's words, not the system face's");
     rustkit_text::webfonts::clear();
     assert_eq!(both("the system face again"), system);
+}
+
+/// A system face is probed off the layout thread: the first run asked of it is shaped whole and
+/// costs this thread no probe; the answer comes in on its own and later runs are composed. No
+/// layout waits on the probe, so a small page pays nothing for the word shaper.
+#[test]
+fn a_system_face_is_probed_off_the_layout_thread() {
+    use rustkit_css::{FontStyle, FontWeight};
+    let shaper = crate::text::TextShaper::new();
+    // A face no other test shapes (the answer is kept for the process).
+    let face = chain("Verdana");
+    let (weight, style, size) = (FontWeight(700), FontStyle::Italic, 13.0);
+    let text = "probe me off the thread";
+    let before = platform_shaped_chars();
+    let first = shaper.shape_by_words_warm_for_test(text, &face, weight, style, size);
+    assert!(first.is_none(), "shaped whole while the probe runs");
+    assert!(
+        platform_shaped_chars() - before < 200,
+        "the probe did not run on this thread: {} characters shaped here",
+        platform_shaped_chars() - before
+    );
+    let started = std::time::Instant::now();
+    let composed = loop {
+        if let Some(run) = shaper.shape_by_words_warm_for_test(text, &face, weight, style, size) {
+            break run;
+        }
+        assert!(started.elapsed().as_secs() < 20, "the background probe never answered");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    let whole = shaper
+        .shape_whole_for_test(text, &face, weight, style, rustkit_css::FontStretch::Normal, size)
+        .expect("shapes");
+    assert_eq!(format!("{composed:?}"), format!("{whole:?}"));
 }

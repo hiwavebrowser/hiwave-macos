@@ -1510,17 +1510,21 @@ pub(crate) fn shaped_memo_bytes() -> usize {
 /// distinct words. Past it, the face being added to starts over.
 pub(crate) const WORD_SHAPE_MEMO_BYTES: usize = 16 << 20;
 
-/// Characters a face shapes whole (in runs the word shaper could take) before it is probed and
-/// shaped word by word (WORD-SHAPE-CACHE). The probe (`word_safe`) shapes about 570 short strings,
-/// 4-5 ms, once per face for the process; shaping this much whole costs about as much, so a page
-/// too small to win it back does not pay it.
-pub(crate) const WORD_SHAPE_WARMUP_CHARS: usize = 24_000;
+/// Characters a web face shapes whole (in runs the word shaper could take) before it is probed on
+/// the layout thread and shaped word by word (WORD-SHAPE-CACHE). The probe (`probe_face`) shapes
+/// about 570 short strings, 5 ms. A page hands shaping about 7x its text (overflow windows,
+/// lines, painted lines: 24,000 characters for 3,566 of prose), so this lets pages up to about
+/// 14,000 characters of text, where 5 ms is a large share, never probe. System faces are probed
+/// off the layout thread instead and need no warm-up.
+pub(crate) const WORD_SHAPE_WARMUP_CHARS: usize = 96_000;
 
 /// A face's standing with the word shaper.
 #[derive(Clone, Copy, Debug)]
 enum WordFace {
     /// Not probed yet: characters shaped whole so far.
     Warming(usize),
+    /// A system face whose probe is running off the layout thread.
+    Probing,
     Safe,
     Unsafe,
 }
@@ -1580,6 +1584,12 @@ thread_local! {
     static WORD_OUTCOMES: std::cell::Cell<[u64; 5]> = const { std::cell::Cell::new([0; 5]) };
     /// Word memo hits and misses on this thread.
     static WORD_COUNTS: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+thread_local! {
+    /// Probe faces on this thread, at once (tests that count what a layout shapes; the probe
+    /// otherwise runs off the layout thread for system faces).
+    pub(crate) static WORD_PROBE_INLINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
@@ -2453,21 +2463,77 @@ impl TextShaper {
                 })
             }
         };
-        // A face that has shaped little stays whole: the probe costs about as much as shaping
-        // `WORD_SHAPE_WARMUP_CHARS` characters, which a small page never reaches.
+        // A system face is probed off this thread (once for the process) and is shaped whole until
+        // the answer is in, so no layout waits on the probe. A web face (this thread's) is probed
+        // here, after it has shaped `WORD_SHAPE_WARMUP_CHARS` characters whole: about the probe's
+        // cost, which a page too small to win it back never reaches. Tests (`warm` false) and
+        // WORD_PROBE_INLINE probe here at once.
+        let inline = !warm || WORD_PROBE_INLINE.with(|c| c.get());
+        let mut warmed = 0usize;
+        let mut start_background = false;
         let known = with_state(&mut |state: &mut WordFace| match *state {
             WordFace::Safe => Some(true),
-            WordFace::Unsafe => Some(false),
-            WordFace::Warming(n) if warm && n + text_chars < WORD_SHAPE_WARMUP_CHARS => {
+            WordFace::Unsafe | WordFace::Probing => Some(false),
+            WordFace::Warming(_) if system && !inline => {
+                *state = WordFace::Probing;
+                start_background = true;
+                Some(false)
+            }
+            WordFace::Warming(n) if warm && !inline && n + text_chars < WORD_SHAPE_WARMUP_CHARS => {
                 *state = WordFace::Warming(n + text_chars);
                 Some(false)
             }
-            WordFace::Warming(_) => None,
+            WordFace::Warming(n) => {
+                warmed = n;
+                None
+            }
         });
+        if start_background {
+            let (chain, key) = (font_chain.clone(), key.clone());
+            let spawned = std::thread::Builder::new().name("word-shape-probe".into()).spawn(move || {
+                let safe = TextShaper::new()
+                    .probe_face(&chain, weight, style, stretch, size, true, 0)
+                    .unwrap_or(false);
+                let mut w = WORD_SAFE_SYSTEM.lock().unwrap_or_else(|e| e.into_inner());
+                if w.0 == epoch {
+                    w.1.insert(key, if safe { WordFace::Safe } else { WordFace::Unsafe });
+                }
+            });
+            if spawned.is_err() {
+                // No thread: this face stays whole for the process.
+                with_state(&mut |state: &mut WordFace| {
+                    *state = WordFace::Unsafe;
+                    None
+                });
+            }
+            return Ok(false);
+        }
         if let Some(safe) = known {
             return Ok(safe);
         }
+        let safe = self.probe_face(font_chain, weight, style, stretch, size, system, warmed)?;
+        with_state(&mut |state: &mut WordFace| {
+            *state = if safe { WordFace::Safe } else { WordFace::Unsafe };
+            None
+        });
+        Ok(safe)
+    }
+
+    /// The probe behind `word_safe`: `word_probe` shaped whole and composed from words and boundary
+    /// pairs, compared glyph by glyph.
+    #[allow(clippy::too_many_arguments)]
+    fn probe_face(
+        &self,
+        font_chain: &FontFamilyChain,
+        weight: FontWeight,
+        style: FontStyle,
+        stretch: FontStretch,
+        size: f32,
+        system: bool,
+        warmed: usize,
+    ) -> Result<bool, TextError> {
         let probe = word_probe();
+        let started = std::time::Instant::now();
         let whole = self.shape_uncached(probe, font_chain, weight, style, stretch, size)?;
         // Glyph by glyph (a character this font lacks takes a fallback face in both alike; what
         // can differ is kerning that is not a pair's).
@@ -2483,10 +2549,12 @@ impl TextShaper {
         let shaped: Vec<(u16, u32, GlyphFace)> =
             whole.glyphs.iter().map(|g| (g.glyph_id, g.advance.to_bits(), g.face)).collect();
         let safe = composed == shaped;
-        with_state(&mut |state: &mut WordFace| {
-            *state = if safe { WordFace::Safe } else { WordFace::Unsafe };
-            None
-        });
+        // RUST_LOG=rustkit_layout=debug: each probe, its cost, where it ran and what it found.
+        tracing::debug!(
+            family = %font_chain.primary, weight = weight.0, system, warmed,
+            thread = std::thread::current().name().unwrap_or("?"),
+            ms = started.elapsed().as_secs_f64() * 1000.0, safe, "word shaper probe"
+        );
         Ok(safe)
     }
 
@@ -2515,6 +2583,22 @@ impl TextShaper {
         size: f32,
     ) -> Option<ShapedRun> {
         self.shape_by_words(text, font_chain, weight, style, FontStretch::Normal, size, false)
+            .ok()
+            .flatten()
+    }
+
+    /// Test-only: `text` composed from words as a layout asks (a system face probed off this
+    /// thread), if it is shaped word by word yet.
+    #[cfg(test)]
+    pub(crate) fn shape_by_words_warm_for_test(
+        &self,
+        text: &str,
+        font_chain: &FontFamilyChain,
+        weight: FontWeight,
+        style: FontStyle,
+        size: f32,
+    ) -> Option<ShapedRun> {
+        self.shape_by_words(text, font_chain, weight, style, FontStretch::Normal, size, true)
             .ok()
             .flatten()
     }
