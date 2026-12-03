@@ -15,7 +15,8 @@ import re
 import time
 from pathlib import Path
 
-ALARM = re.compile(r"^\[[0-9:]+\] (RED |STOP|HELD|.*INVALID|NOTE-JUDGE|G0 RED|.*STARTING ANYWAY|GATE DONE)")
+# A line from a lane carries the lane's name after the time: "[12:00:00] (captures) RED campaign: ...".
+ALARM = re.compile(r"^\[[0-9:]+\] (?:\([a-z0-9]+\) )?(RED |STOP|HELD|.*INVALID|NOTE-JUDGE|G0 RED|.*STARTING ANYWAY|GATE DONE)")
 
 
 def scan(new: str) -> list[str]:

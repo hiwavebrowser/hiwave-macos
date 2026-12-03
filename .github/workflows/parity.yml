@@ -33,19 +33,86 @@ env:
 
 jobs:
 
+  # ---------------------------------------------------------------------------
+  # Batch-PR runner routing (the AFTERMATH_RUNNER switch), added 2026-12-02.
+  #
+  # GitHub's macOS arm64 runners failed to pick up jobs on three batches on
+  # 2026-12-02. The five jobs a batch PR runs on macOS (f1-test-compile,
+  # unit-suites, render-suites, capture-suites, pr-swarm) can therefore run on
+  # the self-hosted runner labelled `aftermath` instead. Their `runs-on` picks
+  # the self-hosted labels only when ALL of these hold, and `macos-15` otherwise:
+  #   1. the repository variable AFTERMATH_RUNNER is `on` (unset = off, so this
+  #      is a no-op until the variable is set, and setting it back to anything
+  #      else returns every job to GitHub's runners without a PR);
+  #   2. the event is `pull_request`;
+  #   3. the head branch starts with `batch/`;
+  #   4. the head repository is this repository (not a fork).
+  # Every other job, and these five on any non-batch PR, push, schedule or
+  # workflow_dispatch, stay on GitHub-hosted runners.
+  #
+  # These conditions are ROUTING only, not a security boundary: a pull request
+  # from a fork runs the fork's copy of this file. Fork workflows therefore
+  # must require maintainer approval before they run (a repository setting,
+  # Settings > Actions > General); nothing in this file can enforce that.
+  #
+  # The `env` context is not available in `runs-on`, so the expression is
+  # written out in each of the five jobs; keep the copies textually identical
+  # (scripts/tests/test_batch_macos_runner_routing.py compares them).
+  #
+  # On the self-hosted runner checkout wipes the workspace, `target/` included,
+  # so each routed job points cargo at one persistent directory outside it
+  # (CARGO_TARGET_DIR=$HOME/ci-target; one runner runs one job at a time) and
+  # skips Swatinem/rust-cache (uploading a multi-GB cache from a machine that
+  # keeps its target dir is waste). scripts/parity_lib.py reads CARGO_TARGET_DIR
+  # to find the parity-capture binary the swarm runs.
+  #
+  # That directory never shrinks by itself (cargo does not collect old
+  # artifacts; it was 13 GB after one run), so the step runs
+  # scripts/ci_self_hosted_target_dir.sh, which deletes it whole before the
+  # build when it holds more than 80 GB or its volume has under 150 GB free.
+  # A wipe costs the next job one cold build.
+  #
+  # The self-hosted runner's rustup is Homebrew's. dtolnay/rust-toolchain sees
+  # rustup on PATH, skips its own install and the PATH line that goes with it,
+  # then runs `rustc +<version>`, which needs rustup's PROXY; Homebrew keeps the
+  # proxies in /opt/homebrew/opt/rustup/bin, off PATH. So each routed job puts
+  # that directory on PATH in a self-hosted-only step BEFORE the toolchain step
+  # (the first trial run failed there with `rustc: command not found`).
+  #
+  # pr-swarm also needs node, Python and cargo. On GitHub's runners they come
+  # from setup-node, setup-python and the image, as before. On the self-hosted
+  # runner the setup actions are skipped (setup-python's prebuilt Pythons expect
+  # GitHub's tool-cache path) and the job uses the machine's own: Homebrew's
+  # node and Python 3.11 put on PATH, the pinned Rust toolchain installed by
+  # dtolnay/rust-toolchain, and a step that prints the versions and fails
+  # unless python3 is 3.11.x and node is 18 or newer.
+  # ---------------------------------------------------------------------------
+
   # F1 — dual-build falsifier (banked after Linux #59, missed on the #110
   # merge): an auto-merge can resurrect a deleted cfg(test) shape without
   # conflict markers, and the lib build alone is blind to it. --no-run
   # compiles every test target without executing the suite.
   f1-test-compile:
-    runs-on: macos-15
+    runs-on: ${{ (vars.AFTERMATH_RUNNER == 'on' && github.event_name == 'pull_request' && startsWith(github.head_ref, 'batch/') && github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macOS","ARM64","aftermath"]') || 'macos-15' }}
     # 45, not 25: successful runs took 9-22 min over the last 30 (cold caches,
     # loaded runners) and #1554's head was killed at 25 while compiling (2026-12-01).
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - name: Persistent cargo target dir (self-hosted runner only)
+        if: runner.environment == 'self-hosted'
+        run: bash scripts/ci_self_hosted_target_dir.sh
+      - name: Homebrew rustup proxies on PATH (self-hosted runner only)
+        if: runner.environment == 'self-hosted'
+        run: |
+          if [ ! -x /opt/homebrew/opt/rustup/bin/rustc ]; then
+            echo "::error::/opt/homebrew/opt/rustup/bin/rustc is not executable on the self-hosted runner. The routed jobs need Homebrew's rustup with its proxies (rustc, cargo) in /opt/homebrew/opt/rustup/bin; dtolnay/rust-toolchain runs rustc through the proxy and does not install one when rustup is already on PATH."
+            exit 1
+          fi
+          echo "/opt/homebrew/opt/rustup/bin" >> "$GITHUB_PATH"
       - uses: dtolnay/rust-toolchain@1.91.0
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
       - name: All test targets must COMPILE (F1)
         run: cargo test --workspace --no-run
 
@@ -77,12 +144,24 @@ jobs:
   # summary, including did-not-run.
   unit-suites:
     if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'batch/')  # batch-level CI: batch PR only
-    runs-on: macos-15
+    runs-on: ${{ (vars.AFTERMATH_RUNNER == 'on' && github.event_name == 'pull_request' && startsWith(github.head_ref, 'batch/') && github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macOS","ARM64","aftermath"]') || 'macos-15' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Persistent cargo target dir (self-hosted runner only)
+        if: runner.environment == 'self-hosted'
+        run: bash scripts/ci_self_hosted_target_dir.sh
+      - name: Homebrew rustup proxies on PATH (self-hosted runner only)
+        if: runner.environment == 'self-hosted'
+        run: |
+          if [ ! -x /opt/homebrew/opt/rustup/bin/rustc ]; then
+            echo "::error::/opt/homebrew/opt/rustup/bin/rustc is not executable on the self-hosted runner. The routed jobs need Homebrew's rustup with its proxies (rustc, cargo) in /opt/homebrew/opt/rustup/bin; dtolnay/rust-toolchain runs rustc through the proxy and does not install one when rustup is already on PATH."
+            exit 1
+          fi
+          echo "/opt/homebrew/opt/rustup/bin" >> "$GITHUB_PATH"
       - uses: dtolnay/rust-toolchain@1.91.0
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
 
       - name: Campaign unit suites must PASS (F2, blocking)
         run: |
@@ -196,12 +275,24 @@ jobs:
   # was compiled on PRs but never executed. Same did-not-run guard as F2.
   render-suites:
     if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'batch/')  # batch-level CI: batch PR only
-    runs-on: macos-15
+    runs-on: ${{ (vars.AFTERMATH_RUNNER == 'on' && github.event_name == 'pull_request' && startsWith(github.head_ref, 'batch/') && github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macOS","ARM64","aftermath"]') || 'macos-15' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Persistent cargo target dir (self-hosted runner only)
+        if: runner.environment == 'self-hosted'
+        run: bash scripts/ci_self_hosted_target_dir.sh
+      - name: Homebrew rustup proxies on PATH (self-hosted runner only)
+        if: runner.environment == 'self-hosted'
+        run: |
+          if [ ! -x /opt/homebrew/opt/rustup/bin/rustc ]; then
+            echo "::error::/opt/homebrew/opt/rustup/bin/rustc is not executable on the self-hosted runner. The routed jobs need Homebrew's rustup with its proxies (rustc, cargo) in /opt/homebrew/opt/rustup/bin; dtolnay/rust-toolchain runs rustc through the proxy and does not install one when rustup is already on PATH."
+            exit 1
+          fi
+          echo "/opt/homebrew/opt/rustup/bin" >> "$GITHUB_PATH"
       - uses: dtolnay/rust-toolchain@1.91.0
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
 
       - name: Renderer, image and viewhost suites must PASS (F2b, blocking)
         run: |
@@ -246,12 +337,24 @@ jobs:
   # Binary crate: `cargo test -p parity-capture` (no --lib).
   capture-suites:
     if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'batch/')  # batch-level CI: batch PR only
-    runs-on: macos-15
+    runs-on: ${{ (vars.AFTERMATH_RUNNER == 'on' && github.event_name == 'pull_request' && startsWith(github.head_ref, 'batch/') && github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macOS","ARM64","aftermath"]') || 'macos-15' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Persistent cargo target dir (self-hosted runner only)
+        if: runner.environment == 'self-hosted'
+        run: bash scripts/ci_self_hosted_target_dir.sh
+      - name: Homebrew rustup proxies on PATH (self-hosted runner only)
+        if: runner.environment == 'self-hosted'
+        run: |
+          if [ ! -x /opt/homebrew/opt/rustup/bin/rustc ]; then
+            echo "::error::/opt/homebrew/opt/rustup/bin/rustc is not executable on the self-hosted runner. The routed jobs need Homebrew's rustup with its proxies (rustc, cargo) in /opt/homebrew/opt/rustup/bin; dtolnay/rust-toolchain runs rustc through the proxy and does not install one when rustup is already on PATH."
+            exit 1
+          fi
+          echo "/opt/homebrew/opt/rustup/bin" >> "$GITHUB_PATH"
       - uses: dtolnay/rust-toolchain@1.91.0
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
 
       - name: Parity-capture suites must PASS (F2c, blocking)
         run: |
@@ -497,7 +600,7 @@ jobs:
   # ===========================================================================
   pr-swarm:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'batch/'))  # batch-level CI
-    runs-on: macos-15
+    runs-on: ${{ (vars.AFTERMATH_RUNNER == 'on' && github.event_name == 'pull_request' && startsWith(github.head_ref, 'batch/') && github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macOS","ARM64","aftermath"]') || 'macos-15' }}
     # 20 -> 35 alongside the scout going 1 -> 3 iterations. Per shard that is
     # ~7 scout units -> ~21, against a fixed 12 exploit units: roughly 1.7x
     # the work. A shard killed by the timeout is a red PR with no receipt at
@@ -517,14 +620,76 @@ jobs:
         shard: [0, 1]
     steps:
       - uses: actions/checkout@v4
+      - name: Persistent cargo target dir (self-hosted runner only)
+        if: runner.environment == 'self-hosted'
+        run: bash scripts/ci_self_hosted_target_dir.sh
 
       - uses: actions/setup-node@v4
+        if: runner.environment == 'github-hosted'
         with:
           node-version: "20"
 
       - uses: actions/setup-python@v5
+        if: runner.environment == 'github-hosted'
         with:
           python-version: "3.11"
+
+      - name: Homebrew rustup proxies on PATH (self-hosted runner only)
+        if: runner.environment == 'self-hosted'
+        run: |
+          if [ ! -x /opt/homebrew/opt/rustup/bin/rustc ]; then
+            echo "::error::/opt/homebrew/opt/rustup/bin/rustc is not executable on the self-hosted runner. The routed jobs need Homebrew's rustup with its proxies (rustc, cargo) in /opt/homebrew/opt/rustup/bin; dtolnay/rust-toolchain runs rustc through the proxy and does not install one when rustup is already on PATH."
+            exit 1
+          fi
+          echo "/opt/homebrew/opt/rustup/bin" >> "$GITHUB_PATH"
+      - uses: dtolnay/rust-toolchain@1.91.0
+        if: runner.environment == 'self-hosted'
+
+      - name: Homebrew node and Python 3.11 on PATH (self-hosted runner only)
+        if: runner.environment == 'self-hosted'
+        # Each line written to $GITHUB_PATH is put in FRONT of PATH, so the last
+        # line wins: the Python 3.11 directory (unversioned `python3`) is written
+        # second to come before any other python3 in /opt/homebrew/bin. The
+        # change only reaches LATER steps, hence the separate check below.
+        run: |
+          echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
+          echo "/opt/homebrew/opt/python@3.11/libexec/bin" >> "$GITHUB_PATH"
+
+      - name: Tool versions (self-hosted runner only)
+        if: runner.environment == 'self-hosted'
+        run: |
+          set -uo pipefail
+          for tool in python3 node npm cargo; do
+            if ! command -v "$tool" >/dev/null 2>&1; then
+              echo "::error::$tool is not on PATH on the self-hosted runner"
+              exit 1
+            fi
+            # Versions only: a resolved path would put the runner account's
+            # home directory in a public log.
+            echo "$tool: $("$tool" --version 2>&1 | head -1)"
+          done
+          py="$(python3 --version 2>&1 | head -1)"
+          case "$py" in
+            "Python 3.11."*) ;;
+            *)
+              echo "::error::python3 on the self-hosted runner is '$py'; pr-swarm needs Python 3.11.x (the version setup-python installs on GitHub's runners)"
+              exit 1
+              ;;
+          esac
+          node_version="$(node --version 2>&1 | head -1)"
+          node_major="${node_version#v}"
+          node_major="${node_major%%.*}"
+          case "$node_major" in
+            ''|*[!0-9]*)
+              echo "::error::cannot read a version from 'node --version' on the self-hosted runner: '$node_version'"
+              exit 1
+              ;;
+          esac
+          if [ "$node_major" -lt 18 ]; then
+            echo "::error::node on the self-hosted runner is $node_version; pr-swarm needs node 18 or newer"
+            exit 1
+          fi
+          echo "OK: $py, node $node_version"
 
       - name: Install oracle deps
         working-directory: tools/parity_oracle
