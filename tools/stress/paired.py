@@ -2,7 +2,7 @@
 """paired.py: one paired session, base and candidate interleaved by round (perf-measurement track, Step 4).
 
     python3 tools/stress/paired.py --suite speedometer --engine hiwave-headless \\
-        --base <binary> --cand <binary> [--pairs 5] [--labels base cand] [--out DIR] [-- run.py args...]
+        --base <binary> --cand <binary> [--pairs 5] [--session ID | --labels BASE CAND] [--out DIR] [-- run.py args...]
 
 Round r runs both arms back to back, base first in odd rounds and candidate first in even ones, so the order of the
 two runs cannot pose as a difference between them. Every run is one `run.py` call with `--label` and `--round r`;
@@ -20,6 +20,7 @@ import argparse
 import pathlib
 import subprocess
 import sys
+import time
 
 HERE = pathlib.Path(__file__).resolve().parent
 
@@ -31,6 +32,12 @@ def plan(pairs):
         arms = ("base", "cand") if r % 2 else ("cand", "base")
         out += [(r, a) for a in arms]
     return out
+
+
+def default_labels(session):
+    """Labels unique to one session (report.py pairs by label and round, so two sessions must never share labels)."""
+    session = session or time.strftime("%Y%m%d-%H%M%S")
+    return "base-" + session, "cand-" + session
 
 
 def main(argv=None):
@@ -45,11 +52,15 @@ def main(argv=None):
     ap.add_argument("--base", required=True, help="the base binary")
     ap.add_argument("--cand", required=True, help="the candidate binary")
     ap.add_argument("--pairs", type=int, default=5)
-    ap.add_argument("--labels", nargs=2, default=["base", "cand"], metavar=("BASE", "CAND"))
+    ap.add_argument("--labels", nargs=2, metavar=("BASE", "CAND"),
+                    help="default: base-<session> and cand-<session>; labels must be new to the --out directory")
+    ap.add_argument("--session", help="session id for the default labels (default: the start time)")
     ap.add_argument("--out", help="run.py --out (default: run.py's own)")
     args = ap.parse_args(argv)
     binary = {"base": args.base, "cand": args.cand}
-    label = {"base": args.labels[0], "cand": args.labels[1]}
+    labels = args.labels or default_labels(args.session)
+    label = {"base": labels[0], "cand": labels[1]}
+    print("paired session: labels %s / %s" % labels, flush=True)
     failed = 0
     for r, arm in plan(args.pairs):
         cmd = [sys.executable, str(HERE / "run.py"), "--suite", args.suite, "--engine", args.engine,

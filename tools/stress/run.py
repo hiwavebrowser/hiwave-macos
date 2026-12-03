@@ -443,9 +443,34 @@ def finite_load(load):
     return [round(x, 2) if x != float("inf") else None for x in load]
 
 
+def raw_hardware_id():
+    """This machine's hardware identity (macOS IOPlatformUUID, Linux machine-id, Windows MachineGuid), or None."""
+    try:
+        if sys.platform == "darwin":
+            out = subprocess.run(["ioreg", "-rd1", "-c", "IOPlatformExpertDevice"], capture_output=True, text=True,
+                                 timeout=10).stdout
+            m = re.search(r'"IOPlatformUUID" = "([^"]+)"', out)
+            return m.group(1) if m else None
+        if WINDOWS:
+            out = subprocess.run(["reg", "query", r"HKLM\SOFTWARE\Microsoft\Cryptography", "/v", "MachineGuid"],
+                                 capture_output=True, text=True, timeout=10).stdout
+            m = re.search(r"MachineGuid\s+REG_SZ\s+(\S+)", out)
+            return m.group(1) if m else None
+        for f in ("/etc/machine-id", "/var/lib/dbus/machine-id"):
+            if os.path.exists(f):
+                return pathlib.Path(f).read_text().strip() or None
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return None
+
+
 def host_info():
+    """The machine a run ran on. `hw_id` tells machines of one model apart (report.py --paired holds a control to it);
+    it is a hash, never the raw hardware id."""
     u = platform.uname()
-    return {"cpus": os.cpu_count(), "machine": u.machine, "os": (u.system + " " + u.version) if WINDOWS else u.release}
+    raw = raw_hardware_id()
+    return {"cpus": os.cpu_count(), "machine": u.machine, "os": (u.system + " " + u.version) if WINDOWS else u.release,
+            "hw_id": hashlib.sha256(("hiwave-stress:" + raw).encode()).hexdigest()[:16] if raw else None}
 
 
 def sandboxed(binary, work):

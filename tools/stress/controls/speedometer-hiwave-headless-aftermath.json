@@ -13,7 +13,9 @@
  "host": {
   "cpus": 18,
   "machine": "arm64",
-  "os": "27.2.0"
+  "os": "27.2.0",
+  "hw_id": "56a50c2fb5384bd1",
+  "hw_id_source": "given to --make-control (the records predate hw_id)"
  },
  "binary_sha1": [
   "aec11b854567f6bcf8f164395bc9f3549cc755eb"

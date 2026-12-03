@@ -187,14 +187,15 @@ def items_of(pairs):
 
 
 def session_runs(args, a, b):
-    """{(suite, engine): (scored runs of a, scored runs of b, [left out])}."""
+    """{(suite, engine): (scored runs of a, scored runs of b, [left out], every run of a, every run of b)}."""
     runs = load(args.dirs, args.partial, args.raised_budget)
     out = {}
     for r in runs:
         if r["label"] not in (a, b):
             continue
         k = (r["suite"], r["engine"])
-        out.setdefault(k, ([], [], []))
+        out.setdefault(k, ([], [], [], [], []))
+        out[k][3 if r["label"] == a else 4].append(r)
         if not scored(r):
             out[k][2].append("%s: not scored (%s)" % (r["_file"], "load" if not r["_valid"] else r.get("status")))
             continue
@@ -202,10 +203,60 @@ def session_runs(args, a, b):
     return out
 
 
+def mixed(all_a, all_b):
+    """Why these runs are not one session, or []: a (label, round) recorded twice (one would silently replace the
+    other), an arm run with more than one binary, or runs from more than one machine."""
+    out = []
+    for arm in (all_a, all_b):
+        seen = {}
+        for r in arm:
+            if r.get("round") is not None:
+                seen.setdefault(r["round"], []).append(r["_file"])
+        out += ["%s round %d recorded twice (%s): runs from two sessions under one label" % (
+            arm[0]["label"], k, ", ".join(sorted(f))) for k, f in sorted(seen.items()) if len(f) > 1]
+        shas = sorted({r.get("binary_sha1") for r in arm})
+        if len(shas) > 1:
+            out.append("%s ran %d binaries (%s): one arm is one binary" % (arm[0]["label"], len(shas),
+                                                                            ", ".join(str(x)[:10] for x in shas)))
+    ids = {(r.get("host") or {}).get("hw_id") for r in all_a + all_b} - {None}
+    if len(ids) > 1:
+        out.append("runs from %d machines (hw_id %s)" % (len(ids), ", ".join(sorted(ids))))
+    return out
+
+
+def host_match(ctl_host, runs):
+    """(refusal or None, [warnings]) for holding these runs to a control made on ctl_host."""
+    ctl_host = ctl_host or {}
+    hosts = [r.get("host") or {} for r in runs]
+    ids = {h.get("hw_id") for h in hosts}
+    warnings = []
+    if ctl_host.get("hw_id") and None not in ids:
+        if ids != {ctl_host["hw_id"]}:
+            return "the control is from another machine (hw_id %s; this session %s): its ranges do not apply" % (
+                ctl_host["hw_id"], ", ".join(sorted(ids))), warnings
+    else:
+        model = {(h.get("cpus"), h.get("machine")) for h in hosts}
+        if model != {(ctl_host.get("cpus"), ctl_host.get("machine"))}:
+            return "the control is from another machine (%s cpus %s; this session %s): its ranges do not apply" % (
+                ctl_host.get("cpus"), ctl_host.get("machine"), ", ".join("%s cpus %s" % m for m in sorted(model, key=str))), warnings
+        warnings.append("no hardware id on the %s: matched on the model only (%s cpus, %s)" % (
+            "control" if not ctl_host.get("hw_id") else "session's records", ctl_host.get("cpus"), ctl_host.get("machine")))
+    oses = {h.get("os") for h in hosts}
+    if oses != {ctl_host.get("os")}:
+        warnings.append("OS changed since the control: control %s, this session %s; remake the control if the "
+                        "ranges look off" % (ctl_host.get("os"), ", ".join(sorted(map(str, oses)))))
+    return None, warnings
+
+
 def make_control(args):
     a, b = args.make_control
     out = []
-    for (suite, engine), (ra, rb, left) in sorted(session_runs(args, a, b).items()):
+    problems = []
+    for (suite, engine), (ra, rb, left, all_a, all_b) in sorted(session_runs(args, a, b).items()):
+        why = mixed(all_a, all_b)
+        if why:
+            problems += ["%s %s: %s" % (suite, engine, w) for w in why]
+            continue
         pairs, dropped = pair_up(ra, rb)
         items = {}
         for name in [None] + items_of(pairs):
@@ -214,11 +265,17 @@ def make_control(args):
                 items["score" if name is None else name] = {"min": round(min(d), 3), "max": round(max(d), 3),
                                                             "median": round(statistics.median(d), 3), "n": len(d)}
         first = (ra or rb or [{}])[0]
+        host = dict(first.get("host") or {})
+        if args.hardware_id and not host.get("hw_id"):
+            host["hw_id"], host["hw_id_source"] = args.hardware_id, "given to --make-control (the records predate hw_id)"
         out.append({"schema": 1, "kind": "base-vs-base control", "suite": suite, "engine": engine, "labels": [a, b],
                     "pairs": len(pairs), "dropped": dropped + left, "host_name": args.host_name,
-                    "host": first.get("host"), "binary_sha1": sorted({r.get("binary_sha1") for r in ra + rb}),
+                    "host": host, "binary_sha1": sorted({r.get("binary_sha1") for r in ra + rb}),
                     "suite_sha": first.get("suite_sha"), "made_from": sorted({r.get("started", "")[:10] for r in ra + rb}),
                     "items": items})
+    if problems:
+        print("no control written: these runs are not one session:\n  " + "\n  ".join(problems), file=sys.stderr)
+        return 1
     if not out:
         print("nothing to make a control from: no scored runs labelled %r or %r" % (a, b), file=sys.stderr)
         return 2
@@ -246,15 +303,17 @@ def paired_main(args):
     floor = PAIRED_FLOOR if args.floor is None else args.floor
     controls = load_controls(args.control)
     rows, bad = [], False
-    for (suite, engine), (rb, rc, left) in sorted(session_runs(args, base, cand).items()):
-        pairs, dropped = pair_up(rb, rc)
+    for (suite, engine), (rb, rc, left, all_b, all_c) in sorted(session_runs(args, base, cand).items()):
+        why = mixed(all_b, all_c)
+        pairs, dropped = ([], []) if why else pair_up(rb, rc)
         ctl = controls.get((suite, engine))
-        row = {"suite": suite, "engine": engine, "pairs": len(pairs), "left_out": dropped + left, "movers": [], "items": {}}
-        hosts = {json.dumps(r.get("host"), sort_keys=True) for r in rb + rc}
-        if ctl and hosts != {json.dumps(ctl.get("host"), sort_keys=True)}:
-            row["control_problem"] = "the control is from another machine (%s; this session %s): its ranges do not apply" % (
-                ctl.get("host"), ", ".join(sorted(hosts)))
-            ctl = None
+        row = {"suite": suite, "engine": engine, "pairs": len(pairs), "left_out": dropped + left, "movers": [], "items": {},
+               "warnings": [], "mixed": why}
+        if ctl and not why:
+            refusal, row["warnings"] = host_match(ctl.get("host"), all_b + all_c)
+            if refusal:
+                row["control_problem"] = refusal
+                ctl = None
         for name in [None] + items_of(pairs):
             d = paired_pct(pairs, name)
             if not d:
@@ -277,7 +336,9 @@ def paired_main(args):
         ctl_score = (ctl or {}).get("items", {}).get("score")
         row["threshold_pct"] = round(max(floor, max(abs(ctl_score["min"]), abs(ctl_score["max"])) if ctl_score else 0.0), 2)
         sc = row["items"].get("score")
-        if row.get("control_problem"):
+        if why:
+            row["verdict"] = "NOT ONE SESSION"
+        elif row.get("control_problem"):
             row["verdict"] = "CONTROL FROM ANOTHER MACHINE"
         elif len(pairs) < MIN_PAIRS or sc is None:
             row["verdict"] = "TOO FEW PAIRS (%d; at least %d)" % (len(pairs), MIN_PAIRS)
@@ -303,8 +364,12 @@ def paired_main(args):
         print("\n%s %s: %d pairs; score median %s (per round %s..%s), threshold %.2f%%: %s" % (
             row["suite"], row["engine"], row["pairs"], "%+.2f%%" % sc["median_pct"] if sc else "-",
             "%+.2f" % sc["min_pct"] if sc else "-", "%+.2f%%" % sc["max_pct"] if sc else "-", row["threshold_pct"], row["verdict"]))
+        for w in row["mixed"]:
+            print("  NOT ONE SESSION: " + w)
         if row.get("control_problem"):
             print("  " + row["control_problem"])
+        for w in row["warnings"]:
+            print("  warning: " + w)
         for why in row["left_out"]:
             print("  " + why)
         print("  movers: %s" % (", ".join("%s %+.2f%% (control %+.2f..%+.2f%%)" % (m["item"], m["median_pct"], m["control"][0], m["control"][1])
@@ -333,6 +398,8 @@ def main():
                     help="write a control from a base-vs-base session (one binary under labels A and B)")
     ap.add_argument("--control-out", help="where --make-control writes")
     ap.add_argument("--host-name", help="--make-control: the machine's name, for the reader (e.g. aftermath)")
+    ap.add_argument("--hardware-id", help="--make-control: the machine's hw_id (run.py's host_info) when the records "
+                                          "predate it; recorded as given")
     ap.add_argument("--partial", action="store_true", help="report the partial runs instead of the full ones")
     ap.add_argument("--raised-budget", action="store_true",
                     help="report the runs with the live-turn watchdog raised instead of the default ones")

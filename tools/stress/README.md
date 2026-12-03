@@ -61,10 +61,10 @@ control from the same machine:
 ```bash
 # one session: 5 rounds, base first in odd rounds, candidate first in even ones
 python3 tools/stress/paired.py --suite speedometer --engine hiwave-headless \
-    --base base/parity-capture --cand cand/parity-capture --pairs 5 --out runs -- --env HIWAVE_NESTED_CONTEXTS=1
+    --base base/parity-capture --cand cand/parity-capture --pairs 5 --session b167 --out runs -- --env HIWAVE_NESTED_CONTEXTS=1
 # the verdict: score regression below -max(1%, the control's score range);
 # a workload is a mover only outside the control's per-round range
-python3 tools/stress/report.py --paired base cand \
+python3 tools/stress/report.py --paired base-b167 cand-b167 \
     --control tools/stress/controls/speedometer-hiwave-headless-aftermath.json runs
 # a control: one binary under two labels, interleaved (10 rounds), on the machine that will use it
 python3 tools/stress/report.py --make-control ctlA ctlB --host-name aftermath \
@@ -72,7 +72,12 @@ python3 tools/stress/report.py --make-control ctlA ctlB --host-name aftermath \
 ```
 
 `controls/` holds the committed controls. A control applies only on the machine
-it was made on (the records' `host`); the report refuses another machine's. The
+it was made on: run.py records `host.hw_id` (a hash of the hardware id, never
+the id itself) and the report refuses another machine's control; an OS update
+since the control is a warning. Records older than `hw_id` match on the model
+(cores, architecture) with a warning. paired.py labels each session
+`base-<session>` / `cand-<session>`, and the report refuses a label whose round
+was recorded twice or an arm run with two binaries (two sessions mixed). The
 Speedometer control on Aftermath (2026-12-02, develop a6500714, 10 pairs): score
 per round -0.45..+0.47%; most workloads within +-1.5%, Angular -3.2..+6.2% and
 ES6-Webpack -7.8..+3.9%. MotionMark and JetStream controls accumulate from the
