@@ -1519,6 +1519,45 @@ pub(crate) const WORD_SHAPE_MEMO_BYTES: usize = 16 << 20;
 /// of text never starts one.
 pub(crate) const WORD_SHAPE_WARMUP_CHARS: usize = 40_000;
 
+/// The word shaper's switch, `RUSTKIT_WORD_SHAPE` (read once): `off` shapes every run whole (A/B);
+/// `verify` also shapes every run taken from the word store whole and panics if the two differ
+/// in any glyph, position or advance, so a capture's bytes cannot depend on when a face's
+/// off-thread probe answered.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum WordShapeMode {
+    Off,
+    On,
+    Verify,
+}
+
+fn word_shape_mode() -> WordShapeMode {
+    #[cfg(test)]
+    if WORD_SHAPE_VERIFY.with(|v| v.get()) {
+        return WordShapeMode::Verify;
+    }
+    static MODE: std::sync::OnceLock<WordShapeMode> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| match std::env::var("RUSTKIT_WORD_SHAPE").as_deref() {
+        Ok("off") | Ok("0") => WordShapeMode::Off,
+        Ok("verify") => WordShapeMode::Verify,
+        _ => WordShapeMode::On,
+    })
+}
+
+/// WORD-SHAPE-CACHE verify: `composed` (from the word store) must be `whole` exactly, every field
+/// and every float bit (glyphs, positions, advances, metrics, face).
+pub(crate) fn word_shape_verify(text: &str, composed: &ShapedRun, whole: &ShapedRun) {
+    let (a, b) = (format!("{composed:?}"), format!("{whole:?}"));
+    if a != b {
+        let at = a.chars().zip(b.chars()).position(|(x, y)| x != y).unwrap_or(a.len().min(b.len()));
+        panic!(
+            "WORD-SHAPE-CACHE verify: the run composed from words for {text:?} differs from the run \
+             shaped whole at byte {at}: {:?} vs {:?}",
+            a.get(at.saturating_sub(40)..(at + 80).min(a.len())),
+            b.get(at.saturating_sub(40)..(at + 80).min(b.len()))
+        );
+    }
+}
+
 /// A face's standing with the word shaper.
 #[derive(Clone, Debug)]
 enum WordFace {
@@ -1598,6 +1637,8 @@ thread_local! {
 thread_local! {
     /// Test-only: shape every run whole (the word-composition tests' reference).
     pub(crate) static WORD_SHAPING_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Test-only: WORD-SHAPE-CACHE verify mode on this thread.
+    pub(crate) static WORD_SHAPE_VERIFY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// This thread's word memo hits and misses so far (WORD-SHAPE-CACHE).
@@ -2250,13 +2291,33 @@ impl TextShaper {
         if WORD_SHAPING_OFF.with(|off| off.get()) {
             return Ok(None);
         }
-        // RUSTKIT_WORD_SHAPE=off: every run shaped whole (A/B; read once).
-        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if !*ON.get_or_init(|| {
-            std::env::var("RUSTKIT_WORD_SHAPE").map_or(true, |v| v != "off" && v != "0")
-        }) {
-            return Ok(None);
+        match word_shape_mode() {
+            WordShapeMode::Off => return Ok(None),
+            WordShapeMode::On => {}
+            WordShapeMode::Verify => {
+                // Every run taken from the store is also shaped whole and must be identical.
+                let run = self.shape_by_words_unverified(text, font_chain, weight, style, stretch, size, warm)?;
+                if let Some(run) = &run {
+                    let whole = self.shape_uncached(text, font_chain, weight, style, stretch, size)?;
+                    word_shape_verify(text, run, &whole);
+                }
+                return Ok(run);
+            }
         }
+        self.shape_by_words_unverified(text, font_chain, weight, style, stretch, size, warm)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn shape_by_words_unverified(
+        &self,
+        text: &str,
+        font_chain: &FontFamilyChain,
+        weight: FontWeight,
+        style: FontStyle,
+        stretch: FontStretch,
+        size: f32,
+        warm: bool,
+    ) -> Result<Option<ShapedRun>, TextError> {
         let shapeable = text.chars().all(|c| c == ' ' || word_shapeable(c));
         let outcome = if !text.contains(' ') {
             // One word: from the word memo (shaped alone, which is shaping it whole), where it is

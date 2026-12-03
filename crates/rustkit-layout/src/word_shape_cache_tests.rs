@@ -442,3 +442,51 @@ fn a_web_face_is_probed_off_the_layout_thread_with_this_threads_fonts() {
     assert_eq!(format!("{composed:?}"), format!("{whole:?}"));
     rustkit_text::webfonts::clear();
 }
+
+/// Verify mode (RUSTKIT_WORD_SHAPE=verify) catches a composed run that differs from the whole
+/// shape in any bit: here the width, by 1/1024 px.
+#[test]
+#[should_panic(expected = "WORD-SHAPE-CACHE verify")]
+fn verify_mode_refuses_a_composed_run_that_differs_from_the_whole_shape() {
+    use rustkit_css::{FontStretch, FontStyle, FontWeight};
+    let shaper = crate::text::TextShaper::new();
+    let whole = shaper
+        .shape_whole_for_test(
+            "verify these words",
+            &chain("Helvetica"),
+            FontWeight(400),
+            FontStyle::Normal,
+            FontStretch::Normal,
+            16.0,
+        )
+        .expect("shapes");
+    let mut composed = whole.clone();
+    composed.metrics.width += 1.0 / 1024.0;
+    crate::text::word_shape_verify("verify these words", &composed, &whole);
+}
+
+/// The output does not depend on whether a run came from the word store: a page laid out and
+/// painted in verify mode at three widths (every run taken from the store is also shaped whole
+/// and compared glyph by glyph, position by position, advance by advance) does not panic, and
+/// the store was used.
+#[test]
+fn a_page_in_verify_mode_shapes_every_stored_run_as_the_whole_shaper_does() {
+    crate::text::WORD_SHAPE_VERIFY.with(|v| v.set(true));
+    crate::text::WORD_PROBE_INLINE.with(|c| c.set(true));
+    for width in [250.0, 400.0, 700.0] {
+        let mut body = page();
+        let cb = Dimensions {
+            content: Rect::new(0.0, 0.0, width, 0.0),
+            ..Default::default()
+        };
+        let mut mc = MarginCollapseContext::new();
+        let mut fc = FloatContext::new();
+        body.layout_with_collapse(&cb, &mut mc, &mut fc);
+        assert!(!DisplayList::build(&body).commands.is_empty());
+    }
+    assert!(
+        crate::text::word_store_bytes() > 0,
+        "runs came from the word store"
+    );
+    crate::text::WORD_SHAPE_VERIFY.with(|v| v.set(false));
+}
