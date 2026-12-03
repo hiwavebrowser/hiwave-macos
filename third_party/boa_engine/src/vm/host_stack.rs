@@ -48,6 +48,14 @@ pub fn names_formatted() -> usize {
     NAMES_FORMATTED.with(std::cell::Cell::get)
 }
 
+/// The recorder's frame count and the host re-entry count of `context`. For
+/// tests: a panic caught around a host call must leave both where they were.
+#[doc(hidden)]
+#[must_use]
+pub fn host_stack_depths(context: &Context) -> (usize, usize) {
+    (context.vm.host_frames.len(), context.vm.host_call_depth)
+}
+
 /// Install the log hook. `None` clears it.
 pub fn set_host_stack_diag(hook: Option<HostStackDiag>) {
     let ptr = match hook {
