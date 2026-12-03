@@ -1,0 +1,69 @@
+{
+ "host": {
+  "cpus": 12,
+  "hw_id": "0123456789abcdef",
+  "machine": "arm64",
+  "os": "25.2.0"
+ },
+ "inputs": {
+  "campaign/settings": {
+   "counters": {
+    "boxes_laid_out": 761,
+    "bytecode_ops": 145681,
+    "display_items": 464,
+    "display_lists": 2,
+    "elements_restyled": 416,
+    "gc_allocated_bytes": 2849520,
+    "gc_allocations": 29435,
+    "gc_collections": 5,
+    "gc_final_live_bytes": 2458744,
+    "gc_peak_survivor_bytes": 963736,
+    "gc_survivor_bytes": 963736,
+    "layout_passes": 2,
+    "style_recalcs": 2
+   },
+   "peak_rss_bytes": 200000000,
+   "status": "ok"
+  },
+  "frame-churn": {
+   "counters": {
+    "boxes_laid_out": 96,
+    "bytecode_ops": 5143839,
+    "display_items": 83,
+    "display_lists": 33,
+    "elements_restyled": 86,
+    "gc_allocated_bytes": 50026888,
+    "gc_allocations": 499019,
+    "gc_collections": 1,
+    "gc_final_live_bytes": 1000000,
+    "gc_peak_survivor_bytes": 963736,
+    "gc_survivor_bytes": 963736,
+    "layout_passes": 33,
+    "style_recalcs": 33
+   },
+   "peak_rss_bytes": 330000000,
+   "status": "ok"
+  },
+  "jsbench/ic-site-retention": {
+   "counters": {
+    "bytecode_ops": 21583050,
+    "gc_allocated_bytes": 161333136,
+    "gc_allocations": 1567046,
+    "gc_collections": 3,
+    "gc_final_live_bytes": 7679616,
+    "gc_peak_survivor_bytes": 566563,
+    "gc_survivor_bytes": 1337488,
+    "load_bytecode_ops": 1262,
+    "load_gc_allocated_bytes": 35184,
+    "load_gc_allocations": 227,
+    "load_gc_collections": 0,
+    "load_gc_peak_survivor_bytes": 0,
+    "load_gc_survivor_bytes": 0
+   },
+   "peak_rss_bytes": 300000000,
+   "status": "ok"
+  }
+ },
+ "label": "cand",
+ "schema": "hiwave-work-counters/1"
+}

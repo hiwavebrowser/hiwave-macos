@@ -1,0 +1,123 @@
+"""
+test_work_counters_compare.py: tools/work_counters/compare.py, the counter gate (report-first, P5).
+
+It compares a base and a candidate counter set (tools/work_counters/run_set.py) from the same
+machine and flags, per input and counter:
+- bytecode_ops and the allocation counters above +0.5%;
+- gc_final_live_bytes and gc_peak_survivor_bytes above +5% and +1 MB;
+- the style, layout and display-list counters above +1%;
+the same moves downward as improvements; a missing input or counter; and, report-only, a peak RSS
+25% and 64 MB above the base. Its exit code is 0 with flags (report only, until the acceptance
+replay); it refuses (exit 2) sets from two machines, or without a hw_id.
+
+The fixture pair (tools/work_counters/fixtures/) moves some counters over their thresholds and
+others just under. Run as `python3 scripts/tests/test_work_counters_compare.py` (the script
+guards, gate stage 3).
+"""
+
+import copy
+import importlib.util
+import json
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+COMPARE = ROOT / "tools" / "work_counters" / "compare.py"
+FIXTURES = ROOT / "tools" / "work_counters" / "fixtures"
+
+
+def load_compare():
+    spec = importlib.util.spec_from_file_location("work_counters_compare", COMPARE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def fixture(name):
+    return json.loads((FIXTURES / name).read_text())
+
+
+def write(doc):
+    f = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+    json.dump(doc, f)
+    f.close()
+    return f.name
+
+
+def run_cli(*args):
+    return subprocess.run([sys.executable, str(COMPARE), *args], capture_output=True, text=True)
+
+
+class CompareTests(unittest.TestCase):
+    def setUp(self):
+        self.compare = load_compare()
+        self.base, self.cand = fixture("base.json"), fixture("cand.json")
+        self.report = self.compare.compare(self.base, self.cand)
+
+    def kinds(self, kind):
+        return {(f["input"], f["counter"]) for f in self.report["flags"] if f["kind"] == kind}
+
+    def test_counters_over_their_threshold_are_flagged_and_those_under_are_not(self):
+        self.assertEqual(self.kinds("regression"), {
+            ("campaign/settings", "elements_restyled"),        # +1.46% > 1%
+            ("jsbench/ic-site-retention", "gc_final_live_bytes"),  # +7.3 MB, > 5% and > 1 MB
+            ("jsbench/ic-site-retention", "gc_allocations"),   # +0.6% > 0.5%
+            ("jsbench/ic-site-retention", "load_bytecode_ops"),  # the load's ops, +0.96%
+            ("frame-churn", "bytecode_ops"),                   # +1.0%
+        })
+        # Under: settings ops +0.4%, boxes +0.93%, peak survivors +5.0% but +27 kB; gc_collections
+        # 1 -> 5 is reported, never flagged.
+
+    def test_a_move_down_past_the_threshold_is_an_improvement(self):
+        self.assertEqual(self.kinds("improvement"), {("frame-churn", "gc_final_live_bytes")})
+
+    def test_a_missing_input_is_flagged(self):
+        self.assertEqual(self.kinds("missing"), {("campaign/about", "*")})
+
+    def test_peak_rss_is_flagged_at_25_percent_and_64_mb_report_only(self):
+        # settings: +33% but +50 MB; churn: +10%; ic: +50% and +100 MB.
+        self.assertEqual(self.kinds("rss"), {("jsbench/ic-site-retention", "peak_rss_bytes")})
+
+    def test_every_counter_of_every_input_is_in_the_table(self):
+        rows = {(r["input"], r["counter"]) for r in self.report["rows"]}
+        self.assertIn(("campaign/settings", "gc_collections"), rows)
+        self.assertIn(("frame-churn", "display_items"), rows)
+        self.assertEqual(len([r for r in rows if r[0] == "campaign/settings"]), 13)
+
+    def test_a_counter_that_was_zero_and_grew_is_flagged(self):
+        base = copy.deepcopy(self.base)
+        base["inputs"]["campaign/settings"]["counters"]["bytecode_ops"] = 0
+        flags = self.compare.compare(base, self.base)["flags"]
+        self.assertIn(("campaign/settings", "bytecode_ops", "regression"),
+                      {(f["input"], f["counter"], f["kind"]) for f in flags})
+
+    def test_base_against_itself_flags_nothing(self):
+        self.assertEqual(self.compare.compare(self.base, copy.deepcopy(self.base))["flags"], [])
+
+    def test_the_cli_reports_and_exits_0_with_flags(self):
+        p = run_cli(str(FIXTURES / "base.json"), str(FIXTURES / "cand.json"))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("regression", p.stdout)
+        self.assertIn("frame-churn", p.stdout)
+        self.assertIn("report only", p.stdout)
+
+    def test_the_cli_refuses_two_machines(self):
+        other = copy.deepcopy(self.cand)
+        other["host"]["hw_id"] = "fedcba9876543210"
+        p = run_cli(str(FIXTURES / "base.json"), write(other))
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("same machine", p.stderr)
+
+    def test_the_cli_refuses_a_set_without_a_hw_id(self):
+        other = copy.deepcopy(self.cand)
+        other["host"]["hw_id"] = None
+        p = run_cli(str(FIXTURES / "base.json"), write(other))
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("hw_id", p.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
