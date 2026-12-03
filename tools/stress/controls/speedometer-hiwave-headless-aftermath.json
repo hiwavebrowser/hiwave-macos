@@ -14,7 +14,7 @@
   "cpus": 18,
   "machine": "arm64",
   "os": "27.2.0",
-  "hw_id": "56a50c2fb5384bd1",
+  "hw_id": "11a3a82a15e45f2f",
   "hw_id_source": "given to --make-control (the records predate hw_id)"
  },
  "binary_sha1": [

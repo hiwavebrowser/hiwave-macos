@@ -38,6 +38,7 @@ start.
 import argparse
 import datetime
 import hashlib
+import hmac
 import json
 import os
 import pathlib
@@ -464,13 +465,35 @@ def raw_hardware_id():
     return None
 
 
+HWID_SALT_FILE = pathlib.Path.home() / ".config" / "hiwave" / "hwid-salt"
+
+
+def hwid_salt():
+    """A random salt made once per machine and kept only on it (mode 600, outside any repository)."""
+    try:
+        return HWID_SALT_FILE.read_text().strip()
+    except FileNotFoundError:
+        pass
+    HWID_SALT_FILE.parent.mkdir(parents=True, exist_ok=True)
+    salt = os.urandom(32).hex()
+    try:
+        fd = os.open(str(HWID_SALT_FILE), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:   # another run made it first
+        return HWID_SALT_FILE.read_text().strip()
+    with os.fdopen(fd, "w") as f:
+        f.write(salt + "\n")
+    return salt
+
+
 def host_info():
-    """The machine a run ran on. `hw_id` tells machines of one model apart (report.py --paired holds a control to it);
-    it is a hash, never the raw hardware id."""
+    """The machine a run ran on. `hw_id` tells machines of one model apart (report.py --paired holds a control to it).
+    It is HMAC-sha256 of the platform id keyed with this machine's private salt (hwid_salt), cut to 16 hex: the same
+    machine keeps its id, and the id cannot be linked to the platform id by anyone without the salt."""
     u = platform.uname()
     raw = raw_hardware_id()
+    hw = hmac.new(bytes.fromhex(hwid_salt()), raw.encode(), hashlib.sha256).hexdigest()[:16] if raw else None
     return {"cpus": os.cpu_count(), "machine": u.machine, "os": (u.system + " " + u.version) if WINDOWS else u.release,
-            "hw_id": hashlib.sha256(("hiwave-stress:" + raw).encode()).hexdigest()[:16] if raw else None}
+            "hw_id": hw}
 
 
 def sandboxed(binary, work):
