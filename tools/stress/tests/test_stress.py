@@ -1171,3 +1171,41 @@ def test_the_server_takes_a_burst_of_parallel_connects_without_refusing():
         for s in socks:
             s.close()
         srv.server_close()
+
+
+def _ab(monkeypatch, tmp_path, rounds, page_sets=None):
+    """run.main() with census2x --ab on two stand-in binaries; each arm's run writes a result whose page set is
+    the next of `page_sets` (one per run, in order)."""
+    for b in ("base-bin", "head-bin"):
+        (tmp_path / b).write_bytes(b.encode())
+    out = tmp_path / "out"
+    calls = []
+
+    def fake_run(cmd, *a, **k):
+        n = len(calls)
+        calls.append(cmd)
+        ps, tree = (page_sets or [])[n] if page_sets else ("p" * 64, "t" * 40)
+        (out / ("census2x_hiwave-headless_%02d.json" % n)).write_text(json.dumps(
+            {"summary": {"page_set": ps, "page_set_tree": tree, "score": None, "totals": {}, "status": {}, "broken": []}}))
+        return subprocess.CompletedProcess(cmd, 0)
+    monkeypatch.setattr(run.subprocess, "run", fake_run)
+    monkeypatch.setattr(sys, "argv", ["run.py", "--suite", "census2x", "--engine", "hiwave-headless", "--out", str(out),
+                                      "--ab", str(tmp_path / "base-bin"), str(tmp_path / "head-bin"),
+                                      "--rounds", str(rounds)])
+    return run.main(), calls
+
+
+def test_census2x_ab_refuses_fewer_than_one_round(monkeypatch, tmp_path, capsys):
+    # --rounds 0 ran one round and recorded 0. Runs in: python3 -m pytest tools/stress/tests -q.
+    rc, calls = _ab(monkeypatch, tmp_path, 0)
+    assert rc == 2 and calls == [] and "at least 1" in capsys.readouterr().err
+
+
+def test_census2x_ab_refuses_arms_or_rounds_on_other_pages(monkeypatch, tmp_path, capsys):
+    # Every arm and round must run one page set from one source tree, or the delta is the pages'.
+    # Runs in: python3 -m pytest tools/stress/tests -q.
+    same = ("p" * 64, "t" * 40)
+    rc, calls = _ab(monkeypatch, tmp_path, 2, [same, same, same, ("p" * 64, "u" * 40)])
+    err = capsys.readouterr().err
+    assert rc == 2 and len(calls) == 4 and "page_set_tree" in err and "not compared" in err, err
+    assert not list((tmp_path / "out").glob("census2x_ab_*.json"))

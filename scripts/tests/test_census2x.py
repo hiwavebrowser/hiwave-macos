@@ -246,6 +246,18 @@ class Summary(unittest.TestCase):
         self.assertIn("NOISY", s["flags"]["svg-inline-load-2x"])
         self.assertNotIn("elements-load-2x", s["flags"])
 
+    def test_a_clock_check_over_no_span_is_not_ok(self):
+        # A run whose posts carry its record but no timed span checked nothing about its clock.
+        runs = {k: record(40) for k in range(9)}
+        posts = [p for p in progress(runs) if p["event"] != "c2x-edge" or p["run"] != 4]
+        s, _ = self.build_posts(posts)
+        self.assertEqual(s["status"]["svg-inline-load-2x"], "CLOCK SUSPECT")
+        self.assertEqual(s["status"]["svg-inline-load-1x"], "ok")
+        self.assertIn("svg-inline-load-2x", s["score_void"])
+
+    def build_posts(self, posts):
+        return self.c2x.build_result(self.files, 3, posts, {}, dict(META), None, "chrome.json")
+
     def test_clock_suspect_voids_the_score(self):
         runs = {k: record(40) for k in range(9)}
         ref = {"engine": "chrome", "totals": {"svg-inline-load-2x": 40.0, "elements-load-2x": 40.0}, "status": {}}

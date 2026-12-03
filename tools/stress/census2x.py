@@ -401,6 +401,11 @@ def summarise_page(entry):
             status = r.get("status") if r.get("status") in STATUSES else "ERROR"
             first_break = (r.get("breaks") or [{"kind": status}])[0]
             break
+        if not r["clock"]["spans"]:
+            # A clock check over no timed span checked nothing: the run's times are not known to be wall time.
+            status = "CLOCK SUSPECT"
+            first_break = {"kind": status, "phase": None, "detail": "clock check covered 0 timed spans"}
+            break
         if r["clock"]["suspect"]:
             status = "CLOCK SUSPECT"
             w = r["clock"]["suspect"][0]

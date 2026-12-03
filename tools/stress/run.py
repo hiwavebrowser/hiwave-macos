@@ -1294,15 +1294,91 @@ def keep_launch_log(work, n):
     shutil.rmtree(work / "profile", ignore_errors=True)
 
 
-def hold_timed_lock(name):
-    """TIMED_LOCK for this run: written now, taken away at exit if it is still this process's."""
-    import atexit
-    mine = "%d %s\n" % (os.getpid(), name)
+# How long a run waits for another live process's TIMED_LOCK before it refuses (HIWAVE_TIMED_LOCK_WAIT_S).
+TIMED_LOCK_WAIT_S = 1800
+
+
+def pid_alive(pid):
     try:
-        TIMED_LOCK.parent.mkdir(parents=True, exist_ok=True)
-        TIMED_LOCK.write_text(mine)
-    except OSError:
-        return
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def ancestors():
+    """This process's parent, its parent, and so on (ps), to pid 1."""
+    out, pid = set(), os.getppid()
+    while pid > 1 and pid not in out:
+        out.add(pid)
+        r = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True)
+        try:
+            pid = int(r.stdout.strip())
+        except ValueError:
+            break
+    return out
+
+
+def lock_holder():
+    """(pid or None, the lock's text) of TIMED_LOCK, or None when there is none."""
+    try:
+        text = TIMED_LOCK.read_text()
+    except FileNotFoundError:
+        return None
+    first = (text.split() or [""])[0]
+    return (int(first) if first.isdigit() else None), text
+
+
+def hold_timed_lock(name, wait_s=None):
+    """TIMED_LOCK for this run ("<pid> <name>", as cargo-serial reads it), taken away at exit if it is still this
+    process's. A lock another live process holds is never overwritten: this run waits for it up to `wait_s`
+    (HIWAVE_TIMED_LOCK_WAIT_S, default TIMED_LOCK_WAIT_S) and then refuses (exit 2), saying which. A lock held by
+    this process or one of its parents (a job that holds the lock around several runs) is run under, untouched.
+    A lock whose holder is gone is stale and taken."""
+    import atexit
+    if wait_s is None:
+        wait_s = float(os.environ.get("HIWAVE_TIMED_LOCK_WAIT_S", TIMED_LOCK_WAIT_S))
+    mine = "%d %s\n" % (os.getpid(), name)
+    end = time.time() + wait_s
+    said = False
+    while True:
+        try:
+            TIMED_LOCK.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(str(TIMED_LOCK), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        except FileExistsError:
+            held = lock_holder()
+            if held is None:
+                continue
+            pid, text = held
+            if pid is not None and (pid == os.getpid() or pid in ancestors()):
+                print("timed-run lock held by pid %d (this run or a parent: %s); running under it"
+                      % (pid, text.strip()), file=sys.stderr)
+                return
+            if pid is None or not pid_alive(pid):
+                print("timed-run lock stale (%s); taking it" % (text.strip() or "empty"), file=sys.stderr)
+                try:
+                    if TIMED_LOCK.read_text() == text:
+                        TIMED_LOCK.unlink()
+                except OSError:
+                    pass
+                continue
+            if time.time() >= end:
+                print("timed-run lock held by live pid %d (%s) after waiting %.0f s; not run"
+                      % (pid, text.strip(), wait_s), file=sys.stderr)
+                sys.exit(2)
+            if not said:
+                print("timed-run lock held by live pid %d (%s); waiting up to %.0f s"
+                      % (pid, text.strip(), wait_s), file=sys.stderr)
+                said = True
+            time.sleep(min(5.0, max(0.1, end - time.time())))
+            continue
+        except OSError:
+            return
+        with os.fdopen(fd, "w") as f:
+            f.write(mine)
+        break
 
     def release():
         try:
@@ -1344,7 +1420,7 @@ def census2x_ab(args):
         passthrough += ["--chrome-ref", args.chrome_ref]
     results = {"base": [], "head": []}
     files = {"base": [], "head": []}
-    for r in range(max(1, args.rounds)):
+    for r in range(args.rounds):
         order = ["base", "head"] if r % 2 == 0 else ["head", "base"]
         for arm in order:
             before = set(out.glob("census2x_%s_*.json" % args.engine))
@@ -1358,6 +1434,15 @@ def census2x_ab(args):
             res = json.loads(new[-1].read_text())
             results[arm].append(res)
             files[arm].append(new[-1].name)
+            first = (results["base"] or results["head"])[0]["summary"]
+            differ = [k for k in ("page_set", "page_set_tree") if res["summary"].get(k) != first.get(k)]
+            if differ:
+                # Every arm and round must run the same pages from the same source, or the delta is the pages'.
+                print("census2x --ab: the %s arm's round %d ran %s; the first run had %s; not compared (%s)"
+                      % (arm, r + 1, ", ".join("%s %s" % (k, str(res["summary"].get(k))[:16]) for k in differ),
+                         ", ".join("%s %s" % (k, str(first.get(k))[:16]) for k in differ), new[-1].name),
+                      file=sys.stderr)
+                return 2
     chrome_ref = c2x.load_chrome_ref(args.chrome_ref, results["base"][0]["summary"]["page_set"]) if args.chrome_ref else None
     ab = c2x.ab_result(results["base"], results["head"], chrome_ref)
     stamp = datetime.datetime.now().strftime("%Y%m%dT%H%M%S")
@@ -1429,6 +1514,9 @@ def main():
             print("census2x: --counters, --chrome-ref and --ab are for the HiWave engines", file=sys.stderr)
             return 2
         if args.ab:
+            if args.rounds < 1:
+                print("census2x --ab: --rounds %d; at least 1" % args.rounds, file=sys.stderr)
+                return 2
             return census2x_ab(args)
         if args.counters:
             args.env = list(args.env) + ["HIWAVE_BENCH_HOOKS=1"]
