@@ -37,6 +37,7 @@ start.
 """
 import argparse
 import datetime
+import errno
 import hashlib
 import hmac
 import json
@@ -471,7 +472,11 @@ HWID_SALT_FILE = pathlib.Path.home() / ".config" / "hiwave" / "hwid-salt"
 SALT_RE = re.compile(r"[0-9a-f]{64}")
 
 
+SALT_SHOWN = "~/.config/hiwave/hwid-salt"   # how records name the salt file: never the expanded home path
+
+
 class SaltProblem(Exception):
+    """A salt that is not used; str() is a reason code and fixed words, safe to record."""
     pass
 
 
@@ -483,12 +488,12 @@ def hwid_salt():
         if not WINDOWS:
             mode = HWID_SALT_FILE.stat().st_mode & 0o777
             if mode != 0o600:
-                raise SaltProblem("salt file %s has mode %o, not 600: not used (chmod 600 it, or delete it to make a "
-                                  "new one)" % (HWID_SALT_FILE, mode))
+                raise SaltProblem("salt-mode: %s has mode %o, not 600: not used (chmod 600 it, or delete it to make a "
+                                  "new one)" % (SALT_SHOWN, mode))
         salt = HWID_SALT_FILE.read_text().strip()
         if not SALT_RE.fullmatch(salt):
-            raise SaltProblem("salt file %s does not hold 64 hex digits: not used (delete it to make a new one)"
-                              % HWID_SALT_FILE)
+            raise SaltProblem("salt-content: %s does not hold 64 hex digits: not used (delete it to make a new one)"
+                              % SALT_SHOWN)
         return salt
 
     if HWID_SALT_FILE.exists():
@@ -520,10 +525,15 @@ def host_info():
     if raw:
         try:
             out["hw_id"] = hmac.new(bytes.fromhex(hwid_salt()), raw.encode(), hashlib.sha256).hexdigest()[:16]
-        except (SaltProblem, OSError) as e:
+        except SaltProblem as e:
             # The run goes on without an id (report.py matches it on the model only, with a warning).
             out["hw_id_problem"] = str(e)
-            print("hw_id: %s" % e, file=sys.stderr)
+        except OSError as e:
+            # errno name only: an OSError's text carries the expanded path
+            out["hw_id_problem"] = "salt-io: %s could not be read or made (%s)" % (
+                SALT_SHOWN, errno.errorcode.get(e.errno, "error") if e.errno else type(e).__name__)
+        if out.get("hw_id_problem"):
+            print("hw_id: %s" % out["hw_id_problem"], file=sys.stderr)
     return out
 
 

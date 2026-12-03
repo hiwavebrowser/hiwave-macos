@@ -266,15 +266,25 @@ def make_control(args):
                                                             "median": round(statistics.median(d), 3), "n": len(d)}
         first = (ra or rb or [{}])[0]
         host = dict(first.get("host") or {})
+        bad = sorted({(r.get("host") or {}).get("hw_id_problem") for r in all_a + all_b} - {None})
+        if bad:
+            problems.append("%s %s: runs recorded hw_id problems (%s); fix the salt and run the control again"
+                            % (suite, engine, "; ".join(bad)))
+            continue
         if args.hardware_id and not host.get("hw_id"):
             host["hw_id"], host["hw_id_source"] = args.hardware_id, "given to --make-control (the records predate hw_id)"
+        if not host.get("hw_id"):
+            problems.append("%s %s: the runs have no hw_id (give --hardware-id only for records that predate the "
+                            "field)" % (suite, engine))
+            continue
+        host = {k: host[k] for k in ("cpus", "machine", "os", "hw_id", "hw_id_source") if k in host}
         out.append({"schema": 1, "kind": "base-vs-base control", "suite": suite, "engine": engine, "labels": [a, b],
                     "pairs": len(pairs), "dropped": dropped + left, "host_name": args.host_name,
                     "host": host, "binary_sha1": sorted({r.get("binary_sha1") or "(none recorded)" for r in ra + rb}),
                     "suite_sha": first.get("suite_sha"), "made_from": sorted({r.get("started", "")[:10] for r in ra + rb}),
                     "items": items})
     if problems:
-        print("no control written: these runs are not one session:\n  " + "\n  ".join(problems), file=sys.stderr)
+        print("no control written:\n  " + "\n  ".join(problems), file=sys.stderr)
         return 1
     if not out:
         print("nothing to make a control from: no scored runs labelled %r or %r" % (a, b), file=sys.stderr)
