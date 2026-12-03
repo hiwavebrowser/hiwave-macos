@@ -6,6 +6,11 @@
 //! crosses 256, 512, and 1000, the hook receives a histogram of those names
 //! and the innermost 20 in order. A null hook or a disarmed flag does nothing
 //! on the hot path.
+//!
+//! HOST-STACK-LAZY: a re-entry records the function object, not its name.
+//! Names are formatted only when a mark is crossed. Formatting every entered
+//! function's name (an escaped copy and an allocation per call) cost 5% of
+//! JetStream raytrace whenever the console log was on.
 
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering};
 
@@ -66,7 +71,7 @@ pub(crate) fn enter(context: &mut Context, func: &JsObject) -> bool {
     if !ARMED.load(Ordering::Relaxed) {
         return false;
     }
-    context.vm.host_frames.push(function_name(func));
+    context.vm.host_frames.push(func.clone());
     note(context);
     true
 }
@@ -107,9 +112,10 @@ fn note(context: &mut Context) {
     hook(context.vm.host_call_depth, &histogram, &frames);
 }
 
-fn snapshot(stack: &[String]) -> (String, String) {
+fn snapshot(stack: &[JsObject]) -> (String, String) {
+    let stack: Vec<String> = stack.iter().map(function_name).collect();
     let mut counts: Vec<(&str, usize)> = Vec::new();
-    for name in stack {
+    for name in &stack {
         if let Some(slot) = counts.iter_mut().find(|(n, _)| *n == name.as_str()) {
             slot.1 += 1;
         } else {
