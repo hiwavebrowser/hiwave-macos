@@ -58,7 +58,7 @@ candidate set from the same machine and refuses sets from two machines or withou
 
 | flag | rule |
 |---|---|
-| regression / improvement | `bytecode_ops`, `gc_allocations`, `gc_allocated_bytes` beyond 0.5%; `gc_final_live_bytes`, `gc_peak_survivor_bytes` beyond 5% **and** 1 MB; `style_recalcs`, `elements_restyled`, `layout_passes`, `boxes_laid_out`, `display_lists`, `display_items` beyond 1%. jsbench's `load_<counter>` takes its counter's rule. **`gc_allocations` is report-only:** it is flagged and ranked but never fails `--strict`. The acceptance replay's small real moves (delta-blue ±1.46%, Air +0.82%) would have blocked #1558, a fix that frees 41 MB. `gc_collections` and `gc_survivor_bytes` are listed, not flagged: they follow the collector's threshold policy |
+| regression / improvement | `bytecode_ops`, `gc_allocations`, `gc_allocated_bytes` beyond 0.5%; `gc_final_live_bytes`, `gc_peak_survivor_bytes` beyond 5% **and** 1 MB; `style_recalcs`, `elements_restyled`, `layout_passes`, `boxes_laid_out`, `display_lists`, `display_items` beyond 1%. jsbench's `load_<counter>` takes its counter's rule. **`gc_allocations` and `gc_allocated_bytes` are report-only:** they are flagged and ranked but never fail `--strict`. Allocation volume is a symptom; live and survivor bytes are what matter. The acceptance replay's small real moves (delta-blue ±1.46%, Air +0.82%) would have blocked #1558, a fix that frees 41 MB. `gc_collections` and `gc_survivor_bytes` are listed, not flagged: they follow the collector's threshold policy |
 | missing | an input or a counter in one set only, or an input that did not run |
 | rss | peak RSS 25% **and** 64 MB above the base (report-only) |
 

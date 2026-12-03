@@ -13,8 +13,9 @@ counter, base, candidate and the change, then the flags:
     boxes_laid_out, display_lists, display_items                beyond 1%
   (`load_<counter>`, jsbench's load counters, takes its counter's rule; gc_collections and
   gc_survivor_bytes are reported, not flagged: they follow the threshold policy)
-  gc_allocations (and load_gc_allocations) is report-only: flagged and ranked, never failing
-  --strict (the acceptance replay's small real moves would have blocked a 41 MB fix)
+  gc_allocations and gc_allocated_bytes (and their load_ forms) are report-only: flagged and
+  ranked, never failing --strict (allocation volume is a symptom; the acceptance replay's small
+  real moves would have blocked a 41 MB fix)
   missing      an input, a counter or the peak RSS in one set only (or null on one side), or an
                input that did not run
   (and a warning when the same machine reports another OS or core count)
@@ -38,10 +39,10 @@ MB = 1_000_000
 RULES = {}
 for _c in ("bytecode_ops", "gc_allocations", "gc_allocated_bytes"):
     RULES[_c] = (0.5, 0)
-# Flagged and ranked, never failing --strict. gc_allocations: the acceptance replay (2026-12-03)
-# saw real but small moves (delta-blue +-1.46%, Air +0.82%) that would have blocked #1558, a fix
-# that frees 41 MB.
-REPORT_ONLY = {"gc_allocations"}
+# Flagged and ranked, never failing --strict: allocation volume is a symptom; live and survivor
+# bytes are what matter. The acceptance replay (2026-12-03) saw real but small gc_allocations
+# moves (delta-blue +-1.46%, Air +0.82%) that would have blocked #1558, a fix that frees 41 MB.
+REPORT_ONLY = {"gc_allocations", "gc_allocated_bytes"}
 for _c in ("gc_final_live_bytes", "gc_peak_survivor_bytes"):
     RULES[_c] = (5.0, 1 * MB)
 for _c in ("style_recalcs", "elements_restyled", "layout_passes", "boxes_laid_out", "display_lists",
@@ -170,7 +171,7 @@ def render(report, base, cand, all_rows=False, strict=False):
         out.append(" gated counters (a regression or a missing one fails --strict):")
         out.extend(line(f) for f in blocking)
     if advisory:
-        out.append(" report-only (gc_allocations, peak RSS; largest first):")
+        out.append(" report-only (allocations, peak RSS; largest first):")
         out.extend(line(f) for f in advisory)
     if strict:
         out.append("--strict: exit 1 on a gated regression or a missing input or counter")
