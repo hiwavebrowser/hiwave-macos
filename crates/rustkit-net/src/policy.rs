@@ -150,9 +150,10 @@ impl std::fmt::Display for Denial {
     }
 }
 
-/// Per-page caps (Pete's signed values). The request budget is a token bucket, 500 burst refilling
-/// at 10 a second (`max_request_burst`, `request_refill_per_sec`): approved by Pete 2026-12-03,
-/// replacing the 500-per-page-lifetime cap, because pages live on after load (REQUEST-CAP).
+/// Per-page caps (Pete's signed values). The request budget is a token bucket: 500 burst, 50/s
+/// refill, shield-blocked requests free (`max_request_burst`, `request_refill_per_sec`,
+/// `refund_request_token`); approved by Pete 2026-12-03, replacing the 500-per-page-lifetime cap,
+/// because pages live on after load (REQUEST-CAP).
 #[derive(Debug, Clone)]
 pub struct FetchLimits {
     pub max_redirects: usize,
@@ -187,7 +188,7 @@ impl Default for FetchLimits {
             max_in_flight_per_origin: 6,
             max_in_flight_per_page: 24,
             max_request_burst: 500,
-            request_refill_per_sec: 10,
+            request_refill_per_sec: 50,
         }
     }
 }
@@ -548,6 +549,15 @@ impl FetchPolicy {
         }
     }
 
+    /// A token back for a request the shield blocked: it never left the machine, so blocked ads do
+    /// not drain the page's budget. Called once per request, for `Denial::Shield` only; never past
+    /// the burst. A timeout, a network error or a cancel keeps the token spent, so a runaway loop
+    /// of failing requests is paced like any other.
+    fn refund_request_token(&self) {
+        let mut budget = self.budget.lock().unwrap();
+        budget.0 = (budget.0 + 1.0).min(self.limits.max_request_burst as f64);
+    }
+
     /// Moves this policy's clock `by` on (tests only).
     #[cfg(test)]
     fn advance_clock(&self, by: Duration) {
@@ -718,6 +728,10 @@ impl FetchPolicy {
         }
 
         match tokio::time::timeout(self.limits.timeout, self.run(loader, req)).await {
+            Ok(Err(denial @ Denial::Shield(_))) => {
+                self.refund_request_token();
+                Err(denial)
+            }
             Ok(r) => r,
             Err(_) => Err(Denial::Timeout),
         }
