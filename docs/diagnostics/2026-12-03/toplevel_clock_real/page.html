@@ -1,0 +1,51 @@
+<!doctype html><html><head><meta charset="utf-8"><title>clock skew probe</title></head><body>
+<p id="s">probe</p>
+<script>
+// TOPLEVEL-CLOCK-REAL probe: how far performance.now() runs from real time. Real time is Date.now()
+// (checked against the server's arrival stamps). Phases:
+//  early    30 rAF frames at once (in the load)
+//  settled  setTimeout(50) until 1.5 s of real time has passed
+//  frames  120 rAF frames, nothing else (idle frames)
+//  busy    5 x a 100 ms busy-wait on Date.now in one task
+//  heavy   60 rAF frames that each busy-wait 12 ms (long frames)
+//  timeout 5 x setTimeout(100)
+var label = (location.search.match(/label=([a-z0-9-]+)/) || [0, 'top'])[1];
+var P = performance, D = Date.now, rows = [], p0 = P.now(), d0 = D();
+function row(phase, i, extra) {
+  var r = {phase: phase, i: i, p: +(P.now() - p0).toFixed(3), d: D() - d0};
+  if (extra) for (var k in extra) r[k] = extra[k];
+  rows.push(r);
+  return r;
+}
+function stamp(phase, last) {
+  var r = row(phase + ':stamp', 0);
+  var body = JSON.stringify({label: label, phase: phase, p: r.p, d: r.d, d_abs: D(), last: !!last, rows: last ? rows : undefined});
+  return fetch('/stamp', {method: 'POST', body: body});
+}
+function spin(ms) { var end = D() + ms; while (D() < end) {} }
+function frames(n, work, phase, done) {
+  var i = 0;
+  function f(ts) { row(phase, i, {ts: +(ts - p0).toFixed(3)}); if (work) spin(work); if (++i < n) requestAnimationFrame(f); else done(); }
+  requestAnimationFrame(f);
+}
+function busy(n, done) { for (var i = 0; i < n; i++) { var a = row('busy', i); spin(100); var b = row('busy-end', i); } done(); }
+function timeouts(n, done) {
+  var i = 0;
+  function t() { row('timeout', i); if (++i < n) setTimeout(t, 100); else done(); }
+  setTimeout(t, 100);
+}
+function settle(done) { if (D() - d0 > 1500) done(); else setTimeout(function () { settle(done); }, 50); }
+stamp('start').then(function () {
+ frames(30, 0, 'early', function () { stamp('early').then(function () {
+ settle(function () { stamp('settled').then(function () {
+  frames(120, 0, 'frames', function () { stamp('frames').then(function () {
+    busy(5, function () { stamp('busy').then(function () {
+      frames(60, 12, 'heavy', function () { stamp('heavy').then(function () {
+        timeouts(5, function () { stamp('timeout', true).then(function () { document.getElementById('s').textContent = 'done'; }); });
+      }); });
+    }); });
+  }); });
+ }); });
+ }); });
+});
+</script></body></html>
