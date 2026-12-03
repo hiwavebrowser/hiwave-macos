@@ -213,6 +213,57 @@ class Readers(unittest.TestCase):
         head["cases"].append({"id": "d", "status": "PASS"})
         self.assertEqual(parse.wpt_gate(base, head)["new"], ["d"])
 
+    # accepted_moves (batch 170: #1611's accepted 007b move had to be hand-marked; the config now carries it)
+    WPT_BASE = {"cases": [{"id": "x/007b", "status": "FAIL", "diff_pct": 5.5687}, {"id": "y", "status": "FAIL", "diff_pct": 3.6996},
+                          {"id": "z", "status": "FAIL", "diff_pct": 1.0}]}
+    @property
+    def ACCEPT(self):
+        return [config.AcceptedMove("x/007b", 5.5687, 5.6917, "https://example.invalid/approval")]
+
+    def wpt_head(self, d007b=5.6917, dz=1.0):
+        return {"cases": [{"id": "x/007b", "status": "FAIL", "diff_pct": d007b}, {"id": "y", "status": "FAIL", "diff_pct": 3.5487},
+                          {"id": "z", "status": "FAIL", "diff_pct": dz}]}
+
+    def test_an_accepted_move_that_matches_exactly_passes_and_is_reported_as_accepted(self):
+        g = parse.wpt_gate(self.WPT_BASE, self.wpt_head(), accepted=self.ACCEPT)
+        self.assertEqual(g["bad"], 0)
+        self.assertEqual(g["away"], [])
+        self.assertEqual([(x[0], x[5]) for x in g["accepted"]], [("x/007b", "https://example.invalid/approval")])
+        self.assertEqual([x[0] for x in g["toward"]], ["y"])
+
+    def test_an_accepted_case_that_moved_by_a_different_number_is_still_red(self):
+        for d in (5.7000, 5.6930):
+            g = parse.wpt_gate(self.WPT_BASE, self.wpt_head(d007b=d), accepted=self.ACCEPT)
+            self.assertEqual(g["bad"], 1, d)
+            self.assertEqual([x[0] for x in g["away"]], ["x/007b"])
+            self.assertEqual(g["accepted"], [])
+        moved_base = {"cases": [dict(c, diff_pct=5.0) if c["id"] == "x/007b" else c for c in self.WPT_BASE["cases"]]}
+        g = parse.wpt_gate(moved_base, self.wpt_head(), accepted=self.ACCEPT)   # same `to`, different `from`
+        self.assertEqual((g["bad"], g["accepted"]), (1, []))
+
+    def test_an_extra_away_beside_an_accepted_move_is_red(self):
+        g = parse.wpt_gate(self.WPT_BASE, self.wpt_head(dz=1.2), accepted=self.ACCEPT)
+        self.assertEqual(g["bad"], 1)
+        self.assertEqual([x[0] for x in g["away"]], ["z"])
+        self.assertEqual([x[0] for x in g["accepted"]], ["x/007b"])
+
+    def test_a_lost_pass_is_never_accepted(self):
+        base = {"cases": [{"id": "p", "status": "PASS", "diff_pct": 0.1}]}
+        head = {"cases": [{"id": "p", "status": "FAIL", "diff_pct": 0.1}]}
+        acc = [config.AcceptedMove("p", 0.1, 0.1, "https://example.invalid/approval")]
+        self.assertEqual(parse.wpt_gate(base, head, accepted=acc)["bad"], 1)
+
+    def test_accepted_moves_parse_from_the_batch_config_and_need_a_link(self):
+        b = cfg('accepted_moves = [{case = "x/007b", from = 5.5687, to = 5.6917, link = "https://example.invalid/a"}]')
+        self.assertEqual(b.accepted_moves, [config.AcceptedMove("x/007b", 5.5687, 5.6917, "https://example.invalid/a")])
+        self.assertEqual(cfg().accepted_moves, [])
+        with self.assertRaises(config.ConfigError):
+            cfg('accepted_moves = [{case = "x/007b", from = 5.5687, to = 5.6917}]')
+        with self.assertRaises(config.ConfigError):
+            cfg('accepted_moves = [{case = "x/007b", from = 5.5687, to = 5.6917, link = "not a link"}]')
+        with self.assertRaises(config.ConfigError):
+            cfg('accepted_moves = [{case = "x/007b", from = "5.5", to = 5.6917, link = "https://example.invalid/a"}]')
+
     def test_layout_numbers_within_8_ulps_are_equal_and_beyond_are_not(self):
         import struct
         x = 123.456
