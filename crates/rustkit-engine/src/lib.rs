@@ -391,6 +391,8 @@ pub use frame_stages::{
     frame_stage_line, frame_stage_totals, host_call_rows_line, set_frame_stage_timing, FrameStageTotals,
     FRAME_STAGE_FIELDS,
 };
+mod work_counters;
+pub use work_counters::{work_counters, work_counters_final_collection, WorkCounters};
 #[cfg(test)]
 mod send_bounds_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1184,6 +1186,8 @@ mod replaced_ratio_tests;
 mod visually_hidden_tests;
 #[cfg(all(test, feature = "headless"))]
 mod wheel_routing_tests;
+#[cfg(all(test, feature = "headless"))]
+mod work_counters_tests;
 #[cfg(all(test, feature = "headless"))]
 mod scroll_into_view_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -13001,6 +13005,10 @@ impl Engine {
         }
         // An open `<select>` drop-down paints over the page.
         self.append_select_popup(id, &mut dl);
+        work_counters::count(|c| {
+            c.display_lists += 1;
+            c.display_items += dl.commands.len() as u64;
+        });
         dl
     }
 
@@ -14710,6 +14718,7 @@ impl layout_ctx::LayoutCtx {
             lay.layout_passes.set(lay.layout_passes.get() + passes);
             lay.layout_builds.set(lay.layout_builds.get() + 1);
         }
+        work_counters::count(|c| c.layout_passes += passes as u64);
         if let (Some(lay), true) = (lay.as_ref(), unlaid.is_some()) {
             let mut marks = HashMap::new();
             root_box.collect_scrollbar_marks(&mut marks);
@@ -18034,6 +18043,7 @@ impl layout_ctx::LayoutCtx {
     ) -> ComputedStyle {
         #[cfg(test)]
         CASCADES.with(|c| c.set(c.get() + 1));
+        work_counters::count(|c| c.elements_restyled += 1);
         let _ancestor_filter = AncestorFilterScope::install(ancestors);
         let _ua_control_border = UaControlBorderScope::enter(tag_name);
         let _border_style_declared = BorderStyleDeclaredScope::enter(tag_name);

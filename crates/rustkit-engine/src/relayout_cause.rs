@@ -422,6 +422,10 @@ pub(crate) struct StageTimer {
 }
 
 pub(crate) fn time_stage(stage: Stage) -> StageTimer {
+    // P4 work counters: every style build is timed as a build stage.
+    if matches!(stage, Stage::Build) {
+        crate::work_counters::count(|c| c.style_recalcs += 1);
+    }
     StageTimer {
         stage,
         started: std::time::Instant::now(),
