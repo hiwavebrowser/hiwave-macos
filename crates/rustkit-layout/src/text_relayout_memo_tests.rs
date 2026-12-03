@@ -129,7 +129,10 @@ fn a_relayout_after_one_paragraph_changed_shapes_only_that_paragraph() {
         // Verify mode shapes every hit again to check it: the count is the default mode's.
         let (hits, _) = crate::text::wrap_memo_counts();
         eprintln!("verify mode: {hits} wrap hits checked against the uncached wrap on this thread");
-        assert!(hits >= PARAGRAPHS as u64 - 1, "the relayout's hits were verified");
+        assert!(
+            hits >= PARAGRAPHS as u64 - 1,
+            "the relayout's hits were verified"
+        );
         return;
     }
     // The changed paragraph is wrapped and painted again (overflow windows, lines, the display
@@ -387,25 +390,38 @@ fn each_key_field_changed_alone_misses_and_answers_as_uncached() {
         ("letter_spacing", Box::new(|w| w.letter_spacing = 2.0)),
         ("word_spacing", Box::new(|w| w.word_spacing = 5.0)),
     ];
-    let _ = base.wrap();
-    for (field, edit) in &edits {
-        let mut changed = base.clone();
-        edit(&mut changed);
-        let (_, m0) = crate::text::wrap_memo_counts();
-        let got = changed.wrap();
-        let (_, m1) = crate::text::wrap_memo_counts();
-        assert!(m1 > m0, "wrap: changing {field} alone must miss");
-        assert_eq!(
-            got,
-            without_memo(|| changed.wrap()),
-            "wrap: {field} answers as uncached"
-        );
+    // Each row's outcome, gathered in a round that `steady` repeats if another test's web-font
+    // change (EPOCH) lands in it, then asserted.
+    let wrap_rows = steady(|| {
+        crate::text::clear_pass_memos();
+        crate::begin_layout_pass(77);
+        let _ = base.wrap();
+        edits
+            .iter()
+            .map(|(field, edit)| {
+                let mut changed = base.clone();
+                edit(&mut changed);
+                let (_, m0) = crate::text::wrap_memo_counts();
+                let got = changed.wrap();
+                let (_, m1) = crate::text::wrap_memo_counts();
+                let fresh = without_memo(|| changed.wrap());
+                let (h0, _) = crate::text::wrap_memo_counts();
+                let again = base.wrap();
+                let (h1, _) = crate::text::wrap_memo_counts();
+                let base_fresh = without_memo(|| base.wrap());
+                (*field, m1 > m0, got == fresh, h1 > h0, again == base_fresh)
+            })
+            .collect::<Vec<_>>()
+    });
+    for (field, missed, same, base_hit, base_same) in wrap_rows {
+        assert!(missed, "wrap: changing {field} alone must miss");
+        assert!(same, "wrap: {field} answers as uncached");
         // The base is still answered (a hit) and still right.
-        let (h0, _) = crate::text::wrap_memo_counts();
-        let again = base.wrap();
-        let (h1, _) = crate::text::wrap_memo_counts();
-        assert!(h1 > h0, "wrap: the unchanged input hits after {field}");
-        assert_eq!(again, without_memo(|| base.wrap()));
+        assert!(base_hit, "wrap: the unchanged input hits after {field}");
+        assert!(
+            base_same,
+            "wrap: the base answers as uncached after {field}"
+        );
     }
 
     // The painted line run: text, family, weight, style, stretch, size, letter/word-spacing.
@@ -421,7 +437,6 @@ fn each_key_field_changed_alone_misses_and_answers_as_uncached() {
         s
     };
     let line = "A painted line, AV To.";
-    let _ = run(line, &base_style, 16.0);
     type StyleEdit = Box<dyn Fn(&mut ComputedStyle, &mut String, &mut f32)>;
     let style_edits: Vec<(&str, StyleEdit)> = vec![
         ("text", Box::new(|_, t, _| t.push('!'))),
@@ -448,18 +463,25 @@ fn each_key_field_changed_alone_misses_and_answers_as_uncached() {
             Box::new(|s, _, _| s.word_spacing = Length::Px(4.0)),
         ),
     ];
-    for (field, edit) in &style_edits {
-        let (mut s, mut t, mut z) = (base_style.clone(), line.to_string(), 16.0f32);
-        edit(&mut s, &mut t, &mut z);
-        let (_, m0) = crate::line_run_memo_counts();
-        let got = run(&t, &s, z);
-        let (_, m1) = crate::line_run_memo_counts();
-        assert!(m1 > m0, "line run: changing {field} alone must miss");
-        assert_eq!(
-            got,
-            without_memo(|| run(&t, &s, z)),
-            "line run: {field} answers as uncached"
-        );
+    let line_rows = steady(|| {
+        crate::text::clear_pass_memos();
+        crate::begin_paint_pass(77);
+        let _ = run(line, &base_style, 16.0);
+        style_edits
+            .iter()
+            .map(|(field, edit)| {
+                let (mut s, mut t, mut z) = (base_style.clone(), line.to_string(), 16.0f32);
+                edit(&mut s, &mut t, &mut z);
+                let (_, m0) = crate::line_run_memo_counts();
+                let got = run(&t, &s, z);
+                let (_, m1) = crate::line_run_memo_counts();
+                (*field, m1 > m0, got == without_memo(|| run(&t, &s, z)))
+            })
+            .collect::<Vec<_>>()
+    });
+    for (field, missed, same) in line_rows {
+        assert!(missed, "line run: changing {field} alone must miss");
+        assert!(same, "line run: {field} answers as uncached");
     }
 
     // The web-font generation: the same input under a new face set misses in both.

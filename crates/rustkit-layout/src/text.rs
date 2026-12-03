@@ -3145,10 +3145,17 @@ impl TextShaper {
         };
         if let Some(lines) = PASS_WRAP_MEMO.with(|m| m.borrow_mut().get(hash, matches)) {
             if pass_memo_mode() == PassMemoMode::Verify {
-                let fresh = self.wrap_text_lines_uncached(text, font_chain, weight, style, stretch,
+                match self.wrap_text_lines_uncached(text, font_chain, weight, style, stretch,
                     size, first_line_max_width, max_width, word_break, overflow_wrap,
-                    starts_mid_line, white_space)?;
-                verify_pass_memo_hit("wrap", text, &lines, &fresh);
+                    starts_mid_line, white_space)
+                {
+                    Ok(fresh) => verify_pass_memo_hit("wrap", text, &lines, &fresh),
+                    // A mismatch like any other: the memo answered where the wrap fails.
+                    Err(e) => panic!(
+                        "PASS-MEMO verify: the wrap memo answered {text:?} but the uncached wrap \
+                         failed: {e}"
+                    ),
+                }
             }
             return Ok(lines);
         }

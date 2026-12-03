@@ -15890,8 +15890,12 @@ fn shape_line(
     };
     if let Some(run) = LINE_RUN_MEMO.with(|m| m.borrow_mut().get(hash, matches)) {
         if text::pass_memo_mode() == text::PassMemoMode::Verify {
-            if let Some(fresh) = shape_line_uncached(text, style, font_size) {
-                text::verify_pass_memo_hit("line-run", text, &run, &fresh);
+            match shape_line_uncached(text, style, font_size) {
+                Some(fresh) => text::verify_pass_memo_hit("line-run", text, &run, &fresh),
+                None => panic!(
+                    "PASS-MEMO verify: the line-run memo answered {text:?} but the uncached shape \
+                     failed"
+                ),
             }
         }
         return Some(run);
