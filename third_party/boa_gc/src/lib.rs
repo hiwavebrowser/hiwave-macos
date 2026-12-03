@@ -117,6 +117,9 @@ struct DropGuard;
 
 impl DropGuard {
     fn new() -> Self {
+        // HIWAVE PATCH (gc-drop-no-tls): counted before the flag is set, so this thread sees a
+        // non-zero count whenever its own flag is set.
+        SWEEPING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         GC_DROPPING.with(|dropping| dropping.set(true));
         Self
     }
@@ -125,8 +128,16 @@ impl DropGuard {
 impl Drop for DropGuard {
     fn drop(&mut self) {
         GC_DROPPING.with(|dropping| dropping.set(false));
+        SWEEPING.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
     }
 }
+
+/// HIWAVE PATCH (gc-drop-no-tls): how many threads hold a [`DropGuard`] (are in a sweep or a
+/// `dump`) right now. A thread's own flag (`GC_DROPPING`) is set only while it holds one, and it
+/// counts itself here first, so a zero means no thread's flag is set, this one's included: a handle
+/// drop then needs no thread-local read. Process-wide, like `GC_EPOCH`: a sweep on another thread
+/// only sends drops to the thread-local check, which answers for this thread as before.
+static SWEEPING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Returns `true` if it is safe for a type to run [`Finalize::finalize`].
 #[must_use]
@@ -138,9 +149,20 @@ pub fn finalizer_safe() -> bool {
 thread_local!(static DROP_TLS_CHECKS: Cell<usize> = const { Cell::new(0) });
 
 /// HIWAVE PATCH (gc-drop-no-tls): [`finalizer_safe`] as the `Drop` of a [`Gc`] or an [`Ephemeron`]
-/// asks it, once for every handle dropped.
+/// asks it, once for every handle dropped. One relaxed load while no thread sweeps (`SWEEPING`);
+/// the thread-local flag only during a sweep. Reading the flag on every drop was a `tlv_get_addr`
+/// call per drop on macOS: 4.6% of the CPU of the seven worst JetStream tests.
 #[inline]
 pub(crate) fn drop_finalizer_safe() -> bool {
+    if SWEEPING.load(std::sync::atomic::Ordering::Relaxed) == 0 {
+        return true;
+    }
+    drop_finalizer_safe_slow()
+}
+
+#[cold]
+#[inline(never)]
+fn drop_finalizer_safe_slow() -> bool {
     DROP_TLS_CHECKS.with(|n| n.set(n.get() + 1));
     finalizer_safe()
 }
