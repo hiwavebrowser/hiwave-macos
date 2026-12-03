@@ -535,7 +535,9 @@ struct ScriptStats {
 /// of wall-clock time. Counted on the capture's page thread, with `RUSTKIT_WORK_COUNTERS=1`.
 #[derive(Serialize, Deserialize, Default, Debug, PartialEq, Eq)]
 struct WorkCounters {
-    /// Bytecode ops the interpreter ran (`rustkit_engine::js_bytecode_ops`).
+    /// Bytecode ops the interpreter ran (`rustkit_engine::js_bytecode_ops`). Includes a fixed share
+    /// for the DOM bindings' own startup script (about 124k ops on develop a6500714, the same on
+    /// every page): compare a page with itself across builds, not two pages by their totals.
     bytecode_ops: u64,
 }
 
