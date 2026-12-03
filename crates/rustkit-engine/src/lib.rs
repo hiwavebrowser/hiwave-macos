@@ -12841,6 +12841,8 @@ impl Engine {
             Some(selection::CaretPaint::Text(node, offset)) => Some((node, offset)),
             _ => None,
         };
+        // PASS-MEMO (TEXT-RELAYOUT): lines painted as in this view's last list are not shaped again.
+        rustkit_layout::begin_paint_pass(id.0);
         let mut dl = DisplayList::build_with_selection(root_box, selected, text_caret);
         // A host with no text where the caret is: the caret at the start of
         // its content box.
@@ -14251,6 +14253,9 @@ impl layout_ctx::LayoutCtx {
         bounds: (u32, u32),
     ) -> LayoutBox {
         let lay = building.lay.clone();
+        // PASS-MEMO (TEXT-RELAYOUT): this view's layout pass starts; text it wraps as it did in its
+        // last pass is not shaped again.
+        rustkit_layout::begin_layout_pass(building.id.0);
         // ROOT-REM: this view's `rem` (from its last build) until this build styles `<html>`:
         // a reused or kept tree is laid out with it.
         rustkit_css::set_root_font_px(lay.as_ref().and_then(|l| l.root_font_px.get()).unwrap_or(16.0));
