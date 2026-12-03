@@ -1249,3 +1249,11 @@ def test_the_frame_probe_is_served_from_the_harness_and_never_a_suite_score(monk
     # Its record is partial, like the offline control's: report.py never takes it for a suite score.
     code, rec = run_with_fake_ladybird(monkeypatch, tmp_path, suite_name="frameprobe")
     assert rec["partial"] is True and rec["suite"] == "frameprobe", rec
+
+
+def test_ladybird_takes_its_mode_from_its_own_flag_and_has_no_frame_stages(monkeypatch):
+    for extra, said in ((["--headed"], "--ladybird-mode headed"), (["--frame-stages"], "no per-frame stage account")):
+        monkeypatch.setattr(sys, "argv", ["run.py", "--suite", "speedometer", "--engine", "ladybird", "--binary", "x", *extra])
+        with pytest.raises(SystemExit) as e:
+            run.main()
+        assert said in str(e.value), e.value

@@ -1,0 +1,127 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>stress harness: frame probe</title>
+<style>
+  body { margin: 0; font: 13px sans-serif; }
+  #grid { position: relative; width: 1200px; height: 700px; overflow: hidden; }
+  #grid div { position: absolute; width: 12px; height: 12px; }
+</style></head>
+<body>
+<p id="state">frame probe: running</p>
+<div id="grid"></div>
+<script>
+// Not a benchmark: it says whether an engine runs frames the way the stress suites measure them
+// (tools/stress/run.py --suite frameprobe; the Ladybird comparator's mode was chosen with it).
+//
+// Speedometer 3 times a step's asynchronous work from a requestAnimationFrame callback to a later task
+// (a MessageChannel message or a zero-delay timer): that span holds the frame's style, layout and paint.
+// An engine whose frames are not real (no rendering between the callback and the next task, or callbacks
+// that come at any time rather than at a display's cadence) reports a different number for the same work.
+//
+//   cadence   120 callbacks with nothing else to do: the interval between them (performance.now()
+//             and the callback's own timestamp)
+//   light     60 frames: in the callback, post a MessageChannel message and a zero-delay timer; the time
+//             from the callback to each
+//   heavy     the same 60 frames after the callback moves and recolours 4000 positioned boxes (layout and
+//             paint for the whole grid): the span then holds that frame's rendering, if the engine renders
+//   order     whether each message came before the next callback, and the callbacks' timestamps never
+//             went backwards
+//
+// The result goes to /__stress/result with score = the cadence's median interval (ms).
+(function () {
+  'use strict';
+  var BOXES = 4000;
+  var out = { frames: 0, order: { message_before_next_raf: 0, message_after_next_raf: 0, raf_timestamp_backwards: 0 } };
+
+  function stats(xs) {
+    var s = xs.slice().sort(function (a, b) { return a - b; });
+    function q(p) { return s.length ? s[Math.min(s.length - 1, Math.floor(p * s.length))] : null; }
+    function r(x) { return x === null ? null : Math.round(x * 1000) / 1000; }
+    return { n: s.length, median_ms: r(q(0.5)), p10_ms: r(q(0.1)), p90_ms: r(q(0.9)),
+             min_ms: r(s.length ? s[0] : null), max_ms: r(s.length ? s[s.length - 1] : null) };
+  }
+
+  function cadence(done) {
+    var nowGaps = [], stampGaps = [], lastNow = null, lastStamp = null, n = 0;
+    function tick(stamp) {
+      var now = performance.now();
+      if (lastNow !== null) { nowGaps.push(now - lastNow); stampGaps.push(stamp - lastStamp); }
+      if (lastStamp !== null && stamp < lastStamp) out.order.raf_timestamp_backwards++;
+      lastNow = now; lastStamp = stamp; out.frames++;
+      if (++n <= 120) requestAnimationFrame(tick); else done({ now: stats(nowGaps), stamp: stats(stampGaps) });
+    }
+    requestAnimationFrame(tick);
+  }
+
+  function frames(work, done) {
+    var channel = new MessageChannel(), messageGaps = [], timerGaps = [], workMs = [], n = 0, pending = null, queue = [];
+    channel.port1.onmessage = function () {
+      var p = queue.shift();
+      messageGaps.push(performance.now() - p.at);
+      p.message = true;
+    };
+    function tick() {
+      if (pending) {
+        if (pending.message) out.order.message_before_next_raf++; else out.order.message_after_next_raf++;
+      }
+      out.frames++;
+      var at = performance.now();
+      if (work) work(n);
+      workMs.push(performance.now() - at);
+      var mine = { at: at, message: false };
+      pending = mine;
+      queue.push(mine);
+      channel.port2.postMessage(0);
+      setTimeout(function () { timerGaps.push(performance.now() - mine.at); }, 0);
+      if (++n < 60) requestAnimationFrame(tick);
+      else setTimeout(function () { done({ message: stats(messageGaps), timer: stats(timerGaps), callback_work: stats(workMs) }); }, 100);
+    }
+    requestAnimationFrame(tick);
+  }
+
+  var boxes = [];
+  function build() {
+    var grid = document.getElementById('grid'), frag = document.createDocumentFragment();
+    for (var i = 0; i < BOXES; i++) {
+      var d = document.createElement('div');
+      d.style.left = (i % 100) * 12 + 'px';
+      d.style.top = Math.floor(i / 100) * 14 + 'px';
+      d.style.background = 'rgb(' + (i % 256) + ',80,160)';
+      frag.appendChild(d);
+      boxes.push(d);
+    }
+    grid.appendChild(frag);
+  }
+  function shake(frame) {
+    for (var i = 0; i < boxes.length; i++) {
+      boxes[i].style.left = ((i + frame) % 100) * 12 + 'px';
+      boxes[i].style.background = 'rgb(' + ((i + frame * 7) % 256) + ',80,160)';
+    }
+  }
+
+  function report() {
+    out.score = out.cadence.now.median_ms;
+    document.getElementById('state').textContent = 'frame probe: done';
+    var body = JSON.stringify(out);
+    fetch('/__stress/result', { method: 'POST', body: body })['catch'](function () {
+      var x = new XMLHttpRequest(); x.open('POST', '/__stress/result', true); x.send(body);
+    });
+  }
+
+  window.addEventListener('load', function () {
+    setTimeout(function () {
+      cadence(function (c) {
+        out.cadence = c;
+        frames(null, function (light) {
+          out.light = light;
+          build();
+          frames(shake, function (heavy) {
+            out.heavy = heavy;
+            report();
+          });
+        });
+      });
+    }, 500);
+  });
+})();
+</script>
+</body></html>

@@ -15,7 +15,13 @@ Full shas, licences and build notes are in `pins.json`.
 
 ## Files
 
-- `pins.json`: repository, ref, sha and licence note per suite.
+- `pins.json`: repository, ref, sha and licence note per suite, and under
+  `comparators` the Ladybird pin (a comparator browser, not a suite:
+  `fetch.sh` leaves it alone).
+- `ladybird_build.sh`: builds Ladybird from source at its pin, outside this
+  repository (see "Ladybird" below).
+- `frameprobe/index.html`: not a benchmark. Says whether an engine's frames
+  are the kind the suites measure (`--suite frameprobe`).
 - `fetch.sh`: checks the suites out at those shas into `$STRESS_SUITES`
   (default `~/zg-measure/stress-suites`). The only network use here. The
   suites are never committed to this repository. None needs a build step:
@@ -44,6 +50,10 @@ python3 tools/stress/run.py --suite speedometer --engine hiwave-headless --binar
 # Chrome reference (headless; --headed takes the real-window lock)
 CFT="<repo>/.browsers/chrome/mac_arm-148.0.7778.216/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
 python3 tools/stress/run.py --suite speedometer --engine chrome --binary "$CFT" --label cft148
+
+# Ladybird comparator (built by tools/stress/ladybird_build.sh; headed by default, see "Ladybird")
+LB=~/zg-measure/ladybird/src/Build/release/bin/Ladybird.app
+python3 tools/stress/run.py --suite speedometer --engine ladybird --binary "$LB" --label lb-f50dd44d
 
 # Report
 python3 tools/stress/report.py                          # median, min-max, N
@@ -189,6 +199,22 @@ how. How each engine is observed:
   log has no `net start` line for the runner page, or whose app did not
   start with `Chrome: RustKit`, is `invalid` (`unobserved`). The request
   log costs a log line per request, on both arms alike.
+- **ladybird**: the same refusing sink as Chrome. Ladybird reads its proxy
+  from `http_proxy`/`https_proxy`/`all_proxy` (LibHTTP's
+  `ProxyConfiguration::from_environment`); `run.py` sets all of them, upper
+  and lower case, to the sink and `no_proxy` to loopback only, replacing
+  whatever the shell had. Everything Ladybird asks for itself or for the
+  page that is not this machine is refused by the sink and invalidates the
+  run (it has no background hosts set apart like Chrome's: the build turns
+  its update check off, `LADYBIRD_ENABLE_UPDATE_CHECK=OFF`, and the run
+  turns its content blocker off). Its network, page and GPU work run in
+  helper processes (RequestServer, WebContent, ImageDecoder, ...), so the
+  socket sample covers the browser's whole process tree, read afresh each
+  second, in one `lsof` call. With a proxy set its WebRTC helper gets no
+  network at all. When the browser is stopped, a helper still alive after
+  5 s is ended by pid, and only one that was seen below this run's browser
+  and whose executable is in the bundle being run (`leftover_helpers_ended`
+  in the record).
 - **positive control**: `--suite control` serves a page that tries one
   off-machine fetch (TEST-NET-3) and then reports a score. It must end
   `invalid` on every engine; run it when the harness or the app's logging
@@ -207,6 +233,43 @@ how. How each engine is observed:
 
 The suites themselves reference no off-machine subresource at these pins
 (0 `script`/`img`/`link`/`iframe` tags with an absolute URL).
+
+## Ladybird
+
+The stress category's second comparator (Census2x, 2026-12-03): Ladybird
+built from source at a pinned commit, never vendored, linked or shipped
+(so no `THIRD_PARTY_NOTICES` entry; its numbers stay internal until Pete
+says to publish, like Chrome's).
+
+- **Pin**: `pins.json` `comparators.ladybird`: master @ `f50dd44d`
+  (2026-12-03), BSD 2-Clause. Ladybird has no release tags; a new pin is a
+  pins.json change and a rebuild.
+- **Build** (aftermath, a daytime job through `~/gate-queue`, never beside
+  a timed run): `tools/stress/ladybird_build.sh --install-deps` into
+  `~/zg-measure/ladybird/src` (`$LADYBIRD_SRC`). It installs the Homebrew
+  build tools Ladybird documents for macOS, the Rust toolchain the pin
+  names, runs `Meta/ladybird.py build` (Release; vcpkg builds Qt, Skia,
+  ANGLE, ffmpeg, ICU and the rest), then rebuilds with the update check
+  and Sparkle off, checks the bundle, and writes
+  `~/zg-measure/ladybird/build-receipt.json` (sha, compiler, options, the
+  executable's sha1). A run records the receipt's sha and whether its
+  executable is the one the receipt names (`ladybird.built_sha`,
+  `ladybird.receipt_matches_binary`).
+- **Run**: `--engine ladybird --binary <Ladybird.app or its executable>`,
+  on a throwaway profile (`--profile-path` in the run's work directory),
+  content blocker off. The record's `ladybird` block has the mode, the
+  arguments, the pin and the helpers watched.
+- **Mode**: `--ladybird-mode headed` (its own window: the real-window lock
+  and HID idle >= 180 s, like `--engine hiwave`) or `headless`
+  (`--headless=manual`, 1280x800). Headless Ladybird draws frames from a
+  60 Hz timer of its own rather than the display, so whether its frames
+  are the suites' kind of frame is measured, not assumed:
+  `--suite frameprobe` serves `frameprobe/index.html` (rAF cadence, a
+  MessageChannel message and a zero-delay timer posted from the rAF
+  callback with and without a 4000-box relayout, their order). Its record
+  is always partial and never a suite score. The default mode is the one
+  the probe chose (`LADYBIRD_DEFAULT_MODE` in `run.py`); the probe's
+  results are in the PR that set it.
 
 ## Headless or window
 

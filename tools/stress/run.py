@@ -25,6 +25,14 @@ Engines:
   chrome           Chrome for Testing, headless unless --headed (headed takes
                    the same lock). Its non-loopback requests go to a local
                    sink that refuses and records them.
+  ladybird         Ladybird built from source at its pin (pins.json
+                   "comparators", ladybird_build.sh): a comparator, like
+                   Chrome. --ladybird-mode headed (its own window: the lock and
+                   the idle seat, as above) or headless (--headless=manual,
+                   1280x800). Its own throwaway profile, no content blocker.
+                   Everything it asks of the network that is not loopback goes
+                   to the same refusing sink (its proxy variables), and every
+                   process of its tree is socket-watched.
 
 The page reports to this server (reporter.js, added to the served runner
 page; the suite on disk is not edited). Output: one JSON file per run in
@@ -58,7 +66,10 @@ HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 sys.path.insert(0, str(REPO / "tools" / "real_window"))
 
-PINS = json.loads((HERE / "pins.json").read_text())["suites"]
+_PINS_FILE = json.loads((HERE / "pins.json").read_text())
+PINS = _PINS_FILE["suites"]
+# The comparator browsers (Ladybird): not suites, so fetch.sh leaves them alone.
+LADYBIRD_PIN = _PINS_FILE.get("comparators", {}).get("ladybird")
 SUITES_DIR = pathlib.Path(os.environ.get("STRESS_SUITES", pathlib.Path.home() / "zg-measure" / "stress-suites"))
 LOCK = pathlib.Path.home() / ".claude" / "realwindow.lock"
 MIN_IDLE_S = 180
@@ -90,7 +101,14 @@ SUITE = {
     # fetch and then reports a score. A run of it must end `invalid` on
     # every engine; `ok` means the offline check is blind there.
     "control": {"page": "/index.html", "timeout": 60, "stall": 30},
+    # Not a benchmark either: tools/stress/frameprobe/index.html says whether an engine's frames are the
+    # kind the suites measure (rAF cadence, a MessageChannel message after the frame's rendering). It
+    # chose the Ladybird comparator's mode; its record is always partial.
+    "frameprobe": {"page": "/index.html", "timeout": 120, "stall": 60},
 }
+# Suites served from this directory rather than a pinned checkout; their records are never suite scores.
+HARNESS_PAGES = {"control": "offline positive control",
+                 "frameprobe": "frame probe (rAF cadence, MessageChannel after the frame)"}
 
 
 def runner_url(base, suite, args):
@@ -117,7 +135,7 @@ def runner_url(base, suite, args):
                  % (re.sub(r"[^A-Za-z0-9]", "", args.only[0]), args.test_interval or 30, controller))
             return base + "/MotionMark/developer.html" + q
         return base + "/MotionMark/index.html"
-    if suite == "control":
+    if suite in HARNESS_PAGES:
         return base + "/index.html"
     q = "?report=true"
     for t in args.only or []:
@@ -366,8 +384,8 @@ def engine_flags(engine, extra_env, inherited=None, turn_budget=None):
     the app's when a run raised it (`turn_budget`, as the app is started
     with it: `start_hiwave`); for the headless engine it is an argument,
     not a variable. The record has the number as `live_turn_budget_ms`
-    either way."""
-    if engine == "chrome":
+    either way. The comparators (Chrome, Ladybird) read none."""
+    if engine in ("chrome", "ladybird"):
         return {}
     inherited = os.environ if inherited is None else inherited
     forced, dropped = engine_env(extra_env, inherited)
@@ -474,6 +492,7 @@ class SocketWatch:
     def __init__(self, interval=1.0):
         self.pids, self.interval, self.peers, self.stop = [], interval, set(), threading.Event()
         self.samples, self.failed = 0, 0  # samples that answered, samples that did not
+        self.roots, self.tree_seen = [], set()
         self.thread = threading.Thread(target=self.loop, daemon=True)
         self.thread.start()
 
@@ -482,21 +501,60 @@ class SocketWatch:
         first-run state, once on the runner page)."""
         self.pids.append(pid)
 
+    def add_tree(self, pid):
+        """Watch `pid` and every process below it, read afresh each sample: a
+        browser whose network, page and GPU work run in helper processes it
+        starts (Ladybird's RequestServer, WebContent and the rest). One lsof
+        call per sample covers the whole tree; `tree_seen` keeps every
+        descendant seen, so the run can tell its own helpers from anyone
+        else's when it ends."""
+        self.roots.append(pid)
+
     def loop(self):
         while not self.stop.is_set():
             for pid in list(self.pids):
-                out = netstat_sockets(pid) if WINDOWS else lsof_sockets(pid)
-                if out is None:
-                    self.failed += 1  # not an answer: never read as "no sockets"
-                    continue
-                self.samples += 1
-                self.peers.update(off_machine_peers(out))
+                self.sample(pid)
+            for root in list(self.roots):
+                below = descendants(root, ps_table())
+                self.tree_seen.update(below)
+                self.sample(",".join(str(p) for p in [root] + below))
             self.stop.wait(self.interval)
+
+    def sample(self, pid):
+        out = netstat_sockets(pid) if WINDOWS else lsof_sockets(pid)
+        if out is None:
+            self.failed += 1  # not an answer: never read as "no sockets"
+            return
+        self.samples += 1
+        self.peers.update(off_machine_peers(out))
 
     def close(self):
         self.stop.set()
         self.thread.join(timeout=12)
         return sorted(self.peers)
+
+
+def ps_table():
+    """`ps -ax -o pid=,ppid=`, or "" when ps did not answer. Read-only."""
+    try:
+        return subprocess.run(["ps", "-ax", "-o", "pid=,ppid="], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def descendants(root, table):
+    """Every pid below `root` in a `ps -o pid=,ppid=` table, breadth first."""
+    kids = {}
+    for line in table.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+            kids.setdefault(int(parts[1]), []).append(int(parts[0]))
+    out, queue = [], list(kids.get(root, []))
+    while queue:
+        p = queue.pop(0)
+        out.append(p)
+        queue.extend(kids.get(p, []))
+    return out
 
 
 def lsof_sockets(pid):
@@ -572,7 +630,10 @@ def off_machine(engine, sink, watch_peers, log_hosts, events):
     """Everything this run saw leave the machine, by how it was seen."""
     seen = {}
     if sink is not None:
-        page = [h for h in sorted(set(sink.hosts)) if h.split(" ")[-1] not in CHROME_OWN_HOSTS]
+        # Chrome's own background requests are set apart (`browser_own_requests`); any other engine's are
+        # all the run's.
+        own = CHROME_OWN_HOSTS if engine == "chrome" else set()
+        page = [h for h in sorted(set(sink.hosts)) if h.split(" ")[-1] not in own]
         if page:
             seen["sink_proxy"] = page
     if watch_peers:
@@ -966,6 +1027,113 @@ def start_chrome(binary, url, work, headed, sink, trace=None):
     return Proc(argv, work / "app.log")
 
 
+# ── Ladybird, a comparator ─────────────────────────────────────────────────
+
+LADYBIRD_MODES = ("headed", "headless")
+# The mode a run takes unless --ladybird-mode says otherwise, chosen with the frame probe (README).
+LADYBIRD_DEFAULT_MODE = "headed"
+# The only hosts Ladybird reaches without the sink in between: this machine.
+LADYBIRD_NO_PROXY = "127.0.0.1,localhost,::1"
+
+
+def ladybird_executable(binary):
+    """The executable to start: Ladybird.app's Contents/MacOS/Ladybird, or the path as given."""
+    p = pathlib.Path(binary)
+    if p.suffix == ".app":
+        return p / "Contents" / "MacOS" / p.stem
+    return p
+
+
+def ladybird_root(exe):
+    """The .app bundle the executable is in (or its directory): the run's own helper processes are the
+    ones whose executables are under it."""
+    exe = pathlib.Path(exe)
+    if exe.parent.name == "MacOS" and exe.parent.parent.name == "Contents" and exe.parents[2].suffix == ".app":
+        return exe.parents[2]
+    return exe.parent
+
+
+def ladybird_receipt(exe):
+    """ladybird_build.sh's build-receipt.json for this executable (beside the source the build is
+    under: <src>/Build/... -> <src>/../build-receipt.json), or None."""
+    for parent in pathlib.Path(exe).parents:
+        if parent.name == "Build":
+            f = parent.parent.parent / "build-receipt.json"
+            try:
+                return json.loads(f.read_text())
+            except (OSError, ValueError):
+                return None
+    return None
+
+
+def ladybird_argv(launcher, url, work, mode):
+    """Its own throwaway profile (removed with the work directory) and no content blocker (the other
+    engines run none on a benchmark page, and its lists are not this run's business); headless is
+    --headless=manual at the other engines' 1280x800. Headed takes the window it opens itself: the
+    browser has no window-size switch outside headless mode."""
+    if mode not in LADYBIRD_MODES:
+        raise ValueError("ladybird mode %r is not one of %s" % (mode, ", ".join(LADYBIRD_MODES)))
+    argv = [str(launcher), "--profile-path", str(work / "ladybird-profile"), "--disable-content-blocker"]
+    if mode == "headless":
+        argv += ["--headless=manual", "--window-width", "1280", "--window-height", "800"]
+    argv.append(url)
+    return argv
+
+
+def ladybird_env(sink_port, inherited=None):
+    """The browser's environment: everything that is not loopback goes to the refusing sink. Ladybird
+    reads the proxy from these variables (LibHTTP ProxyConfiguration::from_environment); the shell's
+    own proxy and exclusions are replaced, so no host but this machine's gets past the sink."""
+    env = dict(os.environ if inherited is None else inherited)
+    proxy = "http://127.0.0.1:%d" % sink_port
+    for name in ("all_proxy", "ALL_PROXY", "http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY"):
+        env[name] = proxy
+    for name in ("no_proxy", "NO_PROXY"):
+        env[name] = LADYBIRD_NO_PROXY
+    return env
+
+
+def start_ladybird(binary, url, work, mode, sink):
+    return Proc(ladybird_argv(binary, url, work, mode), work / "app.log", env=ladybird_env(sink.port), cwd=str(work))
+
+
+def end_ladybird_leftovers(seen, root, grace_s=5.0):
+    """Helpers of this run's browser still alive after it was stopped. A pid qualifies only if it was
+    seen below the browser this run started (`seen`) and its executable is under `root` (the bundle
+    being run), so a reused pid or anyone else's process is never signalled. Each is ended by pid:
+    SIGTERM, then SIGKILL after `grace_s`. Returns [[pid, command]] of the ones it ended."""
+    def command(pid):
+        try:
+            return subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True,
+                                  timeout=10).stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+    end = time.time() + grace_s
+    left = [p for p in sorted(seen) if command(p).startswith(str(root) + "/")]
+    while left and time.time() < end:  # they normally go on their own once the browser has
+        time.sleep(0.5)
+        left = [p for p in left if command(p).startswith(str(root) + "/")]
+    ended = []
+    for pid in left:
+        cmd = command(pid)
+        if not cmd.startswith(str(root) + "/"):
+            continue
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            continue
+        ended.append([pid, cmd[:200]])
+    if ended:
+        time.sleep(grace_s)
+        for pid, _ in ended:
+            if command(pid).startswith(str(root) + "/"):
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+    return ended
+
+
 # ── one run ────────────────────────────────────────────────────────────────
 
 def sha1(path):
@@ -977,8 +1145,8 @@ def sha1(path):
 
 
 def check_pin(suite):
-    if suite == "control":
-        return HERE / "control", {"version": "offline positive control", "sha": "0" * 40}
+    if suite in HARNESS_PAGES:
+        return HERE / suite, {"version": HARNESS_PAGES[suite], "sha": "0" * 40}
     pin = PINS[suite]
     d = SUITES_DIR / pin["dir"]
     if not (d / ".git").is_dir():
@@ -1023,6 +1191,8 @@ def scores(suite, record):
                                      "tests": r.get("tests")}
     if suite == "control":
         return r.get("score"), {}, None
+    if suite == "frameprobe":
+        return r.get("score"), {}, r
     return r.get("score"), r.get("tests") or {}, {"failedTest": r.get("failedTest")}
 
 
@@ -1154,8 +1324,12 @@ def headless_events(path):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--suite", required=True, choices=sorted(SUITE))
-    ap.add_argument("--engine", required=True, choices=["hiwave", "hiwave-headless", "chrome"])
-    ap.add_argument("--binary", required=True, help="hiwave, parity-capture or Chrome for Testing executable")
+    ap.add_argument("--engine", required=True, choices=["hiwave", "hiwave-headless", "chrome", "ladybird"])
+    ap.add_argument("--binary", required=True,
+                    help="hiwave, parity-capture, Chrome for Testing or Ladybird (Ladybird.app or its executable)")
+    ap.add_argument("--ladybird-mode", choices=LADYBIRD_MODES, default=LADYBIRD_DEFAULT_MODE,
+                    help="ladybird: its own window (headed, takes the real-window lock) or --headless=manual "
+                         "(default %s, chosen with --suite frameprobe)" % LADYBIRD_DEFAULT_MODE)
     ap.add_argument("--label", help="name for this binary in reports (default: its sha1's first 8)")
     ap.add_argument("--out", default=str(pathlib.Path.home() / "zg-measure" / "stress-runs"))
     ap.add_argument("--timeout", type=int, help="wall limit for the run, seconds")
@@ -1189,6 +1363,10 @@ def main():
         sys.exit("--complexity is for one motionmark subtest (--only)")
     if args.skip and (args.suite != "jetstream" or args.only):
         sys.exit("--skip is for a jetstream run of the whole suite (not with --only)")
+    if args.frame_stages and args.engine == "ladybird":
+        sys.exit("--frame-stages: Ladybird has no per-frame stage account this harness reads")
+    if args.headed and args.engine == "ladybird":
+        sys.exit("--headed is Chrome's; Ladybird's window is --ladybird-mode headed")
     if args.frame_stages and args.engine == "hiwave":
         sys.exit("--frame-stages: the app has no per-turn stage line yet; use hiwave-headless (the real window's "
                  "present cost is the real-window pass's to measure)")
@@ -1200,8 +1378,8 @@ def main():
     extra_env = suite_env(args.suite, asked)
     turn_budget = turn_budget_ms()
     if turn_budget is not None:
-        if args.engine == "chrome":
-            sys.exit("%s is for the HiWave engines only (Chrome has no such watchdog)" % TURN_BUDGET_ENV)
+        if args.engine in ("chrome", "ladybird"):
+            sys.exit("%s is for the HiWave engines only (Chrome and Ladybird have no such watchdog)" % TURN_BUDGET_ENV)
         if args.engine == "hiwave" and turn_budget > APP_TURN_BUDGET_MAX_MS:
             sys.exit("%s is at most %d ms for the app (it ignores more), not %d"
                      % (TURN_BUDGET_ENV, APP_TURN_BUDGET_MAX_MS, turn_budget))
@@ -1209,6 +1387,8 @@ def main():
               "this run finds blockers; its score is not a default-engine score and report.py keeps it apart"
               % (turn_budget, ENGINE_TURN_BUDGET_MS, TURN_BUDGET_ENV), file=sys.stderr)
     binary = pathlib.Path(args.binary).resolve()
+    if args.engine == "ladybird":
+        binary = ladybird_executable(binary)
     if not binary.is_file():
         sys.exit("no binary at %s" % binary)
     max_load = min(args.max_load, START_LOAD)
@@ -1251,8 +1431,13 @@ def main():
     base = "http://127.0.0.1:%d" % httpd.server_address[1]
     url = runner_url(base, args.suite, args)
 
-    visible = args.engine == "hiwave" or (args.engine == "chrome" and args.headed)
-    sink = Sink() if args.engine == "chrome" else None
+    visible = args.engine == "hiwave" or (args.engine == "chrome" and args.headed) \
+        or (args.engine == "ladybird" and args.ladybird_mode == "headed")
+    # The comparators send their non-loopback requests to the refusing sink (Chrome by --proxy-server,
+    # Ladybird by its proxy variables).
+    comparator = args.engine in ("chrome", "ladybird")
+    sink = Sink() if comparator else None
+    lb_leftovers = []
     handle = None
     watch, watch_peers = None, []
     status, exit_code = "not-started", None
@@ -1299,6 +1484,9 @@ def main():
                 elif args.engine == "hiwave-headless":
                     handle = start_headless(binary, url, work, limit, extra_env, turn_budget, args.frame_stages)
                     watch.add(handle.proc.pid)
+                elif args.engine == "ladybird":
+                    handle = start_ladybird(binary, url, work, args.ladybird_mode, sink)
+                    watch.add_tree(handle.proc.pid)
                 else:
                     trace = (work / "trace.json", trace_seconds) if args.frame_stages else None
                     handle = start_chrome(binary, url, work, args.headed, sink, trace)
@@ -1335,13 +1523,15 @@ def main():
                     watch_peers = watch.close()
                 if handle is not None:
                     exit_code = handle.stop()
+                if args.engine == "ladybird" and watch is not None:
+                    lb_leftovers = end_ladybird_leftovers(watch.tree_seen, ladybird_root(binary))
     finally:
         httpd.shutdown()
 
     wall = round(time.time() - started, 1)
     score, sub, detail = scores(args.suite, record)
     partial = bool(args.only or args.skip or args.iterations or args.test_interval or args.complexity is not None) \
-        or args.suite == "control"
+        or args.suite in HARNESS_PAGES
     if status == "ok" and score is None:
         status = "failed"
     findings, tail = log_findings(work / "app.log") if handle is not None else ([], "")
@@ -1351,7 +1541,7 @@ def main():
     log_hosts = sorted(set(log_off_machine(work / "app.log") + log_off_machine(work / "seed.log"))) \
         if args.engine != "chrome" else []
     left = off_machine(args.engine, sink, watch_peers, log_hosts, events)
-    if args.engine != "chrome" and handle is not None:
+    if args.engine in ("hiwave", "hiwave-headless") and handle is not None:
         try:
             text = re.sub(r"\x1b\[[0-9;]*m", "", (work / "app.log").read_text(errors="replace"))
         except OSError:
@@ -1401,7 +1591,7 @@ def main():
         "log_findings": findings,
         # Uncaught exceptions and rejections in the engine's own log (the app's console log).
         "engine_errors": log_uncaught(work / "app.log") if handle is not None else [],
-        "frame_spares": log_spares(work / "app.log") if handle is not None and args.engine != "chrome" else None,
+        "frame_spares": log_spares(work / "app.log") if handle is not None and not comparator else None,
         # Console lines that read like such a record but not behind the engine's own prefix: left out
         # of `engine_errors`, counted here. Not zero = a record was dropped or imitated; read the log.
         "engine_errors_refused": log_console_refused(work / "app.log") if handle is not None else 0,
@@ -1413,8 +1603,9 @@ def main():
         "engine_flags": flags,
         # Set only when the run raised the live-turn watchdog (HIWAVE_STRESS_TURN_BUDGET_MS).
         "live_turn_budget_ms": turn_budget,
-        "offline_checks": (["sink_proxy"] if sink is not None else
-                           (["loopback-only sandbox"] if SANDBOXED else [])
+        "offline_checks": (["sink_proxy"] if args.engine == "chrome" else
+                           (["sink_proxy"] if args.engine == "ladybird" else
+                            ["loopback-only sandbox"] if SANDBOXED else [])
                            + [
                             "sockets (%d samples, %d failed)" % ((watch.samples, watch.failed) if watch else (0, 0)),
                             "engine_log_urls"]
@@ -1423,7 +1614,20 @@ def main():
     }
     if status not in ("ok",):
         run["log_tail"] = tail
-    if sink is not None:
+    if args.engine == "ladybird":
+        receipt = ladybird_receipt(binary)
+        run["ladybird"] = {
+            "mode": args.ladybird_mode,
+            "argv": ladybird_argv("<binary>", "<url>", pathlib.Path("<work>"), args.ladybird_mode)[1:-1],
+            "pin_sha": (LADYBIRD_PIN or {}).get("sha"),
+            # ladybird_build.sh's receipt beside the source: which commit this executable was built from.
+            "built_sha": receipt.get("sha") if receipt else None,
+            "receipt_matches_binary": (receipt.get("executable_sha1") == bin_sha) if receipt else None,
+            "proxy": "all non-loopback requests to the sink (%s direct)" % LADYBIRD_NO_PROXY,
+            "helpers_watched": len(watch.tree_seen) if watch is not None else 0,
+            "leftover_helpers_ended": lb_leftovers,
+        }
+    if args.engine == "chrome" and sink is not None:
         # Chrome asks these for itself (sign-in, component updates, autofill)
         # whatever page is open. The sink refused them, so they did not
         # leave the machine either; anything else it saw is the page's.
