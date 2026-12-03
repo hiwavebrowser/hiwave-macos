@@ -128,7 +128,11 @@ fn final_live_bytes_after(page: &str) -> u64 {
     let mut finished = false;
     for _ in 0..500 {
         rt.block_on(engine.pump_live(view, 20));
-        if engine.execute_script(view, "window.finished === true").unwrap() == "Boolean(true)" {
+        if engine
+            .execute_script(view, "window.finished === true")
+            .unwrap()
+            == "Boolean(true)"
+        {
             finished = true;
             break;
         }

@@ -356,6 +356,12 @@ struct CaptureResult {
     /// `RUSTKIT_WORK_COUNTERS=1`; absent with it off.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     work_counters: Option<WorkCounters>,
+    /// The work counters as the capture left them, read before its final collection
+    /// (`work_counters_final_collection`), and that collection's live bytes. Not output.
+    #[serde(skip)]
+    work_at_end: Option<WorkCounters>,
+    #[serde(skip)]
+    final_live_bytes: Option<u64>,
     /// A stepped capture's settle: how many requests the page still had open when the settle stopped
     /// holding virtual time for them (its real-time cap ran out). A count only, never a URL; absent when none.
     #[serde(skip_serializing_if = "Option::is_none", default)]
@@ -484,6 +490,8 @@ impl CaptureResult {
             script_stats: None,
             live_stats: None,
             work_counters: None,
+            work_at_end: None,
+            final_live_bytes: None,
             settle_held_open: None,
             settle_stats: None,
             elapsed_ms: None,
@@ -1058,8 +1066,12 @@ fn run_capture(args: &Args) -> CaptureResult {
     let mut inspector: Option<Arc<Inspector>> = None;
     let work_before = rustkit_engine::work_counters();
     let mut result = capture(args, sink.as_ref(), &mut inspector);
-    if let (Some(before), Some(after)) = (work_before, rustkit_engine::work_counters()) {
-        result.work_counters = Some(after.since(&before));
+    // The counters as the capture left them, before its final collection when it ran one.
+    let work_after = result.work_at_end.take().or_else(rustkit_engine::work_counters);
+    if let (Some(before), Some(after)) = (work_before, work_after) {
+        let mut work = after.since(&before);
+        work.gc_final_live_bytes = result.final_live_bytes.take().unwrap_or(0);
+        result.work_counters = Some(work);
     }
     result.content_thread = std::thread::current().name() == Some("page");
     write_flight(args, &mut result);
@@ -1511,6 +1523,14 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
         if let Err(e) = dump.and_then(|d| write_inspector(args, &d, select, &mut result)) {
             return result.failed("error", e);
         }
+    }
+
+    // P4 work counters: read them, then one full collection while the view still lives: its live
+    // bytes are what the page keeps (`gc_final_live_bytes`, the leak detector). After every
+    // output above, so nothing the capture reports is changed by it.
+    if let Some(at_end) = rustkit_engine::work_counters() {
+        result.work_at_end = Some(at_end);
+        result.final_live_bytes = rustkit_engine::work_counters_final_collection();
     }
 
     // Clean up

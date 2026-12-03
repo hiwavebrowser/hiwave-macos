@@ -86,11 +86,17 @@ fn gc_allocations_and_collections_count_the_same_work_the_same() {
         "the peak is a maximum, not a difference"
     );
     // The final collection: the live heap now, more while 5,000 objects are kept than after.
-    rt.evaluate_script("globalThis.kept = []; for (var i = 0; i < 5000; i++) kept.push({ i: i }); 0").unwrap();
+    rt.evaluate_script(
+        "globalThis.kept = []; for (var i = 0; i < 5000; i++) kept.push({ i: i }); 0",
+    )
+    .unwrap();
     let live_held = gc_final_live_bytes().expect("counting is on");
     rt.evaluate_script("globalThis.kept = null; 0").unwrap();
     let live_freed = gc_final_live_bytes().expect("counting is on");
-    assert!(live_held >= live_freed + 8 * 5_000, "kept {live_held}, then {live_freed}");
+    assert!(
+        live_held >= live_freed + 8 * 5_000,
+        "kept {live_held}, then {live_freed}"
+    );
     assert_eq!(
         vm_stats_report(),
         "",

@@ -158,7 +158,11 @@ pub fn work_counters() -> Option<WorkCounters> {
 /// view still lives, after reading its counters: what a page leaks (a dropped frame's realm kept
 /// alive, #1532 and #1558) is what is still alive then.
 pub fn work_counters_final_collection() -> Option<u64> {
-    None
+    if !on() {
+        return None;
+    }
+    // The collector's own count, whatever the interpreter's flag: one collection's survivors.
+    Some(rustkit_js::gc_collect_live_bytes().unwrap_or(0))
 }
 
 /// Tests: the counters on for this thread, whatever the environment says (the flag is read once per
