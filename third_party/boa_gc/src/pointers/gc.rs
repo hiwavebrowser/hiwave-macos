@@ -366,7 +366,7 @@ impl<T: Trace + ?Sized> Deref for Gc<T> {
 
 impl<T: Trace + ?Sized> Drop for Gc<T> {
     fn drop(&mut self) {
-        if finalizer_safe() {
+        if crate::drop_finalizer_safe() {
             Finalize::finalize(self);
         }
     }

@@ -135,6 +135,24 @@ pub fn finalizer_safe() -> bool {
     GC_DROPPING.with(|dropping| !dropping.get())
 }
 
+thread_local!(static DROP_TLS_CHECKS: Cell<usize> = const { Cell::new(0) });
+
+/// HIWAVE PATCH (gc-drop-no-tls): [`finalizer_safe`] as the `Drop` of a [`Gc`] or an [`Ephemeron`]
+/// asks it, once for every handle dropped.
+#[inline]
+pub(crate) fn drop_finalizer_safe() -> bool {
+    DROP_TLS_CHECKS.with(|n| n.set(n.get() + 1));
+    finalizer_safe()
+}
+
+/// HIWAVE PATCH (gc-drop-no-tls): how many handle drops on this thread read the thread-local
+/// sweep flag. For tests.
+#[doc(hidden)]
+#[must_use]
+pub fn drop_tls_checks() -> usize {
+    DROP_TLS_CHECKS.with(Cell::get)
+}
+
 /// The Allocator handles allocation of garbage collected values.
 ///
 /// The allocator can trigger a garbage collection.

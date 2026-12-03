@@ -156,7 +156,7 @@ impl<K: Trace + ?Sized, V: Trace> Clone for Ephemeron<K, V> {
 
 impl<K: Trace + ?Sized, V: Trace> Drop for Ephemeron<K, V> {
     fn drop(&mut self) {
-        if finalizer_safe() {
+        if crate::drop_finalizer_safe() {
             Finalize::finalize(self);
         }
     }
