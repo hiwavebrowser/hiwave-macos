@@ -1,0 +1,58 @@
+P4 part 2: the 16 JIT-plan JetStream 2.2 workloads as fixed JS input, each run twice
+
+commit:   46a63eafe (perf/work-counters-jsbench, on #1621's perf/work-counters-engine)
+machine:  the MacBook seat (Apple M2 Max, macOS 27.2.1), rustc 1.91.0; not the Mac Studio
+suite:    JetStream 2.2 @ 332d8ee1 (tools/stress/pins.json), the seat's existing checkout
+build:    cargo build --profile parity -p rustkit-js --example jsbench
+command:  python3 docs/diagnostics/2026-12-03/p4_jsbench_counters.py --suites <JetStream checkout> \
+              --jsbench target/parity/examples/jsbench --iterations 3
+          (each workload: jsbench --work-counters --iterations 3 [--data ...] <files>, twice; the
+          workload list and file order are run_tiers.py's)
+load:     the Mac was shared with other seats' builds; counters are not timing
+
+Verdict: 16/16 workloads identical across the two runs (iteration counters and load counters);
+every counter stable. Basic and earley-boyer, which failed in the JIT plan (2026-11-15), run.
+gc_peak_survivor_bytes is a maximum since the process started, so the iteration figure can carry
+the load's peak (ai-astar). Iteration timings are printed by jsbench but not recorded here.
+
+16 workloads; iterations=3 runs=2
+SAME richards                
+SAME delta-blue              
+SAME raytrace                
+SAME navier-stokes           
+SAME crypto                  
+SAME splay                   
+SAME earley-boyer            
+SAME Babylon                 
+SAME Air                     
+SAME Basic                   
+SAME cdjs                    
+SAME hash-map                
+SAME UniPoker                
+SAME ai-astar                
+SAME stanford-crypto-sha256  
+SAME OfflineAssembler        
+counters:
+  bytecode_ops             stable
+  gc_allocations           stable
+  gc_allocated_bytes       stable
+  gc_collections           stable
+  gc_survivor_bytes        stable
+  gc_peak_survivor_bytes   stable
+first run's counters, per workload:
+{"workload": "richards", "iterations": 3, "work_counters": {"bytecode_ops": 153088398, "gc_allocations": 5008, "gc_allocated_bytes": 479168, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0}, "load_work_counters": {"bytecode_ops": 208, "gc_allocations": 320, "gc_allocated_bytes": 26016, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0}}
+{"workload": "delta-blue", "iterations": 3, "work_counters": {"bytecode_ops": 94515948, "gc_allocations": 137966, "gc_allocated_bytes": 14270576, "gc_collections": 1, "gc_survivor_bytes": 429336, "gc_peak_survivor_bytes": 429336}, "load_work_counters": {"bytecode_ops": 597, "gc_allocations": 778, "gc_allocated_bytes": 54912, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0}}
+{"workload": "raytrace", "iterations": 3, "work_counters": {"bytecode_ops": 84434853, "gc_allocations": 1999192, "gc_allocated_bytes": 239793744, "gc_collections": 4, "gc_survivor_bytes": 1611960, "gc_peak_survivor_bytes": 404352}, "load_work_counters": {"bytecode_ops": 826, "gc_allocations": 751, "gc_allocated_bytes": 56392, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0}}
+{"workload": "navier-stokes", "iterations": 3, "work_counters": {"bytecode_ops": 79264522, "gc_allocations": 182, "gc_allocated_bytes": 16632, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0}, "load_work_counters": {"bytecode_ops": 916264, "gc_allocations": 208, "gc_allocated_bytes": 22504, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0}}
+{"workload": "crypto", "iterations": 3, "work_counters": {"bytecode_ops": 104911936, "gc_allocations": 1430, "gc_allocated_bytes": 71272, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0}, "load_work_counters": {"bytecode_ops": 15909, "gc_allocations": 1282, "gc_allocated_bytes": 88752, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0}}
+{"workload": "splay", "iterations": 3, "work_counters": {"bytecode_ops": 39151889, "gc_allocations": 1212082, "gc_allocated_bytes": 126049336, "gc_collections": 3, "gc_survivor_bytes": 240685864, "gc_peak_survivor_bytes": 80228992}, "load_work_counters": {"bytecode_ops": 22382339, "gc_allocations": 784370, "gc_allocated_bytes": 81554464, "gc_collections": 2, "gc_survivor_bytes": 66780560, "gc_peak_survivor_bytes": 65760072}}
+{"workload": "earley-boyer", "iterations": 3, "work_counters": {"bytecode_ops": 66864930, "gc_allocations": 887821, "gc_allocated_bytes": 93246184, "gc_collections": 2, "gc_survivor_bytes": 1599416, "gc_peak_survivor_bytes": 818968}, "load_work_counters": {"bytecode_ops": 32880, "gc_allocations": 5575, "gc_allocated_bytes": 445208, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0}}
+{"workload": "Babylon", "iterations": 3, "work_counters": {"bytecode_ops": 34382223, "gc_allocations": 563263, "gc_allocated_bytes": 53683008, "gc_collections": 1, "gc_survivor_bytes": 748560, "gc_peak_survivor_bytes": 748560}, "load_work_counters": {"bytecode_ops": 10654, "gc_allocations": 4292, "gc_allocated_bytes": 313224, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0}}
+{"workload": "Air", "iterations": 3, "work_counters": {"bytecode_ops": 22125486, "gc_allocations": 1253314, "gc_allocated_bytes": 133651584, "gc_collections": 3, "gc_survivor_bytes": 3276120, "gc_peak_survivor_bytes": 1375816}, "load_work_counters": {"bytecode_ops": 6465, "gc_allocations": 2224, "gc_allocated_bytes": 210744, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0}}
+{"workload": "Basic", "iterations": 3, "work_counters": {"bytecode_ops": 32180259, "gc_allocations": 685859, "gc_allocated_bytes": 82117360, "gc_collections": 2, "gc_survivor_bytes": 1017656, "gc_peak_survivor_bytes": 618080}, "load_work_counters": {"bytecode_ops": 264, "gc_allocations": 515, "gc_allocated_bytes": 55592, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0}}
+{"workload": "cdjs", "iterations": 3, "work_counters": {"bytecode_ops": 220433343, "gc_allocations": 1600834, "gc_allocated_bytes": 178102424, "gc_collections": 3, "gc_survivor_bytes": 3218088, "gc_peak_survivor_bytes": 1170560}, "load_work_counters": {"bytecode_ops": 307, "gc_allocations": 498, "gc_allocated_bytes": 44608, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0}}
+{"workload": "hash-map", "iterations": 3, "work_counters": {"bytecode_ops": 263255439, "gc_allocations": 270305, "gc_allocated_bytes": 28092680, "gc_collections": 1, "gc_survivor_bytes": 1031288, "gc_peak_survivor_bytes": 1031288}, "load_work_counters": {"bytecode_ops": 210, "gc_allocations": 306, "gc_allocated_bytes": 37088, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0}}
+{"workload": "UniPoker", "iterations": 3, "work_counters": {"bytecode_ops": 55319018, "gc_allocations": 703498, "gc_allocated_bytes": 76911624, "gc_collections": 2, "gc_survivor_bytes": 703824, "gc_peak_survivor_bytes": 351920}, "load_work_counters": {"bytecode_ops": 811, "gc_allocations": 373, "gc_allocated_bytes": 26120, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0}}
+{"workload": "ai-astar", "iterations": 3, "work_counters": {"bytecode_ops": 63449574, "gc_allocations": 72889, "gc_allocated_bytes": 7565752, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 1033824}, "load_work_counters": {"bytecode_ops": 18758203, "gc_allocations": 251300, "gc_allocated_bytes": 26126528, "gc_collections": 1, "gc_survivor_bytes": 1033824, "gc_peak_survivor_bytes": 1033824}}
+{"workload": "stanford-crypto-sha256", "iterations": 3, "work_counters": {"bytecode_ops": 109690086, "gc_allocations": 324230, "gc_allocated_bytes": 35542256, "gc_collections": 1, "gc_survivor_bytes": 402568, "gc_peak_survivor_bytes": 402568}, "load_work_counters": {"bytecode_ops": 16213, "gc_allocations": 963, "gc_allocated_bytes": 74752, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0}}
+{"workload": "OfflineAssembler", "iterations": 3, "work_counters": {"bytecode_ops": 62237333, "gc_allocations": 2323199, "gc_allocated_bytes": 273072080, "gc_collections": 5, "gc_survivor_bytes": 23625672, "gc_peak_survivor_bytes": 7621224}, "load_work_counters": {"bytecode_ops": 13445, "gc_allocations": 1879, "gc_allocated_bytes": 229208, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0}}
