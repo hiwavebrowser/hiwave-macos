@@ -51,6 +51,8 @@ mod float_line_wrap_tests;
 #[cfg(test)]
 mod text_memo_step_tests;
 #[cfg(test)]
+mod text_relayout_memo_tests;
+#[cfg(test)]
 mod float_in_items_unit_tests;
 
 #[cfg(test)]
