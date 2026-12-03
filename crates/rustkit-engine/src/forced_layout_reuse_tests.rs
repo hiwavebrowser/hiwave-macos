@@ -323,3 +323,17 @@ fn a_write_to_a_frames_document_after_the_read_is_built() {
     assert_eq!(task(&mut engine, view, child_write), 0);
 }
 
+
+#[test]
+fn a_custom_element_defined_after_the_read_is_built() {
+    // `:defined` is document state outside the tree (#1644 R1): a define after the read must not
+    // leave the `:not(:defined)` rule painted.
+    let page = "<!doctype html><html><head><style>body { margin: 0 }\
+        x-a { display: block; width: 70px; height: 10px } x-a:not(:defined) { display: none }\
+        </style></head><body><x-a id=x></x-a><p>text</p></body></html>";
+    let (mut engine, view) = engine_with(page);
+    assert_eq!(width(&mut engine, view, "x"), 0.0, "undefined: not displayed");
+    let define = "customElements.define('x-a', class extends HTMLElement {});";
+    assert_eq!(task(&mut engine, view, define), 0);
+    assert_eq!(width(&mut engine, view, "x"), 70.0, "defined: displayed");
+}
