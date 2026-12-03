@@ -46290,11 +46290,26 @@ again();
         assert!(took < std::time::Duration::from_secs(5), "navigation hung: {took:?}");
 
         let log = engine.script_log(view).unwrap();
-        assert!(
-            matches!(&log[0].outcome, ScriptOutcome::Threw(m) if m.contains("timeout")),
-            "{log:#?}"
-        );
-        assert_eq!(log[1].outcome, ScriptOutcome::OverBudget, "{log:#?}");
+        // Two forced ends can stop the runaway chain, and both are valid stops: the executor's
+        // wall-clock job timeout (the 200 ms budget: "Job queue execution timeout") and the job
+        // queue's iteration cap ("Job queue iteration limit (100000) exceeded"). Which one wins
+        // depends on engine speed: batch 168's JS speedups ran 100 000 jobs in 195 ms, so the cap
+        // won there. The point of this test is that either one ends the chain and the load goes on.
+        let by_timeout = matches!(&log[0].outcome, ScriptOutcome::Threw(m) if m.contains("timeout"));
+        let by_cap = matches!(&log[0].outcome, ScriptOutcome::Threw(m) if m.contains("iteration limit"));
+        assert!(by_timeout || by_cap, "the runaway chain was not ended by either stop: {log:#?}");
+        // The script after it: a timeout means the budget is spent, so it is skipped; the cap can
+        // end the chain with budget left, and then it runs (or is skipped if the budget ran out
+        // by the time it was reached).
+        let after_ran = log[1].outcome == ScriptOutcome::Ran;
+        if by_timeout {
+            assert_eq!(log[1].outcome, ScriptOutcome::OverBudget, "{log:#?}");
+        } else {
+            assert!(after_ran || log[1].outcome == ScriptOutcome::OverBudget, "{log:#?}");
+        }
+        if after_ran {
+            assert_eq!(engine.execute_script(view, "after").unwrap(), "Boolean(true)");
+        }
 
         // Tab close / destroy_view stays completely responsive
         engine.destroy_view(view).expect("destroy_view / tab close must succeed promptly");
