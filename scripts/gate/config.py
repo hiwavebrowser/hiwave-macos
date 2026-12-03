@@ -36,6 +36,12 @@ HARs) is resolved from the fixed store (store.py), never copied per batch.
       file = "scripts/tests/test_flight_diff.py"
       names = ["test_the_planted_timer_swap_is_the_first_divergence"]
 
+    # A WPT case's move away that its owner accepted, for this batch only (never carried to the next batch):
+    # the WPT stage passes an exact match (same case, same from -> to) and reports it as ACCEPTED with the link;
+    # any other number, a lost PASS, or another away is still red.
+    accepted_moves = [{case = "css-position/position-absolute-in-inline-007b", from = 5.5687, to = 5.6917,
+                       link = "https://github.com/hiwavebrowser/hiwave-macos/pull/1611#issuecomment-7384761621"}]
+
 The batch's tier is the highest of its members' (or `tier = "full"` at the top to force it).
 """
 from __future__ import annotations
@@ -88,6 +94,21 @@ class Member:
 
 
 AB_CLOCKS = ("real", "pinned", "both")
+# an accepted move's approval: a GitHub PR or issue, or one comment / review on it
+APPROVAL_LINK = re.compile(r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(pull|issues)/[0-9]+"
+                           r"(#(issuecomment-[0-9]+|pullrequestreview-[0-9]+|discussion_r[0-9]+))?$")
+ACCEPTED_KEYS = {"case", "from", "to", "link"}
+
+
+@dataclass
+class AcceptedMove:
+    """A WPT case's move away from the reference that an owner accepted for this batch only: the case, its diff
+    before and after (percent, as wpt.json records them) and the link to the approval. The WPT stage passes only
+    an exact match (same case, same from -> to within the stage's tolerance) and reports it as accepted."""
+    case: str
+    from_pct: float
+    to_pct: float
+    link: str
 
 
 @dataclass
@@ -116,6 +137,7 @@ class Batch:
     # or "both": the real-clock table is judged and the pinned one is reported beside it.
     ab_clock: str = "real"
     stages_skip: list[str] = field(default_factory=list)
+    accepted_moves: list[AcceptedMove] = field(default_factory=list)   # WPT moves accepted for this batch only
     # LINUX-HEADLESS-OFFLOAD (scripts/gate/linux.py): the seat whose `linux-verdict` replaces the Mac's
     # headless + r1 suites ("" = off), the exchange clone it is read from, how long to wait for it,
     # and the most Mac-only tests a trusted Linux list leaves.
@@ -211,6 +233,25 @@ def parse(text: str, path: Path | None = None) -> Batch:
     for k in ("linux_seat", "linux_exchange"):
         if k in d:
             setattr(b, k, str(d[k]))
+    for i, e in enumerate(d.get("accepted_moves", [])):
+        where = "accepted_moves[%d]" % i
+        if not isinstance(e, dict):
+            raise ConfigError("%s: must be a table {case, from, to, link}" % where)
+        extra = sorted(set(e) - ACCEPTED_KEYS)
+        if extra:
+            raise ConfigError("%s: unknown key(s) %s (only case, from, to, link)" % (where, ", ".join(extra)))
+        case, link = _need(e, "case", str, where), _need(e, "link", str, where)
+        if case in {m.case for m in b.accepted_moves}:
+            raise ConfigError("%s: case %s is listed twice" % (where, case))
+        nums = []
+        for k in ("from", "to"):
+            v = _need(e, k, (int, float), where)
+            if isinstance(v, bool):
+                raise ConfigError("%s: `%s` must be a number" % (where, k))
+            nums.append(float(v))
+        if not APPROVAL_LINK.match(link):
+            raise ConfigError("%s: `link` must be the approval's GitHub PR, issue or comment URL" % where)
+        b.accepted_moves.append(AcceptedMove(case, nums[0], nums[1], link))
     if "ab_clock" in d:
         if d["ab_clock"] not in AB_CLOCKS:
             raise ConfigError("batch: ab_clock must be one of %s" % (AB_CLOCKS,))
