@@ -381,6 +381,14 @@ impl Drop for FlightEndOnDrop {
 /// views and parity-capture's live loop with `--interrupt-scripts` use it
 /// (`EngineConfig::live_script_stop_ms`).
 pub const LIVE_SCRIPT_STOP_MS: u64 = 30_000;
+
+/// The timer horizon of a page that runs live (`EngineConfig::timer_horizon_ms`): none. The app's
+/// content views and parity-capture's `--live-ms` run take it, so no timer or animation frame runs
+/// after `load` before its time on the real clock, as in Chrome (TOPLEVEL-CLOCK-REAL,
+/// `docs/diagnostics/2026-12-03/toplevel_clock_real`). With the engine's 5 s default, which captures
+/// keep for the board's settle, 2.5 s of a top-level page's timed work after `load` ran in 1 ms of
+/// real time and `performance.now()` jumped with it.
+pub const LIVE_TIMER_HORIZON_MS: u64 = 0;
 pub use content_thread::{
     content_stack_bytes, content_thread_enabled, ContentThread, ContentThreadError,
 };
@@ -29403,6 +29411,13 @@ impl EngineBuilder {
     /// (`EngineConfig::script_budget_ms`).
     pub fn script_budget_ms(mut self, ms: u64) -> Self {
         self.config.script_budget_ms = ms;
+        self
+    }
+
+    /// How far the page's virtual timer clock runs after `load` (`EngineConfig::timer_horizon_ms`;
+    /// `LIVE_TIMER_HORIZON_MS` for a page that runs live).
+    pub fn timer_horizon_ms(mut self, ms: u64) -> Self {
+        self.config.timer_horizon_ms = ms;
         self
     }
 

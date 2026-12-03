@@ -1,0 +1,14 @@
+<!doctype html><html><head><meta charset="utf-8"><title>post-load reveal</title>
+<style>body{margin:0;font:16px sans-serif} .hero{height:300px;background:#ddd;opacity:0} .hero.on{opacity:1}
+.slide{display:none;height:200px;background:#cde} .slide.on{display:block}</style></head><body>
+<div class="hero" id="hero">hero</div>
+<div class="slide on">one</div><div class="slide">two</div><div class="slide">three</div>
+<script>
+// A page that does its own timed work after `load`, as many real sites do: an entrance reveal 800 ms after
+// load, and a carousel that steps every 1000 ms (TOPLEVEL-CLOCK-REAL, item 3: time to PageLoaded).
+addEventListener('load', function () {
+  setTimeout(function () { document.getElementById('hero').className = 'hero on'; }, 800);
+  var slides = document.querySelectorAll('.slide'), i = 0;
+  setInterval(function () { slides[i].className = 'slide'; i = (i + 1) % slides.length; slides[i].className = 'slide on'; }, 1000);
+});
+</script></body></html>

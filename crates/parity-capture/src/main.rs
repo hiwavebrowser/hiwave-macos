@@ -99,7 +99,8 @@ struct Args {
     #[arg(long)]
     replay_proxy: Option<String>,
 
-    /// Virtual timer clock horizon in milliseconds (default: 5000).
+    /// Virtual timer clock horizon in milliseconds: how far the page's timers run ahead after `load`
+    /// (default: 5000 for a capture or with --deterministic-clock, 0 for a --live-ms run, as the app).
     #[arg(long)]
     timer_horizon_ms: Option<u64>,
 
@@ -2567,6 +2568,12 @@ fn shield_interceptor(args: &Args) -> Option<rustkit_net::RequestInterceptor> {
 
 fn capture_config(args: &Args, replay_proxy: Option<Url>) -> EngineConfig {
     let mut config = EngineConfig::for_parity_testing();
+    // A live run has no timer horizon, as the app's content views have none (TOPLEVEL-CLOCK-REAL): no
+    // timer or frame runs after `load` ahead of real time. A capture, and a --deterministic-clock run,
+    // keep the engine's 5 s (the board's settle). `--timer-horizon-ms` always wins.
+    if args.live_ms.is_some() && !args.deterministic_clock {
+        config.timer_horizon_ms = rustkit_engine::LIVE_TIMER_HORIZON_MS;
+    }
     if let Some(horizon) = args.timer_horizon_ms {
         config.timer_horizon_ms = horizon;
     }
@@ -2794,6 +2801,107 @@ mod tests {
         assert!(result.capture_ms.is_some_and(|ms| ms > 0.0), "{:?}", result.capture_ms);
     }
 
+    /// TOPLEVEL-CLOCK-REAL (`docs/diagnostics/2026-12-03/toplevel_clock_real`): from `load`, a page
+    /// sets a 300 ms timeout and asks for 30 animation frames. In a live run each must wait for real
+    /// time, as in Chrome and in the app's iframes: the timeout comes at least ~300 ms of real time
+    /// later, the 30 frames take at least ~500 ms of it, and performance.now() moves with real time.
+    /// With the engine's 5 s load horizon all three ran in about 0 ms of real time while the page
+    /// clock moved 300 ms. The page writes each number as a box's height: 10000 + the timeout's real
+    /// ms, 20000 + the page clock's move over it, 30000 + the frames' real ms. Only lower bounds on
+    /// real time and an upper bound on the clock's lead: a loaded machine makes the waits longer,
+    /// never shorter. Runs in: cargo test -p parity-capture (the batch's crate suites; a timing test,
+    /// run in parallel before r1-clear).
+    const LOAD_WAITS_PAGE: &str = "<!doctype html><html><head><style>\
+        body{margin:0} div{width:10px}\
+        </style></head><body><script>\
+        addEventListener('load', function () {\
+          var d0 = Date.now(), p0 = performance.now(), k = 0;\
+          function box(h) { var d = document.createElement('div'); d.style.height = h + 'px'; document.body.appendChild(d); }\
+          setTimeout(function () { box(10000 + (Date.now() - d0)); box(20000 + Math.round(performance.now() - p0)); }, 300);\
+          function f() { if (++k < 30) requestAnimationFrame(f); else box(30000 + (Date.now() - d0)); }\
+          requestAnimationFrame(f);\
+        });\
+        </script></body></html>";
+
+    #[test]
+    fn a_live_run_fires_no_timer_or_frame_after_load_ahead_of_real_time() {
+        let _one_at_a_time = LIVE_WAKE_IS_GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+        use std::io::{BufRead, BufReader};
+        use std::net::TcpListener;
+        // Served, not a file: a `--url` load is the one whose `load` runs the timer horizon (an
+        // `--html-file` capture's did not, and passed this test before the fix).
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                std::thread::spawn(move || {
+                    let mut line = String::new();
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let _ = reader.read_line(&mut line);
+                    loop {
+                        let mut header = String::new();
+                        if reader.read_line(&mut header).unwrap_or(0) <= 2 {
+                            break;
+                        }
+                    }
+                    let body = LOAD_WAITS_PAGE;
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                });
+            }
+        });
+        let dir = std::env::temp_dir().join(format!("parity-capture-clock-real-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let layout = dir.join("layout.json");
+        let url = format!("http://127.0.0.1:{port}/");
+        // As tools/stress/run.py starts hiwave-headless, less its event log.
+        let args = Args::try_parse_from([
+            "parity-capture",
+            "--url",
+            url.as_str(),
+            "--live-ms",
+            "3000",
+            "--post-load-live",
+            "--animations",
+            "--interrupt-scripts",
+            "--dump-layout",
+            layout.to_str().unwrap(),
+        ])
+        .unwrap();
+        let result = run_capture(&args);
+        assert_eq!(result.status, "ok", "{:?}", result.error);
+        let heights = layout_heights(&fs::read_to_string(&layout).unwrap_or_default());
+        let _ = fs::remove_dir_all(&dir);
+        let pick = |lo: i64| {
+            heights
+                .iter()
+                .find(|h| (lo..lo + 10_000).contains(*h))
+                .map(|h| h - lo)
+        };
+        let timeout_real =
+            pick(10_000).unwrap_or_else(|| panic!("the timeout did not run: heights {heights:?}"));
+        let timeout_page = pick(20_000).expect("the page clock's move");
+        let frames_real = pick(30_000)
+            .unwrap_or_else(|| panic!("the frames did not finish: heights {heights:?}"));
+        assert!(
+            timeout_real >= 250,
+            "setTimeout(300) fired {timeout_real} ms of real time after load"
+        );
+        assert!(
+            timeout_page <= timeout_real + 100,
+            "the page clock moved {timeout_page} ms over {timeout_real} ms of real time"
+        );
+        assert!(
+            frames_real >= 300,
+            "30 animation frames took {frames_real} ms of real time"
+        );
+    }
+
     /// PACE1: one frame runs 2000 ms (`docs/diagnostics/2026-11-15/long_turn_resume.html`), then the
     /// page records how long the next frame took to come (the box of height 10000 + ms) and how many
     /// came in the second after (20000 + count). By default the live loop paces as the app's content
@@ -2933,6 +3041,33 @@ mod tests {
         // live-ms run (TIMELINE1).
         assert!(capture_config(&parsed(&[]), None).grid_frame_stamps);
         assert!(!capture_config(&parsed(&["--live-ms", "1000"]), None).grid_frame_stamps);
+    }
+
+    /// TOPLEVEL-CLOCK-REAL: a live run (`--live-ms`) has no timer horizon, as the app has none: the
+    /// load runs no timer or frame ahead of real time. A capture keeps the engine's 5 s horizon (the
+    /// board's settle), and so does `--deterministic-clock`; `--timer-horizon-ms` always wins.
+    /// Runs in: cargo test -p parity-capture (the batch's crate suites).
+    #[test]
+    fn a_live_run_has_no_timer_horizon_and_a_capture_keeps_its_own() {
+        let capture = EngineConfig::for_parity_testing().timer_horizon_ms;
+        assert_eq!(capture, 5_000);
+        let horizon = |argv: &[&str]| capture_config(&parsed(argv), None).timer_horizon_ms;
+        assert_eq!(horizon(&[]), capture);
+        assert_eq!(horizon(&["--animations"]), capture);
+        assert_eq!(
+            horizon(&["--live-ms", "1000"]),
+            rustkit_engine::LIVE_TIMER_HORIZON_MS
+        );
+        assert_eq!(rustkit_engine::LIVE_TIMER_HORIZON_MS, 0);
+        assert_eq!(
+            horizon(&["--deterministic-clock", "--live-ms", "1000"]),
+            capture
+        );
+        assert_eq!(
+            horizon(&["--live-ms", "1000", "--timer-horizon-ms", "300"]),
+            300
+        );
+        assert_eq!(horizon(&["--timer-horizon-ms", "300"]), 300);
     }
 
     /// LAT14: the prelude page and how long it runs live before the
