@@ -1070,7 +1070,7 @@ fn run_capture(args: &Args) -> CaptureResult {
     let work_after = result.work_at_end.take().or_else(rustkit_engine::work_counters);
     if let (Some(before), Some(after)) = (work_before, work_after) {
         let mut work = after.since(&before);
-        work.gc_final_live_bytes = result.final_live_bytes.take().unwrap_or(0);
+        work.gc_final_live_bytes = result.final_live_bytes.take();
         result.work_counters = Some(work);
     }
     result.content_thread = std::thread::current().name() == Some("page");
@@ -4537,6 +4537,10 @@ Connection: close
         );
         assert!(counters.values().all(|v| v.as_u64() == Some(0)), "numbers only: {counters:?}");
         // gc_final_live_bytes is absent above: no final collection ran (a capture that failed or
-        // returned early), so a gate never reads a false drop to 0.
+        // returned early), so a gate never reads a false drop to 0. Present once one ran.
+        result.work_counters = Some(WorkCounters { gc_final_live_bytes: Some(7), ..WorkCounters::default() });
+        let ran = serde_json::to_value(&result).unwrap();
+        assert_eq!(ran["work_counters"]["gc_final_live_bytes"], 7);
+        assert_eq!(ran["work_counters"].as_object().unwrap().len(), 13);
     }
 }
