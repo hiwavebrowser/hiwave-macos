@@ -54,8 +54,9 @@ fn the_fixed_input_reads_the_same_time_and_chance_and_counts_the_same_ops() {
     assert_eq!(a, b, "two runs read different time or chance");
     assert_eq!(ops_a, ops_b, "two runs counted {ops_a} then {ops_b} ops");
     let fields: Vec<&str> = a.split(' ').collect();
-    // The clock advances per read, so the spin ends after a fixed number of turns; dates still work.
-    assert_eq!(fields[1], "4", "{a}");
+    // The clock advances one millisecond per read (`performance.now` reads it too), so the spin
+    // ends after a fixed number of turns; dates still work.
+    assert_eq!(fields[1], "3", "{a}");
     assert_eq!(
         &fields[fields.len() - 4..],
         ["true", "0", "2", "function"],
