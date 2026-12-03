@@ -607,12 +607,19 @@ def stage_wpt(ctx) -> bool:
     if rc or not (ctx.dir / "wpt.json").exists():
         ctx.log("RED wpt: runner rc %d" % rc)
         return False
-    g = parse.wpt_gate(json.loads((ctx.store.bank(ctx.batch.previous) / "wpt.json").read_text()), json.loads((ctx.dir / "wpt.json").read_text()))
-    ctx.note("wpt: cases %d; toward %d; away / PASS lost %d; missing %d new %d" % (g["cases"], len(g["toward"]), len(g["away"]), len(g["missing"]), len(g["new"])))
+    g = parse.wpt_gate(json.loads((ctx.store.bank(ctx.batch.previous) / "wpt.json").read_text()), json.loads((ctx.dir / "wpt.json").read_text()),
+                       accepted=ctx.batch.accepted_moves)
+    ctx.note("wpt: cases %d; toward %d; away / PASS lost %d; missing %d new %d%s" % (g["cases"], len(g["toward"]), len(g["away"]), len(g["missing"]), len(g["new"]),
+             "; accepted %d" % len(g["accepted"]) if ctx.batch.accepted_moves else ""))
     for k, sa, sb, da, db in g["away"]:
         ctx.note("AWAY %s %s -> %s diff %s -> %s" % (k, sa, sb, da, db))
     for k, sa, sb, da, db in g["toward"]:
         ctx.note("TOWARD %s %s -> %s diff %s -> %s" % (k, sa, sb, da, db))
+    for k, sa, sb, da, db, link in g["accepted"]:
+        ctx.note("ACCEPTED %s %s -> %s diff %s -> %s (accepted_moves, this batch only: %s)" % (k, sa, sb, da, db, link))
+    for m in ctx.batch.accepted_moves:
+        if m.case not in {x[0] for x in g["accepted"]}:
+            ctx.note("accepted_moves: %s %s -> %s did not occur as listed (not used)" % (m.case, m.from_pct, m.to_pct))
     if g["bad"]:
         ctx.log("RED wpt: a case moved away / lost PASS / the case set changed")
         return False
