@@ -16,11 +16,11 @@
  *
  * Reporting reuses tools/stress/run.py's loopback server: synchronous POSTs to /__stress/progress
  * right before and right after each timed span (event "c2x-edge", outside the span; the server
- * stamps their arrival, and run.py checks each span's page time against its own wall clock: the
- * clock check), and the whole record at the end (event "c2x-run"). An engine whose POST fails
+ * stamps their arrival, and run.py checks the page clock against its own clock across each span:
+ * the clock check), and the whole record at the end (event "c2x-run"). An engine whose POST fails
  * sends the same by GET /__stress/progress?json=. A post is also where a hang is located: the
  * harness names the span of the last one. HiWave allows a page 500 script requests, so a run keeps
- * to about 70 posts and run.py gives each engine launch a few runs only.
+ * to about 50 posts and run.py gives each engine launch a few runs only.
  * Under the runner (index.html) the page is in an iframe and calls parent.c2xDone(summary) at the end.
  *
  * HiWave's counters: when the engine defines window.__hiwaveBench (HIWAVE_BENCH_HOOKS=1), its
@@ -64,11 +64,19 @@
     // ── reporting ────────────────────────────────────────────────────────
 
     // seq numbers this document's posts; copy tells this document from another load of the same run.
-    var seq = 0, copy = String(Math.floor(Math.random() * 1e9));
+    // pt: the page clock as the post goes; pr: as the previous post returned. With the server's stamp on
+    // arrival these bound each post's round trip on the page clock (the clock check).
+    var seq = 0, copy = String(Math.floor(Math.random() * 1e9)), returned = null;
     function send(obj) {
         if (q.run === undefined) return false;
+        var ok = post(obj);
+        returned = now();
+        return ok;
+    }
+    function post(obj) {
         obj.seq = seq++;
         obj.copy = copy;
+        obj.pr = returned;
         obj.pt = now();
         obj.dt = Date.now();
         obj.run = +q.run;
@@ -95,8 +103,10 @@
     }
 
     // The clock check's posts: one right before a timed span starts and one right after it ends,
-    // outside the span. The server stamps each on arrival; run.py compares the page's span (`ms`,
-    // performance.now()) with the server's gap between the two arrivals (its own wall clock).
+    // outside the span. The server stamps each on arrival on its own clock; run.py checks that the
+    // gap between the two arrivals fits what the page clock says could have passed between them (from
+    // the start post going to the end post returning at most, from the start post returning to the end
+    // post going at least), so a slow post widens the bound instead of reading as a clock fault.
     // Each end post also carries the span by Date.now() (`dms`, whole ms), read right after the start
     // post returned and right before the end post: a second clock in the page, kept for diagnosis
     // only (the verdict is the server's).
@@ -111,22 +121,8 @@
         if (which === 'start') dateAt[label] = Date.now();
     }
 
-    // A span's posts: a calibration before it and one after it (an empty span between two posts, so
-    // the server can take off what a pair of posts costs; that grows with the document, which the span
-    // may change: attach fills it, teardown empties it), and the edges themselves.
-    function calibrate(name) {
-        edge(name, 'start');
-        var t = now();
-        edge(name, 'end', now() - t);
-    }
-    function spanStart(label) {
-        calibrate('cal.' + label);
-        edge(label, 'start');
-    }
-    function spanEnd(label, ms) {
-        edge(label, 'end', ms);
-        calibrate('cal2.' + label);
-    }
+    function spanStart(label) { edge(label, 'start'); }
+    function spanEnd(label, ms) { edge(label, 'end', ms); }
 
     function line(s) {
         try { console.log('C2X ' + s); } catch (e) { /* no console */ }
@@ -324,7 +320,6 @@
             var steps = [], k = 0, max = refs.scrollMax;
             function step() {
                 if (k === 10) {
-                    calibrate('cal2.scroll');
                     refs.steps = steps;
                     var sum = 0;
                     for (var i = 0; i < steps.length; i++) sum += steps[i];
@@ -333,8 +328,6 @@
                 }
                 k++;
                 requestAnimationFrame(function () {
-                    // Each step calibrated where it runs, inside the frame callback.
-                    calibrate('cal.scroll.' + k);
                     edge('scroll.' + k, 'start');
                     var t = now();
                     window.scrollTo(0, Math.round(max * k / 10));

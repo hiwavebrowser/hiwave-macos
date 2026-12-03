@@ -322,20 +322,21 @@ python3 tools/stress/run.py --suite census2x --engine hiwave-headless --ab <base
 - `score` = 100 x geomean over the 2x pages of (Chrome warm ms / this engine's), pages broken on
   either side left out and listed. It needs `--chrome-ref`, which is refused (exit 2) when that
   result ran another page set.
-- An engine launch runs at most three runs of one page file: HiWave allows a page 500
+- An engine launch runs at most five runs of one page file: HiWave allows a page 500
   script-initiated requests in its life (rustkit-net `FetchLimits`), shared with its frames, and a
-  run posts about 90 times. Warm times leave out a launch's first run. A page that posts nothing
+  run posts about 50 times. Warm times leave out a launch's first run. A page that posts nothing
   for 60 s is a HANG in its last phase, an engine that exits a CRASH; the next launch goes on from
-  the next run. A script-mode page that breaks is retried at half the size, one launch each, until
-  one passes (`last_passed_n`, `first_broke_n`).
-- Clock check: right before and right after each timed span the page makes an empty span between
-  two posts, and the server stamps every post's arrival on its own clock. Per phase (scroll steps
-  summed), the server's gap less what those posts cost gives the range of wall time the phase took;
-  a page time outside it by more than max(5%, 2 ms) is CLOCK SUSPECT, and the run's score is void
-  (`score_void`, `clock_suspect`). `Date.now()` rides along for diagnosis only. On 2026-12-03 the
-  iframe runs passed on Chrome, `hiwave-headless` and `hiwave`; a top-level `hiwave-headless` page
-  did not (`performance.now()` ran ahead of the wall clock), which is why `--counters` passes are
-  never scored.
+  the next run, and a page file that loses two launches is left (NOT RUN, `census2x_abandoned`).
+  A script-mode page that breaks is retried at half the size, one launch each, until one passes
+  (`last_passed_n`, `first_broke_n`).
+- Clock check: the page posts right before and right after each timed span, each post carrying the
+  page clock as it went and as the post before it returned, and the server stamps every arrival on
+  its own clock. A post arrives between its going and its return, so if the page clock keeps time,
+  the server's gap between a span's two posts lies inside the range the page clock gives (start
+  post back to end post going, at least; start post going to end post back, at most). A slow post
+  widens the range; a page clock running fast or slow falls outside it. Per phase (scroll steps
+  summed), a gap outside the range by more than max(5%, 2 ms) is CLOCK SUSPECT, and the run's
+  score is void (`score_void`, `clock_suspect`). `Date.now()` rides along for diagnosis only.
 - Exit code: 0 the set ran (broken pages are in the summary), 1 the run failed (hung, crashed or
   timed out past the relaunches), 2 it could not start.
 

@@ -107,11 +107,11 @@ def plan(manifest, mode, only=None):
 
 
 # HiWave allows a page 500 script-initiated requests in its lifetime (rustkit-net FetchLimits
-# max_total_requests), and frames share their page's. A run posts about 110 times (the clock check's
-# calibration and edges around every timed span, the record), so one engine launch takes at most
+# max_total_requests), and frames share their page's. A run posts about 50 times (the clock check's
+# edges around every timed span, the record), so one engine launch takes at most
 # RUNS_PER_LAUNCH runs: a page file's iterations, split when there are more. Launch-first runs are
 # marked, and warm times leave them out.
-RUNS_PER_LAUNCH = 3
+RUNS_PER_LAUNCH = 5
 MAX_LOST_LAUNCHES = 24  # launches lost to a HANG or CRASH before the run gives up
 LOST_PER_FILE = 2       # launches one page file may lose before its other runs are left out (NOT RUN)
 
@@ -232,20 +232,24 @@ def runs_from_progress(progress):
 
 
 def clock_check(events):
-    """Every timed span's clock check from a run's posts: {"spans": n, "suspect": [...], "worst": {...}}.
-    Right before and right after each span the page times an empty span between two posts
-    ("cal.<span>", "cal2.<span>"; one pair for all ten scroll steps): its server gap less its page
-    time is what a pair of posts costs at that moment (it grows with the document, which the span may
-    change). Per phase (scroll steps summed), the server's gap less those costs gives the range of
-    wall time the phase can have taken; the page's ms is checked against it. Entry: span, the page's ms, the server's wall ms,
-    their difference, the cost taken off."""
+    """Every timed phase's clock check from a run's posts: {"spans": n, "suspect": [...], "worst": {...}}.
+
+    The page posts right before a span starts and right after it ends, outside the span; each post
+    carries the page clock as it went (pt) and as the post before it returned (pr), and the server
+    stamps its arrival (t_ms) on its own clock. A post arrives between its going and its return, so
+    if the page clock keeps time, the server's gap between the start and end posts lies between what
+    the page clock says passed from the start post's return to the end post's going (at least) and
+    from the start post's going to the end post's return (at most). A slow post widens that range; a
+    page clock that runs fast or slow falls outside it. Per phase (scroll steps summed), a server gap
+    outside the range by more than max(5%, 2 ms) is CLOCK SUSPECT. Entry: span, the page's ms, the
+    server's ms, the page clock's range for it, how far outside (negative: the page clock read less
+    than passed), and Date.now()'s reading (diagnosis only)."""
     # A post can arrive twice: the page's POST reached the server but the page saw it fail, and the
-    # GET fallback sent it again (same copy and seq). A span starts after its start post returned, so
-    # a start keeps its last copy; it ended before its end post went, so an end keeps its first. A
-    # second document under the same run number (another copy id; a page without one repeating a
-    # span) means the page was loaded again: only the last document's posts count, as its record is
-    # the run's.
-    edges = [e for e in events if e.get("event") == "c2x-edge" and isinstance(e.get("t_ms"), (int, float))]
+    # GET fallback sent it again (same copy and seq); both copies arrived between its going and its
+    # return, so the first serves. A second document under the same run number (another copy id; a
+    # page without one repeating a span) means the page was loaded again: only the last document's
+    # posts count, as its record is the run's.
+    edges = [e for e in events if str(e.get("event", "")).startswith("c2x-") and isinstance(e.get("t_ms"), (int, float))]
     copies = []
     for e in edges:
         if e.get("copy") is not None and e["copy"] not in copies:
@@ -258,78 +262,68 @@ def clock_check(events):
     for e in edges:
         if e.get("fallback") is not None:
             fallbacks.append("%s:%s %s" % (e.get("span"), e.get("edge"), e.get("fallback")))
-        if isinstance(e.get("seq"), int) and e["seq"] in by_seq:
-            if e.get("edge") == "start":
-                kept[by_seq[e["seq"]]] = e
-            continue
         if isinstance(e.get("seq"), int):
-            by_seq[e["seq"]] = len(kept)
+            if e["seq"] in by_seq:
+                continue
+            by_seq[e["seq"]] = e
         kept.append(e)
     seen, last = set(), []
-    for e in reversed(kept):
+    for e in reversed([e for e in kept if e.get("event") == "c2x-edge"]):
         key = (e.get("span"), e.get("edge"))
         if key in seen:
             repeated.append("%s:%s" % key)
             continue
         seen.add(key)
         last.append(e)
-    kept = list(reversed(last))
-    starts, spans = {}, []
-    for e in kept:
+    kept_edges = list(reversed(last))
+
+    def returned(e):
+        nxt = by_seq.get(e.get("seq", -2) + 1)
+        return nxt.get("pr") if nxt is not None else None
+
+    starts, phases, order = {}, {}, []
+    for e in kept_edges:
         if e.get("edge") == "start":
-            starts[e.get("span")] = e["t_ms"]
-        elif e.get("edge") == "end" and e.get("span") in starts and isinstance(e.get("ms"), (int, float)):
-            spans.append((str(e["span"]), e["ms"], e["t_ms"] - starts.pop(e["span"]), e.get("dms")))
-    before = {label[4:]: gap - ms for label, ms, gap, _ in spans if label.startswith("cal.")}
-    after = {label[5:]: gap - ms for label, ms, gap, _ in spans if label.startswith("cal2.")}
-    every = list(before.values()) + list(after.values())
-    fallback = median(every) if every else 0.0
-    # One check per phase, as the page reports phases: the ten scroll steps are summed (the phase's ms
-    # is their sum), each step's posts costed alike.
-    phases, order = {}, []
-    for label, ms, gap, dms in spans:
-        if label.startswith("cal.") or label.startswith("cal2."):
+            starts[e.get("span")] = e
             continue
-        phase = label.split(".")[0]
+        a = starts.pop(e.get("span"), None)
+        if a is None or not isinstance(e.get("ms"), (int, float)):
+            continue
+        vals = (a.get("pt"), returned(a), e.get("pt"), returned(e))
+        if not all(isinstance(v, (int, float)) for v in vals):
+            continue
+        a_go, a_back, b_go, b_back = vals
+        phase = str(e["span"]).split(".")[0]
         if phase not in phases:
-            phases[phase] = {"ms": 0.0, "dms": 0, "lo": 0.0, "hi": 0.0, "cost_lo": 0.0, "cost_hi": 0.0}
+            phases[phase] = {"ms": 0.0, "server": 0.0, "lo": 0.0, "hi": 0.0, "dms": 0}
             order.append(phase)
         p = phases[phase]
-        # What the span's own two posts cost lies between the cost measured right before it (the start
-        # post's document) and right after it (the end post's): the server allows the page any time in
-        # that range, and the check is how far outside it the page's time falls. One calibration
-        # caught by a pause widens the range for that phase only; a clock running fast or slow by more
-        # than the tolerance falls outside it either way. A scroll step has its own calibration before
-        # it (inside its frame callback); the one after the last step stands for every step's after.
-        known = [x for x in (before.get(label, before.get(phase)), after.get(label, after.get(phase)))
-                 if x is not None] or [fallback]
-        p["ms"] += ms
-        p["lo"] += gap - max(known)
-        p["hi"] += gap - min(known)
-        p["cost_lo"] += min(known)
-        p["cost_hi"] += max(known)
-        p["dms"] = None if dms is None or p["dms"] is None else p["dms"] + dms
+        p["ms"] += e["ms"]
+        p["server"] += e["t_ms"] - a["t_ms"]
+        p["lo"] += b_go - a_back
+        p["hi"] += b_back - a_go
+        p["dms"] = None if e.get("dms") is None or p["dms"] is None else p["dms"] + e["dms"]
     checked, suspect, worst = 0, [], None
     for phase in order:
         p = phases[phase]
-        wall_lo, wall_hi = p["lo"], p["hi"]
-        mid = (wall_hi + wall_lo) / 2.0
-        diff = p["ms"] - wall_hi if p["ms"] > wall_hi else p["ms"] - wall_lo if p["ms"] < wall_lo else 0.0
-        entry = {"span": phase, "page_ms": round(p["ms"], 3), "harness_ms": round(mid, 3),
-                 "harness_range_ms": [round(wall_lo, 3), round(wall_hi, 3)], "diff_ms": round(diff, 3),
-                 "post_cost_ms": [round(p["cost_lo"], 3), round(p["cost_hi"], 3)], "date_ms": p["dms"]}
+        server = p["server"]
+        # How far the server's gap falls outside the page clock's range, as page minus server.
+        off = p["hi"] - server if server > p["hi"] else p["lo"] - server if server < p["lo"] else 0.0
+        entry = {"span": phase, "page_ms": round(p["ms"], 3), "harness_ms": round(server, 3),
+                 "page_range_ms": [round(p["lo"], 3), round(p["hi"], 3)], "diff_ms": round(off, 3),
+                 "date_ms": p["dms"]}
         checked += 1
-        if worst is None or abs(diff) > abs(worst["diff_ms"]):
+        if worst is None or abs(off) > abs(worst["diff_ms"]):
             worst = entry
-        if abs(diff) > max(CLOCK_TOLERANCE * max(mid, 0.0), CLOCK_FLOOR_MS):
+        if abs(off) > max(CLOCK_TOLERANCE * max(server, 0.0), CLOCK_FLOOR_MS):
             suspect.append(entry)
     return {"spans": checked, "suspect": suspect, "worst": worst, "repeated_posts": repeated[:12],
             "fallbacks": fallbacks[:12]}
 
 
 def stopped_in(events):
-    """The phase a run was in when it stopped posting: the span of its last post (clock-check
-    calibration and scroll steps named by their phase), "(checks)" when that span had ended."""
+    """The phase a run was in when it stopped posting: the span of its last post (scroll steps
+    named by their phase), "(checks after it)" when that span had ended."""
     last = None
     for e in events:
         if e.get("event") == "c2x-edge":
@@ -337,10 +331,6 @@ def stopped_in(events):
     if last is None:
         return None
     span = str(last.get("span", ""))
-    if span.startswith("cal2."):
-        return span[5:].split(".")[0] + " (after it ended)"
-    if span.startswith("cal."):
-        return span[4:].split(".")[0] + " (before it started)"
     phase = span.split(".")[0]
     return phase if last.get("edge") == "start" else phase + " (checks after it)"
 

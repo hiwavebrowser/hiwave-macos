@@ -153,20 +153,22 @@ def record(total, phases=None, status="ok", flags=(), n=1550):
             "breaks": [] if status == "ok" else [{"kind": status, "phase": "layout", "detail": "sentinel"}]}
 
 
-def progress(runs, span_ms=10.0, cost=1.5):
-    """Posts as the page makes them: the clock check's calibration right before the span (an empty
-    span whose server gap is what a pair of posts costs), the posts around the span (server gap =
-    span + cost), then the run's record."""
+def progress(runs, span_ms=10.0, leg=0.5):
+    """Posts as the page makes them, page clock and server clock in step: the post before the span,
+    the span, the post after it, then the run's record. A post goes at pt, reaches the server `leg`
+    ms later (t_ms) and is back `leg` ms after that (the next post's pr)."""
     out = []
     for k, rec in runs.items():
-        base = 1000.0 * k
-        out.append({"event": "c2x-edge", "run": k, "span": "cal.layout", "edge": "start", "t_ms": base})
-        out.append({"event": "c2x-edge", "run": k, "span": "cal.layout", "edge": "end", "ms": 0.0, "t_ms": base + cost})
-        out.append({"event": "c2x-edge", "run": k, "span": "layout", "edge": "start", "t_ms": base + 11})
-        out.append({"event": "c2x-edge", "run": k, "span": "layout", "edge": "end", "ms": span_ms,
-                    "t_ms": base + 11 + span_ms + cost})
+        t = 1000.0 * k
+        out.append({"event": "c2x-edge", "run": k, "copy": "c", "seq": 0, "pr": None, "pt": t,
+                    "span": "layout", "edge": "start", "t_ms": t + leg})
+        back = t + 2 * leg
+        out.append({"event": "c2x-edge", "run": k, "copy": "c", "seq": 1, "pr": back, "pt": back + span_ms,
+                    "span": "layout", "edge": "end", "ms": span_ms, "t_ms": back + span_ms + leg})
+        back2 = back + span_ms + 2 * leg
         if rec is not None:
-            out.append({"event": "c2x-run", "run": k, "record": rec, "pt": 110.0, "t_ms": 1000.0 * k + 20})
+            out.append({"event": "c2x-run", "run": k, "copy": "c", "seq": 2, "pr": back2, "pt": back2,
+                        "record": rec, "t_ms": back2 + leg})
     return out
 
 
@@ -233,45 +235,50 @@ class Summary(unittest.TestCase):
         self.assertEqual(s["score"], 100.0)
         self.assertIsNone(s["score_void"])
         posts = progress(runs)
-        posts[3]["ms"] = 13.0  # the page read 13 ms over a span the server saw take 10: over 2 ms off
+        # the page clock ran 4 ms ahead over the span: the server saw 11 ms between the posts (10 of span,
+        # 1 of round trip), the page clock at least 14: 3 ms outside, over the 2 ms floor
+        posts[1]["pt"] += 4.0
+        posts[1]["ms"] += 4.0
+        posts[2]["pr"] += 4.0
         s, d = self.c2x.build_result(self.files, 3, posts, {}, dict(META), ref, "chrome.json")
         self.assertEqual(s["status"]["svg-inline-load-1x"], "CLOCK SUSPECT")
         self.assertIsNone(s["score"])
         self.assertIn("svg-inline-load-1x", s["score_void"])
 
-    def test_post_cost_is_the_mean_of_before_and_after(self):
-        # attach fills the document: a pair of posts cost 1 ms before it and 5 ms after it. The span's
-        # own posts cost the mean (start post as before, end post as after): 3 ms over 30 ms of work.
-        events = [{"event": "c2x-edge", "span": "cal.attach", "edge": "start", "t_ms": 0.0},
-                  {"event": "c2x-edge", "span": "cal.attach", "edge": "end", "ms": 0.0, "t_ms": 1.0},
-                  {"event": "c2x-edge", "span": "attach", "edge": "start", "t_ms": 2.0},
-                  {"event": "c2x-edge", "span": "attach", "edge": "end", "ms": 30.0, "t_ms": 35.0},
-                  {"event": "c2x-edge", "span": "cal2.attach", "edge": "start", "t_ms": 36.0},
-                  {"event": "c2x-edge", "span": "cal2.attach", "edge": "end", "ms": 0.0, "t_ms": 41.0}]
-        c = self.c2x.clock_check(events)
+    def test_a_slow_post_widens_the_range_and_is_not_a_clock_fault(self):
+        # The end post took 60 ms to arrive (the engine busy), and the page waited for it: the server's
+        # gap is 70 ms against a 10 ms span, but the page clock's range runs to the post's return.
+        posts = progress({0: record(10)})
+        posts[1]["t_ms"] += 60.0
+        posts[2]["pr"] += 60.0
+        c = self.c2x.clock_check(posts)
         self.assertEqual(c["spans"], 1)
-        self.assertEqual(c["worst"]["harness_ms"], 30.0)
         self.assertEqual(c["suspect"], [])
+        self.assertEqual(c["worst"]["diff_ms"], 0.0)
+
+    def test_a_page_clock_that_jumps_ahead_is_suspect(self):
+        # The page clock jumped 180 ms over a 10 ms span (the top-level skew seen in hiwave-headless).
+        posts = progress({0: record(10)})
+        posts[1]["pt"] += 180.0
+        posts[2]["pr"] += 180.0
+        c = self.c2x.clock_check(posts)
+        self.assertEqual(len(c["suspect"]), 1)
+        self.assertEqual(c["suspect"][0]["diff_ms"], 179.0)
 
     def test_a_post_sent_twice_counts_once(self):
-        # The POST arrived but the page saw it fail; the GET fallback sent it again 9 ms later. The
-        # span began after the second copy returned, so the start keeps the last copy.
-        e = lambda **k: dict(event="c2x-edge", copy="a", **k)
-        events = [e(span="cal.style", edge="start", seq=0, t_ms=0.0),
-                  e(span="cal.style", edge="end", seq=1, ms=0.0, t_ms=1.0),
-                  e(span="style", edge="start", seq=2, t_ms=2.0),
-                  e(span="style", edge="start", seq=2, fallback="status 0", t_ms=11.0),
-                  e(span="style", edge="end", seq=3, ms=20.0, t_ms=32.0),
-                  e(span="cal2.style", edge="start", seq=4, t_ms=33.0),
-                  e(span="cal2.style", edge="end", seq=5, ms=0.0, t_ms=34.0)]
-        c = self.c2x.clock_check(events)
+        # The POST arrived but the page saw it fail; the GET fallback sent it again (same seq).
+        posts = progress({0: record(10)})
+        again = dict(posts[0], fallback="status 0", t_ms=posts[0]["t_ms"] + 0.3)
+        c = self.c2x.clock_check([posts[0], again] + posts[1:])
         self.assertEqual(c["suspect"], [])
-        self.assertEqual(c["fallbacks"], ["style:start status 0"])
+        self.assertEqual(c["fallbacks"], ["layout:start status 0"])
 
     def test_clock_within_the_floor_passes(self):
         runs = {k: record(40) for k in range(9)}
         posts = progress(runs)
-        posts[3]["ms"] = 11.5  # 1.5 ms off a 10 ms span: inside the 2 ms floor
+        posts[1]["pt"] += 2.5  # 2.5 ms ahead: 1.5 ms outside the range, inside the 2 ms floor
+        posts[1]["ms"] += 2.5
+        posts[2]["pr"] += 2.5
         s, _ = self.c2x.build_result(self.files, 3, posts, {}, dict(META))
         self.assertEqual(s["status"]["svg-inline-load-1x"], "ok")
 
@@ -303,8 +310,8 @@ class LaunchPlan(unittest.TestCase):
     def test_launches_split_a_page_file_and_stay_within_it(self):
         L = self.c2x.Launches(["a-load-1x", "b-script-2x"], 10, "full")
         ranges = [(L.current["a"], L.current["b"])] + [(q["a"], q["b"]) for q in L.queue]
-        self.assertEqual(ranges, [(0, 3), (3, 6), (6, 9), (9, 10), (10, 13), (13, 16), (16, 19), (19, 20)])
-        self.assertIn("from=0&to=3", L.path())
+        self.assertEqual(ranges, [(0, 5), (5, 10), (10, 15), (15, 20)])
+        self.assertIn("from=0&to=5", L.path())
 
     def test_a_hang_is_named_and_the_launch_goes_on_from_the_next_run(self):
         L = self.c2x.Launches(["a-load-1x"], 3, "quick")
