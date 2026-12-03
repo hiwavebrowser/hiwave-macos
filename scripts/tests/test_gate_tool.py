@@ -218,7 +218,7 @@ class Readers(unittest.TestCase):
                           {"id": "z", "status": "FAIL", "diff_pct": 1.0}]}
     @property
     def ACCEPT(self):
-        return [config.AcceptedMove("x/007b", 5.5687, 5.6917, "https://example.invalid/approval")]
+        return [config.AcceptedMove("x/007b", 5.5687, 5.6917, "https://github.com/o/r/pull/1#issuecomment-2")]
 
     def wpt_head(self, d007b=5.6917, dz=1.0):
         return {"cases": [{"id": "x/007b", "status": "FAIL", "diff_pct": d007b}, {"id": "y", "status": "FAIL", "diff_pct": 3.5487},
@@ -228,7 +228,7 @@ class Readers(unittest.TestCase):
         g = parse.wpt_gate(self.WPT_BASE, self.wpt_head(), accepted=self.ACCEPT)
         self.assertEqual(g["bad"], 0)
         self.assertEqual(g["away"], [])
-        self.assertEqual([(x[0], x[5]) for x in g["accepted"]], [("x/007b", "https://example.invalid/approval")])
+        self.assertEqual([(x[0], x[5]) for x in g["accepted"]], [("x/007b", "https://github.com/o/r/pull/1#issuecomment-2")])
         self.assertEqual([x[0] for x in g["toward"]], ["y"])
 
     def test_an_accepted_case_that_moved_by_a_different_number_is_still_red(self):
@@ -250,19 +250,90 @@ class Readers(unittest.TestCase):
     def test_a_lost_pass_is_never_accepted(self):
         base = {"cases": [{"id": "p", "status": "PASS", "diff_pct": 0.1}]}
         head = {"cases": [{"id": "p", "status": "FAIL", "diff_pct": 0.1}]}
-        acc = [config.AcceptedMove("p", 0.1, 0.1, "https://example.invalid/approval")]
+        acc = [config.AcceptedMove("p", 0.1, 0.1, "https://github.com/o/r/pull/1#issuecomment-2")]
         self.assertEqual(parse.wpt_gate(base, head, accepted=acc)["bad"], 1)
 
     def test_accepted_moves_parse_from_the_batch_config_and_need_a_link(self):
-        b = cfg('accepted_moves = [{case = "x/007b", from = 5.5687, to = 5.6917, link = "https://example.invalid/a"}]')
-        self.assertEqual(b.accepted_moves, [config.AcceptedMove("x/007b", 5.5687, 5.6917, "https://example.invalid/a")])
+        b = cfg('accepted_moves = [{case = "x/007b", from = 5.5687, to = 5.6917, link = "https://github.com/o/r/pull/1"}]')
+        self.assertEqual(b.accepted_moves, [config.AcceptedMove("x/007b", 5.5687, 5.6917, "https://github.com/o/r/pull/1")])
         self.assertEqual(cfg().accepted_moves, [])
         with self.assertRaises(config.ConfigError):
             cfg('accepted_moves = [{case = "x/007b", from = 5.5687, to = 5.6917}]')
         with self.assertRaises(config.ConfigError):
             cfg('accepted_moves = [{case = "x/007b", from = 5.5687, to = 5.6917, link = "not a link"}]')
         with self.assertRaises(config.ConfigError):
-            cfg('accepted_moves = [{case = "x/007b", from = "5.5", to = 5.6917, link = "https://example.invalid/a"}]')
+            cfg('accepted_moves = [{case = "x/007b", from = "5.5", to = 5.6917, link = "https://github.com/o/r/pull/1"}]')
+
+    # Prometheus's R1 on #1643 (nit 4): the cases the first tests left out
+    def test_a_missing_or_new_case_beside_an_accepted_move_is_red(self):
+        head = self.wpt_head()
+        head["cases"] = [c for c in head["cases"] if c["id"] != "z"]
+        g = parse.wpt_gate(self.WPT_BASE, head, accepted=self.ACCEPT)
+        self.assertEqual((g["bad"], g["missing"], [x[0] for x in g["accepted"]]), (1, ["z"], ["x/007b"]))
+        head = self.wpt_head()
+        head["cases"].append({"id": "n", "status": "PASS", "diff_pct": 0.0})
+        g = parse.wpt_gate(self.WPT_BASE, head, accepted=self.ACCEPT)
+        self.assertEqual((g["bad"], g["new"]), (1, ["n"]))
+
+    def test_a_status_change_on_an_accepted_case_is_red(self):
+        for d in (5.6917, None):   # FAIL -> TIMEOUT, with the accepted numbers or with no diff at all
+            head = self.wpt_head()
+            head["cases"][0] = {"id": "x/007b", "status": "TIMEOUT", "diff_pct": d}
+            g = parse.wpt_gate(self.WPT_BASE, head, accepted=self.ACCEPT)
+            self.assertEqual((g["bad"], [x[0] for x in g["away"]], g["accepted"]), (1, ["x/007b"], []), d)
+
+    def judge(self, head, accepted):
+        class Ctx:
+            def __init__(self):
+                self.notes, self.logs = [], []
+                self.dir = Path(tempfile.mkdtemp())
+                self.batch = cfg(movers="toward-chrome")
+                self.batch.accepted_moves = accepted
+            def note(self, msg):
+                self.notes.append(msg)
+            def log(self, msg):
+                self.logs.append(msg)
+        ctx = Ctx()
+        ok = stages.wpt_judge(ctx, parse.wpt_gate(self.WPT_BASE, head, accepted=accepted))
+        return ctx, ok
+
+    def test_the_stage_prints_accepted_moves_and_a_loud_line_for_an_unused_one(self):
+        unused = config.AcceptedMove("q/never", 1.0, 2.0, "https://github.com/o/r/issues/3")
+        ctx, ok = self.judge(self.wpt_head(), self.ACCEPT + [unused])
+        self.assertTrue(ok)   # an unused entry warns; the expected move simply did not occur
+        self.assertIn("ACCEPTED x/007b FAIL -> FAIL diff 5.5687 -> 5.6917 (accepted_moves, this batch only: "
+                      "https://github.com/o/r/pull/1#issuecomment-2)", ctx.notes)
+        self.assertIn("ACCEPTED-MOVE UNUSED: q/never 1.0 -> 2.0 (https://github.com/o/r/issues/3)", ctx.logs)
+        self.assertEqual(stages.accepted_summary(ctx.batch, ctx.dir),
+                         " · accepted: x/007b (https://github.com/o/r/pull/1#issuecomment-2)"
+                         " · ACCEPTED-MOVE UNUSED: q/never (https://github.com/o/r/issues/3)")
+        ctx, ok = self.judge(self.wpt_head(d007b=5.7), self.ACCEPT)
+        self.assertFalse(ok)
+        self.assertIn("ACCEPTED-MOVE UNUSED: x/007b 5.5687 -> 5.6917 (https://github.com/o/r/pull/1#issuecomment-2)", ctx.logs)
+
+    def test_the_gate_done_summary_names_every_entry_unused_when_wpt_did_not_run(self):
+        b = cfg(movers="toward-chrome")
+        b.accepted_moves = self.ACCEPT
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(stages.accepted_summary(b, Path(d)),
+                             " · ACCEPTED-MOVE UNUSED: x/007b (https://github.com/o/r/pull/1#issuecomment-2) (WPT did not run)")
+        self.assertEqual(stages.accepted_summary(cfg(), Path("/nonexistent")), "")
+
+    def test_accepted_moves_reject_duplicates_unknown_keys_and_links_that_are_not_github_approvals(self):
+        e = 'case = "x/007b", from = 5.5687, to = 5.6917, link = "%s"'
+        for link in ("https://github.com/o/r/pull/1", "https://github.com/o/r/pull/1#issuecomment-2",
+                     "https://github.com/o/r/issues/3", "https://github.com/o/r/pull/1#pullrequestreview-4",
+                     "https://github.com/o/r/pull/1#discussion_r5"):
+            self.assertEqual(cfg("accepted_moves = [{%s}]" % (e % link)).accepted_moves[0].link, link)
+        for link in ("https://example.invalid/a", "https://github.com/o/r", "https://github.com/o/r/blob/x/y",
+                     "http://github.com/o/r/pull/1", "https://github.com/o/r/pull/1/../../x"):
+            with self.assertRaises(config.ConfigError, msg=link):
+                cfg("accepted_moves = [{%s}]" % (e % link))
+        ok = e % "https://github.com/o/r/pull/1"
+        with self.assertRaises(config.ConfigError):   # the same case twice
+            cfg("accepted_moves = [{%s}, {%s}]" % (ok, ok.replace("5.6917", "5.7")))
+        with self.assertRaises(config.ConfigError):   # an unknown key is refused, not silently ignored
+            cfg("accepted_moves = [{%s, tolerance = 0.5}]" % ok)
 
     def test_layout_numbers_within_8_ulps_are_equal_and_beyond_are_not(self):
         import struct
