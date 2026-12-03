@@ -129,7 +129,9 @@ pub(crate) fn counting() -> bool {
 
 /// HIWAVE PATCH (work counters, P4): the opcodes this thread has run, wrapping; `None` when the
 /// run loop does not count (`counting`). The same script on the same input runs the same opcodes on
-/// any machine, so a gate can compare work instead of wall-clock time.
+/// any machine, so a gate can compare work instead of wall-clock time. Only `Context::run`'s loop
+/// counts: `Context::run_async_with_budget` has a loop of its own that does not (nothing in RustKit
+/// calls it today; an async entry would leave its opcodes out of this count).
 #[must_use]
 pub fn opcodes_run() -> Option<u64> {
     if !counting() {
@@ -193,7 +195,7 @@ pub(crate) fn op(byte: u8) {
         let mut s = s.borrow_mut();
         s.ops[byte as usize] += 1;
         s.total = s.total.wrapping_add(1);
-        if s.total % FLUSH_EVERY == 0 && enabled() {
+        if enabled() && s.total % FLUSH_EVERY == 0 {
             write_file(&render(&s));
         }
     });
