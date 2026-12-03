@@ -32,8 +32,21 @@ Rules:
   receipts list none (`docs/diagnostics/2026-12-03/`).
 - `gc_peak_survivor_bytes` and `gc_final_live_bytes` are absolute figures, not differences.
 - Counters are not timing. Wall-clock and memory figures stay out of the gate's comparison; see
-  the acceptance note's peak-RSS proposal
-  (`docs/diagnostics/2026-12-03/p4_counter_gate_acceptance.md`).
+  the peak-RSS proposal in the acceptance note,
+  `docs/diagnostics/2026-12-03/p4_counter_gate_acceptance.md` (added by #1624, stacked on this
+  PR; not on this branch until that lands).
+
+## Sensitivity variants (not inputs)
+
+Each acceptance input has a variant that leaks on purpose, to show the input can see the leak it
+is there for. Run them beside the input; they are not in the gate's set.
+
+| variant | of | leaks | expected |
+|---|---|---|---|
+| `variants/ic_site_retention_kept.js` | `ic_site_retention.js` | each of the 64 sites keeps the first prototype it read (#1532's form) | `gc_final_live_bytes` up by the 64 kept prototypes and their payloads |
+| `frame_churn/variant_kept.html` | `frame_churn/churn.html` | the page keeps each removed frame's window (#1558's form) | `gc_final_live_bytes` up by the ten frames' heaps |
+
+Measured: `docs/diagnostics/2026-12-03/p4_sensitivity_variants.txt`.
 
 ```
 cargo build --profile parity -p parity-capture
