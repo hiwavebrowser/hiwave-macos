@@ -20,4 +20,7 @@ geomean of 16 workloads x1.008.
 Pins: `crates/rustkit-js/tests/` `ic_mono_write.rs` (list walks <= 6 for 999 writes, 4 of them the
 script's own lookups; alone in its file, the counter is per process), `ic_mono_write_semantics.rs`
 (frozen, read-only, setter, non-extensible, Proxy, strict TypeError; value from Chrome for Testing
-148.0.7778.216).
+148.0.7778.216). The Proxy case there never reaches the exotic-[[DefineOwnProperty]] condition (a
+Proxy has its own shape, so it never matches the warm one); `array_length_shapes.rs`'s shared-shape
+array cases are what exercise that condition, now through `own_slot_written_in_place`, which both the
+fast path and the cached path call.

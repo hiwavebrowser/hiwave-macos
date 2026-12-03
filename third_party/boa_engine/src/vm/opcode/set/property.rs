@@ -42,6 +42,24 @@ fn has_ordinary_set(object: &JsObject) -> bool {
     std::ptr::fn_addr_eq(object.vtable().__set__, ordinary)
 }
 
+/// HIWAVE PATCH (ic-mono-write): a cached slot this site may write in place as [[Set]] would, given
+/// that the receiver is the object: the slot is the object's own (not `PROTOTYPE`: a data property
+/// found on the prototype is defined on the receiver, never written where it was found), and the
+/// object's [[DefineOwnProperty]] is the ordinary one, or it is an array and the name is not
+/// `length` (array-length-ic: an Array subclass instance can share the shape of an object with a
+/// writable own `length`). One place for both the mono fast path and the cached path below, so a
+/// later tightening reaches both (an R1 nit on #1618).
+#[inline(always)]
+fn own_slot_written_in_place(
+    object: &JsObject,
+    slot: crate::object::shape::slot::Slot,
+    name: &crate::JsString,
+) -> bool {
+    !slot.attributes.contains(SlotAttributes::PROTOTYPE)
+        && (has_ordinary_define_own_property(object)
+            || (object.is_array() && *name != StaticJsStrings::LENGTH))
+}
+
 fn set_by_name(
     value: RegisterOperand,
     value_object: &JsValue,
@@ -62,10 +80,8 @@ fn set_by_name(
         let ic = &context.vm.frame().code_block().ic[usize::from(index)];
         let shape_addr = object.borrow().shape().to_addr_usize();
         if let Some(slot) = ic.mono_hit(shape_addr)
-            && !slot.attributes.contains(SlotAttributes::PROTOTYPE)
             && !slot.attributes.is_accessor_descriptor()
-            && (has_ordinary_define_own_property(&object)
-                || (object.is_array() && ic.name != StaticJsStrings::LENGTH))
+            && own_slot_written_in_place(&object, slot, &ic.name)
         {
             let value = context.vm.get_register(value.into()).clone();
             let mut object_borrowed = object.borrow_mut();
@@ -107,15 +123,9 @@ fn set_by_name(
         // is defined on the receiver, never written where it was found) and the receiver must be
         // the object.
         && ((slot.attributes.is_accessor_descriptor() && has_ordinary_set(&object))
-            || (!slot.attributes.contains(SlotAttributes::PROTOTYPE)
-                && receiver_is_object
-                // HIWAVE PATCH (array-length-ic): and only on an object whose [[DefineOwnProperty]]
-                // is the ordinary one, or on an array for any name but `length`. An Array subclass
-                // instance has the same shape as `Object.create(Q.prototype)` given a writable own
-                // `length`, so a site that cached that object's `length` would otherwise write a
-                // real array's `length` past ArraySetLength.
-                && (has_ordinary_define_own_property(&object)
-                    || (object.is_array() && ic.name != StaticJsStrings::LENGTH))))
+            || (receiver_is_object
+                // HIWAVE PATCH (array-length-ic, ic-mono-write): see `own_slot_written_in_place`.
+                && own_slot_written_in_place(&object, slot, &ic.name)))
     {
         let slot_index = slot.index as usize;
 
