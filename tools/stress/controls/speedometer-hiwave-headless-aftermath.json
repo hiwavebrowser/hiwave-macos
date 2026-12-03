@@ -1,0 +1,153 @@
+{
+ "schema": 1,
+ "kind": "base-vs-base control",
+ "suite": "speedometer",
+ "engine": "hiwave-headless",
+ "labels": [
+  "ctlA",
+  "ctlB"
+ ],
+ "pairs": 10,
+ "dropped": [],
+ "host_name": "aftermath",
+ "host": {
+  "cpus": 18,
+  "machine": "arm64",
+  "os": "27.2.0"
+ },
+ "binary_sha1": [
+  "aec11b854567f6bcf8f164395bc9f3549cc755eb"
+ ],
+ "suite_sha": "1386415be8fef2f6b6bbdbe1828872471c5d802a",
+ "made_from": [
+  "2026-12-02"
+ ],
+ "items": {
+  "score": {
+   "min": -0.445,
+   "max": 0.467,
+   "median": -0.115,
+   "n": 10
+  },
+  "Charts-chartjs": {
+   "min": -1.16,
+   "max": 2.053,
+   "median": 0.268,
+   "n": 10
+  },
+  "Charts-observable-plot": {
+   "min": -0.636,
+   "max": 0.386,
+   "median": -0.122,
+   "n": 10
+  },
+  "Editor-CodeMirror": {
+   "min": -1.42,
+   "max": 1.008,
+   "median": 0.176,
+   "n": 10
+  },
+  "Editor-TipTap": {
+   "min": -1.476,
+   "max": 1.161,
+   "median": -0.68,
+   "n": 10
+  },
+  "NewsSite-Next": {
+   "min": -0.549,
+   "max": 0.611,
+   "median": -0.007,
+   "n": 10
+  },
+  "NewsSite-Nuxt": {
+   "min": -0.486,
+   "max": 1.168,
+   "median": 0.271,
+   "n": 10
+  },
+  "Perf-Dashboard": {
+   "min": -0.753,
+   "max": 1.369,
+   "median": 0.228,
+   "n": 10
+  },
+  "React-Stockcharts-SVG": {
+   "min": -0.303,
+   "max": 0.504,
+   "median": 0.094,
+   "n": 10
+  },
+  "TodoMVC-Angular-Complex-DOM": {
+   "min": -3.152,
+   "max": 6.189,
+   "median": 0.42,
+   "n": 10
+  },
+  "TodoMVC-Backbone": {
+   "min": -3.983,
+   "max": 1.747,
+   "median": -0.102,
+   "n": 10
+  },
+  "TodoMVC-JavaScript-ES5": {
+   "min": -1.039,
+   "max": 1.636,
+   "median": 0.159,
+   "n": 10
+  },
+  "TodoMVC-JavaScript-ES6-Webpack-Complex-DOM": {
+   "min": -7.794,
+   "max": 3.867,
+   "median": -0.672,
+   "n": 10
+  },
+  "TodoMVC-Lit-Complex-DOM": {
+   "min": -0.559,
+   "max": 0.915,
+   "median": 0.191,
+   "n": 10
+  },
+  "TodoMVC-Preact-Complex-DOM": {
+   "min": -0.61,
+   "max": 0.669,
+   "median": 0.201,
+   "n": 10
+  },
+  "TodoMVC-React-Complex-DOM": {
+   "min": -0.811,
+   "max": 0.907,
+   "median": -0.084,
+   "n": 10
+  },
+  "TodoMVC-React-Redux": {
+   "min": -0.662,
+   "max": 0.856,
+   "median": 0.103,
+   "n": 10
+  },
+  "TodoMVC-Svelte-Complex-DOM": {
+   "min": -1.314,
+   "max": 0.889,
+   "median": 0.015,
+   "n": 10
+  },
+  "TodoMVC-Vue": {
+   "min": -1.234,
+   "max": 1.543,
+   "median": 0.178,
+   "n": 10
+  },
+  "TodoMVC-WebComponents": {
+   "min": -1.527,
+   "max": 2.792,
+   "median": 0.085,
+   "n": 10
+  },
+  "TodoMVC-jQuery": {
+   "min": -0.538,
+   "max": 0.794,
+   "median": 0.262,
+   "n": 10
+  }
+ }
+}

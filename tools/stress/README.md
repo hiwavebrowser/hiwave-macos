@@ -25,7 +25,10 @@ Full shas, licences and build notes are in `pins.json`.
   page it serves (the checkout on disk is not edited, and `run.py` refuses a
   checkout that is dirty or off its pin). It wraps the suite's own client
   callbacks and POSTs progress, errors and the result to the serving origin.
-- `report.py`: median, min-max and N per suite, and base vs candidate.
+- `report.py`: median, min-max and N per suite, and base vs candidate;
+  `--paired` and `--make-control` for paired sessions.
+- `paired.py`: one paired session (base and candidate interleaved by round).
+- `controls/`: base-vs-base controls, one per suite, engine and machine.
 
 ## Commands
 
@@ -50,6 +53,30 @@ python3 tools/stress/report.py                          # median, min-max, N
 python3 tools/stress/report.py --subs                   # with per-subtest medians
 python3 tools/stress/report.py --compare develop cand   # exit 1 on a regression
 ```
+
+Paired sessions (perf-measurement track, Step 4): base and candidate interleaved
+by round, judged on the per-round paired difference against a base-vs-base
+control from the same machine:
+
+```bash
+# one session: 5 rounds, base first in odd rounds, candidate first in even ones
+python3 tools/stress/paired.py --suite speedometer --engine hiwave-headless \
+    --base base/parity-capture --cand cand/parity-capture --pairs 5 --out runs -- --env HIWAVE_NESTED_CONTEXTS=1
+# the verdict: score regression below -max(1%, the control's score range);
+# a workload is a mover only outside the control's per-round range
+python3 tools/stress/report.py --paired base cand \
+    --control tools/stress/controls/speedometer-hiwave-headless-aftermath.json runs
+# a control: one binary under two labels, interleaved (10 rounds), on the machine that will use it
+python3 tools/stress/report.py --make-control ctlA ctlB --host-name aftermath \
+    --control-out tools/stress/controls/<suite>-<engine>-<host>.json <runs>
+```
+
+`controls/` holds the committed controls. A control applies only on the machine
+it was made on (the records' `host`); the report refuses another machine's. The
+Speedometer control on Aftermath (2026-12-02, develop a6500714, 10 pairs): score
+per round -0.45..+0.47%; most workloads within +-1.5%, Angular -3.2..+6.2% and
+ES6-Webpack -7.8..+3.9%. MotionMark and JetStream controls accumulate from the
+nightly's head-vs-head control run (`~/periodic/control.jsonl` on Aftermath).
 
 Finding where a suite stops:
 

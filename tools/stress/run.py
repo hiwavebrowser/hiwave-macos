@@ -1183,6 +1183,8 @@ def main():
     ap.add_argument("--until-exit", action="store_true",
                     help="hiwave-headless: never stop the engine early, so its event log (requests, script errors) is written")
     ap.add_argument("--keep", action="store_true", help="keep the work directory (profile, logs)")
+    ap.add_argument("--round", type=int, help="the round of a paired session (tools/stress/paired.py): report.py "
+                                               "--paired pairs the base and candidate runs of the same round")
     args = ap.parse_args()
 
     if args.complexity is not None and not (args.suite == "motionmark" and args.only):
@@ -1376,6 +1378,7 @@ def main():
         "binary": str(binary),
         "binary_sha1": bin_sha,
         "label": label,
+        "round": args.round,
         "url": url.replace(base, "http://127.0.0.1:<port>"),
         "complexity": args.complexity,
         "skipped": args.skip,
