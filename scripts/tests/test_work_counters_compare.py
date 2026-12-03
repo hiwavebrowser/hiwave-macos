@@ -151,6 +151,19 @@ class CompareTests(unittest.TestCase):
         p = run_cli("--strict", write(base), write(cand))
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
 
+    def test_gc_allocated_bytes_is_flagged_but_report_only_under_strict(self):
+        # Allocation volume is a symptom; live and survivor bytes are what matter.
+        base, cand = copy.deepcopy(self.base), copy.deepcopy(self.base)
+        base["inputs"]["jsbench/Air"] = {"status": "ok", "peak_rss_bytes": 147636224,
+                                         "counters": {"gc_allocated_bytes": 100000000}}
+        cand["inputs"]["jsbench/Air"] = {"status": "ok", "peak_rss_bytes": 147636224,
+                                         "counters": {"gc_allocated_bytes": 101000000}}
+        air = [f for f in self.compare.compare(base, cand)["flags"] if f["input"] == "jsbench/Air"]
+        self.assertEqual([(f["counter"], f["kind"], f["blocking"]) for f in air],
+                         [("gc_allocated_bytes", "regression", False)])
+        p = run_cli("--strict", write(base), write(cand))
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
     def test_the_cli_reports_and_exits_0_with_flags(self):
         p = run_cli(str(FIXTURES / "base.json"), str(FIXTURES / "cand.json"))
         self.assertEqual(p.returncode, 0, p.stderr)
