@@ -197,6 +197,12 @@ class Areas(unittest.TestCase):
                             ("rustkit_engine::content_thread::run_turn", "engine-other")):
             self.assertEqual(self.area(frame), want, frame)
 
+    def test_the_gc_drop_thread_local_read_is_refcount_traffic_wherever_it_is_inlined(self):
+        self.assertEqual(self.area("libdyld.dylib!tlv_get_addr", "{closure#1} [mod.rs:73]",
+                                   "call_once<boa_gc::GC_DROPPING::{constant#0}::{closure_env#1}, ()>",
+                                   "with<core::cell::Cell<bool>, boa_gc::finalizer_safe::{closure_env#0}, bool>",
+                                   "boa_engine::vm::opcode::handle_store_zero"), "js:refcount")
+
     def test_a_stack_with_no_engine_frame_is_other(self):
         self.assertEqual(self.area("libsystem_kernel.dylib!__psynch_cvwait", "std::thread::park"), "other")
 

@@ -194,6 +194,7 @@ OPCODE_AREAS = [
     ("js:property", _rx(r"opcode::(get|set|delete)::", r"handle_get_", r"handle_set_", r"handle_delete_",
                         r"handle_has_", r"handle_in")),
 ]
+REFCOUNT_TLS = re.compile(r"boa_gc::(finalizer_safe|GC_DROPPING)")
 OPCODE_HANDLER = re.compile(r"^boa_engine::vm::opcode::")
 # Boa frames outside an opcode handler.
 JS_FRAME = [
@@ -207,7 +208,7 @@ JS_FRAME = [
     ("js:literal", _rx(r"JsObject::from_proto_and_data", r"ObjectInitializer", r"Array::array_create",
                        r"Array::create_array_from_list")),
     ("js:dispatch", _rx(r"^boa_engine::vm::")),
-    ("js:builtins", _rx(r"^boa_engine::builtins::", r"^boa_string::", r"^boa_engine::string")),
+    ("js:builtins", _rx(r"^<?boa_engine::builtins::", r"^<?boa_string::", r"^<?boa_engine::string")),
 ]
 JS_CRATES = re.compile(r"^(boa_[a-z_]+|regress)$")
 # Engine crates and, for rustkit_engine (which holds the cascade and orchestration), its modules.
@@ -249,6 +250,10 @@ def area_of(frames):
     for i, f in enumerate(frames):
         own = _owner(f)
         if own is None:
+            # An inlined generic frame can still name what it is for: boa_gc's "is it safe to finalize"
+            # thread-local, read on every Gc drop (macOS: a tlv_get_addr call), is refcount traffic.
+            if REFCOUNT_TLS.search(f):
+                return "js:refcount"
             continue
         if own == "engine":
             for area, rx in ENGINE_AREAS:
