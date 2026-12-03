@@ -70,3 +70,45 @@ def test_a_stale_lock_is_taken_and_a_parents_is_run_under(tmp_path, capsys):
     run.hold_timed_lock("speedometer_y", wait_s=0)
     assert "running under it" in capsys.readouterr().err
     assert run.TIMED_LOCK.read_text() == "%d the-job\n" % os.getppid()
+
+
+def test_the_lock_is_linked_into_place_whole_never_empty(tmp_path, monkeypatch):
+    # A reader between an exclusive create and its write saw an empty lock, called it stale and removed it.
+    # The text goes to a temp file first and is linked into place whole.
+    seen = []
+    real_link = os.link
+
+    def link(src, dst):
+        seen.append((pathlib.Path(src).read_text(), pathlib.Path(dst).exists()))
+        return real_link(src, dst)
+    monkeypatch.setattr(run.os, "link", link)
+    run.hold_timed_lock("speedometer_x", wait_s=0)
+    assert seen == [("%d speedometer_x\n" % os.getpid(), False)]
+    assert run.TIMED_LOCK.read_text() == "%d speedometer_x\n" % os.getpid()
+    assert [p.name for p in tmp_path.iterdir() if p.name.endswith(".tmp")] == []
+
+
+@pytest.mark.parametrize("text", ["not a pid\n", ""])
+def test_a_lock_that_is_not_pid_and_name_is_left_and_refused(tmp_path, capsys, text):
+    # Text that does not parse as "<pid> ..." is nobody's provably stale lock: left as it is, the run refuses.
+    run.TIMED_LOCK.write_text(text)
+    with pytest.raises(SystemExit) as e:
+        run.hold_timed_lock("speedometer_x", wait_s=60)
+    assert e.value.code == 2
+    err = capsys.readouterr().err
+    assert str(run.TIMED_LOCK) in err and "not run" in err, err
+    assert run.TIMED_LOCK.read_text() == text
+
+
+def test_a_refusal_removes_the_runs_work_dir(tmp_path, capsys):
+    work = tmp_path / "stress-work"
+    (work / "profile").mkdir(parents=True)
+    other = subprocess.Popen(["sleep", "30"])
+    try:
+        run.TIMED_LOCK.write_text("%d someone-elses-run\n" % other.pid)
+        with pytest.raises(SystemExit):
+            run.hold_timed_lock("speedometer_x", wait_s=0, work=work)
+        assert not work.exists()
+    finally:
+        other.kill()
+        other.wait()

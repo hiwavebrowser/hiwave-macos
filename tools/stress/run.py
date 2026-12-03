@@ -1331,33 +1331,60 @@ def lock_holder():
     return (int(first) if first.isdigit() else None), text
 
 
-def hold_timed_lock(name, wait_s=None):
+def hold_timed_lock(name, wait_s=None, work=None):
     """TIMED_LOCK for this run ("<pid> <name>", as cargo-serial reads it), taken away at exit if it is still this
-    process's. A lock another live process holds is never overwritten: this run waits for it up to `wait_s`
+    process's. The text is written to a temp file and linked into place, so the lock never exists empty or half
+    written. A lock another live process holds is never overwritten: this run waits for it up to `wait_s`
     (HIWAVE_TIMED_LOCK_WAIT_S, default TIMED_LOCK_WAIT_S) and then refuses (exit 2), saying which. A lock held by
     this process or one of its parents (a job that holds the lock around several runs) is run under, untouched.
-    A lock whose holder is gone is stale and taken."""
+    A lock whose holder is gone is stale and taken. A lock whose text is not "<pid> ..." (after a short grace for
+    a shell writer between truncating and writing it) is left as it is and the run refuses, naming the file. On a
+    refusal the run's `work` dir is removed."""
     import atexit
     if wait_s is None:
         wait_s = float(os.environ.get("HIWAVE_TIMED_LOCK_WAIT_S", TIMED_LOCK_WAIT_S))
     mine = "%d %s\n" % (os.getpid(), name)
     end = time.time() + wait_s
     said = False
+    unreadable_since = None
+
+    def refuse(why):
+        print(why, file=sys.stderr)
+        if work is not None:
+            shutil.rmtree(work, ignore_errors=True)
+        sys.exit(2)
+
     while True:
         try:
             TIMED_LOCK.parent.mkdir(parents=True, exist_ok=True)
-            fd = os.open(str(TIMED_LOCK), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            tmp = TIMED_LOCK.with_name(".%s.%d.tmp" % (TIMED_LOCK.name, os.getpid()))
+            tmp.write_text(mine)
+            try:
+                os.link(str(tmp), str(TIMED_LOCK))
+            finally:
+                tmp.unlink()
+            break
         except FileExistsError:
             held = lock_holder()
             if held is None:
                 continue
             pid, text = held
-            if pid is not None and (pid == os.getpid() or pid in ancestors()):
+            if pid is None:
+                # Not "<pid> ...": nothing says whose it is, so it is neither stale nor ours. A shell writer
+                # (`echo ... > lock`) can show it empty for a moment; past that it is left for a person.
+                unreadable_since = unreadable_since or time.time()
+                if time.time() - unreadable_since < 2.0:
+                    time.sleep(0.2)
+                    continue
+                refuse("timed-run lock %s holds %r, not \"<pid> <name>\"; left as it is, not run (remove it by "
+                       "hand if no timed run is going)" % (TIMED_LOCK, text[:80]))
+            unreadable_since = None
+            if pid == os.getpid() or pid in ancestors():
                 print("timed-run lock held by pid %d (this run or a parent: %s); running under it"
                       % (pid, text.strip()), file=sys.stderr)
                 return
-            if pid is None or not pid_alive(pid):
-                print("timed-run lock stale (%s); taking it" % (text.strip() or "empty"), file=sys.stderr)
+            if not pid_alive(pid):
+                print("timed-run lock stale (%s); taking it" % text.strip(), file=sys.stderr)
                 try:
                     if TIMED_LOCK.read_text() == text:
                         TIMED_LOCK.unlink()
@@ -1365,20 +1392,15 @@ def hold_timed_lock(name, wait_s=None):
                     pass
                 continue
             if time.time() >= end:
-                print("timed-run lock held by live pid %d (%s) after waiting %.0f s; not run"
-                      % (pid, text.strip(), wait_s), file=sys.stderr)
-                sys.exit(2)
+                refuse("timed-run lock held by live pid %d (%s) after waiting %.0f s; not run"
+                       % (pid, text.strip(), wait_s))
             if not said:
                 print("timed-run lock held by live pid %d (%s); waiting up to %.0f s"
                       % (pid, text.strip(), wait_s), file=sys.stderr)
                 said = True
             time.sleep(min(5.0, max(0.1, end - time.time())))
-            continue
         except OSError:
             return
-        with os.fdopen(fd, "w") as f:
-            f.write(mine)
-        break
 
     def release():
         try:
@@ -1593,7 +1615,7 @@ def main():
     stamp = datetime.datetime.now().strftime("%Y%m%dT%H%M%S")
     name = "%s_%s_%s_%s" % (args.suite, args.engine, label, stamp)
     work = pathlib.Path(tempfile.mkdtemp(prefix="stress-" + name + "-"))
-    hold_timed_lock(name)
+    hold_timed_lock(name, work=work)
 
     record = Record()
     inject = runner_inject(args)
