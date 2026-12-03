@@ -33,7 +33,8 @@ A sample in a library or system frame (core, alloc, hashbrown, libsystem_malloc 
 the nearest engine frame under it for the crate and area tables; the function table keeps the leaf.
 
 Areas (`area_of`): the Boa interpreter and runtime split as js:property (property get/set, inline
-caches, shapes), js:call (call path, frames, argument moves), js:literal (object/array literals),
+caches, shapes), js:binding (variable and global name resolution, environments), js:call (call
+path, frames, argument and `this` moves), js:literal (object/array literals),
 js:regex, js:gc (collection, tracing), js:refcount (Gc/JsValue clone and drop), js:parse (parser,
 bytecompiler), js:builtins, js:dispatch (the interpreter loop and other opcodes), js:other; then
 dom-bindings, style, layout, paint, html, net, engine-other, other. DOM APIs implemented as JS
@@ -181,6 +182,9 @@ JS_SPECIAL = [
 ]
 # The JS operation an opcode handler stands for.
 OPCODE_AREAS = [
+    ("js:binding", _rx(r"handle_(get|set|delete)_name", r"handle_(get|set)_locator", r"binding",
+                       r"opcode::environment::", r"handle_(push|pop)_(declarative|object|function)_environment",
+                       r"handle_(def|put)_(var|let|lexical)")),
     ("js:literal", _rx(r"push_empty_object", r"push_new_array", r"push_value_to_array", r"push_elision",
                        r"push_iterator_to_array", r"define_own_property", r"opcode::push::(object|array)",
                        r"opcode::define::", r"set_prototype", r"push_class")),
@@ -188,11 +192,12 @@ OPCODE_AREAS = [
                     r"push_from_register", r"pop_into_register", r"handle_return", r"handle_this",
                     r"opcode::function", r"handle_get_argument", r"opcode::arguments", r"opcode::rest_parameter")),
     ("js:property", _rx(r"opcode::(get|set|delete)::", r"handle_get_", r"handle_set_", r"handle_delete_",
-                        r"handle_has_", r"handle_in", r"handle_get_name")),
+                        r"handle_has_", r"handle_in")),
 ]
 OPCODE_HANDLER = re.compile(r"^boa_engine::vm::opcode::")
 # Boa frames outside an opcode handler.
 JS_FRAME = [
+    ("js:binding", _rx(r"^boa_engine::environments::", r"resolve_.*(global|binding|lexical)", r"find_runtime_binding")),
     ("js:property", _rx(r"^boa_engine::object::(property_map|shape|internal_methods|operations)",
                         r"^boa_engine::vm::inline_cache", r"^<?boa_engine::property::",
                         r"JsObject::(get|set|has_property|define_property|__get__|__set__)")),
@@ -403,8 +408,16 @@ def read_profile(path):
         return json.load(f)
 
 
-def analyze(profile_path, inline=True, top=30):
-    """Self-time tables from a samply profile (CPU-weighted)."""
+# Leaf functions whose callers are worth a table of their own: thread-local access, the allocator.
+DEFAULT_CALLERS = (r"tlv_get_addr", r"libsystem_malloc\.dylib!", r"_platform_mem(cmp|move|set)")
+
+
+def analyze(profile_path, inline=True, top=30, callers=DEFAULT_CALLERS):
+    """Self-time tables from a samply profile (CPU-weighted). `callers`: regexes on the leaf
+    function; for each, the engine frames its time is charged to."""
+    caller_rx = [(c, re.compile(c)) for c in callers]
+    by_caller = {c: collections.Counter() for c, _ in caller_rx}
+    caller_total = collections.Counter()
     prof = read_profile(profile_path)
     tables = load_sidecar(sidecar_path(profile_path))
     libs = prof.get("libs", [])
@@ -486,6 +499,10 @@ def analyze(profile_path, inline=True, top=30):
             by_inl[flat[0]] += w
             charged = charged_frame(flat)
             by_charged[charged] += w
+            for c, rx in caller_rx:
+                if rx.search(frames[0][0]):
+                    by_caller[c][charged] += w
+                    caller_total[c] += w
             by_crate[crate_of(charged) or charged.split("!")[0]] += w
             by_area[area_of(flat)] += w
             by_thread[tname] += w
@@ -505,6 +522,9 @@ def analyze(profile_path, inline=True, top=30):
         "by_crate": rows(by_crate, top),
         "by_area": rows(by_area, None),
         "by_thread": rows(by_thread, top),
+        "callers": [{"leaf": c, "ms": round(caller_total[c] / 1000.0, 3),
+                     "pct": round(100.0 * caller_total[c] / total, 2) if total else 0.0,
+                     "charged_to": rows(by_caller[c], 15)} for c, _ in caller_rx],
         "_folded": folded,
     }
 
@@ -523,6 +543,11 @@ def render(t):
                        ("by_thread", "CPU time by thread")):
         out.append("== %s" % title)
         for r in t[key]:
+            out.append("%6.1f%% %10.1f ms  %s" % (r["pct"], r["ms"], r["name"][:200]))
+        out.append("")
+    for c in t.get("callers", []):
+        out.append("== leaf %s: %.1f%% of CPU, charged to (%% of all CPU)" % (c["leaf"], c["pct"]))
+        for r in c["charged_to"]:
             out.append("%6.1f%% %10.1f ms  %s" % (r["pct"], r["ms"], r["name"][:200]))
         out.append("")
     return "\n".join(out)

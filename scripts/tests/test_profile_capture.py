@@ -167,6 +167,7 @@ class Areas(unittest.TestCase):
             "js:literal": "boa_engine::vm::opcode::push::object::handle_push_empty_object",
             "js:parse": "boa_parser::parser::statement::parse",
             "js:dispatch": "boa_engine::vm::<impl boa_engine::context::Context>::run",
+            "js:binding": "boa_engine::vm::opcode::handle_get_name_global",
             "js:builtins": "boa_engine::builtins::array::Array::push",
             "dom-bindings": "rustkit_bindings::dom::element_get_attribute",
             "style": "rustkit_css::cascade::compute_style",
@@ -180,6 +181,11 @@ class Areas(unittest.TestCase):
         self.assertEqual(self.area("boa_engine::builtins::regexp::RegExp::abstract_builtin_exec"), "js:regex")
         self.assertEqual(self.area("boa_gc::Collector::sweep", "boa_engine::object::jsobject::JsObject::from_proto_and_data",
                                    "boa_engine::vm::opcode::push::object::handle_push_empty_object"), "js:gc")
+
+    def test_global_name_resolution_is_binding_work_whoever_calls_it(self):
+        self.assertEqual(self.area("boa_engine::environments::runtime::<impl boa_engine::context::Context>::"
+                                   "resolve_late_global_lexical", "boa_engine::vm::opcode::handle_get_name_global"),
+                         "js:binding")
 
     def test_a_stack_with_no_engine_frame_is_other(self):
         self.assertEqual(self.area("libsystem_kernel.dylib!__psynch_cvwait", "std::thread::park"), "other")
@@ -239,6 +245,13 @@ class Tables(unittest.TestCase):
         self.assertIn("capture-worker;hiwave_main;boa_engine::vm::<impl boa_engine::context::Context>::run;"
                       "boa_engine::object::property_map::PropertyMap::get_storage;"
                       "hashbrown::map::HashMap<K,V,S,A>::get_inner_mut 4000", lines)
+
+    def test_a_hot_leaf_gets_a_table_of_the_engine_frames_it_is_charged_to(self):
+        t = pc.analyze(self.profile, inline=False, top=10, callers=[r"get_inner_mut"])
+        c = t["callers"][0]
+        self.assertAlmostEqual(c["pct"], 40.0)
+        self.assertEqual([(r["name"], r["pct"]) for r in c["charged_to"]],
+                         [("boa_engine::object::property_map::PropertyMap::get_storage", 40.0)])
 
     def test_the_text_report_lists_each_table(self):
         t = pc.analyze(self.profile, inline=False, top=3)
