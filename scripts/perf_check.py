@@ -2,6 +2,13 @@
 """
 perf_check.py - Performance budget validation and regression detection
 
+HISTORY (marked 2026-12-03, perf-measurement track Step 3c): nothing runs this script. No gate stage, CI job or
+plan row calls it, and its baseline (perf_baseline.json, 2026-01-05) and budgets (config/perf_budgets.json) were
+taken on another machine from builtin-page captures of January's engine; they are not current numbers and a
+"regression" against them means nothing today. Speed is judged by the stress suites: tools/stress/run.py and
+report.py (Speedometer, MotionMark, JetStream; base and candidate on the same machine, judged against a
+base-vs-base control). Kept for its history; do not cite its output as evidence.
+
 Checks captured perf data against budgets and detects regressions.
 
 Usage:
