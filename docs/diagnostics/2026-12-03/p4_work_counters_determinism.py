@@ -6,7 +6,7 @@ and the counters of the first run as JSON lines. Counts only, never page content
 
 Usage: python3 p4_work_counters_determinism.py <repo> <parity-capture binary> [extra capture args...]
 """
-import json, os, subprocess, sys, tempfile
+import json, os, platform, subprocess, sys, tempfile
 
 repo, binary = sys.argv[1], sys.argv[2]
 extra = sys.argv[3:]
@@ -31,6 +31,22 @@ def run(cid, html, w, h, k):
     return r.get("status"), r.get("work_counters")
 
 
+def machine():
+    """The host the counts came from (OS, version, CPU, model id; never a host name): some counters
+    depend on the OS (`settings` branches on navigator.platform), so every receipt records it."""
+    os_name, ver = platform.system(), platform.release()
+    model = ""
+    if os_name == "Darwin":
+        ver = "macOS " + platform.mac_ver()[0]
+        try:
+            model = subprocess.run(["sysctl", "-n", "hw.model"], capture_output=True,
+                                   text=True).stdout.strip()
+        except OSError:
+            pass
+    return f"{os_name} ({ver}), {platform.machine()}" + (f", {model}" if model else "")
+
+
+print(f"machine: {machine()}")
 print(f"{len(cases)} cases; extra={extra}")
 unstable, names, first = set(), [], {}
 for cid, html, w, h in cases:
@@ -41,11 +57,11 @@ for cid, html, w, h in cases:
         unstable.add("<no counters>")
         continue
     names = names or list(a.keys())
-    moved = [k for k in a if a.get(k) != b.get(k)]
+    moved = [k for k in sorted(set(a) | set(b)) if a.get(k) != b.get(k)]
     unstable.update(moved)
     first[cid] = a
     print(f"{'SAME' if not moved else 'DIFF'} {cid:28s} {sa}/{sb}" +
-          ("" if not moved else "  " + " ".join(f"{k}:{a[k]}->{b[k]}" for k in moved)))
+          ("" if not moved else "  " + " ".join(f"{k}:{a.get(k)}->{b.get(k)}" for k in moved)))
 print("counters:")
 for k in names:
     print(f"  {k:24s} {'UNSTABLE' if k in unstable else 'stable'}")
