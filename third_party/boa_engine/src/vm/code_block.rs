@@ -270,6 +270,12 @@ pub struct CodeBlock {
     #[unsafe_ignore_trace]
     pub(crate) bindings: Box<[BindingLocator]>,
 
+    /// HIWAVE PATCH (name-resolution): one memo per binding: the realm `late_lexical_key` at which
+    /// the binding's name was last looked up as a global and found not to be a global lexical
+    /// binding (`(0, 0)`: never). While the key is unchanged the lookup is skipped.
+    #[unsafe_ignore_trace]
+    pub(crate) late_lexical_memo: Box<[Cell<(u32, u32)>]>,
+
     /// Exception [`Handler`]s.
     #[unsafe_ignore_trace]
     pub(crate) handlers: ThinVec<Handler>,
@@ -327,6 +333,7 @@ impl CodeBlock {
             bytecode: Bytecode::default(),
             constants: ThinVec::default(),
             bindings: Box::default(),
+            late_lexical_memo: Box::default(),
             flags: Cell::new(flags),
             length,
             register_count: 0,

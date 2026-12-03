@@ -3086,6 +3086,8 @@ impl<'ctx> ByteCompiler<'ctx> {
             mapped_arguments_binding_indices,
             bytecode: self.bytecode.into_bytecode(),
             constants: self.constants,
+            // HIWAVE PATCH (name-resolution)
+            late_lexical_memo: self.bindings.iter().map(|_| Cell::new((0, 0))).collect(),
             bindings: self.bindings.into_boxed_slice(),
             handlers: self.handlers,
             // HIWAVE PATCH (error-detail): the flag of the compilation.

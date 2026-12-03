@@ -45,6 +45,7 @@ on a stale index or a `## Patch` section here.
 - [js-perf2-index-access](patches/js-perf2-index-access.md): `a[i]` and `a[i] = v` without the general path (`js-perf2`, item 2)
 - [js-perf2-register-copies](patches/js-perf2-register-copies.md): fewer register copies in the bytecode compiler (`js-perf2`, item 6)
 - [map-delete](patches/map-delete.md): a Map or Set delete is O(1) (`map-delete`)
+- [name-resolution](patches/name-resolution.md): a name read finds its binding once, and a global read remembers it is not a late lexical (`name-resolution`)
 - [namespace-trace](patches/namespace-trace.md): a module namespace's binding cache is traced (`namespace-trace`)
 - [native-recursion](patches/native-recursion.md): a native-stack budget for built-ins that recurse in Rust (native recursion)
 - [obj-literal](patches/obj-literal.md): an object literal is made from a template of its shape (`obj-literal`)

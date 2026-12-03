@@ -78,7 +78,16 @@ struct Inner {
     // Safety: nothing here needs tracing.
     #[unsafe_ignore_trace]
     late_lexicals: std::cell::RefCell<(u32, FxHashMap<JsString, Option<boa_ast::scope::BindingLocator>>)>,
+
+    /// HIWAVE PATCH (name-resolution): this realm's number, unique in the process, which a name
+    /// site's late-lexical memo is keyed on with the global scope's binding count.
+    #[unsafe_ignore_trace]
+    id: u32,
 }
+
+/// HIWAVE PATCH (name-resolution): the next realm's `id`. Zero is never handed out, so a site whose
+/// memo is still zero has not checked any realm.
+static NEXT_REALM_ID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
 
 impl Realm {
     /// HIWAVE PATCH (global-lexical-scope): the realm's global lexical binding for `name`, if any
@@ -101,6 +110,14 @@ impl Realm {
         let found = self.inner.scope.get_binding(name);
         cache.1.insert(name.clone(), found.clone());
         found
+    }
+
+    /// HIWAVE PATCH (name-resolution): what a name site's late-lexical memo is keyed on: this
+    /// realm's `id` and its global scope's binding count. The scope only grows, so while both are
+    /// unchanged a name `late_global_lexical` did not find is still not a global lexical binding.
+    #[inline]
+    pub(crate) fn late_lexical_key(&self) -> (u32, u32) {
+        (self.inner.id, self.inner.scope.num_bindings())
     }
 
     /// Create a new [`Realm`].
@@ -127,6 +144,7 @@ impl Realm {
                 template_map: GcRefCell::default(),
                 loaded_modules: GcRefCell::default(),
                 late_lexicals: std::cell::RefCell::default(),
+                id: NEXT_REALM_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
                 host_classes: GcRefCell::default(),
                 host_defined: GcRefCell::default(),
             }),

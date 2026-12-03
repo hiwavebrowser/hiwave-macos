@@ -55,7 +55,7 @@ impl SetName {
         let mut binding_locator = code_block.bindings[usize::from(index)].clone();
         let strict = code_block.strict();
 
-        context.find_runtime_binding(&mut binding_locator)?;
+        context.find_runtime_binding_at(&mut binding_locator, Some(usize::from(index)))?;
 
         verify_initialized(&binding_locator, context)?;
 

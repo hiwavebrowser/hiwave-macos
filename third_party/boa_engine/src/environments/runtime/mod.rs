@@ -466,6 +466,17 @@ impl Context {
     /// are completely removed of runtime checks because the specification guarantees that runtime
     /// semantics cannot add or remove lexical bindings.
     pub(crate) fn find_runtime_binding(&mut self, locator: &mut BindingLocator) -> JsResult<()> {
+        self.find_runtime_binding_at(locator, None)
+    }
+
+    /// HIWAVE PATCH (name-resolution): `find_runtime_binding` for the binding at `site` in the
+    /// running code block's `bindings`, whose late-lexical memo then saves the lookup of a global
+    /// name that is not a global lexical binding (see `resolve_late_global_lexical`).
+    pub(crate) fn find_runtime_binding_at(
+        &mut self,
+        locator: &mut BindingLocator,
+        site: Option<usize>,
+    ) -> JsResult<()> {
         let deleted_binding = self.is_deleted_binding(locator);
 
         let global = self.vm.frame().realm.environment();
@@ -474,7 +485,7 @@ impl Context {
             && !env.poisoned()
             && !deleted_binding
         {
-            self.resolve_late_global_lexical(locator);
+            self.resolve_late_global_lexical(locator, site);
             return Ok(());
         }
 
@@ -502,7 +513,7 @@ impl Context {
                             return Ok(());
                         }
                     } else if !env.with() {
-                        self.resolve_late_global_lexical(locator);
+                        self.resolve_late_global_lexical(locator, site);
                         return Ok(());
                     }
                 }
@@ -549,7 +560,7 @@ impl Context {
             locator.set_scope(b.scope());
             locator.set_binding_index(b.binding_index());
         } else if global {
-            self.resolve_late_global_lexical(locator);
+            self.resolve_late_global_lexical(locator, site);
         }
 
         Ok(())
@@ -562,13 +573,61 @@ impl Context {
     // which the earlier code never saw. Re-point such a locator at the realm binding at run time.
     // Lexical bindings cannot be removed or shadowed by a later script (redeclaring is a
     // SyntaxError), so a name found here is the binding the name denotes.
-    fn resolve_late_global_lexical(&self, locator: &mut BindingLocator) {
+    //
+    // HIWAVE PATCH (name-resolution): a name looked up for a code block's binding `site` that is
+    // not a global lexical binding is remembered there with the realm's `late_lexical_key`; the
+    // next lookup under the same key is skipped. Before, every read of a global object name
+    // (`Math`, a top-level `var`) hashed the name once any script had a top-level `let`.
+    fn resolve_late_global_lexical(&self, locator: &mut BindingLocator, site: Option<usize>) {
         if !matches!(locator.scope(), BindingLocatorScope::GlobalObject) {
             return;
         }
-        if let Some(b) = self.realm().late_global_lexical(locator.name()) {
+        let realm = self.realm();
+        let key = realm.late_lexical_key();
+        if key.1 == 0 {
+            return;
+        }
+        let memo = site.and_then(|site| self.vm.frame().code_block.late_lexical_memo.get(site));
+        if memo.is_some_and(|memo| memo.get() == key) {
+            return;
+        }
+        if let Some(b) = realm.late_global_lexical(locator.name()) {
             locator.set_scope(b.scope());
             locator.set_binding_index(b.binding_index());
+        } else if let Some(memo) = memo {
+            memo.set(key);
+        }
+    }
+
+    /// HIWAVE PATCH (name-resolution): the value of the binding at `site` in the running code
+    /// block's `bindings` when `find_runtime_binding` would leave it where it was compiled and it
+    /// holds a value: a declarative binding (on the environment chain or the realm's global
+    /// lexical one), with no `with` or eval-poisoned environment at the tip and the binding not
+    /// deleted. `None` for anything else, which takes the full resolution. This finds the binding's
+    /// environment once; before, a read of an outer function's variable walked the chain to it
+    /// twice (for the deleted check, then for the value) after cloning its locator.
+    #[inline]
+    pub(crate) fn get_name_fast(&self, site: usize) -> Option<JsValue> {
+        let frame = self.vm.frame();
+        let locator = frame.code_block.bindings.get(site)?;
+        let global = frame.realm.environment();
+        let tip = frame.environments.current_declarative_ref(global)?;
+        if tip.with() || tip.poisoned() {
+            return None;
+        }
+        match locator.scope() {
+            BindingLocatorScope::Stack(index) => {
+                crate::vm::stats::count_name_env_lookup();
+                let Environment::Declarative(env) = frame.environments.get(index as usize)? else {
+                    return None;
+                };
+                if env.is_deleted_binding(locator.binding_index()) {
+                    return None;
+                }
+                env.get(locator.binding_index())
+            }
+            BindingLocatorScope::GlobalDeclarative => global.get(locator.binding_index()),
+            BindingLocatorScope::GlobalObject => None,
         }
     }
 

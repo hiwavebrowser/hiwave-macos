@@ -19,9 +19,14 @@ impl GetName {
         (value, index): (RegisterOperand, IndexOperand),
         context: &mut Context,
     ) -> JsResult<()> {
+        // HIWAVE PATCH (name-resolution): a declarative binding that is where it was compiled.
+        if let Some(result) = context.get_name_fast(usize::from(index)) {
+            context.vm.set_register(value.into(), result);
+            return Ok(());
+        }
         let mut binding_locator =
             context.vm.frame().code_block.bindings[usize::from(index)].clone();
-        context.find_runtime_binding(&mut binding_locator)?;
+        context.find_runtime_binding_at(&mut binding_locator, Some(usize::from(index)))?;
         let result = context.get_binding(&binding_locator)?.ok_or_else(|| {
             let name = binding_locator.name().to_std_string_escaped();
             JsNativeError::reference().with_message(format!("{name} is not defined"))
@@ -52,7 +57,7 @@ impl GetNameGlobal {
     ) -> JsResult<()> {
         let mut binding_locator =
             context.vm.frame().code_block.bindings[usize::from(index)].clone();
-        context.find_runtime_binding(&mut binding_locator)?;
+        context.find_runtime_binding_at(&mut binding_locator, Some(usize::from(index)))?;
 
         if binding_locator.is_global() {
             let object = context.global_object();
@@ -153,7 +158,7 @@ impl GetLocator {
     pub(crate) fn operation(index: IndexOperand, context: &mut Context) -> JsResult<()> {
         let mut binding_locator =
             context.vm.frame().code_block.bindings[usize::from(index)].clone();
-        context.find_runtime_binding(&mut binding_locator)?;
+        context.find_runtime_binding_at(&mut binding_locator, Some(usize::from(index)))?;
 
         context.vm.frame_mut().binding_stack.push(binding_locator);
 
@@ -183,7 +188,7 @@ impl GetNameAndLocator {
     ) -> JsResult<()> {
         let mut binding_locator =
             context.vm.frame().code_block.bindings[usize::from(index)].clone();
-        context.find_runtime_binding(&mut binding_locator)?;
+        context.find_runtime_binding_at(&mut binding_locator, Some(usize::from(index)))?;
         let result = context.get_binding(&binding_locator)?.ok_or_else(|| {
             let name = binding_locator.name().to_std_string_escaped();
             JsNativeError::reference().with_message(format!("{name} is not defined"))
@@ -219,7 +224,7 @@ impl GetNameOrUndefined {
 
         let is_global = binding_locator.is_global();
 
-        context.find_runtime_binding(&mut binding_locator)?;
+        context.find_runtime_binding_at(&mut binding_locator, Some(usize::from(index)))?;
 
         // HIWAVE PATCH (global-lexical-scope): a global name that resolved, at run time, to a later
         // script's lexical binding is no longer "an undeclared global": while that binding is
