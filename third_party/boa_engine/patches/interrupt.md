@@ -388,6 +388,14 @@ console log on. `host_stack::names_formatted()` counts names formatted on
 this thread; `rustkit-js` `uncatchable_stops_do_not_leak_recursion_depth`
 pins zero for 2000 shallow calls.
 
+HOST-STACK-PANIC (2026-12-02, #1626 R1): a panic in the nested run is caught
+in `JsObject::call`/`construct` only to restore the re-entry count and the
+recorder's depth, then resumed. The engine catches panics around its binding
+calls, above any host call, and a stranded entry would be a strong handle
+keeping its function and realm alive. `leave` truncates to the depth `enter`
+returned instead of popping, so an entry a nested call left behind is
+dropped too (`crates/rustkit-js/tests/host_stack_panic.rs`).
+
 **What.** Marked `HIWAVE PATCH (host stack)`.
 
 | file | change |

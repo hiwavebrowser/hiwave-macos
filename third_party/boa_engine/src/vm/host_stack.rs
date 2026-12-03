@@ -75,20 +75,25 @@ pub fn set_host_stack_first_mark(mark: Option<usize>) {
     FIRST_MARK.store(mark.unwrap_or(256), Ordering::Relaxed);
 }
 
-pub(crate) fn enter(context: &mut Context, func: &JsObject) -> bool {
+/// Records `func` while armed. Returns the recorder's depth before the push,
+/// for [`leave`], or `None` when nothing was recorded.
+pub(crate) fn enter(context: &mut Context, func: &JsObject) -> Option<usize> {
     if !ARMED.load(Ordering::Relaxed) {
-        return false;
+        return None;
     }
+    let depth = context.vm.host_frames.len();
     context.vm.host_frames.push(func.clone());
     note(context);
-    true
+    Some(depth)
 }
 
-pub(crate) fn leave(context: &mut Context, pushed: bool) {
-    if !pushed {
+/// Back to the depth [`enter`] returned: a truncate, not a pop, so an entry a
+/// nested call left behind (a panic caught inside this call) goes too.
+pub(crate) fn leave(context: &mut Context, entered: Option<usize>) {
+    let Some(depth) = entered else {
         return;
-    }
-    context.vm.host_frames.pop();
+    };
+    context.vm.host_frames.truncate(depth);
     if context.vm.host_call_depth <= 1 {
         context.vm.host_stack_logged = 0;
     }
