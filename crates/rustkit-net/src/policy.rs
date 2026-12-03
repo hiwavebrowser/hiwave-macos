@@ -162,7 +162,11 @@ pub struct FetchLimits {
     pub max_header_bytes: usize,
     pub max_in_flight_per_origin: usize,
     pub max_in_flight_per_page: usize,
-    pub max_total_requests: usize,
+    /// REQUEST-CAP: the script requests a page (its frames included) may start at once: a token
+    /// bucket this full at the start. Was `max_total_requests`, a cap for the page's whole life.
+    pub max_request_burst: usize,
+    /// The bucket's refill, in requests per second; 0 never refills (a whole-life cap).
+    pub request_refill_per_sec: u32,
 }
 
 impl Default for FetchLimits {
@@ -181,7 +185,8 @@ impl Default for FetchLimits {
             max_header_bytes: 16 * 1024,
             max_in_flight_per_origin: 6,
             max_in_flight_per_page: 24,
-            max_total_requests: 500,
+            max_request_burst: 500,
+            request_refill_per_sec: 10,
         }
     }
 }
@@ -302,6 +307,9 @@ pub struct FetchPolicy {
     preflight: Mutex<HashMap<String, PreflightEntry>>,
     #[cfg(test)]
     address_override: Option<AddressPolicy>,
+    /// Tests move the policy's clock on with [`FetchPolicy::advance_clock`].
+    #[cfg(test)]
+    skew: Mutex<Duration>,
 }
 
 struct PreflightEntry {
@@ -505,7 +513,24 @@ impl FetchPolicy {
             page_url,
             #[cfg(test)]
             address_override: None,
+            #[cfg(test)]
+            skew: Mutex::new(Duration::ZERO),
         }
+    }
+
+    /// The policy's clock: the request bucket refills by it.
+    #[allow(dead_code)]
+    fn now(&self) -> Instant {
+        #[cfg(test)]
+        return Instant::now() + *self.skew.lock().unwrap();
+        #[cfg(not(test))]
+        Instant::now()
+    }
+
+    /// Moves this policy's clock `by` on (tests only).
+    #[cfg(test)]
+    fn advance_clock(&self, by: Duration) {
+        *self.skew.lock().unwrap() += by;
     }
 
     /// Cancel every request this policy has in flight or queued, and refuse
@@ -608,7 +633,7 @@ impl FetchPolicy {
     /// view close) leaves the queue or returns the permit; the budget count
     /// is not refunded, as when a running request is dropped.
     pub fn reserve(&self, req: &ScriptRequest, wait: Option<&SlotWait>) -> Result<Reservation, Denial> {
-        if self.total.fetch_add(1, Ordering::SeqCst) >= self.limits.max_total_requests {
+        if self.total.fetch_add(1, Ordering::SeqCst) >= self.limits.max_request_burst {
             self.total.fetch_sub(1, Ordering::SeqCst);
             return Err(Denial::BudgetExhausted);
         }
@@ -1652,7 +1677,8 @@ mod tests {
             max_response_bytes: 100,
             max_request_body_bytes: 10,
             timeout: Duration::from_millis(300),
-            max_total_requests: 4,
+            max_request_burst: 4,
+            request_refill_per_sec: 0,
             ..FetchLimits::default()
         };
         let p = allow_ports(
@@ -1843,7 +1869,7 @@ mod tests {
     /// with the denial the running request gave before.
     #[test]
     fn reserve_refuses_over_budget_and_bad_shape_at_once() {
-        let limits = FetchLimits { max_total_requests: 1, ..FetchLimits::default() };
+        let limits = FetchLimits { max_request_burst: 1, request_refill_per_sec: 0, ..FetchLimits::default() };
         let p = FetchPolicy::with_limits(Url::parse("http://page.test/").unwrap(), None, limits.clone());
         let mut bad = ScriptRequest::get(Url::parse("http://page.test/x").unwrap());
         bad.method = Method::from_bytes(b"TRACE").unwrap();
@@ -1855,6 +1881,37 @@ mod tests {
         assert!(wait.waited().is_some(), "queued is stamped by reserve");
         assert!(matches!(p.reserve(&ok, None), Err(Denial::BudgetExhausted)));
         drop(first);
+    }
+
+    /// REQUEST-CAP: a page that lives long and asks now and then is never refused. The cap was
+    /// 500 requests for the page's whole life, shared with its frames: a long-lived app (polling,
+    /// infinite scroll, analytics) stopped networking for good. Chrome has no such cap.
+    #[test]
+    fn spaced_requests_over_a_long_life_are_not_refused() {
+        let p = FetchPolicy::for_page(Url::parse("http://page.test/").unwrap(), None);
+        let req = ScriptRequest::get(Url::parse("http://page.test/poll").unwrap());
+        for i in 0..600 {
+            let r = p.reserve(&req, None);
+            assert!(r.is_ok(), "request {i}, one a second, was refused: {:?}", r.err());
+            p.advance_clock(Duration::from_secs(1));
+        }
+    }
+
+    /// REQUEST-CAP: a tight runaway loop is still stopped: the burst (500) at once, then only the
+    /// refill (10 a second).
+    #[test]
+    fn a_tight_loop_is_stopped_at_the_burst_and_paced_after() {
+        let p = FetchPolicy::for_page(Url::parse("http://page.test/").unwrap(), None);
+        let req = ScriptRequest::get(Url::parse("http://page.test/spin").unwrap());
+        let granted = (0..10_000).filter(|_| p.reserve(&req, None).is_ok()).count();
+        assert_eq!(granted, 500, "a loop at one instant gets the burst");
+        assert!(matches!(p.reserve(&req, None), Err(Denial::BudgetExhausted)));
+        p.advance_clock(Duration::from_secs(1));
+        let paced = (0..10_000).filter(|_| p.reserve(&req, None).is_ok()).count();
+        assert_eq!(paced, 10, "a second later the loop gets the refill, no more");
+        p.advance_clock(Duration::from_secs(3600));
+        let full = (0..10_000).filter(|_| p.reserve(&req, None).is_ok()).count();
+        assert_eq!(full, 500, "an idle hour refills to the burst, not past it");
     }
 
     #[test]
@@ -1924,7 +1981,7 @@ mod tests {
     #[tokio::test]
     async fn after_cancel_every_call_is_refused_at_once_without_spending_the_budget() {
         let s = serve(|_| resp(200, &[("Access-Control-Allow-Origin", "*")], b"ok")).await;
-        let limits = FetchLimits { max_total_requests: 2, ..FetchLimits::default() };
+        let limits = FetchLimits { max_request_burst: 2, request_refill_per_sec: 0, ..FetchLimits::default() };
         let p = allow_ports(
             FetchPolicy::with_limits(Url::parse("http://page.test/").unwrap(), None, limits),
             &[s.port],
@@ -2023,7 +2080,7 @@ mod tests {
     #[tokio::test]
     async fn an_already_aborted_token_is_refused_at_once_without_spending_the_budget() {
         let s = serve(|_| resp(200, &[("Access-Control-Allow-Origin", "*")], b"ok")).await;
-        let limits = FetchLimits { max_total_requests: 1, ..FetchLimits::default() };
+        let limits = FetchLimits { max_request_burst: 1, request_refill_per_sec: 0, ..FetchLimits::default() };
         let p = allow_ports(
             FetchPolicy::with_limits(Url::parse("http://page.test/").unwrap(), None, limits),
             &[s.port],
@@ -2443,7 +2500,7 @@ mod tests {
     #[tokio::test]
     async fn module_fetches_share_the_per_page_budgets() {
         let s = serve(|_| resp(200, &[("Content-Type", JS)], b"export {}")).await;
-        let limits = FetchLimits { max_total_requests: 2, ..FetchLimits::default() };
+        let limits = FetchLimits { max_request_burst: 2, request_refill_per_sec: 0, ..FetchLimits::default() };
         let p = FetchPolicy::with_limits(s.url("/"), None, limits);
         let l = loader();
         assert!(module(&p, &l, &s.url("/a.js")).await.is_ok());
