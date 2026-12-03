@@ -4529,7 +4529,6 @@ Connection: close
                 "gc_allocated_bytes",
                 "gc_allocations",
                 "gc_collections",
-                "gc_final_live_bytes",
                 "gc_peak_survivor_bytes",
                 "gc_survivor_bytes",
                 "layout_passes",
@@ -4537,5 +4536,7 @@ Connection: close
             ]
         );
         assert!(counters.values().all(|v| v.as_u64() == Some(0)), "numbers only: {counters:?}");
+        // gc_final_live_bytes is absent above: no final collection ran (a capture that failed or
+        // returned early), so a gate never reads a false drop to 0.
     }
 }
