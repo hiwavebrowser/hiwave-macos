@@ -1090,6 +1090,9 @@ thread_local! {
     pub(crate) static INLINE_SVG_MARKUP_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Svg elements whose author paint style was computed afresh (SVG-PREPASS-CACHE's tests).
     pub(crate) static SVG_PAINT_COMPUTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Svg paint rule selector lists split into members, or members' specificities
+    /// computed, on this thread (SVG-PAINT-SELECTOR-CACHE's tests).
+    pub(crate) static SVG_PAINT_SELECTOR_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 #[cfg(all(test, feature = "headless"))]
 mod drag_drop_tests;
@@ -22372,11 +22375,13 @@ impl layout_ctx::LayoutCtx {
                 SheetRef::External(i) => &external[i].rules[rule],
             }
         };
-        // (order, rule, the subject keys of its selector list)
-        let paint_rules: Vec<(usize, &rustkit_css::Rule, Rc<Vec<SubjectKey>>)> = rules
+        // (order, rule, the subject keys of its selector list, its members with their specificities)
+        let paint_rules: Vec<(usize, &rustkit_css::Rule, Rc<Vec<SubjectKey>>, Rc<Vec<SelectorMember>>)> = rules
             .paint
             .iter()
-            .map(|(order, source, rule, keys)| (*order, sheet_rule(*source, *rule), keys.clone()))
+            .map(|(order, source, rule, keys, members)| {
+                (*order, sheet_rule(*source, *rule), keys.clone(), members.clone())
+            })
             .collect();
         let root_vars = &rules.root_vars;
         if paint_rules.is_empty() {
@@ -22401,15 +22406,17 @@ impl layout_ctx::LayoutCtx {
             let mut won: Vec<(bool, (usize, usize, usize), usize, &str, String)> = Vec::new();
             // A2.2: the `transition*` declarations, ranked the same way.
             let mut transitions: Vec<(bool, (usize, usize, usize), usize, &str, String)> = Vec::new();
-            for (order, rule, keys) in &paint_rules {
+            for (order, rule, keys, members) in &paint_rules {
                 let (order, rule) = (*order, *rule);
                 if !Engine::keys_may_match_keyed(keys, &keyed) {
                     continue;
                 }
-                let specificity = SelectorMatcher::split_top_level_commas(&rule.selector)
-                    .into_iter()
-                    .filter(|member| SelectorMatcher.node_matches(n, member, checked) == Some(true))
-                    .map(|member| SelectorMatcher.selector_specificity(member))
+                // SVG-PAINT-SELECTOR-CACHE: the members and their specificities were worked out
+                // once, when the rule set was read (`svg_paint_rules`).
+                let specificity = members
+                    .iter()
+                    .filter(|(member, _)| SelectorMatcher.node_matches(n, member, checked) == Some(true))
+                    .map(|(_, specificity)| *specificity)
                     .max();
                 let Some(specificity) = specificity else { continue };
                 for decl in &rule.declarations {
@@ -22550,7 +22557,8 @@ impl layout_ctx::LayoutCtx {
                     SVG_PAINT_PROPERTIES.contains(&d.property.as_str())
                         || SVG_TRANSITION_PROPERTIES.contains(&d.property.as_str())
                 }) {
-                    paint.push((order, source, index, self.subject_keys(&rule.selector)));
+                    let keys = self.subject_keys(&rule.selector);
+                    paint.push((order, source, index, keys, selector_members(&rule.selector)));
                 }
                 if selects_the_root(&rule.selector) {
                     for decl in &rule.declarations {
@@ -22570,7 +22578,7 @@ impl layout_ctx::LayoutCtx {
         const NON_LOCAL: &[&str] = &[
             "+", "~", ":has", ":nth", ":first", ":last", ":only", ":empty", ":defined", ":target", ":scope",
         ];
-        let local = paint.iter().all(|(_, source, index, _)| {
+        let local = paint.iter().all(|(_, source, index, ..)| {
             let selector = match *source {
                 SheetRef::Inline(i) => &inline[i].rules[*index].selector,
                 SheetRef::External(i) => &external[i].rules[*index].selector,
@@ -22581,7 +22589,7 @@ impl layout_ctx::LayoutCtx {
         // follows the pointer, the focus and checkedness; conservative, by
         // the selector text.
         const STATE: &[&str] = &[":hover", ":active", ":focus", ":checked"];
-        let reads_state = paint.iter().any(|(_, source, index, _)| {
+        let reads_state = paint.iter().any(|(_, source, index, ..)| {
             let selector = match *source {
                 SheetRef::Inline(i) => &inline[i].rules[*index].selector,
                 SheetRef::External(i) => &external[i].rules[*index].selector,
@@ -22621,6 +22629,27 @@ pub(crate) enum SheetRef {
     External(usize),
 }
 
+/// One member of a paint rule's selector list and its specificity (SVG-PAINT-SELECTOR-CACHE).
+type SelectorMember = (String, (usize, usize, usize));
+
+/// `selector`'s top-level members, each with its specificity: what an svg paint style's
+/// computation used to work out from the text for every element and every candidate rule.
+/// Read once per kept rule set (`svg_paint_rules`).
+fn selector_members(selector: &str) -> Rc<Vec<SelectorMember>> {
+    #[cfg(test)]
+    SVG_PAINT_SELECTOR_PARSES.with(|c| c.set(c.get() + 1));
+    Rc::new(
+        SelectorMatcher::split_top_level_commas(selector)
+            .into_iter()
+            .map(|member| {
+                #[cfg(test)]
+                SVG_PAINT_SELECTOR_PARSES.with(|c| c.set(c.get() + 1));
+                (member.to_string(), SelectorMatcher.selector_specificity(member))
+            })
+            .collect(),
+    )
+}
+
 /// The paint rules of one set of sheets (`svg_paint_rules`).
 pub(crate) struct SvgPaintRules {
     inline: Vec<Rc<Stylesheet>>,
@@ -22628,8 +22657,8 @@ pub(crate) struct SvgPaintRules {
     viewport: Option<(u32, u32)>,
     /// The sheets' cascade order and link media (`sheet_document_order`).
     order: Vec<(SheetRef, String)>,
-    /// (cascade order, sheet, rule index, subject keys)
-    paint: Vec<(usize, SheetRef, usize, Rc<Vec<SubjectKey>>)>,
+    /// (cascade order, sheet, rule index, subject keys, selector members with their specificities)
+    paint: Vec<(usize, SheetRef, usize, Rc<Vec<SubjectKey>>, Rc<Vec<SelectorMember>>)>,
     root_vars: HashMap<String, String>,
     /// No paint rule reads more than the element and its ancestors.
     pub(crate) local: bool,
