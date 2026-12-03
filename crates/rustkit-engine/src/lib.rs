@@ -391,6 +391,8 @@ pub use frame_stages::{
     frame_stage_line, frame_stage_totals, host_call_rows_line, set_frame_stage_timing, FrameStageTotals,
     FRAME_STAGE_FIELDS,
 };
+mod work_counters;
+pub use work_counters::{work_counters, work_counters_final_collection, WorkCounters};
 #[cfg(test)]
 mod send_bounds_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -890,6 +892,8 @@ mod css_transitions_grid_tests;
 mod svg_computed_paint_tests;
 #[cfg(all(test, feature = "headless"))]
 mod svg_gradient_fill_tests;
+#[cfg(test)]
+mod block_in_inline_tests;
 #[cfg(all(test, feature = "headless"))]
 mod block_replaced_margin_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1184,6 +1188,8 @@ mod replaced_ratio_tests;
 mod visually_hidden_tests;
 #[cfg(all(test, feature = "headless"))]
 mod wheel_routing_tests;
+#[cfg(all(test, feature = "headless"))]
+mod work_counters_tests;
 #[cfg(all(test, feature = "headless"))]
 mod scroll_into_view_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -13001,6 +13007,10 @@ impl Engine {
         }
         // An open `<select>` drop-down paints over the page.
         self.append_select_popup(id, &mut dl);
+        work_counters::count(|c| {
+            c.display_lists += 1;
+            c.display_items += dl.commands.len() as u64;
+        });
         dl
     }
 
@@ -13600,12 +13610,7 @@ impl Engine {
     /// Deeper nesting splits level by level: an inline parent that just
     /// received a hoisted `<br>` is itself split when ITS parent pushes it.
     fn push_child_hoisting_line_breaks(children: &mut Vec<LayoutBox>, child: LayoutBox) {
-        let has_break = matches!(child.box_type, BoxType::Inline)
-            && child
-                .children
-                .iter()
-                .any(|c| matches!(c.box_type, BoxType::LineBreak));
-        if !has_break {
+        if !Self::splits_inline(&child) {
             children.push(child);
             return;
         }
@@ -13615,27 +13620,136 @@ impl Engine {
         let style = current.style.clone();
         let node_id = current.node_id;
         let link_href = current.link_href.clone();
-        let keep = |piece: &LayoutBox| {
-            !piece.children.is_empty() || Self::has_visible_styling(&piece.style)
+        // A piece that only `<br>`s bound keeps the old rule: kept when it has content or
+        // anything visible. One that a block bounds has a line only for content or the edge it
+        // still carries: Chrome makes no line between two blocks, and none for an empty piece
+        // whose only styling is a background (CSS 2.1 §9.4.2, an empty line box is zero-height).
+        let keep = |piece: &LayoutBox, at_block: bool| {
+            !piece.children.is_empty()
+                || if at_block {
+                    Self::has_inline_edge(&piece.style)
+                } else {
+                    Self::has_visible_styling(&piece.style)
+                }
+        };
+        // The element identity rides on the first piece that is kept, so a split inline whose
+        // first piece is empty (`<span><div></div>text</span>`) still has a box to report.
+        let mut identity = None;
+        let mut after_block = false;
+        let new_piece = || {
+            let mut piece = LayoutBox::new(BoxType::Inline, style.clone());
+            Self::transfer_positioning(&mut piece, &style);
+            piece.node_id = node_id;
+            piece.link_href = link_href.clone();
+            piece
+        };
+        let close = |children: &mut Vec<LayoutBox>,
+                     mut piece: LayoutBox,
+                     after: bool,
+                     before: bool,
+                     identity: &mut Option<Box<rustkit_layout::ElementIdentity>>| {
+            if before {
+                Self::drop_inline_edge(&mut piece, false);
+            }
+            if keep(&piece, after || before) {
+                if piece.identity.is_none() {
+                    piece.identity = identity.take();
+                }
+                children.push(piece);
+            } else if piece.identity.is_some() {
+                *identity = piece.identity.take();
+            }
         };
 
-        for grandchild in grandchildren {
-            if matches!(grandchild.box_type, BoxType::LineBreak) {
-                if keep(&current) {
-                    children.push(current);
+        for mut grandchild in grandchildren {
+            let line_break = matches!(grandchild.box_type, BoxType::LineBreak);
+            if line_break || Self::is_in_flow_block_level(&grandchild) {
+                let piece = std::mem::replace(&mut current, new_piece());
+                close(children, piece, after_block, !line_break, &mut identity);
+                // The hoisted block is no longer under the inline's box, from which hit testing
+                // reads an `<a href>`'s link: it carries the href itself, as the boxes a
+                // `display: contents` anchor hoists do. A link inside it keeps its own.
+                if !line_break && grandchild.link_href.is_none() {
+                    grandchild.link_href = link_href.clone();
                 }
+                // §9.2.1.1: a block is a child of the block container, between the pieces; the
+                // piece after it starts without the inline's start edge.
                 children.push(grandchild);
-                let mut piece = LayoutBox::new(BoxType::Inline, style.clone());
-                Self::transfer_positioning(&mut piece, &style);
-                piece.node_id = node_id;
-                piece.link_href = link_href.clone();
-                current = piece;
+                after_block = !line_break;
+                if after_block {
+                    Self::drop_inline_edge(&mut current, true);
+                }
             } else {
                 current.children.push(grandchild);
             }
         }
-        if keep(&current) {
-            children.push(current);
+        close(children, current, after_block, false, &mut identity);
+    }
+
+    /// Whether pushing this box splits it (`push_child_hoisting_line_breaks`): an inline with a
+    /// `<br>` or an in-flow block-level child.
+    fn splits_inline(b: &LayoutBox) -> bool {
+        matches!(b.box_type, BoxType::Inline)
+            && b.children.iter().any(|c| {
+                matches!(c.box_type, BoxType::LineBreak) || Self::is_in_flow_block_level(c)
+            })
+    }
+
+    /// An in-flow block-level box: what breaks an inline around it (CSS 2.1 §9.2.1.1). A
+    /// replaced box or form control with a block-level display (`<img style="display:block">`)
+    /// is one; an atomic inline, a float or an absolutely positioned box is not.
+    fn is_in_flow_block_level(b: &LayoutBox) -> bool {
+        let out_of_flow = matches!(
+            b.position,
+            rustkit_layout::Position::Absolute | rustkit_layout::Position::Fixed
+        ) || b.float != rustkit_layout::Float::None;
+        if out_of_flow {
+            return false;
+        }
+        match b.box_type {
+            BoxType::Block | BoxType::AnonymousBlock => !b.style.display.is_atomic_inline(),
+            BoxType::Image { .. } | BoxType::FormControl(_) => !b.style.display.is_inline_level(),
+            BoxType::Inline | BoxType::Text(_) | BoxType::LineBreak => false,
+        }
+    }
+
+    /// Whether an inline has a non-zero inline-axis edge (margin, border or padding on the left
+    /// or right): an empty piece of a split inline that carries one still makes a line.
+    fn has_inline_edge(style: &ComputedStyle) -> bool {
+        let nonzero = |len: &rustkit_css::Length| {
+            !matches!(
+                len,
+                rustkit_css::Length::Px(0.0) | rustkit_css::Length::Zero | rustkit_css::Length::Auto
+            )
+        };
+        let border = |w: &rustkit_css::Length, s: rustkit_css::BorderStyle| {
+            nonzero(w) && !matches!(s, rustkit_css::BorderStyle::None)
+        };
+        nonzero(&style.margin_left)
+            || nonzero(&style.margin_right)
+            || nonzero(&style.padding_left)
+            || nonzero(&style.padding_right)
+            || border(&style.border_left_width, style.border_left_style)
+            || border(&style.border_right_width, style.border_right_style)
+    }
+
+    /// A piece of an inline split around a block (`push_child_hoisting_line_breaks`) carries the
+    /// inline's start edge only on its first piece and its end edge only on its last (CSS 2.1
+    /// §9.2.1.1 and `box-decoration-break: slice`). `start` drops the inline-start edge (left in
+    /// `ltr`), otherwise the inline-end one. Horizontal writing modes only: in a vertical one the
+    /// inline axis is top/bottom, and this still clears left/right (as `has_inline_edge` reads
+    /// them); the inline layout here is horizontal-only for now.
+    fn drop_inline_edge(piece: &mut LayoutBox, start: bool) {
+        let left = start == (piece.style.direction != rustkit_css::Direction::Rtl);
+        let st = &mut piece.style;
+        if left {
+            st.margin_left = rustkit_css::Length::Zero;
+            st.padding_left = rustkit_css::Length::Zero;
+            st.border_left_width = rustkit_css::Length::Zero;
+        } else {
+            st.margin_right = rustkit_css::Length::Zero;
+            st.padding_right = rustkit_css::Length::Zero;
+            st.border_right_width = rustkit_css::Length::Zero;
         }
     }
 
@@ -13712,18 +13826,7 @@ impl Engine {
             if out_of_flow {
                 continue;
             }
-            // A replaced box or form control with a block-level display
-            // (`<picture><img style="display:block">`) is a block here too.
-            let block = match grand.box_type {
-                BoxType::Block | BoxType::AnonymousBlock => {
-                    !grand.style.display.is_atomic_inline()
-                }
-                BoxType::Image { .. } | BoxType::FormControl(_) => {
-                    !grand.style.display.is_inline_level()
-                }
-                BoxType::Inline | BoxType::Text(_) | BoxType::LineBreak => false,
-            };
-            if !block {
+            if !Self::is_in_flow_block_level(grand) {
                 // A text run, an atomic inline, or another inline: this one
                 // still has line content (or nothing we can promote).
                 return;
@@ -14343,6 +14446,15 @@ impl layout_ctx::LayoutCtx {
             match (had, fresh) {
                 (false, None) => {}
                 (true, Some(mut fresh)) => {
+                    // An inline the kept tree split (`push_child_hoisting_line_breaks`) is several
+                    // boxes there: its pieces and the blocks or `<br>`s between them. The splice
+                    // replaces one box, so it would leave the rest (#1611 R1: a dropdown closed
+                    // kept its items painted). A fresh box that splits is refused in the build.
+                    if box_of_node(&tree, *root).is_some_and(|k| matches!(k.box_type, BoxType::Inline))
+                        && kept_boxes_outside_the_root(&tree, document, *root)
+                    {
+                        return miss("an inline the kept tree split around a block or a line break");
+                    }
                     let Some(kept) = box_of_node_mut(&mut tree, *root) else {
                         return miss("no kept box");
                     };
@@ -14710,6 +14822,7 @@ impl layout_ctx::LayoutCtx {
             lay.layout_passes.set(lay.layout_passes.get() + passes);
             lay.layout_builds.set(lay.layout_builds.get() + 1);
         }
+        work_counters::count(|c| c.layout_passes += passes as u64);
         if let (Some(lay), true) = (lay.as_ref(), unlaid.is_some()) {
             let mut marks = HashMap::new();
             root_box.collect_scrollbar_marks(&mut marks);
@@ -17022,6 +17135,9 @@ impl layout_ctx::LayoutCtx {
                                 || (shown && Engine::parent_keeps(&child_box, &layout_box.style));
                             let refused = if is_details {
                                 Some("a written element in a <details>")
+                            } else if kept && Engine::splits_inline(&child_box) {
+                                // `push_child_hoisting_line_breaks` makes several boxes of it.
+                                Some("an inline split around a block or a line break")
                             } else if !kept
                                 && matches!(child_box.box_type, BoxType::Inline)
                                 && child_box.children.iter().any(|c| {
@@ -18034,6 +18150,7 @@ impl layout_ctx::LayoutCtx {
     ) -> ComputedStyle {
         #[cfg(test)]
         CASCADES.with(|c| c.set(c.get() + 1));
+        work_counters::count(|c| c.elements_restyled += 1);
         let _ancestor_filter = AncestorFilterScope::install(ancestors);
         let _ua_control_border = UaControlBorderScope::enter(tag_name);
         let _border_style_declared = BorderStyleDeclaredScope::enter(tag_name);
@@ -51345,6 +51462,29 @@ fn number_spliced_boxes(fresh: &mut LayoutBox, kept: Option<&LayoutBox>, next: &
         adopt_build_ids(fresh, kept);
     }
     fill(fresh, next);
+}
+
+/// Whether the kept tree has boxes of `root`'s element or its DOM descendants outside the first box
+/// of `root` (`box_of_node`): the pieces of an inline split around a block or a `<br>`, and the boxes
+/// hoisted between them. A node the document no longer has answers true (no splice).
+fn kept_boxes_outside_the_root(tree: &LayoutBox, document: &Document, root: usize) -> bool {
+    fn collect(node: &rustkit_dom::Node, ids: &mut std::collections::HashSet<usize>) {
+        ids.insert(node.id.raw());
+        for child in node.children() {
+            collect(&child, ids);
+        }
+    }
+    fn count(b: &LayoutBox, ids: &std::collections::HashSet<usize>) -> usize {
+        usize::from(b.node_id.is_some_and(|n| ids.contains(&n)))
+            + b.children.iter().map(|c| count(c, ids)).sum::<usize>()
+    }
+    let Some(node) = document.get_node(rustkit_dom::NodeId::new(root)) else {
+        return true;
+    };
+    let mut ids = std::collections::HashSet::new();
+    collect(&node, &mut ids);
+    let inside = box_of_node(tree, root).map_or(0, |k| count(k, &ids));
+    count(tree, &ids) != inside
 }
 
 fn box_of_node(tree: &LayoutBox, raw: usize) -> Option<&LayoutBox> {
