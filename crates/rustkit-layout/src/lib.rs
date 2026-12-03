@@ -3137,11 +3137,14 @@ impl LayoutBox {
                     flex::layout_flex_container(self, &self.dimensions.clone());
                 } else if self.style.display.is_grid() {
                     self.layout_block_with_definite_height(containing_block, definite_height);
-                    // Grid layout is applied to children
-                    grid::layout_grid_container(
+                    // Grid layout is applied to children, at the height a
+                    // percentage resolved to in the pass above (recorded as
+                    // the base its children were laid out against).
+                    grid::layout_grid_container_at_percent_height(
                         self,
                         self.dimensions.content.width,
                         self.dimensions.content.height,
+                        self.children_laid_at.map(|(_, h)| h),
                     );
                 } else {
                     self.layout_block_with_definite_height(containing_block, definite_height);
@@ -5525,11 +5528,13 @@ impl LayoutBox {
                 float_context,
                 definite_for_children,
             );
-            // Then apply grid layout algorithm
-            grid::layout_grid_container(
+            // Then apply grid layout algorithm, at the height a percentage
+            // resolved to above (or none: it behaves as `auto`).
+            grid::layout_grid_container_at_percent_height(
                 self,
                 self.dimensions.content.width,
                 self.dimensions.content.height,
+                definite_for_children,
             );
         } else if let Some(cols) =
             multicol::column_geometry(&self.style, self.dimensions.content.width)
@@ -5894,10 +5899,11 @@ impl LayoutBox {
         // side). Lay its grid out again in the float's final box, as the
         // in-flow path does.
         if self.style.display.is_grid() {
-            grid::layout_grid_container(
+            grid::layout_grid_container_at_percent_height(
                 self,
                 self.dimensions.content.width,
                 self.dimensions.content.height,
+                definite_for_children,
             );
         }
     }

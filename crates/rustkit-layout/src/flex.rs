@@ -1083,13 +1083,24 @@ fn layout_flex_container_at_run(
                     // own height: google's logo block (two items in one
                     // cell, `height: calc(100% - 560px)`) was laid out 184
                     // tall, 92 + 92, in a 150px box, and on a doodle day 460.
+                    //
+                    // When flex decided none, a percentage `height` has no
+                    // definite base here and behaves as `auto` (CSS 2.1
+                    // §10.5): the grid sizes its rows from content. A cross
+                    // height counts only when it resolved (`explicit_cross_size`):
+                    // `height: 100%` in an auto-height row is "explicit" in
+                    // style and resolves to nothing.
                     if item.layout_box.style.display.is_grid() {
                         let inner = item.layout_box.dimensions.content;
-                        let height = resolved_main_height
-                            .or(definite_cross_height)
-                            .or(fixed_by_flex)
-                            .unwrap_or(inner.height);
-                        crate::grid::layout_grid_container(item.layout_box, inner.width, height);
+                        let cross = definite_cross_height
+                            .filter(|_| item.explicit_cross_size.is_some());
+                        let decided = resolved_main_height.or(cross).or(fixed_by_flex);
+                        crate::grid::layout_grid_container_at_percent_height(
+                            item.layout_box,
+                            inner.width,
+                            decided.unwrap_or(inner.height),
+                            decided,
+                        );
                     }
                     // A flex item is a formatting-context root, so its last
                     // in-flow child's bottom margin never collapses through
