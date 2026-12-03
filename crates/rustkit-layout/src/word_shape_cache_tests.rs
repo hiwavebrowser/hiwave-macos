@@ -85,6 +85,10 @@ fn a_first_layout_shapes_each_distinct_word_about_once() {
     let list = DisplayList::build(&body);
     assert!(!list.commands.is_empty(), "the page paints");
     let shaped = platform_shaped_chars() - before;
+    if crate::text::word_shape_mode_is_verify() {
+        // Verify mode shapes every stored run whole as well: nothing to count.
+        return;
+    }
     eprintln!(
         "{PARAGRAPHS} paragraphs, {total} characters, {words} in distinct words: the first \
          layout and display list handed {shaped} characters to the platform shaper"
@@ -338,7 +342,7 @@ fn a_web_font_under_a_family_name_has_its_own_words() {
     assert_eq!(both("the system face again"), system);
 }
 
-/// Wait for `face`'s off-thread probe: one long call warms the face past
+/// Wait for `face`'s off-thread probe: long calls warm the face past
 /// `WORD_SHAPE_WARMUP_CHARS` and starts the probe without shaping anything on this thread; then
 /// `text` is asked again until it comes back composed.
 fn composed_after_background_probe(
@@ -349,11 +353,14 @@ fn composed_after_background_probe(
     size: f32,
     text: &str,
 ) -> crate::text::ShapedRun {
-    let long = "warm ".repeat(crate::text::WORD_SHAPE_WARMUP_CHARS / 5 + 1);
+    // Runs of 10,000 characters (under WORD_COMPOSE_MAX_UNITS), enough of them to warm the face.
+    let long = "warm ".repeat(2_000);
     let before = platform_shaped_chars();
-    assert!(shaper
-        .shape_by_words_warm_for_test(&long, face, weight, style, size)
-        .is_none());
+    for _ in 0..crate::text::WORD_SHAPE_WARMUP_CHARS / long.len() + 1 {
+        assert!(shaper
+            .shape_by_words_warm_for_test(&long, face, weight, style, size)
+            .is_none());
+    }
     assert!(
         shaper
             .shape_by_words_warm_for_test(text, face, weight, style, size)
@@ -489,4 +496,60 @@ fn a_page_in_verify_mode_shapes_every_stored_run_as_the_whole_shaper_does() {
         "runs came from the word store"
     );
     crate::text::WORD_SHAPE_VERIFY.with(|v| v.set(false));
+}
+
+/// Core Text kerns no pair in a line longer than `WORD_COMPOSE_MAX_UNITS` (10,240 UTF-16 units),
+/// so the word shaper composes runs up to that length, which then equal the whole shape kerned,
+/// and shapes longer runs whole, unkerned as before. Found by verify mode on
+/// `wrapping_against_the_window_breaks_where_the_whole_text_does` (35,840 characters of pre-wrap
+/// text: "11" at 2,535 kerned when composed, not when shaped whole).
+#[test]
+fn a_run_longer_than_core_text_kerns_is_shaped_whole() {
+    use rustkit_css::{FontStretch, FontStyle, FontWeight};
+    crate::text::WORD_PROBE_INLINE.with(|c| c.set(true));
+    let shaper = crate::text::TextShaper::new();
+    let f = chain("Arial");
+    let max = crate::text::WORD_COMPOSE_MAX_UNITS;
+    let text = |n: usize| -> String {
+        let mut t = String::from("11 ");
+        while t.len() < n {
+            t.push_str("word ");
+        }
+        t.truncate(n);
+        t
+    };
+    let whole = |t: &str| {
+        shaper
+            .shape_whole_for_test(
+                t,
+                &f,
+                FontWeight(400),
+                FontStyle::Normal,
+                FontStretch::Normal,
+                13.0,
+            )
+            .expect("shapes")
+    };
+    let at_limit = text(max);
+    let composed = shaper
+        .shape_by_words_for_test(&at_limit, &f, FontWeight(400), FontStyle::Normal, 13.0)
+        .expect("a run of 10,240 units is composed");
+    let kerned = whole(&at_limit);
+    assert_eq!(format!("{composed:?}"), format!("{kerned:?}"));
+    assert!(
+        kerned.glyphs[0].advance < whole("1").glyphs[0].advance,
+        "\"11\" is kerned at the limit"
+    );
+    let past = text(max + 1);
+    assert!(
+        shaper
+            .shape_by_words_for_test(&past, &f, FontWeight(400), FontStyle::Normal, 13.0)
+            .is_none(),
+        "a run of 10,241 units is shaped whole"
+    );
+    assert_eq!(
+        whole(&past).glyphs[0].advance,
+        whole("1").glyphs[0].advance,
+        "Core Text does not kern it"
+    );
 }

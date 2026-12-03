@@ -1519,6 +1519,12 @@ pub(crate) const WORD_SHAPE_MEMO_BYTES: usize = 16 << 20;
 /// of text never starts one.
 pub(crate) const WORD_SHAPE_WARMUP_CHARS: usize = 40_000;
 
+/// The longest run the word shaper composes, in UTF-16 units. Core Text kerns no pair at all in a
+/// line longer than this (Arial at 13 and 40 px and Times at 16 px, with fills of spaces, letters
+/// and words: every run of up to 10,240 units is kerned, every run of 10,241 or more is not), so a
+/// longer run is shaped whole and comes out unkerned exactly as before; composing it would kern it.
+pub(crate) const WORD_COMPOSE_MAX_UNITS: usize = 10_240;
+
 /// The word shaper's switch, `RUSTKIT_WORD_SHAPE` (read once): `off` shapes every run whole (A/B);
 /// `verify` also shapes every run taken from the word store whole and panics if the two differ
 /// in any glyph, position or advance, so a capture's bytes cannot depend on when a face's
@@ -1528,6 +1534,10 @@ enum WordShapeMode {
     Off,
     On,
     Verify,
+}
+
+pub(crate) fn word_shape_mode_is_verify() -> bool {
+    word_shape_mode() == WordShapeMode::Verify
 }
 
 fn word_shape_mode() -> WordShapeMode {
@@ -2318,7 +2328,11 @@ impl TextShaper {
         size: f32,
         warm: bool,
     ) -> Result<Option<ShapedRun>, TextError> {
-        let shapeable = text.chars().all(|c| c == ' ' || word_shapeable(c));
+        // Past WORD_COMPOSE_MAX_UNITS Core Text kerns nothing, so such a run is shaped whole.
+        // (Word-shapeable characters are all in the BMP: one UTF-16 unit each.)
+        let shapeable = text.len() <= 2 * WORD_COMPOSE_MAX_UNITS
+            && text.chars().count() <= WORD_COMPOSE_MAX_UNITS
+            && text.chars().all(|c| c == ' ' || word_shapeable(c));
         let outcome = if !text.contains(' ') {
             // One word: from the word memo (shaped alone, which is shaping it whole), where it is
             // kept past the shaped-text memo's laps.
