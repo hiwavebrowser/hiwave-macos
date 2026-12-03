@@ -195,6 +195,49 @@ impl Operation for PushFromRegister {
     const COST: u8 = 2;
 }
 
+/// HIWAVE PATCH (call-path): `PushTwo` implements the Opcode Operation for `Opcode::PushTwo`.
+///
+/// Operation:
+///  - Push two registers' values on the stack, in order: two `PushFromRegister`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PushTwo;
+
+impl PushTwo {
+    #[inline(always)]
+    pub(crate) fn operation((a, b): (RegisterOperand, RegisterOperand), context: &mut Context) {
+        PushFromRegister::operation(a, context);
+        PushFromRegister::operation(b, context);
+    }
+}
+
+impl Operation for PushTwo {
+    const NAME: &'static str = "PushTwo";
+    const INSTRUCTION: &'static str = "INST - PushTwo";
+    const COST: u8 = 3;
+}
+
+/// HIWAVE PATCH (call-path): `PushThree` implements the Opcode Operation for `Opcode::PushThree`.
+///
+/// Operation:
+///  - Push three registers' values on the stack, in order: three `PushFromRegister`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PushThree;
+
+impl PushThree {
+    #[inline(always)]
+    pub(crate) fn operation((a, b, c): (RegisterOperand, RegisterOperand, RegisterOperand), context: &mut Context) {
+        PushFromRegister::operation(a, context);
+        PushFromRegister::operation(b, context);
+        PushFromRegister::operation(c, context);
+    }
+}
+
+impl Operation for PushThree {
+    const NAME: &'static str = "PushThree";
+    const INSTRUCTION: &'static str = "INST - PushThree";
+    const COST: u8 = 4;
+}
+
 /// `SetRegisterFromAccumulator` implements the Opcode Operation for `Opcode::SetRegisterFromAccumulator`
 ///
 /// Operation:

@@ -2273,10 +2273,18 @@ generate_opcodes! {
     Reserved55 => Reserved,
     /// Reserved [`Opcode`].
     Reserved56 => Reserved,
-    /// Reserved [`Opcode`].
-    Reserved57 => Reserved,
-    /// Reserved [`Opcode`].
-    Reserved58 => Reserved,
+    /// HIWAVE PATCH (call-path): push two registers' values on the stack, `a` then `b`: two
+    /// `PushFromRegister` in one opcode (a call's `this` and function).
+    ///
+    /// - Registers:
+    ///   - Input: a, b
+    PushTwo { a: RegisterOperand, b: RegisterOperand },
+    /// HIWAVE PATCH (call-path): push three registers' values on the stack, `a`, `b`, then `c`:
+    /// three `PushFromRegister` in one opcode (a call's `this`, function and one argument).
+    ///
+    /// - Registers:
+    ///   - Input: a, b, c
+    PushThree { a: RegisterOperand, b: RegisterOperand, c: RegisterOperand },
     /// HIWAVE PATCH (call-path): return the value in `src` from a function: `SetAccumulator`,
     /// `CheckReturn` and `Return` in one opcode, for a `return <expression>` with nothing to run
     /// on the way out (no `finally`, no iterator to close, not async or a generator).

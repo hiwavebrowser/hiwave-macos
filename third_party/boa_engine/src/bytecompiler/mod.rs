@@ -3000,6 +3000,43 @@ impl<'ctx> ByteCompiler<'ctx> {
         dst
     }
 
+    /// HIWAVE PATCH (call-path): whether a call's function expression `expr` is read through
+    /// [`Self::compile_expr_operand`] and pushed with its `this` in one opcode: not a call, `new`
+    /// or parenthesised expression (those leave their result on the stack), the arguments have no
+    /// spread, and (an identifier callee is never `eval`, which `call` checks before this).
+    fn call_pushes_in_one_opcode(expr: &Expression, call: &boa_ast::expression::Call) -> bool {
+        !matches!(expr, Expression::Call(_) | Expression::New(_) | Expression::Parenthesized(_))
+            && !call.args().iter().any(|arg| matches!(arg, Expression::Spread(_)))
+    }
+
+    /// HIWAVE PATCH (call-path): push a call's `this` (undefined) and function, `expr`. Where the
+    /// function is read through [`Self::compile_expr_operand`] (`fused`, see
+    /// [`Self::call_pushes_in_one_opcode`]), `this` and the function go in one opcode
+    /// (`PushTwo`), and a lone identifier argument with them (`PushThree`; returns true: the
+    /// argument is pushed). An identifier runs no code that could assign the function's register,
+    /// so the order of evaluation is unchanged. Otherwise the old pushes.
+    fn push_undefined_this_and_function(&mut self, expr: &Expression, call: &boa_ast::expression::Call, fused: bool) -> bool {
+        let undefined = CallFrame::undefined_register();
+        if !(fused && Self::call_pushes_in_one_opcode(expr, call)) {
+            self.push_from_register(&undefined);
+            self.compile_expr_to_stack(expr);
+            return false;
+        }
+        let undefined = undefined.variable();
+        let mut args_pushed = false;
+        self.compile_expr_operand(expr, |this, func| {
+            if let [arg @ Expression::Identifier(_)] = call.args() {
+                this.compile_expr_operand(arg, |this, arg| {
+                    this.bytecode.emit_push_three(undefined, func, arg);
+                });
+                args_pushed = true;
+            } else {
+                this.bytecode.emit_push_two(undefined, func);
+            }
+        });
+        args_pushed
+    }
+
     fn call(&mut self, callable: Callable<'_>, dst: CallResultDest<'_>) {
         #[derive(PartialEq)]
         enum CallKind {
@@ -3013,13 +3050,14 @@ impl<'ctx> ByteCompiler<'ctx> {
             Callable::New(new) => (new.call(), CallKind::New),
         };
 
+        let mut args_pushed = false;
         match call.function().flatten() {
             Expression::PropertyAccess(access) if kind == CallKind::Call => {
                 let this = self.register_allocator.alloc();
                 let dst = self.register_allocator.alloc();
                 self.compile_access_preserve_this(access, &this, &dst);
-                self.push_from_register(&this);
-                self.push_from_register(&dst);
+                // HIWAVE PATCH (call-path): `this` and the function in one opcode.
+                self.bytecode.emit_push_two(this.variable(), dst.variable());
                 self.register_allocator.dealloc(this);
                 self.register_allocator.dealloc(dst);
             }
@@ -3027,8 +3065,7 @@ impl<'ctx> ByteCompiler<'ctx> {
                 let this = self.register_allocator.alloc();
                 let dst = self.register_allocator.alloc();
                 self.compile_optional_preserve_this(opt, &this, &dst);
-                self.push_from_register(&this);
-                self.push_from_register(&dst);
+                self.bytecode.emit_push_two(this.variable(), dst.variable());
                 self.register_allocator.dealloc(this);
                 self.register_allocator.dealloc(dst);
             }
@@ -3053,14 +3090,13 @@ impl<'ctx> ByteCompiler<'ctx> {
                             .emit_this_for_object_environment_name(value.variable(), index.into());
                         self.push_from_register(&value);
                         self.register_allocator.dealloc(value);
+                        self.compile_expr_to_stack(expr);
                     } else {
-                        self.push_from_register(&CallFrame::undefined_register());
+                        args_pushed = self.push_undefined_this_and_function(expr, call, kind == CallKind::Call);
                     }
                 } else {
-                    self.push_from_register(&CallFrame::undefined_register());
+                    args_pushed = self.push_undefined_this_and_function(expr, call, true);
                 }
-
-                self.compile_expr_to_stack(expr);
             }
             expr => {
                 let value = self.register_allocator.alloc();
@@ -3100,7 +3136,7 @@ impl<'ctx> ByteCompiler<'ctx> {
 
             compiler.push_from_register(&array);
             compiler.register_allocator.dealloc(array);
-        } else {
+        } else if !args_pushed {
             for arg in call.args() {
                 compiler.compile_expr_to_stack(arg);
             }
