@@ -2990,11 +2990,15 @@ pub enum LoadYield {
 /// had run, and how long it ran on past the budget before the host call
 /// that ended it. The window is frozen for all of `elapsed_ms`.
 fn log_script_stopped(source: &str, elapsed_ms: u64, late: Option<std::time::Duration>) {
+    // What it was stopped at (#1612): the live stop (30 s in the app), the
+    // 50 ms grace (a load that already paid its stop, or a spent budget with
+    // no stop), or the script budget (no live stop configured).
+    let kind = SCRIPT_JS.with(|js| js.stop_kind.get());
     warn!(
         %source,
         elapsed_ms,
         late_ms = late.map(|late| late.as_millis() as u64).unwrap_or(0),
-        "Script stopped at the script budget"
+        "Script stopped at the {kind}"
     );
 }
 
@@ -3065,7 +3069,7 @@ fn live_stop_ms(config: &EngineConfig) -> u64 {
 /// without `live_script_stop_ms` (the engine's default): the stop is what is left, as before.
 ///
 /// The worst a load can then take in script is its budget plus one live stop: once an execution
-/// of the load is stopped, the load's later executions get `STOP_GRACE` (`ScriptJs::load_stopped`).
+/// of the load is ended by force, the load's later executions get `STOP_GRACE` (`LOAD_STOPPED`).
 /// In the app that is 15 s + 30 s, plus 50 ms for each lifecycle step after the stop.
 fn load_stop(config: &EngineConfig) -> Option<std::time::Duration> {
     config
@@ -3179,13 +3183,12 @@ struct ScriptJs {
     /// With `unit_ns`: units charged per element a forced layout lays out
     /// (`EngineConfig::script_budget_layout_units_per_element`).
     layout_units: std::cell::Cell<u64>,
-    /// The install is one of a load's (`install_load_script_js`), not a live turn's.
-    load: std::cell::Cell<bool>,
-    /// An execution of the load on this thread was stopped. Kept across the
-    /// load's installs (the page-script phase, then a yielding load's tail)
-    /// and cleared when the next load starts: the live stop is paid once
-    /// per load, and every later execution of it gets `STOP_GRACE`.
-    load_stopped: std::cell::Cell<bool>,
+    /// The view whose load this install is (`install_load_script_js`); 0 for
+    /// a live turn's. Keys `LOAD_STOPPED`.
+    load_view: std::cell::Cell<u64>,
+    /// What the open execution is stopped at, for its log line
+    /// (`log_script_stopped`): "script budget", "live stop" or "stop grace".
+    stop_kind: std::cell::Cell<&'static str>,
 }
 
 thread_local! {
@@ -3203,9 +3206,19 @@ thread_local! {
         wall_spent_us: std::cell::Cell::new(0),
         wall_limit_us: std::cell::Cell::new(0),
         layout_units: std::cell::Cell::new(0),
-        load: std::cell::Cell::new(false),
-        load_stopped: std::cell::Cell::new(false),
+        load_view: std::cell::Cell::new(0),
+        stop_kind: std::cell::Cell::new("script budget"),
     }};
+    /// The views on this thread whose current load has had an execution
+    /// ended by force: the watchdog's stop, the host deadline, or the loop
+    /// or recursion limit. Kept across the load's installs (the page-script
+    /// phase, then a yielding load's tail) and cleared when the view's next
+    /// load starts or the view goes: the live stop is paid once per load, and
+    /// every later execution of it gets `STOP_GRACE`. By view, not by thread:
+    /// engines can share the window thread, and one engine holds several
+    /// views (#1612 R1).
+    static LOAD_STOPPED: std::cell::RefCell<std::collections::HashSet<u64>> =
+        std::cell::RefCell::new(std::collections::HashSet::new());
     /// Elements laid out by layouts script forced on this thread so far (wrapping; take the
     /// difference of two readings): what `ScriptJs::layout_units` charges.
     static FORCED_LAYOUT_ELEMENTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -3246,25 +3259,43 @@ fn install_script_js(limit: std::time::Duration, stop: Option<std::time::Duratio
         js.wall_spent_us.set(0);
         js.wall_limit_us.set(0);
         js.layout_units.set(0);
-        js.load.set(false);
+        js.load_view.set(0);
     });
     script_net::clear_parked_deliveries();
     ScriptJsInstall
 }
 
-/// [`install_script_js`] for one of a load's phases: the load budget, each
-/// execution stopped at [`load_stop`]. `fresh` when the load starts here
-/// (its page scripts), not when it goes on (a yielding load's tail): a
-/// fresh load forgets that the previous one had an execution stopped.
-fn install_load_script_js(config: &EngineConfig, budget: std::time::Duration, fresh: bool) -> ScriptJsInstall {
+/// [`install_script_js`] for one of `view`'s load phases: the load budget,
+/// each execution stopped at [`load_stop`]. `fresh` when the load starts here
+/// (its page scripts), not when it goes on (a yielding load's tail): a fresh
+/// load forgets that the view's previous one had an execution stopped.
+fn install_load_script_js(
+    config: &EngineConfig,
+    budget: std::time::Duration,
+    view: EngineViewId,
+    fresh: bool,
+) -> ScriptJsInstall {
     let install = install_script_js(budget, load_stop(config), config.interrupt_scripts_at_budget);
-    SCRIPT_JS.with(|js| {
-        js.load.set(true);
-        if fresh {
-            js.load_stopped.set(false);
-        }
-    });
+    SCRIPT_JS.with(|js| js.load_view.set(view.0));
+    if fresh {
+        forget_load_stop(view);
+    }
     install
+}
+
+/// `view`'s load has had no forced end (a fresh load, or the view is gone).
+fn forget_load_stop(view: EngineViewId) {
+    LOAD_STOPPED.with(|stopped| stopped.borrow_mut().remove(&view.0));
+}
+
+/// An execution of the open load install was ended by force: its view's load
+/// has paid its one stop. Called for the watchdog's stop and for the loop or
+/// recursion limit (`inspector_glue::log_script`). No-op outside a load.
+pub(crate) fn note_load_forced_end() {
+    let view = SCRIPT_JS.with(|js| js.load_view.get());
+    if view != 0 {
+        LOAD_STOPPED.with(|stopped| stopped.borrow_mut().insert(view));
+    }
 }
 
 /// Units of JavaScript work run on the calling thread so far (wrapping; take the difference of two
@@ -3295,7 +3326,7 @@ impl Drop for ScriptJsInstall {
             js.stop_us.set(0);
             js.unit_ns.set(0);
             js.layout_units.set(0);
-            js.load.set(false);
+            js.load_view.set(0);
         });
     }
 }
@@ -3358,10 +3389,10 @@ fn with_script_js<R>(bindings: &DomBindings, body: impl FnOnce() -> R) -> (R, bo
     // pending async function under an immediate stop, which Boa reports as
     // "async function was interrupted". Deliveries that would land in a
     // turn this short are parked instead (`script_js_resume_would_be_stopped`).
-    let allowance = if allowance.is_zero() {
-        rustkit_js::control::STOP_GRACE
+    let (allowance, kind) = if allowance.is_zero() {
+        (rustkit_js::control::STOP_GRACE, "stop grace")
     } else {
-        allowance
+        (allowance, "script budget")
     };
     // With a stop of its own (a live turn, Pete 2026-11-21) the execution
     // runs to that, whatever is left of the allowance: the allowance only
@@ -3369,11 +3400,14 @@ fn with_script_js<R>(bindings: &DomBindings, body: impl FnOnce() -> R) -> (R, bo
     // A load pays the live stop once (#1612 R1): after one of its
     // executions was stopped, the rest (its later lifecycle steps) get the
     // grace, or a page with N spinning listeners would hold its load N stops.
-    let allowance = match SCRIPT_JS.with(|js| (js.stop_us.get(), js.load.get() && js.load_stopped.get())) {
-        (0, _) => allowance,
-        (_, true) => rustkit_js::control::STOP_GRACE,
-        (stop, false) => std::time::Duration::from_micros(stop),
+    let load_stopped = SCRIPT_JS.with(|js| js.load_view.get());
+    let load_stopped = load_stopped != 0 && LOAD_STOPPED.with(|stopped| stopped.borrow().contains(&load_stopped));
+    let (allowance, kind) = match (SCRIPT_JS.with(|js| js.stop_us.get()), load_stopped) {
+        (0, _) => (allowance, kind),
+        (_, true) => (rustkit_js::control::STOP_GRACE, "stop grace"),
+        (stop, false) => (std::time::Duration::from_micros(stop), "live stop"),
     };
+    SCRIPT_JS.with(|js| js.stop_kind.set(kind));
     if interrupt {
         bindings.set_execution_deadline(Some(std::time::Instant::now() + allowance));
         begin_script_turn(bindings, allowance);
@@ -3389,13 +3423,11 @@ fn with_script_js<R>(bindings: &DomBindings, body: impl FnOnce() -> R) -> (R, bo
         .saturating_sub(rustkit_js::outside_script_us().wrapping_sub(outside_before));
     if stopped {
         wgate::script_stopped();
+        note_load_forced_end();
     }
     SCRIPT_JS.with(|js| {
         if stopped {
             js.stopped.set(true);
-            if js.load.get() {
-                js.load_stopped.set(true);
-            }
             js.spent_us.set(js.limit_us.get());
             js.stopped_us.set(elapsed_us);
         } else {
@@ -4713,6 +4745,7 @@ impl Engine {
             .ok_or(EngineError::ViewNotFound(id))?;
         self.lctx.image_manager.forget_view(id.0);
         self.page_commits.remove(&id);
+        forget_load_stop(id);
         // The svg frames this view's transitions parsed (`svg_transient_keys`) leave the
         // shared cache with it: no later pass of this view would evict them.
         let mut svgs = self.lctx.svg_cache.borrow_mut();
@@ -7981,6 +8014,7 @@ impl Engine {
             let _tail_js = install_load_script_js(
                 &self.config,
                 std::time::Duration::from_millis(self.config.script_budget_ms),
+                id,
                 false,
             );
             charge_load_script_js_in_work(&self.config);
@@ -9850,7 +9884,7 @@ impl Engine {
         // One budget of JavaScript time for the phase. Each script,
         // callback and microtask drain arms the watchdog on its own; the
         // fetches between them do not.
-        let _js = install_load_script_js(&self.config, budget, true);
+        let _js = install_load_script_js(&self.config, budget, id, true);
         charge_load_script_js_in_work(&self.config);
         // Out of the view, except while a safe point lends the engine out
         // between two scripts (LAT15): then the view holds them again, so
@@ -12044,7 +12078,7 @@ impl Engine {
         bindings.set_max_job_iterations(microtask_job_cap(&self.config));
         bindings.set_armed_max_job_iterations(armed_microtask_job_cap(&self.config));
         let budget = std::time::Duration::from_millis(self.config.script_budget_ms);
-        let _js = install_load_script_js(&self.config, budget, true);
+        let _js = install_load_script_js(&self.config, budget, id, true);
         charge_load_script_js_in_work(&self.config);
 
         // Counted as `fetch_page_scripts` counts them, so `inline#n` names
