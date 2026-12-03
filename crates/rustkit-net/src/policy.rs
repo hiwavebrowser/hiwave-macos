@@ -16,7 +16,6 @@
 //! are out of scope.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -151,7 +150,8 @@ impl std::fmt::Display for Denial {
     }
 }
 
-/// Per-page caps (Pete's signed values).
+/// Per-page caps (Pete's signed values; the request budget is a refilling bucket since
+/// REQUEST-CAP, see `max_request_burst`).
 #[derive(Debug, Clone)]
 pub struct FetchLimits {
     pub max_redirects: usize,
@@ -300,7 +300,9 @@ pub struct FetchPolicy {
     page_origin: Origin,
     csp: Option<ContentSecurityPolicy>,
     limits: FetchLimits,
-    total: AtomicUsize,
+    /// REQUEST-CAP: the request budget, a token bucket (`max_request_burst`,
+    /// `request_refill_per_sec`): the tokens left, as of when.
+    budget: Mutex<(f64, Instant)>,
     cancel: tokio::sync::watch::Sender<bool>,
     page_slots: Arc<Semaphore>,
     origin_slots: Mutex<HashMap<String, Arc<Semaphore>>>,
@@ -504,7 +506,7 @@ impl FetchPolicy {
         Self {
             page_origin: Origin::from_url(&page_url),
             csp,
-            total: AtomicUsize::new(0),
+            budget: Mutex::new((limits.max_request_burst as f64, Instant::now())),
             cancel: tokio::sync::watch::channel(false).0,
             page_slots: Arc::new(Semaphore::new(limits.max_in_flight_per_page)),
             origin_slots: Mutex::new(HashMap::new()),
@@ -519,12 +521,30 @@ impl FetchPolicy {
     }
 
     /// The policy's clock: the request bucket refills by it.
-    #[allow(dead_code)]
     fn now(&self) -> Instant {
         #[cfg(test)]
         return Instant::now() + *self.skew.lock().unwrap();
         #[cfg(not(test))]
         Instant::now()
+    }
+
+    /// One request's token from the page's budget, if it has one: the bucket refills at
+    /// `request_refill_per_sec` up to `max_request_burst`. A runaway loop gets the burst at once and
+    /// then the refill rate; a page that asks now and then is never refused, however long it lives.
+    fn take_request_token(&self) -> bool {
+        let now = self.now();
+        let mut budget = self.budget.lock().unwrap();
+        let (tokens, at) = &mut *budget;
+        let rate = f64::from(self.limits.request_refill_per_sec);
+        let refill = now.saturating_duration_since(*at).as_secs_f64() * rate;
+        *tokens = (*tokens + refill).min(self.limits.max_request_burst as f64);
+        *at = now;
+        if *tokens >= 1.0 {
+            *tokens -= 1.0;
+            true
+        } else {
+            false
+        }
     }
 
     /// Moves this policy's clock `by` on (tests only).
@@ -613,7 +633,7 @@ impl FetchPolicy {
     }
 
     /// The part of a request whose outcome depends on the order requests
-    /// start in, done now, synchronously: the total budget, the shape check,
+    /// start in, done now, synchronously: the request budget, the shape check,
     /// the `queued` stamp, and a place in the origin's slot queue (T8, the
     /// slot ticket). A caller that runs the request on another thread calls
     /// this where the request starts, so per-origin slots go in start order
@@ -630,11 +650,10 @@ impl FetchPolicy {
     /// queues waiters FIFO from their first poll, and the task's first poll
     /// of the same future installs its own waker (or finds the permit
     /// already assigned). Dropping the [`Reservation`] (abort, navigation,
-    /// view close) leaves the queue or returns the permit; the budget count
+    /// view close) leaves the queue or returns the permit; the budget token
     /// is not refunded, as when a running request is dropped.
     pub fn reserve(&self, req: &ScriptRequest, wait: Option<&SlotWait>) -> Result<Reservation, Denial> {
-        if self.total.fetch_add(1, Ordering::SeqCst) >= self.limits.max_request_burst {
-            self.total.fetch_sub(1, Ordering::SeqCst);
+        if !self.take_request_token() {
             return Err(Denial::BudgetExhausted);
         }
         self.validate_shape(req)?;
@@ -1156,7 +1175,7 @@ impl FetchPolicy {
 mod tests {
     use super::*;
     use crate::{InterceptAction, InterceptHandler, LoaderConfig, RequestInterceptor};
-    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
