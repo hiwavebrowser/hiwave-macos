@@ -8,7 +8,7 @@ cannot be compared with develop's figures.
 
 ## What ran
 
-- **Machine:** aftermath (Mac Studio, Mac17,14, arm64, 18 cores, macOS 27.2.1; `host.py` records the Darwin version, 27.2.0). Every run and
+- **Machine:** the gate's Mac Studio (Mac17,14, arm64, 18 cores, macOS 27.2.1; `host.py` records the Darwin version, 27.2.0). Every run and
   both sides of every comparison ran on it: `hw_id` 11a3a82a15e45f2f, from `host.py`'s keyed hash.
 - **When:** 2026-12-02 23:43 to 2026-12-03 00:14 ET. The machine was shared with functional batch work,
   which is fine for counts.
