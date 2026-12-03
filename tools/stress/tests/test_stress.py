@@ -1129,3 +1129,190 @@ def test_the_server_takes_a_burst_of_parallel_connects_without_refusing():
         for s in socks:
             s.close()
         srv.server_close()
+
+
+# ── Chrome's own phase breakdown: a trace through the DevTools protocol (Census2x row 2) ────────────
+
+def ut(ph, name, ts, ident, pid=1, tid=10):
+    return {"cat": "blink.user_timing", "ph": ph, "name": name, "ts": ts, "pid": pid, "tid": tid,
+            "id2": {"local": ident}}
+
+
+def thread(pid, tid, name):
+    return {"ph": "M", "name": "thread_name", "pid": pid, "tid": tid, "args": {"name": name}}
+
+
+def x(name, ts, dur, pid=1, tid=10):
+    return {"ph": "X", "name": name, "ts": ts, "dur": dur, "pid": pid, "tid": tid, "cat": "devtools.timeline"}
+
+
+PHASE_TRACE = {"traceEvents": [
+    thread(1, 10, "CrRendererMain"), thread(1, 11, "Compositor"), thread(1, 12, "CompositorTileWorker1"),
+    thread(2, 20, "CrGpuMain"), thread(3, 30, "CrRendererMain"), thread(3, 31, "Compositor"),
+    # The page's phases: two style spans and a layout span; a measure of another name and a mark.
+    ut("b", "c2x:style", 1000, "0x1"), ut("e", "c2x:style", 3000, "0x1"),
+    ut("b", "c2x:layout", 3000, "0x2"), ut("e", "c2x:layout", 6000, "0x2"),
+    ut("b", "c2x:style", 10000, "0x3"), ut("e", "c2x:style", 11000, "0x3"),
+    ut("b", "someone-else", 0, "0x4"), ut("e", "someone-else", 20000, "0x4"),
+    {"cat": "blink.user_timing", "ph": "R", "name": "c2x:style:start", "ts": 1000, "pid": 1, "tid": 10},
+    # Renderer main: one task with a script call across both first spans; a style recalc and a forced
+    # layout (a B/E pair) inside the call.
+    x("RunTask", 500, 5000), x("FunctionCall", 900, 4000), x("UpdateLayoutTree", 1500, 1000),
+    {"ph": "B", "name": "Layout", "ts": 3500, "pid": 1, "tid": 10}, {"ph": "E", "ts": 4500, "pid": 1, "tid": 10},
+    x("RunTask", 10100, 600), x("ParseHTML", 10200, 300),
+    # Off the main thread: this renderer's compositor and raster worker, and the GPU process.
+    x("ThreadControllerImpl::RunTask", 2000, 2000, tid=11), x("RasterTask", 3200, 100, tid=12),
+    x("ThreadControllerImpl::RunTask", 2900, 200, pid=2, tid=20),
+    # Another renderer's main and compositor threads: not this page's.
+    x("UpdateLayoutTree", 1000, 5000, pid=3, tid=30), x("ThreadControllerImpl::RunTask", 1000, 5000, pid=3, tid=31),
+]}
+
+
+def test_chrome_main_thread_time_is_split_by_subsystem_inside_each_measured_phase():
+    import chrome_phases
+    tab = chrome_phases.table(PHASE_TRACE, prefix="c2x:")
+    assert [(s["phase"], s["wall_ms"]) for s in tab["spans"]] == [("style", 2.0), ("layout", 3.0), ("style", 1.0)]
+    style, layout, style2 = (s["ms"] for s in tab["spans"])
+    # Self time, clipped to the span: the script call's time before and after the recalc is script.
+    assert (style["script"], style["style"], style["other"], style["idle"]) == (1.0, 1.0, 0.0, 0.0), style
+    assert (layout["script"], layout["layout"], layout["other"], layout["idle"]) == (0.9, 1.0, 0.6, 0.5), layout
+    assert (style2["parse"], style2["other"], style2["idle"]) == (0.3, 0.3, 0.4), style2
+    # Off-main threads: this renderer's and the GPU process's; the other renderer's never.
+    assert (style["compositor"], style["gpu"], layout["compositor"], layout["raster"], layout["gpu"]) == (1.0, 0.1, 1.0, 0.1, 0.1)
+    assert style2["compositor"] == 0.0 and style["style"] == 1.0
+    ph = tab["phases"]["style"]
+    assert ph["n"] == 2 and ph["cold"] == style and ph["median"]["style"] == 0.5 and ph["median"]["parse"] == 0.15
+    assert set(tab["columns"]) >= {"parse", "style", "layout", "paint", "commit", "script", "gc", "idle"}
+    assert "UpdateLayoutTree" in tab["chrome_events"]["style"] and "Commit" in tab["chrome_events"]["commit"]
+    # Without a prefix every measure is a phase; a prefix nothing has is an error, not an empty table.
+    assert "someone-else" in chrome_phases.table(PHASE_TRACE)["phases"]
+    assert "error" in chrome_phases.table(PHASE_TRACE, prefix="nope:")
+
+
+def test_census2x_spans_take_their_run_from_the_runners_phase_posts_in_order():
+    import chrome_phases
+    tab = chrome_phases.table(PHASE_TRACE, prefix="c2x:")
+    progress = [
+        {"event": "c2x-phase", "phase": "parse", "state": "end", "status": "ok", "run": 0},   # load mode: no measure
+        {"event": "c2x-phase", "phase": "style", "state": "end", "status": "ok", "run": 0},
+        {"event": "c2x-phase", "phase": "layout", "state": "end", "status": "BREAK", "run": 0},
+        {"event": "c2x-phase", "phase": "style", "state": "end", "status": "SKIP", "run": 1},  # never measured
+        {"event": "c2x-phase", "phase": "style", "state": "start", "run": 2},
+        {"event": "c2x-phase", "phase": "style", "state": "end", "status": "ok", "run": 2},
+    ]
+    assert chrome_phases.attach_runs(tab, progress) == 3
+    assert [s["run"] for s in tab["spans"]] == [0, 0, 2] and tab["unmatched"] == 0
+    assert chrome_phases.attach_runs(tab, progress[:3]) == 2 and tab["unmatched"] == 1
+
+
+# A stand-in Chrome that speaks the protocol on fds 3 and 4: it loads the page, reports a score, and
+# hands back PHASE_TRACE through the trace stream (in two reads, one of them base64).
+FAKE_CDP_CHROME = r'''#!/usr/bin/env python3
+import base64, json, os, sys, urllib.request
+assert sys.argv[-1] == "about:blank" and "--remote-debugging-pipe" in sys.argv, sys.argv
+inp, out = os.fdopen(3, "rb", buffering=0), os.fdopen(4, "wb", buffering=0)
+TRACE = json.dumps(TRACE_JSON).encode()
+half = len(TRACE) // 2
+direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+reads, buf = 0, b""
+def say(m):
+    out.write(json.dumps(m).encode() + b"\0")
+while True:
+    chunk = inp.read(65536)
+    if not chunk:
+        break
+    buf += chunk
+    while b"\0" in buf:
+        raw, buf = buf.split(b"\0", 1)
+        m = json.loads(raw)
+        meth, p, mid = m["method"], m.get("params", {}), m["id"]
+        if meth == "Target.getTargets":
+            say({"id": mid, "result": {"targetInfos": [{"type": "browser", "targetId": "B"}, {"type": "page", "targetId": "T1"}]}})
+        elif meth == "Target.attachToTarget":
+            assert p == {"targetId": "T1", "flatten": True}, p
+            say({"id": mid, "result": {"sessionId": "S1"}})
+        elif meth == "Tracing.start":
+            assert "blink.user_timing" in p["traceConfig"]["includedCategories"] and p["transferMode"] == "ReturnAsStream"
+            say({"id": mid, "result": {}})
+        elif meth == "Page.navigate":
+            assert m.get("sessionId") == "S1"
+            say({"id": mid, "result": {"frameId": "F"}})
+            url = p["url"]; base = "/".join(url.split("/")[:3])
+            direct.open(url).read()
+            direct.open(urllib.request.Request(base + "/__stress/result", data=json.dumps({"score": 42.0, "metrics": {}}).encode(), method="POST")).read()
+        elif meth == "Tracing.end":
+            say({"id": mid, "result": {}})
+            say({"method": "Tracing.tracingComplete", "params": {"stream": "H1", "dataLossOccurred": False}})
+        elif meth == "IO.read":
+            reads += 1
+            if reads == 1:
+                say({"id": mid, "result": {"data": base64.b64encode(TRACE[:half]).decode(), "base64Encoded": True, "eof": False}})
+            else:
+                say({"id": mid, "result": {"data": TRACE[half:].decode(), "eof": True}})
+        elif meth == "IO.close":
+            say({"id": mid, "result": {}})
+        else:
+            say({"id": mid, "error": {"code": -32601, "message": "no such method: " + meth}})
+'''
+
+
+def fake_cdp_chrome(tmp_path):
+    exe = tmp_path / "fake-chrome.py"
+    exe.write_text(FAKE_CDP_CHROME.replace("TRACE_JSON", repr(PHASE_TRACE)))
+    exe.chmod(0o755)
+    return exe
+
+
+def test_the_protocol_pipe_reaches_the_browser_on_fds_3_and_4_and_reports_its_errors(tmp_path):
+    import cdp
+    exe = fake_cdp_chrome(tmp_path)
+    pipe = cdp.Pipe([str(exe), "--remote-debugging-pipe", "about:blank"], tmp_path / "log")
+    try:
+        assert [t["type"] for t in pipe.send("Target.getTargets")["targetInfos"]] == ["browser", "page"]
+        with pytest.raises(cdp.CDPError) as e:
+            pipe.send("Bogus.method")
+        assert "no such method: Bogus.method" in str(e.value)
+        # The trampoline exec'd the browser: the pid run.py stops is the browser's own.
+        ps = subprocess.run(["ps", "-o", "command=", "-p", str(pipe.proc.pid)], capture_output=True, text=True).stdout
+        assert str(exe) in ps, ps
+    finally:
+        pipe.stop()
+    assert not pipe.alive()
+
+
+def test_a_chrome_trace_run_scores_and_carries_the_phase_table_and_keeps_the_trace(monkeypatch, tmp_path):
+    suite = tmp_path / "suite"
+    suite.mkdir()
+    (suite / "index.html").write_text("<!doctype html><html><head></head><body></body></html>")
+    monkeypatch.setattr(run, "check_pin", lambda s: (suite, {"version": "t", "sha": "0" * 40}))
+    monkeypatch.setattr(run, "wait_for_load", lambda limit, wait: True)
+    out = tmp_path / "out"
+    monkeypatch.setattr(sys, "argv", ["run.py", "--suite", "speedometer", "--engine", "chrome", "--chrome-trace",
+                                      "--trace-prefix", "c2x:", "--binary", str(fake_cdp_chrome(tmp_path)),
+                                      "--label", "traced", "--out", str(out), "--timeout", "20"])
+    assert run.main() == 0
+    f = next(out.glob("*.json"))
+    rec = json.loads(f.read_text())
+    assert rec["status"] == "ok" and rec["score"] == 42.0, rec
+    ct = rec["chrome_trace"]
+    assert ct["data_loss"] is False and ct["bytes"] > 0 and ct["file"] == f.stem + ".work/chrome-trace.json", ct
+    assert ct["phases"]["layout"]["median"]["layout"] == 1.0 and ct["phases"]["style"]["n"] == 2
+    assert json.loads((out / ct["file"]).read_text()) == PHASE_TRACE
+
+
+def test_a_traced_run_is_chromes_only_and_never_a_score_in_the_report(monkeypatch, tmp_path):
+    for engine in ("hiwave", "hiwave-headless"):
+        monkeypatch.setattr(sys, "argv", ["run.py", "--suite", "speedometer", "--engine", engine, "--binary", "x",
+                                          "--chrome-trace"])
+        with pytest.raises(SystemExit) as e:
+            run.main()
+        assert "--chrome-trace is for --engine chrome" in str(e.value)
+    # Tracing costs Chrome time: a traced run's record is a profile, kept out of every median.
+    record(tmp_path, "speedometer", "base", 100.0, 0)
+    record(tmp_path, "speedometer", "cand", 100.0, 0)
+    traced = tmp_path / "speedometer_cand_9.json"
+    r = json.loads((tmp_path / "speedometer_cand_0.json").read_text())
+    r.update(score=1.0, chrome_trace={"schema": 1})
+    traced.write_text(json.dumps(r))
+    code, rows = compare(tmp_path)
+    assert code == 0 and rows["speedometer"]["cand"]["n"] == 1 and rows["speedometer"]["cand"]["median"] == 100.0, rows
