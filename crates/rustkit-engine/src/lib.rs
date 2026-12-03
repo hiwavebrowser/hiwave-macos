@@ -2293,7 +2293,10 @@ pub struct EngineConfig {
     /// is not one), with an error the script cannot catch. Off by default: the board is
     /// measured with scripts that run to their end, and a script cut at
     /// the budget is a different frame. The live app turns it on, where a
-    /// script that does not end is a window that does not answer.
+    /// script that does not end is a window that does not answer. With
+    /// [`Self::live_script_stop_ms`] set (the app) a started script is
+    /// stopped there instead, and the spent budget only keeps the next one
+    /// from starting.
     pub interrupt_scripts_at_budget: bool,
     /// How long the script of one live-loop turn may execute
     /// (`pump_live`: timer callbacks and response handlers), and how long
@@ -2319,6 +2322,10 @@ pub struct EngineConfig {
     /// still starts no further callback once its allowance is spent. Never
     /// below the allowance: a raised allowance raises the stop with it.
     /// `None` (the engine's default): the stop is the allowance, as before.
+    ///
+    /// A load's executions are stopped here too, never below
+    /// [`Self::script_budget_ms`], which then only decides whether the next
+    /// one starts (load budget fix B, Pete 2026-12-02).
     pub live_script_stop_ms: Option<u64>,
     /// Copy, cut and paste use the system clipboard (macOS `NSPasteboard`,
     /// CH2.E3) instead of an in-memory one. Off by default: tests and
@@ -3047,6 +3054,19 @@ fn live_stop_ms(config: &EngineConfig) -> u64 {
     config
         .live_script_stop_ms
         .map_or(config.live_turn_budget_ms, |stop| stop.max(config.live_turn_budget_ms))
+}
+
+/// Where one execution of a load's script is stopped (load budget fix B, Pete 2026-12-02): the
+/// live stop, never below the load budget. The load budget then only decides whether the next
+/// execution starts (`script_js_exhausted`), as a live turn's allowance does; a script, callback or
+/// microtask drain that has started runs to its end or to the stop. Develop stopped it at what was
+/// left of the budget, so an async function resumed with a millisecond left was stopped past its
+/// own `try`/`catch` and rejected for good ("async function was interrupted", #2358). `None`
+/// without `live_script_stop_ms` (the engine's default): the stop is what is left, as before.
+fn load_stop(config: &EngineConfig) -> Option<std::time::Duration> {
+    config
+        .live_script_stop_ms
+        .map(|stop| std::time::Duration::from_millis(stop.max(config.script_budget_ms)))
 }
 
 /// Starts the live stop ([`live_stop_ms`]) for the script about to run on
@@ -7918,7 +7938,7 @@ impl Engine {
         if tail_open {
             let _tail_js = install_script_js(
                 std::time::Duration::from_millis(self.config.script_budget_ms),
-                None,
+                load_stop(&self.config),
                 self.config.interrupt_scripts_at_budget,
             );
             charge_load_script_js_in_work(&self.config);
@@ -9788,7 +9808,7 @@ impl Engine {
         // One budget of JavaScript time for the phase. Each script,
         // callback and microtask drain arms the watchdog on its own; the
         // fetches between them do not.
-        let _js = install_script_js(budget, None, self.config.interrupt_scripts_at_budget);
+        let _js = install_script_js(budget, load_stop(&self.config), self.config.interrupt_scripts_at_budget);
         charge_load_script_js_in_work(&self.config);
         // Out of the view, except while a safe point lends the engine out
         // between two scripts (LAT15): then the view holds them again, so
@@ -11982,7 +12002,7 @@ impl Engine {
         bindings.set_max_job_iterations(microtask_job_cap(&self.config));
         bindings.set_armed_max_job_iterations(armed_microtask_job_cap(&self.config));
         let budget = std::time::Duration::from_millis(self.config.script_budget_ms);
-        let _js = install_script_js(budget, None, self.config.interrupt_scripts_at_budget);
+        let _js = install_script_js(budget, load_stop(&self.config), self.config.interrupt_scripts_at_budget);
         charge_load_script_js_in_work(&self.config);
 
         // Counted as `fetch_page_scripts` counts them, so `inline#n` names
