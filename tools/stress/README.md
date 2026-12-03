@@ -281,6 +281,12 @@ has no such pass. `run.py` starts the headless engine with
 `--timer-horizon-ms 0`, so every timer and frame waits for real time, and
 records it (`timer_horizon_ms`). `report.py` labels a headless record without
 the field `<label> (pre-fix clock)` and never compares it with a later one.
+A paired session (`--paired`, `--make-control`) keeps its labels as recorded,
+so a session taken before the fix still pairs within itself; arms from both
+sides of the fix are NOT ONE SESSION. A control says which clock its runs had
+(`clock`; the committed controls predate the field and count as `pre-fix`),
+and a session held to a control from the other clock gets a warning to remake
+it.
 The app keeps its horizon until the engine stops fast-forwarding live pages,
 so for now a headless run and the app differ in the seconds after `load`.
 

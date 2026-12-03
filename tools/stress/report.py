@@ -67,10 +67,11 @@ def load(dirs, partial, raised=False):
             if (r.get("live_turn_budget_ms") is not None) != raised:
                 continue
             # TOPLEVEL-CLOCK-REAL: a headless run whose record has no `timer_horizon_ms` ran with the engine's
-            # 5 s load horizon, and its top-level page clock jumped at the load. Its scores are reported
-            # apart, under the label marked PRE_FIX, and never compared with runs taken after the fix.
-            if r.get("engine") == "hiwave-headless" and "timer_horizon_ms" not in r:
-                r["label"] = "%s%s" % (r.get("label"), PRE_FIX)
+            # 5 s load horizon, and its top-level page clock jumped at the load. The summary and --compare
+            # report it apart, under its label marked PRE_FIX (`groups`), never against runs taken after the
+            # fix. A paired session keeps the label as recorded, so one taken before the fix still pairs
+            # within itself; `mixed` refuses arms from both sides of the fix.
+            r["_pre_fix"] = r.get("engine") == "hiwave-headless" and "timer_horizon_ms" not in r
             r["_file"] = f.name
             # The Mac's load rule: a run that started at a 1-minute load of
             # SCORE_LOAD or more keeps its record but not its score.
@@ -95,7 +96,8 @@ def below_target_fps(r):
 def groups(runs):
     out = {}
     for r in runs:
-        out.setdefault((r["suite"], r["engine"], r["label"]), []).append(r)
+        label = r["label"] + PRE_FIX if r["_pre_fix"] else r["label"]
+        out.setdefault((r["suite"], r["engine"], label), []).append(r)
     return out
 
 
@@ -215,8 +217,14 @@ def session_runs(args, a, b):
 
 def mixed(all_a, all_b):
     """Why these runs are not one session, or []: a (label, round) recorded twice (one would silently replace the
-    other), an arm run with more than one binary, or runs from more than one machine."""
+    other), an arm run with more than one binary, runs from more than one machine, or runs from both sides of
+    TOPLEVEL-CLOCK-REAL (a headless record without `timer_horizon_ms` beside one with it)."""
     out = []
+    eras = {r["_pre_fix"] for r in all_a + all_b}
+    if len(eras) > 1:
+        before = sorted(r["_file"] for r in all_a + all_b if r["_pre_fix"])
+        out.append("runs from before and after TOPLEVEL-CLOCK-REAL (%d without timer_horizon_ms: %s): their page "
+                   "clocks differ" % (len(before), ", ".join(before[:3]) + (", ..." if len(before) > 3 else "")))
     for arm in (all_a, all_b):
         seen = {}
         for r in arm:
@@ -292,6 +300,8 @@ def make_control(args):
                     "pairs": len(pairs), "dropped": dropped + left, "host_name": args.host_name,
                     "host": host, "binary_sha1": sorted({r.get("binary_sha1") or "(none recorded)" for r in ra + rb}),
                     "suite_sha": first.get("suite_sha"), "made_from": sorted({r.get("started", "")[:10] for r in ra + rb}),
+                    # TOPLEVEL-CLOCK-REAL: "pre-fix" when its runs had the engine's 5 s load horizon.
+                    "clock": "pre-fix" if any(r["_pre_fix"] for r in ra + rb) else "real",
                     "items": items})
     if problems:
         print("no control written:\n  " + "\n  ".join(problems), file=sys.stderr)
@@ -334,6 +344,15 @@ def paired_main(args):
             if refusal:
                 row["control_problem"] = refusal
                 ctl = None
+            else:
+                # A control without "clock" predates the field, so its runs predate TOPLEVEL-CLOCK-REAL too.
+                ctl_pre = ctl.get("clock", "pre-fix") == "pre-fix"
+                session_pre = any(r["_pre_fix"] for r in all_b + all_c)
+                if ctl_pre != session_pre:
+                    row["warnings"].append(
+                        "the control's runs are %s TOPLEVEL-CLOCK-REAL and this session's %s: its ranges are a "
+                        "noise estimate from the other clock; remake it with --make-control" % (
+                            "from before" if ctl_pre else "from after", "from before" if session_pre else "from after"))
         for name in [None] + items_of(pairs):
             d = paired_pct(pairs, name)
             if not d:
