@@ -213,13 +213,18 @@ JS_CRATES = re.compile(r"^(boa_[a-z_]+|regress)$")
 # Engine crates and, for rustkit_engine (which holds the cascade and orchestration), its modules.
 ENGINE_AREAS = [
     ("dom-bindings", _rx(r"^rustkit_(bindings|js|dom)::", r"^<rustkit_(bindings|js|dom)::")),
-    ("style", _rx(r"^<?rustkit_(css|cssparser)::", r"^<?selectors::", r"^<?cssparser::",
-                  r"^<?rustkit_engine::.*(cascade|selector|style|restyle|computed|matches|invalidat)")),
+    # rustkit_engine holds the cascade, selector matching and the layout-tree build: by name, layout's
+    # own words first (build_layout_from_parent_style is layout), case-insensitive.
+    ("layout", re.compile(r"^<?rustkit_engine::.*(build_layout|layout_memo|relayout|reflow|incremental_layout)",
+                          re.I)),
+    ("style", re.compile(r"^<?rustkit_(css|cssparser)::|^<?(selectors|cssparser)::|"
+                         r"^<?rustkit_engine::.*(cascade|selector|style|restyle|computed|matches|match_|invalidat|"
+                         r"specificity|css_var|declared|keys_may_match|registered_props|container_query)", re.I)),
     ("layout", _rx(r"^<?rustkit_(layout|text)::", r"^<?(taffy|swash|skrifa|harfrust|rustybuzz|ttf_parser|"
-                   r"read_fonts|font_kit|core_text)::", r"^<?rustkit_engine::.*(layout|relayout|reflow)")),
-    ("paint", _rx(r"^<?rustkit_(compositor|renderer|canvas|image|svg|codecs|webgl)::",
-                  r"^<?(wgpu|wgpu_core|wgpu_hal|naga|metal|tiny_skia|lyon|image|png|zune)",
-                  r"^<?rustkit_engine::.*(paint|display_list|render|present|composit|raster)")),
+                   r"read_fonts|font_kit|core_text)::", r"^<?rustkit_engine::.*(layout|text_)")),
+    ("paint", re.compile(r"^<?rustkit_(compositor|renderer|canvas|image|svg|codecs|webgl)::|"
+                         r"^<?(wgpu|wgpu_core|wgpu_hal|naga|metal|tiny_skia|lyon|image|png|zune)|"
+                         r"^<?rustkit_engine::.*(paint|display_list|render|present|composit|raster)", re.I)),
     ("html", _rx(r"^<?(rustkit_html|html5ever|markup5ever)::")),
     ("net", _rx(r"^<?rustkit_(net|http)::", r"^<?(hyper|reqwest|h2|rustls|tokio)::")),
     ("engine-other", _rx(r"^<?rustkit_", r"^<?hiwave", r"^<?parity_capture")),

@@ -187,6 +187,16 @@ class Areas(unittest.TestCase):
                                    "resolve_late_global_lexical", "boa_engine::vm::opcode::handle_get_name_global"),
                          "js:binding")
 
+    def test_rustkit_engine_frames_are_split_by_name_into_style_and_layout(self):
+        for frame, want in (("rustkit_engine::svg_computed::declared", "style"),
+                            ("rustkit_engine::SelectorMatcher::split_top_level_commas", "style"),
+                            ("rustkit_engine::Engine::keys_may_match_keyed", "style"),
+                            ("rustkit_engine::<impl rustkit_engine::layout_ctx::LayoutCtx>::compute_style_for_element", "style"),
+                            ("rustkit_engine::<impl rustkit_engine::layout_ctx::LayoutCtx>::"
+                             "build_layout_from_parent_style_and_path", "layout"),
+                            ("rustkit_engine::content_thread::run_turn", "engine-other")):
+            self.assertEqual(self.area(frame), want, frame)
+
     def test_a_stack_with_no_engine_frame_is_other(self):
         self.assertEqual(self.area("libsystem_kernel.dylib!__psynch_cvwait", "std::thread::park"), "other")
 
