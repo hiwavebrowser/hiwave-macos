@@ -2296,7 +2296,7 @@ pub struct EngineConfig {
     /// script that does not end is a window that does not answer. With
     /// [`Self::live_script_stop_ms`] set (the app) a started script is
     /// stopped there instead, and the spent budget only keeps the next one
-    /// from starting.
+    /// in that phase from starting (each load phase installs its budget).
     pub interrupt_scripts_at_budget: bool,
     /// How long the script of one live-loop turn may execute
     /// (`pump_live`: timer callbacks and response handlers), and how long
@@ -3063,6 +3063,10 @@ fn live_stop_ms(config: &EngineConfig) -> u64 {
 /// left of the budget, so an async function resumed with a millisecond left was stopped past its
 /// own `try`/`catch` and rejected for good ("async function was interrupted", #2358). `None`
 /// without `live_script_stop_ms` (the engine's default): the stop is what is left, as before.
+///
+/// The worst a load can then take in script is its budget plus one live stop: once an execution
+/// of the load is stopped, the load's later executions get `STOP_GRACE` (`ScriptJs::load_stopped`).
+/// In the app that is 15 s + 30 s, plus 50 ms for each lifecycle step after the stop.
 fn load_stop(config: &EngineConfig) -> Option<std::time::Duration> {
     config
         .live_script_stop_ms
@@ -3175,6 +3179,13 @@ struct ScriptJs {
     /// With `unit_ns`: units charged per element a forced layout lays out
     /// (`EngineConfig::script_budget_layout_units_per_element`).
     layout_units: std::cell::Cell<u64>,
+    /// The install is one of a load's (`install_load_script_js`), not a live turn's.
+    load: std::cell::Cell<bool>,
+    /// An execution of the load on this thread was stopped. Kept across the
+    /// load's installs (the page-script phase, then a yielding load's tail)
+    /// and cleared when the next load starts: the live stop is paid once
+    /// per load, and every later execution of it gets `STOP_GRACE`.
+    load_stopped: std::cell::Cell<bool>,
 }
 
 thread_local! {
@@ -3192,6 +3203,8 @@ thread_local! {
         wall_spent_us: std::cell::Cell::new(0),
         wall_limit_us: std::cell::Cell::new(0),
         layout_units: std::cell::Cell::new(0),
+        load: std::cell::Cell::new(false),
+        load_stopped: std::cell::Cell::new(false),
     }};
     /// Elements laid out by layouts script forced on this thread so far (wrapping; take the
     /// difference of two readings): what `ScriptJs::layout_units` charges.
@@ -3233,9 +3246,25 @@ fn install_script_js(limit: std::time::Duration, stop: Option<std::time::Duratio
         js.wall_spent_us.set(0);
         js.wall_limit_us.set(0);
         js.layout_units.set(0);
+        js.load.set(false);
     });
     script_net::clear_parked_deliveries();
     ScriptJsInstall
+}
+
+/// [`install_script_js`] for one of a load's phases: the load budget, each
+/// execution stopped at [`load_stop`]. `fresh` when the load starts here
+/// (its page scripts), not when it goes on (a yielding load's tail): a
+/// fresh load forgets that the previous one had an execution stopped.
+fn install_load_script_js(config: &EngineConfig, budget: std::time::Duration, fresh: bool) -> ScriptJsInstall {
+    let install = install_script_js(budget, load_stop(config), config.interrupt_scripts_at_budget);
+    SCRIPT_JS.with(|js| {
+        js.load.set(true);
+        if fresh {
+            js.load_stopped.set(false);
+        }
+    });
+    install
 }
 
 /// Units of JavaScript work run on the calling thread so far (wrapping; take the difference of two
@@ -3266,6 +3295,7 @@ impl Drop for ScriptJsInstall {
             js.stop_us.set(0);
             js.unit_ns.set(0);
             js.layout_units.set(0);
+            js.load.set(false);
         });
     }
 }
@@ -3336,9 +3366,13 @@ fn with_script_js<R>(bindings: &DomBindings, body: impl FnOnce() -> R) -> (R, bo
     // With a stop of its own (a live turn, Pete 2026-11-21) the execution
     // runs to that, whatever is left of the allowance: the allowance only
     // decides whether the next one starts (`script_js_exhausted`).
-    let allowance = match SCRIPT_JS.with(|js| js.stop_us.get()) {
-        0 => allowance,
-        stop => std::time::Duration::from_micros(stop),
+    // A load pays the live stop once (#1612 R1): after one of its
+    // executions was stopped, the rest (its later lifecycle steps) get the
+    // grace, or a page with N spinning listeners would hold its load N stops.
+    let allowance = match SCRIPT_JS.with(|js| (js.stop_us.get(), js.load.get() && js.load_stopped.get())) {
+        (0, _) => allowance,
+        (_, true) => rustkit_js::control::STOP_GRACE,
+        (stop, false) => std::time::Duration::from_micros(stop),
     };
     if interrupt {
         bindings.set_execution_deadline(Some(std::time::Instant::now() + allowance));
@@ -3359,6 +3393,9 @@ fn with_script_js<R>(bindings: &DomBindings, body: impl FnOnce() -> R) -> (R, bo
     SCRIPT_JS.with(|js| {
         if stopped {
             js.stopped.set(true);
+            if js.load.get() {
+                js.load_stopped.set(true);
+            }
             js.spent_us.set(js.limit_us.get());
             js.stopped_us.set(elapsed_us);
         } else {
@@ -3477,6 +3514,11 @@ pub(crate) fn script_budget_attribution() -> String {
 /// function. A turn that short is stopped by the watchdog before the
 /// function's body runs, which rejects it with "async function was
 /// interrupted". The answer waits for a later turn.
+///
+/// With a stop installed (a live turn, or a load with `live_script_stop_ms`)
+/// the delivery would run to that stop, so the park is more careful than it
+/// needs to be there. It is kept: a parked delivery only waits for the next
+/// turn, and dropping the park would change live turns as well (#1612 R1).
 fn script_js_resume_would_be_stopped() -> bool {
     SCRIPT_JS.with(|js| {
         let limit = js.limit_us.get();
@@ -7936,10 +7978,10 @@ impl Engine {
             .get(&id)
             .is_some_and(|view| view.load_tail.is_some());
         if tail_open {
-            let _tail_js = install_script_js(
+            let _tail_js = install_load_script_js(
+                &self.config,
                 std::time::Duration::from_millis(self.config.script_budget_ms),
-                load_stop(&self.config),
-                self.config.interrupt_scripts_at_budget,
+                false,
             );
             charge_load_script_js_in_work(&self.config);
             self.advance_load_tail(id).await;
@@ -9808,7 +9850,7 @@ impl Engine {
         // One budget of JavaScript time for the phase. Each script,
         // callback and microtask drain arms the watchdog on its own; the
         // fetches between them do not.
-        let _js = install_script_js(budget, load_stop(&self.config), self.config.interrupt_scripts_at_budget);
+        let _js = install_load_script_js(&self.config, budget, true);
         charge_load_script_js_in_work(&self.config);
         // Out of the view, except while a safe point lends the engine out
         // between two scripts (LAT15): then the view holds them again, so
@@ -12002,7 +12044,7 @@ impl Engine {
         bindings.set_max_job_iterations(microtask_job_cap(&self.config));
         bindings.set_armed_max_job_iterations(armed_microtask_job_cap(&self.config));
         let budget = std::time::Duration::from_millis(self.config.script_budget_ms);
-        let _js = install_script_js(budget, load_stop(&self.config), self.config.interrupt_scripts_at_budget);
+        let _js = install_load_script_js(&self.config, budget, true);
         charge_load_script_js_in_work(&self.config);
 
         // Counted as `fetch_page_scripts` counts them, so `inline#n` names
