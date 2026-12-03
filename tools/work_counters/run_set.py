@@ -10,7 +10,7 @@ Runs every input of the set (README.md) once, one process per input, with RUSTKI
 
 Each input records its counters and its process's peak resident set (`peak_rss_bytes`, from the
 kernel's rusage for that process: os.wait4), and the set records the machine (host.py: tools/stress's
-`hw_id`). Counts and sizes only, never page content.
+`hw_id`, computed read-only; nothing is written outside --out). Counts and sizes only, never page content.
 
   python3 tools/work_counters/run_set.py --capture <parity-capture> --jsbench <jsbench> \\
       --suites <JetStream 2.2 checkout> --label base --out base.json [--only campaign,jsbench,frame-churn]

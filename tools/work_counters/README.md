@@ -50,7 +50,9 @@ Measured: `docs/diagnostics/2026-12-03/p4_sensitivity_variants.txt`.
 
 `run_set.py` runs every input once (one process each) and writes one JSON: each input's counters,
 its process's peak resident set (`peak_rss_bytes`, from the kernel's rusage for that process),
-and the machine (`host.py`: tools/stress's `hw_id`, #1623). `compare.py` compares a base and a
+and the machine (`host.py`: the same `hw_id` as tools/stress records (#1623), computed
+read-only; it never makes the salt, so the gate writes nothing to the home directory).
+A same-machine OS or core-count change is a warning. `compare.py` compares a base and a
 candidate set from the same machine and refuses sets from two machines or without a hw_id
 (exit 2). It prints each counter that moved and flags:
 

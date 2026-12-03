@@ -13,7 +13,9 @@ counter, base, candidate and the change, then the flags:
     boxes_laid_out, display_lists, display_items                beyond 1%
   (`load_<counter>`, jsbench's load counters, takes its counter's rule; gc_collections and
   gc_survivor_bytes are reported, not flagged: they follow the threshold policy)
-  missing      an input, or a counter, in one set only, or an input that did not run
+  missing      an input, a counter or the peak RSS in one set only (or null on one side), or an
+               input that did not run
+  (and a warning when the same machine reports another OS or core count)
   rss          peak resident set 25% AND 64 MB above the base (report-only; RSS is not exact)
 
 A counter that was 0 and grew is beyond any percentage. Report only: the exit code is 0 with
@@ -71,6 +73,13 @@ def check_hosts(base, cand):
                       "same machine" % tuple(ids))
 
 
+def host_warnings(base, cand):
+    """The same machine (hw_id) with another OS or CPU count: compared, with a warning."""
+    bh, ch = base.get("host") or {}, cand.get("host") or {}
+    return ["the machine's %s changed between the sets (%s -> %s)" % (k, bh.get(k), ch.get(k))
+            for k in ("os", "cpus") if bh.get(k) != ch.get(k)]
+
+
 def compare(base, cand):
     """Rows (every input and counter) and flags. Does not check the machine (check_hosts does)."""
     rows, flags = [], []
@@ -87,9 +96,13 @@ def compare(base, cand):
             continue
         bc, cc = b.get("counters") or {}, c.get("counters") or {}
         for k in sorted(set(bc) | set(cc)):
-            if k not in bc or k not in cc:
+            # Absent and null are the same: no figure. On both sides, nothing to compare.
+            bv, cv = bc.get(k), cc.get(k)
+            if bv is None and cv is None:
+                continue
+            if bv is None or cv is None:
                 flags.append({"input": name, "counter": k, "kind": "missing",
-                              "detail": "only in the %s" % ("base" if k not in cc else "candidate")})
+                              "detail": "only in the %s" % ("base" if cv is None else "candidate")})
                 continue
             row = {"input": name, "counter": k, "base": bc[k], "cand": cc[k], "pct": pct(bc[k], cc[k])}
             rows.append(row)
@@ -97,12 +110,15 @@ def compare(base, cand):
             if rule and beyond(bc[k], cc[k], *rule):
                 flags.append(dict(row, kind="regression" if cc[k] > bc[k] else "improvement"))
         br, cr = b.get("peak_rss_bytes"), c.get("peak_rss_bytes")
-        if br and cr:
+        if (br is None) != (cr is None):
+            flags.append({"input": name, "counter": "peak_rss_bytes", "kind": "missing",
+                          "detail": "only in the %s" % ("base" if cr is None else "candidate")})
+        elif br and cr:
             row = {"input": name, "counter": "peak_rss_bytes", "base": br, "cand": cr, "pct": pct(br, cr)}
             rows.append(row)
             if cr - br > RSS_FLOOR and pct(br, cr) > RSS_PERCENT:
                 flags.append(dict(row, kind="rss"))
-    return {"rows": rows, "flags": flags}
+    return {"rows": rows, "flags": flags, "warnings": host_warnings(base, cand)}
 
 
 def fmt_pct(p):
@@ -124,6 +140,8 @@ def render(report, base, cand, all_rows=False):
         for r in shown:
             out.append("%-44s %-26s %16d %16d %10s" % (r["input"], r["counter"], r["base"], r["cand"],
                                                       fmt_pct(r["pct"])))
+    for w in report.get("warnings", []):
+        out.append("warning: " + w)
     flags = report["flags"]
     out.append("flags: %d" % len(flags) + ("" if flags else " (none)"))
     for f in flags:

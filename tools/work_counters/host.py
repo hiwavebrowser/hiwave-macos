@@ -1,15 +1,17 @@
-"""The machine a counter set ran on: tools/stress's host record and its `hw_id` (#1623).
+"""The machine a counter set ran on, and its `hw_id`, as tools/stress records it (#1623).
 
-`hw_id` is HMAC-sha256 of the platform id keyed with a salt kept only on this machine
-(~/.config/hiwave/hwid-salt), so the same machine keeps its id and the id cannot be linked to the
-platform id. tools/stress/run.py `host_info()` is the one implementation; this module calls it.
-Until #1623 lands it is not on this branch, so `host_info()` here falls back to the same
-computation, read-only: it reads an existing salt (mode 600, 64 hex digits) and never makes one.
-Without a salt the set records no hw_id, and compare.py refuses it.
+`hw_id` is HMAC-sha256 of the platform id (macOS IOPlatformUUID, Linux machine-id) keyed with a
+salt kept only on this machine (~/.config/hiwave/hwid-salt), cut to 16 hex digits: the same
+machine keeps its id, and the id cannot be linked to the platform id. This is the same
+computation as tools/stress/run.py `host_info()`, so a counter set and a stress record from one
+machine carry the same id (checked on the MacBook), but it is READ-ONLY, permanently: it reads an
+existing salt (mode 600, 64 hex digits) and never makes one. run.py makes the salt when it is
+missing, so the counter gate does not call it; the gate never writes to the home directory.
+Without a salt (run tools/stress once on the machine) a set records no hw_id, and compare.py
+refuses it. Keep the HMAC in step with run.py's.
 """
 import hashlib
 import hmac
-import importlib.util
 import os
 import pathlib
 import platform
@@ -17,20 +19,8 @@ import re
 import subprocess
 import sys
 
-ROOT = pathlib.Path(__file__).resolve().parents[2]
-STRESS_RUN = ROOT / "tools" / "stress" / "run.py"
 SALT_FILE = pathlib.Path.home() / ".config" / "hiwave" / "hwid-salt"
 SALT_SHOWN = "~/.config/hiwave/hwid-salt"
-
-
-def _stress_host_info():
-    try:
-        spec = importlib.util.spec_from_file_location("stress_run", STRESS_RUN)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-    except (OSError, ImportError, SyntaxError):
-        return None
-    return getattr(mod, "host_info", None)
 
 
 def _raw_hardware_id():
@@ -48,7 +38,7 @@ def _raw_hardware_id():
     return None
 
 
-def _fallback_host_info():
+def _read_only_host_info():
     u = platform.uname()
     out = {"cpus": os.cpu_count(), "machine": u.machine, "os": u.release, "hw_id": None}
     raw = _raw_hardware_id()
@@ -69,11 +59,6 @@ def _fallback_host_info():
 
 
 def host_info():
-    stress = _stress_host_info()
-    out = stress() if stress else None
-    if out is not None and "hw_id" in out:   # #1623's host_info; the one before it records no hw_id
-        out["hw_id_source"] = "tools/stress/run.py"
-        return out
-    out = _fallback_host_info()
-    out["hw_id_source"] = "tools/work_counters/host.py (read-only, until #1623 lands)"
+    out = _read_only_host_info()
+    out["hw_id_source"] = "tools/work_counters/host.py (read-only)"
     return out
