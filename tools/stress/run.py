@@ -37,7 +37,9 @@ start.
 """
 import argparse
 import datetime
+import errno
 import hashlib
+import hmac
 import json
 import os
 import pathlib
@@ -443,9 +445,96 @@ def finite_load(load):
     return [round(x, 2) if x != float("inf") else None for x in load]
 
 
+def raw_hardware_id():
+    """This machine's hardware identity (macOS IOPlatformUUID, Linux machine-id, Windows MachineGuid), or None."""
+    try:
+        if sys.platform == "darwin":
+            out = subprocess.run(["ioreg", "-rd1", "-c", "IOPlatformExpertDevice"], capture_output=True, text=True,
+                                 timeout=10).stdout
+            m = re.search(r'"IOPlatformUUID" = "([^"]+)"', out)
+            return m.group(1) if m else None
+        if WINDOWS:
+            out = subprocess.run(["reg", "query", r"HKLM\SOFTWARE\Microsoft\Cryptography", "/v", "MachineGuid"],
+                                 capture_output=True, text=True, timeout=10).stdout
+            m = re.search(r"MachineGuid\s+REG_SZ\s+(\S+)", out)
+            return m.group(1) if m else None
+        for f in ("/etc/machine-id", "/var/lib/dbus/machine-id"):
+            if os.path.exists(f):
+                return pathlib.Path(f).read_text().strip() or None
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return None
+
+
+HWID_SALT_FILE = pathlib.Path.home() / ".config" / "hiwave" / "hwid-salt"
+
+
+SALT_RE = re.compile(r"[0-9a-f]{64}")
+
+
+SALT_SHOWN = "~/.config/hiwave/hwid-salt"   # how records name the salt file: never the expanded home path
+
+
+class SaltProblem(Exception):
+    """A salt that is not used; str() is a reason code and fixed words, safe to record."""
+    pass
+
+
+def hwid_salt():
+    """A random salt made once per machine and kept only on it (mode 600, outside any repository). It is written to
+    a temp file and linked into place, so the salt file is either absent or complete; a salt that is not 64 hex
+    digits, or (off Windows) a file others can read, is refused (SaltProblem), never used."""
+    def read():
+        if not WINDOWS:
+            mode = HWID_SALT_FILE.stat().st_mode & 0o777
+            if mode != 0o600:
+                raise SaltProblem("salt-mode: %s has mode %o, not 600: not used (chmod 600 it, or delete it to make a "
+                                  "new one)" % (SALT_SHOWN, mode))
+        salt = HWID_SALT_FILE.read_text().strip()
+        if not SALT_RE.fullmatch(salt):
+            raise SaltProblem("salt-content: %s does not hold 64 hex digits: not used (delete it to make a new one)"
+                              % SALT_SHOWN)
+        return salt
+
+    if HWID_SALT_FILE.exists():
+        return read()
+    HWID_SALT_FILE.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".hwid-salt.", dir=str(HWID_SALT_FILE.parent))   # mkstemp: mode 600
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(os.urandom(32).hex() + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            os.link(tmp, str(HWID_SALT_FILE))   # atomic, and fails if another run linked its salt first
+        except FileExistsError:
+            pass
+    finally:
+        os.unlink(tmp)
+    return read()
+
+
 def host_info():
+    """The machine a run ran on. `hw_id` tells machines of one model apart (report.py --paired holds a control to it).
+    It is HMAC-sha256 of the platform id keyed with this machine's private salt (hwid_salt), cut to 16 hex: the same
+    machine keeps its id, and the id cannot be linked to the platform id by anyone without the salt."""
     u = platform.uname()
-    return {"cpus": os.cpu_count(), "machine": u.machine, "os": (u.system + " " + u.version) if WINDOWS else u.release}
+    raw = raw_hardware_id()
+    out = {"cpus": os.cpu_count(), "machine": u.machine, "os": (u.system + " " + u.version) if WINDOWS else u.release,
+           "hw_id": None}
+    if raw:
+        try:
+            out["hw_id"] = hmac.new(bytes.fromhex(hwid_salt()), raw.encode(), hashlib.sha256).hexdigest()[:16]
+        except SaltProblem as e:
+            # The run goes on without an id (report.py matches it on the model only, with a warning).
+            out["hw_id_problem"] = str(e)
+        except OSError as e:
+            # errno name only: an OSError's text carries the expanded path
+            out["hw_id_problem"] = "salt-io: %s could not be read or made (%s)" % (
+                SALT_SHOWN, errno.errorcode.get(e.errno, "error") if e.errno else type(e).__name__)
+        if out.get("hw_id_problem"):
+            print("hw_id: %s" % out["hw_id_problem"], file=sys.stderr)
+    return out
 
 
 def sandboxed(binary, work):
@@ -1183,6 +1272,8 @@ def main():
     ap.add_argument("--until-exit", action="store_true",
                     help="hiwave-headless: never stop the engine early, so its event log (requests, script errors) is written")
     ap.add_argument("--keep", action="store_true", help="keep the work directory (profile, logs)")
+    ap.add_argument("--round", type=int, help="the round of a paired session (tools/stress/paired.py): report.py "
+                                               "--paired pairs the base and candidate runs of the same round")
     args = ap.parse_args()
 
     if args.complexity is not None and not (args.suite == "motionmark" and args.only):
@@ -1376,6 +1467,7 @@ def main():
         "binary": str(binary),
         "binary_sha1": bin_sha,
         "label": label,
+        "round": args.round,
         "url": url.replace(base, "http://127.0.0.1:<port>"),
         "complexity": args.complexity,
         "skipped": args.skip,
