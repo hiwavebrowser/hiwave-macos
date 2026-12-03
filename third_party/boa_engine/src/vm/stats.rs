@@ -63,6 +63,32 @@ pub fn ic_list_lookups() -> u64 {
     IC_LIST_LOOKUPS.load(Ordering::Relaxed)
 }
 
+/// HIWAVE PATCH (name-resolution): lookups of a global name in the realm's late-lexical table (a
+/// hash of the name), and environments found by index on the environment chain (a walk from its
+/// tip) for a name, counted while the counters are on (RUSTKIT_VM_STATS=1). Tests.
+static LATE_LEXICAL_LOOKUPS: AtomicU64 = AtomicU64::new(0);
+static NAME_ENV_LOOKUPS: AtomicU64 = AtomicU64::new(0);
+
+#[inline]
+pub(crate) fn count_late_lexical_lookup() {
+    if enabled() {
+        LATE_LEXICAL_LOOKUPS.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+#[inline]
+pub(crate) fn count_name_env_lookup() {
+    if enabled() {
+        NAME_ENV_LOOKUPS.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Late-lexical lookups and name environment lookups so far in this process (counters on). Tests.
+#[must_use]
+pub fn name_lookups() -> (u64, u64) {
+    (LATE_LEXICAL_LOOKUPS.load(Ordering::Relaxed), NAME_ENV_LOOKUPS.load(Ordering::Relaxed))
+}
+
 // HIWAVE PATCH (work count): units of JavaScript work this thread has run, one per function call
 // (ordinary and native) and one per loop back-edge, the two places `check_interrupt` runs. Always
 // counted: one thread-local increment next to the interrupt check. The same script on the same

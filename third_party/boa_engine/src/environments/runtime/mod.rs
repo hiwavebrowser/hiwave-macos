@@ -762,6 +762,8 @@ impl Context {
     ///
     /// Panics if the `index` is out of range.
     pub(crate) fn environment_expect(&self, index: u32) -> &Environment {
+        // HIWAVE PATCH (name-resolution): counted for the vm-stats name lookups.
+        crate::vm::stats::count_name_env_lookup();
         self.vm
             .frame()
             .environments

@@ -248,6 +248,20 @@ pub fn code_block_flag_clashes() -> (Vec<&'static str>, usize) {
     boa_engine::vm::code_block_flag_clashes()
 }
 
+/// HIWAVE PATCH (name-resolution): global names looked up in the realm's late-lexical table, and
+/// environments found by index on the environment chain for a name, so far in this process, with
+/// `RUSTKIT_VM_STATS=1`. Tests.
+#[cfg(feature = "boa")]
+pub fn vm_stats_name_lookups() -> (u64, u64) {
+    boa_engine::vm_stats::name_lookups()
+}
+
+/// Without the Boa engine there are no names.
+#[cfg(not(feature = "boa"))]
+pub fn vm_stats_name_lookups() -> (u64, u64) {
+    (0, 0)
+}
+
 /// HIWAVE PATCH (ic-mono): inline-cache lookups that walked an entry list so far in this process,
 /// counted with `RUSTKIT_VM_STATS=1` (a monomorphic hit does not walk it). Tests.
 #[cfg(feature = "boa")]

@@ -89,6 +89,7 @@ impl Realm {
         if count == 0 {
             return None;
         }
+        crate::vm::stats::count_late_lexical_lookup();
         let mut cache = self.inner.late_lexicals.borrow_mut();
         if cache.0 != count {
             cache.0 = count;
