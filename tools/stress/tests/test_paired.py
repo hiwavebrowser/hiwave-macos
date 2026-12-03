@@ -216,3 +216,51 @@ def test_the_raw_platform_id_never_appears_in_a_record(monkeypatch, tmp_path):
     text = json.dumps({"host": run.host_info()})
     for form in (RAW, RAW.lower(), RAW.replace("-", ""), RAW.replace("-", "").lower()):
         assert form not in text
+
+
+def test_the_salt_made_on_first_use_is_complete_even_when_runs_race(monkeypatch, tmp_path):
+    import threading
+    import run
+    salt = tmp_path / "race" / "hwid-salt"
+    monkeypatch.setattr(run, "HWID_SALT_FILE", salt)
+    got, threads = [], []
+    for _ in range(12):
+        t = threading.Thread(target=lambda: got.append(run.hwid_salt()))
+        threads.append(t)
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(set(got)) == 1 and len(got[0]) == 64 and int(got[0], 16) >= 0
+    assert sorted(p.name for p in salt.parent.iterdir()) == ["hwid-salt"]   # no temp file left behind
+
+
+def test_an_empty_or_partial_salt_is_never_used(monkeypatch, tmp_path):
+    import os
+    import run
+    salt = tmp_path / "hwid-salt"
+    monkeypatch.setattr(run, "HWID_SALT_FILE", salt)
+    monkeypatch.setattr(run, "raw_hardware_id", lambda: RAW)
+    for content in ("", "abc123\n"):
+        salt.write_text(content)
+        os.chmod(salt, 0o600)
+        h = run.host_info()
+        assert h["hw_id"] is None and "salt" in h["hw_id_problem"]
+
+
+def test_a_salt_file_others_can_read_is_not_used(monkeypatch, tmp_path):
+    import os
+    import run
+    salt = tmp_path / "hwid-salt"
+    monkeypatch.setattr(run, "HWID_SALT_FILE", salt)
+    monkeypatch.setattr(run, "raw_hardware_id", lambda: RAW)
+    run.host_info()
+    os.chmod(salt, 0o644)
+    h = run.host_info()
+    assert h["hw_id"] is None and "600" in h["hw_id_problem"]
+
+
+def test_a_record_without_a_binary_sha1_is_named_not_a_crash(tmp_path):
+    d = batch_of(tmp_path)
+    rec(d, "cand", 3, 1.5, {"Vue": 236.0}, binary=None)
+    rc, so, se = run_report("--paired", "base", "cand", d)
+    assert rc == 1 and "binaries" in so and "Traceback" not in se
