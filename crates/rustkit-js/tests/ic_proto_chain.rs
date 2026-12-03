@@ -58,3 +58,27 @@ fn a_deep_read_through_a_proxy_or_a_dictionary_object_stays_right() {
     );
     assert_eq!(got, "5,2,3");
 }
+
+/// A getter two or more levels up that changes the receiver while it runs (the independent R1 on
+/// #1615): a memoising getter defines an own property on `this`, so the second read must answer
+/// that property without running the getter again; a getter that re-links `this`'s chain must be
+/// read through the new chain next time. The deep entry is captured after the getter has run, so
+/// the capture must check what it records against the lookup.
+#[test]
+fn a_getter_that_changes_the_receiver_is_not_cached_past_its_change() {
+    let mut rt = JsRuntime::new().unwrap();
+    let got = s(
+        &mut rt,
+        "var runs = 0;\
+         class Base { get cfg() { runs++; var v = { n: runs }; Object.defineProperty(this, 'cfg', { value: v }); return v } }\
+         class Mid extends Base {} class Leaf extends Mid {}\
+         var read = function (o) { return o.cfg };\
+         var o = new Leaf(); var a = read(o); var b; var err = 'none';\
+         try { b = read(o) } catch (e) { err = e.constructor.name }\
+         var X = { val: 'x' };\
+         class P { get val() { Object.setPrototypeOf(this, X); return 'p' } } class Q extends P {} class R extends Q {}\
+         var rv = function (o) { return o.val }; var r = new R(); var r1 = rv(r); var r2 = rv(r);\
+         [runs, a === b, err, r1, r2].join(',')",
+    );
+    assert_eq!(got, "1,true,none,p,x");
+}
