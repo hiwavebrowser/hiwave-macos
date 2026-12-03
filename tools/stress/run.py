@@ -1540,7 +1540,7 @@ def main():
         if status in ("hung", "exited", "ok") and census.complete:
             status = "ok"  # the last run hung or crashed, and that page says so
         meta = {"engine": args.engine, "label": args.label or bin_sha[:8], "build": browser_build(args.engine, binary, bin_sha),
-                "page_set": pin["sha"], "mode": args.c2x_mode,
+                "page_set": pin["sha"], "page_set_tree": pin.get("tree"), "mode": args.c2x_mode,
                 "machine": os.environ.get("STRESS_MACHINE") or "%s, %d cpus" % (platform.machine(), os.cpu_count() or 0),
                 "started": datetime.datetime.fromtimestamp(started).astimezone().isoformat(timespec="seconds")}
         c2_summary, c2_detail = c2x.build_result(args.c2x_files, args.c2x_iterations, record.progress, census.lost,

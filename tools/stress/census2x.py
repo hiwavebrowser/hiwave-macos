@@ -63,6 +63,20 @@ def generate(out, targets=None):
     return json.loads((pathlib.Path(out) / "manifest.json").read_text())
 
 
+def page_src_tree():
+    """The git tree of the page source (generator, runtime, targets.json) in this checkout, with
+    "+dirty" when it has uncommitted changes; None outside a git checkout. With the page-set sha it
+    tells a score change from changed pages apart from an engine move (the sha says the pages
+    differ, the tree says which source made them)."""
+    def git(*a):
+        r = subprocess.run(["git", "-C", str(PAGES_SRC)] + list(a), capture_output=True, text=True)
+        return r.stdout.strip() if r.returncode == 0 else None
+    tree = git("rev-parse", "HEAD:./")
+    if not tree:
+        return None
+    return tree + ("+dirty" if git("status", "--porcelain", "--", ".") else "")
+
+
 def pages_root(suites_dir):
     """The generated page set for this checkout's generator, made once per page-set sha:
     (root, pin) where pin is what run.py records as the suite's version and sha."""
@@ -86,7 +100,7 @@ def pages_root(suites_dir):
         if tmp is not None:
             shutil.rmtree(tmp, ignore_errors=True)
     return root, {"version": "census2x generated (targets seed %s)" % manifest["seed"], "sha": manifest["page_set"],
-                  "manifest": manifest}
+                  "tree": page_src_tree(), "manifest": manifest}
 
 
 def plan(manifest, mode, only=None):
@@ -522,6 +536,7 @@ def build_result(files, iterations, progress, lost, meta, chrome_ref=None, chrom
         "label": meta["label"],
         "build": meta["build"],
         "page_set": meta["page_set"],
+        "page_set_tree": meta.get("page_set_tree"),
         "mode": meta["mode"],
         "hooks": meta["mode"] == "counters",
         "machine": meta["machine"],
@@ -535,6 +550,7 @@ def build_result(files, iterations, progress, lost, meta, chrome_ref=None, chrom
 def verdict_line(summary):
     sc = summary["score"]
     head = "census2x %s %s: score %s" % (summary["engine"], summary["label"], "%.1f" % sc if sc is not None else "n/a")
+    head += " · pages %s (tree %s)" % (summary["page_set"][:12], (summary.get("page_set_tree") or "none")[:12])
     ok = sum(1 for v in summary["status"].values() if v == "ok")
     return "%s · %d/%d pages ok%s" % (head, ok, len(summary["status"]),
                                        " · broken: " + ", ".join("%s (%s)" % (b, summary["status"][b]) for b in summary["broken"])

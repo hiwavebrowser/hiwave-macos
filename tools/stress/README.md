@@ -304,6 +304,10 @@ The design is `docs/design/CENSUS2X_BENCH.md`. The pages are generated, not pinn
 `$STRESS_SUITES/census2x/<page-set sha>/`, and the page-set sha stands in for the pin. The pages
 time themselves (`bench.js`, performance.now(), phase by phase) and post each run's record to this
 server as progress (`c2x-run`); `census2x.py` turns the records into the result.
+The result carries the page set's sha (`page_set`) and the git tree of `tests/stress/census2x` it
+came from (`page_set_tree`, `+dirty` for uncommitted changes), and the verdict line prints both
+(`pages <sha> (tree <tree>)`). When they differ between two results the pages changed, so a score
+move between them is not an engine move.
 
 ```bash
 python3 tools/stress/run.py --suite census2x --engine chrome --binary "<CfT 148>" --quick

@@ -12,6 +12,8 @@ What it holds:
 - The result's flat summary block: its contract keys, the score (100 x geomean of Chrome / ours over
   the 2x pages ok in both), broken pages left out and listed, NOISY and SUPERLINEAR flags, HANG from
   a lost run, and --chrome-ref refusing another page set.
+- The verdict line names the page set (sha and source tree), so a score that moved because the
+  pages changed is not read as an engine move.
 
 Run as `python3 scripts/tests/test_census2x.py`. CI's script-guards job runs every
 scripts/tests/test_*.py (it sets up node, which the generator needs).
@@ -172,7 +174,8 @@ def progress(runs, span_ms=10.0, leg=0.5):
     return out
 
 
-META = {"engine": "hiwave-headless", "label": "t", "build": "b" * 40, "page_set": "p" * 64, "mode": "quick",
+META = {"engine": "hiwave-headless", "label": "t", "build": "b" * 40, "page_set": "p" * 64, "page_set_tree": "e" * 40,
+        "mode": "quick",
         "machine": "arm64, 1 cpus", "started": "2026-12-03T00:00:00+00:00"}
 
 
@@ -191,7 +194,7 @@ class Summary(unittest.TestCase):
         ref = {"engine": "chrome", "totals": {"svg-inline-load-2x": 25.0, "elements-load-2x": 400.0}, "status": {}}
         s, d = self.build(runs, ref=ref)
         for key in ("score", "score_basis", "totals", "cold", "status", "broken", "flags", "engine", "label", "build",
-                    "page_set", "mode", "machine", "started"):
+                    "page_set", "page_set_tree", "mode", "machine", "started"):
             self.assertIn(key, s)
         self.assertEqual(s["totals"]["svg-inline-load-2x"], 100)   # median of iterations 2..3
         self.assertEqual(s["cold"]["svg-inline-load-2x"], 200)
@@ -200,6 +203,21 @@ class Summary(unittest.TestCase):
         self.assertEqual(s["broken"], [])
         # 2x / 1x = 100 / 41 > 2.2
         self.assertTrue(any(f.startswith("SUPERLINEAR") for f in s["flags"]["svg-inline-load-2x"]))
+
+    def test_the_verdict_line_names_the_page_set(self):
+        # A score that moved because the pages changed must not read as an engine move: the posted
+        # line carries the page set's sha and the source tree it was generated from.
+        s, _ = self.build({k: record(40) for k in range(9)})
+        line = self.c2x.verdict_line(s)
+        self.assertIn("pages " + "p" * 12, line)
+        self.assertIn("tree " + "e" * 12, line)
+
+    def test_the_page_source_tree_is_the_checkouts(self):
+        tree = self.c2x.page_src_tree()
+        want = subprocess.run(["git", "-C", str(self.c2x.PAGES_SRC), "rev-parse", "HEAD:./"], capture_output=True, text=True)
+        dirty = subprocess.run(["git", "-C", str(self.c2x.PAGES_SRC), "status", "--porcelain", "--", "."],
+                               capture_output=True, text=True).stdout.strip()
+        self.assertEqual(tree, want.stdout.strip() + ("+dirty" if dirty else ""))
 
     def test_a_break_is_left_out_of_the_score_and_listed(self):
         runs = {0: record(40), 1: record(40), 2: record(40),
