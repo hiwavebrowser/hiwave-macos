@@ -468,21 +468,45 @@ def raw_hardware_id():
 HWID_SALT_FILE = pathlib.Path.home() / ".config" / "hiwave" / "hwid-salt"
 
 
+SALT_RE = re.compile(r"[0-9a-f]{64}")
+
+
+class SaltProblem(Exception):
+    pass
+
+
 def hwid_salt():
-    """A random salt made once per machine and kept only on it (mode 600, outside any repository)."""
-    try:
-        return HWID_SALT_FILE.read_text().strip()
-    except FileNotFoundError:
-        pass
+    """A random salt made once per machine and kept only on it (mode 600, outside any repository). It is written to
+    a temp file and linked into place, so the salt file is either absent or complete; a salt that is not 64 hex
+    digits, or (off Windows) a file others can read, is refused (SaltProblem), never used."""
+    def read():
+        if not WINDOWS:
+            mode = HWID_SALT_FILE.stat().st_mode & 0o777
+            if mode != 0o600:
+                raise SaltProblem("salt file %s has mode %o, not 600: not used (chmod 600 it, or delete it to make a "
+                                  "new one)" % (HWID_SALT_FILE, mode))
+        salt = HWID_SALT_FILE.read_text().strip()
+        if not SALT_RE.fullmatch(salt):
+            raise SaltProblem("salt file %s does not hold 64 hex digits: not used (delete it to make a new one)"
+                              % HWID_SALT_FILE)
+        return salt
+
+    if HWID_SALT_FILE.exists():
+        return read()
     HWID_SALT_FILE.parent.mkdir(parents=True, exist_ok=True)
-    salt = os.urandom(32).hex()
+    fd, tmp = tempfile.mkstemp(prefix=".hwid-salt.", dir=str(HWID_SALT_FILE.parent))   # mkstemp: mode 600
     try:
-        fd = os.open(str(HWID_SALT_FILE), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    except FileExistsError:   # another run made it first
-        return HWID_SALT_FILE.read_text().strip()
-    with os.fdopen(fd, "w") as f:
-        f.write(salt + "\n")
-    return salt
+        with os.fdopen(fd, "w") as f:
+            f.write(os.urandom(32).hex() + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            os.link(tmp, str(HWID_SALT_FILE))   # atomic, and fails if another run linked its salt first
+        except FileExistsError:
+            pass
+    finally:
+        os.unlink(tmp)
+    return read()
 
 
 def host_info():
@@ -491,9 +515,16 @@ def host_info():
     machine keeps its id, and the id cannot be linked to the platform id by anyone without the salt."""
     u = platform.uname()
     raw = raw_hardware_id()
-    hw = hmac.new(bytes.fromhex(hwid_salt()), raw.encode(), hashlib.sha256).hexdigest()[:16] if raw else None
-    return {"cpus": os.cpu_count(), "machine": u.machine, "os": (u.system + " " + u.version) if WINDOWS else u.release,
-            "hw_id": hw}
+    out = {"cpus": os.cpu_count(), "machine": u.machine, "os": (u.system + " " + u.version) if WINDOWS else u.release,
+           "hw_id": None}
+    if raw:
+        try:
+            out["hw_id"] = hmac.new(bytes.fromhex(hwid_salt()), raw.encode(), hashlib.sha256).hexdigest()[:16]
+        except (SaltProblem, OSError) as e:
+            # The run goes on without an id (report.py matches it on the model only, with a warning).
+            out["hw_id_problem"] = str(e)
+            print("hw_id: %s" % e, file=sys.stderr)
+    return out
 
 
 def sandboxed(binary, work):

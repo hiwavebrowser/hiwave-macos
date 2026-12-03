@@ -74,7 +74,9 @@ python3 tools/stress/report.py --make-control ctlA ctlB --host-name aftermath \
 `controls/` holds the committed controls. A control applies only on the machine
 it was made on: run.py records `host.hw_id`, an HMAC-sha256 of the platform id
 keyed with a random salt made once per machine and kept only on it
-(`~/.config/hiwave/hwid-salt`, mode 600; never copy or commit it), so the same
+(`~/.config/hiwave/hwid-salt`, mode 600; never copy or commit it; a salt file
+with another mode or not 64 hex digits is not used, and the run records no
+`hw_id` and says why in `hw_id_problem`), so the same
 machine keeps its id and the id cannot be linked to the platform id elsewhere.
 The report refuses another machine's control; an OS update
 since the control is a warning. Records older than `hw_id` match on the model

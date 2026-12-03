@@ -214,7 +214,7 @@ def mixed(all_a, all_b):
                 seen.setdefault(r["round"], []).append(r["_file"])
         out += ["%s round %d recorded twice (%s): runs from two sessions under one label" % (
             arm[0]["label"], k, ", ".join(sorted(f))) for k, f in sorted(seen.items()) if len(f) > 1]
-        shas = sorted({r.get("binary_sha1") for r in arm})
+        shas = sorted({r.get("binary_sha1") or "(none recorded)" for r in arm})
         if len(shas) > 1:
             out.append("%s ran %d binaries (%s): one arm is one binary" % (arm[0]["label"], len(shas),
                                                                             ", ".join(str(x)[:10] for x in shas)))
@@ -270,7 +270,7 @@ def make_control(args):
             host["hw_id"], host["hw_id_source"] = args.hardware_id, "given to --make-control (the records predate hw_id)"
         out.append({"schema": 1, "kind": "base-vs-base control", "suite": suite, "engine": engine, "labels": [a, b],
                     "pairs": len(pairs), "dropped": dropped + left, "host_name": args.host_name,
-                    "host": host, "binary_sha1": sorted({r.get("binary_sha1") for r in ra + rb}),
+                    "host": host, "binary_sha1": sorted({r.get("binary_sha1") or "(none recorded)" for r in ra + rb}),
                     "suite_sha": first.get("suite_sha"), "made_from": sorted({r.get("started", "")[:10] for r in ra + rb}),
                     "items": items})
     if problems:
