@@ -62,7 +62,7 @@ def run_once(a, name):
                    lines[-1] if lines else f"exit {p.returncode}")
         return {"error": msg[:300]}
     r = json.loads(p.stdout.strip().splitlines()[-1])
-    return {"gc_final_live_bytes": r["gc_final_live_bytes"], "work_counters": r["work_counters"],
+    return {"gc_final_live_bytes": r.get("gc_final_live_bytes"), "work_counters": r["work_counters"],
             "load_work_counters": r["load_work_counters"]}
 
 
@@ -94,8 +94,10 @@ def main():
             base = runs[0][part]
             names = names or list(base.keys())
             for r in runs[1:]:
-                moved += [f"{part}.{k}:{base[k]}->{r[part][k]}" for k in base if r[part][k] != base[k]]
-                unstable.update(k for k in base if r[part][k] != base[k])
+                # Every counter either run has: one missing from a run counts as moved (None).
+                diff = [k for k in sorted(set(base) | set(r[part])) if r[part].get(k) != base.get(k)]
+                moved += [f"{part}.{k}:{base.get(k)}->{r[part].get(k)}" for k in diff]
+                unstable.update(diff)
         for r in runs[1:]:
             if r["gc_final_live_bytes"] != runs[0]["gc_final_live_bytes"]:
                 moved.append(f"gc_final_live_bytes:{runs[0]['gc_final_live_bytes']}->{r['gc_final_live_bytes']}")

@@ -34,6 +34,18 @@ Rules:
 - Counters are not timing. Wall-clock figures stay out of the gate. Peak RSS is reported beside
   the counters but judged coarsely and report-only (below), because it is not exact.
 
+## Sensitivity variants (not inputs)
+
+Each acceptance input has a variant that leaks on purpose, to show the input can see the leak it
+is there for. Run them beside the input; they are not in the gate's set.
+
+| variant | of | leaks | expected |
+|---|---|---|---|
+| `variants/ic_site_retention_kept.js` | `ic_site_retention.js` | each of the 64 sites keeps the first prototype it read (#1532's form) | `gc_final_live_bytes` up by the 64 kept prototypes and their payloads |
+| `frame_churn/variant_kept.html` | `frame_churn/churn.html` | the page keeps each removed frame's window (#1558's form) | `gc_final_live_bytes` up by the ten frames' heaps |
+
+Measured: `docs/diagnostics/2026-12-03/p4_sensitivity_variants.txt`.
+
 ## The gate, report-first (P5)
 
 `run_set.py` runs every input once (one process each) and writes one JSON: each input's counters,
@@ -49,7 +61,7 @@ candidate set from the same machine and refuses sets from two machines or withou
 | rss | peak RSS 25% **and** 64 MB above the base (report-only) |
 
 **Report only:** the exit code is 0 whatever the flags, until the acceptance replay (#1532,
-#1544, #1558; `docs/diagnostics/2026-12-03/p4_counter_gate_acceptance.md`) shows the gate
+#1544, #1558; `docs/diagnostics/2026-12-03/p4_counter_gate_acceptance.md`, added by #1624) shows the gate
 catches them with no false flags base-vs-base. `--strict` (exit 1 on a regression or a missing
 input) is for after that. It is not wired into the batch gate (gate.py): the gate agent does
 that after acceptance.

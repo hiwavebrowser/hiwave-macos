@@ -67,9 +67,11 @@ def main():
         print(f"FAIL frame-churn statuses {[s for s, _ in runs]}")
         sys.exit(1)
     first = runs[0][1]
-    moved = sorted({k for _, c in runs[1:] for k in first if c.get(k) != first[k]})
+    # Every counter any run has: one missing from a run counts as moved (shown as None).
+    keys = set().union(*(c for _, c in runs))
+    moved = sorted(k for k in keys if any(c.get(k) != first.get(k) for _, c in runs[1:]))
     print(f"{'SAME' if not moved else 'DIFF'} frame-churn {[s for s, _ in runs]}" +
-          ("" if not moved else "  " + " ".join(f"{k}:{[c[k] for _, c in runs]}" for k in moved)))
+          ("" if not moved else "  " + " ".join(f"{k}:{[c.get(k) for _, c in runs]}" for k in moved)))
     print(json.dumps({"input": "frame-churn", **first}))
 
 
