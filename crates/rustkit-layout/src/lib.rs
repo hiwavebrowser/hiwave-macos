@@ -6673,6 +6673,17 @@ impl LayoutBox {
                     // An auto-width table does too (§17.5.2.2: its max-content
                     // width, clamped to the containing block).
                     shrink_to_fit_content_width(self, available)
+                } else if matches!(self.box_type, BoxType::Block)
+                    && self.identity.as_ref().is_some_and(|id| id.tag == "button")
+                {
+                    // HTML rendering §15.5.3: a `<button>` whose inline size
+                    // is `auto` takes its fit-content size, whatever its
+                    // `display`. A text-only button is a form-control leaf
+                    // sized from its label; one with element children is a
+                    // block, flex or grid box here, and filled its container:
+                    // eBay's `display: flex` header chevron was 2px wide in a
+                    // 2px flyout target (Chrome 148: 73, its min-content).
+                    shrink_to_fit_content_width(self, available)
                 } else {
                     // Fill available space (CSS 2.1 §10.3.3)
                     available

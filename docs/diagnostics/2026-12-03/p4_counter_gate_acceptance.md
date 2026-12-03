@@ -91,7 +91,7 @@ The commits to replay (code only; merges and receipt-only commits are left out):
 | PR | commits |
 |---|---|
 | boa_gc vendored as published | `8ddd04bf6` |
-| #1617 bytecode ops | `d004b5e2e 5208d5f47 99ad04974` |
+| #1617 bytecode ops | `d004b5e2e 5208d5f47 99ad04974 9417ec5cc` (the last: R1 nits, a doc comment and the vm-stats flush's check order; no count changes) |
 | #1621 engine and GC counters | `103695582 aa87beff3` |
 | #1621 gc_final_live_bytes | `b3bb8315e 6611b7bd3` |
 | #1621 gc_final_live_bytes absent when not run | `2aa1fbdbf 3dc761b47` |
@@ -106,7 +106,7 @@ git cherry-pick --no-commit 8ddd04bf6
 #   conflict in Cargo.toml only: keep C's exclude list plus "third_party/boa_gc"
 #   (not third_party/regress, which C lacks) and add `boa_gc = { path = "third_party/boa_gc" }`
 #   to [patch.crates-io]; then `git add Cargo.toml && git cherry-pick --quit`
-for c in d004b5e2e 5208d5f47 99ad04974 103695582 aa87beff3 b3bb8315e 6611b7bd3 \
+for c in d004b5e2e 5208d5f47 99ad04974 9417ec5cc 103695582 aa87beff3 b3bb8315e 6611b7bd3 \
          2aa1fbdbf 3dc761b47 ce1735cf5 46a63eafe 644d1b727 644cf4f8f; do
   git cherry-pick --no-commit $c
   #   5208d5f47 conflicts in third_party/boa_engine/PATCHES.md, aa87beff3 in

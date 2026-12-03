@@ -161,6 +161,10 @@ under it (delta-blue ±0.33%, Air +0.13%). An absolute floor would not have help
 +10,064 allocations would clear a 5,000 floor. Under `--strict`, gc_allocations is report-only,
 and gc_allocated_bytes keeps the 0.5% rule.
 
+**Superseded:** the final rule is #1629 @ 031fa689. Both allocation counters are flagged at 0.5%,
+but under `--strict` they block only beyond +10% (`gc_allocated_bytes` also beyond +5% and
+10 MB). Every move in the table above stays report-only under it.
+
 ## compare.py, base vs base (each commit's run 1 vs run 2)
 
 | commit | counters compared | moved | flags |
