@@ -164,6 +164,13 @@ class CompareTests(unittest.TestCase):
         p = run_cli("--strict", write(base), write(cand))
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
+    def test_the_first_line_names_the_mode(self):
+        plain = run_cli(str(FIXTURES / "base.json"), str(FIXTURES / "base.json")).stdout.splitlines()[0]
+        strict = run_cli("--strict", str(FIXTURES / "base.json"), str(FIXTURES / "base.json")).stdout.splitlines()[0]
+        self.assertIn("report only", plain)
+        self.assertNotIn("report only", strict)
+        self.assertIn("--strict", strict)
+
     def test_the_cli_reports_and_exits_0_with_flags(self):
         p = run_cli(str(FIXTURES / "base.json"), str(FIXTURES / "cand.json"))
         self.assertEqual(p.returncode, 0, p.stderr)
