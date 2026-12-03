@@ -13,6 +13,8 @@ counter, base, candidate and the change, then the flags:
     boxes_laid_out, display_lists, display_items                beyond 1%
   (`load_<counter>`, jsbench's load counters, takes its counter's rule; gc_collections and
   gc_survivor_bytes are reported, not flagged: they follow the threshold policy)
+  gc_allocations (and load_gc_allocations) is report-only: flagged and ranked, never failing
+  --strict (the acceptance replay's small real moves would have blocked a 41 MB fix)
   missing      an input, a counter or the peak RSS in one set only (or null on one side), or an
                input that did not run
   (and a warning when the same machine reports another OS or core count)
@@ -20,7 +22,9 @@ counter, base, candidate and the change, then the flags:
 
 A counter that was 0 and grew is beyond any percentage. Report only: the exit code is 0 with
 flags until the acceptance replay (#1532, #1544, #1558) shows the gate catches them with no false
-flags base-vs-base; `--strict` (exit 1 on any regression or missing) is for after that.
+flags base-vs-base; `--strict` (exit 1 on a blocking regression, or a missing input or counter)
+is for after that. The acceptance replay passed on 2026-12-03 (gate store
+runs/p4-acceptance-replay/); wiring --strict into the gate is the gate agent's step.
 
   python3 tools/work_counters/compare.py base.json cand.json [--json report.json] [--all] [--strict]
 """
@@ -34,6 +38,10 @@ MB = 1_000_000
 RULES = {}
 for _c in ("bytecode_ops", "gc_allocations", "gc_allocated_bytes"):
     RULES[_c] = (0.5, 0)
+# Flagged and ranked, never failing --strict. gc_allocations: the acceptance replay (2026-12-03)
+# saw real but small moves (delta-blue +-1.46%, Air +0.82%) that would have blocked #1558, a fix
+# that frees 41 MB.
+REPORT_ONLY = {"gc_allocations"}
 for _c in ("gc_final_live_bytes", "gc_peak_survivor_bytes"):
     RULES[_c] = (5.0, 1 * MB)
 for _c in ("style_recalcs", "elements_restyled", "layout_passes", "boxes_laid_out", "display_lists",
@@ -47,8 +55,12 @@ class Refused(Exception):
     pass
 
 
+def base_counter(counter):
+    return counter[len("load_"):] if counter.startswith("load_") else counter
+
+
 def rule_for(counter):
-    return RULES.get(counter[len("load_"):] if counter.startswith("load_") else counter)
+    return RULES.get(base_counter(counter))
 
 
 def pct(base, cand):
@@ -87,11 +99,11 @@ def compare(base, cand):
     for name in sorted(set(bi) | set(ci)):
         b, c = bi.get(name), ci.get(name)
         if b is None or c is None:
-            flags.append({"input": name, "counter": "*", "kind": "missing",
+            flags.append({"input": name, "counter": "*", "kind": "missing", "blocking": True,
                           "detail": "only in the %s" % ("base" if c is None else "candidate")})
             continue
         if b.get("status") != "ok" or c.get("status") != "ok":
-            flags.append({"input": name, "counter": "*", "kind": "missing",
+            flags.append({"input": name, "counter": "*", "kind": "missing", "blocking": True,
                           "detail": "status %s / %s" % (b.get("status"), c.get("status"))})
             continue
         bc, cc = b.get("counters") or {}, c.get("counters") or {}
@@ -101,23 +113,24 @@ def compare(base, cand):
             if bv is None and cv is None:
                 continue
             if bv is None or cv is None:
-                flags.append({"input": name, "counter": k, "kind": "missing",
+                flags.append({"input": name, "counter": k, "kind": "missing", "blocking": True,
                               "detail": "only in the %s" % ("base" if cv is None else "candidate")})
                 continue
             row = {"input": name, "counter": k, "base": bc[k], "cand": cc[k], "pct": pct(bc[k], cc[k])}
             rows.append(row)
             rule = rule_for(k)
             if rule and beyond(bc[k], cc[k], *rule):
-                flags.append(dict(row, kind="regression" if cc[k] > bc[k] else "improvement"))
+                flags.append(dict(row, kind="regression" if cc[k] > bc[k] else "improvement",
+                                  blocking=base_counter(k) not in REPORT_ONLY))
         br, cr = b.get("peak_rss_bytes"), c.get("peak_rss_bytes")
         if (br is None) != (cr is None):
-            flags.append({"input": name, "counter": "peak_rss_bytes", "kind": "missing",
+            flags.append({"input": name, "counter": "peak_rss_bytes", "kind": "missing", "blocking": False,
                           "detail": "only in the %s" % ("base" if cr is None else "candidate")})
         elif br and cr:
             row = {"input": name, "counter": "peak_rss_bytes", "base": br, "cand": cr, "pct": pct(br, cr)}
             rows.append(row)
             if cr - br > RSS_FLOOR and pct(br, cr) > RSS_PERCENT:
-                flags.append(dict(row, kind="rss"))
+                flags.append(dict(row, kind="rss", blocking=False))
     return {"rows": rows, "flags": flags, "warnings": host_warnings(base, cand)}
 
 
@@ -125,7 +138,7 @@ def fmt_pct(p):
     return "new" if p == float("inf") else "%+.2f%%" % p
 
 
-def render(report, base, cand, all_rows=False):
+def render(report, base, cand, all_rows=False, strict=False):
     out = []
     host = base.get("host") or {}
     out.append("counter gate (report only): %s vs %s on hw_id %s (%s %s)" % (
@@ -144,13 +157,25 @@ def render(report, base, cand, all_rows=False):
         out.append("warning: " + w)
     flags = report["flags"]
     out.append("flags: %d" % len(flags) + ("" if flags else " (none)"))
-    for f in flags:
+
+    def line(f):
         if "base" in f:
-            out.append("  %-11s %-44s %-26s %d -> %d (%s)" % (f["kind"], f["input"], f["counter"], f["base"],
-                                                         f["cand"], fmt_pct(f["pct"])))
-        else:
-            out.append("  %-11s %-44s %-26s %s" % (f["kind"], f["input"], f["counter"], f["detail"]))
-    out.append("report only: the exit code does not depend on the flags (see the module docstring)")
+            return "  %-11s %-44s %-26s %d -> %d (%s)" % (f["kind"], f["input"], f["counter"], f["base"],
+                                                       f["cand"], fmt_pct(f["pct"]))
+        return "  %-11s %-44s %-26s %s" % (f["kind"], f["input"], f["counter"], f["detail"])
+
+    blocking = [f for f in flags if f["blocking"]]
+    advisory = sorted((f for f in flags if not f["blocking"]), key=lambda f: -abs(f.get("pct", 0)))
+    if blocking:
+        out.append(" gated counters (a regression or a missing one fails --strict):")
+        out.extend(line(f) for f in blocking)
+    if advisory:
+        out.append(" report-only (gc_allocations, peak RSS; largest first):")
+        out.extend(line(f) for f in advisory)
+    if strict:
+        out.append("--strict: exit 1 on a gated regression or a missing input or counter")
+    else:
+        out.append("report only: the exit code does not depend on the flags (see the module docstring)")
     return "\n".join(out)
 
 
@@ -173,11 +198,11 @@ def main(argv=None):
         print("refused: %s" % e, file=sys.stderr)
         return 2
     report = compare(base, cand)
-    print(render(report, base, cand, a.all))
+    print(render(report, base, cand, a.all, a.strict))
     if a.json:
         with open(a.json, "w") as f:
             json.dump(report, f, indent=1, default=str)
-    if a.strict and any(f["kind"] in ("regression", "missing") for f in report["flags"]):
+    if a.strict and any(f["blocking"] and f["kind"] in ("regression", "missing") for f in report["flags"]):
         return 1
     return 0
 

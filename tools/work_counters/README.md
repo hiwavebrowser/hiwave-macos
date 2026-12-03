@@ -58,15 +58,17 @@ candidate set from the same machine and refuses sets from two machines or withou
 
 | flag | rule |
 |---|---|
-| regression / improvement | `bytecode_ops`, `gc_allocations`, `gc_allocated_bytes` beyond 0.5%; `gc_final_live_bytes`, `gc_peak_survivor_bytes` beyond 5% **and** 1 MB; `style_recalcs`, `elements_restyled`, `layout_passes`, `boxes_laid_out`, `display_lists`, `display_items` beyond 1%. jsbench's `load_<counter>` takes its counter's rule. `gc_collections` and `gc_survivor_bytes` are listed, not flagged: they follow the collector's threshold policy |
+| regression / improvement | `bytecode_ops`, `gc_allocations`, `gc_allocated_bytes` beyond 0.5%; `gc_final_live_bytes`, `gc_peak_survivor_bytes` beyond 5% **and** 1 MB; `style_recalcs`, `elements_restyled`, `layout_passes`, `boxes_laid_out`, `display_lists`, `display_items` beyond 1%. jsbench's `load_<counter>` takes its counter's rule. **`gc_allocations` is report-only:** it is flagged and ranked but never fails `--strict`. The acceptance replay's small real moves (delta-blue ±1.46%, Air +0.82%) would have blocked #1558, a fix that frees 41 MB. `gc_collections` and `gc_survivor_bytes` are listed, not flagged: they follow the collector's threshold policy |
 | missing | an input or a counter in one set only, or an input that did not run |
 | rss | peak RSS 25% **and** 64 MB above the base (report-only) |
 
 **Report only:** the exit code is 0 whatever the flags, until the acceptance replay (#1532,
 #1544, #1558; `docs/diagnostics/2026-12-03/p4_counter_gate_acceptance.md`, added by #1624) shows the gate
-catches them with no false flags base-vs-base. `--strict` (exit 1 on a regression or a missing
-input) is for after that. It is not wired into the batch gate (gate.py): the gate agent does
-that after acceptance.
+catches them with no false flags base-vs-base. That replay passed on 2026-12-03: the gate flags
+all three on the retention and frame-churn inputs, gives 0 flags on all six base-vs-base pairs,
+and stays quiet on the campaign pages (gate store `runs/p4-acceptance-replay/`). `--strict`
+exits 1 on a gated regression or a missing input or counter. It is not wired into the batch gate
+(gate.py); the gate agent does that.
 
 ```
 python3 tools/work_counters/run_set.py --capture target/parity/parity-capture \
