@@ -1088,6 +1088,9 @@ thread_local! {
     pub(crate) static INLINE_SVG_MARKUP_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Svg elements whose author paint style was computed afresh (SVG-PREPASS-CACHE's tests).
     pub(crate) static SVG_PAINT_COMPUTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Svg paint rule selector lists split into members, or members' specificities
+    /// computed, on this thread (SVG-PAINT-SELECTOR-CACHE's tests).
+    pub(crate) static SVG_PAINT_SELECTOR_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 #[cfg(all(test, feature = "headless"))]
 mod drag_drop_tests;
@@ -22300,10 +22303,16 @@ impl layout_ctx::LayoutCtx {
                 if !Engine::keys_may_match_keyed(keys, &keyed) {
                     continue;
                 }
+                #[cfg(test)]
+                SVG_PAINT_SELECTOR_PARSES.with(|c| c.set(c.get() + 1));
                 let specificity = SelectorMatcher::split_top_level_commas(&rule.selector)
                     .into_iter()
                     .filter(|member| SelectorMatcher.node_matches(n, member, checked) == Some(true))
-                    .map(|member| SelectorMatcher.selector_specificity(member))
+                    .map(|member| {
+                        #[cfg(test)]
+                        SVG_PAINT_SELECTOR_PARSES.with(|c| c.set(c.get() + 1));
+                        SelectorMatcher.selector_specificity(member)
+                    })
                     .max();
                 let Some(specificity) = specificity else { continue };
                 for decl in &rule.declarations {

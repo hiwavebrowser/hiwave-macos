@@ -303,3 +303,42 @@ fn two_documents_laid_out_in_turn_each_keep_their_svg_paint_styles() {
         "a text change in one document, the other laid out between: {computes} svg paint styles computed again"
     );
 }
+
+fn selector_parses() -> usize {
+    SVG_PAINT_SELECTOR_PARSES.with(std::cell::Cell::get)
+}
+
+/// SVG-PAINT-SELECTOR-CACHE: an svg element's author paint style is computed again after a DOM
+/// change whenever a paint rule can read more than the element's ancestors (`:first-child` here,
+/// as in the TodoMVC Complex-DOM pages). Each computation split every candidate rule's selector
+/// list and computed each matching member's specificity from the text again, though the rules
+/// were kept: 24-50% of the TodoMVC *-Complex-DOM workloads' CPU was `cache_svg_paint_styles`,
+/// most of it `split_top_level_commas` and `selector_specificity_nested`
+/// (findings OVERLAP-2026-12). The lists are now split, and the specificities computed, once per
+/// kept rule set: a second relayout after a DOM change parses none.
+#[test]
+fn svg_paint_selectors_are_parsed_once_per_rule_set() {
+    let mut html = String::from(
+        "<!DOCTYPE html><html><head><style>\
+         .k path:first-child, .k rect { fill: #00ff00 }\
+         .k path:first-child, .m path { stroke: #0000ff }\
+         </style></head><body><p id=\"t\">0</p>",
+    );
+    for i in 0..40 {
+        html.push_str(&format!(
+            r#"<svg class="k" width="10" height="10"><path d="M0 0h{w}v10H0z"/><path d="M0 0h1v1H0z"/></svg>"#,
+            w = 1 + i % 9
+        ));
+    }
+    html.push_str("</body></html>");
+    let (mut engine, view) = view_with(&html, 800, 600);
+    engine.relayout(view).expect("relayout");
+    assert!(fills(&engine, view).contains(&(0, 255, 0)), "the paint rule applies: {:?}", fills(&engine, view));
+    let (computes, parses) = (paint_computes(), selector_parses());
+    run(&mut engine, view, "document.getElementById('t').textContent = '1'");
+    let computes = paint_computes() - computes;
+    let parses = selector_parses() - parses;
+    assert!(computes >= 80, "the non-local rule recomputes every svg element: {computes}");
+    assert_eq!(parses, 0, "{computes} svg paint styles computed again parsed {parses} selector lists/members");
+    assert!(fills(&engine, view).contains(&(0, 255, 0)), "still painted: {:?}", fills(&engine, view));
+}
