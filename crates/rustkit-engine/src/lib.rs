@@ -1144,6 +1144,8 @@ mod grid_item_viewport_height_tests;
 mod grid_item_percent_block_tests;
 #[cfg(all(test, feature = "headless"))]
 mod grid_percent_height_cyclic_tests;
+#[cfg(test)]
+mod grid_percent_height_indefinite_tests;
 #[cfg(all(test, feature = "headless"))]
 mod image_sizing_matrix_tests;
 #[cfg(all(test, feature = "headless"))]

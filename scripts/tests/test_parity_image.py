@@ -83,7 +83,7 @@ def test_every_committed_baseline_decodes_to_its_declared_viewport():
     import json
 
     pngs = sorted(BASELINES.glob("*/*/baseline.png"))
-    assert len(pngs) == 33, f"expected 33 baselines, found {len(pngs)}"
+    assert len(pngs) == 34, f"expected 34 baselines, found {len(pngs)}"
     for path in pngs:
         image = read_png(path)
         rects = json.loads((path.parent / "layout-rects.json").read_text())
