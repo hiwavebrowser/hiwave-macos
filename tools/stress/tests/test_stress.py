@@ -1129,3 +1129,123 @@ def test_the_server_takes_a_burst_of_parallel_connects_without_refusing():
         for s in socks:
             s.close()
         srv.server_close()
+
+
+# ── Ladybird, the second comparator (Census2x row 1) ────────────────────────
+
+def test_the_ladybird_binary_is_the_bundles_executable(tmp_path):
+    app = tmp_path / "Ladybird.app"
+    exe = app / "Contents" / "MacOS" / "Ladybird"
+    exe.parent.mkdir(parents=True)
+    exe.write_text("")
+    assert run.ladybird_executable(app) == exe
+    assert run.ladybird_executable(exe) == exe
+    # A plain file is taken as it is (the tests' fake engine; a Linux build's bin/Ladybird).
+    plain = tmp_path / "ladybird"
+    assert run.ladybird_executable(plain) == plain
+    # The bundle is what the leftover-helper check accepts paths under.
+    assert run.ladybird_root(exe) == app and run.ladybird_root(plain) == tmp_path
+
+
+def test_ladybird_runs_on_its_own_profile_without_its_content_blocker_in_either_mode(tmp_path):
+    headless = run.ladybird_argv("LB", "http://127.0.0.1:9/index.html", tmp_path, "headless")
+    assert headless[0] == "LB" and headless[-1] == "http://127.0.0.1:9/index.html"
+    assert headless[headless.index("--profile-path") + 1] == str(tmp_path / "ladybird-profile")
+    assert "--disable-content-blocker" in headless and "--headless=manual" in headless
+    assert headless[headless.index("--window-width") + 1] == "1280"
+    assert headless[headless.index("--window-height") + 1] == "800"
+    headed = run.ladybird_argv("LB", "http://127.0.0.1:9/index.html", tmp_path, "headed")
+    assert not any(a.startswith("--headless") or a.startswith("--window-") for a in headed)
+    assert "--disable-content-blocker" in headed and "--profile-path" in headed
+    with pytest.raises(ValueError):
+        run.ladybird_argv("LB", "http://h/", tmp_path, "terminal")
+
+
+def test_ladybird_sends_everything_off_this_machine_to_the_sink_and_loopback_direct():
+    env = run.ladybird_env(4567, inherited={"PATH": "/bin", "http_proxy": "http://corp:3128", "NO_PROXY": "*",
+                                            "HTTPS_PROXY": "http://corp:3128"})
+    for name in ("all_proxy", "ALL_PROXY", "http_proxy", "https_proxy", "HTTPS_PROXY"):
+        assert env[name] == "http://127.0.0.1:4567", name
+    # A shell's own exclusions cannot let a host past the sink: only loopback goes direct.
+    assert env["no_proxy"] == env["NO_PROXY"] == "127.0.0.1,localhost,::1"
+    assert env["PATH"] == "/bin"
+
+
+def test_the_process_tree_is_read_from_ps():
+    table = "  1     0\n 100     1\n 200   100\n 201   100\n 300   200\n 400     1\n garbage\n"
+    assert run.descendants(100, table) == [200, 201, 300]
+    assert run.descendants(400, table) == []
+
+
+def test_a_tree_watch_asks_lsof_once_for_the_root_and_every_descendant(monkeypatch):
+    asked = []
+    monkeypatch.setattr(run, "ps_table", lambda: " 10 1\n 11 10\n 12 11\n")
+    monkeypatch.setattr(run, "lsof_sockets", lambda pid: asked.append(pid) or "n127.0.0.1:1->203.0.113.9:443\n")
+    watch = run.SocketWatch(interval=0.05)
+    watch.add_tree(10)
+    deadline = __import__("time").time() + 5
+    while not asked and __import__("time").time() < deadline:
+        __import__("time").sleep(0.05)
+    peers = watch.close()
+    assert asked and asked[0] == "10,11,12", asked
+    assert peers == ["203.0.113.9:443"] and watch.tree_seen == {11, 12}
+
+
+FAKE_LADYBIRD = '''#!/usr/bin/env python3
+import json, os, sys, time, urllib.request
+url = sys.argv[-1]
+base = "/".join(url.split("/")[:3])
+assert "--profile-path" in sys.argv and "--disable-content-blocker" in sys.argv
+urllib.request.urlopen(url).read()          # loopback: direct, past the proxy
+EXTRA
+urllib.request.urlopen(urllib.request.Request(base + "/__stress/result", data=json.dumps({"score": 7.0, "metrics": {}}).encode(), method="POST")).read()
+time.sleep(30)
+'''
+
+
+def run_with_fake_ladybird(monkeypatch, tmp_path, extra="", suite_name="speedometer"):
+    suite = tmp_path / "suite"
+    suite.mkdir(parents=True)
+    (suite / "index.html").write_text("<!doctype html><html><head></head><body></body></html>")
+    engine = tmp_path / "ladybird"
+    engine.write_text(FAKE_LADYBIRD.replace("EXTRA", extra))
+    engine.chmod(0o755)
+    monkeypatch.setattr(run, "check_pin", lambda s: (suite, {"version": "t", "sha": "0" * 40}))
+    monkeypatch.setattr(run, "wait_for_load", lambda limit, wait: True)
+    out = tmp_path / "out"
+    monkeypatch.setattr(sys, "argv", ["run.py", "--suite", suite_name, "--engine", "ladybird", "--ladybird-mode",
+                                      "headless", "--binary", str(engine), "--label", "lb", "--out", str(out),
+                                      "--timeout", "20"])
+    code = run.main()
+    return code, json.loads(next(out.glob("*.json")).read_text())
+
+
+def test_a_ladybird_run_is_scored_offline_and_one_that_asked_for_the_network_is_invalid(monkeypatch, tmp_path):
+    code, rec = run_with_fake_ladybird(monkeypatch, tmp_path / "clean")
+    assert (code, rec["status"], rec["score"], rec["off_machine"]) == (0, "ok", 7.0, {}), rec
+    assert rec["engine"] == "ladybird" and rec["headed"] is False and rec["engine_flags"] == {}
+    assert rec["ladybird"]["mode"] == "headless" and rec["ladybird"]["pin_sha"] == run.LADYBIRD_PIN["sha"]
+    assert rec["offline_checks"][0] == "sink_proxy" and rec["offline_checks"][1].startswith("sockets (")
+    # The fake asks for an off-machine URL; its proxy is the sink, which refuses it and says so.
+    code, rec = run_with_fake_ladybird(monkeypatch, tmp_path / "leaky", extra=(
+        "try:\n    urllib.request.urlopen('http://203.0.113.1/stress-offline-control', timeout=5).read()\n"
+        "except Exception:\n    pass"))
+    assert code == 1 and rec["status"] == "invalid" and rec["discarded_score"] == 7.0, rec
+    assert rec["off_machine"]["sink_proxy"] == ["GET 203.0.113.1"], rec
+
+
+def test_the_frame_probe_is_served_from_the_harness_and_never_a_suite_score(monkeypatch, tmp_path):
+    root, pin = run.check_pin("frameprobe")
+    assert root == run.HERE / "frameprobe" and (root / "index.html").is_file()
+    page = (root / "index.html").read_text()
+    assert "requestAnimationFrame" in page and "MessageChannel" in page and "/__stress/result" in page
+    assert run.runner_url("http://h", "frameprobe", None) == "http://h/index.html"
+
+    class Rec:
+        result = {"score": 16.7, "raf": {"median_ms": 16.7}, "frames": 120}
+        jetstream_report = None
+    score, sub, detail = run.scores("frameprobe", Rec())
+    assert score == 16.7 and detail["raf"]["median_ms"] == 16.7
+    # Its record is partial, like the offline control's: report.py never takes it for a suite score.
+    code, rec = run_with_fake_ladybird(monkeypatch, tmp_path, suite_name="frameprobe")
+    assert rec["partial"] is True and rec["suite"] == "frameprobe", rec
