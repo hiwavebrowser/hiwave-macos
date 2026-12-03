@@ -96,6 +96,70 @@ impl ChainGuard {
         Some(Self { links, epoch: Cell::new(boa_gc::gc_epoch()) })
     }
 
+    /// HIWAVE PATCH (ic-proto-chain): a guard over `receiver` and the `steps` objects above it, up
+    /// to and including the one a read found its slot on (the holder), if each is plain and there are
+    /// at most `CHAIN_GUARD_MAX` of them. Nothing above the holder is recorded: it cannot change what
+    /// the read finds. A shape names its object's prototype, so while every link holds, the walk
+    /// from `receiver` reaches the same objects, the ones below the holder still lack the name, and
+    /// the holder still has the slot. `None` otherwise (the read is not cached).
+    pub(crate) fn capture_n(receiver: &JsObject, steps: u8) -> Option<Self> {
+        let count = usize::from(steps) + 1;
+        if count > CHAIN_GUARD_MAX {
+            return None;
+        }
+        let mut links = Vec::with_capacity(count);
+        let mut next = Some(receiver.clone());
+        while links.len() < count {
+            let object = next?;
+            if !is_plain(&object) {
+                return None;
+            }
+            let borrowed = object.borrow();
+            let shape: &Shape = borrowed.shape();
+            links.push(Link {
+                addr: shape.to_addr_usize(),
+                weak: shape.into(),
+                version: shape.unique_version(),
+            });
+            next = shape.prototype();
+        }
+        Some(Self { links, epoch: Cell::new(boa_gc::gc_epoch()) })
+    }
+
+    /// HIWAVE PATCH (ic-proto-chain): for a guard from `capture_n`, the holder (the last guarded
+    /// object), if every object from `receiver` up to it still has the shape (and unique version)
+    /// recorded. `None`: the read takes the full [[Get]].
+    pub(crate) fn holder_n(&self, receiver: &JsObject) -> Option<JsObject> {
+        let epoch = boa_gc::gc_epoch();
+        if self.epoch.get() != epoch {
+            if !self.links.iter().all(|link| link.weak.is_alive()) {
+                return None;
+            }
+            self.epoch.set(epoch);
+        }
+        let (last, below) = self.links.split_last()?;
+        let mut object = receiver.clone();
+        for link in below {
+            let next = {
+                let borrowed = object.borrow();
+                let shape = borrowed.shape();
+                if shape.to_addr_usize() != link.addr || shape.unique_version() != link.version {
+                    return None;
+                }
+                shape.prototype()?
+            };
+            object = next;
+        }
+        {
+            let borrowed = object.borrow();
+            let shape = borrowed.shape();
+            if shape.to_addr_usize() != last.addr || shape.unique_version() != last.version {
+                return None;
+            }
+        }
+        Some(object)
+    }
+
     /// Whether every object from `first` still has the shape (and unique version) recorded, and the
     /// chain still ends after the last of them.
     pub(crate) fn holds(&self, first: JsPrototype) -> bool {

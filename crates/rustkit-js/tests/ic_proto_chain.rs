@@ -2,8 +2,9 @@
 //! than one prototype level up (a method on a class two levels up the hierarchy) is cached with a
 //! `ChainGuard` over the receiver's prototype chain, instead of walking [[Get]] on every read
 //! (jit_plan.md: ~49x V8 Ignition on 2026-11-15, 41x on develop a6500714). The count that shows it
-//! is the vm-stats `GetPropertyByName` miss counter, switched on for this process; the other tests
-//! pin what the guard must still see. Runs in `cargo test -p rustkit-js` (CI and the batch).
+//! is the vm-stats `GetPropertyByName` miss counter (`ic_proto_chain_hits.rs`, alone in its file: the
+//! counter is per process); the tests here pin what the guard must still see. Runs in
+//! `cargo test -p rustkit-js` (CI and the batch).
 
 use rustkit_js::{JsRuntime, JsValue};
 
@@ -12,25 +13,6 @@ fn s(rt: &mut JsRuntime, src: &str) -> String {
         JsValue::String(s) => s,
         other => panic!("{src}: {other:?}"),
     }
-}
-
-/// The counter is per process; each test reads its own delta around a script that has only the
-/// read site under test inside its loop.
-#[test]
-fn a_read_two_prototype_levels_up_hits_the_cache() {
-    unsafe { std::env::set_var("RUSTKIT_VM_STATS", "1") };
-    let mut rt = JsRuntime::new().unwrap();
-    rt.evaluate_script(
-        "class A { m() { return 'a' } } class B extends A {} class C extends B {}\
-         var run = function (o, n) { var f; for (var i = 0; i < n; i++) f = o.m; return f };\
-         run(new C(), 2);",
-    )
-    .unwrap();
-    let before = rustkit_js::vm_stats_get_by_name_misses();
-    let got = s(&mut rt, "String(run(new C(), 1000)())");
-    let missed = rustkit_js::vm_stats_get_by_name_misses() - before;
-    assert_eq!(got, "a");
-    assert!(missed <= 3, "1000 reads two levels up missed the cache {missed} times");
 }
 
 /// What a held guard must still see after the site is warm: a shadowing property added below the
