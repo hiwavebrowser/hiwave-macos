@@ -559,6 +559,34 @@ def test_a_raised_budget_run_never_enters_a_default_comparison(tmp_path):
     assert [(r["label"], r["n"], r["median"]) for r in rows] == [("cand", 2, 5000.0)], rows
 
 
+def test_a_headless_score_from_before_the_clock_fix_is_labelled_and_never_compared_with_one_after(tmp_path):
+    # TOPLEVEL-CLOCK-REAL: a hiwave-headless record without `timer_horizon_ms` was taken with the engine's
+    # 5 s load horizon, whose top-level page clock jumped at the load. Its scores are reported under the
+    # label with " (pre-fix clock)" after it, apart from runs with the field, and a comparison never
+    # mixes the two. The app's and Chrome's records are untouched.
+    # Runs in: python3 -m pytest tools/stress/tests -q (CI: scripts/tests/test_stress_tool.py).
+    def headless(label, score, n, horizon):
+        record(tmp_path, "jetstream", label, score, n)
+        f = tmp_path / ("jetstream_%s_%d.json" % (label, n))
+        r = json.loads(f.read_text())
+        r["engine"] = "hiwave-headless"
+        if horizon is not None:
+            r["timer_horizon_ms"] = horizon
+        f.write_text(json.dumps(r))
+    headless("base", 100.0, 0, None)
+    headless("base", 100.0, 1, None)
+    headless("cand", 50.0, 2, 0)
+    code, rows = compare(tmp_path)
+    assert code == 1 and rows["jetstream"]["base"]["n"] == 0, rows
+    p = subprocess.run([sys.executable, str(HERE / "report.py"), "--json", str(tmp_path)], capture_output=True, text=True)
+    got = sorted((r["label"], r["n"]) for r in json.loads(p.stdout))
+    assert got == [("base (pre-fix clock)", 2), ("cand", 1)], got
+    # The app's records have no such field and keep their label.
+    record(tmp_path, "speedometer", "base", 10.0, 3)
+    p = subprocess.run([sys.executable, str(HERE / "report.py"), "--json", str(tmp_path)], capture_output=True, text=True)
+    assert ("base", "speedometer") in [(r["label"], r["suite"]) for r in json.loads(p.stdout)]
+
+
 def test_the_turn_budget_takes_plain_digits_up_to_an_hour(monkeypatch):
     for bad in (" 60000 ", "+5", "1_000", "６０", "3600001", "99999999999"):
         monkeypatch.setenv(run.TURN_BUDGET_ENV, bad)
