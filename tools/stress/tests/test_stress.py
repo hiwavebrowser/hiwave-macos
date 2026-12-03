@@ -661,9 +661,12 @@ def test_the_suites_that_run_in_frames_are_given_the_frames_flag_and_the_others_
     # suite starts. Speedometer (HEADLESS-SPEEDO-LINUX, 2026-11-30): on legion5, without the flag, a
     # headless run reported client-ready and then idled to its timeout every time; with it, TodoMVC-ES5
     # scored. The batch gate passed the flag itself, which is why the Mac never saw it.
-    for framed in ("motionmark", "speedometer"):
+    # JetStream 2.2 too: its driver runs every benchmark in an iframe. Without the flag a headless
+    # `--only richards` run loaded the runner page and idled to its stall (600 s); with it, it scored
+    # (MacBook, 2026-12-02, develop a65007144).
+    for framed in ("motionmark", "speedometer", "jetstream"):
         assert run.suite_env(framed, {}) == {"HIWAVE_NESTED_CONTEXTS": "1"}, framed
-    for other in ("jetstream", "control"):
+    for other in ("control",):
         assert run.suite_env(other, {}) == {}, other
     # The caller's --env is applied over the suite's (a run that looks at the suite without frames) ...
     assert run.suite_env("motionmark", {"HIWAVE_NESTED_CONTEXTS": "0", "KEEP": "me"}) == \
