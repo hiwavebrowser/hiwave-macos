@@ -128,6 +128,7 @@ impl DropGuard {
 impl Drop for DropGuard {
     fn drop(&mut self) {
         GC_DROPPING.with(|dropping| dropping.set(false));
+        // HIWAVE PATCH (gc-drop-no-tls): uncounted after the flag is cleared (see `new`).
         SWEEPING.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
     }
 }
@@ -146,6 +147,10 @@ pub fn finalizer_safe() -> bool {
     GC_DROPPING.with(|dropping| !dropping.get())
 }
 
+// HIWAVE PATCH (gc-drop-no-tls): the test counter exists only with the `drop-tls-checks` feature
+// (rustkit-js's dev-dependency turns it on), so release builds do one thread-local read per sweep
+// drop, as before, not two.
+#[cfg(feature = "drop-tls-checks")]
 thread_local!(static DROP_TLS_CHECKS: Cell<usize> = const { Cell::new(0) });
 
 /// HIWAVE PATCH (gc-drop-no-tls): [`finalizer_safe`] as the `Drop` of a [`Gc`] or an [`Ephemeron`]
@@ -163,12 +168,14 @@ pub(crate) fn drop_finalizer_safe() -> bool {
 #[cold]
 #[inline(never)]
 fn drop_finalizer_safe_slow() -> bool {
+    #[cfg(feature = "drop-tls-checks")]
     DROP_TLS_CHECKS.with(|n| n.set(n.get() + 1));
     finalizer_safe()
 }
 
 /// HIWAVE PATCH (gc-drop-no-tls): how many handle drops on this thread read the thread-local
-/// sweep flag. For tests.
+/// sweep flag. For tests; needs the `drop-tls-checks` feature.
+#[cfg(feature = "drop-tls-checks")]
 #[doc(hidden)]
 #[must_use]
 pub fn drop_tls_checks() -> usize {
