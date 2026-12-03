@@ -15835,6 +15835,15 @@ pub fn begin_paint_pass(owner: u64) {
 /// The view whose layout pass starts now (PASS-MEMO); see [`text::begin_layout_pass`].
 pub fn begin_layout_pass(owner: u64) {
     text::begin_layout_pass(owner);
+    if tracing::enabled!(tracing::Level::DEBUG) {
+        let (bytes, evictions) = text::pass_memo_budget();
+        let (wrap_hits, wrap_misses) = text::wrap_memo_counts();
+        let (line_hits, line_misses) = line_run_memo_counts();
+        tracing::debug!(
+            owner, bytes, evictions, wrap_hits, wrap_misses, line_hits, line_misses,
+            "pass memo: layout pass begins"
+        );
+    }
 }
 
 /// This thread's line-run memo hits and misses so far (PASS-MEMO).
