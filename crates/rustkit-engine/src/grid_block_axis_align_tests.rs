@@ -35,13 +35,10 @@ const BOXES: &str = "Array.prototype.map.call(document.querySelectorAll('[id]'),
 /// - `hero-height-place-content-center`: the block axis is right; on the
 ///   inline axis `justify-content: center` does not shrink the auto column
 ///   to its content.
-/// - `percent-height-content-center`: a percentage height reaches the grid
-///   pass as the height of its children stacked, so there is no free space.
 const GAPS: &[&str] = &[
     "baseline",
     "content-center-auto-rows-of-wrapped-paragraphs",
     "hero-height-place-content-center",
-    "percent-height-content-center",
 ];
 
 fn boxes(html: &str, w: u64, h: u64) -> String {

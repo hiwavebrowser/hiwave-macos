@@ -1542,6 +1542,46 @@ pub fn layout_grid_container(
     container_width: f32,
     container_height: f32,
 ) {
+    layout_grid_container_in(container, container_width, container_height, None)
+}
+
+/// As [`layout_grid_container`], for a caller that resolved the container's
+/// percentage `height` (plain, or a `calc()` with a percentage term) against
+/// its containing block: `Some(h)` is the definite content height it came to,
+/// `None` says the containing block's height is indefinite, so the percentage
+/// behaves as `auto` (CSS 2.1 §10.5) and the rows are sized from content.
+///
+/// From style alone any non-`auto` height looked definite, and the height the
+/// block path hands over is its children's stacked height, not the
+/// percentage: eBay's search cards (`height: 100%` under an auto-height
+/// parent) sized a `min-content` row against that stack, skipped the content
+/// repair an `auto` grid gets, and drew each title over its photo; against a
+/// definite 400px parent the rows got no free space to stretch into.
+pub(crate) fn layout_grid_container_at_percent_height(
+    container: &mut LayoutBox,
+    container_width: f32,
+    container_height: f32,
+    resolved: Option<f32>,
+) {
+    layout_grid_container_in(container, container_width, container_height, Some(resolved))
+}
+
+/// Whether a grid container's `height` is a percentage form the block pass
+/// resolves against its containing block (`definite_content_height_for_children`).
+pub(crate) fn height_is_percent_of_containing_block(style: &ComputedStyle) -> bool {
+    match &style.height {
+        Length::Percent(_) => true,
+        Length::Calc(sum) => sum.percent != 0.0,
+        _ => false,
+    }
+}
+
+fn layout_grid_container_in(
+    container: &mut LayoutBox,
+    container_width: f32,
+    container_height: f32,
+    percent_resolution: Option<Option<f32>>,
+) {
     let style = &container.style;
 
     // Skip if not a grid container
@@ -1568,7 +1608,11 @@ pub fn layout_grid_container(
     // of the children stacked as blocks: a 300px grid of three one-line
     // items was laid out as if 60px tall, and `align-content` had no free
     // space to share, nor `stretch` any to give its rows.
-    let definite_height = own_definite_height(container);
+    // The caller's answer for a percentage height; `None` for any other
+    // height, or when the caller did not resolve it (then style decides).
+    let percent_resolution =
+        percent_resolution.filter(|_| height_is_percent_of_containing_block(style));
+    let definite_height = own_definite_height(container).or(percent_resolution.flatten());
     let container_height = definite_height.unwrap_or(container_height);
 
     // Compute gaps
@@ -1839,7 +1883,10 @@ pub fn layout_grid_container(
     // This prevents percentage heights from resolving against the incorrect block-flow
     // computed height (which stacks children vertically). Items with percentage heights
     // will contribute based on their intrinsic content height instead.
-    let has_definite_height = !matches!(style.height, Length::Auto);
+    let has_definite_height = match percent_resolution {
+        Some(resolved) => resolved.is_some(),
+        None => !matches!(style.height, Length::Auto),
+    };
     let height_for_contributions = if has_definite_height { container_height } else { 0.0 };
 
     // Columns first, all the way to their final sizes and positions. Rows
