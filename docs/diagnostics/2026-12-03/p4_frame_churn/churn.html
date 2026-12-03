@@ -1,0 +1,19 @@
+<!doctype html>
+<!-- P4 counter gate, proposed fixed input for #1558 (and #1532's realm form): ten same-origin
+     frames loaded and removed, each building a 20,000-object array; a parent-side read site reads
+     one object from each. Serve this directory on loopback and capture with
+     HIWAVE_NESTED_CONTEXTS=1 RUSTKIT_WORK_COUNTERS=1 parity-capture --url http://127.0.0.1:<port>/churn.html
+     --deterministic-clock (with --html-file the frames do not load). HiWave's own page. -->
+<body><script>
+var n = 0, reads = 0;
+function read(o) { return o.x; }
+function one() {
+  if (n === 10) { document.body.setAttribute('data-done', reads); return; }
+  n++;
+  var f = document.createElement('iframe');
+  f.onload = function () { reads += read(f.contentWindow.probe) || 0; f.remove(); f = null; setTimeout(one, 0); };
+  f.src = 'child.html';
+  document.body.appendChild(f);
+}
+one();
+</script></body>
