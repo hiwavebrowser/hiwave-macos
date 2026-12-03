@@ -12,9 +12,12 @@
 #     machine stays above 150 GB with the build's ~40-60 GB on disk.
 #   - Homebrew: only formulae that are missing are installed (HOMEBREW_NO_AUTO_UPDATE, NO_INSTALL_UPGRADE,
 #     NO_INSTALLED_DEPENDENTS_CHECK), after a dry run; if the dry run would upgrade anything already installed
-#     it stops (exit 5) and names it. Every formula the install added is then unlinked, so nothing new appears
+#     it stops (exit 5) and names it. The formulae the install added are then unlinked, so nothing new appears
 #     in $(brew --prefix)/bin for other builds (a cmake or pkg-config on the gate's PATH could change how a
-#     -sys crate builds); this script puts their opt/<formula>/bin on its own PATH instead.
+#     -sys crate builds); this script puts their opt/<formula>/bin on its own PATH instead. The autotools stay
+#     linked (autoconf, autoconf-archive, automake, libtool): their scripts find their own Perl modules and
+#     macros under $(brew --prefix)/share, so vcpkg's autoreconf fails without the link ("Can't locate
+#     Automake/Config.pm"), and nothing in the gate's builds runs them.
 #   - Rust: the pin's toolchain is installed beside the others and selected for this build only
 #     (RUSTUP_TOOLCHAIN); never `rustup default` or `override`. The default is logged before and after and the
 #     script fails if it moved.
@@ -71,6 +74,7 @@ need="autoconf autoconf-archive automake ccache cmake libtool make nasm ninja pk
 command -v brew >/dev/null || { echo "no Homebrew: the build tools come from it" >&2; exit 3; }
 export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_UPGRADE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
 export HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_ENV_HINTS=1
+autotools="autoconf autoconf-archive automake libtool"
 missing=""
 for p in $need; do brew list --versions "$p" >/dev/null 2>&1 || missing="$missing $p"; done
 if [ -n "$missing" ]; then
@@ -87,14 +91,25 @@ if [ -n "$missing" ]; then
     brew install $missing
     added=$(comm -13 <(echo "$before") <(brew list --formula -1 | sort))
     echo "added formulae: $(echo $added)"
-    # Nothing new in $(brew --prefix)/bin, lib or share for anyone else: this build uses their opt/ paths.
-    for f in $added; do brew unlink "$f" >/dev/null 2>&1 || true; done
+    # Nothing new in $(brew --prefix)/bin, lib or share for anyone else but the autotools: this build uses
+    # the others' opt/ paths.
+    for f in $added; do
+      case " $autotools " in *" $f "*) ;; *) brew unlink "$f" >/dev/null 2>&1 || true ;; esac
+    done
     echo "$added" > "$(dirname "$src")/brew-added.txt"
   else
     echo "missing build tools:$missing (or run with --install-deps)" >&2
     exit 3
   fi
 fi
+# An earlier run of this script unlinked the autotools it added; they need their link (see above). Only the
+# ones it added (brew-added.txt) are touched.
+for f in $autotools; do
+  if grep -qx "$f" "$(dirname "$src")/brew-added.txt" 2>/dev/null && [ ! -e "$(brew --prefix)/var/homebrew/linked/$f" ]; then
+    echo "brew link $f (added by this script, unlinked by an earlier run)"
+    brew link "$f" >/dev/null
+  fi
+done
 opt=$(brew --prefix)/opt
 for f in $need m4; do [ -d "$opt/$f/bin" ] && PATH="$opt/$f/bin:$PATH"; done
 export PATH
