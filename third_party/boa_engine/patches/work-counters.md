@@ -13,9 +13,9 @@ vm-stats report stays empty, the inline-cache miss hooks stay off (they test `en
 report file is written (the flush and the thread-end write now also test `enabled()`).
 
 **Cost.** None with both flags off: the run loop is the unchanged `run_impl::<false>`, and `run`
-already branched on a once-read flag. With the counters on, one thread-local increment per opcode
-(the vm-stats cost without its miss maps); gate runs that read counts are separate from the runs
-that time.
+already branched on a once-read flag. With the counters on, the vm-stats per-opcode path without
+its miss maps: a thread-local `RefCell` borrow, two increments and a cached `enabled()` read per
+opcode. Gate runs that read counts are separate from the runs that time.
 
 **Use.** `rustkit_js::bytecode_ops()`.
 
