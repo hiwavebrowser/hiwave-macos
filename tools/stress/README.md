@@ -26,6 +26,10 @@ Full shas, licences and build notes are in `pins.json`.
   checkout that is dirty or off its pin). It wraps the suite's own client
   callbacks and POSTs progress, errors and the result to the serving origin.
 - `report.py`: median, min-max and N per suite, and base vs candidate.
+- `cdp.py`: the Chrome DevTools Protocol over a pipe (`--remote-debugging-pipe`,
+  standard library only) for `--chrome-trace`.
+- `chrome_phases.py`: a Chrome trace's main-thread time by subsystem inside each
+  of the page's `performance.measure` spans (`--chrome-trace`'s table).
 
 ## Commands
 
@@ -84,6 +88,43 @@ the turn); Chrome writes its own startup trace (JSON). The record's
 a kept log or trace by hand); the log and the trace are kept in `<run>.work/`.
 Not for `--engine hiwave`: the app prints no per-turn line yet, and a headless
 run has no present to time.
+
+Chrome's own account of a page's phases (Census2x full mode; any page that
+calls `performance.measure`):
+
+```bash
+python3 tools/stress/run.py --suite <suite> --engine chrome --binary "$CFT" --chrome-trace --trace-prefix c2x:
+python3 tools/stress/chrome_phases.py <out>/<run>.work/chrome-trace.json --prefix c2x:   # the table again, by hand
+```
+
+`--chrome-trace` starts Chrome on `about:blank` with the DevTools protocol on a
+pipe (no port), starts a trace of the whole browser (`cdp.TRACE_CATEGORIES`:
+devtools.timeline, its disabled-by-default twin, blink.user_timing,
+toplevel), opens the page, and reads the trace back when the run ends. The
+trace is kept as `<run>.work/chrome-trace.json` whatever the run. The
+record's `chrome_trace` is `chrome_phases.py`'s table:
+
+- `spans`: every measure (with `--trace-prefix`, only those named with it;
+  the phase is the name less the prefix), in order, with its wall time and
+  per column the milliseconds inside it. Census2x spans also carry the `run`
+  they belong to (matched in order with the runner's `c2x-phase` end posts);
+  `unmatched` counts any that found none.
+- `phases`: per phase, `n`, the median wall time, the first span (`cold`)
+  and the median of every column.
+- `columns`, `ours` and `chrome_events`: our subsystem names, what each is in
+  HiWave's terms, and Chrome's event names behind each. The renderer main
+  thread's time is given to the innermost named event running at each
+  instant (self time), clipped to the span: `parse` (ParseHTML), `style`
+  (UpdateLayoutTree), `layout` (Layout), `paint` (PrePaint, Paint,
+  Layerize), `commit` (Commit), `script`, `gc`, `other` (tasks in no named
+  event) and `idle` (no task at all: waiting for a frame, a timer or a
+  message). `compositor`, `raster`, `gpu` and `display` are those threads'
+  busy time inside the span.
+- `bytes`, `data_loss` (Chrome's own flag that its trace buffer filled),
+  `file`; or `error` when the trace could not be read back.
+
+Tracing costs Chrome time, so a traced run is a profile, not a score:
+`report.py` never reads it. Run the scored runs untraced.
 
 ## Load
 

@@ -10,7 +10,8 @@ are grouped by suite, engine and label (run.py --label; by default the first
 unless --partial is given, and are never mixed with full ones. Runs with the
 live-turn watchdog raised (`live_turn_budget_ms` set, HIWAVE_STRESS_TURN_BUDGET_MS)
 are likewise left out unless --raised-budget is given, and are never mixed
-with default runs. A run that started at a 1-minute load of 3 or more is
+with default runs. Traced Chrome runs (`chrome_trace` set, run.py
+--chrome-trace) are profiles and never reported. A run that started at a 1-minute load of 3 or more is
 discarded (the `disc` column). A MotionMark ramp run whose lowest complexity
 step ran below TARGET_FPS (58) is not a score either (the `<fps` column, and
 "not at target fps" where no run is left to score): the ramp's fit around the
@@ -60,6 +61,9 @@ def load(dirs, partial, raised=False):
             # A raised live-turn watchdog is a different engine setting: such a run is reported only on its
             # own, never beside or against default runs.
             if (r.get("live_turn_budget_ms") is not None) != raised:
+                continue
+            # A traced Chrome run (run.py --chrome-trace) paid for its trace: a profile, never a score.
+            if r.get("chrome_trace") is not None:
                 continue
             r["_file"] = f.name
             # The Mac's load rule: a run that started at a 1-minute load of

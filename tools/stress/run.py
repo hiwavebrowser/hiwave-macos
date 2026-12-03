@@ -899,8 +899,9 @@ def flight_summary(path):
 # What a run's work directory keeps beside its record (`<name>.work/`), and the one file kept
 # whatever the run: a FLIGHT-RECORDER dump exists only when the recorder was switched on, so it is
 # the point of the run (Prometheus R1 on #1521: it was deleted with the work directory).
-KEPT_FILES = ("app.log", "seed.log", "events.jsonl", "trace.json", "flight.jsonl")
-ALWAYS_KEPT = ("flight.jsonl",)
+KEPT_FILES = ("app.log", "seed.log", "events.jsonl", "trace.json", "flight.jsonl", "chrome-trace.json")
+# A traced run's record points at its trace (--chrome-trace): kept whatever the run.
+ALWAYS_KEPT = ("flight.jsonl", "chrome-trace.json")
 
 
 def keep_work(work, out, name, keep):
@@ -949,7 +950,8 @@ def await_file(path, deadline):
     return False
 
 
-def start_chrome(binary, url, work, headed, sink, trace=None):
+def chrome_argv(binary, work, headed, sink, trace=None):
+    """Chrome's command line, without the page to open."""
     argv = [str(binary), "--user-data-dir=" + str(work / "chrome-profile"),
             "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
             "--disable-component-update", "--disable-sync", "--disable-default-apps", "--disable-extensions",
@@ -962,8 +964,49 @@ def start_chrome(binary, url, work, headed, sink, trace=None):
         argv.append("--headless=new")
     if trace is not None:
         argv += chrome_trace_args(*trace)
-    argv.append(url)
-    return Proc(argv, work / "app.log")
+    return argv
+
+
+def beside(module):
+    """A module from this directory (cdp, chrome_phases), whatever the importer's path."""
+    import importlib
+    if str(HERE) not in sys.path:
+        sys.path.insert(0, str(HERE))
+    return importlib.import_module(module)
+
+
+def start_chrome(binary, url, work, headed, sink, trace=None):
+    return Proc(chrome_argv(binary, work, headed, sink, trace) + [url], work / "app.log")
+
+
+def start_chrome_traced(binary, url, work, headed, sink):
+    """--chrome-trace: Chrome on about:blank with a whole-browser trace started through the DevTools
+    protocol (cdp.py), then the page opened. The trace is read back when the run ends (end_chrome_trace)."""
+    cdp = beside("cdp")
+    return cdp.TracedChrome(chrome_argv(binary, work, headed, sink), url, work / "app.log")
+
+
+def end_chrome_trace(handle, work):
+    """Stop the trace of a --chrome-trace run and write it to <work>/chrome-trace.json, while Chrome is
+    still up. Returns {"bytes", "data_loss"}, or {"error"} when the trace could not be read back."""
+    cdp = beside("cdp")
+    try:
+        return handle.end_trace(work / "chrome-trace.json")
+    except (cdp.CDPError, OSError) as e:
+        return {"error": "%s: %s" % (type(e).__name__, str(e)[:300])}
+
+
+def chrome_phase_table(work, prefix, progress):
+    """chrome_phases.py's per-phase subsystem table for a --chrome-trace run; census2x spans take their
+    run from the runner's c2x-phase posts."""
+    chrome_phases = beside("chrome_phases")
+    try:
+        tab = chrome_phases.table(json.loads((work / "chrome-trace.json").read_text()), prefix)
+    except (OSError, ValueError, KeyError) as e:
+        return {"error": "%s: %s" % (type(e).__name__, str(e)[:200])}
+    if any(isinstance(p, dict) and p.get("event") == "c2x-phase" for p in progress):
+        chrome_phases.attach_runs(tab, progress)
+    return tab
 
 
 # ── one run ────────────────────────────────────────────────────────────────
@@ -1174,6 +1217,13 @@ def main():
                          "its own trace; the record's `stage_split` has the per-frame medians (frame_stages.py)")
     ap.add_argument("--trace", action="store_true", help="report every subtest start (more requests; for finding a hang)")
     ap.add_argument("--headed", action="store_true", help="chrome: a visible window (takes the real-window lock)")
+    ap.add_argument("--chrome-trace", action="store_true",
+                    help="chrome: trace the whole browser through the DevTools protocol for the run and put the "
+                         "per-phase subsystem table in the record's `chrome_trace` (chrome_phases.py); the trace "
+                         "is kept beside the record. A traced run is a profile: report.py never scores it")
+    ap.add_argument("--trace-prefix", default="",
+                    help="--chrome-trace: only performance.measure spans whose names start with this are phases "
+                         "(census2x: c2x:)")
     ap.add_argument("--lock-wait", type=int, default=1200, help="seconds to wait for the lock and for an idle seat")
     ap.add_argument("--max-load", type=float, default=SCORE_LOAD,
                     help="start only below this 1-minute load (default %.0f, where a score counts; at most %.0f, "
@@ -1189,6 +1239,10 @@ def main():
         sys.exit("--complexity is for one motionmark subtest (--only)")
     if args.skip and (args.suite != "jetstream" or args.only):
         sys.exit("--skip is for a jetstream run of the whole suite (not with --only)")
+    if args.chrome_trace and args.engine != "chrome":
+        sys.exit("--chrome-trace is for --engine chrome (the DevTools protocol is Chrome's)")
+    if args.chrome_trace and args.frame_stages:
+        sys.exit("--chrome-trace and --frame-stages each trace Chrome: one at a time")
     if args.frame_stages and args.engine == "hiwave":
         sys.exit("--frame-stages: the app has no per-turn stage line yet; use hiwave-headless (the real window's "
                  "present cost is the real-window pass's to measure)")
@@ -1254,6 +1308,7 @@ def main():
     visible = args.engine == "hiwave" or (args.engine == "chrome" and args.headed)
     sink = Sink() if args.engine == "chrome" else None
     handle = None
+    traced = None
     watch, watch_peers = None, []
     status, exit_code = "not-started", None
 
@@ -1299,6 +1354,8 @@ def main():
                 elif args.engine == "hiwave-headless":
                     handle = start_headless(binary, url, work, limit, extra_env, turn_budget, args.frame_stages)
                     watch.add(handle.proc.pid)
+                elif args.chrome_trace:
+                    handle = start_chrome_traced(binary, url, work, args.headed, sink)
                 else:
                     trace = (work / "trace.json", trace_seconds) if args.frame_stages else None
                     handle = start_chrome(binary, url, work, args.headed, sink, trace)
@@ -1333,6 +1390,8 @@ def main():
             finally:
                 if watch is not None:
                     watch_peers = watch.close()
+                if args.chrome_trace and handle is not None and handle.alive():
+                    traced = end_chrome_trace(handle, work)
                 if handle is not None:
                     exit_code = handle.stop()
     finally:
@@ -1430,6 +1489,12 @@ def main():
         run["browser_own_requests"] = [h for h in sorted(set(sink.hosts)) if h.split(" ")[-1] in CHROME_OWN_HOSTS]
     if args.frame_stages:
         run["stage_split"] = stage_split(args.engine, work)
+    if args.chrome_trace:
+        traced = traced or {"error": "Chrome had gone before its trace was read back"}
+        tab = chrome_phase_table(work, args.trace_prefix, record.progress) if "error" not in traced else {}
+        run["chrome_trace"] = dict(tab, **traced)
+        if (work / "chrome-trace.json").is_file():
+            run["chrome_trace"]["file"] = "%s.work/chrome-trace.json" % name
     if args.engine == "hiwave-headless":
         run["headless_events"] = events
         run["live_pacing"] = headless_pacing(binary)
