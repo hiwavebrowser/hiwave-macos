@@ -46,14 +46,14 @@ fn a_deep_read_through_a_proxy_or_a_dictionary_object_stays_right() {
     let mut rt = JsRuntime::new().unwrap();
     let got = s(
         &mut rt,
-        "var calls = 0; var top = { m: 1 };\
-         var mid = new Proxy(Object.create(top), { get: function (t, k, r) { calls++; return Reflect.get(t, k, r) } });\
+        "var calls = 0; var base = { m: 1 };\
+         var mid = new Proxy(Object.create(base), { get: function (t, k, r) { calls++; return Reflect.get(t, k, r) } });\
          var low = Object.create(mid); var read = function (o) { return o.m };\
          for (var i = 0; i < 5; i++) read(low);\
-         var dict = Object.create(top); for (var k = 0; k < 200; k++) dict['k' + k] = k; for (var k = 0; k < 200; k++) delete dict['k' + k];\
+         var dict = Object.create(base); for (var k = 0; k < 200; k++) dict['k' + k] = k; for (var k = 0; k < 200; k++) delete dict['k' + k];\
          var under = Object.create(Object.create(dict));\
          for (var i = 0; i < 5; i++) read(under);\
-         top.m = 2; var a = read(under); dict.m = 3; var b = read(under);\
+         base.m = 2; var a = read(under); dict.m = 3; var b = read(under);\
          [calls, a, b].join(',')",
     );
     assert_eq!(got, "5,2,3");
