@@ -116,6 +116,8 @@ mod own_context_collapse_tests;
 mod clip_rect_unit_tests;
 
 #[cfg(test)]
+mod word_shape_cache_tests;
+#[cfg(test)]
 mod wrapped_inline_align_unit_tests;
 
 pub use flex::{layout_flex_container, Axis, FlexItem, FlexLine};

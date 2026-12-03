@@ -1308,6 +1308,19 @@ pub(crate) fn shape_memo_misses() -> usize {
 
 #[cfg(test)]
 thread_local! {
+    /// Test-only: characters handed to the platform shaper (`shape_uncached`) on this thread
+    /// (WORD-SHAPE-CACHE): what reaches Core Text, after every memo.
+    static PLATFORM_CHARS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Test-only: characters handed to the platform shaper on this thread so far.
+#[cfg(test)]
+pub(crate) fn platform_shaped_chars() -> usize {
+    PLATFORM_CHARS.with(|c| c.get())
+}
+
+#[cfg(test)]
+thread_local! {
     /// Test-only: owned shaped-text keys built on this thread (ALLOC-SOURCES).
     static SHAPED_KEYS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -2022,6 +2035,8 @@ impl TextShaper {
     ) -> Result<ShapedRun, TextError> {
         #[cfg(test)]
         font_resolve_tests::SHAPES.with(|n| n.set(n.get() + 1));
+        #[cfg(test)]
+        PLATFORM_CHARS.with(|c| c.set(c.get() + text.chars().count()));
 
         if text.is_empty() {
             return Ok(ShapedRun {
