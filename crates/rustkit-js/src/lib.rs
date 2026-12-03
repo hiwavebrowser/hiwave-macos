@@ -227,6 +227,12 @@ pub fn work_units() -> u64 {
     0
 }
 
+/// P4 work counters: bytecode ops this thread has run, wrapping (take the difference of two
+/// readings), with `RUSTKIT_WORK_COUNTERS=1`; `None` with the counters off. Not counted yet.
+pub fn bytecode_ops() -> Option<u64> {
+    None
+}
+
 /// HIWAVE PATCH (vm-stats): how many times the opcode named `name` ran on this thread, with
 /// `RUSTKIT_VM_STATS=1`; `None` when the counters are off or `name` is no opcode. Diagnostic only.
 #[cfg(feature = "boa")]
