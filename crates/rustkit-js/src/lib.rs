@@ -3968,6 +3968,25 @@ mod tests {
             assert!(logged[0].starts_with("depth=4 "), "{}", logged[0]);
             assert!(logged[0].contains("histogram=set x=4"), "{}", logged[0]);
             assert!(logged[0].contains("set x > set x"), "{}", logged[0]);
+
+            // Shallow native-to-JS calls never reach a mark, so no name is
+            // formatted for them: the recorder keeps the function and names it
+            // only when a mark is crossed (HOST-STACK-LAZY; formatting each
+            // entered function's name cost 5% of JetStream raytrace with the
+            // console log on).
+            let before = boa_engine::host_stack::names_formatted();
+            let shallow = runtime
+                .evaluate_script(
+                    "var s = 0; var a = [1, 2, 3, 4]; \
+                     for (var i = 0; i < 500; i++) { a.forEach(function add(v) { s += v; }); } s",
+                )
+                .unwrap();
+            assert!(matches!(shallow, JsValue::Number(n) if n == 5000.0));
+            assert_eq!(
+                boa_engine::host_stack::names_formatted() - before,
+                0,
+                "2000 shallow host calls formatted names"
+            );
         }
 
         let word = Arc::new(AtomicU64::new(0));

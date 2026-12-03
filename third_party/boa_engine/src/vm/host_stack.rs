@@ -30,6 +30,19 @@ const NAME_CHARS: usize = 80;
 const HISTOGRAM_NAMES: usize = 40;
 const FRAME_WINDOW: usize = 20;
 
+thread_local! {
+    /// Names this thread has formatted (see [`names_formatted`]).
+    static NAMES_FORMATTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many function names this thread has formatted for the recorder. For
+/// tests: shallow calls must not format any (HOST-STACK-LAZY).
+#[doc(hidden)]
+#[must_use]
+pub fn names_formatted() -> usize {
+    NAMES_FORMATTED.with(std::cell::Cell::get)
+}
+
 /// Install the log hook. `None` clears it.
 pub fn set_host_stack_diag(hook: Option<HostStackDiag>) {
     let ptr = match hook {
@@ -132,6 +145,7 @@ fn snapshot(stack: &[String]) -> (String, String) {
 }
 
 fn function_name(func: &JsObject) -> String {
+    NAMES_FORMATTED.with(|n| n.set(n.get() + 1));
     if let Some(fun) = func.downcast_ref::<OrdinaryFunction>() {
         return named(&fun.code.name().to_std_string_escaped());
     }
