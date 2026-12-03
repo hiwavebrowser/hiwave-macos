@@ -1,7 +1,8 @@
 // HiWave jsbench --work-counters: what a workload reads of time and chance is fixed, so the same
 // workload runs the same work on every run (P4 work counters). Math.random is JetStream's own
 // deterministic generator (JetStreamDriver.js, `deterministicRandom`); every clock reads a fixed
-// start plus one millisecond per read; `new Date()` without arguments is that clock.
+// start plus one millisecond per read; `new Date()` without arguments is that clock. jsbench also
+// sets TZ=UTC, so local time is the same on every host.
 (function () {
     var seed = 49734321;
     Math.random = function () {
@@ -19,7 +20,8 @@
     var RealDate = Date;
     function FixedDate() {
         if (!new.target) return new RealDate(now()).toString();
-        return arguments.length === 0 ? new RealDate(now()) : Reflect.construct(RealDate, arguments);
+        // For new.target, as the real Date: `class D extends Date` makes Ds.
+        return Reflect.construct(RealDate, arguments.length === 0 ? [now()] : arguments, new.target);
     }
     FixedDate.prototype = RealDate.prototype;
     FixedDate.now = now;

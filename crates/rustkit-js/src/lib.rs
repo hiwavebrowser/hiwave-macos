@@ -293,6 +293,31 @@ pub fn gc_work() -> Option<GcWork> {
     None
 }
 
+/// P4 work counters: one full collection now, with the work counters on, and the bytes it left
+/// alive (this thread's live GC heap); `None` with the counters off. A harness runs it once at its
+/// end (jsbench after its iterations, parity-capture through the engine) after reading its other
+/// counters: what a page or program keeps alive is what is still alive then.
+pub fn gc_final_live_bytes() -> Option<u64> {
+    bytecode_ops()?;
+    gc_collect_live_bytes()
+}
+
+/// One full collection on this thread now, and the bytes it left alive (boa_gc's own count, HIWAVE
+/// PATCH (work counters), kept whatever the flag). For [`gc_final_live_bytes`] and the engine's
+/// final collection, which gate it on their own flags; `None` without the Boa engine.
+#[cfg(feature = "boa")]
+pub fn gc_collect_live_bytes() -> Option<u64> {
+    let before = boa_engine::gc::work_counts().survivor_bytes;
+    boa_engine::gc::force_collect();
+    Some(boa_engine::gc::work_counts().survivor_bytes.wrapping_sub(before))
+}
+
+/// Without the Boa engine there is no collector.
+#[cfg(not(feature = "boa"))]
+pub fn gc_collect_live_bytes() -> Option<u64> {
+    None
+}
+
 /// HIWAVE PATCH (vm-stats): how many times the opcode named `name` ran on this thread, with
 /// `RUSTKIT_VM_STATS=1`; `None` when the counters are off or `name` is no opcode. Diagnostic only.
 #[cfg(feature = "boa")]

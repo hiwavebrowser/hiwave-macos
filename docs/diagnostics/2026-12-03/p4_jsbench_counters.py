@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""P4 part 2: the JIT plan's 16 JetStream 2.2 workloads as fixed JS input for the counter gate.
+"""P4 part 2: the JIT plan's 16 JetStream 2.2 workloads, and HiWave's IC-site-retention workload
+(tools/work_counters/ic_site_retention.js), as fixed JS input for the counter gate.
 
 Runs each workload through `jsbench --work-counters --iterations N` (a fixed iteration count, a fixed
 clock and JetStream's seeded Math.random) twice and compares the counters of the two runs. A counter
@@ -15,13 +16,29 @@ checkout (tools/stress/pins.json, tools/stress/fetch.sh). Counts only.
 import argparse, importlib.util, json, os, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
+# HiWave's own fixed workloads (tools/work_counters/README.md), after the JetStream ones.
+EXTRA = {"ic-site-retention": [os.path.join(REPO, "tools", "work_counters", "ic_site_retention.js")]}
 spec = importlib.util.spec_from_file_location(
     "run_tiers", os.path.join(HERE, "..", "2026-11-15", "run_tiers.py"))
 run_tiers = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(run_tiers)
 
 
+def machine():
+    """The host the counts came from (OS, version, CPU, model id; never a host name)."""
+    import platform
+    os_name, ver, model = platform.system(), platform.release(), ""
+    if os_name == "Darwin":
+        ver = "macOS " + platform.mac_ver()[0]
+        model = subprocess.run(["sysctl", "-n", "hw.model"], capture_output=True,
+                               text=True).stdout.strip()
+    return f"{os_name} ({ver}), {platform.machine()}" + (f", {model}" if model else "")
+
+
 def files_of(suites, name):
+    if name in EXTRA:
+        return EXTRA[name]
     files = run_tiers.WORKLOADS[name]
     if isinstance(files, str):
         files = run_tiers.driver_files(suites, name)
@@ -45,7 +62,8 @@ def run_once(a, name):
                    lines[-1] if lines else f"exit {p.returncode}")
         return {"error": msg[:300]}
     r = json.loads(p.stdout.strip().splitlines()[-1])
-    return {"work_counters": r["work_counters"], "load_work_counters": r["load_work_counters"]}
+    return {"gc_final_live_bytes": r["gc_final_live_bytes"], "work_counters": r["work_counters"],
+            "load_work_counters": r["load_work_counters"]}
 
 
 def main():
@@ -59,9 +77,11 @@ def main():
     a = ap.parse_args()
     a.jsbench = os.path.abspath(a.jsbench)
     only = set(filter(None, a.only.split(",")))
-    print(f"{len(run_tiers.WORKLOADS)} workloads; iterations={a.iterations} runs={a.runs}")
+    workloads = list(run_tiers.WORKLOADS) + list(EXTRA)
+    print(f"machine: {machine()}")
+    print(f"{len(workloads)} workloads; iterations={a.iterations} runs={a.runs}")
     unstable, names, first = set(), [], {}
-    for name in run_tiers.WORKLOADS:
+    for name in workloads:
         if only and name not in only:
             continue
         runs = [run_once(a, name) for _ in range(a.runs)]
@@ -76,10 +96,14 @@ def main():
             for r in runs[1:]:
                 moved += [f"{part}.{k}:{base[k]}->{r[part][k]}" for k in base if r[part][k] != base[k]]
                 unstable.update(k for k in base if r[part][k] != base[k])
+        for r in runs[1:]:
+            if r["gc_final_live_bytes"] != runs[0]["gc_final_live_bytes"]:
+                moved.append(f"gc_final_live_bytes:{runs[0]['gc_final_live_bytes']}->{r['gc_final_live_bytes']}")
+                unstable.add("gc_final_live_bytes")
         first[name] = runs[0]
         print(f"{'SAME' if not moved else 'DIFF'} {name:24s}" + ("" if not moved else "  " + " ".join(moved)))
     print("counters:")
-    for k in names:
+    for k in names + ["gc_final_live_bytes"]:
         print(f"  {k:24s} {'UNSTABLE' if k in unstable else 'stable'}")
     print("first run's counters, per workload:")
     for name, r in first.items():

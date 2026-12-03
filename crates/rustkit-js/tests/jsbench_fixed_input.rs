@@ -62,4 +62,22 @@ fn the_fixed_input_reads_the_same_time_and_chance_and_counts_the_same_ops() {
         ["true", "0", "2", "function"],
         "{a}"
     );
+    // The fixed `Date` constructs for its `new.target`: a subclass of `Date` (as a workload may
+    // declare) makes instances of the subclass, with or without arguments, as the real one does.
+    // (Here, not in a test of its own: the flag above is read once per process.)
+    let mut rt = JsRuntime::new().unwrap();
+    rt.evaluate_script(include_str!("../examples/jsbench_fixed.js"))
+        .unwrap();
+    let sub = match rt
+        .evaluate_script(
+            "class D extends Date { year() { return this.getUTCFullYear(); } }\
+             [new D(0) instanceof D, new D() instanceof D, typeof new D(0).year, new D(0).getUTCFullYear(), new D(0) instanceof Date].join()",
+        )
+        .unwrap()
+    {
+        JsValue::String(s) => s,
+        other => format!("{other:?}"),
+    };
+    assert_eq!(sub, "true,true,function,1970,true");
 }
+

@@ -6,7 +6,10 @@
 //! headless engine suite, gate stage 1).
 
 use super::*;
-use crate::work_counters::{force_on_for_this_thread, work_counters, WorkCounters};
+use crate::script_net_tests::serve_routes;
+use crate::work_counters::{
+    force_on_for_this_thread, work_counters, work_counters_final_collection, WorkCounters,
+};
 
 /// Twenty styled rows and a script that writes to one of them.
 const PAGE: &str = "<!DOCTYPE html><html><head><style>\
@@ -81,4 +84,85 @@ fn with_the_counters_off_there_are_none() {
     if std::env::var_os("RUSTKIT_VM_STATS").is_none() {
         assert_eq!(work_counters(), None);
     }
+}
+
+/// A frame that builds 20,000 objects of its own.
+const CHILD: &str = "<!doctype html><body><div id=c>child</div><script>\
+    window.big = []; for (var i = 0; i < 20000; i++) window.big.push({ k: i });</script></body>";
+
+/// Five frames, each loaded, then removed; `HOLD` is what the page keeps of each.
+const FRAMES: &str = "<!doctype html><body><script>\
+    var n = 0, kept = [];\
+    function one() {\
+      if (n === 5) { window.finished = true; return; }\
+      n++;\
+      var f = document.createElement('iframe');\
+      f.onload = function () { HOLD; f.remove(); f = null; setTimeout(one, 0); };\
+      f.src = '/child.html';\
+      document.body.appendChild(f);\
+    }\
+    one();\
+    </script></body>";
+
+/// The final collection's live bytes after `page` loaded and removed its five frames.
+fn final_live_bytes_after(page: &str) -> u64 {
+    let server = serve_routes(vec![
+        ("/", "text/html", page.to_string()),
+        ("/child.html", "text/html", CHILD.to_string()),
+    ]);
+    let config = EngineConfig {
+        nested_contexts: true,
+        post_load_requests_live: true,
+        ..EngineConfig::default()
+    };
+    let mut engine = Engine::new(config).expect("engine");
+    let view = engine
+        .create_headless_view(Bounds::new(0, 0, 800, 600))
+        .expect("view");
+    let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(engine.load_url(view, url)).expect("load_url");
+    let mut finished = false;
+    for _ in 0..500 {
+        rt.block_on(engine.pump_live(view, 20));
+        if engine
+            .execute_script(view, "window.finished === true")
+            .unwrap()
+            == "Boolean(true)"
+        {
+            finished = true;
+            break;
+        }
+    }
+    assert!(finished, "the page did not finish its frames");
+    for _ in 0..3 {
+        rt.block_on(engine.pump_live(view, 20));
+    }
+    // While the view lives, as a capture runs it.
+    let live = work_counters_final_collection().expect("counting is on");
+    drop(engine);
+    live
+}
+
+/// The final collection is the leak detector the GC counters lacked (#1532 kept removed frames'
+/// realms alive through an inline cache; #1558 freed realms a page had dropped): with the page
+/// holding each removed frame's window, the five realms and their 20,000 objects each are still
+/// alive at the end; with nothing held, they are freed and the live heap is smaller by at least
+/// the objects they built.
+#[test]
+fn the_final_collection_counts_a_removed_frames_realm_only_while_something_keeps_it() {
+    force_on_for_this_thread(true);
+    let leaked = final_live_bytes_after(&FRAMES.replace("HOLD;", "kept.push(f.contentWindow);"));
+    let freed = final_live_bytes_after(&FRAMES.replace("HOLD;", ""));
+    force_on_for_this_thread(false);
+    // (Equal live heaps for equal pages are the P4 receipt's, one process per capture: this
+    // test's live loop turns on the wall clock.)
+    // Five frames' 20,000 objects, each box at least 16 bytes.
+    assert!(
+        leaked >= freed + 5 * 20_000 * 16,
+        "kept realms: {leaked} live bytes; dropped: {freed}"
+    );
 }
