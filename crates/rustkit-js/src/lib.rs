@@ -352,6 +352,19 @@ pub fn vm_stats_ic_list_lookups() -> u64 {
     0
 }
 
+/// HIWAVE PATCH (ic-proto-chain): `GetPropertyByName` inline-cache misses so far in this process,
+/// counted with `RUSTKIT_VM_STATS=1`. Tests.
+#[cfg(feature = "boa")]
+pub fn vm_stats_get_by_name_misses() -> u64 {
+    boa_engine::vm_stats::get_by_name_misses()
+}
+
+/// Without the Boa engine there are no caches.
+#[cfg(not(feature = "boa"))]
+pub fn vm_stats_get_by_name_misses() -> u64 {
+    0
+}
+
 /// HIWAVE PATCH (ic-mono-epoch): monomorphic inline-cache hits that checked their shape's weak
 /// reference so far in this process, counted with `RUSTKIT_VM_STATS=1`. Tests.
 #[cfg(feature = "boa")]
@@ -4059,6 +4072,25 @@ mod tests {
             assert!(logged[0].starts_with("depth=4 "), "{}", logged[0]);
             assert!(logged[0].contains("histogram=set x=4"), "{}", logged[0]);
             assert!(logged[0].contains("set x > set x"), "{}", logged[0]);
+
+            // Shallow native-to-JS calls never reach a mark, so no name is
+            // formatted for them: the recorder keeps the function and names it
+            // only when a mark is crossed (HOST-STACK-LAZY; formatting each
+            // entered function's name cost 5% of JetStream raytrace with the
+            // console log on).
+            let before = boa_engine::host_stack::names_formatted();
+            let shallow = runtime
+                .evaluate_script(
+                    "var s = 0; var a = [1, 2, 3, 4]; \
+                     for (var i = 0; i < 500; i++) { a.forEach(function add(v) { s += v; }); } s",
+                )
+                .unwrap();
+            assert!(matches!(shallow, JsValue::Number(n) if n == 5000.0));
+            assert_eq!(
+                boa_engine::host_stack::names_formatted() - before,
+                0,
+                "2000 shallow host calls formatted names"
+            );
         }
 
         let word = Arc::new(AtomicU64::new(0));

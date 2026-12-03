@@ -543,7 +543,9 @@ struct ScriptStats {
 // of wall-clock time. Counted on the capture's page thread, with `RUSTKIT_WORK_COUNTERS=1`
 // (`rustkit_engine::WorkCounters`: bytecode ops, GC allocations, bytes, collections and
 // survivors, style builds, elements restyled, layout passes, boxes laid out, display lists and
-// items). Numbers only, never page content.
+// items). Numbers only, never page content. bytecode_ops includes a fixed share for the DOM
+// bindings' own startup script (about 124k ops on develop a6500714, the same on every page):
+// compare a page with itself across builds, not two pages by their totals.
 use rustkit_engine::WorkCounters;
 
 /// What the live loop did after the load (`--live-ms`).

@@ -3538,7 +3538,7 @@ fn array_exotic_define_own_property(
             // from the same site would store `n` straight into the slot: no truncation (old
             // elements stay readable and later index writes miss `length`), no ToUint32 and no
             // RangeError. A write to an array's `length` always goes through ArraySetLength.
-            context.slot().attributes |= crate::object::shape::slot::SlotAttributes::NOT_CACHEABLE;
+            context.set_not_cacheable(); // HIWAVE PATCH (ic-proto-chain)
             result
         }
         // 3. Else if P is an array index, then
