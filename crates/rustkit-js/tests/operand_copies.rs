@@ -64,10 +64,17 @@ fn a_lin_solve_turn_copies_no_operand() {
         let (t1, m1) = counts();
         (t1 - t0, m1 - m0)
     };
-    let (base, base_moves) = run(&format!("loop({N})"));
-    let (total, moves) = run(&format!("lin(X, X0, 0.5, 0.25, {N})"));
-    let per = (total as f64 - base as f64) / N as f64;
-    let moves = (moves as f64 - base_moves as f64) / N as f64;
+    // Per turn: a run of 2N turns less a run of N, so a call's own opcodes (its prologue and
+    // return, which differ between the two functions) cancel out.
+    let mut per_turn = |call: &str| {
+        let (t1, m1) = run(&format!("{call}{N})"));
+        let (t2, m2) = run(&format!("{call}{})", 2 * N));
+        ((t2 - t1) as f64 / N as f64, (m2 - m1) as f64 / N as f64)
+    };
+    let (base, base_moves) = per_turn("loop(");
+    let (total, moves) = per_turn("lin(X, X0, 0.5, 0.25, ");
+    let per = total - base;
+    let moves = moves - base_moves;
     println!("lin_solve turn: {per:.2} opcodes above the plain loop, {moves:.2} Moves");
     // develop a65007144: 24.00 opcodes and 10.00 Moves a turn. The bounds are the values after the
     // change; the two Moves left are the chained assignment `lastX = x[currentRow] = ...`.
