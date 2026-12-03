@@ -99,7 +99,10 @@ fn a_block_in_a_nested_inline_breaks_every_inline_around_it() {
     assert_eq!(rect(&root, "c1"), (0.0, 20.0, 400.0, 50.0));
     let (tx, ty, _, _) = rect(&root, "t3");
     assert_eq!(tx, 0.0, "tail starts its own line");
-    assert!((70.0..=72.0).contains(&ty), "tail on the line below the block, got y={ty}");
+    assert!(
+        (70.0..=72.0).contains(&ty),
+        "tail on the line below the block, got y={ty}"
+    );
     assert_eq!(rect(&root, "w3").3, 90.0);
 }
 
@@ -117,7 +120,10 @@ fn a_styled_inline_split_around_a_block_keeps_each_edge_on_one_piece() {
     assert_eq!(rect(&root, "d1"), (0.0, 20.0, 400.0, 50.0));
     let (qx, qy, _, _) = rect(&root, "q4");
     assert_eq!(qx, 0.0, "the last piece has no start edge");
-    assert!((70.0..=72.0).contains(&qy), "b on the line below the block, got y={qy}");
+    assert!(
+        (70.0..=72.0).contains(&qy),
+        "b on the line below the block, got y={qy}"
+    );
     assert_eq!(rect(&root, "w4").3, 90.0);
 
     let node = by_id(&root, "s4").and_then(|b| b.node_id).expect("s4 node");
@@ -127,14 +133,24 @@ fn a_styled_inline_split_around_a_block_keeps_each_edge_on_one_piece() {
         .iter()
         .filter(|p| matches!(p.box_type, BoxType::Inline))
         .collect();
-    assert_eq!(inline_pieces.len(), 2, "one piece before the block, one after");
+    assert_eq!(
+        inline_pieces.len(),
+        2,
+        "one piece before the block, one after"
+    );
     let (first, last) = (&inline_pieces[0].dimensions, &inline_pieces[1].dimensions);
     assert_eq!((first.border.left, first.padding.left), (2.0, 5.0));
     assert_eq!((first.border.right, first.padding.right), (0.0, 0.0));
     assert_eq!((last.border.left, last.padding.left), (0.0, 0.0));
     assert_eq!((last.border.right, last.padding.right), (2.0, 5.0));
-    assert!(inline_pieces[0].identity.is_some(), "first piece keeps the identity");
-    assert!(inline_pieces[1].identity.is_none(), "continuations carry no identity");
+    assert!(
+        inline_pieces[0].identity.is_some(),
+        "first piece keeps the identity"
+    );
+    assert!(
+        inline_pieces[1].identity.is_none(),
+        "continuations carry no identity"
+    );
 }
 
 /// Text on both sides of an inline holding only a block: the inline is
@@ -147,4 +163,22 @@ fn an_inline_of_only_a_block_between_text_is_unchanged() {
     );
     assert_eq!(rect(&root, "e1"), (0.0, 20.0, 400.0, 50.0));
     assert_eq!(rect(&root, "w5").3, 90.0);
+}
+
+/// The reddit shape as authored: indented markup, so whitespace-only text sits
+/// between the blocks and around them. Whitespace collapses away and makes no
+/// line (CSS Text 3 §4.1.1); an empty piece with only a background makes none
+/// either. Chrome: f1 0,20 400x50; f2 0,70; wrapper 120 tall; g1 0,120 (no
+/// line before it); g2 0,170; "tail" on the line after, wrapper 120 tall.
+#[test]
+fn whitespace_between_blocks_in_an_inline_makes_no_lines() {
+    let root = laid_out(
+        "<div id=\"w6\" style=\"width:400px\">\n  <x-w id=\"h6\">\n    <template shadowrootmode=\"open\">\n      <slot></slot>\n    </template>\n    <x-a>a</x-a>\n    <div id=\"f1\" style=\"height:50px\"></div>\n    <div id=\"f2\" style=\"height:50px\"></div>\n  </x-w>\n</div>\n<div id=\"w7\" style=\"width:400px\"><span id=\"s7\" style=\"background:#fde\"><div id=\"g1\" style=\"height:50px\"></div>\n  <div id=\"g2\" style=\"height:50px\"></div> </span>tail</div>",
+    );
+    assert_eq!(rect(&root, "f1"), (0.0, 20.0, 400.0, 50.0));
+    assert_eq!(rect(&root, "f2"), (0.0, 70.0, 400.0, 50.0));
+    assert_eq!(rect(&root, "w6").3, 120.0);
+    assert_eq!(rect(&root, "g1"), (0.0, 120.0, 400.0, 50.0));
+    assert_eq!(rect(&root, "g2"), (0.0, 170.0, 400.0, 50.0));
+    assert_eq!(rect(&root, "w7").3, 120.0);
 }

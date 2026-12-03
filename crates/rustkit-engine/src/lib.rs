@@ -13493,12 +13493,7 @@ impl Engine {
     /// Deeper nesting splits level by level: an inline parent that just
     /// received a hoisted `<br>` is itself split when ITS parent pushes it.
     fn push_child_hoisting_line_breaks(children: &mut Vec<LayoutBox>, child: LayoutBox) {
-        let has_break = matches!(child.box_type, BoxType::Inline)
-            && child
-                .children
-                .iter()
-                .any(|c| matches!(c.box_type, BoxType::LineBreak));
-        if !has_break {
+        if !Self::splits_inline(&child) {
             children.push(child);
             return;
         }
@@ -13508,27 +13503,128 @@ impl Engine {
         let style = current.style.clone();
         let node_id = current.node_id;
         let link_href = current.link_href.clone();
-        let keep = |piece: &LayoutBox| {
-            !piece.children.is_empty() || Self::has_visible_styling(&piece.style)
+        // A piece that only `<br>`s bound keeps the old rule: kept when it has content or
+        // anything visible. One that a block bounds has a line only for content or the edge it
+        // still carries: Chrome makes no line between two blocks, and none for an empty piece
+        // whose only styling is a background (CSS 2.1 §9.4.2, an empty line box is zero-height).
+        let keep = |piece: &LayoutBox, at_block: bool| {
+            !piece.children.is_empty()
+                || if at_block {
+                    Self::has_inline_edge(&piece.style)
+                } else {
+                    Self::has_visible_styling(&piece.style)
+                }
+        };
+        // The element identity rides on the first piece that is kept, so a split inline whose
+        // first piece is empty (`<span><div></div>text</span>`) still has a box to report.
+        let mut identity = None;
+        let mut after_block = false;
+        let new_piece = || {
+            let mut piece = LayoutBox::new(BoxType::Inline, style.clone());
+            Self::transfer_positioning(&mut piece, &style);
+            piece.node_id = node_id;
+            piece.link_href = link_href.clone();
+            piece
+        };
+        let close = |children: &mut Vec<LayoutBox>,
+                     mut piece: LayoutBox,
+                     after: bool,
+                     before: bool,
+                     identity: &mut Option<Box<rustkit_layout::ElementIdentity>>| {
+            if before {
+                Self::drop_inline_edge(&mut piece, false);
+            }
+            if keep(&piece, after || before) {
+                if piece.identity.is_none() {
+                    piece.identity = identity.take();
+                }
+                children.push(piece);
+            } else if piece.identity.is_some() {
+                *identity = piece.identity.take();
+            }
         };
 
         for grandchild in grandchildren {
-            if matches!(grandchild.box_type, BoxType::LineBreak) {
-                if keep(&current) {
-                    children.push(current);
-                }
+            let line_break = matches!(grandchild.box_type, BoxType::LineBreak);
+            if line_break || Self::is_in_flow_block_level(&grandchild) {
+                let piece = std::mem::replace(&mut current, new_piece());
+                close(children, piece, after_block, !line_break, &mut identity);
+                // §9.2.1.1: a block is a child of the block container, between the pieces; the
+                // piece after it starts without the inline's start edge.
                 children.push(grandchild);
-                let mut piece = LayoutBox::new(BoxType::Inline, style.clone());
-                Self::transfer_positioning(&mut piece, &style);
-                piece.node_id = node_id;
-                piece.link_href = link_href.clone();
-                current = piece;
+                after_block = !line_break;
+                if after_block {
+                    Self::drop_inline_edge(&mut current, true);
+                }
             } else {
                 current.children.push(grandchild);
             }
         }
-        if keep(&current) {
-            children.push(current);
+        close(children, current, after_block, false, &mut identity);
+    }
+
+    /// Whether pushing this box splits it (`push_child_hoisting_line_breaks`): an inline with a
+    /// `<br>` or an in-flow block-level child.
+    fn splits_inline(b: &LayoutBox) -> bool {
+        matches!(b.box_type, BoxType::Inline)
+            && b.children.iter().any(|c| {
+                matches!(c.box_type, BoxType::LineBreak) || Self::is_in_flow_block_level(c)
+            })
+    }
+
+    /// An in-flow block-level box: what breaks an inline around it (CSS 2.1 §9.2.1.1). A
+    /// replaced box or form control with a block-level display (`<img style="display:block">`)
+    /// is one; an atomic inline, a float or an absolutely positioned box is not.
+    fn is_in_flow_block_level(b: &LayoutBox) -> bool {
+        let out_of_flow = matches!(
+            b.position,
+            rustkit_layout::Position::Absolute | rustkit_layout::Position::Fixed
+        ) || b.float != rustkit_layout::Float::None;
+        if out_of_flow {
+            return false;
+        }
+        match b.box_type {
+            BoxType::Block | BoxType::AnonymousBlock => !b.style.display.is_atomic_inline(),
+            BoxType::Image { .. } | BoxType::FormControl(_) => !b.style.display.is_inline_level(),
+            BoxType::Inline | BoxType::Text(_) | BoxType::LineBreak => false,
+        }
+    }
+
+    /// Whether an inline has a non-zero inline-axis edge (margin, border or padding on the left
+    /// or right): an empty piece of a split inline that carries one still makes a line.
+    fn has_inline_edge(style: &ComputedStyle) -> bool {
+        let nonzero = |len: &rustkit_css::Length| {
+            !matches!(
+                len,
+                rustkit_css::Length::Px(0.0) | rustkit_css::Length::Zero | rustkit_css::Length::Auto
+            )
+        };
+        let border = |w: &rustkit_css::Length, s: rustkit_css::BorderStyle| {
+            nonzero(w) && !matches!(s, rustkit_css::BorderStyle::None)
+        };
+        nonzero(&style.margin_left)
+            || nonzero(&style.margin_right)
+            || nonzero(&style.padding_left)
+            || nonzero(&style.padding_right)
+            || border(&style.border_left_width, style.border_left_style)
+            || border(&style.border_right_width, style.border_right_style)
+    }
+
+    /// A piece of an inline split around a block (`push_child_hoisting_line_breaks`) carries the
+    /// inline's start edge only on its first piece and its end edge only on its last (CSS 2.1
+    /// §9.2.1.1 and `box-decoration-break: slice`). `start` drops the inline-start edge (left in
+    /// `ltr`), otherwise the inline-end one.
+    fn drop_inline_edge(piece: &mut LayoutBox, start: bool) {
+        let left = start == (piece.style.direction != rustkit_css::Direction::Rtl);
+        let st = &mut piece.style;
+        if left {
+            st.margin_left = rustkit_css::Length::Zero;
+            st.padding_left = rustkit_css::Length::Zero;
+            st.border_left_width = rustkit_css::Length::Zero;
+        } else {
+            st.margin_right = rustkit_css::Length::Zero;
+            st.padding_right = rustkit_css::Length::Zero;
+            st.border_right_width = rustkit_css::Length::Zero;
         }
     }
 
@@ -13605,18 +13701,7 @@ impl Engine {
             if out_of_flow {
                 continue;
             }
-            // A replaced box or form control with a block-level display
-            // (`<picture><img style="display:block">`) is a block here too.
-            let block = match grand.box_type {
-                BoxType::Block | BoxType::AnonymousBlock => {
-                    !grand.style.display.is_atomic_inline()
-                }
-                BoxType::Image { .. } | BoxType::FormControl(_) => {
-                    !grand.style.display.is_inline_level()
-                }
-                BoxType::Inline | BoxType::Text(_) | BoxType::LineBreak => false,
-            };
-            if !block {
+            if !Self::is_in_flow_block_level(grand) {
                 // A text run, an atomic inline, or another inline: this one
                 // still has line content (or nothing we can promote).
                 return;
@@ -16915,6 +17000,9 @@ impl layout_ctx::LayoutCtx {
                                 || (shown && Engine::parent_keeps(&child_box, &layout_box.style));
                             let refused = if is_details {
                                 Some("a written element in a <details>")
+                            } else if kept && Engine::splits_inline(&child_box) {
+                                // `push_child_hoisting_line_breaks` makes several boxes of it.
+                                Some("an inline split around a block or a line break")
                             } else if !kept
                                 && matches!(child_box.box_type, BoxType::Inline)
                                 && child_box.children.iter().any(|c| {
