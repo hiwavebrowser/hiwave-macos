@@ -26,8 +26,11 @@ destination only with its last instruction, and `writes_dst_last` (js-perf2 item
 **Values read in place (OBJ-LITERAL-CREATE, 2026-12-02).** A value that is a local variable held in
 a register (`local_register_of`, the same test as `compile_expr_operand`) is read from its own
 register by the opcode, with no `Move` into a temporary, when it is its key's last value and no
-later value can assign a variable (`may_assign`, as `eval-order`): the opcode then sees the value
-the variable had when the property was evaluated. Earlier, the literal was `StoreObjectLiteral`,
+later value can assign that variable (`may_assign_name`, from S0 item 4, #1620): the opcode then
+sees the value the variable had when the property was evaluated. A literal of more than
+`OBJECT_LITERAL_TEMPLATE_MAX` (16) properties takes the per-property defines: the opcode keeps
+every value live in a register until it runs, and the key and in-place checks are quadratic in the
+property count, so a big data literal stays on the old path. Earlier, the literal was `StoreObjectLiteral`,
 a `Move` and a `StoreLiteralSlot` per value, and a `Move` into the variable: `o = { a: i, b: i }`
 ran 6 opcodes, now 1.
 
