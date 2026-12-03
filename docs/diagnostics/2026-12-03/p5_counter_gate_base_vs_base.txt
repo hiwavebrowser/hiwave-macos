@@ -1,0 +1,78 @@
+P5 counter gate, report-first: base vs base on the MacBook (no false flags)
+
+binaries: parity-capture and jsbench at 38dfbfb6d (perf/work-counters-jsbench, #1622), parity
+          profile, the same two binaries for both sets
+tool:     tools/work_counters/run_set.py and compare.py at bd5add1f8 (perf/work-counters-compare)
+machine:  the MacBook seat: Darwin (macOS 27.2.1), arm64, Mac14,6 (Apple M2 Max), 12 cores;
+          hw_id 7d5df49a71fdbf9c (host.py, read-only, the same computation as #1623's
+          tools/stress/run.py; the two give the same id here); not the Mac Studio
+sets:     p5_base_vs_base/base1.json and base2.json, run back to back:
+          python3 tools/work_counters/run_set.py --capture target/parity/parity-capture \
+              --jsbench target/parity/examples/jsbench --suites <JetStream 2.2 @ 332d8ee1> \
+              --label base<k> --out base<k>.json
+          44 inputs each (26 campaign cases with inline scripts, 17 jsbench workloads, frame
+          churn), 0 not ok
+load:     the Mac was shared with other seats' builds (1-minute load 11.5 when the sets started);
+          counters are not timing, and RSS is judged coarsely
+
+Verdict: no flags. All 572 counters (13 per input; jsbench's load counters as load_<counter>)
+are identical between the two sets. Only peak RSS moved: -1.59% to +1.23% per input, at most
+2.1 MB, against the report-only RSS rule of +25% and +64 MB. Peak RSS per input ranges from
+12 MB (jsbench richards) to 344 MB (frame churn).
+
+What this does not show: that the gate catches #1532, #1544 and #1558. That is the acceptance
+replay (p4_counter_gate_acceptance.md, #1624); the exit code stays 0 until it does.
+Also: each acceptance input's sensitivity variant, which leaks on purpose, moves
+gc_final_live_bytes far past its rule (p4_sensitivity_variants.txt).
+
+compare.py output (moved counters only; --all lists every counter):
+
+counter gate (report only): base1 vs base2 on hw_id 7d5df49a71fdbf9c (27.2.0 arm64)
+44 inputs, 616 counters compared, 44 moved
+input                                        counter                                base        candidate     change
+campaign/about                               peak_rss_bytes                    159023104        158646272     -0.24%
+campaign/article-typography                  peak_rss_bytes                    118669312        118423552     -0.21%
+campaign/backgrounds                         peak_rss_bytes                    133693440        133971968     +0.21%
+campaign/bg-pure                             peak_rss_bytes                    112738304        113278976     +0.48%
+campaign/bg-solid                            peak_rss_bytes                    114540544        114475008     -0.06%
+campaign/card-grid                           peak_rss_bytes                    170885120        170426368     -0.27%
+campaign/chrome_rustkit                      peak_rss_bytes                    120307712        120029184     -0.23%
+campaign/combinators                         peak_rss_bytes                    116375552        116129792     -0.21%
+campaign/css-selectors                       peak_rss_bytes                    122126336        122044416     -0.07%
+campaign/flex-positioning                    peak_rss_bytes                    120438784        120586240     +0.12%
+campaign/form-controls                       peak_rss_bytes                    129040384        128745472     -0.23%
+campaign/form-elements                       peak_rss_bytes                    123305984        123322368     +0.01%
+campaign/gpu-gradient-regression             peak_rss_bytes                    215842816        216137728     +0.14%
+campaign/gradient-backgrounds                peak_rss_bytes                    163135488        163168256     +0.02%
+campaign/gradient-no-radius                  peak_rss_bytes                    142868480        143114240     +0.17%
+campaign/gradient-radius-only                peak_rss_bytes                    117719040        117620736     -0.08%
+campaign/gradients                           peak_rss_bytes                    140165120        140148736     -0.01%
+campaign/image-gallery                       peak_rss_bytes                    264978432        264994816     +0.01%
+campaign/images-intrinsic                    peak_rss_bytes                    119750656        119848960     +0.08%
+campaign/new_tab                             peak_rss_bytes                    135921664        135774208     -0.11%
+campaign/pseudo-classes                      peak_rss_bytes                    116113408        116604928     +0.42%
+campaign/rounded-corners                     peak_rss_bytes                    141557760        141967360     +0.29%
+campaign/settings                            peak_rss_bytes                    129187840        129236992     +0.04%
+campaign/shelf                               peak_rss_bytes                    115982336        115933184     -0.04%
+campaign/specificity                         peak_rss_bytes                    115277824        115621888     +0.30%
+campaign/sticky-scroll                       peak_rss_bytes                    163266560        163168256     -0.06%
+frame-churn                                  peak_rss_bytes                    344162304        342327296     -0.53%
+jsbench/Air                                  peak_rss_bytes                    147636224        149454848     +1.23%
+jsbench/Babylon                              peak_rss_bytes                    119554048        119029760     -0.44%
+jsbench/Basic                                peak_rss_bytes                    111050752        111149056     +0.09%
+jsbench/OfflineAssembler                     peak_rss_bytes                    182665216        180551680     -1.16%
+jsbench/UniPoker                             peak_rss_bytes                    115687424        116932608     +1.08%
+jsbench/ai-astar                             peak_rss_bytes                    166002688        165003264     -0.60%
+jsbench/cdjs                                 peak_rss_bytes                    124682240        122699776     -1.59%
+jsbench/crypto                               peak_rss_bytes                     17186816         17170432     -0.10%
+jsbench/delta-blue                           peak_rss_bytes                     37978112         38092800     +0.30%
+jsbench/earley-boyer                         peak_rss_bytes                    136101888        136953856     +0.63%
+jsbench/hash-map                             peak_rss_bytes                     63586304         64258048     +1.06%
+jsbench/ic-site-retention                    peak_rss_bytes                    121339904        120782848     -0.46%
+jsbench/navier-stokes                        peak_rss_bytes                     14286848         14172160     -0.80%
+jsbench/raytrace                             peak_rss_bytes                    139296768        139444224     +0.11%
+jsbench/richards                             peak_rss_bytes                     12435456         12288000     -1.19%
+jsbench/splay                                peak_rss_bytes                    249856000        251117568     +0.50%
+jsbench/stanford-crypto-sha256               peak_rss_bytes                     72564736         72908800     +0.47%
+flags: 0 (none)
+report only: the exit code does not depend on the flags (see the module docstring)
