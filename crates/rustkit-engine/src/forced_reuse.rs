@@ -1,0 +1,266 @@
+//! FORCED-LAYOUT-REUSE: the end-of-task relayout paints the tree the task's
+//! last forced layout built, when nothing that build read has changed since.
+//!
+//! A script that writes and then reads geometry (`el.offsetHeight`) forces a
+//! build and layout of the whole document there and then. When the task
+//! ends, the relayout it dirtied built and laid out the same document again:
+//! on the census2x elements page (31,614 elements) each mutate phase paid
+//! for two full builds, ~800 ms of them the second, which found nothing new
+//! (`RUSTKIT_INCREMENTAL_LAYOUT=verify`: `unchanged`).
+//!
+//! The forced layout keeps its tree here with a [`Stamp`] of everything the
+//! build read. The relayout takes it, and paints it instead of building
+//! when the stamp it takes now is the same, the relayout was asked for by
+//! script alone, and nothing animates. Any other relayout drops it.
+//!
+//! What a stamp covers, and so what refuses the tree:
+//! - the DOM: [`rustkit_dom::mutation_generation`] moves at every write to
+//!   any tree on the thread (a frame's document too), the `<style>` text a
+//!   CSSOM edit writes, `adoptedStyleSheets`, a sheet's `disabled`, and
+//!   `CSS.registerProperty`;
+//! - the view: its size (and so every media query: RustKit's media features
+//!   other than the viewport's are constants), the device pixel ratio, the
+//!   URL, the focused node, and the `<link>` sheets the build was handed;
+//! - web fonts ([`rustkit_layout::webfonts::generation`]) and images (the
+//!   image cache's and the SVG image cache's generation);
+//! - the hovered, pressed and focus chains and `:focus-visible`;
+//! - control state (`:checked`, values, selections);
+//! - element scroll offsets, and the animation clock and the script
+//!   animation layer.
+//!
+//! A relayout refuses the tree for itself (`Engine::relayout`) when a cause
+//! other than a script's writes asked for it (a resize, a sheet, font or
+//! image arriving, a hover, an animation frame), when a pointer restyle is
+//! pending, or when the task scrolled (sticky boxes are placed from the
+//! scroll offsets). The animation state refuses it too: a running or
+//! starting transition or animation, an svg paint transition, a pending
+//! animation control, or any captured animation baseline (the forced build
+//! leaves the baseline as the view painted it, and only a build that paints
+//! sets it).
+//!
+//! `RUSTKIT_FORCED_REUSE`: `on` (default), `off`, `verify`. Verify, and
+//! `RUSTKIT_INCREMENTAL_LAYOUT=verify`, build in full anyway, compare the
+//! tree that would have been reused with it box for box (styles and
+//! geometry), log and count every difference, and paint the full build.
+//! Reuse is off while `RUSTKIT_INCREMENTAL_LAYOUT=on` (that path keeps its
+//! own tree) and while `RUSTKIT_RETAINED_STYLES` is not `off` (its builds
+//! keep and splice trees of their own).
+
+use crate::layout_ctx::{BuildView, LayoutCtx, ViewLayout};
+use rustkit_dom::Document;
+use rustkit_layout::LayoutBox;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Mode {
+    Off,
+    On,
+    Verify,
+}
+
+pub(crate) fn mode_from(value: Option<&str>) -> Mode {
+    match value {
+        Some("off") | Some("0") => Mode::Off,
+        Some("verify") => Mode::Verify,
+        _ => Mode::On,
+    }
+}
+
+thread_local! {
+    static TEST_MODE: Cell<Option<Mode>> = const { Cell::new(None) };
+    /// Why the last relayout did or did not take the forced tree, for its log line.
+    static LAST: RefCell<&'static str> = const { RefCell::new("-") };
+    /// Verify: differences found on this thread (tests read it).
+    static DIFFERENCES: Cell<u32> = const { Cell::new(0) };
+}
+
+/// `RUSTKIT_FORCED_REUSE`, read once; a test's own mode first.
+pub(crate) fn mode() -> Mode {
+    if let Some(mode) = TEST_MODE.with(Cell::get) {
+        return mode;
+    }
+    static MODE: std::sync::OnceLock<Mode> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| mode_from(std::env::var("RUSTKIT_FORCED_REUSE").ok().as_deref()))
+}
+
+/// Run this thread's relayouts under `mode`; `None` goes back to the environment's.
+#[cfg(test)]
+pub(crate) fn set_mode_for_test(mode: Option<Mode>) {
+    TEST_MODE.with(|m| m.set(mode));
+}
+
+/// Whether forced layouts keep their tree at all: reuse on or checked, and
+/// no other path that keeps trees of its own.
+pub(crate) fn keeps_trees() -> bool {
+    mode() != Mode::Off
+        && crate::incremental_layout::mode() != crate::incremental_layout::Mode::On
+        && crate::retained_styles_off()
+}
+
+/// Whether a relayout that may reuse builds in full beside it and compares.
+pub(crate) fn verifies() -> bool {
+    mode() == Mode::Verify || crate::incremental_layout::mode() == crate::incremental_layout::Mode::Verify
+}
+
+pub(crate) fn note(outcome: &'static str) {
+    LAST.with(|l| *l.borrow_mut() = outcome);
+}
+
+/// The last relayout's outcome, taken (`-` when none was noted).
+pub(crate) fn take_last() -> &'static str {
+    LAST.with(|l| std::mem::replace(&mut *l.borrow_mut(), "-"))
+}
+
+pub(crate) fn note_difference() {
+    DIFFERENCES.with(|d| d.set(d.get() + 1));
+}
+
+#[cfg(test)]
+pub(crate) fn differences() -> u32 {
+    DIFFERENCES.with(Cell::get)
+}
+
+/// What a build of a view reads besides the DOM's own contents, and the
+/// DOM's write count. Two equal stamps: a build at the second builds what a
+/// build at the first built.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) struct Stamp {
+    document: usize,
+    dom: u64,
+    bounds: (u32, u32),
+    url: Option<url::Url>,
+    viewport: Option<(u32, u32)>,
+    dpr: u32,
+    focus: Option<usize>,
+    sheets: usize,
+    sheet_owners: usize,
+    fonts: u64,
+    images: u64,
+    hover: Vec<usize>,
+    active: Vec<usize>,
+    focused: Option<usize>,
+    focus_chain: Vec<usize>,
+    focus_visible: bool,
+    controls: u64,
+    element_scrolls: u64,
+    animated: u64,
+    clock: u64,
+    animations_disabled: bool,
+}
+
+impl Stamp {
+    pub(crate) fn take(
+        lctx: &LayoutCtx,
+        lay: &ViewLayout,
+        document: &Document,
+        building: &BuildView,
+        bounds: (u32, u32),
+    ) -> Stamp {
+        let anims = lay.animations.borrow();
+        Stamp {
+            document: document as *const Document as usize,
+            dom: rustkit_dom::mutation_generation(),
+            bounds,
+            url: building.url.clone(),
+            viewport: building.viewport.map(|(w, h)| (w.to_bits(), h.to_bits())),
+            dpr: building.dpr.to_bits(),
+            focus: building.focus.map(|n| n.raw()),
+            sheets: Rc::as_ptr(&building.external_sheets) as usize,
+            sheet_owners: Rc::as_ptr(&building.external_sheet_owners) as usize,
+            fonts: rustkit_layout::webfonts::generation(),
+            images: lctx.image_generation(),
+            hover: lay.hover_chain.borrow().clone(),
+            active: lay.active_chain.borrow().clone(),
+            focused: lay.focused_node.get().map(|n| n.raw()),
+            focus_chain: lay.focus_chain.borrow().clone(),
+            focus_visible: lay.focus_visible.get(),
+            controls: controls_fingerprint(lay),
+            element_scrolls: lay.element_scrolls.borrow().generation,
+            animated: lay.animated.borrow().generation,
+            clock: anims.clock_ms.to_bits(),
+            animations_disabled: anims.disabled,
+        }
+    }
+
+    /// The first field that differs from `other`, for the log line.
+    pub(crate) fn first_difference(&self, other: &Stamp) -> &'static str {
+        macro_rules! first {
+            ($($field:ident => $name:literal),* $(,)?) => {
+                $(if self.$field != other.$field { return $name; })*
+            };
+        }
+        first!(
+            document => "miss:document",
+            dom => "miss:dom_written",
+            bounds => "miss:resized",
+            url => "miss:url",
+            viewport => "miss:viewport",
+            dpr => "miss:dpr",
+            focus => "miss:focus",
+            sheets => "miss:sheets",
+            sheet_owners => "miss:sheets",
+            fonts => "miss:fonts",
+            images => "miss:images",
+            hover => "miss:hover",
+            active => "miss:active",
+            focused => "miss:focus",
+            focus_chain => "miss:focus",
+            focus_visible => "miss:focus",
+            controls => "miss:controls",
+            element_scrolls => "miss:element_scroll",
+            animated => "miss:script_animation",
+            clock => "miss:animation_clock",
+            animations_disabled => "miss:animations_disabled",
+        );
+        "hit"
+    }
+}
+
+/// Control state a build reads: `:checked`, values (`:placeholder-shown`,
+/// the text drawn) and selections.
+fn controls_fingerprint(lay: &ViewLayout) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let mut checked: Vec<(usize, bool)> = lay.checked_states.borrow().iter().map(|(k, v)| (*k, *v)).collect();
+    checked.sort_unstable();
+    checked.hash(&mut h);
+    let mut values: Vec<(usize, String, usize, usize)> = lay
+        .edit_states
+        .borrow()
+        .iter()
+        .map(|(k, v)| {
+            let selection = v.selection();
+            (*k, v.value(), selection.start, selection.end)
+        })
+        .collect();
+    values.sort_unstable();
+    values.hash(&mut h);
+    h.finish()
+}
+
+/// Why the view's animation state refuses a forced tree, if it does.
+pub(crate) fn animations_refuse(lay: &ViewLayout) -> Option<&'static str> {
+    let anims = lay.animations.borrow();
+    if anims.running() || anims.svg_moving() {
+        return Some("miss:animations_running");
+    }
+    if !anims.svg_lane_empty() {
+        return Some("miss:svg_transitions");
+    }
+    if !anims.captured.is_empty() {
+        return Some("miss:animation_baseline");
+    }
+    drop(anims);
+    let animated = lay.animated.borrow();
+    if !animated.controls.is_empty() || !animated.script.is_empty() {
+        return Some("miss:script_animation");
+    }
+    None
+}
+
+/// A forced layout's tree, laid out, and what it was built from.
+pub(crate) struct ForcedTree {
+    pub(crate) tree: Rc<LayoutBox>,
+    pub(crate) stamp: Stamp,
+}
