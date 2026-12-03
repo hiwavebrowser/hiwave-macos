@@ -21,8 +21,16 @@ fn work_for(rt: &mut JsRuntime, n: u32) -> GcWork {
 
 #[test]
 fn gc_allocations_and_collections_count_the_same_work_the_same() {
-    assert_eq!(std::env::var_os("RUSTKIT_WORK_COUNTERS"), None, "run this test without the flag in the environment");
-    assert_eq!(std::env::var_os("RUSTKIT_VM_STATS"), None, "run this test without vm-stats on");
+    assert_eq!(
+        std::env::var_os("RUSTKIT_WORK_COUNTERS"),
+        None,
+        "run this test without the flag in the environment"
+    );
+    assert_eq!(
+        std::env::var_os("RUSTKIT_VM_STATS"),
+        None,
+        "run this test without vm-stats on"
+    );
     // SAFETY: the only test in this binary; nothing else reads the environment concurrently.
     unsafe { std::env::set_var("RUSTKIT_WORK_COUNTERS", "1") };
     let mut rt = JsRuntime::new().unwrap();
@@ -35,20 +43,36 @@ fn gc_allocations_and_collections_count_the_same_work_the_same() {
     // One object per iteration at least, each at least a pointer wide.
     assert!(a.allocations >= 1_000, "1,000 objects counted only {a:?}");
     assert!(a.allocated_bytes >= 8 * a.allocations, "{a:?}");
-    assert!(c.allocations >= a.allocations + 1_000, "twice the objects counted {c:?} against {a:?}");
+    assert!(
+        c.allocations >= a.allocations + 1_000,
+        "twice the objects counted {c:?} against {a:?}"
+    );
     // A forced collection is one collection, and allocates nothing.
     let before = gc_work().unwrap();
     boa_gc::force_collect();
     let d = gc_work().unwrap().since(&before);
-    assert_eq!((d.allocations, d.allocated_bytes, d.collections), (0, 0, 1), "a forced collection: {d:?}");
+    assert_eq!(
+        (d.allocations, d.allocated_bytes, d.collections),
+        (0, 0, 1),
+        "a forced collection: {d:?}"
+    );
     // What a collection keeps is counted: 5,000 objects held across a collection survive it, and
     // once dropped the next collection keeps less.
-    rt.evaluate_script("globalThis.kept = []; for (var i = 0; i < 5000; i++) kept.push({ i: i }); 0").unwrap();
+    rt.evaluate_script(
+        "globalThis.kept = []; for (var i = 0; i < 5000; i++) kept.push({ i: i }); 0",
+    )
+    .unwrap();
     let before = gc_work().unwrap();
     boa_gc::force_collect();
     let held = gc_work().unwrap().since(&before);
-    assert!(held.survivor_bytes >= 8 * 5_000, "the kept objects survived: {held:?}");
-    assert!(held.peak_survivor_bytes >= held.survivor_bytes, "the peak is the largest survivor heap: {held:?}");
+    assert!(
+        held.survivor_bytes >= 8 * 5_000,
+        "the kept objects survived: {held:?}"
+    );
+    assert!(
+        held.peak_survivor_bytes >= held.survivor_bytes,
+        "the peak is the largest survivor heap: {held:?}"
+    );
     rt.evaluate_script("globalThis.kept = null; 0").unwrap();
     let before = gc_work().unwrap();
     boa_gc::force_collect();
@@ -57,6 +81,13 @@ fn gc_allocations_and_collections_count_the_same_work_the_same() {
         freed.survivor_bytes + 8 * 5_000 <= held.survivor_bytes,
         "dropped, they no longer survive: {freed:?} after {held:?}"
     );
-    assert_eq!(freed.peak_survivor_bytes, held.peak_survivor_bytes, "the peak is a maximum, not a difference");
-    assert_eq!(vm_stats_report(), "", "the work counters must not turn on the vm-stats report");
+    assert_eq!(
+        freed.peak_survivor_bytes, held.peak_survivor_bytes,
+        "the peak is a maximum, not a difference"
+    );
+    assert_eq!(
+        vm_stats_report(),
+        "",
+        "the work counters must not turn on the vm-stats report"
+    );
 }

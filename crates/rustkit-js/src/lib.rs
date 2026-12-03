@@ -274,6 +274,21 @@ impl GcWork {
 
 /// P4 work counters part 2: the garbage collector's work on this thread so far, with the work
 /// counters on (as [`bytecode_ops`]); `None` with them off. HIWAVE PATCH (work counters) in boa_gc.
+#[cfg(feature = "boa")]
+pub fn gc_work() -> Option<GcWork> {
+    bytecode_ops()?;
+    let w = boa_engine::gc::work_counts();
+    Some(GcWork {
+        allocations: w.allocations,
+        allocated_bytes: w.allocated_bytes,
+        collections: w.collections,
+        survivor_bytes: w.survivor_bytes,
+        peak_survivor_bytes: w.peak_survivor_bytes,
+    })
+}
+
+/// Without the Boa engine there are no counters.
+#[cfg(not(feature = "boa"))]
 pub fn gc_work() -> Option<GcWork> {
     None
 }

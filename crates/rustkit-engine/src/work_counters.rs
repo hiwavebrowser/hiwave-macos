@@ -11,6 +11,8 @@
 //! [`WorkCounters::since`].
 
 use serde::{Deserialize, Serialize};
+use std::cell::Cell;
+use std::sync::OnceLock;
 
 /// The work done on one thread so far (see the module docs). Wrapping.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,12 +51,18 @@ impl WorkCounters {
         Self {
             bytecode_ops: self.bytecode_ops.wrapping_sub(before.bytecode_ops),
             gc_allocations: self.gc_allocations.wrapping_sub(before.gc_allocations),
-            gc_allocated_bytes: self.gc_allocated_bytes.wrapping_sub(before.gc_allocated_bytes),
+            gc_allocated_bytes: self
+                .gc_allocated_bytes
+                .wrapping_sub(before.gc_allocated_bytes),
             gc_collections: self.gc_collections.wrapping_sub(before.gc_collections),
-            gc_survivor_bytes: self.gc_survivor_bytes.wrapping_sub(before.gc_survivor_bytes),
+            gc_survivor_bytes: self
+                .gc_survivor_bytes
+                .wrapping_sub(before.gc_survivor_bytes),
             gc_peak_survivor_bytes: self.gc_peak_survivor_bytes,
             style_recalcs: self.style_recalcs.wrapping_sub(before.style_recalcs),
-            elements_restyled: self.elements_restyled.wrapping_sub(before.elements_restyled),
+            elements_restyled: self
+                .elements_restyled
+                .wrapping_sub(before.elements_restyled),
             layout_passes: self.layout_passes.wrapping_sub(before.layout_passes),
             boxes_laid_out: self.boxes_laid_out.wrapping_sub(before.boxes_laid_out),
             display_lists: self.display_lists.wrapping_sub(before.display_lists),
@@ -63,14 +71,84 @@ impl WorkCounters {
     }
 }
 
+/// The engine's own counts (style, layout, display list) on one thread.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct EngineCounts {
+    pub(crate) style_recalcs: u64,
+    pub(crate) elements_restyled: u64,
+    pub(crate) layout_passes: u64,
+    pub(crate) display_lists: u64,
+    pub(crate) display_items: u64,
+}
+
+thread_local! {
+    static COUNTS: Cell<EngineCounts> = const {
+        Cell::new(EngineCounts {
+            style_recalcs: 0,
+            elements_restyled: 0,
+            layout_passes: 0,
+            display_lists: 0,
+            display_items: 0,
+        })
+    };
+}
+
+#[cfg(test)]
+thread_local! {
+    static FORCED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether the counters are on: whenever the interpreter counts (read once per process).
+#[inline]
+pub(crate) fn on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    let on = *ON.get_or_init(|| rustkit_js::bytecode_ops().is_some());
+    #[cfg(test)]
+    let on = on || FORCED.with(Cell::get);
+    on
+}
+
+/// Add to this thread's engine counts, with the counters on; one cached flag test with them off.
+/// Called at coarse points only (a style build, a cascade, a document layout, a display list).
+#[inline]
+pub(crate) fn count(f: impl FnOnce(&mut EngineCounts)) {
+    if on() {
+        COUNTS.with(|c| {
+            let mut v = c.get();
+            f(&mut v);
+            c.set(v);
+        });
+    }
+}
+
 /// The work done on this thread so far, with the work counters on; `None` with them off.
 pub fn work_counters() -> Option<WorkCounters> {
-    None
+    if !on() {
+        return None;
+    }
+    let e = COUNTS.with(Cell::get);
+    // With the interpreter's counters off (a test forcing the engine's on), its counts read 0.
+    let gc = rustkit_js::gc_work().unwrap_or_default();
+    Some(WorkCounters {
+        bytecode_ops: rustkit_js::bytecode_ops().unwrap_or(0),
+        gc_allocations: gc.allocations,
+        gc_allocated_bytes: gc.allocated_bytes,
+        gc_collections: gc.collections,
+        gc_survivor_bytes: gc.survivor_bytes,
+        gc_peak_survivor_bytes: gc.peak_survivor_bytes,
+        style_recalcs: e.style_recalcs,
+        elements_restyled: e.elements_restyled,
+        layout_passes: e.layout_passes,
+        // rustkit-layout's own count of layout entry-point calls (kept whatever the flag).
+        boxes_laid_out: rustkit_layout::layout_visits(),
+        display_lists: e.display_lists,
+        display_items: e.display_items,
+    })
 }
 
 /// Tests: the counters on for this thread, whatever the environment says (the flag is read once per
 /// process, and the engine's test binary runs without it).
 #[cfg(test)]
 pub(crate) fn force_on_for_this_thread(on: bool) {
-    let _ = on;
+    FORCED.with(|f| f.set(on));
 }

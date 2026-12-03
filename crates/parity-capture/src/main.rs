@@ -530,14 +530,13 @@ struct ScriptStats {
     forced_layout_elements: u64,
 }
 
-/// P4 work counters (perf-measurement track, Pete 2026-12-02): counts of the work a capture did,
-/// the same on every run of the same input on any machine, for a gate that compares work instead
-/// of wall-clock time. Counted on the capture's page thread, with `RUSTKIT_WORK_COUNTERS=1`.
-#[derive(Serialize, Deserialize, Default, Debug, PartialEq, Eq)]
-struct WorkCounters {
-    /// Bytecode ops the interpreter ran (`rustkit_engine::js_bytecode_ops`).
-    bytecode_ops: u64,
-}
+// P4 work counters (perf-measurement track, Pete 2026-12-02): counts of the work a capture did,
+// the same on every run of the same input on any machine, for a gate that compares work instead
+// of wall-clock time. Counted on the capture's page thread, with `RUSTKIT_WORK_COUNTERS=1`
+// (`rustkit_engine::WorkCounters`: bytecode ops, GC allocations, bytes, collections and
+// survivors, style builds, elements restyled, layout passes, boxes laid out, display lists and
+// items). Numbers only, never page content.
+use rustkit_engine::WorkCounters;
 
 /// What the live loop did after the load (`--live-ms`).
 #[derive(Serialize, Deserialize, Default)]
@@ -1057,10 +1056,10 @@ fn run_capture(args: &Args) -> CaptureResult {
     let wants_events = args.event_log.is_some() || args.event_summary || wants_report;
     let sink = wants_events.then(CollectingSink::default);
     let mut inspector: Option<Arc<Inspector>> = None;
-    let ops_before = rustkit_engine::js_bytecode_ops();
+    let work_before = rustkit_engine::work_counters();
     let mut result = capture(args, sink.as_ref(), &mut inspector);
-    if let (Some(before), Some(after)) = (ops_before, rustkit_engine::js_bytecode_ops()) {
-        result.work_counters = Some(WorkCounters { bytecode_ops: after.wrapping_sub(before) });
+    if let (Some(before), Some(after)) = (work_before, rustkit_engine::work_counters()) {
+        result.work_counters = Some(after.since(&before));
     }
     result.content_thread = std::thread::current().name() == Some("page");
     write_flight(args, &mut result);
