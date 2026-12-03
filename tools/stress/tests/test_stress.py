@@ -530,6 +530,20 @@ def test_a_raised_turn_budget_raises_the_job_queue_budget_with_it(tmp_path):
     assert budget(run.headless_argv(pathlib.Path("pc"), "http://127.0.0.1:1/", tmp_path, 60, 5000)) == 15000
 
 
+def test_a_headless_run_runs_no_timer_ahead_of_real_time_and_its_record_says_so(monkeypatch, tmp_path):
+    # TOPLEVEL-CLOCK-REAL (docs/diagnostics/2026-12-03/toplevel_clock_real): after `load` the engine ran up
+    # to 5 s of a top-level page's timers and animation frames in about 0 ms of real time (its timer
+    # horizon), and performance.now() jumped with them: a 1000 ms deadline loop, 60 frames and a 500 ms
+    # timeout all finished in 1-2 ms of real time. A stress or Census2x run times its page on that clock,
+    # so the headless engine runs with no horizon: every timer waits for real time, as in an iframe and in
+    # Chrome. The record says which horizon a score was taken with; one without the field is from before.
+    # Runs in: python3 -m pytest tools/stress/tests -q (CI: scripts/tests/test_stress_tool.py).
+    argv = run.headless_argv(pathlib.Path("pc"), "http://127.0.0.1:1/", tmp_path, 60, None)
+    assert argv[argv.index("--timer-horizon-ms") + 1] == "0", argv
+    code, rec = run_with_fake_engine(monkeypatch, tmp_path / "h0", "")
+    assert code == 0 and rec["timer_horizon_ms"] == 0, rec
+
+
 def test_a_raised_budget_run_never_enters_a_default_comparison(tmp_path):
     # Same suite, engine and label: a raised-budget run is still not folded into the default median.
     record(tmp_path, "motionmark", "base", 100.0, 0)
