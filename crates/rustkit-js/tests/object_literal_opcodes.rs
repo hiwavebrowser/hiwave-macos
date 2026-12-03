@@ -73,9 +73,11 @@ fn a_literal_of_locals_runs_one_opcode() {
     let (base, _) = run(&format!("loop({N})"));
     let mut report = String::new();
     let mut worst = 0.0f64;
-    for (name, code) in [("assign", format!("assign({N})")), ("init", format!("init({N})")), ("short", format!("short({N})"))] {
+    // Each case's own opcodes beyond the literal and the plain loop: `init` also reads `p.x` (one
+    // `GetPropertyByName` a turn).
+    for (name, code, own) in [("assign", format!("assign({N})"), 0.0), ("init", format!("init({N})"), 1.0), ("short", format!("short({N})"), 0.0)] {
         let (total, ops) = run(&code);
-        let per = (total as f64 - base as f64) / N as f64;
+        let per = (total as f64 - base as f64) / N as f64 - own;
         let moves = ops.get("Move").copied().unwrap_or(0) as f64 / N as f64;
         report.push_str(&format!("{name}: {per:.2} opcodes a literal above the plain loop, {moves:.2} Moves a turn; {ops:?}\n"));
         worst = worst.max(per);
