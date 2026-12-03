@@ -203,7 +203,17 @@ const THREE: &str = "function markup(id, sandbox) { return '<iframe id=' + id + 
 
 /// What the three frames' requests carried, and Chrome's rows for the same three.
 fn three(put: &str, pinned: &str) -> Vec<Option<String>> {
+    three_with(put, pinned, false)
+}
+
+/// `matcher`: set the engine's kind of selector matcher, which the frame hook queries a fragment's
+/// frames with. Not for the rows that insert from another document: with a matcher the page's
+/// `innerHTML` in a document of its own asks for that document's frames too (a separate finding).
+fn three_with(put: &str, pinned: &str, matcher: bool) -> Vec<Option<String>> {
     let (b, _) = page("");
+    if matcher {
+        b.set_selector_matcher(Rc::new(|node, sel, _| Some(node.tag_name() == Some(sel))));
+    }
     b.scan_frames().unwrap();
     run(&b, &format!("{THREE} three({put});"));
     assert!(chrome_has_document("inserted", &format!("{pinned}_none")));
@@ -236,7 +246,7 @@ fn a_frame_set_as_outer_html_is_asked_for_with_its_attribute() {
 #[test]
 fn a_frame_inserted_through_a_fragment_is_asked_for_with_its_attribute() {
     assert_eq!(
-        three("function (id, m) { var t = document.createElement('template'); t.innerHTML = m; holder().appendChild(t.content); }", "fragment"),
+        three_with("function (id, m) { var t = document.createElement('template'); t.innerHTML = m; holder().appendChild(t.content); }", "fragment", true),
         none_empty_empty()
     );
 }

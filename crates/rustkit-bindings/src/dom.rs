@@ -4135,11 +4135,13 @@ const WRAPPERS_JS: &str = r#"
         var isCharData = n.t === 3 || n.t === 8;
         var m = HOOKS.mutation && HOOKS.mutation.tree(op, parent, node, child);
         var inserted = op === 'insert' && HOOKS.scripts && HOOKS.scripts.inserting(node, parent);
+        // A fragment's frames are read before it empties (web_frames.js `before`).
+        var inside = op === 'insert' && n.t === 11 && HOOKS.frames ? HOOKS.frames.before(node) : null;
         var err = N.mutate(gen, op, p.gen === gen ? p.id : -1, n.gen === gen ? n.id : -1, c, !!replacing);
         if (err) throw new DOMException("Failed to execute '" + method + "' on 'Node'.", err);
         if (m) m();
         if (inserted) inserted();
-        if (!isCharData && HOOKS.frames) HOOKS.frames.tree(op, node, parent);
+        if (!isCharData && HOOKS.frames) HOOKS.frames.tree(op, node, parent, inside);
         return node;
     }
     Node.prototype.appendChild = function (node) {

@@ -148,10 +148,19 @@
         }
     }
     HOOKS.frames = Object.setPrototypeOf({
-        // `parent`: where `node` went. A fragment's children are under it
-        // by now, the fragment empty.
-        tree: function (op, node, parent) {
-            if (op === 'insert' && node != null && node.nodeType === 11) each(parent, arrived);
+        // Before a fragment goes in: the frames in it, while they are still its children. After the
+        // insert it is empty, and the parent holds them among everything else it has: querying the
+        // parent then walked all of it for every fragment (DOM-BINDING-CALL).
+        before: function (frag) {
+            var list = elAll ? elAll(frag, 'iframe') : frag.querySelectorAll('iframe');
+            return list.length === 0 ? null : list;
+        },
+        // `parent`: where `node` went. A fragment's children are under it by now, the fragment empty;
+        // `inside` is what `before` found in it.
+        tree: function (op, node, parent, inside) {
+            if (op === 'insert' && node != null && node.nodeType === 11) {
+                for (var i = 0; inside && i < inside.length; i++) arrived(inside[i]);
+            }
             else if (op === 'insert') each(node, function (f) { if (isConnected(f)) navigate(f, true); });
             else if (op === 'remove') each(node, gone);
         },
