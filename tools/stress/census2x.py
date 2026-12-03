@@ -107,11 +107,11 @@ def plan(manifest, mode, only=None):
 
 
 # HiWave allows a page 500 script-initiated requests in its lifetime (rustkit-net FetchLimits
-# max_total_requests), and frames share their page's. A run posts about 70 times (the clock check's
+# max_total_requests), and frames share their page's. A run posts about 90 times (the clock check's
 # calibration and edges around every timed span, the record), so one engine launch takes at most
 # RUNS_PER_LAUNCH runs: a page file's iterations, split when there are more. Launch-first runs are
 # marked, and warm times leave them out.
-RUNS_PER_LAUNCH = 5
+RUNS_PER_LAUNCH = 4
 MAX_LOST_LAUNCHES = 8   # launches lost to a HANG or CRASH before the run gives up
 
 
@@ -221,36 +221,95 @@ def runs_from_progress(progress):
 
 def clock_check(events):
     """Every timed span's clock check from a run's posts: {"spans": n, "suspect": [...], "worst": {...}}.
-    Right before each span the page times an empty span between two posts ("cal.<span>"; one for
-    all ten scroll steps): its server gap less its page time is what a pair of posts costs at that
-    moment (it grows with the document). Each span's server gap less that cost is the wall time it
-    took, against which the page's ms is checked. Entry: span, the page's ms, the server's wall ms,
+    Right before and right after each span the page times an empty span between two posts
+    ("cal.<span>", "cal2.<span>"; one pair for all ten scroll steps): its server gap less its page
+    time is what a pair of posts costs at that moment (it grows with the document, which the span may
+    change). Per phase (scroll steps summed), the server's gap less those costs gives the range of
+    wall time the phase can have taken; the page's ms is checked against it. Entry: span, the page's ms, the server's wall ms,
     their difference, the cost taken off."""
-    starts, spans = {}, []
-    for e in events:
-        if e.get("event") != "c2x-edge" or not isinstance(e.get("t_ms"), (int, float)):
+    # A post can arrive twice: the page's POST reached the server but the page saw it fail, and the
+    # GET fallback sent it again (same copy and seq). A span starts after its start post returned, so
+    # a start keeps its last copy; it ended before its end post went, so an end keeps its first. A
+    # second document under the same run number (another copy id; a page without one repeating a
+    # span) means the page was loaded again: only the last document's posts count, as its record is
+    # the run's.
+    edges = [e for e in events if e.get("event") == "c2x-edge" and isinstance(e.get("t_ms"), (int, float))]
+    copies = []
+    for e in edges:
+        if e.get("copy") is not None and e["copy"] not in copies:
+            copies.append(e["copy"])
+    repeated, fallbacks = [], []
+    if len(copies) > 1:
+        repeated = ["%d earlier document(s)" % (len(copies) - 1)]
+        edges = [e for e in edges if e.get("copy") == copies[-1]]
+    by_seq, kept = {}, []
+    for e in edges:
+        if e.get("fallback") is not None:
+            fallbacks.append("%s:%s %s" % (e.get("span"), e.get("edge"), e.get("fallback")))
+        if isinstance(e.get("seq"), int) and e["seq"] in by_seq:
+            if e.get("edge") == "start":
+                kept[by_seq[e["seq"]]] = e
             continue
+        if isinstance(e.get("seq"), int):
+            by_seq[e["seq"]] = len(kept)
+        kept.append(e)
+    seen, last = set(), []
+    for e in reversed(kept):
+        key = (e.get("span"), e.get("edge"))
+        if key in seen:
+            repeated.append("%s:%s" % key)
+            continue
+        seen.add(key)
+        last.append(e)
+    kept = list(reversed(last))
+    starts, spans = {}, []
+    for e in kept:
         if e.get("edge") == "start":
             starts[e.get("span")] = e["t_ms"]
         elif e.get("edge") == "end" and e.get("span") in starts and isinstance(e.get("ms"), (int, float)):
-            spans.append((str(e["span"]), e["ms"], e["t_ms"] - starts.pop(e["span"])))
-    cost = {label[4:]: gap - ms for label, ms, gap in spans if label.startswith("cal.")}
-    fallback = median(list(cost.values())) if cost else 0.0
-    checked, suspect, worst = 0, [], None
-    for label, ms, gap in spans:
-        if label.startswith("cal."):
+            spans.append((str(e["span"]), e["ms"], e["t_ms"] - starts.pop(e["span"]), e.get("dms")))
+    before = {label[4:]: gap - ms for label, ms, gap, _ in spans if label.startswith("cal.")}
+    after = {label[5:]: gap - ms for label, ms, gap, _ in spans if label.startswith("cal2.")}
+    every = list(before.values()) + list(after.values())
+    fallback = median(every) if every else 0.0
+    # One check per phase, as the page reports phases: the ten scroll steps are summed (the phase's ms
+    # is their sum), each step's posts costed alike.
+    phases, order = {}, []
+    for label, ms, gap, dms in spans:
+        if label.startswith("cal.") or label.startswith("cal2."):
             continue
-        c = cost.get(label, cost.get(label.split(".")[0], fallback))
-        wall = gap - c
-        diff = ms - wall
-        entry = {"span": label, "page_ms": round(ms, 3), "harness_ms": round(wall, 3), "diff_ms": round(diff, 3),
-                 "post_cost_ms": round(c, 3)}
+        phase = label.split(".")[0]
+        if phase not in phases:
+            phases[phase] = {"ms": 0.0, "gap": 0.0, "dms": 0, "n": 0}
+            order.append(phase)
+        p = phases[phase]
+        p["ms"] += ms
+        p["gap"] += gap
+        p["n"] += 1
+        p["dms"] = None if dms is None or p["dms"] is None else p["dms"] + dms
+    checked, suspect, worst = 0, [], None
+    for phase in order:
+        p = phases[phase]
+        # What the span's own two posts cost lies between the cost measured right before it (the start
+        # post's document) and right after it (the end post's): the server allows the page any time in
+        # that range, and the check is how far outside it the page's time falls. One calibration
+        # caught by a pause widens the range for that phase only; a clock running fast or slow by more
+        # than the tolerance falls outside it either way.
+        known = [x for x in (before.get(phase), after.get(phase)) if x is not None] or [fallback]
+        lo, hi = min(known), max(known)
+        wall_hi, wall_lo = p["gap"] - p["n"] * lo, p["gap"] - p["n"] * hi
+        mid = (wall_hi + wall_lo) / 2.0
+        diff = p["ms"] - wall_hi if p["ms"] > wall_hi else p["ms"] - wall_lo if p["ms"] < wall_lo else 0.0
+        entry = {"span": phase, "page_ms": round(p["ms"], 3), "harness_ms": round(mid, 3),
+                 "harness_range_ms": [round(wall_lo, 3), round(wall_hi, 3)], "diff_ms": round(diff, 3),
+                 "post_cost_ms": [round(lo, 3), round(hi, 3)], "date_ms": p["dms"]}
         checked += 1
         if worst is None or abs(diff) > abs(worst["diff_ms"]):
             worst = entry
-        if abs(diff) > max(CLOCK_TOLERANCE * wall, CLOCK_FLOOR_MS):
+        if abs(diff) > max(CLOCK_TOLERANCE * max(mid, 0.0), CLOCK_FLOOR_MS):
             suspect.append(entry)
-    return {"spans": checked, "suspect": suspect, "worst": worst}
+    return {"spans": checked, "suspect": suspect, "worst": worst, "repeated_posts": repeated[:12],
+            "fallbacks": fallbacks[:12]}
 
 
 def stopped_in(events):
@@ -263,8 +322,10 @@ def stopped_in(events):
     if last is None:
         return None
     span = str(last.get("span", ""))
+    if span.startswith("cal2."):
+        return span[5:].split(".")[0] + " (after it ended)"
     if span.startswith("cal."):
-        span = span[4:]
+        return span[4:].split(".")[0] + " (before it started)"
     phase = span.split(".")[0]
     return phase if last.get("edge") == "start" else phase + " (checks after it)"
 
@@ -328,9 +389,13 @@ def summarise_page(entry):
             break
     ok = [r for r in done if r.get("status") == "ok" and isinstance(r.get("total_ms"), (int, float))]
     totals = [r["total_ms"] for r in ok]
-    cold = totals[0] if its and its[0] is not None and its[0].get("status") == "ok" else None
+    # A run whose page loaded twice (repeated posts: Chrome reloads the first frame document of a new
+    # profile now and then, and the two copies overlap) keeps no cold time.
+    reloaded = [r for r in done if (r.get("clock") or {}).get("repeated_posts")]
+    cold = totals[0] if its and its[0] is not None and its[0].get("status") == "ok" and its[0] not in reloaded else None
     # Warm: iterations 2..N, less any that opened an engine launch (a fresh process is cold again).
-    warm_list = [r["total_ms"] for r in ok[1:] if not r.get("launch_first")] or totals[1:] or totals
+    warm_list = [r["total_ms"] for r in ok[1:] if not r.get("launch_first") and r not in reloaded] \
+        or [r["total_ms"] for r in ok[1:] if r not in reloaded] or totals
     warm = median(warm_list) if status == "ok" else None
     flags = []
     for r in done:
@@ -338,6 +403,8 @@ def summarise_page(entry):
             name = f.split(":")[0]
             if name not in flags:
                 flags.append(name)
+    if reloaded:
+        flags.append("RELOADED (%d run(s) loaded twice; no cold or warm time from them)" % len(reloaded))
     if status == "ok" and len(warm_list) >= 2 and warm:
         spread = (max(warm_list) - min(warm_list)) / warm
         if spread > NOISY_SPREAD:

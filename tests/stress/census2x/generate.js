@@ -75,6 +75,7 @@ function build(t) {
         });
     });
     ['gen.js', 'bench.js', 'index.html'].forEach(function (f) { files[f] = fs.readFileSync(path.join(HERE, f)); });
+    files['blank.html'] = Buffer.from('<!DOCTYPE html>\n<html><head><meta charset="utf-8"><title>census2x blank</title></head><body></body></html>\n', 'utf8');
     var shas = {};
     Object.keys(files).sort().forEach(function (f) { shas[f] = sha256(files[f]); });
     var setSha = sha256(Object.keys(shas).sort().map(function (f) { return f + ' ' + shas[f] + '\n'; }).join(''));

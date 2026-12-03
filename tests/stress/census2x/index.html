@@ -81,14 +81,32 @@
                 setTimeout(function () { then(s); }, 50);
             }, 0);
         };
-        f.setAttribute('src', url);
         document.body.appendChild(f);
+        f.setAttribute('src', url);
+    }
+
+    // Before the first run, one empty frame (blank.html), loaded and taken away: the first document a
+    // new browser loads in a frame is not a measured one (Chrome loaded that one twice).
+    function warmUp(then) {
+        var f = document.createElement('iframe'), done = false;
+        function go() {
+            if (done) return;
+            done = true;
+            setTimeout(function () {
+                if (f.parentNode) f.parentNode.removeChild(f);
+                setTimeout(then, 50);
+            }, 0);
+        }
+        f.onload = go;
+        document.body.appendChild(f);
+        f.setAttribute('src', 'blank.html');
+        setTimeout(go, 5000);
     }
 
     window.addEventListener('load', function () {
         var from = Math.max(0, parseInt(q.from || '0', 10));
         if (!plan.length) { status('census2x: no plan'); return; }
-        runFrame(from);
+        warmUp(function () { runFrame(from); });
     });
 })();
 </script></head>

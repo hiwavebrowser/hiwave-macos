@@ -63,19 +63,29 @@
 
     // ── reporting ────────────────────────────────────────────────────────
 
+    // seq numbers this document's posts; copy tells this document from another load of the same run.
+    var seq = 0, copy = String(Math.floor(Math.random() * 1e9));
     function send(obj) {
         if (q.run === undefined) return false;
+        obj.seq = seq++;
+        obj.copy = copy;
         obj.pt = now();
         obj.dt = Date.now();
         obj.run = +q.run;
         var body;
         try { body = JSON.stringify(obj); } catch (e) { body = JSON.stringify({ event: obj.event, unserializable: String(e) }); }
+        var why;
         try {
             var x = new XMLHttpRequest();
             x.open('POST', '/__stress/progress', false);
             x.send(body);
             if (x.status === 200) return true;
-        } catch (e) { /* the GET below */ }
+            why = 'status ' + x.status;
+        } catch (e) { why = String(e); }
+        // The POST may have reached the server even so: the GET carries the same seq and the reason,
+        // and the server's reading keeps one copy.
+        obj.fallback = why;
+        try { body = JSON.stringify(obj); } catch (e) { /* as before */ }
         try {
             var g = new XMLHttpRequest();
             g.open('GET', '/__stress/progress?json=' + encodeURIComponent(body), false);
@@ -87,19 +97,35 @@
     // The clock check's posts: one right before a timed span starts and one right after it ends,
     // outside the span. The server stamps each on arrival; run.py compares the page's span (`ms`,
     // performance.now()) with the server's gap between the two arrivals (its own wall clock).
+    // Each end post also carries the span by Date.now() (`dms`, whole ms), read right after the start
+    // post returned and right before the end post: a second clock in the page, kept for diagnosis
+    // only (the verdict is the server's).
+    var dateAt = {};
     function edge(label, which, ms) {
         var o = { event: 'c2x-edge', span: label, edge: which };
-        if (which === 'end') o.ms = ms;
+        if (which === 'end') {
+            o.ms = ms;
+            if (dateAt[label] !== undefined) o.dms = Date.now() - dateAt[label];
+        }
         send(o);
+        if (which === 'start') dateAt[label] = Date.now();
     }
 
-    // A span's start: first the calibration (an empty span between two posts, so the server can
-    // take off what a pair of posts costs right now; it grows with the document), then the edge.
-    function spanStart(label) {
-        edge('cal.' + label, 'start');
+    // A span's posts: a calibration before it and one after it (an empty span between two posts, so
+    // the server can take off what a pair of posts costs; that grows with the document, which the span
+    // may change: attach fills it, teardown empties it), and the edges themselves.
+    function calibrate(name) {
+        edge(name, 'start');
         var t = now();
-        edge('cal.' + label, 'end', now() - t);
+        edge(name, 'end', now() - t);
+    }
+    function spanStart(label) {
+        calibrate('cal.' + label);
         edge(label, 'start');
+    }
+    function spanEnd(label, ms) {
+        edge(label, 'end', ms);
+        calibrate('cal2.' + label);
     }
 
     function line(s) {
@@ -297,14 +323,17 @@
             // after that frame (afterFrame). The phase's time is the sum of the steps' spans.
             var steps = [], k = 0, max = refs.scrollMax;
             function step() {
-                if (k === 10) { refs.steps = steps; var sum = 0; for (var i = 0; i < steps.length; i++) sum += steps[i]; done(sum); return; }
+                if (k === 10) {
+                    calibrate('cal2.scroll');
+                    refs.steps = steps;
+                    var sum = 0;
+                    for (var i = 0; i < steps.length; i++) sum += steps[i];
+                    done(sum);
+                    return;
+                }
                 k++;
                 requestAnimationFrame(function () {
-                    if (k === 1) {
-                        edge('cal.scroll', 'start');
-                        var tc = now();
-                        edge('cal.scroll', 'end', now() - tc);
-                    }
+                    if (k === 1) calibrate('cal.scroll');
                     edge('scroll.' + k, 'start');
                     var t = now();
                     window.scrollTo(0, Math.round(max * k / 10));
@@ -445,7 +474,7 @@
             try {
                 spec.run(function (measured) {
                     var t1 = now();
-                    if (name !== 'scroll') edge(name, 'end', t1 - t0);
+                    if (name !== 'scroll') spanEnd(name, t1 - t0);
                     var c1 = snapshot();
                     afterPhase(p, typeof measured === 'number' ? measured : t1 - t0, c0, c1, function () { runPhase(i + 1); });
                 });
@@ -679,7 +708,7 @@
         document.addEventListener('DOMContentLoaded', function () { marks.dcl = now(); });
         window.addEventListener('load', function () {
             marks.load = now();
-            if (c.mode === 'load') edge('to-load', 'end', marks.load - marks.toLoadStart);
+            if (c.mode === 'load') spanEnd('to-load', marks.load - marks.toLoadStart);
             pmark('c2x:to-load:end');
             pmark('c2x:first-frame:start');
             if (c.mode === 'load') spanStart('first-frame');
@@ -687,7 +716,7 @@
             if (c.mode === 'load' && typeof requestAnimationFrame === 'function' && typeof MessageChannel === 'function') {
                 frame(function () {
                     marks['first-frame'] = now();
-                    edge('first-frame', 'end', marks['first-frame'] - marks.firstFrameStart);
+                    spanEnd('first-frame', marks['first-frame'] - marks.firstFrameStart);
                     pmark('c2x:first-frame:end');
                     setTimeout(begin, 0);
                 });
@@ -701,7 +730,7 @@
     function mark(name) {
         marks[name] = now();
         if (name === 'parsed') {
-            edge('parse', 'end', marks.parsed - marks.start);
+            spanEnd('parse', marks.parsed - marks.start);
             pmark('c2x:parse:end');
             pmark('c2x:to-load:start');
             spanStart('to-load');

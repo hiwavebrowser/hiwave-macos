@@ -977,7 +977,11 @@ def await_file(path, deadline):
 
 
 def start_chrome(binary, url, work, headed, sink, trace=None):
-    argv = [str(binary), "--user-data-dir=" + str(work / "chrome-profile"),
+    # A new profile for every launch: a launch after a stopped one in the same profile restores the
+    # stopped one's tab, which then runs beside the new page (census2x relaunches between page files;
+    # the restored runner re-ran its first run alongside the next launch's runs).
+    profile = tempfile.mkdtemp(prefix="chrome-profile-", dir=str(work))
+    argv = [str(binary), "--user-data-dir=" + profile,
             "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
             "--disable-component-update", "--disable-sync", "--disable-default-apps", "--disable-extensions",
             "--metrics-recording-only", "--password-store=basic", "--use-mock-keychain",

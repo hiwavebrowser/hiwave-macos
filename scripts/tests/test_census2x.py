@@ -239,6 +239,35 @@ class Summary(unittest.TestCase):
         self.assertIsNone(s["score"])
         self.assertIn("svg-inline-load-1x", s["score_void"])
 
+    def test_post_cost_is_the_mean_of_before_and_after(self):
+        # attach fills the document: a pair of posts cost 1 ms before it and 5 ms after it. The span's
+        # own posts cost the mean (start post as before, end post as after): 3 ms over 30 ms of work.
+        events = [{"event": "c2x-edge", "span": "cal.attach", "edge": "start", "t_ms": 0.0},
+                  {"event": "c2x-edge", "span": "cal.attach", "edge": "end", "ms": 0.0, "t_ms": 1.0},
+                  {"event": "c2x-edge", "span": "attach", "edge": "start", "t_ms": 2.0},
+                  {"event": "c2x-edge", "span": "attach", "edge": "end", "ms": 30.0, "t_ms": 35.0},
+                  {"event": "c2x-edge", "span": "cal2.attach", "edge": "start", "t_ms": 36.0},
+                  {"event": "c2x-edge", "span": "cal2.attach", "edge": "end", "ms": 0.0, "t_ms": 41.0}]
+        c = self.c2x.clock_check(events)
+        self.assertEqual(c["spans"], 1)
+        self.assertEqual(c["worst"]["harness_ms"], 30.0)
+        self.assertEqual(c["suspect"], [])
+
+    def test_a_post_sent_twice_counts_once(self):
+        # The POST arrived but the page saw it fail; the GET fallback sent it again 9 ms later. The
+        # span began after the second copy returned, so the start keeps the last copy.
+        e = lambda **k: dict(event="c2x-edge", copy="a", **k)
+        events = [e(span="cal.style", edge="start", seq=0, t_ms=0.0),
+                  e(span="cal.style", edge="end", seq=1, ms=0.0, t_ms=1.0),
+                  e(span="style", edge="start", seq=2, t_ms=2.0),
+                  e(span="style", edge="start", seq=2, fallback="status 0", t_ms=11.0),
+                  e(span="style", edge="end", seq=3, ms=20.0, t_ms=32.0),
+                  e(span="cal2.style", edge="start", seq=4, t_ms=33.0),
+                  e(span="cal2.style", edge="end", seq=5, ms=0.0, t_ms=34.0)]
+        c = self.c2x.clock_check(events)
+        self.assertEqual(c["suspect"], [])
+        self.assertEqual(c["fallbacks"], ["style:start status 0"])
+
     def test_clock_within_the_floor_passes(self):
         runs = {k: record(40) for k in range(9)}
         posts = progress(runs)
@@ -274,8 +303,8 @@ class LaunchPlan(unittest.TestCase):
     def test_launches_split_a_page_file_and_stay_within_it(self):
         L = self.c2x.Launches(["a-load-1x", "b-script-2x"], 10, "full")
         ranges = [(L.current["a"], L.current["b"])] + [(q["a"], q["b"]) for q in L.queue]
-        self.assertEqual(ranges, [(0, 5), (5, 10), (10, 15), (15, 20)])
-        self.assertIn("from=0&to=5", L.path())
+        self.assertEqual(ranges, [(0, 4), (4, 8), (8, 10), (10, 14), (14, 18), (18, 20)])
+        self.assertIn("from=0&to=4", L.path())
 
     def test_a_hang_is_named_and_the_launch_goes_on_from_the_next_run(self):
         L = self.c2x.Launches(["a-load-1x"], 3, "quick")
