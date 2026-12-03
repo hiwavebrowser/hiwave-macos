@@ -1918,7 +1918,8 @@ mod tests {
     }
 
     /// REQUEST-CAP: a tight runaway loop is still stopped: the burst (500) at once, then only the
-    /// refill (10 a second).
+    /// refill (50 a second, Pete 2026-12-03: about twice the busiest real stretch on the 26 board
+    /// sites' Chrome recordings, weather.com's ad auction at ~26/s).
     #[test]
     fn a_tight_loop_is_stopped_at_the_burst_and_paced_after() {
         let p = FetchPolicy::for_page(Url::parse("http://page.test/").unwrap(), None);
@@ -1928,10 +1929,51 @@ mod tests {
         assert!(matches!(p.reserve(&req, None), Err(Denial::BudgetExhausted)));
         p.advance_clock(Duration::from_secs(1));
         let paced = (0..10_000).filter(|_| p.reserve(&req, None).is_ok()).count();
-        assert_eq!(paced, 10, "a second later the loop gets the refill, no more");
+        assert_eq!(paced, 50, "a second later the loop gets the refill, no more");
         p.advance_clock(Duration::from_secs(3600));
         let full = (0..10_000).filter(|_| p.reserve(&req, None).is_ok()).count();
         assert_eq!(full, 500, "an idle hour refills to the burst, not past it");
+    }
+
+    /// REQUEST-CAP: a request the shield blocks never left the machine, so it gives its token
+    /// back (once): blocked ads do not drain the page's budget. 1,000 of them on a bucket of 2 are
+    /// never refused, and the bucket is where it was after them.
+    #[tokio::test]
+    async fn a_shield_blocked_request_gives_its_token_back() {
+        let s = serve(|_| resp(200, &[("Access-Control-Allow-Origin", "*")], b"ok")).await;
+        let mut ic = RequestInterceptor::new();
+        ic.add_handler(Arc::new(BlockAds));
+        let l = ResourceLoader::with_interceptor(LoaderConfig::default(), Some(ic)).unwrap();
+        let limits = FetchLimits { max_request_burst: 2, request_refill_per_sec: 0, ..FetchLimits::default() };
+        let p = allow_ports(FetchPolicy::with_limits(Url::parse("http://page.test/").unwrap(), None, limits), &[s.port]);
+        for i in 0..1_000 {
+            let r = p.execute(&l, ScriptRequest::get(s.url("/ads/x.js"))).await;
+            assert_eq!(r.unwrap_err(), Denial::Shield(None), "blocked request {i}");
+        }
+        assert_eq!(s.hits(), 0);
+        let req = ScriptRequest::get(s.url("/ok"));
+        let a = p.reserve(&req, None).expect("the bucket still holds its 2");
+        let b = p.reserve(&req, None).expect("the bucket still holds its 2");
+        assert!(matches!(p.reserve(&req, None), Err(Denial::BudgetExhausted)), "and no more: no refund past the burst");
+        drop((a, b));
+    }
+
+    /// REQUEST-CAP: only a shield block gives the token back. A request that times out (or fails
+    /// on the network, or is cancelled) spent it: a runaway loop of failing requests is paced
+    /// like any other.
+    #[tokio::test]
+    async fn a_timed_out_request_still_spends_its_token() {
+        let slow = serve_with(Duration::from_secs(3), |_| resp(200, &[("Access-Control-Allow-Origin", "*")], b"late")).await;
+        let limits = FetchLimits {
+            max_request_burst: 1,
+            request_refill_per_sec: 0,
+            timeout: Duration::from_millis(200),
+            ..FetchLimits::default()
+        };
+        let p = allow_ports(FetchPolicy::with_limits(Url::parse("http://page.test/").unwrap(), None, limits), &[slow.port]);
+        let l = loader();
+        assert_eq!(p.execute(&l, ScriptRequest::get(slow.url("/"))).await.unwrap_err(), Denial::Timeout);
+        assert!(matches!(p.reserve(&ScriptRequest::get(slow.url("/")), None), Err(Denial::BudgetExhausted)));
     }
 
     #[test]
