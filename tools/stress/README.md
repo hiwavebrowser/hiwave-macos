@@ -145,8 +145,9 @@ at the suite without it) and under the offline checks' own settings.
 |---|---|---|
 | motionmark | `HIWAVE_NESTED_CONTEXTS=1` | MotionMark's runner loads each test in an iframe and waits for its `load` event. The engine issues no request for a frame unless nested browsing contexts are on (off by default), so without the flag the suite never starts. |
 | speedometer | `HIWAVE_NESTED_CONTEXTS=1` | The same: Speedometer 3.1 runs every workload in an iframe. Without the flag a headless run reports `client-ready` and then idles until its timeout (legion5, 2026-11-30; the batch gate passed the flag itself, so the Mac never hit it). |
+| jetstream | `HIWAVE_NESTED_CONTEXTS=1` | JetStream 2.2's driver runs every benchmark in an iframe: without the flag a headless `--only richards` run loaded the runner and idled to its 600 s stall (MacBook, 2026-12-02). No gate stage runs JetStream; the comparison runs of 2026-12-02 passed the flag with `--env`. |
 
-JetStream and the control page get none. Speedometer scores are comparable across the change: the batch gate's runs always passed the flag, and a direct `run.py` Speedometer run without it never produced a score (it idled to its timeout), so no earlier record needs rebasing.
+The control page gets none. Speedometer scores are comparable across the change: the batch gate's runs always passed the flag, and a direct `run.py` Speedometer run without it never produced a score (it idled to its timeout), so no earlier record needs rebasing.
 
 `status`: `ok` (a score was read), `invalid` (the run was not offline), `failed` (the suite itself reported a
 failure), `hung` (nothing from the page for `--stall` seconds), `timeout`,

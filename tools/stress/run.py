@@ -86,7 +86,10 @@ SUITE = {
                     "env": {"HIWAVE_NESTED_CONTEXTS": "1"}},
     "motionmark": {"page": "/MotionMark/index.html", "timeout": 900, "stall": 180,
                    "env": {"HIWAVE_NESTED_CONTEXTS": "1"}},
-    "jetstream": {"page": "/index.html", "timeout": 3600, "stall": 600},
+    # JetStream 2.2's driver runs each benchmark in an iframe too: without the flag a headless run
+    # loads the runner page and idles to its stall.
+    "jetstream": {"page": "/index.html", "timeout": 3600, "stall": 600,
+                  "env": {"HIWAVE_NESTED_CONTEXTS": "1"}},
     # Not a benchmark: tools/stress/control/index.html tries one off-machine
     # fetch and then reports a score. A run of it must end `invalid` on
     # every engine; `ok` means the offline check is blind there.
