@@ -25256,6 +25256,8 @@ impl SelectorMatcher {
             // The root element's attributes are always carried, as in the
             // cascade (`html[dir=rtl] .x`).
             let root = n.parent().is_none_or(|p| !matches!(p.node_type, NodeType::Element { .. }));
+            #[cfg(test)]
+            QUERY_KEY_BUILDS.with(|k| k.set(k.get() + 1));
             ancestors.push(Rc::new((
                 tag_name.to_lowercase(),
                 marked_classes(n.id.raw(), attributes),
@@ -25304,6 +25306,8 @@ impl SelectorMatcher {
                         }
                     }
                     if before {
+                        #[cfg(test)]
+                        QUERY_KEY_BUILDS.with(|k| k.set(k.get() + 1));
                         let live = live(c.id.raw(), attributes);
                         let state = ElementState::of(&t, live.as_ref().unwrap_or(attributes));
                         siblings_before.push((t, marked_classes(c.id.raw(), attributes), attributes.get("id").cloned(), state));
@@ -43399,6 +43403,10 @@ thread_local! {
     /// How many times a script query copied an element's tag name to lowercase it
     /// (`SelectorMatcher::node_matches`; ALLOC-SOURCES).
     static QUERY_TAG_COPIES: Cell<u64> = const { Cell::new(0) };
+    /// How many ancestor and sibling keys a script query built: each copies an
+    /// element's tag name, classes and id (`SelectorMatcher::node_matches`;
+    /// NODE-MATCHES-NO-COPY).
+    static QUERY_KEY_BUILDS: Cell<u64> = const { Cell::new(0) };
     /// How many rule-index candidates were tried against an element on this
     /// thread (the cascade's and the `::before`/`::after` lists').
     static CANDIDATE_VISITS: Cell<u64> = const { Cell::new(0) };
@@ -56117,6 +56125,94 @@ mod script_selector_tests {
             assert_eq!(js(&format!("document.querySelectorAll({selector:?}).length")), want, "{selector}");
             assert_eq!(QUERY_TAG_COPIES.with(|n| n.get()), 0, "{selector}: no tag name copied");
         }
+    }
+
+    /// NODE-MATCHES-NO-COPY: a query asks about every element with one selector, and each answer
+    /// that reads the tree built its element's ancestor keys again: every ancestor's tag name,
+    /// classes and id copied once per descendant (240 copies for `div p` here). Within one query
+    /// the tree stands still, so each element's key is built once: 122 elements sit above a <p>.
+    /// Answers: Chrome for Testing 148.0.7778.216.
+    #[test]
+    fn a_query_builds_each_ancestor_key_once() {
+        let mut html = String::from("<html><body>");
+        for i in 0..60 {
+            html.push_str(&format!("<div class='card c{}'><section><p>t</p></section></div>", i % 3));
+        }
+        html.push_str("</body></html>");
+        let (mut engine, view) = loaded(&html);
+        let mut js = |s: &str| eval(&mut engine, view, s);
+        for (selector, want) in [("div p", "60"), ("section p", "60"), (".c1 p", "20"), ("body > div p", "60"), ("div p", "60")] {
+            QUERY_KEY_BUILDS.with(|n| n.set(0));
+            assert_eq!(js(&format!("document.querySelectorAll({selector:?}).length")), want, "{selector}");
+            let built = QUERY_KEY_BUILDS.with(|n| n.get());
+            assert!(built <= 122, "{selector} built {built} ancestor keys for the 122 elements above a <p>");
+        }
+    }
+
+    /// NODE-MATCHES-NO-COPY: a sibling selector placed each of N siblings among the others by
+    /// building a key for every earlier one: N^2/2 copies of tag names and classes per query
+    /// (79,800 for 400 siblings). Within one query each sibling's key is built once. Answers:
+    /// Chrome for Testing 148.0.7778.216.
+    #[test]
+    fn a_sibling_query_builds_each_sibling_key_once() {
+        let mut html = String::from("<html><body><div id='s'>");
+        for i in 0..400 {
+            html.push_str(if i == 7 { "<p class='k'></p>" } else { "<p></p>" });
+        }
+        html.push_str("</div></body></html>");
+        let (mut engine, view) = loaded(&html);
+        let mut js = |s: &str| eval(&mut engine, view, s);
+        // 400 siblings, and #s, body and html above them.
+        for (selector, want) in [("#s .k ~ p", "392"), ("#s p + p", "399"), ("#s p:nth-child(2n+1)", "200"), ("#s p:last-child", "1")] {
+            QUERY_KEY_BUILDS.with(|n| n.set(0));
+            assert_eq!(js(&format!("document.querySelectorAll({selector:?}).length")), want, "{selector}");
+            let built = QUERY_KEY_BUILDS.with(|n| n.get());
+            assert!(built <= 403, "{selector} built {built} keys for 403 elements");
+        }
+    }
+
+    /// NODE-MATCHES-NO-COPY: what one query shares dies with it. Each query reads the tree and
+    /// the checkedness as they are then: after a class, an attribute, a move, a removal, and the
+    /// checkedness script sets (which leaves the DOM as it is). Answers: Chrome for Testing
+    /// 148.0.7778.216.
+    #[test]
+    fn each_query_reads_the_dom_and_the_checkedness_as_they_are() {
+        let (mut engine, view) = loaded(
+            "<html><body><div id='a' class='x'><p id='p1'>1</p></div><div id='b'><p id='p2'>2</p></div>\
+             <form><input type='checkbox' id='c'><label id='l'>c</label></form></body></html>",
+        );
+        let mut js = |s: &str| eval(&mut engine, view, s);
+        let count = |js: &mut dyn FnMut(&str) -> String, selector: &str| {
+            js(&format!("document.querySelectorAll({selector:?}).length"))
+        };
+        assert_eq!(count(&mut js, ".x p"), "1");
+        assert_eq!(count(&mut js, "[data-on] p"), "0");
+        assert_eq!(count(&mut js, "input:checked + label"), "0");
+        assert_eq!(count(&mut js, "#b p"), "1");
+        // A class: the ancestor's key is the new one.
+        js("document.getElementById('b').className = 'x'; 0");
+        assert_eq!(count(&mut js, ".x p"), "2");
+        // An attribute a carried ancestor holds.
+        js("document.getElementById('a').setAttribute('data-on', ''); 0");
+        assert_eq!(count(&mut js, "[data-on] p"), "1");
+        assert_eq!(js("document.getElementById('p1').matches('[data-on] p')"), "true");
+        // A move: p1 now sits under #b.
+        js("document.getElementById('b').appendChild(document.getElementById('p1')); 0");
+        assert_eq!(count(&mut js, "#b p"), "2");
+        assert_eq!(count(&mut js, "#a p"), "0");
+        assert_eq!(count(&mut js, "#b p + p"), "1");
+        assert_eq!(js("document.getElementById('p1').matches('#b p + p')"), "true");
+        // A removal.
+        js("document.getElementById('p2').remove(); 0");
+        assert_eq!(count(&mut js, "#b p"), "1");
+        assert_eq!(count(&mut js, "#b p:first-child"), "1");
+        // Checkedness script sets: no attribute changes, the sibling's state does.
+        js("document.getElementById('c').checked = true; 0");
+        assert_eq!(count(&mut js, "input:checked + label"), "1");
+        assert_eq!(js("document.getElementById('l').matches('input:checked + label')"), "true");
+        js("document.getElementById('c').checked = false; 0");
+        assert_eq!(count(&mut js, "input:checked + label"), "0");
+        assert_eq!(js("document.getElementById('l').matches('input:checked + label')"), "false");
     }
 
     // Geometry reads answer from the layout the engine just did: the box the
