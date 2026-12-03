@@ -15808,10 +15808,6 @@ fn style_spacing_px(style: &rustkit_css::ComputedStyle, font_size: f32) -> (f32,
     (px(&style.letter_spacing), px(&style.word_spacing))
 }
 
-/// Bytes the per-thread line-run memo (`shape_line`, PASS-MEMO) may hold, every view's two
-/// passes together (about 30 bytes a painted character; see `text::PASS_WRAP_MEMO_BYTES`).
-const LINE_RUN_MEMO_BYTES: usize = 256 << 20;
-
 /// `shape_line`'s whole input and the web-font generation.
 struct LineRunKey {
     text: String,
@@ -15827,7 +15823,7 @@ struct LineRunKey {
 
 thread_local! {
     pub(crate) static LINE_RUN_MEMO: std::cell::RefCell<pass_memo::PassMemo<LineRunKey, ShapedRun>> =
-        std::cell::RefCell::new(pass_memo::PassMemo::new(LINE_RUN_MEMO_BYTES));
+        std::cell::RefCell::new(pass_memo::PassMemo::new(&text::TEXT_PASS_MEMO_BUDGET));
 }
 
 /// The view whose display list is built now (PASS-MEMO): painted lines it does not repeat from
@@ -15903,7 +15899,9 @@ fn shape_line(
             word_spacing: word_spacing.to_bits(),
             generation,
         };
-        LINE_RUN_MEMO.with(|m| m.borrow_mut().insert(hash, key, run.clone(), bytes));
+        if text::pass_memo_room(bytes) {
+            LINE_RUN_MEMO.with(|m| m.borrow_mut().insert(hash, key, run.clone(), bytes));
+        }
     }
     Some(run)
 }

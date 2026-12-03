@@ -1491,15 +1491,34 @@ pub(crate) fn shaped_memo_bytes() -> usize {
     SHAPED_MEMO.with(|m| m.borrow().weight())
 }
 
-/// Bytes the per-thread pass wrap memo (`TextShaper::wrap_text_lines`, PASS-MEMO) may hold,
-/// every view's two passes together. A pass's lines weigh about 30 bytes a character, so this
-/// holds a page of about 8M characters (census2x's text page at 2x is 2.6M); past it new wraps
-/// are not kept.
-pub(crate) const PASS_WRAP_MEMO_BYTES: usize = 256 << 20;
+/// Bytes the process's pass memos (the wrap memo here and the line-run memo, PASS-MEMO) may hold
+/// together: every thread, every view, both passes. A page holds about 88 bytes a character in
+/// them (census2x's 2.6M-character text page: 229 MB; a bing.com-sized page of 87k characters:
+/// about 8 MB). Past it whole views are dropped, the oldest pass first (`pass_memo::Budget`).
+pub(crate) const TEXT_PASS_MEMO_BUDGET_BYTES: usize = 512 << 20;
+
+/// The budget every pass memo of the process shares.
+pub(crate) static TEXT_PASS_MEMO_BUDGET: crate::pass_memo::Budget =
+    crate::pass_memo::Budget::new(TEXT_PASS_MEMO_BUDGET_BYTES);
+
+/// Room for `bytes` more in the pass memos, never dropping the views this thread's current
+/// layout and paint passes belong to. Whether it fits.
+pub(crate) fn pass_memo_room(bytes: usize) -> bool {
+    let protect = [
+        PASS_WRAP_MEMO.with(|m| m.borrow().current_view()),
+        crate::LINE_RUN_MEMO.with(|m| m.borrow().current_view()),
+    ];
+    TEXT_PASS_MEMO_BUDGET.make_room(bytes, &protect)
+}
+
+/// The process's pass memos: bytes held, and views dropped whole to stay in the budget.
+pub fn pass_memo_budget() -> (usize, u64) {
+    (TEXT_PASS_MEMO_BUDGET.bytes(), TEXT_PASS_MEMO_BUDGET.evictions())
+}
 
 /// A wrap's whole input: `wrap_text_lines`' arguments, the shaper's letter/word-spacing and the
 /// web-font generation.
-struct PassWrapKey {
+pub(crate) struct PassWrapKey {
     text: String,
     primary: String,
     fallbacks: Vec<String>,
@@ -1519,8 +1538,8 @@ struct PassWrapKey {
 }
 
 thread_local! {
-    static PASS_WRAP_MEMO: std::cell::RefCell<crate::pass_memo::PassMemo<PassWrapKey, Vec<WrappedLine>>> =
-        std::cell::RefCell::new(crate::pass_memo::PassMemo::new(PASS_WRAP_MEMO_BYTES));
+    pub(crate) static PASS_WRAP_MEMO: std::cell::RefCell<crate::pass_memo::PassMemo<PassWrapKey, Vec<WrappedLine>>> =
+        std::cell::RefCell::new(crate::pass_memo::PassMemo::new(&TEXT_PASS_MEMO_BUDGET));
 }
 
 /// `RUSTKIT_TEXT_PASS_MEMO=off` turns the pass wrap and line-run memos off (A/B; read once).
@@ -3100,7 +3119,9 @@ impl TextShaper {
                 word_spacing,
                 generation,
             };
-            PASS_WRAP_MEMO.with(|m| m.borrow_mut().insert(hash, key, lines.clone(), bytes));
+            if pass_memo_room(bytes) {
+                PASS_WRAP_MEMO.with(|m| m.borrow_mut().insert(hash, key, lines.clone(), bytes));
+            }
         }
         Ok(lines)
     }
