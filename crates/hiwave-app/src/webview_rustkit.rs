@@ -421,6 +421,15 @@ impl RustKitView {
         Self::from_parts(None, None, Some(thread), None, None, None, 0)
     }
 
+    /// [`Self::headless_content`] on `builder`: the app's content builder
+    /// with a test's own budget and stop (#1612: the H19 pins check the stop
+    /// logic at 2 s, not the wall-clock 30 s).
+    #[cfg(test)]
+    pub(crate) fn headless_content_with(builder: EngineBuilder, bounds: Bounds) -> Self {
+        let thread = ContentThread::spawn(builder, bounds).expect("content thread");
+        Self::from_parts(None, None, Some(thread), None, None, None, 0)
+    }
+
     fn from_parts(
         handle: Option<PageHandle>,
         endpoint: Option<Rc<RefCell<PageEndpoint>>>,
@@ -3036,13 +3045,35 @@ row.forEach(function () { row.forEach(function () { spun++; if (spun % 4096 === 
 row.forEach(function () { row.forEach(function () { spun++; }); });</script>\
 <script>window.after = true;</script></body>";
 
-    /// Load `page` on a production content view and wake it until the load
-    /// has ended. Returns the view, how long the load took and the log it
-    /// wrote.
+    /// The H19 pins' load budget and live stop (#1612): the app's content
+    /// builder with a 500 ms budget and a 2 s stop. The pins check the stop
+    /// logic, not the 30 s: at 30 s each pin cost 30 s of the gate's app
+    /// stage, and in parallel debug runs a bare `while (true)` reached the 1G
+    /// loop-iteration limit (~28 s) before the stop. One pin keeps the real
+    /// 30 s, run alone (`content_thread_the_real_30_s_live_stop_...`).
+    const PIN_BUDGET_MS: u64 = 500;
+    const PIN_STOP_MS: u64 = 2_000;
+
+    fn short_stop_view() -> RustKitView {
+        RustKitView::headless_content_with(
+            content_engine_builder().script_budget_ms(PIN_BUDGET_MS).live_script_stop_ms(PIN_STOP_MS),
+            Bounds::new(0, 0, 400, 300),
+        )
+    }
+
+    /// Load `page` on a content view with the pins' short stop
+    /// ([`short_stop_view`]) and wake it until the load has ended.
     fn load_spin(page: &'static str) -> (RustKitView, Duration, String) {
+        // The subscriber is in place before the content thread starts.
+        let _ = captured_log();
+        load_spin_on(short_stop_view(), page)
+    }
+
+    /// Load `page` on `view` and wake it until the load has ended. Returns
+    /// the view, how long the load took and the log it wrote.
+    fn load_spin_on(view: RustKitView, page: &'static str) -> (RustKitView, Duration, String) {
         let _ = captured_log();
         let mark = log_mark();
-        let view = content_view();
         let (base, _log) = logging_server(page);
         let started = Instant::now();
         view.wry_load_url(&base).unwrap();
@@ -3054,11 +3085,16 @@ row.forEach(function () { row.forEach(function () { spun++; }); });</script>\
         (view, started.elapsed(), log)
     }
 
-    /// `Script stopped at the script budget source=… elapsed_ms=…`: the
-    /// line the real-window driver reads.
+    /// `Script stopped at the live stop source=… elapsed_ms=…` (or `… at the
+    /// stop grace`, `… at the script budget`: the engine names the stop since
+    /// #1612): the line the real-window driver reads.
     fn budget_stops(log: &str) -> Vec<(String, u64)> {
         log.lines()
-            .filter(|line| line.contains("Script stopped at the script budget"))
+            .filter(|line| {
+                ["live stop", "stop grace", "script budget"]
+                    .iter()
+                    .any(|kind| line.contains(&format!("Script stopped at the {kind} ")))
+            })
             .map(|line| {
                 let field = |name: &str| {
                     line.split_whitespace()
@@ -3087,12 +3123,30 @@ row.forEach(function () { row.forEach(function () { spun++; }); });</script>\
 
     /// Stage 1 (watchdog): h19_spin.html's script, during the load, on the
     /// content thread with the app's builder. A started load script is
-    /// stopped at the 30 s live stop, not at the 15 s load budget (load
-    /// budget fix B, Pete 2026-12-02, #1612), and the log names it and how
-    /// long it ran.
+    /// stopped at the live stop, not at the load budget (load budget fix B,
+    /// Pete 2026-12-02, #1612), and the log names it and how long it ran.
+    /// The pins' 2 s stop past a 500 ms budget ([`short_stop_view`]).
     #[test]
-    fn content_thread_a_load_script_that_never_ends_is_stopped_at_the_30_s_live_stop_and_logged() {
+    fn content_thread_a_load_script_that_never_ends_is_stopped_at_the_live_stop_and_logged() {
         let (_view, took, log) = load_spin(H19_PAGE);
+        let stops = script_stops(&log);
+        assert_eq!(stops.len(), 1, "{log}");
+        assert_eq!(stops[0].0, "inline#1", "{log}");
+        assert!((PIN_STOP_MS..PIN_STOP_MS + 3_000).contains(&stops[0].1), "stopped after {} ms", stops[0].1);
+        assert!(log.contains("Script stopped at the live stop source=inline#1"), "{log}");
+        assert!(took < Duration::from_secs(20), "the load took {took:?}");
+    }
+
+    /// The same, at the app's real 30 s live stop past its 15 s budget. Run
+    /// alone, not in the parallel app stage (30 s of wall clock):
+    /// `cargo test -p hiwave-app --features rustkit -- --ignored content_thread_the_real_30_s_live_stop`.
+    /// H19_PAGE's spin makes host calls and has no loop statement, so the
+    /// loop-iteration limit cannot end it first.
+    #[test]
+    #[ignore = "the real 30 s live stop: run alone with --ignored (#1612)"]
+    fn content_thread_the_real_30_s_live_stop_ends_a_load_script_that_never_ends() {
+        let _ = captured_log();
+        let (_view, took, log) = load_spin_on(content_view(), H19_PAGE);
         let stops = script_stops(&log);
         assert_eq!(stops.len(), 1, "{log}");
         assert_eq!(stops[0].0, "inline#1", "{log}");
@@ -3102,21 +3156,21 @@ row.forEach(function () { row.forEach(function () { spun++; }); });</script>\
 
     /// Stage 1: pure JavaScript, no host call and no loop statement (so
     /// neither the deadline's host-call check nor the loop limit can end
-    /// it): the watchdog stops it at the 30 s live stop (#1612).
+    /// it): the watchdog stops it at the live stop (#1612; the pins' 2 s).
     #[test]
-    fn content_thread_a_pure_js_spin_with_no_host_call_is_stopped_at_the_30_s_live_stop() {
+    fn content_thread_a_pure_js_spin_with_no_host_call_is_stopped_at_the_live_stop() {
         let (view, took, log) = load_spin(PURE_CALLBACK_SPIN_PAGE);
         let stops = script_stops(&log);
         assert_eq!(stops.len(), 1, "{log}");
-        assert!((30_000..32_000).contains(&stops[0].1), "stopped after {} ms", stops[0].1);
-        assert!(took < Duration::from_secs(45), "the load took {took:?}");
+        assert!((PIN_STOP_MS..PIN_STOP_MS + 3_000).contains(&stops[0].1), "stopped after {} ms", stops[0].1);
+        assert!(took < Duration::from_secs(20), "the load took {took:?}");
         // The page still runs script once the load is over.
         assert_eq!(read(&view, "String(typeof window.spun)"), r#"String("number")"#);
     }
 
     /// Stage 1: a bare `while (true) {}`. The 10M loop-iteration count that
     /// used to end it first is gone (JS1: the limit is now a 1G backstop), so
-    /// the live stop (about 30 s, #1612) ends it, and the log says so
+    /// the live stop (the pins' 2 s; 30 s in the app, #1612) ends it, and the log says so
     /// (until H19 nothing in the log said why the load just took longer).
     #[test]
     fn content_thread_a_bare_while_true_in_a_load_script_is_stopped_and_the_log_says_why() {
@@ -3152,7 +3206,7 @@ row.forEach(function () { row.forEach(function () { spun++; }); });</script>\
     fn assert_bare_spin_stopped_and_said(page: &'static str, source: &str) -> String {
         let mark = log_mark();
         let (view, took, _) = load_spin(page);
-        assert!(took < Duration::from_secs(45), "the load took {took:?}");
+        assert!(took < Duration::from_secs(20), "the load took {took:?}");
         let _ = wake_while(&view, Duration::from_secs(10), |v| !script_stops(&view_log(v, mark)).is_empty());
         let log = view_log(&view, mark);
         let why = script_stops(&log);
@@ -3172,7 +3226,7 @@ row.forEach(function () { row.forEach(function () { spun++; }); });</script>\
         // The live stop is 30 s (Pete, 2026-11-21).
         let said = wake_while(&view, Duration::from_secs(45), |v| {
             let log = view_log(v, mark);
-            log.contains("Script stopped at the loop-iteration limit") || log.contains("Script stopped at the script budget")
+            log.contains("Script stopped at the loop-iteration limit") || !budget_stops(&log).is_empty()
         });
         assert!(said.is_some(), "no line says why the timer ended:\n{}", view_log(&view, mark));
     }

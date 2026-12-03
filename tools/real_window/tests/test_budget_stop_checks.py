@@ -111,7 +111,7 @@ INFO rustkit_engine: Running inline script of an HTML load source=inline#1 bytes
 INFO rustkit_core: Navigation finished navigation_id=NavigationId(1) elapsed_ms=164
 WARN rustkit_engine::wgate: Content thread hold entry=load_html ms=164
 WARN rustkit_js::control: Watchdog: a script turn ran past its budget; interrupting it turn=1 ran_ms=30010 budget_ms=30000
-WARN rustkit_engine: Script stopped at the script budget source=inline#1 elapsed_ms=30010 late_ms=0
+WARN rustkit_engine: Script stopped at the live stop source=inline#1 elapsed_ms=30010 late_ms=0
 INFO rustkit_core: Navigation finished navigation_id=NavigationId(2) elapsed_ms=31222
 """
 

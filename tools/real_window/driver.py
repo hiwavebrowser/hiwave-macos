@@ -1137,8 +1137,9 @@ class Driver:
             (self.out / ("%s.inline.app.log" % c)).write_text(self.app.log_text())
         self.close_page()
 
-    # The engine's line for a script the budget stopped (load or live turn).
-    STOP_LINE = r"Script stopped at the script budget source=(\S+) elapsed_ms=(\d+) late_ms=(\d+)"
+    # The engine's line for a script it stopped (load or live turn). Since #1612 it names the stop:
+    # the live stop, the stop grace, or the script budget (no live stop configured).
+    STOP_LINE = r"Script stopped at the (?:script budget|live stop|stop grace) source=(\S+) elapsed_ms=(\d+) late_ms=(\d+)"
 
     def h19_spin(self):
         """H19: a load script that does not end is stopped at the app's 30 s live stop (#1612: the 15 s
@@ -1374,7 +1375,7 @@ class Driver:
         stopped = self.app.wait_log(self.STOP_LINE, 30, spin_from)
         ended = stopped if stopped and stopped.group(1) == "timers" else None
         self.expect(c, "the hold ended within 35 s of the script's start", bool(ended),
-                    ended.group(0) if ended else "no 'Script stopped at the script budget source=timers' line")
+                    ended.group(0) if ended else "no 'Script stopped at the live stop source=timers' line")
         mark = self.fixture.mark()
         self.expect(c, "the page ticks again afterwards",
                     bool(ended) and self.fixture.wait("beacon?i0a-spin-tick-", 3, mark))
