@@ -116,6 +116,26 @@ pub(crate) fn enabled() -> bool {
     *ON.get_or_init(|| std::env::var_os("RUSTKIT_VM_STATS").is_some_and(|v| !v.is_empty() && v != "0"))
 }
 
+/// HIWAVE PATCH (work counters, P4): whether the run loop counts the opcodes it runs. On with the
+/// vm-stats counters, or alone with `RUSTKIT_WORK_COUNTERS=1` (read once per process): then the
+/// opcodes are counted, and nothing else of vm-stats is (no inline-cache misses, no report, no file).
+pub(crate) fn counting() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    enabled()
+        || *ON.get_or_init(|| std::env::var_os("RUSTKIT_WORK_COUNTERS").is_some_and(|v| !v.is_empty() && v != "0"))
+}
+
+/// HIWAVE PATCH (work counters, P4): the opcodes this thread has run, wrapping; `None` when the
+/// run loop does not count (`counting`). The same script on the same input runs the same opcodes on
+/// any machine, so a gate can compare work instead of wall-clock time.
+#[must_use]
+pub fn opcodes_run() -> Option<u64> {
+    if !counting() {
+        return None;
+    }
+    Some(STATS.with(|s| s.borrow().total))
+}
+
 /// Where an inline-cache miss happened.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum Site {
@@ -154,7 +174,7 @@ impl Default for Stats {
 
 impl Drop for Stats {
     fn drop(&mut self) {
-        if self.total > 0 {
+        if self.total > 0 && enabled() {
             write_file(&render(self));
         }
     }
@@ -170,8 +190,8 @@ pub(crate) fn op(byte: u8) {
     STATS.with(|s| {
         let mut s = s.borrow_mut();
         s.ops[byte as usize] += 1;
-        s.total += 1;
-        if s.total % FLUSH_EVERY == 0 {
+        s.total = s.total.wrapping_add(1);
+        if s.total % FLUSH_EVERY == 0 && enabled() {
             write_file(&render(&s));
         }
     });

@@ -228,7 +228,15 @@ pub fn work_units() -> u64 {
 }
 
 /// P4 work counters: bytecode ops this thread has run, wrapping (take the difference of two
-/// readings), with `RUSTKIT_WORK_COUNTERS=1`; `None` with the counters off. Not counted yet.
+/// readings), with `RUSTKIT_WORK_COUNTERS=1` (or `RUSTKIT_VM_STATS=1`); `None` with the counters
+/// off. HIWAVE PATCH (work counters) in Boa.
+#[cfg(feature = "boa")]
+pub fn bytecode_ops() -> Option<u64> {
+    boa_engine::vm_stats::opcodes_run()
+}
+
+/// Without the Boa engine there are no counters.
+#[cfg(not(feature = "boa"))]
 pub fn bytecode_ops() -> Option<u64> {
     None
 }
