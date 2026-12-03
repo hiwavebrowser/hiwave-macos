@@ -25422,19 +25422,7 @@ impl SelectorMatcher {
         // has left its attribute is matched with the attribute as it would
         // be (the cascade does the same, `Engine::live_attributes`).
         let attr = checkedness_attribute(&tag);
-        let live = |raw: usize, attributes: &rustkit_dom::AttrMap| match checked.get(&raw) {
-            Some(&on) if on != attributes.contains_key(attr) => {
-                let mut attributes = attributes.clone();
-                if on {
-                    attributes.insert(attr.to_string(), String::new());
-                } else {
-                    attributes.remove(attr);
-                }
-                Some(attributes)
-            }
-            _ => None,
-        };
-        let mut live_own = live(node.id.raw(), attributes);
+        let mut live_own = query_live_attributes(node.id.raw(), attributes, attr, checked);
         // The element state of the scope (CH2.E19: the inline svg paint
         // pass), as the build marks it (`live_attributes`).
         let own_marks = walk_marks(node.id.raw());
@@ -25471,18 +25459,6 @@ impl SelectorMatcher {
         // An ancestor's earlier siblings are read from the DOM, with this
         // checkedness (`dom_sibling_key`).
         let _walk_checked = WalkCheckedScope::enter((!checked.is_empty()).then(|| checked.clone()), None);
-        let classes = |attributes: &rustkit_dom::AttrMap| -> Vec<String> {
-            attributes
-                .get("class")
-                .map(|c| c.split_whitespace().map(str::to_string).collect())
-                .unwrap_or_default()
-        };
-        // An ancestor's or an earlier sibling's classes, with its marks.
-        let marked_classes = |raw: usize, attributes: &rustkit_dom::AttrMap| -> Vec<String> {
-            let mut out = classes(attributes);
-            out.extend(walk_marks(raw).into_iter().map(str::to_string));
-            out
-        };
 
         // ancestors[0] is the parent, as in the cascade. Each carries its
         // attributes, as the cascade's do (`ancestor_entry_attributes`): an
@@ -25490,29 +25466,13 @@ impl SelectorMatcher {
         // `:is()` parts permissive, and `#tabs .tab[data-id="1"] .title`
         // matched every tab's title (CH2.E50). Only a compound with `[` or
         // `:` reads them; a selector without either does not pay the copy.
+        // Within one script query the keys are shared (`QueryKeys`,
+        // NODE-MATCHES-NO-COPY): a query built every ancestor's key again for
+        // each descendant, and every earlier sibling's for each sibling.
         let carry = selector.contains(['[', ':']);
-        let mut ancestors = Vec::new();
-        let mut current = node.parent();
-        while let Some(n) = current {
-            let NodeType::Element { tag_name, attributes, .. } = &n.node_type else {
-                break;
-            };
-            // The root element's attributes are always carried, as in the
-            // cascade (`html[dir=rtl] .x`).
-            let root = n.parent().is_none_or(|p| !matches!(p.node_type, NodeType::Element { .. }));
-            ancestors.push(Rc::new((
-                tag_name.to_lowercase(),
-                marked_classes(n.id.raw(), attributes),
-                attributes.get("id").cloned(),
-                (carry || root).then(|| {
-                    Rc::new(live(n.id.raw(), attributes).unwrap_or_else(|| attributes.clone()))
-                }),
-            )));
-            current = n.parent();
-        }
+        let ancestors = QueryKeys::ancestors(node, carry, attr, checked);
 
         let has_children = Engine::node_has_children(node);
-        let mut siblings_before: Vec<SiblingKey> = Vec::new();
         // Placing the element among its siblings reads every child of its
         // parent, so a query that visits each of N siblings pays N^2 (Suits'
         // `#shape-k path` over a few thousand particles: seconds). Only a
@@ -25524,45 +25484,20 @@ impl SelectorMatcher {
             || selector.contains("child")
             || selector.contains("of-type")
             || selector.contains(":has");
+        let mut siblings: Option<Rc<SiblingKeys>> = None;
         let sib = match node.parent() {
             None => SiblingContext::SOLE.with_children(has_children),
             Some(_) if !reads_siblings => SiblingContext::SOLE.with_children(has_children),
             Some(parent) => {
-                let (mut count, mut type_index, mut type_count) = (0, 0, 0);
-                let mut before = true;
-                for c in parent.children() {
-                    #[cfg(test)]
-                    QUERY_SIBLING_VISITS.with(|n| n.set(n.get() + 1));
-                    let NodeType::Element { tag_name, attributes, .. } = &c.node_type else {
-                        continue;
-                    };
-                    let t = tag_name.to_lowercase();
-                    count += 1;
-                    if c.id == node.id {
-                        before = false;
-                    }
-                    if t == tag {
-                        type_count += 1;
-                        if before {
-                            type_index += 1;
-                        }
-                    }
-                    if before {
-                        let live = live(c.id.raw(), attributes);
-                        let state = ElementState::of(&t, live.as_ref().unwrap_or(attributes));
-                        siblings_before.push((t, marked_classes(c.id.raw(), attributes), attributes.get("id").cloned(), state));
-                    }
-                }
-                SiblingContext {
-                    index: siblings_before.len(),
-                    count,
-                    type_index,
-                    type_count,
-                    has_children,
-                }
+                let list = QueryKeys::siblings(&parent, attr, checked);
+                let place = list.place(node, &tag, has_children);
+                siblings = Some(list);
+                place
             }
         };
-        Some(self.selector_matches(selector, &tag, attributes, &ancestors, &siblings_before, sib))
+        let siblings_before = siblings.as_ref().map_or(&[][..], |list| &list.keys[..sib.index.min(list.keys.len())]);
+        let ancestors = ancestors.as_deref().unwrap_or(&[]);
+        Some(self.selector_matches(selector, &tag, attributes, ancestors, siblings_before, sib))
     }
 
     /// Whether `selector` is a valid selector list, with its prepared form,
@@ -43643,6 +43578,10 @@ thread_local! {
     /// How many times a script query copied an element's tag name to lowercase it
     /// (`SelectorMatcher::node_matches`; ALLOC-SOURCES).
     static QUERY_TAG_COPIES: Cell<u64> = const { Cell::new(0) };
+    /// How many ancestor and sibling keys a script query built: each copies an
+    /// element's tag name, classes and id (`SelectorMatcher::node_matches`;
+    /// NODE-MATCHES-NO-COPY).
+    static QUERY_KEY_BUILDS: Cell<u64> = const { Cell::new(0) };
     /// How many rule-index candidates were tried against an element on this
     /// thread (the cascade's and the `::before`/`::after` lists').
     static CANDIDATE_VISITS: Cell<u64> = const { Cell::new(0) };
@@ -47765,6 +47704,239 @@ fn element_classes(attributes: &rustkit_dom::AttrMap) -> Vec<String> {
 /// An earlier sibling as `+` / `~` see it: tag, classes, id, and the form
 /// state its attributes decide.
 type SiblingKey = (String, Vec<String>, Option<String>, ElementState);
+
+/// `attributes` as a script query matches them when the checkedness script holds for element
+/// `raw` has left its `attr` attribute (`checked`, or `selected` on an `<option>`); `None` when
+/// it has not (the cascade does the same, `Engine::live_attributes`).
+fn query_live_attributes(
+    raw: usize,
+    attributes: &rustkit_dom::AttrMap,
+    attr: &'static str,
+    checked: &HashMap<usize, bool>,
+) -> Option<rustkit_dom::AttrMap> {
+    match checked.get(&raw) {
+        Some(&on) if on != attributes.contains_key(attr) => {
+            let mut attributes = attributes.clone();
+            if on {
+                attributes.insert(attr.to_string(), String::new());
+            } else {
+                attributes.remove(attr);
+            }
+            Some(attributes)
+        }
+        _ => None,
+    }
+}
+
+/// An ancestor's or an earlier sibling's classes, with the element-state marks the scope puts
+/// on it (`walk_marks`).
+fn query_marked_classes(raw: usize, attributes: &rustkit_dom::AttrMap) -> Vec<String> {
+    let mut out: Vec<String> =
+        attributes.get("class").map(|c| c.split_whitespace().map(str::to_string).collect()).unwrap_or_default();
+    out.extend(walk_marks(raw).into_iter().map(str::to_string));
+    out
+}
+
+/// NODE-MATCHES-NO-COPY: the ancestor and sibling keys one script query matches against. A query
+/// asks `SelectorMatcher::node_matches` about every element with one selector, and each answer that
+/// reads the tree built its element's ancestor chain (each ancestor's tag name, classes and id
+/// copied, and its attributes when carried) and, for a sibling selector, a key for every earlier
+/// sibling: copies once per descendant, and N^2/2 for N siblings. Inside one query
+/// (`rustkit_dom::QueryScope`, which the bindings enter around `querySelector`/`querySelectorAll`
+/// and `matches`) no script runs, so the tree and everything a key holds stand still: each
+/// element's key is built once and shared, a parent's chain by all its children, a parent's
+/// children's keys by all of them. Nothing is kept past the query: the next one starts empty, and
+/// outside a query nothing is kept at all. Entries are found by the element's address, which
+/// cannot change hands while the query's tree stands still.
+#[derive(Default)]
+struct QueryKeys {
+    /// The query these belong to (`rustkit_dom::query_scope`).
+    scope: u64,
+    /// An element's key as an ancestor, by its address, whether attributes are carried, and the
+    /// checkedness attribute (the subject's: `checkedness_attribute`).
+    ancestor_keys: HashMap<(usize, bool, &'static str), Ancestor>,
+    /// A parent's chain (itself first, then the elements above it), keyed the same way: its
+    /// children's ancestors.
+    chains: HashMap<(usize, bool, &'static str), Rc<[Ancestor]>>,
+    /// A parent's element children's keys, by its address and the checkedness attribute.
+    siblings: HashMap<(usize, &'static str), Rc<SiblingKeys>>,
+}
+
+thread_local! {
+    static QUERY_KEYS: std::cell::RefCell<QueryKeys> = std::cell::RefCell::new(QueryKeys::default());
+}
+
+impl QueryKeys {
+    /// The keys of query `scope`: an earlier query's are dropped.
+    fn of(&mut self, scope: u64) -> &mut Self {
+        if self.scope != scope {
+            self.ancestor_keys.clear();
+            self.chains.clear();
+            self.siblings.clear();
+            self.scope = scope;
+        }
+        self
+    }
+
+    /// `node`'s ancestors as a script query matches them (its parent first, up to the first node
+    /// that is not an element); `None` when it has none.
+    fn ancestors(
+        node: &Rc<Node>,
+        carry: bool,
+        attr: &'static str,
+        checked: &HashMap<usize, bool>,
+    ) -> Option<Rc<[Ancestor]>> {
+        let parent = node.parent()?;
+        match rustkit_dom::query_scope() {
+            Some(scope) => {
+                QUERY_KEYS.with(|keys| keys.borrow_mut().of(scope).chain(parent, carry, attr, checked, true))
+            }
+            None => QueryKeys::default().chain(parent, carry, attr, checked, false),
+        }
+    }
+
+    /// The chain from `parent` up. In a query (`keep`): the query's chain for `parent` if it has
+    /// one; otherwise its keys, and new ones for the rest, up to the nearest chain it has above.
+    fn chain(
+        &mut self,
+        parent: Rc<Node>,
+        carry: bool,
+        attr: &'static str,
+        checked: &HashMap<usize, bool>,
+        keep: bool,
+    ) -> Option<Rc<[Ancestor]>> {
+        let at = (Rc::as_ptr(&parent) as usize, carry, attr);
+        if let Some(chain) = self.chains.get(&at) {
+            return Some(chain.clone());
+        }
+        let mut chain: Vec<Ancestor> = Vec::new();
+        let mut current = Some(parent);
+        while let Some(n) = current {
+            let NodeType::Element { tag_name, attributes, .. } = &n.node_type else {
+                break;
+            };
+            let here = (Rc::as_ptr(&n) as usize, carry, attr);
+            if here != at {
+                if let Some(above) = self.chains.get(&here) {
+                    chain.extend(above.iter().cloned());
+                    break;
+                }
+            }
+            let key = match self.ancestor_keys.get(&here) {
+                Some(key) => key.clone(),
+                None => {
+                    #[cfg(test)]
+                    QUERY_KEY_BUILDS.with(|k| k.set(k.get() + 1));
+                    // The root element's attributes are always carried, as in the cascade
+                    // (`html[dir=rtl] .x`).
+                    let root = n.parent().is_none_or(|p| !matches!(p.node_type, NodeType::Element { .. }));
+                    let key: Ancestor = Rc::new((
+                        tag_name.to_lowercase(),
+                        query_marked_classes(n.id.raw(), attributes),
+                        attributes.get("id").cloned(),
+                        (carry || root).then(|| {
+                            Rc::new(
+                                query_live_attributes(n.id.raw(), attributes, attr, checked)
+                                    .unwrap_or_else(|| attributes.clone()),
+                            )
+                        }),
+                    ));
+                    if keep {
+                        self.ancestor_keys.insert(here, key.clone());
+                    }
+                    key
+                }
+            };
+            chain.push(key);
+            current = n.parent();
+        }
+        if chain.is_empty() {
+            return None;
+        }
+        let chain: Rc<[Ancestor]> = chain.into();
+        if keep {
+            self.chains.insert(at, chain.clone());
+        }
+        Some(chain)
+    }
+
+    /// `parent`'s element children as a sibling selector reads them.
+    fn siblings(parent: &Rc<Node>, attr: &'static str, checked: &HashMap<usize, bool>) -> Rc<SiblingKeys> {
+        let Some(scope) = rustkit_dom::query_scope() else {
+            return Rc::new(SiblingKeys::build(parent, attr, checked));
+        };
+        QUERY_KEYS.with(|keys| {
+            let mut keys = keys.borrow_mut();
+            let keys = keys.of(scope);
+            let at = (Rc::as_ptr(parent) as usize, attr);
+            if let Some(list) = keys.siblings.get(&at) {
+                return list.clone();
+            }
+            let list = Rc::new(SiblingKeys::build(parent, attr, checked));
+            keys.siblings.insert(at, list.clone());
+            list
+        })
+    }
+}
+
+/// One parent's element children, in order, as a sibling selector reads them (`QueryKeys`).
+struct SiblingKeys {
+    keys: Vec<SiblingKey>,
+    /// Each child's position in `keys`, by its address.
+    at: HashMap<usize, usize>,
+    /// For each position: how many earlier siblings, and how many siblings in all, have its tag.
+    type_index: Vec<usize>,
+    type_count: Vec<usize>,
+}
+
+impl SiblingKeys {
+    fn build(parent: &Node, attr: &'static str, checked: &HashMap<usize, bool>) -> Self {
+        let mut keys: Vec<SiblingKey> = Vec::new();
+        let mut at = HashMap::new();
+        let mut type_index = Vec::new();
+        let mut per_tag: HashMap<String, usize> = HashMap::new();
+        for c in parent.children() {
+            #[cfg(test)]
+            QUERY_SIBLING_VISITS.with(|n| n.set(n.get() + 1));
+            let NodeType::Element { tag_name, attributes, .. } = &c.node_type else {
+                continue;
+            };
+            #[cfg(test)]
+            QUERY_KEY_BUILDS.with(|k| k.set(k.get() + 1));
+            let t = tag_name.to_lowercase();
+            let seen = per_tag.entry(t.clone()).or_insert(0);
+            type_index.push(*seen);
+            *seen += 1;
+            at.insert(Rc::as_ptr(&c) as usize, keys.len());
+            let live = query_live_attributes(c.id.raw(), attributes, attr, checked);
+            let state = ElementState::of(&t, live.as_ref().unwrap_or(attributes));
+            keys.push((t, query_marked_classes(c.id.raw(), attributes), attributes.get("id").cloned(), state));
+        }
+        let type_count = keys.iter().map(|k| per_tag[&k.0]).collect();
+        SiblingKeys { keys, at, type_index, type_count }
+    }
+
+    /// Where `node` (lowercased tag `tag`) sits among them: its earlier siblings are
+    /// `keys[..index]`.
+    fn place(&self, node: &Rc<Node>, tag: &str, has_children: bool) -> SiblingContext {
+        let count = self.keys.len();
+        match self.at.get(&(Rc::as_ptr(node) as usize)) {
+            Some(&i) => SiblingContext {
+                index: i,
+                count,
+                type_index: self.type_index[i],
+                type_count: self.type_count[i],
+                has_children,
+            },
+            // Not among its parent's children: every child reads as an earlier sibling, as the
+            // walk this replaced read them.
+            None => {
+                let same = self.keys.iter().filter(|k| k.0 == tag).count();
+                SiblingContext { index: count, count, type_index: same, type_count: same, has_children }
+            }
+        }
+    }
+}
 
 /// The attribute that carries a control's default checkedness: `selected`
 /// on an `<option>`, `checked` on an `<input>`.
@@ -56399,6 +56571,94 @@ mod script_selector_tests {
             assert_eq!(js(&format!("document.querySelectorAll({selector:?}).length")), want, "{selector}");
             assert_eq!(QUERY_TAG_COPIES.with(|n| n.get()), 0, "{selector}: no tag name copied");
         }
+    }
+
+    /// NODE-MATCHES-NO-COPY: a query asks about every element with one selector, and each answer
+    /// that reads the tree built its element's ancestor keys again: every ancestor's tag name,
+    /// classes and id copied once per descendant (240 copies for `div p` here). Within one query
+    /// the tree stands still, so each element's key is built once: 122 elements sit above a <p>.
+    /// Answers: Chrome for Testing 148.0.7778.216.
+    #[test]
+    fn a_query_builds_each_ancestor_key_once() {
+        let mut html = String::from("<html><body>");
+        for i in 0..60 {
+            html.push_str(&format!("<div class='card c{}'><section><p>t</p></section></div>", i % 3));
+        }
+        html.push_str("</body></html>");
+        let (mut engine, view) = loaded(&html);
+        let mut js = |s: &str| eval(&mut engine, view, s);
+        for (selector, want) in [("div p", "60"), ("section p", "60"), (".c1 p", "20"), ("body > div p", "60"), ("div p", "60")] {
+            QUERY_KEY_BUILDS.with(|n| n.set(0));
+            assert_eq!(js(&format!("document.querySelectorAll({selector:?}).length")), want, "{selector}");
+            let built = QUERY_KEY_BUILDS.with(|n| n.get());
+            assert!(built <= 122, "{selector} built {built} ancestor keys for the 122 elements above a <p>");
+        }
+    }
+
+    /// NODE-MATCHES-NO-COPY: a sibling selector placed each of N siblings among the others by
+    /// building a key for every earlier one: N^2/2 copies of tag names and classes per query
+    /// (79,800 for 400 siblings). Within one query each sibling's key is built once. Answers:
+    /// Chrome for Testing 148.0.7778.216.
+    #[test]
+    fn a_sibling_query_builds_each_sibling_key_once() {
+        let mut html = String::from("<html><body><div id='s'>");
+        for i in 0..400 {
+            html.push_str(if i == 7 { "<p class='k'></p>" } else { "<p></p>" });
+        }
+        html.push_str("</div></body></html>");
+        let (mut engine, view) = loaded(&html);
+        let mut js = |s: &str| eval(&mut engine, view, s);
+        // 400 siblings, and #s, body and html above them.
+        for (selector, want) in [("#s .k ~ p", "392"), ("#s p + p", "399"), ("#s p:nth-child(2n+1)", "200"), ("#s p:last-child", "1")] {
+            QUERY_KEY_BUILDS.with(|n| n.set(0));
+            assert_eq!(js(&format!("document.querySelectorAll({selector:?}).length")), want, "{selector}");
+            let built = QUERY_KEY_BUILDS.with(|n| n.get());
+            assert!(built <= 403, "{selector} built {built} keys for 403 elements");
+        }
+    }
+
+    /// NODE-MATCHES-NO-COPY: what one query shares dies with it. Each query reads the tree and
+    /// the checkedness as they are then: after a class, an attribute, a move, a removal, and the
+    /// checkedness script sets (which leaves the DOM as it is). Answers: Chrome for Testing
+    /// 148.0.7778.216.
+    #[test]
+    fn each_query_reads_the_dom_and_the_checkedness_as_they_are() {
+        let (mut engine, view) = loaded(
+            "<html><body><div id='a' class='x'><p id='p1'>1</p></div><div id='b'><p id='p2'>2</p></div>\
+             <form><input type='checkbox' id='c'><label id='l'>c</label></form></body></html>",
+        );
+        let mut js = |s: &str| eval(&mut engine, view, s);
+        let count = |js: &mut dyn FnMut(&str) -> String, selector: &str| {
+            js(&format!("document.querySelectorAll({selector:?}).length"))
+        };
+        assert_eq!(count(&mut js, ".x p"), "1");
+        assert_eq!(count(&mut js, "[data-on] p"), "0");
+        assert_eq!(count(&mut js, "input:checked + label"), "0");
+        assert_eq!(count(&mut js, "#b p"), "1");
+        // A class: the ancestor's key is the new one.
+        js("document.getElementById('b').className = 'x'; 0");
+        assert_eq!(count(&mut js, ".x p"), "2");
+        // An attribute a carried ancestor holds.
+        js("document.getElementById('a').setAttribute('data-on', ''); 0");
+        assert_eq!(count(&mut js, "[data-on] p"), "1");
+        assert_eq!(js("document.getElementById('p1').matches('[data-on] p')"), "true");
+        // A move: p1 now sits under #b.
+        js("document.getElementById('b').appendChild(document.getElementById('p1')); 0");
+        assert_eq!(count(&mut js, "#b p"), "2");
+        assert_eq!(count(&mut js, "#a p"), "0");
+        assert_eq!(count(&mut js, "#b p + p"), "1");
+        assert_eq!(js("document.getElementById('p1').matches('#b p + p')"), "true");
+        // A removal.
+        js("document.getElementById('p2').remove(); 0");
+        assert_eq!(count(&mut js, "#b p"), "1");
+        assert_eq!(count(&mut js, "#b p:first-child"), "1");
+        // Checkedness script sets: no attribute changes, the sibling's state does.
+        js("document.getElementById('c').checked = true; 0");
+        assert_eq!(count(&mut js, "input:checked + label"), "1");
+        assert_eq!(js("document.getElementById('l').matches('input:checked + label')"), "true");
+        js("document.getElementById('c').checked = false; 0");
+        assert_eq!(count(&mut js, "input:checked + label"), "0");
+        assert_eq!(js("document.getElementById('l').matches('input:checked + label')"), "false");
     }
 
     // Geometry reads answer from the layout the engine just did: the box the
