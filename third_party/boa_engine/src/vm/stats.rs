@@ -63,6 +63,16 @@ pub fn ic_list_lookups() -> u64 {
     IC_LIST_LOOKUPS.load(Ordering::Relaxed)
 }
 
+/// HIWAVE PATCH (ic-proto-chain): `GetPropertyByName` inline-cache misses (the full [[Get]] walk)
+/// so far in this process, counted while the counters are on. Tests.
+static GET_BY_NAME_MISSES: AtomicU64 = AtomicU64::new(0);
+
+/// `GetPropertyByName` misses so far in this process (counters on). Tests.
+#[must_use]
+pub fn get_by_name_misses() -> u64 {
+    GET_BY_NAME_MISSES.load(Ordering::Relaxed)
+}
+
 // HIWAVE PATCH (work count): units of JavaScript work this thread has run, one per function call
 // (ordinary and native) and one per loop back-edge, the two places `check_interrupt` runs. Always
 // counted: one thread-local increment next to the interrupt check. The same script on the same
@@ -183,6 +193,9 @@ pub(crate) fn op(byte: u8) {
 pub(crate) fn miss(site: Site, name: &str, receiver: &'static str, cacheable: bool) {
     if !enabled() {
         return;
+    }
+    if site == Site::GetByName {
+        GET_BY_NAME_MISSES.fetch_add(1, Ordering::Relaxed);
     }
     let name = shape_of(name);
     let name = name.as_str();
