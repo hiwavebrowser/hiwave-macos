@@ -458,3 +458,29 @@ fn a_custom_element_defined_after_the_read_is_built() {
     assert_eq!(task(&mut engine, view, define), (0, "miss:dom_written"));
     assert_eq!(width(&mut engine, view, "x"), 70.0, "defined: displayed");
 }
+
+#[test]
+fn a_forced_layout_stopped_with_styled_scrollbars_still_appearing_is_built_again() {
+    // Five nested `overflow: auto` boxes with 10px styled bars. Each bar that appears narrows the
+    // box inside by 10px, which wraps its two inline blocks onto a second line, so it overflows
+    // and its bar appears in turn. The layout's overflow passes stop after four rounds (#1644 R1), with
+    // #l3's bar marked and nothing laid out with it: #l4's blocks still on one line.
+    let page = "<!doctype html><html><head><style>body { margin: 0 }\
+        .s { overflow: auto; font-size: 0; line-height: 0 } .s::-webkit-scrollbar { width: 10px }\
+        .f { display: inline-block; vertical-align: top; height: 10px }\
+        #l0 { width: 400px; height: 50px } #l1 { height: 40px } #l2 { height: 30px } #l3 { height: 20px }\
+        #l4 { height: 10px } #l1 > .f { width: 196px } #l2 > .f { width: 191px } #l3 > .f { width: 186px }\
+        #l4 > .f { width: 181px }\
+        </style></head><body><div id=l0 class=s><div id=l1 class=s><div class=f></div><div class=f></div>\
+        <div id=l2 class=s><div class=f></div><div class=f></div><div id=l3 class=s><div class=f></div>\
+        <div class=f></div><div id=l4 class=s><div class=f></div><div class=f id=last></div></div></div></div></div>\
+        <div id=grow></div></div></body></html>";
+    let (mut engine, view) = engine_with(page);
+    let last_top = "document.getElementById('last').getBoundingClientRect().top - \
+        document.getElementById('l4').getBoundingClientRect().top";
+    assert_eq!(number(&mut engine, view, last_top), 0.0, "no bars: one row");
+    assert_eq!(task(&mut engine, view, ""), HIT, "nothing overflows");
+    let grow = "document.getElementById('grow').style.height = '20px'; window.__h = document.body.offsetHeight;";
+    assert_eq!(run(&mut engine, view, grow), (0, "miss:scrollbars_unsettled"));
+    assert_eq!(number(&mut engine, view, last_top), 10.0, "#l3's bar wraps #l4's blocks");
+}
