@@ -28,6 +28,9 @@ set as the no-false-alarm control.
      **`gc_final_live_bytes 377,520`**. The payloads are freed.
    - Expected on `171529d8`: `gc_final_live_bytes` up by roughly the 64 retained payloads
      (64 x 2,000 objects, roughly 10 MB). Back down on `455de1e4` and `9c73a2ec`.
+   - The detector works on this input: `variants/ic_site_retention_kept.js`, where each site
+     keeps the first prototype it read on purpose, reads **`gc_final_live_bytes 13,739,680`**
+     (+13.4 MB, ~36x); here the survivor counters move too (`p4_sensitivity_variants.txt`).
 2. **Frame churn, through parity-capture** (#1558, and #1532's realm form):
    `tools/work_counters/frame_churn/` loads and removes ten same-origin iframes, each building a
    20,000-object array and reading one object back through a parent-side site.
@@ -36,7 +39,8 @@ set as the no-false-alarm control.
    - On develop today (#1621's head, twice, identical; `p4_frame_churn_counters.txt`):
      `bytecode_ops 5,092,657`, `gc_allocations 499,019`, `gc_collections 1`,
      `gc_survivor_bytes 963,736`, **`gc_final_live_bytes 2,559,192`**.
-   - The detector works on this input: a variant that keeps each removed frame's window reads
+   - The detector works on this input: `frame_churn/variant_kept.html`, which keeps each removed
+     frame's window, reads
      **`gc_final_live_bytes 44,636,624`** (+42 MB, ~17x), while `gc_survivor_bytes` and
      `gc_peak_survivor_bytes` stay at 963,736. The only ordinary collection runs early in the
      load, before any frame is removed (the 64 MiB threshold floor, #1577), so without the final
