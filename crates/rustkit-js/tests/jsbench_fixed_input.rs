@@ -71,13 +71,13 @@ fn the_fixed_input_reads_the_same_time_and_chance_and_counts_the_same_ops() {
     let sub = match rt
         .evaluate_script(
             "class D extends Date { year() { return this.getUTCFullYear(); } }\
-             [new D(0) instanceof D, new D() instanceof D, new D(0).year(), new D(0) instanceof Date].join()",
+             [new D(0) instanceof D, new D() instanceof D, typeof new D(0).year, new D(0).getUTCFullYear(), new D(0) instanceof Date].join()",
         )
         .unwrap()
     {
         JsValue::String(s) => s,
         other => format!("{other:?}"),
     };
-    assert_eq!(sub, "true,true,1970,true");
+    assert_eq!(sub, "true,true,function,1970,true");
 }
 
