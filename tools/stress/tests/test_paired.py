@@ -187,8 +187,32 @@ def test_each_session_gets_its_own_labels_by_default():
     assert paired.default_labels(None)[0] != "base"
 
 
-def test_the_host_id_is_a_hash_not_the_raw_hardware_uuid(monkeypatch):
+RAW = "12345678-ABCD-4EF0-9123-456789ABCDEF"
+
+
+def test_the_host_id_is_a_keyed_hash_with_a_private_salt(monkeypatch, tmp_path):
     import run
-    monkeypatch.setattr(run, "raw_hardware_id", lambda: "12345678-ABCD-4EF0-9123-456789ABCDEF")
+    salt = tmp_path / "cfg" / "hwid-salt"
+    monkeypatch.setattr(run, "HWID_SALT_FILE", salt)
+    monkeypatch.setattr(run, "raw_hardware_id", lambda: RAW)
     h = run.host_info()
-    assert len(h["hw_id"]) == 16 and "ABCD" not in h["hw_id"].upper() and set(h) >= {"cpus", "machine", "os", "hw_id"}
+    assert len(h["hw_id"]) == 16 and set(h) >= {"cpus", "machine", "os", "hw_id"}
+    # the salt is made once, readable only by its owner, and the same machine keeps its id
+    assert salt.exists() and (salt.stat().st_mode & 0o777) == 0o600
+    assert run.host_info()["hw_id"] == h["hw_id"]
+    # an unkeyed hash of the platform id (what anyone holding the id could compute) is not the id
+    import hashlib
+    assert h["hw_id"] not in (hashlib.sha256(RAW.encode()).hexdigest()[:16],
+                              hashlib.sha256(("hiwave-stress:" + RAW).encode()).hexdigest()[:16])
+    # another salt (another machine's, or a stranger's guess) gives another id
+    monkeypatch.setattr(run, "HWID_SALT_FILE", tmp_path / "other" / "hwid-salt")
+    assert run.host_info()["hw_id"] != h["hw_id"]
+
+
+def test_the_raw_platform_id_never_appears_in_a_record(monkeypatch, tmp_path):
+    import run
+    monkeypatch.setattr(run, "HWID_SALT_FILE", tmp_path / "hwid-salt")
+    monkeypatch.setattr(run, "raw_hardware_id", lambda: RAW)
+    text = json.dumps({"host": run.host_info()})
+    for form in (RAW, RAW.lower(), RAW.replace("-", ""), RAW.replace("-", "").lower()):
+        assert form not in text
