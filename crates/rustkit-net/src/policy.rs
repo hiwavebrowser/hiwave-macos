@@ -150,8 +150,9 @@ impl std::fmt::Display for Denial {
     }
 }
 
-/// Per-page caps (Pete's signed values; the request budget is a refilling bucket since
-/// REQUEST-CAP, see `max_request_burst`).
+/// Per-page caps (Pete's signed values). The request budget is a token bucket, 500 burst refilling
+/// at 10 a second (`max_request_burst`, `request_refill_per_sec`): approved by Pete 2026-12-03,
+/// replacing the 500-per-page-lifetime cap, because pages live on after load (REQUEST-CAP).
 #[derive(Debug, Clone)]
 pub struct FetchLimits {
     pub max_redirects: usize,
