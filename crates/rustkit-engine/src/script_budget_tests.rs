@@ -561,3 +561,125 @@ window.addEventListener('load', function () { while (true) {} });
         "the second gets the 50 ms grace, not another live stop\n{log}"
     );
 }
+
+/// A spin with no loop statement and no host call (nested `forEach`
+/// callbacks): neither the loop-iteration limit nor the host deadline can end
+/// it, only the watchdog's stop.
+const CALLBACK_SPIN: &str =
+    "var row = new Array(100000).fill(0); row.forEach(function () { row.forEach(function () {}); });";
+
+/// #1612 R1 (Prometheus's parallel app run, Atlas #2406 item 2): any forced
+/// end of a load execution is the load's one stop. A load script ended by the
+/// loop-iteration limit, not the watchdog, used to leave the load's later
+/// steps the full live stop each: here a spinning `load` listener ran the
+/// whole 2 s stop. It gets the 50 ms grace.
+#[test]
+fn a_load_script_the_loop_limit_ends_is_the_load_s_one_stop() {
+    let page = format!(
+        "<html><body><script>window.addEventListener('load', function () {{ {CALLBACK_SPIN} }});</script>\
+         <script>while (true) {{}}</script></body></html>"
+    );
+    let server = serve(vec![("/", Duration::ZERO, "text/html", page)]);
+    let config = EngineConfig {
+        script_loop_iteration_limit: 100_000,
+        ..app_config(50, 2_000)
+    };
+    let (engine, view) = load(config, &server);
+    let records = engine.script_log(view).unwrap_or_default().to_vec();
+    let log = format!("{records:#?}");
+    assert!(
+        records.iter().any(|r| r.source == "inline#2" && matches!(&r.outcome, ScriptOutcome::Threw(m) if m.contains("iteration loops"))),
+        "the bare loop should end at the loop-iteration limit\n{log}"
+    );
+    let listener = records
+        .iter()
+        .find(|r| r.source == "event:load")
+        .unwrap_or_else(|| panic!("no record for the load listener\n{log}"));
+    assert!(matches!(listener.outcome, ScriptOutcome::OverBudget), "{log}");
+    assert!(listener.elapsed_ms < 1_000, "the listener gets the 50 ms grace, not the 2 s stop\n{log}");
+}
+
+/// #1612 R1 (Atlas #2401 item 1): the load's one stop is the view's, not the
+/// thread's. View B's load yields (its inserted script is still arriving);
+/// view A's load on the same thread is then stopped; B's `load` listener, run
+/// in its load's tail, still gets the full live stop. Keyed by thread, B
+/// inherited A's stop and got the 50 ms grace.
+#[test]
+fn a_stopped_load_on_one_view_does_not_cut_another_view_s_load() {
+    let server_b = serve(vec![
+        (
+            "/",
+            Duration::ZERO,
+            "text/html",
+            format!(
+                "<html><body><script>window.addEventListener('load', function () {{ {CALLBACK_SPIN} }});\
+                 var s = document.createElement('script'); s.src = '/slow.js'; document.body.appendChild(s);\
+                 </script></body></html>"
+            ),
+        ),
+        ("/slow.js", Duration::from_millis(300), "text/javascript", "window.slow = 1;".into()),
+    ]);
+    let server_a = serve(vec![(
+        "/",
+        Duration::ZERO,
+        "text/html",
+        format!("<html><body><script>window.addEventListener('load', function () {{ {CALLBACK_SPIN} }});</script></body></html>"),
+    )]);
+    let mut engine = Engine::new(app_config(50, 2_000)).expect("engine");
+    let bounds = Bounds { x: 0, y: 0, width: 300, height: 200 };
+    let view_a = engine.create_headless_view(bounds).expect("view a");
+    let view_b = engine.create_headless_view(bounds).expect("view b");
+    let rt = runtime();
+    let yielded = rt.block_on(engine.load_url_yielding(view_b, server_b.url("/"))).expect("load b");
+    assert!(matches!(yielded, LoadYield::Yielded), "B's load should yield to its inserted script");
+    rt.block_on(engine.load_url(view_a, server_a.url("/"))).expect("load a");
+    let a_log = format!("{:#?}", engine.script_log(view_a));
+    assert!(a_log.contains("OverBudget"), "A's listener should be stopped\n{a_log}");
+    let started = std::time::Instant::now();
+    let b_listener = loop {
+        rt.block_on(engine.pump_live(view_b, 50));
+        let found = engine
+            .script_log(view_b)
+            .unwrap_or_default()
+            .iter()
+            .find(|r| r.source == "event:load")
+            .map(|r| (r.elapsed_ms, r.outcome.clone()));
+        if let Some(found) = found {
+            break found;
+        }
+        assert!(started.elapsed() < Duration::from_secs(60), "B's load never fired");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let b_log = format!("{:#?}", engine.script_log(view_b));
+    // The tail records its stopped step as the error that unwound it, not as OverBudget: the
+    // time it was given is the claim.
+    let _ = b_listener.1;
+    assert!(b_listener.0 >= 1_500, "B's listener gets the live stop (2 s), not A's grace\n{b_log}");
+}
+
+/// #1612, the rule for a budget spent with no stop (Atlas #2406 item 3,
+/// Prometheus's nit): the load budget decides only whether a NEW script
+/// starts. Scripts that spend it and end on their own leave the load's
+/// lifecycle steps the full live stop: a 300 ms `load` listener after a
+/// 150 ms script on a 50 ms budget runs to its end. (Develop gave it the
+/// 50 ms grace once the budget was at zero.)
+#[test]
+fn a_budget_spent_without_a_stop_leaves_the_lifecycle_steps_the_live_stop() {
+    let server = serve(vec![(
+        "/",
+        Duration::ZERO,
+        "text/html",
+        r#"<html><body><script>
+window.held = 'no';
+window.addEventListener('load', function () { var t = Date.now(); while (Date.now() - t < 300) {} window.held = 'yes'; });
+var t = Date.now();
+while (Date.now() - t < 150) {}
+</script></body></html>"#
+            .into(),
+    )]);
+    let (mut engine, view) = load(app_config(50, 2_000), &server);
+    let got = engine.execute_script(view, "window.held").unwrap();
+    let log = format!("{:#?}", engine.script_log(view));
+    assert!(got.contains("yes"), "the load listener runs to its end\ngot={got}\n{log}");
+    assert!(!log.contains("OverBudget"), "{log}");
+}
