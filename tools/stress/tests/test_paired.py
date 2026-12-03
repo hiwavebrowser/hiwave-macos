@@ -1,0 +1,133 @@
+"""Paired comparison (perf-measurement track, Step 4): base and candidate interleaved in one session, judged on the
+per-round paired difference against a base-vs-base control's ranges, not on two medians and a 3% floor."""
+import json
+import pathlib
+import subprocess
+import sys
+
+HERE = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(HERE))
+
+import paired  # noqa: E402
+import report  # noqa: E402
+
+
+def rec(tmp, label, rnd, score, subs, suite="speedometer", status="ok", load=1.0, cpus=18):
+    r = {"schema": 1, "suite": suite, "engine": "hiwave-headless", "label": label, "status": status, "score": score,
+         "partial": False, "binary_sha1": "b" * 40, "suite_sha": "0" * 40, "wall_s": 220.0, "round": rnd,
+         "load_avg_before": [load, 1.0, 1.0], "sub_scores": subs, "live_turn_budget_ms": None,
+         "started": "2026-12-02T22:%02d:00-05:00" % (rnd * 4 + (label == "cand")),
+         "host": {"cpus": cpus, "machine": "arm64", "os": "27.2.0"}}
+    (tmp / ("%s_hiwave-headless_%s_r%02d.json" % (suite, label, rnd))).write_text(json.dumps(r))
+
+
+def session(tmp, base, cand, a="base", b="cand"):
+    """base / cand: lists of (score, {workload: ms}) per round, round 1 first."""
+    for i, ((sb, wb), (sc, wc)) in enumerate(zip(base, cand), 1):
+        rec(tmp, a, i, sb, wb)
+        rec(tmp, b, i, sc, wc)
+
+
+def run_report(*args):
+    p = subprocess.run([sys.executable, str(HERE / "report.py"), *map(str, args)], capture_output=True, text=True)
+    return p.returncode, p.stdout, p.stderr
+
+
+def make_control(tmp, out):
+    """A base-vs-base control: the same binary twice; score within +-0.5%, Vue within +-1.5%, Angular within +-6%."""
+    d = tmp / "ctl"
+    d.mkdir()
+    base = [(1.50, {"Vue": 236.0, "Angular": 710.0})] * 4
+    cand = [(1.5075, {"Vue": 239.5, "Angular": 752.0}), (1.4925, {"Vue": 232.5, "Angular": 668.0}),
+            (1.50, {"Vue": 236.0, "Angular": 710.0}), (1.503, {"Vue": 237.0, "Angular": 700.0})]
+    session(d, base, cand, "ctlA", "ctlB")
+    rc, so, se = run_report("--make-control", "ctlA", "ctlB", "--control-out", out, "--host-name", "testhost", d)
+    assert rc == 0, se
+    return json.loads(pathlib.Path(out).read_text())
+
+
+def test_the_arms_alternate_each_round_so_order_cannot_pose_as_a_change():
+    assert paired.plan(3) == [(1, "base"), (1, "cand"), (2, "cand"), (2, "base"), (3, "base"), (3, "cand")]
+
+
+def test_runs_pair_by_their_round_not_by_file_or_start_order(tmp_path):
+    rec(tmp_path, "base", 2, 1.00, {})
+    rec(tmp_path, "cand", 1, 1.10, {})
+    rec(tmp_path, "base", 1, 1.00, {})
+    rec(tmp_path, "cand", 2, 0.90, {})
+    runs = report.load([str(tmp_path)], partial=False)
+    pairs, dropped = report.pair_up([r for r in runs if r["label"] == "base"], [r for r in runs if r["label"] == "cand"])
+    assert [(a["round"], b["round"]) for a, b in pairs] == [(1, 1), (2, 2)]
+    assert sorted(round(x, 1) for x in report.paired_pct(pairs, None)) == [-10.0, 10.0]
+    assert dropped == []
+
+
+def test_a_round_missing_an_arm_is_left_out_and_named(tmp_path):
+    session(tmp_path, [(1.0, {})] * 3, [(1.0, {})] * 3)
+    (tmp_path / "speedometer_hiwave-headless_cand_r02.json").unlink()
+    rc, so, _ = run_report("--paired", "base", "cand", tmp_path)
+    assert "round 2" in so and "left out" in so
+
+
+def test_the_control_holds_each_items_range_of_paired_differences(tmp_path):
+    c = make_control(tmp_path, tmp_path / "control.json")
+    assert c["pairs"] == 4 and c["suite"] == "speedometer" and c["host_name"] == "testhost"
+    assert c["host"] == {"cpus": 18, "machine": "arm64", "os": "27.2.0"}
+    assert round(c["items"]["score"]["min"], 2) == -0.50 and round(c["items"]["score"]["max"], 2) == 0.50
+    assert round(c["items"]["Angular"]["max"], 1) == 5.9 and round(c["items"]["Vue"]["min"], 1) == -1.5
+
+
+def verdict(tmp_path, cand_score, vue, angular, control=True, floor=None):
+    ctl = tmp_path / "control.json"
+    if control:
+        make_control(tmp_path, ctl)
+    d = tmp_path / "batch"
+    d.mkdir()
+    session(d, [(1.50, {"Vue": 236.0, "Angular": 710.0})] * 5, [(cand_score, {"Vue": vue, "Angular": angular})] * 5)
+    args = ["--paired", "base", "cand", "--json", d] + (["--control", ctl] if control else []) + (["--floor", floor] if floor else [])
+    rc, so, se = run_report(*args)
+    rows = json.loads(so)
+    return rc, rows[0]
+
+
+def test_a_workload_inside_the_controls_range_is_not_a_mover(tmp_path):
+    rc, row = verdict(tmp_path, 1.50, 239.0, 740.0)   # Vue +1.3% (control +-1.5%), Angular +4.2% (control +-5.9%)
+    assert row["movers"] == [] and rc == 0
+
+
+def test_a_workload_outside_the_controls_range_is_a_mover(tmp_path):
+    rc, row = verdict(tmp_path, 1.50, 241.0, 740.0)   # Vue +2.1%: outside +-1.5%
+    assert [m["item"] for m in row["movers"]] == ["Vue"]
+    assert row["movers"][0]["control"] == [-1.48, 1.48] or abs(row["movers"][0]["control"][1] - 1.48) < 0.01
+
+
+def test_the_score_floor_is_one_percent(tmp_path):
+    rc, row = verdict(tmp_path, 1.482, 236.0, 710.0)   # -1.2%
+    assert row["verdict"] == "REGRESSION" and rc == 1 and row["threshold_pct"] == 1.0
+
+
+def test_a_score_drop_inside_the_floor_is_noise(tmp_path):
+    rc, row = verdict(tmp_path, 1.488, 236.0, 710.0)   # -0.8%
+    assert row["verdict"] == "within noise" and rc == 0
+
+
+def test_the_floor_widens_to_the_controls_own_score_range(tmp_path):
+    rc, row = verdict(tmp_path, 1.482, 236.0, 710.0, floor="0.3")   # control score range +-0.5% beats a 0.3% floor
+    assert row["threshold_pct"] == 0.5 and row["verdict"] == "REGRESSION"
+
+
+def test_without_a_control_no_workload_is_called_a_mover(tmp_path):
+    rc, row = verdict(tmp_path, 1.50, 260.0, 710.0, control=False)
+    assert row["movers"] == [] and row["mover_rule"].startswith("no control")
+
+
+def test_a_control_from_another_machine_is_refused(tmp_path):
+    ctl = tmp_path / "control.json"
+    make_control(tmp_path, ctl)
+    d = tmp_path / "batch"
+    d.mkdir()
+    for i in (1, 2, 3):
+        rec(d, "base", i, 1.5, {"Vue": 236.0}, cpus=10)
+        rec(d, "cand", i, 1.5, {"Vue": 236.0}, cpus=10)
+    rc, so, se = run_report("--paired", "base", "cand", "--control", ctl, d)
+    assert rc == 1 and "another machine" in (so + se)
