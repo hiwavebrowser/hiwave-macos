@@ -127,10 +127,69 @@ pub(crate) struct InlineCache {
     /// site is polymorphic for adds and records no more (each record walks the chain and
     /// allocates a guard, which a site seeing a new shape on every miss would pay every time).
     add_records: Cell<u8>,
+    /// HIWAVE PATCH (ic-proto-chain): a read cached two or more prototype levels up (see
+    /// `DeepEntry`), at a `GetPropertyByName` site.
+    pub(crate) deep: GcRefCell<Option<DeepEntry>>,
+    /// HIWAVE PATCH (ic-proto-chain): deep reads recorded at this site; past `DEEP_RECORD_MAX` it
+    /// records no more (a record walks the chain and allocates a guard).
+    deep_records: Cell<u8>,
 }
 
 /// HIWAVE PATCH (ic-add-transition): see `InlineCache::add_records`.
 const ADD_RECORD_MAX: u8 = 4;
+
+/// HIWAVE PATCH (ic-proto-chain): see `InlineCache::deep_records`.
+const DEEP_RECORD_MAX: u8 = 4;
+
+/// HIWAVE PATCH (ic-proto-chain): a property read whose slot is `steps` (2 to
+/// `CHAIN_GUARD_MAX - 1`) prototype links above the receiver (a method two classes up). Valid
+/// while `guard` (`ChainGuard::capture_n`) holds from the receiver to the holder; the holder it
+/// returns is read at `slot`. Upstream marked such reads not cacheable, so each walked [[Get]]
+/// (jit_plan.md: ~49x V8 Ignition per read). Held only through the guard's weak links: a site keeps
+/// no realm alive (#1532).
+#[derive(Clone, Debug, Trace, Finalize)]
+pub(crate) struct DeepEntry {
+    guard: ChainGuard,
+    #[unsafe_ignore_trace]
+    slot: Slot,
+}
+
+impl InlineCache {
+    /// HIWAVE PATCH (ic-proto-chain): the cached deep read's holder and slot, if this site has one
+    /// and its guard holds for `receiver`.
+    /// A guard with a collected link can never hold again: the entry is dropped and the site may
+    /// record afresh (an R1 nit on #1615: otherwise every later read re-scanned the dead links).
+    pub(crate) fn deep_hit(&self, receiver: &crate::JsObject) -> Option<(crate::JsObject, Slot)> {
+        let found = {
+            let deep = self.deep.borrow();
+            let deep = deep.as_ref()?;
+            deep.guard.holder_n(receiver).map(|holder| (holder, deep.slot))
+        };
+        match found {
+            Ok(hit) => Some(hit),
+            Err(chain_guard::GuardMiss::Dead) => {
+                *self.deep.borrow_mut() = None;
+                self.deep_records.set(0);
+                None
+            }
+            Err(chain_guard::GuardMiss::Changed) => None,
+        }
+    }
+
+    /// HIWAVE PATCH (ic-proto-chain): cache a read found `steps` prototype links above `receiver`,
+    /// unless the site has recorded `DEEP_RECORD_MAX` already or the chain cannot be guarded.
+    pub(crate) fn record_deep(&self, receiver: &crate::JsObject, steps: u8, slot: Slot) {
+        if self.deep_records.get() >= DEEP_RECORD_MAX {
+            return;
+        }
+        self.deep_records.set(self.deep_records.get() + 1);
+        let key = PropertyKey::from(self.name.clone());
+        let Some(guard) = ChainGuard::capture_n(receiver, steps, &key, slot) else {
+            return;
+        };
+        *self.deep.borrow_mut() = Some(DeepEntry { guard, slot });
+    }
+}
 
 /// HIWAVE PATCH (ic-add-transition): a property add cached at a `SetPropertyByName` site: an object
 /// with shape `old` that gains this site's name by an ordinary [[Set]] ends with shape `new`, the
@@ -261,6 +320,8 @@ impl InlineCache {
             mono_epoch: Cell::new(0),
             add: GcRefCell::new(None),
             add_records: Cell::new(0),
+            deep: GcRefCell::new(None),
+            deep_records: Cell::new(0),
             numeric_name,
         }
     }
