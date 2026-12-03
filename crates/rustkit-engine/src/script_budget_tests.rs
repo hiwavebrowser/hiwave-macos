@@ -429,3 +429,100 @@ document.createElement('burn');"#
         "the later bundle should resume the async function and its reaction\n{got}\n{log}"
     );
 }
+
+/// The app's config: the load budget paces, the live stop stops
+/// (`EngineConfig::live_script_stop_ms`, what `webview_rustkit` sets).
+fn app_config(budget_ms: u64, stop_ms: u64) -> EngineConfig {
+    EngineConfig {
+        live_script_stop_ms: Some(stop_ms),
+        ..config(budget_ms)
+    }
+}
+
+/// Load budget fix B (Pete, 2026-12-02; reddit's "async function was
+/// interrupted", #2358): the load budget decides only whether a callback
+/// starts. An async function resumed by a timer with 1 ms of the budget
+/// left runs its body to the end. Develop stopped it 1 ms in, past its own
+/// `try`/`catch`, and rejected it for good ("async function was
+/// interrupted"); with exactly 0 left it got the 50 ms stop grace and ran.
+#[test]
+fn an_async_function_resumed_as_the_load_budget_runs_out_finishes() {
+    let server = serve(vec![(
+        "/",
+        Duration::ZERO,
+        "text/html",
+        r#"<html><body><script>
+window.canary = 'pending';
+async function A() {
+  try {
+    await new Promise(function (r) { setTimeout(r, 0); });
+    var t = Date.now();
+    while (Date.now() - t < 10) { document.createElement('i'); }
+    window.canary = 'ok';
+  } catch (e) {
+    window.canary = 'err ' + e;
+  }
+}
+A().catch(function (e) { window.canary = 'rejected ' + e; });
+</script></body></html>"#
+            .into(),
+    )]);
+    nav_cancel::LOAD_PHASE_HOOK.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(|phase| {
+            if phase == "network" {
+                test_leave_script_budget(Duration::from_millis(1));
+            }
+        }));
+    });
+    struct ClearPhase;
+    impl Drop for ClearPhase {
+        fn drop(&mut self) {
+            nav_cancel::LOAD_PHASE_HOOK.with(|hook| *hook.borrow_mut() = None);
+        }
+    }
+    let _clear = ClearPhase;
+    let (mut engine, view) = load(app_config(5_000, LIVE_SCRIPT_STOP_MS), &server);
+    runtime().block_on(engine.pump_live(view, 1_000));
+    let got = engine.execute_script(view, "window.canary").unwrap();
+    let log = format!("{:#?}", engine.script_log(view));
+    assert!(got.contains("ok"), "got={got}\n{log}");
+}
+
+/// Load budget fix B: a load-phase script that runs past the budget is not
+/// stopped mid-body, and a `load` listener that never ends is still stopped,
+/// at the live stop (30 s in the app; 400 ms here) and no sooner. The CNN
+/// case (#720): a listener spinning after the budget is gone must not hold
+/// the window's thread for good.
+#[test]
+fn a_load_script_runs_past_the_budget_and_a_spinning_listener_stops_at_the_live_stop() {
+    let server = serve(vec![(
+        "/",
+        Duration::ZERO,
+        "text/html",
+        r#"<html><body><script>
+window.canary = 'pending';
+window.addEventListener('load', function () { while (true) {} });
+var t = Date.now();
+while (Date.now() - t < 150) { document.createElement('i'); }
+window.canary = 'done';
+</script></body></html>"#
+            .into(),
+    )]);
+    let started = std::time::Instant::now();
+    let (mut engine, view) = load(app_config(50, 400), &server);
+    let took = started.elapsed();
+    let got = engine.execute_script(view, "window.canary").unwrap();
+    let records = engine.script_log(view).unwrap_or_default().to_vec();
+    let log = format!("{records:#?}");
+    assert!(got.contains("done"), "the first script should run past the 50 ms budget\ngot={got}\n{log}");
+    let stopped: Vec<_> = records
+        .iter()
+        .filter(|r| matches!(r.outcome, ScriptOutcome::OverBudget))
+        .collect();
+    assert_eq!(stopped.len(), 1, "only the spinning listener is stopped\n{log}");
+    assert!(
+        stopped[0].elapsed_ms >= 300,
+        "the listener is stopped at the live stop (400 ms), not the budget or the 50 ms grace\n{log}"
+    );
+    assert!(took < Duration::from_secs(20), "the load ended: {took:?}\n{log}");
+}
