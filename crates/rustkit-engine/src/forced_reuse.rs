@@ -39,6 +39,26 @@
 //! The tree lives from the forced read to the end of its task: the task's
 //! flush drops what its relayout did not take (`Engine::flush_script_dom_writes`).
 //!
+//! A build that stopped before it settled keeps no reusable tree: the
+//! container query passes or the styled scrollbar passes at their cap with
+//! sizes or bars still moving ("miss:containers_unsettled",
+//! "miss:scrollbars_unsettled"). What it stored is newer than what it laid
+//! out with, so a build after it would go on from there.
+//!
+//! Read by a build and not stamped, each safe for its own reason:
+//! - failed images (`ViewLayout::failed_images`): written only by image
+//!   load events, which run between tasks, never between a task's forced
+//!   read and its relayout (and the tree does not outlive its task);
+//! - the root font size (`ViewLayout::root_font_px`): carried forward from
+//!   the last build as a start only. Every build sets it from `<html>`'s
+//!   style before anything below it resolves `rem`, and that style's inputs
+//!   are stamped;
+//! - the styled scrollbar marks and the root's bar
+//!   (`ViewLayout::scrollbar_marks`, `root_scrollbar`): carried forward from
+//!   the last layout as its start. A layout that settled stored the marks it
+//!   laid out with, so a build from them lays out the same; one that did not
+//!   settle refuses its tree (above).
+//!
 //! The animation clock is not in it: it moves between a read and the frame
 //! in a live turn, and a build reads it only for what animates, which
 //! refuses the tree anyway (below).
@@ -173,10 +193,11 @@ pub(crate) struct Stamp {
     element_scrolls: u64,
     animated: u64,
     containers: u64,
-    /// The build stopped at the container query pass cap with sizes still moving: the sizes it
-    /// stored are newer than the ones it built with, so a build now would not build this tree
-    /// (`LayoutCtx::lay_out_document`, `ViewLayout::container_unsettled`).
-    containers_unsettled: bool,
+    /// Why the build did not settle, if it did not: the container query passes or the styled
+    /// scrollbar passes stopped at their cap still moving. What it stored is newer than what it
+    /// laid out with, so a build now would not build this tree (`LayoutCtx::lay_out_document`,
+    /// `ViewLayout::container_unsettled`, `ViewLayout::scrollbars_unsettled`).
+    unsettled: Option<&'static str>,
     media_sizes: Vec<(usize, u32, u32, String)>,
     animations_disabled: bool,
 }
@@ -211,7 +232,7 @@ impl Stamp {
             element_scrolls: lay.element_scrolls.borrow().generation,
             animated: lay.animated.borrow().generation,
             containers: crate::containers_fingerprint(&lay.container_sizes.borrow()),
-            containers_unsettled: false,
+            unsettled: None,
             media_sizes: {
                 let mut sizes: Vec<(usize, u32, u32, String)> =
                     lay.media_sizes.borrow().iter().map(|(n, (w, h, s))| (*n, *w, *h, s.clone())).collect();
@@ -222,17 +243,16 @@ impl Stamp {
         }
     }
 
-    /// This stamp, for a build that stopped at the container query pass cap unsettled when
-    /// `unsettled`.
-    pub(crate) fn unsettled(mut self, unsettled: bool) -> Stamp {
-        self.containers_unsettled = unsettled;
+    /// This stamp, for a build that stopped unsettled for `why` (a `miss:` outcome).
+    pub(crate) fn unsettled(mut self, why: Option<&'static str>) -> Stamp {
+        self.unsettled = why;
         self
     }
 
     /// The first field that differs from `other`, for the log line.
     pub(crate) fn first_difference(&self, other: &Stamp) -> &'static str {
-        if self.containers_unsettled {
-            return "miss:containers_unsettled";
+        if let Some(why) = self.unsettled {
+            return why;
         }
         macro_rules! first {
             ($($field:ident => $name:literal),* $(,)?) => {

@@ -14889,6 +14889,14 @@ impl layout_ctx::LayoutCtx {
             if !again {
                 break;
             }
+            if pass == 3 {
+                // The last pass found a bar still to show: the marks stored below were not laid
+                // out with (the next layout starts from them).
+                if let Some(lay) = lay.as_ref() {
+                    lay.scrollbars_unsettled.set(lay.scrollbars_unsettled.get() + 1);
+                }
+                debug!("styled scrollbars still appearing after the pass cap");
+            }
         }
         // More than one pass: the next layout starts from this one's marks
         // and root bar (`remembered`), so its unlaid tree is the last pass's.
@@ -28753,7 +28761,7 @@ impl Engine {
                 FlagGuard::set(&lay.keep_forced_tree_now)
             });
             let build_as = building.for_build();
-            let unsettled_before = lay.container_unsettled.get();
+            let unsettled_before = (lay.container_unsettled.get(), lay.scrollbars_unsettled.get());
             let built = lctx.lay_out_document(
                 build_as.clone(),
                 &document,
@@ -28776,8 +28784,15 @@ impl Engine {
             // build read has changed by then (`forced_reuse`).
             *lay.forced_tree.borrow_mut() = forced_reuse::keeps_trees().then(|| forced_reuse::ForcedTree {
                 tree: built.clone(),
-                stamp: forced_reuse::Stamp::take(&lctx, &lay, &document, &build_as, bounds)
-                    .unsettled(lay.container_unsettled.get() != unsettled_before),
+                stamp: forced_reuse::Stamp::take(&lctx, &lay, &document, &build_as, bounds).unsettled(
+                    if lay.container_unsettled.get() != unsettled_before.0 {
+                        Some("miss:containers_unsettled")
+                    } else if lay.scrollbars_unsettled.get() != unsettled_before.1 {
+                        Some("miss:scrollbars_unsettled")
+                    } else {
+                        None
+                    },
+                ),
             });
             let stages = relayout_cause::stage_ms_so_far();
             let cost = ForcedBuildCost {

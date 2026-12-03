@@ -716,6 +716,10 @@ pub(crate) struct ViewLayout {
     /// LAT22: the document's shadow tree styles across builds.
     pub(crate) tree_styles: Rc<RefCell<crate::shadow_tree::ViewTreeStyles>>,
     pub(crate) container_unsettled: Cell<u32>,
+    /// Layouts of this view whose styled scrollbar passes (CH2.E7) stopped at their cap with a
+    /// bar still appearing: the marks stored for the next layout were not laid out with
+    /// (FORCED-LAYOUT-REUSE refuses such a forced tree).
+    pub(crate) scrollbars_unsettled: Cell<u32>,
     /// Builds of this view that told the walk they replay memoized styles
     /// (`container_query::note_replaying`); read by the wiring test.
     pub(crate) container_replays: Cell<u32>,
