@@ -1,0 +1,6 @@
+<!doctype html><body><div id=c>child</div><script>
+document.getElementById('c').addEventListener('ping', function () {});
+document.getElementById('c').dispatchEvent(new Event('ping'));
+window.big = []; for (var i = 0; i < 20000; i++) window.big.push({ k: i });
+window.probe = Object.create({ shared: 1 }); window.probe.x = 1;
+</script></body>

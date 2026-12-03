@@ -185,11 +185,11 @@ pub struct Vm {
     /// [`JsObject::construct`](crate::object::JsObject::construct).
     pub(crate) host_call_depth: usize,
 
-    // HIWAVE PATCH (host stack): names of the functions `call`/`construct`
-    // re-entered, parallel to `host_call_depth` while the console log is on.
-    // `host_stack_logged` remembers which of 256/512/1000 this climb already
-    // reported. See `host_stack`.
-    pub(crate) host_frames: Vec<String>,
+    // HIWAVE PATCH (host stack): the functions `call`/`construct` re-entered,
+    // parallel to `host_call_depth` while the console log is on; named only
+    // when a mark is crossed (HOST-STACK-LAZY). `host_stack_logged` remembers
+    // which of 256/512/1000 this climb already reported. See `host_stack`.
+    pub(crate) host_frames: Vec<JsObject>,
     pub(crate) host_stack_logged: u8,
 
     /// Deepest JavaScript frame count (excluding the dummy frame) since

@@ -241,6 +241,83 @@ pub fn bytecode_ops() -> Option<u64> {
     None
 }
 
+/// P4 work counters part 2: the garbage collector's work on one thread so far, wrapping (take the
+/// difference of two readings with [`GcWork::since`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GcWork {
+    /// Values the collector allocated (`Gc`, ephemerons).
+    pub allocations: u64,
+    /// The bytes those allocations took (their boxes' sizes).
+    pub allocated_bytes: u64,
+    /// Collections run.
+    pub collections: u64,
+    /// The bytes each collection left alive, summed over the collections (the heap they marked).
+    pub survivor_bytes: u64,
+    /// The most bytes any one collection left alive since the thread started: a maximum, which
+    /// [`GcWork::since`] keeps as it is rather than subtracting.
+    pub peak_survivor_bytes: u64,
+}
+
+impl GcWork {
+    /// What was added since `before` (an earlier reading on the same thread).
+    #[must_use]
+    pub fn since(&self, before: &Self) -> Self {
+        Self {
+            allocations: self.allocations.wrapping_sub(before.allocations),
+            allocated_bytes: self.allocated_bytes.wrapping_sub(before.allocated_bytes),
+            collections: self.collections.wrapping_sub(before.collections),
+            survivor_bytes: self.survivor_bytes.wrapping_sub(before.survivor_bytes),
+            peak_survivor_bytes: self.peak_survivor_bytes,
+        }
+    }
+}
+
+/// P4 work counters part 2: the garbage collector's work on this thread so far, with the work
+/// counters on (as [`bytecode_ops`]); `None` with them off. HIWAVE PATCH (work counters) in boa_gc.
+#[cfg(feature = "boa")]
+pub fn gc_work() -> Option<GcWork> {
+    bytecode_ops()?;
+    let w = boa_engine::gc::work_counts();
+    Some(GcWork {
+        allocations: w.allocations,
+        allocated_bytes: w.allocated_bytes,
+        collections: w.collections,
+        survivor_bytes: w.survivor_bytes,
+        peak_survivor_bytes: w.peak_survivor_bytes,
+    })
+}
+
+/// Without the Boa engine there are no counters.
+#[cfg(not(feature = "boa"))]
+pub fn gc_work() -> Option<GcWork> {
+    None
+}
+
+/// P4 work counters: one full collection now, with the work counters on, and the bytes it left
+/// alive (this thread's live GC heap); `None` with the counters off. A harness runs it once at its
+/// end (jsbench after its iterations, parity-capture through the engine) after reading its other
+/// counters: what a page or program keeps alive is what is still alive then.
+pub fn gc_final_live_bytes() -> Option<u64> {
+    bytecode_ops()?;
+    gc_collect_live_bytes()
+}
+
+/// One full collection on this thread now, and the bytes it left alive (boa_gc's own count, HIWAVE
+/// PATCH (work counters), kept whatever the flag). For [`gc_final_live_bytes`] and the engine's
+/// final collection, which gate it on their own flags; `None` without the Boa engine.
+#[cfg(feature = "boa")]
+pub fn gc_collect_live_bytes() -> Option<u64> {
+    let before = boa_engine::gc::work_counts().survivor_bytes;
+    boa_engine::gc::force_collect();
+    Some(boa_engine::gc::work_counts().survivor_bytes.wrapping_sub(before))
+}
+
+/// Without the Boa engine there is no collector.
+#[cfg(not(feature = "boa"))]
+pub fn gc_collect_live_bytes() -> Option<u64> {
+    None
+}
+
 /// HIWAVE PATCH (vm-stats): how many times the opcode named `name` ran on this thread, with
 /// `RUSTKIT_VM_STATS=1`; `None` when the counters are off or `name` is no opcode. Diagnostic only.
 #[cfg(feature = "boa")]
@@ -272,6 +349,19 @@ pub fn vm_stats_ic_list_lookups() -> u64 {
 /// Without the Boa engine there are no caches.
 #[cfg(not(feature = "boa"))]
 pub fn vm_stats_ic_list_lookups() -> u64 {
+    0
+}
+
+/// HIWAVE PATCH (ic-proto-chain): `GetPropertyByName` inline-cache misses so far in this process,
+/// counted with `RUSTKIT_VM_STATS=1`. Tests.
+#[cfg(feature = "boa")]
+pub fn vm_stats_get_by_name_misses() -> u64 {
+    boa_engine::vm_stats::get_by_name_misses()
+}
+
+/// Without the Boa engine there are no caches.
+#[cfg(not(feature = "boa"))]
+pub fn vm_stats_get_by_name_misses() -> u64 {
     0
 }
 
@@ -3982,6 +4072,25 @@ mod tests {
             assert!(logged[0].starts_with("depth=4 "), "{}", logged[0]);
             assert!(logged[0].contains("histogram=set x=4"), "{}", logged[0]);
             assert!(logged[0].contains("set x > set x"), "{}", logged[0]);
+
+            // Shallow native-to-JS calls never reach a mark, so no name is
+            // formatted for them: the recorder keeps the function and names it
+            // only when a mark is crossed (HOST-STACK-LAZY; formatting each
+            // entered function's name cost 5% of JetStream raytrace with the
+            // console log on).
+            let before = boa_engine::host_stack::names_formatted();
+            let shallow = runtime
+                .evaluate_script(
+                    "var s = 0; var a = [1, 2, 3, 4]; \
+                     for (var i = 0; i < 500; i++) { a.forEach(function add(v) { s += v; }); } s",
+                )
+                .unwrap();
+            assert!(matches!(shallow, JsValue::Number(n) if n == 5000.0));
+            assert_eq!(
+                boa_engine::host_stack::names_formatted() - before,
+                0,
+                "2000 shallow host calls formatted names"
+            );
         }
 
         let word = Arc::new(AtomicU64::new(0));

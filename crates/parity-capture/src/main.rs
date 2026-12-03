@@ -356,6 +356,12 @@ struct CaptureResult {
     /// `RUSTKIT_WORK_COUNTERS=1`; absent with it off.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     work_counters: Option<WorkCounters>,
+    /// The work counters as the capture left them, read before its final collection
+    /// (`work_counters_final_collection`), and that collection's live bytes. Not output.
+    #[serde(skip)]
+    work_at_end: Option<WorkCounters>,
+    #[serde(skip)]
+    final_live_bytes: Option<u64>,
     /// A stepped capture's settle: how many requests the page still had open when the settle stopped
     /// holding virtual time for them (its real-time cap ran out). A count only, never a URL; absent when none.
     #[serde(skip_serializing_if = "Option::is_none", default)]
@@ -484,6 +490,8 @@ impl CaptureResult {
             script_stats: None,
             live_stats: None,
             work_counters: None,
+            work_at_end: None,
+            final_live_bytes: None,
             settle_held_open: None,
             settle_stats: None,
             elapsed_ms: None,
@@ -530,14 +538,15 @@ struct ScriptStats {
     forced_layout_elements: u64,
 }
 
-/// P4 work counters (perf-measurement track, Pete 2026-12-02): counts of the work a capture did,
-/// the same on every run of the same input on any machine, for a gate that compares work instead
-/// of wall-clock time. Counted on the capture's page thread, with `RUSTKIT_WORK_COUNTERS=1`.
-#[derive(Serialize, Deserialize, Default, Debug, PartialEq, Eq)]
-struct WorkCounters {
-    /// Bytecode ops the interpreter ran (`rustkit_engine::js_bytecode_ops`).
-    bytecode_ops: u64,
-}
+// P4 work counters (perf-measurement track, Pete 2026-12-02): counts of the work a capture did,
+// the same on every run of the same input on any machine, for a gate that compares work instead
+// of wall-clock time. Counted on the capture's page thread, with `RUSTKIT_WORK_COUNTERS=1`
+// (`rustkit_engine::WorkCounters`: bytecode ops, GC allocations, bytes, collections and
+// survivors, style builds, elements restyled, layout passes, boxes laid out, display lists and
+// items). Numbers only, never page content. bytecode_ops includes a fixed share for the DOM
+// bindings' own startup script (about 124k ops on develop a6500714, the same on every page):
+// compare a page with itself across builds, not two pages by their totals.
+use rustkit_engine::WorkCounters;
 
 /// What the live loop did after the load (`--live-ms`).
 #[derive(Serialize, Deserialize, Default)]
@@ -1057,10 +1066,14 @@ fn run_capture(args: &Args) -> CaptureResult {
     let wants_events = args.event_log.is_some() || args.event_summary || wants_report;
     let sink = wants_events.then(CollectingSink::default);
     let mut inspector: Option<Arc<Inspector>> = None;
-    let ops_before = rustkit_engine::js_bytecode_ops();
+    let work_before = rustkit_engine::work_counters();
     let mut result = capture(args, sink.as_ref(), &mut inspector);
-    if let (Some(before), Some(after)) = (ops_before, rustkit_engine::js_bytecode_ops()) {
-        result.work_counters = Some(WorkCounters { bytecode_ops: after.wrapping_sub(before) });
+    // The counters as the capture left them, before its final collection when it ran one.
+    let work_after = result.work_at_end.take().or_else(rustkit_engine::work_counters);
+    if let (Some(before), Some(after)) = (work_before, work_after) {
+        let mut work = after.since(&before);
+        work.gc_final_live_bytes = result.final_live_bytes.take();
+        result.work_counters = Some(work);
     }
     result.content_thread = std::thread::current().name() == Some("page");
     write_flight(args, &mut result);
@@ -1512,6 +1525,14 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
         if let Err(e) = dump.and_then(|d| write_inspector(args, &d, select, &mut result)) {
             return result.failed("error", e);
         }
+    }
+
+    // P4 work counters: read them, then one full collection while the view still lives: its live
+    // bytes are what the page keeps (`gc_final_live_bytes`, the leak detector). After every
+    // output above, so nothing the capture reports is changed by it.
+    if let Some(at_end) = rustkit_engine::work_counters() {
+        result.work_at_end = Some(at_end);
+        result.final_live_bytes = rustkit_engine::work_counters_final_collection();
     }
 
     // Clean up
@@ -4484,5 +4505,44 @@ Connection: close
             split_selector_list(":is(#a, .b) > span, [title=\"x, y\"]"),
             vec![":is(#a, .b) > span", "[title=\"x, y\"]"]
         );
+    }
+
+    /// P4 work counters part 2: the capture's `work_counters` object names every counter the gate
+    /// compares, as numbers, and is absent when the counters are off. Runs in: `cargo test -p
+    /// parity-capture --bin parity-capture work_counters` (every crate's suite, gate stage 1).
+    #[test]
+    fn work_counters_name_every_gated_counter_and_are_absent_when_off() {
+        let mut result = CaptureResult::new(&parsed(&[]));
+        let off = serde_json::to_value(&result).unwrap();
+        assert!(off.get("work_counters").is_none(), "absent with the counters off: {off}");
+        result.work_counters = Some(WorkCounters::default());
+        let on = serde_json::to_value(&result).unwrap();
+        let counters = on["work_counters"].as_object().expect("an object");
+        let mut keys: Vec<&str> = counters.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            [
+                "boxes_laid_out",
+                "bytecode_ops",
+                "display_items",
+                "display_lists",
+                "elements_restyled",
+                "gc_allocated_bytes",
+                "gc_allocations",
+                "gc_collections",
+                "gc_peak_survivor_bytes",
+                "gc_survivor_bytes",
+                "layout_passes",
+                "style_recalcs",
+            ]
+        );
+        assert!(counters.values().all(|v| v.as_u64() == Some(0)), "numbers only: {counters:?}");
+        // gc_final_live_bytes is absent above: no final collection ran (a capture that failed or
+        // returned early), so a gate never reads a false drop to 0. Present once one ran.
+        result.work_counters = Some(WorkCounters { gc_final_live_bytes: Some(7), ..WorkCounters::default() });
+        let ran = serde_json::to_value(&result).unwrap();
+        assert_eq!(ran["work_counters"]["gc_final_live_bytes"], 7);
+        assert_eq!(ran["work_counters"].as_object().unwrap().len(), 13);
     }
 }

@@ -90,6 +90,45 @@ impl Default for GcConfig {
 struct GcRuntimeData {
     collections: usize,
     bytes_allocated: usize,
+    // HIWAVE PATCH (work counters): running totals for the work-counter gate (P4), never reset:
+    // values allocated and their bytes, and per collection the bytes its sweep left (summed, and
+    // the most). See `work_counts`.
+    allocations: u64,
+    allocated_bytes: u64,
+    survivor_bytes: u64,
+    peak_survivor_bytes: u64,
+}
+
+/// HIWAVE PATCH (work counters): this thread's collector work so far (see [`work_counts`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WorkCounts {
+    /// Values allocated (`Gc` boxes and ephemerons), wrapping.
+    pub allocations: u64,
+    /// The bytes those allocations took (their boxes' sizes), wrapping.
+    pub allocated_bytes: u64,
+    /// Collections run.
+    pub collections: u64,
+    /// Per collection, the bytes its sweep left alive, summed, wrapping.
+    pub survivor_bytes: u64,
+    /// The most bytes any one collection left alive.
+    pub peak_survivor_bytes: u64,
+}
+
+/// HIWAVE PATCH (work counters): this thread's collector work so far: running totals, never reset
+/// (take the difference of two readings). The same script allocates the same boxes of the same
+/// sizes on every run, so collections fall at the same points and keep the same survivors.
+#[must_use]
+pub fn work_counts() -> WorkCounts {
+    BOA_GC.with(|gc| {
+        let r = gc.borrow().runtime;
+        WorkCounts {
+            allocations: r.allocations,
+            allocated_bytes: r.allocated_bytes,
+            collections: r.collections as u64,
+            survivor_bytes: r.survivor_bytes,
+            peak_survivor_bytes: r.peak_survivor_bytes,
+        }
+    })
 }
 
 #[derive(Debug)]
@@ -117,6 +156,9 @@ struct DropGuard;
 
 impl DropGuard {
     fn new() -> Self {
+        // HIWAVE PATCH (gc-drop-no-tls): counted before the flag is set, so this thread sees a
+        // non-zero count whenever its own flag is set.
+        SWEEPING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         GC_DROPPING.with(|dropping| dropping.set(true));
         Self
     }
@@ -125,14 +167,59 @@ impl DropGuard {
 impl Drop for DropGuard {
     fn drop(&mut self) {
         GC_DROPPING.with(|dropping| dropping.set(false));
+        // HIWAVE PATCH (gc-drop-no-tls): uncounted after the flag is cleared (see `new`).
+        SWEEPING.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
     }
 }
+
+/// HIWAVE PATCH (gc-drop-no-tls): how many threads hold a [`DropGuard`] (are in a sweep or a
+/// `dump`) right now. A thread's own flag (`GC_DROPPING`) is set only while it holds one, and it
+/// counts itself here first, so a zero means no thread's flag is set, this one's included: a handle
+/// drop then needs no thread-local read. Process-wide, like `GC_EPOCH`: a sweep on another thread
+/// only sends drops to the thread-local check, which answers for this thread as before.
+static SWEEPING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Returns `true` if it is safe for a type to run [`Finalize::finalize`].
 #[must_use]
 #[inline]
 pub fn finalizer_safe() -> bool {
     GC_DROPPING.with(|dropping| !dropping.get())
+}
+
+// HIWAVE PATCH (gc-drop-no-tls): the test counter exists only with debug assertions (the dev and
+// test profiles), so release, parity and `--release` example builds (jsbench) do one thread-local
+// read per sweep drop, as before, not two. Not a cargo feature: resolver 2 builds examples with
+// dev-dependencies, so a feature turned on there would reach jsbench.
+#[cfg(debug_assertions)]
+thread_local!(static DROP_TLS_CHECKS: Cell<usize> = const { Cell::new(0) });
+
+/// HIWAVE PATCH (gc-drop-no-tls): [`finalizer_safe`] as the `Drop` of a [`Gc`] or an [`Ephemeron`]
+/// asks it, once for every handle dropped. One relaxed load while no thread sweeps (`SWEEPING`);
+/// the thread-local flag only during a sweep. Reading the flag on every drop was a `tlv_get_addr`
+/// call per drop on macOS: 4.6% of the CPU of the seven worst JetStream tests.
+#[inline]
+pub(crate) fn drop_finalizer_safe() -> bool {
+    if SWEEPING.load(std::sync::atomic::Ordering::Relaxed) == 0 {
+        return true;
+    }
+    drop_finalizer_safe_slow()
+}
+
+#[cold]
+#[inline(never)]
+fn drop_finalizer_safe_slow() -> bool {
+    #[cfg(debug_assertions)]
+    DROP_TLS_CHECKS.with(|n| n.set(n.get() + 1));
+    finalizer_safe()
+}
+
+/// HIWAVE PATCH (gc-drop-no-tls): how many handle drops on this thread read the thread-local
+/// sweep flag. For tests; it counts only with debug assertions (see `DROP_TLS_CHECKS`).
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+#[must_use]
+pub fn drop_tls_checks() -> usize {
+    DROP_TLS_CHECKS.with(Cell::get)
 }
 
 /// The Allocator handles allocation of garbage collected values.
@@ -155,6 +242,9 @@ impl Allocator {
 
             gc.strongs.push(erased);
             gc.runtime.bytes_allocated += element_size;
+            // HIWAVE PATCH (work counters): two adds beside the one above; no branch.
+            gc.runtime.allocations = gc.runtime.allocations.wrapping_add(1);
+            gc.runtime.allocated_bytes = gc.runtime.allocated_bytes.wrapping_add(element_size as u64);
 
             ptr
         })
@@ -174,6 +264,9 @@ impl Allocator {
 
             gc.weaks.push(erased);
             gc.runtime.bytes_allocated += element_size;
+            // HIWAVE PATCH (work counters): two adds beside the one above; no branch.
+            gc.runtime.allocations = gc.runtime.allocations.wrapping_add(1);
+            gc.runtime.allocated_bytes = gc.runtime.allocated_bytes.wrapping_add(element_size as u64);
 
             ptr
         })
@@ -339,6 +432,10 @@ impl Collector {
                 &mut gc.runtime.bytes_allocated,
             );
         }
+        // HIWAVE PATCH (work counters): what this collection left alive.
+        let survivors = gc.runtime.bytes_allocated as u64;
+        gc.runtime.survivor_bytes = gc.runtime.survivor_bytes.wrapping_add(survivors);
+        gc.runtime.peak_survivor_bytes = gc.runtime.peak_survivor_bytes.max(survivors);
 
         // Weak maps have to be cleared after the sweep, since the process dereferences GcBoxes.
         gc.weak_maps.retain(|w| {

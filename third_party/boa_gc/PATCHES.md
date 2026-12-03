@@ -53,3 +53,31 @@ because latency comes right after speed in priority (Atlas).
 **Tests.** `crates/rustkit-js/tests/gc_threshold_policy.rs`: after several MB of garbage the
 threshold is at least the floor (red with upstream's rule: 1024 KiB); the policy's values for
 small and large heaps, an override, `upstream`, and unusable values.
+
+## Patch: the collector's work counted for the work-counter gate (`work counters`)
+
+Described with the vendored Boa's patches, in `third_party/boa_engine/patches/work-counters-gc.md`
+(P4 part 2): `src/lib.rs` counts allocations and their bytes beside the existing byte count, and
+per collection the bytes its sweep left alive; `pub fn work_counts()` reads them. Marked
+`HIWAVE PATCH (work counters)`.
+
+## Patch: a handle drop reads no thread-local outside a sweep (`gc-drop-no-tls`)
+
+**Why.** GC-DROP-NO-TLS (S0-4's first target, findings OVERLAP-2026-12). `Drop for Gc<T>` (and
+`for Ephemeron`) asked `finalizer_safe()` on every drop: a `thread_local!` read of `GC_DROPPING`,
+which on macOS is a call to `tlv_get_addr`. Sampled on the MacBook at develop `a65007144`, that call
+under `finalizer_safe` was 4.6% of the CPU on average over the seven worst JetStream tests (zlib 7.3%,
+segmentation 6.8%, n-body 6.5%) and 1.3% of the full Speedometer suite.
+
+**What.** `src/lib.rs`: `static SWEEPING: AtomicUsize`, the number of threads holding a
+`DropGuard` (in a sweep or a `dump`). `DropGuard::new` counts the thread before it sets its flag;
+`Drop` clears the flag and then uncounts it. `drop_finalizer_safe()`, which both `Drop` impls call,
+answers `true` after one relaxed load when the count is zero, and otherwise reads the thread-local
+flag as before (`#[cold]`). The answer is the same as before for the dropping thread: its own flag is
+set only while it is counted, and it sees its own increment. A sweep on another thread only sends
+drops down the slow path. `drop_tls_checks()` counts slow-path reads per thread, for tests; it and its thread-local exist only with debug assertions (dev and test profiles), so release, parity and `--release` example builds such as jsbench do no extra read. Not a cargo feature: resolver 2 builds examples with dev-dependencies, so a feature enabled there would reach jsbench. Marked
+`HIWAVE PATCH (gc-drop-no-tls)`.
+
+**Tests.** `crates/rustkit-js/tests/gc_drop_tls.rs`: 1000 handle drops outside a collection read the
+flag 0 times (1000 before). `crates/rustkit-js/tests/gc_drop_tls_sweep.rs`: a collection's sweep still
+reads it, and an unreachable cycle is freed. One test per file, since the count is process-wide.
