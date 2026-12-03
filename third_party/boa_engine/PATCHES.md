@@ -39,6 +39,7 @@ on a stale index or a `## Patch` section here.
 - [ic-holder-weak](patches/ic-holder-weak.md): an inline cache holds a prototype slot's holder shape weakly (`ic-holder-weak`)
 - [ic-holder](patches/ic-holder.md): an inline cache entry is valid only while its slot is (`ic-holder`)
 - [ic-mono](patches/ic-mono.md): a monomorphic property read is one address compare, and borrows its receiver (`ic-mono`, `ic-hit`)
+- [ic-proto-chain](patches/ic-proto-chain.md): a read found two or more prototype levels up is cached behind a chain guard (`ic-proto-chain`)
 - [ic-set-dedupe](patches/ic-set-dedupe.md): one inline cache entry per shape (`ic-set-dedupe`)
 - [interrupt](patches/interrupt.md): a cross-thread interrupt word
 - [js-perf1](patches/js-perf1.md): whole-number double keys without a string (`js-perf1`)
