@@ -64,6 +64,10 @@ sys.path.insert(0, str(REPO / "tools" / "real_window"))
 PINS = json.loads((HERE / "pins.json").read_text())["suites"]
 SUITES_DIR = pathlib.Path(os.environ.get("STRESS_SUITES", pathlib.Path.home() / "zg-measure" / "stress-suites"))
 LOCK = pathlib.Path.home() / ".claude" / "realwindow.lock"
+# Held for the whole of a timed run, so builds on the same machine can wait for it: "<pid> <run name>".
+# Seats check it before a cargo invocation. Removed at exit, error or signal included (a run killed
+# outright leaves its PID, which a reader can find is gone).
+TIMED_LOCK = pathlib.Path.home() / ".claude" / "timed-run.lock"
 MIN_IDLE_S = 180
 # The Mac's load rule (2026-11-11): nothing starts at a 1-minute load of
 # START_LOAD or more, and a score counts only when the run started below
@@ -96,7 +100,7 @@ SUITE = {
     # Our own pages (census2x.py, docs/design/CENSUS2X_BENCH.md), generated rather than pinned. The
     # timing passes run each page in an iframe of the runner, so they need nested contexts too. A page
     # that posts nothing for `stall` seconds is a HANG in its phase; the run goes on from the next page.
-    "census2x": {"page": "/index.html", "timeout": 900, "stall": 60,
+    "census2x": {"page": "/index.html", "timeout": 1800, "stall": 60,
                  "env": {"HIWAVE_NESTED_CONTEXTS": "1"}},
 }
 
@@ -128,7 +132,7 @@ def runner_url(base, suite, args):
     if suite == "control":
         return base + "/index.html"
     if suite == "census2x":
-        return base + c2x.runner_query(args.c2x_files, args.c2x_iterations, args.c2x_mode, args.c2x_from)
+        return base + args.c2x_launches.path()
     q = "?report=true"
     for t in args.only or []:
         q += "&test=" + t
@@ -1178,48 +1182,6 @@ def headless_events(path):
 
 # ── census2x (census2x.py has the pages' side) ─────────────────────────────
 
-CENSUS2X_MAX_LAUNCHES = 8  # launches lost to a HANG or CRASH before the run gives up
-
-
-def census2x_relaunch(args, census, record, status):
-    """After a launch ended without the runner's result ("hung": nothing posted for the stall time;
-    "exited": the engine went away): record the run it stopped in as a HANG or CRASH in its phase and
-    set the runner to go on from the next run. False when there is nothing left to run (the run is
-    then complete, census["complete"]) or the launch limit is reached."""
-    total = len(args.c2x_files) * args.c2x_iterations
-    runs = c2x.runs_from_progress(record.progress)
-    last = None
-    for ev in record.progress:
-        if isinstance(ev, dict) and str(ev.get("event", "")).startswith("c2x-") and isinstance(ev.get("run"), int) \
-                and ev["run"] >= args.c2x_from:
-            last = ev["run"]
-    if last is None:
-        stuck = args.c2x_from
-    elif runs[last]["record"] is None:
-        stuck = last
-    else:
-        rec = runs[last]["record"]
-        stuck = (rec["retry_of"] + 1) if rec.get("retry_of") is not None else last + 1
-    kind = "HANG" if status == "hung" else "CRASH"
-    phase = c2x.stopped_in(runs[stuck]["events"]) if stuck in runs else None
-    census["lost"][stuck] = {
-        "kind": kind, "phase": phase, "launch": census["launches"],
-        "detail": ("%s in %s (the last progress post)" % (kind, phase)) if phase else
-                  ("%s before the page's first post (while it loaded: parse, load, or the frame never started it)" % kind)}
-    print("census2x: run %d %s%s; going on from the next run" % (stuck, kind, " in " + phase if phase else ""),
-          file=sys.stderr)
-    nxt = (stuck - 100000) // 100 + 1 if stuck >= 100000 else stuck + 1  # a retry: index.html's numbering
-    census["launches"] += 1
-    census["lost_launches"] = census.get("lost_launches", 0) + 1
-    if nxt >= total:
-        census["complete"] = True
-        return False
-    if census["lost_launches"] >= CENSUS2X_MAX_LAUNCHES:
-        return False
-    args.c2x_from = nxt
-    return True
-
-
 def keep_launch_log(work, n):
     """Before a census2x relaunch: keep the stopped launch's log as app-launch<n>.log, and clear the
     app's throwaway profile (start_hiwave makes a new one)."""
@@ -1228,6 +1190,25 @@ def keep_launch_log(work, n):
         if f.is_file():
             f.rename(work / ("%s-launch%d.log" % (name[:-4], n)))
     shutil.rmtree(work / "profile", ignore_errors=True)
+
+
+def hold_timed_lock(name):
+    """TIMED_LOCK for this run: written now, taken away at exit if it is still this process's."""
+    import atexit
+    mine = "%d %s\n" % (os.getpid(), name)
+    try:
+        TIMED_LOCK.parent.mkdir(parents=True, exist_ok=True)
+        TIMED_LOCK.write_text(mine)
+    except OSError:
+        return
+
+    def release():
+        try:
+            if TIMED_LOCK.read_text() == mine:
+                TIMED_LOCK.unlink()
+        except OSError:
+            pass
+    atexit.register(release)
 
 
 def browser_build(engine, binary, bin_sha):
@@ -1395,14 +1376,14 @@ def main():
         if not files:
             sys.exit("census2x: --only %s matches no page (pages: %s)"
                      % (",".join(args.only), ", ".join(sorted({p["page"] for p in manifest["pages"]}))))
-        args.c2x_files, args.c2x_iterations, args.c2x_from = files, iterations, 0
+        args.c2x_files, args.c2x_iterations = files, iterations
         if args.chrome_ref:
             try:
                 chrome_ref = c2x.load_chrome_ref(args.chrome_ref, pin["sha"])
             except (c2x.RefusedRef, OSError, ValueError) as e:
                 print("census2x: %s; not run" % e, file=sys.stderr)
                 return 2
-        census = {"lost": {}, "launches": 0}
+        census = args.c2x_launches = c2x.Launches(files, iterations, args.c2x_mode)
     limit = args.timeout or SUITE[args.suite]["timeout"]
     if turn_budget is not None and turn_budget > limit * 1000:
         # No turn can outlast the run itself.
@@ -1420,6 +1401,7 @@ def main():
     stamp = datetime.datetime.now().strftime("%Y%m%dT%H%M%S")
     name = "%s_%s_%s_%s" % (args.suite, args.engine, label, stamp)
     work = pathlib.Path(tempfile.mkdtemp(prefix="stress-" + name + "-"))
+    hold_timed_lock(name)
 
     record = Record()
     inject = runner_inject(args)
@@ -1476,7 +1458,7 @@ def main():
                             httpd.shutdown()
                             shutil.rmtree(work, ignore_errors=True)
                             sys.exit(2)
-                        if not census or census["launches"] == 0:
+                        if census is None or census.launches == 0:
                             record.t0 = record.last = started = time.time()
                     elif args.engine == "hiwave-headless":
                         handle = start_headless(binary, url, work, limit, extra_env, turn_budget, args.frame_stages)
@@ -1512,19 +1494,16 @@ def main():
                         await_file(work / "trace.json", started + trace_seconds + 60)
                     if census is None or status not in ("hung", "exited", "ok"):
                         break
-                    if status == "ok":
-                        # census2x's counter pass: one launch per page, the next one if any is left.
-                        if args.c2x_mode != "counters" or args.c2x_from + 1 >= len(args.c2x_files):
-                            break
-                        args.c2x_from += 1
-                        census["launches"] += 1
-                    elif not census2x_relaunch(args, census, record, status):
-                        # census2x: a page hung or took the engine down. It is named; go on from the next run.
+                    # census2x: the next engine launch (census2x.Launches), if any. A page that hung or took
+                    # the engine down is named, and its launch goes on from the next run.
+                    if status in ("hung", "exited"):
+                        print("census2x: %s; going on from the next run" % status, file=sys.stderr)
+                    if not census.after(status, record.progress):
                         break
                     watch_peers = (watch_peers or []) + (watch.close() if watch is not None else [])
                     watch = None
                     exit_code = handle.stop()
-                    keep_launch_log(work, census["launches"])
+                    keep_launch_log(work, census.launches)
                     handle = None
                     record.result = None
                     record.last = time.time()
@@ -1545,14 +1524,14 @@ def main():
         or args.suite == "control"
     c2_summary = c2_detail = None
     if census is not None:
-        if status in ("hung", "exited") and census.get("complete"):
+        if status in ("hung", "exited", "ok") and census.complete:
             status = "ok"  # the last run hung or crashed, and that page says so
         meta = {"engine": args.engine, "label": args.label or bin_sha[:8], "build": browser_build(args.engine, binary, bin_sha),
                 "page_set": pin["sha"], "mode": args.c2x_mode,
                 "machine": os.environ.get("STRESS_MACHINE") or "%s, %d cpus" % (platform.machine(), os.cpu_count() or 0),
                 "started": datetime.datetime.fromtimestamp(started).astimezone().isoformat(timespec="seconds")}
-        c2_summary, c2_detail = c2x.build_result(args.c2x_files, args.c2x_iterations, record.progress, census["lost"],
-                                                 meta, chrome_ref, args.chrome_ref)
+        c2_summary, c2_detail = c2x.build_result(args.c2x_files, args.c2x_iterations, record.progress, census.lost,
+                                                 meta, chrome_ref, args.chrome_ref, census.first_in_launch)
         score, sub, detail = c2_summary["score"], c2_summary["totals"], None
     elif status == "ok" and score is None:
         status = "failed"
@@ -1637,7 +1616,7 @@ def main():
         # The flat summary block first (its keys are a contract: census2x.py), the detail after.
         run = dict({"summary": c2_summary}, **run)
         run["census2x"] = c2_detail
-        run["census2x_launches"] = census["launches"] + 1
+        run["census2x_launches"] = census.launches
     if status not in ("ok",):
         run["log_tail"] = tail
     if sink is not None:

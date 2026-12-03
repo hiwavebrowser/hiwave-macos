@@ -14,10 +14,13 @@
  * an ERROR. A phase needing a feature the engine lacks is a SKIP. In every case the run stops there.
  * A phase over its budget keeps its time and is flagged OVER BUDGET.
  *
- * Reporting reuses tools/stress/run.py's loopback server: a synchronous POST to /__stress/progress
- * before and after each phase (event "c2x-phase"), and the whole record at the end (event
- * "c2x-run"). An engine whose POST fails gets the same record by GET /__stress/progress?json=.
- * The posts carry the page's clock (`pt`) so the harness can compare it with its own (the clock check).
+ * Reporting reuses tools/stress/run.py's loopback server: synchronous POSTs to /__stress/progress
+ * right before and right after each timed span (event "c2x-edge", outside the span; the server
+ * stamps their arrival, and run.py checks each span's page time against its own wall clock: the
+ * clock check), and the whole record at the end (event "c2x-run"). An engine whose POST fails
+ * sends the same by GET /__stress/progress?json=. A post is also where a hang is located: the
+ * harness names the span of the last one. HiWave allows a page 500 script requests, so a run keeps
+ * to about 70 posts and run.py gives each engine launch a few runs only.
  * Under the runner (index.html) the page is in an iframe and calls parent.c2xDone(summary) at the end.
  *
  * HiWave's counters: when the engine defines window.__hiwaveBench (HIWAVE_BENCH_HOOKS=1), its
@@ -88,6 +91,15 @@
         var o = { event: 'c2x-edge', span: label, edge: which };
         if (which === 'end') o.ms = ms;
         send(o);
+    }
+
+    // A span's start: first the calibration (an empty span between two posts, so the server can
+    // take off what a pair of posts costs right now; it grows with the document), then the edge.
+    function spanStart(label) {
+        edge('cal.' + label, 'start');
+        var t = now();
+        edge('cal.' + label, 'end', now() - t);
+        edge(label, 'start');
     }
 
     function line(s) {
@@ -288,6 +300,11 @@
                 if (k === 10) { refs.steps = steps; var sum = 0; for (var i = 0; i < steps.length; i++) sum += steps[i]; done(sum); return; }
                 k++;
                 requestAnimationFrame(function () {
+                    if (k === 1) {
+                        edge('cal.scroll', 'start');
+                        var tc = now();
+                        edge('cal.scroll', 'end', now() - tc);
+                    }
                     edge('scroll.' + k, 'start');
                     var t = now();
                     window.scrollTo(0, Math.round(max * k / 10));
@@ -384,7 +401,6 @@
                 if (worst > cfg.budgets.scroll_frame_ms) rec.flags.push('OVER BUDGET scroll: worst step ' + worst.toFixed(1) + ' ms (budget ' + cfg.budgets.scroll_frame_ms + ')');
             }
         }
-        send({ event: 'c2x-phase', phase: p.name, state: 'end', status: p.status, ms: p.ms });
         if (p.status !== 'ok') { finish(); return; }
         setTimeout(then, 0);
     }
@@ -408,7 +424,6 @@
         for (var k = 0; k < spec.needs.length; k++) {
             if (!HAS[spec.needs[k]]) {
                 stop('SKIP', p, 'missing ' + spec.needs[k]);
-                send({ event: 'c2x-phase', phase: name, state: 'end', status: 'SKIP' });
                 finish();
                 return;
             }
@@ -420,13 +435,12 @@
             finish();
             return;
         }
-        send({ event: 'c2x-phase', phase: name, state: 'start' });
         current = p;
         function start() {
             // mark, snapshot, clock: the measure covers the timed span (a frame phase's rAF wait is outside).
             pmark('c2x:' + name + ':start');
             var c0 = snapshot();
-            if (name !== 'scroll') edge(name, 'start');
+            if (name !== 'scroll') spanStart(name);
             var t0 = now();
             try {
                 spec.run(function (measured) {
@@ -452,10 +466,8 @@
                      ['first-frame', marks.firstFrameStart, marks['first-frame']]];
         for (var i = 0; i < spans.length; i++) {
             var p = phaseRecord(spans[i][0]);
-            send({ event: 'c2x-phase', phase: p.name, state: 'start' });
             if (spans[i][1] === undefined || spans[i][2] === undefined) {
                 stop('BREAK', p, 'mark missing: ' + (spans[i][1] === undefined ? 'start of ' : 'end of ') + p.name);
-                send({ event: 'c2x-phase', phase: p.name, state: 'end', status: p.status });
                 return false;
             }
             if (p.name === 'parse') checkCounts(p.checks);
@@ -463,7 +475,6 @@
             for (var k = 0; k < p.checks.length; k++) if (!p.checks[k].ok) { bad = p.checks[k]; break; }
             if (bad) stop('BREAK', p, bad.what + ': expected ' + bad.want + ', got ' + bad.got);
             else { p.ms = spans[i][2] - spans[i][1]; p.status = 'ok'; pmeasure(p.name); }
-            send({ event: 'c2x-phase', phase: p.name, state: 'end', status: p.status, ms: p.ms });
             if (p.status !== 'ok') return false;
         }
         return true;
@@ -471,12 +482,6 @@
 
     function begin() {
         detect();
-        // The clock check's calibration: three empty spans, whose server gaps are the posts' own cost.
-        for (var z = 0; z < 3; z++) {
-            edge('null.' + z, 'start');
-            var tz = now();
-            edge('null.' + z, 'end', now() - tz);
-        }
         if (cfg.mode === 'load') {
             if (!loadPhases()) { finish(); return; }
             phaseList = SHARED.slice();
@@ -650,7 +655,7 @@
 
     function config(c) {
         cfg = c;
-        if (c.mode === 'load') edge('parse', 'start');
+        if (c.mode === 'load') spanStart('parse');
         marks.start = now();
         pmark('c2x:parse:start');
         var n = c.n, custom = false;
@@ -677,7 +682,7 @@
             if (c.mode === 'load') edge('to-load', 'end', marks.load - marks.toLoadStart);
             pmark('c2x:to-load:end');
             pmark('c2x:first-frame:start');
-            if (c.mode === 'load') edge('first-frame', 'start');
+            if (c.mode === 'load') spanStart('first-frame');
             marks.firstFrameStart = now();
             if (c.mode === 'load' && typeof requestAnimationFrame === 'function' && typeof MessageChannel === 'function') {
                 frame(function () {
@@ -699,7 +704,7 @@
             edge('parse', 'end', marks.parsed - marks.start);
             pmark('c2x:parse:end');
             pmark('c2x:to-load:start');
-            edge('to-load', 'start');
+            spanStart('to-load');
             marks.toLoadStart = now();
         }
     }

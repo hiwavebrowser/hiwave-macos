@@ -5,14 +5,15 @@
 <script>
 /* The Census2x runner (docs/design/CENSUS2X_BENCH.md), served by tools/stress/run.py.
  *
- *   index.html?plan=<file>,<file>,...&it=<iterations>[&from=<run>][&retry=1]
+ *   index.html?plan=<file>,<file>,...&it=<iterations>&from=<run>&to=<run>[&run=<id>&n=<size>&retry_of=<run>]
  *
- * Run k is file floor(k / it), iteration k % it, each in a fresh 1280x800 iframe; the runner waits
- * for the page's parent.c2xDone(). (HiWave's counter pass opens each page top-level instead, one
- * engine launch per page, with ?solo=1: run.py does that, not this runner.) With retry=1, a script-mode run that does not pass is run again at half the size until
- * one passes or the size reaches 1 (`retry_of` in its record names the run it retries). After the
- * last run the runner posts /__stress/result, and run.py builds the result from the pages' records.
- * Old-style script, like bench.js.
+ * Run k is file floor(k / it), iteration k % it, each in a fresh 1280x800 iframe; the runner runs
+ * k = from .. to-1 and waits for each page's parent.c2xDone(). run.py gives one engine launch a
+ * few runs only (census2x.Launches: HiWave's 500 script requests per page are shared with its
+ * frames), and decides the retries of a script-mode page that broke: one run, numbered `run`, at
+ * size `n`, retrying run `retry_of`. (HiWave's counter pass opens each page top-level instead, with
+ * ?solo=1.) After the last run the runner posts /__stress/result, and run.py builds the result from
+ * the pages' records. Old-style script, like bench.js.
  */
 (function () {
     'use strict';
@@ -23,8 +24,7 @@
     });
     var plan = (q.plan || '').split(',').filter(function (s) { return s; });
     var it = Math.max(1, parseInt(q.it || '1', 10));
-    var total = plan.length * it;
-    var retrySeq = 0;
+    var total = Math.min(plan.length * it, parseInt(q.to || String(plan.length * it), 10));
 
     function post(kind, obj) {
         var body = JSON.stringify(obj);
@@ -63,26 +63,11 @@
     function runFrame(k) {
         if (k >= total) { finish(); return; }
         var file = plan[Math.floor(k / it)], iter = k % it;
-        status('census2x: run ' + k + ' of ' + total + ': ' + file + ' #' + iter);
-        frameRun(src(file, k, iter), function (s) {
-            if (q.retry === '1' && s && s.status !== 'ok' && s.mode === 'script' && iter === 0 && s.n > 1) {
-                retryHalf(file, k, s.n, function () { runFrame(k + 1); });
-            } else {
-                runFrame(k + 1);
-            }
-        });
-    }
-
-    // Halve the size until a run passes: the record then has the last size that passed and the first
-    // that broke (the run being retried).
-    function retryHalf(file, of, n, then) {
-        var half = Math.floor(n / 2);
-        if (half < 1) { then(); return; }
-        var run = 100000 + of * 100 + (++retrySeq % 100);
-        frameRun(src(file, run, 0, '&n=' + half + '&retry_of=' + of), function (s) {
-            if (s && s.status !== 'ok' && half > 1) retryHalf(file, of, half, then);
-            else then();
-        });
+        var extra = '';
+        if (q.retry_of !== undefined) extra = '&n=' + encodeURIComponent(q.n) + '&retry_of=' + encodeURIComponent(q.retry_of);
+        var run = q.run !== undefined ? parseInt(q.run, 10) : k;
+        status('census2x: run ' + run + ': ' + file + ' #' + iter);
+        frameRun(src(file, run, iter, extra), function () { runFrame(k + 1); });
     }
 
     function frameRun(url, then) {

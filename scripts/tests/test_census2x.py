@@ -154,17 +154,14 @@ def record(total, phases=None, status="ok", flags=(), n=1550):
 
 
 def progress(runs, span_ms=10.0, cost=1.5):
-    """Posts as the page makes them: the clock check's calibration (empty spans whose server gap is
-    the posts' cost), a phase start, the posts around its span (server gap = span + cost), then the
-    run's record."""
+    """Posts as the page makes them: the clock check's calibration right before the span (an empty
+    span whose server gap is what a pair of posts costs), the posts around the span (server gap =
+    span + cost), then the run's record."""
     out = []
     for k, rec in runs.items():
         base = 1000.0 * k
-        for z in range(3):
-            out.append({"event": "c2x-edge", "run": k, "span": "null.%d" % z, "edge": "start", "t_ms": base + 3 * z})
-            out.append({"event": "c2x-edge", "run": k, "span": "null.%d" % z, "edge": "end", "ms": 0.0,
-                        "t_ms": base + 3 * z + cost})
-        out.append({"event": "c2x-phase", "run": k, "phase": "layout", "state": "start", "pt": 100.0, "t_ms": base + 10})
+        out.append({"event": "c2x-edge", "run": k, "span": "cal.layout", "edge": "start", "t_ms": base})
+        out.append({"event": "c2x-edge", "run": k, "span": "cal.layout", "edge": "end", "ms": 0.0, "t_ms": base + cost})
         out.append({"event": "c2x-edge", "run": k, "span": "layout", "edge": "start", "t_ms": base + 11})
         out.append({"event": "c2x-edge", "run": k, "span": "layout", "edge": "end", "ms": span_ms,
                     "t_ms": base + 11 + span_ms + cost})
@@ -236,7 +233,7 @@ class Summary(unittest.TestCase):
         self.assertEqual(s["score"], 100.0)
         self.assertIsNone(s["score_void"])
         posts = progress(runs)
-        posts[8]["ms"] = 13.0  # the page read 13 ms over a span the server saw take 10: over 2 ms off
+        posts[3]["ms"] = 13.0  # the page read 13 ms over a span the server saw take 10: over 2 ms off
         s, d = self.c2x.build_result(self.files, 3, posts, {}, dict(META), ref, "chrome.json")
         self.assertEqual(s["status"]["svg-inline-load-1x"], "CLOCK SUSPECT")
         self.assertIsNone(s["score"])
@@ -245,7 +242,7 @@ class Summary(unittest.TestCase):
     def test_clock_within_the_floor_passes(self):
         runs = {k: record(40) for k in range(9)}
         posts = progress(runs)
-        posts[8]["ms"] = 11.5  # 1.5 ms off a 10 ms span: inside the 2 ms floor
+        posts[3]["ms"] = 11.5  # 1.5 ms off a 10 ms span: inside the 2 ms floor
         s, _ = self.c2x.build_result(self.files, 3, posts, {}, dict(META))
         self.assertEqual(s["status"]["svg-inline-load-1x"], "ok")
 
@@ -258,6 +255,53 @@ class Summary(unittest.TestCase):
             self.c2x.load_chrome_ref(ref, "p" * 64)
         ref.write_text(json.dumps({"summary": {"engine": "chrome", "page_set": "p" * 64, "totals": {}}}))
         self.assertEqual(self.c2x.load_chrome_ref(ref, "p" * 64)["engine"], "chrome")
+
+
+class LaunchPlan(unittest.TestCase):
+    """census2x.Launches: HiWave allows a page 500 script requests (frames share them), so one
+    engine launch takes a few runs; a hang goes on from the next run; a broken script page is
+    retried at half its size, one launch each."""
+
+    def setUp(self):
+        self.c2x = load_c2x()
+
+    def rec_posts(self, run, status="ok", n=1550, edge_only=False):
+        posts = [{"event": "c2x-edge", "run": run, "span": "style", "edge": "start", "t_ms": 1.0}]
+        if not edge_only:
+            posts.append({"event": "c2x-run", "run": run, "record": {"status": status, "n": n}, "t_ms": 2.0})
+        return posts
+
+    def test_launches_split_a_page_file_and_stay_within_it(self):
+        L = self.c2x.Launches(["a-load-1x", "b-script-2x"], 10, "full")
+        ranges = [(L.current["a"], L.current["b"])] + [(q["a"], q["b"]) for q in L.queue]
+        self.assertEqual(ranges, [(0, 5), (5, 10), (10, 15), (15, 20)])
+        self.assertIn("from=0&to=5", L.path())
+
+    def test_a_hang_is_named_and_the_launch_goes_on_from_the_next_run(self):
+        L = self.c2x.Launches(["a-load-1x"], 3, "quick")
+        progress = self.rec_posts(0) + self.rec_posts(1, edge_only=True)
+        self.assertTrue(L.after("hung", progress))
+        self.assertEqual(L.lost[1]["kind"], "HANG")
+        self.assertEqual(L.lost[1]["phase"], "style")
+        self.assertEqual((L.current["a"], L.current["b"]), (2, 3))
+        self.assertFalse(L.after("ok", progress + self.rec_posts(2)))
+        self.assertTrue(L.complete)
+
+    def test_a_broken_script_page_is_retried_at_half_size(self):
+        L = self.c2x.Launches(["s-script-2x"], 3, "quick")
+        progress = self.rec_posts(0, status="BREAK", n=1550) + self.rec_posts(1, "BREAK") + self.rec_posts(2, "BREAK")
+        self.assertTrue(L.after("ok", progress))
+        self.assertEqual(L.current["n"], 775)
+        self.assertIn("&n=775&retry_of=0", L.path())
+        run = L.current["run"]
+        self.assertTrue(L.after("ok", progress + self.rec_posts(run, "BREAK", n=775)))
+        self.assertEqual(L.current["n"], 387)
+        self.assertFalse(L.after("ok", progress + self.rec_posts(L.current["run"], "ok", n=387)))
+
+    def test_load_pages_are_not_retried(self):
+        L = self.c2x.Launches(["s-load-2x"], 3, "quick")
+        progress = self.rec_posts(0, status="BREAK") + self.rec_posts(1, "BREAK") + self.rec_posts(2, "BREAK")
+        self.assertFalse(L.after("ok", progress))
 
 
 if __name__ == "__main__":

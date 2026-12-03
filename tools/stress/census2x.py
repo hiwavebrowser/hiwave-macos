@@ -106,14 +106,99 @@ def plan(manifest, mode, only=None):
     return files, ITERATIONS[mode]
 
 
-def runner_query(files, iterations, mode, start=0):
-    """The URL path an engine launch opens. Timing passes: the runner (index.html), every run in an
-    iframe. The counter pass: one page top-level (HiWave's hook is on the top-level window only, and
-    a page cannot be reached from the runner by script navigation in every engine), one launch each;
-    the page posts the result itself (?solo=1)."""
-    if mode == "counters":
-        return "/%s.html?run=%d&it=0&solo=1" % (files[start // iterations], start)
-    return "/index.html?plan=%s&it=%d&from=%d&retry=1" % (",".join(files), iterations, start)
+# HiWave allows a page 500 script-initiated requests in its lifetime (rustkit-net FetchLimits
+# max_total_requests), and frames share their page's. A run posts about 70 times (the clock check's
+# calibration and edges around every timed span, the record), so one engine launch takes at most
+# RUNS_PER_LAUNCH runs: a page file's iterations, split when there are more. Launch-first runs are
+# marked, and warm times leave them out.
+RUNS_PER_LAUNCH = 5
+MAX_LOST_LAUNCHES = 8   # launches lost to a HANG or CRASH before the run gives up
+
+
+class Launches:
+    """The engine launches of one census2x run, in order: each opens the runner (index.html) on a
+    range of runs [a, b) within one page file, or (counter pass) one page top-level. after() is told
+    how each ended and queues what comes next: the rest of a range after a HANG or CRASH, and for a
+    script-mode page whose first iteration broke, retries at half the size, one launch each."""
+
+    def __init__(self, files, iterations, mode):
+        self.files, self.iterations, self.mode = files, iterations, mode
+        self.queue = []
+        per = 1 if mode == "counters" else RUNS_PER_LAUNCH
+        for i in range(len(files)):
+            first = i * iterations
+            for a in range(first, first + iterations, per):
+                self.queue.append({"a": a, "b": min(a + per, first + iterations)})
+        self.current = self.queue.pop(0)
+        self.launches, self.lost_launches, self.lost, self.first_in_launch = 0, 0, {}, {self.current["a"]}
+        self.complete = False
+        self.retry_seq = {}
+
+    def path(self):
+        c = self.current
+        if "retry_of" in c:
+            stem = self.files[c["retry_of"] // self.iterations]
+            return "/index.html?plan=%s&it=1&from=0&to=1&run=%d&n=%d&retry_of=%d" % (stem, c["run"], c["n"], c["retry_of"])
+        if self.mode == "counters":
+            return "/%s.html?run=%d&it=0&solo=1" % (self.files[c["a"] // self.iterations], c["a"])
+        return "/index.html?plan=%s&it=%d&from=%d&to=%d" % (",".join(self.files), self.iterations, c["a"], c["b"])
+
+    def runs_of_current(self):
+        c = self.current
+        return [c["run"]] if "retry_of" in c else list(range(c["a"], c["b"]))
+
+    def after(self, status, progress):
+        """The launch ended with run.py's `status` ("ok": the runner's result arrived; "hung"; "exited").
+        True: start the next launch (self.current is it). False: the run is over (self.complete
+        when every launch ran)."""
+        runs = runs_from_progress(progress)
+        mine = self.runs_of_current()
+        if status in ("hung", "exited"):
+            done = [r for r in mine if r in runs and runs[r]["record"] is not None]
+            stuck = next((r for r in mine if r not in done), None)
+            if stuck is not None:
+                kind = "HANG" if status == "hung" else "CRASH"
+                phase = stopped_in(runs[stuck]["events"]) if stuck in runs else None
+                self.lost[stuck] = {
+                    "kind": kind, "phase": phase, "launch": self.launches,
+                    "detail": ("%s in %s (the last post)" % (kind, phase)) if phase else
+                              ("%s before the page's first post (while it loaded, or the frame never started it)" % kind)}
+                self.lost_launches += 1
+                if "retry_of" not in self.current and stuck + 1 < self.current["b"]:
+                    self.queue.insert(0, {"a": stuck + 1, "b": self.current["b"]})
+        self.queue_retry(runs)
+        self.launches += 1
+        if not self.queue:
+            self.complete = True
+            return False
+        if self.lost_launches >= MAX_LOST_LAUNCHES:
+            return False
+        self.current = self.queue.pop(0)
+        if "a" in self.current:
+            self.first_in_launch.add(self.current["a"])
+        return True
+
+    def queue_retry(self, runs):
+        """A script-mode page whose first iteration did not pass: run it again at half the size (the
+        size it broke at, halved) until one passes or the size reaches 1."""
+        if self.mode == "counters":
+            return
+        c = self.current
+        if "retry_of" in c:
+            rec = runs.get(c["run"], {}).get("record")
+            if rec is not None and rec.get("status") != "ok" and c["n"] > 1:
+                self.queue.insert(0, self.retry(c["retry_of"], c["n"] // 2))
+            return
+        first = (c["a"] // self.iterations) * self.iterations
+        if not (c["a"] <= first < c["b"]) or "-script-" not in self.files[first // self.iterations]:
+            return
+        rec = runs.get(first, {}).get("record")
+        if rec is not None and rec.get("status") != "ok" and (rec.get("n") or 0) > 1:
+            self.queue.insert(0, self.retry(first, rec["n"] // 2))
+
+    def retry(self, of, n):
+        seq = self.retry_seq[of] = self.retry_seq.get(of, 0) + 1
+        return {"retry_of": of, "n": n, "run": 100000 + of * 100 + seq}
 
 
 # ── turning the pages' posts into runs ─────────────────────────────────────
@@ -135,11 +220,12 @@ def runs_from_progress(progress):
 
 
 def clock_check(events):
-    """Every timed span's clock check from a run's posts: {"spans": n, "post_cost_ms": c, "suspect": [...],
-    "worst": {...}}. The page's empty calibration spans ("null.*") give the posts' own cost c (the
-    median of their server gap less their page time); each timed span's server gap less c is the
-    wall time it took, against which the page's ms is checked. Entry: span label, the page's ms, the
-    server's wall ms (gap less c), and their difference."""
+    """Every timed span's clock check from a run's posts: {"spans": n, "suspect": [...], "worst": {...}}.
+    Right before each span the page times an empty span between two posts ("cal.<span>"; one for
+    all ten scroll steps): its server gap less its page time is what a pair of posts costs at that
+    moment (it grows with the document). Each span's server gap less that cost is the wall time it
+    took, against which the page's ms is checked. Entry: span, the page's ms, the server's wall ms,
+    their difference, the cost taken off."""
     starts, spans = {}, []
     for e in events:
         if e.get("event") != "c2x-edge" or not isinstance(e.get("t_ms"), (int, float)):
@@ -148,47 +234,46 @@ def clock_check(events):
             starts[e.get("span")] = e["t_ms"]
         elif e.get("edge") == "end" and e.get("span") in starts and isinstance(e.get("ms"), (int, float)):
             spans.append((str(e["span"]), e["ms"], e["t_ms"] - starts.pop(e["span"])))
-    costs = [gap - ms for label, ms, gap in spans if label.startswith("null.")]
-    cost = median(costs) if costs else 0.0
+    cost = {label[4:]: gap - ms for label, ms, gap in spans if label.startswith("cal.")}
+    fallback = median(list(cost.values())) if cost else 0.0
     checked, suspect, worst = 0, [], None
     for label, ms, gap in spans:
-        if label.startswith("null."):
+        if label.startswith("cal."):
             continue
-        wall = gap - cost
+        c = cost.get(label, cost.get(label.split(".")[0], fallback))
+        wall = gap - c
         diff = ms - wall
-        entry = {"span": label, "page_ms": round(ms, 3), "harness_ms": round(wall, 3), "diff_ms": round(diff, 3)}
+        entry = {"span": label, "page_ms": round(ms, 3), "harness_ms": round(wall, 3), "diff_ms": round(diff, 3),
+                 "post_cost_ms": round(c, 3)}
         checked += 1
         if worst is None or abs(diff) > abs(worst["diff_ms"]):
             worst = entry
         if abs(diff) > max(CLOCK_TOLERANCE * wall, CLOCK_FLOOR_MS):
             suspect.append(entry)
-    return {"spans": checked, "post_cost_ms": round(cost, 3), "suspect": suspect, "worst": worst}
+    return {"spans": checked, "suspect": suspect, "worst": worst}
 
 
 def stopped_in(events):
-    """The phase a run was in when it stopped posting: the last start without its end."""
-    open_phase = None
+    """The phase a run was in when it stopped posting: the span of its last post (clock-check
+    calibration and scroll steps named by their phase), "(checks)" when that span had ended."""
+    last = None
     for e in events:
-        if e.get("event") != "c2x-phase":
-            continue
-        if e.get("state") == "start":
-            open_phase = e.get("phase")
-        elif e.get("state") == "end" and e.get("phase") == open_phase:
-            open_phase = None
-    return open_phase
-
-
-def last_run_started(progress):
-    """The highest-numbered run that posted anything, or None."""
-    runs = runs_from_progress(progress)
-    return max(runs) if runs else None
+        if e.get("event") == "c2x-edge":
+            last = e
+    if last is None:
+        return None
+    span = str(last.get("span", ""))
+    if span.startswith("cal."):
+        span = span[4:]
+    phase = span.split(".")[0]
+    return phase if last.get("edge") == "start" else phase + " (checks after it)"
 
 
 def median(xs):
     return statistics.median(xs) if xs else None
 
 
-def page_runs(files, iterations, runs, lost):
+def page_runs(files, iterations, runs, lost, first_in_launch=()):
     """Per page file: its iterations' records in order, the lost runs (hang/crash) marked."""
     out = {}
     for i, stem in enumerate(files):
@@ -203,7 +288,7 @@ def page_runs(files, iterations, runs, lost):
                                    "detail": lost[run].get("detail", "")}], "flags": []}
             if rec is not None:
                 clock = clock_check(slot["events"]) if slot else {"spans": 0, "suspect": [], "worst": None}
-                rec = dict(rec, run=run, clock=clock)
+                rec = dict(rec, run=run, clock=clock, launch_first=run in first_in_launch)
             its.append(rec)
         retries = sorted((r for r, s in runs.items() if s["record"] and s["record"].get("retry_of") is not None
                           and i * iterations <= s["record"]["retry_of"] < (i + 1) * iterations),
@@ -241,9 +326,11 @@ def summarise_page(entry):
                            "detail": "%s: page clock %s ms, harness %s ms (%d span(s) off)"
                                      % (w["span"], w["page_ms"], w["harness_ms"], len(r["clock"]["suspect"]))}
             break
-    totals = [r["total_ms"] for r in done if r.get("status") == "ok" and isinstance(r.get("total_ms"), (int, float))]
+    ok = [r for r in done if r.get("status") == "ok" and isinstance(r.get("total_ms"), (int, float))]
+    totals = [r["total_ms"] for r in ok]
     cold = totals[0] if its and its[0] is not None and its[0].get("status") == "ok" else None
-    warm_list = totals[1:] if len(totals) > 1 else totals
+    # Warm: iterations 2..N, less any that opened an engine launch (a fresh process is cold again).
+    warm_list = [r["total_ms"] for r in ok[1:] if not r.get("launch_first")] or totals[1:] or totals
     warm = median(warm_list) if status == "ok" else None
     flags = []
     for r in done:
@@ -320,10 +407,10 @@ class RefusedRef(Exception):
     pass
 
 
-def build_result(files, iterations, progress, lost, meta, chrome_ref=None, chrome_ref_path=None):
+def build_result(files, iterations, progress, lost, meta, chrome_ref=None, chrome_ref_path=None, first_in_launch=()):
     """(summary, detail) for the result JSON."""
     runs = runs_from_progress(progress)
-    pages = {stem: summarise_page(e) for stem, e in page_runs(files, iterations, runs, lost).items()}
+    pages = {stem: summarise_page(e) for stem, e in page_runs(files, iterations, runs, lost, first_in_launch).items()}
     superlinear(pages)
     totals = {k: p["warm_ms"] for k, p in pages.items()}
     status = {k: p["status"] for k, p in pages.items()}
