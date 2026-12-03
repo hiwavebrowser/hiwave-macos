@@ -63,6 +63,16 @@ pub fn ic_list_lookups() -> u64 {
     IC_LIST_LOOKUPS.load(Ordering::Relaxed)
 }
 
+/// HIWAVE PATCH (ic-proto-chain): `GetPropertyByName` inline-cache misses (the full [[Get]] walk)
+/// so far in this process, counted while the counters are on. Tests.
+static GET_BY_NAME_MISSES: AtomicU64 = AtomicU64::new(0);
+
+/// `GetPropertyByName` misses so far in this process (counters on). Tests.
+#[must_use]
+pub fn get_by_name_misses() -> u64 {
+    GET_BY_NAME_MISSES.load(Ordering::Relaxed)
+}
+
 // HIWAVE PATCH (work count): units of JavaScript work this thread has run, one per function call
 // (ordinary and native) and one per loop back-edge, the two places `check_interrupt` runs. Always
 // counted: one thread-local increment next to the interrupt check. The same script on the same
@@ -116,6 +126,30 @@ pub(crate) fn enabled() -> bool {
     *ON.get_or_init(|| std::env::var_os("RUSTKIT_VM_STATS").is_some_and(|v| !v.is_empty() && v != "0"))
 }
 
+/// HIWAVE PATCH (work counters, P4): whether the run loop counts the opcodes it runs. On with the
+/// vm-stats counters, or alone with `RUSTKIT_WORK_COUNTERS=1` (read once per process): then the
+/// opcodes are counted, and nothing else of vm-stats is (no inline-cache misses, no report, no file).
+pub(crate) fn counting() -> bool {
+    // One cached read, as `enabled()` is: `Context::run` asks on every entry.
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        enabled() || std::env::var_os("RUSTKIT_WORK_COUNTERS").is_some_and(|v| !v.is_empty() && v != "0")
+    })
+}
+
+/// HIWAVE PATCH (work counters, P4): the opcodes this thread has run, wrapping; `None` when the
+/// run loop does not count (`counting`). The same script on the same input runs the same opcodes on
+/// any machine, so a gate can compare work instead of wall-clock time. Only `Context::run`'s loop
+/// counts: `Context::run_async_with_budget` has a loop of its own that does not (nothing in RustKit
+/// calls it today; an async entry would leave its opcodes out of this count).
+#[must_use]
+pub fn opcodes_run() -> Option<u64> {
+    if !counting() {
+        return None;
+    }
+    Some(STATS.with(|s| s.borrow().total))
+}
+
 /// Where an inline-cache miss happened.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum Site {
@@ -154,7 +188,7 @@ impl Default for Stats {
 
 impl Drop for Stats {
     fn drop(&mut self) {
-        if self.total > 0 {
+        if self.total > 0 && enabled() {
             write_file(&render(self));
         }
     }
@@ -170,8 +204,8 @@ pub(crate) fn op(byte: u8) {
     STATS.with(|s| {
         let mut s = s.borrow_mut();
         s.ops[byte as usize] += 1;
-        s.total += 1;
-        if s.total % FLUSH_EVERY == 0 {
+        s.total = s.total.wrapping_add(1);
+        if enabled() && s.total % FLUSH_EVERY == 0 {
             write_file(&render(&s));
         }
     });
@@ -183,6 +217,9 @@ pub(crate) fn op(byte: u8) {
 pub(crate) fn miss(site: Site, name: &str, receiver: &'static str, cacheable: bool) {
     if !enabled() {
         return;
+    }
+    if site == Site::GetByName {
+        GET_BY_NAME_MISSES.fetch_add(1, Ordering::Relaxed);
     }
     let name = shape_of(name);
     let name = name.as_str();

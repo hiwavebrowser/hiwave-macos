@@ -88,3 +88,21 @@ partitioning, the referrer policy) and give the user clear controls.
 
 Progress is reported weekly. Every number carries its receipt: the command,
 the commit and the run.
+
+## What leads (Pete, 2026-12-02)
+
+- **The real-site board leads.** It decides who can use the browser at all,
+  so it is the first number in every weekly report, followed by the style
+  cascade's ratio to Chrome. This replaces the 2026-11-12 order, which put
+  the stress suites first.
+- **Stress suites are optimisation targets, not gates.** Speedometer and
+  MotionMark are worked on where a profile shows the time in our own code
+  (bindings, style, layout, renderer). JetStream is watched nightly; it is
+  the measure of the JavaScript runtime work.
+- **Performance gates count work, not time.** Each batch is gated on
+  deterministic work counters over fixed inputs. Wall-clock timing is
+  reported nightly from a dedicated machine, as paired runs against a
+  same-binary control, and never decides a batch on its own.
+- **No benchmark-only changes.** A performance change shows a profile of the
+  code it targets and the counter it expects to move, and names the board
+  site it should help (or says none).

@@ -6,7 +6,8 @@ Reads one or more HiWave logs -- Pete's hand-test logs
 (``x-*/<site>-<n>.stderr.txt``) -- and prints, per site (hostname only),
 the latency-relevant counts the engine already logs:
 
-* ``Script stopped at the script budget`` lines by event source, split into
+* ``Script stopped at the script budget`` lines (since #1612 also ``... at the live
+  stop`` and ``... at the stop grace``: the engine names the stop) by event source, split into
   *leaving* stops (input refused by a document the window has asked to
   leave: elapsed 0, between a navigation signal and the next document's
   first sign of life -- see ``leaving_input_tests.rs``, fixed by #892) and
@@ -69,6 +70,10 @@ import re
 import sys
 from collections import defaultdict
 from datetime import datetime
+
+# The engine's line for a script it stopped. Before #1612 it always said "script budget"; it now
+# names the stop: the live stop, the stop grace, or the script budget.
+STOP_LINE = re.compile(r"Script stopped at the (?:script budget|live stop|stop grace)(.*)")
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 TS = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+)Z\s+([A-Z]+)\s+(.*)$")
@@ -247,8 +252,8 @@ def parse_one(path, sites, by_view):
 
             if "Extracted stylesheets and CSS variables" in msg:
                 extracted_at[view] = ts
-            elif "Script stopped at the script budget" in msg:
-                d = kv(msg.split("budget", 1)[1])
+            elif STOP_LINE.search(msg):
+                d = kv(STOP_LINE.search(msg).group(1))
                 src = stop_source(d.get("source", "?"))
                 el = num(d, "elapsed_ms")
                 kind = "leaving" if (cv in leaving and el == 0) else "live"

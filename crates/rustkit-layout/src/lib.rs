@@ -3137,11 +3137,14 @@ impl LayoutBox {
                     flex::layout_flex_container(self, &self.dimensions.clone());
                 } else if self.style.display.is_grid() {
                     self.layout_block_with_definite_height(containing_block, definite_height);
-                    // Grid layout is applied to children
-                    grid::layout_grid_container(
+                    // Grid layout is applied to children, at the height a
+                    // percentage resolved to in the pass above (recorded as
+                    // the base its children were laid out against).
+                    grid::layout_grid_container_at_percent_height(
                         self,
                         self.dimensions.content.width,
                         self.dimensions.content.height,
+                        self.children_laid_at.map(|(_, h)| h),
                     );
                 } else {
                     self.layout_block_with_definite_height(containing_block, definite_height);
@@ -5525,11 +5528,13 @@ impl LayoutBox {
                 float_context,
                 definite_for_children,
             );
-            // Then apply grid layout algorithm
-            grid::layout_grid_container(
+            // Then apply grid layout algorithm, at the height a percentage
+            // resolved to above (or none: it behaves as `auto`).
+            grid::layout_grid_container_at_percent_height(
                 self,
                 self.dimensions.content.width,
                 self.dimensions.content.height,
+                definite_for_children,
             );
         } else if let Some(cols) =
             multicol::column_geometry(&self.style, self.dimensions.content.width)
@@ -5894,10 +5899,11 @@ impl LayoutBox {
         // side). Lay its grid out again in the float's final box, as the
         // in-flow path does.
         if self.style.display.is_grid() {
-            grid::layout_grid_container(
+            grid::layout_grid_container_at_percent_height(
                 self,
                 self.dimensions.content.width,
                 self.dimensions.content.height,
+                definite_for_children,
             );
         }
     }
@@ -6672,6 +6678,17 @@ impl LayoutBox {
                     // fit; filling the line would leave nothing beside it.
                     // An auto-width table does too (§17.5.2.2: its max-content
                     // width, clamped to the containing block).
+                    shrink_to_fit_content_width(self, available)
+                } else if matches!(self.box_type, BoxType::Block)
+                    && self.identity.as_ref().is_some_and(|id| id.tag == "button")
+                {
+                    // HTML rendering §15.5.3: a `<button>` whose inline size
+                    // is `auto` takes its fit-content size, whatever its
+                    // `display`. A text-only button is a form-control leaf
+                    // sized from its label; one with element children is a
+                    // block, flex or grid box here, and filled its container:
+                    // eBay's `display: flex` header chevron was 2px wide in a
+                    // 2px flyout target (Chrome 148: 73, its min-content).
                     shrink_to_fit_content_width(self, available)
                 } else {
                     // Fill available space (CSS 2.1 §10.3.3)
