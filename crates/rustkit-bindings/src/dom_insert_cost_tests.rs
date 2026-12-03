@@ -41,3 +41,72 @@ fn a_fragment_insert_into_a_big_parent_does_not_walk_the_parent() {
     // Healthy: the 50 inserted <p> (one node each). Failing: 50 x the 2000+ nodes under #big.
     assert!(asked.get() <= 500, "50 one-node fragment inserts into a 2000-child parent walked {} nodes", asked.get());
 }
+
+/// What one call costs, counted: bytecode ops, objects the collector allocated, and their bytes, per call,
+/// net of the empty loop. The measuring half of `a_tree_build_call_stays_cheap`, run in a child process
+/// (the work counters' switch is read once per process).
+fn per_call(body: &str, setup: &str) -> (f64, f64, f64) {
+    let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+    // As the engine builds a page's bindings: nested browsing contexts on, and a selector matcher.
+    b.enable_frames().unwrap();
+    b.set_selector_matcher(Rc::new(|node, sel, _| Some(node.tag_name() == Some(sel))));
+    b.set_document(Rc::new(Document::parse_html("<html><body></body></html>").unwrap())).unwrap();
+    b.evaluate(&format!("var f = document.createDocumentFragment(), x = null; {setup}; 'ok'")).unwrap();
+    let iters = 2000u64;
+    let run = |body: &str| {
+        let ops = rustkit_js::bytecode_ops().unwrap();
+        let gc = rustkit_js::gc_work().unwrap();
+        b.evaluate(&format!("(function(){{ for (var i = 0; i < {iters}; i++) {{ {body} }} return 'ok' }})()")).unwrap();
+        let w = rustkit_js::gc_work().unwrap().since(&gc);
+        (rustkit_js::bytecode_ops().unwrap() - ops, w.allocations, w.allocated_bytes)
+    };
+    let empty = run("");
+    let cost = run(body);
+    let per = |a: u64, e: u64| (a as f64 - e as f64) / iters as f64;
+    (per(cost.0, empty.0), per(cost.1, empty.1), per(cost.2, empty.2))
+}
+
+/// (name, body, setup, ops budget, collector allocations budget). Budgets are the measured cost with a
+/// little room. Before (develop 1910fcb58, frames on as the engine has them): createElement 298 ops and 7
+/// allocations, createTextNode 128 and 3, setAttribute 139 and 3, appendChild 712 and 15. The frame hook
+/// asked a native query and built a list object for every element it was told of, and every write built a
+/// closure; appendChild is now 480 and 7.
+const CALLS: &[(&str, &str, &str, f64, f64)] = &[
+    ("createElement", "x = document.createElement('div')", "", 330.0, 8.0),
+    ("createTextNode", "x = document.createTextNode('t')", "", 145.0, 4.0),
+    ("appendChild(el)", "f.appendChild(pool[i])", "var pool = []; for (var k = 0; k < 2000; k++) pool.push(document.createElement('div'))", 530.0, 8.0),
+    ("setAttribute", "x.setAttribute('class', 'c')", "x = document.createElement('div')", 155.0, 4.0),
+];
+
+#[test]
+#[ignore]
+fn dom_insert_cost_child() {
+    for (name, body, setup, _, _) in CALLS {
+        let (ops, allocs, bytes) = per_call(body, setup);
+        println!("COST|{name}|{ops:.1}|{allocs:.1}|{bytes:.0}");
+    }
+}
+
+/// The counting half's reader: each call's cost against its budget. Run by the `rustkit-bindings` unit suite.
+#[test]
+fn a_tree_build_call_stays_cheap() {
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "dom_insert_cost_tests::dom_insert_cost_child", "--ignored", "--nocapture", "--test-threads=1"])
+        .env("RUSTKIT_WORK_COUNTERS", "1")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    let (mut over, mut seen) = (Vec::new(), 0);
+    for l in text.lines().filter_map(|l| l.find("COST|").map(|i| &l[i + 5..])) {
+        let f: Vec<&str> = l.split('|').collect();
+        let (ops, allocs): (f64, f64) = (f[1].parse().unwrap(), f[2].parse().unwrap());
+        let (_, _, _, max_ops, max_allocs) = *CALLS.iter().find(|c| c.0 == f[0]).unwrap();
+        println!("COST {:<18} {ops:>7.1} ops (budget {max_ops}) {allocs:>5.1} allocations (budget {max_allocs})", f[0]);
+        seen += 1;
+        if ops > max_ops || allocs > max_allocs {
+            over.push(format!("{}: {ops} ops, {allocs} allocations", f[0]));
+        }
+    }
+    assert_eq!(seen, CALLS.len(), "child output: {text}{}", String::from_utf8_lossy(&out.stderr));
+    assert!(over.is_empty(), "{over:?}");
+}
