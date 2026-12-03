@@ -287,6 +287,10 @@ fn content_engine_builder() -> EngineBuilder {
         .javascript_enabled(true)
         .cookies_enabled(true)
         .script_budget_ms(LIVE_SCRIPT_BUDGET_MS)
+        // No timer or frame runs after `load` ahead of real time
+        // (TOPLEVEL-CLOCK-REAL): with the engine's 5 s horizon the app ran
+        // up to 5 s of a page's timers at once and its clock jumped.
+        .timer_horizon_ms(rustkit_engine::LIVE_TIMER_HORIZON_MS)
         // A script still running at the budget is stopped: scripts run on
         // the window's thread, and ebay.com's module graph held it for
         // minutes (Pete had to kill the app, 2026-10-08).

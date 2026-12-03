@@ -99,7 +99,8 @@ struct Args {
     #[arg(long)]
     replay_proxy: Option<String>,
 
-    /// Virtual timer clock horizon in milliseconds (default: 5000).
+    /// Virtual timer clock horizon in milliseconds: how far the page's timers run ahead after `load`
+    /// (default: 5000 for a capture or with --deterministic-clock, 0 for a --live-ms run, as the app).
     #[arg(long)]
     timer_horizon_ms: Option<u64>,
 
@@ -2548,6 +2549,12 @@ fn shield_interceptor(args: &Args) -> Option<rustkit_net::RequestInterceptor> {
 
 fn capture_config(args: &Args, replay_proxy: Option<Url>) -> EngineConfig {
     let mut config = EngineConfig::for_parity_testing();
+    // A live run has no timer horizon, as the app's content views have none (TOPLEVEL-CLOCK-REAL): no
+    // timer or frame runs after `load` ahead of real time. A capture, and a --deterministic-clock run,
+    // keep the engine's 5 s (the board's settle). `--timer-horizon-ms` always wins.
+    if args.live_ms.is_some() && !args.deterministic_clock {
+        config.timer_horizon_ms = rustkit_engine::LIVE_TIMER_HORIZON_MS;
+    }
     if let Some(horizon) = args.timer_horizon_ms {
         config.timer_horizon_ms = horizon;
     }
