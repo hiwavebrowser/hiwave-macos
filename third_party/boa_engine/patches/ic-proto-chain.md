@@ -17,18 +17,23 @@ Ignition on 2026-11-15, 41x on develop a6500714). Four changes:
   it; `holder_n` checks those links and returns the holder. A shape names its prototype, so while
   every link holds the walk reaches the same objects, those below the holder still lack the name,
   and the holder still has the slot. Weak links with the `gc-epoch` re-check, as in
-  `ic-add-transition`.
+  `ic-add-transition`. The capture runs after the [[Get]] that found the slot, so after any getter
+  it ran (a memoising getter defines the name on `this`; another may re-link the chain): it checks
+  what it records against the lookup, as `ic-holder` does for one level. Every object below the
+  holder must lack the name, and the holder must resolve it to the same slot. A guard with a
+  collected link is dropped and the site may record afresh.
 - `vm/inline_cache/mod.rs`, `vm/opcode/get/property.rs`: a `GetPropertyByName` site records one
   `DeepEntry` (guard + slot), at most 4 times (`DEEP_RECORD_MAX`), and on a later miss of the
   ordinary caches reads the holder's slot (calling a getter with the receiver as `this`).
 
 **Cost.** Against develop a6500714, `jsbench` (release, `run_tiers.py`, steady = median of
-iterations 2..6), three interleaved rounds, median of the rounds (Linux x86-64, legion5):
-`proto_method_read` 323.3 -> 110.4 ms per 2M turns (x2.93); delta-blue x1.08, Babylon x1.08,
-UniPoker x1.04, Basic x1.03 (ranges apart); crypto x0.99 (ranges apart: the deep check on every
-by-name miss); the rest within noise; geomean of 16 workloads x1.015.
+iterations 2..6), three interleaved rounds, median of the rounds (Linux x86-64, legion5), with the
+capture check: `proto_method_read` 322.6 -> 117.8 ms per 2M turns (x2.74); delta-blue x1.11,
+Babylon x1.07, hash-map x1.04, UniPoker x1.02 (ranges apart); OfflineAssembler x0.99 (ranges apart,
+small); geomean of 16 workloads x1.014.
 
 Pins: `crates/rustkit-js/tests/` `ic_proto_chain_hits.rs` (misses <= 3 of 1000; alone in its file,
 the counter is per process), `ic_proto_chain.rs` (2 cases, values from Chrome for Testing
 148.0.7778.216: a shadow added below the holder, replaced/deleted methods, setPrototypeOf, a getter
-two levels up, a Proxy and a dictionary-mode object on the chain), `ic_proto_chain_retention.rs`.
+two levels up, a Proxy and a dictionary-mode object on the chain, a memoising getter and a
+chain-re-linking getter two levels up), `ic_proto_chain_retention.rs`.

@@ -25,11 +25,23 @@ use crate::{
     object::{
         JsPrototype,
         internal_methods::InternalMethodPropertyContext,
-        shape::{Shape, WeakShape},
+        shape::{
+            Shape, WeakShape,
+            slot::{Slot, SlotAttributes},
+        },
     },
     property::{PropertyDescriptor, PropertyKey},
     value::JsValue,
 };
+
+/// HIWAVE PATCH (ic-proto-chain): why `ChainGuard::holder_n` refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GuardMiss {
+    /// A recorded shape has been collected: the guard can never hold again.
+    Dead,
+    /// The chain differs from the recorded one now.
+    Changed,
+}
 
 /// The longest chain a guard covers; a longer one is not cached.
 pub(crate) const CHAIN_GUARD_MAX: usize = 8;
@@ -102,7 +114,14 @@ impl ChainGuard {
     /// the read finds. A shape names its object's prototype, so while every link holds, the walk
     /// from `receiver` reaches the same objects, the ones below the holder still lack the name, and
     /// the holder still has the slot. `None` otherwise (the read is not cached).
-    pub(crate) fn capture_n(receiver: &JsObject, steps: u8) -> Option<Self> {
+    ///
+    /// The capture runs after the [[Get]] that found `slot`, so after any getter it ran: a getter
+    /// can have given the receiver (or any object below the holder) the name (a memoising getter
+    /// defines it on `this`), or re-linked the chain. So what is recorded is checked against the
+    /// lookup, as `InlineCache::set` does for one level (ic-holder): every object below the holder
+    /// must lack `key`, and the holder's shape must resolve `key` to `slot` (same index, same
+    /// attributes besides the cache bits). The independent R1 on #1615.
+    pub(crate) fn capture_n(receiver: &JsObject, steps: u8, key: &PropertyKey, slot: Slot) -> Option<Self> {
         let count = usize::from(steps) + 1;
         if count > CHAIN_GUARD_MAX {
             return None;
@@ -116,6 +135,19 @@ impl ChainGuard {
             }
             let borrowed = object.borrow();
             let shape: &Shape = borrowed.shape();
+            let found = shape.lookup(key);
+            if links.len() + 1 < count {
+                if found.is_some() {
+                    return None;
+                }
+            } else {
+                let same = |a: SlotAttributes| a.difference(SlotAttributes::INLINE_CACHE_BITS);
+                if !found.is_some_and(|found| {
+                    found.index == slot.index && same(found.attributes) == same(slot.attributes)
+                }) {
+                    return None;
+                }
+            }
             links.push(Link {
                 addr: shape.to_addr_usize(),
                 weak: shape.into(),
@@ -128,25 +160,28 @@ impl ChainGuard {
 
     /// HIWAVE PATCH (ic-proto-chain): for a guard from `capture_n`, the holder (the last guarded
     /// object), if every object from `receiver` up to it still has the shape (and unique version)
-    /// recorded. `None`: the read takes the full [[Get]].
-    pub(crate) fn holder_n(&self, receiver: &JsObject) -> Option<JsObject> {
+    /// recorded. `Err(Dead)`: a recorded shape has been collected, so the guard can never hold
+    /// again; `Err(Changed)`: the chain differs now. Either way the read takes the full [[Get]].
+    pub(crate) fn holder_n(&self, receiver: &JsObject) -> Result<JsObject, GuardMiss> {
         let epoch = boa_gc::gc_epoch();
         if self.epoch.get() != epoch {
             if !self.links.iter().all(|link| link.weak.is_alive()) {
-                return None;
+                return Err(GuardMiss::Dead);
             }
             self.epoch.set(epoch);
         }
-        let (last, below) = self.links.split_last()?;
+        let Some((last, below)) = self.links.split_last() else {
+            return Err(GuardMiss::Changed);
+        };
         let mut object = receiver.clone();
         for link in below {
             let next = {
                 let borrowed = object.borrow();
                 let shape = borrowed.shape();
                 if shape.to_addr_usize() != link.addr || shape.unique_version() != link.version {
-                    return None;
+                    return Err(GuardMiss::Changed);
                 }
-                shape.prototype()?
+                shape.prototype().ok_or(GuardMiss::Changed)?
             };
             object = next;
         }
@@ -154,10 +189,10 @@ impl ChainGuard {
             let borrowed = object.borrow();
             let shape = borrowed.shape();
             if shape.to_addr_usize() != last.addr || shape.unique_version() != last.version {
-                return None;
+                return Err(GuardMiss::Changed);
             }
         }
-        Some(object)
+        Ok(object)
     }
 
     /// Whether every object from `first` still has the shape (and unique version) recorded, and the

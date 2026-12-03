@@ -157,10 +157,23 @@ pub(crate) struct DeepEntry {
 impl InlineCache {
     /// HIWAVE PATCH (ic-proto-chain): the cached deep read's holder and slot, if this site has one
     /// and its guard holds for `receiver`.
+    /// A guard with a collected link can never hold again: the entry is dropped and the site may
+    /// record afresh (an R1 nit on #1615: otherwise every later read re-scanned the dead links).
     pub(crate) fn deep_hit(&self, receiver: &crate::JsObject) -> Option<(crate::JsObject, Slot)> {
-        let deep = self.deep.borrow();
-        let deep = deep.as_ref()?;
-        deep.guard.holder_n(receiver).map(|holder| (holder, deep.slot))
+        let found = {
+            let deep = self.deep.borrow();
+            let deep = deep.as_ref()?;
+            deep.guard.holder_n(receiver).map(|holder| (holder, deep.slot))
+        };
+        match found {
+            Ok(hit) => Some(hit),
+            Err(chain_guard::GuardMiss::Dead) => {
+                *self.deep.borrow_mut() = None;
+                self.deep_records.set(0);
+                None
+            }
+            Err(chain_guard::GuardMiss::Changed) => None,
+        }
     }
 
     /// HIWAVE PATCH (ic-proto-chain): cache a read found `steps` prototype links above `receiver`,
@@ -170,7 +183,8 @@ impl InlineCache {
             return;
         }
         self.deep_records.set(self.deep_records.get() + 1);
-        let Some(guard) = ChainGuard::capture_n(receiver, steps) else {
+        let key = PropertyKey::from(self.name.clone());
+        let Some(guard) = ChainGuard::capture_n(receiver, steps, &key, slot) else {
             return;
         };
         *self.deep.borrow_mut() = Some(DeepEntry { guard, slot });
