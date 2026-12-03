@@ -1,0 +1,48 @@
+{
+  "_comment": "Census2x targets (docs/design/CENSUS2X_BENCH.md). generate.js reads only this file: a re-census updates the numbers here and the pages are generated again; nobody edits a page by hand. Each page's knob is `census_max` x scale; a page whose census_max is null uses `placeholder` until Census measures it, and every record says so (`pending`).",
+  "schema": 1,
+  "source": {
+    "census": "real-site census sweep, 95 sites",
+    "swept_at": "2026-11-10",
+    "engine_sha": "bd10a85d",
+    "receipt": "ZeuzGb census digest 2026-12-03 13:45 UTC, relayed by the coordinator 2026-12-03"
+  },
+  "factor": 2,
+  "scales": [0.5, 1, 2, 4],
+  "quick_scales": [1, 2],
+  "seed": 20261203,
+  "zipf_classes": 300,
+  "pages": {
+    "svg-inline": {
+      "knob": "inline <svg> icons, 1-3 paths each, styled by class and by attribute",
+      "census_max": 775,
+      "site": "costco"
+    },
+    "svg-use": {
+      "knob": "<use> references into a sprite of symbols (one per icon svg, as on the census sites)",
+      "census_max": 256,
+      "site": "ford"
+    },
+    "elements": {
+      "knob": "elements in the content tree, real tag and class mix",
+      "census_max": 15807,
+      "site": "googletranslate"
+    }
+  },
+  "fixed": {
+    "depth": {
+      "what": "deepest nesting of the elements page's content tree",
+      "census_max": null,
+      "placeholder": 32,
+      "note": "pending: Census is pulling DOM depth from the census archive; when known, used at census_max x factor"
+    },
+    "texts_edited": {
+      "what": "texts the mutate-text phase edits",
+      "value": 100
+    },
+    "grid_columns": {
+      "what": "icon cells per row (28 px each) on the svg pages",
+      "value": 40
+    }
+  }
+}
