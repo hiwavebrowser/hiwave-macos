@@ -120,9 +120,11 @@ pub(crate) fn enabled() -> bool {
 /// vm-stats counters, or alone with `RUSTKIT_WORK_COUNTERS=1` (read once per process): then the
 /// opcodes are counted, and nothing else of vm-stats is (no inline-cache misses, no report, no file).
 pub(crate) fn counting() -> bool {
+    // One cached read, as `enabled()` is: `Context::run` asks on every entry.
     static ON: OnceLock<bool> = OnceLock::new();
-    enabled()
-        || *ON.get_or_init(|| std::env::var_os("RUSTKIT_WORK_COUNTERS").is_some_and(|v| !v.is_empty() && v != "0"))
+    *ON.get_or_init(|| {
+        enabled() || std::env::var_os("RUSTKIT_WORK_COUNTERS").is_some_and(|v| !v.is_empty() && v != "0")
+    })
 }
 
 /// HIWAVE PATCH (work counters, P4): the opcodes this thread has run, wrapping; `None` when the

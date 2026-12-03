@@ -352,6 +352,10 @@ struct CaptureResult {
     script_stats: Option<ScriptStats>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     live_stats: Option<LiveStats>,
+    /// P4 work counters for the whole capture (load, settle, live loop, actions), with
+    /// `RUSTKIT_WORK_COUNTERS=1`; absent with it off.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    work_counters: Option<WorkCounters>,
     /// A stepped capture's settle: how many requests the page still had open when the settle stopped
     /// holding virtual time for them (its real-time cap ran out). A count only, never a URL; absent when none.
     #[serde(skip_serializing_if = "Option::is_none", default)]
@@ -479,6 +483,7 @@ impl CaptureResult {
             layout_stats: None,
             script_stats: None,
             live_stats: None,
+            work_counters: None,
             settle_held_open: None,
             settle_stats: None,
             elapsed_ms: None,
@@ -523,6 +528,15 @@ struct ScriptStats {
     /// `script_budget_layout_units_per_element` each (CAPTURE-SCRIPT-BUDGET).
     #[serde(default)]
     forced_layout_elements: u64,
+}
+
+/// P4 work counters (perf-measurement track, Pete 2026-12-02): counts of the work a capture did,
+/// the same on every run of the same input on any machine, for a gate that compares work instead
+/// of wall-clock time. Counted on the capture's page thread, with `RUSTKIT_WORK_COUNTERS=1`.
+#[derive(Serialize, Deserialize, Default, Debug, PartialEq, Eq)]
+struct WorkCounters {
+    /// Bytecode ops the interpreter ran (`rustkit_engine::js_bytecode_ops`).
+    bytecode_ops: u64,
 }
 
 /// What the live loop did after the load (`--live-ms`).
@@ -1043,7 +1057,11 @@ fn run_capture(args: &Args) -> CaptureResult {
     let wants_events = args.event_log.is_some() || args.event_summary || wants_report;
     let sink = wants_events.then(CollectingSink::default);
     let mut inspector: Option<Arc<Inspector>> = None;
+    let ops_before = rustkit_engine::js_bytecode_ops();
     let mut result = capture(args, sink.as_ref(), &mut inspector);
+    if let (Some(before), Some(after)) = (ops_before, rustkit_engine::js_bytecode_ops()) {
+        result.work_counters = Some(WorkCounters { bytecode_ops: after.wrapping_sub(before) });
+    }
     result.content_thread = std::thread::current().name() == Some("page");
     write_flight(args, &mut result);
     if let Some(sink) = sink {
