@@ -241,6 +241,43 @@ pub fn bytecode_ops() -> Option<u64> {
     None
 }
 
+/// P4 work counters part 2: the garbage collector's work on one thread so far, wrapping (take the
+/// difference of two readings with [`GcWork::since`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GcWork {
+    /// Values the collector allocated (`Gc`, ephemerons).
+    pub allocations: u64,
+    /// The bytes those allocations took (their boxes' sizes).
+    pub allocated_bytes: u64,
+    /// Collections run.
+    pub collections: u64,
+    /// The bytes each collection left alive, summed over the collections (the heap they marked).
+    pub survivor_bytes: u64,
+    /// The most bytes any one collection left alive since the thread started: a maximum, which
+    /// [`GcWork::since`] keeps as it is rather than subtracting.
+    pub peak_survivor_bytes: u64,
+}
+
+impl GcWork {
+    /// What was added since `before` (an earlier reading on the same thread).
+    #[must_use]
+    pub fn since(&self, before: &Self) -> Self {
+        Self {
+            allocations: self.allocations.wrapping_sub(before.allocations),
+            allocated_bytes: self.allocated_bytes.wrapping_sub(before.allocated_bytes),
+            collections: self.collections.wrapping_sub(before.collections),
+            survivor_bytes: self.survivor_bytes.wrapping_sub(before.survivor_bytes),
+            peak_survivor_bytes: self.peak_survivor_bytes,
+        }
+    }
+}
+
+/// P4 work counters part 2: the garbage collector's work on this thread so far, with the work
+/// counters on (as [`bytecode_ops`]); `None` with them off. HIWAVE PATCH (work counters) in boa_gc.
+pub fn gc_work() -> Option<GcWork> {
+    None
+}
+
 /// HIWAVE PATCH (vm-stats): how many times the opcode named `name` ran on this thread, with
 /// `RUSTKIT_VM_STATS=1`; `None` when the counters are off or `name` is no opcode. Diagnostic only.
 #[cfg(feature = "boa")]

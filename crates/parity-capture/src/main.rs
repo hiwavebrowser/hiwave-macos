@@ -4485,4 +4485,37 @@ Connection: close
             vec![":is(#a, .b) > span", "[title=\"x, y\"]"]
         );
     }
+
+    /// P4 work counters part 2: the capture's `work_counters` object names every counter the gate
+    /// compares, as numbers, and is absent when the counters are off. Runs in: `cargo test -p
+    /// parity-capture --bin parity-capture work_counters` (every crate's suite, gate stage 1).
+    #[test]
+    fn work_counters_name_every_gated_counter_and_are_absent_when_off() {
+        let mut result = CaptureResult::new(&parsed(&[]));
+        let off = serde_json::to_value(&result).unwrap();
+        assert!(off.get("work_counters").is_none(), "absent with the counters off: {off}");
+        result.work_counters = Some(WorkCounters::default());
+        let on = serde_json::to_value(&result).unwrap();
+        let counters = on["work_counters"].as_object().expect("an object");
+        let mut keys: Vec<&str> = counters.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            [
+                "boxes_laid_out",
+                "bytecode_ops",
+                "display_items",
+                "display_lists",
+                "elements_restyled",
+                "gc_allocated_bytes",
+                "gc_allocations",
+                "gc_collections",
+                "gc_peak_survivor_bytes",
+                "gc_survivor_bytes",
+                "layout_passes",
+                "style_recalcs",
+            ]
+        );
+        assert!(counters.values().all(|v| v.as_u64() == Some(0)), "numbers only: {counters:?}");
+    }
 }

@@ -391,6 +391,8 @@ pub use frame_stages::{
     frame_stage_line, frame_stage_totals, host_call_rows_line, set_frame_stage_timing, FrameStageTotals,
     FRAME_STAGE_FIELDS,
 };
+mod work_counters;
+pub use work_counters::{work_counters, WorkCounters};
 #[cfg(test)]
 mod send_bounds_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1177,6 +1179,8 @@ mod replaced_ratio_tests;
 mod visually_hidden_tests;
 #[cfg(all(test, feature = "headless"))]
 mod wheel_routing_tests;
+#[cfg(all(test, feature = "headless"))]
+mod work_counters_tests;
 #[cfg(all(test, feature = "headless"))]
 mod scroll_into_view_tests;
 #[cfg(all(test, feature = "headless"))]
