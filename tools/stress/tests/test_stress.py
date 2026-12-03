@@ -1129,3 +1129,74 @@ def test_the_server_takes_a_burst_of_parallel_connects_without_refusing():
         for s in socks:
             s.close()
         srv.server_close()
+
+
+# A stand-in for samply: `record ... -o OUT -- CMD...` starts CMD, waits for it, then writes OUT. Like
+# samply it dies on SIGTERM without writing anything and without stopping CMD, so a run that stops the
+# sampler instead of the engine leaves no profile and an orphaned engine.
+FAKE_SAMPLER = '''#!/usr/bin/env python3
+import os, subprocess, sys
+argv = sys.argv[1:]
+out = argv[argv.index("-o") + 1]
+cmd = argv[argv.index("--") + 1:]
+child = subprocess.Popen(cmd)
+with open(out + ".pid", "w") as f:
+    f.write(str(child.pid))
+child.wait()
+with open(out, "w") as f:
+    f.write('{"meta": {}, "threads": []}')
+'''
+
+
+def test_a_profiled_run_stops_the_engine_not_the_sampler_and_keeps_the_profile(monkeypatch, tmp_path):
+    sampler = tmp_path / "fake-samply"
+    sampler.write_text(FAKE_SAMPLER)
+    sampler.chmod(0o755)
+    prof = tmp_path / "prof" / "speedometer.json.gz"
+    code, rec = run_with_fake_engine(monkeypatch, tmp_path / "run", "",
+                                     more_argv=("--profile", str(prof), "--sampler", str(sampler)))
+    assert code == 0 and rec["status"] == "ok", rec
+    assert prof.is_file(), "the sampler was stopped before it wrote its profile"
+    engine_pid = int(pathlib.Path(str(prof) + ".pid").read_text())
+    try:
+        os.kill(engine_pid, 0)
+        alive = True
+    except ProcessLookupError:
+        alive = False
+    assert not alive, "the engine outlived its run (pid %d)" % engine_pid
+    assert rec["profile"] == {"sampler": str(sampler), "path": str(prof), "rate_hz": 1000, "saved": True}, rec
+    # The sampler's own command line is in the launcher; the engine's pid is what the socket watch reads.
+    assert "socket samples" not in json.dumps(rec["off_machine"]), rec
+
+
+def test_profile_is_for_the_headless_engine_only(monkeypatch, tmp_path):
+    monkeypatch.setattr(sys, "argv", ["run.py", "--suite", "speedometer", "--engine", "chrome", "--binary", sys.executable,
+                                      "--profile", str(tmp_path / "p.json.gz")])
+    with pytest.raises(SystemExit) as e:
+        run.main()
+    assert "hiwave-headless" in str(e.value)
+
+
+def test_the_launcher_runs_the_sampler_inside_the_sandbox_with_the_engine_under_it(tmp_path):
+    launcher = run.sandboxed("/b/parity capture", tmp_path, prefix=["/s/samply", "record", "-o", "/o/a b.json.gz", "--"])
+    text = launcher.read_text() if launcher != "/b/parity capture" else ""
+    if run.SANDBOXED:
+        assert "sandbox-exec" in text and text.index("sandbox-exec") < text.index("/s/samply") < text.index("/b/parity capture")
+        assert "'/o/a b.json.gz'" in text, text
+
+
+def test_a_profiled_run_is_never_a_score(tmp_path):
+    record(tmp_path, "speedometer", "base", 10.0, 0)
+    record(tmp_path, "speedometer", "cand", 10.0, 0)
+    f = next(tmp_path.glob("speedometer_cand_0.json"))
+    r = json.loads(f.read_text())
+    r["profile"] = {"sampler": "samply", "path": "x", "rate_hz": 1000, "saved": True}
+    (tmp_path / "speedometer_cand_1.json").write_text(json.dumps(r))
+    code, rows = compare(tmp_path)
+    assert code == 0 and rows["speedometer"]["cand"]["n"] == 1, rows
+
+
+def test_the_engine_is_found_among_the_samplers_children():
+    ps = "  10     1 /bin/zsh\n  20    10 samply record\n  21    20 /b/parity-capture --url x\n  22    99 other\n"
+    assert run.child_pids(20, ps) == [21]
+    assert run.child_pids(21, ps) == []
