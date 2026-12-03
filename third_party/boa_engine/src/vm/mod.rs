@@ -1216,8 +1216,9 @@ impl Context {
         // HIWAVE PATCH (native recursion): one native-stack entry for the whole run, taken here in
         // the shared entry so both loops below (counting and not) run under it.
         let _native_entry = crate::native_stack::Entry::new(self.vm.runtime_limits.native_stack_budget());
-        // HIWAVE PATCH (vm-stats): the counting loop only when `RUSTKIT_VM_STATS` asks for it.
-        if stats::enabled() {
+        // HIWAVE PATCH (vm-stats): the counting loop only when `RUSTKIT_VM_STATS` asks for it, or
+        // `RUSTKIT_WORK_COUNTERS` (work counters, P4).
+        if stats::counting() {
             self.run_impl::<true>()
         } else {
             self.run_impl::<false>()
