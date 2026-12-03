@@ -342,3 +342,38 @@ fn svg_paint_selectors_are_parsed_once_per_rule_set() {
     assert_eq!(parses, 0, "{computes} svg paint styles computed again parsed {parses} selector lists/members");
     assert!(fills(&engine, view).contains(&(0, 255, 0)), "still painted: {:?}", fills(&engine, view));
 }
+
+const GREEN: (u8, u8, u8) = (0, 255, 0);
+
+/// SVG-PAINT-SELECTOR-CACHE (#1627 R1): the cached selector members belong to the rule set they
+/// were read from. A paint rule whose selector text is edited in place (same declarations, other
+/// members), and a style element swapped for another, must each repaint from the new selectors, not
+/// from members cached for the old ones.
+#[test]
+fn an_edited_or_swapped_paint_rule_repaints_from_its_new_selectors() {
+    let (mut engine, view) = view_with(
+        "<!DOCTYPE html><html><head><style id=\"s\">.k path:first-child, .k rect { fill: #00ff00 }</style>\
+         </head><body>\
+         <svg class=\"k\" width=\"10\" height=\"10\"><path d=\"M0 0h10v10H0z\"/></svg>\
+         <svg class=\"m\" width=\"10\" height=\"10\"><path d=\"M0 0h9v10H0z\"/></svg>\
+         </body></html>",
+        200,
+        100,
+    );
+    engine.relayout(view).expect("relayout");
+    let got = fills(&engine, view);
+    assert!(got.contains(&GREEN) && !got.contains(&RED), "first sheet: {got:?}");
+    // Edited in place: other members, so the cached `.k path:first-child` must not match any more.
+    run(&mut engine, view, "document.getElementById('s').textContent = '.m path:first-child, .q rect { fill: #ff0000 }'");
+    let got = fills(&engine, view);
+    assert!(got.contains(&RED) && !got.contains(&GREEN), "selector edited: {got:?}");
+    // Swapped for a new style element with a third rule.
+    run(
+        &mut engine,
+        view,
+        "var s = document.getElementById('s'); var n = document.createElement('style'); \
+         n.textContent = '.k path { fill: #0000ff }'; s.parentNode.replaceChild(n, s)",
+    );
+    let got = fills(&engine, view);
+    assert!(got.contains(&BLUE) && !got.contains(&RED) && !got.contains(&GREEN), "sheet swapped: {got:?}");
+}
