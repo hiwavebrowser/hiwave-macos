@@ -1492,10 +1492,12 @@ pub(crate) fn shaped_memo_bytes() -> usize {
 }
 
 /// Bytes the process's pass memos (the wrap memo here and the line-run memo, PASS-MEMO) may hold
-/// together: every thread, every view, both passes. A page holds about 88 bytes a character in
-/// them (census2x's 2.6M-character text page: 229 MB; a bing.com-sized page of 87k characters:
-/// about 8 MB). Past it whole views are dropped, the oldest pass first (`pass_memo::Budget`).
-pub(crate) const TEXT_PASS_MEMO_BUDGET_BYTES: usize = 512 << 20;
+/// together, as they count them: every thread, every view, both passes. The process's footprint
+/// grows 1.5-2x the counted bytes (allocator overhead, the box tree's clones), so 256 MB counted
+/// is about 450 MB of real memory. Census2x's text page counts 6.1 MB at 87k characters (a
+/// bing.com-sized page) and 150 MB at 2.6M (+220-300 MB footprint), both within it. Past it whole
+/// views are dropped, the oldest pass first (`pass_memo::Budget`).
+pub(crate) const TEXT_PASS_MEMO_BUDGET_BYTES: usize = 256 << 20;
 
 /// The budget every pass memo of the process shares.
 pub(crate) static TEXT_PASS_MEMO_BUDGET: crate::pass_memo::Budget =
