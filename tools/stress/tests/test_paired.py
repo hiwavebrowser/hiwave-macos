@@ -12,13 +12,19 @@ import paired  # noqa: E402
 import report  # noqa: E402
 
 
-def rec(tmp, label, rnd, score, subs, suite="speedometer", status="ok", load=1.0, cpus=18):
+HW = "a1b2c3d4e5f60718"
+
+
+def rec(tmp, label, rnd, score, subs, suite="speedometer", status="ok", load=1.0, cpus=18, hw=HW, os_="27.2.0",
+        binary="b" * 40, name=None):
+    host = {"cpus": cpus, "machine": "arm64", "os": os_}
+    if hw is not None:
+        host["hw_id"] = hw
     r = {"schema": 1, "suite": suite, "engine": "hiwave-headless", "label": label, "status": status, "score": score,
-         "partial": False, "binary_sha1": "b" * 40, "suite_sha": "0" * 40, "wall_s": 220.0, "round": rnd,
+         "partial": False, "binary_sha1": binary, "suite_sha": "0" * 40, "wall_s": 220.0, "round": rnd,
          "load_avg_before": [load, 1.0, 1.0], "sub_scores": subs, "live_turn_budget_ms": None,
-         "started": "2026-12-02T22:%02d:00-05:00" % (rnd * 4 + (label == "cand")),
-         "host": {"cpus": cpus, "machine": "arm64", "os": "27.2.0"}}
-    (tmp / ("%s_hiwave-headless_%s_r%02d.json" % (suite, label, rnd))).write_text(json.dumps(r))
+         "started": "2026-12-02T22:%02d:00-05:00" % (rnd * 4 + (label == "cand")), "host": host}
+    (tmp / (name or "%s_hiwave-headless_%s_r%02d.json" % (suite, label, rnd))).write_text(json.dumps(r))
 
 
 def session(tmp, base, cand, a="base", b="cand"):
@@ -72,7 +78,7 @@ def test_a_round_missing_an_arm_is_left_out_and_named(tmp_path):
 def test_the_control_holds_each_items_range_of_paired_differences(tmp_path):
     c = make_control(tmp_path, tmp_path / "control.json")
     assert c["pairs"] == 4 and c["suite"] == "speedometer" and c["host_name"] == "testhost"
-    assert c["host"] == {"cpus": 18, "machine": "arm64", "os": "27.2.0"}
+    assert c["host"] == {"cpus": 18, "machine": "arm64", "os": "27.2.0", "hw_id": HW}
     assert round(c["items"]["score"]["min"], 2) == -0.50 and round(c["items"]["score"]["max"], 2) == 0.50
     assert round(c["items"]["Angular"]["max"], 1) == 5.9 and round(c["items"]["Vue"]["min"], 1) == -1.5
 
@@ -127,7 +133,62 @@ def test_a_control_from_another_machine_is_refused(tmp_path):
     d = tmp_path / "batch"
     d.mkdir()
     for i in (1, 2, 3):
-        rec(d, "base", i, 1.5, {"Vue": 236.0}, cpus=10)
-        rec(d, "cand", i, 1.5, {"Vue": 236.0}, cpus=10)
+        rec(d, "base", i, 1.5, {"Vue": 236.0}, hw="ffffffffffffffff")   # the same model, another machine
+        rec(d, "cand", i, 1.5, {"Vue": 236.0}, hw="ffffffffffffffff")
     rc, so, se = run_report("--paired", "base", "cand", "--control", ctl, d)
     assert rc == 1 and "another machine" in (so + se)
+
+
+def batch_of(tmp_path, n=3, **kw):
+    d = tmp_path / "batch"
+    d.mkdir()
+    for i in range(1, n + 1):
+        rec(d, "base", i, 1.5, {"Vue": 236.0}, **kw)
+        rec(d, "cand", i, 1.5, {"Vue": 236.0}, **kw)
+    return d
+
+
+def test_an_os_update_since_the_control_is_a_warning_not_a_refusal(tmp_path):
+    ctl = tmp_path / "control.json"
+    make_control(tmp_path, ctl)
+    rc, so, _ = run_report("--paired", "base", "cand", "--control", ctl, "--json", batch_of(tmp_path, os_="27.3.0"))
+    row = json.loads(so)[0]
+    assert row["verdict"] == "within noise" and rc == 0
+    assert any("27.2.0" in w and "27.3.0" in w for w in row["warnings"])
+
+
+def test_records_without_a_hardware_id_match_on_the_model_only_and_say_so(tmp_path):
+    ctl = tmp_path / "control.json"
+    make_control(tmp_path, ctl)
+    rc, so, _ = run_report("--paired", "base", "cand", "--control", ctl, "--json", batch_of(tmp_path, hw=None))
+    row = json.loads(so)[0]
+    assert row["verdict"] == "within noise" and any("hardware id" in w for w in row["warnings"])
+
+
+def test_a_repeated_round_under_one_label_is_refused_not_overwritten(tmp_path):
+    d = batch_of(tmp_path)
+    rec(d, "base", 2, 1.4, {"Vue": 236.0}, name="speedometer_hiwave-headless_base_r02_again.json")
+    rc, so, se = run_report("--paired", "base", "cand", d)
+    assert rc == 1 and "round 2" in (so + se) and "twice" in (so + se)
+    rc, so, se = run_report("--make-control", "base", "cand", d)
+    assert rc != 0 and "twice" in (so + se)
+
+
+def test_an_arm_run_with_two_binaries_is_refused(tmp_path):
+    d = batch_of(tmp_path)
+    rec(d, "cand", 3, 1.5, {"Vue": 236.0}, binary="c" * 40)
+    rc, so, se = run_report("--paired", "base", "cand", d)
+    assert rc == 1 and "binaries" in (so + se)
+
+
+def test_each_session_gets_its_own_labels_by_default():
+    a, b = paired.default_labels("20261203-001500")
+    assert (a, b) == ("base-20261203-001500", "cand-20261203-001500")
+    assert paired.default_labels(None)[0] != "base"
+
+
+def test_the_host_id_is_a_hash_not_the_raw_hardware_uuid(monkeypatch):
+    import run
+    monkeypatch.setattr(run, "raw_hardware_id", lambda: "12345678-ABCD-4EF0-9123-456789ABCDEF")
+    h = run.host_info()
+    assert len(h["hw_id"]) == 16 and "ABCD" not in h["hw_id"].upper() and set(h) >= {"cpus", "machine", "os", "hw_id"}
