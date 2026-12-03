@@ -1074,12 +1074,14 @@ impl<'ctx> ByteCompiler<'ctx> {
     /// throws the variable keeps it. Only the top-level kind matters, since every sub-expression is
     /// compiled into a temporary of its own. Logical operators, conditionals, sequences, literals of
     /// arrays and objects, templates and unary operators write the destination early and are left
-    /// out.
-    fn writes_dst_last(expr: &Expression) -> bool {
+    /// out; an object literal made from a template (`obj-literal`) is one instruction after its
+    /// values and is in (OBJ-LITERAL-CREATE).
+    fn writes_dst_last(&self, expr: &Expression) -> bool {
         use boa_ast::expression::operator::binary::BinaryOp;
         match expr {
             Expression::Literal(_) | Expression::Identifier(_) => true,
-            Expression::Parenthesized(p) => Self::writes_dst_last(p.expression()),
+            Expression::ObjectLiteral(literal) => self.object_literal_template_keys(literal).is_some(),
+            Expression::Parenthesized(p) => self.writes_dst_last(p.expression()),
             Expression::Binary(b) => matches!(
                 b.op(),
                 BinaryOp::Arithmetic(_) | BinaryOp::Bitwise(_) | BinaryOp::Relational(_)
@@ -1112,7 +1114,7 @@ impl<'ctx> ByteCompiler<'ctx> {
     /// emitted) for any other shape.
     fn compile_local_simple_assign(&mut self, assign: &boa_ast::expression::operator::Assign) -> bool {
         use boa_ast::expression::operator::assign::{AssignOp, AssignTarget};
-        if assign.op() != AssignOp::Assign || !Self::writes_dst_last(assign.rhs()) {
+        if assign.op() != AssignOp::Assign || !self.writes_dst_last(assign.rhs()) {
             return false;
         }
         let AssignTarget::Identifier(ident) = assign.lhs() else {
@@ -1564,6 +1566,17 @@ impl<'ctx> ByteCompiler<'ctx> {
 
     fn resolve_identifier_expect(&self, identifier: Identifier) -> JsString {
         identifier.to_js_string(self.interner())
+    }
+
+    /// HIWAVE PATCH (OBJ-LITERAL-CREATE): the register of `identifier` when it names a local
+    /// variable held in a register (what `compile_expr_operand` reads in place), else `None`.
+    pub(crate) fn local_register_of(&self, identifier: Identifier) -> Option<u32> {
+        let name = self.resolve_identifier_expect(identifier);
+        let binding = self.lexical_scope.get_identifier_reference(name);
+        if binding.is_global_object() || !binding.local() {
+            return None;
+        }
+        self.local_binding_registers.get(&binding).copied()
     }
 
     fn super_(&mut self, this: &Register, super_: &Register) {
@@ -2460,7 +2473,7 @@ impl<'ctx> ByteCompiler<'ctx> {
                         // HIWAVE PATCH (js-perf2 item 6): a local `var` whose initializer writes its
                         // destination last is initialised in its own register, with no copy.
                         if let BindingKind::Local(Some(local_reg)) = index
-                            && Self::writes_dst_last(expr)
+                            && self.writes_dst_last(expr)
                         {
                             self.compile_expr(expr, &Register::persistent(local_reg));
                             continue;
