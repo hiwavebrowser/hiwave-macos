@@ -8,13 +8,25 @@ use crate::{bytecompiler::ToJsString, property::PropertyKey, vm::{LiteralSite, o
 use boa_interner::Sym;
 use thin_vec::ThinVec;
 
+/// HIWAVE PATCH (obj-literal): the most properties a literal compiled to one
+/// `StoreObjectLiteral` may have (see `object_literal_template_keys`).
+pub(crate) const OBJECT_LITERAL_TEMPLATE_MAX: usize = 16;
+
 impl ByteCompiler<'_> {
     /// HIWAVE PATCH (obj-literal): the template keys of a literal whose
     /// properties are all plain data properties with string keys (`name:
     /// value`, shorthand `name`; no `__proto__`, computed key, method,
     /// accessor, spread or array-index key), and each property's slot. A
-    /// repeated key keeps its first slot. `None` for any other literal.
+    /// repeated key keeps its first slot. `None` for any other literal, and
+    /// for one with more than `OBJECT_LITERAL_TEMPLATE_MAX` properties: the
+    /// opcode keeps every value live in a register until it runs, and the
+    /// key and in-place checks here are quadratic in the property count, so
+    /// a big data literal (inline JSON-like config) takes the per-property
+    /// defines.
     pub(crate) fn object_literal_template_keys(&self, literal: &ObjectLiteral) -> Option<(Vec<PropertyKey>, Vec<usize>)> {
+        if literal.properties().len() > OBJECT_LITERAL_TEMPLATE_MAX {
+            return None;
+        }
         let mut keys: Vec<PropertyKey> = Vec::new();
         let mut slots = Vec::with_capacity(literal.properties().len());
         for property in literal.properties() {
@@ -49,18 +61,19 @@ impl ByteCompiler<'_> {
     ///
     /// OBJ-LITERAL-CREATE: a value that is a local variable in a register is
     /// read from that register by the opcode, with no copy, when no later
-    /// value can assign a variable (`may_assign`), so the opcode still sees
-    /// the value it had when its property was evaluated.
+    /// value can assign that variable (`may_assign_name`), so the opcode
+    /// still sees the value it had when its property was evaluated.
     fn compile_object_literal_from_template(&mut self, literal: &ObjectLiteral, dst: &Register) -> bool {
         let Some((keys, slots)) = self.object_literal_template_keys(literal) else {
             return false;
         };
         let properties = literal.properties();
-        // The index of the first property after which no value may assign.
-        let quiet_from = properties
-            .iter()
-            .rposition(|p| matches!(p, PropertyDefinition::Property(_, expr) if Self::may_assign(expr)))
-            .map_or(0, |i| i + 1);
+        // Whether a value after property `i` may assign the variable `name`.
+        let assigned_later = |i: usize, name: Sym| {
+            properties[i + 1..].iter().any(
+                |p| matches!(p, PropertyDefinition::Property(_, expr) if Self::may_assign_name(expr, name)),
+            )
+        };
         let mut values = vec![None; keys.len()];
         let mut temps = Vec::new();
         for (i, (property, &slot)) in properties.iter().zip(&slots).enumerate() {
@@ -71,8 +84,8 @@ impl ByteCompiler<'_> {
                 _ => None,
             };
             if last_for_slot
-                && i + 1 >= quiet_from
                 && let Some(ident) = ident
+                && !assigned_later(i, ident.sym())
                 && let Some(reg) = self.local_register_of(ident)
             {
                 values[slot] = Some(RegisterOperand::from(reg));
