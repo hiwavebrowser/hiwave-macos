@@ -966,11 +966,8 @@ impl CodeBlock {
             | Instruction::StoreEmptyObject { dst } => {
                 format!("dst:{dst}")
             }
-            Instruction::StoreObjectLiteral { dst, site } => {
-                format!("dst:{dst}, site:{site}")
-            }
-            Instruction::StoreLiteralSlot { object, value, slot } => {
-                format!("object:{object}, value:{value}, slot:{slot}")
+            Instruction::StoreObjectLiteral { dst, site, values } => {
+                format!("dst:{dst}, site:{site}, values:{values:?}")
             }
             Instruction::IteratorFinishAsyncNext { resume_kind, value } => {
                 format!("resume_kind:{resume_kind}, value:{value}")
@@ -1026,7 +1023,8 @@ impl CodeBlock {
             | Instruction::PopPrivateEnvironment
             | Instruction::Generator
             | Instruction::AsyncGenerator => String::new(),
-            Instruction::Reserved3
+            Instruction::Reserved2
+            | Instruction::Reserved3
             | Instruction::Reserved4
             | Instruction::Reserved5
             | Instruction::Reserved6
