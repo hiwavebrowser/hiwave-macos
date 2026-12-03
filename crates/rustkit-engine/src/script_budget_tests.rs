@@ -526,3 +526,35 @@ window.canary = 'done';
     );
     assert!(took < Duration::from_secs(20), "the load ended: {took:?}\n{log}");
 }
+
+/// Load budget fix B, R1 (#1612): the live stop is paid once per load. After
+/// one execution of a load is stopped, the load's later lifecycle steps get
+/// the 50 ms stop grace, not another live stop each; otherwise a page with a
+/// spinning `DOMContentLoaded` and a spinning `load` listener holds its load
+/// for twice the stop (in the app, 60 s instead of 30).
+#[test]
+fn after_a_load_execution_is_stopped_the_later_lifecycle_steps_get_the_grace() {
+    let server = serve(vec![(
+        "/",
+        Duration::ZERO,
+        "text/html",
+        r#"<html><body><script>
+document.addEventListener('DOMContentLoaded', function () { while (true) {} });
+window.addEventListener('load', function () { while (true) {} });
+</script></body></html>"#
+            .into(),
+    )]);
+    let (engine, view) = load(app_config(50, 2_000), &server);
+    let records = engine.script_log(view).unwrap_or_default().to_vec();
+    let log = format!("{records:#?}");
+    let stopped: Vec<_> = records
+        .iter()
+        .filter(|r| matches!(r.outcome, ScriptOutcome::OverBudget))
+        .collect();
+    assert_eq!(stopped.len(), 2, "both spinning listeners are stopped\n{log}");
+    assert!(stopped[0].elapsed_ms >= 1_500, "the first is stopped at the live stop (2 s)\n{log}");
+    assert!(
+        stopped[1].elapsed_ms < 1_000,
+        "the second gets the 50 ms grace, not another live stop\n{log}"
+    );
+}
