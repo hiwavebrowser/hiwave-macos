@@ -35,5 +35,20 @@
   out.push(Object.getPrototypeOf(shp) === Object.prototype, Object.keys(shp).join(','), Object.getOwnPropertyDescriptor(shp, '__proto__').value);
   var strp = { "__proto__": null, a: 1 };
   out.push(String(Object.getPrototypeOf(strp)), Object.keys(strp).join(','));
+  var x1 = 1; var r1 = { a: x1, b: (x1 = 2), c: x1 }; out.push(JSON.stringify(r1));
+  var x2 = 1; x2 = { a: x2 }; out.push(JSON.stringify(x2));
+  var x3 = { prev: typeof x3 }; out.push(JSON.stringify(x3));
+  var x4 = 1; var r4 = { a: x4, b: x4++, c: x4 }; out.push(JSON.stringify(r4));
+  var x5 = 1; var r5 = { a: x5, b: 0, a: (x5 = 3) }; out.push(Object.keys(r5).join(','), JSON.stringify(r5));
+  var x6 = 'k'; var r6 = { a: x6, a: x6 + 1, b: x6 }; out.push(JSON.stringify(r6));
+  try { (function () { var r = { a: t7 }; let t7 = 1; return r; })(); } catch (e) { out.push(e.name); }
+  try { (function () { var r = { a: t8, a: 1 }; let t8 = 1; return r; })(); } catch (e) { out.push(e.name); }
+  var x9 = 'old'; try { x9 = { a: 1, b: (function () { throw 0; })() }; } catch (e) {} out.push(x9);
+  var c10 = 1; function bump() { c10 = 9; return 0; } var r10 = { a: c10, b: bump(), c: c10 }; out.push(JSON.stringify(r10));
+  function* g11() { var z = 1; var o = { a: z, b: (z = yield 0), c: z }; return o; }
+  var it11 = g11(); it11.next(); out.push(JSON.stringify(it11.next(5).value));
+  let l12 = 1; const k12 = 2; l12 = { l: l12, k: k12 }; out.push(JSON.stringify(l12));
+  var x13 = 1; var r13 = { a: x13, b: { c: x13, d: (x13 = 4) }, e: x13 }; out.push(JSON.stringify(r13));
+  var x14 = { a: 1 }; x14 = { a: x14.a + 1, b: x14 }; out.push(JSON.stringify(x14));
   return out.join('|');
 })()
