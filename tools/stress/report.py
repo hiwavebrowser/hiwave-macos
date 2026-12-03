@@ -10,7 +10,10 @@ are grouped by suite, engine and label (run.py --label; by default the first
 unless --partial is given, and are never mixed with full ones. Runs with the
 live-turn watchdog raised (`live_turn_budget_ms` set, HIWAVE_STRESS_TURN_BUDGET_MS)
 are likewise left out unless --raised-budget is given, and are never mixed
-with default runs. A run that started at a 1-minute load of 3 or more is
+with default runs. A hiwave-headless run from before TOPLEVEL-CLOCK-REAL (its
+record has no `timer_horizon_ms`: the engine's 5 s load horizon moved its
+top-level page clock ahead of real time) is reported under its label with
+" (pre-fix clock)" after it, so it is never compared with a later run. A run that started at a 1-minute load of 3 or more is
 discarded (the `disc` column). A MotionMark ramp run whose lowest complexity
 step ran below TARGET_FPS (58) is not a score either (the `<fps` column, and
 "not at target fps" where no run is left to score): the ramp's fit around the
@@ -44,6 +47,8 @@ SCORE_LOAD = 3.0
 # samples are mostly frames just after a big drop in complexity: on the Mac they average ~22 ms while a run
 # held at complexity 1 takes 16.7 ms, so this reads the ramp, not a steady per-frame floor.)
 TARGET_FPS = 58.0
+# The label suffix of a hiwave-headless run from before TOPLEVEL-CLOCK-REAL (no `timer_horizon_ms`).
+PRE_FIX = " (pre-fix clock)"
 DEFAULT_DIR = pathlib.Path.home() / "zg-measure" / "stress-runs"
 
 
@@ -61,6 +66,11 @@ def load(dirs, partial, raised=False):
             # own, never beside or against default runs.
             if (r.get("live_turn_budget_ms") is not None) != raised:
                 continue
+            # TOPLEVEL-CLOCK-REAL: a headless run whose record has no `timer_horizon_ms` ran with the engine's
+            # 5 s load horizon, and its top-level page clock jumped at the load. Its scores are reported
+            # apart, under the label marked PRE_FIX, and never compared with runs taken after the fix.
+            if r.get("engine") == "hiwave-headless" and "timer_horizon_ms" not in r:
+                r["label"] = "%s%s" % (r.get("label"), PRE_FIX)
             r["_file"] = f.name
             # The Mac's load rule: a run that started at a 1-minute load of
             # SCORE_LOAD or more keeps its record but not its score.

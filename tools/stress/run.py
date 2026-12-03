@@ -874,13 +874,22 @@ def script_budget_ms(turn_budget):
     return max(SCRIPT_BUDGET_MS, turn_budget or 0)
 
 
+# The headless engine's timer horizon: how far its virtual timer clock runs after `load`
+# (`--timer-horizon-ms`). 0: none, so no timer or frame runs before its time on the real clock.
+HEADLESS_TIMER_HORIZON_MS = 0
+
+
 def headless_argv(launcher, url, work, limit_s, turn_budget, frame_stages=False, flight=False):
     argv = [str(launcher), "--url", url, "--width", "1280", "--height", "800",
             "--live-ms", str(int(limit_s * 1000)), "--timeout-ms", str(int((limit_s + 120) * 1000)),
             "--post-load-live", "--animations", "--script-budget-ms", str(script_budget_ms(turn_budget)),
             "--interrupt-scripts",
             "--event-log", str(work / "events.jsonl"), "--event-summary",
-            "--event-log-error-text", "--event-log-console-text"]
+            "--event-log-error-text", "--event-log-console-text",
+            # No timer horizon (TOPLEVEL-CLOCK-REAL): with the engine's default, the load ran up to 5 s of a
+            # top-level page's timers and frames in about 0 ms of real time and performance.now() jumped with
+            # them. At 0 every timer waits for real time, as in an iframe. The record says so (`timer_horizon_ms`).
+            "--timer-horizon-ms", str(HEADLESS_TIMER_HORIZON_MS)]
     if turn_budget is not None:
         argv += ["--live-turn-budget-ms", str(turn_budget)]
     if frame_stages:
@@ -1633,6 +1642,9 @@ def main():
     if args.engine == "hiwave-headless":
         run["headless_events"] = events
         run["live_pacing"] = headless_pacing(binary)
+        # The horizon the run's engine had (headless_argv). A record without the field is from before
+        # TOPLEVEL-CLOCK-REAL: its top-level page clock jumped at the load (the engine's 5 s horizon).
+        run["timer_horizon_ms"] = HEADLESS_TIMER_HORIZON_MS
         flight = flight_summary(work / "flight.jsonl")
         if flight is not None:
             # Kept beside the record (keep_work, below), whatever the run.

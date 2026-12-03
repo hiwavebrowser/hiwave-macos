@@ -235,6 +235,18 @@ wake on it), so headless load-to-script latencies (`scripts/diagnose.py`,
 `tools/parity_oracle/img_load_log.mjs`) can move by up to one 50 ms tick
 against earlier runs.
 
+**No timer horizon (TOPLEVEL-CLOCK-REAL).** After `load` the engine runs a
+page's timers ahead on a virtual clock up to `--timer-horizon-ms` (5 s by
+default, the app's too): at top level, 2.5 s of a page's timed work after
+`load` ran in 1-2 ms of real time, and `performance.now()` jumped with it
+(`docs/diagnostics/2026-12-03/toplevel_clock_real/findings.txt`). An iframe
+has no such pass. `run.py` starts the headless engine with
+`--timer-horizon-ms 0`, so every timer and frame waits for real time, and
+records it (`timer_horizon_ms`). `report.py` labels a headless record without
+the field `<label> (pre-fix clock)` and never compares it with a later one.
+The app keeps its horizon until the engine stops fast-forwarding live pages,
+so for now a headless run and the app differ in the seconds after `load`.
+
 ## Raising the live-turn watchdog (blocker hunts only)
 
 Since 2026-11-21 (Pete) a running live script is stopped at 30 s (`rustkit_engine::LIVE_SCRIPT_STOP_MS`,
