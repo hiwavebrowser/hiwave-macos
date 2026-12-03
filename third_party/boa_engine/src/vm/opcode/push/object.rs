@@ -1,3 +1,5 @@
+use thin_vec::ThinVec;
+
 use crate::{
     Context, JsValue,
     builtins::OrdinaryObject,
@@ -34,13 +36,17 @@ impl Operation for StoreEmptyObject {
 /// Operation for `Opcode::StoreObjectLiteral`
 ///
 /// Operation:
-///  - Store a new object made from the template of a literal site in dst.
+///  - Store a new object made from the template of a literal site in dst, its
+///    storage slots holding the values in the `values` registers.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct StoreObjectLiteral;
 
 impl StoreObjectLiteral {
     #[inline(always)]
-    pub(crate) fn operation((dst, site): (RegisterOperand, IndexOperand), context: &mut Context) {
+    pub(crate) fn operation(
+        (dst, site, values): (RegisterOperand, IndexOperand, ThinVec<RegisterOperand>),
+        context: &mut Context,
+    ) {
         let base = context.intrinsics().templates().ordinary_object();
         let base_addr = base.shape().to_addr_usize();
         let site = &context.vm.frame().code_block().literal_sites[usize::from(site)];
@@ -52,12 +58,18 @@ impl StoreObjectLiteral {
             *site.template.borrow_mut() = Some(template);
             site.base.set(base_addr);
         }
+        // OBJ-LITERAL-CREATE: the storage is built from the values, once; no
+        // `undefined` fill and no per-slot store into the new object.
+        let storage: Vec<JsValue> = values
+            .iter()
+            .map(|r| context.vm.get_register((*r).into()).clone())
+            .collect();
         let o = site
             .template
             .borrow()
             .as_ref()
             .expect("built above")
-            .create(OrdinaryObject, vec![JsValue::undefined(); site.keys.len()]);
+            .create(OrdinaryObject, storage);
         context.vm.set_register(dst.into(), o.into());
     }
 }
@@ -65,35 +77,5 @@ impl StoreObjectLiteral {
 impl Operation for StoreObjectLiteral {
     const NAME: &'static str = "StoreObjectLiteral";
     const INSTRUCTION: &'static str = "INST - StoreObjectLiteral";
-    const COST: u8 = 1;
-}
-
-/// HIWAVE PATCH (obj-literal): `StoreLiteralSlot` implements the Opcode
-/// Operation for `Opcode::StoreLiteralSlot`
-///
-/// Operation:
-///  - Store value in a storage slot of the object `StoreObjectLiteral` made.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct StoreLiteralSlot;
-
-impl StoreLiteralSlot {
-    #[inline(always)]
-    pub(crate) fn operation(
-        (object, value, slot): (RegisterOperand, RegisterOperand, IndexOperand),
-        context: &mut Context,
-    ) {
-        let value = context.vm.get_register(value.into()).clone();
-        let object = context
-            .vm
-            .get_register(object.into())
-            .as_object()
-            .expect("StoreObjectLiteral made an object");
-        object.borrow_mut().properties_mut().storage[usize::from(slot)] = value;
-    }
-}
-
-impl Operation for StoreLiteralSlot {
-    const NAME: &'static str = "StoreLiteralSlot";
-    const INSTRUCTION: &'static str = "INST - StoreLiteralSlot";
-    const COST: u8 = 1;
+    const COST: u8 = 2;
 }

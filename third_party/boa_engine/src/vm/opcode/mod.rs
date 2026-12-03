@@ -2153,22 +2153,18 @@ generate_opcodes! {
     CreateUnmappedArgumentsObject { dst: RegisterOperand },
 
     /// HIWAVE PATCH (obj-literal): store a new object made from the template
-    /// of literal site `site` in dst, its properties' slots `undefined` until
-    /// `StoreLiteralSlot` fills them.
+    /// of literal site `site` in dst, slot `n` of its storage holding the
+    /// value in register `values[n]` (OBJ-LITERAL-CREATE: one opcode, after
+    /// every value has been evaluated).
     ///
     /// - Operands:
     ///   - site: `IndexOperand`
     /// - Registers:
+    ///   - Input: values
     ///   - Output: dst
-    StoreObjectLiteral { dst: RegisterOperand, site: IndexOperand },
-    /// HIWAVE PATCH (obj-literal): store value in storage slot `slot` of the
-    /// object `StoreObjectLiteral` made.
-    ///
-    /// - Operands:
-    ///   - slot: `IndexOperand`
-    /// - Registers:
-    ///   - Input: object, value
-    StoreLiteralSlot { object: RegisterOperand, value: RegisterOperand, slot: IndexOperand },
+    StoreObjectLiteral { dst: RegisterOperand, site: IndexOperand, values: ThinVec<RegisterOperand> },
+    /// Reserved [`Opcode`].
+    Reserved2 => Reserved,
     /// Reserved [`Opcode`].
     Reserved3 => Reserved,
     /// Reserved [`Opcode`].
