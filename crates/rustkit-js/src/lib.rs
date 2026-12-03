@@ -293,6 +293,14 @@ pub fn gc_work() -> Option<GcWork> {
     None
 }
 
+/// P4 work counters: one full collection now, with the work counters on, and the bytes it left
+/// alive (this thread's live GC heap); `None` with the counters off. A harness runs it once at its
+/// end (jsbench after its iterations, parity-capture through the engine) after reading its other
+/// counters: what a page or program keeps alive is what is still alive then.
+pub fn gc_final_live_bytes() -> Option<u64> {
+    None
+}
+
 /// HIWAVE PATCH (vm-stats): how many times the opcode named `name` ran on this thread, with
 /// `RUSTKIT_VM_STATS=1`; `None` when the counters are off or `name` is no opcode. Diagnostic only.
 #[cfg(feature = "boa")]

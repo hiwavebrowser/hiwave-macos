@@ -4509,6 +4509,7 @@ Connection: close
                 "gc_allocated_bytes",
                 "gc_allocations",
                 "gc_collections",
+                "gc_final_live_bytes",
                 "gc_peak_survivor_bytes",
                 "gc_survivor_bytes",
                 "layout_passes",

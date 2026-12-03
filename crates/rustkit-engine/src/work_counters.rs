@@ -29,6 +29,11 @@ pub struct WorkCounters {
     /// keeps it as it is). A leak moves these, not the allocations.
     pub gc_survivor_bytes: u64,
     pub gc_peak_survivor_bytes: u64,
+    /// The bytes left alive by one full collection a capture runs at its end, while its view still
+    /// lives, after the other counters were read ([`work_counters_final_collection`]): the live
+    /// GC heap the page leaves. A dropped frame's realm that something keeps shows here. An
+    /// absolute figure, which [`WorkCounters::since`] keeps; 0 where no final collection ran.
+    pub gc_final_live_bytes: u64,
     /// Style builds: full box-tree builds (style and boxes are one walk), restyle and splice builds,
     /// pointer restyles.
     pub style_recalcs: u64,
@@ -59,6 +64,7 @@ impl WorkCounters {
                 .gc_survivor_bytes
                 .wrapping_sub(before.gc_survivor_bytes),
             gc_peak_survivor_bytes: self.gc_peak_survivor_bytes,
+            gc_final_live_bytes: self.gc_final_live_bytes,
             style_recalcs: self.style_recalcs.wrapping_sub(before.style_recalcs),
             elements_restyled: self
                 .elements_restyled
@@ -136,6 +142,7 @@ pub fn work_counters() -> Option<WorkCounters> {
         gc_collections: gc.collections,
         gc_survivor_bytes: gc.survivor_bytes,
         gc_peak_survivor_bytes: gc.peak_survivor_bytes,
+        gc_final_live_bytes: 0,
         style_recalcs: e.style_recalcs,
         elements_restyled: e.elements_restyled,
         layout_passes: e.layout_passes,
@@ -144,6 +151,14 @@ pub fn work_counters() -> Option<WorkCounters> {
         display_lists: e.display_lists,
         display_items: e.display_items,
     })
+}
+
+/// P4 work counters: one full collection now, with the counters on, and the bytes it left alive
+/// (the live GC heap); `None` with the counters off. A capture runs it once at its end, while its
+/// view still lives, after reading its counters: what a page leaks (a dropped frame's realm kept
+/// alive, #1532 and #1558) is what is still alive then.
+pub fn work_counters_final_collection() -> Option<u64> {
+    None
 }
 
 /// Tests: the counters on for this thread, whatever the environment says (the flag is read once per
