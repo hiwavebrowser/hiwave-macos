@@ -49,6 +49,38 @@ fn set_by_name(
     index: IndexOperand,
     context: &mut Context,
 ) -> JsResult<()> {
+    // HIWAVE PATCH (ic-mono-write): a write to an own data property on the site's first shape, by
+    // address (`InlineCache::mono_hit`), as a read site answers it: no `to_object` clone of the
+    // receiver, no entry-list walk (a weak upgrade per entry), one mutable borrow. The conditions
+    // are the cached path's below for an own data slot (the receiver is the object; ordinary
+    // [[DefineOwnProperty]], or an array and not its `length`). A site caches a slot only after a
+    // [[Set]] that succeeded, and a property made read-only or an object frozen has another shape,
+    // so a hit is a writable data property. Anything else takes the path below.
+    if std::ptr::eq(value_object, receiver)
+        && let Some(object) = value_object.as_object_ref()
+    {
+        let ic = &context.vm.frame().code_block().ic[usize::from(index)];
+        let shape_addr = object.borrow().shape().to_addr_usize();
+        if let Some(slot) = ic.mono_hit(shape_addr)
+            && !slot.attributes.contains(SlotAttributes::PROTOTYPE)
+            && !slot.attributes.is_accessor_descriptor()
+            && (has_ordinary_define_own_property(&object)
+                || (object.is_array() && ic.name != StaticJsStrings::LENGTH))
+        {
+            let value = context.vm.get_register(value.into()).clone();
+            let mut object_borrowed = object.borrow_mut();
+            if let Some(cell) = object_borrowed
+                .properties_mut()
+                .storage
+                .get_mut(slot.index as usize)
+            {
+                *cell = value;
+                return Ok(());
+            }
+        }
+    }
+    // END HIWAVE PATCH
+
     let value = context.vm.get_register(value.into()).clone();
 
     let object = value_object.to_object(context)?;

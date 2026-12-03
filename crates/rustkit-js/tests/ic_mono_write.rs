@@ -22,5 +22,7 @@ fn a_monomorphic_write_site_answers_hits_without_its_entry_list() {
     let got = rt.evaluate_script("String(run(w, { x: 0, y: 0 }, 1000))").unwrap();
     let walked = rustkit_js::vm_stats_ic_list_lookups() - before;
     assert!(matches!(&got, JsValue::String(s) if s == "999"), "{got:?}");
-    assert!(walked <= 3, "999 monomorphic write hits walked the entry list {walked} times");
+    // The measured script's own lookups walk the list too: the globals `String`, `run` and `w`, and
+    // `run`'s final read of `o.x` (4, the same at 3000 writes). Every write walked it before (1003).
+    assert!(walked <= 6, "999 monomorphic write hits walked the entry list {walked} times");
 }
