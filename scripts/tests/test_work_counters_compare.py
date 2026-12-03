@@ -164,6 +164,27 @@ class CompareTests(unittest.TestCase):
         p = run_cli("--strict", write(base), write(cand))
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
+    def strict_on(self, counter, base_value, cand_value):
+        """compare --strict's exit code and the flag's `blocking` when only `counter` moves."""
+        base, cand = copy.deepcopy(self.base), copy.deepcopy(self.base)
+        base["inputs"]["jsbench/Air"] = {"status": "ok", "peak_rss_bytes": 1, "counters": {counter: base_value}}
+        cand["inputs"]["jsbench/Air"] = {"status": "ok", "peak_rss_bytes": 1, "counters": {counter: cand_value}}
+        air = [f for f in self.compare.compare(base, cand)["flags"] if f["input"] == "jsbench/Air"]
+        self.assertEqual([(f["counter"], f["kind"]) for f in air], [(counter, "regression")])
+        return run_cli("--strict", write(base), write(cand)).returncode, air[0]["blocking"]
+
+    def test_an_allocation_move_past_10_percent_blocks_under_strict(self):
+        # Churn that retains nothing shows only in the allocation counters: a large move blocks.
+        self.assertEqual(self.strict_on("gc_allocations", 1233104, 1381077), (1, True))       # +12%
+        self.assertEqual(self.strict_on("load_gc_allocations", 1000, 1120), (1, True))
+        self.assertEqual(self.strict_on("gc_allocations", 1233104, 1343000), (0, False))      # +8.9%
+
+    def test_allocated_bytes_blocks_past_10_percent_or_past_5_percent_and_10_mb(self):
+        self.assertEqual(self.strict_on("gc_allocated_bytes", 100000000, 112000000), (1, True))  # +12%
+        self.assertEqual(self.strict_on("gc_allocated_bytes", 200000000, 212000000), (1, True))  # +6%, +12 MB
+        self.assertEqual(self.strict_on("gc_allocated_bytes", 100000000, 106000000), (0, False))  # +6%, +6 MB
+        self.assertEqual(self.strict_on("gc_allocated_bytes", 10000000, 10900000), (0, False))    # +9%, +0.9 MB
+
     def test_the_first_line_names_the_mode(self):
         plain = run_cli(str(FIXTURES / "base.json"), str(FIXTURES / "base.json")).stdout.splitlines()[0]
         strict = run_cli("--strict", str(FIXTURES / "base.json"), str(FIXTURES / "base.json")).stdout.splitlines()[0]
