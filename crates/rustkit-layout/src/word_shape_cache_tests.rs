@@ -30,7 +30,11 @@ const PARAGRAPHS: usize = 150;
 fn paragraph(i: usize) -> String {
     let words: Vec<&str> = PARA.split_whitespace().collect();
     let k = i % words.len();
-    let rotated: Vec<&str> = words[k..].iter().chain(words[..k].iter()).copied().collect();
+    let rotated: Vec<&str> = words[k..]
+        .iter()
+        .chain(words[..k].iter())
+        .copied()
+        .collect();
     format!("Paragraph {i}: {}", rotated.join(" "))
 }
 
@@ -38,7 +42,10 @@ fn page() -> LayoutBox {
     let mut body = LayoutBox::new(BoxType::Block, ComputedStyle::new());
     for i in 0..PARAGRAPHS {
         let mut p = LayoutBox::new(BoxType::Block, ComputedStyle::new());
-        p.children = vec![LayoutBox::new(BoxType::Text(paragraph(i)), ComputedStyle::new())];
+        p.children = vec![LayoutBox::new(
+            BoxType::Text(paragraph(i)),
+            ComputedStyle::new(),
+        )];
         body.children.push(p);
     }
     body
@@ -96,7 +103,6 @@ fn a_first_layout_shapes_each_distinct_word_about_once() {
     );
 }
 
-
 fn chain(family: &str) -> crate::text::FontFamilyChain {
     crate::text::FontFamilyChain {
         primary: family.into(),
@@ -105,7 +111,14 @@ fn chain(family: &str) -> crate::text::FontFamilyChain {
 }
 
 const FAMILIES: [&str; 8] = [
-    "Times", "Helvetica", "Arial", "Georgia", "Verdana", "Menlo", "-apple-system", "sans-serif",
+    "Times",
+    "Helvetica",
+    "Arial",
+    "Georgia",
+    "Verdana",
+    "Menlo",
+    "-apple-system",
+    "sans-serif",
 ];
 
 /// The fonts pages use most kern with a space only by pairs, which the word shaper carries: they
@@ -124,7 +137,10 @@ fn the_common_system_fonts_shape_word_by_word() {
 struct Lcg(u64);
 impl Lcg {
     fn next(&mut self, n: usize) -> usize {
-        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         ((self.0 >> 33) as usize) % n
     }
 }
@@ -156,7 +172,11 @@ fn a_run_composed_from_words_is_the_run_shaped_whole() {
     for _ in 0..300 {
         let words = 2 + rng.next(10);
         let t: Vec<String> = (0..words)
-            .map(|_| (0..1 + rng.next(6)).map(|_| shapeable[rng.next(shapeable.len())]).collect())
+            .map(|_| {
+                (0..1 + rng.next(6))
+                    .map(|_| shapeable[rng.next(shapeable.len())])
+                    .collect()
+            })
             .collect();
         texts.push(t.join(" "));
     }
@@ -169,11 +189,22 @@ fn a_run_composed_from_words_is_the_run_shaped_whole() {
             (23.5, 400, FontStyle::Italic),
         ] {
             for text in &texts {
-                let composed = shaper
-                    .shape_by_words_for_test(text, &chain(family), FontWeight(weight), style, size);
+                let composed = shaper.shape_by_words_for_test(
+                    text,
+                    &chain(family),
+                    FontWeight(weight),
+                    style,
+                    size,
+                );
                 let whole = shaper
-                    .shape_whole_for_test(text, &chain(family), FontWeight(weight), style,
-                        FontStretch::Normal, size)
+                    .shape_whole_for_test(
+                        text,
+                        &chain(family),
+                        FontWeight(weight),
+                        style,
+                        FontStretch::Normal,
+                        size,
+                    )
                     .expect("shapes");
                 // A part with a fallback face's extents is shaped whole; anything else composes.
                 if let Some(run) = composed {
@@ -188,7 +219,10 @@ fn a_run_composed_from_words_is_the_run_shaped_whole() {
         }
     }
     eprintln!("{checked} composed runs equal their whole shapes");
-    assert!(checked > texts.len() * FAMILIES.len() * 2, "most runs compose ({checked})");
+    assert!(
+        checked > texts.len() * FAMILIES.len() * 2,
+        "most runs compose ({checked})"
+    );
 }
 
 /// A run of one word is the word memo's, which is the word shaped whole.
@@ -198,11 +232,23 @@ fn one_word_is_the_word_memos_and_shaped_whole() {
     let shaper = crate::text::TextShaper::new();
     for word in ["oneword", "AVATAR", "f", "co-operate,", "Caf\u{E9}"] {
         let memo = shaper
-            .shape_by_words_for_test(word, &chain("Times"), FontWeight(400), FontStyle::Normal, 16.0)
+            .shape_by_words_for_test(
+                word,
+                &chain("Times"),
+                FontWeight(400),
+                FontStyle::Normal,
+                16.0,
+            )
             .expect("a word-shapeable word is the word memo's");
         let whole = shaper
-            .shape_whole_for_test(word, &chain("Times"), FontWeight(400), FontStyle::Normal,
-                FontStretch::Normal, 16.0)
+            .shape_whole_for_test(
+                word,
+                &chain("Times"),
+                FontWeight(400),
+                FontStyle::Normal,
+                FontStretch::Normal,
+                16.0,
+            )
             .expect("shapes");
         assert_eq!(format!("{memo:?}"), format!("{whole:?}"), "{word:?}");
     }
@@ -224,13 +270,18 @@ fn complex_text_is_shaped_whole() {
     ] {
         assert!(
             shaper
-                .shape_by_words_for_test(text, &chain("Times"), FontWeight(400), FontStyle::Normal, 16.0)
+                .shape_by_words_for_test(
+                    text,
+                    &chain("Times"),
+                    FontWeight(400),
+                    FontStyle::Normal,
+                    16.0
+                )
                 .is_none(),
             "{text:?} is shaped whole"
         );
     }
 }
-
 
 /// A web font installed under a family name is shaped from that face's own words (this thread's,
 /// keyed by its web-font generation); when the set is cleared the system face's words answer
@@ -242,11 +293,23 @@ fn a_web_font_under_a_family_name_has_its_own_words() {
     let text = "Hello wide world";
     let both = |label: &str| {
         let words = shaper
-            .shape_by_words_for_test(text, &chain("Helvetica"), FontWeight(400), FontStyle::Normal, 16.0)
+            .shape_by_words_for_test(
+                text,
+                &chain("Helvetica"),
+                FontWeight(400),
+                FontStyle::Normal,
+                16.0,
+            )
             .expect("composes");
         let whole = shaper
-            .shape_whole_for_test(text, &chain("Helvetica"), FontWeight(400), FontStyle::Normal,
-                FontStretch::Normal, 16.0)
+            .shape_whole_for_test(
+                text,
+                &chain("Helvetica"),
+                FontWeight(400),
+                FontStyle::Normal,
+                FontStretch::Normal,
+                16.0,
+            )
             .expect("shapes");
         assert_eq!(format!("{words:?}"), format!("{whole:?}"), "{label}");
         words.metrics.width
@@ -266,40 +329,116 @@ fn a_web_font_under_a_family_name_has_its_own_words() {
     assert_eq!(installed, 1, "Ahem installs");
     let web = both("Ahem under the name Helvetica");
     // Ahem: every glyph is 1em, so 16 characters at 16px.
-    assert_eq!(web, 16.0 * 16.0, "the web face's words, not the system face's");
+    assert_eq!(
+        web,
+        16.0 * 16.0,
+        "the web face's words, not the system face's"
+    );
     rustkit_text::webfonts::clear();
     assert_eq!(both("the system face again"), system);
 }
 
-/// A system face is probed off the layout thread: the first run asked of it is shaped whole and
-/// costs this thread no probe; the answer comes in on its own and later runs are composed. No
-/// layout waits on the probe, so a small page pays nothing for the word shaper.
+/// Wait for `face`'s off-thread probe: one long call warms the face past
+/// `WORD_SHAPE_WARMUP_CHARS` and starts the probe without shaping anything on this thread; then
+/// `text` is asked again until it comes back composed.
+fn composed_after_background_probe(
+    shaper: &crate::text::TextShaper,
+    face: &crate::text::FontFamilyChain,
+    weight: rustkit_css::FontWeight,
+    style: rustkit_css::FontStyle,
+    size: f32,
+    text: &str,
+) -> crate::text::ShapedRun {
+    let long = "warm ".repeat(crate::text::WORD_SHAPE_WARMUP_CHARS / 5 + 1);
+    let before = platform_shaped_chars();
+    assert!(shaper
+        .shape_by_words_warm_for_test(&long, face, weight, style, size)
+        .is_none());
+    assert!(
+        shaper
+            .shape_by_words_warm_for_test(text, face, weight, style, size)
+            .is_none(),
+        "whole while the probe runs"
+    );
+    assert_eq!(
+        platform_shaped_chars() - before,
+        0,
+        "the probe ran off this thread"
+    );
+    let started = std::time::Instant::now();
+    loop {
+        if let Some(run) = shaper.shape_by_words_warm_for_test(text, face, weight, style, size) {
+            return run;
+        }
+        assert!(
+            started.elapsed().as_secs() < 20,
+            "the background probe never answered"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// A face is probed off the layout thread once it has warmed up: until then, and while the probe
+/// runs, its runs are shaped whole and this thread shapes no probe; then runs are composed. No
+/// layout waits on the probe, and a small page never starts one.
 #[test]
 fn a_system_face_is_probed_off_the_layout_thread() {
-    use rustkit_css::{FontStyle, FontWeight};
+    use rustkit_css::{FontStretch, FontStyle, FontWeight};
     let shaper = crate::text::TextShaper::new();
     // A face no other test shapes (the answer is kept for the process).
     let face = chain("Verdana");
     let (weight, style, size) = (FontWeight(700), FontStyle::Italic, 13.0);
     let text = "probe me off the thread";
-    let before = platform_shaped_chars();
-    let first = shaper.shape_by_words_warm_for_test(text, &face, weight, style, size);
-    assert!(first.is_none(), "shaped whole while the probe runs");
-    assert!(
-        platform_shaped_chars() - before < 200,
-        "the probe did not run on this thread: {} characters shaped here",
-        platform_shaped_chars() - before
-    );
-    let started = std::time::Instant::now();
-    let composed = loop {
-        if let Some(run) = shaper.shape_by_words_warm_for_test(text, &face, weight, style, size) {
-            break run;
-        }
-        assert!(started.elapsed().as_secs() < 20, "the background probe never answered");
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    };
+    let composed = composed_after_background_probe(&shaper, &face, weight, style, size, text);
     let whole = shaper
-        .shape_whole_for_test(text, &face, weight, style, rustkit_css::FontStretch::Normal, size)
+        .shape_whole_for_test(text, &face, weight, style, FontStretch::Normal, size)
         .expect("shapes");
     assert_eq!(format!("{composed:?}"), format!("{whole:?}"));
+}
+
+/// A web face's probe runs on a thread given this thread's web-font set, and its answer reaches
+/// this thread: the composed run is the web face's (Ahem: 1em a glyph) and equals the whole shape.
+#[test]
+fn a_web_face_is_probed_off_the_layout_thread_with_this_threads_fonts() {
+    use rustkit_css::{FontStretch, FontStyle, FontWeight};
+    let shaper = crate::text::TextShaper::new();
+    let installed = rustkit_text::webfonts::install(
+        "word-probe-web-face",
+        &[rustkit_text::webfonts::WebFontFace {
+            family: "WordProbeWebFace".into(),
+            weight: 400,
+            italic: false,
+            data: std::sync::Arc::new(
+                include_bytes!("../../rustkit-text/tests/fixtures/Ahem.ttf").to_vec(),
+            ),
+        }],
+    );
+    assert_eq!(installed, 1, "Ahem installs");
+    let face = chain("WordProbeWebFace");
+    let text = "web face words";
+    let composed = composed_after_background_probe(
+        &shaper,
+        &face,
+        FontWeight(400),
+        FontStyle::Normal,
+        10.0,
+        text,
+    );
+    let whole = shaper
+        .shape_whole_for_test(
+            text,
+            &face,
+            FontWeight(400),
+            FontStyle::Normal,
+            FontStretch::Normal,
+            10.0,
+        )
+        .expect("shapes");
+    assert_eq!(
+        composed.metrics.width,
+        10.0 * text.chars().count() as f32,
+        "the web face's words"
+    );
+    assert_eq!(format!("{composed:?}"), format!("{whole:?}"));
+    rustkit_text::webfonts::clear();
 }

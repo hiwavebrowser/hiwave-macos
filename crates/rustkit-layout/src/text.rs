@@ -1510,21 +1510,23 @@ pub(crate) fn shaped_memo_bytes() -> usize {
 /// distinct words. Past it, the face being added to starts over.
 pub(crate) const WORD_SHAPE_MEMO_BYTES: usize = 16 << 20;
 
-/// Characters a web face shapes whole (in runs the word shaper could take) before it is probed on
-/// the layout thread and shaped word by word (WORD-SHAPE-CACHE). The probe (`probe_face`) shapes
-/// about 570 short strings, 5 ms. A page hands shaping about 7x its text (overflow windows,
-/// lines, painted lines: 24,000 characters for 3,566 of prose), so this lets pages up to about
-/// 14,000 characters of text, where 5 ms is a large share, never probe. System faces are probed
-/// off the layout thread instead and need no warm-up.
-pub(crate) const WORD_SHAPE_WARMUP_CHARS: usize = 96_000;
+/// Characters a face shapes whole (in runs the word shaper could take) before its probe starts
+/// (WORD-SHAPE-CACHE). The probe (`probe_face`) shapes about 570 short strings, 5-7 ms; it runs
+/// off the layout thread, and the face is shaped whole until it answers. Beside a layout it still
+/// costs that layout about 1 ms (Core Text is shared), so it starts only once a page has shaped
+/// enough to win that back. A page hands shaping about 7x its text (overflow windows, lines,
+/// painted lines: 24,000 characters for 3,566 of prose), so a page under about 6,000 characters
+/// of text never starts one.
+pub(crate) const WORD_SHAPE_WARMUP_CHARS: usize = 40_000;
 
 /// A face's standing with the word shaper.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 enum WordFace {
     /// Not probed yet: characters shaped whole so far.
     Warming(usize),
-    /// A system face whose probe is running off the layout thread.
-    Probing,
+    /// Its probe is running off the layout thread; the answer lands in the cell (0 not yet,
+    /// 1 safe, 2 not).
+    Probing(std::sync::Arc<std::sync::atomic::AtomicU8>),
     Safe,
     Unsafe,
 }
@@ -2259,7 +2261,10 @@ impl TextShaper {
         let outcome = if !text.contains(' ') {
             // One word: from the word memo (shaped alone, which is shaping it whole), where it is
             // kept past the shaped-text memo's laps.
-            if shapeable && !text.is_empty() {
+            if shapeable
+                && !text.is_empty()
+                && self.word_safe(font_chain, weight, style, stretch, size, text.len(), warm)?
+            {
                 let words = self.font_words(font_chain, weight, style, stretch, size);
                 let run = self.shape_word(&words, text, font_chain, weight, style, stretch, size)?;
                 return Ok(Some(std::sync::Arc::unwrap_or_clone(run)));
@@ -2463,44 +2468,68 @@ impl TextShaper {
                 })
             }
         };
-        // A system face is probed off this thread (once for the process) and is shaped whole until
-        // the answer is in, so no layout waits on the probe. A web face (this thread's) is probed
-        // here, after it has shaped `WORD_SHAPE_WARMUP_CHARS` characters whole: about the probe's
-        // cost, which a page too small to win it back never reaches. Tests (`warm` false) and
-        // WORD_PROBE_INLINE probe here at once.
+        // A face is shaped whole while it warms up (`WORD_SHAPE_WARMUP_CHARS`), then probed off
+        // this thread, so no layout waits on the probe: a system face once for the process, a web
+        // face on a thread given this thread's web-font set, once per set. Tests (`warm` false)
+        // and WORD_PROBE_INLINE probe here at once.
         let inline = !warm || WORD_PROBE_INLINE.with(|c| c.get());
+        let mut start: Option<std::sync::Arc<std::sync::atomic::AtomicU8>> = None;
+        let mut await_cell: Option<std::sync::Arc<std::sync::atomic::AtomicU8>> = None;
         let mut warmed = 0usize;
-        let mut start_background = false;
-        let known = with_state(&mut |state: &mut WordFace| match *state {
+        let known = with_state(&mut |state: &mut WordFace| match state {
             WordFace::Safe => Some(true),
-            WordFace::Unsafe | WordFace::Probing => Some(false),
-            WordFace::Warming(_) if system && !inline => {
-                *state = WordFace::Probing;
-                start_background = true;
+            WordFace::Unsafe => Some(false),
+            WordFace::Probing(cell) => match cell.load(std::sync::atomic::Ordering::Acquire) {
+                0 if inline => {
+                    // Inline (tests): another thread's probe of this face is running; wait for it.
+                    await_cell = Some(cell.clone());
+                    None
+                }
+                0 => Some(false),
+                answer => {
+                    *state = if answer == 1 { WordFace::Safe } else { WordFace::Unsafe };
+                    Some(answer == 1)
+                }
+            },
+            WordFace::Warming(n) if !inline && *n + text_chars < WORD_SHAPE_WARMUP_CHARS => {
+                *n += text_chars;
                 Some(false)
             }
-            WordFace::Warming(n) if warm && !inline && n + text_chars < WORD_SHAPE_WARMUP_CHARS => {
-                *state = WordFace::Warming(n + text_chars);
+            WordFace::Warming(_) if !inline => {
+                let cell = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0));
+                start = Some(cell.clone());
+                *state = WordFace::Probing(cell);
                 Some(false)
             }
             WordFace::Warming(n) => {
-                warmed = n;
+                warmed = *n;
                 None
             }
         });
-        if start_background {
-            let (chain, key) = (font_chain.clone(), key.clone());
-            let spawned = std::thread::Builder::new().name("word-shape-probe".into()).spawn(move || {
-                let safe = TextShaper::new()
-                    .probe_face(&chain, weight, style, stretch, size, true, 0)
-                    .unwrap_or(false);
-                let mut w = WORD_SAFE_SYSTEM.lock().unwrap_or_else(|e| e.into_inner());
-                if w.0 == epoch {
-                    w.1.insert(key, if safe { WordFace::Safe } else { WordFace::Unsafe });
+        if let Some(cell) = await_cell {
+            let started = std::time::Instant::now();
+            let answer = loop {
+                match cell.load(std::sync::atomic::Ordering::Acquire) {
+                    0 if started.elapsed().as_secs() < 10 => std::thread::sleep(std::time::Duration::from_millis(1)),
+                    answer => break answer,
                 }
+            };
+            return Ok(answer == 1);
+        }
+        if let Some(cell) = start {
+            let chain = font_chain.clone();
+            let set = (!system).then(rustkit_text::webfonts::current);
+            let spawned = std::thread::Builder::new().name("word-shape-probe".into()).spawn(move || {
+                if let Some(set) = &set {
+                    rustkit_text::webfonts::install_set(set);
+                }
+                let safe = TextShaper::new()
+                    .probe_face(&chain, weight, style, stretch, size, system, WORD_SHAPE_WARMUP_CHARS)
+                    .unwrap_or(false);
+                cell.store(if safe { 1 } else { 2 }, std::sync::atomic::Ordering::Release);
             });
             if spawned.is_err() {
-                // No thread: this face stays whole for the process.
+                // No thread: this face stays whole.
                 with_state(&mut |state: &mut WordFace| {
                     *state = WordFace::Unsafe;
                     None
