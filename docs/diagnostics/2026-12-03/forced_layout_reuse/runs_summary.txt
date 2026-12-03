@@ -1,0 +1,50 @@
+== flr-b3-elements-load-2x reuse: 
+  mutate-toggle  page= 1876.2 build= 524.9 layout=1184.3 | recalcs=2 restyled=63234 passes=2 boxes=100720
+  mutate-append  page= 1851.7 build= 524.7 layout=1176.7 | recalcs=2 restyled=63238 passes=2 boxes=100724
+  mutate-text    page= 2761.1 build= 628.3 layout=1939.9 | recalcs=2 restyled=63238 passes=2 boxes=100724
+  mutate-remove  page= 1938.1 build= 558.9 layout=1217.0 | recalcs=2 restyled=63172 passes=2 boxes=100630
+== flr-f3-elements-load-2x reuse: hit,hit,hit,hit
+  mutate-toggle  page=  899.1 build= 238.8 layout= 522.5 | recalcs=1 restyled=31617 passes=1 boxes=50360
+  mutate-append  page=  912.0 build= 241.8 layout= 540.3 | recalcs=1 restyled=31619 passes=1 boxes=50362
+  mutate-text    page=  880.7 build= 229.6 layout= 534.3 | recalcs=1 restyled=31619 passes=1 boxes=50362
+  mutate-remove  page=  889.2 build= 230.3 layout= 542.7 | recalcs=1 restyled=31586 passes=1 boxes=50315
+== flr-b4-elements-load-2x reuse: 
+  mutate-toggle  page= 1683.1 build= 500.6 layout=1021.5 | recalcs=2 restyled=63234 passes=2 boxes=100720
+  mutate-append  page= 1662.1 build= 485.5 layout=1038.1 | recalcs=2 restyled=63238 passes=2 boxes=100724
+  mutate-text    page= 1694.2 build= 475.2 layout=1073.4 | recalcs=2 restyled=63238 passes=2 boxes=100724
+  mutate-remove  page= 1659.4 build= 464.3 layout=1058.7 | recalcs=2 restyled=63172 passes=2 boxes=100630
+== flr-f4-elements-load-2x reuse: hit,hit,hit,hit
+  mutate-toggle  page=  878.8 build= 240.9 layout= 502.4 | recalcs=1 restyled=31617 passes=1 boxes=50360
+  mutate-append  page=  863.7 build= 244.8 layout= 501.6 | recalcs=1 restyled=31619 passes=1 boxes=50362
+  mutate-text    page=  867.4 build= 226.3 layout= 524.9 | recalcs=1 restyled=31619 passes=1 boxes=50362
+  mutate-remove  page=  866.6 build= 230.1 layout= 519.8 | recalcs=1 restyled=31586 passes=1 boxes=50315
+== flr-b3-elements-script-2x reuse: 
+  mutate-toggle  page= 1749.1 build= 502.4 layout=1080.6 | recalcs=2 restyled=63234 passes=2 boxes=100720
+  mutate-append  page= 1792.9 build= 520.5 layout=1105.8 | recalcs=2 restyled=63238 passes=2 boxes=100724
+  mutate-text    page= 1845.6 build= 534.6 layout=1154.9 | recalcs=2 restyled=63238 passes=2 boxes=100724
+  mutate-remove  page= 2447.7 build= 719.2 layout=1513.7 | recalcs=2 restyled=63172 passes=2 boxes=100630
+== flr-f3-elements-script-2x reuse: hit,hit,hit,hit
+  mutate-toggle  page=  904.9 build= 239.1 layout= 523.6 | recalcs=1 restyled=31617 passes=1 boxes=50360
+  mutate-append  page=  887.2 build= 246.0 layout= 522.0 | recalcs=1 restyled=31619 passes=1 boxes=50362
+  mutate-text    page=  888.2 build= 236.5 layout= 530.7 | recalcs=1 restyled=31619 passes=1 boxes=50362
+  mutate-remove  page=  886.4 build= 230.3 layout= 537.4 | recalcs=1 restyled=31586 passes=1 boxes=50315
+== flr-b4-elements-script-2x reuse: 
+  mutate-toggle  page= 1710.9 build= 496.5 layout=1059.7 | recalcs=2 restyled=63234 passes=2 boxes=100720
+  mutate-append  page= 1694.0 build= 498.3 layout=1034.9 | recalcs=2 restyled=63238 passes=2 boxes=100724
+  mutate-text    page= 1685.8 build= 491.4 layout=1048.2 | recalcs=2 restyled=63238 passes=2 boxes=100724
+  mutate-remove  page= 1706.9 build= 477.8 layout=1080.4 | recalcs=2 restyled=63172 passes=2 boxes=100630
+== flr-f4-elements-script-2x reuse: hit,hit,hit,hit
+  mutate-toggle  page=  896.9 build= 240.3 layout= 523.0 | recalcs=1 restyled=31617 passes=1 boxes=50360
+  mutate-append  page=  891.1 build= 246.7 layout= 523.1 | recalcs=1 restyled=31619 passes=1 boxes=50362
+  mutate-text    page=  889.8 build= 235.7 layout= 533.4 | recalcs=1 restyled=31619 passes=1 boxes=50362
+  mutate-remove  page=  891.6 build= 236.1 layout= 531.3 | recalcs=1 restyled=31586 passes=1 boxes=50315
+== flr-fv-elements-load-2x reuse: verify:same,verify:same,verify:same,verify:same
+  mutate-toggle  page=11215.4 build= 497.1 layout=1164.0 | recalcs=2 restyled=63234 passes=2 boxes=100720
+  mutate-append  page=11492.3 build= 488.7 layout=1183.9 | recalcs=2 restyled=63238 passes=2 boxes=100724
+  mutate-text    page=11590.6 build= 511.5 layout=1195.8 | recalcs=2 restyled=63238 passes=2 boxes=100724
+  mutate-remove  page=11639.0 build= 484.7 layout=1203.9 | recalcs=2 restyled=63172 passes=2 boxes=100630
+== flr-fv-elements-script-2x reuse: verify:same,verify:same,verify:same,verify:same
+  mutate-toggle  page=11015.0 build= 511.4 layout=1176.5 | recalcs=2 restyled=63234 passes=2 boxes=100720
+  mutate-append  page=11460.8 build= 512.6 layout=1175.9 | recalcs=2 restyled=63238 passes=2 boxes=100724
+  mutate-text    page=11268.2 build= 535.0 layout=1180.6 | recalcs=2 restyled=63238 passes=2 boxes=100724
+  mutate-remove  page=11108.2 build= 473.9 layout=1145.5 | recalcs=2 restyled=63172 passes=2 boxes=100630
