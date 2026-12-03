@@ -28315,6 +28315,28 @@ impl Engine {
         id: EngineViewId,
         trigger: Option<RelayoutCause>,
     ) -> Result<bool, EngineError> {
+        let laid = self.flush_script_dom_writes_and_follow(id, trigger);
+        self.drop_forced_tree(id);
+        laid
+    }
+
+    /// FORCED-LAYOUT-REUSE: a forced layout's tree is for its own task's relayout. What that
+    /// relayout did not take goes when the task ends, so nothing that happens between tasks
+    /// (a resize, a load, a pointer move) can meet a tree built before it.
+    fn drop_forced_tree(&self, id: EngineViewId) {
+        if let Some(view) = self.views.get(&id) {
+            if view.lay.forced_tree.borrow_mut().take().is_some() {
+                forced_reuse::note("miss:task_end");
+            }
+        }
+    }
+
+    /// [`Engine::flush_script_dom_writes`] without the end of the task.
+    fn flush_script_dom_writes_and_follow(
+        &mut self,
+        id: EngineViewId,
+        trigger: Option<RelayoutCause>,
+    ) -> Result<bool, EngineError> {
         let mut laid = self.flush_script_dom_writes_once(id, trigger.clone())?;
         // Observers report from the layout as it now stands. A callback that
         // changes the page gets one more flush and one more report, bounded.
@@ -28731,6 +28753,7 @@ impl Engine {
                 FlagGuard::set(&lay.keep_forced_tree_now)
             });
             let build_as = building.for_build();
+            let unsettled_before = lay.container_unsettled.get();
             let built = lctx.lay_out_document(
                 build_as.clone(),
                 &document,
@@ -28753,7 +28776,8 @@ impl Engine {
             // build read has changed by then (`forced_reuse`).
             *lay.forced_tree.borrow_mut() = forced_reuse::keeps_trees().then(|| forced_reuse::ForcedTree {
                 tree: built.clone(),
-                stamp: forced_reuse::Stamp::take(&lctx, &lay, &document, &build_as, bounds),
+                stamp: forced_reuse::Stamp::take(&lctx, &lay, &document, &build_as, bounds)
+                    .unsettled(lay.container_unsettled.get() != unsettled_before),
             });
             let stages = relayout_cause::stage_ms_so_far();
             let cost = ForcedBuildCost {
@@ -28800,6 +28824,13 @@ impl Engine {
     /// held outside the view (the page's own load: `run_page_scripts`). One
     /// layout per call, none when nothing changed.
     fn refresh_layout_for_script(&mut self, id: EngineViewId, bindings: &DomBindings) {
+        self.refresh_layout_for_script_task(id, bindings);
+        // The end of the script's task (FORCED-LAYOUT-REUSE, `Engine::drop_forced_tree`).
+        self.drop_forced_tree(id);
+    }
+
+    /// [`Engine::refresh_layout_for_script`] without the end of the task.
+    fn refresh_layout_for_script_task(&mut self, id: EngineViewId, bindings: &DomBindings) {
         let unlogged = bindings.dirty_unlogged();
         let dirty = bindings.take_dirty();
         let writes = bindings.take_script_mutations();

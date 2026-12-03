@@ -4,8 +4,10 @@
 //! same document again (census2x `elements-load-2x`, every mutate phase).
 //!
 //! The relayout still builds whenever something the forced build read has
-//! changed since the read: a test per source below, each beside the same
-//! task with nothing changed, which reuses (so each shows its own guard).
+//! changed since the read: a test per source below. Each runs the same task
+//! with nothing changed first, on the same engine, which reuses; then the
+//! change, which builds for the reason that source gives (the outcome the
+//! relayout noted, `forced_reuse::note`), so each shows its own guard.
 //! `verify` mode builds in full beside every reuse and compares the trees.
 //!
 //! Runs in: `cargo test -p rustkit-engine --lib --features headless forced_layout_reuse_tests`
@@ -75,25 +77,50 @@ fn reuses(engine: &Engine, view: EngineViewId) -> u32 {
     engine.views.get(&view).unwrap().lay.forced_reuses.get()
 }
 
-/// The reuses of one task: `WRITE_READ`, then `after` in the same task.
-fn task(engine: &mut Engine, view: EngineViewId, after: &str) -> u32 {
-    let before = reuses(engine, view);
-    engine.execute_script(view, &format!("{WRITE_READ}{after}")).expect("script");
-    reuses(engine, view) - before
+/// What one task did with its forced tree: the reuses, and the last outcome noted for it (`-`
+/// when none was). No tree outlives the task.
+type Outcome = (u32, &'static str);
+
+fn outcome_since(engine: &Engine, view: EngineViewId, before: u32) -> Outcome {
+    let lay = &engine.views.get(&view).unwrap().lay;
+    assert!(lay.forced_tree.borrow().is_none(), "the task's end drops its forced tree");
+    let last = forced_reuse::take_outcomes().last().copied().unwrap_or("-");
+    (reuses(engine, view) - before, last)
 }
 
-/// The reuses of `WRITE_READ` with `between` run after the task and before
-/// its relayout.
-fn held(engine: &mut Engine, view: EngineViewId, between: impl FnOnce(&mut Engine)) -> u32 {
+/// `script` as one task.
+fn run(engine: &mut Engine, view: EngineViewId, script: &str) -> Outcome {
     let before = reuses(engine, view);
+    forced_reuse::take_outcomes();
+    engine.execute_script(view, script).expect("script");
+    outcome_since(engine, view, before)
+}
+
+/// One task: `WRITE_READ`, then `after` in the same task.
+fn task(engine: &mut Engine, view: EngineViewId, after: &str) -> Outcome {
+    run(engine, view, &format!("{WRITE_READ}{after}"))
+}
+
+/// `WRITE_READ` with `between` run after the script and before the task's relayout.
+fn held(engine: &mut Engine, view: EngineViewId, between: impl FnOnce(&mut Engine)) -> Outcome {
+    let before = reuses(engine, view);
+    forced_reuse::take_outcomes();
     HOLD_SCRIPT_FLUSH.with(|h| h.set(true));
     let ran = engine.execute_script(view, WRITE_READ);
     HOLD_SCRIPT_FLUSH.with(|h| h.set(false));
     ran.expect("script");
     between(engine);
     engine.flush_script_dom_writes(view, None).expect("flush");
-    reuses(engine, view) - before
+    outcome_since(engine, view, before)
 }
+
+/// A test's own write to the view's layout state, as no script can make it: the stamp field is
+/// what refuses the tree, not a cause.
+fn lay(engine: &Engine, view: EngineViewId) -> &layout_ctx::ViewLayout {
+    &engine.views.get(&view).unwrap().lay
+}
+
+const HIT: Outcome = (1, "hit");
 
 fn width(engine: &mut Engine, view: EngineViewId, id: &str) -> f64 {
     number(engine, view, &format!("document.getElementById('{id}').getBoundingClientRect().width"))
@@ -129,8 +156,8 @@ fn a_write_then_a_forced_read_then_the_frame_build_the_document_once() {
 #[test]
 fn the_same_task_reuses_the_forced_tree_with_nothing_changed() {
     let (mut engine, view) = engine_with(PAGE);
-    assert_eq!(task(&mut engine, view, ""), 1);
-    assert_eq!(held(&mut engine, view, |_| {}), 1, "a flush after the task changes nothing");
+    assert_eq!(task(&mut engine, view, ""), HIT);
+    assert_eq!(held(&mut engine, view, |_| {}), HIT, "a flush after the task changes nothing");
 }
 
 #[test]
@@ -158,35 +185,40 @@ fn verify_finds_the_forced_tree_the_same_as_a_full_build() {
 #[test]
 fn a_dom_write_after_the_read_is_built() {
     let (mut engine, view) = engine_with(PAGE);
-    assert_eq!(task(&mut engine, view, "document.getElementById('t').style.width = '50px';"), 0);
+    assert_eq!(task(&mut engine, view, ""), HIT);
+    assert_eq!(task(&mut engine, view, "document.getElementById('t').style.width = '50px';"), (0, "miss:dom_written"));
     assert_eq!(width(&mut engine, view, "t"), 50.0);
 }
 
 #[test]
 fn a_cssom_rule_inserted_after_the_read_is_built() {
     let (mut engine, view) = engine_with(PAGE);
+    assert_eq!(task(&mut engine, view, ""), HIT);
     let insert = "var sh = document.getElementById('s').sheet; sh.insertRule('#t { width: 51px }', sh.cssRules.length);";
-    assert_eq!(task(&mut engine, view, insert), 0);
+    assert_eq!(task(&mut engine, view, insert), (0, "miss:dom_written"));
     assert_eq!(width(&mut engine, view, "t"), 51.0);
 }
 
 #[test]
 fn adopted_style_sheets_set_after_the_read_are_built() {
     let (mut engine, view) = engine_with(PAGE);
+    assert_eq!(task(&mut engine, view, ""), HIT);
     let adopt = "var a = new CSSStyleSheet(); a.replaceSync('#t { width: 52px }'); document.adoptedStyleSheets = [a];";
-    assert_eq!(task(&mut engine, view, adopt), 0);
+    assert_eq!(task(&mut engine, view, adopt), (0, "miss:dom_written"));
     assert_eq!(width(&mut engine, view, "t"), 52.0);
 }
 
 #[test]
 fn a_resize_after_the_read_is_built_with_its_media_queries() {
     let (mut engine, view) = engine_with(PAGE);
+    assert_eq!(held(&mut engine, view, |_| {}), HIT);
     let resized = held(&mut engine, view, |engine| {
         engine
             .resize_view(view, Bounds { x: 0, y: 0, width: 300, height: 300 })
             .expect("resize");
     });
-    assert_eq!(resized, 0);
+    // The resize's own relayout comes first and is not a script's.
+    assert_eq!(resized, (0, "miss:cause"));
     assert_eq!(width(&mut engine, view, "t"), 53.0, "the (max-width: 350px) rule");
 }
 
@@ -194,6 +226,7 @@ fn a_resize_after_the_read_is_built_with_its_media_queries() {
 fn web_fonts_installed_after_the_read_are_built() {
     const AHEM: &[u8] = include_bytes!("../../rustkit-text/tests/fixtures/Ahem.ttf");
     let (mut engine, view) = engine_with(PAGE);
+    assert_eq!(held(&mut engine, view, |_| {}), HIT);
     let fonts = held(&mut engine, view, |_| {
         let face = rustkit_layout::webfonts::WebFontFace {
             family: "ReuseFace".into(),
@@ -203,7 +236,7 @@ fn web_fonts_installed_after_the_read_are_built() {
         };
         rustkit_layout::webfonts::install("forced-reuse-test", &[face]);
     });
-    assert_eq!(fonts, 0);
+    assert_eq!(fonts, (0, "miss:fonts"));
 }
 
 #[test]
@@ -216,6 +249,7 @@ fn an_image_that_arrives_after_the_read_is_built() {
         0xeb, 0x47, 0xba, 0x92, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
     ];
     let (mut engine, view) = engine_with(PAGE);
+    assert_eq!(held(&mut engine, view, |_| {}), HIT);
     let images = held(&mut engine, view, |engine| {
         let url = Url::parse("http://forced-reuse.invalid/dot.png").unwrap();
         engine
@@ -224,40 +258,57 @@ fn an_image_that_arrives_after_the_read_is_built() {
             .insert_fetched(&url, Some("image/png"), PNG)
             .expect("a 1x1 png decodes");
     });
-    assert_eq!(images, 0);
+    assert_eq!(images, (0, "miss:images"));
 }
 
 #[test]
 fn a_transition_the_forced_build_started_is_built() {
     let (mut engine, view) = engine_with(PAGE);
     engine.execute_script(view, "document.getElementById('t').className = 'tr';").unwrap();
+    assert_eq!(task(&mut engine, view, ""), HIT, "a transition rule with nothing to run");
     let start = "document.getElementById('t').style.width = '60px'; window.__h = document.body.offsetHeight;";
-    let before = reuses(&engine, view);
-    engine.execute_script(view, start).unwrap();
-    assert_eq!(reuses(&engine, view) - before, 0, "a transition runs");
+    assert_eq!(run(&mut engine, view, start), (0, "miss:animations_running"));
 }
 
 #[test]
 fn a_css_animation_waiting_out_its_delay_is_built() {
-    // It starts on the clock alone, which may move between the read and the frame.
+    // It starts on the clock alone, which may move between the read and the frame. One in its
+    // delay is running for the animation state.
     let (mut engine, view) = engine_with(PAGE);
+    assert_eq!(task(&mut engine, view, ""), HIT);
     engine.execute_script(view, "document.getElementById('t').className = 'an';").unwrap();
-    assert_eq!(task(&mut engine, view, ""), 0);
+    assert_eq!(task(&mut engine, view, ""), (0, "miss:animations_running"));
 }
 
 #[test]
 fn a_script_animation_started_after_the_read_is_built() {
     let (mut engine, view) = engine_with(PAGE);
+    assert_eq!(task(&mut engine, view, ""), HIT);
     let animate = "document.getElementById('t').animate([{ opacity: 0 }, { opacity: 1 }], { duration: 1000 });";
-    assert_eq!(task(&mut engine, view, animate), 0);
+    assert_eq!(task(&mut engine, view, animate), (0, "miss:script_animation"));
 }
 
 #[test]
 fn a_hover_after_the_read_is_built() {
     let (mut engine, view) = engine_with(PAGE);
+    assert_eq!(held(&mut engine, view, |_| {}), HIT);
     // #t is the 100x10 box under the 10px sticky bar.
     let hovered = held(&mut engine, view, |engine| engine.mouse_move_at_point(view, 20.0, 15.0));
-    assert_eq!(hovered, 0);
+    assert_eq!(hovered, (0, "miss:pointer_restyle"));
+    assert_eq!(width(&mut engine, view, "t"), 54.0, "#t:hover");
+}
+
+#[test]
+fn a_hover_chain_moved_with_no_pointer_restyle_is_built() {
+    // The stamp's own `hover` field, with no pointer event to refuse the tree first.
+    let (mut engine, view) = engine_with(PAGE);
+    engine.mouse_move_at_point(view, 20.0, 15.0);
+    let over_t = lay(&engine, view).hover_chain.borrow().clone();
+    engine.mouse_move_at_point(view, 390.0, 290.0);
+    assert_eq!(width(&mut engine, view, "t"), 100.0, "#t not hovered");
+    assert_eq!(held(&mut engine, view, |_| {}), HIT);
+    let hovered = held(&mut engine, view, |engine| *lay(engine, view).hover_chain.borrow_mut() = over_t);
+    assert_eq!(hovered, (0, "miss:hover"));
     assert_eq!(width(&mut engine, view, "t"), 54.0, "#t:hover");
 }
 
@@ -266,8 +317,11 @@ fn a_focus_moved_after_the_read_is_built() {
     let (mut engine, view) = engine_with(PAGE);
     // The border box: 100px of content and the control's own padding and border.
     let unfocused = width(&mut engine, view, "f");
+    assert_eq!(task(&mut engine, view, ""), HIT);
+    // Script's focus reaches the view after the task: the task's relayout paints the tree built
+    // before it (what a build then would build), and the focus's own relayout builds.
     let relayouts = engine.relayout_stats(view).unwrap().relayouts;
-    task(&mut engine, view, "document.getElementById('f').focus();");
+    assert_eq!(task(&mut engine, view, "document.getElementById('f').focus();"), HIT);
     assert_eq!(width(&mut engine, view, "f"), unfocused - 45.0, "#f:focus, 55px of content");
     assert!(
         engine.relayout_stats(view).unwrap().relayouts >= relayouts + 2,
@@ -276,9 +330,22 @@ fn a_focus_moved_after_the_read_is_built() {
 }
 
 #[test]
+fn a_focus_state_moved_with_no_focus_relayout_is_built() {
+    // The stamp's own focus fields, with no focus relayout in between.
+    let (mut engine, view) = engine_with(PAGE);
+    assert_eq!(held(&mut engine, view, |_| {}), HIT);
+    let moved = held(&mut engine, view, |engine| {
+        let lay = lay(engine, view);
+        lay.focus_visible.set(!lay.focus_visible.get());
+    });
+    assert_eq!(moved, (0, "miss:focus"));
+}
+
+#[test]
 fn a_window_scroll_after_the_read_is_built_with_the_sticky_bar_in_place() {
     let (mut engine, view) = engine_with(PAGE);
-    assert_eq!(task(&mut engine, view, "window.scrollTo(0, 100);"), 0);
+    assert_eq!(task(&mut engine, view, ""), HIT);
+    assert_eq!(task(&mut engine, view, "window.scrollTo(0, 100);"), (0, "miss:scrolled"));
     assert_eq!(
         number(&mut engine, view, "document.getElementById('stick').getBoundingClientRect().top"),
         0.0,
@@ -289,7 +356,61 @@ fn a_window_scroll_after_the_read_is_built_with_the_sticky_bar_in_place() {
 #[test]
 fn an_element_scroll_after_the_read_is_built() {
     let (mut engine, view) = engine_with(PAGE);
-    assert_eq!(task(&mut engine, view, "document.getElementById('box').scrollTop = 30;"), 0);
+    assert_eq!(task(&mut engine, view, ""), HIT);
+    // A scroll in the task is refused by the task first (sticky boxes are placed again).
+    assert_eq!(task(&mut engine, view, "document.getElementById('box').scrollTop = 30;"), (0, "miss:scrolled"));
+}
+
+#[test]
+fn element_scroll_offsets_moved_with_no_scroll_in_the_task_are_built() {
+    // The stamp's own `element_scrolls` field.
+    let (mut engine, view) = engine_with(PAGE);
+    assert_eq!(held(&mut engine, view, |_| {}), HIT);
+    let scrolled = held(&mut engine, view, |engine| lay(engine, view).element_scrolls.borrow_mut().generation += 1);
+    assert_eq!(scrolled, (0, "miss:element_scroll"));
+}
+
+#[test]
+fn media_sizes_changed_after_the_read_are_built() {
+    // A video's size is stamped itself, whatever cause its writer's relayout has.
+    let (mut engine, view) = engine_with(PAGE);
+    assert_eq!(held(&mut engine, view, |_| {}), HIT);
+    let sized = held(&mut engine, view, |engine| {
+        lay(engine, view).media_sizes.borrow_mut().insert(1, (16, 9, "video".into()));
+    });
+    assert_eq!(sized, (0, "miss:media_sizes"));
+}
+
+#[test]
+fn container_sizes_changed_after_the_read_are_built() {
+    let (mut engine, view) = engine_with(PAGE);
+    assert_eq!(held(&mut engine, view, |_| {}), HIT);
+    let measured = held(&mut engine, view, |engine| {
+        lay(engine, view).container_sizes.borrow_mut().insert(1, (10.0, 10.0));
+    });
+    assert_eq!(measured, (0, "miss:containers"));
+}
+
+#[test]
+fn a_forced_build_stopped_unsettled_at_the_container_pass_cap_is_built_again() {
+    // Four nested containers, each sized by its own container's answer: a width on the outer one
+    // takes more passes than one build has (`LayoutCtx::lay_out_document`). The forced build
+    // stops with #c measured and #d not, and stores #c's size; a build after it goes on from
+    // there, and the one after the read must too.
+    let page = "<!doctype html><html><head><style>body { margin: 0 }\
+        .c { container-type: inline-size } #a, #b, #c, #d { width: 100px } #e { width: 10px; height: 10px }\
+        @container (min-width: 300px) { #b, #c, #d { width: 300px } #e { width: 77px } }\
+        </style></head><body><div id=a class=c><div id=b class=c><div id=c class=c><div id=d class=c>\
+        <div id=e></div></div></div></div></div></body></html>";
+    let (mut engine, view) = engine_with(page);
+    assert_eq!(width(&mut engine, view, "e"), 10.0);
+    assert_eq!(task(&mut engine, view, ""), HIT, "nothing moves a container");
+    let unsettled = lay(&engine, view).container_unsettled.get();
+    let widen = "document.getElementById('a').style.width = '400px'; window.__h = document.body.offsetHeight;";
+    assert_eq!(run(&mut engine, view, widen), (0, "miss:containers_unsettled"));
+    assert!(lay(&engine, view).container_unsettled.get() > unsettled, "the forced build hit the cap");
+    assert_eq!(width(&mut engine, view, "d"), 300.0);
+    assert_eq!(width(&mut engine, view, "e"), 77.0);
 }
 
 #[test]
@@ -318,11 +439,10 @@ fn a_write_to_a_frames_document_after_the_read_is_built() {
         std::thread::sleep(std::time::Duration::from_millis(20));
         rt.block_on(engine.pump_live(view, 20));
     }
-    assert_eq!(task(&mut engine, view, ""), 1, "the same task with the frame left alone");
+    assert_eq!(task(&mut engine, view, ""), HIT, "the same task with the frame left alone");
     let child_write = "document.getElementById('fr').contentDocument.getElementById('c').textContent = 'written';";
-    assert_eq!(task(&mut engine, view, child_write), 0);
+    assert_eq!(task(&mut engine, view, child_write), (0, "miss:dom_written"));
 }
-
 
 #[test]
 fn a_custom_element_defined_after_the_read_is_built() {
@@ -333,7 +453,8 @@ fn a_custom_element_defined_after_the_read_is_built() {
         </style></head><body><x-a id=x></x-a><p>text</p></body></html>";
     let (mut engine, view) = engine_with(page);
     assert_eq!(width(&mut engine, view, "x"), 0.0, "undefined: not displayed");
+    assert_eq!(task(&mut engine, view, ""), HIT);
     let define = "customElements.define('x-a', class extends HTMLElement {});";
-    assert_eq!(task(&mut engine, view, define), 0);
+    assert_eq!(task(&mut engine, view, define), (0, "miss:dom_written"));
     assert_eq!(width(&mut engine, view, "x"), 70.0, "defined: displayed");
 }

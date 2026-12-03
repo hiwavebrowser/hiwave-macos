@@ -26,7 +26,18 @@
 //! - the hovered, pressed and focus chains and `:focus-visible`;
 //! - control state (`:checked`, values, selections);
 //! - element scroll offsets and the script animation layer;
-//! - the `<link>` sheets by identity (an empty list is any empty list).
+//! - the container sizes `@container` queries are answered with, and the
+//!   video sizes media boxes are laid out at;
+//! - the document and the `<link>` sheets by identity (an empty sheet list
+//!   is any empty list).
+//!
+//! Document state outside the tree that the cascade reads moves the DOM
+//! write count too (`rustkit_dom::mutation_generation`): `:defined` (a
+//! custom element define, the load's settle), a sheet's `disabled`, and
+//! `CSS.registerProperty`.
+//!
+//! The tree lives from the forced read to the end of its task: the task's
+//! flush drops what its relayout did not take (`Engine::flush_script_dom_writes`).
 //!
 //! The animation clock is not in it: it moves between a read and the frame
 //! in a live turn, and a build reads it only for what animates, which
@@ -78,6 +89,9 @@ thread_local! {
     static LAST: RefCell<&'static str> = const { RefCell::new("-") };
     /// Verify: differences found on this thread (tests read it).
     static DIFFERENCES: Cell<u32> = const { Cell::new(0) };
+    /// Tests: every outcome noted, in order (`note`; the log line reads only the last).
+    #[cfg(test)]
+    static OUTCOMES: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
 }
 
 /// `RUSTKIT_FORCED_REUSE`, read once; a test's own mode first.
@@ -110,11 +124,19 @@ pub(crate) fn verifies() -> bool {
 
 pub(crate) fn note(outcome: &'static str) {
     LAST.with(|l| *l.borrow_mut() = outcome);
+    #[cfg(test)]
+    OUTCOMES.with(|o| o.borrow_mut().push(outcome));
 }
 
 /// The last relayout's outcome, taken (`-` when none was noted).
 pub(crate) fn take_last() -> &'static str {
     LAST.with(|l| std::mem::replace(&mut *l.borrow_mut(), "-"))
+}
+
+/// Tests: the outcomes since the last call.
+#[cfg(test)]
+pub(crate) fn take_outcomes() -> Vec<&'static str> {
+    OUTCOMES.with(|o| std::mem::take(&mut *o.borrow_mut()))
 }
 
 pub(crate) fn note_difference() {
@@ -131,15 +153,15 @@ pub(crate) fn differences() -> u32 {
 /// build at the first built.
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) struct Stamp {
-    document: usize,
+    document: Same<Document>,
     dom: u64,
     bounds: (u32, u32),
     url: Option<url::Url>,
     viewport: Option<(u32, u32)>,
     dpr: u32,
     focus: Option<usize>,
-    sheets: usize,
-    sheet_owners: usize,
+    sheets: SameList<rustkit_css::Stylesheet>,
+    sheet_owners: SameList<rustkit_dom::NodeId>,
     fonts: u64,
     images: u64,
     hover: Vec<usize>,
@@ -150,6 +172,12 @@ pub(crate) struct Stamp {
     controls: u64,
     element_scrolls: u64,
     animated: u64,
+    containers: u64,
+    /// The build stopped at the container query pass cap with sizes still moving: the sizes it
+    /// stored are newer than the ones it built with, so a build now would not build this tree
+    /// (`LayoutCtx::lay_out_document`, `ViewLayout::container_unsettled`).
+    containers_unsettled: bool,
+    media_sizes: Vec<(usize, u32, u32, String)>,
     animations_disabled: bool,
 }
 
@@ -157,21 +185,21 @@ impl Stamp {
     pub(crate) fn take(
         lctx: &LayoutCtx,
         lay: &ViewLayout,
-        document: &Document,
+        document: &Rc<Document>,
         building: &BuildView,
         bounds: (u32, u32),
     ) -> Stamp {
         let anims = lay.animations.borrow();
         Stamp {
-            document: document as *const Document as usize,
+            document: Same(document.clone()),
             dom: rustkit_dom::mutation_generation(),
             bounds,
             url: building.url.clone(),
             viewport: building.viewport.map(|(w, h)| (w.to_bits(), h.to_bits())),
             dpr: building.dpr.to_bits(),
             focus: building.focus.map(|n| n.raw()),
-            sheets: identity(&building.external_sheets),
-            sheet_owners: identity(&building.external_sheet_owners),
+            sheets: SameList(building.external_sheets.clone()),
+            sheet_owners: SameList(building.external_sheet_owners.clone()),
             fonts: rustkit_layout::webfonts::generation(),
             images: lctx.image_generation(),
             hover: lay.hover_chain.borrow().clone(),
@@ -182,12 +210,30 @@ impl Stamp {
             controls: controls_fingerprint(lay),
             element_scrolls: lay.element_scrolls.borrow().generation,
             animated: lay.animated.borrow().generation,
+            containers: crate::containers_fingerprint(&lay.container_sizes.borrow()),
+            containers_unsettled: false,
+            media_sizes: {
+                let mut sizes: Vec<(usize, u32, u32, String)> =
+                    lay.media_sizes.borrow().iter().map(|(n, (w, h, s))| (*n, *w, *h, s.clone())).collect();
+                sizes.sort_unstable();
+                sizes
+            },
             animations_disabled: anims.disabled,
         }
     }
 
+    /// This stamp, for a build that stopped at the container query pass cap unsettled when
+    /// `unsettled`.
+    pub(crate) fn unsettled(mut self, unsettled: bool) -> Stamp {
+        self.containers_unsettled = unsettled;
+        self
+    }
+
     /// The first field that differs from `other`, for the log line.
     pub(crate) fn first_difference(&self, other: &Stamp) -> &'static str {
+        if self.containers_unsettled {
+            return "miss:containers_unsettled";
+        }
         macro_rules! first {
             ($($field:ident => $name:literal),* $(,)?) => {
                 $(if self.$field != other.$field { return $name; })*
@@ -213,19 +259,54 @@ impl Stamp {
             controls => "miss:controls",
             element_scrolls => "miss:element_scroll",
             animated => "miss:script_animation",
+            containers => "miss:containers",
+            media_sizes => "miss:media_sizes",
             animations_disabled => "miss:animations_disabled",
         );
         "hit"
     }
 }
 
-/// A shared list by identity; every empty list is the same (a view with no `<link>` sheets makes a
-/// new empty one for each build).
-fn identity<T>(list: &Rc<Vec<T>>) -> usize {
-    if list.is_empty() {
-        0
-    } else {
-        Rc::as_ptr(list) as usize
+/// One object by identity: the same `Rc`, held so the address cannot be reused by another.
+pub(crate) struct Same<T>(Rc<T>);
+
+impl<T> Clone for Same<T> {
+    fn clone(&self) -> Self {
+        Same(self.0.clone())
+    }
+}
+
+impl<T> PartialEq for Same<T> {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl<T> std::fmt::Debug for Same<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Same({:p})", Rc::as_ptr(&self.0))
+    }
+}
+
+/// A shared list by identity, held as `Same` is; every empty list is the same (a view with no
+/// `<link>` sheets makes a new empty one for each build).
+pub(crate) struct SameList<T>(Rc<Vec<T>>);
+
+impl<T> Clone for SameList<T> {
+    fn clone(&self) -> Self {
+        SameList(self.0.clone())
+    }
+}
+
+impl<T> PartialEq for SameList<T> {
+    fn eq(&self, other: &Self) -> bool {
+        (self.0.is_empty() && other.0.is_empty()) || Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl<T> std::fmt::Debug for SameList<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "SameList({} at {:p})", self.0.len(), Rc::as_ptr(&self.0))
     }
 }
 
