@@ -472,23 +472,13 @@ impl JsObject {
             context.vm.frames[frame_index + 1].set_exit_early(true);
         }
 
-        context.vm.host_call_depth += 1;
-        // HIWAVE PATCH (host stack): name this re-entry before the nested run.
-        let host_frame = crate::vm::host_stack::enter(context, self);
-        // HIWAVE PATCH (host stack): the engine catches panics around its binding calls, above
-        // this one. A panic in the nested run must not strand the re-entry count or the recorder's
-        // entry, a strong handle that would keep the function and its realm alive.
-        let run = std::panic::AssertUnwindSafe(|| context.run().consume());
-        let result = match std::panic::catch_unwind(run) {
-            Ok(result) => result,
-            Err(panic) => {
-                crate::vm::host_stack::leave(context, host_frame);
-                context.vm.host_call_depth = context.vm.host_call_depth.saturating_sub(1);
-                std::panic::resume_unwind(panic)
-            }
+        // HIWAVE PATCH (host stack): count and name this re-entry for the nested run. The guard
+        // undoes both when it drops, on return or while a panic unwinds (the engine catches
+        // panics around its binding calls, above this one).
+        let result = {
+            let mut host = crate::vm::host_stack::HostFrame::enter(context, self);
+            host.run().consume()
         };
-        crate::vm::host_stack::leave(context, host_frame);
-        context.vm.host_call_depth = context.vm.host_call_depth.saturating_sub(1);
 
         context.vm.pop_frame().js_expect("frame must exist")?;
 
@@ -554,23 +544,13 @@ impl JsObject {
             context.vm.frames[frame_index + 1].set_exit_early(true);
         }
 
-        context.vm.host_call_depth += 1;
-        // HIWAVE PATCH (host stack): name this re-entry before the nested run.
-        let host_frame = crate::vm::host_stack::enter(context, self);
-        // HIWAVE PATCH (host stack): the engine catches panics around its binding calls, above
-        // this one. A panic in the nested run must not strand the re-entry count or the recorder's
-        // entry, a strong handle that would keep the function and its realm alive.
-        let run = std::panic::AssertUnwindSafe(|| context.run().consume());
-        let result = match std::panic::catch_unwind(run) {
-            Ok(result) => result,
-            Err(panic) => {
-                crate::vm::host_stack::leave(context, host_frame);
-                context.vm.host_call_depth = context.vm.host_call_depth.saturating_sub(1);
-                std::panic::resume_unwind(panic)
-            }
+        // HIWAVE PATCH (host stack): count and name this re-entry for the nested run. The guard
+        // undoes both when it drops, on return or while a panic unwinds (the engine catches
+        // panics around its binding calls, above this one).
+        let result = {
+            let mut host = crate::vm::host_stack::HostFrame::enter(context, self);
+            host.run().consume()
         };
-        crate::vm::host_stack::leave(context, host_frame);
-        context.vm.host_call_depth = context.vm.host_call_depth.saturating_sub(1);
 
         context.vm.pop_frame().js_expect("frame must exist")?;
 
