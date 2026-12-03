@@ -127,6 +127,30 @@ fn get_by_name<const LENGTH: bool>(
     }
     drop(object_borrowed);
 
+    // HIWAVE PATCH (ic-proto-chain): a read cached two or more prototype levels up, while its
+    // guard holds from this receiver to the holder (see `DeepEntry`).
+    if ic.hit_is_get(object)
+        && let Some((holder, slot)) = ic.deep_hit(object)
+    {
+        let cached = holder
+            .borrow()
+            .properties()
+            .storage
+            .get(slot.index as usize)
+            .cloned();
+        if let Some(mut result) = cached {
+            if slot.attributes.has_get() && result.is_object() {
+                result = result.as_object().expect("should contain getter").call(
+                    receiver,
+                    &[],
+                    context,
+                )?;
+            }
+            context.vm.set_register(dst.into(), result);
+            return Ok(());
+        }
+    }
+
     let key: PropertyKey = ic.name.clone().into();
 
     let context = &mut InternalMethodPropertyContext::new(context);
@@ -148,6 +172,13 @@ fn get_by_name<const LENGTH: bool>(
         let object_borrowed = object.borrow();
         let shape = object_borrowed.shape();
         ic.set(shape, slot);
+    } else if let Some(steps) = context.deep_steps() {
+        // HIWAVE PATCH (ic-proto-chain): found two or more prototype levels up, and nothing but
+        // the depth kept it from the ordinary caches.
+        let ic = &context.vm.frame().code_block.ic[usize::from(index)];
+        if ic.hit_is_get(object) {
+            ic.record_deep(object, steps, slot);
+        }
     }
 
     context.vm.set_register(dst.into(), result);
