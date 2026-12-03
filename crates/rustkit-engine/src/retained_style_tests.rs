@@ -558,6 +558,23 @@ fn a_written_block_emptied_and_filled_matches_a_full_build() {
     );
 }
 
+/// #1611 R1 item 2: an inline split around a block (CSS 2.1 §9.2.1.1) is several boxes in the kept
+/// tree: its pieces and the hoisted block beside them. A dropdown toggled closed builds its inline
+/// whole, and a splice that put the fresh box over the first piece left the old hoisted items
+/// painted. Toggled both ways each frame, every arm matches a full build.
+#[test]
+fn an_inline_split_around_a_block_and_unsplit_matches_a_full_build() {
+    assert_same_as_a_full_build(
+        "dropdown opened and closed",
+        &page(
+            ".menu .items{display:none}.menu.open .items{display:block;height:20px}",
+            "<div id=u><span id=m class='menu open'>Menu<div class=items>items</div></span><div id=b>b</div></div>",
+            "document.getElementById('m').className = n % 2 ? 'menu' : 'menu open';",
+        ),
+        None,
+    );
+}
+
 /// BOXES-DIFF item 1 (the board's element-number-only differences): a full build numbers a box a
 /// parent then drops, here a `display: contents` wrapper, so its later elements' numbers have a gap a
 /// splice cannot know of. With the box tree kept, a full build numbers in tree order as a splice
