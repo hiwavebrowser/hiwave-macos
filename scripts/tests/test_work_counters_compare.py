@@ -98,6 +98,38 @@ class CompareTests(unittest.TestCase):
     def test_base_against_itself_flags_nothing(self):
         self.assertEqual(self.compare.compare(self.base, copy.deepcopy(self.base))["flags"], [])
 
+    def test_peak_rss_missing_on_one_side_is_flagged(self):
+        cand = copy.deepcopy(self.base)
+        del cand["inputs"]["frame-churn"]["peak_rss_bytes"]
+        flags = self.compare.compare(self.base, cand)["flags"]
+        self.assertIn(("frame-churn", "peak_rss_bytes", "missing"),
+                      {(f["input"], f["counter"], f["kind"]) for f in flags})
+
+    def test_a_counter_null_on_one_side_is_flagged_and_null_on_both_is_not(self):
+        cand = copy.deepcopy(self.base)
+        cand["inputs"]["frame-churn"]["counters"]["gc_final_live_bytes"] = None
+        flags = self.compare.compare(self.base, cand)["flags"]
+        self.assertEqual({(f["input"], f["counter"], f["kind"]) for f in flags},
+                         {("frame-churn", "gc_final_live_bytes", "missing")})
+        base = copy.deepcopy(cand)
+        self.assertEqual(self.compare.compare(base, cand)["flags"], [])
+
+    def test_an_os_change_on_the_same_machine_is_a_warning(self):
+        cand = copy.deepcopy(self.base)
+        cand["host"]["os"] = "26.0.0"
+        report = self.compare.compare(self.base, cand)
+        self.assertTrue(any("os" in w for w in report["warnings"]), report["warnings"])
+        self.assertEqual(self.compare.compare(self.base, self.base)["warnings"], [])
+        p = run_cli(str(FIXTURES / "base.json"), write(cand))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("warning", p.stdout)
+
+    def test_strict_exits_1_on_a_regression_and_0_without_flags(self):
+        p = run_cli("--strict", str(FIXTURES / "base.json"), str(FIXTURES / "cand.json"))
+        self.assertEqual(p.returncode, 1, p.stderr)
+        p = run_cli("--strict", str(FIXTURES / "base.json"), str(FIXTURES / "base.json"))
+        self.assertEqual(p.returncode, 0, p.stderr)
+
     def test_the_cli_reports_and_exits_0_with_flags(self):
         p = run_cli(str(FIXTURES / "base.json"), str(FIXTURES / "cand.json"))
         self.assertEqual(p.returncode, 0, p.stderr)
@@ -121,6 +153,34 @@ class CompareTests(unittest.TestCase):
 
 
 RUN_SET = ROOT / "tools" / "work_counters" / "run_set.py"
+HOST = ROOT / "tools" / "work_counters" / "host.py"
+
+
+class HostTests(unittest.TestCase):
+    """host.py never writes: with no salt it records no hw_id and makes none."""
+
+    def test_without_a_salt_no_hw_id_is_recorded_and_none_is_made(self):
+        spec = importlib.util.spec_from_file_location("work_counters_host", HOST)
+        host = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(host)
+        with tempfile.TemporaryDirectory() as home:
+            host.SALT_FILE = pathlib.Path(home) / ".config" / "hiwave" / "hwid-salt"
+            # A stand-in for #1623's tools/stress/run.py, whose host_info() makes the salt when
+            # it is missing: host.py must not call it.
+            fake = pathlib.Path(home) / "fake_stress_run.py"
+            fake.write_text(
+                "import pathlib\n"
+                "SALT = pathlib.Path(%r)\n"
+                "def host_info():\n"
+                "    SALT.parent.mkdir(parents=True, exist_ok=True)\n"
+                "    SALT.write_text('0' * 64)\n"
+                "    return {'hw_id': 'made-a-salt'}\n" % str(host.SALT_FILE))
+            host.STRESS_RUN = fake
+            info = host.host_info()
+            self.assertIsNone(info["hw_id"])
+            self.assertIn("no-salt", info.get("hw_id_problem", ""))
+            self.assertFalse(host.SALT_FILE.exists())
+            self.assertEqual(sorted(p.name for p in pathlib.Path(home).iterdir()), ["fake_stress_run.py"])
 
 
 class PeakRssTests(unittest.TestCase):
