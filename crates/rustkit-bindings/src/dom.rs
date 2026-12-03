@@ -304,6 +304,9 @@ pub(crate) const FORCED_LAYOUTS_PER_TASK: u64 = 256;
 #[derive(Default)]
 pub(crate) struct DomHost {
     document: Option<Rc<Document>>,
+    /// DOM-NODE-TABLE: detached roots with wrappers that something in Rust still held at the last
+    /// sweep (their wrappers stay strong); looked at again at every sweep.
+    held_roots: RefCell<Vec<std::rc::Weak<Node>>>,
     generation: u32,
     /// The injected selector matcher (`DomBindings::set_selector_matcher`).
     pub(crate) matcher: Option<SelectorMatchFn>,
@@ -807,6 +810,16 @@ impl DomHost {
         std::mem::take(&mut self.inserted_scripts)
     }
 
+    /// DOM-NODE-TABLE: no detached root is waiting on Rust's hold.
+    pub(crate) fn held_roots_empty(&self) -> bool {
+        self.held_roots.borrow().is_empty()
+    }
+
+    /// DOM-NODE-TABLE: whether the bound document made nodes since the last sweep.
+    pub(crate) fn nursery_pending(&self) -> bool {
+        self.document.as_ref().is_some_and(|d| d.nursery_pending())
+    }
+
     fn document_for(&self, generation: &JsValue) -> Option<&Rc<Document>> {
         match generation {
             JsValue::Number(n) if *n == self.generation as f64 => self.document.as_ref(),
@@ -868,14 +881,63 @@ impl DomHost {
     }
 }
 
-/// The elements under `scope` in document order, `scope` excluded.
-fn descendant_elements(scope: &Rc<Node>, out: &mut Vec<Rc<Node>>) {
-    for child in scope.children() {
-        if child.is_element() {
+/// The elements under `node` a query asks the matcher about, in document
+/// order, into `out`: all of them while `inside`, else only those under an
+/// element whose id is `anchor`. With `first`, stops at the first match and
+/// answers true.
+fn query_walk(
+    node: &Rc<Node>,
+    anchor: Option<&str>,
+    inside: bool,
+    first: bool,
+    test: &dyn Fn(&Rc<Node>) -> bool,
+    out: &mut Vec<Rc<Node>>,
+) -> bool {
+    for child in node.children() {
+        let element = child.is_element();
+        if element && inside && test(&child) {
             out.push(child.clone());
+            if first {
+                return true;
+            }
         }
-        descendant_elements(&child, out);
+        let child_inside = inside || (element && anchor.is_some_and(|id| has_id_like(&child, id)));
+        if query_walk(&child, anchor, child_inside, first, test, out) {
+            return true;
+        }
     }
+    false
+}
+
+/// The id a selector is anchored to: `#id` then a descendant or child
+/// combinator (`#a p`, `#a > p .b`), so every match is under an element
+/// with that id. None for anything else: a list, a sibling combinator after
+/// the id, a compound with more than the id (`#a.b p`), an escape in it.
+fn query_id_anchor(selector: &str) -> Option<&str> {
+    let s = selector.trim();
+    if s.contains(',') {
+        return None;
+    }
+    let rest = s.strip_prefix('#')?;
+    let end = rest
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+        .unwrap_or(rest.len());
+    let (id, after) = rest.split_at(end);
+    if id.is_empty() || id.starts_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    let combinator = after.trim_start();
+    if combinator.is_empty() || after.len() == combinator.len() && !combinator.starts_with('>') {
+        return None;
+    }
+    (!combinator.starts_with(['+', '~', '|'])).then_some(id)
+}
+
+/// Does `node`'s id equal `id`, ignoring ASCII case? A superset of what
+/// matches (quirks-mode documents compare ids that way): the matcher still
+/// decides each element.
+fn has_id_like(node: &Rc<Node>, id: &str) -> bool {
+    node.get_attribute("id").is_some_and(|v| v.eq_ignore_ascii_case(id))
 }
 
 /// Is `node` in `document`'s tree? Removed nodes stay in the Document's
@@ -1200,6 +1262,13 @@ fn write(host: &DomHost, args: &[JsValue]) -> Result<(JsValue, DomDirty), &'stat
         };
         // A detached node is in no tree, so nothing needs a restyle yet.
         let node = document.create_node(node_type);
+        if let Some(owner_id) = number_arg(args, 3).filter(|n| *n >= 0.0) {
+            if let Some(owner) = document.get_node(NodeId::new(owner_id as usize)) {
+                if matches!(owner.node_type, NodeType::Document) {
+                    node.set_owner(owner.owner_document_id());
+                }
+            }
+        }
         adopt_template_contents(document, &node, &mut host.templates.borrow_mut());
         return Ok((node_id(Some(node)), DomDirty::Clean));
     }
@@ -1737,9 +1806,10 @@ fn dom_write(
     l: &RefCell<MutationLog>,
     args: &[JsValue],
 ) -> JsValue {
-    let record = write_record(&h.borrow(), args);
-    let (reach, cause) = write_reach(&h.borrow(), args, d);
-    match write(&h.borrow(), args) {
+    let host = h.borrow();
+    let record = write_record(&host, args);
+    let (reach, cause) = write_reach(&host, args, d);
+    match write(&host, args) {
         Ok((result, bucket)) => {
             let logged = match record.filter(|_| bucket != DomDirty::Clean) {
                 Some(record) => {
@@ -1748,8 +1818,8 @@ fn dom_write(
                 }
                 None => crate::Logged::No,
             };
-            trace_dirty(&h.borrow(), args, bucket);
-            note_mutation(m, bucket, write_kind(args), || node_label(&h.borrow(), args, 2));
+            trace_dirty(&host, args, bucket);
+            note_mutation(m, bucket, write_kind(args), || node_label(&host, args, 2));
             reach.mark(d, bucket, cause, logged);
             result
         }
@@ -1882,6 +1952,18 @@ fn clone_node(
         templates.insert(copy.id.raw(), content);
     }
     copy
+}
+
+/// DOM-NODE-TABLE: what a wrapper's native handle owns: a pin on its node in the document (by
+/// id, so it follows `replace_node_data`'s swap), released when the wrapper is collected.
+struct NodeHandle(std::rc::Weak<Document>, rustkit_dom::NodeId);
+
+impl Drop for NodeHandle {
+    fn drop(&mut self) {
+        if let Some(document) = self.0.upgrade() {
+            document.unpin(self.1);
+        }
+    }
 }
 
 fn node_id(node: Option<Rc<Node>>) -> JsValue {
@@ -2222,6 +2304,126 @@ pub(crate) fn install(
         }),
     )?;
 
+    // DOM-NODE-TABLE. `__rustkit_dom_handle(gen, id)`: the native handle a wrapper keeps, which
+    // holds its node alive while the wrapper lives (the node table holds nodes weakly).
+    let h = host.clone();
+    runtime.register_handle_function(
+        "__rustkit_dom_handle",
+        2,
+        Box::new(move |args| {
+            let host = h.borrow();
+            let node = host.node(args)?;
+            let document = host.document.as_ref()?;
+            if !document.pin(node.id) {
+                return None;
+            }
+            node.set_wrapped();
+            Some(Box::new(NodeHandle(Rc::downgrade(document), node.id)))
+        }),
+    )?;
+    // `__rustkit_dom_sweep(gen, cache, tokens, slot, existing)`: moves the wrappers of each
+    // detached tree of this document that only script holds into the tree's token (see
+    // `JsRuntime::register_group_function`; the token's handle pins the root). Answers the new
+    // tokens as `[root, token, ...]`. A root something in Rust holds (template content, an
+    // engine reference) is kept for the next sweep.
+    let h = host.clone();
+    runtime.register_group_function(
+        "__rustkit_dom_sweep",
+        5,
+        Box::new(move |args| {
+            let host = h.borrow();
+            let Some(document) = args.first().and_then(|g| host.document_for(g)) else {
+                return Vec::new();
+            };
+            // The turn's new nodes have their wrappers (or tree) by now; the nursery lets go of
+            // them, and the ones still without a parent are detached roots.
+            let made = document.take_nursery();
+            let mut candidates = rustkit_dom::take_detached();
+            let mut seen: std::collections::HashSet<*const Node> =
+                candidates.iter().map(|(n, _)| Rc::as_ptr(n)).collect();
+            for node in &made {
+                // A node whose data was replaced since it was made is no longer the one its id
+                // names (`replace_node_data` put the new `Rc` in the nursery too): let it go.
+                let current = document.get_node(node.id).is_some_and(|n| Rc::ptr_eq(&n, node));
+                if current && node.parent().is_none() && seen.insert(Rc::as_ptr(node)) {
+                    candidates.push((node.clone(), 0));
+                }
+            }
+            drop(made);
+            for root in host.held_roots.borrow_mut().drain(..).filter_map(|w| w.upgrade()) {
+                if seen.insert(Rc::as_ptr(&root)) {
+                    candidates.push((root, 0));
+                }
+            }
+            let (mut out, mut foreign, mut held) = (Vec::new(), Vec::new(), Vec::new());
+            for (root, passes) in candidates {
+                let ours = document.get_node(root.id).is_some_and(|n| Rc::ptr_eq(&n, &root));
+                if !ours {
+                    foreign.push((root, passes));
+                    continue;
+                }
+                if root.parent().is_some()
+                    || root.shadow_host().is_some()
+                    || matches!(root.node_type, NodeType::Document)
+                {
+                    continue;
+                }
+                let ids = root.wrapped_ids();
+                if ids.is_empty() {
+                    continue;
+                }
+                // Held from Rust, or holding a node with pending activity (an image whose load
+                // is out, or whose `src` write the engine has not taken yet): strong, and looked
+                // at again at the next sweep.
+                let loading = || {
+                    let writes = host.image_writes.borrow();
+                    document.tree_holds_any(&root, writes.iter().map(|&raw| NodeId::new(raw)))
+                };
+                if document.held_from_rust(&root) > 0 || document.tree_has_busy(&root) || loading() {
+                    held.push(Rc::downgrade(&root));
+                    continue;
+                }
+                // The token's handle pins the root, whose tree holds the rest.
+                if !document.pin(root.id) {
+                    continue;
+                }
+                out.push(rustkit_js::HandleGroup {
+                    key: root.id.raw() as u32,
+                    members: ids.iter().map(|i| i.raw() as u32).collect(),
+                    payload: Box::new(NodeHandle(Rc::downgrade(document), root.id)),
+                });
+            }
+            // Another document's roots wait for its own sweep.
+            for (root, passes) in &foreign {
+                rustkit_dom::pass_detached(root, *passes);
+            }
+            host.held_roots.borrow_mut().extend(held);
+            out
+        }),
+    )?;
+    // `__rustkit_dom_tree_root(gen, id)`: the root of the detached tree the node is in, or -1.
+    let h = host.clone();
+    runtime.register_host_function(
+        "__rustkit_dom_tree_root",
+        2,
+        Box::new(move |args| {
+            let node = h.borrow().node(args);
+            JsValue::Number(node.and_then(|n| n.detached_root()).map_or(-1.0, |r| r.id.raw() as f64))
+        }),
+    )?;
+    // `__rustkit_dom_note_detached(gen, id)`: look at this detached root again at the next sweep.
+    let h = host.clone();
+    runtime.register_host_function(
+        "__rustkit_dom_note_detached",
+        2,
+        Box::new(move |args| {
+            if let Some(node) = h.borrow().node(args) {
+                rustkit_dom::note_detached(&node);
+            }
+            JsValue::Undefined
+        }),
+    )?;
+
     let h = host.clone();
     runtime.register_host_function(
         "__rustkit_dom_root",
@@ -2282,7 +2484,8 @@ pub(crate) fn install(
                 return JsValue::Null;
             };
             let arg = string_arg(args, 3).unwrap_or("");
-            if let (Some("selector"), Some(matcher)) = (string_arg(args, 2), host.matcher.as_ref())
+            if let (Some(kind @ ("selector" | "selector1")), Some(matcher)) =
+                (string_arg(args, 2), host.matcher.as_ref())
             {
                 // The scope itself decides validity, so an invalid selector
                 // throws even where nothing could match. Matching reads each
@@ -2291,9 +2494,18 @@ pub(crate) fn install(
                 if matcher(&scope, arg, &host.checked).is_none() {
                     return JsValue::Boolean(false);
                 }
-                let mut all = Vec::new();
-                descendant_elements(&scope, &mut all);
-                return id_list(all.into_iter().filter(|n| matcher(n, arg, &host.checked) == Some(true)));
+                // QUERY-SCOPE: `selector1` (querySelector) stops at the first
+                // match, and a selector led by `#id` and a descendant or
+                // child combinator is asked only about elements under an
+                // element with that id (one above the scope covers it all).
+                let anchor = query_id_anchor(arg);
+                let inside = anchor.is_some_and(|id| {
+                    std::iter::successors(Some(scope.clone()), |n| n.parent()).any(|n| has_id_like(&n, id))
+                });
+                let mut found = Vec::new();
+                let test = |n: &Rc<Node>| matcher(n, arg, &host.checked) == Some(true);
+                query_walk(&scope, anchor, anchor.is_none() || inside, kind == "selector1", &test, &mut found);
+                return id_list(found.into_iter());
             }
             // HTML §7.2.2.3 named access on the Window object: the elements
             // whose id is `arg`, or whose name is `arg` on an embed, form,
@@ -2326,7 +2538,7 @@ pub(crate) fn install(
                 }
                 Some("tag") => document.get_elements_by_tag_name(arg),
                 Some("class") => document.get_elements_by_class_name(arg),
-                Some("selector") => QuerySelector::select(document, arg),
+                Some("selector" | "selector1") => QuerySelector::select(document, arg),
                 _ => return JsValue::Null,
             };
             if scope.id == document.root().id {
@@ -2404,6 +2616,21 @@ pub(crate) fn install(
             }
             let host = h.borrow();
             match (host.node(args), field) {
+                // DOM-NODE-TABLE: the bindings make a wrapper for this node. Its type, plus 256
+                // when the node is not in the bound document's tree (detached, or another
+                // document's): only such a wrapper needs a handle of its own.
+                (Some(node), Some("wrap")) => {
+                    node.set_wrapped();
+                    let mut top = node.clone();
+                    while let Some(up) = top.parent().or_else(|| top.shadow_host()) {
+                        top = up;
+                    }
+                    let in_page = host.document.as_ref().is_some_and(|d| Rc::ptr_eq(d.root(), &top));
+                    let JsValue::Number(t) = node_info(&node, "type", &host.templates.borrow(), None) else {
+                        return JsValue::Null;
+                    };
+                    JsValue::Number(if in_page { t } else { t + 256.0 })
+                }
                 (Some(_), Some("stale")) => {
                     JsValue::String(if d.written_since_layout() { "1".into() } else { String::new() })
                 }
@@ -2789,25 +3016,26 @@ pub(crate) fn install(
         "__rustkit_dom_mutate",
         5,
         Box::new(move |args| {
-            let records = mutate_records(&h.borrow(), args);
-            let (reach, cause) = mutate_reach(&h.borrow(), args, &d);
-            match mutate(&h.borrow(), args) {
-            Ok(()) => {
-                let logged = if records.is_empty() { crate::Logged::No } else { crate::Logged::Yes };
-                let mut log = l.borrow_mut();
-                for record in records {
-                    log.push(record);
+            let host = h.borrow();
+            let records = mutate_records(&host, args);
+            let (reach, cause) = mutate_reach(&host, args, &d);
+            match mutate(&host, args) {
+                Ok(()) => {
+                    let logged = if records.is_empty() { crate::Logged::No } else { crate::Logged::Yes };
+                    let mut log = l.borrow_mut();
+                    for record in records {
+                        log.push(record);
+                    }
+                    drop(log);
+                    trace_dirty(&host, args, DomDirty::Style);
+                    note_mutation(&m, DomDirty::Style, MutationKind::ChildList, || {
+                        node_label(&host, args, 2)
+                    });
+                    // Pin §3.3: a structure insert/remove/move restyles.
+                    reach.mark(&d, DomDirty::Style, cause, logged);
+                    JsValue::Null
                 }
-                drop(log);
-                trace_dirty(&h.borrow(), args, DomDirty::Style);
-                note_mutation(&m, DomDirty::Style, MutationKind::ChildList, || {
-                    node_label(&h.borrow(), args, 2)
-                });
-                // Pin §3.3: a structure insert/remove/move restyles.
-                reach.mark(&d, DomDirty::Style, cause, logged);
-                JsValue::Null
-            }
-            Err(name) => JsValue::String(name.to_string()),
+                Err(name) => JsValue::String(name.to_string()),
             }
         }),
     )?;
@@ -3137,12 +3365,15 @@ const WRAPPERS_JS: &str = r#"
         scrollElement: __rustkit_dom_scroll_element,
         animate: __rustkit_dom_animate, cssAnimations: __rustkit_dom_css_animations,
         cssControl: __rustkit_dom_css_control, animated: __rustkit_dom_animated,
-        styleRead: __rustkit_style_read, styleWrite: __rustkit_style_write
+        styleRead: __rustkit_style_read, styleWrite: __rustkit_style_write,
+        handle: __rustkit_dom_handle, sweep: __rustkit_dom_sweep,
+        treeRoot: __rustkit_dom_tree_root, noteDetached: __rustkit_dom_note_detached
     };
     delete g.__rustkit_style_read;
     delete g.__rustkit_style_write;
     ['root', 'by_id', 'collect', 'info', 'attr', 'mutate', 'write', 'matches', 'value', 'resolve', 'checked', 'submit', 'navigate',
-        'inserted_script', 'hit', 'svg_hit', 'note_wheel', 'wheel_attribute', 'range_text_rects', 'set_adopted', 'set_sheet_disabled', 'register_property', 'scroll_element', 'animate', 'css_animations', 'css_control', 'animated'].forEach(function (n) {
+        'inserted_script', 'hit', 'svg_hit', 'note_wheel', 'wheel_attribute', 'range_text_rects', 'set_adopted', 'set_sheet_disabled', 'register_property', 'scroll_element', 'animate', 'css_animations', 'css_control', 'animated',
+        'handle', 'sweep', 'tree_root', 'note_detached'].forEach(function (n) {
         delete g['__rustkit_dom_' + n];
     });
     // The DOM's dirty flag (a native registered as a global), for
@@ -3392,7 +3623,7 @@ const WRAPPERS_JS: &str = r#"
     var SLOT = Symbol('rustkit.node');
     // The record behind a wrapper: engine-owned, so it inherits nothing (a page's Object.prototype
     // cannot answer for a field it does not have). Fields: id, gen, and the children caches.
-    function slotRecord(id) { var r = objCreate(null); r.id = id; r.gen = gen; return r; }
+    function slotRecord(id, t) { var r = objCreate(null); r.id = id; r.gen = gen; r.tok = null; r.t = t; return r; }
     // Hooks web_shadow.js fills in so that events and tree queries can cross
     // a shadow boundary: `shadowParent(root, event)` is the host a composed
     // event goes on to from a shadow root, `retarget(target, against)` the
@@ -3408,6 +3639,7 @@ const WRAPPERS_JS: &str = r#"
     var HOOKS = objCreate(null);
     HOOKS.shadowParent = HOOKS.retarget = HOOKS.hostOf = HOOKS.mutation = HOOKS.scripts = undefined;
     HOOKS.windowNamed = HOOKS.hasListener = HOOKS.loadSnapshot = HOOKS.loadReplay = HOOKS.nodeId = HOOKS.byTag = HOOKS.frames = HOOKS.attrs = HOOKS.watched = undefined;
+    HOOKS.promote = undefined;
     // On the host object, for the embedder's other scripts.
     __rk.domHooks = HOOKS;
     var gen = 0;
@@ -3417,7 +3649,69 @@ const WRAPPERS_JS: &str = r#"
         var s = el != null ? el[SLOT] : undefined;
         return s && s.gen === gen ? s.id : -1;
     };
-    var cache = new Map();
+    // The wrappers by node id. An object with index keys, not a Map: Boa reads, writes and
+    // deletes an index property without a call, where each `Map` method is a native call.
+    var cache = objCreate(null);
+    // DOM-NODE-TABLE. A wrapper keeps its node: it is itself a native handle (`N.handle` with its
+    // prototype). `cache` holds the wrappers of nodes in the document (and of detached trees not
+    // yet swept, or held from Rust) strongly. A detached tree only script holds has its wrappers
+    // in a token instead: the token holds a handle on the tree's root and every wrapper of the
+    // tree, each wrapper holds the token (`rec.tok`), and `TOKENS` holds the token weakly, by
+    // root id. The tree then lives while script can reach any of its wrappers, and goes as one
+    // when it cannot (Chrome's lifetime for a detached tree). The sweep's move is native
+    // (`N.sweep`); a wrapper in a token is found through its tree's root (`tokenOf`).
+    var TOKENS = objCreate(null), tokCount = 0;
+    var WeakRefCtor = g.WeakRef, wrDeref = uncurry(g.WeakRef.prototype.deref);
+    // The live token of the detached tree rooted at `root`, or null (a dead one's entry goes).
+    function tokenAt(root) {
+        var r = TOKENS[root];
+        if (!r) return null;
+        var t = wrDeref(r);
+        if (!t) { delete TOKENS[root]; tokCount--; }
+        return t || null;
+    }
+    // The wrapper of node `id` in token `t`, or null. The index is built on the first lookup:
+    // most swept trees are never looked into again.
+    function tokenFind(t, id) {
+        if (!t.byId) {
+            t.byId = objCreate(null);
+            for (var i = 0; i < t.n; i++) {
+                var r = t.ws[i][SLOT];
+                if (r.tok === t) t.byId[r.id] = t.ws[i];
+            }
+        }
+        return t.byId[id] || null;
+    }
+    // The live token of the detached tree node `id` is in, or null. Asks for the tree's root only
+    // while some token may live.
+    function tokenOf(id) {
+        if (!tokCount) return null;
+        var root = N.treeRoot(gen, id);
+        return root >= 0 ? tokenAt(root) : null;
+    }
+    // Put a token's wrappers back in `cache` and look at its tree again at the next sweep: done
+    // before any tree write that involves a node of the tree, so a tree that goes back in the
+    // document (or is changed) is never held weakly while it is in it.
+    function promote(o) {
+        var rec = o != null ? o[SLOT] : undefined, t = rec && rec.gen === gen && rec.tok;
+        if (!t) return;
+        for (var i = 0; i < t.n; i++) {
+            var r = t.ws[i][SLOT];
+            if (r.tok === t) { r.tok = null; cache[r.id] = t.ws[i]; }
+        }
+        if (tokenAt(t.root) === t) { delete TOKENS[t.root]; tokCount--; }
+        N.noteDetached(gen, t.root);
+    }
+    // For web_shadow.js: attachShadow taking over a declarative root clears its children natively.
+    HOOKS.promote = promote;
+    __rk.sweepNodes = function () {
+        var made = N.sweep(gen, cache, TOKENS, SLOT, tokenAt);
+        if (!made) return;
+        for (var i = 0; i < made.length; i += 2) {
+            if (!TOKENS[made[i]]) tokCount++;
+            TOKENS[made[i]] = new WeakRefCtor(made[i + 1]);
+        }
+    };
 
     function illegal() { throw new TypeError('Illegal constructor'); }
     function iface(name, parent) {
@@ -3618,16 +3912,44 @@ const WRAPPERS_JS: &str = r#"
     var fragmentProto = function () { return DocumentFragment.prototype; };
     function wrap(id) {
         if (typeof id !== 'number') return null;
-        var w = cache.get(id);
+        var w = cache[id];
         if (w) return w;
-        var t = N.info(gen, id, 'type');
+        // Marks the node wrapped; 256 is added for a node off the page's tree.
+        var t = N.info(gen, id, 'wrap'), off = t >= 256, tok = null;
+        if (off) {
+            t -= 256;
+            // A node of a detached tree held weakly: its wrapper, or the token a new one joins.
+            tok = tokenOf(id);
+            if (tok) {
+                w = tokenFind(tok, id);
+                if (w) return w;
+            }
+        }
         var proto = t === 1 ? elementProto(id)
                   : t === 3 ? Text.prototype : t === 9 ? Document.prototype
                   : t === 8 ? Comment.prototype : t === 11 ? fragmentProto(id)
                   : Node.prototype;
-        w = objCreate(proto);
-        defineOwn(w, SLOT, { value: slotRecord(id) });
-        cache.set(id, w);
+        // A node in the page's tree is held by the tree (and, once removed, until the sweep
+        // gives it a token). Off the tree, the wrapper is the node's handle.
+        w = (off && N.handle(gen, id, proto)) || objCreate(proto);
+        var rec = slotRecord(id, t);
+        defineOwn(w, SLOT, { value: rec });
+        if (tok) {
+            rec.tok = tok;
+            tok.ws[tok.n++] = w;
+            if (tok.byId) tok.byId[id] = w;
+        } else {
+            cache[id] = w;
+        }
+        return w;
+    }
+    // A node createElement / createTextNode / createComment / createDocumentFragment just made:
+    // its type and interface are known, so no `info(wrap)` call. It is off the page's tree with no
+    // token yet, so its wrapper is its handle, as on wrap()'s off-tree path (DOM-NODE-TABLE).
+    function wrapNew(id, t, proto) {
+        var w = N.handle(gen, id, proto) || objCreate(proto);
+        defineOwn(w, SLOT, { value: slotRecord(id, t) });
+        cache[id] = w;
         return w;
     }
     // A wrapper from an older document answers null/empty: its gen no
@@ -3759,7 +4081,11 @@ const WRAPPERS_JS: &str = r#"
     // textContent = null writes the empty string (DOM: [LegacyNullToEmptyString]).
     function text(v) { return v === null ? '' : String(v); }
     accessor(Node.prototype, 'textContent', function () { return info(this, 'text'); },
-        function (v) { setData(this, 'setText', text(v), null, 'textContent'); });
+        // DOM-NODE-TABLE: a write that replaces the node's children (this, innerHTML, innerText)
+        // changes its tree, as a tree write does: a tree held weakly goes back to strong first, so
+        // the children it detaches are swept as roots of their own (Pollux, #1561 R1). In the
+        // setters, not in setData: an attribute or style write must not pay the check.
+        function (v) { promote(this); setData(this, 'setText', text(v), null, 'textContent'); });
     getter(Node.prototype, 'parentNode', function () { return related(this, 'parent'); });
     getter(Node.prototype, 'parentElement', function () {
         var p = related(this, 'parent'); return p && p.nodeType === 1 ? p : null;
@@ -3772,7 +4098,8 @@ const WRAPPERS_JS: &str = r#"
     // A node in a DOMParser document is owned by it; every other node by
     // the global document.
     getter(Node.prototype, 'ownerDocument', function () {
-        if (info(this, 'type') === 9) return null;
+        var s = slotOf(this);
+        if (s.t === 9) return null;
         // A node of another document, in a tree or not (HTML2).
         var owner = info(this, 'owner');
         if (typeof owner === 'number' && owner > 0) {
@@ -3802,14 +4129,17 @@ const WRAPPERS_JS: &str = r#"
         // the host answer NotFoundError instead of reusing its bare id.
         function here(s) { return s.gen === gen ? s.id : -1; }
         var p = slotOf(parent), n = nodeArg(node, method);
+        // DOM-NODE-TABLE: a tree held weakly goes back to strong before it changes.
+        promote(parent); promote(node); if (child != null) promote(child);
         var c = child == null ? null : here(nodeArg(child, method));
+        var isCharData = n.t === 3 || n.t === 8;
         var m = HOOKS.mutation && HOOKS.mutation.tree(op, parent, node, child);
         var inserted = op === 'insert' && HOOKS.scripts && HOOKS.scripts.inserting(node, parent);
-        var err = N.mutate(gen, op, here(p), here(n), c, !!replacing);
+        var err = N.mutate(gen, op, p.gen === gen ? p.id : -1, n.gen === gen ? n.id : -1, c, !!replacing);
         if (err) throw new DOMException("Failed to execute '" + method + "' on 'Node'.", err);
         if (m) m();
         if (inserted) inserted();
-        if (HOOKS.frames) HOOKS.frames.tree(op, node, parent);
+        if (!isCharData && HOOKS.frames) HOOKS.frames.tree(op, node, parent);
         return node;
     }
     Node.prototype.appendChild = function (node) {
@@ -4016,15 +4346,28 @@ const WRAPPERS_JS: &str = r#"
             n = next;
         }
     };
-    ['data', 'nodeValue'].forEach(function (k) {
-        accessor(CharacterData.prototype, k, function () { return info(this, 'text'); },
-            function (v) { setData(this, 'setText', text(v), null, k); });
-    });
+    // `data` is CharacterData's and brand-checks its receiver (WebIDL: Illegal invocation); the
+    // native `setText` on an element or fragment replaces its children, so an unchecked setter
+    // reached it with no promote (Pollux, #1561 delta R1). `nodeValue` is Node's: a CharacterData
+    // node's data, null (and a write that does nothing) for the rest. Chrome for Testing
+    // 148.0.7778.216 (tools/parity_oracle/node_table_promote_log.mjs).
+    function isCharData(o) { var t = info(o, 'type'); return t === 3 || t === 8 || t === 4 || t === 7; }
+    accessor(CharacterData.prototype, 'data',
+        function () { if (!isCharData(this)) throw new TypeError('Illegal invocation'); return info(this, 'text'); },
+        function (v) {
+            if (!isCharData(this)) throw new TypeError('Illegal invocation');
+            // Every caller of setText promotes first (textContent too), so none detaches children
+            // of a tree held weakly.
+            promote(this); setData(this, 'setText', text(v), null, 'data');
+        });
+    accessor(Node.prototype, 'nodeValue',
+        function () { return isCharData(this) ? info(this, 'text') : null; },
+        function (v) { if (isCharData(this)) { promote(this); setData(this, 'setText', text(v), null, 'nodeValue'); } });
     getter(CharacterData.prototype, 'length', function () { return (info(this, 'text') || '').length; });
 
     getter(Element.prototype, 'tagName', function () { return info(this, 'name'); });
     accessor(Element.prototype, 'innerHTML', function () { return info(this, 'innerHTML'); },
-        function (v) { setData(this, 'setHTML', text(v), null, 'innerHTML'); });
+        function (v) { promote(this); setData(this, 'setHTML', text(v), null, 'innerHTML'); });
     // The outerHTML setter: the markup, parsed in the context of the
     // element's parent by a holder of the element's document, replaces the
     // element. As Chrome for Testing 148, and not as the HTML spec (which
@@ -4051,7 +4394,7 @@ const WRAPPERS_JS: &str = r#"
     });
     getter(Element.prototype, 'localName', function () { return info(this, 'local'); });
     accessor(HTMLElement.prototype, 'innerText', function () { return info(this, 'innerText'); },
-        function (v) { setData(this, 'setInnerText', text(v), null, 'innerText'); });
+        function (v) { promote(this); setData(this, 'setInnerText', text(v), null, 'innerText'); });
     // `id` and `className` read the attribute with the engine native and write it with the same
     // write `setAttribute` makes (the mutation record included), without the steps that only act
     // on another name (`on<type>` handlers, `async`, `src`): neither name is one.
@@ -4059,7 +4402,8 @@ const WRAPPERS_JS: &str = r#"
     // `name` is a literal that is already lower case, so the custom-element reaction is only asked for
     // when some definition watches it.
     function putPlain(el, name, text) {
-        var s = slotOf(el);
+        var s = el != null ? el[SLOT] : undefined;
+        if (!s) throw new TypeError('Illegal invocation');
         var m = HOOKS.mutation && HOOKS.mutation.data(el, 'setAttr', name);
         var ar = HOOKS.attrs && HOOKS.watched[name] === true && HOOKS.attrs(el, 'setAttr', name, true);
         var r = N.write(gen, 'setAttr', s.gen === gen ? s.id : -1, name, text);
@@ -4396,9 +4740,15 @@ const WRAPPERS_JS: &str = r#"
     // focus()/blur() and document.activeElement are in node_apis.js.
 
     Element.prototype.getAttribute = function (name) {
-        var s = slotOf(this); return N.attr(s.gen, s.id, String(name));
+        var s = this != null ? this[SLOT] : undefined;
+        if (!s) throw new TypeError('Illegal invocation');
+        return N.attr(s.gen, s.id, typeof name === 'string' ? name : String(name));
     };
-    Element.prototype.hasAttribute = function (name) { return this.getAttribute(name) !== null; };
+    Element.prototype.hasAttribute = function (name) {
+        var s = this != null ? this[SLOT] : undefined;
+        if (!s) throw new TypeError('Illegal invocation');
+        return N.attr(s.gen, s.id, typeof name === 'string' ? name : String(name)) !== null;
+    };
     // A write to an `<img>`'s `src` or `srcset` starts its load over
     // (E54): the marks script reads `complete` and `decode()` from are
     // updated at once, not on the next event.
@@ -4552,13 +4902,13 @@ const WRAPPERS_JS: &str = r#"
     }
     // The tokens now; `st.raw` is the class attribute's text (null: no attribute).
     function tokens(st) {
-        var s = slotOf(st.el), v = N.attr(s.gen, s.id, 'class');
+        var s = st.el[SLOT], v = N.attr(s.gen, s.id, 'class');
         if (st.ts !== null && v === st.raw) return st.ts;
         st.raw = v;
         return tlParse(st, v === null ? '' : v);
     }
     function checkToken(t, method) {
-        t = tlStr(t);
+        if (typeof t !== 'string') t = tlStr(t);
         if (t === '') throw new DOMException("Failed to execute '" + method + "' on 'DOMTokenList': The token provided must not be empty.", 'SyntaxError');
         if (tlTest(TL_SPACE, t)) throw new DOMException("Failed to execute '" + method + "' on 'DOMTokenList': The token provided contains HTML space characters.", 'InvalidCharacterError');
         return t;
@@ -4569,7 +4919,7 @@ const WRAPPERS_JS: &str = r#"
     // name: `attributeChanged` (on<type> attributes), `HOOKS.scripts.changed` (`async`, `src`)
     // and `HOOKS.frames.changed` (`src`). It keeps the custom-element reaction (`HOOKS.attrs`). Same write, same mutation record, same errors.
     function putClass(el, text) {
-        var s = slotOf(el);
+        var s = el[SLOT];
         var m = HOOKS.mutation && HOOKS.mutation.data(el, 'setAttr', 'class');
         var ar = HOOKS.attrs && HOOKS.watched.class === true && HOOKS.attrs(el, 'setAttr', 'class', true);
         var r = N.write(gen, 'setAttr', s.gen === gen ? s.id : -1, 'class', text);
@@ -5742,8 +6092,8 @@ const WRAPPERS_JS: &str = r#"
 
     // querySelector/All, getElementsBy* on both Document and Element. The
     // collections are static snapshots (pin §4: live HTMLCollection later).
-    function select(o, sel, method) {
-        var ids = collect(o, 'selector', sel);
+    function select(o, sel, method, kind) {
+        var ids = collect(o, kind || 'selector', sel);
         if (ids === false) {
             throw new DOMException("Failed to execute '" + method + "': '" + sel +
                 "' is not a valid selector.", 'SyntaxError');
@@ -5752,7 +6102,7 @@ const WRAPPERS_JS: &str = r#"
     }
     var queries = {
         querySelector: function (sel) {
-            var ids = select(this, sel, 'querySelector');
+            var ids = select(this, sel, 'querySelector', 'selector1');
             return ids ? wrap(Number(ids.split(' ')[0])) : null;
         },
         querySelectorAll: function (sel) {
@@ -5820,16 +6170,38 @@ const WRAPPERS_JS: &str = r#"
         if (s && d && s.gen === gen && d.gen === gen) N.write(gen, 'adoptTo', s.id, d.id);
     };
     Document.prototype.createElement = function (tag) {
-        tag = String(tag);
-        var el = ownedBy(create('element', tag, 'createElement'), this);
+        tag = typeof tag === 'string' ? tag : String(tag);
+        var d = this && this[SLOT];
+        var ownerId = (d && d.gen === gen && d.t === 9) ? d.id : -1;
+        var r = N.write(gen, 'create:element', tag, ownerId);
+        if (typeof r === 'string') {
+            throw new DOMException("Failed to execute 'createElement' on 'Document'.", r);
+        }
+        // The host lowercases ASCII only (`to_ascii_lowercase`); toLowerCase would also fold the
+        // Kelvin sign. createElement makes an HTML element in every document, so its interface is
+        // what elementProto gives the HTML namespace (node_apis.js answers base(id) for it).
+        var lt = /[A-Z]/.test(tag) ? tag.replace(/[A-Z]+/g, function (c) { return c.toLowerCase(); }) : tag;
+        var el = wrapNew(r, 1, elementProtos[lt] || HTMLElement.prototype);
         if (HOOKS.scripts) HOOKS.scripts.created(el);
         return el;
     };
     Document.prototype.createTextNode = function (data) {
-        return ownedBy(create('text', String(data), 'createTextNode'), this);
+        var d = this && this[SLOT];
+        var ownerId = (d && d.gen === gen && d.t === 9) ? d.id : -1;
+        var r = N.write(gen, 'create:text', typeof data === 'string' ? data : String(data), ownerId);
+        if (typeof r === 'string') {
+            throw new DOMException("Failed to execute 'createTextNode' on 'Document'.", r);
+        }
+        return wrapNew(r, 3, Text.prototype);
     };
     Document.prototype.createComment = function (data) {
-        return ownedBy(create('comment', String(data), 'createComment'), this);
+        var d = this && this[SLOT];
+        var ownerId = (d && d.gen === gen && d.t === 9) ? d.id : -1;
+        var r = N.write(gen, 'create:comment', typeof data === 'string' ? data : String(data), ownerId);
+        if (typeof r === 'string') {
+            throw new DOMException("Failed to execute 'createComment' on 'Document'.", r);
+        }
+        return wrapNew(r, 8, Comment.prototype);
     };
     // DOM §4.5 importNode: a copy for this document. Nodes here all share
     // the one Rust Document, so importing is cloning.
@@ -5842,7 +6214,13 @@ const WRAPPERS_JS: &str = r#"
         return ownedBy(node.cloneNode(!!deep), this);
     };
     Document.prototype.createDocumentFragment = function () {
-        return ownedBy(create('fragment', '', 'createDocumentFragment'), this);
+        var d = this && this[SLOT];
+        var ownerId = (d && d.gen === gen && d.t === 9) ? d.id : -1;
+        var r = N.write(gen, 'create:fragment', '', ownerId);
+        if (typeof r === 'string') {
+            throw new DOMException("Failed to execute 'createDocumentFragment' on 'Document'.", r);
+        }
+        return wrapNew(r, 11, DocumentFragment.prototype);
     };
     // DOM Range (DOM §5) and createContextualFragment (DOM Parsing). A new
     // range is collapsed at the start of its document. createContextualFragment
@@ -7904,10 +8282,12 @@ const WRAPPERS_JS: &str = r#"
 
     __rk.domReset = function (newGen) {
         gen = newGen;
-        cache = new Map();
+        cache = objCreate(null);
+        TOKENS = objCreate(null);
+        tokCount = 0;
         var root = N.root(gen, 'document');
-        Object.defineProperty(doc, SLOT, { value: slotRecord(root), configurable: true });
-        if (typeof root === 'number') cache.set(root, doc);
+        Object.defineProperty(doc, SLOT, { value: slotRecord(root, 9), configurable: true });
+        if (typeof root === 'number') cache[root] = doc;
     };
     __rk.domReset(0);
 })(globalThis);

@@ -6,9 +6,13 @@
 // one allow/deny layer). It is installed only after the bridge, so a page the
 // engine did not enable the bridge on has no XMLHttpRequest at all.
 //
-// Stated limits: asynchronous requests only (a synchronous one would have to
-// block the engine's pump, so open(..., false) throws NotSupportedError);
-// the body arrives whole, so there is one progress event; responseType
+// A synchronous request (open(..., false), SYNC-XHR) is answered by
+// __rk.net.requestSync, which blocks the page's script until the engine has
+// the outcome; no other task runs meanwhile. As in Chrome 148 on a window it
+// takes no responseType or timeout, fires no loadstart or upload events, and a
+// network error is thrown from send(). A Blob or FormData body (read
+// asynchronously here) fails it as a network error.
+// Stated limits: the body arrives whole, so there is one progress event; responseType
 // 'document' / responseXML are not supported (the response is null); no
 // cookies (the policy sends none).
 (function (g) {
@@ -178,13 +182,22 @@
             if (s.state === LOADING || s.state === DONE) {
                 throw domError("Failed to set the 'responseType' property on 'XMLHttpRequest': The response type cannot be set if the object's state is LOADING or DONE.", 'InvalidStateError');
             }
+            if (s.sync) {
+                throw domError("Failed to set the 'responseType' property on 'XMLHttpRequest': The response type cannot be changed for synchronous requests made from a document.", 'InvalidAccessError');
+            }
             s.responseType = v;
         },
         enumerable: true, configurable: true
     });
     Object.defineProperty(XMLHttpRequest.prototype, 'timeout', {
         get: function () { return st(this).timeout; },
-        set: function (v) { st(this).timeout = Math.max(0, Math.floor(Number(v)) || 0); },
+        set: function (v) {
+            var s = st(this);
+            if (s.sync) {
+                throw domError("Failed to set the 'timeout' property on 'XMLHttpRequest': Timeouts cannot be set for synchronous requests made from a document.", 'InvalidAccessError');
+            }
+            s.timeout = Math.max(0, Math.floor(Number(v)) || 0);
+        },
         enumerable: true, configurable: true
     });
     Object.defineProperty(XMLHttpRequest.prototype, 'withCredentials', {
@@ -250,15 +263,20 @@
         var abs;
         try { abs = new g.URL(String(url), g.document && g.document.baseURI ? g.document.baseURI : g.location.href).href; }
         catch (_) { throw domError("Failed to execute 'open' on 'XMLHttpRequest': Invalid URL", 'SyntaxError'); }
-        if (async !== undefined && !async) {
-            __rk.unsupported('XMLHttpRequest', 'open(async=false)');
-            throw domError("Failed to execute 'open' on 'XMLHttpRequest': synchronous requests are not supported", 'NotSupportedError');
+        // SYNC-XHR: a window's synchronous request takes no timeout and no response type.
+        var sync = async !== undefined && !async;
+        if (sync && s.timeout !== 0) {
+            throw domError("Failed to execute 'open' on 'XMLHttpRequest': Synchronous requests must not set a timeout.", 'InvalidAccessError');
+        }
+        if (sync && s.responseType !== '') {
+            throw domError("Failed to execute 'open' on 'XMLHttpRequest': Synchronous requests from a document must not set a response type.", 'InvalidAccessError');
         }
         // open() restarts: abandon anything in flight without events.
         endRequest(s);
         s.method = method; s.url = abs.split('#')[0]; s.headers = []; s.sendFlag = false;
         s.status = 0; s.statusText = ''; s.resHeaders = []; s.bytes = null; s.responseURL = ''; s.cache = undefined; s.mime = null;
         s.state = UNSENT;
+        s.sync = sync;
         setState(this, s, OPENED);
     };
 
@@ -356,6 +374,7 @@
         }
         if (s.method === 'GET' || s.method === 'HEAD') body = null;
         var blobUrl = /^blob:/i.test(s.url);
+        if (s.sync) return sendSync(x, s, body, blobUrl);
         if (blobUrl && s.method !== 'GET') {
             // A blob URL answers GET only (Fetch "scheme fetch"): anything else is a network error,
             // which Chrome 148 reports as error and loadend with no loadstart before them.
@@ -409,6 +428,57 @@
             if (s.token === token) finish(x, s, 'error', hasBody);
         });
     };
+
+    // SYNC-XHR: send() for a synchronous request. The outcome is in hand when
+    // requestSync returns; then, as in Chrome 148, the state goes straight to
+    // DONE (one readystatechange), and load and loadend follow (total 0, so
+    // not lengthComputable). A failure throws NetworkError with no event.
+    function sendSync(x, s, body, blobUrl) {
+        var encoded = encodeBody(body);
+        if (encoded && typeof encoded.then === 'function') {
+            __rk.unsupported('XMLHttpRequest', 'send(sync, Blob or FormData body)');
+            syncFailed(s);
+        }
+        s.sendFlag = true;
+        var r;
+        if (blobUrl) {
+            var blob = s.method === 'GET' ? blobBehind(s.url) : null;
+            if (!blob) syncFailed(s);
+            var bh = [['content-length', String(blob.bytes.length)]];
+            if (blob.type) bh.push(['content-type', blob.type]);
+            r = { ok: true, status: 200, status_text: 'OK', url: s.url, headers: bh, bytes: blob.bytes };
+        } else {
+            var headers = s.headers.map(function (h) { return [h[0], h[1]]; });
+            if (encoded && encoded.type && !hasHeader(s, 'content-type')) headers.push(['Content-Type', encoded.type]);
+            r = net.requestSync({
+                method: s.method, url: s.url, headers: headers,
+                body_b64: encoded ? toBase64(encoded.bytes) : null,
+                mode: 'cors', credentials: s.withCredentials ? 'include' : 'same-origin',
+                redirect: 'follow', destination: 'xhr'
+            });
+            if (!r || !r.ok) syncFailed(s);
+        }
+        s.sendFlag = false;
+        s.status = r.status;
+        s.statusText = r.status_text || '';
+        s.responseURL = r.url || s.url;
+        s.resHeaders = (r.headers || []).map(function (h) { return [String(h[0]).toLowerCase(), String(h[1])]; });
+        s.bytes = bodyBytes(r);
+        s.cache = undefined;
+        if (r.kind === 'opaque' || r.kind === 'opaqueredirect') { s.status = 0; s.statusText = ''; s.resHeaders = []; s.bytes = new Uint8Array(0); }
+        var token = s.token, n = s.bytes.length;
+        setState(x, s, DONE);
+        if (s.token !== token) return;
+        fire(x, 'load', n, 0);
+        if (s.token !== token) return;
+        fire(x, 'loadend', n, 0);
+    }
+    function syncFailed(s) {
+        s.sendFlag = false;
+        s.status = 0; s.statusText = ''; s.resHeaders = []; s.bytes = null; s.responseURL = ''; s.cache = undefined;
+        s.state = DONE; // no readystatechange: the exception is the report
+        throw domError("Failed to execute 'send' on 'XMLHttpRequest': Failed to load '" + s.url + "'.", 'NetworkError');
+    }
 
     function deliver(x, s, r, hasBody) {
         var token = s.token;
@@ -468,7 +538,12 @@
             fire(x, 'abort', 0, 0);
             fire(x, 'loadend', 0, 0);
         }
-        if (s.state === DONE) s.state = UNSENT; // back to UNSENT, without an event
+        // Back to UNSENT, without an event, and the response is a network error (as in Chrome 148,
+        // for a request that had finished as for one that failed): status 0, no text, no headers.
+        if (s.state === DONE) {
+            s.state = UNSENT;
+            s.status = 0; s.statusText = ''; s.resHeaders = []; s.bytes = null; s.responseURL = ''; s.cache = undefined;
+        }
     };
 
     XMLHttpRequest.prototype.getResponseHeader = function (name) {

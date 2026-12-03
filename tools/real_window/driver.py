@@ -1137,11 +1137,13 @@ class Driver:
             (self.out / ("%s.inline.app.log" % c)).write_text(self.app.log_text())
         self.close_page()
 
-    # The engine's line for a script the budget stopped (load or live turn).
-    STOP_LINE = r"Script stopped at the script budget source=(\S+) elapsed_ms=(\d+) late_ms=(\d+)"
+    # The engine's line for a script it stopped (load or live turn). Since #1612 it names the stop:
+    # the live stop, the stop grace, or the script budget (no live stop configured).
+    STOP_LINE = r"Script stopped at the (?:script budget|live stop|stop grace) source=(\S+) elapsed_ms=(\d+) late_ms=(\d+)"
 
     def h19_spin(self):
-        """H19: a script that does not end is stopped at the app's script budget (15 s) and the page is shown."""
+        """H19: a load script that does not end is stopped at the app's 30 s live stop (#1612: the 15 s
+        load budget only decides whether a script starts) and the page is shown."""
         c = "h19_spin"
         if not self.open_page(c, "h19_spin.html"):
             return
@@ -1154,12 +1156,12 @@ class Driver:
         # The page's own stop, then its load's end. Not the first
         # `Navigation finished`: the RustKit chrome loads its own page beside
         # this one, on its own thread, and writes that line too (batch 44:
-        # 0 s after the page's script started, 15 s before its stop).
+        # 0 s after the page's script started, 15 s before its stop; 30 s since #1612).
         started = time.time()
-        stopped = self.app.wait_log(self.STOP_LINE, 45, running.end())
+        stopped = self.app.wait_log(self.STOP_LINE, 60, running.end())
         m = stopped and self.app.wait_log(r"Navigation finished", 5, running.end() + stopped.end())
         took = time.time() - started
-        self.expect(c, "the load finished within 45 s of the script's start", bool(m),
+        self.expect(c, "the load finished within 60 s of the script's start", bool(m),
                     "%.0f s; app alive: %s" % (took, self.app.alive()))
         if not m:
             return
@@ -1167,13 +1169,13 @@ class Driver:
         # on the content thread, and the wall clock here also counts the
         # driver's polling.
         ran = int(stopped.group(2)) / 1000
-        self.expect(c, "the script was given its budget before it was stopped", ran > 10, "%.1f s" % ran)
-        # The page's thread is held while the script runs, so the budget is
+        self.expect(c, "the script ran to the live stop before it was stopped", ran > 25, "%.1f s" % ran)
+        # The page's thread is held while the script runs, so the stop is
         # also the longest a page can hold it: it must not creep back up.
-        self.expect(c, "the window was not held much past the 15 s budget", ran < 25, "%.1f s" % ran)
+        self.expect(c, "the page thread was not held much past the 30 s stop", ran < 40, "%.1f s" % ran)
         # The log says so itself: which script, how long it ran.
         self.expect(c, "the app log names the stopped script and how long it ran",
-                    stopped.group(1).startswith("inline#") and 10000 < int(stopped.group(2)) < 25000,
+                    stopped.group(1).startswith("inline#") and 25000 < int(stopped.group(2)) < 40000,
                     stopped.group(0))
         time.sleep(1.0)
         frame = self.frame(c, "after", [GREEN])
@@ -1373,7 +1375,7 @@ class Driver:
         stopped = self.app.wait_log(self.STOP_LINE, 30, spin_from)
         ended = stopped if stopped and stopped.group(1) == "timers" else None
         self.expect(c, "the hold ended within 35 s of the script's start", bool(ended),
-                    ended.group(0) if ended else "no 'Script stopped at the script budget source=timers' line")
+                    ended.group(0) if ended else "no 'Script stopped at the live stop source=timers' line")
         mark = self.fixture.mark()
         self.expect(c, "the page ticks again afterwards",
                     bool(ended) and self.fixture.wait("beacon?i0a-spin-tick-", 3, mark))
@@ -3749,7 +3751,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--app", help="path to the built hiwave binary")
     ap.add_argument("--out", default=str(HERE / "out"), help="directory for logs, frames and result.json")
-    ap.add_argument("--checks", default=",".join(Driver.CHECKS))
+    # HIWAVE_RW_CHECKS (comma-separated) sets the default: the gate's smoke set (scripts/gate/rw_smoke.txt).
+    ap.add_argument("--checks", default=os.environ.get("HIWAVE_RW_CHECKS") or ",".join(Driver.CHECKS))
     ap.add_argument("--hwdrive", help="a prebuilt hwdrive (default: compile hwdrive.swift into --out)")
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--record", action="store_true",

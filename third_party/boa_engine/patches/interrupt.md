@@ -379,12 +379,32 @@ that function's name. The first time a climb crosses 256, 512, and 1000,
 20 names. The console log arms it. A disarmed process does not allocate
 the names.
 
+HOST-STACK-LAZY (2026-12-02): an armed re-entry pushes a handle to the
+function object, not its formatted name; `snapshot` names the frames only
+when a mark is crossed and the hook is installed. Formatting a name on every
+`call`/`construct` (an escaped copy plus an allocation) was 5.1% of
+JetStream raytrace's CPU under the stress harness, which always runs with the
+console log on. `host_stack::names_formatted()` counts names formatted on
+this thread; `rustkit-js` `uncatchable_stops_do_not_leak_recursion_depth`
+pins zero for 2000 shallow calls.
+
+HOST-STACK-PANIC (2026-12-02, #1626 R1): `JsObject::call`/`construct` count
+and record a re-entry through `host_stack::HostFrame`, a drop guard that
+derefs to the context for the nested `Context::run`. Its `Drop` restores
+`host_call_depth` and truncates the recorder to its depth before the push,
+on return and while a panic unwinds: the engine catches panics around its
+binding calls, above any host call, and a stranded entry would be a strong
+handle keeping its function and realm alive. No `catch_unwind` and no
+closure frame on the call path (stack-depth budgets are pinned per link). A
+truncate, not a pop, so an entry a nested call left behind is dropped too
+(`crates/rustkit-js/tests/host_stack_panic.rs`).
+
 **What.** Marked `HIWAVE PATCH (host stack)`.
 
 | file | change |
 |---|---|
 | `src/vm/host_stack.rs` | the stack, the thresholds, the hook |
-| `src/vm/mod.rs` | `host_frames`, `host_stack_logged` |
+| `src/vm/mod.rs` | `host_frames` (function handles), `host_stack_logged` |
 | `src/object/operations.rs` | `call` and `construct` push and pop around `Context::run` |
 
 ## Patch, continued: a stop runs the `finally` blocks it unwinds through

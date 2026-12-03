@@ -937,6 +937,7 @@ impl CodeBlock {
                 format!("has_exception:{has_exception}, exception:{exception}")
             }
             Instruction::SetAccumulator { src }
+            | Instruction::ReturnRegister { src }
             | Instruction::PushFromRegister { src }
             | Instruction::Throw { src }
             | Instruction::SetNameByLocator { src }
@@ -965,11 +966,8 @@ impl CodeBlock {
             | Instruction::StoreEmptyObject { dst } => {
                 format!("dst:{dst}")
             }
-            Instruction::StoreObjectLiteral { dst, site } => {
-                format!("dst:{dst}, site:{site}")
-            }
-            Instruction::StoreLiteralSlot { object, value, slot } => {
-                format!("object:{object}, value:{value}, slot:{slot}")
+            Instruction::StoreObjectLiteral { dst, site, values } => {
+                format!("dst:{dst}, site:{site}, values:{values:?}")
             }
             Instruction::IteratorFinishAsyncNext { resume_kind, value } => {
                 format!("resume_kind:{resume_kind}, value:{value}")
@@ -1025,7 +1023,8 @@ impl CodeBlock {
             | Instruction::PopPrivateEnvironment
             | Instruction::Generator
             | Instruction::AsyncGenerator => String::new(),
-            Instruction::Reserved3
+            Instruction::Reserved2
+            | Instruction::Reserved3
             | Instruction::Reserved4
             | Instruction::Reserved5
             | Instruction::Reserved6
@@ -1080,8 +1079,7 @@ impl CodeBlock {
             | Instruction::Reserved55
             | Instruction::Reserved56
             | Instruction::Reserved57
-            | Instruction::Reserved58
-            | Instruction::Reserved59 => unreachable!("Reserved opcodes are unreachable"),
+            | Instruction::Reserved58 => unreachable!("Reserved opcodes are unreachable"),
         }
     }
 }

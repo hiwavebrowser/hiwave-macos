@@ -50,6 +50,47 @@ fn frame(engine: &mut Engine, view: EngineViewId) {
 
 const BACKGROUND: &str = "el.style.backgroundColor = 'hsl(' + (n * 37 % 360) + ',60%,50%)';";
 
+/// RESTYLE-CHECK-CLONES: MotionMark Design's shape. Each frame writes the colour and transform of
+/// `copies` positioned copies of a 4x3 table of words. The short path compares each written copy's
+/// boxes as built now against the boxes kept from the last build, then keeps the new ones. On
+/// develop 46dcb9a3 the comparison copied every subtree once per level of its depth (a deep clone,
+/// then the children cleared), and keeping the new boxes copied them again: at 100 copies that was
+/// 24.4 ms of a 47.5 ms frame on Windows, more than the build. Comparing in place and moving the
+/// new boxes copies none.
+#[test]
+fn a_paint_only_write_copies_no_boxes_to_compare_or_keep_them() {
+    let copies = 20;
+    let mut p = String::from(
+        "<!doctype html><style>body{margin:0}#stage{position:relative;width:800px;height:600px}\
+         #stage div{position:absolute;width:80%;height:90%}</style><div id=stage>",
+    );
+    for _ in 0..copies {
+        p.push_str(
+            "<div><table><tbody><tr><td>a</td><td>b</td><td>c</td></tr><tr><td>d</td><td>e</td><td>f</td></tr>\
+             <tr><td>g</td><td>h</td><td>i</td></tr><tr><td>j</td><td>k</td><td>l</td></tr></tbody></table></div>",
+        );
+    }
+    p.push_str(
+        "</div><script>var els = document.querySelectorAll('#stage > div'), n = 0; \
+         requestAnimationFrame(function f() { n++; for (var i = 0; i < els.length; i++) { \
+         els[i].style.color = 'rgb(' + (n * 7 % 256) + ',' + (i * 11 % 256) + ',90)'; \
+         els[i].style.transform = 'translate(' + (n % 9) + 'px,' + (i % 5) + 'px)'; } requestAnimationFrame(f); });</script>",
+    );
+    let (mut engine, view, _server) = load(&p);
+    for _ in 0..3 {
+        frame(&mut engine, view);
+    }
+    let before = engine.relayout_stats(view).expect("view").script_restyles;
+    let cloned = script_restyle_boxes_cloned_for_test();
+    for _ in 0..5 {
+        frame(&mut engine, view);
+    }
+    let short = engine.relayout_stats(view).expect("view").script_restyles - before;
+    assert_eq!(short, 5, "frames on the short path (last miss {:?})", last_restyle_miss_for_test());
+    let cloned = script_restyle_boxes_cloned_for_test() - cloned;
+    assert_eq!(cloned, 0, "boxes copied in 5 frames of {copies} written copies");
+}
+
 /// After the first write (which builds the page in full and keeps the tree it built), every frame
 /// whose writes change only a written tile's paint takes the short path: no full build, and the
 /// build goes into a handful of elements (the written tiles and the path down to them), not the
@@ -99,6 +140,103 @@ fn the_short_path_paints_what_the_full_rebuild_paints() {
     for (i, (a, b)) in short.iter().zip(&full).enumerate() {
         assert!(a == b, "frame {i}: the short path's display list differs from the full rebuild's");
     }
+}
+
+/// VISIBILITY-PAINT: `visibility` between `visible` and `hidden` moves no box (a hidden box keeps its
+/// place and size; only its own painting and hit testing go), so a script write of it is paint and
+/// takes the short path. MotionMark Design hides and shows copies of its text as it tunes its
+/// complexity; each toggle was a full build of every copy (a miss named `style: visibility`, and
+/// misses in a row sit out the path).
+const VISIBILITY: &str = "el.style.visibility = el.style.visibility == 'hidden' ? 'visible' : 'hidden';";
+
+/// Tiles with a child that inherits the tile's `visibility`.
+fn nested_page(tiles: usize, write: &str) -> String {
+    page(tiles, write).replace("\"></div>", "\"><i>x</i></div>")
+}
+
+#[test]
+fn a_visibility_write_takes_the_short_path() {
+    let (mut engine, view, _server) = load(&nested_page(2_000, VISIBILITY));
+    for _ in 0..3 {
+        frame(&mut engine, view);
+    }
+    let before = engine.relayout_stats(view).expect("view").script_restyles;
+    for _ in 0..5 {
+        frame(&mut engine, view);
+    }
+    let after = engine.relayout_stats(view).expect("view").script_restyles;
+    assert_eq!(after - before, 5, "frames on the short path (last miss {:?})", last_restyle_miss_for_test());
+}
+
+/// The short path paints for a `visibility` write exactly what the full rebuild paints, the
+/// inherited `visibility` of the tile's child included.
+#[test]
+fn a_visibility_write_paints_what_the_full_rebuild_paints() {
+    let lists = |on: bool| {
+        set_script_restyle_for_test(on);
+        let (mut engine, view, _server) = load(&nested_page(300, VISIBILITY));
+        let mut out = Vec::new();
+        for _ in 0..8 {
+            frame(&mut engine, view);
+            out.push(format!("{:?}", engine.views[&view].display_list.as_ref().expect("display list").commands));
+        }
+        set_script_restyle_for_test(true);
+        (out, engine.relayout_stats(view).expect("view").script_restyles)
+    };
+    let ((short, took), (full, none)) = (lists(true), lists(false));
+    assert!(took >= 6, "the short path ran {took} times of 8 frames (the first builds in full)");
+    assert_eq!(none, 0, "the path was off in the other arm");
+    for (i, (a, b)) in short.iter().zip(&full).enumerate() {
+        assert!(a == b, "frame {i}: the short path's display list differs from the full rebuild's");
+    }
+}
+
+/// Hit testing follows a `visibility` write the short path took: a hidden tile (and the child that
+/// inherits it) is not hit, a tile shown again is. Hit testing reads the laid-out box's style
+/// (`is_hit_target`), which the short path replaces with the new build's.
+#[test]
+fn a_tile_hidden_on_the_short_path_is_not_hit() {
+    let (mut engine, view, _server) = load(&nested_page(300, VISIBILITY));
+    for _ in 0..3 {
+        frame(&mut engine, view);
+    }
+    let before = engine.relayout_stats(view).expect("view").script_restyles;
+    for _ in 0..8 {
+        frame(&mut engine, view);
+    }
+    let took = engine.relayout_stats(view).expect("view").script_restyles - before;
+    assert!(took >= 6, "the short path ran {took} times of 8 frames");
+    let check = "var wrong = [], hidden = 0; \
+        for (var i = 0; i < tiles.length; i++) { \
+          var t = tiles[i], r = t.getBoundingClientRect(), h = document.elementFromPoint(r.x + 6, r.y + 6); \
+          var shown = t.style.visibility != 'hidden', hit = h == t || (h != null && h.parentNode == t); \
+          var computed = getComputedStyle(t).visibility == (shown ? 'visible' : 'hidden'); \
+          if (!shown) hidden++; if (hit != shown || !computed) wrong.push(i); } \
+        [hidden, wrong.length, wrong.slice(0, 5)].join('|')";
+    let out = format!("{:?}", engine.execute_script(view, check).unwrap());
+    let out = out.replace(['\\', '"'], "");
+    let out = out.trim_start_matches("String(").trim_end_matches(')').to_string();
+    let mut parts = out.split('|');
+    let hidden: usize = parts.next().unwrap().parse().unwrap_or_else(|_| panic!("the check answered {out}"));
+    assert!(hidden > 0, "no tile is hidden: {out}");
+    assert_eq!(parts.next(), Some("0"), "tiles hit when hidden, or not hit when shown: {out}");
+}
+
+/// `visibility: collapse` stays out: on a table row or column Chrome lays it out (the row's space
+/// goes), so a write to or from it is not paint.
+#[test]
+fn a_collapse_write_is_not_paint() {
+    let collapse = "el.style.visibility = el.style.visibility == 'collapse' ? 'visible' : 'collapse';";
+    let (mut engine, view, _server) = load(&nested_page(300, collapse));
+    for _ in 0..3 {
+        frame(&mut engine, view);
+    }
+    let before = engine.relayout_stats(view).expect("view").script_restyles;
+    for _ in 0..3 {
+        frame(&mut engine, view);
+    }
+    let after = engine.relayout_stats(view).expect("view").script_restyles;
+    assert_eq!(after - before, 0, "collapse frames on the short path");
 }
 
 /// LPF2's starting point: what the engine reports today (a full rebuild) for the transform and

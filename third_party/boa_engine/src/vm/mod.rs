@@ -185,11 +185,11 @@ pub struct Vm {
     /// [`JsObject::construct`](crate::object::JsObject::construct).
     pub(crate) host_call_depth: usize,
 
-    // HIWAVE PATCH (host stack): names of the functions `call`/`construct`
-    // re-entered, parallel to `host_call_depth` while the console log is on.
-    // `host_stack_logged` remembers which of 256/512/1000 this climb already
-    // reported. See `host_stack`.
-    pub(crate) host_frames: Vec<String>,
+    // HIWAVE PATCH (host stack): the functions `call`/`construct` re-entered,
+    // parallel to `host_call_depth` while the console log is on; named only
+    // when a mark is crossed (HOST-STACK-LAZY). `host_stack_logged` remembers
+    // which of 256/512/1000 this climb already reported. See `host_stack`.
+    pub(crate) host_frames: Vec<JsObject>,
     pub(crate) host_stack_logged: u8,
 
     /// Deepest JavaScript frame count (excluding the dummy frame) since
@@ -1216,8 +1216,9 @@ impl Context {
         // HIWAVE PATCH (native recursion): one native-stack entry for the whole run, taken here in
         // the shared entry so both loops below (counting and not) run under it.
         let _native_entry = crate::native_stack::Entry::new(self.vm.runtime_limits.native_stack_budget());
-        // HIWAVE PATCH (vm-stats): the counting loop only when `RUSTKIT_VM_STATS` asks for it.
-        if stats::enabled() {
+        // HIWAVE PATCH (vm-stats): the counting loop only when `RUSTKIT_VM_STATS` asks for it, or
+        // `RUSTKIT_WORK_COUNTERS` (work counters, P4).
+        if stats::counting() {
             self.run_impl::<true>()
         } else {
             self.run_impl::<false>()

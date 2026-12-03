@@ -901,6 +901,10 @@ pub(crate) struct FailedImages {
     /// The failed URL each `<img>` (raw NodeId) has heard `error` for. An
     /// element whose `src` moves on is dropped, so it hears the next one.
     pub(crate) heard: HashMap<usize, String>,
+    /// IMG-EMPTY-SRC: the `<img>` elements (raw NodeIds) that have heard
+    /// `error` for a `src` naming nothing (empty, only spaces, or no URL).
+    /// A `src` or `srcset` write drops one, so it hears the next.
+    pub(crate) nothing_heard: std::collections::HashSet<usize>,
 }
 
 /// An `<img>`'s `src` and the image it painted last ([`ViewLayout::shown_images`]).

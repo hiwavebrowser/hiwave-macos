@@ -1308,6 +1308,30 @@ pub(crate) fn shape_memo_misses() -> usize {
 
 #[cfg(test)]
 thread_local! {
+    /// Test-only: owned shaped-text keys built on this thread (ALLOC-SOURCES).
+    static SHAPED_KEYS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Test-only: owned shaped-text keys built on this thread so far.
+#[cfg(test)]
+pub(crate) fn shaped_keys_built() -> usize {
+    SHAPED_KEYS.with(|c| c.get())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test-only: shaped runs copied out of the memo on this thread (ALLOC-SOURCES).
+    static RUN_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Test-only: shaped runs copied out of the memo on this thread so far.
+#[cfg(test)]
+pub(crate) fn shaped_run_copies() -> usize {
+    RUN_COPIES.with(|c| c.get())
+}
+
+#[cfg(test)]
+thread_local! {
     /// Test-only: characters passed to `TextShaper::shape` on this thread (WRAP-WINDOW).
     static SHAPED_CHARS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -1341,8 +1365,50 @@ fn shaped_key(
     text: &str, chain: &FontFamilyChain, weight: FontWeight, style: FontStyle,
     stretch: FontStretch, size: f32,
 ) -> ShapedKey {
+    #[cfg(test)]
+    SHAPED_KEYS.with(|c| c.set(c.get() + 1));
     (text.to_owned(), chain.primary.clone(), chain.fallbacks.clone(), weight.0,
         style as u8, stretch as u8, size.to_bits())
+}
+
+/// One view of a shaped-text key, owned or borrowed (ALLOC-SOURCES, as TEXT-MEMO-KEY did for the
+/// measure memo): both hash and compare through `parts`, so a lookup with borrowed text and family
+/// names finds the owned entry and builds no key. `String` and `&str`, `Vec<String>` and
+/// `&[String]`, hash alike, so `parts` hashes as the owned tuple's derived `Hash` does.
+trait ShapedKeyLike {
+    fn parts(&self) -> (&str, &str, &[String], u16, u8, u8, u32);
+}
+
+impl ShapedKeyLike for ShapedKey {
+    fn parts(&self) -> (&str, &str, &[String], u16, u8, u8, u32) {
+        (&self.0, &self.1, &self.2, self.3, self.4, self.5, self.6)
+    }
+}
+
+impl ShapedKeyLike for (&str, &str, &[String], u16, u8, u8, u32) {
+    fn parts(&self) -> (&str, &str, &[String], u16, u8, u8, u32) {
+        *self
+    }
+}
+
+impl std::hash::Hash for dyn ShapedKeyLike + '_ {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        self.parts().hash(h)
+    }
+}
+
+impl PartialEq for dyn ShapedKeyLike + '_ {
+    fn eq(&self, other: &Self) -> bool {
+        self.parts() == other.parts()
+    }
+}
+
+impl Eq for dyn ShapedKeyLike + '_ {}
+
+impl<'a> std::borrow::Borrow<dyn ShapedKeyLike + 'a> for std::rc::Rc<ShapedKey> {
+    fn borrow(&self) -> &(dyn ShapedKeyLike + 'a) {
+        &**self
+    }
 }
 
 fn shaped_key_heap_bytes(key: &ShapedKey) -> usize {
@@ -1876,13 +1942,32 @@ impl TextShaper {
         stretch: FontStretch,
         size: f32,
     ) -> Result<ShapedRun, TextError> {
+        let run = self.shape_shared(text, font_chain, weight, style, stretch, size)?;
+        #[cfg(test)]
+        if std::rc::Rc::strong_count(&run) > 1 {
+            RUN_COPIES.with(|c| c.set(c.get() + 1));
+        }
+        Ok(std::rc::Rc::unwrap_or_clone(run))
+    }
+
+    /// [`Self::shape`], answered with the memo's own run (ALLOC-SOURCES): a caller that only reads
+    /// the run (its metrics, its width) takes no copy of its glyphs and text.
+    pub fn shape_shared(
+        &self,
+        text: &str,
+        font_chain: &FontFamilyChain,
+        weight: FontWeight,
+        style: FontStyle,
+        stretch: FontStretch,
+        size: f32,
+    ) -> Result<std::rc::Rc<ShapedRun>, TextError> {
         #[cfg(test)]
         SHAPED_CHARS.with(|c| c.set(c.get() + text.chars().count()));
         // `font-size: 0`: no glyph, no advance, no extent. Core Text is not
         // asked: it answers a size of 0 with its default size, so text that
         // a page had hidden this way was measured about 12px tall.
         if size <= 0.0 {
-            return Ok(ShapedRun {
+            return Ok(std::rc::Rc::new(ShapedRun {
                 text: text.to_string(),
                 glyphs: Vec::new(),
                 font_family: font_chain.primary.clone(),
@@ -1893,26 +1978,34 @@ impl TextShaper {
                 metrics: TextMetrics::with_font_size(0.0),
                 direction: TextDirection::Ltr,
                 face: None,
-            });
+            }));
         }
 
         let generation = rustkit_text::webfonts::generation();
-        let key = shaped_key(text, font_chain, weight, style, stretch, size);
+        // A hit is answered from a borrowed view of the key; only a miss builds the owned key it
+        // stores (ALLOC-SOURCES).
+        let view = (
+            text,
+            font_chain.primary.as_str(),
+            font_chain.fallbacks.as_slice(),
+            weight.0,
+            style as u8,
+            stretch as u8,
+            size.to_bits(),
+        );
         let cached = SHAPED_MEMO.with(|m| {
             let mut m = m.borrow_mut();
             m.sync_generation(generation);
-            m.get(&key)
+            m.get_by(&view as &dyn ShapedKeyLike)
         });
         if let Some(run) = cached {
-            return Ok((*run).clone());
+            return Ok(run);
         }
         #[cfg(test)]
         MISSES.with(|c| c.set(c.get() + 1));
-        let run = self.shape_uncached(text, font_chain, weight, style, stretch, size)?;
-        SHAPED_MEMO.with(|m| {
-            m.borrow_mut()
-                .insert(key, std::rc::Rc::new(run.clone()))
-        });
+        let run = std::rc::Rc::new(self.shape_uncached(text, font_chain, weight, style, stretch, size)?);
+        let key = shaped_key(text, font_chain, weight, style, stretch, size);
+        SHAPED_MEMO.with(|m| m.borrow_mut().insert(key, run.clone()));
         Ok(run)
     }
 
@@ -2525,8 +2618,8 @@ impl TextShaper {
         size: f32,
     ) -> Result<TextMetrics, TextError> {
         let chain = FontFamilyChain::from_css_value(font_family);
-        let run = self.shape(text, &chain, weight, style, stretch, size)?;
-        Ok(run.metrics)
+        let run = self.shape_shared(text, &chain, weight, style, stretch, size)?;
+        Ok(run.metrics.clone())
     }
 
     /// Shape text with bidirectional text support.
@@ -3093,7 +3186,7 @@ impl TextShaper {
                         rustkit_text::segmentation::grapheme_boundaries(window);
                     let mut fitted = 0usize;
                     for &offset in boundaries.iter().skip(1) {
-                        let shaped_prefix = self.shape(
+                        let shaped_prefix = self.shape_shared(
                             &remaining[..offset],
                             font_chain,
                             weight,
@@ -3261,7 +3354,7 @@ impl TextShaper {
             let fits = if prefix.is_empty() {
                 true
             } else {
-                self.fit_width(&self.shape(prefix, font_chain, weight, style, stretch, size)?)
+                self.fit_width(&*self.shape_shared(prefix, font_chain, weight, style, stretch, size)?)
                     <= max_width + Self::FIT_EPSILON
             };
 
