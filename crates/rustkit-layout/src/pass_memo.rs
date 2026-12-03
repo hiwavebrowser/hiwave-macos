@@ -22,8 +22,10 @@
 //! does not lay out or paint, so its views are the oldest. Evictions are counted.
 //!
 //! The key is the call's whole input, compared in full: a lookup hashes the input, and an entry
-//! answers only when every field equals (never the hash alone). With no begin at all (tests,
-//! tools) everything lands in owner 0's current pass and is kept until the budget is reached.
+//! answers only when every field equals (never the hash alone). With no begin on a thread (tests,
+//! tools, shaping outside the engine's passes) everything lands in owner 0's current pass; owner 0
+//! is never protected and, never begun, its last pass is the oldest, so it is the first view
+//! [`Budget::make_room`] drops: such a thread cannot hold the budget against views that lay out.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
@@ -224,9 +226,9 @@ impl<K: Send + 'static, V: Clone + Send + 'static> PassMemo<K, V> {
     }
 
     /// The view this memo's current pass belongs to (thread, owner): what `make_room` must not
-    /// drop.
-    pub(crate) fn current_view(&self) -> (u64, u64) {
-        (THREAD.with(|t| *t), self.current)
+    /// drop. None before this thread's first begin: what it holds then (owner 0) is not protected.
+    pub(crate) fn current_view(&self) -> Option<(u64, u64)> {
+        (self.begins > 0).then(|| (THREAD.with(|t| *t), self.current))
     }
 
     /// `owner`'s next pass starts: what its last pass used is kept, what the one before used and
@@ -318,6 +320,18 @@ impl<K: Send + 'static, V: Clone + Send + 'static> PassMemo<K, V> {
             .sum()
     }
 
+    /// Change every kept value (tests: a wrong entry for verify mode to catch).
+    #[cfg(test)]
+    pub(crate) fn for_each_value_mut(&mut self, mut f: impl FnMut(&mut V)) {
+        for s in self.owners.values() {
+            let mut p = lock(&s.passes);
+            let p = &mut *p;
+            for e in p.cur.values_mut().chain(p.prev.values_mut()).flatten() {
+                f(&mut e.value);
+            }
+        }
+    }
+
     /// Forget everything (tests).
     #[cfg(test)]
     pub(crate) fn clear(&mut self) {
@@ -359,7 +373,10 @@ mod tests {
         for view in 1..=3u64 {
             wrap.begin(view);
             line.begin(view);
-            let protect = [wrap.current_view(), line.current_view()];
+            let protect: Vec<_> = [wrap.current_view(), line.current_view()]
+                .into_iter()
+                .flatten()
+                .collect();
             assert!(put(&mut wrap, b, view * 10, 200, &protect));
             assert!(put(&mut line, b, view * 10 + 1, 100, &protect));
         }
@@ -367,7 +384,10 @@ mod tests {
         // View 4 needs 300 more: view 1 (the oldest pass) goes, both kinds; 2 and 3 stay.
         wrap.begin(4);
         line.begin(4);
-        let protect = [wrap.current_view(), line.current_view()];
+        let protect: Vec<_> = [wrap.current_view(), line.current_view()]
+            .into_iter()
+            .flatten()
+            .collect();
         assert!(put(&mut wrap, b, 40, 300, &protect));
         assert_eq!(b.evictions(), 1, "one view dropped");
         assert_eq!(b.bytes(), 900);
@@ -389,7 +409,10 @@ mod tests {
         let mut line: PassMemo<u64, u64> = PassMemo::new(b);
         wrap.begin(1);
         line.begin(2);
-        let protect = [wrap.current_view(), line.current_view()];
+        let protect: Vec<_> = [wrap.current_view(), line.current_view()]
+            .into_iter()
+            .flatten()
+            .collect();
         assert!(put(&mut wrap, b, 1, 600, &protect));
         assert!(put(&mut line, b, 2, 300, &protect));
         // The layout pass of view 1 and the paint pass of view 2 are both current: neither is
@@ -401,6 +424,45 @@ mod tests {
     }
 
     #[test]
+    fn a_thread_that_never_begins_a_pass_is_dropped_first_and_cannot_hold_the_budget() {
+        let b = budget(1000);
+        // Shaping outside any pass (no begin on its thread): owner 0, unprotected.
+        let (held_tx, held_rx) = std::sync::mpsc::channel();
+        let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+        let loose = std::thread::spawn(move || {
+            let mut m: PassMemo<u64, u64> = PassMemo::new(b);
+            assert_eq!(m.current_view(), None, "no pass, nothing protected");
+            let mut kept = 0;
+            for k in 0..10u64 {
+                // Its own inserts may drop its own owner-0 entries; it never exceeds the budget.
+                if put(&mut m, b, k, 150, &[]) {
+                    kept += 1;
+                }
+                assert!(b.bytes() <= 1000);
+            }
+            held_tx.send(kept).unwrap();
+            go_rx.recv().unwrap();
+            has(&mut m, 9)
+        });
+        let kept = held_rx.recv().unwrap();
+        assert!(kept >= 6, "it does keep entries ({kept})");
+        // A view that lays out, and an older background view: the loose thread goes first.
+        let mut bg: PassMemo<u64, u64> = PassMemo::new(b);
+        bg.begin(5);
+        let mut active: PassMemo<u64, u64> = PassMemo::new(b);
+        active.begin(1);
+        let before = b.evictions();
+        let protect: Vec<_> = active.current_view().into_iter().collect();
+        assert!(put(&mut active, b, 1, 600, &protect));
+        assert!(b.evictions() > before);
+        go_tx.send(()).unwrap();
+        assert!(
+            !loose.join().unwrap(),
+            "the owner-0 entries were dropped first"
+        );
+    }
+
+    #[test]
     fn another_threads_view_is_dropped_for_this_ones_and_its_bytes_come_back() {
         let b = budget(1000);
         let (held_tx, held_rx) = std::sync::mpsc::channel();
@@ -409,7 +471,7 @@ mod tests {
         let tab = std::thread::spawn(move || {
             let mut m: PassMemo<u64, u64> = PassMemo::new(b);
             m.begin(1);
-            let protect = [m.current_view()];
+            let protect: Vec<_> = m.current_view().into_iter().collect();
             assert!(put(&mut m, b, 7, 800, &protect));
             held_tx.send(()).unwrap();
             go_rx.recv().unwrap();
@@ -420,7 +482,7 @@ mod tests {
         // The active tab's view (same owner number, another thread) needs 500.
         let mut m: PassMemo<u64, u64> = PassMemo::new(b);
         m.begin(1);
-        let protect = [m.current_view()];
+        let protect: Vec<_> = m.current_view().into_iter().collect();
         assert!(put(&mut m, b, 9, 500, &protect));
         assert_eq!((b.evictions(), b.bytes()), (1, 500));
         go_tx.send(()).unwrap();

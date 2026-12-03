@@ -1506,10 +1506,15 @@ pub(crate) static TEXT_PASS_MEMO_BUDGET: crate::pass_memo::Budget =
 /// Room for `bytes` more in the pass memos, never dropping the views this thread's current
 /// layout and paint passes belong to. Whether it fits.
 pub(crate) fn pass_memo_room(bytes: usize) -> bool {
-    let protect = [
+    // A memo with no begin on this thread files under owner 0, which is not protected (and, never
+    // begun, is the first dropped): shaping outside any pass cannot hold the budget.
+    let protect: Vec<(u64, u64)> = [
         PASS_WRAP_MEMO.with(|m| m.borrow().current_view()),
         crate::LINE_RUN_MEMO.with(|m| m.borrow().current_view()),
-    ];
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     TEXT_PASS_MEMO_BUDGET.make_room(bytes, &protect)
 }
 
@@ -1544,20 +1549,63 @@ thread_local! {
         std::cell::RefCell::new(crate::pass_memo::PassMemo::new(&TEXT_PASS_MEMO_BUDGET));
 }
 
-/// `RUSTKIT_TEXT_PASS_MEMO=off` turns the pass wrap and line-run memos off (A/B; read once).
-pub(crate) fn pass_memo_on() -> bool {
+/// `RUSTKIT_TEXT_PASS_MEMO`: `off` (or `0`) turns the pass wrap and line-run memos off (A/B);
+/// `verify` recomputes every hit uncached and panics, naming the field, when the two differ (a
+/// key that misses an input); anything else is on (the default). Read once.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum PassMemoMode {
+    Off,
+    On,
+    Verify,
+}
+
+pub(crate) fn pass_memo_mode() -> PassMemoMode {
     #[cfg(test)]
-    if PASS_MEMO_OFF.with(|off| off.get()) || WRAP_WINDOW_OFF.with(|off| off.get()) {
-        return false;
+    {
+        if PASS_MEMO_OFF.with(|off| off.get()) || WRAP_WINDOW_OFF.with(|off| off.get()) {
+            return PassMemoMode::Off;
+        }
+        if PASS_MEMO_VERIFY.with(|v| v.get()) {
+            return PassMemoMode::Verify;
+        }
     }
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("RUSTKIT_TEXT_PASS_MEMO").map_or(true, |v| v != "off" && v != "0"))
+    static MODE: std::sync::OnceLock<PassMemoMode> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| match std::env::var("RUSTKIT_TEXT_PASS_MEMO").as_deref() {
+        Ok("off") | Ok("0") => PassMemoMode::Off,
+        Ok("verify") => PassMemoMode::Verify,
+        _ => PassMemoMode::On,
+    })
+}
+
+pub(crate) fn pass_memo_on() -> bool {
+    pass_memo_mode() != PassMemoMode::Off
+}
+
+/// Verify mode: the memo's answer and the uncached one must be the same; the panic names the first
+/// field (of their `{:#?}` forms) that differs.
+pub(crate) fn verify_pass_memo_hit<T: std::fmt::Debug>(what: &str, input: &str, memo: &T, fresh: &T) {
+    let (a, b) = (format!("{memo:#?}"), format!("{fresh:#?}"));
+    if a == b {
+        return;
+    }
+    let at = a
+        .lines()
+        .zip(b.lines())
+        .enumerate()
+        .find(|(_, (x, y))| x != y)
+        .map(|(i, (x, y))| format!("line {i}: memo `{}`, uncached `{}`", x.trim(), y.trim()))
+        .unwrap_or_else(|| "one form is longer".to_string());
+    panic!(
+        "PASS-MEMO verify: the {what} memo's answer for {input:?} differs from the uncached one at {at}"
+    );
 }
 
 #[cfg(test)]
 thread_local! {
     /// Test-only: no pass wrap or line-run memo (the equivalence tests' reference).
     pub(crate) static PASS_MEMO_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Test-only: verify mode on this thread.
+    pub(crate) static PASS_MEMO_VERIFY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// The view whose layout pass starts now (PASS-MEMO): wraps it does not repeat from its last
@@ -3037,7 +3085,7 @@ impl TextShaper {
     /// generation, so text a relayout did not change is not shaped again. The key is compared in
     /// full; a failed wrap is not kept.
     #[allow(clippy::too_many_arguments)]
-    fn wrap_text_lines(
+    pub(crate) fn wrap_text_lines(
         &self,
         text: &str,
         font_chain: &FontFamilyChain,
@@ -3096,6 +3144,12 @@ impl TextShaper {
                 && k.generation == generation
         };
         if let Some(lines) = PASS_WRAP_MEMO.with(|m| m.borrow_mut().get(hash, matches)) {
+            if pass_memo_mode() == PassMemoMode::Verify {
+                let fresh = self.wrap_text_lines_uncached(text, font_chain, weight, style, stretch,
+                    size, first_line_max_width, max_width, word_break, overflow_wrap,
+                    starts_mid_line, white_space)?;
+                verify_pass_memo_hit("wrap", text, &lines, &fresh);
+            }
             return Ok(lines);
         }
         let lines = self.wrap_text_lines_uncached(text, font_chain, weight, style, stretch, size,

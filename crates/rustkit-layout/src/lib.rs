@@ -15889,6 +15889,11 @@ fn shape_line(
             && k.generation == generation
     };
     if let Some(run) = LINE_RUN_MEMO.with(|m| m.borrow_mut().get(hash, matches)) {
+        if text::pass_memo_mode() == text::PassMemoMode::Verify {
+            if let Some(fresh) = shape_line_uncached(text, style, font_size) {
+                text::verify_pass_memo_hit("line-run", text, &run, &fresh);
+            }
+        }
         return Some(run);
     }
     let run = shape_line_uncached(text, style, font_size)?;

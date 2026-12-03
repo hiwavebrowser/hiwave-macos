@@ -125,6 +125,13 @@ fn a_relayout_after_one_paragraph_changed_shapes_only_that_paragraph() {
         first > PARAGRAPHS * PARA.len(),
         "the first pass shapes every paragraph: {first}"
     );
+    if crate::text::pass_memo_mode() == crate::text::PassMemoMode::Verify {
+        // Verify mode shapes every hit again to check it: the count is the default mode's.
+        let (hits, _) = crate::text::wrap_memo_counts();
+        eprintln!("verify mode: {hits} wrap hits checked against the uncached wrap on this thread");
+        assert!(hits >= PARAGRAPHS as u64 - 1, "the relayout's hits were verified");
+        return;
+    }
     // The changed paragraph is wrapped and painted again (overflow windows, lines, the display
     // list: what it costs alone); the other 119 are not shaped at all.
     assert!(
@@ -274,4 +281,235 @@ fn a_new_web_font_set_or_another_size_is_wrapped_and_painted_again() {
         );
     }
     rustkit_text::webfonts::clear();
+}
+
+/// One wrap input (every field of `PassWrapKey` but the generation, which a web-font set moves).
+#[derive(Clone)]
+struct WrapIn {
+    text: String,
+    primary: String,
+    fallbacks: Vec<String>,
+    weight: u16,
+    style: rustkit_css::FontStyle,
+    stretch: rustkit_css::FontStretch,
+    size: f32,
+    first_line_max_width: f32,
+    max_width: f32,
+    word_break: rustkit_css::WordBreak,
+    overflow_wrap: rustkit_css::OverflowWrap,
+    starts_mid_line: bool,
+    white_space: rustkit_css::WhiteSpace,
+    letter_spacing: f32,
+    word_spacing: f32,
+}
+
+impl WrapIn {
+    fn wrap(&self) -> String {
+        let chain = crate::text::FontFamilyChain {
+            primary: self.primary.clone(),
+            fallbacks: self.fallbacks.clone(),
+        };
+        let lines = crate::text::TextShaper::new()
+            .with_spacing(self.letter_spacing, self.word_spacing)
+            .wrap_text_lines(
+                &self.text,
+                &chain,
+                rustkit_css::FontWeight(self.weight),
+                self.style,
+                self.stretch,
+                self.size,
+                self.first_line_max_width,
+                self.max_width,
+                self.word_break,
+                self.overflow_wrap,
+                self.starts_mid_line,
+                self.white_space,
+            )
+            .expect("wraps");
+        format!("{lines:#?}")
+    }
+}
+
+/// Every key field, changed alone, misses, and what it answers is the uncached wrap or run (the
+/// keys hold every input; R1 on #1639).
+#[test]
+fn each_key_field_changed_alone_misses_and_answers_as_uncached() {
+    use rustkit_css::{FontStretch, FontStyle, OverflowWrap, WhiteSpace, WordBreak};
+    crate::text::clear_pass_memos();
+    crate::begin_layout_pass(77);
+    crate::begin_paint_pass(77);
+    let base = WrapIn {
+        text: "Keyed text, wrapped narrow: officially efficient AV To.".into(),
+        primary: "Helvetica".into(),
+        fallbacks: vec!["Arial".into()],
+        weight: 400,
+        style: FontStyle::Normal,
+        stretch: FontStretch::Normal,
+        size: 16.0,
+        first_line_max_width: 120.0,
+        max_width: 160.0,
+        word_break: WordBreak::Normal,
+        overflow_wrap: OverflowWrap::Normal,
+        starts_mid_line: false,
+        white_space: WhiteSpace::Normal,
+        letter_spacing: 0.0,
+        word_spacing: 0.0,
+    };
+    let edits: Vec<(&str, Box<dyn Fn(&mut WrapIn)>)> = vec![
+        ("text", Box::new(|w| w.text.push_str(" more"))),
+        ("primary", Box::new(|w| w.primary = "Times".into())),
+        (
+            "fallbacks",
+            Box::new(|w| w.fallbacks = vec!["Courier".into()]),
+        ),
+        ("weight", Box::new(|w| w.weight = 700)),
+        ("style", Box::new(|w| w.style = FontStyle::Italic)),
+        ("stretch", Box::new(|w| w.stretch = FontStretch::Condensed)),
+        ("size", Box::new(|w| w.size = 19.0)),
+        (
+            "first_line_max_width",
+            Box::new(|w| w.first_line_max_width = 60.0),
+        ),
+        ("max_width", Box::new(|w| w.max_width = 90.0)),
+        (
+            "word_break",
+            Box::new(|w| w.word_break = WordBreak::BreakAll),
+        ),
+        (
+            "overflow_wrap",
+            Box::new(|w| w.overflow_wrap = OverflowWrap::Anywhere),
+        ),
+        ("starts_mid_line", Box::new(|w| w.starts_mid_line = true)),
+        (
+            "white_space",
+            Box::new(|w| w.white_space = WhiteSpace::PreWrap),
+        ),
+        ("letter_spacing", Box::new(|w| w.letter_spacing = 2.0)),
+        ("word_spacing", Box::new(|w| w.word_spacing = 5.0)),
+    ];
+    let _ = base.wrap();
+    for (field, edit) in &edits {
+        let mut changed = base.clone();
+        edit(&mut changed);
+        let (_, m0) = crate::text::wrap_memo_counts();
+        let got = changed.wrap();
+        let (_, m1) = crate::text::wrap_memo_counts();
+        assert!(m1 > m0, "wrap: changing {field} alone must miss");
+        assert_eq!(
+            got,
+            without_memo(|| changed.wrap()),
+            "wrap: {field} answers as uncached"
+        );
+        // The base is still answered (a hit) and still right.
+        let (h0, _) = crate::text::wrap_memo_counts();
+        let again = base.wrap();
+        let (h1, _) = crate::text::wrap_memo_counts();
+        assert!(h1 > h0, "wrap: the unchanged input hits after {field}");
+        assert_eq!(again, without_memo(|| base.wrap()));
+    }
+
+    // The painted line run: text, family, weight, style, stretch, size, letter/word-spacing.
+    let run = |text: &str, s: &ComputedStyle, size: f32| {
+        format!(
+            "{:#?}",
+            crate::shape_line_run(text, s, size, 0.0).expect("shapes")
+        )
+    };
+    let base_style = {
+        let mut s = ComputedStyle::new();
+        s.font_family = "Helvetica".into();
+        s
+    };
+    let line = "A painted line, AV To.";
+    let _ = run(line, &base_style, 16.0);
+    type StyleEdit = Box<dyn Fn(&mut ComputedStyle, &mut String, &mut f32)>;
+    let style_edits: Vec<(&str, StyleEdit)> = vec![
+        ("text", Box::new(|_, t, _| t.push('!'))),
+        ("family", Box::new(|s, _, _| s.font_family = "Times".into())),
+        (
+            "weight",
+            Box::new(|s, _, _| s.font_weight = rustkit_css::FontWeight(700)),
+        ),
+        (
+            "style",
+            Box::new(|s, _, _| s.font_style = FontStyle::Italic),
+        ),
+        (
+            "stretch",
+            Box::new(|s, _, _| s.font_stretch = FontStretch::Expanded),
+        ),
+        ("size", Box::new(|_, _, z| *z = 21.0)),
+        (
+            "letter_spacing",
+            Box::new(|s, _, _| s.letter_spacing = Length::Px(1.5)),
+        ),
+        (
+            "word_spacing",
+            Box::new(|s, _, _| s.word_spacing = Length::Px(4.0)),
+        ),
+    ];
+    for (field, edit) in &style_edits {
+        let (mut s, mut t, mut z) = (base_style.clone(), line.to_string(), 16.0f32);
+        edit(&mut s, &mut t, &mut z);
+        let (_, m0) = crate::line_run_memo_counts();
+        let got = run(&t, &s, z);
+        let (_, m1) = crate::line_run_memo_counts();
+        assert!(m1 > m0, "line run: changing {field} alone must miss");
+        assert_eq!(
+            got,
+            without_memo(|| run(&t, &s, z)),
+            "line run: {field} answers as uncached"
+        );
+    }
+
+    // The web-font generation: the same input under a new face set misses in both.
+    let generation = rustkit_text::webfonts::generation();
+    rustkit_text::webfonts::install("each-key-field-generation", &[]);
+    assert_ne!(
+        rustkit_text::webfonts::generation(),
+        generation,
+        "an install moves the generation"
+    );
+    let (_, w0) = crate::text::wrap_memo_counts();
+    let (_, l0) = crate::line_run_memo_counts();
+    let got = base.wrap();
+    let painted_run = run(line, &base_style, 16.0);
+    assert!(
+        crate::text::wrap_memo_counts().1 > w0,
+        "wrap: a new generation misses"
+    );
+    assert!(
+        crate::line_run_memo_counts().1 > l0,
+        "line run: a new generation misses"
+    );
+    assert_eq!(got, without_memo(|| base.wrap()));
+    assert_eq!(painted_run, without_memo(|| run(line, &base_style, 16.0)));
+    rustkit_text::webfonts::clear();
+}
+
+/// Verify mode (RUSTKIT_TEXT_PASS_MEMO=verify) recomputes a hit and names the field that differs.
+#[test]
+#[should_panic(expected = "memo `width: ")]
+fn verify_mode_catches_a_wrong_entry_and_names_the_field() {
+    crate::text::clear_pass_memos();
+    crate::begin_layout_pass(78);
+    let one = || {
+        let mut body = LayoutBox::new(BoxType::Block, ComputedStyle::new());
+        body.children = vec![LayoutBox::new(
+            BoxType::Text(format!("Verified. {PARA}")),
+            ComputedStyle::new(),
+        )];
+        laid(body, 400.0)
+    };
+    let _ = one();
+    // A key that missed an input would answer with another input's lines: plant one.
+    crate::text::PASS_WRAP_MEMO.with(|m| {
+        m.borrow_mut().for_each_value_mut(|lines| {
+            if let Some(l) = lines.first_mut() {
+                l.width += 3.0;
+            }
+        })
+    });
+    crate::text::PASS_MEMO_VERIFY.with(|v| v.set(true));
+    let _ = one();
 }
