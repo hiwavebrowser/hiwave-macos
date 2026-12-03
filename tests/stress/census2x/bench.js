@@ -333,7 +333,8 @@
                 }
                 k++;
                 requestAnimationFrame(function () {
-                    if (k === 1) calibrate('cal.scroll');
+                    // Each step calibrated where it runs, inside the frame callback.
+                    calibrate('cal.scroll.' + k);
                     edge('scroll.' + k, 'start');
                     var t = now();
                     window.scrollTo(0, Math.round(max * k / 10));

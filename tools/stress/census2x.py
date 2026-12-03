@@ -107,11 +107,11 @@ def plan(manifest, mode, only=None):
 
 
 # HiWave allows a page 500 script-initiated requests in its lifetime (rustkit-net FetchLimits
-# max_total_requests), and frames share their page's. A run posts about 90 times (the clock check's
+# max_total_requests), and frames share their page's. A run posts about 110 times (the clock check's
 # calibration and edges around every timed span, the record), so one engine launch takes at most
 # RUNS_PER_LAUNCH runs: a page file's iterations, split when there are more. Launch-first runs are
 # marked, and warm times leave them out.
-RUNS_PER_LAUNCH = 4
+RUNS_PER_LAUNCH = 3
 MAX_LOST_LAUNCHES = 8   # launches lost to a HANG or CRASH before the run gives up
 
 
@@ -280,29 +280,32 @@ def clock_check(events):
             continue
         phase = label.split(".")[0]
         if phase not in phases:
-            phases[phase] = {"ms": 0.0, "gap": 0.0, "dms": 0, "n": 0}
+            phases[phase] = {"ms": 0.0, "dms": 0, "lo": 0.0, "hi": 0.0, "cost_lo": 0.0, "cost_hi": 0.0}
             order.append(phase)
-        p = phases[phase]
-        p["ms"] += ms
-        p["gap"] += gap
-        p["n"] += 1
-        p["dms"] = None if dms is None or p["dms"] is None else p["dms"] + dms
-    checked, suspect, worst = 0, [], None
-    for phase in order:
         p = phases[phase]
         # What the span's own two posts cost lies between the cost measured right before it (the start
         # post's document) and right after it (the end post's): the server allows the page any time in
         # that range, and the check is how far outside it the page's time falls. One calibration
         # caught by a pause widens the range for that phase only; a clock running fast or slow by more
-        # than the tolerance falls outside it either way.
-        known = [x for x in (before.get(phase), after.get(phase)) if x is not None] or [fallback]
-        lo, hi = min(known), max(known)
-        wall_hi, wall_lo = p["gap"] - p["n"] * lo, p["gap"] - p["n"] * hi
+        # than the tolerance falls outside it either way. A scroll step has its own calibration before
+        # it (inside its frame callback); the one after the last step stands for every step's after.
+        known = [x for x in (before.get(label, before.get(phase)), after.get(label, after.get(phase)))
+                 if x is not None] or [fallback]
+        p["ms"] += ms
+        p["lo"] += gap - max(known)
+        p["hi"] += gap - min(known)
+        p["cost_lo"] += min(known)
+        p["cost_hi"] += max(known)
+        p["dms"] = None if dms is None or p["dms"] is None else p["dms"] + dms
+    checked, suspect, worst = 0, [], None
+    for phase in order:
+        p = phases[phase]
+        wall_lo, wall_hi = p["lo"], p["hi"]
         mid = (wall_hi + wall_lo) / 2.0
         diff = p["ms"] - wall_hi if p["ms"] > wall_hi else p["ms"] - wall_lo if p["ms"] < wall_lo else 0.0
         entry = {"span": phase, "page_ms": round(p["ms"], 3), "harness_ms": round(mid, 3),
                  "harness_range_ms": [round(wall_lo, 3), round(wall_hi, 3)], "diff_ms": round(diff, 3),
-                 "post_cost_ms": [round(lo, 3), round(hi, 3)], "date_ms": p["dms"]}
+                 "post_cost_ms": [round(p["cost_lo"], 3), round(p["cost_hi"], 3)], "date_ms": p["dms"]}
         checked += 1
         if worst is None or abs(diff) > abs(worst["diff_ms"]):
             worst = entry

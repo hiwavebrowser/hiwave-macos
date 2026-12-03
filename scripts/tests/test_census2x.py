@@ -303,8 +303,8 @@ class LaunchPlan(unittest.TestCase):
     def test_launches_split_a_page_file_and_stay_within_it(self):
         L = self.c2x.Launches(["a-load-1x", "b-script-2x"], 10, "full")
         ranges = [(L.current["a"], L.current["b"])] + [(q["a"], q["b"]) for q in L.queue]
-        self.assertEqual(ranges, [(0, 4), (4, 8), (8, 10), (10, 14), (14, 18), (18, 20)])
-        self.assertIn("from=0&to=4", L.path())
+        self.assertEqual(ranges, [(0, 3), (3, 6), (6, 9), (9, 10), (10, 13), (13, 16), (16, 19), (19, 20)])
+        self.assertIn("from=0&to=3", L.path())
 
     def test_a_hang_is_named_and_the_launch_goes_on_from_the_next_run(self):
         L = self.c2x.Launches(["a-load-1x"], 3, "quick")
