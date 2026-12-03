@@ -392,7 +392,7 @@ pub use frame_stages::{
     FRAME_STAGE_FIELDS,
 };
 mod work_counters;
-pub use work_counters::{work_counters, WorkCounters};
+pub use work_counters::{work_counters, work_counters_final_collection, WorkCounters};
 #[cfg(test)]
 mod send_bounds_tests;
 #[cfg(all(test, feature = "headless"))]

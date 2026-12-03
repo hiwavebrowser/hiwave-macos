@@ -1,0 +1,159 @@
+P4 work counters part 2: determinism receipt (the 26 campaign cases, each captured twice)
+
+commit:   aa87beff3 (perf/work-counters-engine, on #1617's perf/work-counters-ops, base develop a65007144)
+machine:  the MacBook seat (Apple M2 Max, macOS 27.2.1), rustc 1.91.0; not the Mac Studio
+build:    cargo build --profile parity -p parity-capture
+commands: python3 docs/diagnostics/2026-12-03/p4_work_counters_determinism.py . target/parity/parity-capture --run-inline-scripts
+          python3 docs/diagnostics/2026-12-03/p4_work_counters_determinism.py . target/parity/parity-capture
+env:      RUSTKIT_WORK_COUNTERS=1 (set by the script), RUSTKIT_VM_STATS unset
+load:     the Mac was shared with other seats' builds (1-minute load 13-22); counters are not timing
+
+Verdict: every counter is stable: 26/26 cases identical across the two runs, with inline scripts
+and without. No counter is UNSTABLE, so all twelve can be gated.
+
+Notes:
+- Without --run-inline-scripts no script runs, so the interpreter and collector counters are 0;
+  the style, layout and display-list counters are live in both modes.
+- settings counts 145,101 bytecode ops here; #1617's receipt has 143,897. The page branches on
+  navigator.platform ("Detect macOS and update shortcut display"), so its script and its second
+  style build differ by platform. A baseline and a candidate must come from the same OS; the
+  other 25 cases match #1617's figures exactly. Six more settings captures under load 22 gave
+  145,101 / 410 restyled / 29,435 allocations each time.
+- gc_peak_survivor_bytes is a maximum since the process started (one process per case), not a
+  difference.
+
+26 cases; extra=['--run-inline-scripts']
+SAME new_tab                      ok/ok
+SAME about                        ok/ok
+SAME settings                     ok/ok
+SAME chrome_rustkit               ok/ok
+SAME shelf                        ok/ok
+SAME article-typography           ok/ok
+SAME card-grid                    ok/ok
+SAME css-selectors                ok/ok
+SAME flex-positioning             ok/ok
+SAME form-elements                ok/ok
+SAME gradient-backgrounds         ok/ok
+SAME image-gallery                ok/ok
+SAME sticky-scroll                ok/ok
+SAME backgrounds                  ok/ok
+SAME bg-solid                     ok/ok
+SAME bg-pure                      ok/ok
+SAME combinators                  ok/ok
+SAME form-controls                ok/ok
+SAME gradients                    ok/ok
+SAME gradient-no-radius           ok/ok
+SAME gradient-radius-only         ok/ok
+SAME gpu-gradient-regression      ok/ok
+SAME images-intrinsic             ok/ok
+SAME pseudo-classes               ok/ok
+SAME rounded-corners              ok/ok
+SAME specificity                  ok/ok
+counters:
+  bytecode_ops             stable
+  gc_allocations           stable
+  gc_allocated_bytes       stable
+  gc_collections           stable
+  gc_survivor_bytes        stable
+  gc_peak_survivor_bytes   stable
+  style_recalcs            stable
+  elements_restyled        stable
+  layout_passes            stable
+  boxes_laid_out           stable
+  display_lists            stable
+  display_items            stable
+first run's counters, per case:
+{"case": "new_tab", "bytecode_ops": 125131, "gc_allocations": 28487, "gc_allocated_bytes": 2779552, "gc_collections": 1, "gc_survivor_bytes": 963736, "gc_peak_survivor_bytes": 963736, "style_recalcs": 1, "elements_restyled": 68, "layout_passes": 1, "boxes_laid_out": 242, "display_lists": 1, "display_items": 231}
+{"case": "about", "bytecode_ops": 126747, "gc_allocations": 28539, "gc_allocated_bytes": 2784256, "gc_collections": 1, "gc_survivor_bytes": 963736, "gc_peak_survivor_bytes": 963736, "style_recalcs": 1, "elements_restyled": 151, "layout_passes": 1, "boxes_laid_out": 388, "display_lists": 1, "display_items": 388}
+{"case": "settings", "bytecode_ops": 145101, "gc_allocations": 29435, "gc_allocated_bytes": 2849520, "gc_collections": 1, "gc_survivor_bytes": 963736, "gc_peak_survivor_bytes": 963736, "style_recalcs": 2, "elements_restyled": 410, "layout_passes": 2, "boxes_laid_out": 754, "display_lists": 2, "display_items": 464}
+{"case": "chrome_rustkit", "bytecode_ops": 123659, "gc_allocations": 28400, "gc_allocated_bytes": 2771056, "gc_collections": 1, "gc_survivor_bytes": 963736, "gc_peak_survivor_bytes": 963736, "style_recalcs": 1, "elements_restyled": 38, "layout_passes": 1, "boxes_laid_out": 73, "display_lists": 1, "display_items": 43}
+{"case": "shelf", "bytecode_ops": 125759, "gc_allocations": 28553, "gc_allocated_bytes": 2785840, "gc_collections": 1, "gc_survivor_bytes": 963736, "gc_peak_survivor_bytes": 963736, "style_recalcs": 1, "elements_restyled": 12, "layout_passes": 1, "boxes_laid_out": 20, "display_lists": 1, "display_items": 13}
+{"case": "article-typography", "bytecode_ops": 123896, "gc_allocations": 28403, "gc_allocated_bytes": 2771368, "gc_collections": 1, "gc_survivor_bytes": 963736, "gc_peak_survivor_bytes": 963736, "style_recalcs": 1, "elements_restyled": 63, "layout_passes": 1, "boxes_laid_out": 126, "display_lists": 1, "display_items": 101}
+{"case": "card-grid", "bytecode_ops": 123896, "gc_allocations": 28403, "gc_allocated_bytes": 2771368, "gc_collections": 1, "gc_survivor_bytes": 963736, "gc_peak_survivor_bytes": 963736, "style_recalcs": 1, "elements_restyled": 61, "layout_passes": 1, "boxes_laid_out": 129, "display_lists": 1, "display_items": 90}
+{"case": "css-selectors", "bytecode_ops": 123659, "gc_allocations": 28400, "gc_allocated_bytes": 2771056, "gc_collections": 1, "gc_survivor_bytes": 963736, "gc_peak_survivor_bytes": 963736, "style_recalcs": 1, "elements_restyled": 60, "layout_passes": 1, "boxes_laid_out": 98, "display_lists": 1, "display_items": 102}
+{"case": "flex-positioning", "bytecode_ops": 123659, "gc_allocations": 28400, "gc_allocated_bytes": 2771056, "gc_collections": 1, "gc_survivor_bytes": 963736, "gc_peak_survivor_bytes": 963736, "style_recalcs": 1, "elements_restyled": 67, "layout_passes": 1, "boxes_laid_out": 132, "display_lists": 1, "display_items": 112}
+{"case": "form-elements", "bytecode_ops": 123896, "gc_allocations": 28403, "gc_allocated_bytes": 2771368, "gc_collections": 1, "gc_survivor_bytes": 963736, "gc_peak_survivor_bytes": 963736, "style_recalcs": 1, "elements_restyled": 66, "layout_passes": 1, "boxes_laid_out": 96, "display_lists": 1, "display_items": 89}
+{"case": "gradient-backgrounds", "bytecode_ops": 123896, "gc_allocations": 28403, "gc_allocated_bytes": 2771368, "gc_collections": 1, "gc_survivor_bytes": 963736, "gc_peak_survivor_bytes": 963736, "style_recalcs": 1, "elements_restyled": 43, "layout_passes": 1, "boxes_laid_out": 83, "display_lists": 1, "display_items": 551}
+{"case": "image-gallery", "bytecode_ops": 123896, "gc_allocations": 28403, "gc_allocated_bytes": 2771368, "gc_collections": 1, "gc_survivor_bytes": 963736, "gc_peak_survivor_bytes": 963736, "style_recalcs": 1, "elements_restyled": 88, "layout_passes": 1, "boxes_laid_out": 208, "display_lists": 1, "display_items": 135}
+{"case": "sticky-scroll", "bytecode_ops": 123896, "gc_allocations": 28403, "gc_allocated_bytes": 2771368, "gc_collections": 1, "gc_survivor_bytes": 963736, "gc_peak_survivor_bytes": 963736, "style_recalcs": 1, "elements_restyled": 105, "layout_passes": 1, "boxes_laid_out": 316, "display_lists": 1, "display_items": 154}
+{"case": "backgrounds", "bytecode_ops": 123659, "gc_allocations": 28400, "gc_allocated_bytes": 2771056, "gc_collections": 1, "gc_survivor_bytes": 963736, "gc_peak_survivor_bytes": 963736, "style_recalcs": 1, "elements_restyled": 41, "layout_passes": 1, "boxes_laid_out": 71, "display_lists": 1, "display_items": 305}
+{"case": "bg-solid", "bytecode_ops": 123659, "gc_allocations": 28400, "gc_allocated_bytes": 2771056, "gc_collections": 1, "gc_survivor_bytes": 963736, "gc_peak_survivor_bytes": 963736, "style_recalcs": 1, "elements_restyled": 14, "layout_passes": 1, "boxes_laid_out": 22, "display_lists": 1, "display_items": 45}
+{"case": "bg-pure", "bytecode_ops": 123659, "gc_allocations": 28400, "gc_allocated_bytes": 2771056, "gc_collections": 1, "gc_survivor_bytes": 963736, "gc_peak_survivor_bytes": 963736, "style_recalcs": 1, "elements_restyled": 33, "layout_passes": 1, "boxes_laid_out": 33, "display_lists": 1, "display_items": 30}
+{"case": "combinators", "bytecode_ops": 123659, "gc_allocations": 28400, "gc_allocated_bytes": 2771056, "gc_collections": 1, "gc_survivor_bytes": 963736, "gc_peak_survivor_bytes": 963736, "style_recalcs": 1, "elements_restyled": 42, "layout_passes": 1, "boxes_laid_out": 69, "display_lists": 1, "display_items": 79}
+{"case": "form-controls", "bytecode_ops": 123659, "gc_allocations": 28400, "gc_allocated_bytes": 2771056, "gc_collections": 1, "gc_survivor_bytes": 963736, "gc_peak_survivor_bytes": 963736, "style_recalcs": 1, "elements_restyled": 77, "layout_passes": 1, "boxes_laid_out": 122, "display_lists": 1, "display_items": 167}
+{"case": "gradients", "bytecode_ops": 123659, "gc_allocations": 28400, "gc_allocated_bytes": 2771056, "gc_collections": 1, "gc_survivor_bytes": 963736, "gc_peak_survivor_bytes": 963736, "style_recalcs": 1, "elements_restyled": 42, "layout_passes": 1, "boxes_laid_out": 72, "display_lists": 1, "display_items": 154}
+{"case": "gradient-no-radius", "bytecode_ops": 123896, "gc_allocations": 28403, "gc_allocated_bytes": 2771368, "gc_collections": 1, "gc_survivor_bytes": 963736, "gc_peak_survivor_bytes": 963736, "style_recalcs": 1, "elements_restyled": 36, "layout_passes": 1, "boxes_laid_out": 69, "display_lists": 1, "display_items": 83}
+{"case": "gradient-radius-only", "bytecode_ops": 123896, "gc_allocations": 28403, "gc_allocated_bytes": 2771368, "gc_collections": 1, "gc_survivor_bytes": 963736, "gc_peak_survivor_bytes": 963736, "style_recalcs": 1, "elements_restyled": 35, "layout_passes": 1, "boxes_laid_out": 67, "display_lists": 1, "display_items": 79}
+{"case": "gpu-gradient-regression", "bytecode_ops": 123659, "gc_allocations": 28400, "gc_allocated_bytes": 2771056, "gc_collections": 1, "gc_survivor_bytes": 963736, "gc_peak_survivor_bytes": 963736, "style_recalcs": 1, "elements_restyled": 109, "layout_passes": 1, "boxes_laid_out": 238, "display_lists": 1, "display_items": 74}
+{"case": "images-intrinsic", "bytecode_ops": 123659, "gc_allocations": 28400, "gc_allocated_bytes": 2771056, "gc_collections": 1, "gc_survivor_bytes": 963736, "gc_peak_survivor_bytes": 963736, "style_recalcs": 1, "elements_restyled": 41, "layout_passes": 1, "boxes_laid_out": 54, "display_lists": 1, "display_items": 159}
+{"case": "pseudo-classes", "bytecode_ops": 123659, "gc_allocations": 28400, "gc_allocated_bytes": 2771056, "gc_collections": 1, "gc_survivor_bytes": 963736, "gc_peak_survivor_bytes": 963736, "style_recalcs": 1, "elements_restyled": 71, "layout_passes": 1, "boxes_laid_out": 160, "display_lists": 1, "display_items": 183}
+{"case": "rounded-corners", "bytecode_ops": 123659, "gc_allocations": 28400, "gc_allocated_bytes": 2771056, "gc_collections": 1, "gc_survivor_bytes": 963736, "gc_peak_survivor_bytes": 963736, "style_recalcs": 1, "elements_restyled": 48, "layout_passes": 1, "boxes_laid_out": 75, "display_lists": 1, "display_items": 70}
+{"case": "specificity", "bytecode_ops": 123659, "gc_allocations": 28400, "gc_allocated_bytes": 2771056, "gc_collections": 1, "gc_survivor_bytes": 963736, "gc_peak_survivor_bytes": 963736, "style_recalcs": 1, "elements_restyled": 14, "layout_passes": 1, "boxes_laid_out": 26, "display_lists": 1, "display_items": 24}
+
+26 cases; extra=[]
+SAME new_tab                      ok/ok
+SAME about                        ok/ok
+SAME settings                     ok/ok
+SAME chrome_rustkit               ok/ok
+SAME shelf                        ok/ok
+SAME article-typography           ok/ok
+SAME card-grid                    ok/ok
+SAME css-selectors                ok/ok
+SAME flex-positioning             ok/ok
+SAME form-elements                ok/ok
+SAME gradient-backgrounds         ok/ok
+SAME image-gallery                ok/ok
+SAME sticky-scroll                ok/ok
+SAME backgrounds                  ok/ok
+SAME bg-solid                     ok/ok
+SAME bg-pure                      ok/ok
+SAME combinators                  ok/ok
+SAME form-controls                ok/ok
+SAME gradients                    ok/ok
+SAME gradient-no-radius           ok/ok
+SAME gradient-radius-only         ok/ok
+SAME gpu-gradient-regression      ok/ok
+SAME images-intrinsic             ok/ok
+SAME pseudo-classes               ok/ok
+SAME rounded-corners              ok/ok
+SAME specificity                  ok/ok
+counters:
+  bytecode_ops             stable
+  gc_allocations           stable
+  gc_allocated_bytes       stable
+  gc_collections           stable
+  gc_survivor_bytes        stable
+  gc_peak_survivor_bytes   stable
+  style_recalcs            stable
+  elements_restyled        stable
+  layout_passes            stable
+  boxes_laid_out           stable
+  display_lists            stable
+  display_items            stable
+first run's counters, per case:
+{"case": "new_tab", "bytecode_ops": 0, "gc_allocations": 0, "gc_allocated_bytes": 0, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0, "style_recalcs": 1, "elements_restyled": 68, "layout_passes": 1, "boxes_laid_out": 242, "display_lists": 1, "display_items": 231}
+{"case": "about", "bytecode_ops": 0, "gc_allocations": 0, "gc_allocated_bytes": 0, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0, "style_recalcs": 1, "elements_restyled": 151, "layout_passes": 1, "boxes_laid_out": 388, "display_lists": 1, "display_items": 388}
+{"case": "settings", "bytecode_ops": 0, "gc_allocations": 0, "gc_allocated_bytes": 0, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0, "style_recalcs": 1, "elements_restyled": 205, "layout_passes": 1, "boxes_laid_out": 377, "display_lists": 1, "display_items": 232}
+{"case": "chrome_rustkit", "bytecode_ops": 0, "gc_allocations": 0, "gc_allocated_bytes": 0, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0, "style_recalcs": 1, "elements_restyled": 38, "layout_passes": 1, "boxes_laid_out": 73, "display_lists": 1, "display_items": 43}
+{"case": "shelf", "bytecode_ops": 0, "gc_allocations": 0, "gc_allocated_bytes": 0, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0, "style_recalcs": 1, "elements_restyled": 12, "layout_passes": 1, "boxes_laid_out": 20, "display_lists": 1, "display_items": 13}
+{"case": "article-typography", "bytecode_ops": 0, "gc_allocations": 0, "gc_allocated_bytes": 0, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0, "style_recalcs": 1, "elements_restyled": 63, "layout_passes": 1, "boxes_laid_out": 126, "display_lists": 1, "display_items": 101}
+{"case": "card-grid", "bytecode_ops": 0, "gc_allocations": 0, "gc_allocated_bytes": 0, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0, "style_recalcs": 1, "elements_restyled": 61, "layout_passes": 1, "boxes_laid_out": 129, "display_lists": 1, "display_items": 90}
+{"case": "css-selectors", "bytecode_ops": 0, "gc_allocations": 0, "gc_allocated_bytes": 0, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0, "style_recalcs": 1, "elements_restyled": 60, "layout_passes": 1, "boxes_laid_out": 98, "display_lists": 1, "display_items": 102}
+{"case": "flex-positioning", "bytecode_ops": 0, "gc_allocations": 0, "gc_allocated_bytes": 0, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0, "style_recalcs": 1, "elements_restyled": 67, "layout_passes": 1, "boxes_laid_out": 132, "display_lists": 1, "display_items": 112}
+{"case": "form-elements", "bytecode_ops": 0, "gc_allocations": 0, "gc_allocated_bytes": 0, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0, "style_recalcs": 1, "elements_restyled": 66, "layout_passes": 1, "boxes_laid_out": 96, "display_lists": 1, "display_items": 89}
+{"case": "gradient-backgrounds", "bytecode_ops": 0, "gc_allocations": 0, "gc_allocated_bytes": 0, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0, "style_recalcs": 1, "elements_restyled": 43, "layout_passes": 1, "boxes_laid_out": 83, "display_lists": 1, "display_items": 551}
+{"case": "image-gallery", "bytecode_ops": 0, "gc_allocations": 0, "gc_allocated_bytes": 0, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0, "style_recalcs": 1, "elements_restyled": 88, "layout_passes": 1, "boxes_laid_out": 208, "display_lists": 1, "display_items": 135}
+{"case": "sticky-scroll", "bytecode_ops": 0, "gc_allocations": 0, "gc_allocated_bytes": 0, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0, "style_recalcs": 1, "elements_restyled": 105, "layout_passes": 1, "boxes_laid_out": 316, "display_lists": 1, "display_items": 154}
+{"case": "backgrounds", "bytecode_ops": 0, "gc_allocations": 0, "gc_allocated_bytes": 0, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0, "style_recalcs": 1, "elements_restyled": 41, "layout_passes": 1, "boxes_laid_out": 71, "display_lists": 1, "display_items": 305}
+{"case": "bg-solid", "bytecode_ops": 0, "gc_allocations": 0, "gc_allocated_bytes": 0, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0, "style_recalcs": 1, "elements_restyled": 14, "layout_passes": 1, "boxes_laid_out": 22, "display_lists": 1, "display_items": 45}
+{"case": "bg-pure", "bytecode_ops": 0, "gc_allocations": 0, "gc_allocated_bytes": 0, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0, "style_recalcs": 1, "elements_restyled": 33, "layout_passes": 1, "boxes_laid_out": 33, "display_lists": 1, "display_items": 30}
+{"case": "combinators", "bytecode_ops": 0, "gc_allocations": 0, "gc_allocated_bytes": 0, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0, "style_recalcs": 1, "elements_restyled": 42, "layout_passes": 1, "boxes_laid_out": 69, "display_lists": 1, "display_items": 79}
+{"case": "form-controls", "bytecode_ops": 0, "gc_allocations": 0, "gc_allocated_bytes": 0, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0, "style_recalcs": 1, "elements_restyled": 77, "layout_passes": 1, "boxes_laid_out": 122, "display_lists": 1, "display_items": 167}
+{"case": "gradients", "bytecode_ops": 0, "gc_allocations": 0, "gc_allocated_bytes": 0, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0, "style_recalcs": 1, "elements_restyled": 42, "layout_passes": 1, "boxes_laid_out": 72, "display_lists": 1, "display_items": 154}
+{"case": "gradient-no-radius", "bytecode_ops": 0, "gc_allocations": 0, "gc_allocated_bytes": 0, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0, "style_recalcs": 1, "elements_restyled": 36, "layout_passes": 1, "boxes_laid_out": 69, "display_lists": 1, "display_items": 83}
+{"case": "gradient-radius-only", "bytecode_ops": 0, "gc_allocations": 0, "gc_allocated_bytes": 0, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0, "style_recalcs": 1, "elements_restyled": 35, "layout_passes": 1, "boxes_laid_out": 67, "display_lists": 1, "display_items": 79}
+{"case": "gpu-gradient-regression", "bytecode_ops": 0, "gc_allocations": 0, "gc_allocated_bytes": 0, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0, "style_recalcs": 1, "elements_restyled": 109, "layout_passes": 1, "boxes_laid_out": 238, "display_lists": 1, "display_items": 74}
+{"case": "images-intrinsic", "bytecode_ops": 0, "gc_allocations": 0, "gc_allocated_bytes": 0, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0, "style_recalcs": 1, "elements_restyled": 41, "layout_passes": 1, "boxes_laid_out": 54, "display_lists": 1, "display_items": 159}
+{"case": "pseudo-classes", "bytecode_ops": 0, "gc_allocations": 0, "gc_allocated_bytes": 0, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0, "style_recalcs": 1, "elements_restyled": 71, "layout_passes": 1, "boxes_laid_out": 160, "display_lists": 1, "display_items": 183}
+{"case": "rounded-corners", "bytecode_ops": 0, "gc_allocations": 0, "gc_allocated_bytes": 0, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0, "style_recalcs": 1, "elements_restyled": 48, "layout_passes": 1, "boxes_laid_out": 75, "display_lists": 1, "display_items": 70}
+{"case": "specificity", "bytecode_ops": 0, "gc_allocations": 0, "gc_allocated_bytes": 0, "gc_collections": 0, "gc_survivor_bytes": 0, "gc_peak_survivor_bytes": 0, "style_recalcs": 1, "elements_restyled": 14, "layout_passes": 1, "boxes_laid_out": 26, "display_lists": 1, "display_items": 24}
