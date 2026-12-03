@@ -2,6 +2,7 @@
 """All-site A/B of two parity-capture binaries on the live site list (the batch A/B).
 
     ab.py <worktree> <tag> <binary A> <binary B> [site ...] [--out DIR] [--timeout-ms N]
+          [--deterministic-clock]
 
 Each site is captured A, B, A, B (1280x800, 30 s limit by default). A pixel
 differs when any channel is more than 8 apart. Per site, one line: the
@@ -9,6 +10,11 @@ difference inside each arm, the four cross pairs, failures, seconds,
 script-log sizes, and each run's elapsed_ms, build_ms, script errors and
 script ms. Lines are appended to <out>/ab-<tag>.txt; frames, layouts, stdout
 JSON and stderr go to <out>/x-<tag>/ (abinputs reads the layouts).
+
+With --deterministic-clock every capture runs on parity-capture's pinned page
+clock (both arms are our binary, so the pin removes noise without skewing a
+comparison with Chrome), and the footer says `clock: pinned`; without it they
+run on the real clock, as before (DETERMINISTIC-AB).
 
 Sites come from <worktree>/websuite/realsite-top20.json; with no site
 arguments every site in that list runs. Binaries must be absolute paths.
@@ -108,7 +114,7 @@ def evidence(runs):
     return ('full' if n == len(PAIRS) else 'partial' if n else 'none'), n
 
 
-def capture(binary, site, i, frames, timeout_ms):
+def capture(binary, site, i, frames, timeout_ms, pinned=False):
     """One capture. Returns a dict with the frame (or None) and the run's numbers."""
     sid = site['id']
     frame = frames / ('%s-%d.ppm' % (sid, i))
@@ -120,7 +126,8 @@ def capture(binary, site, i, frames, timeout_ms):
     t = time.time()
     r = subprocess.run([binary, '--url', site['url'], '--width', '1280', '--height', '800',
                         '--timeout-ms', str(timeout_ms), '--dump-frame', str(frame), '--dump-scripts', str(log),
-                        '--dump-layout', str(frames / ('%s-%d.layout.json' % (sid, i)))],
+                        '--dump-layout', str(frames / ('%s-%d.layout.json' % (sid, i)))]
+                       + (['--deterministic-clock'] if pinned else []),
                        capture_output=True, text=True, env=dict(os.environ, RUST_LOG='rustkit_engine=info'))
     run = {'secs': '%.1f' % (time.time() - t)}
     out.write_text(r.stdout)
@@ -210,6 +217,8 @@ def main(argv=None):
     ap.add_argument('sites', nargs='*')
     ap.add_argument('--out', type=pathlib.Path, help='output dir (default <worktree>/scratch)')
     ap.add_argument('--timeout-ms', type=int, default=30000)
+    ap.add_argument('--deterministic-clock', action='store_true',
+                    help="capture on parity-capture's pinned page clock (default: the real clock)")
     a = ap.parse_args(argv)
     out = a.out or a.worktree / 'scratch'
     out.mkdir(parents=True, exist_ok=True)
@@ -227,11 +236,11 @@ def main(argv=None):
             f.write(line + '\n')
 
     for site in sites:
-        runs = [capture(binary, site, i, frames, a.timeout_ms)
+        runs = [capture(binary, site, i, frames, a.timeout_ms, a.deterministic_clock)
                 for i, binary in enumerate([a.binary_a, a.binary_b, a.binary_a, a.binary_b])]
         results.append((site['id'], runs))
         emit(site_line(site['id'], runs, a.timeout_ms))
-    emit(footer(results, a.timeout_ms))
+    emit(footer(results, a.timeout_ms) + ('; clock: pinned' if a.deterministic_clock else ''))
     return 0
 
 

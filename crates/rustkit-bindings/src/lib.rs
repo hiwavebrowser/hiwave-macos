@@ -176,6 +176,8 @@ mod child_realm_tests;
 #[cfg(test)]
 mod child_realm_hardening_tests;
 #[cfg(test)]
+mod node_table_release_tests;
+#[cfg(test)]
 mod child_realm_release_tests;
 #[cfg(test)]
 mod internal_names_tests;
@@ -499,7 +501,7 @@ pub const UNSUPPORTED_MEMBERS: [(&str, &str); 11] = [
     ("CSSAnimation", "currentTime"),
     ("CSSAnimation", "playbackRate"),
     ("CSSTransition", "pause"),
-    ("XMLHttpRequest", "open(async=false)"),
+    ("XMLHttpRequest", "send(sync, Blob or FormData body)"),
     ("XMLHttpRequest", "responseXML"),
     ("CustomElementRegistry", "define(extends)"),
     ("ReadableStream", "getReader(byob)"),
@@ -546,7 +548,7 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaEvent", "net", "newTextEvent", "nextTimer",
     "now", "observersTick", "pendingFrameRound", "perfNow", "pickOption", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
-    "setSheetDisabled", "sheetGeneration", "styleNative", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timelineNow", "treeTurn", "trust", "turnFrameAt", "userEdit",
+    "setSheetDisabled", "sheetGeneration", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timelineNow", "treeTurn", "trust", "turnFrameAt", "userEdit",
     "userScrolled", "userScrolledElement", "viewFocused", "wakeSoon", "wheelBlocks",
     // Installed only in an app page loaded for its reads (`new_internal_page`).
     "appRead",
@@ -2328,6 +2330,23 @@ impl DomBindings {
                 .evaluate_host_bookkeeping(&format!("return !!(__rk.frames && __rk.frames.holds({node}));")),
             Ok(JsValue::Boolean(true))
         )
+    }
+
+    /// DOM-NODE-TABLE: put the wrappers of detached trees that only script holds in their
+    /// trees' tokens, so a tree script can no longer reach is freed by the next collection. The
+    /// engine calls it after each turn; it costs nothing when no node was detached since.
+    pub fn sweep_nodes(&self) {
+        let host = self.dom_host.borrow();
+        // Nothing removed, nothing made, nothing Rust held last time: no work.
+        let idle = !rustkit_dom::detached_pending() && host.held_roots_empty() && !host.nursery_pending();
+        drop(host);
+        if idle {
+            return;
+        }
+        let _ = self
+            .runtime
+            .borrow_mut()
+            .evaluate_host_bookkeeping("if (__rk.sweepNodes) __rk.sweepNodes();");
     }
 
     /// End a child made with [`Self::new_child`]: its realm can no longer be

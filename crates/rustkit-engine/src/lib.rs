@@ -554,6 +554,8 @@ mod ch_font_size_tests;
 #[cfg(all(test, feature = "headless"))]
 mod svg_shape_visual_rect_tests;
 #[cfg(all(test, feature = "headless"))]
+mod sync_xhr_tests;
+#[cfg(all(test, feature = "headless"))]
 mod inline_mid_line_tests;
 #[cfg(all(test, feature = "headless"))]
 mod logical_size_tests;
@@ -661,6 +663,8 @@ mod fixed_zindex_paint_order_tests;
 mod lifted_clip_tests;
 #[cfg(all(test, feature = "headless"))]
 mod hit_test_cost_tests;
+#[cfg(all(test, feature = "headless"))]
+mod query_scope_tests;
 #[cfg(all(test, feature = "headless"))]
 mod range_hit_tests;
 #[cfg(test)]
@@ -872,6 +876,8 @@ mod css_transitions_individual_transforms_tests;
 mod css_transitions_sizes_tests;
 #[cfg(all(test, feature = "headless"))]
 mod css_transitions_visibility_tests;
+#[cfg(test)]
+mod css_var_depth_tests;
 #[cfg(all(test, feature = "headless"))]
 mod css_transitions_property_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -882,6 +888,8 @@ mod css_transitions_lists_tests;
 mod css_transitions_grid_tests;
 #[cfg(all(test, feature = "headless"))]
 mod svg_computed_paint_tests;
+#[cfg(all(test, feature = "headless"))]
+mod svg_gradient_fill_tests;
 #[cfg(all(test, feature = "headless"))]
 mod block_replaced_margin_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -993,6 +1001,8 @@ mod navigation_release_tests;
 #[cfg(all(test, feature = "headless"))]
 mod script_budget_tests;
 #[cfg(all(test, feature = "headless"))]
+mod button_fit_content_tests;
+#[cfg(all(test, feature = "headless"))]
 mod button_line_height_tests;
 #[cfg(all(test, feature = "headless"))]
 mod button_width_tests;
@@ -1050,6 +1060,8 @@ mod document_title_tests;
 mod template_in_head_tests;
 #[cfg(all(test, feature = "headless"))]
 mod timer_beacon_wait_tests;
+#[cfg(test)]
+mod track_size_nesting_tests;
 #[cfg(all(test, feature = "headless"))]
 mod dispatch_event_argument_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -3214,6 +3226,12 @@ pub fn js_work_units() -> u64 {
     rustkit_js::work_units()
 }
 
+/// P4 work counters: bytecode ops run on the calling thread so far (wrapping; take the difference
+/// of two readings), with `RUSTKIT_WORK_COUNTERS=1` in the environment; `None` with it off.
+pub fn js_bytecode_ops() -> Option<u64> {
+    rustkit_js::bytecode_ops()
+}
+
 /// CAPTURE-SCRIPT-BUDGET: the load budget just installed is charged in units of JavaScript work, as
 /// `config` asks (`EngineConfig::script_budget_unit_ns`); without it, or with the watchdog on, it
 /// stays wall-clock time.
@@ -3285,6 +3303,8 @@ fn with_script_js<R>(bindings: &DomBindings, body: impl FnOnce() -> R) -> (R, bo
         js.exec_started_us.set(rustkit_js::mono_us());
     });
     let started = std::time::Instant::now();
+    // SYNC-XHR: a synchronous request's network wait inside this execution is not script time.
+    let outside_before = rustkit_js::outside_script_us();
     let units_before = rustkit_js::work_units();
     let elements_before = forced_layout_elements();
     // A spent budget stops JavaScript; it never takes the watchdog away.
@@ -3319,7 +3339,8 @@ fn with_script_js<R>(bindings: &DomBindings, body: impl FnOnce() -> R) -> (R, bo
     };
     let result = body();
     let stopped = armed.finish();
-    let elapsed_us = started.elapsed().as_micros() as u64;
+    let elapsed_us = (started.elapsed().as_micros() as u64)
+        .saturating_sub(rustkit_js::outside_script_us().wrapping_sub(outside_before));
     if stopped {
         wgate::script_stopped();
     }
@@ -7708,6 +7729,19 @@ impl Engine {
     async fn pump_live_on(&mut self, id: EngineViewId, elapsed_ms: u64, real_clock: bool) -> LivePump {
         rustkit_flight::fr_event!(TurnStart, id.0, elapsed_ms, if real_clock { "real" } else { "live" });
         let _flight_end = FlightEndOnDrop(rustkit_flight::Kind::TurnEnd, id.0, std::time::Instant::now());
+        // DOM-NODE-TABLE: the last turn's detached trees that only script holds go to their
+        // tokens, so the next collection frees the ones script can no longer reach.
+        if let Some(view) = self.views.get(&id) {
+            // An image outside the document whose load is out has pending activity: its tree
+            // stays strong until the load settles (it then leaves `detached`).
+            if let Some(document) = view.document.as_ref() {
+                let ids = view.lay.loaded_images.borrow().detached.iter().map(|&raw| rustkit_dom::NodeId::new(raw)).collect::<Vec<_>>();
+                document.set_busy(ids);
+            }
+            if let Some(bindings) = view.doc.bindings.as_ref() {
+                bindings.sweep_nodes();
+            }
+        }
         if one_animation_round() {
             // The tree's late rounds are the frames of their turns' time (CLOCK-AT-PRESENT).
             if let Some(bindings) = self.views.get(&id).and_then(|v| v.doc.bindings.as_ref()) {
@@ -11365,6 +11399,16 @@ impl Engine {
                 bindings
                     .enable_net_bridge()
                     .map_err(|e| EngineError::JsError(e.to_string()))?;
+                // SYNC-XHR: synchronous requests (this page's and its frames', which share its
+                // runtime) go through the same policy, loader and Inspector, answered while the
+                // page's script waits.
+                if let Some(policy) = script_policy.clone() {
+                    let loader = self.loader.clone();
+                    let inspector = inspector.clone();
+                    bindings.set_sync_net_handler(Some(std::rc::Rc::new(move |request| {
+                        script_net::execute_sync(policy.clone(), loader.clone(), request, inspector.clone())
+                    })));
+                }
             }
 
             let view = self
@@ -13004,15 +13048,19 @@ impl Engine {
         {
             let laid = Rc::make_mut(&mut laid);
             for root in &boxed {
-                let (Some(_), Some(fresh)) = (box_of_node(&unlaid, *root), found.get(root)) else {
+                if box_of_node(&unlaid, *root).is_none() {
+                    continue;
+                }
+                // Moved, not copied: `found` is done with after this (RESTYLE-CHECK-CLONES).
+                let Some(fresh) = found.remove(root) else {
                     continue;
                 };
                 if let Some(laid) = box_of_node_mut(laid, *root) {
-                    copy_all_paint(laid, fresh);
-                    copy_transform_and_opacity(laid, fresh);
+                    copy_all_paint(laid, &fresh);
+                    copy_transform_and_opacity(laid, &fresh);
                 }
                 if let Some(kept) = box_of_node_mut(&mut unlaid, *root) {
-                    *kept = fresh.clone();
+                    *kept = fresh;
                 }
             }
         }
@@ -22836,15 +22884,14 @@ impl Engine {
             .map(|link| link.url.clone())
             .collect();
 
-        // Fetch concurrently, but keep DOCUMENT ORDER in the result: the
-        // cascade depends on stylesheet order, so `buffered` (ordered) is
-        // load-bearing here where images use `buffer_unordered`.
+        // link_sheets reconstructs the cascade from the links in document order.
+        // Refill a network slot as soon as any sheet completes.
         use futures::stream::StreamExt;
         const MAX_CONCURRENT_CSS_LOADS: usize = 6;
 
         let deadline = self.subresource_deadline();
         let referrer = self.subresource_referrer(id);
-        let fetches: Vec<_> = urls
+        let fetches = urls
             .into_iter()
             .map(|url| {
                 let mut fetch: script_net::LiveFuture<Option<Stylesheet>> = Box::pin(Self::fetch_stylesheet(
@@ -22863,13 +22910,11 @@ impl Engine {
                         }
                     }
                 }
-            })
-            .collect();
+            });
         let fetched: Vec<_> = futures::stream::iter(fetches)
-            .buffered(MAX_CONCURRENT_CSS_LOADS)
+            .buffer_unordered(MAX_CONCURRENT_CSS_LOADS)
             .collect()
             .await;
-
         let mut sheets = std::collections::HashMap::new();
         let mut late = Vec::new();
         for (url, outcome) in fetched {
@@ -23138,6 +23183,15 @@ impl Engine {
                         && !failed.urls.contains(url.as_str())
                         && (self.lctx.image_manager.is_cached(url) || self.lctx.svg_cache.borrow().contains_key(url.as_str()))
                 });
+            }
+        }
+        // IMG-EMPTY-SRC: an `<img>` whose `src` names nothing and has not
+        // heard `error` for it: events are due.
+        {
+            let nothing = Self::img_naming_nothing(document.as_ref(), base_url, &view.lay.loaded_images.borrow().detached, &env);
+            let mut failed = view.lay.failed_images.borrow_mut();
+            if nothing.iter().any(|node| !failed.nothing_heard.contains(node)) {
+                failed.due = true;
             }
         }
         // The `<img>` elements asking for a URL that has failed: who is
@@ -23713,13 +23767,58 @@ impl Engine {
             .collect()
     }
 
-    /// Whether `node` is in the document's own tree.
+    /// Whether `node` is in the document's own tree, a shadow tree's host
+    /// standing for it (as `img_elements` lists shadow-including).
     fn in_document_tree(document: &Document, node: &Rc<Node>) -> bool {
         let mut top = node.clone();
-        while let Some(parent) = top.parent() {
-            top = parent;
+        while let Some(up) = top.parent().or_else(|| top.shadow_host()) {
+            top = up;
         }
         Rc::ptr_eq(&top, document.root())
+    }
+
+    /// IMG-EMPTY-SRC: the `<img>` elements, in the document (shadow trees
+    /// included) and outside it (`detached`), whose `src` names nothing and
+    /// that nothing else gives a source: `src` is there but empty, only
+    /// spaces, or no URL, and no `srcset` or `<picture>` source is picked.
+    /// HTML's "update the image data" fires `error` at them (Chrome for
+    /// Testing 148.0.7778.216 does, for each of these). An `<img>` with no
+    /// `src` at all is not one: it hears nothing.
+    fn img_naming_nothing(document: &Document, base_url: Option<&Url>, detached: &[usize], env: &image_source::Env) -> Vec<usize> {
+        let names_nothing = |node: &Rc<Node>| {
+            let NodeType::Element { attributes, .. } = &node.node_type else {
+                return false;
+            };
+            if !attributes.contains_key("src") {
+                return false;
+            }
+            match Self::pick_image_source(node, attributes, env) {
+                None => true,
+                Some(pick) => match base_url {
+                    Some(base) => base.join(&pick.url).is_err(),
+                    None => Url::parse(&pick.url).is_err(),
+                },
+            }
+        };
+        let mut nodes: Vec<usize> = document
+            .get_elements_by_tag_name_shadow_including("img")
+            .iter()
+            .filter(|node| names_nothing(node))
+            .map(|node| node.id.raw())
+            .collect();
+        for &raw in detached {
+            if nodes.contains(&raw) {
+                continue;
+            }
+            let Some(node) = document.get_node(rustkit_dom::NodeId::new(raw)) else {
+                continue;
+            };
+            let is_img = node.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("img"));
+            if is_img && !Self::in_document_tree(document, &node) && names_nothing(&node) {
+                nodes.push(raw);
+            }
+        }
+        nodes
     }
 
     /// E54: script wrote these `<img>` elements' `src` or `srcset`
@@ -23759,6 +23858,7 @@ impl Engine {
             loaded.heard.remove(&raw);
             loaded.gave_up_heard.remove(&raw);
             failed.heard.remove(&raw);
+            failed.nothing_heard.remove(&raw);
             let outside = document
                 .get_node(rustkit_dom::NodeId::new(raw))
                 .is_some_and(|node| !Self::in_document_tree(document.as_ref(), &node));
@@ -23840,6 +23940,9 @@ impl Engine {
         let mut elements = Self::img_elements(document.as_ref(), view.url.as_ref(), &env);
         let detached = Self::detached_img_elements(document.as_ref(), view.url.as_ref(), &loaded.detached, &elements, &env);
         elements.extend(detached);
+        // The images with something to load now; a detached one not among them (its `src`
+        // cleared, empty or no URL) has no load out.
+        let active: std::collections::HashSet<usize> = elements.iter().map(|(node, _, _)| *node).collect();
         let mut still_failed = std::collections::HashSet::new();
         let mut still_loaded = std::collections::HashSet::new();
         let mut still_gave_up = std::collections::HashSet::new();
@@ -23886,13 +23989,24 @@ impl Engine {
                 events.push(ImageEvent::Load { node, width, height, url });
             }
         }
+        // IMG-EMPTY-SRC: an `<img>` whose `src` names nothing hears `error`
+        // once for it; it has no load out, so it leaves the detached list.
+        let nothing = Self::img_naming_nothing(document.as_ref(), view.url.as_ref(), &loaded.detached, &env);
+        failed.nothing_heard.retain(|node| nothing.contains(node));
+        for node in nothing {
+            still_failed.insert(node);
+            if failed.nothing_heard.insert(node) {
+                events.push(ImageEvent::Error { node });
+            }
+        }
         failed.heard.retain(|node, _| still_failed.contains(node));
         loaded.heard.retain(|node, _| still_loaded.contains(node));
         loaded.gave_up_heard.retain(|node, _| still_gave_up.contains(node));
         // An image outside the document that has heard, or that the engine
         // gave up on, is done with; so is one whose node is gone (R1 nit 2).
         loaded.detached.retain(|node| {
-            !still_failed.contains(node)
+            active.contains(node)
+                && !still_failed.contains(node)
                 && !still_loaded.contains(node)
                 && !still_gave_up.contains(node)
                 && document.get_node(rustkit_dom::NodeId::new(*node)).is_some()
@@ -23982,6 +24096,7 @@ impl Engine {
                 }
                 ImageEvent::Error { node } => {
                     failed.heard.remove(node);
+                    failed.nothing_heard.remove(node);
                     *node
                 }
                 ImageEvent::GaveUp { node } => {
@@ -24117,9 +24232,11 @@ impl Engine {
         // Web fonts: faces declared in the external sheets that just arrived
         // (plus any inline data: faces not yet loaded), then the network ones.
         let fonts = wgate::bucket(wgate::HoldBucket::Fonts);
-        let local_fonts = self.load_local_web_fonts(id);
+        let rules = self.view_font_face_rules(id);
+        let base = self.views.get(&id).and_then(|v| v.url.as_ref());
+        let local_fonts = self.load_local_web_fonts_from(base, &rules);
         let Some(remote_fonts) =
-            nav_cancel::unless_cancelled(watch, self.load_remote_web_fonts(id)).await
+            nav_cancel::unless_cancelled(watch, self.load_remote_web_fonts(id, rules)).await
         else {
             return Ok(());
         };
@@ -24294,25 +24411,29 @@ impl Engine {
     }
 
     /// Fetch the view's http(s)-sourced faces. Returns how many newly loaded.
-    async fn load_remote_web_fonts(&mut self, id: EngineViewId) -> usize {
+    async fn load_remote_web_fonts(
+        &self,
+        id: EngineViewId,
+        rules: Vec<rustkit_css::FontFaceRule>,
+    ) -> usize {
         let base = self.views.get(&id).and_then(|v| v.url.clone());
         let partition = Self::font_partition(base.as_ref());
         let mut targets = Vec::new();
-        for rule in self.view_font_face_rules(id) {
+        for rule in rules {
             let face = Self::layout_font_face(&rule);
             let key = rustkit_layout::FontCacheKey::new(partition.clone(), &face);
             if self.lctx.font_loader.is_loaded_key(&key) || self.lctx.font_loader.is_failed(&key) {
                 continue;
             }
             if let FontSource::Remote(url) = resolve_font_source(base.as_ref(), &rule.src) {
-                targets.push((key, rule.family.clone(), url));
+                targets.push((key, rule.family, url));
             }
         }
 
         // Fetch concurrently. One at a time, YouTube's 135 declared faces
         // took 23s — most of the page's 31s and past the real-site board's
-        // 30s LOADS budget. `buffered` (not unordered) keeps results in rule
-        // order, so the cache is filled exactly as the sequential loop did.
+        // 30s LOADS budget. Collect in completion order to keep the slots busy,
+        // then apply in declaration order (several faces can share a cache key).
         use futures::stream::{self, StreamExt};
         const MAX_IN_FLIGHT: usize = 16;
         let loader = &self.loader;
@@ -24321,7 +24442,7 @@ impl Engine {
         let referrer = &referrer;
         let inspector = self.views.get(&id).map(|v| v.inspector.clone());
         let inspector = &inspector;
-        let fetched: Vec<_> = stream::iter(targets.into_iter().map(|(key, family, url)| async move {
+        let fetches = targets.into_iter().enumerate().map(|(index, (key, family, url))| async move {
             info!(%family, url = %url_for_log(&url), "Loading web font");
             let load = async {
                 let guard = inspector
@@ -24361,14 +24482,16 @@ impl Engine {
             let outcome = tokio::time::timeout_at(deadline, load)
                 .await
                 .unwrap_or_else(|_| Err("Web font over the subresource budget".to_string()));
-            (key, family, url, outcome)
-        }))
-        .buffered(MAX_IN_FLIGHT)
-        .collect()
-        .await;
+            (index, key, family, url, outcome)
+        });
+        let mut fetched: Vec<_> = stream::iter(fetches)
+            .buffer_unordered(MAX_IN_FLIGHT)
+            .collect()
+            .await;
 
+        fetched.sort_unstable_by_key(|entry| entry.0);
         let mut loaded = 0;
-        for (key, family, url, outcome) in fetched {
+        for (_, key, family, url, outcome) in fetched {
             match outcome {
                 Ok(bytes) => {
                     self.lctx.font_loader.insert_loaded(key, bytes);
@@ -24885,8 +25008,9 @@ impl layout_ctx::LayoutCtx {
     /// the same keys, so the two can never disagree about a candidate.
     fn subject_keys(&self, selector: &str) -> Rc<Vec<SubjectKey>> {
         thread_local! {
-            static KEYS: std::cell::RefCell<HashMap<String, Rc<Vec<SubjectKey>>>> =
-                std::cell::RefCell::new(HashMap::new());
+            // HASHER-SWAP: keyed by a page's selector text, so seeded.
+            static KEYS: std::cell::RefCell<rustkit_layout::hashers::SeededMap<String, Rc<Vec<SubjectKey>>>> =
+                std::cell::RefCell::new(rustkit_layout::hashers::SeededMap::default());
         }
 
         // Mirrors the per-branch requirements of
@@ -25028,6 +25152,8 @@ impl SelectorMatcher {
         selector: &str,
         checked: &HashMap<usize, bool>,
     ) -> Option<bool> {
+        #[cfg(test)]
+        QUERY_NODE_VISITS.with(|n| n.set(n.get() + 1));
         let selector = selector.trim();
         // A query asks this for every node of the tree with one selector, so
         // the selector is validated and prepared once, not once per node.
@@ -25038,7 +25164,16 @@ impl SelectorMatcher {
         let NodeType::Element { tag_name, attributes, .. } = &node.node_type else {
             return Some(false);
         };
-        let tag = tag_name.to_lowercase();
+        // The name lowercased; borrowed when it is lowercase already (an HTML document's always
+        // are), so a query does not copy every element's name (ALLOC-SOURCES).
+        let tag: std::borrow::Cow<'_, str> =
+            if tag_name.chars().all(|c| c.to_lowercase().eq(std::iter::once(c))) {
+                std::borrow::Cow::Borrowed(tag_name.as_str())
+            } else {
+                #[cfg(test)]
+                QUERY_TAG_COPIES.with(|n| n.set(n.get() + 1));
+                std::borrow::Cow::Owned(tag_name.to_lowercase())
+            };
         // `:checked` reads the attribute map; a control whose checkedness
         // has left its attribute is matched with the attribute as it would
         // be (the cascade does the same, `Engine::live_attributes`).
@@ -25081,6 +25216,11 @@ impl SelectorMatcher {
                 &[],
                 SiblingContext::SOLE.with_children(Engine::node_has_children(node)),
             ));
+        }
+        // QUERY-SCOPE: an element its own compound turns away (`div p` at a
+        // <span>) needs no ancestor or sibling context to say so.
+        if prepared.subject_rejects(self, &tag, attributes) {
+            return Some(false);
         }
         #[cfg(test)]
         QUERY_CONTEXT_BUILDS.with(|n| n.set(n.get() + 1));
@@ -25129,12 +25269,26 @@ impl SelectorMatcher {
 
         let has_children = Engine::node_has_children(node);
         let mut siblings_before: Vec<SiblingKey> = Vec::new();
+        // Placing the element among its siblings reads every child of its
+        // parent, so a query that visits each of N siblings pays N^2 (Suits'
+        // `#shape-k path` over a few thousand particles: seconds). Only a
+        // sibling combinator and the `*-child` / `*-of-type` pseudo-classes
+        // read the place; `:has()` and an escape are kept on the full path
+        // rather than parsed here. An attribute value that happens to hold
+        // one of these only costs the walk.
+        let reads_siblings = selector.contains(['+', '~', '\\'])
+            || selector.contains("child")
+            || selector.contains("of-type")
+            || selector.contains(":has");
         let sib = match node.parent() {
             None => SiblingContext::SOLE.with_children(has_children),
+            Some(_) if !reads_siblings => SiblingContext::SOLE.with_children(has_children),
             Some(parent) => {
                 let (mut count, mut type_index, mut type_count) = (0, 0, 0);
                 let mut before = true;
                 for c in parent.children() {
+                    #[cfg(test)]
+                    QUERY_SIBLING_VISITS.with(|n| n.set(n.get() + 1));
                     let NodeType::Element { tag_name, attributes, .. } = &c.node_type else {
                         continue;
                     };
@@ -25385,8 +25539,9 @@ impl SelectorMatcher {
     /// index (#256, #257).
     fn prepared_selector(&self, selector: &str) -> Rc<PreparedSelector> {
         thread_local! {
-            static PREPARED: std::cell::RefCell<HashMap<String, Rc<PreparedSelector>>> =
-                std::cell::RefCell::new(HashMap::new());
+            // HASHER-SWAP: keyed by a page's selector text, so seeded.
+            static PREPARED: std::cell::RefCell<rustkit_layout::hashers::SeededMap<String, Rc<PreparedSelector>>> =
+                std::cell::RefCell::new(rustkit_layout::hashers::SeededMap::default());
         }
 
         let prepare = || {
@@ -27292,6 +27447,7 @@ impl Engine {
                 Cmd::Line { .. } => "line",
                 Cmd::Polyline { .. } => "polyline",
                 Cmd::FillPolygon { .. } => "fill_polygon",
+                Cmd::GradientPolygon { .. } => "gradient_polygon",
                 Cmd::StrokePolygon { .. } => "stroke_polygon",
                 _ => "unknown",
             }
@@ -31975,6 +32131,12 @@ fn parse_track_size(value: &str) -> Option<rustkit_css::TrackSize> {
             if let Some(comma) = content.find(',') {
                 let min_str = content[..comma].trim();
                 let max_str = content[comma + 1..].trim();
+                // `minmax()` takes breadths (CSS Grid 1 §7.2.1): another `minmax()` or a
+                // `fit-content()` inside it does not parse (Chrome 148 alike).
+                let track_fn = |s: &str| s.starts_with("minmax(") || s.starts_with("fit-content(");
+                if track_fn(min_str) || track_fn(max_str) {
+                    return None;
+                }
                 if let (Some(min), Some(max)) =
                     (parse_track_size(min_str), parse_track_size(max_str))
                 {
@@ -43223,11 +43385,20 @@ mod visual_rect_tests {
 
 #[cfg(test)]
 thread_local! {
+    /// How many elements a script query asked the matcher about (see
+    /// `SelectorMatcher::node_matches`).
+    static QUERY_NODE_VISITS: Cell<u64> = const { Cell::new(0) };
     /// How many times the full selector matcher ran on this thread.
     static FULL_SELECTOR_MATCHES: Cell<u64> = const { Cell::new(0) };
     /// How many times a script query built an element's ancestor and
     /// sibling context (see `SelectorMatcher::node_matches`).
     static QUERY_CONTEXT_BUILDS: Cell<u64> = const { Cell::new(0) };
+    /// How many of its parent's children a script query read to place an
+    /// element among its siblings (see `SelectorMatcher::node_matches`).
+    static QUERY_SIBLING_VISITS: Cell<u64> = const { Cell::new(0) };
+    /// How many times a script query copied an element's tag name to lowercase it
+    /// (`SelectorMatcher::node_matches`; ALLOC-SOURCES).
+    static QUERY_TAG_COPIES: Cell<u64> = const { Cell::new(0) };
     /// How many rule-index candidates were tried against an element on this
     /// thread (the cascade's and the `::before`/`::after` lists').
     static CANDIDATE_VISITS: Cell<u64> = const { Cell::new(0) };
@@ -45494,7 +45665,8 @@ mod remote_font_tests {
             .build()
             .unwrap();
         let started = Instant::now();
-        let loaded = rt.block_on(engine.load_remote_web_fonts(view));
+        let rules = engine.view_font_face_rules(view);
+        let loaded = rt.block_on(engine.load_remote_web_fonts(view, rules));
         let elapsed = started.elapsed();
 
         assert_eq!(loaded, FACES, "every face should be fetched");
@@ -45964,7 +46136,7 @@ document.currentScript.remove();
             .build()
             .unwrap();
         let started = std::time::Instant::now();
-        let loaded = rt.block_on(engine.load_remote_web_fonts(view));
+        let loaded = rt.block_on(engine.load_remote_web_fonts(view, rules));
         let took = started.elapsed();
 
         assert_eq!(loaded, 0, "a stalled face must not count as loaded");
@@ -46376,6 +46548,20 @@ enum PreparedSelector {
 }
 
 impl PreparedSelector {
+    /// True when no member can match an element with this tag and these
+    /// attributes, decided from each member's subject compound alone where
+    /// that compound reads no context. False when unsure.
+    fn subject_rejects(&self, engine: &SelectorMatcher, tag: &str, attributes: &rustkit_dom::AttrMap) -> bool {
+        match self {
+            PreparedSelector::Never => true,
+            PreparedSelector::List(members) => members.iter().all(|m| m.subject_rejects(engine, tag, attributes)),
+            PreparedSelector::Complex { subject, .. } => {
+                subject.is_context_free()
+                    && !subject.matches(engine, tag, attributes, &[], &[], SiblingContext::SOLE)
+            }
+        }
+    }
+
     /// True when matching reads only the element's own tag, attributes and
     /// child-ness: no combinator and no structural or state pseudo-class,
     /// so no ancestor or sibling is consulted.
@@ -46753,11 +46939,13 @@ thread_local! {
     /// same anchor once for every `.c` under it. The address, not the
     /// NodeId: a frame's document built inside the build numbers its nodes
     /// from 1 too, and every node outlives the build.
-    static HAS_MEMO: std::cell::RefCell<Option<HashMap<(usize, String), bool>>> =
+    // HASHER-SWAP: the key carries a page's selector text, so seeded.
+    static HAS_MEMO: std::cell::RefCell<Option<rustkit_layout::hashers::SeededMap<(usize, String), bool>>> =
         const { std::cell::RefCell::new(None) };
     /// Where each element the walk named sits among its siblings, by node address, for
     /// one build (CH2.E51; installed and cleared with [`HAS_MEMO`] by `HasMemoScope`).
-    static STRUCTURAL_CONTEXT: std::cell::RefCell<Option<HashMap<usize, SiblingContext>>> =
+    // HASHER-SWAP: node addresses, engine-made: Fx.
+    static STRUCTURAL_CONTEXT: std::cell::RefCell<Option<rustkit_layout::hashers::FxHashMap<usize, SiblingContext>>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -47033,8 +47221,8 @@ impl HasMemoScope {
             let mut m = m.borrow_mut();
             let fresh = m.is_none();
             if fresh {
-                *m = Some(HashMap::new());
-                STRUCTURAL_CONTEXT.with(|c| *c.borrow_mut() = Some(HashMap::new()));
+                *m = Some(Default::default());
+                STRUCTURAL_CONTEXT.with(|c| *c.borrow_mut() = Some(Default::default()));
             }
             fresh
         }))
@@ -48497,8 +48685,9 @@ thread_local! {
     /// (`RuleIndex::source_of`). Until 2026-11-12 an element in a shadow
     /// tree was matched against every rule of its tree's sheets: a build of
     /// 300 hosts sharing 1500 rules took 595 ms, 11.5 ms with none.
-    static TREE_RULE_INDEXES: std::cell::RefCell<HashMap<(usize, usize, usize), TreeRuleIndexEntry>> =
-        std::cell::RefCell::new(HashMap::new());
+    // HASHER-SWAP: addresses and counts, engine-made: Fx.
+    static TREE_RULE_INDEXES: std::cell::RefCell<rustkit_layout::hashers::FxHashMap<(usize, usize, usize), TreeRuleIndexEntry>> =
+        std::cell::RefCell::new(rustkit_layout::hashers::FxHashMap::default());
     /// Test switch: build without the shadow trees' indexes.
     static TREE_RULE_INDEX_OFF: Cell<bool> = const { Cell::new(false) };
     /// LAT22 probe: element cascades of the build in progress that had no
@@ -48522,7 +48711,7 @@ pub(crate) fn set_tree_rule_index_off_for_test(off: bool) {
 /// key, names them until the build ends) and the index.
 type TreeRuleIndexEntry = (Rc<Vec<Stylesheet>>, Rc<RuleIndex>);
 
-struct TreeRuleIndexScope(HashMap<(usize, usize, usize), TreeRuleIndexEntry>);
+struct TreeRuleIndexScope(rustkit_layout::hashers::FxHashMap<(usize, usize, usize), TreeRuleIndexEntry>);
 
 impl TreeRuleIndexScope {
     fn install() -> Self {
@@ -48863,13 +49052,15 @@ enum StyleShared {
 struct StyleShare {
     verify: bool,
     /// The styles computed so far, each with its share id.
-    styles: HashMap<StyleShareKey, (u64, ComputedStyle)>,
+    // HASHER-SWAP: the key carries the tag, the inline style and hint strings, so seeded.
+    styles: rustkit_layout::hashers::SeededMap<StyleShareKey, (u64, ComputedStyle)>,
     /// The enclosing elements whose children are being built, innermost
     /// last: the address of the style their children inherit from, and its
     /// share id when it has one.
     parents: Vec<(*const ComputedStyle, Option<u64>)>,
     /// Verify mode: the first parent style seen under each share id.
-    parent_styles: HashMap<u64, ComputedStyle>,
+    // HASHER-SWAP: share ids from `next_id`, engine-made: Fx.
+    parent_styles: rustkit_layout::hashers::FxHashMap<u64, ComputedStyle>,
     /// The share id of the style the cascade last produced, for the walk.
     last_id: Option<u64>,
     next_id: u64,
@@ -49697,9 +49888,9 @@ impl StyleShareScope {
         }
         let share = StyleShare {
             verify: mode == StyleShareMode::Verify,
-            styles: HashMap::new(),
+            styles: Default::default(),
             parents: Vec::new(),
-            parent_styles: HashMap::new(),
+            parent_styles: Default::default(),
             last_id: None,
             next_id: 0,
             hits: 0,
@@ -50349,6 +50540,29 @@ fn script_restyle_roots(
 #[cfg(test)]
 pub(crate) fn last_restyle_miss_for_test() -> String {
     LAST_RESTYLE_MISS.with(|why| why.borrow().clone())
+}
+
+thread_local! {
+    /// RESTYLE-CHECK-CLONES, tests only in effect: the boxes the script restyle's short path has
+    /// copied on this thread to compare or keep them (a box and everything under it counts each).
+    static SCRIPT_RESTYLE_BOXES_CLONED: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Counts `tree`'s boxes into [`SCRIPT_RESTYLE_BOXES_CLONED`] (a copy of it was made).
+fn note_boxes_cloned(tree: &LayoutBox) {
+    fn count(b: &LayoutBox) -> u64 {
+        1 + b.children.iter().map(count).sum::<u64>()
+    }
+    if cfg!(test) {
+        let n = count(tree);
+        SCRIPT_RESTYLE_BOXES_CLONED.with(|c| c.set(c.get() + n));
+    }
+}
+
+/// RESTYLE-CHECK-CLONES: the boxes the script restyle's short path has copied on this thread.
+#[cfg(test)]
+pub(crate) fn script_restyle_boxes_cloned_for_test() -> u64 {
+    SCRIPT_RESTYLE_BOXES_CLONED.with(|c| c.get())
 }
 
 #[cfg(test)]
@@ -51016,21 +51230,15 @@ fn keeps_what_it_establishes(kept: &ComputedStyle, fresh: &ComputedStyle) -> boo
 
 /// [`restyle_needs_layout`] for a script write (LPF2): where a box keeps what it establishes, its
 /// transform, transform origin and opacity are compared as paint.
+///
+/// RESTYLE-CHECK-CLONES: compared in place, box by box; nothing is copied unless a box's style
+/// needs layout, and then only to name the property on the way to a full build.
 fn script_restyle_needs_layout(kept: &LayoutBox, fresh: &LayoutBox) -> Option<String> {
     if !built_alike(kept, fresh) {
         return Some("boxes".to_string());
     }
-    let mut masked = fresh.clone();
-    masked.children.clear();
-    if keeps_what_it_establishes(&kept.style, &fresh.style) {
-        masked.style.transform = kept.style.transform.clone();
-        masked.style.transform_origin = kept.style.transform_origin.clone();
-        masked.style.opacity = kept.style.opacity;
-    }
-    let mut shallow = kept.clone();
-    shallow.children.clear();
-    if let Some(why) = restyle_needs_layout(&shallow, &masked) {
-        return Some(why);
+    if !script_paint_only(&kept.style, &fresh.style) {
+        return Some(script_restyle_reason(kept, fresh));
     }
     if kept.children.len() != fresh.children.len() {
         return Some("boxes".to_string());
@@ -51039,6 +51247,42 @@ fn script_restyle_needs_layout(kept: &LayoutBox, fresh: &LayoutBox) -> Option<St
         .iter()
         .zip(&fresh.children)
         .find_map(|(kept, fresh)| script_restyle_needs_layout(kept, fresh))
+}
+
+/// Whether `fresh` differs from `kept` only in paint, where a transform, transform origin or opacity
+/// that keeps what the box establishes is paint too (LPF2). The style is copied only when one of
+/// those three differs.
+fn script_paint_only(kept: &ComputedStyle, fresh: &ComputedStyle) -> bool {
+    let masks = keeps_what_it_establishes(kept, fresh)
+        && (kept.transform != fresh.transform
+            || kept.transform_origin != fresh.transform_origin
+            || kept.opacity != fresh.opacity);
+    if !masks {
+        return kept.differs_only_in_paint(fresh);
+    }
+    let mut masked = fresh.clone();
+    masked.transform = kept.transform.clone();
+    masked.transform_origin = kept.transform_origin.clone();
+    masked.opacity = kept.opacity;
+    kept.differs_only_in_paint(&masked)
+}
+
+/// Why a box's style needs layout, for the miss line: [`restyle_needs_layout`] on copies of the two
+/// boxes without their children, with what [`script_paint_only`] counts as paint masked. Only on the
+/// way to a full build.
+fn script_restyle_reason(kept: &LayoutBox, fresh: &LayoutBox) -> String {
+    note_boxes_cloned(fresh);
+    let mut masked = fresh.clone();
+    masked.children.clear();
+    if keeps_what_it_establishes(&kept.style, &fresh.style) {
+        masked.style.transform = kept.style.transform.clone();
+        masked.style.transform_origin = kept.style.transform_origin.clone();
+        masked.style.opacity = kept.style.opacity;
+    }
+    note_boxes_cloned(kept);
+    let mut shallow = kept.clone();
+    shallow.children.clear();
+    restyle_needs_layout(&shallow, &masked).unwrap_or_else(|| "style".to_string())
 }
 
 /// LPF1 R1: copy onto `laid` every box's paint from `fresh` (one shape), whether or not it differs
@@ -54337,6 +54581,11 @@ impl VarSource for MaskedVars<'_> {
     }
 }
 
+/// How deep `var()` substitution may go: fallbacks inside fallbacks and variables whose values
+/// refer to other variables, together. Chrome 148 resolves a fallback chain 10000 deep and a chain
+/// of 5000 custom properties; past roughly that it stops answering in any useful time.
+const VAR_MAX_NESTING: usize = 10_000;
+
 /// Left-to-right `var()` substitution. The text a substitution produces is
 /// already fully resolved, so it is appended and never re-scanned; `stack`
 /// holds the variables being resolved (cycle detection). Every byte written
@@ -54347,8 +54596,12 @@ impl VarSource for MaskedVars<'_> {
 /// over the ones it inherited). `cycle` is set when a reference was refused
 /// because its variable was already on the stack. `invalid` is set when a
 /// reference to an unset (or itself invalid) variable had no fallback.
-fn substitute_css_vars<'a>(
-    value: &str,
+///
+/// The nesting (a variable's value, a fallback) is walked with a stack of frames, not by recursion:
+/// a page nests as deep as it likes. Past [`VAR_MAX_NESTING`] levels a reference is invalid at
+/// computed-value time, as an unset one with no fallback is.
+fn substitute_css_vars<'a: 'v, 'v>(
+    value: &'v str,
     layers: &[&'a dyn VarSource],
     stack: &mut Vec<&'a str>,
     budget: &mut usize,
@@ -54374,71 +54627,170 @@ fn substitute_css_vars<'a>(
         let word = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '%' | '#');
         matches!((before, after), (Some(b), Some(a)) if word(b) && word(a))
     }
-    let mut out = String::with_capacity(value.len().min(*budget));
-    let mut rest = value;
-    while let Some(start) = rest.find("var(") {
-        if *budget == 0 {
-            return out;
+    /// What a frame's text is, once it is done.
+    enum Role<'v> {
+        /// The value asked for.
+        Top,
+        /// A variable's own value (the variable is on `stack` meanwhile): if it is invalid, the
+        /// reference takes `fallback`.
+        Value { fallback: Option<&'v str> },
+        /// A reference's fallback: its invalid flag is the referring text's.
+        Fallback,
+    }
+    /// One text being substituted: what is left of it, what it has produced, whether it is
+    /// invalid (a reference in it with no value and no fallback), and what it is for.
+    struct Frame<'v> {
+        rest: &'v str,
+        out: String,
+        invalid: bool,
+        role: Role<'v>,
+        /// The text this one is part of (the value, or a variable's own value), in `sources`.
+        source: usize,
+    }
+    /// A text references are read from, with the close of each of its parentheses found once
+    /// (`u32::MAX`: none), so a reference nested deep is not rescanned at every level: the work is
+    /// linear in the text, not in its length times its depth. Every text a frame reads is a whole
+    /// source or a balanced part of one (a reference's fallback), where this table and a fresh
+    /// `matching_close_paren` agree.
+    struct Source<'v> {
+        text: &'v str,
+        close: Vec<u32>,
+    }
+    fn source<'v>(sources: &mut Vec<Source<'v>>, text: &'v str) -> usize {
+        if let Some(i) = sources.iter().position(|s| std::ptr::eq(s.text, text)) {
+            return i;
         }
-        push(&mut out, &rest[..start], budget);
+        let mut close = vec![u32::MAX; text.len()];
+        let mut open = Vec::new();
+        for (i, b) in text.bytes().enumerate() {
+            match b {
+                b'(' => open.push(i),
+                b')' => {
+                    if let Some(at) = open.pop() {
+                        close[at] = i as u32;
+                    }
+                }
+                _ => {}
+            }
+        }
+        sources.push(Source { text, close });
+        sources.len() - 1
+    }
+    fn frame<'v>(text: &'v str, role: Role<'v>, source: usize) -> Frame<'v> {
+        Frame { rest: text, out: String::new(), invalid: false, role, source }
+    }
+    /// Append a substituted value to the text that referred to it. Substitution is token-level
+    /// (CSS Variables 1 §3): a substituted value never fuses with the text beside it. Tailwind v4
+    /// writes `translate:var(--tw-translate-x)var(--tw-translate-y)`; spliced as text, `0` and
+    /// `-200%` became the single invalid `0-200%`. Its bytes were charged where they were made.
+    fn splice(parent: &mut Frame<'_>, piece: &str) {
+        if piece.is_empty() {
+            return;
+        }
+        if fuses(parent.out.chars().next_back(), piece.chars().next()) {
+            parent.out.push(' ');
+        }
+        parent.out.push_str(piece);
+        if fuses(piece.chars().next_back(), parent.rest.chars().next()) {
+            parent.out.push(' ');
+        }
+    }
+    /// Start a reference's fallback, or, with none, make the referring text invalid (CSS
+    /// Variables 1 §3). A custom property must honour that: the "space toggle"
+    /// `--on: var(--unset) red` is how sites switch themes, and substituting "" turned lyft's
+    /// dark theme on.
+    fn fall_back<'v>(frames: &mut Vec<Frame<'v>>, fallback: Option<&'v str>) {
+        let parent = frames.last_mut().expect("a referring frame");
+        match fallback {
+            Some(f) => {
+                let source = parent.source;
+                frames.push(nested(frames.len(), f, Role::Fallback, source));
+            }
+            None => parent.invalid = true,
+        }
+    }
+    /// A frame one level deeper; past VAR_MAX_NESTING one that is already done and invalid.
+    fn nested<'v>(depth: usize, text: &'v str, role: Role<'v>, source: usize) -> Frame<'v> {
+        if depth >= VAR_MAX_NESTING {
+            Frame { rest: "", out: String::new(), invalid: true, role, source }
+        } else {
+            frame(text, role, source)
+        }
+    }
+
+    let mut sources: Vec<Source<'v>> = Vec::new();
+    let top_source = source(&mut sources, value);
+    let mut frames = vec![frame(value, Role::Top, top_source)];
+    frames[0].out.reserve(value.len().min(*budget));
+    loop {
+        let top = frames.last_mut().expect("the value's own frame");
+        // The next reference in this text, unless the budget is spent at it or there is none.
+        let reference = top.rest.find("var(").filter(|_| *budget != 0);
+        let at_reference = top.rest.find("var(").is_some();
+        let Some(start) = reference else {
+            // Done: the rest of the text (none when the budget ran out at a reference).
+            if !at_reference {
+                let rest = top.rest;
+                push(&mut top.out, rest, budget);
+            }
+            let done = frames.pop().expect("the frame just read");
+            match done.role {
+                Role::Top => {
+                    if done.invalid {
+                        *invalid = true;
+                    }
+                    return done.out;
+                }
+                Role::Value { fallback } => {
+                    stack.pop();
+                    if done.invalid {
+                        // A variable whose own value is invalid counts as unset.
+                        fall_back(&mut frames, fallback);
+                    } else {
+                        splice(frames.last_mut().expect("the referring frame"), &done.out);
+                    }
+                }
+                Role::Fallback => {
+                    let parent = frames.last_mut().expect("the referring frame");
+                    parent.invalid |= done.invalid;
+                    splice(parent, &done.out);
+                }
+            }
+            continue;
+        };
+        let rest = top.rest;
+        push(&mut top.out, &rest[..start], budget);
         let after = &rest[start + 4..];
-        let Some(end) = matching_close_paren(after) else {
+        // The `(` of this `var(`, where its source's table has it.
+        let src = &sources[top.source];
+        let open = after.as_ptr() as usize - src.text.as_ptr() as usize - 1;
+        let close = src.close[open];
+        let end = (close != u32::MAX).then(|| close as usize - open - 1);
+        let Some(end) = end else {
             // Malformed var(): keep the remainder verbatim, as before.
-            push(&mut out, &rest[start..], budget);
-            return out;
+            push(&mut top.out, &rest[start..], budget);
+            top.rest = "";
+            continue;
         };
         let content = &after[..end];
         let (name, fallback) = match content.find(',') {
             Some(i) => (content[..i].trim(), Some(content[i + 1..].trim())),
             None => (content.trim(), None),
         };
-        let found = layers.iter().find_map(|l| l.var(name));
-        let resolved = match found {
+        top.rest = &after[end + 1..];
+        match layers.iter().find_map(|l| l.var(name)) {
             Some((key, raw)) if !stack.contains(&key) => {
                 stack.push(key);
-                let mut raw_invalid = false;
-                let r = substitute_css_vars(raw, layers, stack, budget, cycle, &mut raw_invalid);
-                stack.pop();
-                // A variable whose own value is invalid counts as unset.
-                (!raw_invalid).then_some(r)
+                let raw_source = source(&mut sources, raw);
+                frames.push(nested(frames.len(), raw, Role::Value { fallback }, raw_source));
             }
             Some(_) => {
                 *cycle = true;
-                None
+                fall_back(&mut frames, fallback);
             }
-            None => None,
-        };
-        // Unset, invalid or part of a cycle: the fallback applies. With no
-        // fallback the value is invalid at computed-value time (CSS
-        // Variables 1 §3). A custom property must honour that: the "space
-        // toggle" `--on: var(--unset) red` is how sites switch themes, and
-        // substituting "" turned lyft's dark theme on.
-        let piece = match (resolved, fallback) {
-            (Some(r), _) => r,
-            (None, Some(f)) => substitute_css_vars(f, layers, stack, budget, cycle, invalid),
-            (None, None) => {
-                *invalid = true;
-                String::new()
-            }
-        };
-        // Substitution is token-level (CSS Variables 1 §3): a substituted
-        // value never fuses with the text beside it. Tailwind v4 writes
-        // `translate:var(--tw-translate-x)var(--tw-translate-y)`; spliced as
-        // text, `0` and `-200%` became the single invalid `0-200%`.
-        rest = &after[end + 1..];
-        if !piece.is_empty() {
-            if fuses(out.chars().next_back(), piece.chars().next()) {
-                out.push(' ');
-            }
-            // The nested call already charged its bytes; appending is free.
-            out.push_str(&piece);
-            if fuses(piece.chars().next_back(), rest.chars().next()) {
-                out.push(' ');
-            }
+            None => fall_back(&mut frames, fallback),
         }
     }
-    push(&mut out, rest, budget);
-    out
 }
 
 // ── url() in an external stylesheet resolves against THAT SHEET's URL
@@ -55706,6 +56058,64 @@ mod script_selector_tests {
             QUERY_CONTEXT_BUILDS.with(|n| n.set(0));
             assert_eq!(js(&format!("document.querySelectorAll({selector:?}).length")), want, "{selector}");
             assert!(QUERY_CONTEXT_BUILDS.with(|n| n.get()) > 0, "{selector} reads the tree");
+        }
+    }
+
+    // MotionMark Suits asks `querySelector('#shape-k path')` for every
+    // particle it makes, with every particle a sibling under one <svg>. A
+    // query that placed each candidate among its siblings read all of them
+    // for each: N^2 per query, 18.7 ms at 400 particles, and the ramp hung.
+    // A selector that never asks where an element sits among its siblings
+    // reads none of them. Counts: Chrome for Testing 148.0.7778.216.
+    #[test]
+    fn a_query_that_ignores_sibling_position_does_not_read_the_siblings() {
+        let mut html = String::from("<html><body><div id='s'>");
+        for i in 0..400 {
+            html.push_str(if i == 7 { "<p class='k'></p>" } else { "<p></p>" });
+        }
+        html.push_str("</div></body></html>");
+        let (mut engine, view) = loaded(&html);
+        let mut js = |s: &str| eval(&mut engine, view, s);
+        for (selector, want) in [("#s p", "400"), ("div p", "400"), ("#s > p", "400"), ("#s p[data-x]", "0")] {
+            QUERY_SIBLING_VISITS.with(|n| n.set(0));
+            assert_eq!(js(&format!("document.querySelectorAll({selector:?}).length")), want, "{selector}");
+            let visits = QUERY_SIBLING_VISITS.with(|n| n.get());
+            assert_eq!(visits, 0, "{selector} read {visits} siblings");
+        }
+        // Selectors that do read sibling position still answer as Chrome does.
+        for (selector, want) in [
+            ("#s p:first-child", "1"),
+            ("#s p:last-child", "1"),
+            ("#s p + p", "399"),
+            ("#s .k ~ p", "392"),
+            ("#s p:nth-child(2n+1)", "200"),
+            ("#s p:nth-of-type(3)", "1"),
+            ("#s p:only-child", "0"),
+            ("#s p:not(:first-child)", "399"),
+            ("#s p:is(:last-child)", "1"),
+            ("#s p[data-x='a+b']", "0"),
+        ] {
+            assert_eq!(js(&format!("document.querySelectorAll({selector:?}).length")), want, "{selector}");
+        }
+    }
+
+    /// ALLOC-SOURCES: a query visits every element, and copied each one's tag name to lowercase
+    /// it, though an HTML document's names are lowercase already (the Mac's TodoMVC-jQuery profile:
+    /// 22 ms of `to_lowercase` under `node_matches`). Over a lowercase document, no copy; the
+    /// answers are the same.
+    #[test]
+    fn a_query_over_lowercase_tags_copies_no_tag_name() {
+        let mut html = String::from("<html><body>");
+        for i in 0..60 {
+            html.push_str(&format!("<div class='card c{}'><p>t</p></div>", i % 3));
+        }
+        html.push_str("</body></html>");
+        let (mut engine, view) = loaded(&html);
+        let mut js = |s: &str| eval(&mut engine, view, s);
+        for (selector, want) in [("div", "60"), (".card", "60"), ("div p", "60"), ("p:first-child", "60")] {
+            QUERY_TAG_COPIES.with(|n| n.set(0));
+            assert_eq!(js(&format!("document.querySelectorAll({selector:?}).length")), want, "{selector}");
+            assert_eq!(QUERY_TAG_COPIES.with(|n| n.get()), 0, "{selector}: no tag name copied");
         }
     }
 

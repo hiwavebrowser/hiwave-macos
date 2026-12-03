@@ -113,6 +113,14 @@ MAGENTA, CYAN = (255, 0, 255), (0, 255, 255)
 
 # ── fixture server ──────────────────────────────────────────────────────────
 
+def lsappinfo_pid(text):
+    """The pid from `lsappinfo info -only pid <ASN>`: macOS 26 prints `"pid"=2429`, macOS 27 prints a record with
+    `pid = 2429`. The old `=(\\d+)` read None on 27, so every real-window run stopped with "not frontmost
+    (frontmost None)" (batch 159, Aftermath)."""
+    m = re.search(r'\bpid"?\s*=\s*(\d+)', text or "")
+    return int(m.group(1)) if m else None
+
+
 class HidUnsafe(Exception):
     """The seat is not safe to drive: the app is not frontmost, or a person is using it."""
 
@@ -545,13 +553,12 @@ class Driver:
     def frontmost_pid():
         r = subprocess.run(["lsappinfo", "info", "-only", "pid", subprocess.run(
             ["lsappinfo", "front"], capture_output=True, text=True).stdout.strip()], capture_output=True, text=True)
-        m = re.search(r"=(\d+)", r.stdout)
-        return int(m.group(1)) if m else None
+        return lsappinfo_pid(r.stdout)
 
     @staticmethod
     def hid_idle_seconds():
         r = subprocess.run(["ioreg", "-c", "IOHIDSystem"], capture_output=True, text=True)
-        m = re.search(r'"HIDIdleTime" = (\d+)', r.stdout)
+        m = re.search(r'"HIDIdleTime"\s*=\s*(\d+)', r.stdout)   # spaces optional, as for lsappinfo below
         return int(m.group(1)) / 1e9 if m else 0.0
 
     def hid_guard(self, argv):
@@ -3742,7 +3749,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--app", help="path to the built hiwave binary")
     ap.add_argument("--out", default=str(HERE / "out"), help="directory for logs, frames and result.json")
-    ap.add_argument("--checks", default=",".join(Driver.CHECKS))
+    # HIWAVE_RW_CHECKS (comma-separated) sets the default: the gate's smoke set (scripts/gate/rw_smoke.txt).
+    ap.add_argument("--checks", default=os.environ.get("HIWAVE_RW_CHECKS") or ",".join(Driver.CHECKS))
     ap.add_argument("--hwdrive", help="a prebuilt hwdrive (default: compile hwdrive.swift into --out)")
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--record", action="store_true",

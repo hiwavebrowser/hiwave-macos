@@ -451,7 +451,7 @@ pub(crate) fn attach_declarative(doc: &Document) {
         let mut by_id = std::collections::HashMap::new();
         doc.traverse(|n| {
             if let Some(id) = n.get_attribute("id").filter(|v| !v.is_empty()) {
-                by_id.entry(id.to_string()).or_insert_with(|| n.clone());
+                by_id.entry(id.to_string()).or_insert_with(|| std::rc::Rc::downgrade(n));
             }
         });
         *doc.elements_by_id.borrow_mut() = by_id;

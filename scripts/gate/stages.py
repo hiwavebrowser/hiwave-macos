@@ -21,6 +21,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import flaky
@@ -282,25 +283,43 @@ def suite(name, args, secs):
 def stage_scripts(ctx) -> bool:
     ok = True
     for name, argv in (("pscripts", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "scripts/tests"]),
-                       ("stresspy", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tools/stress/tests"])):
+                       ("stresspy", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tools/stress/tests"]),
+                       ("sitepy", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tools/site_ab/tests"])):
         rc = ctx.sh(name, argv, timeout_s=1800)
         ctx.note("%s: rc %d %s" % (name, rc, parse.pytest_summary(ctx.logtext(name))))
         ok = ok and rc == 0
     return ok
 
 
-def stage_builds(ctx) -> bool:
-    for name, args, src, dst in (("release", "build --release -p hiwave-app --features rustkit", "hiwave", "hiwave"),
-                                 ("releaseth", "build --release -p hiwave-app --features rustkit,test-hooks", "hiwave", "hiwave-th"),
-                                 ("pc", "build --release -p parity-capture", "parity-capture", "parity-capture")):
+BUILDS = (("release", "build --release -p hiwave-app --features rustkit", "hiwave", "hiwave"),
+          ("releaseth", "build --release -p hiwave-app --features rustkit,test-hooks", "hiwave", "hiwave-th"),
+          ("pc", "build --release -p parity-capture", "parity-capture", "parity-capture"))
+
+
+def build_bins(ctx, names) -> bool:
+    """The release builds named, each copied into the run's bins/."""
+    for name, args, src, dst in BUILDS:
+        if name not in names:
+            continue
         if ctx.cargo(name, args):
             return False
-        shutil.copy2(ctx.wt / "target/release" / src, ctx.dir / "bins" / dst)
+        shutil.copy2(ctx.target / "release" / src, ctx.dir / "bins" / dst)
         ctx.note("%s: bins/%s sha1 %s" % (name, dst, sha1(ctx.dir / "bins" / dst)[:8]))
-    last = ctx.dir / "bins" / ("pc-after%d" % ctx.batch.members[-1].pr)
-    if last.exists() and sha1(last) != sha1(ctx.dir / "bins/parity-capture"):
-        ctx.note("parity-capture build differs from pc-after%d (same tree; report-only)" % ctx.batch.members[-1].pr)
+    if "pc" in names:
+        last = ctx.dir / "bins" / ("pc-after%d" % ctx.batch.members[-1].pr)
+        if last.exists() and sha1(last) != sha1(ctx.dir / "bins/parity-capture"):
+            ctx.note("parity-capture build differs from pc-after%d (same tree; report-only)" % ctx.batch.members[-1].pr)
     return True
+
+
+def stage_builds(ctx) -> bool:
+    # With lanes the capture binary is built before they start (prebuild_pc): the campaign in another lane puts
+    # its arms at target/release/parity-capture and reads bins/parity-capture, so neither may change under it.
+    return build_bins(ctx, [n for n, *_ in BUILDS if n not in ctx.prebuilt])
+
+
+def prebuild_pc(ctx) -> bool:
+    return build_bins(ctx, ["pc"])
 
 
 def offload_count(ctx, key: str):
@@ -495,23 +514,33 @@ def pdiff(a, b):
     return float((abs(a - b).max(axis=2) > 8).mean() * 100)
 
 
-def stage_ab(ctx) -> bool:
-    sites = [s for s in json.loads((ctx.wt / "websuite/realsite-top20.json").read_text())["sites"] if s["id"] not in ctx.batch.ab_skip]
-    A, B = ctx.store.bank(ctx.batch.previous) / "parity-capture", ctx.dir / "bins/parity-capture"
-    X = ctx.dir / "ab"
+def ab_capture_cmd(binary, url, frame, pinned):
+    """One A/B capture's command line; `pinned` puts it on parity-capture's pinned page clock."""
+    return ([str(binary), "--url", url, "--width", "1280", "--height", "800", "--timeout-ms", "30000",
+             "--dump-frame", str(frame)] + (["--deterministic-clock"] if pinned else []))
+
+
+def ab_passes(batch):
+    """[(name, pinned)]: the A/B passes `batch.ab_clock` asks for. The first one's table (<name>.txt) is
+    judged; with "both", the pinned pass is reported beside it (DETERMINISTIC-AB's side by side)."""
+    return {"real": [("ab", False)], "pinned": [("ab", True)], "both": [("ab", False), ("ab-pinned", True)]}[batch.ab_clock]
+
+
+def ab_pass(ctx, sites, A, B, name, pinned):
+    """Capture every site A, B, A, B into <run>/<name>/ and write <run>/<name>.txt; returns the table path."""
+    X = ctx.dir / name
     X.mkdir(exist_ok=True)
-    table = ctx.dir / "ab.txt"
+    table = ctx.dir / (name + ".txt")
     table.write_text("")
-    ctx.wait_lock("ab")
-    ctx.wait_load("ab")
     fmt = lambda v: "n/a" if v is None else "%.2f" % v
+    began = time.time()
     for s in sites:
         shots, failed = [], 0
         for i, binary in enumerate([A, B, A, B]):
+            ctx.check_cancel()
             frame = X / ("%s-%d.ppm" % (s["id"], i))
             frame.unlink(missing_ok=True)
-            subprocess.run([str(binary), "--url", s["url"], "--width", "1280", "--height", "800", "--timeout-ms", "30000",
-                            "--dump-frame", str(frame)], capture_output=True, text=True, timeout=180)
+            subprocess.run(ab_capture_cmd(binary, s["url"], frame, pinned), capture_output=True, text=True, timeout=180)
             if frame.exists():
                 shots.append(ppm_pixels(frame))
             else:
@@ -523,6 +552,30 @@ def stage_ab(ctx) -> bool:
         with open(table, "a") as f:
             f.write(line + "\n")
         ctx.note(line)
+    if pinned:
+        # A pinned table says so itself (as ab.py's footer does); parse.ab_rows skips the line.
+        with open(table, "a") as f:
+            f.write("clock: pinned\n")
+    ctx.note(ab_summary(name, pinned, table.read_text(), time.time() - began))
+    return table
+
+
+def ab_summary(name, pinned, text, secs):
+    """One counted line per A/B pass: its clock, movers (named), failed captures and wall time."""
+    rows = parse.ab_rows(text)
+    movers = [r["site"] for r in rows if r.get("mover")]
+    return "%s: clock %s, movers %d%s, failed %d, %.0f s" % (
+        name, "pinned" if pinned else "real", len(movers), " (%s)" % ", ".join(movers) if movers else "",
+        sum(r["failed"] for r in rows), secs)
+
+
+def stage_ab(ctx) -> bool:
+    sites = [s for s in json.loads((ctx.wt / "websuite/realsite-top20.json").read_text())["sites"] if s["id"] not in ctx.batch.ab_skip]
+    A, B = ctx.store.bank(ctx.batch.previous) / "parity-capture", ctx.dir / "bins/parity-capture"
+    ctx.wait_lock("ab")
+    ctx.wait_load("ab")
+    tables = [ab_pass(ctx, sites, A, B, name, pinned) for name, pinned in ab_passes(ctx.batch)]
+    table = tables[0]
     ok = True
     for r in parse.ab_rows(table.read_text()):
         if not r["scored"] or not r["mover"]:
@@ -547,7 +600,10 @@ def stage_wpt(ctx) -> bool:
     lr = ctx.wt / "trench/wpt/last-run.json"
     if lr.exists():
         shutil.copy2(lr, ctx.dir / "wpt.json")
-    subprocess.run(["git", "-C", str(ctx.wt), "checkout", "-q", "--", "trench/wpt/last-run.json"])
+    for _ in range(5):  # another lane's git command may hold the index lock for a moment
+        if subprocess.run(["git", "-C", str(ctx.wt), "checkout", "-q", "--", "trench/wpt/last-run.json"], capture_output=True).returncode == 0:
+            break
+        time.sleep(2)
     if rc or not (ctx.dir / "wpt.json").exists():
         ctx.log("RED wpt: runner rc %d" % rc)
         return False
@@ -570,11 +626,19 @@ def stage_wpt(ctx) -> bool:
 
 # ------------------------------------------------------------------ test262 (head and base runner over the pinned suite)
 
-def stage_test262(ctx) -> bool:
+def prebuild_t262(ctx) -> bool:
+    """The head test262 runner, built and copied into bins/. With lanes this runs before they start, so the
+    test262 lane itself runs no cargo (one cargo target dir, one lane that builds in it)."""
     if ctx.cargo("t262-build", "build --release -p rustkit-js --example test262"):
         return False
+    shutil.copy2(ctx.target / "release/examples/test262", ctx.dir / "bins/test262-runner")
+    return True
+
+
+def stage_test262(ctx) -> bool:
+    if "t262-build" not in ctx.prebuilt and not prebuild_t262(ctx):
+        return False
     head = ctx.dir / "bins/test262-runner"
-    shutil.copy2(ctx.wt / "target/release/examples/test262", head)
     base = ctx.store.bank(ctx.batch.previous) / "test262-runner"
     here = Path(__file__).resolve().parent
     for arm, binary in (("head", head), ("base", base)):
@@ -591,6 +655,14 @@ def stage_test262(ctx) -> bool:
 
 
 # ------------------------------------------------------------------ real window (two passes)
+
+def rw_driver() -> str:
+    """The real-window driver: the batch checkout's own, or GATE_RW_DRIVER (an absolute path to a driver.py in
+    another checkout) when the test equipment needs a fix the candidate does not carry. The batch checkout stays
+    untouched (its preflight requires it clean) and the run's times.txt names the driver it used."""
+    d = os.environ.get("GATE_RW_DRIVER", "")
+    return d if d else "tools/real_window/driver.py"
+
 
 def rw_pass(ctx, k: int) -> str:
     """One real-window pass. Returns "ok", "red: ..." or "held: ...". Never wakes the display, never
@@ -615,9 +687,10 @@ def rw_pass(ctx, k: int) -> str:
         return rw_pass(ctx, k)
     out = ctx.dir / ("rw%d" % k)
     try:
-        ctx.log("START rw%d idle=%ds load %.2f preflight awake/unlocked" % (k, hid_idle_s(), load1()))
+        driver = rw_driver()
+        ctx.log("START rw%d idle=%ds load %.2f preflight awake/unlocked driver %s" % (k, hid_idle_s(), load1(), driver))
         with open(ctx.dir / "logs" / ("rw%d.log" % k), "w") as f:
-            p = subprocess.Popen([sys.executable, "tools/real_window/driver.py", "--app", str(ctx.dir / "bins/hiwave-th"), "--out", str(out)],
+            p = subprocess.Popen([sys.executable, driver, "--app", str(ctx.dir / "bins/hiwave-th"), "--out", str(out)],
                                  cwd=str(ctx.wt), env={**os.environ, "HIWAVE_TEST_HOOKS": "1"}, stdout=f, stderr=subprocess.STDOUT,
                                  start_new_session=True)
             try:
@@ -639,8 +712,9 @@ def rw_pass(ctx, k: int) -> str:
     seat, tally = d.get("seat") or {}, d.get("tally") or {}
     total = sum(v for t, v in tally.items() if t in ("PASS", "FAIL", "NOT RUN"))
     ctx.note("rw%d rc %d tally %s" % (k, rc, tally))
-    if seat.get("display_asleep") is not False or seat.get("screen_locked") is not False or total != b.rw_total:
-        return "red: INVALID pass (seat %s, tally total %d != %d)" % (seat, total, b.rw_total)
+    bad = rw_invalid(b, d)
+    if bad:
+        return "red: INVALID pass (seat %s; %s)" % (seat, bad)
     for line in rw_fail_notes(k, d):  # only a valid pass's FAILs are worth a judgement
         ctx.log(line)
     return "ok"
@@ -661,6 +735,29 @@ def replay_verdict(site: str, frames: dict) -> tuple[bool, str]:
         site, {"%s%d" % k: v for k, v in frames.items()})
 
 
+def rw_smoke_checks(path: Path = Path(__file__).resolve().parent / "rw_smoke.txt") -> list[str]:
+    """The smoke set's check ids, in file order."""
+    return [l.split()[0] for l in path.read_text().splitlines() if l.strip() and not l.startswith("#")]
+
+
+def rw_invalid(b, d: dict) -> str:
+    """Why a pass is not a valid measurement, or "". Full: the seat awake and unlocked and every assertion counted
+    (rw_total). Smoke: the seat, every smoke check present, and none of its assertions NOT RUN."""
+    seat, tally = d.get("seat") or {}, d.get("tally") or {}
+    if seat.get("display_asleep") is not False or seat.get("screen_locked") is not False:
+        return "display asleep or screen locked"
+    if getattr(b, "rw_set", "full") == "smoke":
+        ran = {a.get("check") for a in d.get("assertions") or []}
+        missing = [c for c in rw_smoke_checks() if c not in ran]
+        if missing:
+            return "smoke checks missing: %s" % missing
+        if tally.get("NOT RUN"):
+            return "%d assertions NOT RUN" % tally["NOT RUN"]
+        return ""
+    total = sum(v for t, v in tally.items() if t in ("PASS", "FAIL", "NOT RUN"))
+    return "" if total == b.rw_total else "tally total %d != %d" % (total, b.rw_total)
+
+
 def hid_stop_reason(log: str) -> str:
     """The driver's `STOP (HID safety): {...}` line, said plainly: a window over the click point (named), or input."""
     for line in log.splitlines():
@@ -678,7 +775,15 @@ def hid_stop_reason(log: str) -> str:
 
 
 def stage_realwindow(ctx) -> bool:
-    for k in range(1, ctx.batch.rw_passes + 1):
+    # smoke: one pass of the smoke set (the driver reads HIWAVE_RW_CHECKS); full: every check, rw_passes passes
+    if getattr(ctx.batch, "rw_set", "full") == "smoke":
+        os.environ["HIWAVE_RW_CHECKS"] = ",".join(rw_smoke_checks())
+        passes = 1
+        ctx.note("real window: SMOKE set, one pass: %s" % os.environ["HIWAVE_RW_CHECKS"])
+    else:
+        os.environ.pop("HIWAVE_RW_CHECKS", None)
+        passes = ctx.batch.rw_passes
+    for k in range(1, passes + 1):
         r = rw_pass(ctx, k)
         if r != "ok":
             ctx.log(("HELD rw%d: " if r.startswith("held") else "RED rw%d: ") % k + r)
