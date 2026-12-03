@@ -130,6 +130,27 @@ class CompareTests(unittest.TestCase):
         p = run_cli("--strict", str(FIXTURES / "base.json"), str(FIXTURES / "base.json"))
         self.assertEqual(p.returncode, 0, p.stderr)
 
+    def test_gc_allocations_is_flagged_but_report_only_under_strict(self):
+        # The acceptance replay's Air move (#1558's pair): real, small, and not a reason to block a
+        # fix that freed 41 MB. Flagged and ranked; --strict does not fail on it.
+        base, cand = copy.deepcopy(self.base), copy.deepcopy(self.base)
+        base["inputs"]["jsbench/Air"] = {"status": "ok", "peak_rss_bytes": 147636224,
+                                         "counters": {"gc_allocations": 1233104, "bytecode_ops": 1000}}
+        cand["inputs"]["jsbench/Air"] = {"status": "ok", "peak_rss_bytes": 147636224,
+                                         "counters": {"gc_allocations": 1243168, "bytecode_ops": 1000}}
+        flags = self.compare.compare(base, cand)["flags"]
+        air = [f for f in flags if f["input"] == "jsbench/Air"]
+        self.assertEqual([(f["counter"], f["kind"], f["blocking"]) for f in air],
+                         [("gc_allocations", "regression", False)])
+        p = run_cli("--strict", write(base), write(cand))
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("gc_allocations", p.stdout)
+        self.assertIn("report-only", p.stdout)
+        # bytecode_ops past +0.5% still blocks under --strict.
+        cand["inputs"]["jsbench/Air"]["counters"]["bytecode_ops"] = 1006
+        p = run_cli("--strict", write(base), write(cand))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+
     def test_the_cli_reports_and_exits_0_with_flags(self):
         p = run_cli(str(FIXTURES / "base.json"), str(FIXTURES / "cand.json"))
         self.assertEqual(p.returncode, 0, p.stderr)
