@@ -239,7 +239,7 @@ against earlier runs.
 page's timers ahead on a virtual clock up to `--timer-horizon-ms` (5 s by
 default, the app's too): at top level, 2.5 s of a page's timed work after
 `load` ran in 1-2 ms of real time, and `performance.now()` jumped with it
-(`docs/diagnostics/2026-12-03/toplevel_clock_real/findings.txt`). An iframe
+(`docs/diagnostics/2026-12-03/toplevel_clock_real/findings.txt`, which lands with the TOPLEVEL-CLOCK-REAL engine PR). An iframe
 has no such pass. `run.py` starts the headless engine with
 `--timer-horizon-ms 0`, so every timer and frame waits for real time, and
 records it (`timer_horizon_ms`). `report.py` labels a headless record without
