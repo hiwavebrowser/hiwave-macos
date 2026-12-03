@@ -73,5 +73,6 @@ fn an_empty_one_argument_call_runs_few_opcodes() {
     assert!(per_call <= OPCODES_PER_CALL, "{per_call:.2} opcodes per empty one-argument call (bound {OPCODES_PER_CALL}): {extra:?}");
 }
 
-/// The bound on opcodes per empty one-argument call.
-const OPCODES_PER_CALL: f64 = 8.0;
+/// The bound on opcodes per empty one-argument call: 6 since `PushThree` (this, function and one
+/// plain argument in one opcode; it was 8: three `PushFromRegister`).
+const OPCODES_PER_CALL: f64 = 6.0;
