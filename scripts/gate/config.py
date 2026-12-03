@@ -94,6 +94,10 @@ class Member:
 
 
 AB_CLOCKS = ("real", "pinned", "both")
+# an accepted move's approval: a GitHub PR or issue, or one comment / review on it
+APPROVAL_LINK = re.compile(r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(pull|issues)/[0-9]+"
+                           r"(#(issuecomment-[0-9]+|pullrequestreview-[0-9]+|discussion_r[0-9]+))?$")
+ACCEPTED_KEYS = {"case", "from", "to", "link"}
 
 
 @dataclass
@@ -233,15 +237,20 @@ def parse(text: str, path: Path | None = None) -> Batch:
         where = "accepted_moves[%d]" % i
         if not isinstance(e, dict):
             raise ConfigError("%s: must be a table {case, from, to, link}" % where)
+        extra = sorted(set(e) - ACCEPTED_KEYS)
+        if extra:
+            raise ConfigError("%s: unknown key(s) %s (only case, from, to, link)" % (where, ", ".join(extra)))
         case, link = _need(e, "case", str, where), _need(e, "link", str, where)
+        if case in {m.case for m in b.accepted_moves}:
+            raise ConfigError("%s: case %s is listed twice" % (where, case))
         nums = []
         for k in ("from", "to"):
             v = _need(e, k, (int, float), where)
             if isinstance(v, bool):
                 raise ConfigError("%s: `%s` must be a number" % (where, k))
             nums.append(float(v))
-        if not link.startswith("https://"):
-            raise ConfigError("%s: `link` must be the https link to the approval" % where)
+        if not APPROVAL_LINK.match(link):
+            raise ConfigError("%s: `link` must be the approval's GitHub PR, issue or comment URL" % where)
         b.accepted_moves.append(AcceptedMove(case, nums[0], nums[1], link))
     if "ab_clock" in d:
         if d["ab_clock"] not in AB_CLOCKS:
