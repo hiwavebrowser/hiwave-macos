@@ -13544,11 +13544,17 @@ impl Engine {
             }
         };
 
-        for grandchild in grandchildren {
+        for mut grandchild in grandchildren {
             let line_break = matches!(grandchild.box_type, BoxType::LineBreak);
             if line_break || Self::is_in_flow_block_level(&grandchild) {
                 let piece = std::mem::replace(&mut current, new_piece());
                 close(children, piece, after_block, !line_break, &mut identity);
+                // The hoisted block is no longer under the inline's box, from which hit testing
+                // reads an `<a href>`'s link: it carries the href itself, as the boxes a
+                // `display: contents` anchor hoists do. A link inside it keeps its own.
+                if !line_break && grandchild.link_href.is_none() {
+                    grandchild.link_href = link_href.clone();
+                }
                 // §9.2.1.1: a block is a child of the block container, between the pieces; the
                 // piece after it starts without the inline's start edge.
                 children.push(grandchild);
@@ -13613,7 +13619,9 @@ impl Engine {
     /// A piece of an inline split around a block (`push_child_hoisting_line_breaks`) carries the
     /// inline's start edge only on its first piece and its end edge only on its last (CSS 2.1
     /// §9.2.1.1 and `box-decoration-break: slice`). `start` drops the inline-start edge (left in
-    /// `ltr`), otherwise the inline-end one.
+    /// `ltr`), otherwise the inline-end one. Horizontal writing modes only: in a vertical one the
+    /// inline axis is top/bottom, and this still clears left/right (as `has_inline_edge` reads
+    /// them); the inline layout here is horizontal-only for now.
     fn drop_inline_edge(piece: &mut LayoutBox, start: bool) {
         let left = start == (piece.style.direction != rustkit_css::Direction::Rtl);
         let st = &mut piece.style;
@@ -14321,6 +14329,15 @@ impl layout_ctx::LayoutCtx {
             match (had, fresh) {
                 (false, None) => {}
                 (true, Some(mut fresh)) => {
+                    // An inline the kept tree split (`push_child_hoisting_line_breaks`) is several
+                    // boxes there: its pieces and the blocks or `<br>`s between them. The splice
+                    // replaces one box, so it would leave the rest (#1611 R1: a dropdown closed
+                    // kept its items painted). A fresh box that splits is refused in the build.
+                    if box_of_node(&tree, *root).is_some_and(|k| matches!(k.box_type, BoxType::Inline))
+                        && kept_boxes_outside_the_root(&tree, document, *root)
+                    {
+                        return miss("an inline the kept tree split around a block or a line break");
+                    }
                     let Some(kept) = box_of_node_mut(&mut tree, *root) else {
                         return miss("no kept box");
                     };
@@ -51285,6 +51302,29 @@ fn number_spliced_boxes(fresh: &mut LayoutBox, kept: Option<&LayoutBox>, next: &
         adopt_build_ids(fresh, kept);
     }
     fill(fresh, next);
+}
+
+/// Whether the kept tree has boxes of `root`'s element or its DOM descendants outside the first box
+/// of `root` (`box_of_node`): the pieces of an inline split around a block or a `<br>`, and the boxes
+/// hoisted between them. A node the document no longer has answers true (no splice).
+fn kept_boxes_outside_the_root(tree: &LayoutBox, document: &Document, root: usize) -> bool {
+    fn collect(node: &rustkit_dom::Node, ids: &mut std::collections::HashSet<usize>) {
+        ids.insert(node.id.raw());
+        for child in node.children() {
+            collect(&child, ids);
+        }
+    }
+    fn count(b: &LayoutBox, ids: &std::collections::HashSet<usize>) -> usize {
+        usize::from(b.node_id.is_some_and(|n| ids.contains(&n)))
+            + b.children.iter().map(|c| count(c, ids)).sum::<usize>()
+    }
+    let Some(node) = document.get_node(rustkit_dom::NodeId::new(root)) else {
+        return true;
+    };
+    let mut ids = std::collections::HashSet::new();
+    collect(&node, &mut ids);
+    let inside = box_of_node(tree, root).map_or(0, |k| count(k, &ids));
+    count(tree, &ids) != inside
 }
 
 fn box_of_node(tree: &LayoutBox, raw: usize) -> Option<&LayoutBox> {
