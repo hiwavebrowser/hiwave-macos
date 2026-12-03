@@ -43,9 +43,6 @@ boa_string = ["dep:boa_string"]
 either = ["dep:either"]
 icu = ["dep:icu_locale_core"]
 thin-vec = ["dep:thin-vec"]
-# HIWAVE PATCH (gc-drop-no-tls): `drop_tls_checks()`, a per-thread count of sweep-flag reads on the
-# handle-drop path, for tests only (rustkit-js dev-dependency). Off in every shipped build.
-drop-tls-checks = []
 
 [lib]
 name = "boa_gc"

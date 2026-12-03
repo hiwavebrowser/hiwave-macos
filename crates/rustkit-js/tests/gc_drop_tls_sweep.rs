@@ -1,6 +1,8 @@
 //! HIWAVE PATCH (gc-drop-no-tls): the other half of `gc_drop_tls.rs`. While a thread sweeps,
 //! a handle drop still reads the thread-local flag and skips the boxes the sweep frees. Runs in
 //! rustkit-js's integration tests (gate stage 1).
+//! `boa_gc::drop_tls_checks()` exists only with debug assertions (the dev/test profile `cargo test`
+//! and the gate use), so a `--release` example such as jsbench pays nothing for it.
 
 use boa_gc::{Finalize, Gc, GcRefCell, Trace, WeakGc};
 

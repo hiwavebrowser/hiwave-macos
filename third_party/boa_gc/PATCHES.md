@@ -68,7 +68,7 @@ segmentation 6.8%, n-body 6.5%) and 1.3% of the full Speedometer suite.
 answers `true` after one relaxed load when the count is zero, and otherwise reads the thread-local
 flag as before (`#[cold]`). The answer is the same as before for the dropping thread: its own flag is
 set only while it is counted, and it sees its own increment. A sweep on another thread only sends
-drops down the slow path. `drop_tls_checks()` counts slow-path reads per thread, for tests; it and its thread-local exist only with the `drop-tls-checks` feature (`Cargo.toml`), which rustkit-js's dev-dependency turns on, so shipped builds do no extra read. Marked
+drops down the slow path. `drop_tls_checks()` counts slow-path reads per thread, for tests; it and its thread-local exist only with debug assertions (dev and test profiles), so release, parity and `--release` example builds such as jsbench do no extra read. Not a cargo feature: resolver 2 builds examples with dev-dependencies, so a feature enabled there would reach jsbench. Marked
 `HIWAVE PATCH (gc-drop-no-tls)`.
 
 **Tests.** `crates/rustkit-js/tests/gc_drop_tls.rs`: 1000 handle drops outside a collection read the

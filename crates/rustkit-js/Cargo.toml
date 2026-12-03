@@ -44,7 +44,7 @@ tokio = { version = "1.42", features = ["sync", "time"] }
 [dev-dependencies]
 rustkit-flight = { path = "../rustkit-flight", features = ["enabled"] }
 # Only to force a collection in tests/gc_weak_cycle.rs.
-boa_gc = { version = "0.22", features = ["drop-tls-checks"] } # gc_drop_tls tests (GC-DROP-NO-TLS)
+boa_gc = "0.22"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tokio = { version = "1.42", features = ["rt-multi-thread", "macros"] }
 

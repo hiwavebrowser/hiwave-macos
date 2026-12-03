@@ -6,6 +6,8 @@
 //! test's collection on a parallel thread would send these drops down the slow path. Runs in
 //! rustkit-js's integration tests (gate stage 1); boa_gc's own suite needs dev-dependencies not in
 //! every seat's offline cache.
+//! `boa_gc::drop_tls_checks()` exists only with debug assertions (the dev/test profile `cargo test`
+//! and the gate use), so a `--release` example such as jsbench pays nothing for it.
 
 use boa_gc::Gc;
 
