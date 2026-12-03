@@ -8,7 +8,7 @@ the counters that moved, then the first run's counters as one JSON line. Counts 
 
   python3 tools/work_counters/frame_churn.py --capture target/parity/parity-capture [--runs 2] [--page churn.html]
 """
-import argparse, functools, http.server, json, os, subprocess, sys, tempfile, threading
+import argparse, contextlib, functools, http.server, json, os, subprocess, sys, tempfile, threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -18,11 +18,32 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
         pass
 
 
-def capture(binary, url, out):
+def capture_env():
     env = dict(os.environ, RUSTKIT_WORK_COUNTERS="1", HIWAVE_NESTED_CONTEXTS="1")
     env.pop("RUSTKIT_VM_STATS", None)
-    cmd = [binary, "--url", url, "--width", "800", "--height", "600", "--deterministic-clock",
-           "--dump-frame", out]
+    return env
+
+
+def capture_cmd(binary, url, out):
+    return [binary, "--url", url, "--width", "800", "--height", "600", "--deterministic-clock",
+            "--dump-frame", out]
+
+
+@contextlib.contextmanager
+def serve(page="churn.html"):
+    """frame_churn/ on 127.0.0.1 (an ephemeral port, this process only); yields the page's URL."""
+    handler = functools.partial(Quiet, directory=os.path.join(HERE, "frame_churn"))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}/{page}"
+    finally:
+        server.shutdown()
+
+
+def capture(binary, url, out):
+    env = capture_env()
+    cmd = capture_cmd(binary, url, out)
     p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
                        timeout=180, env=env)
     lines = [l for l in p.stdout.splitlines() if l.startswith("{")]
@@ -38,16 +59,10 @@ def main():
     ap.add_argument("--runs", type=int, default=2)
     ap.add_argument("--page", default="churn.html", help="a page in frame_churn/ (a variant)")
     a = ap.parse_args()
-    handler = functools.partial(Quiet, directory=os.path.join(HERE, "frame_churn"))
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    url = f"http://127.0.0.1:{server.server_address[1]}/{a.page}"
     out = tempfile.mkdtemp(prefix="p4churn_")
-    try:
+    with serve(a.page) as url:
         runs = [capture(os.path.abspath(a.capture), url, os.path.join(out, f"{k}.ppm"))
                 for k in range(a.runs)]
-    finally:
-        server.shutdown()
     if any(c is None for _, c in runs):
         print(f"FAIL frame-churn statuses {[s for s, _ in runs]}")
         sys.exit(1)

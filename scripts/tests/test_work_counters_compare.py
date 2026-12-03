@@ -85,7 +85,8 @@ class CompareTests(unittest.TestCase):
         rows = {(r["input"], r["counter"]) for r in self.report["rows"]}
         self.assertIn(("campaign/settings", "gc_collections"), rows)
         self.assertIn(("frame-churn", "display_items"), rows)
-        self.assertEqual(len([r for r in rows if r[0] == "campaign/settings"]), 13)
+        # The 13 counters and the peak RSS.
+        self.assertEqual(len([r for r in rows if r[0] == "campaign/settings"]), 14)
 
     def test_a_counter_that_was_zero_and_grew_is_flagged(self):
         base = copy.deepcopy(self.base)
@@ -117,6 +118,34 @@ class CompareTests(unittest.TestCase):
         p = run_cli(str(FIXTURES / "base.json"), write(other))
         self.assertEqual(p.returncode, 2)
         self.assertIn("hw_id", p.stderr)
+
+
+RUN_SET = ROOT / "tools" / "work_counters" / "run_set.py"
+
+
+class PeakRssTests(unittest.TestCase):
+    """run_set.py reads each input's peak resident set from the kernel's rusage for that process."""
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("work_counters_run_set", RUN_SET)
+        self.run_set = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.run_set)
+
+    def measure(self, megabytes):
+        code = "b = bytearray(%d * 1000000); b[::4096] = b'x' * len(b[::4096]); print('{}')" % megabytes
+        return self.run_set.run_measured([sys.executable, "-c", code], None, None, 60)
+
+    def test_a_process_that_touches_200_mb_peaks_above_200_mb_and_one_that_does_not_stays_below(self):
+        rc, out, big = self.measure(200)
+        self.assertEqual((rc, out.strip()), (0, "{}"))
+        _, _, small = self.measure(1)
+        self.assertGreaterEqual(big, 200 * 1000000)
+        self.assertLess(small, 200 * 1000000)
+
+    def test_a_process_past_its_time_limit_is_killed_and_reported(self):
+        rc, _, _ = self.run_set.run_measured([sys.executable, "-c", "import time; time.sleep(30)"],
+                                             None, None, 0.5)
+        self.assertIsNone(rc)
 
 
 if __name__ == "__main__":

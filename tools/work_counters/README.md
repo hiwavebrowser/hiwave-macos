@@ -31,9 +31,40 @@ Rules:
 - A counter that differs between two runs of the same input is UNSTABLE and not gated. The
   receipts list none (`docs/diagnostics/2026-12-03/`).
 - `gc_peak_survivor_bytes` and `gc_final_live_bytes` are absolute figures, not differences.
-- Counters are not timing. Wall-clock and memory figures stay out of the gate's comparison; see
-  the acceptance note's peak-RSS proposal
-  (`docs/diagnostics/2026-12-03/p4_counter_gate_acceptance.md`).
+- Counters are not timing. Wall-clock figures stay out of the gate. Peak RSS is reported beside
+  the counters but judged coarsely and report-only (below), because it is not exact.
+
+## The gate, report-first (P5)
+
+`run_set.py` runs every input once (one process each) and writes one JSON: each input's counters,
+its process's peak resident set (`peak_rss_bytes`, from the kernel's rusage for that process),
+and the machine (`host.py`: tools/stress's `hw_id`, #1623). `compare.py` compares a base and a
+candidate set from the same machine and refuses sets from two machines or without a hw_id
+(exit 2). It prints each counter that moved and flags:
+
+| flag | rule |
+|---|---|
+| regression / improvement | `bytecode_ops`, `gc_allocations`, `gc_allocated_bytes` beyond 0.5%; `gc_final_live_bytes`, `gc_peak_survivor_bytes` beyond 5% **and** 1 MB; `style_recalcs`, `elements_restyled`, `layout_passes`, `boxes_laid_out`, `display_lists`, `display_items` beyond 1%. jsbench's `load_<counter>` takes its counter's rule. `gc_collections` and `gc_survivor_bytes` are listed, not flagged: they follow the collector's threshold policy |
+| missing | an input or a counter in one set only, or an input that did not run |
+| rss | peak RSS 25% **and** 64 MB above the base (report-only) |
+
+**Report only:** the exit code is 0 whatever the flags, until the acceptance replay (#1532,
+#1544, #1558; `docs/diagnostics/2026-12-03/p4_counter_gate_acceptance.md`) shows the gate
+catches them with no false flags base-vs-base. `--strict` (exit 1 on a regression or a missing
+input) is for after that. It is not wired into the batch gate (gate.py): the gate agent does
+that after acceptance.
+
+```
+python3 tools/work_counters/run_set.py --capture target/parity/parity-capture \
+    --jsbench target/parity/examples/jsbench --suites <JetStream 2.2 checkout> --label base --out base.json
+# ... the same with the candidate's binaries, --label cand --out cand.json, on the same machine
+python3 tools/work_counters/compare.py base.json cand.json [--all] [--json report.json]
+```
+
+Base-vs-base on the MacBook (the same binaries, two sets): no flags; receipt in
+`docs/diagnostics/2026-12-03/p5_counter_gate_base_vs_base.txt`.
+
+The receipts' own drivers (each input twice, for determinism):
 
 ```
 cargo build --profile parity -p parity-capture

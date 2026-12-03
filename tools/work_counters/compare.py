@@ -1,6 +1,168 @@
 #!/usr/bin/env python3
-"""The counter gate, report-first (P5): stub for the red test."""
+"""The counter gate, report-first (perf track P5): base vs candidate work counters.
+
+Takes two counter sets written by run_set.py (the campaign cases, the 17 jsbench workloads and
+frame churn, one process per input) from the SAME machine (`host.hw_id`, as tools/stress records
+it; sets from two machines, or without a hw_id, are refused: exit 2). Prints, per input and per
+counter, base, candidate and the change, then the flags:
+
+  regression / improvement, by counter:
+    bytecode_ops, gc_allocations, gc_allocated_bytes            beyond 0.5%
+    gc_final_live_bytes, gc_peak_survivor_bytes                 beyond 5% AND 1 MB
+    style_recalcs, elements_restyled, layout_passes,
+    boxes_laid_out, display_lists, display_items                beyond 1%
+  (`load_<counter>`, jsbench's load counters, takes its counter's rule; gc_collections and
+  gc_survivor_bytes are reported, not flagged: they follow the threshold policy)
+  missing      an input, or a counter, in one set only, or an input that did not run
+  rss          peak resident set 25% AND 64 MB above the base (report-only; RSS is not exact)
+
+A counter that was 0 and grew is beyond any percentage. Report only: the exit code is 0 with
+flags until the acceptance replay (#1532, #1544, #1558) shows the gate catches them with no false
+flags base-vs-base; `--strict` (exit 1 on any regression or missing) is for after that.
+
+  python3 tools/work_counters/compare.py base.json cand.json [--json report.json] [--all] [--strict]
+"""
+import argparse
+import json
+import sys
+
+MB = 1_000_000
+
+# counter -> (percent, absolute floor in the counter's unit)
+RULES = {}
+for _c in ("bytecode_ops", "gc_allocations", "gc_allocated_bytes"):
+    RULES[_c] = (0.5, 0)
+for _c in ("gc_final_live_bytes", "gc_peak_survivor_bytes"):
+    RULES[_c] = (5.0, 1 * MB)
+for _c in ("style_recalcs", "elements_restyled", "layout_passes", "boxes_laid_out", "display_lists",
+           "display_items"):
+    RULES[_c] = (1.0, 0)
+
+RSS_PERCENT, RSS_FLOOR = 25.0, 64 * MB
+
+
+class Refused(Exception):
+    pass
+
+
+def rule_for(counter):
+    return RULES.get(counter[len("load_"):] if counter.startswith("load_") else counter)
+
+
+def pct(base, cand):
+    if base == 0:
+        return 0.0 if cand == 0 else float("inf")
+    return (cand - base) * 100.0 / base
+
+
+def beyond(base, cand, percent, floor):
+    """`cand` moved past the rule (up or down): more than `percent` and more than `floor`."""
+    d = cand - base
+    return abs(pct(base, cand)) > percent and abs(d) > floor
+
+
+def check_hosts(base, cand):
+    ids = [(d.get("host") or {}).get("hw_id") for d in (base, cand)]
+    if None in ids:
+        raise Refused("a counter set has no hw_id (run_set.py records tools/stress's hw_id); counters "
+                      "are compared only between sets known to come from the same machine")
+    if ids[0] != ids[1]:
+        raise Refused("the sets are from two machines (hw_id %s, %s): counters are compared only on the "
+                      "same machine" % tuple(ids))
 
 
 def compare(base, cand):
-    return {"rows": [], "flags": []}
+    """Rows (every input and counter) and flags. Does not check the machine (check_hosts does)."""
+    rows, flags = [], []
+    bi, ci = base.get("inputs", {}), cand.get("inputs", {})
+    for name in sorted(set(bi) | set(ci)):
+        b, c = bi.get(name), ci.get(name)
+        if b is None or c is None:
+            flags.append({"input": name, "counter": "*", "kind": "missing",
+                          "detail": "only in the %s" % ("base" if c is None else "candidate")})
+            continue
+        if b.get("status") != "ok" or c.get("status") != "ok":
+            flags.append({"input": name, "counter": "*", "kind": "missing",
+                          "detail": "status %s / %s" % (b.get("status"), c.get("status"))})
+            continue
+        bc, cc = b.get("counters") or {}, c.get("counters") or {}
+        for k in sorted(set(bc) | set(cc)):
+            if k not in bc or k not in cc:
+                flags.append({"input": name, "counter": k, "kind": "missing",
+                              "detail": "only in the %s" % ("base" if k not in cc else "candidate")})
+                continue
+            row = {"input": name, "counter": k, "base": bc[k], "cand": cc[k], "pct": pct(bc[k], cc[k])}
+            rows.append(row)
+            rule = rule_for(k)
+            if rule and beyond(bc[k], cc[k], *rule):
+                flags.append(dict(row, kind="regression" if cc[k] > bc[k] else "improvement"))
+        br, cr = b.get("peak_rss_bytes"), c.get("peak_rss_bytes")
+        if br and cr:
+            row = {"input": name, "counter": "peak_rss_bytes", "base": br, "cand": cr, "pct": pct(br, cr)}
+            rows.append(row)
+            if cr - br > RSS_FLOOR and pct(br, cr) > RSS_PERCENT:
+                flags.append(dict(row, kind="rss"))
+    return {"rows": rows, "flags": flags}
+
+
+def fmt_pct(p):
+    return "new" if p == float("inf") else "%+.2f%%" % p
+
+
+def render(report, base, cand, all_rows=False):
+    out = []
+    host = base.get("host") or {}
+    out.append("counter gate (report only): %s vs %s on hw_id %s (%s %s)" % (
+        base.get("label", "base"), cand.get("label", "candidate"), host.get("hw_id"), host.get("os", "?"),
+        host.get("machine", "?")))
+    moved = [r for r in report["rows"] if r["base"] != r["cand"]]
+    shown = report["rows"] if all_rows else moved
+    out.append("%d inputs, %d counters compared, %d moved" % (
+        len({r["input"] for r in report["rows"]}), len(report["rows"]), len(moved)))
+    if shown:
+        out.append("%-44s %-26s %16s %16s %10s" % ("input", "counter", "base", "candidate", "change"))
+        for r in shown:
+            out.append("%-44s %-26s %16d %16d %10s" % (r["input"], r["counter"], r["base"], r["cand"],
+                                                      fmt_pct(r["pct"])))
+    flags = report["flags"]
+    out.append("flags: %d" % len(flags) + ("" if flags else " (none)"))
+    for f in flags:
+        if "base" in f:
+            out.append("  %-11s %-44s %-26s %d -> %d (%s)" % (f["kind"], f["input"], f["counter"], f["base"],
+                                                         f["cand"], fmt_pct(f["pct"])))
+        else:
+            out.append("  %-11s %-44s %-26s %s" % (f["kind"], f["input"], f["counter"], f["detail"]))
+    out.append("report only: the exit code does not depend on the flags (see the module docstring)")
+    return "\n".join(out)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("base")
+    ap.add_argument("cand")
+    ap.add_argument("--json", help="also write the report here")
+    ap.add_argument("--all", action="store_true", help="list every counter, not only those that moved")
+    ap.add_argument("--strict", action="store_true",
+                    help="exit 1 on a regression or a missing input (not yet accepted: see the docstring)")
+    a = ap.parse_args(argv)
+    with open(a.base) as f:
+        base = json.load(f)
+    with open(a.cand) as f:
+        cand = json.load(f)
+    try:
+        check_hosts(base, cand)
+    except Refused as e:
+        print("refused: %s" % e, file=sys.stderr)
+        return 2
+    report = compare(base, cand)
+    print(render(report, base, cand, a.all))
+    if a.json:
+        with open(a.json, "w") as f:
+            json.dump(report, f, indent=1, default=str)
+    if a.strict and any(f["kind"] in ("regression", "missing") for f in report["flags"]):
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
