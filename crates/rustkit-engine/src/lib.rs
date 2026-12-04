@@ -3306,13 +3306,14 @@ fn install_load_script_js(
 
 /// A lifecycle step of a yielded load tail (`event:load`, `timers`) ended in the error `message`: its
 /// script-log record.
-fn log_step_threw(log: &mut Vec<ScriptRecord>, _inspector: &Inspector, source: &str, elapsed_ms: u64, message: String) {
-    log.push(ScriptRecord {
-        source: source.into(),
-        bytes: 0,
-        elapsed_ms,
-        outcome: ScriptOutcome::Threw(message),
-    });
+fn log_step_threw(log: &mut Vec<ScriptRecord>, inspector: &Inspector, source: &str, elapsed_ms: u64, message: String) {
+    // Through `log_script`, as the blocking load's steps go: a limit or the job cap that ended the step
+    // is the load's one stop.
+    inspector_glue::log_script(
+        log,
+        inspector,
+        ScriptRecord { source: source.into(), bytes: 0, elapsed_ms, outcome: ScriptOutcome::Threw(message) },
+    );
 }
 
 /// `view`'s load has had no forced end (a fresh load, or the view is gone).
@@ -3321,8 +3322,9 @@ fn forget_load_stop(view: EngineViewId) {
 }
 
 /// An execution of the open load install was ended by force: its view's load
-/// has paid its one stop. Called for the watchdog's stop and for the loop or
-/// recursion limit (`inspector_glue::log_script`). No-op outside a load.
+/// has paid its one stop. Called for the watchdog's stop and, from
+/// `inspector_glue::log_script`, for the loop or recursion limit and the
+/// microtask job cap. No-op outside a load.
 pub(crate) fn note_load_forced_end() {
     let view = SCRIPT_JS.with(|js| js.load_view.get());
     if view != 0 {
