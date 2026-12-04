@@ -33,7 +33,7 @@ fn storage_stores_an_object_prototype_name_as_a_key() {
         let got = ev(&format!(
             "var s = {store}, r = []; {NAMES}.forEach(function (n) {{ s.setItem(n, 'v-' + n); }}); \
              r.push(s.length); {NAMES}.forEach(function (n) {{ r.push(s.getItem(n)); }}); \
-             s.removeItem('__proto__'); r.push(s.getItem('__proto__'), s.length); s.clear(); r.push(s.length, s.getItem('constructor')); \
+             s.removeItem('__proto__'); r.push(String(s.getItem('__proto__')), s.length); s.clear(); r.push(s.length, String(s.getItem('constructor'))); \
              r.join()"
         ));
         assert_eq!(
