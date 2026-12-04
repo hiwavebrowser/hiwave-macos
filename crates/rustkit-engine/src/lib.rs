@@ -22208,10 +22208,6 @@ impl Engine {
             .collect()
     }
 
-    /// The document's `<link rel=stylesheet href>` elements in document
-    /// order, each with its resolved URL and serialized `media` list. A
-    /// link with a `disabled` attribute is left out: HTML does not obtain
-    /// its resource, and Chromium neither fetches nor applies it.
     /// YAHOO-Y1: the document's `<link rel=preload as=style href>` elements
     /// (React 19 and Next.js preload a route's CSS and wait for its `load`).
     /// Other `as` values are not fetched here: their loaders keep their own
@@ -22242,6 +22238,10 @@ impl Engine {
         links
     }
 
+    /// The document's `<link rel=stylesheet href>` elements in document
+    /// order, each with its resolved URL and serialized `media` list. A
+    /// link with a `disabled` attribute is left out: HTML does not obtain
+    /// its resource, and Chromium neither fetches nor applies it.
     fn discover_stylesheet_links(&self, document: &Document, base_url: Option<&Url>) -> Vec<SheetLink> {
         let mut links = Vec::new();
 
@@ -23345,16 +23345,6 @@ impl Engine {
         Ok((links, sheets, late))
     }
 
-    /// Bring `sheet_links` up to date with the document's stylesheet links
-    /// (CH2.E20): the links its scripts inserted, moved, re-pointed or
-    /// removed since the load looked (until this row a lazily added `<link
-    /// rel=stylesheet>` was never requested and its rules never applied).
-    /// A URL this document has not requested is fetched and lands through
-    /// `live_sheets`, like a late load sheet (S6); a URL it has is reused,
-    /// so a second link to a sheet costs no fetch. Returns whether the
-    /// sheets the cascade sees changed (a link with a fetched sheet moved,
-    /// went, or came back), in which case `external_stylesheets` is rebuilt
-    /// in document order and the caller restyles.
     /// YAHOO-Y1: fire `load` or `error` at every stylesheet link of view
     /// `id` whose URL has an outcome in `fetched_sheets` and that has not
     /// fired for that URL: a sheet that arrived, one the document already
@@ -23409,6 +23399,16 @@ impl Engine {
         }
     }
 
+    /// Bring `sheet_links` up to date with the document's stylesheet links
+    /// (CH2.E20): the links its scripts inserted, moved, re-pointed or
+    /// removed since the load looked (until this row a lazily added `<link
+    /// rel=stylesheet>` was never requested and its rules never applied).
+    /// A URL this document has not requested is fetched and lands through
+    /// `live_sheets`, like a late load sheet (S6); a URL it has is reused,
+    /// so a second link to a sheet costs no fetch. Returns whether the
+    /// sheets the cascade sees changed (a link with a fetched sheet moved,
+    /// went, or came back), in which case `external_stylesheets` is rebuilt
+    /// in document order and the caller restyles.
     fn sync_stylesheet_links(&mut self, id: EngineViewId) -> bool {
         let deadline = self.subresource_deadline();
         let referrer = self.subresource_referrer(id);
