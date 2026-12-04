@@ -3,12 +3,13 @@
 A job in `.github/workflows/parity.yml` names its runner in one of two ways:
 
 - a plain label, e.g. `macos-15` or `ubuntu-latest`;
-- the batch-PR routing expression (parity.yml, "Batch-PR runner routing"):
-  `${{ (<four conditions joined by &&>) && fromJSON('[<self-hosted labels>]') || 'macos-15' }}`,
+- the PR routing expression (parity.yml, "PR runner routing"):
+  `${{ (<three conditions joined by &&>) && fromJSON('[<self-hosted labels>]') || 'macos-15' }}`,
   which picks the self-hosted runner only when the repository variable
-  AFTERMATH_RUNNER is `on` AND the event is a `pull_request` AND the head branch
-  starts with `batch/` AND the head repository is this repository; otherwise the
-  job runs on the fallback label.
+  AFTERMATH_RUNNER is `on` AND the event is a `pull_request` AND the head
+  repository is this repository (not a fork); otherwise the job runs on the
+  fallback label. Since 2026-12-04 that is every same-repository PR, not only
+  batch PRs.
 
 Guards that used to compare `runs-on` with a label call `github_hosted_runner`:
 it returns the label the job runs on whenever it is not routed, and fails on any
@@ -20,10 +21,10 @@ Not a test file (no `test_` prefix): the guards import it, as they do posix_bash
 import json
 import re
 
-# The five jobs a batch PR runs on macOS; the only jobs allowed to be routed.
+# The five macOS jobs a PR can run; the only jobs allowed to be routed.
 ROUTED_JOBS = ("f1-test-compile", "unit-suites", "render-suites", "capture-suites", "pr-swarm")
 
-# The runner when the switch is off, or the run is not a same-repository batch PR.
+# The runner when the switch is off, or the run is not a same-repository PR.
 FALLBACK = "macos-15"
 
 # The self-hosted runner's labels. `aftermath` is the one that names the machine.
@@ -33,7 +34,6 @@ SELF_HOSTED_LABELS = ["self-hosted", "macOS", "ARM64", "aftermath"]
 CONDITIONS = (
     "vars.AFTERMATH_RUNNER == 'on'",
     "github.event_name == 'pull_request'",
-    "startsWith(github.head_ref, 'batch/')",
     "github.event.pull_request.head.repo.full_name == github.repository",
 )
 
@@ -46,16 +46,19 @@ SELF_HOSTED_IF = "runner.environment == 'self-hosted'"
 GITHUB_HOSTED_IF = "runner.environment == 'github-hosted'"
 
 # The target-dir step runs one script, so its five copies are one line each.
-# The script chooses $HOME/ci-target, and first deletes it when it has grown
-# past MAX_USED_GB or its volume has under MIN_FREE_GB free: cargo never
+# The script chooses $HOME/ci-target-<RUNNER_NAME> (one dir per runner: several
+# runner instances share the machine and its label), and first deletes it when
+# it has grown past MAX_USED_GB, when all the runners' dirs together hold more
+# than MAX_TOTAL_GB, or when its volume has under MIN_FREE_GB free: cargo never
 # collects old artifacts, and the directory was 13 GB after one run.
 TARGET_DIR_STEP_IF = SELF_HOSTED_IF
 TARGET_DIR_SCRIPT = "scripts/ci_self_hosted_target_dir.sh"
 TARGET_DIR_STEP_RUN = f"bash {TARGET_DIR_SCRIPT}"
-TARGET_DIR_ASSIGNMENT = 'target="$HOME/ci-target"'
+TARGET_DIR_ASSIGNMENT = 'target="$HOME/ci-target-$runner"'
 TARGET_DIR_RM = 'rm -rf -- "$target"'
 TARGET_DIR_ENV_LINE = 'echo "CARGO_TARGET_DIR=$target" >> "$GITHUB_ENV"'
 MAX_USED_GB = 80
+MAX_TOTAL_GB = 200
 MIN_FREE_GB = 150
 
 # pr-swarm is the one routed job that needs node and Python. On the
@@ -107,13 +110,13 @@ def parse_routing(runs_on):
 
 
 def assert_guarded_routing(runs_on, where):
-    """`runs_on` is the routing expression, behind exactly the four conditions."""
+    """`runs_on` is the routing expression, behind exactly the three conditions."""
     routing = parse_routing(runs_on)
-    assert routing is not None, f"{where}: runs-on is not the batch-PR routing expression: {runs_on!r}"
+    assert routing is not None, f"{where}: runs-on is not the PR routing expression: {runs_on!r}"
     conditions = routing["conditions"]
     assert "||" not in " ".join(conditions), (
         f"{where}: an `||` inside the routing conditions opens the self-hosted runner "
-        f"to runs the four conditions exclude: {conditions}"
+        f"to runs the three conditions exclude: {conditions}"
     )
     missing = [c for c in CONDITIONS if c not in conditions]
     assert not missing, f"{where}: the self-hosted runner is reachable without {missing}"
