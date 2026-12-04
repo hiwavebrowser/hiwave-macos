@@ -163,13 +163,12 @@ fn a_display_none_element_reads_none_with_its_cascaded_style() {
     );
 }
 
-/// LIMIT (LIMITS_LEDGER, #501): a descendant of a `display: none` subtree
-/// reads its own computed value in Chrome, not `none`. The build stops at
-/// the `display: none` element and styles nothing under it, so a descendant
-/// has no published style and reads the "no box" fallback. Styling hidden
-/// subtrees is cascade work on content that never paints; not this row.
+/// LIMITS_LEDGER (#501), YAHOO-Y1: a descendant of a `display: none`
+/// subtree reads its own computed value in Chrome, not `none`. The build
+/// stopped at the `display: none` element and styled nothing under it, so a
+/// descendant read the "no box" fallback, `none`. yahoo's ad-block check
+/// reads exactly this on bait elements, and took HiWave for an ad blocker.
 #[test]
-#[ignore = "nothing under a display: none element is styled (cascade follow-up)"]
 fn a_descendant_of_a_display_none_subtree_reads_its_own_display() {
     let (mut e, id) = loaded();
     assert_reads(
@@ -180,6 +179,74 @@ fn a_descendant_of_a_display_none_subtree_reads_its_own_display() {
             ("inhidden", "color", "rgb(1, 2, 3)"),
         ],
     );
+}
+
+/// YAHOO-Y1: the hidden subtree and `<head>` as script reads them. yahoo's
+/// ad-block check appends an absolutely positioned `inline-block` `<ins>`
+/// to `<head>` and calls getComputedStyle: Chrome reads `block`
+/// (blockified), HiWave read `none` for everything under a box-less
+/// ancestor, so the page loaded its anti-adblock recovery script. Values:
+/// Chrome for Testing 148.0.7778.216 on this page.
+const HIDDEN_PAGE: &str = r#"<!doctype html><html><head><style>
+    #hidden { display: none; color: rgb(1, 2, 3) }
+    .ad { color: rgb(4, 5, 6) }
+    #hib { display: inline-block } #habs { position: absolute; display: inline-block } #hflex { display: flex }
+    </style></head><body>
+    <div id="hidden">h<span id="inhidden">i</span><span id="hib">x</span><span id="habs">y</span><div id="hflex"><span id="deep">z</span></div></div>
+    <script>
+    var e = document.createElement('ins'); e.id = 'headins'; e.className = 'ad';
+    e.style = 'display:inline-block; width:300px !important; height:250px !important; position: absolute; top: -10000px; left: -10000px; visibility: visible';
+    document.head.appendChild(e);
+    var d = document.createElement('div'); d.id = 'headdiv'; document.head.appendChild(d);
+    var s = document.createElement('span'); s.id = 'headspan'; d.appendChild(s);
+    </script></body></html>"#;
+
+fn loaded_hidden() -> (Engine, EngineViewId) {
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let id = engine
+        .create_headless_view(Bounds::new(0, 0, 1280, 800))
+        .expect("headless view");
+    engine.load_html(id, HIDDEN_PAGE).expect("load_html");
+    (engine, id)
+}
+
+#[test]
+fn a_display_none_subtree_reads_each_elements_own_display() {
+    let (mut e, id) = loaded_hidden();
+    assert_reads(
+        &mut e,
+        id,
+        &[
+            ("hidden", "display", "none"),
+            ("inhidden", "display", "inline"),
+            ("inhidden", "visibility", "visible"),
+            ("hib", "display", "inline-block"),
+            ("habs", "display", "block"),
+            ("hflex", "display", "flex"),
+            ("deep", "display", "block"),
+            ("deep", "color", "rgb(1, 2, 3)"),
+        ],
+    );
+}
+
+#[test]
+fn an_element_appended_to_head_reads_its_own_computed_style() {
+    let (mut e, id) = loaded_hidden();
+    assert_reads(
+        &mut e,
+        id,
+        &[
+            ("headins", "display", "block"),
+            ("headins", "color", "rgb(4, 5, 6)"),
+            ("headins", "visibility", "visible"),
+            ("headins", "position", "absolute"),
+            ("headdiv", "display", "block"),
+            ("headdiv", "color", "rgb(0, 0, 0)"),
+            ("headspan", "display", "inline"),
+        ],
+    );
+    let head = eval(&mut e, id, "getComputedStyle(document.head).display");
+    assert_eq!(head, "none", "<head> itself stays display: none");
 }
 
 /// LIMITS_LEDGER (#501): `z-index: 0` read `auto`.
