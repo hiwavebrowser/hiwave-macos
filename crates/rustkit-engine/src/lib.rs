@@ -55616,7 +55616,11 @@ mod css_url_base_tests {
     // a multi-byte character made the 4-byte `url(` probe slice mid-char.
     #[test]
     fn a_u_before_multibyte_text_does_not_panic() {
-        for css in ["a{content:\"x\"}u\u{e9}\u{20ac}", "/*\u{fc}*/ b{font-family:u\u{e9}\u{20ac}x}", "Ub\u{1F600}"] {
+        for css in [
+            "a{content:\"x\"}u\u{e9}\u{20ac}",
+            "/*\u{fc}*/ b{font-family:u\u{e9}\u{20ac}x}",
+            "Ub\u{1F600}",
+        ] {
             assert_eq!(abs(css), css, "{css}");
         }
         assert_eq!(
