@@ -1,0 +1,18 @@
+<!doctype html>
+<!-- P4 counter gate input (tools/work_counters/README.md), for #1558 and #1532's realm form: ten
+     same-origin frames loaded and removed, each building a 20,000-object array; a parent-side
+     read site reads one object from each. Run by tools/work_counters/frame_churn.py (loopback,
+     HIWAVE_NESTED_CONTEXTS=1; with --html-file the frames do not load). HiWave's own page. -->
+<body><script>
+var n = 0, reads = 0;
+function read(o) { return o.x; }
+function one() {
+  if (n === 10) { document.body.setAttribute('data-done', reads); return; }
+  n++;
+  var f = document.createElement('iframe');
+  f.onload = function () { reads += read(f.contentWindow.probe) || 0; f.remove(); f = null; setTimeout(one, 0); };
+  f.src = 'child.html';
+  document.body.appendChild(f);
+}
+one();
+</script></body>

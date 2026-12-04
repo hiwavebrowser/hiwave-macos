@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <link rel="stylesheet" href="../../common/parity-reset.css">
+  <title>Blocks inside an inline</title>
+  <!--
+    CSS 2.1 §9.2.1.1: an inline holding an in-flow block-level box is broken
+    around it. Case 1 is the reddit.com/r/claude shape (2026-12-02): an
+    unstyled custom element (inline) with a shadow root that only slots its
+    children, the first of them an inline, the rest full-width blocks. RustKit
+    laid the blocks out side by side on the inline's line, 800px apart, and the
+    page read as blank.
+  -->
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font: 16px/20px system-ui, sans-serif; padding: 20px; background: #f5f5f5; }
+    .card { height: 40px; border: 1px solid #333; }
+    .a { background: #3498db; } .b { background: #2ecc71; } .c { background: coral; }
+    .edge { border: 3px solid #8e44ad; padding: 0 8px; background: #fde; }
+    section { width: 500px; margin-bottom: 16px; }
+  </style>
+</head>
+<body>
+  <section id="shadow-host">
+    <x-wrap><template shadowrootmode="open"><slot></slot></template><x-loader>loader</x-loader><div class="card a"></div><div class="card b"></div><div class="card c"></div></x-wrap>
+  </section>
+  <section id="mixed-span">
+    <span><b>before</b><div class="card a"></div><div class="card b"></div>after</span>
+  </section>
+  <section id="nested">
+    <span>outer <span>inner<div class="card c"></div></span> tail</span>
+  </section>
+  <section id="styled">
+    <span class="edge">start<div class="card a"></div>end</span>
+  </section>
+</body>
+</html>

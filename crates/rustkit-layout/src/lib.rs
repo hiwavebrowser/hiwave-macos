@@ -29,6 +29,7 @@ pub mod multicol;
 pub mod path_data;
 pub mod scroll;
 pub mod table;
+mod pass_memo;
 pub mod text;
 mod text_memo;
 
@@ -50,6 +51,8 @@ mod flex_resolve_tests;
 mod float_line_wrap_tests;
 #[cfg(test)]
 mod text_memo_step_tests;
+#[cfg(test)]
+mod text_relayout_memo_tests;
 #[cfg(test)]
 mod float_in_items_unit_tests;
 
@@ -115,6 +118,8 @@ mod own_context_collapse_tests;
 #[cfg(test)]
 mod clip_rect_unit_tests;
 
+#[cfg(test)]
+mod word_shape_cache_tests;
 #[cfg(test)]
 mod wrapped_inline_align_unit_tests;
 #[cfg(test)]
@@ -3141,11 +3146,14 @@ impl LayoutBox {
                     flex::layout_flex_container(self, &self.dimensions.clone());
                 } else if self.style.display.is_grid() {
                     self.layout_block_with_definite_height(containing_block, definite_height);
-                    // Grid layout is applied to children
-                    grid::layout_grid_container(
+                    // Grid layout is applied to children, at the height a
+                    // percentage resolved to in the pass above (recorded as
+                    // the base its children were laid out against).
+                    grid::layout_grid_container_at_percent_height(
                         self,
                         self.dimensions.content.width,
                         self.dimensions.content.height,
+                        self.children_laid_at.map(|(_, h)| h),
                     );
                 } else {
                     self.layout_block_with_definite_height(containing_block, definite_height);
@@ -5529,11 +5537,13 @@ impl LayoutBox {
                 float_context,
                 definite_for_children,
             );
-            // Then apply grid layout algorithm
-            grid::layout_grid_container(
+            // Then apply grid layout algorithm, at the height a percentage
+            // resolved to above (or none: it behaves as `auto`).
+            grid::layout_grid_container_at_percent_height(
                 self,
                 self.dimensions.content.width,
                 self.dimensions.content.height,
+                definite_for_children,
             );
         } else if let Some(cols) =
             multicol::column_geometry(&self.style, self.dimensions.content.width)
@@ -5898,10 +5908,11 @@ impl LayoutBox {
         // side). Lay its grid out again in the float's final box, as the
         // in-flow path does.
         if self.style.display.is_grid() {
-            grid::layout_grid_container(
+            grid::layout_grid_container_at_percent_height(
                 self,
                 self.dimensions.content.width,
                 self.dimensions.content.height,
+                definite_for_children,
             );
         }
     }
@@ -15803,9 +15814,123 @@ fn style_spacing_px(style: &rustkit_css::ComputedStyle, font_size: f32) -> (f32,
     (px(&style.letter_spacing), px(&style.word_spacing))
 }
 
+/// `shape_line`'s whole input and the web-font generation.
+struct LineRunKey {
+    text: String,
+    family: String,
+    weight: u16,
+    style: rustkit_css::FontStyle,
+    stretch: rustkit_css::FontStretch,
+    size: u32,
+    letter_spacing: u32,
+    word_spacing: u32,
+    generation: u64,
+}
+
+thread_local! {
+    pub(crate) static LINE_RUN_MEMO: std::cell::RefCell<pass_memo::PassMemo<LineRunKey, ShapedRun>> =
+        std::cell::RefCell::new(pass_memo::PassMemo::new(&text::TEXT_PASS_MEMO_BUDGET));
+}
+
+/// The view whose display list is built now (PASS-MEMO): painted lines it does not repeat from
+/// its last list are dropped after this one. The engine calls it once per display list.
+pub fn begin_paint_pass(owner: u64) {
+    LINE_RUN_MEMO.with(|m| m.borrow_mut().begin(owner));
+}
+
+/// The view whose layout pass starts now (PASS-MEMO); see [`text::begin_layout_pass`].
+pub fn begin_layout_pass(owner: u64) {
+    text::begin_layout_pass(owner);
+    if tracing::enabled!(tracing::Level::DEBUG) {
+        let (bytes, evictions) = text::pass_memo_budget();
+        let (wrap_hits, wrap_misses) = text::wrap_memo_counts();
+        let (line_hits, line_misses) = line_run_memo_counts();
+        tracing::debug!(
+            owner, bytes, evictions, wrap_hits, wrap_misses, line_hits, line_misses,
+            "pass memo: layout pass begins"
+        );
+    }
+}
+
+/// This thread's line-run memo hits and misses so far (PASS-MEMO).
+pub fn line_run_memo_counts() -> (u64, u64) {
+    LINE_RUN_MEMO.with(|m| m.borrow().counts())
+}
+
 /// One line of `text` shaped in `style`, letter/word-spacing applied: the
 /// single shape call behind `shape_line_advances` and `shape_line_run`.
+/// Kept between display lists (PASS-MEMO, TEXT-RELAYOUT): a line a relayout
+/// did not change is not shaped again; the key is compared in full.
 fn shape_line(
+    text: &str,
+    style: &rustkit_css::ComputedStyle,
+    font_size: f32,
+) -> Option<ShapedRun> {
+    if !text::pass_memo_on() {
+        return shape_line_uncached(text, style, font_size);
+    }
+    use std::hash::{Hash, Hasher};
+    let (letter_spacing, word_spacing) = style_spacing_px(style, font_size);
+    let generation = rustkit_text::webfonts::generation();
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut h);
+    style.font_family.hash(&mut h);
+    style.font_weight.0.hash(&mut h);
+    std::mem::discriminant(&style.font_style).hash(&mut h);
+    std::mem::discriminant(&style.font_stretch).hash(&mut h);
+    font_size.to_bits().hash(&mut h);
+    letter_spacing.to_bits().hash(&mut h);
+    word_spacing.to_bits().hash(&mut h);
+    generation.hash(&mut h);
+    let hash = h.finish();
+    let matches = |k: &LineRunKey| {
+        k.text == text
+            && k.family == style.font_family
+            && k.weight == style.font_weight.0
+            && k.style == style.font_style
+            && k.stretch == style.font_stretch
+            && k.size == font_size.to_bits()
+            && k.letter_spacing == letter_spacing.to_bits()
+            && k.word_spacing == word_spacing.to_bits()
+            && k.generation == generation
+    };
+    if let Some(run) = LINE_RUN_MEMO.with(|m| m.borrow_mut().get(hash, matches)) {
+        if text::pass_memo_mode() == text::PassMemoMode::Verify {
+            match shape_line_uncached(text, style, font_size) {
+                Some(fresh) => text::verify_pass_memo_hit("line-run", text, &run, &fresh),
+                None => panic!(
+                    "PASS-MEMO verify: the line-run memo answered {text:?} but the uncached shape \
+                     failed"
+                ),
+            }
+        }
+        return Some(run);
+    }
+    let run = shape_line_uncached(text, style, font_size)?;
+    if rustkit_text::webfonts::generation() == generation {
+        use std::mem::size_of;
+        let bytes = size_of::<LineRunKey>() + 2 * text.len() + style.font_family.len() + 64
+            + size_of::<ShapedRun>() + run.font_family.capacity()
+            + run.glyphs.capacity() * size_of::<PositionedGlyph>();
+        let key = LineRunKey {
+            text: text.to_owned(),
+            family: style.font_family.clone(),
+            weight: style.font_weight.0,
+            style: style.font_style,
+            stretch: style.font_stretch,
+            size: font_size.to_bits(),
+            letter_spacing: letter_spacing.to_bits(),
+            word_spacing: word_spacing.to_bits(),
+            generation,
+        };
+        if text::pass_memo_room(bytes) {
+            LINE_RUN_MEMO.with(|m| m.borrow_mut().insert(hash, key, run.clone(), bytes));
+        }
+    }
+    Some(run)
+}
+
+fn shape_line_uncached(
     text: &str,
     style: &rustkit_css::ComputedStyle,
     font_size: f32,

@@ -194,6 +194,16 @@ impl Shape {
         }
     }
 
+    /// HIWAVE PATCH (ic-hit-handle): a shared shape's prototype, borrowed (no handle clone). `None`
+    /// for a unique shape (whose prototype slots are never cached) or no prototype.
+    #[inline(always)]
+    pub(crate) fn shared_prototype_ref(&self) -> Option<&crate::JsObject> {
+        match &self.inner {
+            Inner::Shared(shape) => shape.prototype_ref(),
+            Inner::Unique(_) => None,
+        }
+    }
+
     /// Lookup a property in the shape
     #[inline]
     pub(crate) fn lookup(&self, key: &PropertyKey) -> Option<Slot> {

@@ -54,6 +54,13 @@ because latency comes right after speed in priority (Atlas).
 threshold is at least the floor (red with upstream's rule: 1024 KiB); the policy's values for
 small and large heaps, an override, `upstream`, and unusable values.
 
+## Patch: the collector's work counted for the work-counter gate (`work counters`)
+
+Described with the vendored Boa's patches, in `third_party/boa_engine/patches/work-counters-gc.md`
+(P4 part 2): `src/lib.rs` counts allocations and their bytes beside the existing byte count, and
+per collection the bytes its sweep left alive; `pub fn work_counts()` reads them. Marked
+`HIWAVE PATCH (work counters)`.
+
 ## Patch: a handle drop reads no thread-local outside a sweep (`gc-drop-no-tls`)
 
 **Why.** GC-DROP-NO-TLS (S0-4's first target, findings OVERLAP-2026-12). `Drop for Gc<T>` (and

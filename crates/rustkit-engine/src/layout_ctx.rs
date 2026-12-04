@@ -716,6 +716,10 @@ pub(crate) struct ViewLayout {
     /// LAT22: the document's shadow tree styles across builds.
     pub(crate) tree_styles: Rc<RefCell<crate::shadow_tree::ViewTreeStyles>>,
     pub(crate) container_unsettled: Cell<u32>,
+    /// Layouts of this view whose styled scrollbar passes (CH2.E7) stopped at their cap with a
+    /// bar still appearing: the marks stored for the next layout were not laid out with
+    /// (FORCED-LAYOUT-REUSE refuses such a forced tree).
+    pub(crate) scrollbars_unsettled: Cell<u32>,
     /// Builds of this view that told the walk they replay memoized styles
     /// (`container_query::note_replaying`); read by the wiring test.
     pub(crate) container_replays: Cell<u32>,
@@ -771,6 +775,12 @@ pub(crate) struct ViewLayout {
     /// kept tree, since the published boxes were not laid out from it, except a forced layout's
     /// in `boxes` mode (`keep_forced_tree_now`).
     pub(crate) retain_script_unlaid_now: Cell<bool>,
+    /// FORCED-LAYOUT-REUSE: the tree the view's last forced layout built and laid out, and what
+    /// that build read (`forced_reuse::Stamp`). The next relayout takes it, and paints it instead
+    /// of building when nothing it read has changed (`Engine::relayout_uncounted`).
+    pub(crate) forced_tree: RefCell<Option<crate::forced_reuse::ForcedTree>>,
+    /// Relayouts that painted a forced layout's tree (tests read it).
+    pub(crate) forced_reuses: Cell<u32>,
     /// After a script write that changed more than paint, the relayouts the short path sits out
     /// (no kept tree, no attempt) before it tries again: a page that keeps changing layout does
     /// not pay for a kept copy of its tree every frame.
@@ -819,6 +829,7 @@ impl ViewLayout {
     pub(crate) fn forget_script_restyle(&self) {
         self.script_unlaid.borrow_mut().take();
         self.script_unlaid_animated.set(false);
+        self.forced_tree.borrow_mut().take();
         self.script_unlaid_unpublished.set(false);
         self.want_script_unlaid.set(false);
         self.script_cooldown.set(0);

@@ -36,6 +36,7 @@ on a stale index or a `## Patch` section here.
 - [global-lexical-scope-across-scripts](patches/global-lexical-scope-across-scripts.md): global lexical scope across scripts
 - [ic-add-transition](patches/ic-add-transition.md): a property add is cached behind a prototype-chain guard (`chain-guard`, `ic-add-transition`)
 - [ic-exotic-get](patches/ic-exotic-get.md): a name-read cache hit only where it is what [[Get]] would do (`ic-exotic-get`)
+- [ic-hit-handle](patches/ic-hit-handle.md): a cache hit reads the receiver from its register, no handle clone (`ic-hit-handle`)
 - [ic-holder-weak](patches/ic-holder-weak.md): an inline cache holds a prototype slot's holder shape weakly (`ic-holder-weak`)
 - [ic-holder](patches/ic-holder.md): an inline cache entry is valid only while its slot is (`ic-holder`)
 - [ic-mono-write](patches/ic-mono-write.md): a monomorphic own-property write is one address compare (`ic-mono-write`)
@@ -76,5 +77,6 @@ on a stale index or a `## Patch` section here.
 - [value-drop-inline](patches/value-drop-inline.md): a value drop is one inline compare unless the value owns a heap pointer (`value-drop-inline`)
 - [vm-stats](patches/vm-stats.md): interpreter statistics (`vm-stats`, JS-PERF2 item 4)
 - [work-count](patches/work-count.md): a count of JavaScript work (`work count`)
+- [work-counters-gc](patches/work-counters-gc.md): the garbage collector's work counted for the work-counter gate (`work counters`, boa_gc, P4 part 2)
 - [work-counters](patches/work-counters.md): bytecode ops counted for the work-counter gate (`work counters`, P4)
 <!-- end of patch index -->

@@ -90,6 +90,45 @@ impl Default for GcConfig {
 struct GcRuntimeData {
     collections: usize,
     bytes_allocated: usize,
+    // HIWAVE PATCH (work counters): running totals for the work-counter gate (P4), never reset:
+    // values allocated and their bytes, and per collection the bytes its sweep left (summed, and
+    // the most). See `work_counts`.
+    allocations: u64,
+    allocated_bytes: u64,
+    survivor_bytes: u64,
+    peak_survivor_bytes: u64,
+}
+
+/// HIWAVE PATCH (work counters): this thread's collector work so far (see [`work_counts`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WorkCounts {
+    /// Values allocated (`Gc` boxes and ephemerons), wrapping.
+    pub allocations: u64,
+    /// The bytes those allocations took (their boxes' sizes), wrapping.
+    pub allocated_bytes: u64,
+    /// Collections run.
+    pub collections: u64,
+    /// Per collection, the bytes its sweep left alive, summed, wrapping.
+    pub survivor_bytes: u64,
+    /// The most bytes any one collection left alive.
+    pub peak_survivor_bytes: u64,
+}
+
+/// HIWAVE PATCH (work counters): this thread's collector work so far: running totals, never reset
+/// (take the difference of two readings). The same script allocates the same boxes of the same
+/// sizes on every run, so collections fall at the same points and keep the same survivors.
+#[must_use]
+pub fn work_counts() -> WorkCounts {
+    BOA_GC.with(|gc| {
+        let r = gc.borrow().runtime;
+        WorkCounts {
+            allocations: r.allocations,
+            allocated_bytes: r.allocated_bytes,
+            collections: r.collections as u64,
+            survivor_bytes: r.survivor_bytes,
+            peak_survivor_bytes: r.peak_survivor_bytes,
+        }
+    })
 }
 
 #[derive(Debug)]
@@ -203,6 +242,9 @@ impl Allocator {
 
             gc.strongs.push(erased);
             gc.runtime.bytes_allocated += element_size;
+            // HIWAVE PATCH (work counters): two adds beside the one above; no branch.
+            gc.runtime.allocations = gc.runtime.allocations.wrapping_add(1);
+            gc.runtime.allocated_bytes = gc.runtime.allocated_bytes.wrapping_add(element_size as u64);
 
             ptr
         })
@@ -222,6 +264,9 @@ impl Allocator {
 
             gc.weaks.push(erased);
             gc.runtime.bytes_allocated += element_size;
+            // HIWAVE PATCH (work counters): two adds beside the one above; no branch.
+            gc.runtime.allocations = gc.runtime.allocations.wrapping_add(1);
+            gc.runtime.allocated_bytes = gc.runtime.allocated_bytes.wrapping_add(element_size as u64);
 
             ptr
         })
@@ -387,6 +432,10 @@ impl Collector {
                 &mut gc.runtime.bytes_allocated,
             );
         }
+        // HIWAVE PATCH (work counters): what this collection left alive.
+        let survivors = gc.runtime.bytes_allocated as u64;
+        gc.runtime.survivor_bytes = gc.runtime.survivor_bytes.wrapping_add(survivors);
+        gc.runtime.peak_survivor_bytes = gc.runtime.peak_survivor_bytes.max(survivors);
 
         // Weak maps have to be cleared after the sweep, since the process dereferences GcBoxes.
         gc.weak_maps.retain(|w| {
