@@ -3750,9 +3750,12 @@ const WRAPPERS_JS: &str = r#"
     var HTMLTextAreaElement = iface('HTMLTextAreaElement', HTMLElement);
     var HTMLFormElement = iface('HTMLFormElement', HTMLElement);
     var HTMLScriptElement = iface('HTMLScriptElement', HTMLElement);
-    var elementProtos = { input: HTMLInputElement.prototype,
-                          textarea: HTMLTextAreaElement.prototype, form: HTMLFormElement.prototype,
-                          script: HTMLScriptElement.prototype };
+    // No prototype: a tag name is page text, and `constructor` or `toString` must not find a member.
+    var elementProtos = objCreate(null);
+    elementProtos.input = HTMLInputElement.prototype;
+    elementProtos.textarea = HTMLTextAreaElement.prototype;
+    elementProtos.form = HTMLFormElement.prototype;
+    elementProtos.script = HTMLScriptElement.prototype;
     // The rest of the HTML element interfaces (HTML §4), so `el instanceof
     // HTMLAnchorElement` and `typeof HTMLImageElement` work on real nodes.
     // Tags without an interface of their own stay plain HTMLElement.
