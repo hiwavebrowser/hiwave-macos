@@ -555,7 +555,8 @@
     // ---- CSS namespace: supports() and escape()
     // The properties rustkit-engine's apply_style_property has an arm for,
     // plus the logical properties logical_to_physical maps onto them.
-    var PROPS = {};
+    // No prototype on either table: a property name is page text (`constructor`, `__proto__`).
+    var PROPS = Object.create(null);
     ('-webkit-background-clip -webkit-text-fill-color align-content align-items align-self animation animation-delay ' +
      'animation-direction animation-duration animation-fill-mode animation-iteration-count animation-name ' +
      'animation-play-state animation-timing-function aspect-ratio background background-clip background-color ' +
@@ -613,13 +614,13 @@
             return kind === 'max' ? v === 'none' : v === 'auto';
         };
     }
-    var VALUES = {
+    var VALUES = Object.setPrototypeOf({
         'inline-size': sizeOk(''), 'block-size': sizeOk(''),
         'min-inline-size': sizeOk('min'), 'min-block-size': sizeOk('min'),
         'max-inline-size': sizeOk('max'), 'max-block-size': sizeOk('max'),
         display: displayOk,
         position: function (v) { return /^(static|relative|absolute|fixed|sticky)$/.test(v); }
-    };
+    }, null);
     function balanced(v) {
         var depth = 0, q = null;
         for (var i = 0; i < v.length; i++) {
