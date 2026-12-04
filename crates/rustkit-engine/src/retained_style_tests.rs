@@ -113,8 +113,14 @@ struct Run {
 /// `frames - 2` frames only (`window.STOP`), so the last frame's relayout takes the last writes and
 /// script reads the styles of a clean document: a read between frames would force a build of its
 /// own, which retained styles do not serve.
+///
+/// FORCED-LAYOUT-REUSE is off in every arm: with retained styles off it would paint a task's
+/// forced tree instead of building again (`forced_reuse`), so the off arm would no longer be the
+/// full cascade per build that the retained arms are measured against (on a page that writes then
+/// reads it halves the off arm's cascades). The retained arms keep no forced trees either way.
 fn run(page: &str, frames: usize, mode: RetainedStyles) -> Run {
     set_retained_styles_for_test(Some(mode));
+    forced_reuse::set_mode_for_test(Some(forced_reuse::Mode::Off));
     let (mut engine, view, _server) = load(page);
     // The arms are compared frame by frame, so each must start from the same point of the page's
     // writes: none written during the load, whose frame count follows the machine's speed (300 idle,
@@ -153,6 +159,7 @@ fn run(page: &str, frames: usize, mode: RetainedStyles) -> Run {
         "the read of a clean document built nothing"
     );
     set_retained_styles_for_test(None);
+    forced_reuse::set_mode_for_test(None);
     let (now, miss) = splices_for_test();
     Run {
         lists,

@@ -1,0 +1,41 @@
+FORCED-LAYOUT-REUSE: census2x elements pages, mutate phases, base against fix (2026-12-03)
+
+Page and phases: tests/stress/census2x (#1634) elements-load-2x and elements-script-2x
+(31,614 elements), phases mutate-toggle, mutate-append, mutate-text, mutate-remove. Each phase is a
+write, a forced read (offsetHeight), then the frame.
+
+Setup: MacBook, parity profile, headless parity-capture top-level, under the timed-run lock, with
+the census2x bench hooks (perf/census2x-bench-hooks, not on develop) on both arms for the counters.
+  base = hooks a50b657db (develop 1910fcb58 + hooks)
+  fix  = the same + this branch's engine change (the fix commit plus the stamp follow-up)
+Runs 3 and 4 interleave base, fix, base, fix (batch4.sh). Run "fv" is the fix with
+RUSTKIT_FORCED_REUSE=verify.
+
+1. Every mutate phase reuses the forced tree: forced_reuse=hit 16 of 16 (runs 3 and 4, both pages).
+   Verify: verify:same 8 of 8. The verify relayout takes ~10 s here because it compares the two
+   trees box by box through their Debug text. It is a checking mode, not a timed one.
+
+2. Counters per mutate phase (runs_summary.txt), base -> fix, the same on every run:
+     style_recalcs     2 -> 1
+     elements_restyled 63,234 -> 31,617 (toggle; append/text 63,238 -> 31,619; remove 63,172 -> 31,586)
+     layout_passes     2 -> 1
+     boxes_laid_out    100,720 -> 50,360
+     display_lists     1 -> 1
+
+3. Page ms per mutate phase (mutate_means.txt, mean of runs 3 and 4):
+     base 1,730-2,228 ms, fix 874-901 ms. Two base runs were slow outliers (run 3: load
+     mutate-text 2,761 ms, script mutate-remove 2,448 ms). Run 4 alone has base 1,659-1,711 ms
+     against fix 864-892 ms, so about -800 to -830 ms per phase, which is the expected move.
+     The frame relayout itself goes from ~950 ms to 91-109 ms: display list ~58 ms and render
+     6-22 ms, with no build and no layout.
+
+4. First build (first_build_misses.txt, runs 1 and 2 at c832406ba): no hit. The stamp held the
+   animation clock, which moves between a read and the frame in a live turn (3 misses), and
+   compared the <link> sheet list by pointer, where a view with no sheets makes a new empty list
+   per build (1 miss). Fixed in the follow-up commit: the clock is out of the stamp, and any CSS
+   animation on record refuses the tree instead (a_css_animation_waiting_out_its_delay_is_built);
+   empty sheet lists compare equal. Those runs also overlapped a local cargo build, so their
+   times are not used.
+
+What is left (not this change): the forced build itself, ~750 ms of build and layout per phase,
+which is fix 2 (dirty-subtree restyle and the paint-only toggle) and incremental layout.

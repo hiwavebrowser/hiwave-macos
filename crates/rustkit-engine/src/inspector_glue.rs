@@ -143,7 +143,7 @@ pub(crate) fn log_script(log: &mut Vec<ScriptRecord>, inspector: &Inspector, rec
             // A forced end: inside a load it is the load's one stop (#1612 R1).
             crate::note_load_forced_end();
         }
-        ScriptOutcome::Threw(message) if is_recursion_limit(message) => crate::note_load_forced_end(),
+        ScriptOutcome::Threw(message) if is_recursion_limit(message) || is_job_cap(message) => crate::note_load_forced_end(),
         _ => {}
     }
     log.push(record);
@@ -159,6 +159,12 @@ fn is_loop_limit(message: &str) -> bool {
 /// page cannot catch, as the script log holds it.
 fn is_recursion_limit(message: &str) -> bool {
     message.contains("RuntimeLimitError: reached the maximum number of recursive calls")
+}
+
+/// The error the microtask job cap raises when it ends a drain (`rustkit-js` executor): a forced end
+/// as the limits above are, since the page did not stop the drain, the engine did (#2410 nit 2).
+fn is_job_cap(message: &str) -> bool {
+    message.contains("Job queue iteration limit (") || message.contains("Job queue total job limit (")
 }
 
 /// The engine's own `failure` as a `script_error` with a fixed message.

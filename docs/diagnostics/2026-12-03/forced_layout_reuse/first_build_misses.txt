@@ -1,0 +1,20 @@
+== flr-base1-elements-load-2x reuse: 
+  mutate-toggle  page= 1582.1 build= 458.7 layout= 978.2 | recalcs=2 restyled=63234 passes=2 boxes=100720
+  mutate-append  page= 1578.2 build= 448.0 layout= 965.3 | recalcs=2 restyled=63238 passes=2 boxes=100724
+  mutate-text    page= 1557.7 build= 465.1 layout= 960.7 | recalcs=2 restyled=63238 passes=2 boxes=100724
+  mutate-remove  page= 1546.8 build= 441.9 layout= 974.7 | recalcs=2 restyled=63172 passes=2 boxes=100630
+== flr-fix1-elements-load-2x reuse: miss:sheets,miss:animation_clock,miss:animation_clock,miss:animation_clock
+  mutate-toggle  page= 1808.7 build= 493.4 layout=1149.1 | recalcs=2 restyled=63234 passes=2 boxes=100720
+  mutate-append  page= 1833.4 build= 513.4 layout=1143.1 | recalcs=2 restyled=63238 passes=2 boxes=100724
+  mutate-text    page= 1829.7 build= 514.2 layout=1170.4 | recalcs=2 restyled=63238 passes=2 boxes=100724
+  mutate-remove  page= 1807.6 build= 492.1 layout=1173.3 | recalcs=2 restyled=63172 passes=2 boxes=100630
+== flr-base1-elements-script-2x reuse: 
+  mutate-toggle  page= 1795.4 build= 497.4 layout=1131.5 | recalcs=2 restyled=63234 passes=2 boxes=100720
+  mutate-append  page= 1811.2 build= 507.4 layout=1140.1 | recalcs=2 restyled=63238 passes=2 boxes=100724
+  mutate-text    page= 1830.8 build= 510.5 layout=1166.2 | recalcs=2 restyled=63238 passes=2 boxes=100724
+  mutate-remove  page= 1776.8 build= 483.1 layout=1145.6 | recalcs=2 restyled=63172 passes=2 boxes=100630
+== flr-fix1-elements-script-2x reuse: miss:animation_clock,miss:animation_clock,miss:animation_clock,miss:animation_clock
+  mutate-toggle  page= 1855.9 build= 520.0 layout=1158.8 | recalcs=2 restyled=63234 passes=2 boxes=100720
+  mutate-append  page= 1854.2 build= 532.3 layout=1170.2 | recalcs=2 restyled=63238 passes=2 boxes=100724
+  mutate-text    page= 1829.1 build= 508.6 layout=1167.5 | recalcs=2 restyled=63238 passes=2 boxes=100724
+  mutate-remove  page= 1816.2 build= 506.5 layout=1159.7 | recalcs=2 restyled=63172 passes=2 boxes=100630

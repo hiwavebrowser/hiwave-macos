@@ -48,7 +48,7 @@
     var E = g.Element && g.Element.prototype;
     var docAll = methodOf(doc, 'querySelectorAll'), elAll = methodOf(E, 'querySelectorAll'),
         getAttr = methodOf(E, 'getAttribute'), connected = getterOf(g.Node && g.Node.prototype, 'isConnected'),
-        baseURI = getterOf(doc, 'baseURI'), trim = uncurry(String.prototype.trim),
+        baseURI = getterOf(doc, 'baseURI'), firstChild = getterOf(g.Node && g.Node.prototype, 'firstChild'), trim = uncurry(String.prototype.trim),
         exec = uncurry(RegExp.prototype.exec), round = Math.round, toFloat = parseFloat, toInt = parseInt;
     var frames = create(null); // node id -> { el, win }
     function isConnected(n) { return connected ? connected(n) : n.isConnected; }
@@ -57,9 +57,14 @@
     function isFrame(n) {
         return n != null && n.nodeType === 1 && n.localName === 'iframe';
     }
-    function each(n, f) {
-        if (isFrame(n)) return f(n);
+    // `known`: `n` is an element (the caller has its type), so a `localName` of 'iframe' alone says it
+    // is a frame, with no `nodeType` read.
+    function each(n, f, known) {
+        if (known ? n.localName === 'iframe' : isFrame(n)) return f(n);
         if (n == null) return;
+        // A node with no children holds no frame: no query (the common insert is a bare element, and
+        // the query costs a native walk and a list object).
+        if (firstChild && firstChild(n) === null) return;
         var list = n === doc && docAll ? docAll(n, 'iframe')
             : n.nodeType === 1 && elAll ? elAll(n, 'iframe')
             : typeof n.querySelectorAll === 'function' ? n.querySelectorAll('iframe') : null;
@@ -147,12 +152,28 @@
             if (!isConnected(frames[id].el)) { delete frames[id]; delete heardAt[id]; request(+id, null); }
         }
     }
+    // A frame a script put in, if it is in the document (one function, not one per insert).
+    function goIn(f) { if (isConnected(f)) navigate(f, true); }
     HOOKS.frames = Object.setPrototypeOf({
-        // `parent`: where `node` went. A fragment's children are under it
-        // by now, the fragment empty.
-        tree: function (op, node, parent) {
-            if (op === 'insert' && node != null && node.nodeType === 11) each(parent, arrived);
-            else if (op === 'insert') each(node, function (f) { if (isConnected(f)) navigate(f, true); });
+        // Before a fragment goes in: the frames in it, while they are still its children. After the
+        // insert it is empty, and the parent holds them among everything else it has: querying the
+        // parent then walked all of it for every fragment (DOM-BINDING-CALL).
+        before: function (frag) {
+            // With no selector matcher a query cannot see a detached fragment: the old way, the parent
+            // afterwards (`true`), as develop did.
+            if (!HOOKS.hasMatcher()) return true;
+            var list = elAll ? elAll(frag, 'iframe') : frag.querySelectorAll('iframe');
+            return list.length === 0 ? null : list;
+        },
+        // `parent`: where `node` went. A fragment's children are under it by now, the fragment empty;
+        // `inside` is what `before` found in it.
+        // `type`: `node`'s nodeType as the binding already holds it (an element or a fragment here).
+        tree: function (op, node, parent, inside, type) {
+            if (op === 'insert' && type === 11) {
+                if (inside === true) each(parent, arrived);
+                else for (var i = 0; inside && i < inside.length; i++) arrived(inside[i]);
+            }
+            else if (op === 'insert') each(node, goIn, type === 1);
             else if (op === 'remove') each(node, gone);
         },
         changed: function (node, op, name) {

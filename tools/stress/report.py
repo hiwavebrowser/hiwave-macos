@@ -10,9 +10,11 @@ are grouped by suite, engine and label (run.py --label; by default the first
 unless --partial is given, and are never mixed with full ones. Runs with the
 live-turn watchdog raised (`live_turn_budget_ms` set, HIWAVE_STRESS_TURN_BUDGET_MS)
 are likewise left out unless --raised-budget is given, and are never mixed
-with default runs. A hiwave-headless run from before TOPLEVEL-CLOCK-REAL (its
-record has no `timer_horizon_ms`: the engine's 5 s load horizon moved its
-top-level page clock ahead of real time) is reported under its label with
+with default runs. A HiWave run (hiwave-headless or the app) from before
+TOPLEVEL-CLOCK-REAL (its record has no `timer_horizon_ms`: the engine's 5 s
+load horizon moved its top-level page clock ahead of real time; app records
+carry the field from the CLOCK-FOLLOWUP change on, so an app run taken
+between #1637 and it is labelled pre-fix too) is reported under its label with
 " (pre-fix clock)" after it, so it is never compared with a later run. A run that started at a 1-minute load of 3 or more is
 discarded (the `disc` column). A MotionMark ramp run whose lowest complexity
 step ran below TARGET_FPS (58) is not a score either (the `<fps` column, and
@@ -47,7 +49,7 @@ SCORE_LOAD = 3.0
 # samples are mostly frames just after a big drop in complexity: on the Mac they average ~22 ms while a run
 # held at complexity 1 takes 16.7 ms, so this reads the ramp, not a steady per-frame floor.)
 TARGET_FPS = 58.0
-# The label suffix of a hiwave-headless run from before TOPLEVEL-CLOCK-REAL (no `timer_horizon_ms`).
+# The label suffix of a HiWave run (headless or the app) from before TOPLEVEL-CLOCK-REAL (no `timer_horizon_ms`).
 PRE_FIX = " (pre-fix clock)"
 DEFAULT_DIR = pathlib.Path.home() / "zg-measure" / "stress-runs"
 
@@ -66,12 +68,12 @@ def load(dirs, partial, raised=False):
             # own, never beside or against default runs.
             if (r.get("live_turn_budget_ms") is not None) != raised:
                 continue
-            # TOPLEVEL-CLOCK-REAL: a headless run whose record has no `timer_horizon_ms` ran with the engine's
-            # 5 s load horizon, and its top-level page clock jumped at the load. The summary and --compare
+            # TOPLEVEL-CLOCK-REAL: a HiWave run (headless or the app) whose record has no `timer_horizon_ms`
+            # ran with the engine's 5 s load horizon, and its top-level page clock jumped at the load. The summary and --compare
             # report it apart, under its label marked PRE_FIX (`groups`), never against runs taken after the
             # fix. A paired session keeps the label as recorded, so one taken before the fix still pairs
             # within itself; `mixed` refuses arms from both sides of the fix.
-            r["_pre_fix"] = r.get("engine") == "hiwave-headless" and "timer_horizon_ms" not in r
+            r["_pre_fix"] = r.get("engine") in ("hiwave-headless", "hiwave") and "timer_horizon_ms" not in r
             r["_file"] = f.name
             # The Mac's load rule: a run that started at a 1-minute load of
             # SCORE_LOAD or more keeps its record but not its score.
@@ -218,7 +220,7 @@ def session_runs(args, a, b):
 def mixed(all_a, all_b):
     """Why these runs are not one session, or []: a (label, round) recorded twice (one would silently replace the
     other), an arm run with more than one binary, runs from more than one machine, or runs from both sides of
-    TOPLEVEL-CLOCK-REAL (a headless record without `timer_horizon_ms` beside one with it)."""
+    TOPLEVEL-CLOCK-REAL (a HiWave record without `timer_horizon_ms` beside one with it)."""
     out = []
     eras = {r["_pre_fix"] for r in all_a + all_b}
     if len(eras) > 1:

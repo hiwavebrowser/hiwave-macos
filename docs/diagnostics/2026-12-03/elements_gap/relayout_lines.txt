@@ -1,0 +1,161 @@
+######## hooks elements-load-2x
+   rustkit_engine: Style share verify=false hits=689 misses=30926 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=initial_load causes={initial_load:1} mutations={} tree_reused=false took_ms=1190.2 build_ms=302.0 layout_ms=798.3 display_list_ms=60.1 snapshot_ms=0.0 render_ms=14.7 svg_ms=2.2 extract_ms=2.4 layout_skipped=false dirty_nodes=0 would_path=full full_reason=no_dom_record script_restyle=refused:cause id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=689 misses=30926 untracked=1 mismatches=0 parent_mismatches=0
+   rustkit_engine: Forced layouts in the script task id=EngineViewId(1) forced_layouts=1 ms=851.0 cause=class:offset causes={class:offset:1}
+   rustkit_engine: Style share verify=false hits=689 misses=30926 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=timer causes={timer:1,script_mutation:1} mutations={attribute:1} tree_reused=false took_ms=981.4 build_ms=272.1 layout_ms=578.7 display_list_ms=59.6 snapshot_ms=15.4 render_ms=6.3 svg_ms=2.4 extract_ms=1.9 layout_skipped=false dirty_nodes=0 would_path=full full_reason=root_or_body script_restyle=refused:full id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=689 misses=30928 untracked=1 mismatches=0 parent_mismatches=0
+   rustkit_engine: Forced layouts in the script task id=EngineViewId(1) forced_layouts=1 ms=792.8 cause=insert:offset causes={insert:offset:1}
+   rustkit_engine: Style share verify=false hits=689 misses=30928 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=timer causes={timer:1,script_mutation:16} mutations={attribute:10,child_list:6} tree_reused=false took_ms=917.5 build_ms=241.1 layout_ms=553.2 display_list_ms=65.2 snapshot_ms=16.9 render_ms=6.5 svg_ms=0.0 extract_ms=2.4 layout_skipped=false dirty_nodes=6 would_path=subtree script_restyle=refused:not_paint id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=689 misses=30928 untracked=1 mismatches=0 parent_mismatches=0
+   rustkit_engine: Forced layouts in the script task id=EngineViewId(1) forced_layouts=1 ms=787.7 cause=text:offset causes={text:offset:1}
+   rustkit_engine: Style share verify=false hits=689 misses=30928 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=timer causes={timer:1,script_mutation:100} mutations={text:100} tree_reused=false took_ms=886.6 build_ms=235.3 layout_ms=533.9 display_list_ms=60.1 snapshot_ms=17.0 render_ms=7.6 svg_ms=0.0 extract_ms=2.1 layout_skipped=false dirty_nodes=100 would_path=subtree script_restyle=refused:not_paint id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=688 misses=30896 untracked=1 mismatches=0 parent_mismatches=0
+   rustkit_engine: Forced layouts in the script task id=EngineViewId(1) forced_layouts=1 ms=786.5 cause=remove:offset causes={remove:offset:1}
+   rustkit_engine: Style share verify=false hits=688 misses=30896 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=timer causes={timer:1,script_mutation:1} mutations={child_list:1} tree_reused=false took_ms=898.5 build_ms=231.8 layout_ms=549.1 display_list_ms=59.7 snapshot_ms=17.3 render_ms=6.4 svg_ms=0.0 extract_ms=2.1 layout_skipped=false dirty_nodes=1 would_path=subtree script_restyle=refused:not_paint id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=0 misses=1 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=timer causes={timer:1,script_mutation:1} mutations={text:1} tree_reused=false took_ms=59.6 build_ms=1.4 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=1.7 render_ms=3.9 svg_ms=0.0 extract_ms=0.0 layout_skipped=false dirty_nodes=1 would_path=subtree script_restyle=refused:not_paint id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=33 misses=5 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=timer causes={timer:1,script_mutation:84} mutations={attribute:5,child_list:38,text:35,style:6} tree_reused=false took_ms=10.3 build_ms=1.1 layout_ms=1.6 display_list_ms=0.1 snapshot_ms=0.0 render_ms=7.5 svg_ms=0.0 extract_ms=0.0 layout_skipped=false dirty_nodes=38 would_path=subtree script_restyle=refused:not_paint id=EngineViewId(1)
+######## hooks elements-script-2x
+   rustkit_engine: Style share verify=false hits=0 misses=1 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=initial_load causes={initial_load:1} mutations={} tree_reused=false took_ms=3.1 build_ms=0.9 layout_ms=1.8 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.3 svg_ms=0.0 extract_ms=0.8 layout_skipped=false dirty_nodes=0 would_path=full full_reason=no_dom_record script_restyle=refused:cause id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=0 misses=1 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=script_mutation(attribute@div#c2x-main) causes={script_mutation:84536} mutations={attribute:31838,child_list:52698} tree_reused=false took_ms=0.6 build_ms=0.1 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.3 svg_ms=0.0 extract_ms=0.0 layout_skipped=false dirty_nodes=0 would_path=full full_reason=log_overflow script_restyle=refused:full id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=689 misses=30926 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=script_mutation(child_list@div#c2x-root) causes={script_mutation:1} mutations={child_list:1} tree_reused=false took_ms=1134.0 build_ms=232.3 layout_ms=809.3 display_list_ms=62.3 snapshot_ms=0.0 render_ms=14.3 svg_ms=3.7 extract_ms=2.2 layout_skipped=false dirty_nodes=2 would_path=subtree script_restyle=refused:not_paint id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=689 misses=30926 untracked=1 mismatches=0 parent_mismatches=0
+   rustkit_engine: Forced layouts in the script task id=EngineViewId(1) forced_layouts=1 ms=866.8 cause=class:offset causes={class:offset:1}
+   rustkit_engine: Style share verify=false hits=689 misses=30926 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=timer causes={timer:1,script_mutation:1} mutations={attribute:1} tree_reused=false took_ms=911.0 build_ms=250.7 layout_ms=538.5 display_list_ms=59.1 snapshot_ms=15.4 render_ms=6.5 svg_ms=0.0 extract_ms=4.2 layout_skipped=false dirty_nodes=0 would_path=full full_reason=root_or_body script_restyle=refused:full id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=689 misses=30928 untracked=1 mismatches=0 parent_mismatches=0
+   rustkit_engine: Forced layouts in the script task id=EngineViewId(1) forced_layouts=1 ms=796.2 cause=insert:offset causes={insert:offset:1}
+   rustkit_engine: Style share verify=false hits=689 misses=30928 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=timer causes={timer:1,script_mutation:16} mutations={attribute:10,child_list:6} tree_reused=false took_ms=910.8 build_ms=251.6 layout_ms=529.7 display_list_ms=58.8 snapshot_ms=34.2 render_ms=6.0 svg_ms=0.0 extract_ms=3.6 layout_skipped=false dirty_nodes=6 would_path=subtree script_restyle=refused:not_paint id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=689 misses=30928 untracked=1 mismatches=0 parent_mismatches=0
+   rustkit_engine: Forced layouts in the script task id=EngineViewId(1) forced_layouts=1 ms=793.7 cause=text:offset causes={text:offset:1}
+   rustkit_engine: Style share verify=false hits=689 misses=30928 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=timer causes={timer:1,script_mutation:100} mutations={text:100} tree_reused=false took_ms=899.2 build_ms=245.8 layout_ms=537.7 display_list_ms=59.7 snapshot_ms=16.7 render_ms=7.5 svg_ms=0.0 extract_ms=4.1 layout_skipped=false dirty_nodes=100 would_path=subtree script_restyle=refused:not_paint id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=688 misses=30896 untracked=1 mismatches=0 parent_mismatches=0
+   rustkit_engine: Forced layouts in the script task id=EngineViewId(1) forced_layouts=1 ms=839.4 cause=remove:offset causes={remove:offset:1}
+   rustkit_engine: Style share verify=false hits=688 misses=30896 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=timer causes={timer:1,script_mutation:1} mutations={child_list:1} tree_reused=false took_ms=1015.5 build_ms=258.6 layout_ms=632.3 display_list_ms=63.3 snapshot_ms=19.0 render_ms=7.2 svg_ms=0.0 extract_ms=4.1 layout_skipped=false dirty_nodes=1 would_path=subtree script_restyle=refused:not_paint id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=0 misses=1 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=timer causes={timer:1,script_mutation:1} mutations={text:1} tree_reused=false took_ms=66.3 build_ms=1.4 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=1.8 render_ms=4.1 svg_ms=0.0 extract_ms=0.0 layout_skipped=false dirty_nodes=1 would_path=subtree script_restyle=refused:not_paint id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=33 misses=5 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=timer causes={timer:1,script_mutation:84} mutations={attribute:5,child_list:38,text:35,style:6} tree_reused=false took_ms=10.8 build_ms=1.1 layout_ms=1.7 display_list_ms=0.1 snapshot_ms=0.0 render_ms=7.8 svg_ms=0.0 extract_ms=0.0 layout_skipped=false dirty_nodes=38 would_path=subtree script_restyle=refused:not_paint id=EngineViewId(1)
+######## incv elements-load-2x
+   rustkit_engine: Style share verify=false hits=689 misses=30926 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=initial_load causes={initial_load:1} mutations={} tree_reused=false took_ms=1280.8 build_ms=323.7 layout_ms=822.4 display_list_ms=59.4 snapshot_ms=0.0 render_ms=14.0 svg_ms=2.3 extract_ms=2.4 layout_skipped=false dirty_nodes=0 would_path=full full_reason=no_dom_record inc_layout=fallback(no_retained) script_restyle=refused:cause id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=689 misses=30926 untracked=1 mismatches=0 parent_mismatches=0
+   rustkit_engine: Forced layouts in the script task id=EngineViewId(1) forced_layouts=1 ms=953.6 cause=class:offset causes={class:offset:1}
+   rustkit_engine: Style share verify=false hits=689 misses=30926 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=timer causes={timer:1,script_mutation:1} mutations={attribute:1} tree_reused=false took_ms=1119.0 build_ms=257.7 layout_ms=615.1 display_list_ms=61.1 snapshot_ms=20.2 render_ms=6.1 svg_ms=2.4 extract_ms=2.4 layout_skipped=false dirty_nodes=0 would_path=full full_reason=root_or_body inc_layout=unchanged(compared=50357) script_restyle=refused:full id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=689 misses=30928 untracked=1 mismatches=0 parent_mismatches=0
+   rustkit_engine: Forced layouts in the script task id=EngineViewId(1) forced_layouts=1 ms=962.9 cause=insert:offset causes={insert:offset:1}
+   rustkit_engine: Style share verify=false hits=689 misses=30928 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=timer causes={timer:1,script_mutation:16} mutations={attribute:10,child_list:6} tree_reused=false took_ms=1092.1 build_ms=245.0 layout_ms=603.4 display_list_ms=61.6 snapshot_ms=19.6 render_ms=6.4 svg_ms=0.0 extract_ms=2.2 layout_skipped=false dirty_nodes=6 would_path=subtree inc_layout=unchanged(compared=50359) script_restyle=refused:not_paint id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=689 misses=30928 untracked=1 mismatches=0 parent_mismatches=0
+   rustkit_engine: Forced layouts in the script task id=EngineViewId(1) forced_layouts=1 ms=999.5 cause=text:offset causes={text:offset:1}
+   rustkit_engine: Style share verify=false hits=689 misses=30928 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=timer causes={timer:1,script_mutation:100} mutations={text:100} tree_reused=false took_ms=1129.7 build_ms=243.5 layout_ms=634.7 display_list_ms=65.1 snapshot_ms=20.2 render_ms=7.6 svg_ms=0.0 extract_ms=2.3 layout_skipped=false dirty_nodes=100 would_path=subtree inc_layout=unchanged(compared=50359) script_restyle=refused:not_paint id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=688 misses=30896 untracked=1 mismatches=0 parent_mismatches=0
+   rustkit_engine: Forced layouts in the script task id=EngineViewId(1) forced_layouts=1 ms=1644.9 cause=remove:offset causes={remove:offset:1}
+   rustkit_engine: Style share verify=false hits=688 misses=30896 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=timer causes={timer:1,script_mutation:1} mutations={child_list:1} tree_reused=false took_ms=982.8 build_ms=227.6 layout_ms=535.0 display_list_ms=56.1 snapshot_ms=17.9 render_ms=6.2 svg_ms=0.0 extract_ms=2.0 layout_skipped=false dirty_nodes=1 would_path=subtree inc_layout=unchanged(compared=50312) script_restyle=refused:not_paint id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=0 misses=1 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=timer causes={timer:1,script_mutation:1} mutations={text:1} tree_reused=false took_ms=41.2 build_ms=1.2 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=1.6 render_ms=3.5 svg_ms=0.0 extract_ms=0.0 layout_skipped=false dirty_nodes=1 would_path=subtree inc_layout=fallback(margin_collapse_top) script_restyle=refused:not_paint id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=33 misses=5 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=timer causes={timer:1,script_mutation:84} mutations={attribute:5,child_list:38,text:35,style:6} tree_reused=false took_ms=9.3 build_ms=0.9 layout_ms=1.5 display_list_ms=0.1 snapshot_ms=0.0 render_ms=6.7 svg_ms=0.0 extract_ms=0.0 layout_skipped=false dirty_nodes=38 would_path=subtree inc_layout=fallback(body_box) script_restyle=refused:not_paint id=EngineViewId(1)
+######## incv elements-script-2x
+   rustkit_engine: Style share verify=false hits=0 misses=1 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=initial_load causes={initial_load:1} mutations={} tree_reused=false took_ms=3.0 build_ms=0.9 layout_ms=1.8 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.2 svg_ms=0.0 extract_ms=0.7 layout_skipped=false dirty_nodes=0 would_path=full full_reason=no_dom_record inc_layout=fallback(no_retained) script_restyle=refused:cause id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=0 misses=1 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=script_mutation(attribute@div#c2x-main) causes={script_mutation:84536} mutations={attribute:31838,child_list:52698} tree_reused=false took_ms=0.5 build_ms=0.1 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.3 svg_ms=0.0 extract_ms=0.0 layout_skipped=false dirty_nodes=0 would_path=full full_reason=log_overflow inc_layout=unchanged(compared=3) script_restyle=refused:full id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=689 misses=30926 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=script_mutation(child_list@div#c2x-root) causes={script_mutation:1} mutations={child_list:1} tree_reused=false took_ms=1093.7 build_ms=228.1 layout_ms=745.3 display_list_ms=54.4 snapshot_ms=0.0 render_ms=13.0 svg_ms=3.3 extract_ms=2.3 layout_skipped=false dirty_nodes=2 would_path=subtree inc_layout=fallback(margin_collapse_top) script_restyle=refused:not_paint id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=689 misses=30926 untracked=1 mismatches=0 parent_mismatches=0
+   rustkit_engine: Forced layouts in the script task id=EngineViewId(1) forced_layouts=1 ms=887.7 cause=class:offset causes={class:offset:1}
+   rustkit_engine: Style share verify=false hits=689 misses=30926 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=timer causes={timer:1,script_mutation:1} mutations={attribute:1} tree_reused=false took_ms=985.6 build_ms=229.5 layout_ms=525.9 display_list_ms=55.4 snapshot_ms=14.7 render_ms=6.0 svg_ms=0.0 extract_ms=3.4 layout_skipped=false dirty_nodes=0 would_path=full full_reason=root_or_body inc_layout=unchanged(compared=50357) script_restyle=refused:full id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=689 misses=30928 untracked=1 mismatches=0 parent_mismatches=0
+   rustkit_engine: Forced layouts in the script task id=EngineViewId(1) forced_layouts=1 ms=831.1 cause=insert:offset causes={insert:offset:1}
+   rustkit_engine: Style share verify=false hits=689 misses=30928 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=timer causes={timer:1,script_mutation:16} mutations={attribute:10,child_list:6} tree_reused=false took_ms=939.2 build_ms=219.8 layout_ms=519.5 display_list_ms=54.5 snapshot_ms=14.5 render_ms=5.5 svg_ms=0.0 extract_ms=3.2 layout_skipped=false dirty_nodes=6 would_path=subtree inc_layout=unchanged(compared=50359) script_restyle=refused:not_paint id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=689 misses=30928 untracked=1 mismatches=0 parent_mismatches=0
+   rustkit_engine: Forced layouts in the script task id=EngineViewId(1) forced_layouts=1 ms=861.7 cause=text:offset causes={text:offset:1}
+   rustkit_engine: Style share verify=false hits=689 misses=30928 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=timer causes={timer:1,script_mutation:100} mutations={text:100} tree_reused=false took_ms=962.3 build_ms=224.7 layout_ms=529.9 display_list_ms=56.8 snapshot_ms=14.8 render_ms=6.8 svg_ms=0.0 extract_ms=3.3 layout_skipped=false dirty_nodes=100 would_path=subtree inc_layout=unchanged(compared=50359) script_restyle=refused:not_paint id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=688 misses=30896 untracked=1 mismatches=0 parent_mismatches=0
+   rustkit_engine: Forced layouts in the script task id=EngineViewId(1) forced_layouts=1 ms=1390.0 cause=remove:offset causes={remove:offset:1}
+   rustkit_engine: Style share verify=false hits=688 misses=30896 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=timer causes={timer:1,script_mutation:1} mutations={child_list:1} tree_reused=false took_ms=950.1 build_ms=224.5 layout_ms=524.4 display_list_ms=53.3 snapshot_ms=15.1 render_ms=5.8 svg_ms=0.0 extract_ms=3.2 layout_skipped=false dirty_nodes=1 would_path=subtree inc_layout=unchanged(compared=50312) script_restyle=refused:not_paint id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=0 misses=1 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=timer causes={timer:1,script_mutation:1} mutations={text:1} tree_reused=false took_ms=38.0 build_ms=1.3 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=1.6 render_ms=3.2 svg_ms=0.0 extract_ms=0.0 layout_skipped=false dirty_nodes=1 would_path=subtree inc_layout=fallback(margin_collapse_top) script_restyle=refused:not_paint id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=33 misses=5 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=timer causes={timer:1,script_mutation:84} mutations={attribute:5,child_list:38,text:35,style:6} tree_reused=false took_ms=8.9 build_ms=0.4 layout_ms=1.6 display_list_ms=0.1 snapshot_ms=0.0 render_ms=6.7 svg_ms=0.0 extract_ms=0.0 layout_skipped=false dirty_nodes=38 would_path=subtree inc_layout=fallback(body_box) script_restyle=refused:not_paint id=EngineViewId(1)
+######## rsboxv elements-load-2x
+   rustkit_engine: Style share verify=false hits=689 misses=30926 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=initial_load causes={initial_load:1} mutations={} tree_reused=false took_ms=1333.4 build_ms=320.6 layout_ms=836.3 display_list_ms=59.1 snapshot_ms=0.0 render_ms=13.8 svg_ms=2.1 extract_ms=2.2 layout_skipped=false dirty_nodes=0 would_path=full full_reason=no_dom_record inc_layout=fallback(no_retained) script_restyle=refused:cause id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=689 misses=30926 untracked=1 mismatches=0 parent_mismatches=0
+   rustkit_engine: Forced layouts in the script task id=EngineViewId(1) forced_layouts=1 ms=1048.0 cause=class:offset causes={class:offset:1}
+   rustkit_engine: Style share verify=false hits=689 misses=30926 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=timer causes={timer:1,script_mutation:1} mutations={attribute:1} tree_reused=false took_ms=1186.0 build_ms=282.1 layout_ms=605.1 display_list_ms=58.4 snapshot_ms=20.1 render_ms=6.7 svg_ms=2.5 extract_ms=2.3 layout_skipped=false dirty_nodes=0 would_path=full full_reason=root_or_body inc_layout=unchanged(compared=50357) script_restyle=refused:full id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=689 misses=30928 untracked=1 mismatches=0 parent_mismatches=0
+   rustkit_engine: Forced layouts in the script task id=EngineViewId(1) forced_layouts=1 ms=996.9 cause=insert:offset causes={insert:offset:1}
+   rustkit_engine: Style share verify=false hits=689 misses=30928 untracked=1 mismatches=0 parent_mismatches=0
+   rustkit_engine: Incremental restyle use_=Verify hits=0 misses=31619 mismatches=0 memoized=94829
+relayout cause=timer causes={timer:1,script_mutation:16} mutations={attribute:10,child_list:6} tree_reused=false took_ms=11713.8 build_ms=10793.2 layout_ms=616.4 display_list_ms=70.4 snapshot_ms=19.1 render_ms=6.6 svg_ms=0.0 extract_ms=4.8 layout_skipped=false dirty_nodes=6 would_path=subtree inc_layout=unchanged(compared=50359) script_restyle=refused:not_paint id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=689 misses=30928 untracked=1 mismatches=0 parent_mismatches=0
+   rustkit_engine: Forced layouts in the script task id=EngineViewId(1) forced_layouts=1 ms=1080.4 cause=text:offset causes={text:offset:1}
+   rustkit_engine: Style share verify=false hits=689 misses=30928 untracked=1 mismatches=0 parent_mismatches=0
+   rustkit_engine: Incremental restyle use_=Verify hits=0 misses=31619 mismatches=0 memoized=94829
+relayout cause=timer causes={timer:1,script_mutation:100} mutations={text:100} tree_reused=false took_ms=11341.4 build_ms=10400.3 layout_ms=640.9 display_list_ms=62.9 snapshot_ms=20.0 render_ms=7.3 svg_ms=0.0 extract_ms=5.0 layout_skipped=false dirty_nodes=100 would_path=subtree inc_layout=unchanged(compared=50359) script_restyle=refused:not_paint id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=688 misses=30896 untracked=1 mismatches=0 parent_mismatches=0
+   rustkit_engine: Forced layouts in the script task id=EngineViewId(1) forced_layouts=1 ms=1838.7 cause=remove:offset causes={remove:offset:1}
+   rustkit_engine: Style share verify=false hits=688 misses=30896 untracked=1 mismatches=0 parent_mismatches=0
+   rustkit_engine: Incremental restyle use_=Verify hits=0 misses=31586 mismatches=0 memoized=94829
+relayout cause=timer causes={timer:1,script_mutation:1} mutations={child_list:1} tree_reused=false took_ms=10593.6 build_ms=9766.7 layout_ms=548.0 display_list_ms=60.5 snapshot_ms=18.1 render_ms=5.5 svg_ms=0.0 extract_ms=4.7 layout_skipped=false dirty_nodes=1 would_path=subtree inc_layout=unchanged(compared=50312) script_restyle=refused:not_paint id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=0 misses=1 untracked=1 mismatches=0 parent_mismatches=0
+   rustkit_engine: Incremental restyle use_=Verify hits=0 misses=3 mismatches=0 memoized=94829
+relayout cause=timer causes={timer:1,script_mutation:1} mutations={text:1} tree_reused=false took_ms=103.5 build_ms=16.6 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=1.6 render_ms=2.8 svg_ms=0.0 extract_ms=0.0 layout_skipped=false dirty_nodes=1 would_path=subtree inc_layout=fallback(margin_collapse_top) script_restyle=refused:not_paint id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=33 misses=5 untracked=1 mismatches=0 parent_mismatches=0
+   rustkit_engine: Incremental restyle use_=Verify hits=0 misses=40 mismatches=0 memoized=94938
+relayout cause=timer causes={timer:1,script_mutation:84} mutations={attribute:5,child_list:38,text:35,style:6} tree_reused=false took_ms=9.1 build_ms=0.8 layout_ms=1.5 display_list_ms=0.1 snapshot_ms=0.0 render_ms=6.5 svg_ms=0.0 extract_ms=0.0 layout_skipped=false dirty_nodes=38 would_path=subtree inc_layout=fallback(body_box) script_restyle=refused:not_paint id=EngineViewId(1)
+######## rsboxv elements-script-2x
+   rustkit_engine: Style share verify=false hits=0 misses=1 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=initial_load causes={initial_load:1} mutations={} tree_reused=false took_ms=3.2 build_ms=0.9 layout_ms=1.9 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.3 svg_ms=0.0 extract_ms=0.8 layout_skipped=false dirty_nodes=0 would_path=full full_reason=no_dom_record inc_layout=fallback(no_retained) script_restyle=refused:cause id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=0 misses=1 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=script_mutation(attribute@div#c2x-main) causes={script_mutation:84536} mutations={attribute:31838,child_list:52698} tree_reused=false took_ms=0.5 build_ms=0.1 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.3 svg_ms=0.0 extract_ms=0.0 layout_skipped=false dirty_nodes=0 would_path=full full_reason=log_overflow inc_layout=unchanged(compared=3) script_restyle=refused:full id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=689 misses=30926 untracked=1 mismatches=0 parent_mismatches=0
+   rustkit_engine: Incremental restyle use_=Verify hits=0 misses=31617 mismatches=0 memoized=94825
+relayout cause=script_mutation(child_list@div#c2x-root) causes={script_mutation:1} mutations={child_list:1} tree_reused=false took_ms=9474.5 build_ms=8552.3 layout_ms=740.5 display_list_ms=57.5 snapshot_ms=0.0 render_ms=12.8 svg_ms=2.9 extract_ms=5.0 layout_skipped=false dirty_nodes=2 would_path=subtree inc_layout=fallback(margin_collapse_top) script_restyle=refused:not_paint id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=689 misses=30926 untracked=1 mismatches=0 parent_mismatches=0
+   rustkit_engine: Forced layouts in the script task id=EngineViewId(1) forced_layouts=1 ms=890.0 cause=class:offset causes={class:offset:1}
+   rustkit_engine: Style share verify=false hits=689 misses=30926 untracked=1 mismatches=0 parent_mismatches=0
+relayout cause=timer causes={timer:1,script_mutation:1} mutations={attribute:1} tree_reused=false took_ms=1126.7 build_ms=295.8 layout_ms=517.3 display_list_ms=57.7 snapshot_ms=13.9 render_ms=6.3 svg_ms=0.0 extract_ms=3.0 layout_skipped=false dirty_nodes=0 would_path=full full_reason=root_or_body inc_layout=unchanged(compared=50357) script_restyle=refused:full id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=689 misses=30928 untracked=1 mismatches=0 parent_mismatches=0
+   rustkit_engine: Forced layouts in the script task id=EngineViewId(1) forced_layouts=1 ms=870.7 cause=insert:offset causes={insert:offset:1}
+   rustkit_engine: Style share verify=false hits=689 misses=30928 untracked=1 mismatches=0 parent_mismatches=0
+   rustkit_engine: Incremental restyle use_=Verify hits=0 misses=31619 mismatches=0 memoized=94829
+relayout cause=timer causes={timer:1,script_mutation:16} mutations={attribute:10,child_list:6} tree_reused=false took_ms=10582.8 build_ms=9789.3 layout_ms=536.2 display_list_ms=59.1 snapshot_ms=14.2 render_ms=6.3 svg_ms=0.0 extract_ms=5.8 layout_skipped=false dirty_nodes=6 would_path=subtree inc_layout=unchanged(compared=50359) script_restyle=refused:not_paint id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=689 misses=30928 untracked=1 mismatches=0 parent_mismatches=0
+   rustkit_engine: Forced layouts in the script task id=EngineViewId(1) forced_layouts=1 ms=946.7 cause=text:offset causes={text:offset:1}
+   rustkit_engine: Style share verify=false hits=689 misses=30928 untracked=1 mismatches=0 parent_mismatches=0
+   rustkit_engine: Incremental restyle use_=Verify hits=0 misses=31619 mismatches=0 memoized=94829
+relayout cause=timer causes={timer:1,script_mutation:100} mutations={text:100} tree_reused=false took_ms=10262.8 build_ms=9466.5 layout_ms=530.1 display_list_ms=58.5 snapshot_ms=16.7 render_ms=7.2 svg_ms=0.0 extract_ms=6.1 layout_skipped=false dirty_nodes=100 would_path=subtree inc_layout=unchanged(compared=50359) script_restyle=refused:not_paint id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=688 misses=30896 untracked=1 mismatches=0 parent_mismatches=0
+   rustkit_engine: Forced layouts in the script task id=EngineViewId(1) forced_layouts=1 ms=1606.7 cause=remove:offset causes={remove:offset:1}
+   rustkit_engine: Style share verify=false hits=688 misses=30896 untracked=1 mismatches=0 parent_mismatches=0
+   rustkit_engine: Incremental restyle use_=Verify hits=0 misses=31586 mismatches=0 memoized=94829
+relayout cause=timer causes={timer:1,script_mutation:1} mutations={child_list:1} tree_reused=false took_ms=10191.2 build_ms=9381.7 layout_ms=542.6 display_list_ms=58.3 snapshot_ms=17.0 render_ms=6.0 svg_ms=0.0 extract_ms=5.8 layout_skipped=false dirty_nodes=1 would_path=subtree inc_layout=unchanged(compared=50312) script_restyle=refused:not_paint id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=0 misses=1 untracked=1 mismatches=0 parent_mismatches=0
+   rustkit_engine: Incremental restyle use_=Verify hits=0 misses=3 mismatches=0 memoized=94829
+relayout cause=timer causes={timer:1,script_mutation:1} mutations={text:1} tree_reused=false took_ms=113.6 build_ms=1.8 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=1.6 render_ms=3.5 svg_ms=0.0 extract_ms=0.0 layout_skipped=false dirty_nodes=1 would_path=subtree inc_layout=fallback(margin_collapse_top) script_restyle=refused:not_paint id=EngineViewId(1)
+   rustkit_engine: Style share verify=false hits=33 misses=5 untracked=1 mismatches=0 parent_mismatches=0
+   rustkit_engine: Incremental restyle use_=Verify hits=0 misses=40 mismatches=0 memoized=94938
+relayout cause=timer causes={timer:1,script_mutation:84} mutations={attribute:5,child_list:38,text:35,style:6} tree_reused=false took_ms=9.9 build_ms=0.7 layout_ms=1.6 display_list_ms=0.1 snapshot_ms=0.0 render_ms=7.1 svg_ms=0.0 extract_ms=0.0 layout_skipped=false dirty_nodes=38 would_path=subtree inc_layout=fallback(body_box) script_restyle=refused:not_paint id=EngineViewId(1)
