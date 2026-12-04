@@ -21,7 +21,7 @@ const OWN_PROTO: &str = "JSON.parse('{\"__proto__\": {\"polluted\": 1}, \"a\": 2
 fn structured_clone_keeps_an_own_proto_key_as_a_key() {
     let got = ev(&format!(
         "var src = {OWN_PROTO}, c = structuredClone(src); \
-         [Object.keys(c).join(), Object.getPrototypeOf(c) === Object.prototype, c.polluted, \
+         [Object.keys(c).join(), Object.getPrototypeOf(c) === Object.prototype, String(c.polluted), \
           Object.getOwnPropertyDescriptor(c, '__proto__').value.polluted, c.a].join('|')"
     ));
     assert_eq!(got, "__proto__,a|true|undefined|1|2");
@@ -44,7 +44,7 @@ fn structured_clone_keeps_a_nested_own_proto_key() {
 fn history_state_keeps_an_own_proto_key_as_a_key() {
     let got = ev(&format!(
         "history.replaceState({OWN_PROTO}, ''); var s = history.state; \
-         [Object.getPrototypeOf(s) === Object.prototype, Object.keys(s).join(), s.polluted].join('|')"
+         [Object.getPrototypeOf(s) === Object.prototype, Object.keys(s).join(), String(s.polluted)].join('|')"
     ));
     assert_eq!(got, "true|__proto__,a|undefined");
 }
