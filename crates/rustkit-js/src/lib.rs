@@ -846,6 +846,9 @@ pub struct JsRuntime {
     sources: source_context::ScriptSources,
     /// A test's view of every source handed to the engine (`tap_sources`).
     source_tap: Option<std::rc::Rc<dyn Fn(&str)>>,
+    /// BINDINGS-PARSE-ONCE: embedder sources (the bindings' own scripts, not a page's) this runtime
+    /// parsed from source text so far. A realm build installs the same sources in every realm.
+    embedder_parses: u64,
     /// Functions the embedder kept ([`JsRuntime::keep_function`]), called by handle.
     #[cfg(feature = "boa")]
     kept: Vec<boa_engine::JsObject>,
@@ -993,6 +996,7 @@ impl JsRuntime {
             blobs,
             sources: source_context::ScriptSources::default(),
             source_tap: None,
+            embedder_parses: 0,
             #[cfg(feature = "boa")]
             kept: Vec::new(),
             kept_owner: next_runtime_id(),
@@ -1582,6 +1586,12 @@ impl JsRuntime {
     /// `__rk.unsupported(interface, member)` an unimplemented member. The
     /// object is reachable only from the closures such a script builds, so
     /// page script cannot report, forge or read through it.
+    /// BINDINGS-PARSE-ONCE: embedder sources this runtime has parsed from source text so far
+    /// (`evaluate_with_host`, `evaluate_script`): what a realm build costs in parsing.
+    pub fn embedder_parses(&self) -> u64 {
+        self.embedder_parses
+    }
+
     pub fn evaluate_with_host(&mut self, source: &str) -> Result<JsValue, JsError> {
         self.call_with_host(source, &[], false)
     }
@@ -1684,6 +1694,7 @@ impl JsRuntime {
         {
             use boa_engine::Source;
             let wrapped = format!("(function (__rk, __a, __realm) {{\n{source}\n}})");
+            self.embedder_parses += 1;
             let function = self
                 .context
                 .eval(Source::from_bytes(wrapped.as_bytes()).with_path(std::path::Path::new(diag::EMBEDDER_PATH)))
@@ -1906,6 +1917,9 @@ impl JsRuntime {
                 self.sources.remember(path, source);
             }
             let source_path = std::path::Path::new(path.unwrap_or(diag::EMBEDDER_PATH));
+            if path.is_none() && !documents {
+                self.embedder_parses += 1;
+            }
             let compiled = {
                 let _detail = ErrorDetailScope::enter(detail);
                 script_phase("parse", source.len(), || {
