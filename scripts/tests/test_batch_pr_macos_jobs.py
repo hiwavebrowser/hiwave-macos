@@ -15,11 +15,11 @@ PR (`pull_request` with head `batch/...`) starts, matrix shards included, and
 holds the count at the set below. A new macOS job on batch PRs must be added
 here, with the reason, or it fails.
 
-Since 2026-12-02 these jobs' `runs-on` is the batch-PR routing expression
-(parity.yml, "Batch-PR runner routing"): with the repository variable
-AFTERMATH_RUNNER on, a same-repository batch PR runs them on the self-hosted
-runner and asks GitHub for none; with it off (the default) they run on
-`macos-15` as before. This guard counts the switch-off case, the one that
+Since 2026-12-02 these jobs' `runs-on` is the PR routing expression
+(parity.yml, "PR runner routing"; since 2026-12-04 it covers every
+same-repository PR, not only batch PRs): with the repository variable
+AFTERMATH_RUNNER on, a same-repository PR runs them on the self-hosted runner
+and asks GitHub for none; with it off they run on `macos-15` as before. This guard counts the switch-off case, the one that
 depends on GitHub's capacity: a job is "on macOS" when the label it falls back
 to starts with `macos`. A `runs-on` that is neither a plain label nor that
 expression fails here instead of going uncounted
