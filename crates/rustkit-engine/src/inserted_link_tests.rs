@@ -261,3 +261,71 @@ fn a_disabled_link_is_not_fetched() {
     assert_eq!(server.served("/s.css").len(), 0, "Chromium does not request a disabled link's sheet");
     assert_eq!(width(&mut engine, view, "t"), "800");
 }
+
+// ---- load / error at a stylesheet link a script inserts (YAHOO-Y1).
+// HTML: a `link` that obtained its resource fires `load` at the element, or
+// `error` when the fetch or the parse failed; neither bubbles. webpack's
+// `loadStylesheet` (every Next.js route with CSS) settles the route's chunk
+// promise only from them, with no timeout: yahoo.com's headline links (a
+// Next.js `<Link>`) started a navigation that waited on its route's CSS
+// forever (2026-12-04). Chrome 148.0.7778.216 headless, the same four
+// cases on one page: `existing:load new:load missing:error webpack:load`.
+
+/// Live turns until `window.__ev` lists `n` entries or two seconds pass.
+fn pump_until_events(rt: &Runtime, engine: &mut Engine, view: EngineViewId, n: usize) -> String {
+    let start = std::time::Instant::now();
+    loop {
+        rt.block_on(engine.pump_live(view, start.elapsed().as_millis() as u64));
+        let got = read(engine, view, "(window.__ev || []).slice().sort().join(' ')");
+        if got.split_whitespace().count() >= n || start.elapsed() > std::time::Duration::from_secs(2) {
+            return got;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// `var l` (see [`link`]) told to note its `load` / `error` as `label`.
+fn noted(label: &str, href: &str) -> String {
+    format!(
+        "{} l.addEventListener('load', function () {{ __ev.push('{label}:load'); }}); \
+         l.addEventListener('error', function () {{ __ev.push('{label}:error'); }}); document.head.appendChild(l);",
+        link(href)
+    )
+}
+
+#[test]
+fn a_stylesheet_link_a_script_inserts_fires_load() {
+    let (mut engine, view, _server, rt) = served_page(BARE);
+    engine.execute_script(view, &format!("window.__ev = []; {}", noted("new", "/s.css"))).expect("insert");
+    assert_eq!(pump_until_events(&rt, &mut engine, view, 1), "new:load");
+}
+
+#[test]
+fn a_stylesheet_link_whose_fetch_fails_fires_error() {
+    let (mut engine, view, _server, rt) = served_page(BARE);
+    engine.execute_script(view, &format!("window.__ev = []; {}", noted("missing", "/nope.css"))).expect("insert");
+    assert_eq!(pump_until_events(&rt, &mut engine, view, 1), "missing:error");
+}
+
+#[test]
+fn a_stylesheet_link_to_a_sheet_the_document_has_fires_load() {
+    let (mut engine, view, server, rt) = served_page(PAGE_A);
+    engine.execute_script(view, &format!("window.__ev = []; {}", noted("existing", "/s.css"))).expect("insert");
+    assert_eq!(pump_until_events(&rt, &mut engine, view, 1), "existing:load");
+    assert_eq!(server.served("/s.css").len(), 1, "the sheet the document has is not requested again");
+}
+
+/// webpack 5's `loadStylesheet` (mini-css-extract-plugin), as Next.js ships it.
+#[test]
+fn webpacks_lazy_css_link_settles_its_chunk() {
+    let (mut engine, view, _server, rt) = served_page(BARE);
+    engine
+        .execute_script(
+            view,
+            "window.__ev = []; var l = document.createElement('link'); l.rel = 'stylesheet'; l.type = 'text/css'; \
+             l.href = '/u.css'; l.onerror = l.onload = function (e) { __ev.push('webpack:' + e.type); }; \
+             document.head.appendChild(l);",
+        )
+        .expect("insert");
+    assert_eq!(pump_until_events(&rt, &mut engine, view, 1), "webpack:load");
+}
