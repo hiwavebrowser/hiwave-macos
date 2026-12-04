@@ -21,7 +21,9 @@
 # (e.g. CARGO_TARGET_DIR=$HOME/lane-target-$LANE_SLOT, cloned from a warm one), not a dir another lane uses.
 #
 # Start it on Aftermath with: nohup bash scripts/gate/aftermath_lanes.sh >/dev/null 2>&1 &
-# Stop it with: kill <pid> (from lanes.log); running jobs finish on their own.
+# Stop it with: kill <pid> (from lanes.log); running jobs finish on their own. Each running job has
+# running/<name>.pid ("<slot> <pid>"): a restarted runner keeps that slot busy while the job lives, then
+# writes "EXIT unknown" (it cannot collect the exit code of a job it did not start) and moves the .cmd to done/.
 set -u
 Q="$HOME/gate-queue/lanes"; R="$Q/running"; D="$HOME/gate-queue/done"; L="$Q/lanes.log"
 N=${AFTERMATH_LANES:-3}; LOAD_MAX=${AFTERMATH_LANES_LOAD:-12}
@@ -37,28 +39,55 @@ timed_holds() {   # 0 if a live timed run holds or waits for the machine
   done
   return 1
 }
-load1() { sysctl -n vm.loadavg | awk '{print int($2)}'; }
+load_high() {    # 0 if the 1-minute load is at or above LOAD_MAX (compared as a decimal: 11.9 < 12 but 12.0 holds)
+  sysctl -n vm.loadavg | awk -v max="$LOAD_MAX" '{ exit !($2 + 0 >= max + 0) }'
+}
+load1() { sysctl -n vm.loadavg | awk '{print $2}'; }
 
 PID_OF=()    # slot -> pid (indexed: /bin/bash on macOS is 3.2, no -A)
 NAME_OF=()   # slot -> job name
+
+ADOPTED=()   # slot -> 1 when the job was started by an earlier runner (no exit code to collect)
+
+finish() {   # slot rc: write the EXIT line, move the .cmd to done/, free the slot
+  local s=$1 rc=$2 n=${NAME_OF[$1]}
+  echo "EXIT $rc $(date '+%F %T')" >> "$D/$n.log"
+  mv -f "$R/$n.cmd" "$D/$n.cmd"; rm -f "$R/$n.pid"
+  log "done $n slot $s rc=$rc"
+  unset "PID_OF[$s]" "NAME_OF[$s]" "ADOPTED[$s]"
+}
 
 reap() {
   local s p rc
   for s in "${!PID_OF[@]}"; do
     p=${PID_OF[$s]}
     if ! kill -0 "$p" 2>/dev/null; then
-      wait "$p"; rc=$?
-      echo "EXIT $rc $(date '+%F %T')" >> "$D/${NAME_OF[$s]}.log"
-      mv -f "$R/${NAME_OF[$s]}.cmd" "$D/${NAME_OF[$s]}.cmd"
-      log "done ${NAME_OF[$s]} slot $s rc=$rc"
-      unset "PID_OF[$s]" "NAME_OF[$s]"
+      if [ -n "${ADOPTED[$s]:-}" ]; then rc=unknown; else wait "$p"; rc=$?; fi
+      finish "$s" "$rc"
     fi
+  done
+}
+
+adopt() {   # after a restart: keep the slot of a job an earlier runner started, or close it out if it is gone
+  local f n s p
+  for f in "$R"/*.pid; do
+    [ -e "$f" ] || continue
+    n=$(basename "$f" .pid); read -r s p < "$f"
+    case "$s$p" in ''|*[!0-9]*) log "bad pid file $f"; continue ;; esac
+    PID_OF[$s]=$p; NAME_OF[$s]=$n
+    if kill -0 "$p" 2>/dev/null; then ADOPTED[$s]=1; log "adopted $n slot $s pid $p (started by an earlier runner)"
+    else ADOPTED[$s]=1; finish "$s" "unknown (the runner stopped while it ran)"; fi
+  done
+  for f in "$R"/*.cmd; do   # a .cmd with no pid file: started by a runner older than pid files; say so, leave it
+    [ -e "$f" ] || continue
+    [ -e "$R/$(basename "$f" .cmd).pid" ] || log "orphan $(basename "$f") in running/ (no pid file); left in place"
   done
 }
 
 free_slot() { local s; for s in $(seq 1 "$N"); do [ -z "${PID_OF[$s]:-}" ] && { echo "$s"; return 0; }; done; return 1; }
 
 log "lanes start pid $$ slots $N load_max $LOAD_MAX"
+adopt
 trap 'log "lanes stop pid $$ (running jobs left to finish: ${NAME_OF[*]:-none})"; exit 0' INT TERM
 said=""
 while :; do
@@ -67,7 +96,7 @@ while :; do
   if [ -n "$next" ] && slot=$(free_slot); then
     why=""
     timed_holds && why="a timed run holds or waits for the machine"
-    [ -z "$why" ] && [ "$(load1)" -ge "$LOAD_MAX" ] && why="load $(load1) >= $LOAD_MAX"
+    [ -z "$why" ] && load_high && why="load $(load1) >= $LOAD_MAX"
     if [ -n "$why" ]; then
       [ "$why" != "$said" ] && { log "holding: $why"; said=$why; }
     else
@@ -77,6 +106,7 @@ while :; do
       echo "[$(date '+%F %T')] START $name (lane slot $slot)" > "$D/$name.log"
       LANE_SLOT=$slot nice -n 10 bash "$R/$name.cmd" >> "$D/$name.log" 2>&1 &
       PID_OF[$slot]=$!; NAME_OF[$slot]=$name
+      echo "$slot $!" > "$R/$name.pid"
       log "run $name slot $slot pid $!"
       continue
     fi
