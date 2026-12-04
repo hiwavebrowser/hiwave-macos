@@ -25,7 +25,7 @@ it:
    Since 2026-12-02 `runs-on` may be the PR routing expression instead
    of the bare label: its fallback must still be macos-15, and its other
    branch (a self-hosted macOS arm64 runner, so still CoreText) must be behind
-   the three conditions batch_runner_routing.py names. Nothing else passes.
+   the conditions batch_runner_routing.py names. Nothing else passes.
 
 Property 4 is static (there is nothing to execute); 1-3 are behavioural.
 
