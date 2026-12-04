@@ -1554,8 +1554,8 @@ impl RegExp {
 
         // HIWAVE PATCH (regex-match-fast): a global match on an unmodified RegExp (see
         // `unmodified_for_match`) runs the matcher in one loop; the steps below run otherwise.
-        if Self::unmodified_for_match(&rx)
-            && rx.downcast_ref::<RegExp>().is_some_and(|r| r.original_flags.contains(b'g'))
+        if rx.downcast_ref::<RegExp>().is_some_and(|r| r.original_flags.contains(b'g'))
+            && Self::unmodified_for_match(&rx)
         {
             return Self::fast_global_match(&rx, &arg_str, context);
         }
@@ -1660,22 +1660,22 @@ impl RegExp {
             return false;
         };
         let prototype = prototype.borrow();
-        let own = |key: &str| prototype.properties().get(&JsString::from(key).into());
-        let getters: [(&str, NativeFunctionPointer); 9] = [
-            ("flags", Self::get_flags),
-            ("hasIndices", Self::get_has_indices),
-            ("global", Self::get_global),
-            ("ignoreCase", Self::get_ignore_case),
-            ("multiline", Self::get_multiline),
-            ("dotAll", Self::get_dot_all),
-            ("unicode", Self::get_unicode),
-            ("unicodeSets", Self::get_unicode_sets),
-            ("sticky", Self::get_sticky),
+        let own = |key: JsString| prototype.properties().get(&key.into());
+        let getters: [(JsString, NativeFunctionPointer); 9] = [
+            (js_string!("flags"), Self::get_flags),
+            (js_string!("hasIndices"), Self::get_has_indices),
+            (js_string!("global"), Self::get_global),
+            (js_string!("ignoreCase"), Self::get_ignore_case),
+            (js_string!("multiline"), Self::get_multiline),
+            (js_string!("dotAll"), Self::get_dot_all),
+            (js_string!("unicode"), Self::get_unicode),
+            (js_string!("unicodeSets"), Self::get_unicode_sets),
+            (js_string!("sticky"), Self::get_sticky),
         ];
-        is_builtin(own("exec").as_ref().and_then(|d| d.value()), Self::exec)
+        is_builtin(own(js_string!("exec")).as_ref().and_then(|d| d.value()), Self::exec)
             && getters
-                .iter()
-                .all(|(key, f)| is_builtin(own(key).as_ref().and_then(|d| d.get()), *f))
+                .into_iter()
+                .all(|(key, f)| is_builtin(own(key).as_ref().and_then(|d| d.get()), f))
     }
 
     /// HIWAVE PATCH (regex-match-fast): `@@match` steps 6.a-e for an unmodified global RegExp
