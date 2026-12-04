@@ -433,7 +433,7 @@
         var headers = new Headers(init && init.headers);
         if (!headers.has('content-type')) headers.set('content-type', 'application/json');
         var copy = {};
-        if (init) Object.keys(init).forEach(function (k) { copy[k] = init[k]; });
+        if (init) Object.keys(init).forEach(function (k) { Object.defineProperty(copy, k, { value: init[k], writable: true, enumerable: true, configurable: true }); });
         copy.headers = headers;
         return new Response(text, copy);
     };

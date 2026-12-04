@@ -118,3 +118,46 @@ fn xhr_and_document_fonts_listeners_take_a_reserved_event_type() {
         five("1")
     );
 }
+
+/// N14: `createElementNS` with the HTML namespace and an Object.prototype name is an ordinary element of the
+/// same kind as any unknown name (`foo`), keeping its case; no inherited member is read as a constructor.
+#[test]
+fn n14_create_element_ns_html_with_a_reserved_name_is_like_an_unknown_name() {
+    let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+    b.set_document(Rc::new(Document::parse_html("<html><body></body></html>").unwrap())).unwrap();
+    let got = match b
+        .evaluate(
+            "var r = []; ['foo', 'constructor', 'toString', '__proto__', 'hasOwnProperty', 'valueOf'].forEach(function (n) { var e = document.createElementNS('http://www.w3.org/1999/xhtml', n); r.push(Object.prototype.toString.call(e) + ':' + e.localName + ':' + e.namespaceURI); }); r.join('|')",
+        )
+        .unwrap()
+    {
+        JsValue::String(s) => s,
+        other => format!("{other:?}"),
+    };
+    let ns = "http://www.w3.org/1999/xhtml";
+    let want: Vec<String> = ["foo", "constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"]
+        .iter()
+        .map(|n| format!("[object HTMLElement]:{n}:{ns}"))
+        .collect();
+    assert_eq!(got, want.join("|"));
+    assert_eq!(b.take_reported_errors(), Vec::<String>::new());
+}
+
+/// A dictionary reads its named members only: an own `__proto__` key in `Response.json`'s init is no prototype
+/// for the copy, so its `status` is not inherited (Chrome answers 200).
+#[test]
+fn response_json_init_with_an_own_proto_key_inherits_nothing() {
+    assert_eq!(
+        ev("var init = JSON.parse('{\"__proto__\":{\"status\":418}}'); String(Response.json({a:1}, init).status)"),
+        "200"
+    );
+}
+
+/// `updateTiming` copies the options by named member: an own `__proto__` key is not the timing's prototype.
+#[test]
+fn update_timing_with_an_own_proto_key_inherits_nothing() {
+    assert_eq!(
+        ev("var el = document.createElement('div'); document.body.appendChild(el); var a = el.animate([{opacity:0},{opacity:1}], {duration: 100}); a.effect.updateTiming(JSON.parse('{\"__proto__\":{\"duration\":999}}')); String(a.effect.getTiming().duration)"),
+        "100"
+    );
+}
