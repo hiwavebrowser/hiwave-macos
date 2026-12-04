@@ -193,7 +193,9 @@ def test_the_conditions_send_every_non_fork_run_and_no_fork_run_to_the_self_host
         ("off", "schedule", None, False),
         (None, "push", None, False),
         (None, "workflow_dispatch", None, False),
-        ("ON", "schedule", None, False),
+        # Actions compares strings ignoring case: `ON` routes like `on`.
+        ("ON", "schedule", None, True),
+        ("on", "pull_request", repo.upper(), True),
     ]
     for name, job in _routed().items():
         for switch, event, head, want in runs:

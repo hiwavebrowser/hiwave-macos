@@ -192,6 +192,8 @@ def routes_to_self_hosted(runs_on, *, switch, event, head_repo, repository="owne
     }
     for name in _CONTEXT_NAMES:
         text = text.replace(name, repr(values[name]))
+    # GitHub's `==` and `!=` compare strings ignoring case, so the reader does too.
+    text = re.sub(r"'[^']*'", lambda m: m.group(0).lower(), text)
     text = text.replace("&&", " and ").replace("||", " or ")
     leftover = re.sub(r"'[^']*'|==|!=|\band\b|\bor\b|[()\s]", "", text)
     assert leftover == "", f"routing conditions hold something this reader does not know: {leftover!r}"
