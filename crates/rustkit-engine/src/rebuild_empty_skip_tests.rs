@@ -1,0 +1,105 @@
+//! REBUILD-EMPTY-SKIP: a relayout that script writes alone asked for, whose dirty set is empty (a
+//! `data-*` write no selector reads), builds nothing and keeps the last layout, with
+//! `RUSTKIT_INCREMENTAL_LAYOUT` off (the default). Run by the engine unit suite
+//! (`cargo test -p rustkit-engine --lib rebuild_empty_skip_tests`).
+use super::*;
+use crate::incremental_layout::{set_mode_for_test, Mode};
+
+struct ModeGuard;
+impl ModeGuard {
+    fn set(mode: Mode) -> Self {
+        set_mode_for_test(Some(mode));
+        ModeGuard
+    }
+}
+impl Drop for ModeGuard {
+    fn drop(&mut self) {
+        set_mode_for_test(None);
+    }
+}
+
+const HTML: &str = "<html><head><style>p{margin:0 0 8px} .on{color:red}</style></head><body><div><p id=t>one</p><p>two</p></div></body></html>";
+
+/// Load `HTML`, run `script`, and return (builds the script's relayout ran, relayouts skipped, whether the
+/// published layout is the same allocation as before, frame generation moved).
+fn run(mode: Mode, script: &str) -> (u32, u32, bool, bool) {
+    let _mode = ModeGuard::set(mode);
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine
+        .create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 300 })
+        .expect("view");
+    engine.load_html(view, HTML).expect("load_html");
+    let (builds, tree, frame) = {
+        let v = engine.views.get(&view).expect("view");
+        (v.lay.layout_builds.get(), v.layout.clone().expect("laid out"), v.frame_generation)
+    };
+    engine.execute_script(view, script).expect("script");
+    let v = engine.views.get(&view).expect("view");
+    (
+        v.lay.layout_builds.get() - builds,
+        v.lay.empty_skips.get(),
+        Rc::ptr_eq(&tree, v.layout.as_ref().expect("laid out")),
+        v.frame_generation != frame,
+    )
+}
+
+/// A `data-*` write nothing reads: no build, the same layout, no new frame.
+#[test]
+fn a_write_nothing_reads_builds_nothing_with_the_flag_off() {
+    let (builds, skips, same, frame) =
+        run(Mode::Off, "document.getElementById('t').setAttribute('data-tick', '1');");
+    assert_eq!((builds, skips, same, frame), (0, 1, true, false));
+}
+
+/// A write that restyles (a class a rule reads) or changes text is built as before.
+#[test]
+fn a_write_that_restyles_or_changes_text_still_builds() {
+    let (builds, skips, _, frame) = run(Mode::Off, "document.getElementById('t').className = 'on';");
+    assert!(builds >= 1 && skips == 0 && frame, "class: builds={builds} skips={skips} frame={frame}");
+    let (builds, skips, _, frame) = run(Mode::Off, "document.getElementById('t').firstChild.data = 'changed';");
+    assert!(builds >= 1 && skips == 0 && frame, "text: builds={builds} skips={skips} frame={frame}");
+}
+
+/// A resize builds (its own cause), and the write after it keeps that layout, not the one before: the kept
+/// layout is the resized one.
+#[test]
+fn a_write_nothing_reads_after_a_resize_keeps_the_resized_layout() {
+    let _mode = ModeGuard::set(Mode::Off);
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine
+        .create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 300 })
+        .expect("view");
+    engine.load_html(view, HTML).expect("load_html");
+    engine.resize_view(view, Bounds { x: 0, y: 0, width: 500, height: 300 }).expect("resize");
+    let skips = engine.views.get(&view).expect("view").lay.empty_skips.get();
+    engine
+        .execute_script(view, "document.getElementById('t').setAttribute('data-tick', '1');")
+        .expect("script");
+    let v = engine.views.get(&view).expect("view");
+    assert_eq!(v.lay.empty_skips.get(), skips + 1);
+    assert_eq!(v.laid_with.as_ref().map(|w| w.size), Some((500, 300)));
+}
+
+/// A custom element defined after the layout changes `:defined`, which no dirty set records: the write after
+/// it is built, not skipped (a `x-a:not(:defined)` rule must stop applying).
+#[test]
+fn a_definition_the_dirty_set_does_not_record_is_built() {
+    let _mode = ModeGuard::set(Mode::Off);
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine
+        .create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 300 })
+        .expect("view");
+    engine
+        .load_html(
+            view,
+            "<html><head><style>x-a{display:block;width:70px;height:10px} x-a:not(:defined){display:none}</style></head><body><x-a id=x></x-a><p>t</p></body></html>",
+        )
+        .expect("load_html");
+    engine
+        .execute_script(view, "customElements.define('x-a', class extends HTMLElement {});")
+        .expect("script");
+    let w = engine
+        .execute_script(view, "String(document.getElementById('x').getBoundingClientRect().width)")
+        .expect("script");
+    assert!(w.contains("70"), "defined: displayed, width {w}");
+}

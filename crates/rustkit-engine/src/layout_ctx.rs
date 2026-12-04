@@ -736,6 +736,11 @@ pub(crate) struct ViewLayout {
     /// box, so its build may be skipped (`Engine::relayout` sets it, the
     /// next build takes it).
     pub(crate) incremental_skip_build: Cell<bool>,
+    /// REBUILD-EMPTY-SKIP: the coming relayout was asked for by script writes alone and its dirty
+    /// set is empty (nothing restyles, nothing changes a box), so it keeps the last layout and
+    /// builds nothing (`Engine::relayout` sets it, the relayout takes it); with how many did.
+    pub(crate) empty_skip: Cell<bool>,
+    pub(crate) empty_skips: Cell<u32>,
     /// LPF1: the view's last full build as built (before layout), kept while script writes
     /// change only paint (`want_script_unlaid`), so a relayout for such writes builds only the
     /// written elements and compares them with their boxes here; patched along with the laid-out

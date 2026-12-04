@@ -338,6 +338,8 @@ mod forced_reuse;
 mod restyle_invalidation_tests;
 #[cfg(all(test, feature = "headless"))]
 mod incremental_layout_tests;
+#[cfg(all(test, feature = "headless"))]
+mod rebuild_empty_skip_tests;
 mod presenter;
 pub use presenter::FrameCommit;
 mod painted_region;
@@ -12397,17 +12399,23 @@ impl Engine {
         // changes no box (`data-*`/`aria-*` no selector reads) leave the box
         // tree as it was: the build may be skipped. Only for relayouts that
         // script writes alone asked for.
-        if incremental_layout::mode() != incremental_layout::Mode::Off {
+        {
             let only_script = !causes.counts.is_empty()
                 && causes
                     .counts
                     .iter()
                     .all(|(kind, _)| matches!(kind, "script_mutation" | "timer" | "scroll" | "observer_callback"));
             let nothing_dirty = dirty.as_ref().is_some_and(|d| d.full.is_none() && d.nodes.is_empty());
+            let skippable = only_script && nothing_dirty && pointer_restyle.is_none();
             if let Some(view) = self.views.get(&id) {
+                if incremental_layout::mode() != incremental_layout::Mode::Off {
+                    view.lay.incremental_skip_build.set(skippable);
+                }
+                // REBUILD-EMPTY-SKIP: the same hint without the flag. On takes it in the build (stage 2), Verify builds anyway and checks
+                // it, so only Off takes it here.
                 view.lay
-                    .incremental_skip_build
-                    .set(only_script && nothing_dirty && pointer_restyle.is_none());
+                    .empty_skip
+                    .set(skippable && incremental_layout::mode() == incremental_layout::Mode::Off);
             }
         }
         // LPF1: script writes that marked their elements for a new style and paint only (no box,
@@ -12719,6 +12727,44 @@ impl Engine {
         }
     }
 
+    /// REBUILD-EMPTY-SKIP: whether the relayout in progress may keep the view's last layout and build
+    /// nothing. `Engine::relayout` set the hint (script causes alone, an empty dirty set, no pointer
+    /// restyle); the inputs a build reads that no cause names must also be as the last build had them
+    /// (size, font generation, root font size, hover and focus), no animation may be running, and the
+    /// task must not have scrolled (sticky boxes). A task whose forced layout built a tree (`forced`
+    /// at the caller) is not skipped: that layout took the dirty set and the view's tree is older.
+    /// The hint is taken either way.
+    fn keeps_last_layout(&mut self, id: EngineViewId, size: (u32, u32)) -> bool {
+        let Some(view) = self.views.get(&id) else {
+            return false;
+        };
+        if !view.lay.empty_skip.replace(false) {
+            return false;
+        }
+        let (Some(with), Some(_)) = (view.laid_with.as_ref(), view.layout.as_ref()) else {
+            return false;
+        };
+        let lay = &view.lay;
+        let same = with.size == size
+            && with.fonts == rustkit_layout::webfonts::generation()
+            && with.root_font == lay.root_font_px.get().unwrap_or(16.0).to_bits()
+            && with.hover == *lay.hover_chain.borrow()
+            && with.active == *lay.active_chain.borrow()
+            && with.focused == lay.focused_node.get().map(|node| node.raw())
+            && with.focus_chain == *lay.focus_chain.borrow()
+            && with.focus_visible == lay.focus_visible.get();
+        if !same
+            || lay.scrolled_in_task.get()
+            || lay.forced_tree.borrow().is_some()
+            || lay.animations.borrow().running()
+            || lay.animations.borrow().svg_moving()
+        {
+            return false;
+        }
+        lay.empty_skips.set(lay.empty_skips.get() + 1);
+        true
+    }
+
     fn relayout_uncounted(&mut self, id: EngineViewId) -> Result<bool, EngineError> {
         // This build reads the hovered and pressed chains as they are now.
         let mut restyle_only = false;
@@ -12760,6 +12806,12 @@ impl Engine {
             height = bounds.height,
             "Performing layout"
         );
+
+        // REBUILD-EMPTY-SKIP: a relayout script writes alone asked for, whose dirty set is empty,
+        // keeps the last layout while every input the build reads is what it was then.
+        if forced.is_none() && self.keeps_last_layout(id, (bounds.width, bounds.height)) {
+            return Ok(true);
+        }
 
         // Inline <svg> subtrees parse into svg_cache before the tree build,
         // which only looks the documents up; the author paint declarations
@@ -12944,6 +12996,8 @@ impl Engine {
             focus_chain: view.doc.lay.focus_chain.borrow().clone(),
             focus_visible: view.doc.lay.focus_visible.get(),
             size: (bounds.width, bounds.height),
+            fonts: rustkit_layout::webfonts::generation(),
+            root_font: view.doc.lay.root_font_px.get().unwrap_or(16.0).to_bits(),
         });
         // Script reads of geometry (getBoundingClientRect, offsetWidth, ...)
         // answer from this layout, measured on the first read.
@@ -51501,6 +51555,10 @@ struct LaidWith {
     focus_visible: bool,
     /// The view's width and height at that layout.
     size: (u32, u32),
+    /// The font-load generation and the root font size (as bits) the build measured with: a change
+    /// to either is a layout input no relayout cause names (REBUILD-EMPTY-SKIP).
+    fonts: u64,
+    root_font: u32,
 }
 
 /// The focus a build reads (CH2.E22): the control with the keys, and the
