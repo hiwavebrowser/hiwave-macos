@@ -185,32 +185,63 @@ fn get_by_name<const LENGTH: bool>(
     Ok(())
 }
 
-/// HIWAVE PATCH (ic-hit-handle): `get_by_name`'s monomorphic hit (`InlineCache::mono_hit`, the
-/// same checks) for a data property, own or on the prototype, read with nothing cloned but the
-/// value. `None` means "take `get_by_name`": not an object, not an ordinary [[Get]], not the
-/// site's first shape, an accessor, a prototype whose shape has changed, or a missing slot.
+/// HIWAVE PATCH (ic-hit-handle): `get_by_name`'s cache hits (the monomorphic entry, the entry
+/// list, then a deep prototype entry: the same checks, in the same order) for a data property,
+/// read with the receiver borrowed from its register and nothing cloned but the value (and the
+/// handles the list and deep lookups return). `None` means "take `get_by_name`": not an object,
+/// not an ordinary [[Get]], an accessor (a getter needs an owned receiver across its call), or no
+/// hit.
 #[inline(always)]
-fn mono_data_hit(context: &Context, object: RegisterOperand, index: IndexOperand) -> Option<JsValue> {
+fn data_hit(context: &Context, object: RegisterOperand, index: IndexOperand) -> Option<JsValue> {
     let view = context.vm.get_register(object.into()).as_object_ref()?;
     let object: &crate::JsObject = &view;
     let ic = &context.vm.frame().code_block().ic[usize::from(index)];
     if !ic.hit_is_get(object) {
         return None;
     }
-    let object_borrowed = object.borrow();
-    let slot = ic.mono_hit(object_borrowed.shape().to_addr_usize())?;
+    {
+        let object_borrowed = object.borrow();
+        if let Some(slot) = ic.mono_hit(object_borrowed.shape().to_addr_usize()) {
+            if slot.attributes.is_accessor_descriptor() {
+                return None;
+            }
+            // A prototype slot's holder is a shared shape's prototype (unique shapes never cache
+            // one), borrowed: no handle clone.
+            let cached = if slot.attributes.contains(SlotAttributes::PROTOTYPE) {
+                object_borrowed.shape().shared_prototype_ref().and_then(|prototype| {
+                    let prototype = prototype.borrow();
+                    (prototype.shape().to_addr_usize() == ic.mono_holder_addr())
+                        .then(|| prototype.properties().storage.get(slot.index as usize).cloned())
+                        .flatten()
+                })
+            } else {
+                object_borrowed.properties().storage.get(slot.index as usize).cloned()
+            };
+            if cached.is_some() {
+                return cached;
+            }
+        }
+        if let Some((shape, slot)) = ic.get(object_borrowed.shape()) {
+            if slot.attributes.is_accessor_descriptor() {
+                return None;
+            }
+            let cached = if slot.attributes.contains(SlotAttributes::PROTOTYPE) {
+                let prototype = shape.prototype().expect("prototype should have value");
+                let prototype = prototype.borrow();
+                prototype.properties().storage.get(slot.index as usize).cloned()
+            } else {
+                object_borrowed.properties().storage.get(slot.index as usize).cloned()
+            };
+            if cached.is_some() {
+                return cached;
+            }
+        }
+    }
+    let (holder, slot) = ic.deep_hit(object)?;
     if slot.attributes.is_accessor_descriptor() {
         return None;
     }
-    if slot.attributes.contains(SlotAttributes::PROTOTYPE) {
-        let prototype = object_borrowed.shape().shared_prototype_ref()?.borrow();
-        if prototype.shape().to_addr_usize() != ic.mono_holder_addr() {
-            return None;
-        }
-        prototype.properties().storage.get(slot.index as usize).cloned()
-    } else {
-        object_borrowed.properties().storage.get(slot.index as usize).cloned()
-    }
+    holder.borrow().properties().storage.get(slot.index as usize).cloned()
 }
 
 /// HIWAVE PATCH (js-perf2): the array index a key register denotes when it is a whole number in
@@ -376,10 +407,10 @@ impl GetPropertyByName {
         (dst, object, index): (RegisterOperand, RegisterOperand, IndexOperand),
         context: &mut Context,
     ) -> JsResult<()> {
-        // HIWAVE PATCH (ic-hit-handle): a monomorphic hit on a data property, read with the
-        // receiver borrowed from its register: no handle clone. Getters (which need an owned
-        // receiver across the call) and everything else take the full path.
-        if let Some(value) = mono_data_hit(context, object, index) {
+        // HIWAVE PATCH (ic-hit-handle): a cache hit on a data property, read with the receiver
+        // borrowed from its register: no handle clone. Getters (which need an owned receiver
+        // across the call) and misses take the full path.
+        if let Some(value) = data_hit(context, object, index) {
             context.vm.set_register(dst.into(), value);
             return Ok(());
         }
