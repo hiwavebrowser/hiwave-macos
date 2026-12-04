@@ -74,32 +74,64 @@ pub fn release_kept_input() {
     drop(kept);
 }
 
+/// The UCS-2 code units of a Latin-1 regexp input: all of `units`, or the range of a kept copy that a
+/// substring of the kept string covers (see `latin1_as_ucs2`).
+struct Ucs2Input {
+    units: Rc<[u16]>,
+    start: usize,
+    len: usize,
+}
+
+impl std::ops::Deref for Ucs2Input {
+    type Target = [u16];
+    fn deref(&self) -> &[u16] {
+        &self.units[self.start..self.start + self.len]
+    }
+}
+
+impl From<Rc<[u16]>> for Ucs2Input {
+    fn from(units: Rc<[u16]>) -> Self {
+        let len = units.len();
+        Self { units, start: 0, len }
+    }
+}
+
 /// The UCS-2 code units of `input`, a Latin-1 string (see `LATIN1_INPUT`).
-fn latin1_as_ucs2(input: &JsString) -> Rc<[u16]> {
+///
+/// HIWAVE PATCH (regex-input-slice): a substring shares its parent's storage, so when `input`'s
+/// Latin-1 bytes lie inside the kept string's, its units are that range of the kept copy (the kept
+/// string holds the storage alive, and Latin-1 to UCS-2 is one unit per byte). A tokenizer that
+/// matches `text.substring(i)` for each token copied the rest of the text per token (JetStream's
+/// WSL lexer, JETSTREAM-WSL-HANG).
+fn latin1_as_ucs2(input: &JsString) -> Ucs2Input {
     const KEEP_FROM: usize = 256;
     const KEEP_UP_TO: usize = 1 << 24;
-    let same_storage = |a: &JsString, b: &JsString| match (a.as_str().variant(), b.as_str().variant()) {
-        (JsStrVariant::Latin1(x), JsStrVariant::Latin1(y)) => x.as_ptr() == y.as_ptr() && x.len() == y.len(),
-        _ => false,
+    // Where `inner`'s Latin-1 bytes start inside `outer`'s, if they lie inside them.
+    let offset_in = |outer: &JsString, inner: &JsString| match (outer.as_str().variant(), inner.as_str().variant()) {
+        (JsStrVariant::Latin1(x), JsStrVariant::Latin1(y)) => {
+            let (xs, ys) = (x.as_ptr() as usize, y.as_ptr() as usize);
+            (ys >= xs && ys + y.len() <= xs + x.len()).then(|| ys - xs)
+        }
+        _ => None,
     };
     if input.len() < KEEP_FROM {
-        return input.to_vec().into();
+        return Rc::<[u16]>::from(input.to_vec()).into();
     }
     if input.len() > KEEP_UP_TO {
         // A different string: what was kept goes, as it would if this one were kept.
         release_kept_input();
-        return input.to_vec().into();
+        return Rc::<[u16]>::from(input.to_vec()).into();
     }
     LATIN1_INPUT.with(|cell| {
         let mut kept = cell.borrow_mut();
         if let Some((string, units)) = kept.as_ref()
-            && same_storage(string, input)
+            && let Some(start) = offset_in(string, input)
         {
-            return units.clone();
+            return Ucs2Input { units: units.clone(), start, len: input.len() };
         }
         let units: Rc<[u16]> = input.to_vec().into();
         *kept = Some((input.clone(), units.clone()));
-        units
+        units.into()
     })
 }
 
