@@ -2557,3 +2557,44 @@ mod other_state_files_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod focus_auto_idle_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    fn ago(secs: u64) -> Instant {
+        Instant::now().checked_sub(Duration::from_secs(secs)).unwrap()
+    }
+
+    fn loaded(secs_ago: u64) -> FocusModeState {
+        let mut s = FocusModeState::new();
+        s.current_url = Some("https://example.com/".to_string());
+        s.page_loaded_at = Some(ago(secs_ago));
+        s
+    }
+
+    // Pete's hand-test 2026-12-04: yahoo loaded 13:59:09, he clicked at
+    // 13:59:37 and 14:00:11, focus mode came on at 14:00:15. Focus mode is
+    // meant to start only after the configured time with no input.
+    #[test]
+    fn auto_focus_waits_for_the_delay_after_the_last_interaction() {
+        let cfg = FocusModeConfig::default();
+        let mut s = loaded(cfg.activation_delay_secs as u64 + 6);
+        s.last_interaction_at = Some(ago(4));
+        assert!(
+            !s.should_auto_enter(&cfg),
+            "4 s after a click is not idle, however long ago the page loaded"
+        );
+    }
+
+    #[test]
+    fn auto_focus_still_enters_after_a_full_idle_delay() {
+        let cfg = FocusModeConfig::default();
+        let mut s = loaded(cfg.activation_delay_secs as u64 + 30);
+        s.last_interaction_at = Some(ago(cfg.activation_delay_secs as u64 + 1));
+        assert!(s.should_auto_enter(&cfg));
+        let fresh = loaded(cfg.activation_delay_secs as u64 + 1);
+        assert!(fresh.should_auto_enter(&cfg), "no input since load: the load starts the idle clock");
+    }
+}
