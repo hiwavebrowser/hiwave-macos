@@ -729,3 +729,33 @@ fn the_microtask_job_cap_is_a_forced_end_of_the_load() {
 fn an_ordinary_error_from_an_inserted_script_continuation_is_not_a_forced_end() {
     assert!(!forced_end_marked_by_pump_error("TypeError: x is not a function"));
 }
+
+/// #1648 R1 nit 1: the yielded load tail's `load` and timer steps logged their errors with a raw
+/// `log.push`, past `log_script`. Both now go through `log_step_threw`, so a limit or the job cap that
+/// ends such a step is the load's one stop, as it is in the blocking load. (No end-to-end page test: a
+/// listener's limit error did not surface as a step error on a driven yielded tail; the log held only the
+/// timers record. The helper is the shared route and the call sites use it.)
+#[test]
+fn a_yielded_tail_step_error_goes_through_log_script() {
+    const VIEW: u64 = 424_243;
+    for (message, stop) in [
+        ("RuntimeLimitError: reached the maximum number of iteration loops", true),
+        ("RuntimeLimitError: reached the maximum number of recursive calls", true),
+        ("Job queue total job limit (100000) exceeded", true),
+        ("TypeError: x is not a function", false),
+    ] {
+        SCRIPT_JS.with(|js| js.load_view.set(VIEW));
+        forget_load_stop(EngineViewId(VIEW));
+        let inspector = Inspector::new(&InspectorConfig::default());
+        let mut log = Vec::new();
+        log_step_threw(&mut log, &inspector, "event:load", 7, message.to_string());
+        assert_eq!(log.len(), 1, "{log:?}");
+        assert!(matches!(&log[0].outcome, ScriptOutcome::Threw(m) if m == message), "{log:?}");
+        assert_eq!(log[0].source, "event:load");
+        assert_eq!(log[0].elapsed_ms, 7);
+        let marked = LOAD_STOPPED.with(|stopped| stopped.borrow().contains(&VIEW));
+        forget_load_stop(EngineViewId(VIEW));
+        SCRIPT_JS.with(|js| js.load_view.set(0));
+        assert_eq!(marked, stop, "{message}");
+    }
+}

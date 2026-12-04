@@ -3304,6 +3304,17 @@ fn install_load_script_js(
     install
 }
 
+/// A lifecycle step of a yielded load tail (`event:load`, `timers`) ended in the error `message`: its
+/// script-log record.
+fn log_step_threw(log: &mut Vec<ScriptRecord>, _inspector: &Inspector, source: &str, elapsed_ms: u64, message: String) {
+    log.push(ScriptRecord {
+        source: source.into(),
+        bytes: 0,
+        elapsed_ms,
+        outcome: ScriptOutcome::Threw(message),
+    });
+}
+
 /// `view`'s load has had no forced end (a fresh load, or the view is gone).
 fn forget_load_stop(view: EngineViewId) {
     LOAD_STOPPED.with(|stopped| stopped.borrow_mut().remove(&view.0));
@@ -6999,12 +7010,9 @@ impl Engine {
             let own_record = !matches!(caught, Ok(Ok(())));
             match caught {
                 Ok(Ok(())) => {}
-                Ok(Err(message)) => log.push(ScriptRecord {
-                    source: "event:load".into(),
-                    bytes: 0,
-                    elapsed_ms: step_started.elapsed().as_millis() as u64,
-                    outcome: ScriptOutcome::Threw(message),
-                }),
+                Ok(Err(message)) => {
+                    log_step_threw(&mut log, &inspector, "event:load", step_started.elapsed().as_millis() as u64, message)
+                }
                 Err(_) => {
                     log.push(ScriptRecord {
                         source: "event:load".into(),
@@ -7045,12 +7053,9 @@ impl Engine {
             let own_record = !matches!(caught, Ok(Ok(_)));
             match caught {
                 Ok(Ok(ran)) => timer_callbacks = ran,
-                Ok(Err(message)) => log.push(ScriptRecord {
-                    source: "timers".into(),
-                    bytes: 0,
-                    elapsed_ms: step_started.elapsed().as_millis() as u64,
-                    outcome: ScriptOutcome::Threw(message),
-                }),
+                Ok(Err(message)) => {
+                    log_step_threw(&mut log, &inspector, "timers", step_started.elapsed().as_millis() as u64, message)
+                }
                 Err(_) => {
                     log.push(ScriptRecord {
                         source: "timers".into(),
