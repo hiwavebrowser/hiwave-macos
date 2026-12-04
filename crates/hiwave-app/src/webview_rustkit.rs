@@ -287,6 +287,10 @@ fn content_engine_builder() -> EngineBuilder {
         .javascript_enabled(true)
         .cookies_enabled(true)
         .script_budget_ms(LIVE_SCRIPT_BUDGET_MS)
+        // No timer or frame runs after `load` ahead of real time
+        // (TOPLEVEL-CLOCK-REAL): with the engine's 5 s horizon the app ran
+        // up to 5 s of a page's timers at once and its clock jumped.
+        .timer_horizon_ms(rustkit_engine::LIVE_TIMER_HORIZON_MS)
         // A script still running at the budget is stopped: scripts run on
         // the window's thread, and ebay.com's module graph held it for
         // minutes (Pete had to kill the app, 2026-10-08).
@@ -1877,9 +1881,15 @@ mod tests {
     fn content_views_get_the_live_script_budget() {
         let builder = content_engine_builder();
         assert_eq!(builder.config().script_budget_ms, 15_000);
-        // Only the script budget is raised: the virtual timer clock and
-        // the engine's own default (parity-capture, the board) stay at 5 s.
-        assert_eq!(builder.config().timer_horizon_ms, 5_000);
+        // A content view runs no timer ahead of real time after `load`
+        // (TOPLEVEL-CLOCK-REAL): with the engine's 5 s horizon, 2.5 s of a
+        // top-level page's timed work after `load` ran in 1 ms of real time
+        // in the app and performance.now() jumped with it, where Chrome
+        // waits each timer out. Captures keep the 5 s horizon (the board's
+        // settle; `EngineConfig::for_parity_testing`).
+        assert_eq!(builder.config().timer_horizon_ms, rustkit_engine::LIVE_TIMER_HORIZON_MS);
+        assert_eq!(rustkit_engine::LIVE_TIMER_HORIZON_MS, 0);
+        assert_eq!(rustkit_engine::EngineConfig::for_parity_testing().timer_horizon_ms, 5_000);
         assert_eq!(rustkit_engine::EngineConfig::default().script_budget_ms, 5_000);
     }
 

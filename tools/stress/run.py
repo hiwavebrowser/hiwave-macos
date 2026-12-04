@@ -58,11 +58,18 @@ from urllib.parse import urlsplit, parse_qs
 
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parent.parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+import census2x as c2x  # noqa: E402  (beside this file)
 sys.path.insert(0, str(REPO / "tools" / "real_window"))
 
 PINS = json.loads((HERE / "pins.json").read_text())["suites"]
 SUITES_DIR = pathlib.Path(os.environ.get("STRESS_SUITES", pathlib.Path.home() / "zg-measure" / "stress-suites"))
 LOCK = pathlib.Path.home() / ".claude" / "realwindow.lock"
+# Held for the whole of a timed run, so builds on the same machine can wait for it: "<pid> <run name>".
+# Seats check it before a cargo invocation. Removed at exit, error or signal included (a run killed
+# outright leaves its PID, which a reader can find is gone).
+TIMED_LOCK = pathlib.Path.home() / ".claude" / "timed-run.lock"
 MIN_IDLE_S = 180
 # The Mac's load rule (2026-11-11): nothing starts at a 1-minute load of
 # START_LOAD or more, and a score counts only when the run started below
@@ -92,6 +99,11 @@ SUITE = {
     # fetch and then reports a score. A run of it must end `invalid` on
     # every engine; `ok` means the offline check is blind there.
     "control": {"page": "/index.html", "timeout": 60, "stall": 30},
+    # Our own pages (census2x.py, docs/design/CENSUS2X_BENCH.md), generated rather than pinned. The
+    # timing passes run each page in an iframe of the runner, so they need nested contexts too. A page
+    # that posts nothing for `stall` seconds is a HANG in its phase; the run goes on from the next page.
+    "census2x": {"page": "/index.html", "timeout": 1800, "stall": 60,
+                 "env": {"HIWAVE_NESTED_CONTEXTS": "1"}},
 }
 
 
@@ -121,6 +133,8 @@ def runner_url(base, suite, args):
         return base + "/MotionMark/index.html"
     if suite == "control":
         return base + "/index.html"
+    if suite == "census2x":
+        return base + args.c2x_launches.path()
     q = "?report=true"
     for t in args.only or []:
         q += "&test=" + t
@@ -225,6 +239,10 @@ def make_handler(root, record, inject_page, inject_html):
             if url.path == "/__stress/done":
                 record.done_score = parse_qs(url.query).get("score", [None])[0]
                 return self.reply(200)
+            if url.path in ("/__stress/progress", "/__stress/error", "/__stress/result"):
+                # The plain-GET twin of the POST (?json=<body>), for an engine whose POST is broken.
+                body = parse_qs(url.query).get("json", [""])[0]
+                return self.reply(200) if store(url.path, body.encode("utf-8")) else self.reply(404, b"no such endpoint")
             if url.path in inject_page:
                 f = root / url.path.lstrip("/")
                 html = f.read_text(encoding="utf-8")
@@ -243,24 +261,33 @@ def make_handler(root, record, inject_page, inject_html):
             url = urlsplit(self.path)
             record.touch(url.path)
             body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-            try:
-                data = json.loads(body.decode("utf-8", "replace") or "null")
-            except ValueError:
-                data = {"unparsed": body[:300].decode("utf-8", "replace")}
-            with record.lock:
-                if url.path == "/__stress/progress":
-                    data["t"] = record.at()
-                    record.progress.append(data)
-                elif url.path == "/__stress/error":
-                    data["t"] = record.at()
-                    record.errors.append(data)
-                elif url.path == "/__stress/result":
-                    record.result = data
-                elif url.path == "/report":
-                    record.jetstream_report = data
-                else:
-                    return self.reply(404, b"no such endpoint")
-            self.reply(200)
+            self.reply(200) if store(url.path, body) else self.reply(404, b"no such endpoint")
+
+    def store(path, body):
+        arrived = time.time()
+        try:
+            data = json.loads(body.decode("utf-8", "replace") or "null")
+        except ValueError:
+            data = {"unparsed": body[:300].decode("utf-8", "replace")}
+        if not isinstance(data, dict):
+            data = {"value": data}
+        with record.lock:
+            if path == "/__stress/progress":
+                data["t"] = record.at()
+                if str(data.get("event", "")).startswith("c2x-"):
+                    # census2x's clock check compares the page's clock with this one, to the ms.
+                    data["t_ms"] = round((arrived - record.t0) * 1000.0, 2)
+                record.progress.append(data)
+            elif path == "/__stress/error":
+                data["t"] = record.at()
+                record.errors.append(data)
+            elif path == "/__stress/result":
+                record.result = data
+            elif path == "/report":
+                record.jetstream_report = data
+            else:
+                return False
+        return True
 
     return Handler
 
@@ -936,13 +963,22 @@ def script_budget_ms(turn_budget):
     return max(SCRIPT_BUDGET_MS, turn_budget or 0)
 
 
+# The headless engine's timer horizon: how far its virtual timer clock runs after `load`
+# (`--timer-horizon-ms`). 0: none, so no timer or frame runs before its time on the real clock.
+HEADLESS_TIMER_HORIZON_MS = 0
+
+
 def headless_argv(launcher, url, work, limit_s, turn_budget, frame_stages=False, flight=False):
     argv = [str(launcher), "--url", url, "--width", "1280", "--height", "800",
             "--live-ms", str(int(limit_s * 1000)), "--timeout-ms", str(int((limit_s + 120) * 1000)),
             "--post-load-live", "--animations", "--script-budget-ms", str(script_budget_ms(turn_budget)),
             "--interrupt-scripts",
             "--event-log", str(work / "events.jsonl"), "--event-summary",
-            "--event-log-error-text", "--event-log-console-text"]
+            "--event-log-error-text", "--event-log-console-text",
+            # No timer horizon (TOPLEVEL-CLOCK-REAL): with the engine's default, the load ran up to 5 s of a
+            # top-level page's timers and frames in about 0 ms of real time and performance.now() jumped with
+            # them. At 0 every timer waits for real time, as in an iframe. The record says so (`timer_horizon_ms`).
+            "--timer-horizon-ms", str(HEADLESS_TIMER_HORIZON_MS)]
     if turn_budget is not None:
         argv += ["--live-turn-budget-ms", str(turn_budget)]
     if frame_stages:
@@ -1039,7 +1075,11 @@ def await_file(path, deadline):
 
 
 def start_chrome(binary, url, work, headed, sink, trace=None):
-    argv = [str(binary), "--user-data-dir=" + str(work / "chrome-profile"),
+    # A new profile for every launch: a launch after a stopped one in the same profile restores the
+    # stopped one's tab, which then runs beside the new page (census2x relaunches between page files;
+    # the restored runner re-ran its first run alongside the next launch's runs).
+    profile = tempfile.mkdtemp(prefix="chrome-profile-", dir=str(work))
+    argv = [str(binary), "--user-data-dir=" + profile,
             "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
             "--disable-component-update", "--disable-sync", "--disable-default-apps", "--disable-extensions",
             "--metrics-recording-only", "--password-store=basic", "--use-mock-keychain",
@@ -1066,6 +1106,8 @@ def sha1(path):
 
 
 def check_pin(suite):
+    if suite == "census2x":
+        return c2x.pages_root(SUITES_DIR)
     if suite == "control":
         return HERE / "control", {"version": "offline positive control", "sha": "0" * 40}
     pin = PINS[suite]
@@ -1240,11 +1282,207 @@ def headless_events(path):
             "script_errors": errors, "unsupported_apis": unsupported, "events": len(lines)}
 
 
+# ── census2x (census2x.py has the pages' side) ─────────────────────────────
+
+def keep_launch_log(work, n):
+    """Before a census2x relaunch: keep the stopped launch's log as app-launch<n>.log, and clear the
+    app's throwaway profile (start_hiwave makes a new one)."""
+    for name in ("app.log", "seed.log"):
+        f = work / name
+        if f.is_file():
+            f.rename(work / ("%s-launch%d.log" % (name[:-4], n)))
+    shutil.rmtree(work / "profile", ignore_errors=True)
+
+
+# How long a run waits for another live process's TIMED_LOCK before it refuses (HIWAVE_TIMED_LOCK_WAIT_S).
+TIMED_LOCK_WAIT_S = 1800
+
+
+def pid_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def ancestors():
+    """This process's parent, its parent, and so on (ps), to pid 1."""
+    out, pid = set(), os.getppid()
+    while pid > 1 and pid not in out:
+        out.add(pid)
+        r = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True)
+        try:
+            pid = int(r.stdout.strip())
+        except ValueError:
+            break
+    return out
+
+
+def lock_holder():
+    """(pid or None, the lock's text) of TIMED_LOCK, or None when there is none."""
+    try:
+        text = TIMED_LOCK.read_text()
+    except FileNotFoundError:
+        return None
+    first = (text.split() or [""])[0]
+    return (int(first) if first.isdigit() else None), text
+
+
+def hold_timed_lock(name, wait_s=None, work=None):
+    """TIMED_LOCK for this run ("<pid> <name>", as cargo-serial reads it), taken away at exit if it is still this
+    process's. The text is written to a temp file and linked into place, so the lock never exists empty or half
+    written. A lock another live process holds is never overwritten: this run waits for it up to `wait_s`
+    (HIWAVE_TIMED_LOCK_WAIT_S, default TIMED_LOCK_WAIT_S) and then refuses (exit 2), saying which. A lock held by
+    this process or one of its parents (a job that holds the lock around several runs) is run under, untouched.
+    A lock whose holder is gone is stale and taken. A lock whose text is not "<pid> ..." (after a short grace for
+    a shell writer between truncating and writing it) is left as it is and the run refuses, naming the file. On a
+    refusal the run's `work` dir is removed."""
+    import atexit
+    if wait_s is None:
+        wait_s = float(os.environ.get("HIWAVE_TIMED_LOCK_WAIT_S", TIMED_LOCK_WAIT_S))
+    mine = "%d %s\n" % (os.getpid(), name)
+    end = time.time() + wait_s
+    said = False
+    unreadable_since = None
+
+    def refuse(why):
+        print(why, file=sys.stderr)
+        if work is not None:
+            shutil.rmtree(work, ignore_errors=True)
+        sys.exit(2)
+
+    while True:
+        try:
+            TIMED_LOCK.parent.mkdir(parents=True, exist_ok=True)
+            tmp = TIMED_LOCK.with_name(".%s.%d.tmp" % (TIMED_LOCK.name, os.getpid()))
+            tmp.write_text(mine)
+            try:
+                os.link(str(tmp), str(TIMED_LOCK))
+            finally:
+                tmp.unlink()
+            break
+        except FileExistsError:
+            held = lock_holder()
+            if held is None:
+                continue
+            pid, text = held
+            if pid is None:
+                # Not "<pid> ...": nothing says whose it is, so it is neither stale nor ours. A shell writer
+                # (`echo ... > lock`) can show it empty for a moment; past that it is left for a person.
+                unreadable_since = unreadable_since or time.time()
+                if time.time() - unreadable_since < 2.0:
+                    time.sleep(0.2)
+                    continue
+                refuse("timed-run lock %s holds %r, not \"<pid> <name>\"; left as it is, not run (remove it by "
+                       "hand if no timed run is going)" % (TIMED_LOCK, text[:80]))
+            unreadable_since = None
+            if pid == os.getpid() or pid in ancestors():
+                print("timed-run lock held by pid %d (this run or a parent: %s); running under it"
+                      % (pid, text.strip()), file=sys.stderr)
+                return
+            if not pid_alive(pid):
+                print("timed-run lock stale (%s); taking it" % text.strip(), file=sys.stderr)
+                try:
+                    if TIMED_LOCK.read_text() == text:
+                        TIMED_LOCK.unlink()
+                except OSError:
+                    pass
+                continue
+            if time.time() >= end:
+                refuse("timed-run lock held by live pid %d (%s) after waiting %.0f s; not run"
+                       % (pid, text.strip(), wait_s))
+            if not said:
+                print("timed-run lock held by live pid %d (%s); waiting up to %.0f s"
+                      % (pid, text.strip(), wait_s), file=sys.stderr)
+                said = True
+            time.sleep(min(5.0, max(0.1, end - time.time())))
+        except OSError:
+            return
+
+    def release():
+        try:
+            if TIMED_LOCK.read_text() == mine:
+                TIMED_LOCK.unlink()
+        except OSError:
+            pass
+    atexit.register(release)
+
+
+def browser_build(engine, binary, bin_sha):
+    if engine != "chrome":
+        return bin_sha
+    try:
+        r = subprocess.run([str(binary), "--version"], capture_output=True, text=True, timeout=20)
+        return (r.stdout.strip() or bin_sha)[:120]
+    except (OSError, subprocess.SubprocessError):
+        return bin_sha
+
+
+def census2x_ab(args):
+    """--ab BASE HEAD: quick runs of the two binaries, interleaved by round (base first in odd rounds,
+    head first in even ones), each a run of this script; then one census2x_ab_<stamp>.json with the
+    per-page and per-phase deltas (head - base, ms) and, with --chrome-ref, the score delta."""
+    out = pathlib.Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    arms = {"base": pathlib.Path(args.ab[0]).resolve(), "head": pathlib.Path(args.ab[1]).resolve()}
+    for b in arms.values():
+        if not b.is_file():
+            print("no binary at %s; not run" % b, file=sys.stderr)
+            return 2
+    passthrough = ["--suite", "census2x", "--engine", args.engine, "--out", str(out), "--quick",
+                   "--max-load", str(args.max_load), "--load-wait", str(args.load_wait), "--lock-wait", str(args.lock_wait)]
+    for e in args.env:
+        passthrough += ["--env", e]
+    for o in args.only or []:
+        passthrough += ["--only", o]
+    if args.chrome_ref:
+        passthrough += ["--chrome-ref", args.chrome_ref]
+    results = {"base": [], "head": []}
+    files = {"base": [], "head": []}
+    for r in range(args.rounds):
+        order = ["base", "head"] if r % 2 == 0 else ["head", "base"]
+        for arm in order:
+            before = set(out.glob("census2x_%s_*.json" % args.engine))
+            label = "%s-%s" % (arm, sha1(arms[arm])[:8])
+            rc = subprocess.run([sys.executable, str(pathlib.Path(__file__).resolve()), "--binary", str(arms[arm]),
+                                 "--label", label] + passthrough).returncode
+            new = sorted(set(out.glob("census2x_%s_*.json" % args.engine)) - before)
+            if rc == 2 or not new:
+                print("census2x --ab: the %s arm's round %d did not run (exit %d)" % (arm, r + 1, rc), file=sys.stderr)
+                return 2 if rc == 2 else 1
+            res = json.loads(new[-1].read_text())
+            results[arm].append(res)
+            files[arm].append(new[-1].name)
+            first = (results["base"] or results["head"])[0]["summary"]
+            differ = [k for k in ("page_set", "page_set_tree") if res["summary"].get(k) != first.get(k)]
+            if differ:
+                # Every arm and round must run the same pages from the same source, or the delta is the pages'.
+                print("census2x --ab: the %s arm's round %d ran %s; the first run had %s; not compared (%s)"
+                      % (arm, r + 1, ", ".join("%s %s" % (k, str(res["summary"].get(k))[:16]) for k in differ),
+                         ", ".join("%s %s" % (k, str(first.get(k))[:16]) for k in differ), new[-1].name),
+                      file=sys.stderr)
+                return 2
+    chrome_ref = c2x.load_chrome_ref(args.chrome_ref, results["base"][0]["summary"]["page_set"]) if args.chrome_ref else None
+    ab = c2x.ab_result(results["base"], results["head"], chrome_ref)
+    stamp = datetime.datetime.now().strftime("%Y%m%dT%H%M%S")
+    path = out / ("census2x_ab_%s.json" % stamp)
+    doc = {"summary": dict(ab["summary"], engine=args.engine, base=str(arms["base"].name), head=str(arms["head"].name),
+                           rounds=args.rounds, page_set=results["base"][0]["summary"]["page_set"]),
+           "phase_delta": ab["phase_delta"], "runs": files}
+    path.write_text(json.dumps(doc, indent=1) + "\n")
+    print("census2x --ab: score delta %s, %d page(s) broken in an arm -> %s"
+          % (ab["summary"]["score_delta"], len(ab["summary"]["broken"]), path))
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--suite", required=True, choices=sorted(SUITE))
     ap.add_argument("--engine", required=True, choices=["hiwave", "hiwave-headless", "chrome"])
-    ap.add_argument("--binary", required=True, help="hiwave, parity-capture or Chrome for Testing executable")
+    ap.add_argument("--binary", help="hiwave, parity-capture or Chrome for Testing executable (required but with --ab)")
     ap.add_argument("--label", help="name for this binary in reports (default: its sha1's first 8)")
     ap.add_argument("--out", default=str(pathlib.Path.home() / "zg-measure" / "stress-runs"))
     ap.add_argument("--timeout", type=int, help="wall limit for the run, seconds")
@@ -1272,9 +1510,40 @@ def main():
     ap.add_argument("--until-exit", action="store_true",
                     help="hiwave-headless: never stop the engine early, so its event log (requests, script errors) is written")
     ap.add_argument("--keep", action="store_true", help="keep the work directory (profile, logs)")
+    c2 = ap.add_argument_group("census2x (docs/design/CENSUS2X_BENCH.md)")
+    modes = c2.add_mutually_exclusive_group()
+    modes.add_argument("--quick", action="store_true",
+                       help="census2x: 1x and 2x, %d iterations (the default)" % c2x.ITERATIONS["quick"])
+    modes.add_argument("--full", action="store_true",
+                       help="census2x: every scale, %d iterations" % c2x.ITERATIONS["full"])
+    modes.add_argument("--counters", action="store_true",
+                       help="census2x, HiWave only: one pass at 1x with HIWAVE_BENCH_HOOKS=1, each page top-level; "
+                            "its times are not timed-run times and never scored")
+    c2.add_argument("--chrome-ref", metavar="FILE",
+                    help="census2x: a chrome census2x result to score against (refused, exit 2, if its page set "
+                         "is not this run's)")
+    c2.add_argument("--ab", nargs=2, metavar=("BASE", "HEAD"),
+                    help="census2x: two HiWave binaries, quick runs interleaved (--rounds), a delta per page and phase")
+    c2.add_argument("--rounds", type=int, default=2, help="--ab: rounds, each running both arms (order alternates)")
     ap.add_argument("--round", type=int, help="the round of a paired session (tools/stress/paired.py): report.py "
                                                "--paired pairs the base and candidate runs of the same round")
     args = ap.parse_args()
+    if args.suite != "census2x" and (args.quick or args.full or args.counters or args.chrome_ref or args.ab):
+        sys.exit("--quick/--full/--counters/--chrome-ref/--ab are census2x options")
+    if args.suite == "census2x":
+        args.c2x_mode = "full" if args.full else "counters" if args.counters else "quick"
+        if args.engine == "chrome" and (args.counters or args.chrome_ref or args.ab):
+            print("census2x: --counters, --chrome-ref and --ab are for the HiWave engines", file=sys.stderr)
+            return 2
+        if args.ab:
+            if args.rounds < 1:
+                print("census2x --ab: --rounds %d; at least 1" % args.rounds, file=sys.stderr)
+                return 2
+            return census2x_ab(args)
+        if args.counters:
+            args.env = list(args.env) + ["HIWAVE_BENCH_HOOKS=1"]
+    if not args.binary:
+        sys.exit("--binary is required")
 
     if args.complexity is not None and not (args.suite == "motionmark" and args.only):
         sys.exit("--complexity is for one motionmark subtest (--only)")
@@ -1314,6 +1583,21 @@ def main():
                   % (now, max_load, args.load_wait), file=sys.stderr)
         return 2
     root, pin = check_pin(args.suite)
+    census, chrome_ref = None, None
+    if args.suite == "census2x":
+        manifest = pin.pop("manifest")
+        files, iterations = c2x.plan(manifest, args.c2x_mode, args.only)
+        if not files:
+            sys.exit("census2x: --only %s matches no page (pages: %s)"
+                     % (",".join(args.only), ", ".join(sorted({p["page"] for p in manifest["pages"]}))))
+        args.c2x_files, args.c2x_iterations = files, iterations
+        if args.chrome_ref:
+            try:
+                chrome_ref = c2x.load_chrome_ref(args.chrome_ref, pin["sha"])
+            except (c2x.RefusedRef, OSError, ValueError) as e:
+                print("census2x: %s; not run" % e, file=sys.stderr)
+                return 2
+        census = args.c2x_launches = c2x.Launches(files, iterations, args.c2x_mode)
     limit = args.timeout or SUITE[args.suite]["timeout"]
     if turn_budget is not None and turn_budget > limit * 1000:
         # No turn can outlast the run itself.
@@ -1331,6 +1615,7 @@ def main():
     stamp = datetime.datetime.now().strftime("%Y%m%dT%H%M%S")
     name = "%s_%s_%s_%s" % (args.suite, args.engine, label, stamp)
     work = pathlib.Path(tempfile.mkdtemp(prefix="stress-" + name + "-"))
+    hold_timed_lock(name, work=work)
 
     record = Record()
     inject = runner_inject(args)
@@ -1375,55 +1660,73 @@ def main():
                 load_before = load_avg()
                 started = time.time()
                 record.t0 = record.last = started
-                if args.engine != "chrome":
-                    watch = SocketWatch()
-                if args.engine == "hiwave":
-                    try:
-                        handle = start_hiwave(binary, url, work, extra_env, watch.add, turn_budget)
-                    except NotOffline as e:
-                        print("%s; not run" % e, file=sys.stderr)
-                        watch.close()
-                        httpd.shutdown()
-                        shutil.rmtree(work, ignore_errors=True)
-                        sys.exit(2)
-                    record.t0 = record.last = started = time.time()
-                elif args.engine == "hiwave-headless":
-                    handle = start_headless(binary, url, work, limit, extra_env, turn_budget, args.frame_stages)
-                    watch.add(handle.proc.pid)
-                else:
-                    trace = (work / "trace.json", trace_seconds) if args.frame_stages else None
-                    handle = start_chrome(binary, url, work, args.headed, sink, trace)
-                status = "running"
-                # --until-exit (headless): parity-capture writes its event log
-                # when its live window (--timeout) ends, so let it end.
-                until_exit = args.until_exit and args.engine == "hiwave-headless"
-                verdict = None
                 while True:
-                    time.sleep(0.5)
-                    if not handle.alive():
-                        status = verdict or "exited"
+                    if args.engine != "chrome":
+                        watch = SocketWatch()
+                    if args.engine == "hiwave":
+                        try:
+                            handle = start_hiwave(binary, url, work, extra_env, watch.add, turn_budget)
+                        except NotOffline as e:
+                            print("%s; not run" % e, file=sys.stderr)
+                            watch.close()
+                            httpd.shutdown()
+                            shutil.rmtree(work, ignore_errors=True)
+                            sys.exit(2)
+                        if census is None or census.launches == 0:
+                            record.t0 = record.last = started = time.time()
+                    elif args.engine == "hiwave-headless":
+                        handle = start_headless(binary, url, work, limit, extra_env, turn_budget, args.frame_stages)
+                        watch.add(handle.proc.pid)
+                    else:
+                        trace = (work / "trace.json", trace_seconds) if args.frame_stages else None
+                        handle = start_chrome(binary, url, work, args.headed, sink, trace)
+                    status = "running"
+                    # --until-exit (headless): parity-capture writes its event log
+                    # when its live window (--timeout) ends, so let it end.
+                    until_exit = args.until_exit and args.engine == "hiwave-headless"
+                    verdict = None
+                    while True:
+                        time.sleep(0.5)
+                        if not handle.alive():
+                            status = verdict or "exited"
+                            break
+                        if verdict is None and (record.result is not None or record.jetstream_report is not None):
+                            time.sleep(1.0)  # let /report or the result's twin arrive
+                            failed = bool(record.result and record.result.get("failed")) and not record.jetstream_report
+                            verdict = "failed" if failed else "ok"
+                        if verdict is None and time.time() - started > limit and not until_exit:
+                            verdict = "timeout"
+                        if verdict is None and time.time() - record.last > stall:
+                            verdict = "hung"
+                        if until_exit and time.time() - started < limit + 150:
+                            continue
+                        if verdict:
+                            status = verdict
+                            break
+                    if args.frame_stages and args.engine == "chrome" and handle is not None and handle.alive():
+                        # The trace is written when its duration ends, after the result.
+                        await_file(work / "trace.json", started + trace_seconds + 60)
+                    if census is None or status not in ("hung", "exited", "ok"):
                         break
-                    if verdict is None and (record.result is not None or record.jetstream_report is not None):
-                        time.sleep(1.0)  # let /report or the result's twin arrive
-                        failed = bool(record.result and record.result.get("failed")) and not record.jetstream_report
-                        verdict = "failed" if failed else "ok"
-                    if verdict is None and time.time() - started > limit and not until_exit:
-                        verdict = "timeout"
-                    if verdict is None and time.time() - record.last > stall:
-                        verdict = "hung"
-                    if until_exit and time.time() - started < limit + 150:
-                        continue
-                    if verdict:
-                        status = verdict
+                    # census2x: the next engine launch (census2x.Launches), if any. A page that hung or took
+                    # the engine down is named, and its launch goes on from the next run.
+                    if status in ("hung", "exited"):
+                        print("census2x: %s; going on from the next run" % status, file=sys.stderr)
+                    if not census.after(status, record.progress):
                         break
-                if args.frame_stages and args.engine == "chrome" and handle is not None and handle.alive():
-                    # The trace is written when its duration ends, after the result.
-                    await_file(work / "trace.json", started + trace_seconds + 60)
+                    watch_peers = (watch_peers or []) + (watch.close() if watch is not None else [])
+                    watch = None
+                    exit_code = handle.stop()
+                    keep_launch_log(work, census.launches)
+                    handle = None
+                    record.result = None
+                    record.last = time.time()
+                    url = runner_url(base, args.suite, args)
             except KeyboardInterrupt:
                 status = "interrupted"
             finally:
                 if watch is not None:
-                    watch_peers = watch.close()
+                    watch_peers = (watch_peers or []) + watch.close()
                 if handle is not None:
                     exit_code = handle.stop()
     finally:
@@ -1433,7 +1736,18 @@ def main():
     score, sub, detail = scores(args.suite, record)
     partial = bool(args.only or args.skip or args.iterations or args.test_interval or args.complexity is not None) \
         or args.suite == "control"
-    if status == "ok" and score is None:
+    c2_summary = c2_detail = None
+    if census is not None:
+        if status in ("hung", "exited", "ok") and census.complete:
+            status = "ok"  # the last run hung or crashed, and that page says so
+        meta = {"engine": args.engine, "label": args.label or bin_sha[:8], "build": browser_build(args.engine, binary, bin_sha),
+                "page_set": pin["sha"], "page_set_tree": pin.get("tree"), "mode": args.c2x_mode,
+                "machine": os.environ.get("STRESS_MACHINE") or "%s, %d cpus" % (platform.machine(), os.cpu_count() or 0),
+                "started": datetime.datetime.fromtimestamp(started).astimezone().isoformat(timespec="seconds")}
+        c2_summary, c2_detail = c2x.build_result(args.c2x_files, args.c2x_iterations, record.progress, census.lost,
+                                                 meta, chrome_ref, args.chrome_ref, census.first_in_launch)
+        score, sub, detail = c2_summary["score"], c2_summary["totals"], None
+    elif status == "ok" and score is None:
         status = "failed"
     findings, tail = log_findings(work / "app.log") if handle is not None else ([], "")
     # Offline is a condition of the run, not a note on it: anything seen
@@ -1513,6 +1827,12 @@ def main():
                            + (["event_log_origins"] if events else [])),
         "host": host_info(),
     }
+    if census is not None:
+        # The flat summary block first (its keys are a contract: census2x.py), the detail after.
+        run = dict({"summary": c2_summary}, **run)
+        run["census2x"] = c2_detail
+        run["census2x_launches"] = census.launches
+        run["census2x_abandoned"] = census.abandoned
     if status not in ("ok",):
         run["log_tail"] = tail
     if sink is not None:
@@ -1525,6 +1845,9 @@ def main():
     if args.engine == "hiwave-headless":
         run["headless_events"] = events
         run["live_pacing"] = headless_pacing(binary)
+        # The horizon the run's engine had (headless_argv). A record without the field is from before
+        # TOPLEVEL-CLOCK-REAL: its top-level page clock jumped at the load (the engine's 5 s horizon).
+        run["timer_horizon_ms"] = HEADLESS_TIMER_HORIZON_MS
         flight = flight_summary(work / "flight.jsonl")
         if flight is not None:
             # Kept beside the record (keep_work, below), whatever the run.
@@ -1532,6 +1855,8 @@ def main():
             run["flight"] = flight
     path = out / (name + ".json")
     path.write_text(json.dumps(run, indent=1) + "\n")
+    if c2_summary is not None:
+        print(c2x.verdict_line(c2_summary))
     if left:
         print("INVALID: this run was not offline: %s" % json.dumps(left), file=sys.stderr)
     keep_work(work, out, name, args.keep or status != "ok" or args.frame_stages)

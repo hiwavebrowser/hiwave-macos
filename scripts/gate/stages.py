@@ -607,12 +607,34 @@ def stage_wpt(ctx) -> bool:
     if rc or not (ctx.dir / "wpt.json").exists():
         ctx.log("RED wpt: runner rc %d" % rc)
         return False
-    g = parse.wpt_gate(json.loads((ctx.store.bank(ctx.batch.previous) / "wpt.json").read_text()), json.loads((ctx.dir / "wpt.json").read_text()))
-    ctx.note("wpt: cases %d; toward %d; away / PASS lost %d; missing %d new %d" % (g["cases"], len(g["toward"]), len(g["away"]), len(g["missing"]), len(g["new"])))
+    g = parse.wpt_gate(json.loads((ctx.store.bank(ctx.batch.previous) / "wpt.json").read_text()), json.loads((ctx.dir / "wpt.json").read_text()),
+                       accepted=ctx.batch.accepted_moves)
+    ctx.note("wpt: cases %d; toward %d; away / PASS lost %d; missing %d new %d%s" % (g["cases"], len(g["toward"]), len(g["away"]), len(g["missing"]), len(g["new"]),
+             "; accepted %d" % len(g["accepted"]) if ctx.batch.accepted_moves else ""))
+    return wpt_judge(ctx, g)
+
+
+ACCEPTED_FILE = "wpt-accepted.json"
+
+
+def wpt_judge(ctx, g) -> bool:
+    """The WPT stage's verdict on a parse.wpt_gate result: every move printed, accepted moves (accepted_moves)
+    named with their links, an entry that did not occur as a loud ACCEPTED-MOVE UNUSED line (a warning, not
+    red: the expected move simply did not happen), and the accepted / unused lists kept for the GATE DONE line."""
     for k, sa, sb, da, db in g["away"]:
         ctx.note("AWAY %s %s -> %s diff %s -> %s" % (k, sa, sb, da, db))
     for k, sa, sb, da, db in g["toward"]:
         ctx.note("TOWARD %s %s -> %s diff %s -> %s" % (k, sa, sb, da, db))
+    for k, sa, sb, da, db, link in g["accepted"]:
+        ctx.note("ACCEPTED %s %s -> %s diff %s -> %s (accepted_moves, this batch only: %s)" % (k, sa, sb, da, db, link))
+    used = {x[0] for x in g["accepted"]}
+    unused = [m for m in ctx.batch.accepted_moves if m.case not in used]
+    for m in unused:
+        ctx.log("ACCEPTED-MOVE UNUSED: %s %s -> %s (%s)" % (m.case, m.from_pct, m.to_pct, m.link))
+    if ctx.batch.accepted_moves:
+        (ctx.dir / ACCEPTED_FILE).write_text(json.dumps({
+            "accepted": [{"case": x[0], "link": x[5]} for x in g["accepted"]],
+            "unused": [{"case": m.case, "link": m.link} for m in unused]}, indent=1))
     if g["bad"]:
         ctx.log("RED wpt: a case moved away / lost PASS / the case set changed")
         return False
@@ -622,6 +644,19 @@ def stage_wpt(ctx) -> bool:
             return False
         ctx.log("NOTE-JUDGE wpt: %d cases moved toward the reference; attribute with bins/pc-after<pr>" % len(g["toward"]))
     return True
+
+
+def accepted_summary(batch, run_dir) -> str:
+    """The GATE DONE line's accepted_moves part: each entry used, and each one unused (also when the WPT stage
+    did not run, e.g. a light batch). Empty when the batch lists none."""
+    if not batch.accepted_moves:
+        return ""
+    p = Path(run_dir) / ACCEPTED_FILE
+    if not p.exists():
+        return "".join(" · ACCEPTED-MOVE UNUSED: %s (%s)" % (m.case, m.link) for m in batch.accepted_moves) + " (WPT did not run)"
+    d = json.loads(p.read_text())
+    return ("".join(" · accepted: %s (%s)" % (x["case"], x["link"]) for x in d["accepted"])
+            + "".join(" · ACCEPTED-MOVE UNUSED: %s (%s)" % (x["case"], x["link"]) for x in d["unused"]))
 
 
 # ------------------------------------------------------------------ test262 (head and base runner over the pinned suite)

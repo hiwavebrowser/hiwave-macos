@@ -2487,6 +2487,9 @@ pub(crate) fn install(
             if let (Some(kind @ ("selector" | "selector1")), Some(matcher)) =
                 (string_arg(args, 2), host.matcher.as_ref())
             {
+                // One query: the matcher may share what it derives from the tree between the
+                // elements it is asked about, and nothing past it (NODE-MATCHES-NO-COPY).
+                let _query = rustkit_dom::QueryScope::enter();
                 // The scope itself decides validity, so an invalid selector
                 // throws even where nothing could match. Matching reads each
                 // element's whole ancestor chain, so `.outer p` scoped to
@@ -2561,6 +2564,7 @@ pub(crate) fn install(
             let (Some(node), Some(selector)) = (host.node(args), string_arg(args, 2)) else {
                 return JsValue::Null;
             };
+            let _query = rustkit_dom::QueryScope::enter();
             let matched = match (&host.matcher, &host.document) {
                 (Some(matcher), _) => matcher(&node, selector, &host.checked),
                 (None, Some(document)) => Some(

@@ -1,0 +1,224 @@
+{
+  "_comment": "Census2x targets (docs/design/CENSUS2X_BENCH.md). generate.js reads only this file: a re-census updates the numbers here and the pages are generated again; nobody edits a page by hand. Each page's knob is `census_max` x scale. Every maximum records the November headed sweep and the 2026-12-03 headless capture where each has it; `census_max` is the larger (headless captures run slimmer: costco 3,000 elements headless against 7,869 headed). `breadth` holds the breadth row's maxima; `pending` ones wait for Census.",
+  "schema": 1,
+  "source": {
+    "census": "real-site census sweep, 95 sites",
+    "swept_at": "2026-11-10",
+    "engine_sha": "bd10a85d",
+    "receipt": "ZeuzGb census digest 2026-12-03 13:45 UTC, relayed by the coordinator 2026-12-03"
+  },
+  "factor": 2,
+  "scales": [
+    0.5,
+    1,
+    2,
+    4
+  ],
+  "quick_scales": [
+    1,
+    2
+  ],
+  "seed": 20261203,
+  "zipf_classes": 300,
+  "pages": {
+    "svg-inline": {
+      "knob": "inline <svg> icons, 1-3 paths each, styled by class and by attribute",
+      "census_max": 775,
+      "site": "costco",
+      "november_headed": 775,
+      "headless_2026_12_03": null
+    },
+    "svg-use": {
+      "knob": "<use> references into a sprite of symbols (one per icon svg, as on the census sites)",
+      "census_max": 256,
+      "site": "ford",
+      "november_headed": 256,
+      "headless_2026_12_03": null
+    },
+    "elements": {
+      "knob": "elements in the content tree, real tag and class mix",
+      "census_max": 15807,
+      "site": "googletranslate",
+      "headless_2026_12_03": 15805,
+      "november_headed": 15807
+    }
+  },
+  "fixed": {
+    "depth": {
+      "what": "deepest nesting of the elements page's content tree",
+      "census_max": 42,
+      "site": "facebook",
+      "november_headed": null,
+      "headless_2026_12_03": 42,
+      "placeholder": 32,
+      "note": "used at census_max x factor (84) at every scale"
+    },
+    "texts_edited": {
+      "what": "texts the mutate-text phase edits",
+      "value": 100
+    },
+    "grid_columns": {
+      "what": "icon cells per row (28 px each) on the svg pages",
+      "value": 40
+    }
+  },
+  "breadth_source": {
+    "census": "census2x shapes from the archived census sweep, 92 sites",
+    "engine_sha": "bd10a85d",
+    "receipt": "ZeuzGb 2026-12-03 14:36 UTC, FINDINGS-CENSUS-census2x-shapes.json (field names as docs/design/CENSUS2X_BENCH.md), relayed by the coordinator; transcribed by hand"
+  },
+  "breadth": {
+    "css-rules": {
+      "what": "stylesheet rules",
+      "census_max": 52475,
+      "site": "ibm",
+      "november_headed": 52475,
+      "november_site": "ibm",
+      "headless_2026_12_03": null,
+      "headless_site": null,
+      "note": "sheet text 13.2M chars on that site"
+    },
+    "transforms": {
+      "what": "elements with a 2D transform",
+      "census_max": 394,
+      "site": "cloudflare",
+      "november_headed": 394,
+      "november_site": "cloudflare",
+      "headless_2026_12_03": null,
+      "headless_site": null
+    },
+    "opacity": {
+      "what": "elements with opacity < 1",
+      "census_max": 257,
+      "site": "cloudflare",
+      "november_headed": 257,
+      "november_site": "cloudflare",
+      "headless_2026_12_03": null,
+      "headless_site": null
+    },
+    "will-change": {
+      "what": "elements with will-change",
+      "census_max": 320,
+      "site": "nbc",
+      "november_headed": 320,
+      "november_site": "nbc",
+      "headless_2026_12_03": null,
+      "headless_site": null
+    },
+    "shadow": {
+      "what": "shadow roots (November) / shadow hosts (headless)",
+      "census_max": 1150,
+      "site": "googlecalendar",
+      "november_headed": 1150,
+      "november_site": "googlecalendar",
+      "headless_2026_12_03": 1144,
+      "headless_site": "googledocs",
+      "note": "41 of 92 sites had at least one in November"
+    },
+    "images": {
+      "what": "<img> elements",
+      "census_max": 534,
+      "site": "abc",
+      "november_headed": 534,
+      "november_site": "abc",
+      "headless_2026_12_03": null,
+      "headless_site": null
+    },
+    "data-uri-images": {
+      "what": "images from data: URIs",
+      "census_max": 56,
+      "site": "abc",
+      "november_headed": null,
+      "november_site": null,
+      "headless_2026_12_03": 56,
+      "headless_site": "abc"
+    },
+    "depth": {
+      "what": "deepest DOM nesting",
+      "census_max": 42,
+      "site": "facebook",
+      "november_headed": null,
+      "november_site": null,
+      "headless_2026_12_03": 42,
+      "headless_site": "facebook"
+    },
+    "fanout": {
+      "what": "most children of one element",
+      "census_max": 363,
+      "site": "nike",
+      "november_headed": null,
+      "november_site": null,
+      "headless_2026_12_03": 363,
+      "headless_site": "nike"
+    },
+    "text": {
+      "what": "text characters",
+      "census_max": 1295355,
+      "site": "ibm",
+      "november_headed": null,
+      "november_site": null,
+      "headless_2026_12_03": 1295355,
+      "headless_site": "ibm",
+      "outlier": true,
+      "note": "an outlier: the next site is bing at 86,828. The text page is generated at the ibm level and its record says so"
+    },
+    "svg-bytes": {
+      "what": "inline SVG bytes, whole page",
+      "census_max": 1274477,
+      "site": "cloudflare",
+      "november_headed": null,
+      "november_site": null,
+      "headless_2026_12_03": 1274477,
+      "headless_site": "cloudflare"
+    },
+    "svg-largest": {
+      "what": "bytes of the largest single inline SVG",
+      "census_max": 509230,
+      "site": "discord",
+      "november_headed": null,
+      "november_site": null,
+      "headless_2026_12_03": 509230,
+      "headless_site": "discord"
+    },
+    "animations": {
+      "what": "getAnimations() length",
+      "census_max": 229,
+      "site": "cloudflare",
+      "november_headed": null,
+      "november_site": null,
+      "headless_2026_12_03": 229,
+      "headless_site": "cloudflare"
+    },
+    "twins": {
+      "what": "pages built to one site's tag histogram and shape",
+      "sites": {
+        "googletranslate": {
+          "elements": 15805,
+          "depth": 28,
+          "top_tags": {
+            "div": 8883,
+            "i": 4023,
+            "span": 2406
+          },
+          "histogram": "pending: full tag histogram from the findings file"
+        },
+        "costco": {
+          "elements": 7869,
+          "elements_source": "November headed count; shape from the 2026-12-03 headless histogram (3,000 elements)",
+          "histogram": "pending: tag histogram from the findings file"
+        },
+        "cloudflare": {
+          "why": "holds the max on SVG bytes, animations and transforms; stands in for nytimes, walled",
+          "histogram": "pending: tag histogram from the findings file"
+        }
+      },
+      "pending": true
+    }
+  },
+  "capture_source": {
+    "census": "census2x live capture, 66 of 92 sites (nytimes walled), headless Chrome on Census's own machine, counts only; approved by Pete",
+    "captured_at": "2026-12-03",
+    "file": "FINDINGS-CENSUS-census2x-shapes.json, fields tagged \"2026-12-03 capture\"",
+    "receipt": "relayed by the coordinator 2026-12-03; transcribed by hand"
+  }
+}
