@@ -7563,7 +7563,7 @@ const WRAPPERS_JS: &str = r#"
     EventTarget.prototype.addEventListener = function (type, cb, opts) {
         if (typeof cb !== 'function' && !(cb && typeof cb.handleEvent === 'function')) return;
         var t = thisTarget(this), all = LISTENERS.get(t);
-        if (!all) { all = {}; LISTENERS.set(t, all); }
+        if (!all) { all = objCreate(null); LISTENERS.set(t, all); }
         type = String(type);
         var list = all[type] || (all[type] = []), capture = flag(opts, 'capture');
         // The `signal` option: an aborted signal adds nothing, and a later

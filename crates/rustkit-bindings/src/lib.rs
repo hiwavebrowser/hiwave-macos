@@ -82,6 +82,8 @@ mod inline_style_cost_tests;
 #[cfg(test)]
 mod dom_accessor_cost_tests;
 #[cfg(test)]
+mod proto_name_tables_tests;
+#[cfg(test)]
 mod dom_insert_cost_tests;
 #[cfg(test)]
 mod class_list_cost_tests;
@@ -2928,22 +2930,36 @@ impl DomBindings {
                     replaceState: function(state, title, url) {}
                 },
                 localStorage: {
-                    _data: {},
-                    getItem: function(key) { return this._data[key] || null; },
-                    setItem: function(key, value) { this._data[key] = String(value); },
-                    removeItem: function(key) { delete this._data[key]; },
-                    clear: function() { this._data = {}; },
-                    get length() { return Object.keys(this._data).length; },
-                    key: function(n) { return Object.keys(this._data)[n] || null; }
+                    // A Map, not an object: a key is page text (`constructor`, `__proto__`), and a stored
+                    // empty string is a value.
+                    _data: new Map(),
+                    getItem: function(key) { key = String(key); return this._data.has(key) ? this._data.get(key) : null; },
+                    setItem: function(key, value) { this._data.set(String(key), String(value)); },
+                    removeItem: function(key) { this._data.delete(String(key)); },
+                    clear: function() { this._data.clear(); },
+                    get length() { return this._data.size; },
+                    key: function(n) {
+                        n = n >>> 0;
+                        var i = 0;
+                        for (var k of this._data.keys()) { if (i++ === n) return k; }
+                        return null;
+                    }
                 },
                 sessionStorage: {
-                    _data: {},
-                    getItem: function(key) { return this._data[key] || null; },
-                    setItem: function(key, value) { this._data[key] = String(value); },
-                    removeItem: function(key) { delete this._data[key]; },
-                    clear: function() { this._data = {}; },
-                    get length() { return Object.keys(this._data).length; },
-                    key: function(n) { return Object.keys(this._data)[n] || null; }
+                    // A Map, not an object: a key is page text (`constructor`, `__proto__`), and a stored
+                    // empty string is a value.
+                    _data: new Map(),
+                    getItem: function(key) { key = String(key); return this._data.has(key) ? this._data.get(key) : null; },
+                    setItem: function(key, value) { this._data.set(String(key), String(value)); },
+                    removeItem: function(key) { this._data.delete(String(key)); },
+                    clear: function() { this._data.clear(); },
+                    get length() { return this._data.size; },
+                    key: function(n) {
+                        n = n >>> 0;
+                        var i = 0;
+                        for (var k of this._data.keys()) { if (i++ === n) return k; }
+                        return null;
+                    }
                 },
                 addEventListener: function(type, callback, options) {},
                 removeEventListener: function(type, callback, options) {},
