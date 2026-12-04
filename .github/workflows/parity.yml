@@ -11,7 +11,11 @@ on:
   # f1-test-compile) plus baseline-audit.
   workflow_dispatch:
   schedule:
-    - cron: "0 9 * * *"
+    # 11:00 UTC (06:00 EST), not 09:00: the scheduled jobs run on the
+    # self-hosted runner, and the machine's 02:00-local timed stress run
+    # lasted until 04:23 local on 2026-12-03 (it can also start late behind a
+    # gate job). CI must not share the machine with a timed run.
+    - cron: "0 11 * * *"
 
 # A new push to a PR supersedes the run for its previous head, so cancel it
 # instead of finishing the macOS jobs for a commit nobody will merge.
