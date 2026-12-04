@@ -202,7 +202,7 @@ def parse(text: str, path: Path | None = None) -> Batch:
         base_dir = path.parent if path else Path.cwd()
         resolve = {k: base_dir / os.path.expanduser(v) for k, v in m.get("resolve", {}).items()}
         mem = Member(pr, head, tier, movers, list(m.get("build", [])), tests, pytests, bool(m.get("same_bin", False)),
-                     resolve)
+                     resolve=resolve)
         mem.allow_draft = bool(m.get("allow_draft", False))
         mem.allow_no_r1 = bool(m.get("allow_no_r1", False))
         members.append(mem)
