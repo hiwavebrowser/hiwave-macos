@@ -15149,9 +15149,9 @@ impl layout_ctx::LayoutCtx {
         // that reads them: script asked for one no build styled, or read
         // one since the last build.
         self.with_building_lay(|lay| {
-            let wanted = lay.hidden_styles_wanted.replace(false);
+            let wanted = lay.hidden_styles.wanted.replace(false);
             let read = lay.hidden_style_reads.replace(0) > 0;
-            lay.hidden_walk.set(wanted || read);
+            lay.hidden_styles.walked.set(wanted || read);
         });
         let parse_started = cascade_timing_enabled().then(std::time::Instant::now);
 
@@ -33300,7 +33300,7 @@ fn publish_geometry(
     bindings.set_text_rects(Some(layout_text_rects(move || text_layout.upgrade())));
     let styles_layout = layout.clone();
     let styles = computed_lines_source(move || styles_layout.upgrade(), root_element, lay.clone());
-    let hidden_wanted = lay.hidden_styles_wanted.clone();
+    let hidden_styles = lay.hidden_styles.clone();
     bindings.set_geometry_source(Box::new(move || {
         let Some(layout) = layout.upgrade() else {
             return Default::default();
@@ -33319,7 +33319,7 @@ fn publish_geometry(
     // LAT8: each element's computed style is formatted on its first read.
     bindings.set_computed_lines(Some(styles));
     // YAHOO-Y1: a read of an unstyled hidden element asks the next build to style it.
-    bindings.set_hidden_styles_wanted(Some(hidden_wanted));
+    bindings.set_hidden_styles(Some(hidden_styles));
 }
 
 /// The CSS animations as of this frame, for `getAnimations()`, and the
@@ -33624,7 +33624,7 @@ impl layout_ctx::LayoutCtx {
         root_ancestor: &[Ancestor],
         html_style: &ComputedStyle,
     ) {
-        match self.with_building_lay(|lay| lay.hidden_walk.get()) {
+        match self.with_building_lay(|lay| lay.hidden_styles.walked.get()) {
             None => return,
             Some(false) => {
                 self.forget_hidden_notes(head);
@@ -33710,7 +33710,7 @@ impl layout_ctx::LayoutCtx {
         ancestors: &[Ancestor],
         style: &ComputedStyle,
     ) {
-        match self.with_building_lay(|lay| lay.hidden_walk.get()) {
+        match self.with_building_lay(|lay| lay.hidden_styles.walked.get()) {
             None => return,
             Some(false) => {
                 // A restyle keeps the notes it does not walk: under an

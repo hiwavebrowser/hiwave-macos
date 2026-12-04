@@ -487,6 +487,20 @@ pub struct IpcMessage {
 /// IPC callback type for handling messages from JavaScript.
 pub type IpcCallback = Box<dyn Fn(IpcMessage) + Send + Sync>;
 
+/// YAHOO-Y1: a view's flags for the styles of elements with no box under
+/// a `display: none` ancestor or in `<head>`, shared by the engine and the
+/// bindings. A build styles those subtrees only when the page reads them.
+#[derive(Debug, Default)]
+pub struct HiddenStyles {
+    /// Set by a computed read of such an element that no build styled:
+    /// the next build styles the hidden subtrees (and clears it).
+    pub wanted: std::cell::Cell<bool>,
+    /// Whether the last build styled them. A read that still finds no
+    /// style after such a build answers from the fallback and forces
+    /// nothing: no build would style it.
+    pub walked: std::cell::Cell<bool>,
+}
+
 /// Event targets for `window` and `document`, timers on a virtual clock, and
 /// the sink for exceptions nothing catches.
 ///
@@ -3549,12 +3563,12 @@ impl DomBindings {
         host.hidden_retried = false;
     }
 
-    /// YAHOO-Y1: the engine's flag that asks its next build to style the
-    /// subtrees under `display: none` elements and `<head>`. A computed
-    /// read of such an element that no build styled sets it and forces
-    /// that build (`DomHost::style_hidden_if_unstyled`).
-    pub fn set_hidden_styles_wanted(&self, wanted: Option<std::rc::Rc<std::cell::Cell<bool>>>) {
-        self.dom_host.borrow_mut().hidden_wanted = wanted;
+    /// YAHOO-Y1: the engine's flags for styling the subtrees under
+    /// `display: none` elements and `<head>` (`HiddenStyles`). A computed
+    /// read of such an element that no build styled sets `wanted` and
+    /// forces that build (`DomHost::style_hidden_if_unstyled`).
+    pub fn set_hidden_styles(&self, flags: Option<std::rc::Rc<HiddenStyles>>) {
+        self.dom_host.borrow_mut().hidden_styles = flags;
     }
 
     /// Set the document.

@@ -348,11 +348,11 @@ pub(crate) struct DomHost {
     /// uses `:has()` (the engine's rule index), so an inline style write can change which rules
     /// match. `None` until the engine installs it: assumed yes (TREE-REUSE step (2)).
     pub(crate) style_attr_rules: Option<Rc<dyn Fn() -> bool>>,
-    /// YAHOO-Y1: the engine's "style hidden subtrees in the next build"
-    /// flag (`DomBindings::set_hidden_styles_wanted`). A computed read of
-    /// an element under `display: none` or in `<head>` that no build
-    /// styled sets it and forces that build.
-    pub(crate) hidden_wanted: Option<Rc<std::cell::Cell<bool>>>,
+    /// YAHOO-Y1: the engine's flags for hidden subtrees' styles
+    /// (`DomBindings::set_hidden_styles`). A computed read of an element
+    /// under `display: none` or in `<head>` that no build styled sets
+    /// `wanted` and forces that build.
+    pub(crate) hidden_styles: Option<Rc<crate::HiddenStyles>>,
     /// A read already forced a build for hidden styles since this layout
     /// was published: the next miss answers from the fallback, so a
     /// page that reads an element no build styles cannot force a build
@@ -703,24 +703,38 @@ impl DomHost {
     /// published layout. A page that never reads such an element never
     /// pays for styling them.
     fn style_hidden_if_unstyled(host: &SharedDomHost, dirty: &crate::DirtyMark, args: &[JsValue]) {
-        let wanted = {
+        let flags = {
             let mut h = host.borrow_mut();
             if h.hidden_retried || h.geometry.is_empty() && h.geometry_source.is_none() {
                 return;
             }
-            let Some(wanted) = h.hidden_wanted.clone() else {
+            let Some(flags) = h.hidden_styles.clone() else {
                 return;
             };
+            // The published layout styled the hidden subtrees: what it left
+            // unstyled (a `<script>` in `<head>`, a detached tree) no build
+            // styles. A forced build per read would buy nothing (#1670: 127
+            // forced builds a run on yahoo).
+            if flags.walked.get() {
+                return;
+            }
             let Some(node) = h.node(args) else {
                 return;
             };
-            if !node.is_element() || h.computed_of(node.id.raw()).is_some() || !h.under_unstyled_hidden(&node) {
+            // Metadata elements are never styled under a hidden ancestor.
+            let metadata = node.tag_name().is_some_and(|t| {
+                matches!(
+                    t.to_ascii_lowercase().as_str(),
+                    "script" | "style" | "meta" | "link" | "title" | "base" | "template" | "noscript"
+                )
+            });
+            if !node.is_element() || metadata || h.computed_of(node.id.raw()).is_some() || !h.under_unstyled_hidden(&node) {
                 return;
             }
             h.hidden_retried = true;
-            wanted
+            flags
         };
-        wanted.set(true);
+        flags.wanted.set(true);
         Self::force_layout(host, dirty, "computed_style", "hidden_style");
     }
 

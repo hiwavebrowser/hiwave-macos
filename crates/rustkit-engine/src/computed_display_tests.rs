@@ -338,3 +338,26 @@ fn a_hidden_elements_style_follows_a_write_above_it() {
     eval(&mut e, id, "document.getElementById('hflex').style.display = 'none'");
     assert_reads(&mut e, id, &[("hflex", "display", "none"), ("deep", "display", "inline")]);
 }
+
+/// #1670 cost: an element the hidden walk never styles (a `<style>` in
+/// `<head>`, a `<script>` under `display: none`) does not force a build per
+/// read. On yahoo that loop forced 127 builds a run (develop: 8). Chrome
+/// for Testing 148.0.7778.216 reads `none` for both. Run by the headless
+/// engine suite.
+#[test]
+fn reads_of_elements_no_build_styles_force_no_builds() {
+    let (mut e, id) = loaded_hidden();
+    eval(&mut e, id, "var sc = document.createElement('script'); document.getElementById('hidden').appendChild(sc); 0");
+    assert_reads(&mut e, id, &[("deep", "color", "rgb(1, 2, 3)")]);
+    let before = cascades_for_test();
+    let got = eval(
+        &mut e,
+        id,
+        "var st = document.querySelector('head style'), out = []; \
+         for (var i = 0; i < 20; i++) { out.push(getComputedStyle(st).display, getComputedStyle(sc).display); } \
+         out.slice(0, 2).join(' ')",
+    );
+    let cascades = cascades_for_test() - before;
+    assert_eq!(got, "none none");
+    assert!(cascades < 10, "40 reads of unstyled metadata ran {cascades} cascades");
+}
