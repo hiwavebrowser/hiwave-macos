@@ -3941,7 +3941,7 @@ fn absolutize_css_urls(css: &str, sheet_url: &Url) -> String {
             }
             b'u' | b'U'
                 if b.len() >= i + 4
-                    && css[i..i + 4].eq_ignore_ascii_case("url(")
+                    && b[i..i + 4].eq_ignore_ascii_case(b"url(")
                     && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'-' || b[i - 1] == b'_')) =>
             {
                 let arg_start = i + 4;
