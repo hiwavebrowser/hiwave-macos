@@ -272,12 +272,14 @@ wake on it), so headless load-to-script latencies (`scripts/diagnose.py`,
 `tools/parity_oracle/img_load_log.mjs`) can move by up to one 50 ms tick
 against earlier runs.
 
-**No timer horizon (TOPLEVEL-CLOCK-REAL).** After `load` the engine runs a
-page's timers ahead on a virtual clock up to `--timer-horizon-ms` (5 s by
-default, the app's too): at top level, 2.5 s of a page's timed work after
-`load` ran in 1-2 ms of real time, and `performance.now()` jumped with it
-(`docs/diagnostics/2026-12-03/toplevel_clock_real/findings.txt`, which lands with the TOPLEVEL-CLOCK-REAL engine PR). An iframe
-has no such pass. `run.py` starts the headless engine with
+**No timer horizon (TOPLEVEL-CLOCK-REAL).** Before #1637 the engine ran a
+page's timers ahead after `load` on a virtual clock up to `--timer-horizon-ms`
+(5 s by default, the app's too): at top level, 2.5 s of a page's timed work
+after `load` ran in 1-2 ms of real time, and `performance.now()` jumped with it
+(`docs/diagnostics/2026-12-03/toplevel_clock_real/findings.txt`). An iframe
+had no such pass. Since #1637 a live page (the app's content views,
+`parity-capture --live-ms`) has no horizon; a capture without `--live-ms`
+keeps the 5 s as its settle. `run.py` starts the headless engine with
 `--timer-horizon-ms 0`, so every timer and frame waits for real time, and
 records it (`timer_horizon_ms`). `report.py` labels a headless record without
 the field `<label> (pre-fix clock)` and never compares it with a later one.
@@ -287,8 +289,18 @@ sides of the fix are NOT ONE SESSION. A control says which clock its runs had
 (`clock`; the committed controls predate the field and count as `pre-fix`),
 and a session held to a control from the other clock gets a warning to remake
 it.
-The app keeps its horizon until the engine stops fast-forwarding live pages,
-so for now a headless run and the app differ in the seconds after `load`.
+The app's webview runs on the engine's live horizon (`LIVE_TIMER_HORIZON_MS`,
+0 since #1637), so the app and a headless run keep the same clock after
+`load`. App records carry `timer_horizon_ms` too (`run.APP_TIMER_HORIZON_MS`),
+and an app record without it is labelled pre-fix the same way: that is every
+app run before #1637, and also any app run taken between #1637 and the change
+that added the field (CLOCK-FOLLOWUP).
+
+Figures taken before #1637 (scores, timings and latencies after `load` in
+this file's history, the committed controls, and the diagnostics they cite)
+are pre-fix-clock figures: a page's timers and frames after `load` ran ahead
+of real time, so anything a page timed across them read short. They stand
+as receipts of their date; compare new runs only with runs taken since.
 
 ## Raising the live-turn watchdog (blocker hunts only)
 
