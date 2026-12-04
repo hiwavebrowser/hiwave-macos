@@ -312,3 +312,44 @@ def test_the_committed_controls_carry_no_home_path():
         doc = json.loads(text)
         for c in (doc if isinstance(doc, list) else [doc]):
             assert c["host"].get("hw_id") and not c["host"].get("hw_id_problem"), f.name
+
+
+def test_a_session_from_before_the_clock_fix_still_pairs_and_is_not_mixed_with_one_after(tmp_path):
+    # TOPLEVEL-CLOCK-REAL (census2x core): report.py labels a headless record without `timer_horizon_ms`
+    # "<label> (pre-fix clock)". A paired session written before the fix (these fixtures' shape: no such field)
+    # still pairs by the label it was recorded with; arms from both sides of the fix are not one session.
+    # Runs in: python3 -m pytest tools/stress/tests -q (CI: scripts/tests/test_stress_tool.py).
+    session(tmp_path, [(1.0, {})] * 3, [(1.02, {})] * 3)
+    runs = report.load([str(tmp_path)], partial=False)
+    assert {k[2] for k in report.groups(runs)} == {"base (pre-fix clock)", "cand (pre-fix clock)"}
+    rc, so, se = run_report("--paired", "base", "cand", "--json", tmp_path)
+    row = json.loads(so)[0]
+    assert row["pairs"] == 3 and row["mixed"] == [] and row["items"]["score"]["median_pct"] == 2.0, (row, se)
+    # One round of the candidate re-run after the fix: refused, not paired across clocks.
+    f = tmp_path / "speedometer_hiwave-headless_cand_r02.json"
+    r = json.loads(f.read_text())
+    r["timer_horizon_ms"] = 0
+    f.write_text(json.dumps(r))
+    rc, so, _ = run_report("--paired", "base", "cand", "--json", tmp_path)
+    row = json.loads(so)[0]
+    assert row["verdict"] == "NOT ONE SESSION" and "TOPLEVEL-CLOCK-REAL" in row["mixed"][0], row
+
+
+def test_a_control_from_the_other_side_of_the_clock_fix_is_named(tmp_path):
+    # The committed controls predate `timer_horizon_ms` (no "clock" field: taken as pre-fix). Holding a session
+    # taken after the fix to one is allowed, with a warning to remake it; a control made from post-fix runs
+    # says "clock": "real". Runs in: python3 -m pytest tools/stress/tests -q.
+    ctl = make_control(tmp_path, tmp_path / "control.json")
+    assert ctl["clock"] == "pre-fix"
+    d = tmp_path / "after"
+    d.mkdir()
+    session(d, [(1.0, {})] * 3, [(1.0, {})] * 3)
+    for f in d.glob("*.json"):
+        r = json.loads(f.read_text())
+        r["timer_horizon_ms"] = 0
+        f.write_text(json.dumps(r))
+    rc, so, _ = run_report("--paired", "base", "cand", "--control", tmp_path / "control.json", "--json", d)
+    row = json.loads(so)[0]
+    assert row["pairs"] == 3 and any("TOPLEVEL-CLOCK-REAL" in w for w in row["warnings"]), row
+    rc, so, se = run_report("--make-control", "base", "cand", "--host-name", "testhost", d)
+    assert rc == 0 and json.loads(so)["clock"] == "real", se

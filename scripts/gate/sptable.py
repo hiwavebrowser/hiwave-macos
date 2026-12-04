@@ -6,7 +6,9 @@
 Reads tools/stress/run.py records with tools/stress/report.py's own loader and filter, so the table and report.py
 agree on which runs count: schema 1, full (not partial) runs, the default live-turn watchdog unless
 --raised-budget, a run is scored only when it started under report.py's load limit and its status is ok. Runs are
-grouped by the record's `label` field, as report.py groups them (a label never picks up a longer one).
+grouped by the record's `label` field, as report.py groups them (a label never picks up a longer one). An arm whose
+records come from both sides of TOPLEVEL-CLOCK-REAL (report.py's `_pre_fix`: a headless record without
+`timer_horizon_ms`) is refused; an arm all from before the fix is named "(pre-fix clock)" in the table.
 
 Prints markdown: each arm's scored runs and median score (higher is better) with how many records it left out and
 why, then one row per workload (median ms over the scored runs; change = arm / base - 1, negative is faster),
@@ -29,6 +31,10 @@ def arm_runs(d: Path, label: str, raised: bool = False) -> tuple[list[dict], dic
     """(the scored runs of `label`, {reason: count} of its records left out), by report.py's rules."""
     recs = [r for r in report.load([str(d)], partial=False, raised=raised)
             if r.get("suite") == "speedometer" and r.get("label") == label]
+    eras = {r["_pre_fix"] for r in recs}
+    if len(eras) > 1:
+        raise SystemExit("label %s in %s has runs from before and after TOPLEVEL-CLOCK-REAL (%d without "
+                         "timer_horizon_ms): not one arm" % (label, d, sum(r["_pre_fix"] for r in recs)))
     left = {}
     scored = []
     for r in recs:
@@ -94,7 +100,7 @@ def table(d: Path, base: str, head: str, arms: list[str] | tuple = (), raised: b
         s = statistics.median(r["score"] for r in runs[lab])
         why = ", ".join("%d %s" % (n, k) for k, n in sorted(left[lab].items()))
         out.append("- **%s**: %s, median %.4f%s%s" % (
-            lab, " / ".join("%.4f" % r["score"] for r in runs[lab]), s,
+            lab + (report.PRE_FIX if runs[lab][0]["_pre_fix"] else ""), " / ".join("%.4f" % r["score"] for r in runs[lab]), s,
             " (higher is better)" if lab == base else " (%+.2f%%, higher is better)" % ((s - sb) / sb * 100),
             "; left out: %s" % why if why else ""))
     vals = {lab: per_run(runs[lab]) for lab in labels}

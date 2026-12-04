@@ -1,0 +1,91 @@
+TOPLEVEL-CLOCK-REAL: measurements before any fix (develop 03fab686, MacBook seat, not the Mac Studio)
+
+Binaries: parity-capture (parity profile) and the app (release), both built at 03fab686.
+Real time is Date.now(); a local server stamps every beacon on arrival, and those stamps agree with
+Date.now() to within about 3 ms in every run (stamps-*.jsonl, field arrived_ms).
+hiwave-headless: run.sh / run_load.sh, with run.py's headless argv (--live-ms --post-load-live
+--animations --interrupt-scripts) and HIWAVE_NESTED_CONTEXTS=1.
+App: app_probe.py, which starts the app with run.py's start_hiwave (throwaway profile, loopback
+sandbox) and stops it by its own PID once the page's last stamp arrives. The before-fix app runs
+(sections 1-2) checked HID idle (over 4 h) but did not take the real-window lock; the after-fix run
+(section 4) holds it, as app_probe.py now does.
+These are clock readings against real time, not engine timings.
+
+1. The page clock against real time (page.html / framed.html; analyze.py)
+
+                                       hiwave-headless top    app top             iframe (both)
+   30 rAF frames started from the load    +483 ms in 0 ms real   +483 ms in 0 ms     +38 to +39 ms over ~500 ms
+   (120 frames in an earlier run)         +1981 ms in 2 ms real
+   120 idle frames, live loop             +2.9 ms over 1977 ms   -0.4 ms over 1974   0.0 to +2.5 ms
+   60 frames, each 12 ms busy             +1.5 ms over 971 ms    -0.4 ms over 974    +10 ms
+   5 x 100 ms busy-wait on Date.now       99.9-100.0 ms          99.0-100.0 ms       99.7-100.0 ms
+   setTimeout(100) gaps                   same as Date           same as Date        same as Date
+
+   The page clock does not drift in the live loop. At top level it jumps once, at the load: the
+   post-load timer pass runs the page's timers and rAF frames up to the 5 s horizon of virtual time
+   (EngineConfig::timer_horizon_ms, 5000, the app's too) in about 0 ms of real time, and the page
+   clock never reads behind the virtual clock. Each frame of that pass is +16.67 ms. An iframe has no
+   such pass.
+
+2. Page code started from `load` (load.html / framed_load.html; analyze_load.py)
+
+                       deadline loop          rAF, 60 frames         setTimeout(500)    all of it
+                       (perf < +1000 ms,      (ts span vs real;      perf / real        perf / real
+                        setTimeout 16)         dt range)
+   headless top        71 its, real 1 ms      1000.0 vs 1 ms, 16-17  499.9 / 0 ms       2513 / 2 ms
+   app top             71 its, real 1 ms      1000.0 vs 0 ms, 16-17  500.0 / 0 ms       2512 / 1 ms
+   headless top,       43 its, real 1006 ms   1000.4 vs 986 ms       511.3 / 512 ms     2504 / 2504 ms
+     --timer-horizon-ms 0
+   headless iframe     39 its, real 1021 ms   1000.7 vs 988 ms       510.1 / 510 ms     2519 / 2519 ms
+   app iframe          54 its, real 969 ms    1000.0 vs 994 ms       501.0 / 502 ms     2506 / 2465 ms
+
+   At top level, in both the app and headless, 2.5 s of the page's own timed work after `load` runs
+   in 1-2 ms of real time. The page clock agrees with the timers (a 16 ms timer has moved it 16 ms),
+   but neither is real time. With the horizon at 0, or in an iframe, every reading tracks real time.
+   Iteration counts of the deadline loop (39 to 54 against 1000/16) are the live loop's timer pacing,
+   a separate matter.
+
+3. Separate item: an iframe's first animation frame after a long task has a stale timestamp
+
+   In an iframe, the first rAF callback after a 500 ms task (five 100 ms busy-waits in one task) got
+   a timestamp 515 ms (hiwave-headless) and 493 ms (app) before the performance.now() it read
+   in the same callback. The next frame's timestamp then jumped 511 / 493 ms. Chrome stamps that
+   frame at or after the end of the task, never earlier than the callback's own now(). At top level the
+   same frame is stamped at most 14 ms before now(). Data: stamps-run2.jsonl and stamps-app1.jsonl,
+   label iframe, phase heavy, row 0. Not part of TOPLEVEL-CLOCK-REAL; not fixed here.
+
+4. After the fix (this PR: no timer horizon for a live page; parity-capture and the app built at the
+   fix commit, same probes, no --timer-horizon-ms flag; the app under the real-window lock)
+
+                       deadline loop          rAF, 60 frames         setTimeout(500)    all of it
+   headless top        44 its, real 1014 ms   1000.6 vs 988 ms       502.0 / 502 ms     2504 / 2504 ms
+   headless iframe     42 its, real 1022 ms   1001.0 vs 984 ms       509.4 / 509 ms     2516 / 2515 ms
+   app top             59 its, real 979 ms    1000.1 vs 987 ms       500.7 / 501 ms     2502 / 2467 ms
+
+   page.html at top level: page clock minus real time over the whole run +3 ms headless (+487 before),
+   +36 ms in the app (+549 before), the app's lead fixed before the first stamp, not per frame:
+   30 frames from the load +0.4 ms (+483 before), 120 idle frames +0.7 ms, 60 busy frames -0.1 ms.
+   Data: stamps-fixed-load.jsonl, stamps-fixed-run.jsonl, stamps-app-fixed.jsonl.
+
+5. In the app, base against the fix (aftermath, job tcr1637-rw, 12-03 14:52-15:20, rc 0)
+   Base: batch 168's gated app (develop 03fab686). Candidate: this branch at 9b541ed6e (code =
+   810868e4f). Real-window suite on the test-hooks builds; rw_compare.py --repeats 3 on the release
+   builds, under the real-window lock with HID idle >= 180 s before each pass.
+
+   Full real-window suite: base 572 PASS, 1 FAIL (b11_settings_save, blocked A8); candidate the
+   same, 573 assertions each, no check or assertion changed status. Assertions that wait on the
+   load, base | candidate: h1 "the load finished" 112 | 113 ms; h19_spin "the load finished within
+   60 s of the script's start" 29 | 29 s; m1d_cmd_l_while_loading 1.5 | 1.5 s.
+
+   Timer probe in the app (load.html, top level):
+                 deadline loop               rAF, 60 frames          setTimeout(500)    all of it
+   base          68 its, perf 1005.7, real 3   ts 1000.0 vs real 0     perf 500.0, real 0   perf 2501.7, real 3
+   candidate     62 its, perf 1002.2, real 987 ts 1000.2 vs real 999   perf 500.3, real 500 perf 2502.3, real 2487
+   page.html, page clock minus the server's arrival stamps: base +486 ms by the first stamp after
+   load, +520 to +524 ms for the rest of the run; candidate +13 to +16 ms throughout.
+
+   Navigation start to the load's timer step (PageLoaded follows), ms, 3 runs; load hold ms:
+   load.html     base 94.9 92.9 95.9 (hold 95 93 96)     candidate 93.3 96.6 96.5 (hold 93 97 97)
+   reveal.html   base 92.7 95.5 91.4 (hold 93 96 92)     candidate 94.1 96.1 96.8 (hold 94 96 97)
+   chunked.html  base 95.7 96.1 96.7 (hold 99 99 100)    candidate 94.6 95.8 95.9 (hold 95 96 96)
+   Equal within noise: on light pages the pass's callbacks cost a few ms, as section 2 predicted.
