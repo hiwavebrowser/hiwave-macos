@@ -1692,12 +1692,16 @@ impl JsRuntime {
         }
         #[cfg(feature = "boa")]
         {
-            use boa_engine::Source;
             let wrapped = format!("(function (__rk, __a, __realm) {{\n{source}\n}})");
-            self.embedder_parses += 1;
-            let function = self
-                .context
-                .eval(Source::from_bytes(wrapped.as_bytes()).with_path(std::path::Path::new(diag::EMBEDDER_PATH)))
+            // BINDINGS-PARSE-ONCE: the bindings install the same sources in every realm; parse
+            // each once per context and give each realm its own analysed, compiled copy.
+            let function = boa_engine::Script::parse_shared(&wrapped, std::path::Path::new(diag::EMBEDDER_PATH), &mut self.context)
+                .and_then(|(script, parsed)| {
+                    if parsed {
+                        self.embedder_parses += 1;
+                    }
+                    script.evaluate(&mut self.context)
+                })
                 .map_err(|e| JsError::ExecutionError(e.to_string()))?;
             let function = function
                 .as_object()
@@ -1917,13 +1921,21 @@ impl JsRuntime {
                 self.sources.remember(path, source);
             }
             let source_path = std::path::Path::new(path.unwrap_or(diag::EMBEDDER_PATH));
-            if path.is_none() && !documents {
-                self.embedder_parses += 1;
-            }
+            let embedder = path.is_none() && !documents;
             let compiled = {
                 let _detail = ErrorDetailScope::enter(detail);
                 script_phase("parse", source.len(), || {
-                    boa_engine::Script::parse(Source::from_bytes(source).with_path(source_path), None, &mut self.context)
+                    if embedder {
+                        // BINDINGS-PARSE-ONCE, as in `call_with_host`.
+                        boa_engine::Script::parse_shared(source, source_path, &mut self.context).map(|(script, parsed)| {
+                            if parsed {
+                                self.embedder_parses += 1;
+                            }
+                            script
+                        })
+                    } else {
+                        boa_engine::Script::parse(Source::from_bytes(source).with_path(source_path), None, &mut self.context)
+                    }
                 }).and_then(|script| {
                     script_phase("compile", source.len(), || script.codeblock(&mut self.context)).map(|_| script)
                 })
