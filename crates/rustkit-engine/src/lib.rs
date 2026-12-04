@@ -1841,6 +1841,13 @@ struct DocState {
     /// and those its scripts inserted since (CH2.E20), so a link is
     /// fetched once.
     sheet_urls_seen: std::collections::HashSet<Url>,
+    /// YAHOO-Y1: the stylesheet links that have fired `load` or `error`, by
+    /// owner, with the URL they fired for (an `href` change fires again).
+    sheet_link_events: std::collections::HashMap<NodeId, Url>,
+    /// YAHOO-Y1: the document's `<link rel=preload as=style>` elements: each
+    /// URL is fetched once into `fetched_sheets` (a stylesheet link naming
+    /// it later takes that sheet) and the link fires `load` or `error`.
+    style_preloads: Vec<SheetLink>,
     /// The frame generation at which the live loop last looked for
     /// stylesheet links the page's scripts inserted; `None` until the
     /// first live turn of this document.
@@ -2178,6 +2185,8 @@ impl ViewState {
         self.external_sheet_owners = Rc::default();
         self.fetched_sheets.clear();
         self.sheet_urls_seen.clear();
+        self.sheet_link_events.clear();
+        self.style_preloads.clear();
         self.sheets_checked_for = None;
         // The previous document's inserted scripts must not run here. A
         // fetch still out is discarded when its result arrives. A load tail
@@ -3401,6 +3410,34 @@ fn script_js_stopped_ms() -> u64 {
     SCRIPT_JS.with(|js| js.stopped_us.get() / 1000)
 }
 
+/// A test's way to make a stylesheet link listener's turn panic: the
+/// engine has no panic a page can cause on purpose, and #1661's hazard 1
+/// (links left marked fired with no event) only shows after one.
+#[cfg(test)]
+pub(crate) mod link_event_tests_hook {
+    use std::cell::Cell;
+    thread_local! {
+        /// Panic after this many more link events have been dispatched.
+        pub(crate) static PANIC_AFTER: Cell<Option<u32>> = const { Cell::new(None) };
+    }
+    pub(crate) fn after_dispatch() {
+        let hit = PANIC_AFTER.with(|n| match n.get() {
+            Some(0) => {
+                n.set(None);
+                true
+            }
+            Some(k) => {
+                n.set(Some(k - 1));
+                false
+            }
+            None => false,
+        });
+        if hit {
+            panic!("link_event_tests_hook: a listener turn panics");
+        }
+    }
+}
+
 /// Run `body` as one script execution. With no budget installed, `body`
 /// just runs. The watchdog, when interruption is on, is armed for this
 /// call and disarmed before it returns, including when `body` panics.
@@ -4452,6 +4489,8 @@ impl Engine {
                 external_sheet_owners: Rc::default(),
                 fetched_sheets: std::collections::HashMap::new(),
                 sheet_urls_seen: std::collections::HashSet::new(),
+                sheet_link_events: std::collections::HashMap::new(),
+                style_preloads: Vec::new(),
                 sheets_checked_for: None,
                 live_inserted: script_net::InsertedScripts::new(),
                 load_tail: None,
@@ -4582,6 +4621,8 @@ impl Engine {
                 external_sheet_owners: Rc::default(),
                 fetched_sheets: std::collections::HashMap::new(),
                 sheet_urls_seen: std::collections::HashSet::new(),
+                sheet_link_events: std::collections::HashMap::new(),
+                style_preloads: Vec::new(),
                 sheets_checked_for: None,
                 live_inserted: script_net::InsertedScripts::new(),
                 load_tail: None,
@@ -4729,6 +4770,8 @@ impl Engine {
                 external_sheet_owners: Rc::default(),
                 fetched_sheets: std::collections::HashMap::new(),
                 sheet_urls_seen: std::collections::HashSet::new(),
+                sheet_link_events: std::collections::HashMap::new(),
+                style_preloads: Vec::new(),
                 sheets_checked_for: None,
                 live_inserted: script_net::InsertedScripts::new(),
                 load_tail: None,
@@ -8503,6 +8546,11 @@ impl Engine {
                 Err(e) => debug!(?id, error = %e, "relayout after late stylesheets failed"),
             }
         }
+        // YAHOO-Y1: each stylesheet link whose sheet has an outcome fires
+        // `load` (a sheet) or `error` (a failed fetch or parse) once, as
+        // HTML's link fetch does. webpack settles a route's CSS chunk only
+        // from these, with no timeout.
+        out.relaid_out |= self.fire_sheet_link_events(id);
         let fetched = match self.views.get_mut(&id) {
             Some(view) => script_net::settle_live(&mut view.live_images, LIVE_NETWORK_SLICE).await,
             None => Vec::new(),
@@ -22188,6 +22236,36 @@ impl Engine {
             .collect()
     }
 
+    /// YAHOO-Y1: the document's `<link rel=preload as=style href>` elements
+    /// (React 19 and Next.js preload a route's CSS and wait for its `load`).
+    /// Other `as` values are not fetched here: their loaders keep their own
+    /// caches, and a fetch only for the event would download twice.
+    fn discover_style_preloads(&self, document: &Document, base_url: Option<&Url>) -> Vec<SheetLink> {
+        let mut links = Vec::new();
+        for link_el in document.get_elements_by_tag_name("link") {
+            if !self.sheet_element_counts(&link_el) {
+                continue;
+            }
+            let NodeType::Element { attributes, .. } = &link_el.node_type else { continue };
+            let preload = attributes
+                .get("rel")
+                .is_some_and(|rel| rel.split_ascii_whitespace().any(|t| t.eq_ignore_ascii_case("preload")));
+            let style = attributes.get("as").is_some_and(|v| v.trim().eq_ignore_ascii_case("style"));
+            if !preload || !style {
+                continue;
+            }
+            let Some(href) = attributes.get("href") else { continue };
+            let resolved = match base_url {
+                Some(base) => base.join(href).ok(),
+                None => Url::parse(href).ok(),
+            };
+            if let Some(url) = resolved {
+                links.push(SheetLink { owner: link_el.id, url });
+            }
+        }
+        links
+    }
+
     /// The document's `<link rel=stylesheet href>` elements in document
     /// order, each with its resolved URL and serialized `media` list. A
     /// link with a `disabled` attribute is left out: HTML does not obtain
@@ -23295,6 +23373,71 @@ impl Engine {
         Ok((links, sheets, late))
     }
 
+    /// YAHOO-Y1: fire `load` or `error` at every stylesheet link of view
+    /// `id` whose URL has an outcome in `fetched_sheets` and that has not
+    /// fired for that URL: a sheet that arrived, one the document already
+    /// had (another link's, or the load's), or a fetch that failed. The
+    /// listeners are the turn's script, as image listeners are. Returns
+    /// whether what they wrote was laid out.
+    ///
+    /// Declared divergence: a link the markup had fires on the first live
+    /// turn, after the window's `load`; Chrome fires it before.
+    fn fire_sheet_link_events(&mut self, id: EngineViewId) -> bool {
+        let due: Vec<(NodeId, Url, bool)> = match self.views.get(&id) {
+            Some(view) => view
+                .sheet_links
+                .iter()
+                .chain(view.style_preloads.iter())
+                .filter(|link| view.sheet_link_events.get(&link.owner) != Some(&link.url))
+                .filter_map(|link| {
+                    let outcome = view.fetched_sheets.get(&link.url)?;
+                    Some((link.owner, link.url.clone(), outcome.is_some()))
+                })
+                .collect(),
+            None => return false,
+        };
+        if due.is_empty() {
+            return false;
+        }
+        let Some(bindings) = self.views.get(&id).and_then(|view| view.bindings.as_ref()) else {
+            return false;
+        };
+        // A link counts as fired once its event went out, so one is never
+        // marked without an event: a listener turn that panics ends this
+        // turn's events (as for images), and the links after it fire on the
+        // next turn. Marking them all first left those links silent for
+        // good, the hang this exists to end (#1661 R1 hazard 1).
+        let mut fired = 0;
+        for (owner, _, loaded) in &due {
+            let event = if *loaded { "load" } else { "error" };
+            let (caught, _) = with_script_js(bindings, || {
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let sent = bindings.fire_script_event(owner.raw(), event);
+                    #[cfg(test)]
+                    link_event_tests_hook::after_dispatch();
+                    sent
+                }))
+            });
+            fired += 1;
+            if caught.is_err() {
+                warn!(?id, "A stylesheet link listener's turn panicked; its other links fire on the next turn");
+                break;
+            }
+        }
+        if let Some(view) = self.views.get_mut(&id) {
+            view.sheet_link_events
+                .extend(due[..fired].iter().map(|(owner, url, _)| (*owner, url.clone())));
+        }
+        debug!(?id, count = fired, left = due.len() - fired, "Fired load/error at stylesheet links");
+        match self.flush_script_dom_writes(id, Some(RelayoutCause::Other("link_event"))) {
+            Ok(wrote) => wrote,
+            Err(e) => {
+                debug!(?id, error = %e, "relayout after stylesheet link listeners failed");
+                false
+            }
+        }
+    }
+
     /// Bring `sheet_links` up to date with the document's stylesheet links
     /// (CH2.E20): the links its scripts inserted, moved, re-pointed or
     /// removed since the load looked (until this row a lazily added `<link
@@ -23317,12 +23460,16 @@ impl Engine {
             Some(document) => self.discover_stylesheet_links(document.as_ref(), view.url.as_ref()),
             None => Vec::new(),
         };
+        let preloads = match &view.document {
+            Some(document) => self.discover_style_preloads(document.as_ref(), view.url.as_ref()),
+            None => Vec::new(),
+        };
         let inspector = view.inspector.clone();
         let Some(view) = self.views.get_mut(&id) else {
             return false;
         };
         view.sheets_checked_for = Some(generation);
-        for link in &links {
+        for link in links.iter().chain(preloads.iter()) {
             let url = &link.url;
             if !view.sheet_urls_seen.insert(url.clone()) {
                 continue;
@@ -23338,6 +23485,7 @@ impl Engine {
             let url = url.clone();
             view.live_sheets.push(Box::pin(async move { (url, fetch.await) }));
         }
+        view.style_preloads = preloads;
         if links == view.sheet_links {
             return false;
         }
