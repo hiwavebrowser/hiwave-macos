@@ -3304,14 +3304,27 @@ fn install_load_script_js(
     install
 }
 
+/// A lifecycle step of a yielded load tail (`event:load`, `timers`) ended in the error `message`: its
+/// script-log record.
+fn log_step_threw(log: &mut Vec<ScriptRecord>, inspector: &Inspector, source: &str, elapsed_ms: u64, message: String) {
+    // Through `log_script`, as the blocking load's steps go: a limit or the job cap that ended the step
+    // is the load's one stop.
+    inspector_glue::log_script(
+        log,
+        inspector,
+        ScriptRecord { source: source.into(), bytes: 0, elapsed_ms, outcome: ScriptOutcome::Threw(message) },
+    );
+}
+
 /// `view`'s load has had no forced end (a fresh load, or the view is gone).
 fn forget_load_stop(view: EngineViewId) {
     LOAD_STOPPED.with(|stopped| stopped.borrow_mut().remove(&view.0));
 }
 
 /// An execution of the open load install was ended by force: its view's load
-/// has paid its one stop. Called for the watchdog's stop and for the loop or
-/// recursion limit (`inspector_glue::log_script`). No-op outside a load.
+/// has paid its one stop. Called for the watchdog's stop and, from
+/// `inspector_glue::log_script`, for the loop or recursion limit and the
+/// microtask job cap. No-op outside a load.
 pub(crate) fn note_load_forced_end() {
     let view = SCRIPT_JS.with(|js| js.load_view.get());
     if view != 0 {
@@ -6999,12 +7012,9 @@ impl Engine {
             let own_record = !matches!(caught, Ok(Ok(())));
             match caught {
                 Ok(Ok(())) => {}
-                Ok(Err(message)) => log.push(ScriptRecord {
-                    source: "event:load".into(),
-                    bytes: 0,
-                    elapsed_ms: step_started.elapsed().as_millis() as u64,
-                    outcome: ScriptOutcome::Threw(message),
-                }),
+                Ok(Err(message)) => {
+                    log_step_threw(&mut log, &inspector, "event:load", step_started.elapsed().as_millis() as u64, message)
+                }
                 Err(_) => {
                     log.push(ScriptRecord {
                         source: "event:load".into(),
@@ -7045,12 +7055,9 @@ impl Engine {
             let own_record = !matches!(caught, Ok(Ok(_)));
             match caught {
                 Ok(Ok(ran)) => timer_callbacks = ran,
-                Ok(Err(message)) => log.push(ScriptRecord {
-                    source: "timers".into(),
-                    bytes: 0,
-                    elapsed_ms: step_started.elapsed().as_millis() as u64,
-                    outcome: ScriptOutcome::Threw(message),
-                }),
+                Ok(Err(message)) => {
+                    log_step_threw(&mut log, &inspector, "timers", step_started.elapsed().as_millis() as u64, message)
+                }
                 Err(_) => {
                     log.push(ScriptRecord {
                         source: "timers".into(),
@@ -9849,12 +9856,18 @@ impl Engine {
             inspector_glue::log_script(log, inspector, record);
         }
         for message in found.threw {
-            log.push(ScriptRecord {
-                source: "network".into(),
-                bytes: 0,
-                elapsed_ms: 0,
-                outcome: ScriptOutcome::Threw(message),
-            });
+            // Through `log_script`, as the records are: a limit that ended a continuation here is the
+            // load's one stop (#2410).
+            inspector_glue::log_script(
+                log,
+                inspector,
+                ScriptRecord {
+                    source: "network".into(),
+                    bytes: 0,
+                    elapsed_ms: 0,
+                    outcome: ScriptOutcome::Threw(message),
+                },
+            );
         }
         if found.poisoned {
             inserted.abandon();
