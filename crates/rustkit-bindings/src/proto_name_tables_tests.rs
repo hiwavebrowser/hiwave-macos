@@ -79,3 +79,15 @@ fn css_supports_an_object_prototype_name_is_false() {
         "boolean:false,boolean:false,boolean:false,boolean:false,boolean:false|true"
     );
 }
+
+/// Keys come back in insertion order, and a removed key set again goes to the end (#1650 R1 nit 1). Web Storage
+/// leaves the order to the implementation; this pins the choice.
+#[test]
+fn storage_keys_keep_insertion_order_across_remove_and_reset() {
+    for store in ["localStorage", "sessionStorage"] {
+        let got = ev(&format!(
+            "var s = {store}; s.clear(); s.setItem('a', '1'); s.setItem('b', '2'); s.setItem('c', '3');              var r = [s.key(0) + s.key(1) + s.key(2)]; s.removeItem('b'); r.push(s.key(0) + s.key(1) + String(s.key(2)));              s.setItem('b', '4'); r.push(s.key(0) + s.key(1) + s.key(2)); s.setItem('a', '5'); r.push(s.key(0) + s.key(1) + s.key(2), s.length); r.join()"
+        ));
+        assert_eq!(got, "abc,acnull,acb,acb,3", "{store}");
+    }
+}
