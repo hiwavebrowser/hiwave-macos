@@ -9849,12 +9849,18 @@ impl Engine {
             inspector_glue::log_script(log, inspector, record);
         }
         for message in found.threw {
-            log.push(ScriptRecord {
-                source: "network".into(),
-                bytes: 0,
-                elapsed_ms: 0,
-                outcome: ScriptOutcome::Threw(message),
-            });
+            // Through `log_script`, as the records are: a limit that ended a continuation here is the
+            // load's one stop (#2410).
+            inspector_glue::log_script(
+                log,
+                inspector,
+                ScriptRecord {
+                    source: "network".into(),
+                    bytes: 0,
+                    elapsed_ms: 0,
+                    outcome: ScriptOutcome::Threw(message),
+                },
+            );
         }
         if found.poisoned {
             inserted.abandon();
