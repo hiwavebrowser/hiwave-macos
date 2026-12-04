@@ -1536,6 +1536,7 @@ enum WordShapeMode {
     Verify,
 }
 
+#[cfg(test)]
 pub(crate) fn word_shape_mode_is_verify() -> bool {
     word_shape_mode() == WordShapeMode::Verify
 }
