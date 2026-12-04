@@ -849,6 +849,9 @@ pub struct JsRuntime {
     /// BINDINGS-PARSE-ONCE: embedder sources (the bindings' own scripts, not a page's) this runtime
     /// parsed from source text so far. A realm build installs the same sources in every realm.
     embedder_parses: u64,
+    /// BINDINGS-PARSE-ONCE: whether embedder sources are parsed once per runtime (the default) or
+    /// every time (`HIWAVE_BINDINGS_PARSE_ONCE=0`, the rollback switch and the A/B arm).
+    parse_once: bool,
     /// Functions the embedder kept ([`JsRuntime::keep_function`]), called by handle.
     #[cfg(feature = "boa")]
     kept: Vec<boa_engine::JsObject>,
@@ -997,6 +1000,7 @@ impl JsRuntime {
             sources: source_context::ScriptSources::default(),
             source_tap: None,
             embedder_parses: 0,
+            parse_once: std::env::var("HIWAVE_BINDINGS_PARSE_ONCE").ok().as_deref() != Some("0"),
             #[cfg(feature = "boa")]
             kept: Vec::new(),
             kept_owner: next_runtime_id(),
@@ -1695,7 +1699,14 @@ impl JsRuntime {
             let wrapped = format!("(function (__rk, __a, __realm) {{\n{source}\n}})");
             // BINDINGS-PARSE-ONCE: the bindings install the same sources in every realm; parse
             // each once per context and give each realm its own analysed, compiled copy.
-            let function = boa_engine::Script::parse_shared(&wrapped, std::path::Path::new(diag::EMBEDDER_PATH), &mut self.context)
+            let embedder_path = std::path::Path::new(diag::EMBEDDER_PATH);
+            let script = if self.parse_once {
+                boa_engine::Script::parse_shared(&wrapped, embedder_path, &mut self.context)
+            } else {
+                boa_engine::Script::parse(boa_engine::Source::from_bytes(wrapped.as_bytes()).with_path(embedder_path), None, &mut self.context)
+                    .map(|script| (script, true))
+            };
+            let function = script
                 .and_then(|(script, parsed)| {
                     if parsed {
                         self.embedder_parses += 1;
@@ -1921,7 +1932,10 @@ impl JsRuntime {
                 self.sources.remember(path, source);
             }
             let source_path = std::path::Path::new(path.unwrap_or(diag::EMBEDDER_PATH));
-            let embedder = path.is_none() && !documents;
+            let embedder = path.is_none() && !documents && self.parse_once;
+            if path.is_none() && !documents && !self.parse_once {
+                self.embedder_parses += 1;
+            }
             let compiled = {
                 let _detail = ErrorDetailScope::enter(detail);
                 script_phase("parse", source.len(), || {

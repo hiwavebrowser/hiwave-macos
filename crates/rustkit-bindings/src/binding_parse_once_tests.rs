@@ -58,3 +58,30 @@ fn realms_sharing_parsed_bindings_share_no_binding_object() {
     );
     parent.drop_child(child);
 }
+
+/// The cost of one realm build after the first (what a frame or a spare
+/// pays), median of 30, printed. Measurement only: run in release with
+/// `--ignored --nocapture`, with and without `HIWAVE_BINDINGS_PARSE_ONCE=0`.
+#[test]
+#[ignore]
+fn realm_build_cost() {
+    let parent = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+    let warm = parent.new_child().unwrap();
+    let mut times = Vec::new();
+    for _ in 0..30 {
+        let t = std::time::Instant::now();
+        let child = parent.new_child().unwrap();
+        times.push(t.elapsed().as_secs_f64() * 1000.0);
+        parent.drop_child(child);
+    }
+    times.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    println!(
+        "REALM_BUILD median={:.2} ms min={:.2} max={:.2} (n={}) parse_once={}",
+        times[times.len() / 2],
+        times[0],
+        times[times.len() - 1],
+        times.len(),
+        std::env::var("HIWAVE_BINDINGS_PARSE_ONCE").ok().as_deref() != Some("0")
+    );
+    parent.drop_child(warm);
+}
