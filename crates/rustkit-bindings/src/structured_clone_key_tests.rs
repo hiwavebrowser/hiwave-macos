@@ -58,3 +58,28 @@ fn structured_clone_of_an_error_named_like_an_object_prototype_member() {
            try { var c = structuredClone(e); return (c instanceof Error) + ':' + c.message; } catch (x) { return 'THROW ' + x.name; } }).join('|')");
     assert_eq!(got, "true:m|true:m|true:m|true:m|true:m");
 }
+
+/// `postMessage` data (a MessagePort's) shares the routine: an own `__proto__` key arrives as a key.
+#[test]
+fn message_port_data_keeps_an_own_proto_key_as_a_key() {
+    let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+    b.set_document(Rc::new(Document::parse_html("<html><body></body></html>").unwrap())).unwrap();
+    b.evaluate(&format!(
+        "var ch = new MessageChannel(); globalThis.__got = 'none';          ch.port1.onmessage = function (e) {{ var d = e.data;            globalThis.__got = [Object.getPrototypeOf(d) === Object.prototype, Object.keys(d).join(), String(d.polluted)].join('|'); }};          ch.port2.postMessage({OWN_PROTO}); 0"
+    ))
+    .unwrap();
+    b.run_timers(0, 1_000).unwrap();
+    match b.evaluate("globalThis.__got").unwrap() {
+        JsValue::String(s) => assert_eq!(s, "true|__proto__,a|undefined"),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A page that replaces the globals the clone uses does not change what it copies.
+#[test]
+fn structured_clone_does_not_depend_on_page_replaceable_globals() {
+    let got = ev(&format!(
+        "Object.defineProperty = function () {{ throw new Error('page'); }};          Object.prototype.hasOwnProperty = function () {{ return true; }};          var e = new Error('m'); e.name = 'TypeError'; var src = {OWN_PROTO}, c = structuredClone(src), ce = structuredClone(e);          [Object.keys(c).join(), Object.getPrototypeOf(c) === Object.prototype, ce instanceof TypeError].join('|')"
+    ));
+    assert_eq!(got, "__proto__,a|true|true");
+}

@@ -233,6 +233,9 @@
     def('AbortController', AbortController);
 
     // ---- structuredClone (HTML §2.7). The cloneable subset; cycles preserved.
+    // Taken at install: a page that replaces these later does not stand between the clone and its keys.
+    var defineProp = Object.defineProperty;
+    var hasOwnKey = Function.prototype.call.bind(Object.prototype.hasOwnProperty);
     var ERROR_CTORS = { EvalError: EvalError, RangeError: RangeError, ReferenceError: ReferenceError, SyntaxError: SyntaxError, TypeError: TypeError, URIError: URIError };
     def('structuredClone', function structuredClone(value) {
         if (arguments.length === 0) throw new TypeError("Failed to execute 'structuredClone' on 'Window': 1 argument required, but only 0 present.");
@@ -240,7 +243,7 @@
         // An own property of the clone is a data property whatever its name: `out[k] = ...` would set the
         // prototype for `__proto__` (CreateDataProperty, HTML 2.7.3).
         function put(out, k, val) {
-            Object.defineProperty(out, k, { value: val, writable: true, enumerable: true, configurable: true });
+            defineProp(out, k, { value: val, writable: true, enumerable: true, configurable: true });
         }
         function fail(what) { throw domError(what + ' could not be cloned.', 'DataCloneError'); }
         function clone(v) {
@@ -265,7 +268,7 @@
             if (v instanceof Map) { out = new Map(); seen.set(v, out); v.forEach(function (val, key) { out.set(clone(key), clone(val)); }); return out; }
             if (v instanceof Set) { out = new Set(); seen.set(v, out); v.forEach(function (val) { out.add(clone(val)); }); return out; }
             if (v instanceof Error) {
-                var C = Object.prototype.hasOwnProperty.call(ERROR_CTORS, v.name) ? ERROR_CTORS[v.name] : Error;
+                var C = hasOwnKey(ERROR_CTORS, v.name) ? ERROR_CTORS[v.name] : Error;
                 out = new C(v.message); seen.set(v, out);
                 if (v.stack !== undefined) { try { out.stack = v.stack; } catch (e) {} }
                 return out;
