@@ -1552,6 +1552,14 @@ impl RegExp {
         // 3. Let S be ? ToString(string).
         let arg_str = args.get_or_undefined(0).to_string(context)?;
 
+        // HIWAVE PATCH (regex-match-fast): a global match on an unmodified RegExp (see
+        // `unmodified_for_match`) runs the matcher in one loop; the steps below run otherwise.
+        if Self::unmodified_for_match(&rx)
+            && rx.downcast_ref::<RegExp>().is_some_and(|r| r.original_flags.contains(b'g'))
+        {
+            return Self::fast_global_match(&rx, &arg_str, context);
+        }
+
         // 4. Let flags be ? ToString(? Get(rx, "flags")).
         let flags = rx.get(js_string!("flags"), context)?.to_string(context)?;
 
@@ -1620,6 +1628,123 @@ impl RegExp {
                 return Ok(a.into());
             }
         }
+    }
+
+    /// HIWAVE PATCH (regex-match-fast): whether `@@match`'s global loop on `rx` can observe
+    /// nothing but its result: `rx` is a RegExp whose one own property is a writable `lastIndex`,
+    /// and its prototype owns the original `exec` and the original `flags` getter and flag getters
+    /// (`flags` reads those). Then `Get(rx, "flags")` and each step's `RegExpExec` run only
+    /// built-ins, every intermediate `lastIndex` is overwritten before anything can read it, and
+    /// the loop ends with `lastIndex` 0, as `fast_global_match` leaves it. Checked once per call.
+    fn unmodified_for_match(rx: &JsObject) -> bool {
+        use crate::native_function::{NativeFunctionObject, NativeFunctionPointer};
+        let is_builtin = |v: Option<&JsValue>, f: NativeFunctionPointer| {
+            v.and_then(JsValue::as_object)
+                .is_some_and(|o| o.downcast_ref::<NativeFunctionObject>().is_some_and(|n| n.f.is_fn_ptr(f)))
+        };
+        if !rx.is::<RegExp>() {
+            return false;
+        }
+        let object = rx.borrow();
+        let properties = object.properties();
+        if properties.shape.keys().len() != 1 {
+            return false;
+        }
+        if !properties
+            .get(&js_string!("lastIndex").into())
+            .is_some_and(|d| d.writable() == Some(true))
+        {
+            return false;
+        }
+        let Some(prototype) = object.prototype() else {
+            return false;
+        };
+        let prototype = prototype.borrow();
+        let own = |key: &str| prototype.properties().get(&JsString::from(key).into());
+        let getters: [(&str, NativeFunctionPointer); 9] = [
+            ("flags", Self::get_flags),
+            ("hasIndices", Self::get_has_indices),
+            ("global", Self::get_global),
+            ("ignoreCase", Self::get_ignore_case),
+            ("multiline", Self::get_multiline),
+            ("dotAll", Self::get_dot_all),
+            ("unicode", Self::get_unicode),
+            ("unicodeSets", Self::get_unicode_sets),
+            ("sticky", Self::get_sticky),
+        ];
+        is_builtin(own("exec").as_ref().and_then(|d| d.value()), Self::exec)
+            && getters
+                .iter()
+                .all(|(key, f)| is_builtin(own(key).as_ref().and_then(|d| d.get()), *f))
+    }
+
+    /// HIWAVE PATCH (regex-match-fast): `@@match` steps 6.a-e for an unmodified global RegExp
+    /// (`unmodified_for_match`), with `RegExpBuiltinExec`'s matching inlined: one UCS-2 copy of a
+    /// Latin-1 input for the whole loop, no result object per match. The matches, the final
+    /// `lastIndex` (0) and the legacy statics (the last match) are what the spec loop leaves. The
+    /// interrupt word is read each step, as each step's `exec` call would.
+    fn fast_global_match(rx: &JsObject, input: &JsString, context: &mut Context) -> JsResult<JsValue> {
+        let data = rx.downcast_ref::<RegExp>().expect("checked by unmodified_for_match").clone();
+        let flags = &data.original_flags;
+        let full_unicode = flags.contains(b'u') || flags.contains(b'v');
+        let sticky = flags.contains(b'y');
+        let matcher = &data.matcher;
+        let length = input.len();
+        let latin1 = matches!(input.as_str().variant(), JsStrVariant::Latin1(_)).then(|| latin1_as_ucs2(input));
+        let mut last_index = 0usize;
+        let mut found: Vec<JsValue> = Vec::new();
+        let mut last: Option<regress::Match> = None;
+        loop {
+            context.check_interrupt()?;
+            // RegExpBuiltinExec 13.a: past the end is a failure.
+            if last_index > length {
+                break;
+            }
+            let r = match (&latin1, input.as_str().variant()) {
+                (Some(units), _) => {
+                    if sticky {
+                        matcher.find_at_ucs2(units, last_index)
+                    } else {
+                        matcher.find_from_ucs2(units, last_index).next()
+                    }
+                }
+                (None, JsStrVariant::Utf16(units)) if full_unicode => {
+                    if sticky {
+                        matcher.find_at_utf16(units, last_index)
+                    } else {
+                        matcher.find_from_utf16(units, last_index).next()
+                    }
+                }
+                (None, JsStrVariant::Utf16(units)) => {
+                    if sticky {
+                        matcher.find_at_ucs2(units, last_index)
+                    } else {
+                        matcher.find_from_ucs2(units, last_index).next()
+                    }
+                }
+                (None, JsStrVariant::Latin1(_)) => unreachable!("a Latin-1 input has its UCS-2 copy"),
+            };
+            let Some(m) = r else { break };
+            if sticky && m.start() != last_index {
+                break;
+            }
+            let (start, end) = (m.start(), m.end());
+            found.push(input.get_expect(start..end).into());
+            // @@match 6.e.iii.3: an empty match advances lastIndex past it.
+            last_index = if start == end {
+                advance_string_index(input, end as u64, full_unicode) as usize
+            } else {
+                end
+            };
+            last = Some(m);
+        }
+        // The spec loop's last RegExpBuiltinExec failed and set lastIndex to 0.
+        rx.set(js_string!("lastIndex"), 0, true, context)?;
+        let Some(m) = last else {
+            return Ok(JsValue::null());
+        };
+        legacy_statics::record(input, m.start()..m.end(), &m.captures, context);
+        Ok(Array::create_array_from_list(found, context).into())
     }
 
     /// `RegExp.prototype.toString()`
