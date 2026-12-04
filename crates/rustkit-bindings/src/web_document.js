@@ -205,7 +205,7 @@
     // ---- document.fonts (CSS Font Loading §4): the set exists, resolves, and
     // holds what a page adds; no font is loaded or installed.
     function EventTargetLike() {
-        var listeners = {};
+        var listeners = Object.create(null);
         return {
             add: function (type, cb) { (listeners[type] || (listeners[type] = [])).push(cb); },
             remove: function (type, cb) {

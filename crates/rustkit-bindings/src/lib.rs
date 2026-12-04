@@ -587,7 +587,7 @@ const PAGE_LIFECYCLE_JS: &str = r#"
     }
 
     function makeEventTarget(target) {
-        var listeners = {};
+        var listeners = Object.create(null);
         target.addEventListener = function (type, cb) {
             if (typeof cb !== 'function' && !(cb && typeof cb.handleEvent === 'function')) return;
             var list = listeners[type] || (listeners[type] = []);
