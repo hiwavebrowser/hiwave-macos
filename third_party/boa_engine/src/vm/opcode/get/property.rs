@@ -185,6 +185,34 @@ fn get_by_name<const LENGTH: bool>(
     Ok(())
 }
 
+/// HIWAVE PATCH (ic-hit-handle): `get_by_name`'s monomorphic hit (`InlineCache::mono_hit`, the
+/// same checks) for a data property, own or on the prototype, read with nothing cloned but the
+/// value. `None` means "take `get_by_name`": not an object, not an ordinary [[Get]], not the
+/// site's first shape, an accessor, a prototype whose shape has changed, or a missing slot.
+#[inline(always)]
+fn mono_data_hit(context: &Context, object: RegisterOperand, index: IndexOperand) -> Option<JsValue> {
+    let view = context.vm.get_register(object.into()).as_object_ref()?;
+    let object: &crate::JsObject = &view;
+    let ic = &context.vm.frame().code_block().ic[usize::from(index)];
+    if !ic.hit_is_get(object) {
+        return None;
+    }
+    let object_borrowed = object.borrow();
+    let slot = ic.mono_hit(object_borrowed.shape().to_addr_usize())?;
+    if slot.attributes.is_accessor_descriptor() {
+        return None;
+    }
+    if slot.attributes.contains(SlotAttributes::PROTOTYPE) {
+        let prototype = object_borrowed.shape().shared_prototype_ref()?.borrow();
+        if prototype.shape().to_addr_usize() != ic.mono_holder_addr() {
+            return None;
+        }
+        prototype.properties().storage.get(slot.index as usize).cloned()
+    } else {
+        object_borrowed.properties().storage.get(slot.index as usize).cloned()
+    }
+}
+
 /// HIWAVE PATCH (js-perf2): the array index a key register denotes when it is a whole number in
 /// `0..=2^32-2` (an int32 or a whole double), the only keys the fast paths below take. No clone,
 /// no `ToPropertyKey`.
@@ -348,6 +376,13 @@ impl GetPropertyByName {
         (dst, object, index): (RegisterOperand, RegisterOperand, IndexOperand),
         context: &mut Context,
     ) -> JsResult<()> {
+        // HIWAVE PATCH (ic-hit-handle): a monomorphic hit on a data property, read with the
+        // receiver borrowed from its register: no handle clone. Getters (which need an owned
+        // receiver across the call) and everything else take the full path.
+        if let Some(value) = mono_data_hit(context, object, index) {
+            context.vm.set_register(dst.into(), value);
+            return Ok(());
+        }
         crate::vm::stats::count_get_by_name_handle_clone();
         let object = context.vm.get_register(object.into()).clone();
         get_by_name::<false>((dst, &object, &object, index), context)
