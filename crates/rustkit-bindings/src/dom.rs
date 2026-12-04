@@ -640,6 +640,9 @@ impl DomHost {
             }
         };
         let laid = forced(&mut writes);
+        if laid.is_some() {
+            dirty.note_forced_build();
+        }
         let mut h = host.borrow_mut();
         let ms = started.elapsed().as_secs_f64() * 1000.0;
         h.forced_ms += ms;
@@ -1809,8 +1812,13 @@ fn dom_write(
     let host = h.borrow();
     let record = write_record(&host, args);
     let (reach, cause) = write_reach(&host, args, d);
+    let generation = rustkit_dom::mutation_generation();
     match write(&host, args) {
         Ok((result, bucket)) => {
+            // REBUILD-EMPTY-SKIP: these moves of the write count are this write's, with a record in
+            // the mutation log (a layout stamped before it is still the document's when the dirty
+            // set of the records is empty).
+            d.note_script_bumps(rustkit_dom::mutation_generation().wrapping_sub(generation));
             let logged = match record.filter(|_| bucket != DomDirty::Clean) {
                 Some(record) => {
                     l.borrow_mut().push(record);

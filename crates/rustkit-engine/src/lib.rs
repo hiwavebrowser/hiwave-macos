@@ -12538,6 +12538,7 @@ impl Engine {
         let mut script_walked = None;
         if let Some(view) = self.views.get(&id) {
             view.lay.incremental_skip_build.set(false);
+            view.lay.forced_empty.set(None);
             view.lay.script_roots.borrow_mut().take();
             script_walked = view.lay.script_walked.take();
         }
@@ -12867,7 +12868,13 @@ impl Engine {
                     &building,
                     (bounds.width, bounds.height),
                 );
-                forced.stamp.first_difference(&now)
+                // REBUILD-EMPTY-SKIP: script writes whose dirty set is empty (`forced_empty`) are
+                // no change to what the forced build read.
+                if let Some(bumps) = view.lay.forced_empty.get() {
+                    forced.stamp.first_difference(&forced.stamp.without_script_writes(&now, bumps))
+                } else {
+                    forced.stamp.first_difference(&now)
+                }
             });
             forced_reuse::note(outcome);
             (outcome == "hit").then_some(forced.tree)
@@ -28618,6 +28625,7 @@ impl Engine {
         // Read before the take, which clears it.
         let beyond_layer = bindings.dirty_beyond_animation_layer();
         let unlogged = bindings.dirty_unlogged();
+        let since_forced = bindings.dirty_since_forced_build();
         let dirty = bindings.take_dirty();
         let log = bindings.take_mutation_log();
         let had_title = view.doc.title.is_some();
@@ -28671,6 +28679,10 @@ impl Engine {
             } else {
                 view.dirty_set(&log)
             });
+            view.doc.lay.forced_empty.set(since_forced.as_ref().and_then(|(l, bumps)| {
+                let d = view.dirty_set(l);
+                (d.full.is_none() && d.nodes.is_empty()).then_some(*bumps)
+            }));
         }
         if dirty == DomDirty::Clean {
             // A canvas that drew is listed again over the same boxes.
@@ -29010,6 +29022,7 @@ impl Engine {
     /// [`Engine::refresh_layout_for_script`] without the end of the task.
     fn refresh_layout_for_script_task(&mut self, id: EngineViewId, bindings: &DomBindings) {
         let unlogged = bindings.dirty_unlogged();
+        let since_forced = bindings.dirty_since_forced_build();
         let dirty = bindings.take_dirty();
         let writes = bindings.take_script_mutations();
         let log = bindings.take_mutation_log();
@@ -29031,6 +29044,10 @@ impl Engine {
                 } else {
                     view.dirty_set(&log)
                 });
+                view.lay.forced_empty.set(since_forced.as_ref().and_then(|(l, bumps)| {
+                    let d = view.dirty_set(l);
+                    (d.full.is_none() && d.nodes.is_empty()).then_some(*bumps)
+                }));
             }
         }
         let canvas_painted = bindings.take_canvas_painted();

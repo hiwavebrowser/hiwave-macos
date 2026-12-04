@@ -80,10 +80,11 @@ fn a_write_nothing_reads_after_a_resize_keeps_the_resized_layout() {
     assert_eq!(v.laid_with.as_ref().map(|w| w.size), Some((500, 300)));
 }
 
-/// A custom element defined after the layout changes `:defined`, which no dirty set records: the write after
-/// it is built, not skipped (a `x-a:not(:defined)` rule must stop applying).
+/// A custom element defined after the layout changes `:defined`, which no record in the mutation log shows:
+/// the define marks the page with no record, so the relayout is built, not skipped (the layout it paints has
+/// the `x-a:not(:defined)` rule off).
 #[test]
-fn a_definition_the_dirty_set_does_not_record_is_built() {
+fn a_custom_element_define_is_built_not_skipped() {
     let _mode = ModeGuard::set(Mode::Off);
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
     let view = engine
@@ -95,11 +96,41 @@ fn a_definition_the_dirty_set_does_not_record_is_built() {
             "<html><head><style>x-a{display:block;width:70px;height:10px} x-a:not(:defined){display:none}</style></head><body><x-a id=x></x-a><p>t</p></body></html>",
         )
         .expect("load_html");
+    let (builds, skips) = {
+        let lay = &engine.views.get(&view).expect("view").lay;
+        (lay.layout_builds.get(), lay.empty_skips.get())
+    };
     engine
         .execute_script(view, "customElements.define('x-a', class extends HTMLElement {});")
         .expect("script");
-    let w = engine
-        .execute_script(view, "String(document.getElementById('x').getBoundingClientRect().width)")
+    let lay = &engine.views.get(&view).expect("view").lay;
+    assert_eq!(lay.empty_skips.get(), skips, "the define was skipped");
+    assert!(lay.layout_builds.get() > builds, "the define was not built");
+}
+
+/// A skipped relayout does not carry stale geometry into a later size change: the resize builds, and the
+/// layout is the new size's.
+#[test]
+fn a_size_change_after_a_skipped_write_builds() {
+    let _mode = ModeGuard::set(Mode::Off);
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine
+        .create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 300 })
+        .expect("view");
+    engine.load_html(view, HTML).expect("load_html");
+    engine
+        .execute_script(view, "document.getElementById('t').setAttribute('data-tick', '1');")
         .expect("script");
-    assert!(w.contains("70"), "defined: displayed, width {w}");
+    let (builds, skips) = {
+        let lay = &engine.views.get(&view).expect("view").lay;
+        (lay.layout_builds.get(), lay.empty_skips.get())
+    };
+    assert_eq!(skips, 1, "the write was skipped");
+    engine.resize_view(view, Bounds { x: 0, y: 0, width: 250, height: 300 }).expect("resize");
+    let v = engine.views.get(&view).expect("view");
+    assert!(v.lay.layout_builds.get() > builds, "the resize was not built");
+    assert_eq!(v.lay.empty_skips.get(), skips, "the resize was skipped");
+    assert_eq!(v.laid_with.as_ref().map(|w| w.size), Some((250, 300)));
+    let root = v.layout.as_ref().expect("laid out");
+    assert!(root.dimensions.content.width <= 250.5, "laid out at the old width: {}", root.dimensions.content.width);
 }

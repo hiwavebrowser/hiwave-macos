@@ -249,6 +249,16 @@ impl Stamp {
         self
     }
 
+    /// This stamp with the writes script made since taken out of `other`'s DOM count: for a relayout
+    /// whose dirty set (the records of those writes) is empty, so they changed no style and no box.
+    /// Anything that moved the count outside a script write (a custom element define, the load's
+    /// settle) is left in it and still refuses the tree.
+    pub(crate) fn without_script_writes(&self, other: &Stamp, bumps: u64) -> Stamp {
+        let mut now = other.clone();
+        now.dom = other.dom.wrapping_sub(bumps);
+        now
+    }
+
     /// The first field that differs from `other`, for the log line.
     pub(crate) fn first_difference(&self, other: &Stamp) -> &'static str {
         if let Some(why) = self.unsettled {

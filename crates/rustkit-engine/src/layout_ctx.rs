@@ -741,6 +741,10 @@ pub(crate) struct ViewLayout {
     /// builds nothing (`Engine::relayout` sets it, the relayout takes it); with how many did.
     pub(crate) empty_skip: Cell<bool>,
     pub(crate) empty_skips: Cell<u32>,
+    /// REBUILD-EMPTY-SKIP: every script write since the task's forced layout built has a record, and
+    /// the records dirty nothing; how far they moved the DOM write count (set at the task's flush,
+    /// cleared by the relayout).
+    pub(crate) forced_empty: Cell<Option<u64>>,
     /// LPF1: the view's last full build as built (before layout), kept while script writes
     /// change only paint (`want_script_unlaid`), so a relayout for such writes builds only the
     /// written elements and compares them with their boxes here; patched along with the laid-out
