@@ -1,26 +1,36 @@
 #!/usr/bin/env python3
-"""Only a same-repository PR, with the switch on, reaches the self-hosted runner.
+"""Only the switch-on, non-fork runs reach the self-hosted runner, and no secret goes with them.
 
 WHAT THIS GUARDS
 ----------------
 GitHub's macOS arm64 runners failed to pick up jobs on three batches on
 2026-12-02, so the five macOS jobs were routed to a self-hosted runner (label
 `aftermath`) for batch PRs, behind a switch that is off by default: the
-repository variable AFTERMATH_RUNNER. Since 2026-12-04 that runner is the
-PRIMARY macOS runner for every same-repository PR (the `batch/` condition is
-gone); forks and non-PR events still never reach it. `.github/workflows/parity.yml`
-("PR runner routing") has the reasons. (The file keeps its old name.)
+repository variable AFTERMATH_RUNNER. On 2026-12-04 that runner became the
+PRIMARY macOS runner: first for every same-repository PR, then (the same day,
+after a scheduled run lost three jobs to GitHub's capacity) for push, schedule
+and workflow_dispatch runs too, the nightly swarm, and develop-compile. A pull
+request from a fork never reaches it. `.github/workflows/parity.yml` ("Runner
+routing") has the reasons. (The file keeps its old name.)
 
 A self-hosted machine keeps its disk between jobs, so which jobs can land on it
 matters more than for a GitHub-hosted runner. This guard holds that:
 
-a. Exactly the five routed macOS jobs carry the routing expression, and the
-   five copies are the same text (`env` is not available in `runs-on`, so the
+a. Exactly the routed jobs (batch_runner_routing.ROUTED: six in parity.yml,
+   `compile` in develop-compile.yml) carry the routing expression, and every
+   copy is the same text (`env` is not available in `runs-on`, so the
    expression cannot be written once).
-b. The expression picks the self-hosted labels only when ALL three conditions
-   hold (switch on, `pull_request`, head repository is this one, so never a
-   fork), and falls back to `macos-15`.
-c. No other job, in any workflow file, mentions a self-hosted runner.
+b. The expression picks the self-hosted labels only when BOTH conditions hold
+   (switch on; not a pull request, or a pull request whose head repository is
+   this one, so never a fork), and falls back to `macos-15`. The conditions are
+   also EVALUATED for each kind of run, not only read.
+c. No other job, in any workflow file, mentions a self-hosted runner, and no
+   other workflow file mentions it at all. commit-gate stays on GitHub's
+   runners (it is given a token for another repository), nightly-aggregate runs
+   on ubuntu-latest like pr-aggregate, parity-metrics.yml stays (it pushes a
+   branch).
+c2. No secret reaches a routed job: the workflow-level `env` of a file with
+   routed jobs holds no `secrets.` value, and no routed job names one.
 d. Each routed job points cargo at the persistent target dir, in a step that
    runs only on the self-hosted runner, straight after checkout (checkout wipes
    the workspace, `target/` included), and uses rust-cache only on GitHub's
@@ -39,13 +49,14 @@ d. Each routed job points cargo at the persistent target dir, in a step that
    `du` and `df`.
 e. The swarm finds the binary it just built: scripts/parity_lib.py reads
    CARGO_TARGET_DIR, and is unchanged when it is unset.
-f. pr-swarm, the one routed job that needs node and Python, gets them the old
-   way on GitHub's runners (setup-node 20, setup-python 3.11, the image's
-   Rust) and from the machine on the self-hosted runner: the setup actions are
-   skipped there, the pinned Rust toolchain is installed there only, Homebrew's
-   node and Python 3.11 go on PATH there only, and a later step fails the job
-   unless python3 is 3.11.x and node is 18 or newer. That last step is RUN
-   here against stub tools, not just read.
+f. The swarm jobs (pr-swarm, nightly-swarm), the routed jobs that need node and
+   Python, get them the old way on GitHub's runners (setup-node 20,
+   setup-python 3.11, the image's Rust) and from the machine on the self-hosted
+   runner: the setup actions are skipped there, the pinned Rust toolchain is
+   installed there only, Homebrew's node and Python 3.11 go on PATH there only,
+   and a later step fails the job unless python3 is 3.11.x and node is 18 or
+   newer. That last step is RUN here against stub tools, not just read, and its
+   copies in the two jobs are the same.
 g. The steps conditioned on the runner's kind are exactly the ones listed in
    EXPECTED_GATES, in every workflow file, and no Homebrew path appears
    anywhere outside a step that runs on the self-hosted runner only: a
@@ -102,30 +113,52 @@ def _jobs(path):
 
 
 def _routed():
-    jobs = _jobs(PARITY)
-    missing = [name for name in routing.ROUTED_JOBS if name not in jobs]
-    assert not missing, f"jobs gone from parity.yml: {missing}"
-    return {name: jobs[name] for name in routing.ROUTED_JOBS}
+    """Every routed job, name -> job, across the routed workflow files (names are unique)."""
+    out = {}
+    for file_name, names in routing.ROUTED.items():
+        path = WORKFLOWS / file_name
+        assert path.is_file(), f"no {path}"
+        jobs = _jobs(path)
+        missing = [name for name in names if name not in jobs]
+        assert not missing, f"jobs gone from {file_name}: {missing}"
+        for name in names:
+            assert name not in out, f"routed job name {name} is used twice"
+            out[name] = jobs[name]
+    return out
 
 
-def test_exactly_the_five_macos_jobs_are_routed_and_the_copies_are_identical():
-    with_expression = {
-        name for name, job in _jobs(PARITY).items() if "${{" in str(job.get("runs-on", ""))
-    }
-    assert with_expression == set(routing.ROUTED_JOBS), (
-        f"jobs with an expression in runs-on: {sorted(with_expression)}; "
-        f"want exactly {sorted(routing.ROUTED_JOBS)}"
-    )
+def _is_routed(path, name):
+    return name in routing.ROUTED.get(path.name, ())
+
+
+def test_exactly_the_routed_jobs_are_routed_and_the_copies_are_identical():
+    for file_name, names in routing.ROUTED.items():
+        with_expression = {
+            name for name, job in _jobs(WORKFLOWS / file_name).items() if "${{" in str(job.get("runs-on", ""))
+        }
+        assert with_expression == set(names), (
+            f"{file_name}: jobs with an expression in runs-on: {sorted(with_expression)}; "
+            f"want exactly {sorted(names)}"
+        )
     copies = {name: job["runs-on"] for name, job in _routed().items()}
     distinct = set(copies.values())
     assert len(distinct) == 1, f"the routing expression differs between jobs: {copies}"
 
 
+def test_the_jobs_left_off_the_self_hosted_runner_stay_where_they_were_meant_to():
+    jobs = _jobs(PARITY)
+    assert jobs["commit-gate"]["runs-on"] == "macos-15", jobs["commit-gate"]["runs-on"]
+    assert jobs["nightly-aggregate"]["runs-on"] == jobs["pr-aggregate"]["runs-on"] == "ubuntu-latest", (
+        jobs["nightly-aggregate"]["runs-on"], jobs["pr-aggregate"]["runs-on"])
+    metrics = _jobs(WORKFLOWS / "parity-metrics.yml")
+    assert {name: job["runs-on"] for name, job in metrics.items()} == {"collect-metrics": "macos-15"}, metrics
+
+
 def test_no_other_workflow_file_has_an_expression_in_runs_on():
-    # baseline-audit, develop-compile, parity-metrics and r1-label name plain
-    # labels. An expression there is a second routing nobody has reviewed.
+    # baseline-audit, parity-metrics and r1-label name plain labels. An
+    # expression there is a second routing nobody has reviewed.
     for path in _workflow_files():
-        if path == PARITY:
+        if path.name in routing.ROUTED:
             continue
         for name, job in _jobs(path).items():
             runs_on = job.get("runs-on", "")
@@ -134,7 +167,7 @@ def test_no_other_workflow_file_has_an_expression_in_runs_on():
             )
 
 
-def test_the_self_hosted_runner_needs_all_three_conditions_and_falls_back_to_macos15():
+def test_the_self_hosted_runner_needs_both_conditions_and_falls_back_to_macos15():
     for name, job in _routed().items():
         parts = routing.assert_guarded_routing(job["runs-on"], name)
         assert sorted(parts["conditions"]) == sorted(routing.CONDITIONS), (name, parts["conditions"])
@@ -146,15 +179,52 @@ def test_the_self_hosted_runner_needs_all_three_conditions_and_falls_back_to_mac
         assert routing.github_hosted_runner(job["runs-on"], name) == "macos-15"
 
 
+def test_the_conditions_send_every_non_fork_run_and_no_fork_run_to_the_self_hosted_runner():
+    repo = "owner/repo"
+    runs = [
+        # (switch, event, head repository, want the self-hosted runner)
+        ("on", "pull_request", repo, True),
+        ("on", "pull_request", "someone/fork", False),
+        ("on", "pull_request", "", False),
+        ("on", "push", None, True),
+        ("on", "schedule", None, True),
+        ("on", "workflow_dispatch", None, True),
+        ("off", "pull_request", repo, False),
+        ("off", "schedule", None, False),
+        (None, "push", None, False),
+        (None, "workflow_dispatch", None, False),
+        ("ON", "schedule", None, False),
+    ]
+    for name, job in _routed().items():
+        for switch, event, head, want in runs:
+            got = routing.routes_to_self_hosted(job["runs-on"], switch=switch, event=event,
+                                                head_repo=head, repository=repo)
+            assert got is want, (
+                f"{name}: switch={switch!r} event={event} head={head!r}: "
+                f"{'self-hosted' if got else 'GitHub-hosted'}, want {'self-hosted' if want else 'GitHub-hosted'}"
+            )
+
+
+def test_no_secret_reaches_a_routed_job():
+    for file_name in routing.ROUTED:
+        document = yaml.safe_load((WORKFLOWS / file_name).read_text(encoding="utf-8"))
+        top = json.dumps(document.get("env") or {})
+        assert "secrets." not in top, (
+            f"{file_name}: the workflow-level env holds a secret, and every job (the routed ones too) gets it: {top}"
+        )
+    for name, job in _routed().items():
+        assert "secrets." not in json.dumps(job), f"{name} names a secret; a routed job may not"
+
+
 def test_no_other_job_in_any_workflow_mentions_a_self_hosted_runner():
     for path in _workflow_files():
         for name, job in _jobs(path).items():
-            if path == PARITY and name in routing.ROUTED_JOBS:
+            if _is_routed(path, name):
                 continue
             text = json.dumps(job)
             for word in routing.SELF_HOSTED_WORDS:
                 assert word not in text, f"{path.name}:{name} mentions `{word}`; only the routed jobs may"
-        if path != PARITY:
+        if path.name not in routing.ROUTED:
             # Comments included: nothing in the other workflow files is about this runner.
             raw = path.read_text(encoding="utf-8")
             for word in routing.SELF_HOSTED_WORDS:
@@ -206,7 +276,7 @@ def test_each_routed_job_sets_the_target_dir_on_the_self_hosted_runner_only():
 def test_only_the_routed_jobs_run_the_target_dir_script():
     for path in _workflow_files():
         for name, job in _jobs(path).items():
-            if path == PARITY and name in routing.ROUTED_JOBS:
+            if _is_routed(path, name):
                 continue
             assert routing.TARGET_DIR_SCRIPT not in json.dumps(job), (
                 f"{path.name}:{name} runs {routing.TARGET_DIR_SCRIPT}; it deletes a directory and belongs "
@@ -514,30 +584,34 @@ _SUITE_GATES = [("target-dir", SH), ("rustup-path", SH), ("Swatinem/rust-cache",
 # Every step, in any workflow file, whose text mentions `runner.environment`:
 # job -> [(step, condition)] in step order. Anything else conditioned on the
 # runner's kind fails, in a routed job or out of one.
+_SWARM_GATES = [
+    ("target-dir", SH),
+    ("actions/setup-node", GH),
+    ("actions/setup-python", GH),
+    ("rustup-path", SH),
+    ("dtolnay/rust-toolchain", SH),
+    (routing.PATH_STEP_NAME, SH),
+    (routing.VERSION_STEP_NAME, SH),
+]
+# (workflow file, job) -> its gated steps.
 EXPECTED_GATES = {
-    "f1-test-compile": _SUITE_GATES,
-    "unit-suites": _SUITE_GATES,
-    "render-suites": _SUITE_GATES,
-    "capture-suites": _SUITE_GATES,
-    "pr-swarm": [
-        ("target-dir", SH),
-        ("actions/setup-node", GH),
-        ("actions/setup-python", GH),
-        ("rustup-path", SH),
-        ("dtolnay/rust-toolchain", SH),
-        (routing.PATH_STEP_NAME, SH),
-        (routing.VERSION_STEP_NAME, SH),
-    ],
+    ("parity.yml", "f1-test-compile"): _SUITE_GATES,
+    ("parity.yml", "unit-suites"): _SUITE_GATES,
+    ("parity.yml", "render-suites"): _SUITE_GATES,
+    ("parity.yml", "capture-suites"): _SUITE_GATES,
+    ("parity.yml", "pr-swarm"): _SWARM_GATES,
+    ("parity.yml", "nightly-swarm"): _SWARM_GATES,
+    ("develop-compile.yml", "compile"): _SUITE_GATES,
 }
 
 
-def _swarm_steps():
-    return _routed()[routing.SWARM_JOB]["steps"]
+def _swarm_steps(job=routing.SWARM_JOB):
+    return _routed()[job]["steps"]
 
 
-def _one_step(steps, kind):
+def _one_step(steps, kind, job=routing.SWARM_JOB):
     found = [(i, step) for i, step in enumerate(steps) if routing.step_kind(step) == kind]
-    assert len(found) == 1, f"{routing.SWARM_JOB}: want one `{kind}` step, found {len(found)}"
+    assert len(found) == 1, f"{job}: want one `{kind}` step, found {len(found)}"
     return found[0]
 
 
@@ -549,7 +623,7 @@ def test_the_steps_conditioned_on_the_runner_kind_are_exactly_the_known_ones():
                 for step in job.get("steps") or []
                 if "runner.environment" in json.dumps(step)
             ]
-            want = EXPECTED_GATES.get(name, []) if path == PARITY else []
+            want = EXPECTED_GATES.get((path.name, name), [])
             assert gated == want, (
                 f"{path.name}:{name}: steps conditioned on the runner's kind are {gated}; want {want}"
             )
@@ -559,62 +633,69 @@ def test_the_steps_conditioned_on_the_runner_kind_are_exactly_the_known_ones():
             )
 
 
-def test_pr_swarm_uses_the_setup_actions_on_github_hosted_runners_only_and_unchanged():
-    steps = _swarm_steps()
-    _, node = _one_step(steps, "actions/setup-node")
-    _, python = _one_step(steps, "actions/setup-python")
-    for step in (node, python):
-        assert str(step.get("if", "")).strip() == GH, (
-            f"pr-swarm: {step['uses']} must run only on GitHub-hosted runners (if: {step.get('if')!r})"
-        )
-    # What a GitHub-hosted run gets is what it got before the routing.
-    assert node == {"uses": "actions/setup-node@v4", "if": GH, "with": {"node-version": "20"}}, node
-    assert python == {"uses": "actions/setup-python@v5", "if": GH, "with": {"python-version": "3.11"}}, python
+def test_the_swarm_jobs_use_the_setup_actions_on_github_hosted_runners_only_and_unchanged():
+    for job in routing.SWARM_JOBS:
+        steps = _swarm_steps(job)
+        _, node = _one_step(steps, "actions/setup-node", job)
+        _, python = _one_step(steps, "actions/setup-python", job)
+        for step in (node, python):
+            assert str(step.get("if", "")).strip() == GH, (
+                f"{job}: {step['uses']} must run only on GitHub-hosted runners (if: {step.get('if')!r})"
+            )
+        # What a GitHub-hosted run gets is what it got before the routing.
+        assert node == {"uses": "actions/setup-node@v4", "if": GH, "with": {"node-version": "20"}}, node
+        assert python == {"uses": "actions/setup-python@v5", "if": GH, "with": {"python-version": "3.11"}}, python
 
 
-def test_only_pr_swarm_installs_its_toolchain_on_the_self_hosted_runner_alone():
+def test_only_the_swarm_jobs_install_their_toolchain_on_the_self_hosted_runner_alone():
     for name, job in _routed().items():
         toolchains = [s for s in job["steps"] if str(s.get("uses", "")).startswith("dtolnay/rust-toolchain@")]
         assert len(toolchains) == 1, f"{name}: want one rust-toolchain step, found {len(toolchains)}"
         step = toolchains[0]
         assert step["uses"] == "dtolnay/rust-toolchain@1.91.0", f"{name}: {step['uses']}"
-        if name == routing.SWARM_JOB:
-            # pr-swarm had no toolchain step: GitHub's image supplies cargo. A
-            # step that also ran there would change the GitHub-hosted job.
+        if name in routing.SWARM_JOBS:
+            # The swarm jobs had no toolchain step: GitHub's image supplies
+            # cargo. A step that also ran there would change the GitHub-hosted job.
             assert str(step.get("if", "")).strip() == SH, (
-                f"pr-swarm: the toolchain step must run only on the self-hosted runner (if: {step.get('if')!r})"
+                f"{name}: the toolchain step must run only on the self-hosted runner (if: {step.get('if')!r})"
             )
         else:
             assert "if" not in step, f"{name}: the toolchain step has always run on every runner (if: {step['if']!r})"
 
 
-def test_pr_swarm_puts_homebrew_on_path_then_checks_versions_before_using_the_tools():
-    steps = _swarm_steps()
-    writers = [i for i, step in enumerate(steps) if "GITHUB_PATH" in json.dumps(step)]
-    at_path, path_step = _one_step(steps, routing.PATH_STEP_NAME)
-    at_rustup, _ = _one_step(steps, "rustup-path")
-    # The rustup-path step writes first, so the Python 3.11 line is still the
-    # last one written and `python3` still resolves there.
-    assert writers == [at_rustup, at_path], (
-        f"pr-swarm: steps writing $GITHUB_PATH are {writers}, want the rustup-path step "
-        f"({at_rustup}) and then the PATH step ({at_path})"
-    )
-    assert str(path_step.get("if", "")).strip() == SH, f"pr-swarm: PATH step is not self-hosted only: {path_step.get('if')!r}"
-    lines = [line.strip() for line in str(path_step.get("run", "")).splitlines() if line.strip()]
-    assert lines == routing.PATH_STEP_RUN_LINES, (
-        f"pr-swarm: the PATH step runs {lines}; want {routing.PATH_STEP_RUN_LINES} "
-        "(in this order: the last line written to $GITHUB_PATH comes first on PATH)"
-    )
-    at_check, check = _one_step(steps, routing.VERSION_STEP_NAME)
-    assert str(check.get("if", "")).strip() == SH, f"pr-swarm: version check is not self-hosted only: {check.get('if')!r}"
-    at_toolchain, _ = _one_step(steps, "dtolnay/rust-toolchain")
-    # A $GITHUB_PATH write reaches later steps only, so the check is its own
-    # step after the PATH step; cargo comes from the toolchain step before it.
-    assert at_toolchain < at_check and at_path < at_check, (at_toolchain, at_path, at_check)
-    users = [i for i, step in enumerate(steps)
-             if i != at_check and any(tool in str(step.get("run", "")) for tool in ("npm ", "cargo ", "python3 "))]
-    assert users, "pr-swarm: no step uses npm, cargo or python3"
-    assert at_check < min(users), f"pr-swarm: step {min(users)} uses the tools before the version check (step {at_check})"
+def test_the_swarm_jobs_put_homebrew_on_path_then_check_versions_before_using_the_tools():
+    checks = {}
+    for job in routing.SWARM_JOBS:
+        steps = _swarm_steps(job)
+        writers = [i for i, step in enumerate(steps) if "GITHUB_PATH" in json.dumps(step)]
+        at_path, path_step = _one_step(steps, routing.PATH_STEP_NAME, job)
+        at_rustup, _ = _one_step(steps, "rustup-path", job)
+        # The rustup-path step writes first, so the Python 3.11 line is still the
+        # last one written and `python3` still resolves there.
+        assert writers == [at_rustup, at_path], (
+            f"{job}: steps writing $GITHUB_PATH are {writers}, want the rustup-path step "
+            f"({at_rustup}) and then the PATH step ({at_path})"
+        )
+        assert str(path_step.get("if", "")).strip() == SH, f"{job}: PATH step is not self-hosted only: {path_step.get('if')!r}"
+        lines = [line.strip() for line in str(path_step.get("run", "")).splitlines() if line.strip()]
+        assert lines == routing.PATH_STEP_RUN_LINES, (
+            f"{job}: the PATH step runs {lines}; want {routing.PATH_STEP_RUN_LINES} "
+            "(in this order: the last line written to $GITHUB_PATH comes first on PATH)"
+        )
+        at_check, check = _one_step(steps, routing.VERSION_STEP_NAME, job)
+        assert str(check.get("if", "")).strip() == SH, f"{job}: version check is not self-hosted only: {check.get('if')!r}"
+        at_toolchain, _ = _one_step(steps, "dtolnay/rust-toolchain", job)
+        # A $GITHUB_PATH write reaches later steps only, so the check is its own
+        # step after the PATH step; cargo comes from the toolchain step before it.
+        assert at_toolchain < at_check and at_path < at_check, (job, at_toolchain, at_path, at_check)
+        users = [i for i, step in enumerate(steps)
+                 if i != at_check and any(tool in str(step.get("run", "")) for tool in ("npm ", "cargo ", "python3 "))]
+        assert users, f"{job}: no step uses npm, cargo or python3"
+        assert at_check < min(users), f"{job}: step {min(users)} uses the tools before the version check (step {at_check})"
+        checks[job] = check
+    first = checks[routing.SWARM_JOB]
+    for job, check in checks.items():
+        assert check == first, f"the version check in {job} differs from the one in {routing.SWARM_JOB}; it is RUN here from pr-swarm only"
 
 
 def _strip_self_hosted_steps(node):
@@ -640,8 +721,8 @@ def test_no_homebrew_path_outside_a_self_hosted_only_step():
             for step in job.get("steps") or []:
                 if routing.HOMEBREW_MARK in json.dumps(step):
                     kind = routing.step_kind(step)
-                    assert path == PARITY and name in routing.ROUTED_JOBS and (
-                        kind == "rustup-path" or (name == routing.SWARM_JOB and kind == routing.PATH_STEP_NAME)
+                    assert _is_routed(path, name) and (
+                        kind == "rustup-path" or (name in routing.SWARM_JOBS and kind == routing.PATH_STEP_NAME)
                     ), f"{path.name}:{name}: step `{kind}` names a Homebrew path"
         rest = json.dumps(_strip_self_hosted_steps(document))
         assert routing.HOMEBREW_MARK not in rest, (
@@ -806,16 +887,18 @@ def test_a_plain_self_hosted_label_or_an_unknown_expression_is_refused():
     # The reader the other guards use: it must not hand back a label for a
     # runs-on it cannot vouch for.
     good = _routed()["unit-suites"]["runs-on"]
-    same_repo = " && github.event.pull_request.head.repo.full_name == github.repository"
+    same_repo = " || github.event.pull_request.head.repo.full_name == github.repository"
     assert same_repo in good
     bad = [
         "self-hosted",
         ["self-hosted", "macOS", "ARM64", "aftermath"],
         "${{ vars.RUNNER }}",
         good.replace(same_repo, ""),
+        good.replace(same_repo, " || true"),
         good.replace("vars.AFTERMATH_RUNNER == 'on' && ", ""),
-        good.replace("github.event_name == 'pull_request'", "github.event_name == 'pull_request' || true"),
-        good.replace("== 'pull_request'", "!= 'push'"),
+        good.replace("vars.AFTERMATH_RUNNER == 'on'", "vars.AFTERMATH_RUNNER == 'on' || true"),
+        good.replace("github.event_name != 'pull_request'", "github.event_name == 'push'"),
+        good.replace("!= 'pull_request'", "!= 'pull_request_target'"),
         good.replace("'macos-15'", "'ubuntu-latest'"),
         good.replace('"aftermath"', '"other"'),
     ]
@@ -868,4 +951,4 @@ if __name__ == "__main__":
                 print(f"FAIL {name}: {exc}")
     if failed:
         sys.exit(1)
-    print("PASS: only a same-repository PR with the switch on reaches the self-hosted runner")
+    print("PASS: only switch-on, non-fork runs reach the self-hosted runner, with no secret")
