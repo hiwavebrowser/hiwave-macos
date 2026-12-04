@@ -333,6 +333,7 @@ mod select_popup_engine_tests;
 mod select_popup_overlay_tests;
 mod restyle_invalidation;
 mod incremental_layout;
+mod forced_reuse;
 #[cfg(test)]
 mod restyle_invalidation_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -665,6 +666,8 @@ mod load_geometry_read_tests;
 mod load_virtual_frame_tests;
 #[cfg(all(test, feature = "headless"))]
 mod forced_layout_cause_tests;
+#[cfg(all(test, feature = "headless"))]
+mod forced_layout_reuse_tests;
 #[cfg(all(test, feature = "headless"))]
 mod flex_item_paint_order_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -12380,6 +12383,30 @@ impl Engine {
             .views
             .get(&id)
             .is_some_and(|view| view.lay.scrolled_in_task.replace(false));
+        // FORCED-LAYOUT-REUSE: only a relayout that a script's own writes asked for may paint the
+        // tree the task's forced layout built. A scroll in the task places sticky boxes again.
+        if let Some(view) = self.views.get(&id) {
+            if view.lay.forced_tree.borrow().is_some() {
+                let script_only = !causes.counts.is_empty()
+                    && causes
+                        .counts
+                        .iter()
+                        .all(|(kind, _)| matches!(kind, "script_mutation" | "timer" | "observer_callback" | "input"));
+                let refused = if pointer_restyle.is_some() {
+                    Some("miss:pointer_restyle")
+                } else if scrolled_in_task {
+                    Some("miss:scrolled")
+                } else if !script_only {
+                    Some("miss:cause")
+                } else {
+                    None
+                };
+                if let Some(why) = refused {
+                    view.lay.forced_tree.borrow_mut().take();
+                    forced_reuse::note(why);
+                }
+            }
+        }
         let mut script_note = "-".to_string();
         // REG-TRANS-FASTPATH: an animation frame whose registered custom property transitions
         // took no paint-only frame names the elements that animate; a relayout the animations
@@ -12517,7 +12544,7 @@ impl Engine {
             .unwrap_or_default();
         info!(
             ?id,
-            "relayout cause={} causes={} mutations={} tree_reused={} took_ms={:.1} {} extract_ms={:.1} layout_skipped={} {} script_restyle={}",
+            "relayout cause={} causes={} mutations={} tree_reused={} took_ms={:.1} {} extract_ms={:.1} layout_skipped={} {} script_restyle={} forced_reuse={}",
             cause,
             causes.counts,
             causes.mutations,
@@ -12527,7 +12554,8 @@ impl Engine {
             extract_ms,
             layout_skipped,
             would,
-            script_note
+            script_note,
+            forced_reuse::take_last()
         );
         if let Some(view) = self.views.get_mut(&id) {
             view.last_dirty = Some(dirty);
@@ -12646,9 +12674,15 @@ impl Engine {
     fn relayout_uncounted(&mut self, id: EngineViewId) -> Result<bool, EngineError> {
         // This build reads the hovered and pressed chains as they are now.
         let mut restyle_only = false;
+        // FORCED-LAYOUT-REUSE: the task's forced layout's tree is this relayout's to take or drop.
+        let mut forced = None;
         if let Some(view) = self.views.get_mut(&id) {
             view.pointer_restyle = false;
             restyle_only = std::mem::take(&mut view.restyle_only);
+            forced = view.lay.forced_tree.borrow_mut().take();
+            if forced.is_some() {
+                forced_reuse::note("miss:short_path");
+            }
         }
         let view = self.views.get(&id).ok_or(EngineError::ViewNotFound(id))?;
 
@@ -12720,19 +12754,69 @@ impl Engine {
                 view.layout = None;
             }
         }
-        // LPF1: this build is the one the view publishes, so it is the one kept for script paint
-        // writes (when they asked for it). The guard clears the flag after the build, also if the
-        // build unwinds.
-        let retaining = self.views.get(&id).map(|view| view.lay.clone());
-        let retain = retaining.as_ref().map(|lay| FlagGuard::set(&lay.retain_script_unlaid_now));
-        let root_box = self.lctx.lay_out_document(
-            self.build_view(id),
-            &document,
-            &external_stylesheets,
-            javascript_enabled,
-            (bounds.width, bounds.height),
-        );
-        drop(retain);
+        // FORCED-LAYOUT-REUSE: the tree the task's last forced layout built, when nothing that
+        // build read has changed since (`forced_reuse`).
+        let reuse = forced.and_then(|forced| {
+            let building = self.build_view(id);
+            let view = self.views.get(&id)?;
+            let outcome = forced_reuse::animations_refuse(&view.lay).unwrap_or_else(|| {
+                let now = forced_reuse::Stamp::take(
+                    &self.lctx,
+                    &view.lay,
+                    &document,
+                    &building,
+                    (bounds.width, bounds.height),
+                );
+                forced.stamp.first_difference(&now)
+            });
+            forced_reuse::note(outcome);
+            (outcome == "hit").then_some(forced.tree)
+        });
+        let root_box: Rc<LayoutBox> = match reuse {
+            Some(tree) if !forced_reuse::verifies() => {
+                if let Some(view) = self.views.get(&id) {
+                    view.lay.forced_reuses.set(view.lay.forced_reuses.get() + 1);
+                    // As the build this stands for would have (`LayoutCtx::with_building`): the
+                    // clock it was built at. Nothing animates, so nothing was captured.
+                    let mut anims = view.lay.animations.borrow_mut();
+                    anims.last_build_clock = Some(anims.clock_ms);
+                }
+                tree
+            }
+            reuse => {
+                // LPF1: this build is the one the view publishes, so it is the one kept for script
+                // paint writes (when they asked for it). The guard clears the flag after the
+                // build, also if the build unwinds.
+                let retaining = self.views.get(&id).map(|view| view.lay.clone());
+                let retain = retaining.as_ref().map(|lay| FlagGuard::set(&lay.retain_script_unlaid_now));
+                let built = self.lctx.lay_out_document(
+                    self.build_view(id),
+                    &document,
+                    &external_stylesheets,
+                    javascript_enabled,
+                    (bounds.width, bounds.height),
+                );
+                drop(retain);
+                // Verify: the tree that would have been painted, against the full build.
+                if let (Some(kept), Some(view)) = (reuse, self.views.get(&id)) {
+                    stamp_element_scrolls(&built, &view.lay.element_scrolls);
+                    built.stamp_sticky((bounds.width as f32, bounds.height as f32));
+                    match first_box_difference(&kept, &built, &mut Vec::new()) {
+                        None => forced_reuse::note("verify:same"),
+                        Some(difference) => {
+                            forced_reuse::note("verify:differs");
+                            forced_reuse::note_difference();
+                            tracing::error!(%difference, "Forced layout reuse: the forced tree differs from a full build");
+                            #[cfg(test)]
+                            if incremental_layout::panic_on_mismatch() {
+                                panic!("forced layout reuse verify: {difference}");
+                            }
+                        }
+                    }
+                }
+                Rc::new(built)
+            }
+        };
 
         // Debug: log the layout box tree AFTER layout
         fn debug_layout_box(box_: &LayoutBox, depth: usize) {
@@ -12801,7 +12885,7 @@ impl Engine {
             .get_mut(&id)
             .ok_or(EngineError::ViewNotFound(id))?;
         view.held_fixed = Some(root_box.held_fixed_paths());
-        view.layout = Some(Rc::new(root_box));
+        view.layout = Some(root_box);
         if let Some(layout) = view.layout.as_ref() {
             incremental_layout::adopt(&view.lay, layout);
         }
@@ -14830,6 +14914,14 @@ impl layout_ctx::LayoutCtx {
             }
             if !again {
                 break;
+            }
+            if pass == 3 {
+                // The last pass found a bar still to show: the marks stored below were not laid
+                // out with (the next layout starts from them).
+                if let Some(lay) = lay.as_ref() {
+                    lay.scrollbars_unsettled.set(lay.scrollbars_unsettled.get() + 1);
+                }
+                debug!("styled scrollbars still appearing after the pass cap");
             }
         }
         // More than one pass: the next layout starts from this one's marks
@@ -28163,7 +28255,13 @@ impl Engine {
         let result = run(bindings);
         let stopped = end_live_turn(&self.config, armed, bindings, "eval");
         drop(turn);
-        self.flush_script_dom_writes(id, None)?;
+        #[cfg(test)]
+        let held = HOLD_SCRIPT_FLUSH.with(std::cell::Cell::get);
+        #[cfg(not(test))]
+        let held = false;
+        if !held {
+            self.flush_script_dom_writes(id, None)?;
+        }
         if let (Some(stopped), Some(view)) = (stopped, self.views.get_mut(&id)) {
             view.script_log.push(stopped);
         }
@@ -28182,6 +28280,28 @@ impl Engine {
     /// event), recorded with the writes as the relayout's cause; `None`
     /// records the writes alone.
     fn flush_script_dom_writes(
+        &mut self,
+        id: EngineViewId,
+        trigger: Option<RelayoutCause>,
+    ) -> Result<bool, EngineError> {
+        let laid = self.flush_script_dom_writes_and_follow(id, trigger);
+        self.drop_forced_tree(id);
+        laid
+    }
+
+    /// FORCED-LAYOUT-REUSE: a forced layout's tree is for its own task's relayout. What that
+    /// relayout did not take goes when the task ends, so nothing that happens between tasks
+    /// (a resize, a load, a pointer move) can meet a tree built before it.
+    fn drop_forced_tree(&self, id: EngineViewId) {
+        if let Some(view) = self.views.get(&id) {
+            if view.lay.forced_tree.borrow_mut().take().is_some() {
+                forced_reuse::note("miss:task_end");
+            }
+        }
+    }
+
+    /// [`Engine::flush_script_dom_writes`] without the end of the task.
+    fn flush_script_dom_writes_and_follow(
         &mut self,
         id: EngineViewId,
         trigger: Option<RelayoutCause>,
@@ -28601,8 +28721,10 @@ impl Engine {
                 lay.want_script_unlaid.set(true);
                 FlagGuard::set(&lay.keep_forced_tree_now)
             });
+            let build_as = building.for_build();
+            let unsettled_before = (lay.container_unsettled.get(), lay.scrollbars_unsettled.get());
             let built = lctx.lay_out_document(
-                building.for_build(),
+                build_as.clone(),
                 &document,
                 &sheets,
                 javascript_enabled,
@@ -28619,6 +28741,20 @@ impl Engine {
             let max_scroll = (0.0, (content_height - bounds.1 as f32).max(0.0));
             let built = Rc::new(built);
             incremental_layout::adopt(&lay, &built);
+            // FORCED-LAYOUT-REUSE: the end-of-task relayout paints this tree when nothing this
+            // build read has changed by then (`forced_reuse`).
+            *lay.forced_tree.borrow_mut() = forced_reuse::keeps_trees().then(|| forced_reuse::ForcedTree {
+                tree: built.clone(),
+                stamp: forced_reuse::Stamp::take(&lctx, &lay, &document, &build_as, bounds).unsettled(
+                    if lay.container_unsettled.get() != unsettled_before.0 {
+                        Some("miss:containers_unsettled")
+                    } else if lay.scrollbars_unsettled.get() != unsettled_before.1 {
+                        Some("miss:scrollbars_unsettled")
+                    } else {
+                        None
+                    },
+                ),
+            });
             let stages = relayout_cause::stage_ms_so_far();
             let cost = ForcedBuildCost {
                 took_ms: started.elapsed().as_secs_f64() * 1000.0,
@@ -28664,6 +28800,13 @@ impl Engine {
     /// held outside the view (the page's own load: `run_page_scripts`). One
     /// layout per call, none when nothing changed.
     fn refresh_layout_for_script(&mut self, id: EngineViewId, bindings: &DomBindings) {
+        self.refresh_layout_for_script_task(id, bindings);
+        // The end of the script's task (FORCED-LAYOUT-REUSE, `Engine::drop_forced_tree`).
+        self.drop_forced_tree(id);
+    }
+
+    /// [`Engine::refresh_layout_for_script`] without the end of the task.
+    fn refresh_layout_for_script_task(&mut self, id: EngineViewId, bindings: &DomBindings) {
         let unlogged = bindings.dirty_unlogged();
         let dirty = bindings.take_dirty();
         let writes = bindings.take_script_mutations();
@@ -51131,6 +51274,19 @@ fn retained_styles_from(value: Option<&str>) -> RetainedStyles {
         Some("boxes-verify") => RetainedStyles::BoxesVerify,
         _ => RetainedStyles::Off,
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: `execute_script` leaves its writes for the test to flush
+    /// (`Engine::flush_script_dom_writes`), so something can happen between a
+    /// task's forced layout and its relayout (FORCED-LAYOUT-REUSE).
+    pub(crate) static HOLD_SCRIPT_FLUSH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether `RUSTKIT_RETAINED_STYLES` is `off` (FORCED-LAYOUT-REUSE keeps no forced tree otherwise).
+pub(crate) fn retained_styles_off() -> bool {
+    retained_styles_mode() == RetainedStyles::Off
 }
 
 fn retained_styles_mode() -> RetainedStyles {
