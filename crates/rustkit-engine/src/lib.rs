@@ -55611,6 +55611,20 @@ mod css_url_base_tests {
         );
     }
 
+    // WEB-1000 12-04: discord, roblox, miui, newrelic crashed the content
+    // thread here ("byte index is not a char boundary"): a `u` followed by
+    // a multi-byte character made the 4-byte `url(` probe slice mid-char.
+    #[test]
+    fn a_u_before_multibyte_text_does_not_panic() {
+        for css in ["a{content:\"x\"}u\u{e9}\u{20ac}", "/*\u{fc}*/ b{font-family:u\u{e9}\u{20ac}x}", "Ub\u{1F600}"] {
+            assert_eq!(abs(css), css, "{css}");
+        }
+        assert_eq!(
+            abs("i{background:url(\u{e9}t\u{e9}.png)} u\u{e9}\u{20ac}"),
+            "i{background:url(\"https://cdn.example/assets/%C3%A9t%C3%A9.png\")} u\u{e9}\u{20ac}"
+        );
+    }
+
     #[test]
     fn absolute_data_fragment_comments_and_strings_are_left_alone() {
         for css in [
