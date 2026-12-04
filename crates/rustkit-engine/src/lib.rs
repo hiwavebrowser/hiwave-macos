@@ -15536,6 +15536,12 @@ impl layout_ctx::LayoutCtx {
                 false,
             );
             self.with_building_lay(|lay| lay.last_build_elements.set(element_ids.get() as u32));
+            // `<head>` generates no box and the walk starts at body, but
+            // script appends elements to it and reads their style (yahoo's
+            // ad-block bait, YAHOO-Y1): style it and what is under it.
+            if let (Some(head), Some(html_style)) = (document.head(), html_style.as_deref()) {
+                self.note_head_styles(&head, &stylesheets, &css_vars, &root_ancestor, html_style);
+            }
             // CSS 2.1 §14.2: the CANVAS background comes from the html
             // element, or from body when html's is transparent. The root box
             // paints it across the whole viewport (see the post-layout
@@ -16237,93 +16243,26 @@ impl layout_ctx::LayoutCtx {
                     note_retained_animating(node.id);
                 }
 
-                // CSS computed-value resolution: font-size absolutizes at
-                // style time — em/% against the PARENT's computed font-size,
-                // rem against the root (16px). Layout falls back to 16px on
-                // any non-Px font-size, so leaving Em here made
-                // h1 { font-size: 2em } render at 16px.
-                let parent_font_px = parent_style
-                    .map(|p| match p.font_size {
-                        rustkit_css::Length::Px(px) => px,
-                        _ => 16.0,
-                    })
-                    .unwrap_or(16.0);
-                style.font_size = match style.font_size {
-                    rustkit_css::Length::Em(em) => rustkit_css::Length::Px(em * parent_font_px),
-                    rustkit_css::Length::Percent(pct) => {
-                        rustkit_css::Length::Px(pct / 100.0 * parent_font_px)
-                    }
-                    rustkit_css::Length::Rem(rem) => rustkit_css::Length::Px(rem * rustkit_css::root_font_px()),
-                    // `font-size: 0` parses to `Zero`, which is not `Px`:
-                    // layout read it as 16px. A line holding only a 10px
-                    // inline-block was 18 tall (Chromium 143: 10) and text
-                    // meant to be hidden was laid out at full size.
-                    rustkit_css::Length::Zero => rustkit_css::Length::Px(0.0),
-                    // Viewport units and math functions (`4.1vw`,
-                    // `calc(2vw + 4px)`, `clamp(2rem, 5vw, 4rem)`) absolutize
-                    // here too, against this view's viewport: left alone they
-                    // hit the same 16px layout fallback. facebook's headline
-                    // is `font-size: 4.1vw`. With no view (ad-hoc builds) the
-                    // viewport is unknown, so they stay as they were.
-                    other @ (rustkit_css::Length::Vw(_)
-                    | rustkit_css::Length::Vh(_)
-                    | rustkit_css::Length::Vmin(_)
-                    | rustkit_css::Length::Vmax(_)
-                    | rustkit_css::Length::Min(_)
-                    | rustkit_css::Length::Max(_)
-                    | rustkit_css::Length::Clamp(_)
-                    | rustkit_css::Length::Calc(_)) => {
-                        let viewport = self.building_viewport();
-                        match viewport {
-                            Some((vw, vh)) => rustkit_css::Length::Px(
-                                other
-                                    .to_px_with_viewport(
-                                        parent_font_px,
-                                        rustkit_css::root_font_px(),
-                                        parent_font_px,
-                                        vw,
-                                        vh,
-                                    )
-                                    .max(0.0),
-                            ),
-                            None => other,
-                        }
-                    }
-                    other => other,
-                };
-                // TX2: the bare generic `monospace` takes the 13px fixed-font
-                // default where a parent with another family had 16px.
-                style.apply_fixed_font_default(parent_style);
+                self.resolve_computed_values(&mut style, parent_style);
 
-                // `line-height` is an inherited property, but rustkit only inherited it into text
-                // nodes (see the NodeType::Text arm), never from one element to a descendant
-                // element. That dropped cross-element inheritance of the computed value: e.g.
-                // `html { line-height: 1.5 }` (as every websuite fixture sets via parity-reset.css)
-                // never reached headings/paragraphs, so they fell back to the `Normal` 1.2
-                // multiplier while Chrome inherits the 1.5 factor. The vertical drift shifted every
-                // block below the first heading.
-                //
-                // The UA defaults in `compute_style_for_element` never set `line_height`, so a value
-                // of `Normal` here reliably means "not specified by UA or author": inherit the
-                // parent's computed value. `Number` inherits as a factor (re-resolved against this
-                // element's own font-size); `Px` inherits as the absolute length — both match CSS
-                // 2.1 §10.8 computed-value inheritance.
-                if let Some(parent) = parent_style {
-                    if matches!(style.line_height, rustkit_css::LineHeight::Normal)
-                        && !matches!(parent.line_height, rustkit_css::LineHeight::Normal)
-                    {
-                        style.line_height = parent.line_height;
-                    }
-                }
-
-                // Check for display: none. The element generates no box
-                // (and nothing under it is styled), but it is styled:
+                // Check for display: none. The element generates no box,
+                // but it and everything under it are styled:
                 // `getComputedStyle` reads `none` with the rest of its
-                // cascaded values, as in Chrome.
+                // cascaded values, and a descendant its own (YAHOO-Y1), as
+                // in Chrome.
                 if style.display == rustkit_css::Display::None {
                     let mut styled = LayoutBox::new(BoxType::Block, style);
                     styled.node_id = Some(node.id.raw());
                     self.note_boxless_style(&styled, parent_style);
+                    self.note_hidden_subtree_styles(
+                        node,
+                        &tag_lower,
+                        attributes,
+                        stylesheets,
+                        css_vars,
+                        ancestors,
+                        &styled.style,
+                    );
                     // The empty box handed back says `none`, so the parent
                     // drops it even where an empty block is kept (a flex or
                     // grid item): CH2.B10, chrome.html's hidden panels were
@@ -18302,6 +18241,90 @@ impl Engine {
 }
 
 impl layout_ctx::LayoutCtx {
+    /// The computed-value step after the cascade, shared by the build and
+    /// `note_hidden_subtree_styles`: font sizes absolutize against the
+    /// parent, the bare `monospace` default, and `line-height` inherits.
+    fn resolve_computed_values(&self, style: &mut ComputedStyle, parent_style: Option<&ComputedStyle>) {
+        // CSS computed-value resolution: font-size absolutizes at
+        // style time — em/% against the PARENT's computed font-size,
+        // rem against the root (16px). Layout falls back to 16px on
+        // any non-Px font-size, so leaving Em here made
+        // h1 { font-size: 2em } render at 16px.
+        let parent_font_px = parent_style
+            .map(|p| match p.font_size {
+                rustkit_css::Length::Px(px) => px,
+                _ => 16.0,
+            })
+            .unwrap_or(16.0);
+        style.font_size = match std::mem::replace(&mut style.font_size, rustkit_css::Length::Zero) {
+            rustkit_css::Length::Em(em) => rustkit_css::Length::Px(em * parent_font_px),
+            rustkit_css::Length::Percent(pct) => {
+                rustkit_css::Length::Px(pct / 100.0 * parent_font_px)
+            }
+            rustkit_css::Length::Rem(rem) => rustkit_css::Length::Px(rem * rustkit_css::root_font_px()),
+            // `font-size: 0` parses to `Zero`, which is not `Px`:
+            // layout read it as 16px. A line holding only a 10px
+            // inline-block was 18 tall (Chromium 143: 10) and text
+            // meant to be hidden was laid out at full size.
+            rustkit_css::Length::Zero => rustkit_css::Length::Px(0.0),
+            // Viewport units and math functions (`4.1vw`,
+            // `calc(2vw + 4px)`, `clamp(2rem, 5vw, 4rem)`) absolutize
+            // here too, against this view's viewport: left alone they
+            // hit the same 16px layout fallback. facebook's headline
+            // is `font-size: 4.1vw`. With no view (ad-hoc builds) the
+            // viewport is unknown, so they stay as they were.
+            other @ (rustkit_css::Length::Vw(_)
+            | rustkit_css::Length::Vh(_)
+            | rustkit_css::Length::Vmin(_)
+            | rustkit_css::Length::Vmax(_)
+            | rustkit_css::Length::Min(_)
+            | rustkit_css::Length::Max(_)
+            | rustkit_css::Length::Clamp(_)
+            | rustkit_css::Length::Calc(_)) => {
+                let viewport = self.building_viewport();
+                match viewport {
+                    Some((vw, vh)) => rustkit_css::Length::Px(
+                        other
+                            .to_px_with_viewport(
+                                parent_font_px,
+                                rustkit_css::root_font_px(),
+                                parent_font_px,
+                                vw,
+                                vh,
+                            )
+                            .max(0.0),
+                    ),
+                    None => other,
+                }
+            }
+            other => other,
+        };
+        // TX2: the bare generic `monospace` takes the 13px fixed-font
+        // default where a parent with another family had 16px.
+        style.apply_fixed_font_default(parent_style);
+
+        // `line-height` is an inherited property, but rustkit only inherited it into text
+        // nodes (see the NodeType::Text arm), never from one element to a descendant
+        // element. That dropped cross-element inheritance of the computed value: e.g.
+        // `html { line-height: 1.5 }` (as every websuite fixture sets via parity-reset.css)
+        // never reached headings/paragraphs, so they fell back to the `Normal` 1.2
+        // multiplier while Chrome inherits the 1.5 factor. The vertical drift shifted every
+        // block below the first heading.
+        //
+        // The UA defaults in `compute_style_for_element` never set `line_height`, so a value
+        // of `Normal` here reliably means "not specified by UA or author": inherit the
+        // parent's computed value. `Number` inherits as a factor (re-resolved against this
+        // element's own font-size); `Px` inherits as the absolute length — both match CSS
+        // 2.1 §10.8 computed-value inheritance.
+        if let Some(parent) = parent_style {
+            if matches!(style.line_height, rustkit_css::LineHeight::Normal)
+                && !matches!(parent.line_height, rustkit_css::LineHeight::Normal)
+            {
+                style.line_height = parent.line_height;
+            }
+        }
+    }
+
     /// Compute a basic style for an element based on its tag and attributes.
     fn compute_style_for_element(
         &self,
@@ -33571,6 +33594,184 @@ impl layout_ctx::LayoutCtx {
                 .borrow_mut()
                 .insert(node, layout_ctx::BoxlessStyle { box_: noted, own_vars });
         });
+    }
+
+    /// `<head>`'s computed style (`display: none` whatever is declared:
+    /// it never generates a box here) and its subtree's, for script
+    /// (YAHOO-Y1). `root_ancestor` is `<html>`'s chain entry.
+    fn note_head_styles(
+        &self,
+        head: &Rc<Node>,
+        stylesheets: &[Stylesheet],
+        css_vars: &HashMap<String, String>,
+        root_ancestor: &[Ancestor],
+        html_style: &ComputedStyle,
+    ) {
+        if self.with_building_lay(|_| ()).is_none() {
+            return;
+        }
+        let NodeType::Element { tag_name, attributes, .. } = &head.node_type else {
+            return;
+        };
+        let _relational = RelationalNodeScope::enter(Some(head.clone()));
+        let siblings = head.parent().map(|p| {
+            p.children().iter().filter(|c| matches!(c.node_type, NodeType::Element { .. })).count()
+        });
+        let sib = SiblingContext {
+            index: 0,
+            count: siblings.unwrap_or(1).max(1),
+            type_index: 0,
+            type_count: 1,
+            has_children: Engine::node_has_children(head),
+        };
+        let mut style = self.compute_style_for_element(
+            tag_name,
+            attributes,
+            stylesheets,
+            css_vars,
+            root_ancestor,
+            &[],
+            sib,
+            Some(html_style),
+        );
+        self.resolve_computed_values(&mut style, Some(html_style));
+        style.display = rustkit_css::Display::None;
+        let mut styled = LayoutBox::new(BoxType::Block, style);
+        styled.node_id = Some(head.id.raw());
+        self.note_boxless_style(&styled, Some(html_style));
+        self.note_hidden_subtree_styles(
+            head,
+            "head",
+            attributes,
+            stylesheets,
+            css_vars,
+            root_ancestor,
+            &styled.style,
+        );
+    }
+
+    /// YAHOO-Y1: style the element children of `node`, an element that
+    /// generates no box (`display: none`, `<head>`), and everything under
+    /// them, for `getComputedStyle` alone. Chrome reads each such element's
+    /// own computed value (an abspos `inline-block` in `<head>` reads
+    /// `block`); with nothing styled they read `none`, and ad-block bait
+    /// checks took that for an ad blocker. Cascade and computed values
+    /// only: no boxes, no transitions, no memo, no restyle bookkeeping.
+    /// `ancestors` are `node`'s, `style` is its computed style. A build
+    /// with no view (nothing can read the notes) walks nothing.
+    #[allow(clippy::too_many_arguments)]
+    fn note_hidden_subtree_styles(
+        &self,
+        node: &Rc<Node>,
+        tag_lower: &str,
+        attributes: &rustkit_dom::AttrMap,
+        stylesheets: &[Stylesheet],
+        css_vars: &HashMap<String, String>,
+        ancestors: &[Ancestor],
+        style: &ComputedStyle,
+    ) {
+        if self.with_building_lay(|_| ()).is_none() {
+            return;
+        }
+        let children: Vec<Rc<Node>> = node
+            .children()
+            .iter()
+            .filter(|c| matches!(c.node_type, NodeType::Element { .. }))
+            .cloned()
+            .collect();
+        if children.is_empty() {
+            return;
+        }
+        let carried = match document_rule_index(stylesheets) {
+            Some(ix) => ix.reads.ancestor_entry_attributes(attributes),
+            None => attributes.clone(),
+        };
+        let mut chain: Vec<Ancestor> = Vec::with_capacity(ancestors.len() + 1);
+        chain.push(Rc::new((
+            tag_lower.to_string(),
+            element_classes(attributes),
+            attributes.get("id").cloned(),
+            Some(Rc::new(carried)),
+        )));
+        chain.extend(ancestors.iter().cloned());
+        let mut type_totals: HashMap<String, usize> = HashMap::new();
+        for c in &children {
+            if let NodeType::Element { tag_name, .. } = &c.node_type {
+                *type_totals.entry(lower_tag(tag_name).into_owned()).or_insert(0) += 1;
+            }
+        }
+        let mut type_seen: HashMap<String, usize> = HashMap::new();
+        let mut preceding: Vec<SiblingKey> = Vec::with_capacity(children.len());
+        for child in &children {
+            let NodeType::Element { tag_name, attributes, .. } = &child.node_type else {
+                continue;
+            };
+            let t = lower_tag(tag_name).into_owned();
+            let live = self.live_attributes(child.id.raw(), &t, attributes);
+            // Metadata elements read `display: none` from the no-style
+            // fallback, as in Chrome; a site's `<head>` holds hundreds, and
+            // styling them would cost every build. They still count as
+            // siblings for `:nth-child()`.
+            if matches!(
+                &*t,
+                "script" | "style" | "meta" | "link" | "title" | "base" | "template" | "noscript"
+            ) {
+                *type_seen.entry(t.clone()).or_insert(0) += 1;
+                let state = ElementState::of(&t, &live);
+                preceding.push((t, element_classes(&live), attributes.get("id").cloned(), state));
+                continue;
+            }
+            let sib = SiblingContext {
+                index: preceding.len(),
+                count: children.len(),
+                type_index: type_seen.get(&t).copied().unwrap_or(0),
+                type_count: type_totals.get(&t).copied().unwrap_or(1),
+                has_children: Engine::node_has_children(child),
+            };
+            let mut child_style = {
+                let _relational = RelationalNodeScope::enter(Some(child.clone()));
+                let _own = shadow_tree::OwnRules::install(child, &t, &live, &chain, sib);
+                self.compute_style_for_element(
+                    tag_name,
+                    &live,
+                    stylesheets,
+                    css_vars,
+                    &chain,
+                    &preceding,
+                    sib,
+                    Some(style),
+                )
+            };
+            self.resolve_computed_values(&mut child_style, Some(style));
+            // The build's blockification (CSS Display 3 §2.7), for the
+            // value script reads; `none` and `contents` stay.
+            let out_of_flow = matches!(
+                child_style.position,
+                rustkit_css::Position::Absolute | rustkit_css::Position::Fixed
+            );
+            if out_of_flow {
+                child_style.float = rustkit_css::Float::None;
+            }
+            let is_item = style.display.is_flex() || style.display.is_grid();
+            if is_item || out_of_flow || child_style.float != rustkit_css::Float::None {
+                child_style.display = child_style.display.blockified();
+            }
+            let mut noted = LayoutBox::new(BoxType::Block, child_style);
+            noted.node_id = Some(child.id.raw());
+            self.note_boxless_style(&noted, Some(style));
+            self.note_hidden_subtree_styles(
+                child,
+                &t,
+                &live,
+                stylesheets,
+                css_vars,
+                &chain,
+                &noted.style,
+            );
+            *type_seen.entry(t.clone()).or_insert(0) += 1;
+            let state = ElementState::of(&t, &live);
+            preceding.push((t, element_classes(&live), attributes.get("id").cloned(), state));
+        }
     }
 
     /// Remember the cascaded `::before`/`::after` style of `node` for

@@ -1717,16 +1717,23 @@ fn under_hidden(host: &DomHost, container: &Rc<Node>, dirty: &crate::DirtyMark) 
         return false;
     }
     // A box of its own: shown.
-    if host.computed_of(container.id.raw()).is_some_and(|l| !display_none(&l)) {
+    if host.geometry.contains_key(&container.id.raw()) {
         return false;
     }
+    // Up to the first ancestor with a box (shown) or computed `display:
+    // none` (hidden). A box-less ancestor in between is styled but not
+    // decisive: `display: contents`, a dropped empty box, or (YAHOO-Y1)
+    // an element under the hidden one, which now publishes its own style.
     let mut up = container.parent();
     while let Some(n) = up {
         if !plain(&n) {
             return false;
         }
-        if let Some(lines) = host.computed_of(n.id.raw()) {
-            return display_none(&lines);
+        if host.geometry.contains_key(&n.id.raw()) {
+            return false;
+        }
+        if host.computed_of(n.id.raw()).is_some_and(|l| display_none(&l)) {
+            return true;
         }
         up = n.parent();
     }
