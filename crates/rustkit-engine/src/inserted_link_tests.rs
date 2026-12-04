@@ -303,7 +303,7 @@ fn a_stylesheet_link_a_script_inserts_fires_load() {
 #[test]
 fn a_stylesheet_link_whose_fetch_fails_fires_error() {
     let (mut engine, view, _server, rt) = served_page(BARE);
-    engine.execute_script(view, &format!("window.__ev = []; {}", noted("missing", "/nope.css"))).expect("insert");
+    engine.execute_script(view, &format!("window.__ev = []; {}", noted("missing", "/missing.css"))).expect("insert");
     assert_eq!(pump_until_events(&rt, &mut engine, view, 1), "missing:error");
 }
 
@@ -328,4 +328,54 @@ fn webpacks_lazy_css_link_settles_its_chunk() {
         )
         .expect("insert");
     assert_eq!(pump_until_events(&rt, &mut engine, view, 1), "webpack:load");
+}
+
+/// React 19 and Next.js load a route's CSS with `<link rel=preload
+/// as=style>` first and wait for its `load` (yahoo.com: five per article
+/// route). Chrome 148: `preload:load`, and the sheet the stylesheet link
+/// then names is the preload's (one request).
+#[test]
+fn a_style_preload_a_script_inserts_fires_load_and_feeds_its_stylesheet() {
+    let (mut engine, view, server, rt) = served_page(BARE);
+    engine
+        .execute_script(
+            view,
+            "window.__ev = []; var p = document.createElement('link'); p.rel = 'preload'; p.as = 'style'; \
+             p.setAttribute('as', 'style'); p.href = '/s.css'; \
+             p.onload = function () { __ev.push('preload:load'); var l = document.createElement('link'); \
+             l.rel = 'stylesheet'; l.href = '/s.css'; l.onload = function () { __ev.push('sheet:load'); }; \
+             document.head.appendChild(l); }; p.onerror = function () { __ev.push('preload:error'); }; \
+             document.head.appendChild(p);",
+        )
+        .expect("insert");
+    assert_eq!(pump_until_events(&rt, &mut engine, view, 2), "preload:load sheet:load");
+    assert_eq!(pump_until_width(&rt, &mut engine, view, "t", "77"), "77", "the stylesheet applies");
+    assert_eq!(server.served("/s.css").len(), 1, "the preload's fetch is the stylesheet's");
+}
+
+#[test]
+fn a_style_preload_whose_fetch_fails_fires_error() {
+    let (mut engine, view, _server, rt) = served_page(BARE);
+    engine
+        .execute_script(
+            view,
+            "window.__ev = []; var p = document.createElement('link'); p.setAttribute('rel', 'preload'); \
+             p.setAttribute('as', 'style'); p.setAttribute('href', '/missing.css'); \
+             p.onload = function () { __ev.push('preload:load'); }; p.onerror = function () { __ev.push('preload:error'); }; \
+             document.head.appendChild(p);",
+        )
+        .expect("insert");
+    assert_eq!(pump_until_events(&rt, &mut engine, view, 1), "preload:error");
+}
+
+/// The markup's own stylesheet link with an `onload` (loadCSS's
+/// `media=print onload="this.media='all'"`). Chrome 148: `markup:load`.
+#[test]
+fn a_stylesheet_link_in_the_markup_fires_load() {
+    let (mut engine, view, _server, rt) = served_page(
+        "<!doctype html><html><head><script>window.__ev = [];</script>\
+         <link rel=stylesheet href=/s.css onload=\"__ev.push('markup:load')\"></head><body style=margin:0>\
+         <div id=t style=height:10px></div></body></html>",
+    );
+    assert_eq!(pump_until_events(&rt, &mut engine, view, 1), "markup:load");
 }
