@@ -1,0 +1,43 @@
+<!doctype html><html><head><meta charset="utf-8"><title>load-pass probe</title></head><body>
+<p id="s">probe</p>
+<script>
+// TOPLEVEL-CLOCK-REAL, part 2: what page code started from `load` sees, against real time (Date.now,
+// checked by the server's arrival stamps). Run one after another from `load`:
+//  deadline  function t(){ if (performance.now() < end) setTimeout(t, 16) } with end = +1000 ms
+//  raf       60 rAF frames: dt from the callbacks' timestamps, and Date's dt
+//  backoff   setTimeout(500): how far performance.now() and Date moved when it fired
+var label = (location.search.match(/label=([a-z0-9-]+)/) || [0, 'top'])[1];
+var P = performance, D = Date.now, out = {label: label, d_load: 0};
+function deadline(done) {
+  var p0 = P.now(), d0 = D(), end = p0 + 1000, n = 0;
+  function t() { n++; if (P.now() < end) setTimeout(t, 16); else { out.deadline = {iterations: n, perf_ms: +(P.now() - p0).toFixed(1), real_ms: D() - d0}; done(); } }
+  setTimeout(t, 16);
+}
+function raf(done) {
+  var last = -1, lastD = 0, dts = [], dds = [], k = 0, d0 = D();
+  function f(ts) {
+    var d = D();
+    if (last >= 0) { dts.push(+(ts - last).toFixed(2)); dds.push(d - lastD); }
+    last = ts; lastD = d;
+    if (++k < 61) requestAnimationFrame(f);
+    else {
+      var sum = function (a) { return a.reduce(function (x, y) { return x + y; }, 0); };
+      out.raf = {frames: dts.length, ts_ms: +sum(dts).toFixed(1), real_ms: D() - d0, dt_min: Math.min.apply(0, dts), dt_max: Math.max.apply(0, dts), real_dt_min: Math.min.apply(0, dds), real_dt_max: Math.max.apply(0, dds)};
+      done();
+    }
+  }
+  requestAnimationFrame(f);
+}
+function backoff(done) {
+  var p0 = P.now(), d0 = D();
+  setTimeout(function () { out.backoff = {perf_ms: +(P.now() - p0).toFixed(1), real_ms: D() - d0}; done(); }, 500);
+}
+function send() {
+  out.p_end = +P.now().toFixed(1); out.d_end = D() - out.d0;
+  fetch('/stamp', {method: 'POST', body: JSON.stringify(out)}).then(function () { document.getElementById('s').textContent = 'done'; });
+}
+addEventListener('load', function () {
+  out.d0 = D(); out.p_load = +P.now().toFixed(1);
+  deadline(function () { raf(function () { backoff(send); }); });
+});
+</script></body></html>

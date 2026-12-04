@@ -1,0 +1,15 @@
+<!doctype html><html><head><meta charset="utf-8"><title>post-load chunked render</title>
+<style>body{margin:0;font:14px sans-serif} .row{height:20px;border-bottom:1px solid #eee}</style></head><body>
+<div id="list"></div>
+<script>
+// A page that renders a list in chunks after `load`: 200 rows, 10 per setTimeout(16), about 320 ms of
+// timers, each chunk laid out (TOPLEVEL-CLOCK-REAL, item 3: time to PageLoaded).
+addEventListener('load', function () {
+  var list = document.getElementById('list'), n = 0;
+  function chunk() {
+    for (var k = 0; k < 10; k++, n++) { var d = document.createElement('div'); d.className = 'row'; d.textContent = 'row ' + n; list.appendChild(d); }
+    if (n < 200) setTimeout(chunk, 16);
+  }
+  setTimeout(chunk, 16);
+});
+</script></body></html>
