@@ -1759,6 +1759,159 @@ fn compose_words(
     Some((run, alike))
 }
 
+/// Bytes the process's pass memos (the wrap memo here and the line-run memo, PASS-MEMO) may hold
+/// together, as they count them: every thread, every view, both passes. The process's footprint
+/// grows 1.5-2x the counted bytes (allocator overhead, the box tree's clones), so 256 MB counted
+/// is about 450 MB of real memory. Census2x's text page counts 6.1 MB at 87k characters (a
+/// bing.com-sized page) and 150 MB at 2.6M (+220-300 MB footprint), both within it. Past it whole
+/// views are dropped, the oldest pass first (`pass_memo::Budget`).
+pub(crate) const TEXT_PASS_MEMO_BUDGET_BYTES: usize = 256 << 20;
+
+/// The budget every pass memo of the process shares.
+pub(crate) static TEXT_PASS_MEMO_BUDGET: crate::pass_memo::Budget =
+    crate::pass_memo::Budget::new(TEXT_PASS_MEMO_BUDGET_BYTES);
+
+/// Room for `bytes` more in the pass memos, never dropping the views this thread's current
+/// layout and paint passes belong to. Whether it fits.
+pub(crate) fn pass_memo_room(bytes: usize) -> bool {
+    // A memo with no begin on this thread files under owner 0, which is not protected (and, never
+    // begun, is the first dropped): shaping outside any pass cannot hold the budget.
+    let protect: Vec<(u64, u64)> = [
+        PASS_WRAP_MEMO.with(|m| m.borrow().current_view()),
+        crate::LINE_RUN_MEMO.with(|m| m.borrow().current_view()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    TEXT_PASS_MEMO_BUDGET.make_room(bytes, &protect)
+}
+
+/// The process's pass memos: bytes held, and views dropped whole to stay in the budget.
+pub fn pass_memo_budget() -> (usize, u64) {
+    (TEXT_PASS_MEMO_BUDGET.bytes(), TEXT_PASS_MEMO_BUDGET.evictions())
+}
+
+/// A wrap's whole input: `wrap_text_lines`' arguments, the shaper's letter/word-spacing and the
+/// web-font generation.
+pub(crate) struct PassWrapKey {
+    text: String,
+    primary: String,
+    fallbacks: Vec<String>,
+    weight: u16,
+    style: FontStyle,
+    stretch: FontStretch,
+    size: u32,
+    first_line_max_width: u32,
+    max_width: u32,
+    word_break: CssWordBreak,
+    overflow_wrap: CssOverflowWrap,
+    starts_mid_line: bool,
+    white_space: WhiteSpace,
+    letter_spacing: u32,
+    word_spacing: u32,
+    generation: u64,
+}
+
+thread_local! {
+    pub(crate) static PASS_WRAP_MEMO: std::cell::RefCell<crate::pass_memo::PassMemo<PassWrapKey, Vec<WrappedLine>>> =
+        std::cell::RefCell::new(crate::pass_memo::PassMemo::new(&TEXT_PASS_MEMO_BUDGET));
+}
+
+/// `RUSTKIT_TEXT_PASS_MEMO`: `off` (or `0`) turns the pass wrap and line-run memos off (A/B);
+/// `verify` recomputes every hit uncached and panics, naming the field, when the two differ (a
+/// key that misses an input); anything else is on (the default). Read once.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum PassMemoMode {
+    Off,
+    On,
+    Verify,
+}
+
+pub(crate) fn pass_memo_mode() -> PassMemoMode {
+    #[cfg(test)]
+    {
+        if PASS_MEMO_OFF.with(|off| off.get()) || WRAP_WINDOW_OFF.with(|off| off.get()) {
+            return PassMemoMode::Off;
+        }
+        if PASS_MEMO_VERIFY.with(|v| v.get()) {
+            return PassMemoMode::Verify;
+        }
+    }
+    static MODE: std::sync::OnceLock<PassMemoMode> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| match std::env::var("RUSTKIT_TEXT_PASS_MEMO").as_deref() {
+        Ok("off") | Ok("0") => PassMemoMode::Off,
+        Ok("verify") => PassMemoMode::Verify,
+        _ => PassMemoMode::On,
+    })
+}
+
+pub(crate) fn pass_memo_on() -> bool {
+    pass_memo_mode() != PassMemoMode::Off
+}
+
+/// Verify mode: the memo's answer and the uncached one must be the same; the panic names the first
+/// field (of their `{:#?}` forms) that differs.
+pub(crate) fn verify_pass_memo_hit<T: std::fmt::Debug>(what: &str, input: &str, memo: &T, fresh: &T) {
+    let (a, b) = (format!("{memo:#?}"), format!("{fresh:#?}"));
+    if a == b {
+        return;
+    }
+    let at = a
+        .lines()
+        .zip(b.lines())
+        .enumerate()
+        .find(|(_, (x, y))| x != y)
+        .map(|(i, (x, y))| format!("line {i}: memo `{}`, uncached `{}`", x.trim(), y.trim()))
+        .unwrap_or_else(|| "one form is longer".to_string());
+    panic!(
+        "PASS-MEMO verify: the {what} memo's answer for {input:?} differs from the uncached one at {at}"
+    );
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test-only: no pass wrap or line-run memo (the equivalence tests' reference).
+    pub(crate) static PASS_MEMO_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Test-only: verify mode on this thread.
+    pub(crate) static PASS_MEMO_VERIFY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The view whose layout pass starts now (PASS-MEMO): wraps it does not repeat from its last
+/// pass are dropped after this one. The engine calls it once per document layout.
+pub fn begin_layout_pass(owner: u64) {
+    PASS_WRAP_MEMO.with(|m| m.borrow_mut().begin(owner));
+}
+
+/// This thread's pass wrap memo hits and misses so far (PASS-MEMO): a relayout that touched one
+/// paragraph of many misses once.
+pub fn wrap_memo_counts() -> (u64, u64) {
+    PASS_WRAP_MEMO.with(|m| m.borrow().counts())
+}
+
+#[cfg(test)]
+pub(crate) fn wrap_memo_bytes() -> usize {
+    PASS_WRAP_MEMO.with(|m| m.borrow().bytes())
+}
+
+#[cfg(test)]
+pub(crate) fn clear_pass_memos() {
+    PASS_WRAP_MEMO.with(|m| m.borrow_mut().clear());
+    crate::LINE_RUN_MEMO.with(|m| m.borrow_mut().clear());
+}
+
+fn wrapped_lines_bytes(text: &str, lines: &[WrappedLine]) -> usize {
+    use std::mem::size_of;
+    let mut n = size_of::<PassWrapKey>() + text.len() + 64;
+    for l in lines {
+        n += size_of::<WrappedLine>();
+        for r in &l.runs {
+            n += size_of::<ShapedRun>() + r.text.capacity() + r.font_family.capacity()
+                + r.glyphs.capacity() * size_of::<PositionedGlyph>();
+        }
+    }
+    n
+}
+
 /// Text shaper for complex text layout.
 pub struct TextShaper {
     #[allow(dead_code)]
@@ -3639,8 +3792,117 @@ impl TextShaper {
         )
     }
 
+    /// `wrap_text_lines_uncached`, kept between layout passes (PASS-MEMO, TEXT-RELAYOUT): the
+    /// wrap is a function of these arguments, the shaper's letter/word-spacing and the web-font
+    /// generation, so text a relayout did not change is not shaped again. The key is compared in
+    /// full; a failed wrap is not kept.
     #[allow(clippy::too_many_arguments)]
-    fn wrap_text_lines(
+    pub(crate) fn wrap_text_lines(
+        &self,
+        text: &str,
+        font_chain: &FontFamilyChain,
+        weight: FontWeight,
+        style: FontStyle,
+        stretch: FontStretch,
+        size: f32,
+        first_line_max_width: f32,
+        max_width: f32,
+        word_break: CssWordBreak,
+        overflow_wrap: CssOverflowWrap,
+        starts_mid_line: bool,
+        white_space: WhiteSpace,
+    ) -> Result<Vec<WrappedLine>, TextError> {
+        if text.is_empty() || !pass_memo_on() {
+            return self.wrap_text_lines_uncached(text, font_chain, weight, style, stretch, size,
+                first_line_max_width, max_width, word_break, overflow_wrap, starts_mid_line, white_space);
+        }
+        use std::hash::{Hash, Hasher};
+        let generation = rustkit_text::webfonts::generation();
+        let (letter_spacing, word_spacing) = (self.spacing.0.to_bits(), self.spacing.1.to_bits());
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        text.hash(&mut h);
+        font_chain.primary.hash(&mut h);
+        font_chain.fallbacks.hash(&mut h);
+        weight.0.hash(&mut h);
+        std::mem::discriminant(&style).hash(&mut h);
+        std::mem::discriminant(&stretch).hash(&mut h);
+        size.to_bits().hash(&mut h);
+        first_line_max_width.to_bits().hash(&mut h);
+        max_width.to_bits().hash(&mut h);
+        std::mem::discriminant(&word_break).hash(&mut h);
+        std::mem::discriminant(&overflow_wrap).hash(&mut h);
+        starts_mid_line.hash(&mut h);
+        std::mem::discriminant(&white_space).hash(&mut h);
+        letter_spacing.hash(&mut h);
+        word_spacing.hash(&mut h);
+        generation.hash(&mut h);
+        let hash = h.finish();
+        let matches = |k: &PassWrapKey| {
+            k.text == text
+                && k.primary == font_chain.primary
+                && k.fallbacks == font_chain.fallbacks
+                && k.weight == weight.0
+                && k.style == style
+                && k.stretch == stretch
+                && k.size == size.to_bits()
+                && k.first_line_max_width == first_line_max_width.to_bits()
+                && k.max_width == max_width.to_bits()
+                && k.word_break == word_break
+                && k.overflow_wrap == overflow_wrap
+                && k.starts_mid_line == starts_mid_line
+                && k.white_space == white_space
+                && k.letter_spacing == letter_spacing
+                && k.word_spacing == word_spacing
+                && k.generation == generation
+        };
+        if let Some(lines) = PASS_WRAP_MEMO.with(|m| m.borrow_mut().get(hash, matches)) {
+            if pass_memo_mode() == PassMemoMode::Verify {
+                match self.wrap_text_lines_uncached(text, font_chain, weight, style, stretch,
+                    size, first_line_max_width, max_width, word_break, overflow_wrap,
+                    starts_mid_line, white_space)
+                {
+                    Ok(fresh) => verify_pass_memo_hit("wrap", text, &lines, &fresh),
+                    // A mismatch like any other: the memo answered where the wrap fails.
+                    Err(e) => panic!(
+                        "PASS-MEMO verify: the wrap memo answered {text:?} but the uncached wrap \
+                         failed: {e}"
+                    ),
+                }
+            }
+            return Ok(lines);
+        }
+        let lines = self.wrap_text_lines_uncached(text, font_chain, weight, style, stretch, size,
+            first_line_max_width, max_width, word_break, overflow_wrap, starts_mid_line, white_space)?;
+        // A wrap whose fonts changed under it is not kept under the generation it started with.
+        if rustkit_text::webfonts::generation() == generation {
+            let bytes = wrapped_lines_bytes(text, &lines);
+            let key = PassWrapKey {
+                text: text.to_owned(),
+                primary: font_chain.primary.clone(),
+                fallbacks: font_chain.fallbacks.clone(),
+                weight: weight.0,
+                style,
+                stretch,
+                size: size.to_bits(),
+                first_line_max_width: first_line_max_width.to_bits(),
+                max_width: max_width.to_bits(),
+                word_break,
+                overflow_wrap,
+                starts_mid_line,
+                white_space,
+                letter_spacing,
+                word_spacing,
+                generation,
+            };
+            if pass_memo_room(bytes) {
+                PASS_WRAP_MEMO.with(|m| m.borrow_mut().insert(hash, key, lines.clone(), bytes));
+            }
+        }
+        Ok(lines)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn wrap_text_lines_uncached(
         &self,
         text: &str,
         font_chain: &FontFamilyChain,

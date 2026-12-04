@@ -18,11 +18,13 @@ import sptable  # noqa: E402
 N = [0]
 
 
-def rec(d, label, score, subs, status="ok", load=1.0, name=None):
+def rec(d, label, score, subs, status="ok", load=1.0, name=None, horizon=None):
     N[0] += 1
     r = {"schema": 1, "suite": "speedometer", "engine": "hiwave-headless", "label": label, "partial": False,
          "live_turn_budget_ms": None, "load_avg_before": [load, load, load], "status": status, "score": score,
          "sub_scores": subs, "binary_sha1": "0" * 40, "suite_sha": "1" * 40, "wall_s": 400}
+    if horizon is not None:
+        r["timer_horizon_ms"] = horizon
     (Path(d) / ("speedometer_hiwave-headless_%s_2026120%dT000000.json" % (name or label, N[0]))).write_text(json.dumps(r))
 
 
@@ -84,6 +86,27 @@ class Table(unittest.TestCase):
             rec(d, "base", 0.75, {"Vue": 1})
             with self.assertRaises(SystemExit):
                 sptable.table(Path(d), "base", "head")
+
+
+class Clock(unittest.TestCase):
+    # TOPLEVEL-CLOCK-REAL: a headless record without timer_horizon_ms is from before the fix (report.py's
+    # _pre_fix). An arm mixing the two is refused; an arm all before the fix is named so in the table.
+    def test_an_arm_from_both_sides_of_the_clock_fix_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            rec(d, "base", 0.75, {"Vue": 100}, horizon=0)
+            rec(d, "head", 0.76, {"Vue": 110}, horizon=0)
+            rec(d, "head", 0.70, {"Vue": 150})
+            with self.assertRaises(SystemExit) as e:
+                sptable.table(Path(d), "base", "head")
+            self.assertIn("TOPLEVEL-CLOCK-REAL", str(e.exception))
+
+    def test_a_pre_fix_arm_is_named_and_a_real_clock_one_is_not(self):
+        with tempfile.TemporaryDirectory() as d:
+            rec(d, "base", 0.75, {"Vue": 100})
+            rec(d, "head", 0.76, {"Vue": 110}, horizon=0)
+            t = sptable.table(Path(d), "base", "head")
+            self.assertIn("- **base (pre-fix clock)**", t)
+            self.assertIn("- **head**", t)
 
 
 if __name__ == "__main__":

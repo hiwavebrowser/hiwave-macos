@@ -147,7 +147,8 @@ def cmd_run(args, store):
         ctx.note("known failures -> %s" % p)
     (ctx.dir / "summary.json").write_text(json.dumps({"batch": b.number, "tier": b.tier, "candidate": data["candidate"], "tree": data["tree"],
                                                       "stages": st["done"]}, indent=1))
-    ctx.log("GATE DONE batch %d candidate %s tree %s" % (b.number, data["candidate"][:8], data["tree"][:8]))
+    ctx.log("GATE DONE batch %d candidate %s tree %s%s" % (b.number, data["candidate"][:8], data["tree"][:8],
+                                                         stages.accepted_summary(b, ctx.dir)))
     return 0
 
 
