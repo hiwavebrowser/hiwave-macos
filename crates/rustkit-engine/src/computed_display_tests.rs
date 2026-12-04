@@ -293,3 +293,48 @@ fn custom_properties_read_the_cascaded_value() {
         ],
     );
 }
+
+/// #1670 cost: a build styles nothing under a `display: none` element until
+/// script reads one of its elements. Eagerly styled, every build of yahoo
+/// cost a third more (develop 63 ms, eager 83.5 ms). Same page with and
+/// without a 300-element hidden subtree: the loads run the same cascades
+/// but for the subtree's root. Run by the headless engine suite (CI and gate
+/// stage 1).
+#[test]
+fn a_hidden_subtree_no_script_reads_costs_no_cascades() {
+    let cascades_for = |hidden: &str| {
+        let page = format!(
+            "<!doctype html><style>#h {{ display: none }} .c {{ color: rgb(1, 2, 3) }}</style><body><p>x</p>{hidden}</body>"
+        );
+        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        let id = engine
+            .create_headless_view(Bounds::new(0, 0, 1280, 800))
+            .expect("headless view");
+        let before = cascades_for_test();
+        engine.load_html(id, &page).expect("load_html");
+        cascades_for_test() - before
+    };
+    let items = "<span class=c>i</span>".repeat(300);
+    let with = cascades_for(&format!("<div id=h>{items}</div>"));
+    let without = cascades_for("<div id=h></div>");
+    assert!(
+        with < without + 30,
+        "a hidden subtree nobody reads was styled: {with} cascades with it, {without} without"
+    );
+}
+
+/// #1670 R1 (stale styles): a write above a hidden element changes what it
+/// reads, on the next read. Chrome for Testing 148.0.7778.216 on this page:
+/// `#deep` rgb(1, 2, 3), then rgb(7, 8, 9) after the inline color write on
+/// `#hidden`; after `#hflex` is set to `display: none`, it reads `none` and
+/// `#deep`, no longer a flex item, `inline`. Run by the headless engine suite.
+#[test]
+fn a_hidden_elements_style_follows_a_write_above_it() {
+    let (mut e, id) = loaded_hidden();
+    assert_reads(&mut e, id, &[("deep", "color", "rgb(1, 2, 3)"), ("hib", "display", "inline-block")]);
+    eval(&mut e, id, "document.getElementById('hidden').style.color = 'rgb(7, 8, 9)'");
+    assert_reads(&mut e, id, &[("deep", "color", "rgb(7, 8, 9)"), ("inhidden", "color", "rgb(7, 8, 9)")]);
+    // `#deep` was a flex item (blockified); under a `display: none` parent it is a span again.
+    eval(&mut e, id, "document.getElementById('hflex').style.display = 'none'");
+    assert_reads(&mut e, id, &[("hflex", "display", "none"), ("deep", "display", "inline")]);
+}

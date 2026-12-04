@@ -654,6 +654,17 @@ pub(crate) struct ViewLayout {
     /// build replaces the map; a restyle keeps the entries it does not
     /// walk.
     pub(crate) boxless_styles: RefCell<HashMap<usize, BoxlessStyle>>,
+    /// YAHOO-Y1: script read the computed style of an element under a
+    /// box-less ancestor (`display: none`, `<head>`) that no build styled.
+    /// The build it forces styles the hidden subtrees. Shared with the
+    /// bindings, which set it (`DomBindings::set_hidden_styles_wanted`).
+    pub(crate) hidden_styles_wanted: std::rc::Rc<std::cell::Cell<bool>>,
+    /// Reads answered from a hidden subtree's style since the last build:
+    /// the page reads them, so the next build styles them again.
+    pub(crate) hidden_style_reads: std::cell::Cell<u32>,
+    /// Whether the build running now styles hidden subtrees: set at its
+    /// start from the two above, which it consumes.
+    pub(crate) hidden_walk: std::cell::Cell<bool>,
     /// The cascaded `::before`/`::after` styles of this view's elements, by
     /// raw NodeId and pseudo name, for `getComputedStyle(el, pseudo)`. Kept
     /// like `boxless_styles`.
@@ -949,6 +960,9 @@ pub(crate) struct BoxlessStyle {
     /// Whether the element's custom-property set is its own rather than
     /// its parent's (`Arc`), so the read publishes the set with it.
     pub(crate) own_vars: bool,
+    /// Styled by `note_hidden_subtree_styles` (under a box-less ancestor):
+    /// a read of it counts toward `ViewLayout::hidden_style_reads`.
+    pub(crate) hidden: bool,
 }
 
 #[cfg(test)]

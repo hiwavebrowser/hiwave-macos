@@ -348,6 +348,16 @@ pub(crate) struct DomHost {
     /// uses `:has()` (the engine's rule index), so an inline style write can change which rules
     /// match. `None` until the engine installs it: assumed yes (TREE-REUSE step (2)).
     pub(crate) style_attr_rules: Option<Rc<dyn Fn() -> bool>>,
+    /// YAHOO-Y1: the engine's "style hidden subtrees in the next build"
+    /// flag (`DomBindings::set_hidden_styles_wanted`). A computed read of
+    /// an element under `display: none` or in `<head>` that no build
+    /// styled sets it and forces that build.
+    pub(crate) hidden_wanted: Option<Rc<std::cell::Cell<bool>>>,
+    /// A read already forced a build for hidden styles since this layout
+    /// was published: the next miss answers from the fallback, so a
+    /// page that reads an element no build styles cannot force a build
+    /// per read.
+    pub(crate) hidden_retried: bool,
     /// NATIVE-SETPROPERTY: each element's inline declarations as last parsed, with the attribute text
     /// they were parsed from (`style_decls`). A pure function of the text, so an entry is right for any
     /// element whose attribute holds that text; at most `STYLE_DECLS_KEPT` are kept.
@@ -607,6 +617,13 @@ impl DomHost {
             true => dirty.cause().unwrap_or("other"),
             false => dirty.cause().unwrap_or("animation"),
         };
+        Self::force_layout(host, dirty, read, cause);
+    }
+
+    /// Lay the page out again now, through the engine's forced layout,
+    /// whatever was written: `force_layout_if_written` once it decided to,
+    /// and a computed read that wants hidden subtrees styled (YAHOO-Y1).
+    pub(crate) fn force_layout(host: &SharedDomHost, dirty: &crate::DirtyMark, read: &'static str, cause: &'static str) {
         let forced = {
             let mut h = host.borrow_mut();
             let spent = h.forced_in_task >= FORCED_LAYOUTS_PER_TASK;
@@ -629,7 +646,8 @@ impl DomHost {
             ControlWrites {
                 values: std::mem::take(&mut h.value_writes),
                 checked: std::mem::take(&mut h.checked_writes),
-                layer_only: dirty.only_layer_written_since_layout(),
+                // A read for hidden styles wants a build, not a frame over the published boxes.
+                layer_only: dirty.only_layer_written_since_layout() && cause != "hidden_style",
                 probe: ForcedReadProbe {
                     read,
                     cause,
@@ -654,6 +672,7 @@ impl DomHost {
         };
         h.geometry.clear();
         h.computed.borrow_mut().clear();
+        h.hidden_retried = false;
         h.computed_lines = laid.computed_lines;
         h.geometry_source = Some(laid.source);
         h.hit_tester = laid.hit_tester;
@@ -676,6 +695,62 @@ impl DomHost {
             h.forced_report.note(cause, read, ms);
         }
         dirty.laid_out();
+    }
+
+    /// YAHOO-Y1: before a computed read of an element no build styled,
+    /// under a `display: none` element or in `<head>`, ask the engine to
+    /// style hidden subtrees and lay the page out again, once per
+    /// published layout. A page that never reads such an element never
+    /// pays for styling them.
+    fn style_hidden_if_unstyled(host: &SharedDomHost, dirty: &crate::DirtyMark, args: &[JsValue]) {
+        let wanted = {
+            let mut h = host.borrow_mut();
+            if h.hidden_retried || h.geometry.is_empty() && h.geometry_source.is_none() {
+                return;
+            }
+            let Some(wanted) = h.hidden_wanted.clone() else {
+                return;
+            };
+            let Some(node) = h.node(args) else {
+                return;
+            };
+            if !node.is_element() || h.computed_of(node.id.raw()).is_some() || !h.under_unstyled_hidden(&node) {
+                return;
+            }
+            h.hidden_retried = true;
+            wanted
+        };
+        wanted.set(true);
+        Self::force_layout(host, dirty, "computed_style", "hidden_style");
+    }
+
+    /// Whether `node` (an element with no published style) is in `<head>`
+    /// or under an element whose published style is `display: none`: the
+    /// first ancestor with a published style decides. Elements of no
+    /// document, or of another document's tree, are not.
+    fn under_unstyled_hidden(&self, node: &Rc<Node>) -> bool {
+        let Some(document) = self.document.as_ref() else {
+            return false;
+        };
+        let mut up = node.parent();
+        while let Some(n) = up {
+            if n.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("head")) {
+                return n.parent().is_some_and(|p| document.document_element().is_some_and(|html| Rc::ptr_eq(&p, &html)));
+            }
+            if let Some(lines) = self.computed_of(n.id.raw()) {
+                if !lines.lines().any(|l| l == "display\tnone") {
+                    return false;
+                }
+                // Hidden: and in this document's tree.
+                let mut top = n.clone();
+                while let Some(p) = top.parent() {
+                    top = p;
+                }
+                return Rc::ptr_eq(document.root(), &top);
+            }
+            up = n.parent();
+        }
+        false
     }
 
     /// A read that wanted a forced layout answers from the last layout:
@@ -2629,6 +2704,9 @@ pub(crate) fn install(
                 }
                 DomHost::ensure_fresh_geometry(&h, &d, read);
                 h.borrow_mut().forced_read_node = None;
+            }
+            if field == Some("computed") {
+                DomHost::style_hidden_if_unstyled(&h, &d, args);
             }
             let host = h.borrow();
             match (host.node(args), field) {

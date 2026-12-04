@@ -15145,6 +15145,14 @@ impl layout_ctx::LayoutCtx {
                 lay.pseudo_styles.borrow_mut().clear();
             });
         }
+        // YAHOO-Y1: hidden subtrees and `<head>` are styled only for a page
+        // that reads them: script asked for one no build styled, or read
+        // one since the last build.
+        self.with_building_lay(|lay| {
+            let wanted = lay.hidden_styles_wanted.replace(false);
+            let read = lay.hidden_style_reads.replace(0) > 0;
+            lay.hidden_walk.set(wanted || read);
+        });
         let parse_started = cascade_timing_enabled().then(std::time::Instant::now);
 
         // `@media` rules apply only where their queries match this view's
@@ -33292,6 +33300,7 @@ fn publish_geometry(
     bindings.set_text_rects(Some(layout_text_rects(move || text_layout.upgrade())));
     let styles_layout = layout.clone();
     let styles = computed_lines_source(move || styles_layout.upgrade(), root_element, lay.clone());
+    let hidden_wanted = lay.hidden_styles_wanted.clone();
     bindings.set_geometry_source(Box::new(move || {
         let Some(layout) = layout.upgrade() else {
             return Default::default();
@@ -33309,6 +33318,8 @@ fn publish_geometry(
     }));
     // LAT8: each element's computed style is formatted on its first read.
     bindings.set_computed_lines(Some(styles));
+    // YAHOO-Y1: a read of an unstyled hidden element asks the next build to style it.
+    bindings.set_hidden_styles_wanted(Some(hidden_wanted));
 }
 
 /// The CSS animations as of this frame, for `getAnimations()`, and the
@@ -33581,6 +33592,12 @@ impl layout_ctx::LayoutCtx {
     /// box for the same node wins in `geometry_with_root`. An ad-hoc build
     /// with no view has no script to read it, and notes nothing.
     fn note_boxless_style(&self, box_: &LayoutBox, parent: Option<&ComputedStyle>) {
+        self.note_boxless_style_as(box_, parent, false);
+    }
+
+    /// `note_boxless_style`, marking the note as a hidden subtree's
+    /// (`BoxlessStyle::hidden`) when `hidden`.
+    fn note_boxless_style_as(&self, box_: &LayoutBox, parent: Option<&ComputedStyle>, hidden: bool) {
         let Some(node) = box_.node_id else {
             return;
         };
@@ -33592,7 +33609,7 @@ impl layout_ctx::LayoutCtx {
             noted.node_id = Some(node);
             lay.boxless_styles
                 .borrow_mut()
-                .insert(node, layout_ctx::BoxlessStyle { box_: noted, own_vars });
+                .insert(node, layout_ctx::BoxlessStyle { box_: noted, own_vars, hidden });
         });
     }
 
@@ -33607,8 +33624,13 @@ impl layout_ctx::LayoutCtx {
         root_ancestor: &[Ancestor],
         html_style: &ComputedStyle,
     ) {
-        if self.with_building_lay(|_| ()).is_none() {
-            return;
+        match self.with_building_lay(|lay| lay.hidden_walk.get()) {
+            None => return,
+            Some(false) => {
+                self.forget_hidden_notes(head);
+                return;
+            }
+            Some(true) => {}
         }
         let NodeType::Element { tag_name, attributes, .. } = &head.node_type else {
             return;
@@ -33650,6 +33672,24 @@ impl layout_ctx::LayoutCtx {
         );
     }
 
+    /// Drop the hidden-subtree notes (`BoxlessStyle::hidden`) of every
+    /// element under `node`.
+    fn forget_hidden_notes(&self, node: &Rc<Node>) {
+        self.with_building_lay(|lay| {
+            let mut notes = lay.boxless_styles.borrow_mut();
+            if !notes.values().any(|n| n.hidden) {
+                return;
+            }
+            let mut stack: Vec<Rc<Node>> = node.children().iter().cloned().collect();
+            while let Some(n) = stack.pop() {
+                if notes.get(&n.id.raw()).is_some_and(|b| b.hidden) {
+                    notes.remove(&n.id.raw());
+                }
+                stack.extend(n.children().iter().cloned());
+            }
+        });
+    }
+
     /// YAHOO-Y1: style the element children of `node`, an element that
     /// generates no box (`display: none`, `<head>`), and everything under
     /// them, for `getComputedStyle` alone. Chrome reads each such element's
@@ -33670,8 +33710,18 @@ impl layout_ctx::LayoutCtx {
         ancestors: &[Ancestor],
         style: &ComputedStyle,
     ) {
-        if self.with_building_lay(|_| ()).is_none() {
-            return;
+        match self.with_building_lay(|lay| lay.hidden_walk.get()) {
+            None => return,
+            Some(false) => {
+                // A restyle keeps the notes it does not walk: under an
+                // element it built, they may be stale. Forgotten, a read
+                // misses and asks for the walk again.
+                if RESTYLE_BUILD.with(|b| b.borrow().is_some()) {
+                    self.forget_hidden_notes(node);
+                }
+                return;
+            }
+            Some(true) => {}
         }
         let children: Vec<Rc<Node>> = node
             .children()
@@ -33758,7 +33808,7 @@ impl layout_ctx::LayoutCtx {
             }
             let mut noted = LayoutBox::new(BoxType::Block, child_style);
             noted.node_id = Some(child.id.raw());
-            self.note_boxless_style(&noted, Some(style));
+            self.note_boxless_style_as(&noted, Some(style), true);
             self.note_hidden_subtree_styles(
                 child,
                 &t,
@@ -34066,6 +34116,9 @@ fn computed_lines_source(
             }
             None => match boxless.get(&node) {
                 Some(style) => {
+                    if style.hidden {
+                        lay.hidden_style_reads.set(lay.hidden_style_reads.get().saturating_add(1));
+                    }
                     let mut lines = computed_style_lines(&style.box_);
                     if style.own_vars {
                         lines.push_str(&custom_property_lines(&style.box_.style.custom_properties));
