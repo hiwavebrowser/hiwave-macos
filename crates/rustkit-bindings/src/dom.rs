@@ -3950,9 +3950,13 @@ const WRAPPERS_JS: &str = r#"
     // A node createElement / createTextNode / createComment / createDocumentFragment just made:
     // its type and interface are known, so no `info(wrap)` call. It is off the page's tree with no
     // token yet, so its wrapper is its handle, as on wrap()'s off-tree path (DOM-NODE-TABLE).
+    // One descriptor, its `value` set per call: defineProperty reads it at once and keeps nothing of it.
+    var SLOT_DESC = objCreate(null);
     function wrapNew(id, t, proto) {
         var w = N.handle(gen, id, proto) || objCreate(proto);
-        defineOwn(w, SLOT, { value: slotRecord(id, t) });
+        SLOT_DESC.value = slotRecord(id, t);
+        defineOwn(w, SLOT, SLOT_DESC);
+        SLOT_DESC.value = undefined;
         cache[id] = w;
         return w;
     }
@@ -6184,9 +6188,16 @@ const WRAPPERS_JS: &str = r#"
         // The host lowercases ASCII only (`to_ascii_lowercase`); toLowerCase would also fold the
         // Kelvin sign. createElement makes an HTML element in every document, so its interface is
         // what elementProto gives the HTML namespace (node_apis.js answers base(id) for it).
-        var lt = /[A-Z]/.test(tag) ? tag.replace(/[A-Z]+/g, function (c) { return c.toLowerCase(); }) : tag;
-        var el = wrapNew(r, 1, elementProtos[lt] || HTMLElement.prototype);
-        if (HOOKS.scripts) HOOKS.scripts.created(el);
+        // A name already in the table is lowercase: the common one answers with one property read, no
+        // regular expression (DOM-BINDING-CALL).
+        var lt = tag, proto = elementProtos[tag];
+        if (!proto) {
+            lt = /[A-Z]/.test(tag) ? tag.replace(/[A-Z]+/g, function (c) { return c.toLowerCase(); }) : tag;
+            proto = elementProtos[lt] || HTMLElement.prototype;
+        }
+        var el = wrapNew(r, 1, proto);
+        // Only a <script> is told of its creation (`created` answers for anything else with no change).
+        if (lt === 'script' && HOOKS.scripts) HOOKS.scripts.created(el);
         return el;
     };
     Document.prototype.createTextNode = function (data) {
