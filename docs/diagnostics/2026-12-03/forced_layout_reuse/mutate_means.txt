@@ -1,0 +1,10 @@
+page / build / layout ms, mean of runs 3 and 4 (interleaved base, fix), MacBook, parity, headless top-level
+mode    phase          base page  fix page   delta | base build+layout  fix build+layout
+load    mutate-toggle     1779.7     889.0   -890.7 |            1615.7            752.3
+load    mutate-append     1756.9     887.9   -869.1 |            1612.5            764.2
+load    mutate-text       2227.7     874.0  -1353.6 |            2058.4            757.5
+load    mutate-remove     1798.8     877.9   -920.8 |            1649.4            761.5
+script  mutate-toggle     1730.0     900.9   -829.1 |            1569.6            763.0
+script  mutate-append     1743.5     889.2   -854.3 |            1579.8            768.9
+script  mutate-text       1765.7     889.0   -876.7 |            1614.6            768.1
+script  mutate-remove     2077.3     889.0  -1188.3 |            1895.6            767.5

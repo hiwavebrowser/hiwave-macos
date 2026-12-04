@@ -683,3 +683,79 @@ while (Date.now() - t < 150) {}
     assert!(got.contains("yes"), "the load listener runs to its end\ngot={got}\n{log}");
     assert!(!log.contains("OverBudget"), "{log}");
 }
+
+/// What an inserted-script pump logs for an error its bridge raised (`Pump::threw`: a net response's
+/// continuation, a timer, a `load` listener), as the load's forced-end bookkeeping sees it. #2410 nit 1.
+fn forced_end_marked_by_pump_error(message: &str) -> bool {
+    const VIEW: u64 = 424_242;
+    SCRIPT_JS.with(|js| js.load_view.set(VIEW));
+    forget_load_stop(EngineViewId(VIEW));
+    let inspector = Arc::new(Inspector::new(&InspectorConfig::default()));
+    let pump = script_net::Pump { threw: vec![message.to_string()], ..Default::default() };
+    let mut log = Vec::new();
+    Engine::absorb_inserted_pump(&mut log, &inspector, pump, &script_net::InsertedScripts::new());
+    assert_eq!(log.len(), 1, "the error is logged once: {log:?}");
+    let marked = LOAD_STOPPED.with(|stopped| stopped.borrow().contains(&VIEW));
+    forget_load_stop(EngineViewId(VIEW));
+    SCRIPT_JS.with(|js| js.load_view.set(0));
+    marked
+}
+
+/// #2410 nit 1: an inserted script's pump routed the errors its bridge raised straight into the log,
+/// past `log_script`, so a loop-iteration or recursion limit that ended a continuation there was never
+/// the load's one stop, and the load's later steps got a whole live stop again.
+#[test]
+fn a_limit_that_ends_an_inserted_script_continuation_is_the_load_s_one_stop() {
+    assert!(forced_end_marked_by_pump_error(
+        "RuntimeLimitError: reached the maximum number of iteration loops"
+    ));
+    assert!(forced_end_marked_by_pump_error(
+        "RuntimeLimitError: reached the maximum number of recursive calls"
+    ));
+}
+
+/// #2410 nit 2, decided: the microtask job cap ends a drain by force, as the loop and recursion limits
+/// end a script, so it is the load's one stop. Its two messages (the iteration limit and the total).
+#[test]
+fn the_microtask_job_cap_is_a_forced_end_of_the_load() {
+    assert!(forced_end_marked_by_pump_error(
+        "Job queue iteration limit (10000) exceeded (runaway promise/microtask recursion)"
+    ));
+    assert!(forced_end_marked_by_pump_error("Job queue total job limit (100000) exceeded"));
+}
+
+/// The control: an ordinary exception is not a forced end.
+#[test]
+fn an_ordinary_error_from_an_inserted_script_continuation_is_not_a_forced_end() {
+    assert!(!forced_end_marked_by_pump_error("TypeError: x is not a function"));
+}
+
+/// #1648 R1 nit 1: the yielded load tail's `load` and timer steps logged their errors with a raw
+/// `log.push`, past `log_script`. Both now go through `log_step_threw`, so a limit or the job cap that
+/// ends such a step is the load's one stop, as it is in the blocking load. (No end-to-end page test: a
+/// listener's limit error did not surface as a step error on a driven yielded tail; the log held only the
+/// timers record. The helper is the shared route and the call sites use it.)
+#[test]
+fn a_yielded_tail_step_error_goes_through_log_script() {
+    const VIEW: u64 = 424_243;
+    for (message, stop) in [
+        ("RuntimeLimitError: reached the maximum number of iteration loops", true),
+        ("RuntimeLimitError: reached the maximum number of recursive calls", true),
+        ("Job queue total job limit (100000) exceeded", true),
+        ("TypeError: x is not a function", false),
+    ] {
+        SCRIPT_JS.with(|js| js.load_view.set(VIEW));
+        forget_load_stop(EngineViewId(VIEW));
+        let inspector = Inspector::new(&InspectorConfig::default());
+        let mut log = Vec::new();
+        log_step_threw(&mut log, &inspector, "event:load", 7, message.to_string());
+        assert_eq!(log.len(), 1, "{log:?}");
+        assert!(matches!(&log[0].outcome, ScriptOutcome::Threw(m) if m == message), "{log:?}");
+        assert_eq!(log[0].source, "event:load");
+        assert_eq!(log[0].elapsed_ms, 7);
+        let marked = LOAD_STOPPED.with(|stopped| stopped.borrow().contains(&VIEW));
+        forget_load_stop(EngineViewId(VIEW));
+        SCRIPT_JS.with(|js| js.load_view.set(0));
+        assert_eq!(marked, stop, "{message}");
+    }
+}

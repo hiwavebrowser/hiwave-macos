@@ -365,6 +365,19 @@ pub fn vm_stats_get_by_name_misses() -> u64 {
     0
 }
 
+/// HIWAVE PATCH (ic-hit-handle): `GetPropertyByName` reads that cloned the receiver's register
+/// so far in this process, counted with `RUSTKIT_VM_STATS=1`. Tests.
+#[cfg(feature = "boa")]
+pub fn vm_stats_get_by_name_handle_clones() -> u64 {
+    boa_engine::vm_stats::get_by_name_handle_clones()
+}
+
+/// Without the Boa engine there are no caches.
+#[cfg(not(feature = "boa"))]
+pub fn vm_stats_get_by_name_handle_clones() -> u64 {
+    0
+}
+
 /// HIWAVE PATCH (ic-mono-epoch): monomorphic inline-cache hits that checked their shape's weak
 /// reference so far in this process, counted with `RUSTKIT_VM_STATS=1`. Tests.
 #[cfg(feature = "boa")]
