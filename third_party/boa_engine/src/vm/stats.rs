@@ -73,6 +73,24 @@ pub fn get_by_name_misses() -> u64 {
     GET_BY_NAME_MISSES.load(Ordering::Relaxed)
 }
 
+// HIWAVE PATCH (ic-hit-handle): `GetPropertyByName` reads that cloned the receiver's register (a
+// reference-count increment and decrement on the object) before looking at the cache.
+static GET_BY_NAME_HANDLE_CLONES: AtomicU64 = AtomicU64::new(0);
+
+#[inline]
+pub(crate) fn count_get_by_name_handle_clone() {
+    if enabled() {
+        GET_BY_NAME_HANDLE_CLONES.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// `GetPropertyByName` reads that cloned the receiver's register so far in this process (counters
+/// on). Tests.
+#[must_use]
+pub fn get_by_name_handle_clones() -> u64 {
+    GET_BY_NAME_HANDLE_CLONES.load(Ordering::Relaxed)
+}
+
 // HIWAVE PATCH (work count): units of JavaScript work this thread has run, one per function call
 // (ordinary and native) and one per loop back-edge, the two places `check_interrupt` runs. Always
 // counted: one thread-local increment next to the interrupt check. The same script on the same

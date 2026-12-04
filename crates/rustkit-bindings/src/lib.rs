@@ -84,6 +84,8 @@ mod dom_accessor_cost_tests;
 #[cfg(test)]
 mod proto_name_tables_tests;
 #[cfg(test)]
+mod dom_insert_cost_tests;
+#[cfg(test)]
 mod class_list_cost_tests;
 #[cfg(test)]
 mod attr_write_cost_tests;

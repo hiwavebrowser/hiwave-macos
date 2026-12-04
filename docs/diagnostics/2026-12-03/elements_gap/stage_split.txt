@@ -1,0 +1,705 @@
+######## run dev2 (develop 1910fcb58) elements-load-2x
+== elements-load-2x (58 turns, 21 phases)
+phase            page ms  turns |      busy    script      host     build    layout display_list  snapshot       svg    render     other
+parse                0.1      0
+to-load              4.0      0
+first-frame         29.4      2 |       5.4       0.3       0.0       0.0       0.0       0.0       0.0       0.0       0.0       5.2
+style               15.7      1 |     202.1     186.3      49.1       0.0       0.0       0.0      14.6       0.0       0.0       1.2
+layout               0.4      0
+frame                1.2      1 |      10.8       9.4       5.3       0.0       0.0       0.0       0.0       0.0       0.0       1.4
+mutate-toggle     1740.2      2 |    1763.8      22.3      17.9     504.7    1076.2      54.6      54.8       2.1       7.1      42.1
+mutate-append     1757.1      2 |    2907.5    1163.0      31.9     499.7    1117.0      57.5      20.8       0.0       6.6      42.9
+mutate-text       1747.5      1 |    1750.8      15.6      12.9     463.5    1147.7      57.3      20.7       0.0       7.9      38.1
+mutate-remove     1776.5      2 |    1853.9      87.9      33.2     471.7    1173.7      55.5      20.2       0.0       6.4      38.4
+scroll.1             6.9      1 |      16.9       3.5       2.0       0.0       0.0       0.0       6.5       0.0       2.9       4.1
+scroll.2             6.5      1 |      11.7       5.5       3.2       0.0       0.0       0.0       0.0       0.0       2.5       3.6
+scroll.3             6.2      1 |      11.3       5.4       3.2       0.0       0.0       0.0       0.0       0.0       2.4       3.5
+scroll.4             6.2      2 |      15.1       8.3       4.9       0.0       0.0       0.0       0.0       0.0       2.4       4.4
+scroll.5             6.1      2 |      12.0       5.2       3.2       0.0       0.0       0.0       0.0       0.0       2.3       4.4
+scroll.6             6.3      2 |      12.4       5.4       3.2       0.0       0.0       0.0       0.0       0.0       2.5       4.5
+scroll.7             6.3      2 |      12.4       5.4       3.1       0.0       0.0       0.0       0.0       0.0       2.6       4.4
+scroll.8             6.0      2 |      12.1       5.3       3.1       0.0       0.0       0.0       0.0       0.0       2.4       4.3
+scroll.9             6.1      2 |      12.1       5.3       3.1       0.0       0.0       0.0       0.0       0.0       2.4       4.3
+scroll.10            6.0      2 |      17.0       5.4       3.1       0.0       0.0       0.0       0.0       0.0       4.8       6.9
+teardown            73.2     10 |     114.0      27.2       4.1       1.8       1.7       0.1       7.4       0.0      10.7      65.1
+post                   -     20 |      23.2       5.8       0.0       0.0       0.0       0.0       0.0       0.0       0.0      17.3
+HOLD Window load 1404 build_ms=303.5 layout_ms=765.0 display_list_ms=57.2 snapshot_ms=0.0 render_ms=15.0 acquire_ms=0.0 execute_ms=14.9 present_ms=0.0 script_ms=23.4 script_turns=7 script_longest_ms=6.2 script_stopped=0 parse_ms=44.1 style_ms=0.0 doc_fetch_ms=4.2 sheets_ms=2.2 fonts_ms=1.6 images_ms=2.4 script_fetch_ms=0
+HOLD Window live_turn 202 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=14.6 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=186.3 script_turns=1 script_longest_ms=186.3 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 s
+HOLD Window live_turn 1745 build_ms=504.7 layout_ms=1076.2 display_list_ms=54.6 snapshot_ms=40.7 render_ms=7.1 acquire_ms=0.0 execute_ms=4.1 present_ms=0.0 script_ms=18.7 script_turns=1 script_longest_ms=18.7 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0
+HOLD Window live_turn 2840 build_ms=499.7 layout_ms=1117.0 display_list_ms=57.5 snapshot_ms=20.8 render_ms=6.6 acquire_ms=0.0 execute_ms=3.0 present_ms=0.0 script_ms=1096.7 script_turns=1 script_longest_ms=1096.7 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_
+HOLD Window live_turn 67 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=66.3 script_turns=1 script_longest_ms=66.3 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 scri
+HOLD Window live_turn 1751 build_ms=463.5 layout_ms=1147.7 display_list_ms=57.3 snapshot_ms=20.7 render_ms=7.9 acquire_ms=0.0 execute_ms=4.3 present_ms=0.0 script_ms=15.6 script_turns=1 script_longest_ms=15.6 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0
+HOLD Window live_turn 1785 build_ms=471.7 layout_ms=1173.7 display_list_ms=55.5 snapshot_ms=20.2 render_ms=6.4 acquire_ms=0.0 execute_ms=2.8 present_ms=0.0 script_ms=20.1 script_turns=1 script_longest_ms=20.1 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0
+HOLD Window live_turn 69 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=67.8 script_turns=1 script_longest_ms=67.8 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 scri
+HOLD Window live_turn 66 build_ms=1.3 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=7.4 render_ms=3.8 acquire_ms=0.0 execute_ms=0.2 present_ms=0.0 script_ms=3.8 script_turns=1 script_longest_ms=3.8 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 script
+-- host calls by phase (cumulative rows are printed every 5 turns: phase bounds are approximate)
+  mutate-toggle  __rustkit_dom_collect/ 18 calls 31 ms, __rustkit_dom_info/wrap 31663 calls 14 ms, __rustkit_dom_info/geom 24 calls 13 ms, __rustkit_dom_ns/ 31616 calls 7 ms, __rustkit_dom_info/local 31616 calls 5 ms
+  mutate-remove  __rustkit_dom_collect/ 53 calls 71 ms, __rustkit_dom_info/geom 16 calls 35 ms
+  scroll.1       __rustkit_dom_collect/ 54 calls 50 ms, __rustkit_now_ms/ 20453 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+  scroll.2       __rustkit_dom_collect/ 54 calls 50 ms, __rustkit_now_ms/ 20453 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+  scroll.3       __rustkit_dom_collect/ 54 calls 50 ms, __rustkit_now_ms/ 20453 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+  scroll.4       __rustkit_dom_collect/ 54 calls 50 ms, __rustkit_now_ms/ 20453 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+  scroll.5       __rustkit_dom_collect/ 36 calls 22 ms, __rustkit_now_ms/ 20310 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+  scroll.6       __rustkit_dom_collect/ 36 calls 22 ms, __rustkit_now_ms/ 20310 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+  scroll.7       __rustkit_dom_collect/ 26 calls 14 ms, __rustkit_now_ms/ 20215 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+  scroll.8       __rustkit_dom_collect/ 26 calls 14 ms, __rustkit_now_ms/ 20215 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+  scroll.9       __rustkit_dom_collect/ 26 calls 14 ms, __rustkit_now_ms/ 20215 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+  scroll.10      __rustkit_dom_collect/ 16 calls 6 ms, __rustkit_now_ms/ 20120 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+  teardown       __rustkit_dom_collect/ 16 calls 6 ms, __rustkit_now_ms/ 20140 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+######## run dev2 (develop 1910fcb58) elements-script-2x
+== elements-script-2x (49 turns, 21 phases)
+phase            page ms  turns |      busy    script      host     build    layout display_list  snapshot       svg    render     other
+gen               1163.8      0
+build              660.7      0
+attach               0.1      0
+style               13.8      0
+layout               0.3      1 |      12.0       0.1       0.0       0.0       0.0       0.0       0.0       0.0       0.0      11.9
+frame                1.8      2 |      10.6       7.6       5.2       0.0       0.0       0.0       0.0       0.0       0.0       3.0
+mutate-toggle     1934.2      2 |    1959.5      34.5      30.7     529.6    1216.4      63.2      49.5       0.0       6.6      59.7
+mutate-append     1801.8      2 |    1878.6      89.8      36.9     518.5    1142.3      57.8      20.4       0.0       6.4      43.5
+mutate-text       1811.1      1 |    1815.7      18.2      15.6     488.6    1178.8      59.4      20.7       0.0       7.7      42.3
+mutate-remove     1818.1      2 |    1901.9      95.7      41.1     503.2    1171.5      59.4      20.9       0.0       7.2      44.1
+scroll.1             8.8      1 |      20.3       4.7       3.2       0.0       0.0       0.0       6.7       0.0       2.9       6.1
+scroll.2             8.3      1 |      15.6       7.6       5.2       0.0       0.0       0.0       0.0       0.0       2.5       5.5
+scroll.3             8.5      1 |      15.6       7.5       5.2       0.0       0.0       0.0       0.0       0.0       2.5       5.6
+scroll.4             8.4      1 |      15.6       7.6       5.3       0.0       0.0       0.0       0.0       0.0       2.5       5.5
+scroll.5             8.2      1 |      15.5       7.6       5.3       0.0       0.0       0.0       0.0       0.0       2.4       5.5
+scroll.6             8.1      1 |      15.1       7.3       5.2       0.0       0.0       0.0       0.0       0.0       2.4       5.4
+scroll.7             8.1      1 |      15.2       7.3       5.2       0.0       0.0       0.0       0.0       0.0       2.4       5.5
+scroll.8             8.3      1 |      15.3       7.4       5.3       0.0       0.0       0.0       0.0       0.0       2.4       5.5
+scroll.9            93.3      1 |     100.8       7.7       5.5       0.0       0.0       0.0       0.0       0.0       2.5      90.5
+scroll.10            8.3      1 |      15.8       7.7       5.1       0.0       0.0       0.0       0.0       0.0       2.6       5.4
+teardown            51.7     11 |      99.0      33.1       7.5       2.0       1.6       0.1       8.0       0.0      11.1      43.1
+post                   -     18 |      16.2       4.4       0.0       0.0       0.0       0.0       0.0       0.0       0.0      11.8
+HOLD Window load 3550 build_ms=239.3 layout_ms=821.3 display_list_ms=60.5 snapshot_ms=13.0 render_ms=13.9 acquire_ms=0.0 execute_ms=13.6 present_ms=0.0 script_ms=2263.7 script_turns=10 script_longest_ms=1166.7 script_stopped=0 parse_ms=0.3 style_ms=0.0 doc_fetch_ms=2.7 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetc
+HOLD Window live_turn 1938 build_ms=529.6 layout_ms=1216.4 display_list_ms=63.2 snapshot_ms=34.4 render_ms=6.6 acquire_ms=0.0 execute_ms=3.5 present_ms=0.0 script_ms=29.4 script_turns=1 script_longest_ms=29.4 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0
+HOLD Window live_turn 1807 build_ms=518.5 layout_ms=1142.3 display_list_ms=57.8 snapshot_ms=20.4 render_ms=6.4 acquire_ms=0.0 execute_ms=2.9 present_ms=0.0 script_ms=20.0 script_turns=1 script_longest_ms=20.0 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0
+HOLD Window live_turn 71 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=69.8 script_turns=1 script_longest_ms=69.8 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 scri
+HOLD Window live_turn 1816 build_ms=488.6 layout_ms=1178.8 display_list_ms=59.4 snapshot_ms=20.7 render_ms=7.7 acquire_ms=0.0 execute_ms=4.3 present_ms=0.0 script_ms=18.2 script_turns=1 script_longest_ms=18.2 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0
+HOLD Window live_turn 1830 build_ms=503.2 layout_ms=1171.5 display_list_ms=59.4 snapshot_ms=20.9 render_ms=7.2 acquire_ms=0.0 execute_ms=3.1 present_ms=0.0 script_ms=25.6 script_turns=1 script_longest_ms=25.6 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0
+HOLD Window live_turn 72 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=70.1 script_turns=1 script_longest_ms=70.1 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 scri
+HOLD Window live_turn 101 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=2.5 acquire_ms=0.0 execute_ms=2.5 present_ms=0.0 script_ms=7.7 script_turns=1 script_longest_ms=7.7 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 script
+-- host calls by phase (cumulative rows are printed every 5 turns: phase bounds are approximate)
+  mutate-toggle  __rustkit_dom_info/geom 2 calls 25 ms, __rustkit_dom_collect/ 8 calls 10 ms
+  mutate-remove  __rustkit_dom_collect/ 35 calls 77 ms, __rustkit_dom_info/geom 16 calls 40 ms
+  scroll.1       __rustkit_dom_collect/ 38 calls 50 ms
+  scroll.2       __rustkit_dom_collect/ 38 calls 50 ms
+  scroll.3       __rustkit_dom_collect/ 38 calls 50 ms
+  scroll.4       __rustkit_dom_collect/ 38 calls 50 ms
+  scroll.5       __rustkit_dom_collect/ 38 calls 50 ms
+  scroll.6       __rustkit_dom_collect/ 20 calls 26 ms
+  scroll.7       __rustkit_dom_collect/ 20 calls 26 ms
+  scroll.8       __rustkit_dom_collect/ 20 calls 26 ms
+  scroll.9       __rustkit_dom_collect/ 32 calls 31 ms, __rustkit_now_ms/ 20260 calls 1 ms, __rustkit_dom_write/setText 37 calls 1 ms
+  scroll.10      __rustkit_dom_collect/ 32 calls 31 ms, __rustkit_now_ms/ 20260 calls 1 ms, __rustkit_dom_write/setText 37 calls 1 ms
+  teardown       __rustkit_dom_collect/ 12 calls 5 ms, __rustkit_now_ms/ 20090 calls 1 ms, __rustkit_dom_write/setText 37 calls 1 ms
+######## run dev3 (develop 1910fcb58) elements-load-2x
+== elements-load-2x (58 turns, 21 phases)
+phase            page ms  turns |      busy    script      host     build    layout display_list  snapshot       svg    render     other
+parse                0.2      0
+to-load              3.8      0
+first-frame         28.7      2 |       4.9       0.2       0.0       0.0       0.0       0.0       0.0       0.0       0.0       4.7
+style               14.7      1 |     191.6     176.7      46.8       0.0       0.0       0.0      13.8       0.0       0.0       1.0
+layout               0.4      0
+frame                1.2      1 |       9.1       8.0       4.5       0.0       0.0       0.0       0.0       0.0       0.0       1.1
+mutate-toggle     1829.6      2 |    1853.0      22.4      18.0     518.5    1141.1      60.1      56.3       2.4       6.5      45.8
+mutate-append     1779.7      2 |    2938.0    1171.4      32.9     513.7    1126.6      57.5      21.1       0.0       6.2      41.4
+mutate-text       1773.8      1 |    1777.2      16.6      13.8     480.8    1154.4      57.9      21.6       0.0       7.6      38.4
+mutate-remove     1771.5      2 |    1848.8      88.1      33.5     465.5    1171.4      57.5      20.4       0.0       6.4      39.6
+scroll.1             6.7      1 |      17.1       3.6       2.1       0.0       0.0       0.0       6.8       0.0       2.7       4.1
+scroll.2             6.1      1 |      11.2       5.3       3.1       0.0       0.0       0.0       0.0       0.0       2.4       3.5
+scroll.3             5.8      2 |      14.5       7.9       4.7       0.0       0.0       0.0       0.0       0.0       2.2       4.4
+scroll.4             6.1      2 |      12.0       5.2       3.1       0.0       0.0       0.0       0.0       0.0       2.3       4.5
+scroll.5             6.1      2 |      11.9       5.2       3.1       0.0       0.0       0.0       0.0       0.0       2.3       4.4
+scroll.6             6.1      2 |      12.0       5.3       3.1       0.0       0.0       0.0       0.0       0.0       2.4       4.4
+scroll.7             6.1      2 |      12.0       5.3       3.1       0.0       0.0       0.0       0.0       0.0       2.4       4.3
+scroll.8             6.1      2 |      12.1       5.4       3.2       0.0       0.0       0.0       0.0       0.0       2.3       4.4
+scroll.9             6.2      2 |      12.1       5.2       3.1       0.0       0.0       0.0       0.0       0.0       2.5       4.4
+scroll.10            6.3      2 |      17.0       5.5       3.1       0.0       0.0       0.0       0.0       0.0       4.7       6.8
+teardown            74.1     10 |     112.6      26.9       3.8       1.8       1.5       0.1       7.2       0.0      10.8      64.2
+post                   -     19 |      17.7       4.5       0.0       0.0       0.0       0.0       0.0       0.0       0.0      13.2
+HOLD Window load 1456 build_ms=307.8 layout_ms=825.4 display_list_ms=60.0 snapshot_ms=0.0 render_ms=14.0 acquire_ms=0.0 execute_ms=13.9 present_ms=0.0 script_ms=22.4 script_turns=7 script_longest_ms=5.9 script_stopped=0 parse_ms=43.5 style_ms=0.0 doc_fetch_ms=3.6 sheets_ms=2.0 fonts_ms=1.5 images_ms=2.4 script_fetch_ms=0
+HOLD Window live_turn 192 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=13.8 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=176.7 script_turns=1 script_longest_ms=176.7 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 s
+HOLD Window live_turn 1834 build_ms=518.5 layout_ms=1141.1 display_list_ms=60.1 snapshot_ms=42.1 render_ms=6.5 acquire_ms=0.0 execute_ms=3.5 present_ms=0.0 script_ms=18.6 script_turns=1 script_longest_ms=18.6 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0
+HOLD Window live_turn 2869 build_ms=513.7 layout_ms=1126.6 display_list_ms=57.5 snapshot_ms=21.1 render_ms=6.2 acquire_ms=0.0 execute_ms=2.9 present_ms=0.0 script_ms=1103.4 script_turns=1 script_longest_ms=1103.4 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_
+HOLD Window live_turn 69 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=68.0 script_turns=1 script_longest_ms=68.0 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 scri
+HOLD Window live_turn 1777 build_ms=480.8 layout_ms=1154.4 display_list_ms=57.9 snapshot_ms=21.6 render_ms=7.6 acquire_ms=0.0 execute_ms=4.2 present_ms=0.0 script_ms=16.6 script_turns=1 script_longest_ms=16.6 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0
+HOLD Window live_turn 1780 build_ms=465.5 layout_ms=1171.4 display_list_ms=57.5 snapshot_ms=20.4 render_ms=6.4 acquire_ms=0.0 execute_ms=2.8 present_ms=0.0 script_ms=20.1 script_turns=1 script_longest_ms=20.1 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0
+HOLD Window live_turn 69 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=67.9 script_turns=1 script_longest_ms=67.9 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 scri
+HOLD Window live_turn 66 build_ms=1.3 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=7.2 render_ms=3.7 acquire_ms=0.0 execute_ms=0.2 present_ms=0.0 script_ms=3.6 script_turns=1 script_longest_ms=3.6 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 script
+-- host calls by phase (cumulative rows are printed every 5 turns: phase bounds are approximate)
+  mutate-toggle  __rustkit_dom_collect/ 18 calls 28 ms, __rustkit_dom_info/wrap 31663 calls 14 ms, __rustkit_dom_info/geom 24 calls 13 ms, __rustkit_dom_ns/ 31616 calls 7 ms, __rustkit_dom_info/local 31616 calls 5 ms
+  mutate-remove  __rustkit_dom_collect/ 61 calls 77 ms, __rustkit_dom_info/geom 16 calls 37 ms
+  scroll.1       __rustkit_dom_collect/ 46 calls 49 ms
+  scroll.2       __rustkit_dom_collect/ 46 calls 49 ms
+  scroll.3       __rustkit_dom_collect/ 46 calls 49 ms
+  scroll.4       __rustkit_dom_collect/ 30 calls 23 ms
+  scroll.5       __rustkit_dom_collect/ 30 calls 23 ms
+  scroll.6       __rustkit_dom_collect/ 30 calls 23 ms
+  scroll.7       __rustkit_dom_collect/ 20 calls 15 ms
+  scroll.8       __rustkit_dom_collect/ 20 calls 15 ms
+  scroll.9       __rustkit_dom_collect/ 10 calls 8 ms
+  scroll.10      __rustkit_dom_collect/ 18 calls 8 ms, __rustkit_now_ms/ 20155 calls 1 ms
+  teardown       __rustkit_dom_collect/ 18 calls 8 ms, __rustkit_now_ms/ 20155 calls 1 ms
+######## run dev3 (develop 1910fcb58) elements-script-2x
+== elements-script-2x (53 turns, 21 phases)
+phase            page ms  turns |      busy    script      host     build    layout display_list  snapshot       svg    render     other
+gen               1161.8      0
+build              662.6      0
+attach               0.0      0
+style               13.9      0
+layout               0.4      1 |      11.9       0.1       0.0       0.0       0.0       0.0       0.0       0.0       0.0      11.8
+frame                1.6      2 |      10.0       7.2       4.7       0.0       0.0       0.0       0.0       0.0       0.0       2.8
+mutate-toggle     1819.4      2 |    1842.5      30.2      26.7     518.2    1127.1      57.8      35.8       0.0      17.9      55.5
+mutate-append     1800.2      2 |    1875.4      88.8      35.8     532.8    1126.3      56.8      20.8       0.0       6.6      43.3
+mutate-text       1784.5      1 |    1789.4      18.1      15.4     490.6    1154.5      56.7      20.4       0.0       7.9      41.3
+mutate-remove     1761.1      2 |    1843.4      93.8      39.2     478.3    1143.8      56.7      20.8       0.0       6.7      43.4
+scroll.1             8.4      1 |      20.2       4.6       3.1       0.0       0.0       0.0       6.6       0.0       2.8       6.2
+scroll.2             7.8      1 |      14.5       7.0       4.7       0.0       0.0       0.0       0.0       0.0       2.5       5.0
+scroll.3             7.5      1 |      14.1       6.8       4.7       0.0       0.0       0.0       0.0       0.0       2.4       4.9
+scroll.4             7.8      1 |      14.2       6.8       4.7       0.0       0.0       0.0       0.0       0.0       2.5       5.0
+scroll.5             7.6      2 |      19.1      10.4       7.1       0.0       0.0       0.0       0.0       0.0       2.4       6.3
+scroll.6             7.8      2 |      15.8       6.9       4.7       0.0       0.0       0.0       0.0       0.0       2.5       6.4
+scroll.7             7.6      2 |      15.6       6.8       4.7       0.0       0.0       0.0       0.0       0.0       2.4       6.3
+scroll.8             7.7      2 |      92.4      83.6       4.7       0.0       0.0       0.0       0.0       0.0       2.5       6.4
+scroll.9             8.3      1 |      12.8       3.9       2.8       0.0       0.0       0.0       0.0       0.0       2.6       6.2
+scroll.10            7.9      1 |      14.3       6.8       4.7       0.0       0.0       0.0       0.0       0.0       2.5       5.0
+teardown            52.5     11 |      95.5      30.5       6.7       1.8       1.7       0.1       8.1       0.0      11.5      41.8
+post                   -     18 |       7.0       2.4       0.0       0.0       0.0       0.0       0.0       0.0       0.0       4.6
+HOLD Window load 3560 build_ms=252.0 layout_ms=811.8 display_list_ms=55.9 snapshot_ms=13.1 render_ms=13.9 acquire_ms=0.0 execute_ms=13.6 present_ms=0.0 script_ms=2274.0 script_turns=10 script_longest_ms=1164.3 script_stopped=0 parse_ms=0.3 style_ms=0.0 doc_fetch_ms=2.5 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetc
+HOLD Window live_turn 1823 build_ms=518.2 layout_ms=1127.1 display_list_ms=57.8 snapshot_ms=21.8 render_ms=17.9 acquire_ms=0.0 execute_ms=4.3 present_ms=0.0 script_ms=25.8 script_turns=1 script_longest_ms=25.8 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=
+HOLD Window live_turn 1805 build_ms=532.8 layout_ms=1126.3 display_list_ms=56.8 snapshot_ms=20.8 render_ms=6.6 acquire_ms=0.0 execute_ms=3.0 present_ms=0.0 script_ms=19.5 script_turns=1 script_longest_ms=19.5 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0
+HOLD Window live_turn 71 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=69.3 script_turns=1 script_longest_ms=69.3 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 scri
+HOLD Window live_turn 1789 build_ms=490.6 layout_ms=1154.5 display_list_ms=56.7 snapshot_ms=20.4 render_ms=7.9 acquire_ms=0.0 execute_ms=4.3 present_ms=0.0 script_ms=18.1 script_turns=1 script_longest_ms=18.1 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0
+HOLD Window live_turn 1772 build_ms=478.3 layout_ms=1143.8 display_list_ms=56.7 snapshot_ms=20.8 render_ms=6.7 acquire_ms=0.0 execute_ms=3.0 present_ms=0.0 script_ms=24.1 script_turns=1 script_longest_ms=24.1 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0
+HOLD Window live_turn 71 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=69.7 script_turns=1 script_longest_ms=69.7 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 scri
+HOLD Window live_turn 82 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=80.3 script_turns=1 script_longest_ms=80.3 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 scri
+-- host calls by phase (cumulative rows are printed every 5 turns: phase bounds are approximate)
+  mutate-toggle  __rustkit_dom_info/geom 2 calls 22 ms, __rustkit_dom_collect/ 8 calls 9 ms
+  mutate-remove  __rustkit_dom_collect/ 45 calls 84 ms, __rustkit_dom_info/geom 16 calls 40 ms
+  scroll.1       __rustkit_dom_collect/ 42 calls 50 ms
+  scroll.2       __rustkit_dom_collect/ 42 calls 50 ms
+  scroll.3       __rustkit_dom_collect/ 42 calls 50 ms
+  scroll.4       __rustkit_dom_collect/ 42 calls 50 ms
+  scroll.5       __rustkit_dom_collect/ 42 calls 50 ms
+  scroll.6       __rustkit_dom_collect/ 24 calls 29 ms
+  scroll.7       __rustkit_dom_collect/ 24 calls 29 ms
+  scroll.8       __rustkit_dom_collect/ 14 calls 17 ms
+  scroll.9       __rustkit_dom_collect/ 22 calls 17 ms, __rustkit_now_ms/ 20183 calls 1 ms
+  scroll.10      __rustkit_dom_collect/ 22 calls 17 ms, __rustkit_now_ms/ 20183 calls 1 ms
+  teardown       __rustkit_dom_collect/ 22 calls 17 ms, __rustkit_now_ms/ 20183 calls 1 ms
+######## run hooks (hooks build a50b657db, counter run, not timed) elements-load-2x
+== elements-load-2x (61 turns, 21 phases)
+phase            page ms  turns |      busy    script      host     build    layout display_list  snapshot       svg    render     other
+parse                0.1      0
+to-load              4.1      0
+first-frame         25.1      2 |       5.1       0.3       0.0       0.0       0.0       0.0       0.0       0.0       0.0       4.9
+style               15.6      1 |     227.9     212.4      50.8       0.0       0.0       0.0      14.5       0.0       0.0       1.0
+layout               0.4      0
+frame                1.6      1 |       9.6       8.6       4.5       0.0       0.0       0.0       0.0       0.0       0.0       1.0
+mutate-toggle     1848.0      2 |    1871.1      22.2      17.6     537.0    1153.7      59.6      35.5       2.4       6.3      54.4
+mutate-append     1725.9      2 |    3127.7    1414.1      31.9     491.8    1084.2      65.2      22.8       0.0       6.5      43.1
+mutate-text       1688.2      1 |    1692.3      16.0      12.9     484.0    1062.0      60.1      22.8       0.0       7.6      39.8
+mutate-remove     1697.9      2 |    1784.2      97.3      34.1     479.1    1077.0      59.7      22.7       0.0       6.4      41.9
+scroll.1             6.8      1 |      16.7       3.4       1.9       0.0       0.0       0.0       6.4       0.0       2.7       4.2
+scroll.2             6.3      2 |      15.5       8.5       4.8       0.0       0.0       0.0       0.0       0.0       2.3       4.6
+scroll.3             5.8      2 |      12.0       5.5       3.2       0.0       0.0       0.0       0.0       0.0       2.2       4.4
+scroll.4             6.1      2 |      12.0       5.3       3.0       0.0       0.0       0.0       0.0       0.0       2.3       4.5
+scroll.5             6.4      2 |      12.6       5.4       3.1       0.0       0.0       0.0       0.0       0.0       2.3       4.9
+scroll.6             6.6      2 |      12.7       5.4       3.1       0.0       0.0       0.0       0.0       0.0       2.3       5.0
+scroll.7             5.8      2 |      11.6       5.1       3.1       0.0       0.0       0.0       0.0       0.0       2.1       4.4
+scroll.8             6.4      2 |      12.5       5.4       3.2       0.0       0.0       0.0       0.0       0.0       2.3       4.7
+scroll.9             5.8      2 |      11.7       5.2       3.0       0.0       0.0       0.0       0.0       0.0       2.3       4.2
+scroll.10            5.4      2 |      15.9       5.4       2.9       0.0       0.0       0.0       0.0       0.0       4.0       6.5
+teardown            77.8     10 |     122.9      32.2       3.8       2.5       1.6       0.1       7.6       0.0      11.3      67.5
+post                   -     21 |      22.3       5.5       0.0       0.0       0.0       0.0       0.0       0.0       0.0      16.8
+HOLD Window load 1434 build_ms=302.0 layout_ms=798.3 display_list_ms=60.1 snapshot_ms=0.0 render_ms=14.7 acquire_ms=0.0 execute_ms=14.5 present_ms=0.0 script_ms=23.1 script_turns=7 script_longest_ms=6.3 script_stopped=0 parse_ms=43.8 style_ms=0.0 doc_fetch_ms=3.4 sheets_ms=2.2 fonts_ms=1.6 images_ms=2.4 script_fetch_ms=0
+HOLD Window live_turn 228 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=14.5 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=212.4 script_turns=1 script_longest_ms=212.4 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 s
+HOLD Window live_turn 1852 build_ms=537.0 layout_ms=1153.7 display_list_ms=59.6 snapshot_ms=21.5 render_ms=6.3 acquire_ms=0.0 execute_ms=3.1 present_ms=0.0 script_ms=18.6 script_turns=1 script_longest_ms=18.6 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0
+HOLD Window live_turn 3049 build_ms=491.8 layout_ms=1084.2 display_list_ms=65.2 snapshot_ms=22.8 render_ms=6.5 acquire_ms=0.0 execute_ms=2.9 present_ms=0.0 script_ms=1336.6 script_turns=1 script_longest_ms=1336.6 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_
+HOLD Window live_turn 78 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=77.5 script_turns=1 script_longest_ms=77.5 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 scri
+HOLD Window live_turn 1692 build_ms=484.0 layout_ms=1062.0 display_list_ms=60.1 snapshot_ms=22.8 render_ms=7.6 acquire_ms=0.0 execute_ms=4.1 present_ms=0.0 script_ms=16.0 script_turns=1 script_longest_ms=16.0 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0
+HOLD Window live_turn 1706 build_ms=479.1 layout_ms=1077.0 display_list_ms=59.7 snapshot_ms=22.7 render_ms=6.4 acquire_ms=0.0 execute_ms=2.8 present_ms=0.0 script_ms=19.9 script_turns=1 script_longest_ms=19.9 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0
+HOLD Window live_turn 78 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=77.4 script_turns=1 script_longest_ms=77.4 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 scri
+HOLD Window live_turn 70 build_ms=1.4 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=7.6 render_ms=3.9 acquire_ms=0.0 execute_ms=0.2 present_ms=0.0 script_ms=3.5 script_turns=1 script_longest_ms=3.5 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 script
+-- host calls by phase (cumulative rows are printed every 5 turns: phase bounds are approximate)
+  mutate-toggle  __rustkit_dom_collect/ 18 calls 29 ms, __rustkit_dom_info/wrap 31663 calls 16 ms, __rustkit_dom_info/geom 24 calls 13 ms, __rustkit_dom_ns/ 31616 calls 8 ms, __rustkit_dom_info/local 31616 calls 5 ms
+  mutate-remove  __rustkit_dom_collect/ 59 calls 76 ms, __rustkit_dom_info/geom 16 calls 35 ms
+  scroll.1       __rustkit_dom_collect/ 44 calls 48 ms
+  scroll.2       __rustkit_dom_collect/ 44 calls 48 ms
+  scroll.3       __rustkit_dom_collect/ 44 calls 48 ms
+  scroll.4       __rustkit_dom_collect/ 30 calls 23 ms
+  scroll.5       __rustkit_dom_collect/ 30 calls 23 ms
+  scroll.6       __rustkit_dom_collect/ 20 calls 15 ms
+  scroll.7       __rustkit_dom_collect/ 30 calls 17 ms, __rustkit_now_ms/ 20265 calls 1 ms
+  scroll.8       __rustkit_dom_collect/ 30 calls 17 ms, __rustkit_now_ms/ 20265 calls 1 ms
+  scroll.9       __rustkit_dom_collect/ 20 calls 9 ms, __rustkit_now_ms/ 20170 calls 1 ms
+  scroll.10      __rustkit_dom_collect/ 20 calls 9 ms, __rustkit_now_ms/ 20170 calls 1 ms
+  teardown       __rustkit_dom_collect/ 10 calls 2 ms, __rustkit_now_ms/ 20061 calls 1 ms
+-- work counters by phase (hooks run)
+  phase            bytecode_ops gc_allocations gc_allocated_b gc_collections gc_survivor_by gc_peak_surviv  style_recalcs elements_resty  layout_passes boxes_laid_out  display_lists  display_items svg_prepass_re shape_memo_mis
+  style                   45842           1400         122208              0              0              0              0              0              0              0              0              0              0              0
+  layout                  25431            484          42504              0              0              0              0              0              0              0              0              0              0              0
+  frame                   12688            538          57232              0              0              0              0              0              0              0              0              0              0              0
+  mutate-toggle           29649            573          60320              0              0              0              2          63234              2         100720              1          22531              0              0
+  mutate-append           26634           1106          87216              0              0              0              2          63238              2         100724              1          22912              0              0
+  mutate-text             62666            679          68144              0              0              0              2          63238              2         100724              1          22911              0            101
+  mutate-remove           21005            647          68656              0              0              0              2          63172              2         100630              1          22894              0             14
+  scroll                 173832           6694         719336              0              0              0              0              0              0              0              0              0              0              0
+  teardown                13188            554          59040              0              0              0              1              3              1              3              1              1              0              0
+######## run hooks (hooks build a50b657db, counter run, not timed) elements-script-2x
+== elements-script-2x (48 turns, 21 phases)
+phase            page ms  turns |      busy    script      host     build    layout display_list  snapshot       svg    render     other
+gen               1379.3      0
+build              781.1      0
+attach               0.0      0
+style               14.3      0
+layout               0.5      1 |      11.7       0.1       0.0       0.0       0.0       0.0       0.0       0.0       0.0      11.6
+frame                1.8      2 |      11.0       7.9       5.2       0.0       0.0       0.0       0.0       0.0       0.0       3.1
+mutate-toggle     1796.8      2 |    1821.0      25.7      21.9     516.1    1125.2      59.1      35.6       0.0       6.5      52.8
+mutate-append     1726.7      2 |    1810.4      97.0      36.6     506.4    1058.9      58.8      40.0       0.0       6.0      43.1
+mutate-text       1710.4      1 |    1714.8      17.4      14.6     498.9    1066.3      59.7      22.2       0.0       7.5      42.9
+mutate-remove     1874.0      2 |    1969.8     108.1      42.5     495.2    1222.1      63.3      25.2       0.0       7.2      48.7
+scroll.1            10.3      1 |      23.2       5.0       3.3       0.0       0.0       0.0       7.4       0.0       2.8       8.1
+scroll.2             8.8      1 |      16.7       8.2       5.5       0.0       0.0       0.0       0.0       0.0       2.7       5.7
+scroll.3             8.8      1 |      16.5       7.9       5.5       0.0       0.0       0.0       0.0       0.0       2.9       5.7
+scroll.4             8.5      1 |      16.2       8.0       5.4       0.0       0.0       0.0       0.0       0.0       2.6       5.5
+scroll.5             8.5      1 |      16.1       8.0       5.5       0.0       0.0       0.0       0.0       0.0       2.6       5.5
+scroll.6             9.3      1 |      16.7       7.8       5.4       0.0       0.0       0.0       0.0       0.0       2.8       6.0
+scroll.7             9.1      1 |      16.4       7.6       5.3       0.0       0.0       0.0       0.0       0.0       2.8       6.0
+scroll.8             8.9      1 |      16.7       8.2       5.6       0.0       0.0       0.0       0.0       0.0       2.5       6.0
+scroll.9             9.8      1 |      68.9      59.7       6.2       0.0       0.0       0.0       0.0       0.0       2.6       6.6
+scroll.10            8.5      1 |      16.5       8.1       5.6       0.0       0.0       0.0       0.0       0.0       2.5       5.9
+teardown            96.1     10 |     147.0      38.2       7.9       2.5       1.7       0.1       8.7       0.0      11.9      83.9
+post                   -     18 |      10.9       3.4       0.0       0.0       0.0       0.0       0.0       0.0       0.0       7.5
+HOLD Window load 3963 build_ms=233.4 layout_ms=811.1 display_list_ms=62.3 snapshot_ms=13.4 render_ms=14.9 acquire_ms=0.0 execute_ms=14.6 present_ms=0.0 script_ms=2688.5 script_turns=10 script_longest_ms=1382.0 script_stopped=0 parse_ms=0.3 style_ms=0.0 doc_fetch_ms=2.8 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetc
+HOLD Window live_turn 1801 build_ms=516.1 layout_ms=1125.2 display_list_ms=59.1 snapshot_ms=21.4 render_ms=6.5 acquire_ms=0.0 execute_ms=3.4 present_ms=0.0 script_ms=21.0 script_turns=1 script_longest_ms=21.0 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0
+HOLD Window live_turn 1731 build_ms=506.4 layout_ms=1058.9 display_list_ms=58.8 snapshot_ms=40.0 render_ms=6.0 acquire_ms=0.0 execute_ms=2.7 present_ms=0.0 script_ms=19.2 script_turns=1 script_longest_ms=19.2 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0
+HOLD Window live_turn 79 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=77.8 script_turns=1 script_longest_ms=77.8 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 scri
+HOLD Window live_turn 1715 build_ms=498.9 layout_ms=1066.3 display_list_ms=59.7 snapshot_ms=22.2 render_ms=7.5 acquire_ms=0.0 execute_ms=4.0 present_ms=0.0 script_ms=17.4 script_turns=1 script_longest_ms=17.4 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0
+HOLD Window live_turn 1883 build_ms=495.2 layout_ms=1222.1 display_list_ms=63.3 snapshot_ms=25.2 render_ms=7.2 acquire_ms=0.0 execute_ms=3.3 present_ms=0.0 script_ms=23.6 script_turns=1 script_longest_ms=23.6 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0
+HOLD Window live_turn 86 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=84.5 script_turns=1 script_longest_ms=84.5 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 scri
+HOLD Window live_turn 69 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=2.6 acquire_ms=0.0 execute_ms=2.5 present_ms=0.0 script_ms=59.7 script_turns=1 script_longest_ms=59.7 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 scri
+HOLD Window live_turn 84 build_ms=1.4 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=8.7 render_ms=4.1 acquire_ms=0.0 execute_ms=0.3 present_ms=0.0 script_ms=9.2 script_turns=1 script_longest_ms=9.2 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 script
+-- host calls by phase (cumulative rows are printed every 5 turns: phase bounds are approximate)
+  mutate-toggle  __rustkit_dom_info/geom 2 calls 17 ms, __rustkit_dom_collect/ 8 calls 10 ms
+  mutate-remove  __rustkit_dom_collect/ 35 calls 79 ms, __rustkit_dom_info/geom 16 calls 39 ms
+  scroll.1       __rustkit_dom_collect/ 38 calls 53 ms
+  scroll.2       __rustkit_dom_collect/ 38 calls 53 ms
+  scroll.3       __rustkit_dom_collect/ 38 calls 53 ms
+  scroll.4       __rustkit_dom_collect/ 38 calls 53 ms
+  scroll.5       __rustkit_dom_collect/ 38 calls 53 ms
+  scroll.6       __rustkit_dom_collect/ 20 calls 28 ms
+  scroll.7       __rustkit_dom_collect/ 20 calls 28 ms
+  scroll.8       __rustkit_dom_collect/ 20 calls 28 ms
+  scroll.9       __rustkit_dom_collect/ 32 calls 33 ms, __rustkit_now_ms/ 20256 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+  scroll.10      __rustkit_dom_collect/ 32 calls 33 ms, __rustkit_now_ms/ 20256 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+  teardown       __rustkit_dom_collect/ 12 calls 5 ms, __rustkit_now_ms/ 20090 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+-- work counters by phase (hooks run)
+  phase            bytecode_ops gc_allocations gc_allocated_b gc_collections gc_survivor_by gc_peak_surviv  style_recalcs elements_resty  layout_passes boxes_laid_out  display_lists  display_items svg_prepass_re shape_memo_mis
+  gen                  76537877         150816       15589624              0              0              0              0              0              0              0              0              0              0              0
+  build                31768386         855238       99278064              1       15179504       14217424              0              0              0              0              0              0              0              0
+  attach                   9186            393          39616              0              0              0              0              0              0              0              0              0              0              0
+  style                   42258           1223         106016              0              0              0              0              0              0              0              0              0              0              0
+  layout                  25419            482          42416              0              0              0              0              0              0              0              0              0              0              0
+  frame                   12688            743          62584              0              0              0              0              0              0              0              0              0              0              0
+  mutate-toggle           29649            571          60232              0              0              0              2          63234              2         100720              1          22531              0              0
+  mutate-append           27007            998          86896              0              0              0              2          63238              2         100724              1          22912              0              0
+  mutate-text             62668            673          67992              0              0              0              2          63238              2         100724              1          22911              0            101
+  mutate-remove           21005            645          68568              0              0              0              2          63172              2         100630              1          22894              0             14
+  scroll                 164344           6069         623880              1       21505456        6325952              0              0              0              0              0              0              0              0
+  teardown                13188            550          58976              0              0              0              1              3              1              3              1              1              0              0
+######## run incon (develop 1910fcb58) elements-load-2x
+== elements-load-2x (60 turns, 21 phases)
+phase            page ms  turns |      busy    script      host     build    layout display_list  snapshot       svg    render     other
+parse                0.1      0
+to-load              3.3      0
+first-frame         28.2      2 |       4.3       0.2       0.0       0.0       0.0       0.0       0.0       0.0       0.0       4.2
+style               14.0      1 |     185.4     171.4      44.7       0.0       0.0       0.0      13.1       0.0       0.0       0.9
+layout               0.4      0
+frame                1.4      1 |       8.4       7.5       4.3       0.0       0.0       0.0       0.0       0.0       0.0       1.0
+mutate-toggle     1327.6      2 |    1348.8     142.9     138.9     475.8     514.8      55.2      61.7       2.6       6.4      89.4
+mutate-append     1286.3      2 |    2421.0    1249.5     133.7     471.2     532.9      56.1      20.5       0.0       5.6      85.2
+mutate-text        723.3      1 |     726.4      62.0      59.5     435.8      63.5      54.0      19.2       0.0       6.3      85.6
+mutate-remove     1832.7      2 |    1908.7     180.6     126.7     446.2    1116.6      54.9      20.7       0.0       5.5      84.2
+scroll.1             6.3      1 |      15.2       3.2       1.7       0.0       0.0       0.0       6.2       0.0       2.6       3.3
+scroll.2             5.4      2 |      13.7       7.7       4.4       0.0       0.0       0.0       0.0       0.0       1.9       4.2
+scroll.3             5.2      2 |      10.9       5.0       3.0       0.0       0.0       0.0       0.0       0.0       1.8       4.2
+scroll.4             5.2      2 |      10.7       4.9       2.9       0.0       0.0       0.0       0.0       0.0       1.7       4.1
+scroll.5             5.1      2 |      10.6       4.9       2.9       0.0       0.0       0.0       0.0       0.0       1.7       4.0
+scroll.6             5.1      2 |      10.7       4.9       3.0       0.0       0.0       0.0       0.0       0.0       1.7       4.0
+scroll.7             5.1      2 |      10.8       4.9       3.0       0.0       0.0       0.0       0.0       0.0       1.7       4.1
+scroll.8             5.3      2 |      11.0       5.0       3.0       0.0       0.0       0.0       0.0       0.0       1.8       4.2
+scroll.9             5.9      2 |      12.4       5.5       3.1       0.0       0.0       0.0       0.0       0.0       2.1       4.8
+scroll.10            5.9      2 |      16.5       5.4       2.9       0.0       0.0       0.0       0.0       0.0       4.2       7.0
+teardown            58.6     11 |      99.7      27.3       3.7       2.2       1.4       0.1       7.5       0.0       9.9      51.3
+post                   -     19 |      20.9       5.9       0.0       0.0       0.0       0.0       0.0       0.0       0.0      15.0
+HOLD Window load 1383 build_ms=288.1 layout_ms=729.4 display_list_ms=64.6 snapshot_ms=0.0 render_ms=13.6 acquire_ms=0.0 execute_ms=13.5 present_ms=0.0 script_ms=19.9 script_turns=7 script_longest_ms=5.2 script_stopped=0 parse_ms=42.6 style_ms=0.0 doc_fetch_ms=2.8 sheets_ms=1.8 fonts_ms=1.4 images_ms=2.2 script_fetch_ms=0
+HOLD Window live_turn 185 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=13.1 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=171.4 script_turns=1 script_longest_ms=171.4 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 s
+HOLD Window live_turn 1332 build_ms=475.8 layout_ms=514.8 display_list_ms=55.2 snapshot_ms=49.1 render_ms=6.4 acquire_ms=0.0 execute_ms=3.7 present_ms=0.0 script_ms=139.4 script_turns=1 script_longest_ms=139.4 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=
+HOLD Window live_turn 2353 build_ms=471.2 layout_ms=532.9 display_list_ms=56.1 snapshot_ms=20.5 render_ms=5.6 acquire_ms=0.0 execute_ms=2.8 present_ms=0.0 script_ms=1182.5 script_turns=1 script_longest_ms=1182.5 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_m
+HOLD Window live_turn 68 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=67.0 script_turns=1 script_longest_ms=67.0 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 scri
+HOLD Window live_turn 726 build_ms=435.8 layout_ms=63.5 display_list_ms=54.0 snapshot_ms=19.2 render_ms=6.3 acquire_ms=0.0 execute_ms=3.6 present_ms=0.0 script_ms=62.0 script_turns=1 script_longest_ms=62.0 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0
+HOLD Window live_turn 1840 build_ms=446.2 layout_ms=1116.6 display_list_ms=54.9 snapshot_ms=20.7 render_ms=5.5 acquire_ms=0.0 execute_ms=2.8 present_ms=0.0 script_ms=113.4 script_turns=1 script_longest_ms=113.4 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms
+HOLD Window live_turn 68 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=67.3 script_turns=1 script_longest_ms=67.3 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 scri
+HOLD Window live_turn 51 build_ms=1.3 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=7.5 render_ms=3.2 acquire_ms=0.0 execute_ms=0.2 present_ms=0.0 script_ms=3.5 script_turns=1 script_longest_ms=3.5 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 script
+-- host calls by phase (cumulative rows are printed every 5 turns: phase bounds are approximate)
+  mutate-toggle  __rustkit_dom_info/geom 24 calls 134 ms, __rustkit_dom_collect/ 18 calls 28 ms, __rustkit_dom_info/wrap 31663 calls 13 ms, __rustkit_dom_ns/ 31616 calls 6 ms, __rustkit_dom_info/local 31616 calls 5 ms
+  mutate-remove  __rustkit_dom_info/geom 16 calls 278 ms, __rustkit_dom_collect/ 59 calls 72 ms
+  scroll.1       __rustkit_dom_collect/ 44 calls 46 ms
+  scroll.2       __rustkit_dom_collect/ 44 calls 46 ms
+  scroll.3       __rustkit_dom_collect/ 44 calls 46 ms
+  scroll.4       __rustkit_dom_collect/ 30 calls 22 ms
+  scroll.5       __rustkit_dom_collect/ 40 calls 23 ms, __rustkit_now_ms/ 20360 calls 1 ms
+  scroll.6       __rustkit_dom_collect/ 30 calls 16 ms, __rustkit_now_ms/ 20265 calls 1 ms
+  scroll.7       __rustkit_dom_collect/ 30 calls 16 ms, __rustkit_now_ms/ 20265 calls 1 ms
+  scroll.8       __rustkit_dom_collect/ 30 calls 16 ms, __rustkit_now_ms/ 20265 calls 1 ms
+  scroll.9       __rustkit_dom_collect/ 20 calls 9 ms, __rustkit_now_ms/ 20170 calls 1 ms
+  scroll.10      __rustkit_dom_collect/ 20 calls 9 ms, __rustkit_now_ms/ 20170 calls 1 ms
+  teardown       __rustkit_dom_collect/ 10 calls 1 ms, __rustkit_now_ms/ 20061 calls 1 ms
+######## run incon (develop 1910fcb58) elements-script-2x
+== elements-script-2x (49 turns, 21 phases)
+phase            page ms  turns |      busy    script      host     build    layout display_list  snapshot       svg    render     other
+gen               1138.9      0
+build              657.9      0
+attach               0.1      0
+style               13.9      0
+layout               0.4      1 |      11.7       0.1       0.0       0.0       0.0       0.0       0.0       0.0       0.0      11.7
+frame                1.5      2 |       9.6       6.9       4.6       0.0       0.0       0.0       0.0       0.0       0.0       2.7
+mutate-toggle     1410.1      2 |    1431.5     164.0     160.6     511.2     545.1      56.4      32.5       0.0       6.6     115.7
+mutate-append     1323.1      2 |    1402.3     183.6     127.7     497.3     548.7      55.5      20.6       0.0       7.3      89.4
+mutate-text        777.2      1 |     781.6      66.6      64.0     473.8      67.2      57.1      19.4       0.0       7.1      90.4
+mutate-remove     1963.1      2 |    2049.4     194.5     137.3     487.7    1179.9      58.3      23.2       0.0       7.5      98.3
+scroll.1             8.2      1 |      18.5       4.1       2.7       0.0       0.0       0.0       6.4       0.0       2.8       5.3
+scroll.2             7.9      1 |      14.5       7.0       4.9       0.0       0.0       0.0       0.0       0.0       2.4       5.1
+scroll.3             7.6      1 |      14.0       6.7       4.8       0.0       0.0       0.0       0.0       0.0       2.3       5.0
+scroll.4             7.7      1 |      14.2       6.8       4.8       0.0       0.0       0.0       0.0       0.0       2.4       5.0
+scroll.5             8.1      1 |      14.8       7.0       4.9       0.0       0.0       0.0       0.0       0.0       2.6       5.2
+scroll.6             8.0      1 |      14.5       6.9       4.9       0.0       0.0       0.0       0.0       0.0       2.6       5.0
+scroll.7             7.7      1 |      14.3       6.9       4.9       0.0       0.0       0.0       0.0       0.0       2.4       5.1
+scroll.8             8.3      1 |      15.2       7.2       5.1       0.0       0.0       0.0       0.0       0.0       2.4       5.6
+scroll.9            60.1      1 |      66.6       6.9       4.8       0.0       0.0       0.0       0.0       0.0       2.2      57.6
+scroll.10            8.2      1 |      14.9       7.0       4.6       0.0       0.0       0.0       0.0       0.0       2.8       5.1
+teardown           113.9     11 |     158.1      31.6       7.1       2.0       1.9       0.1       7.5       0.0      11.1     103.9
+post                   -     18 |       3.8       1.0       0.0       0.0       0.0       0.0       0.0       0.0       0.0       2.8
+HOLD Window load 3481 build_ms=231.5 layout_ms=763.1 display_list_ms=56.0 snapshot_ms=13.0 render_ms=14.7 acquire_ms=0.0 execute_ms=14.4 present_ms=0.0 script_ms=2229.1 script_turns=10 script_longest_ms=1141.4 script_stopped=0 parse_ms=0.3 style_ms=0.0 doc_fetch_ms=2.5 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetc
+HOLD Window live_turn 1413 build_ms=511.2 layout_ms=545.1 display_list_ms=56.4 snapshot_ms=20.3 render_ms=6.6 acquire_ms=0.0 execute_ms=3.7 present_ms=0.0 script_ms=159.5 script_turns=1 script_longest_ms=159.5 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=
+HOLD Window live_turn 1327 build_ms=497.3 layout_ms=548.7 display_list_ms=55.5 snapshot_ms=20.6 render_ms=7.3 acquire_ms=0.0 execute_ms=3.0 present_ms=0.0 script_ms=109.6 script_turns=1 script_longest_ms=109.6 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=
+HOLD Window live_turn 75 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=73.9 script_turns=1 script_longest_ms=73.9 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 scri
+HOLD Window live_turn 782 build_ms=473.8 layout_ms=67.2 display_list_ms=57.1 snapshot_ms=19.4 render_ms=7.1 acquire_ms=0.0 execute_ms=3.9 present_ms=0.0 script_ms=66.6 script_turns=1 script_longest_ms=66.6 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0
+HOLD Window live_turn 1974 build_ms=487.7 layout_ms=1179.9 display_list_ms=58.3 snapshot_ms=23.2 render_ms=7.5 acquire_ms=0.0 execute_ms=3.4 present_ms=0.0 script_ms=120.6 script_turns=1 script_longest_ms=120.6 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms
+HOLD Window live_turn 75 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=73.8 script_turns=1 script_longest_ms=73.8 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 scri
+HOLD Window live_turn 67 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=2.2 acquire_ms=0.0 execute_ms=2.1 present_ms=0.0 script_ms=6.9 script_turns=1 script_longest_ms=6.9 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 script
+HOLD Window live_turn 104 build_ms=1.4 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=7.5 render_ms=3.5 acquire_ms=0.0 execute_ms=0.2 present_ms=0.0 script_ms=7.7 script_turns=1 script_longest_ms=7.7 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 script
+-- host calls by phase (cumulative rows are printed every 5 turns: phase bounds are approximate)
+  mutate-toggle  __rustkit_dom_info/geom 2 calls 156 ms, __rustkit_dom_collect/ 8 calls 9 ms
+  mutate-remove  __rustkit_dom_info/geom 16 calls 276 ms, __rustkit_dom_collect/ 55 calls 99 ms
+  scroll.1       __rustkit_dom_collect/ 38 calls 46 ms
+  scroll.2       __rustkit_dom_collect/ 38 calls 46 ms
+  scroll.3       __rustkit_dom_collect/ 38 calls 46 ms
+  scroll.4       __rustkit_dom_collect/ 38 calls 46 ms
+  scroll.5       __rustkit_dom_collect/ 38 calls 46 ms
+  scroll.6       __rustkit_dom_collect/ 20 calls 24 ms
+  scroll.7       __rustkit_dom_collect/ 20 calls 24 ms
+  scroll.8       __rustkit_dom_collect/ 20 calls 24 ms
+  scroll.9       __rustkit_dom_collect/ 32 calls 29 ms, __rustkit_now_ms/ 20260 calls 1 ms
+  scroll.10      __rustkit_dom_collect/ 32 calls 29 ms, __rustkit_now_ms/ 20260 calls 1 ms
+  teardown       __rustkit_dom_collect/ 12 calls 5 ms, __rustkit_now_ms/ 20090 calls 1 ms
+######## run rson (develop 1910fcb58) elements-load-2x
+== elements-load-2x (60 turns, 21 phases)
+phase            page ms  turns |      busy    script      host     build    layout display_list  snapshot       svg    render     other
+parse                0.1      0
+to-load              3.8      0
+first-frame         22.8      2 |       5.2       0.3       0.0       0.0       0.0       0.0       0.0       0.0       0.0       4.9
+style               15.7      1 |     187.6     172.1      44.2       0.0       0.0       0.0      14.6       0.0       0.0       1.0
+layout               0.4      0
+frame                1.4      2 |      12.7      10.4       6.0       0.0       0.0       0.0       0.0       0.0       0.0       2.3
+mutate-toggle     1638.7      2 |    1664.6      21.1      18.0     505.7     968.6      56.9      61.6       2.0       6.9      41.8
+mutate-append     2063.7      2 |    3203.9    1158.6      38.2     910.9     972.7      61.0      20.3       0.0      34.2      46.2
+mutate-text       1491.3      1 |    1494.6      14.8      12.2     373.6     972.6      61.9      22.3       0.0       7.3      42.1
+mutate-remove     1428.3      2 |    1502.3      83.9      32.1     338.7     964.7      53.6      20.3       0.0       5.2      35.9
+scroll.1             6.4      1 |      15.9       3.3       1.8       0.0       0.0       0.0       6.3       0.0       2.5       3.8
+scroll.2             6.5      2 |      15.4       8.3       4.8       0.0       0.0       0.0       0.0       0.0       2.3       4.8
+scroll.3             6.0      2 |      11.6       4.9       2.9       0.0       0.0       0.0       0.0       0.0       2.3       4.4
+scroll.4             5.9      2 |      12.0       5.2       3.0       0.0       0.0       0.0       0.0       0.0       2.1       4.7
+scroll.5             5.4      2 |      10.8       4.8       2.8       0.0       0.0       0.0       0.0       0.0       1.9       4.1
+scroll.6             5.4      2 |      10.8       4.8       2.8       0.0       0.0       0.0       0.0       0.0       1.9       4.1
+scroll.7             5.4      2 |      10.8       4.8       2.8       0.0       0.0       0.0       0.0       0.0       2.0       4.0
+scroll.8             5.3      2 |      10.8       4.9       3.0       0.0       0.0       0.0       0.0       0.0       1.9       4.1
+scroll.9             5.5      2 |      11.1       4.9       2.9       0.0       0.0       0.0       0.0       0.0       2.1       4.1
+scroll.10            5.6      2 |      15.4       5.3       3.0       0.0       0.0       0.0       0.0       0.0       3.8       6.3
+teardown            42.5     11 |      79.7      26.2       3.8       2.1       1.9       0.1       7.7       0.0      10.2      31.5
+post                   -     18 |       4.8       1.5       0.0       0.0       0.0       0.0       0.0       0.0       0.0       3.3
+HOLD Window load 1499 build_ms=308.8 layout_ms=802.8 display_list_ms=61.3 snapshot_ms=0.0 render_ms=15.3 acquire_ms=0.0 execute_ms=14.6 present_ms=0.0 script_ms=25.2 script_turns=7 script_longest_ms=7.1 script_stopped=0 parse_ms=44.3 style_ms=0.0 doc_fetch_ms=6.6 sheets_ms=1.9 fonts_ms=1.5 images_ms=2.1 script_fetch_ms=1
+HOLD Window live_turn 188 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=14.6 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=172.1 script_turns=1 script_longest_ms=172.1 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 s
+HOLD Window live_turn 1640 build_ms=505.7 layout_ms=968.6 display_list_ms=56.9 snapshot_ms=42.4 render_ms=6.9 acquire_ms=0.0 execute_ms=3.9 present_ms=0.0 script_ms=17.5 script_turns=1 script_longest_ms=17.5 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.
+HOLD Window live_turn 3136 build_ms=910.9 layout_ms=972.7 display_list_ms=61.0 snapshot_ms=20.3 render_ms=34.2 acquire_ms=0.0 execute_ms=2.8 present_ms=0.0 script_ms=1091.3 script_turns=1 script_longest_ms=1091.3 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_
+HOLD Window live_turn 68 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=67.2 script_turns=1 script_longest_ms=67.2 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 scri
+HOLD Window live_turn 1495 build_ms=373.6 layout_ms=972.6 display_list_ms=61.9 snapshot_ms=22.3 render_ms=7.3 acquire_ms=0.0 execute_ms=3.8 present_ms=0.0 script_ms=14.8 script_turns=1 script_longest_ms=14.8 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.
+HOLD Window live_turn 1435 build_ms=338.7 layout_ms=964.7 display_list_ms=53.6 snapshot_ms=20.3 render_ms=5.2 acquire_ms=0.0 execute_ms=2.4 present_ms=0.0 script_ms=18.5 script_turns=1 script_longest_ms=18.5 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.
+HOLD Window live_turn 67 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=65.5 script_turns=1 script_longest_ms=65.5 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 scri
+-- host calls by phase (cumulative rows are printed every 5 turns: phase bounds are approximate)
+  parse          __rustkit_dom_collect/ 16 calls 26 ms, __rustkit_dom_info/wrap 31663 calls 12 ms, __rustkit_dom_ns/ 31616 calls 6 ms, __rustkit_dom_info/local 31616 calls 5 ms
+  to-load        __rustkit_dom_collect/ 16 calls 26 ms, __rustkit_dom_info/wrap 31663 calls 12 ms, __rustkit_dom_ns/ 31616 calls 6 ms, __rustkit_dom_info/local 31616 calls 5 ms
+  first-frame    __rustkit_dom_collect/ 16 calls 26 ms, __rustkit_dom_info/wrap 31663 calls 12 ms, __rustkit_dom_ns/ 31616 calls 6 ms, __rustkit_dom_info/local 31616 calls 5 ms
+  style          __rustkit_dom_collect/ 16 calls 26 ms, __rustkit_dom_info/wrap 31663 calls 12 ms, __rustkit_dom_ns/ 31616 calls 6 ms, __rustkit_dom_info/local 31616 calls 5 ms
+  layout         __rustkit_dom_collect/ 16 calls 26 ms, __rustkit_dom_info/wrap 31663 calls 12 ms, __rustkit_dom_ns/ 31616 calls 6 ms, __rustkit_dom_info/local 31616 calls 5 ms
+  frame          __rustkit_dom_collect/ 16 calls 26 ms, __rustkit_dom_info/wrap 31663 calls 12 ms, __rustkit_dom_ns/ 31616 calls 6 ms, __rustkit_dom_info/local 31616 calls 5 ms
+  mutate-text    __rustkit_dom_info/geom 12 calls 44 ms, __rustkit_dom_collect/ 12 calls 23 ms
+  mutate-remove  __rustkit_dom_collect/ 47 calls 50 ms, __rustkit_dom_info/geom 6 calls 10 ms
+  scroll.1       __rustkit_dom_collect/ 59 calls 53 ms, __rustkit_dom_info/geom 6 calls 10 ms, __rustkit_now_ms/ 20505 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+  scroll.2       __rustkit_dom_collect/ 59 calls 53 ms, __rustkit_dom_info/geom 6 calls 10 ms, __rustkit_now_ms/ 20505 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+  scroll.3       __rustkit_dom_collect/ 42 calls 24 ms, __rustkit_now_ms/ 20375 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+  scroll.4       __rustkit_dom_collect/ 42 calls 24 ms, __rustkit_now_ms/ 20375 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+  scroll.5       __rustkit_dom_collect/ 42 calls 24 ms, __rustkit_now_ms/ 20375 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+  scroll.6       __rustkit_dom_collect/ 32 calls 17 ms, __rustkit_now_ms/ 20280 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+  scroll.7       __rustkit_dom_collect/ 32 calls 17 ms, __rustkit_now_ms/ 20280 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+  scroll.8       __rustkit_dom_collect/ 22 calls 10 ms, __rustkit_now_ms/ 20185 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+  scroll.9       __rustkit_dom_collect/ 22 calls 10 ms, __rustkit_now_ms/ 20185 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+  scroll.10      __rustkit_dom_collect/ 22 calls 10 ms, __rustkit_now_ms/ 20185 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+  teardown       __rustkit_dom_collect/ 12 calls 3 ms, __rustkit_now_ms/ 20090 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+######## run rson (develop 1910fcb58) elements-script-2x
+== elements-script-2x (51 turns, 21 phases)
+phase            page ms  turns |      busy    script      host     build    layout display_list  snapshot       svg    render     other
+gen               1170.4      0
+build              676.3      0
+attach               0.1      0
+style               13.7      0
+layout               0.3      1 |      12.6       0.1       0.0       0.0       0.0       0.0       0.0       0.0       0.0      12.5
+frame                2.1      2 |      10.9       7.7       5.2       0.0       0.0       0.0       0.0       0.0       0.0       3.2
+mutate-toggle     1789.7      2 |    1815.2      34.2      30.4     543.2    1057.3      61.2      44.9       0.0       6.9      67.5
+mutate-append     2159.7      2 |    2238.8      91.7      37.3     927.9    1050.5      60.9      40.1       0.0       6.9      60.8
+mutate-text       1610.0      1 |    1614.8      18.1      15.5     394.0    1053.9      62.6      24.6       0.0       8.1      53.5
+mutate-remove     1570.3      2 |    1651.0      93.1      40.8     380.4    1052.7      55.5      21.5       0.0       5.7      42.1
+scroll.1             8.1      1 |      18.6       4.3       2.9       0.0       0.0       0.0       6.2       0.0       2.6       5.5
+scroll.2             7.7      1 |      14.4       7.0       5.0       0.0       0.0       0.0       0.0       0.0       2.3       5.1
+scroll.3             8.6      1 |      15.8       7.8       5.5       0.0       0.0       0.0       0.0       0.0       2.4       5.6
+scroll.4             8.3      1 |      15.5       7.4       5.2       0.0       0.0       0.0       0.0       0.0       2.6       5.4
+scroll.5             7.8      1 |      15.2       7.6       5.7       0.0       0.0       0.0       0.0       0.0       2.1       5.5
+scroll.6             8.4      1 |      15.7       7.7       5.5       0.0       0.0       0.0       0.0       0.0       2.5       5.5
+scroll.7             8.4      2 |      20.1      10.6       7.5       0.0       0.0       0.0       0.0       0.0       2.4       7.2
+scroll.8             8.1      2 |      16.2       6.8       4.8       0.0       0.0       0.0       0.0       0.0       2.6       6.9
+scroll.9             9.1      1 |      94.2      85.1       2.6       0.0       0.0       0.0       0.0       0.0       2.5       6.6
+scroll.10            9.3      1 |      16.7       8.0       5.7       0.0       0.0       0.0       0.0       0.0       2.6       6.2
+teardown            54.0     11 |      98.4      32.3       7.8       2.1       1.6       0.1       8.3       0.0      10.8      43.2
+post                   -     18 |       9.0       2.7       0.0       0.0       0.0       0.0       0.0       0.0       0.0       6.3
+HOLD Window load 3684 build_ms=293.1 layout_ms=839.4 display_list_ms=69.0 snapshot_ms=12.9 render_ms=14.4 acquire_ms=0.0 execute_ms=14.0 present_ms=0.0 script_ms=2304.8 script_turns=10 script_longest_ms=1172.9 script_stopped=0 parse_ms=0.3 style_ms=0.0 doc_fetch_ms=2.8 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetc
+HOLD Window live_turn 1794 build_ms=543.2 layout_ms=1057.3 display_list_ms=61.2 snapshot_ms=29.3 render_ms=6.9 acquire_ms=0.0 execute_ms=3.7 present_ms=0.0 script_ms=29.7 script_turns=1 script_longest_ms=29.7 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0
+HOLD Window live_turn 2165 build_ms=927.9 layout_ms=1050.5 display_list_ms=60.9 snapshot_ms=40.1 render_ms=6.9 acquire_ms=0.0 execute_ms=3.2 present_ms=0.0 script_ms=19.5 script_turns=1 script_longest_ms=19.5 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0
+HOLD Window live_turn 74 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=72.1 script_turns=1 script_longest_ms=72.1 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 scri
+HOLD Window live_turn 1615 build_ms=394.0 layout_ms=1053.9 display_list_ms=62.6 snapshot_ms=24.6 render_ms=8.1 acquire_ms=0.0 execute_ms=4.2 present_ms=0.0 script_ms=18.1 script_turns=1 script_longest_ms=18.1 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0
+HOLD Window live_turn 1582 build_ms=380.4 layout_ms=1052.7 display_list_ms=55.5 snapshot_ms=21.5 render_ms=5.7 acquire_ms=0.0 execute_ms=2.7 present_ms=0.0 script_ms=25.6 script_turns=1 script_longest_ms=25.6 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0
+HOLD Window live_turn 69 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=67.5 script_turns=1 script_longest_ms=67.5 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 scri
+HOLD Window live_turn 94 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=2.5 acquire_ms=0.0 execute_ms=2.4 present_ms=0.0 script_ms=85.1 script_turns=1 script_longest_ms=85.1 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 scri
+-- host calls by phase (cumulative rows are printed every 5 turns: phase bounds are approximate)
+  mutate-toggle  __rustkit_dom_info/geom 2 calls 25 ms, __rustkit_dom_collect/ 8 calls 10 ms
+  mutate-remove  __rustkit_dom_collect/ 49 calls 95 ms, __rustkit_dom_info/geom 16 calls 40 ms
+  scroll.1       __rustkit_dom_collect/ 32 calls 42 ms
+  scroll.2       __rustkit_dom_collect/ 32 calls 42 ms
+  scroll.3       __rustkit_dom_collect/ 50 calls 55 ms, __rustkit_now_ms/ 20420 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+  scroll.4       __rustkit_dom_collect/ 50 calls 55 ms, __rustkit_now_ms/ 20420 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+  scroll.5       __rustkit_dom_collect/ 50 calls 55 ms, __rustkit_now_ms/ 20420 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+  scroll.6       __rustkit_dom_collect/ 32 calls 31 ms, __rustkit_now_ms/ 20260 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+  scroll.7       __rustkit_dom_collect/ 32 calls 31 ms, __rustkit_now_ms/ 20260 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+  scroll.8       __rustkit_dom_collect/ 32 calls 31 ms, __rustkit_now_ms/ 20260 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+  scroll.9       __rustkit_dom_collect/ 18 calls 14 ms, __rustkit_now_ms/ 20135 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+  scroll.10      __rustkit_dom_collect/ 18 calls 14 ms, __rustkit_now_ms/ 20135 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+  teardown       __rustkit_dom_collect/ 18 calls 14 ms, __rustkit_now_ms/ 20155 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+######## run rsbox (develop 1910fcb58) elements-load-2x
+== elements-load-2x (61 turns, 21 phases)
+phase            page ms  turns |      busy    script      host     build    layout display_list  snapshot       svg    render     other
+parse                0.2      0
+to-load              3.7      0
+first-frame         28.9      2 |       5.1       0.3       0.0       0.0       0.0       0.0       0.0       0.0       0.0       4.8
+style               15.7      1 |     195.5     179.8      46.9       0.0       0.0       0.0      14.6       0.0       0.0       1.0
+layout               0.4      0
+frame                1.2      2 |      13.0      10.9       6.1       0.0       0.0       0.0       0.0       0.0       0.0       2.1
+mutate-toggle     1998.0      2 |    2019.8      96.1      92.6     550.6    1144.6      61.6      40.5       2.4       6.6     117.4
+mutate-append     1816.9      2 |    2976.2    1234.1      93.9     453.5    1114.7      55.1      20.8       0.0       6.0      92.1
+mutate-text       1736.1      1 |    1739.5      75.4      72.7     375.3    1129.4      57.0      23.4       0.0       6.3      72.7
+mutate-remove     1626.1      2 |    1703.8     147.3      92.1     250.7    1141.1      60.6      23.8       0.0       5.4      74.9
+scroll.1             6.1      1 |      15.9       3.3       1.8       0.0       0.0       0.0       6.3       0.0       2.4       3.9
+scroll.2             5.7      1 |      10.7       5.3       3.0       0.0       0.0       0.0       0.0       0.0       2.1       3.3
+scroll.3             5.6      2 |      14.2       7.9       4.6       0.0       0.0       0.0       0.0       0.0       2.0       4.2
+scroll.4             5.7      2 |      11.6       5.2       3.1       0.0       0.0       0.0       0.0       0.0       2.1       4.3
+scroll.5             5.8      2 |      11.6       5.1       3.0       0.0       0.0       0.0       0.0       0.0       2.2       4.2
+scroll.6             5.9      2 |      12.0       5.4       3.1       0.0       0.0       0.0       0.0       0.0       2.2       4.3
+scroll.7             6.0      2 |      12.2       5.4       3.2       0.0       0.0       0.0       0.0       0.0       2.3       4.4
+scroll.8             6.0      2 |      11.9       5.4       3.1       0.0       0.0       0.0       0.0       0.0       2.2       4.3
+scroll.9             6.3      2 |      12.8       5.7       3.5       0.0       0.0       0.0       0.0       0.0       2.4       4.7
+scroll.10            6.0      2 |      16.9       5.7       3.2       0.0       0.0       0.0       0.0       0.0       4.5       6.7
+teardown           112.9     11 |     157.3      28.9       4.2      74.1       1.6       0.1       8.3       0.0       9.9      34.3
+post                   -     20 |      17.5       4.9       0.0       0.0       0.0       0.0       0.0       0.0       0.0      12.6
+HOLD Window load 1534 build_ms=320.5 layout_ms=837.7 display_list_ms=59.3 snapshot_ms=0.0 render_ms=14.0 acquire_ms=0.0 execute_ms=13.8 present_ms=0.0 script_ms=22.2 script_turns=7 script_longest_ms=6.1 script_stopped=0 parse_ms=44.0 style_ms=0.0 doc_fetch_ms=4.2 sheets_ms=1.7 fonts_ms=1.7 images_ms=2.2 script_fetch_ms=0
+HOLD Window live_turn 195 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=14.6 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=179.8 script_turns=1 script_longest_ms=179.8 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 s
+HOLD Window live_turn 2000 build_ms=550.6 layout_ms=1144.6 display_list_ms=61.6 snapshot_ms=25.7 render_ms=6.6 acquire_ms=0.0 execute_ms=3.9 present_ms=0.0 script_ms=92.4 script_turns=1 script_longest_ms=92.4 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0
+HOLD Window live_turn 2907 build_ms=453.5 layout_ms=1114.7 display_list_ms=55.1 snapshot_ms=20.8 render_ms=6.0 acquire_ms=0.0 execute_ms=2.8 present_ms=0.0 script_ms=1166.5 script_turns=1 script_longest_ms=1166.5 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_
+HOLD Window live_turn 69 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=67.6 script_turns=1 script_longest_ms=67.6 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 scri
+HOLD Window live_turn 1739 build_ms=375.3 layout_ms=1129.4 display_list_ms=57.0 snapshot_ms=23.4 render_ms=6.3 acquire_ms=0.0 execute_ms=3.8 present_ms=0.0 script_ms=75.4 script_turns=1 script_longest_ms=75.4 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0
+HOLD Window live_turn 1634 build_ms=250.7 layout_ms=1141.1 display_list_ms=60.6 snapshot_ms=23.8 render_ms=5.4 acquire_ms=0.0 execute_ms=2.8 present_ms=0.0 script_ms=78.9 script_turns=1 script_longest_ms=78.9 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0
+HOLD Window live_turn 69 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=68.4 script_turns=1 script_longest_ms=68.4 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 scri
+HOLD Window live_turn 105 build_ms=72.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=8.3 render_ms=2.6 acquire_ms=0.0 execute_ms=0.2 present_ms=0.0 script_ms=3.9 script_turns=1 script_longest_ms=3.9 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 scrip
+-- host calls by phase (cumulative rows are printed every 5 turns: phase bounds are approximate)
+  parse          __rustkit_dom_collect/ 16 calls 28 ms, __rustkit_dom_info/wrap 31663 calls 14 ms, __rustkit_dom_ns/ 31616 calls 7 ms, __rustkit_dom_info/local 31616 calls 5 ms
+  to-load        __rustkit_dom_collect/ 16 calls 28 ms, __rustkit_dom_info/wrap 31663 calls 14 ms, __rustkit_dom_ns/ 31616 calls 7 ms, __rustkit_dom_info/local 31616 calls 5 ms
+  first-frame    __rustkit_dom_collect/ 16 calls 28 ms, __rustkit_dom_info/wrap 31663 calls 14 ms, __rustkit_dom_ns/ 31616 calls 7 ms, __rustkit_dom_info/local 31616 calls 5 ms
+  style          __rustkit_dom_collect/ 16 calls 28 ms, __rustkit_dom_info/wrap 31663 calls 14 ms, __rustkit_dom_ns/ 31616 calls 7 ms, __rustkit_dom_info/local 31616 calls 5 ms
+  layout         __rustkit_dom_collect/ 16 calls 28 ms, __rustkit_dom_info/wrap 31663 calls 14 ms, __rustkit_dom_ns/ 31616 calls 7 ms, __rustkit_dom_info/local 31616 calls 5 ms
+  frame          __rustkit_dom_collect/ 16 calls 28 ms, __rustkit_dom_info/wrap 31663 calls 14 ms, __rustkit_dom_ns/ 31616 calls 7 ms, __rustkit_dom_info/local 31616 calls 5 ms
+  mutate-text    __rustkit_dom_info/geom 12 calls 236 ms, __rustkit_dom_collect/ 12 calls 23 ms
+  mutate-remove  __rustkit_dom_info/geom 6 calls 70 ms, __rustkit_dom_collect/ 49 calls 53 ms
+  scroll.1       __rustkit_dom_info/geom 6 calls 70 ms, __rustkit_dom_collect/ 49 calls 53 ms
+  scroll.2       __rustkit_dom_info/geom 6 calls 70 ms, __rustkit_dom_collect/ 49 calls 53 ms
+  scroll.3       __rustkit_dom_info/geom 6 calls 70 ms, __rustkit_dom_collect/ 49 calls 53 ms
+  scroll.4       __rustkit_dom_collect/ 30 calls 23 ms
+  scroll.5       __rustkit_dom_collect/ 30 calls 23 ms
+  scroll.6       __rustkit_dom_collect/ 20 calls 16 ms
+  scroll.7       __rustkit_dom_collect/ 20 calls 16 ms
+  scroll.8       __rustkit_dom_collect/ 20 calls 16 ms
+  scroll.9       __rustkit_dom_collect/ 20 calls 10 ms, __rustkit_now_ms/ 20170 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+  scroll.10      __rustkit_dom_collect/ 20 calls 10 ms, __rustkit_now_ms/ 20170 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+  teardown       __rustkit_dom_collect/ 10 calls 2 ms, __rustkit_now_ms/ 20061 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+######## run rsbox (develop 1910fcb58) elements-script-2x
+== elements-script-2x (50 turns, 21 phases)
+phase            page ms  turns |      busy    script      host     build    layout display_list  snapshot       svg    render     other
+gen               1154.7      0
+build              663.4      0
+attach               0.1      0
+style               14.0      0
+layout               0.4      1 |      12.1       0.1       0.0       0.0       0.0       0.0       0.0       0.0       0.0      12.1
+frame                1.7      2 |      11.1       7.9       5.3       0.0       0.0       0.0       0.0       0.0       0.0       3.2
+mutate-toggle     2047.1      2 |    2070.8     106.8     103.3     553.9    1169.9      60.8      34.9       0.0       6.6     137.9
+mutate-append     1799.3      2 |    1876.1     146.9      95.0     419.5    1122.5      52.0      47.2       0.0       5.1      82.9
+mutate-text       1575.3      1 |    1579.7      75.0      72.3     349.6    1005.7      54.0      21.8       0.0       6.2      67.6
+mutate-remove     1553.2      2 |    1637.7     155.8     100.8     259.7    1066.6      55.8      22.3       0.0       5.1      72.4
+scroll.1             8.6      1 |      20.5       4.9       3.3       0.0       0.0       0.0       6.5       0.0       2.5       6.5
+scroll.2             8.1      1 |      15.3       7.5       5.1       0.0       0.0       0.0       0.0       0.0       2.3       5.5
+scroll.3             8.1      1 |      15.4       7.5       5.2       0.0       0.0       0.0       0.0       0.0       2.5       5.4
+scroll.4             8.2      1 |      15.2       7.4       5.1       0.0       0.0       0.0       0.0       0.0       2.4       5.4
+scroll.5             7.9      1 |      15.2       7.6       5.2       0.0       0.0       0.0       0.0       0.0       2.4       5.3
+scroll.6             8.0      1 |      14.9       7.3       5.1       0.0       0.0       0.0       0.0       0.0       2.3       5.4
+scroll.7             7.4      1 |      14.7       7.4       5.1       0.0       0.0       0.0       0.0       0.0       2.1       5.1
+scroll.8             9.1      1 |      16.0       7.4       5.3       0.0       0.0       0.0       0.0       0.0       2.4       6.1
+scroll.9            60.3      1 |      67.9       7.8       5.5       0.0       0.0       0.0       0.0       0.0       2.2      57.8
+scroll.10            8.4      1 |      15.7       7.7       5.1       0.0       0.0       0.0       0.0       0.0       2.5       5.5
+teardown           110.5     11 |     158.0      32.9       7.6       1.8       1.8       0.1       7.7       0.0      10.0     103.7
+post                   -     19 |      19.9       5.4       0.0       0.0       0.0       0.0       0.0       0.0       0.0      14.5
+HOLD Window load 3526 build_ms=153.2 layout_ms=830.9 display_list_ms=55.1 snapshot_ms=13.2 render_ms=14.2 acquire_ms=0.0 execute_ms=13.8 present_ms=0.0 script_ms=2275.1 script_turns=10 script_longest_ms=1157.5 script_stopped=0 parse_ms=0.3 style_ms=0.0 doc_fetch_ms=2.8 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetc
+HOLD Window live_turn 2050 build_ms=553.9 layout_ms=1169.9 display_list_ms=60.8 snapshot_ms=21.0 render_ms=6.6 acquire_ms=0.0 execute_ms=3.9 present_ms=0.0 script_ms=102.1 script_turns=1 script_longest_ms=102.1 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms
+HOLD Window live_turn 1805 build_ms=419.5 layout_ms=1122.5 display_list_ms=52.0 snapshot_ms=47.2 render_ms=5.1 acquire_ms=0.0 execute_ms=2.3 present_ms=0.0 script_ms=77.1 script_turns=1 script_longest_ms=77.1 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0
+HOLD Window live_turn 71 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=69.8 script_turns=1 script_longest_ms=69.8 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 scri
+HOLD Window live_turn 1580 build_ms=349.6 layout_ms=1005.7 display_list_ms=54.0 snapshot_ms=21.8 render_ms=6.2 acquire_ms=0.0 execute_ms=3.8 present_ms=0.0 script_ms=75.0 script_turns=1 script_longest_ms=75.0 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0
+HOLD Window live_turn 1565 build_ms=259.7 layout_ms=1066.6 display_list_ms=55.8 snapshot_ms=22.3 render_ms=5.1 acquire_ms=0.0 execute_ms=2.7 present_ms=0.0 script_ms=84.7 script_turns=1 script_longest_ms=84.7 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0
+HOLD Window live_turn 72 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=71.1 script_turns=1 script_longest_ms=71.1 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 scri
+HOLD Window live_turn 68 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=2.2 acquire_ms=0.0 execute_ms=2.2 present_ms=0.0 script_ms=7.8 script_turns=1 script_longest_ms=7.8 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 script
+HOLD Window live_turn 100 build_ms=1.3 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=7.7 render_ms=2.5 acquire_ms=0.0 execute_ms=0.2 present_ms=0.0 script_ms=8.7 script_turns=1 script_longest_ms=8.7 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 script
+-- host calls by phase (cumulative rows are printed every 5 turns: phase bounds are approximate)
+  mutate-toggle  __rustkit_dom_info/geom 2 calls 98 ms, __rustkit_dom_collect/ 8 calls 10 ms
+  mutate-remove  __rustkit_dom_info/geom 16 calls 213 ms, __rustkit_dom_collect/ 55 calls 104 ms
+  scroll.1       __rustkit_dom_collect/ 38 calls 50 ms
+  scroll.2       __rustkit_dom_collect/ 38 calls 50 ms
+  scroll.3       __rustkit_dom_collect/ 38 calls 50 ms
+  scroll.4       __rustkit_dom_collect/ 38 calls 50 ms
+  scroll.5       __rustkit_dom_collect/ 38 calls 50 ms
+  scroll.6       __rustkit_dom_collect/ 20 calls 26 ms
+  scroll.7       __rustkit_dom_collect/ 20 calls 26 ms
+  scroll.8       __rustkit_dom_collect/ 20 calls 26 ms
+  scroll.9       __rustkit_dom_collect/ 32 calls 31 ms, __rustkit_now_ms/ 20260 calls 1 ms, __rustkit_dom_write/setText 37 calls 1 ms
+  scroll.10      __rustkit_dom_collect/ 32 calls 31 ms, __rustkit_now_ms/ 20260 calls 1 ms, __rustkit_dom_write/setText 37 calls 1 ms
+  teardown       __rustkit_dom_collect/ 12 calls 5 ms, __rustkit_now_ms/ 20090 calls 1 ms, __rustkit_dom_write/setText 37 calls 1 ms
+######## run rsboxil (develop 1910fcb58) elements-load-2x
+== elements-load-2x (58 turns, 21 phases)
+phase            page ms  turns |      busy    script      host     build    layout display_list  snapshot       svg    render     other
+parse                0.2      0
+to-load              3.8      0
+first-frame         29.0      2 |       5.2       0.2       0.0       0.0       0.0       0.0       0.0       0.0       0.0       5.0
+style               15.6      1 |     206.4     190.7      53.2       0.0       0.0       0.0      14.7       0.0       0.0       1.1
+layout               0.4      0
+frame                1.3      1 |       9.8       8.4       4.9       0.0       0.0       0.0       0.0       0.0       0.0       1.4
+mutate-toggle     1656.8      2 |    1677.9     234.7     230.3     558.3     619.0      58.4      37.7       2.6       6.9     160.5
+mutate-append     1464.2      2 |    2626.4    1334.8     192.0     443.1     608.5      57.5      25.7       0.0       6.0     150.8
+mutate-text        785.7      1 |     789.4     125.5     122.7     367.3      76.8      56.4      20.3       0.0       7.2     135.8
+mutate-remove     2044.5      2 |    2121.4     249.3     195.7     248.4    1397.8      60.2      28.7       0.0       7.2     129.8
+scroll.1             6.7      1 |      16.3       3.3       1.9       0.0       0.0       0.0       6.3       0.0       2.9       3.8
+scroll.2             6.0      1 |      11.0       5.2       3.1       0.0       0.0       0.0       0.0       0.0       2.4       3.3
+scroll.3             6.4      2 |      15.1       8.1       4.6       0.0       0.0       0.0       0.0       0.0       2.6       4.4
+scroll.4             6.0      2 |      11.8       5.1       3.0       0.0       0.0       0.0       0.0       0.0       2.5       4.2
+scroll.5             6.0      2 |      11.9       5.2       3.0       0.0       0.0       0.0       0.0       0.0       2.4       4.2
+scroll.6             6.1      2 |      12.0       5.2       3.0       0.0       0.0       0.0       0.0       0.0       2.5       4.2
+scroll.7             6.0      2 |      11.9       5.1       3.1       0.0       0.0       0.0       0.0       0.0       2.5       4.3
+scroll.8             5.9      2 |      11.7       5.0       3.0       0.0       0.0       0.0       0.0       0.0       2.4       4.2
+scroll.9             6.3      2 |      12.3       5.3       3.1       0.0       0.0       0.0       0.0       0.0       2.7       4.4
+scroll.10            6.0      2 |      16.4       5.2       3.0       0.0       0.0       0.0       0.0       0.0       4.7       6.6
+teardown           121.7     10 |     164.2      27.5       3.9      17.1       1.5       0.1       7.8       0.0      10.4      99.7
+post                   -     19 |      20.2       5.6       0.0       0.0       0.0       0.0       0.0       0.0       0.0      14.6
+HOLD Window load 1583 build_ms=318.0 layout_ms=830.2 display_list_ms=62.8 snapshot_ms=0.0 render_ms=15.0 acquire_ms=0.0 execute_ms=14.8 present_ms=0.0 script_ms=22.5 script_turns=7 script_longest_ms=6.1 script_stopped=0 parse_ms=44.0 style_ms=0.0 doc_fetch_ms=3.4 sheets_ms=1.7 fonts_ms=1.7 images_ms=2.3 script_fetch_ms=0
+HOLD Window live_turn 206 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=14.7 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=190.7 script_turns=1 script_longest_ms=190.7 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 s
+HOLD Window live_turn 1661 build_ms=558.3 layout_ms=619.0 display_list_ms=58.4 snapshot_ms=25.9 render_ms=6.9 acquire_ms=0.0 execute_ms=3.9 present_ms=0.0 script_ms=231.0 script_turns=1 script_longest_ms=231.0 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=
+HOLD Window live_turn 2558 build_ms=443.1 layout_ms=608.5 display_list_ms=57.5 snapshot_ms=25.7 render_ms=6.0 acquire_ms=0.0 execute_ms=2.7 present_ms=0.0 script_ms=1267.4 script_turns=1 script_longest_ms=1267.4 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_m
+HOLD Window live_turn 68 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=67.5 script_turns=1 script_longest_ms=67.5 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 scri
+HOLD Window live_turn 789 build_ms=367.3 layout_ms=76.8 display_list_ms=56.4 snapshot_ms=20.3 render_ms=7.2 acquire_ms=0.0 execute_ms=4.1 present_ms=0.0 script_ms=125.5 script_turns=1 script_longest_ms=125.5 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0
+HOLD Window live_turn 2053 build_ms=248.4 layout_ms=1397.7 display_list_ms=60.2 snapshot_ms=28.7 render_ms=7.2 acquire_ms=0.0 execute_ms=3.4 present_ms=0.0 script_ms=182.3 script_turns=1 script_longest_ms=182.3 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms
+HOLD Window live_turn 68 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=67.0 script_turns=1 script_longest_ms=67.0 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 scri
+HOLD Window live_turn 114 build_ms=15.5 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=7.8 render_ms=3.4 acquire_ms=0.0 execute_ms=0.2 present_ms=0.0 script_ms=3.4 script_turns=1 script_longest_ms=3.4 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 scrip
+-- host calls by phase (cumulative rows are printed every 5 turns: phase bounds are approximate)
+  mutate-toggle  __rustkit_dom_info/geom 24 calls 226 ms, __rustkit_dom_collect/ 18 calls 32 ms, __rustkit_dom_info/wrap 31663 calls 17 ms, __rustkit_dom_ns/ 31616 calls 7 ms, __rustkit_dom_info/local 31616 calls 5 ms
+  mutate-remove  __rustkit_dom_info/geom 16 calls 467 ms, __rustkit_dom_collect/ 51 calls 69 ms
+  scroll.1       __rustkit_dom_collect/ 46 calls 49 ms
+  scroll.2       __rustkit_dom_collect/ 46 calls 49 ms
+  scroll.3       __rustkit_dom_collect/ 46 calls 49 ms
+  scroll.4       __rustkit_dom_collect/ 30 calls 23 ms
+  scroll.5       __rustkit_dom_collect/ 30 calls 23 ms
+  scroll.6       __rustkit_dom_collect/ 30 calls 23 ms
+  scroll.7       __rustkit_dom_collect/ 20 calls 15 ms
+  scroll.8       __rustkit_dom_collect/ 20 calls 15 ms
+  scroll.9       __rustkit_dom_collect/ 10 calls 8 ms
+  scroll.10      __rustkit_dom_collect/ 10 calls 8 ms
+  teardown       __rustkit_dom_collect/ 18 calls 8 ms, __rustkit_now_ms/ 20155 calls 1 ms, __rustkit_dom_write/setText 36 calls 1 ms
+######## run rsboxil (develop 1910fcb58) elements-script-2x
+== elements-script-2x (53 turns, 21 phases)
+phase            page ms  turns |      busy    script      host     build    layout display_list  snapshot       svg    render     other
+gen               1152.3      0
+build              663.9      0
+attach               0.1      0
+style               14.1      0
+layout               0.3      1 |      12.4       0.1       0.0       0.0       0.0       0.0       0.0       0.0       0.0      12.4
+frame                2.1      2 |      10.8       7.7       5.2       0.0       0.0       0.0       0.0       0.0       0.0       3.1
+mutate-toggle     1577.0      2 |    1598.4     220.3     216.7     550.1     573.9      58.2      32.2       0.0       6.3     157.4
+mutate-append     1463.4      2 |    1540.5     242.5     189.1     455.1     596.4      58.7      20.9       0.0       5.8     161.0
+mutate-text        771.2      1 |     775.9     123.6     120.9     369.9      66.1      57.0      20.9       0.0       6.7     131.8
+mutate-remove     2051.5      2 |    2136.2     257.8     202.9     241.6    1414.6      57.2      25.2       0.0       6.1     133.7
+scroll.1             8.7      1 |      20.3       4.8       3.2       0.0       0.0       0.0       6.4       0.0       2.8       6.3
+scroll.2             8.0      1 |      15.2       7.5       5.1       0.0       0.0       0.0       0.0       0.0       2.5       5.3
+scroll.3             7.9      1 |      14.9       7.2       5.0       0.0       0.0       0.0       0.0       0.0       2.4       5.2
+scroll.4             8.1      1 |      14.8       7.2       5.0       0.0       0.0       0.0       0.0       0.0       2.3       5.4
+scroll.5             8.1      1 |      15.3       7.4       5.1       0.0       0.0       0.0       0.0       0.0       2.5       5.4
+scroll.6             8.0      2 |      20.1      10.9       7.6       0.0       0.0       0.0       0.0       0.0       2.4       6.8
+scroll.7             8.1      2 |      16.7       7.5       5.2       0.0       0.0       0.0       0.0       0.0       2.4       6.8
+scroll.8             8.0      2 |      67.5       7.2       5.0       0.0       0.0       0.0       0.0       0.0       2.4      57.8
+scroll.9             8.5      1 |      13.2       4.1       2.8       0.0       0.0       0.0       0.0       0.0       2.5       6.6
+scroll.10            8.2      1 |      15.1       7.3       5.1       0.0       0.0       0.0       0.0       0.0       2.4       5.5
+teardown           127.8     11 |     174.5      32.8       8.1       1.7       1.7       0.1       7.7       0.0      10.2     120.2
+post                   -     19 |      14.3       4.2       0.0       0.0       0.0       0.0       0.0       0.0       0.0      10.0
+HOLD Window load 3547 build_ms=160.2 layout_ms=812.9 display_list_ms=56.0 snapshot_ms=13.2 render_ms=14.6 acquire_ms=0.0 execute_ms=14.3 present_ms=0.0 script_ms=2264.9 script_turns=10 script_longest_ms=1155.0 script_stopped=0 parse_ms=0.3 style_ms=0.0 doc_fetch_ms=2.4 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetc
+HOLD Window live_turn 1580 build_ms=550.1 layout_ms=573.9 display_list_ms=58.2 snapshot_ms=20.3 render_ms=6.3 acquire_ms=0.0 execute_ms=3.4 present_ms=0.0 script_ms=215.6 script_turns=1 script_longest_ms=215.6 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=
+HOLD Window live_turn 1468 build_ms=455.1 layout_ms=596.4 display_list_ms=58.7 snapshot_ms=20.9 render_ms=5.8 acquire_ms=0.0 execute_ms=2.8 present_ms=0.0 script_ms=172.2 script_turns=1 script_longest_ms=172.2 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=
+HOLD Window live_turn 72 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=70.3 script_turns=1 script_longest_ms=70.3 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 scri
+HOLD Window live_turn 776 build_ms=369.9 layout_ms=66.1 display_list_ms=57.0 snapshot_ms=20.9 render_ms=6.7 acquire_ms=0.0 execute_ms=4.0 present_ms=0.0 script_ms=123.6 script_turns=1 script_longest_ms=123.6 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0
+HOLD Window live_turn 2064 build_ms=241.6 layout_ms=1414.6 display_list_ms=57.2 snapshot_ms=25.2 render_ms=6.1 acquire_ms=0.0 execute_ms=3.1 present_ms=0.0 script_ms=187.0 script_turns=1 script_longest_ms=187.0 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms
+HOLD Window live_turn 72 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=70.8 script_turns=1 script_longest_ms=70.8 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 scri
+HOLD Window live_turn 56 build_ms=0.0 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=0.0 render_ms=0.0 acquire_ms=0.0 execute_ms=0.0 present_ms=0.0 script_ms=3.7 script_turns=1 script_longest_ms=3.7 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 script
+HOLD Window live_turn 117 build_ms=1.3 layout_ms=0.0 display_list_ms=0.0 snapshot_ms=7.7 render_ms=3.1 acquire_ms=0.0 execute_ms=0.2 present_ms=0.0 script_ms=8.6 script_turns=1 script_longest_ms=8.6 script_stopped=0 parse_ms=0.0 style_ms=0.0 doc_fetch_ms=0.0 sheets_ms=0.0 fonts_ms=0.0 images_ms=0.0 script_fetch_ms=0.0 script
+-- host calls by phase (cumulative rows are printed every 5 turns: phase bounds are approximate)
+  mutate-toggle  __rustkit_dom_info/geom 2 calls 212 ms, __rustkit_dom_collect/ 8 calls 10 ms
+  mutate-remove  __rustkit_dom_info/geom 16 calls 459 ms, __rustkit_dom_collect/ 47 calls 92 ms
+  scroll.1       __rustkit_dom_collect/ 30 calls 38 ms
+  scroll.2       __rustkit_dom_collect/ 30 calls 38 ms
+  scroll.3       __rustkit_dom_collect/ 30 calls 38 ms
+  scroll.4       __rustkit_dom_collect/ 30 calls 38 ms
+  scroll.5       __rustkit_dom_collect/ 50 calls 54 ms, __rustkit_dom_write/setText 36 calls 1 ms, __rustkit_now_ms/ 20420 calls 1 ms
+  scroll.6       __rustkit_dom_collect/ 32 calls 31 ms, __rustkit_dom_write/setText 36 calls 1 ms, __rustkit_now_ms/ 20260 calls 1 ms
+  scroll.7       __rustkit_dom_collect/ 32 calls 31 ms, __rustkit_dom_write/setText 36 calls 1 ms, __rustkit_now_ms/ 20260 calls 1 ms
+  scroll.8       __rustkit_dom_collect/ 32 calls 31 ms, __rustkit_dom_write/setText 36 calls 1 ms, __rustkit_now_ms/ 20260 calls 1 ms
+  scroll.9       __rustkit_dom_collect/ 20 calls 15 ms, __rustkit_dom_write/setText 36 calls 1 ms, __rustkit_now_ms/ 20150 calls 1 ms
+  scroll.10      __rustkit_dom_collect/ 20 calls 15 ms, __rustkit_dom_write/setText 36 calls 1 ms, __rustkit_now_ms/ 20150 calls 1 ms
+  teardown       __rustkit_dom_collect/ 20 calls 15 ms, __rustkit_dom_write/setText 36 calls 1 ms, __rustkit_now_ms/ 20170 calls 1 ms
