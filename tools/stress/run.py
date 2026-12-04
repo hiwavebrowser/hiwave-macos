@@ -966,6 +966,17 @@ def script_budget_ms(turn_budget):
 # The headless engine's timer horizon: how far its virtual timer clock runs after `load`
 # (`--timer-horizon-ms`). 0: none, so no timer or frame runs before its time on the real clock.
 HEADLESS_TIMER_HORIZON_MS = 0
+# The app's: the engine's live horizon (`rustkit_engine::LIVE_TIMER_HORIZON_MS`, which the app's
+# webview takes), 0 since TOPLEVEL-CLOCK-REAL (#1637). Before it the app's top-level page clock ran 5 s
+# ahead at the load as the headless engine's did, with nothing in its records to say so.
+APP_TIMER_HORIZON_MS = 0
+
+
+def timer_horizon_ms(engine):
+    """The timer horizon a run of `engine` has, for its record (`timer_horizon_ms`); None for Chrome,
+    which has none to state. A HiWave record without the field is from before TOPLEVEL-CLOCK-REAL
+    (report.py labels it pre-fix)."""
+    return {"hiwave-headless": HEADLESS_TIMER_HORIZON_MS, "hiwave": APP_TIMER_HORIZON_MS}.get(engine)
 
 
 def headless_argv(launcher, url, work, limit_s, turn_budget, frame_stages=False, flight=False):
@@ -1842,12 +1853,14 @@ def main():
         run["browser_own_requests"] = [h for h in sorted(set(sink.hosts)) if h.split(" ")[-1] in CHROME_OWN_HOSTS]
     if args.frame_stages:
         run["stage_split"] = stage_split(args.engine, work)
+    # The horizon the run's engine had (headless_argv; the app's webview). A HiWave record without the
+    # field is from before TOPLEVEL-CLOCK-REAL: its top-level page clock jumped at the load (5 s).
+    horizon = timer_horizon_ms(args.engine)
+    if horizon is not None:
+        run["timer_horizon_ms"] = horizon
     if args.engine == "hiwave-headless":
         run["headless_events"] = events
         run["live_pacing"] = headless_pacing(binary)
-        # The horizon the run's engine had (headless_argv). A record without the field is from before
-        # TOPLEVEL-CLOCK-REAL: its top-level page clock jumped at the load (the engine's 5 s horizon).
-        run["timer_horizon_ms"] = HEADLESS_TIMER_HORIZON_MS
         flight = flight_summary(work / "flight.jsonl")
         if flight is not None:
             # Kept beside the record (keep_work, below), whatever the run.
