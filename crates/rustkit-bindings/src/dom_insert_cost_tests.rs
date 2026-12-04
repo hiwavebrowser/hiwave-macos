@@ -139,13 +139,11 @@ fn a_fragment_s_nested_and_deep_iframes_are_each_asked_for() {
     assert_eq!(frames_asked(in_frame, true), 2);
 }
 
-/// Pins the known limit (#1647 R1 nit 1): with no selector matcher the fallback query walks the document, which
-/// a detached fragment is not in, so its frames are not seen. The engine sets a matcher on every page and frame
-/// it builds; a realm without one (the pre-built spare frame window before its drain) has this limit.
+/// #1647 R1 nit 1 (Atlas: keep develop's behaviour): with no selector matcher a detached fragment cannot be
+/// queried, so its frames are found the old way, through the parent after the insert.
 #[test]
-fn without_a_selector_matcher_a_fragment_s_frames_are_not_seen() {
-    let put = "var f = document.createDocumentFragment(); f.appendChild(document.createElement('iframe')); \
-               document.body.appendChild(f); 0";
+fn without_a_selector_matcher_a_fragment_s_frames_are_still_found_through_the_parent() {
+    let put = "var f = document.createDocumentFragment(); f.appendChild(document.createElement('iframe'));                document.body.appendChild(f); 0";
     assert_eq!(frames_asked(put, true), 1);
-    assert_eq!(frames_asked(put, false), 0);
+    assert_eq!(frames_asked(put, false), 1);
 }

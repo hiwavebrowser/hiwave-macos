@@ -2484,6 +2484,11 @@ pub(crate) fn install(
                 return JsValue::Null;
             };
             let arg = string_arg(args, 3).unwrap_or("");
+            // Whether the injected selector matcher is set (web_frames.js: a detached scope is queried
+            // only with one; without it the query below walks the document).
+            if string_arg(args, 2) == Some("hasMatcher") {
+                return JsValue::Boolean(host.matcher.is_some());
+            }
             if let (Some(kind @ ("selector" | "selector1")), Some(matcher)) =
                 (string_arg(args, 2), host.matcher.as_ref())
             {
@@ -3642,7 +3647,7 @@ const WRAPPERS_JS: &str = r#"
     // hook nobody installed reads as its own `undefined`.
     var HOOKS = objCreate(null);
     HOOKS.shadowParent = HOOKS.retarget = HOOKS.hostOf = HOOKS.mutation = HOOKS.scripts = undefined;
-    HOOKS.windowNamed = HOOKS.hasListener = HOOKS.loadSnapshot = HOOKS.loadReplay = HOOKS.nodeId = HOOKS.byTag = HOOKS.frames = HOOKS.attrs = HOOKS.watched = undefined;
+    HOOKS.windowNamed = HOOKS.hasListener = HOOKS.loadSnapshot = HOOKS.loadReplay = HOOKS.nodeId = HOOKS.byTag = HOOKS.hasMatcher = HOOKS.frames = HOOKS.attrs = HOOKS.watched = undefined;
     HOOKS.promote = undefined;
     // On the host object, for the embedder's other scripts.
     __rk.domHooks = HOOKS;
@@ -4006,6 +4011,11 @@ const WRAPPERS_JS: &str = r#"
     // The document's elements of one tag, for the embedder's scripts
     // (web_frames.js's scan): the native's answer read with plain loops,
     // no string or array method.
+    // Whether a selector query can see a node outside the document (the engine's matcher is set).
+    HOOKS.hasMatcher = function () {
+        var s = doc ? doc[SLOT] : undefined;
+        return !!s && s.gen === gen && N.collect(s.gen, s.id, 'hasMatcher', '') === true;
+    };
     HOOKS.byTag = function (tag) {
         var s = doc ? doc[SLOT] : undefined, out = objCreate(null), n = 0;
         out.length = 0;

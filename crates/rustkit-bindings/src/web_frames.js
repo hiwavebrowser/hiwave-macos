@@ -159,6 +159,9 @@
         // insert it is empty, and the parent holds them among everything else it has: querying the
         // parent then walked all of it for every fragment (DOM-BINDING-CALL).
         before: function (frag) {
+            // With no selector matcher a query cannot see a detached fragment: the old way, the parent
+            // afterwards (`true`), as develop did.
+            if (!HOOKS.hasMatcher()) return true;
             var list = elAll ? elAll(frag, 'iframe') : frag.querySelectorAll('iframe');
             return list.length === 0 ? null : list;
         },
@@ -167,7 +170,8 @@
         // `type`: `node`'s nodeType as the binding already holds it (an element or a fragment here).
         tree: function (op, node, parent, inside, type) {
             if (op === 'insert' && type === 11) {
-                for (var i = 0; inside && i < inside.length; i++) arrived(inside[i]);
+                if (inside === true) each(parent, arrived);
+                else for (var i = 0; inside && i < inside.length; i++) arrived(inside[i]);
             }
             else if (op === 'insert') each(node, goIn, type === 1);
             else if (op === 'remove') each(node, gone);

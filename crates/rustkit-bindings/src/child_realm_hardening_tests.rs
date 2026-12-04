@@ -33,8 +33,6 @@ fn parent() -> (DomBindings, Rc<Document>) {
     let doc = Rc::new(Document::parse_html(PARENT).unwrap());
     parent.set_document(doc.clone()).unwrap();
     parent.enable_frames().unwrap();
-    // The engine always sets a selector matcher; the frame hook queries a fragment's frames with it.
-    parent.set_selector_matcher(Rc::new(|node, sel, _| Some(node.tag_name() == Some(sel))));
     (parent, doc)
 }
 
