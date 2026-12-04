@@ -16,7 +16,7 @@ This guard holds the `capture-suites` lane (F2c) to:
 4. It runs on macos-15 (same CoreText / headless surface as F2/F2b). Since
    2026-12-02 `runs-on` may be the PR routing expression: its fallback
    must be macos-15 and its self-hosted branch (macOS arm64, same surface)
-   must be behind the three conditions batch_runner_routing.py names.
+   must be behind the conditions batch_runner_routing.py names.
 5. It publishes receipts to `$GITHUB_STEP_SUMMARY`.
 6. It is not conditioned away on pull requests.
 

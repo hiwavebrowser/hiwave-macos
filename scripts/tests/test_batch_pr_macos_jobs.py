@@ -15,9 +15,9 @@ PR (`pull_request` with head `batch/...`) starts, matrix shards included, and
 holds the count at the set below. A new macOS job on batch PRs must be added
 here, with the reason, or it fails.
 
-Since 2026-12-02 these jobs' `runs-on` is the PR routing expression
-(parity.yml, "PR runner routing"; since 2026-12-04 it covers every
-same-repository PR, not only batch PRs): with the repository variable
+Since 2026-12-02 these jobs' `runs-on` is the routing expression
+(parity.yml, "Runner routing"; since 2026-12-04 it covers every same-repository
+PR, and push, schedule and dispatch runs): with the repository variable
 AFTERMATH_RUNNER on, a same-repository PR runs them on the self-hosted runner
 and asks GitHub for none; with it off they run on `macos-15` as before. This guard counts the switch-off case, the one that
 depends on GitHub's capacity: a job is "on macOS" when the label it falls back
@@ -88,14 +88,24 @@ def test_only_the_jobs_that_need_macos_run_on_it_for_a_batch_pr():
     assert not extra, f"batch-PR jobs on macOS without a reason here: {sorted(extra)} (Linux unless they need the Mac)"
 
 
+# Routed jobs that never run on a pull request (2026-12-04: scheduled runs
+# moved to the self-hosted runner too). Not part of a batch PR's count.
+ROUTED_OFF_PR = ("nightly-swarm",)
+
+
 def test_the_jobs_routed_to_the_self_hosted_runner_are_the_batch_pr_macos_jobs():
     # The self-hosted runner stands in for GitHub's macOS runners on a batch
-    # PR, so the routed set is this file's set: a job with a reason to be on
-    # the Mac is routed, and nothing else is.
-    assert set(ROUTED_JOBS) == set(MACOS_ON_BATCH_PR), (sorted(ROUTED_JOBS), sorted(MACOS_ON_BATCH_PR))
-    routed = {name for name, job in _jobs().items() if parse_routing(job.get("runs-on", "")) is not None}
-    assert routed == set(MACOS_ON_BATCH_PR), (
-        f"jobs with the routing expression: {sorted(routed)}; want {sorted(MACOS_ON_BATCH_PR)}"
+    # PR, so the routed set is this file's set, plus the jobs that run on no
+    # pull request at all: a job with a reason to be on the Mac is routed, and
+    # nothing else is.
+    assert set(ROUTED_JOBS) == set(MACOS_ON_BATCH_PR) | set(ROUTED_OFF_PR), (
+        sorted(ROUTED_JOBS), sorted(MACOS_ON_BATCH_PR), ROUTED_OFF_PR)
+    jobs = _jobs()
+    for name in ROUTED_OFF_PR:
+        assert not _runs_on_batch_pr(jobs[name]), f"{name} runs on a batch PR; count it in MACOS_ON_BATCH_PR"
+    routed = {name for name, job in jobs.items() if parse_routing(job.get("runs-on", "")) is not None}
+    assert routed == set(MACOS_ON_BATCH_PR) | set(ROUTED_OFF_PR), (
+        f"jobs with the routing expression: {sorted(routed)}; want {sorted(set(MACOS_ON_BATCH_PR) | set(ROUTED_OFF_PR))}"
     )
 
 
