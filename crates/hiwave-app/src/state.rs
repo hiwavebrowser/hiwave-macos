@@ -288,6 +288,31 @@ impl UserBlocklist {
     }
 }
 
+/// Wall-clock origin for `LAST_USER_INPUT_MS`.
+fn input_clock_origin() -> Instant {
+    static ORIGIN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    *ORIGIN.get_or_init(Instant::now)
+}
+
+/// Milliseconds after `input_clock_origin()` of the user's last input to any
+/// view (pointer, wheel, key); 0 = none yet. Written from the input path,
+/// which holds no `AppState` lock; read by focus mode's idle check.
+static LAST_USER_INPUT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Record that the user touched the app (any view, any input kind).
+pub fn note_user_input() {
+    let ms = input_clock_origin().elapsed().as_millis() as u64;
+    LAST_USER_INPUT_MS.store(ms.max(1), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// When the user last touched the app, if they have.
+pub fn last_user_input() -> Option<Instant> {
+    match LAST_USER_INPUT_MS.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => None,
+        ms => Some(input_clock_origin() + std::time::Duration::from_millis(ms)),
+    }
+}
+
 /// Focus mode configuration (persisted to settings)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FocusModeConfig {
@@ -511,6 +536,11 @@ impl FocusModeState {
     
     /// Check if auto-focus should trigger based on config and current state
     pub fn should_auto_enter(&self, config: &FocusModeConfig) -> bool {
+        self.should_auto_enter_with(config, last_user_input())
+    }
+
+    /// `should_auto_enter` with the app-wide last input passed in (tests).
+    pub fn should_auto_enter_with(&self, config: &FocusModeConfig, last_input: Option<Instant>) -> bool {
         // Already active
         if self.active {
             return false;
@@ -538,13 +568,18 @@ impl FocusModeState {
             }
         }
         
-        // Check if enough time has passed since page load
+        // Idle for the whole delay: the clock starts at the page load or the
+        // user's last input, whichever is later. Time since load alone fired
+        // focus mode seconds after a click (hand-test 2026-12-04).
         let Some(page_loaded) = self.page_loaded_at else {
             return false;
         };
-        
-        let elapsed = page_loaded.elapsed().as_secs() as u32;
-        if elapsed < config.activation_delay_secs {
+        let idle_since = [Some(page_loaded), self.last_interaction_at, last_input]
+            .into_iter()
+            .flatten()
+            .max()
+            .unwrap_or(page_loaded);
+        if idle_since.elapsed().as_secs() < config.activation_delay_secs as u64 {
             return false;
         }
         
@@ -2596,5 +2631,15 @@ mod focus_auto_idle_tests {
         assert!(s.should_auto_enter(&cfg));
         let fresh = loaded(cfg.activation_delay_secs as u64 + 1);
         assert!(fresh.should_auto_enter(&cfg), "no input since load: the load starts the idle clock");
+    }
+
+    // Content-view clicks, wheel and keys never reached FocusModeState: they
+    // arrive through the app-wide input clock (`note_user_input`).
+    #[test]
+    fn app_wide_input_resets_the_idle_clock() {
+        let cfg = FocusModeConfig::default();
+        let s = loaded(cfg.activation_delay_secs as u64 + 30);
+        assert!(!s.should_auto_enter_with(&cfg, Some(ago(2))));
+        assert!(s.should_auto_enter_with(&cfg, Some(ago(cfg.activation_delay_secs as u64 + 1))));
     }
 }
