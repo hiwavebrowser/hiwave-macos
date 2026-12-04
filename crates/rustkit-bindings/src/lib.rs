@@ -86,6 +86,8 @@ mod proto_name_tables_tests;
 #[cfg(test)]
 mod structured_clone_key_tests;
 #[cfg(test)]
+mod dom_create_cost_tests;
+#[cfg(test)]
 mod dom_insert_cost_tests;
 #[cfg(test)]
 mod class_list_cost_tests;
