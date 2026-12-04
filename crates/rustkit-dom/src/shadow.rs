@@ -241,6 +241,9 @@ impl Document {
     /// settled name (`settle_custom_element_definitions`) leaves the
     /// settled set: the registry has it now.
     pub fn define_custom_element(&self, name: &str) {
+        // `:defined` is cascade input outside the tree: a change to it is one to what a
+        // build of the document builds (`mutation_generation`).
+        crate::note_mutation();
         self.defined_custom_elements
             .borrow_mut()
             .insert(name.to_string());
@@ -276,6 +279,10 @@ impl Document {
                 }
             }
         });
+        if !settled.is_empty() {
+            // As `define_custom_element`: the cascade's `:defined` changed.
+            crate::note_mutation();
+        }
         !settled.is_empty()
     }
 

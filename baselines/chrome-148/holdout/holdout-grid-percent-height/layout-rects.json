@@ -1,0 +1,1102 @@
+{
+  "timestamp": "2026-12-03T02:36:12.344Z",
+  "viewport": {
+    "width": 800,
+    "height": 600
+  },
+  "elementCount": 42,
+  "elements": [
+    {
+      "selector": "html > body",
+      "tag": "body",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 0,
+        "y": 0,
+        "width": 800,
+        "height": 600,
+        "top": 0,
+        "right": 800,
+        "bottom": 600,
+        "left": 0
+      },
+      "client": {
+        "width": 800,
+        "height": 600
+      },
+      "scroll": {
+        "width": 800,
+        "height": 600,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.row:nth-of-type(1)",
+      "tag": "div",
+      "id": null,
+      "className": "row",
+      "rect": {
+        "x": 20,
+        "y": 20,
+        "width": 760,
+        "height": 226,
+        "top": 20,
+        "right": 780,
+        "bottom": 246,
+        "left": 20
+      },
+      "client": {
+        "width": 760,
+        "height": 226
+      },
+      "scroll": {
+        "width": 760,
+        "height": 226,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "#auto-parent",
+      "tag": "div",
+      "id": "auto-parent",
+      "className": "cell",
+      "rect": {
+        "x": 20,
+        "y": 20,
+        "width": 220,
+        "height": 226,
+        "top": 20,
+        "right": 240,
+        "bottom": 246,
+        "left": 20
+      },
+      "client": {
+        "width": 220,
+        "height": 226
+      },
+      "scroll": {
+        "width": 220,
+        "height": 226,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.row:nth-of-type(1) > div.cell:nth-of-type(1) > div.card",
+      "tag": "div",
+      "id": null,
+      "className": "card",
+      "rect": {
+        "x": 20,
+        "y": 20,
+        "width": 220,
+        "height": 226,
+        "top": 20,
+        "right": 240,
+        "bottom": 246,
+        "left": 20
+      },
+      "client": {
+        "width": 218,
+        "height": 224
+      },
+      "scroll": {
+        "width": 218,
+        "height": 224,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.row:nth-of-type(1) > div.cell:nth-of-type(1) > div.card > div.media:nth-of-type(1)",
+      "tag": "div",
+      "id": null,
+      "className": "media",
+      "rect": {
+        "x": 21,
+        "y": 21,
+        "width": 218,
+        "height": 172,
+        "top": 21,
+        "right": 239,
+        "bottom": 193,
+        "left": 21
+      },
+      "client": {
+        "width": 218,
+        "height": 172
+      },
+      "scroll": {
+        "width": 218,
+        "height": 172,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.row:nth-of-type(1) > div.cell:nth-of-type(1) > div.card > div.media:nth-of-type(1) > div",
+      "tag": "div",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 21,
+        "y": 21,
+        "width": 218,
+        "height": 160,
+        "top": 21,
+        "right": 239,
+        "bottom": 181,
+        "left": 21
+      },
+      "client": {
+        "width": 218,
+        "height": 160
+      },
+      "scroll": {
+        "width": 218,
+        "height": 160,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.row:nth-of-type(1) > div.cell:nth-of-type(1) > div.card > div.media:nth-of-type(1) > div > div",
+      "tag": "div",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 21,
+        "y": 21,
+        "width": 218,
+        "height": 160,
+        "top": 21,
+        "right": 239,
+        "bottom": 181,
+        "left": 21
+      },
+      "client": {
+        "width": 218,
+        "height": 160
+      },
+      "scroll": {
+        "width": 218,
+        "height": 160,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.row:nth-of-type(1) > div.cell:nth-of-type(1) > div.card > div.media:nth-of-type(1) > div > div > div.photo",
+      "tag": "div",
+      "id": null,
+      "className": "photo",
+      "rect": {
+        "x": 21,
+        "y": 21,
+        "width": 218,
+        "height": 160,
+        "top": 21,
+        "right": 239,
+        "bottom": 181,
+        "left": 21
+      },
+      "client": {
+        "width": 218,
+        "height": 160
+      },
+      "scroll": {
+        "width": 218,
+        "height": 160,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.row:nth-of-type(1) > div.cell:nth-of-type(1) > div.card > div.content:nth-of-type(2)",
+      "tag": "div",
+      "id": null,
+      "className": "content",
+      "rect": {
+        "x": 21,
+        "y": 193,
+        "width": 218,
+        "height": 52,
+        "top": 193,
+        "right": 239,
+        "bottom": 245,
+        "left": 21
+      },
+      "client": {
+        "width": 218,
+        "height": 52
+      },
+      "scroll": {
+        "width": 218,
+        "height": 52,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.row:nth-of-type(1) > div.cell:nth-of-type(1) > div.card > div.content:nth-of-type(2) > p:nth-of-type(1)",
+      "tag": "p",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 29,
+        "y": 197,
+        "width": 202,
+        "height": 20,
+        "top": 197,
+        "right": 231,
+        "bottom": 217,
+        "left": 29
+      },
+      "client": {
+        "width": 202,
+        "height": 20
+      },
+      "scroll": {
+        "width": 202,
+        "height": 20,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.row:nth-of-type(1) > div.cell:nth-of-type(1) > div.card > div.content:nth-of-type(2) > p:nth-of-type(2)",
+      "tag": "p",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 29,
+        "y": 221,
+        "width": 202,
+        "height": 20,
+        "top": 221,
+        "right": 231,
+        "bottom": 241,
+        "left": 29
+      },
+      "client": {
+        "width": 202,
+        "height": 20
+      },
+      "scroll": {
+        "width": 202,
+        "height": 20,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "#flex-parent",
+      "tag": "div",
+      "id": "flex-parent",
+      "className": "cell",
+      "rect": {
+        "x": 260,
+        "y": 20,
+        "width": 220,
+        "height": 226,
+        "top": 20,
+        "right": 480,
+        "bottom": 246,
+        "left": 260
+      },
+      "client": {
+        "width": 220,
+        "height": 226
+      },
+      "scroll": {
+        "width": 220,
+        "height": 226,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.row:nth-of-type(1) > div.cell:nth-of-type(2) > div.card",
+      "tag": "div",
+      "id": null,
+      "className": "card",
+      "rect": {
+        "x": 260,
+        "y": 20,
+        "width": 220,
+        "height": 226,
+        "top": 20,
+        "right": 480,
+        "bottom": 246,
+        "left": 260
+      },
+      "client": {
+        "width": 218,
+        "height": 224
+      },
+      "scroll": {
+        "width": 218,
+        "height": 224,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.row:nth-of-type(1) > div.cell:nth-of-type(2) > div.card > div.media:nth-of-type(1)",
+      "tag": "div",
+      "id": null,
+      "className": "media",
+      "rect": {
+        "x": 261,
+        "y": 21,
+        "width": 218,
+        "height": 172,
+        "top": 21,
+        "right": 479,
+        "bottom": 193,
+        "left": 261
+      },
+      "client": {
+        "width": 218,
+        "height": 172
+      },
+      "scroll": {
+        "width": 218,
+        "height": 172,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.row:nth-of-type(1) > div.cell:nth-of-type(2) > div.card > div.media:nth-of-type(1) > div",
+      "tag": "div",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 261,
+        "y": 21,
+        "width": 218,
+        "height": 160,
+        "top": 21,
+        "right": 479,
+        "bottom": 181,
+        "left": 261
+      },
+      "client": {
+        "width": 218,
+        "height": 160
+      },
+      "scroll": {
+        "width": 218,
+        "height": 160,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.row:nth-of-type(1) > div.cell:nth-of-type(2) > div.card > div.media:nth-of-type(1) > div > div",
+      "tag": "div",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 261,
+        "y": 21,
+        "width": 218,
+        "height": 160,
+        "top": 21,
+        "right": 479,
+        "bottom": 181,
+        "left": 261
+      },
+      "client": {
+        "width": 218,
+        "height": 160
+      },
+      "scroll": {
+        "width": 218,
+        "height": 160,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.row:nth-of-type(1) > div.cell:nth-of-type(2) > div.card > div.media:nth-of-type(1) > div > div > div.photo",
+      "tag": "div",
+      "id": null,
+      "className": "photo",
+      "rect": {
+        "x": 261,
+        "y": 21,
+        "width": 218,
+        "height": 160,
+        "top": 21,
+        "right": 479,
+        "bottom": 181,
+        "left": 261
+      },
+      "client": {
+        "width": 218,
+        "height": 160
+      },
+      "scroll": {
+        "width": 218,
+        "height": 160,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.row:nth-of-type(1) > div.cell:nth-of-type(2) > div.card > div.content:nth-of-type(2)",
+      "tag": "div",
+      "id": null,
+      "className": "content",
+      "rect": {
+        "x": 261,
+        "y": 193,
+        "width": 218,
+        "height": 52,
+        "top": 193,
+        "right": 479,
+        "bottom": 245,
+        "left": 261
+      },
+      "client": {
+        "width": 218,
+        "height": 52
+      },
+      "scroll": {
+        "width": 218,
+        "height": 52,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.row:nth-of-type(1) > div.cell:nth-of-type(2) > div.card > div.content:nth-of-type(2) > p:nth-of-type(1)",
+      "tag": "p",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 269,
+        "y": 197,
+        "width": 202,
+        "height": 20,
+        "top": 197,
+        "right": 471,
+        "bottom": 217,
+        "left": 269
+      },
+      "client": {
+        "width": 202,
+        "height": 20
+      },
+      "scroll": {
+        "width": 202,
+        "height": 20,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.row:nth-of-type(1) > div.cell:nth-of-type(2) > div.card > div.content:nth-of-type(2) > p:nth-of-type(2)",
+      "tag": "p",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 269,
+        "y": 221,
+        "width": 202,
+        "height": 20,
+        "top": 221,
+        "right": 471,
+        "bottom": 241,
+        "left": 269
+      },
+      "client": {
+        "width": 202,
+        "height": 20
+      },
+      "scroll": {
+        "width": 202,
+        "height": 20,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "#calc-parent",
+      "tag": "div",
+      "id": "calc-parent",
+      "className": "cell",
+      "rect": {
+        "x": 500,
+        "y": 20,
+        "width": 220,
+        "height": 226,
+        "top": 20,
+        "right": 720,
+        "bottom": 246,
+        "left": 500
+      },
+      "client": {
+        "width": 220,
+        "height": 226
+      },
+      "scroll": {
+        "width": 220,
+        "height": 226,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.row:nth-of-type(1) > div.cell:nth-of-type(3) > div.card auto",
+      "tag": "div",
+      "id": null,
+      "className": "card auto",
+      "rect": {
+        "x": 500,
+        "y": 20,
+        "width": 220,
+        "height": 226,
+        "top": 20,
+        "right": 720,
+        "bottom": 246,
+        "left": 500
+      },
+      "client": {
+        "width": 218,
+        "height": 224
+      },
+      "scroll": {
+        "width": 218,
+        "height": 224,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.row:nth-of-type(1) > div.cell:nth-of-type(3) > div.card auto > div.media:nth-of-type(1)",
+      "tag": "div",
+      "id": null,
+      "className": "media",
+      "rect": {
+        "x": 501,
+        "y": 21,
+        "width": 218,
+        "height": 172,
+        "top": 21,
+        "right": 719,
+        "bottom": 193,
+        "left": 501
+      },
+      "client": {
+        "width": 218,
+        "height": 172
+      },
+      "scroll": {
+        "width": 218,
+        "height": 172,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.row:nth-of-type(1) > div.cell:nth-of-type(3) > div.card auto > div.media:nth-of-type(1) > div",
+      "tag": "div",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 501,
+        "y": 21,
+        "width": 218,
+        "height": 160,
+        "top": 21,
+        "right": 719,
+        "bottom": 181,
+        "left": 501
+      },
+      "client": {
+        "width": 218,
+        "height": 160
+      },
+      "scroll": {
+        "width": 218,
+        "height": 160,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.row:nth-of-type(1) > div.cell:nth-of-type(3) > div.card auto > div.media:nth-of-type(1) > div > div",
+      "tag": "div",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 501,
+        "y": 21,
+        "width": 218,
+        "height": 160,
+        "top": 21,
+        "right": 719,
+        "bottom": 181,
+        "left": 501
+      },
+      "client": {
+        "width": 218,
+        "height": 160
+      },
+      "scroll": {
+        "width": 218,
+        "height": 160,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.row:nth-of-type(1) > div.cell:nth-of-type(3) > div.card auto > div.media:nth-of-type(1) > div > div > div.photo",
+      "tag": "div",
+      "id": null,
+      "className": "photo",
+      "rect": {
+        "x": 501,
+        "y": 21,
+        "width": 218,
+        "height": 160,
+        "top": 21,
+        "right": 719,
+        "bottom": 181,
+        "left": 501
+      },
+      "client": {
+        "width": 218,
+        "height": 160
+      },
+      "scroll": {
+        "width": 218,
+        "height": 160,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.row:nth-of-type(1) > div.cell:nth-of-type(3) > div.card auto > div.content:nth-of-type(2)",
+      "tag": "div",
+      "id": null,
+      "className": "content",
+      "rect": {
+        "x": 501,
+        "y": 193,
+        "width": 218,
+        "height": 52,
+        "top": 193,
+        "right": 719,
+        "bottom": 245,
+        "left": 501
+      },
+      "client": {
+        "width": 218,
+        "height": 52
+      },
+      "scroll": {
+        "width": 218,
+        "height": 52,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.row:nth-of-type(1) > div.cell:nth-of-type(3) > div.card auto > div.content:nth-of-type(2) > p:nth-of-type(1)",
+      "tag": "p",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 509,
+        "y": 197,
+        "width": 202,
+        "height": 20,
+        "top": 197,
+        "right": 711,
+        "bottom": 217,
+        "left": 509
+      },
+      "client": {
+        "width": 202,
+        "height": 20
+      },
+      "scroll": {
+        "width": 202,
+        "height": 20,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.row:nth-of-type(1) > div.cell:nth-of-type(3) > div.card auto > div.content:nth-of-type(2) > p:nth-of-type(2)",
+      "tag": "p",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 509,
+        "y": 221,
+        "width": 202,
+        "height": 20,
+        "top": 221,
+        "right": 711,
+        "bottom": 241,
+        "left": 509
+      },
+      "client": {
+        "width": 202,
+        "height": 20
+      },
+      "scroll": {
+        "width": 202,
+        "height": 20,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.row:nth-of-type(2)",
+      "tag": "div",
+      "id": null,
+      "className": "row",
+      "rect": {
+        "x": 20,
+        "y": 266,
+        "width": 760,
+        "height": 300,
+        "top": 266,
+        "right": 780,
+        "bottom": 566,
+        "left": 20
+      },
+      "client": {
+        "width": 760,
+        "height": 300
+      },
+      "scroll": {
+        "width": 760,
+        "height": 300,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "#definite-parent",
+      "tag": "div",
+      "id": "definite-parent",
+      "className": "cell",
+      "rect": {
+        "x": 20,
+        "y": 266,
+        "width": 220,
+        "height": 300,
+        "top": 266,
+        "right": 240,
+        "bottom": 566,
+        "left": 20
+      },
+      "client": {
+        "width": 220,
+        "height": 300
+      },
+      "scroll": {
+        "width": 220,
+        "height": 300,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.row:nth-of-type(2) > div.cell:nth-of-type(1) > div.card",
+      "tag": "div",
+      "id": null,
+      "className": "card",
+      "rect": {
+        "x": 20,
+        "y": 266,
+        "width": 220,
+        "height": 300,
+        "top": 266,
+        "right": 240,
+        "bottom": 566,
+        "left": 20
+      },
+      "client": {
+        "width": 218,
+        "height": 298
+      },
+      "scroll": {
+        "width": 218,
+        "height": 298,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.row:nth-of-type(2) > div.cell:nth-of-type(1) > div.card > div.media:nth-of-type(1)",
+      "tag": "div",
+      "id": null,
+      "className": "media",
+      "rect": {
+        "x": 21,
+        "y": 267,
+        "width": 218,
+        "height": 172,
+        "top": 267,
+        "right": 239,
+        "bottom": 439,
+        "left": 21
+      },
+      "client": {
+        "width": 218,
+        "height": 172
+      },
+      "scroll": {
+        "width": 218,
+        "height": 172,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.row:nth-of-type(2) > div.cell:nth-of-type(1) > div.card > div.media:nth-of-type(1) > div.photo",
+      "tag": "div",
+      "id": null,
+      "className": "photo",
+      "rect": {
+        "x": 21,
+        "y": 267,
+        "width": 218,
+        "height": 160,
+        "top": 267,
+        "right": 239,
+        "bottom": 427,
+        "left": 21
+      },
+      "client": {
+        "width": 218,
+        "height": 160
+      },
+      "scroll": {
+        "width": 218,
+        "height": 160,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.row:nth-of-type(2) > div.cell:nth-of-type(1) > div.card > div.content:nth-of-type(2)",
+      "tag": "div",
+      "id": null,
+      "className": "content",
+      "rect": {
+        "x": 21,
+        "y": 439,
+        "width": 218,
+        "height": 126,
+        "top": 439,
+        "right": 239,
+        "bottom": 565,
+        "left": 21
+      },
+      "client": {
+        "width": 218,
+        "height": 126
+      },
+      "scroll": {
+        "width": 218,
+        "height": 126,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.row:nth-of-type(2) > div.cell:nth-of-type(1) > div.card > div.content:nth-of-type(2) > p",
+      "tag": "p",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 29,
+        "y": 443,
+        "width": 202,
+        "height": 20,
+        "top": 443,
+        "right": 231,
+        "bottom": 463,
+        "left": 29
+      },
+      "client": {
+        "width": 202,
+        "height": 20
+      },
+      "scroll": {
+        "width": 202,
+        "height": 20,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "#definite-auto",
+      "tag": "div",
+      "id": "definite-auto",
+      "className": "cell",
+      "rect": {
+        "x": 260,
+        "y": 266,
+        "width": 220,
+        "height": 300,
+        "top": 266,
+        "right": 480,
+        "bottom": 566,
+        "left": 260
+      },
+      "client": {
+        "width": 220,
+        "height": 300
+      },
+      "scroll": {
+        "width": 220,
+        "height": 300,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.row:nth-of-type(2) > div.cell:nth-of-type(2) > div.card auto",
+      "tag": "div",
+      "id": null,
+      "className": "card auto",
+      "rect": {
+        "x": 260,
+        "y": 266,
+        "width": 220,
+        "height": 300,
+        "top": 266,
+        "right": 480,
+        "bottom": 566,
+        "left": 260
+      },
+      "client": {
+        "width": 218,
+        "height": 298
+      },
+      "scroll": {
+        "width": 218,
+        "height": 298,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.row:nth-of-type(2) > div.cell:nth-of-type(2) > div.card auto > div.media:nth-of-type(1)",
+      "tag": "div",
+      "id": null,
+      "className": "media",
+      "rect": {
+        "x": 261,
+        "y": 267,
+        "width": 218,
+        "height": 221,
+        "top": 267,
+        "right": 479,
+        "bottom": 488,
+        "left": 261
+      },
+      "client": {
+        "width": 218,
+        "height": 221
+      },
+      "scroll": {
+        "width": 218,
+        "height": 221,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.row:nth-of-type(2) > div.cell:nth-of-type(2) > div.card auto > div.media:nth-of-type(1) > div.photo",
+      "tag": "div",
+      "id": null,
+      "className": "photo",
+      "rect": {
+        "x": 261,
+        "y": 267,
+        "width": 218,
+        "height": 160,
+        "top": 267,
+        "right": 479,
+        "bottom": 427,
+        "left": 261
+      },
+      "client": {
+        "width": 218,
+        "height": 160
+      },
+      "scroll": {
+        "width": 218,
+        "height": 160,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.row:nth-of-type(2) > div.cell:nth-of-type(2) > div.card auto > div.content:nth-of-type(2)",
+      "tag": "div",
+      "id": null,
+      "className": "content",
+      "rect": {
+        "x": 261,
+        "y": 488,
+        "width": 218,
+        "height": 77,
+        "top": 488,
+        "right": 479,
+        "bottom": 565,
+        "left": 261
+      },
+      "client": {
+        "width": 218,
+        "height": 77
+      },
+      "scroll": {
+        "width": 218,
+        "height": 77,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > div.row:nth-of-type(2) > div.cell:nth-of-type(2) > div.card auto > div.content:nth-of-type(2) > p",
+      "tag": "p",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 269,
+        "y": 492,
+        "width": 202,
+        "height": 20,
+        "top": 492,
+        "right": 471,
+        "bottom": 512,
+        "left": 269
+      },
+      "client": {
+        "width": 202,
+        "height": 20
+      },
+      "scroll": {
+        "width": 202,
+        "height": 20,
+        "top": 0,
+        "left": 0
+      }
+    }
+  ]
+}

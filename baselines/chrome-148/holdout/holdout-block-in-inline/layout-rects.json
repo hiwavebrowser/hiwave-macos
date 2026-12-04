@@ -1,0 +1,504 @@
+{
+  "timestamp": "2026-12-03T01:54:30.370Z",
+  "viewport": {
+    "width": 800,
+    "height": 600
+  },
+  "elementCount": 19,
+  "elements": [
+    {
+      "selector": "html > body",
+      "tag": "body",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 0,
+        "y": 0,
+        "width": 800,
+        "height": 600,
+        "top": 0,
+        "right": 800,
+        "bottom": 600,
+        "left": 0
+      },
+      "client": {
+        "width": 800,
+        "height": 600
+      },
+      "scroll": {
+        "width": 800,
+        "height": 600,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "#shadow-host",
+      "tag": "section",
+      "id": "shadow-host",
+      "className": null,
+      "rect": {
+        "x": 20,
+        "y": 20,
+        "width": 500,
+        "height": 140,
+        "top": 20,
+        "right": 520,
+        "bottom": 160,
+        "left": 20
+      },
+      "client": {
+        "width": 500,
+        "height": 140
+      },
+      "scroll": {
+        "width": 500,
+        "height": 140,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > section:nth-of-type(1) > x-wrap",
+      "tag": "x-wrap",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 20,
+        "y": 21,
+        "width": 500,
+        "height": 139,
+        "top": 21,
+        "right": 520,
+        "bottom": 160,
+        "left": 20
+      },
+      "client": {
+        "width": 0,
+        "height": 0
+      },
+      "scroll": {
+        "width": 0,
+        "height": 0,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > section:nth-of-type(1) > x-wrap > x-loader",
+      "tag": "x-loader",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 20,
+        "y": 21,
+        "width": 45.515625,
+        "height": 18,
+        "top": 21,
+        "right": 65.515625,
+        "bottom": 39,
+        "left": 20
+      },
+      "client": {
+        "width": 0,
+        "height": 0
+      },
+      "scroll": {
+        "width": 0,
+        "height": 0,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > section:nth-of-type(1) > x-wrap > div.card a:nth-of-type(1)",
+      "tag": "div",
+      "id": null,
+      "className": "card a",
+      "rect": {
+        "x": 20,
+        "y": 40,
+        "width": 500,
+        "height": 40,
+        "top": 40,
+        "right": 520,
+        "bottom": 80,
+        "left": 20
+      },
+      "client": {
+        "width": 498,
+        "height": 38
+      },
+      "scroll": {
+        "width": 498,
+        "height": 38,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > section:nth-of-type(1) > x-wrap > div.card b:nth-of-type(2)",
+      "tag": "div",
+      "id": null,
+      "className": "card b",
+      "rect": {
+        "x": 20,
+        "y": 80,
+        "width": 500,
+        "height": 40,
+        "top": 80,
+        "right": 520,
+        "bottom": 120,
+        "left": 20
+      },
+      "client": {
+        "width": 498,
+        "height": 38
+      },
+      "scroll": {
+        "width": 498,
+        "height": 38,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > section:nth-of-type(1) > x-wrap > div.card c:nth-of-type(3)",
+      "tag": "div",
+      "id": null,
+      "className": "card c",
+      "rect": {
+        "x": 20,
+        "y": 120,
+        "width": 500,
+        "height": 40,
+        "top": 120,
+        "right": 520,
+        "bottom": 160,
+        "left": 20
+      },
+      "client": {
+        "width": 498,
+        "height": 38
+      },
+      "scroll": {
+        "width": 498,
+        "height": 38,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "#mixed-span",
+      "tag": "section",
+      "id": "mixed-span",
+      "className": null,
+      "rect": {
+        "x": 20,
+        "y": 176,
+        "width": 500,
+        "height": 120,
+        "top": 176,
+        "right": 520,
+        "bottom": 296,
+        "left": 20
+      },
+      "client": {
+        "width": 500,
+        "height": 120
+      },
+      "scroll": {
+        "width": 500,
+        "height": 120,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > section:nth-of-type(2) > span",
+      "tag": "span",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 20,
+        "y": 177,
+        "width": 500,
+        "height": 118,
+        "top": 177,
+        "right": 520,
+        "bottom": 295,
+        "left": 20
+      },
+      "client": {
+        "width": 0,
+        "height": 0
+      },
+      "scroll": {
+        "width": 0,
+        "height": 0,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > section:nth-of-type(2) > span > b",
+      "tag": "b",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 20,
+        "y": 177,
+        "width": 50.703125,
+        "height": 18,
+        "top": 177,
+        "right": 70.703125,
+        "bottom": 195,
+        "left": 20
+      },
+      "client": {
+        "width": 0,
+        "height": 0
+      },
+      "scroll": {
+        "width": 0,
+        "height": 0,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > section:nth-of-type(2) > span > div.card a:nth-of-type(1)",
+      "tag": "div",
+      "id": null,
+      "className": "card a",
+      "rect": {
+        "x": 20,
+        "y": 196,
+        "width": 500,
+        "height": 40,
+        "top": 196,
+        "right": 520,
+        "bottom": 236,
+        "left": 20
+      },
+      "client": {
+        "width": 498,
+        "height": 38
+      },
+      "scroll": {
+        "width": 498,
+        "height": 38,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > section:nth-of-type(2) > span > div.card b:nth-of-type(2)",
+      "tag": "div",
+      "id": null,
+      "className": "card b",
+      "rect": {
+        "x": 20,
+        "y": 236,
+        "width": 500,
+        "height": 40,
+        "top": 236,
+        "right": 520,
+        "bottom": 276,
+        "left": 20
+      },
+      "client": {
+        "width": 498,
+        "height": 38
+      },
+      "scroll": {
+        "width": 498,
+        "height": 38,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "#nested",
+      "tag": "section",
+      "id": "nested",
+      "className": null,
+      "rect": {
+        "x": 20,
+        "y": 312,
+        "width": 500,
+        "height": 80,
+        "top": 312,
+        "right": 520,
+        "bottom": 392,
+        "left": 20
+      },
+      "client": {
+        "width": 500,
+        "height": 80
+      },
+      "scroll": {
+        "width": 500,
+        "height": 80,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > section:nth-of-type(3) > span",
+      "tag": "span",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 20,
+        "y": 313,
+        "width": 500,
+        "height": 78,
+        "top": 313,
+        "right": 520,
+        "bottom": 391,
+        "left": 20
+      },
+      "client": {
+        "width": 0,
+        "height": 0
+      },
+      "scroll": {
+        "width": 0,
+        "height": 0,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > section:nth-of-type(3) > span > span",
+      "tag": "span",
+      "id": null,
+      "className": null,
+      "rect": {
+        "x": 20,
+        "y": 313,
+        "width": 500,
+        "height": 59,
+        "top": 313,
+        "right": 520,
+        "bottom": 372,
+        "left": 20
+      },
+      "client": {
+        "width": 0,
+        "height": 0
+      },
+      "scroll": {
+        "width": 0,
+        "height": 0,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > section:nth-of-type(3) > span > span > div.card c",
+      "tag": "div",
+      "id": null,
+      "className": "card c",
+      "rect": {
+        "x": 20,
+        "y": 332,
+        "width": 500,
+        "height": 40,
+        "top": 332,
+        "right": 520,
+        "bottom": 372,
+        "left": 20
+      },
+      "client": {
+        "width": 498,
+        "height": 38
+      },
+      "scroll": {
+        "width": 498,
+        "height": 38,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "#styled",
+      "tag": "section",
+      "id": "styled",
+      "className": null,
+      "rect": {
+        "x": 20,
+        "y": 408,
+        "width": 500,
+        "height": 80,
+        "top": 408,
+        "right": 520,
+        "bottom": 488,
+        "left": 20
+      },
+      "client": {
+        "width": 500,
+        "height": 80
+      },
+      "scroll": {
+        "width": 500,
+        "height": 82,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > section:nth-of-type(4) > span.edge",
+      "tag": "span",
+      "id": null,
+      "className": "edge",
+      "rect": {
+        "x": 20,
+        "y": 406,
+        "width": 500,
+        "height": 84,
+        "top": 406,
+        "right": 520,
+        "bottom": 490,
+        "left": 20
+      },
+      "client": {
+        "width": 0,
+        "height": 0
+      },
+      "scroll": {
+        "width": 0,
+        "height": 0,
+        "top": 0,
+        "left": 0
+      }
+    },
+    {
+      "selector": "body > section:nth-of-type(4) > span.edge > div.card a",
+      "tag": "div",
+      "id": null,
+      "className": "card a",
+      "rect": {
+        "x": 20,
+        "y": 428,
+        "width": 500,
+        "height": 40,
+        "top": 428,
+        "right": 520,
+        "bottom": 468,
+        "left": 20
+      },
+      "client": {
+        "width": 498,
+        "height": 38
+      },
+      "scroll": {
+        "width": 498,
+        "height": 38,
+        "top": 0,
+        "left": 0
+      }
+    }
+  ]
+}

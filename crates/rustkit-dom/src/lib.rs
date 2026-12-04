@@ -50,7 +50,10 @@ thread_local! {
 
 /// A number that changes whenever any DOM tree on this thread changes: a
 /// child inserted or removed, a node's data replaced (attributes, text),
-/// a shadow root attached or moved, adopted sheets set. A node's data is
+/// a shadow root attached or moved, adopted sheets set; and the document
+/// state the cascade reads besides the tree: a `<style>` sheet's
+/// `disabled`, `CSS.registerProperty`, and the custom element names that
+/// are `:defined` (a define, or the load's settle). A node's data is
 /// not interior-mutable, so these are the only ways a tree changes. Equal
 /// readings mean no tree changed in between, so a cache derived from the
 /// DOM (the engine's inline svg markup, LAT4b) may be taken as it is.
@@ -62,6 +65,60 @@ pub fn mutation_generation() -> u64 {
 
 pub(crate) fn note_mutation() {
     MUTATION_GENERATION.with(|g| g.set(g.get().wrapping_add(1)));
+}
+
+thread_local! {
+    /// How deep in [`QueryScope`]s this thread is, and the outermost one's number.
+    static QUERY_SCOPE: Cell<(u32, u64)> = const { Cell::new((0, 0)) };
+}
+
+/// One script query: a `querySelector`/`querySelectorAll`, a `matches`, a `closest` step. While
+/// it lives no script runs, so the DOM and everything a selector reads of the page (checkedness,
+/// focus, hover, the frame's document) stand still, and a matcher may share what it derives from
+/// the tree between the elements of this query (NODE-MATCHES-NO-COPY). Nothing it shares may
+/// outlive it: the next query has a new number ([`query_scope`]).
+///
+/// A scope entered inside another is part of the outer one (same number); only the outermost
+/// one's end ends the query. In a debug build each scope asserts, as it ends, that no tree
+/// changed while it lived: a change that comes to run mid-query fails loudly instead of being
+/// matched against keys of the tree as it was.
+pub struct QueryScope {
+    generation: u64,
+}
+
+impl QueryScope {
+    pub fn enter() -> Self {
+        QUERY_SCOPE.with(|q| {
+            let (depth, serial) = q.get();
+            q.set((depth + 1, if depth == 0 { serial.wrapping_add(1) } else { serial }));
+        });
+        QueryScope { generation: mutation_generation() }
+    }
+}
+
+impl Drop for QueryScope {
+    fn drop(&mut self) {
+        QUERY_SCOPE.with(|q| {
+            let (depth, serial) = q.get();
+            q.set((depth.saturating_sub(1), serial));
+        });
+        if !std::thread::panicking() {
+            debug_assert_eq!(
+                mutation_generation(),
+                self.generation,
+                "a DOM tree changed inside a script query's QueryScope"
+            );
+        }
+    }
+}
+
+/// The number of the script query in progress on this thread, or `None` outside one
+/// ([`QueryScope`]).
+pub fn query_scope() -> Option<u64> {
+    QUERY_SCOPE.with(|q| {
+        let (depth, serial) = q.get();
+        (depth > 0).then_some(serial)
+    })
 }
 
 static REMOVAL_HOOK: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());

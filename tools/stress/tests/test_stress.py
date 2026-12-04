@@ -25,7 +25,9 @@ import run  # noqa: E402
 def record(tmp, suite, label, score, n, status="ok", partial=False, load=2.0, budget=None, low_fps=None, complexity=None):
     r = {"schema": 1, "suite": suite, "engine": "hiwave", "label": label, "status": status, "score": score,
          "partial": partial, "binary_sha1": label * 5, "suite_sha": "0" * 40, "wall_s": 60.0,
-         "load_avg_before": [load, 2.0, 2.0], "sub_scores": {}, "live_turn_budget_ms": budget}
+         "load_avg_before": [load, 2.0, 2.0], "sub_scores": {}, "live_turn_budget_ms": budget,
+         # An app record from after TOPLEVEL-CLOCK-REAL (run.timer_horizon_ms).
+         "timer_horizon_ms": 0}
     if low_fps is not None:
         # reporter.js's MotionMark frames: the ramp's complexity steps, lowest first.
         r["frames"] = {"Multiply": {"steps": [{"from": 1, "to": 5, "fps": low_fps}, {"from": 5, "to": 40, "fps": low_fps - 5}]}}
@@ -530,6 +532,20 @@ def test_a_raised_turn_budget_raises_the_job_queue_budget_with_it(tmp_path):
     assert budget(run.headless_argv(pathlib.Path("pc"), "http://127.0.0.1:1/", tmp_path, 60, 5000)) == 15000
 
 
+def test_a_headless_run_runs_no_timer_ahead_of_real_time_and_its_record_says_so(monkeypatch, tmp_path):
+    # TOPLEVEL-CLOCK-REAL (docs/diagnostics/2026-12-03/toplevel_clock_real): after `load` the engine ran up
+    # to 5 s of a top-level page's timers and animation frames in about 0 ms of real time (its timer
+    # horizon), and performance.now() jumped with them: a 1000 ms deadline loop, 60 frames and a 500 ms
+    # timeout all finished in 1-2 ms of real time. A stress or Census2x run times its page on that clock,
+    # so the headless engine runs with no horizon: every timer waits for real time, as in an iframe and in
+    # Chrome. The record says which horizon a score was taken with; one without the field is from before.
+    # Runs in: python3 -m pytest tools/stress/tests -q (CI: scripts/tests/test_stress_tool.py).
+    argv = run.headless_argv(pathlib.Path("pc"), "http://127.0.0.1:1/", tmp_path, 60, None)
+    assert argv[argv.index("--timer-horizon-ms") + 1] == "0", argv
+    code, rec = run_with_fake_engine(monkeypatch, tmp_path / "h0", "")
+    assert code == 0 and rec["timer_horizon_ms"] == 0, rec
+
+
 def test_a_raised_budget_run_never_enters_a_default_comparison(tmp_path):
     # Same suite, engine and label: a raised-budget run is still not folded into the default median.
     record(tmp_path, "motionmark", "base", 100.0, 0)
@@ -543,6 +559,63 @@ def test_a_raised_budget_run_never_enters_a_default_comparison(tmp_path):
                        capture_output=True, text=True)
     rows = json.loads(p.stdout)
     assert [(r["label"], r["n"], r["median"]) for r in rows] == [("cand", 2, 5000.0)], rows
+
+
+def test_a_headless_score_from_before_the_clock_fix_is_labelled_and_never_compared_with_one_after(tmp_path):
+    # TOPLEVEL-CLOCK-REAL: a hiwave-headless record without `timer_horizon_ms` was taken with the engine's
+    # 5 s load horizon, whose top-level page clock jumped at the load. Its scores are reported under the
+    # label with " (pre-fix clock)" after it, apart from runs with the field, and a comparison never
+    # mixes the two. Chrome's records are untouched (the app's: the next test).
+    # Runs in: python3 -m pytest tools/stress/tests -q (CI: scripts/tests/test_stress_tool.py).
+    def headless(label, score, n, horizon):
+        record(tmp_path, "jetstream", label, score, n)
+        f = tmp_path / ("jetstream_%s_%d.json" % (label, n))
+        r = json.loads(f.read_text())
+        r["engine"] = "hiwave-headless"
+        r.pop("timer_horizon_ms")
+        if horizon is not None:
+            r["timer_horizon_ms"] = horizon
+        f.write_text(json.dumps(r))
+    headless("base", 100.0, 0, None)
+    headless("base", 100.0, 1, None)
+    headless("cand", 50.0, 2, 0)
+    code, rows = compare(tmp_path)
+    assert code == 1 and rows["jetstream"]["base"]["n"] == 0, rows
+    p = subprocess.run([sys.executable, str(HERE / "report.py"), "--json", str(tmp_path)], capture_output=True, text=True)
+    got = sorted((r["label"], r["n"]) for r in json.loads(p.stdout))
+    assert got == [("base (pre-fix clock)", 2), ("cand", 1)], got
+    # Chrome's records have no such field and keep their label.
+    record(tmp_path, "speedometer", "base", 10.0, 3)
+    f = tmp_path / "speedometer_base_3.json"
+    r = json.loads(f.read_text())
+    r["engine"] = "chrome"
+    r.pop("timer_horizon_ms")
+    f.write_text(json.dumps(r))
+    p = subprocess.run([sys.executable, str(HERE / "report.py"), "--json", str(tmp_path)], capture_output=True, text=True)
+    assert ("base", "speedometer") in [(r["label"], r["suite"]) for r in json.loads(p.stdout)]
+
+
+def test_an_app_record_carries_its_clock_and_one_from_before_the_clock_fix_is_labelled(tmp_path):
+    # CLOCK-FOLLOWUP (#1634 R1, nit 2): the app's webview runs on the engine's live horizon, 0 since
+    # TOPLEVEL-CLOCK-REAL (#1637); before it the app's top-level page clock ran 5 s ahead at the load as the
+    # headless engine's did, and its records said nothing. An app record states its horizon now, and one
+    # without it is reported pre-fix and never compared with one that has it, as a headless record is.
+    # Runs in: python3 -m pytest tools/stress/tests -q (CI: scripts/tests/test_stress_tool.py).
+    assert run.timer_horizon_ms("hiwave") == run.APP_TIMER_HORIZON_MS == 0
+    assert run.timer_horizon_ms("hiwave-headless") == run.HEADLESS_TIMER_HORIZON_MS == 0
+    assert run.timer_horizon_ms("chrome") is None
+    for n in (0, 1):
+        record(tmp_path, "speedometer", "base", 100.0, n)
+        f = tmp_path / ("speedometer_base_%d.json" % n)
+        r = json.loads(f.read_text())
+        r.pop("timer_horizon_ms")
+        f.write_text(json.dumps(r))
+    record(tmp_path, "speedometer", "cand", 50.0, 2)
+    code, rows = compare(tmp_path)
+    assert code == 1 and rows["speedometer"]["base"]["n"] == 0, rows
+    p = subprocess.run([sys.executable, str(HERE / "report.py"), "--json", str(tmp_path)], capture_output=True, text=True)
+    got = sorted((r["label"], r["n"]) for r in json.loads(p.stdout))
+    assert got == [("base (pre-fix clock)", 2), ("cand", 1)], got
 
 
 def test_the_turn_budget_takes_plain_digits_up_to_an_hour(monkeypatch):
@@ -1129,3 +1202,41 @@ def test_the_server_takes_a_burst_of_parallel_connects_without_refusing():
         for s in socks:
             s.close()
         srv.server_close()
+
+
+def _ab(monkeypatch, tmp_path, rounds, page_sets=None):
+    """run.main() with census2x --ab on two stand-in binaries; each arm's run writes a result whose page set is
+    the next of `page_sets` (one per run, in order)."""
+    for b in ("base-bin", "head-bin"):
+        (tmp_path / b).write_bytes(b.encode())
+    out = tmp_path / "out"
+    calls = []
+
+    def fake_run(cmd, *a, **k):
+        n = len(calls)
+        calls.append(cmd)
+        ps, tree = (page_sets or [])[n] if page_sets else ("p" * 64, "t" * 40)
+        (out / ("census2x_hiwave-headless_%02d.json" % n)).write_text(json.dumps(
+            {"summary": {"page_set": ps, "page_set_tree": tree, "score": None, "totals": {}, "status": {}, "broken": []}}))
+        return subprocess.CompletedProcess(cmd, 0)
+    monkeypatch.setattr(run.subprocess, "run", fake_run)
+    monkeypatch.setattr(sys, "argv", ["run.py", "--suite", "census2x", "--engine", "hiwave-headless", "--out", str(out),
+                                      "--ab", str(tmp_path / "base-bin"), str(tmp_path / "head-bin"),
+                                      "--rounds", str(rounds)])
+    return run.main(), calls
+
+
+def test_census2x_ab_refuses_fewer_than_one_round(monkeypatch, tmp_path, capsys):
+    # --rounds 0 ran one round and recorded 0. Runs in: python3 -m pytest tools/stress/tests -q.
+    rc, calls = _ab(monkeypatch, tmp_path, 0)
+    assert rc == 2 and calls == [] and "at least 1" in capsys.readouterr().err
+
+
+def test_census2x_ab_refuses_arms_or_rounds_on_other_pages(monkeypatch, tmp_path, capsys):
+    # Every arm and round must run one page set from one source tree, or the delta is the pages'.
+    # Runs in: python3 -m pytest tools/stress/tests -q.
+    same = ("p" * 64, "t" * 40)
+    rc, calls = _ab(monkeypatch, tmp_path, 2, [same, same, same, ("p" * 64, "u" * 40)])
+    err = capsys.readouterr().err
+    assert rc == 2 and len(calls) == 4 and "page_set_tree" in err and "not compared" in err, err
+    assert not list((tmp_path / "out").glob("census2x_ab_*.json"))

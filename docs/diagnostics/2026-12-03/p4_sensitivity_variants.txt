@@ -1,0 +1,36 @@
+P4 counter gate: the acceptance inputs' sensitivity variants (tools/work_counters/README.md)
+
+Each acceptance input has a variant that leaks on purpose. The input is useful only if the
+variant moves it. Each variant and its input were run twice; both runs matched.
+
+binaries: parity-capture and jsbench built at 38dfbfb6d (perf/work-counters-jsbench, #1622),
+          parity profile
+machine:  the MacBook seat: Darwin (macOS 27.2.1), arm64, Mac14,6 (Apple M2 Max), rustc 1.91.0;
+          not the Mac Studio
+load:     the Mac was shared with other seats' builds; counters are not timing
+
+1. ic_site_retention.js vs variants/ic_site_retention_kept.js (each of the 64 sites keeps the
+   first prototype it read, as #1532's sites kept their first shape):
+   jsbench --work-counters --iterations 3 <file>
+                            input          variant
+   gc_final_live_bytes        377,520      13,739,680   (+13.4 MB, ~36x)
+   gc_survivor_bytes        1,337,488      28,731,984
+   gc_peak_survivor_bytes     539,584      13,950,336
+   gc_collections                   3               3
+   gc_allocations           1,557,699       1,557,728   (+29: the 64 closures' setup)
+   gc_allocated_bytes     161,333,136     161,333,600
+   bytecode_ops            21,583,050      21,593,610   (+0.05%: the wrapper's check)
+   Here, unlike frame churn, the survivor counters move as well: three collections run during
+   the iterations, after the first round's prototypes have died.
+
+2. frame_churn/churn.html vs frame_churn/variant_kept.html (the page keeps each removed frame's
+   window, so the ten realms stay alive):
+   python3 tools/work_counters/frame_churn.py --capture <parity-capture> --runs 2 [--page variant_kept.html]
+                            input          variant
+   gc_final_live_bytes      2,559,192      44,636,624   (+42.1 MB, ~17x)
+   gc_survivor_bytes          963,736         963,736   (the only collection ran before any frame was removed)
+   gc_peak_survivor_bytes     963,736         963,736
+   bytecode_ops             5,092,657       5,093,270
+   (the input's figures: p4_frame_churn_counters.txt, the same binary)
+
+Both variants are far past compare.py's rule for gc_final_live_bytes (+5% and +1 MB).

@@ -1,0 +1,18 @@
+<!doctype html>
+<!-- SENSITIVITY VARIANT of churn.html (not in the gate's input set): the page keeps each removed
+     frame's window, so the ten realms stay alive as a #1558-class leak would keep them.
+     gc_final_live_bytes must rise by about the ten frames' heaps (2,559,192 -> 44,636,624 on
+     develop, p4_frame_churn_counters.txt). Run: frame_churn.py --page variant_kept.html. -->
+<body><script>
+var n = 0, reads = 0, kept = [];
+function read(o) { return o.x; }
+function one() {
+  if (n === 10) { document.body.setAttribute('data-done', reads); return; }
+  n++;
+  var f = document.createElement('iframe');
+  f.onload = function () { reads += read(f.contentWindow.probe) || 0; kept.push(f.contentWindow); f.remove(); f = null; setTimeout(one, 0); };
+  f.src = 'child.html';
+  document.body.appendChild(f);
+}
+one();
+</script></body>
