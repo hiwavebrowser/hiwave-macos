@@ -3410,6 +3410,34 @@ fn script_js_stopped_ms() -> u64 {
     SCRIPT_JS.with(|js| js.stopped_us.get() / 1000)
 }
 
+/// A test's way to make a stylesheet link listener's turn panic: the
+/// engine has no panic a page can cause on purpose, and #1661's hazard 1
+/// (links left marked fired with no event) only shows after one.
+#[cfg(test)]
+pub(crate) mod link_event_tests_hook {
+    use std::cell::Cell;
+    thread_local! {
+        /// Panic after this many more link events have been dispatched.
+        pub(crate) static PANIC_AFTER: Cell<Option<u32>> = const { Cell::new(None) };
+    }
+    pub(crate) fn after_dispatch() {
+        let hit = PANIC_AFTER.with(|n| match n.get() {
+            Some(0) => {
+                n.set(None);
+                true
+            }
+            Some(k) => {
+                n.set(Some(k - 1));
+                false
+            }
+            None => false,
+        });
+        if hit {
+            panic!("link_event_tests_hook: a listener turn panics");
+        }
+    }
+}
+
 /// Run `body` as one script execution. With no budget installed, `body`
 /// just runs. The watchdog, when interruption is on, is armed for this
 /// call and disarmed before it returns, including when `body` panics.
@@ -23355,22 +23383,17 @@ impl Engine {
     /// Declared divergence: a link the markup had fires on the first live
     /// turn, after the window's `load`; Chrome fires it before.
     fn fire_sheet_link_events(&mut self, id: EngineViewId) -> bool {
-        let due: Vec<(NodeId, bool)> = match self.views.get_mut(&id) {
-            Some(view) => {
-                let mut due = Vec::new();
-                let mut fired = Vec::new();
-                for link in view.sheet_links.iter().chain(view.style_preloads.iter()) {
-                    if view.sheet_link_events.get(&link.owner) == Some(&link.url) {
-                        continue;
-                    }
-                    if let Some(outcome) = view.fetched_sheets.get(&link.url) {
-                        due.push((link.owner, outcome.is_some()));
-                        fired.push((link.owner, link.url.clone()));
-                    }
-                }
-                view.sheet_link_events.extend(fired);
-                due
-            }
+        let due: Vec<(NodeId, Url, bool)> = match self.views.get(&id) {
+            Some(view) => view
+                .sheet_links
+                .iter()
+                .chain(view.style_preloads.iter())
+                .filter(|link| view.sheet_link_events.get(&link.owner) != Some(&link.url))
+                .filter_map(|link| {
+                    let outcome = view.fetched_sheets.get(&link.url)?;
+                    Some((link.owner, link.url.clone(), outcome.is_some()))
+                })
+                .collect(),
             None => return false,
         };
         if due.is_empty() {
@@ -23379,17 +23402,33 @@ impl Engine {
         let Some(bindings) = self.views.get(&id).and_then(|view| view.bindings.as_ref()) else {
             return false;
         };
-        for (owner, loaded) in &due {
+        // A link counts as fired once its event went out, so one is never
+        // marked without an event: a listener turn that panics ends this
+        // turn's events (as for images), and the links after it fire on the
+        // next turn. Marking them all first left those links silent for
+        // good, the hang this exists to end (#1661 R1 hazard 1).
+        let mut fired = 0;
+        for (owner, _, loaded) in &due {
             let event = if *loaded { "load" } else { "error" };
             let (caught, _) = with_script_js(bindings, || {
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| bindings.fire_script_event(owner.raw(), event)))
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let sent = bindings.fire_script_event(owner.raw(), event);
+                    #[cfg(test)]
+                    link_event_tests_hook::after_dispatch();
+                    sent
+                }))
             });
+            fired += 1;
             if caught.is_err() {
-                warn!(?id, "A stylesheet link listener's turn panicked");
+                warn!(?id, "A stylesheet link listener's turn panicked; its other links fire on the next turn");
                 break;
             }
         }
-        debug!(?id, count = due.len(), "Fired load/error at stylesheet links");
+        if let Some(view) = self.views.get_mut(&id) {
+            view.sheet_link_events
+                .extend(due[..fired].iter().map(|(owner, url, _)| (*owner, url.clone())));
+        }
+        debug!(?id, count = fired, left = due.len() - fired, "Fired load/error at stylesheet links");
         match self.flush_script_dom_writes(id, Some(RelayoutCause::Other("link_event"))) {
             Ok(wrote) => wrote,
             Err(e) => {
