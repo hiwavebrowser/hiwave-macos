@@ -143,7 +143,7 @@ fn a_fragment_s_nested_and_deep_iframes_are_each_asked_for() {
 /// queried, so its frames are found the old way, through the parent after the insert.
 #[test]
 fn without_a_selector_matcher_a_fragment_s_frames_are_still_found_through_the_parent() {
-    let put = "var f = document.createDocumentFragment(); f.appendChild(document.createElement('iframe'));                document.body.appendChild(f); 0";
+    let put = "var f = document.createDocumentFragment(); f.appendChild(document.createElement('iframe')); document.body.appendChild(f); 0";
     assert_eq!(frames_asked(put, true), 1);
     assert_eq!(frames_asked(put, false), 1);
 }
