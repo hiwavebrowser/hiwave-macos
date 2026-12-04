@@ -1,0 +1,159 @@
+ELEMENTS-GAP profile, 2026-12-03 (no fix yet)
+
+Page: Census2x elements at 2x (31,614 elements, mostly inline span/i/b/em/strong, depth 84,
+300 classes), load and script mode, from #1634's generator (31e537612). Each run opens one page
+top-level (?run=0&it=0&solo=1).
+
+Engine: parity-capture --profile parity, develop 1910fcb58, run as run.py's hiwave-headless (with
+--timer-horizon-ms 0) plus --frame-stages. MacBook, under the timed-run lock. Two timed runs (dev2,
+dev3). The counters come from a separate run of a build with the Census2x bench hooks
+(perf/census2x-bench-hooks rebased onto 1910fcb58, a50b657db, HIWAVE_BENCH_HOOKS=1). That is a
+counter run, not a timed one.
+
+The time per subsystem is the engine's own stage accounting: the frame-stage lines per live
+turn and the W-gate hold lines. The relayout and forced-layout lines (RUST_LOG
+rustkit_engine=info) give the reasons. No sampler. A turn is assigned to the phase whose
+start/end posts (server arrival stamps) bracket it.
+
+Files:
+- stage_split.txt: every run's per-phase table, hold lines and host rows, plus the counters for
+  the hooks run.
+- relayout_lines.txt: relayout, forced-layout, style-share and incremental-restyle lines.
+- profile_run.py and analyze_profile.py, plus thread_census.py and libproc_threads.py, which they
+  import, to rerun it.
+
+1. Where the time goes (develop, MacBook, mean of 2 runs, ms)
+
+                     page ms   build  layout  disp.list  snapshot  script(host)  render
+   elements-load-2x
+     mutate-toggle    1785     512    1109      57        56         22 (18)        7
+     mutate-append    1768     507    1122      58        21         88* (32)       6
+     mutate-text      1761     472    1151      58        21         16 (13)        8
+     mutate-remove    1774     469    1173      57        20         88 (33)        6
+   elements-script-2x
+     gen              1163     (script only: 76.5M bytecode ops)
+     build             661     (script only: 31.8M bytecode ops, 855k GC allocations, 99 MB)
+     mutate-*         1790-1877, split as in load mode
+   * append's turn also runs the next phase's setup (outside the span), ~1.1 s of script.
+
+   Chrome 148 headless, same MacBook, same pages (thread census runs): mutate-toggle 46,
+   append 8, text 6, remove 49 ms; gen 39, build 32 ms; load mode's parse + to-load 210 ms.
+
+   The four mutate phases are about 7.1 s, 99% of HiWave's timed total in load mode. In script
+   mode they are 7.3 s of 9.1 s. Display list, snapshot, script and render together are under
+   150 ms a phase. GC made no collections in any mutate phase; script mode's build made one,
+   with 15 MB surviving.
+
+2. Counters per mutate phase (hooks run; the same in both modes)
+   style_recalcs 2, elements_restyled 63,234 (2 x 31.6k), layout_passes 2,
+   boxes_laid_out 100,720 (2 x 50.4k), display_lists 1, display_items about 22.5k,
+   bytecode_ops 21k-63k, gc_collections 0.
+   The writes themselves are small:
+   - toggle: one class on <html>; the rules it switches change color only;
+   - append: 5 elements;
+   - text: 100 text nodes;
+   - remove: one 33-element subtree.
+   Each phase still restyles and lays out the whole document twice.
+
+3. Why it happens twice, and why it is all of it (relayout_lines.txt)
+   - Pass 1 is the forced layout: the phase reads offsetHeight right after its write
+     (forceLayout). One forced layout per mutate task, 787-851 ms each in the counter run
+     (causes class:offset, insert:offset, text:offset, remove:offset). The verify run's
+     detail line: elements=31616 passes=1, build 241-275, layout 562-642.
+   - Pass 2 is the frame relayout at the next frame. It rebuilds the same tree with no write in
+     between: RUSTKIT_INCREMENTAL_LAYOUT=verify reports `inc_layout=unchanged(compared=50357)`
+     on every mutate frame relayout. Default mode keeps nothing between the two.
+   - Every build is a full restyle:
+     - toggle: full_reason=root_or_body, script_restyle=refused:full;
+     - append, text and remove: would_path=subtree with dirty_nodes 6, 100 and 1, but
+       script_restyle=refused:not_paint, so a full build;
+     - retained styles in verify mode: hits=0 misses=31,619;
+     - style sharing: hits=689 misses=30,926.
+   - Every layout is a full layout from the root: about 50.4k boxes, 540-600 ms a pass
+     (about 11 us a box). A build is 240-275 ms a pass (about 8 us an element).
+
+4. The existing flags, timed on the same pages (develop binary; stage_split.txt), mutate phases in ms:
+                       toggle  append  text  remove
+   default              1785   1768   1761   1774
+   RETAINED_STYLES=on   1639   2064   1491   1428
+   RETAINED_STYLES=boxes 1998  1817   1736   1626
+   INCREMENTAL_LAYOUT=on 1328  1286    723   1833
+   boxes + IL on        1657   1464    786   2045
+   - IL=on skips most of pass 2's layout (unchanged tree), and lays text out incrementally
+     (layout 63-77 ms). It still builds twice, adds 100-200 ms of host and other time, and
+     remove gets slower.
+   - Retained styles trim the build on text and remove but never on toggle.
+   - No flag gets a phase under 700 ms, against Chrome's 6-49 ms.
+
+5. Top 3 costs, each with its fix, its counter move and the expected move (both elements pages,
+   mutate phases)
+
+   (1) The frame relayout repeats the forced layout. Pass 2 is about 800 ms a phase: build ~250
+       plus layout ~550.
+       Fix: when a forced layout built and laid out the tree and nothing was written after it in
+       the task, the frame's relayout takes that tree for paint instead of building again.
+       Counters per mutate phase: style_recalcs 2 -> 1, elements_restyled 63.2k -> 31.6k,
+       layout_passes 2 -> 1, boxes_laid_out 100.7k -> 50.4k. display_lists unchanged.
+       Expected: each mutate phase ~1.78 s -> ~0.98 s (-45%), about -3.2 s a page in both
+       modes. Elements-load in-span total ~7.1 -> ~3.9 s; elements-script ~9.1 -> ~5.9 s.
+       Confidence: high. The verify mode shows the two trees are identical, and the forced
+       build's tree is already kept in `boxes` mode (keep_forced_tree_now).
+
+   (2) Every write restyles and rebuilds every element: about 250 ms a pass, after (1) one pass a
+       phase.
+       Fix: restyle only what the write can reach.
+       - The subtree writes (append, text, remove) already compute a subtree dirty set of 6, 100
+         and 1 nodes, which the script restyle path refuses ("not_paint").
+       - For the root class toggle: rule-level invalidation, since only `.c2x-alt .zN` for 30 of
+         300 classes match, about 10% of elements. The change is color only, so the paint-only
+         path applies and the layout is skipped.
+       Counters: elements_restyled 31.6k -> about 3k on toggle, and to the dirty subtree (tens to
+       hundreds) on append, text and remove. Toggle: layout_passes 1 -> 0, boxes_laid_out -> 0.
+       Expected after (1):
+       - toggle ~0.98 s -> under ~100 ms (restyle of ~3k elements plus paint);
+       - append, text and remove: build ~250 -> ~10-30 ms each.
+       Layout stays full until (3).
+       The style-share rate (689 of 31.6k) means a matched-properties cache would also make
+       the full builds that remain cheaper; measure that separately.
+
+   (3) A layout always runs from the root over all 50.4k boxes, about 550 ms after (1).
+       Fix: incremental layout for subtree writes. The flag's stages 1-2 exist and are off by
+       default. On these pages they fall back with margin_collapse_top on the remove frame, and
+       with body_box on teardown. Text already goes incremental under IL=on (layout ~1150 ->
+       ~70 ms).
+       Counters: boxes_laid_out 50.4k -> the changed subtree and its ancestors' lines, on
+       append, text and remove.
+       Expected after (1) and (2): append, text and remove each go from ~0.6-0.7 s to roughly
+       0.1 s. That is still 2-15x Chrome's 6-49 ms. The rest is per-box cost: about 11 us per
+       box laid out and 8 us per element built, against Chrome's whole load of the same page in
+       about 210 ms. That needs its own profile.
+
+   Not in the top 3, named so they are not lost:
+   - Script mode's gen (1,163 ms, 76.5M bytecode ops, about 15 ns an op against Chrome's 39 ms)
+     is the JS runtime: the JIT/S0 track.
+   - Script mode's build (661 ms against 32 ms) is DOM creation through the bindings: 31.6k
+     createElementNS/setAttribute/appendChild calls, 855k GC allocations, about 21 us an
+     element. It is a candidate row after (1)-(3), and touches call/construct (overlap seat)
+     only if the cost is in the call path.
+   - GC: no collections in the mutate phases. The one collection in script mode's build is
+     inside its 661 ms, untimed: the engine has no GC timer.
+
+6. Measurement finding (c2x, load mode)
+   HiWave runs the page's scripts only after its initial build and layout. The load hold is
+   1,404-1,528 ms (parse 45, build 303-318, layout 765-862, display list 57-63), and it ends
+   before the head script's first post (parse start). So HiWave's `parse` span is 0.1 ms and its
+   `to-load` 4 ms. Chrome's parse + to-load of the same page (about 210 ms) includes its parse,
+   style and layout.
+   The c2x load-mode total therefore leaves out about 1.4 s of HiWave's load. The elements-load
+   ratio (4,796 vs 294 on aftermath) understates the gap. Whether an inline head script should
+   run before the rest of the document is parsed is a separate correctness question (it should
+   in Chrome). Proposed as its own row, not part of this one.
+
+Caveats
+- Times are from a shared MacBook (other seats' work running, load 4-10), parity profile, top
+  level. The coordinator's aftermath numbers are for the census2x runner and the Mac Studio.
+  Shares and counters carry over; the milliseconds do not.
+- The expected moves are arithmetic on the measured stages and the flag experiments, not
+  measurements of the fixes.
+- In verify modes (incv, rsboxv) every pass does extra work. Their lines are for the reasons
+  only; their times are not used.

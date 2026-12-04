@@ -50,7 +50,10 @@ thread_local! {
 
 /// A number that changes whenever any DOM tree on this thread changes: a
 /// child inserted or removed, a node's data replaced (attributes, text),
-/// a shadow root attached or moved, adopted sheets set. A node's data is
+/// a shadow root attached or moved, adopted sheets set; and the document
+/// state the cascade reads besides the tree: a `<style>` sheet's
+/// `disabled`, `CSS.registerProperty`, and the custom element names that
+/// are `:defined` (a define, or the load's settle). A node's data is
 /// not interior-mutable, so these are the only ways a tree changes. Equal
 /// readings mean no tree changed in between, so a cache derived from the
 /// DOM (the engine's inline svg markup, LAT4b) may be taken as it is.

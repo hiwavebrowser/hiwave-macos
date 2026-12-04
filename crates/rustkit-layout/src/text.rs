@@ -1308,6 +1308,19 @@ pub(crate) fn shape_memo_misses() -> usize {
 
 #[cfg(test)]
 thread_local! {
+    /// Test-only: characters handed to the platform shaper (`shape_uncached`) on this thread
+    /// (WORD-SHAPE-CACHE): what reaches Core Text, after every memo.
+    static PLATFORM_CHARS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Test-only: characters handed to the platform shaper on this thread so far.
+#[cfg(test)]
+pub(crate) fn platform_shaped_chars() -> usize {
+    PLATFORM_CHARS.with(|c| c.get())
+}
+
+#[cfg(test)]
+thread_local! {
     /// Test-only: owned shaped-text keys built on this thread (ALLOC-SOURCES).
     static SHAPED_KEYS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -1489,6 +1502,261 @@ thread_local! {
 #[cfg(test)]
 pub(crate) fn shaped_memo_bytes() -> usize {
     SHAPED_MEMO.with(|m| m.borrow().weight())
+}
+
+/// Bytes the word store may hold, every face and thread together (WORD-SHAPE-CACHE): one shaped
+/// run per distinct word and face, as Blink's per-font ShapeCache. A word weighs about 400 bytes,
+/// so this holds about 40,000 words; a real-prose page of 2.6M characters has about 17,000
+/// distinct words. Past it, the face being added to starts over.
+pub(crate) const WORD_SHAPE_MEMO_BYTES: usize = 16 << 20;
+
+/// Characters a face shapes whole (in runs the word shaper could take) before its probe starts
+/// (WORD-SHAPE-CACHE). The probe (`probe_face`) shapes about 570 short strings, 5-7 ms; it runs
+/// off the layout thread, and the face is shaped whole until it answers. Beside a layout it still
+/// costs that layout about 1 ms (Core Text is shared), so it starts only once a page has shaped
+/// enough to win that back. A page hands shaping about 7x its text (overflow windows, lines,
+/// painted lines: 24,000 characters for 3,566 of prose), so a page under about 6,000 characters
+/// of text never starts one.
+pub(crate) const WORD_SHAPE_WARMUP_CHARS: usize = 40_000;
+
+/// The longest run the word shaper composes, in UTF-16 units. Core Text kerns no pair at all in a
+/// line longer than this (Arial at 13 and 40 px and Times at 16 px, with fills of spaces, letters
+/// and words: every run of up to 10,240 units is kerned, every run of 10,241 or more is not), so a
+/// longer run is shaped whole and comes out unkerned exactly as before; composing it would kern it.
+pub(crate) const WORD_COMPOSE_MAX_UNITS: usize = 10_240;
+
+/// The word shaper's switch, `RUSTKIT_WORD_SHAPE` (read once): `off` shapes every run whole (A/B);
+/// `verify` also shapes every run taken from the word store whole and panics if the two differ
+/// in any glyph, position or advance, so a capture's bytes cannot depend on when a face's
+/// off-thread probe answered.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum WordShapeMode {
+    Off,
+    On,
+    Verify,
+}
+
+#[cfg(test)]
+pub(crate) fn word_shape_mode_is_verify() -> bool {
+    word_shape_mode() == WordShapeMode::Verify
+}
+
+fn word_shape_mode() -> WordShapeMode {
+    #[cfg(test)]
+    if WORD_SHAPE_VERIFY.with(|v| v.get()) {
+        return WordShapeMode::Verify;
+    }
+    static MODE: std::sync::OnceLock<WordShapeMode> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| match std::env::var("RUSTKIT_WORD_SHAPE").as_deref() {
+        Ok("off") | Ok("0") => WordShapeMode::Off,
+        Ok("verify") => WordShapeMode::Verify,
+        _ => WordShapeMode::On,
+    })
+}
+
+/// WORD-SHAPE-CACHE verify: `composed` (from the word store) must be `whole` exactly, every field
+/// and every float bit (glyphs, positions, advances, metrics, face).
+pub(crate) fn word_shape_verify(text: &str, composed: &ShapedRun, whole: &ShapedRun) {
+    let (a, b) = (format!("{composed:?}"), format!("{whole:?}"));
+    if a != b {
+        let at = a.chars().zip(b.chars()).position(|(x, y)| x != y).unwrap_or(a.len().min(b.len()));
+        panic!(
+            "WORD-SHAPE-CACHE verify: the run composed from words for {text:?} differs from the run \
+             shaped whole at byte {at}: {:?} vs {:?}",
+            a.get(at.saturating_sub(40)..(at + 80).min(a.len())),
+            b.get(at.saturating_sub(40)..(at + 80).min(b.len()))
+        );
+    }
+}
+
+/// A face's standing with the word shaper.
+#[derive(Clone, Debug)]
+enum WordFace {
+    /// Not probed yet: characters shaped whole so far.
+    Warming(usize),
+    /// Its probe is running off the layout thread; the answer lands in the cell (0 not yet,
+    /// 1 safe, 2 not).
+    Probing(std::sync::Arc<std::sync::atomic::AtomicU8>),
+    Safe,
+    Unsafe,
+}
+
+/// `word_safe` for family lists that resolve to system faces, every thread's (keyed by the
+/// process face epoch).
+static WORD_SAFE_SYSTEM: std::sync::LazyLock<std::sync::Mutex<(u64, HashMap<ShapedKey, WordFace>)>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new((u64::MAX, HashMap::new())));
+
+/// One face's words (WORD-SHAPE-CACHE): each word (and space, and boundary pair) shaped alone.
+pub(crate) struct FontWords {
+    words: HashMap<Box<str>, std::sync::Arc<ShapedRun>>,
+    bytes: usize,
+}
+
+impl Drop for FontWords {
+    fn drop(&mut self) {
+        // A store dropped from its map while another thread still held it returns its bytes when
+        // that thread lets go.
+        WORD_BYTES.fetch_sub(self.bytes, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+type FontWordsRef = std::sync::Arc<std::sync::Mutex<FontWords>>;
+
+/// Bytes every face's words hold together, every thread's.
+static WORD_BYTES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Bytes the word store holds now, every face and thread together (WORD-SHAPE-CACHE; at most
+/// `WORD_SHAPE_MEMO_BYTES`).
+pub fn word_store_bytes() -> usize {
+    WORD_BYTES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Words of faces that resolve to system fonts: the same on every thread, so every thread (each
+/// tab's page) shares them, keyed by the process face epoch.
+static SYSTEM_WORDS: std::sync::LazyLock<std::sync::RwLock<(u64, HashMap<ShapedKey, FontWordsRef>)>> =
+    std::sync::LazyLock::new(|| std::sync::RwLock::new((u64::MAX, HashMap::new())));
+
+fn word_entry_bytes(word: &str, run: &ShapedRun) -> usize {
+    use std::mem::size_of;
+    64 + 2 * word.len() + size_of::<ShapedRun>() + run.font_family.capacity()
+        + run.glyphs.capacity() * size_of::<PositionedGlyph>()
+        + run.face.as_ref().map_or(0, |f| f.postscript_name.capacity())
+}
+
+thread_local! {
+    /// Words of faces that resolve to this thread's web fonts, keyed by its web-font generation.
+    static WEB_WORDS: std::cell::RefCell<(u64, HashMap<ShapedKey, FontWordsRef>)> =
+        std::cell::RefCell::new((u64::MAX, HashMap::new()));
+    /// Per font (the shaped key without its text) and web-font generation: whether it shapes word
+    /// by word, i.e. kerns no pair with a space (`word_safe`).
+    static WORD_SAFE: std::cell::RefCell<(u64, HashMap<ShapedKey, WordFace>)> =
+        std::cell::RefCell::new((u64::MAX, HashMap::new()));
+    /// Runs the word shaper declined, by reason (no space, another script, the font, parts
+    /// unlike), and runs it composed, on this thread.
+    static WORD_OUTCOMES: std::cell::Cell<[u64; 5]> = const { std::cell::Cell::new([0; 5]) };
+    /// Word memo hits and misses on this thread.
+    static WORD_COUNTS: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+thread_local! {
+    /// Probe faces on this thread, at once (tests that count what a layout shapes; the probe
+    /// otherwise runs off the layout thread for system faces).
+    pub(crate) static WORD_PROBE_INLINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test-only: shape every run whole (the word-composition tests' reference).
+    pub(crate) static WORD_SHAPING_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Test-only: WORD-SHAPE-CACHE verify mode on this thread.
+    pub(crate) static WORD_SHAPE_VERIFY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// This thread's word memo hits and misses so far (WORD-SHAPE-CACHE).
+pub fn word_shape_counts() -> (u64, u64) {
+    WORD_COUNTS.with(|c| c.get())
+}
+
+/// Characters shaped word by word (WORD-SHAPE-CACHE): printable ASCII, Latin-1 but its controls,
+/// NBSP and the soft hyphen, and the common quotes and dashes. Each has one glyph from a
+/// context-free lookup and its kerning with a space is probed per font (`WORD_PROBE`); text with
+/// any other character (other scripts, combining marks, emoji, joiners, selectors, controls) is
+/// shaped whole, as Blink keeps complex text off its word shaper.
+fn word_shapeable(c: char) -> bool {
+    matches!(c,
+        '\u{21}'..='\u{7E}'
+        | '\u{A1}'..='\u{AC}'
+        | '\u{AE}'..='\u{FF}'
+        | '\u{2013}' | '\u{2014}' | '\u{2018}' | '\u{2019}' | '\u{201C}' | '\u{201D}' | '\u{2026}')
+}
+
+/// Every word-shapeable character with a space on each side: shaped whole and word by word, the
+/// two agree exactly when the font kerns no such character with a space.
+fn word_probe() -> &'static str {
+    static PROBE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    PROBE.get_or_init(|| {
+        let chars: Vec<String> = (0u32..0x2100)
+            .filter_map(char::from_u32)
+            .filter(|&c| word_shapeable(c))
+            .map(String::from)
+            .collect();
+        format!(" {} ", chars.join(" "))
+    })
+}
+
+/// `text` as words and single spaces, in order.
+fn word_segments(text: &str) -> impl Iterator<Item = &str> {
+    let mut rest = text;
+    std::iter::from_fn(move || {
+        if rest.is_empty() {
+            return None;
+        }
+        let end = if rest.starts_with(' ') {
+            1
+        } else {
+            rest.find(' ').unwrap_or(rest.len())
+        };
+        let (seg, tail) = rest.split_at(end);
+        rest = tail;
+        Some(seg)
+    })
+}
+
+/// `parts` (one run per segment of `text`, in order) joined into the run shaping `text` whole
+/// gives. A glyph's advance depends on its character and the next one (pair kerning), so the last
+/// glyph of each part but the final one takes `boundary[k]`: its advance before the next part's
+/// first character. The flag says whether the parts were shaped alike (one family and face, the
+/// same extents: no fallback face's extents in some part only); if not, the run is only good for
+/// comparing glyphs.
+fn compose_words(
+    text: &str,
+    parts: &[std::sync::Arc<ShapedRun>],
+    boundary: &[f32],
+) -> Option<(ShapedRun, bool)> {
+    let first = parts.first()?;
+    let m = &first.metrics;
+    let same_metrics = |n: &TextMetrics| {
+        (n.height, n.ascent, n.descent, n.leading, n.underline_offset, n.underline_thickness,
+            n.strikethrough_offset, n.strikethrough_thickness, n.overline_offset)
+            == (m.height, m.ascent, m.descent, m.leading, m.underline_offset, m.underline_thickness,
+                m.strikethrough_offset, m.strikethrough_thickness, m.overline_offset)
+    };
+    let alike = parts.iter().all(|p| {
+        p.font_family == first.font_family
+            && p.face == first.face
+            && p.direction == TextDirection::Ltr
+            && same_metrics(&p.metrics)
+    });
+    let mut glyphs = Vec::with_capacity(parts.iter().map(|p| p.glyphs.len()).sum());
+    // Pen positions summed in the order the whole-run shaper sums them, so they are the same
+    // floats.
+    let mut x = 0.0f32;
+    let mut base = 0u32;
+    for (k, p) in parts.iter().enumerate() {
+        let last = p.glyphs.len().checked_sub(1)?;
+        for (i, g) in p.glyphs.iter().enumerate() {
+            let advance = match boundary.get(k) {
+                Some(&a) if i == last => a,
+                _ => g.advance,
+            };
+            glyphs.push(PositionedGlyph { x, advance, cluster: g.cluster + base, ..g.clone() });
+            x += advance;
+        }
+        base += p.text.chars().count() as u32;
+    }
+    let run = ShapedRun {
+        text: text.to_string(),
+        glyphs,
+        font_family: first.font_family.clone(),
+        font_weight: first.font_weight,
+        font_style: first.font_style,
+        font_stretch: first.font_stretch,
+        font_size: first.font_size,
+        metrics: TextMetrics { width: x, ..m.clone() },
+        direction: TextDirection::Ltr,
+        face: first.face.clone(),
+    };
+    Some((run, alike))
 }
 
 /// Bytes the process's pass memos (the wrap memo here and the line-run memo, PASS-MEMO) may hold
@@ -2156,10 +2424,452 @@ impl TextShaper {
         }
         #[cfg(test)]
         MISSES.with(|c| c.set(c.get() + 1));
-        let run = std::rc::Rc::new(self.shape_uncached(text, font_chain, weight, style, stretch, size)?);
+        let run = match self.shape_by_words(text, font_chain, weight, style, stretch, size, true)? {
+            Some(run) => run,
+            None => self.shape_uncached(text, font_chain, weight, style, stretch, size)?,
+        };
+        let run = std::rc::Rc::new(run);
         let key = shaped_key(text, font_chain, weight, style, stretch, size);
         SHAPED_MEMO.with(|m| m.borrow_mut().insert(key, run.clone()));
         Ok(run)
+    }
+
+    /// WORD-SHAPE-CACHE: `text` shaped word by word, each word (and space) from the per-font word
+    /// memo, composed into the run shaping it whole gives; None when it must be shaped whole: no
+    /// space, a character outside `word_shapeable`, a font `word_safe` turns away, or parts not
+    /// shaped alike. This shaper forms no ligatures (Core Text's line is asked with ligatures
+    /// off) and finds each glyph without context, so the only effect one word has on another is
+    /// pair kerning across the space, which the boundary pairs carry (`compose_words`).
+    #[allow(clippy::too_many_arguments)]
+    fn shape_by_words(
+        &self,
+        text: &str,
+        font_chain: &FontFamilyChain,
+        weight: FontWeight,
+        style: FontStyle,
+        stretch: FontStretch,
+        size: f32,
+        warm: bool,
+    ) -> Result<Option<ShapedRun>, TextError> {
+        #[cfg(test)]
+        if WORD_SHAPING_OFF.with(|off| off.get()) {
+            return Ok(None);
+        }
+        match word_shape_mode() {
+            WordShapeMode::Off => return Ok(None),
+            WordShapeMode::On => {}
+            WordShapeMode::Verify => {
+                // Every run taken from the store is also shaped whole and must be identical.
+                let run = self.shape_by_words_unverified(text, font_chain, weight, style, stretch, size, warm)?;
+                if let Some(run) = &run {
+                    let whole = self.shape_uncached(text, font_chain, weight, style, stretch, size)?;
+                    word_shape_verify(text, run, &whole);
+                }
+                return Ok(run);
+            }
+        }
+        self.shape_by_words_unverified(text, font_chain, weight, style, stretch, size, warm)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn shape_by_words_unverified(
+        &self,
+        text: &str,
+        font_chain: &FontFamilyChain,
+        weight: FontWeight,
+        style: FontStyle,
+        stretch: FontStretch,
+        size: f32,
+        warm: bool,
+    ) -> Result<Option<ShapedRun>, TextError> {
+        // Past WORD_COMPOSE_MAX_UNITS Core Text kerns nothing, so such a run is shaped whole.
+        // (Word-shapeable characters are all in the BMP: one UTF-16 unit each.)
+        let shapeable = text.len() <= 2 * WORD_COMPOSE_MAX_UNITS
+            && text.chars().count() <= WORD_COMPOSE_MAX_UNITS
+            && text.chars().all(|c| c == ' ' || word_shapeable(c));
+        let outcome = if !text.contains(' ') {
+            // One word: from the word memo (shaped alone, which is shaping it whole), where it is
+            // kept past the shaped-text memo's laps.
+            if shapeable
+                && !text.is_empty()
+                && self.word_safe(font_chain, weight, style, stretch, size, text.len(), warm)?
+            {
+                let words = self.font_words(font_chain, weight, style, stretch, size);
+                let run = self.shape_word(&words, text, font_chain, weight, style, stretch, size)?;
+                return Ok(Some(std::sync::Arc::unwrap_or_clone(run)));
+            }
+            0
+        } else if !shapeable {
+            1
+        } else if !self.word_safe(font_chain, weight, style, stretch, size, text.len(), warm)? {
+            2
+        } else {
+            match self.compose_from_words(text, font_chain, weight, style, stretch, size)? {
+                Some((run, true)) => {
+                    WORD_OUTCOMES.with(|o| {
+                        let mut v = o.get();
+                        v[4] += 1;
+                        o.set(v);
+                    });
+                    return Ok(Some(run));
+                }
+                _ => 3,
+            }
+        };
+        // RUST_LOG=rustkit_layout=debug: why runs are shaped whole, at every doubling.
+        WORD_OUTCOMES.with(|o| {
+            let mut v = o.get();
+            v[outcome] += 1;
+            o.set(v);
+            let n: u64 = v.iter().sum();
+            if n.is_power_of_two() {
+                tracing::debug!(
+                    no_space = v[0], other_script = v[1], font = v[2], unlike = v[3], composed = v[4],
+                    "word shaper: runs shaped whole, by reason, and composed"
+                );
+            }
+        });
+        Ok(None)
+    }
+
+    /// `text`'s words and spaces from the word memo, each part's last advance from the memo's
+    /// shape of the character pair across the boundary (`compose_words`).
+    fn compose_from_words(
+        &self,
+        text: &str,
+        font_chain: &FontFamilyChain,
+        weight: FontWeight,
+        style: FontStyle,
+        stretch: FontStretch,
+        size: f32,
+    ) -> Result<Option<(ShapedRun, bool)>, TextError> {
+        let words = self.font_words(font_chain, weight, style, stretch, size);
+        let segs: Vec<&str> = word_segments(text).collect();
+        let mut parts = Vec::with_capacity(segs.len());
+        for seg in &segs {
+            parts.push(self.shape_word(&words, seg, font_chain, weight, style, stretch, size)?);
+        }
+        let mut boundary = Vec::with_capacity(segs.len().saturating_sub(1));
+        let mut pair = String::new();
+        for w in segs.windows(2) {
+            let (Some(a), Some(b)) = (w[0].chars().last(), w[1].chars().next()) else {
+                return Ok(None);
+            };
+            pair.clear();
+            pair.push(a);
+            pair.push(b);
+            let shaped = self.shape_word(&words, &pair, font_chain, weight, style, stretch, size)?;
+            if shaped.glyphs.len() != 2 {
+                return Ok(None);
+            }
+            boundary.push(shaped.glyphs[0].advance);
+        }
+        Ok(compose_words(text, &parts, &boundary))
+    }
+
+    /// The word store of this face: the process's for a system face, this thread's for a web font.
+    fn font_words(
+        &self,
+        font_chain: &FontFamilyChain,
+        weight: FontWeight,
+        style: FontStyle,
+        stretch: FontStretch,
+        size: f32,
+    ) -> FontWordsRef {
+        let key = shaped_key("", font_chain, weight, style, stretch, size);
+        let italic = style == FontStyle::Italic;
+        let fresh = || std::sync::Arc::new(std::sync::Mutex::new(FontWords { words: HashMap::new(), bytes: 0 }));
+        let system = font_chain
+            .all_families()
+            .all(|f| rustkit_text::webfonts::face_id(f, weight.0, italic) == 0);
+        if system {
+            let epoch = rustkit_text::webfonts::epoch();
+            {
+                let r = SYSTEM_WORDS.read().unwrap_or_else(|e| e.into_inner());
+                if r.0 == epoch {
+                    if let Some(f) = r.1.get(&key) {
+                        return f.clone();
+                    }
+                }
+            }
+            let mut w = SYSTEM_WORDS.write().unwrap_or_else(|e| e.into_inner());
+            if w.0 != epoch {
+                *w = (epoch, HashMap::new());
+            }
+            w.1.entry(key).or_insert_with(fresh).clone()
+        } else {
+            let generation = rustkit_text::webfonts::generation();
+            WEB_WORDS.with(|w| {
+                let mut w = w.borrow_mut();
+                if w.0 != generation {
+                    *w = (generation, HashMap::new());
+                }
+                w.1.entry(key).or_insert_with(fresh).clone()
+            })
+        }
+    }
+
+    /// One word (or space, or boundary pair) from `words`, shaped alone on a miss.
+    #[allow(clippy::too_many_arguments)]
+    fn shape_word(
+        &self,
+        words: &FontWordsRef,
+        word: &str,
+        font_chain: &FontFamilyChain,
+        weight: FontWeight,
+        style: FontStyle,
+        stretch: FontStretch,
+        size: f32,
+    ) -> Result<std::sync::Arc<ShapedRun>, TextError> {
+        let cached = words.lock().unwrap_or_else(|e| e.into_inner()).words.get(word).cloned();
+        let (mut hits, mut misses) = WORD_COUNTS.with(|c| c.get());
+        if cached.is_some() {
+            hits += 1;
+        } else {
+            misses += 1;
+        }
+        WORD_COUNTS.with(|c| c.set((hits, misses)));
+        // RUST_LOG=rustkit_layout=debug: the hit rate at every doubling of lookups.
+        if (hits + misses).is_power_of_two() {
+            tracing::debug!(hits, misses, stored_bytes = word_store_bytes(), "word shape memo");
+        }
+        if let Some(run) = cached {
+            return Ok(run);
+        }
+        let run = std::sync::Arc::new(self.shape_uncached(word, font_chain, weight, style, stretch, size)?);
+        let bytes = word_entry_bytes(word, &run);
+        let mut f = words.lock().unwrap_or_else(|e| e.into_inner());
+        use std::sync::atomic::Ordering::Relaxed;
+        if WORD_BYTES.load(Relaxed) + bytes > WORD_SHAPE_MEMO_BYTES {
+            // Past the budget this face starts over (its words come back as they recur).
+            WORD_BYTES.fetch_sub(f.bytes, Relaxed);
+            f.words.clear();
+            f.bytes = 0;
+        }
+        if f.words.insert(word.into(), run.clone()).is_none() {
+            f.bytes += bytes;
+            WORD_BYTES.fetch_add(bytes, Relaxed);
+        }
+        Ok(run)
+    }
+
+    /// Whether this font shapes word by word: `word_probe` (every word-shapeable character between
+    /// spaces) shaped whole and composed from words and boundary pairs agree glyph for glyph, i.e.
+    /// its kerning with a space is a pair's. Probed once per face, after it has shaped
+    /// `WORD_SHAPE_WARMUP_CHARS` characters whole (`warm`; tests probe at once): once for the
+    /// process for a system face, once per web-font generation on its thread for a web font.
+    #[allow(clippy::too_many_arguments)]
+    fn word_safe(
+        &self,
+        font_chain: &FontFamilyChain,
+        weight: FontWeight,
+        style: FontStyle,
+        stretch: FontStretch,
+        size: f32,
+        text_chars: usize,
+        warm: bool,
+    ) -> Result<bool, TextError> {
+        // Whether kerning across a space is a pair's is the face's, not the size's: one probe per
+        // family list and style, at the first size asked. A list that resolves to no web font on
+        // this thread is a system face, the same on every thread: its answer is kept for the
+        // process (until process-wide face state resets).
+        let key = shaped_key("", font_chain, weight, style, stretch, 0.0);
+        let italic = style == FontStyle::Italic;
+        let system = font_chain
+            .all_families()
+            .all(|f| rustkit_text::webfonts::face_id(f, weight.0, italic) == 0);
+        let (generation, epoch) = (rustkit_text::webfonts::generation(), rustkit_text::webfonts::epoch());
+        // The state for this face, updated by `f`, in the process map or this thread's.
+        let with_state = |f: &mut dyn FnMut(&mut WordFace) -> Option<bool>| -> Option<bool> {
+            if system {
+                let mut w = WORD_SAFE_SYSTEM.lock().unwrap_or_else(|e| e.into_inner());
+                if w.0 != epoch {
+                    *w = (epoch, HashMap::new());
+                }
+                f(w.1.entry(key.clone()).or_insert(WordFace::Warming(0)))
+            } else {
+                WORD_SAFE.with(|w| {
+                    let mut w = w.borrow_mut();
+                    if w.0 != generation {
+                        *w = (generation, HashMap::new());
+                    }
+                    f(w.1.entry(key.clone()).or_insert(WordFace::Warming(0)))
+                })
+            }
+        };
+        // A face is shaped whole while it warms up (`WORD_SHAPE_WARMUP_CHARS`), then probed off
+        // this thread, so no layout waits on the probe: a system face once for the process, a web
+        // face on a thread given this thread's web-font set, once per set. Tests (`warm` false)
+        // and WORD_PROBE_INLINE probe here at once.
+        let inline = !warm || WORD_PROBE_INLINE.with(|c| c.get());
+        let mut start: Option<std::sync::Arc<std::sync::atomic::AtomicU8>> = None;
+        let mut await_cell: Option<std::sync::Arc<std::sync::atomic::AtomicU8>> = None;
+        let mut warmed = 0usize;
+        let known = with_state(&mut |state: &mut WordFace| match state {
+            WordFace::Safe => Some(true),
+            WordFace::Unsafe => Some(false),
+            WordFace::Probing(cell) => match cell.load(std::sync::atomic::Ordering::Acquire) {
+                0 if inline => {
+                    // Inline (tests): another thread's probe of this face is running; wait for it.
+                    await_cell = Some(cell.clone());
+                    None
+                }
+                0 => Some(false),
+                answer => {
+                    *state = if answer == 1 { WordFace::Safe } else { WordFace::Unsafe };
+                    Some(answer == 1)
+                }
+            },
+            WordFace::Warming(n) if !inline && *n + text_chars < WORD_SHAPE_WARMUP_CHARS => {
+                *n += text_chars;
+                Some(false)
+            }
+            WordFace::Warming(_) if !inline => {
+                let cell = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0));
+                start = Some(cell.clone());
+                *state = WordFace::Probing(cell);
+                Some(false)
+            }
+            WordFace::Warming(n) => {
+                warmed = *n;
+                None
+            }
+        });
+        if let Some(cell) = await_cell {
+            let started = std::time::Instant::now();
+            let answer = loop {
+                match cell.load(std::sync::atomic::Ordering::Acquire) {
+                    0 if started.elapsed().as_secs() < 10 => std::thread::sleep(std::time::Duration::from_millis(1)),
+                    answer => break answer,
+                }
+            };
+            return Ok(answer == 1);
+        }
+        if let Some(cell) = start {
+            let chain = font_chain.clone();
+            let set = (!system).then(rustkit_text::webfonts::current);
+            let spawned = std::thread::Builder::new().name("word-shape-probe".into()).spawn(move || {
+                if let Some(set) = &set {
+                    rustkit_text::webfonts::install_set(set);
+                }
+                let safe = TextShaper::new()
+                    .probe_face(&chain, weight, style, stretch, size, system, WORD_SHAPE_WARMUP_CHARS)
+                    .unwrap_or(false);
+                cell.store(if safe { 1 } else { 2 }, std::sync::atomic::Ordering::Release);
+            });
+            if spawned.is_err() {
+                // No thread: this face stays whole.
+                with_state(&mut |state: &mut WordFace| {
+                    *state = WordFace::Unsafe;
+                    None
+                });
+            }
+            return Ok(false);
+        }
+        if let Some(safe) = known {
+            return Ok(safe);
+        }
+        let safe = self.probe_face(font_chain, weight, style, stretch, size, system, warmed)?;
+        with_state(&mut |state: &mut WordFace| {
+            *state = if safe { WordFace::Safe } else { WordFace::Unsafe };
+            None
+        });
+        Ok(safe)
+    }
+
+    /// The probe behind `word_safe`: `word_probe` shaped whole and composed from words and boundary
+    /// pairs, compared glyph by glyph.
+    #[allow(clippy::too_many_arguments)]
+    fn probe_face(
+        &self,
+        font_chain: &FontFamilyChain,
+        weight: FontWeight,
+        style: FontStyle,
+        stretch: FontStretch,
+        size: f32,
+        system: bool,
+        warmed: usize,
+    ) -> Result<bool, TextError> {
+        let probe = word_probe();
+        let started = std::time::Instant::now();
+        let whole = self.shape_uncached(probe, font_chain, weight, style, stretch, size)?;
+        // Glyph by glyph (a character this font lacks takes a fallback face in both alike; what
+        // can differ is kerning that is not a pair's).
+        let composed: Vec<(u16, u32, GlyphFace)> =
+            match self.compose_from_words(probe, font_chain, weight, style, stretch, size)? {
+                Some((run, _)) => run
+                    .glyphs
+                    .iter()
+                    .map(|g| (g.glyph_id, g.advance.to_bits(), g.face))
+                    .collect(),
+                None => Vec::new(),
+            };
+        let shaped: Vec<(u16, u32, GlyphFace)> =
+            whole.glyphs.iter().map(|g| (g.glyph_id, g.advance.to_bits(), g.face)).collect();
+        let safe = composed == shaped;
+        // RUST_LOG=rustkit_layout=debug: each probe, its cost, where it ran and what it found.
+        tracing::debug!(
+            family = %font_chain.primary, weight = weight.0, system, warmed,
+            thread = std::thread::current().name().unwrap_or("?"),
+            ms = started.elapsed().as_secs_f64() * 1000.0, safe, "word shaper probe"
+        );
+        Ok(safe)
+    }
+
+    /// Test-only: `text` shaped whole by the platform shaper, no memo (the reference).
+    #[cfg(test)]
+    pub(crate) fn shape_whole_for_test(
+        &self,
+        text: &str,
+        font_chain: &FontFamilyChain,
+        weight: FontWeight,
+        style: FontStyle,
+        stretch: FontStretch,
+        size: f32,
+    ) -> Result<ShapedRun, TextError> {
+        self.shape_uncached(text, font_chain, weight, style, stretch, size)
+    }
+
+    /// Test-only: `text` composed from words, if it is shaped word by word.
+    #[cfg(test)]
+    pub(crate) fn shape_by_words_for_test(
+        &self,
+        text: &str,
+        font_chain: &FontFamilyChain,
+        weight: FontWeight,
+        style: FontStyle,
+        size: f32,
+    ) -> Option<ShapedRun> {
+        self.shape_by_words(text, font_chain, weight, style, FontStretch::Normal, size, false)
+            .ok()
+            .flatten()
+    }
+
+    /// Test-only: `text` composed from words as a layout asks (a system face probed off this
+    /// thread), if it is shaped word by word yet.
+    #[cfg(test)]
+    pub(crate) fn shape_by_words_warm_for_test(
+        &self,
+        text: &str,
+        font_chain: &FontFamilyChain,
+        weight: FontWeight,
+        style: FontStyle,
+        size: f32,
+    ) -> Option<ShapedRun> {
+        self.shape_by_words(text, font_chain, weight, style, FontStretch::Normal, size, true)
+            .ok()
+            .flatten()
+    }
+
+    /// Test-only: whether this font shapes word by word.
+    #[cfg(test)]
+    pub(crate) fn word_safe_for_test(
+        &self,
+        font_chain: &FontFamilyChain,
+        size: f32,
+    ) -> bool {
+        self.word_safe(font_chain, FontWeight(400), FontStyle::Normal, FontStretch::Normal, size, 0, false)
+            .unwrap_or(false)
     }
 
     /// Shape text using Core Text on macOS (uncached; see `shape`).
@@ -2175,6 +2885,8 @@ impl TextShaper {
     ) -> Result<ShapedRun, TextError> {
         #[cfg(test)]
         font_resolve_tests::SHAPES.with(|n| n.set(n.get() + 1));
+        #[cfg(test)]
+        PLATFORM_CHARS.with(|c| c.set(c.get() + text.chars().count()));
 
         if text.is_empty() {
             return Ok(ShapedRun {
@@ -5736,6 +6448,9 @@ mod font_resolve_tests {
 
     #[test]
     fn a_new_web_font_set_invalidates_shaped_runs() {
+        // The shaped-text memo's rule. A word of a system face is the word store's, which another
+        // family's set does not change (word_shape_cache_tests covers its rule).
+        WORD_SHAPING_OFF.with(|off| off.set(true));
         let chain = FontFamilyChain::new("Helvetica");
         let shape = || {
             TextShaper::new()
@@ -5808,6 +6523,9 @@ mod font_resolve_tests {
 
     #[test]
     fn a_new_web_font_set_invalidates_the_cache() {
+        // The shaped-text memo's rule. A word of a system face is the word store's, which another
+        // family's set does not change (word_shape_cache_tests covers its rule).
+        WORD_SHAPING_OFF.with(|off| off.set(true));
         let chain = FontFamilyChain::new("Helvetica");
         let shape = || {
             TextShaper::new()
