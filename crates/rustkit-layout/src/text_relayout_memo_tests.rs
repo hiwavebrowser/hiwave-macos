@@ -484,7 +484,16 @@ fn each_key_field_changed_alone_misses_and_answers_as_uncached() {
         assert!(same, "line run: {field} answers as uncached");
     }
 
-    // The web-font generation: the same input under a new face set misses in both.
+    // The web-font generation: the same input under a new face set misses in both. The line-run
+    // round cleared the wrap memo too, so `base` is wrapped again first and seen to hit: the miss
+    // below is then the generation's, not an empty memo's (#1639 R1 note).
+    let _ = base.wrap();
+    let (h0, _) = crate::text::wrap_memo_counts();
+    let _ = base.wrap();
+    assert!(
+        crate::text::wrap_memo_counts().0 > h0,
+        "wrap: base is held before the install"
+    );
     let generation = rustkit_text::webfonts::generation();
     rustkit_text::webfonts::install("each-key-field-generation", &[]);
     assert_ne!(

@@ -260,6 +260,13 @@ pub fn generation() -> u64 {
     EPOCH.load(Ordering::Acquire) + LOCAL_GENERATION.with(std::cell::Cell::get)
 }
 
+/// The process-wide part of [`generation`]: changes only when process-wide face state is reset,
+/// not when a thread installs its own set. Anything cached across threads for system families
+/// keys on this.
+pub fn epoch() -> u64 {
+    EPOCH.load(Ordering::Acquire)
+}
+
 /// Invalidate every thread's family-name resolutions.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn bump_generation() {
