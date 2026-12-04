@@ -379,3 +379,58 @@ fn a_stylesheet_link_in_the_markup_fires_load() {
     );
     assert_eq!(pump_until_events(&rt, &mut engine, view, 1), "markup:load");
 }
+
+// ---- Pins for the once-per-URL bookkeeping (#1661 R1 nits). These pass on
+// the fix as Prometheus probed them against Chrome 148; they hold it there.
+
+/// Each link fires once for its URL; another link landing later does not
+/// make the first fire again.
+#[test]
+fn a_stylesheet_link_fires_once_for_its_url() {
+    let (mut engine, view, _server, rt) = served_page(BARE);
+    engine.execute_script(view, &format!("window.__ev = []; {}", noted("one", "/s.css"))).expect("insert");
+    assert_eq!(pump_until_events(&rt, &mut engine, view, 1), "one:load");
+    engine.execute_script(view, &noted("two", "/u.css")).expect("second insert");
+    assert_eq!(pump_until_events(&rt, &mut engine, view, 2), "one:load two:load");
+    pump_for(&rt, &mut engine, view, 300);
+    assert_eq!(read(&mut engine, view, "__ev.slice().sort().join(' ')"), "one:load two:load", "no repeat");
+}
+
+/// A new `href` is a new fetch of the link's resource: it fires again.
+#[test]
+fn a_stylesheet_links_href_change_fires_again() {
+    let (mut engine, view, _server, rt) = served_page(BARE);
+    engine.execute_script(view, &format!("window.__ev = []; {}", noted("l", "/s.css"))).expect("insert");
+    assert_eq!(pump_until_events(&rt, &mut engine, view, 1), "l:load");
+    engine.execute_script(view, "l.setAttribute('href', '/missing.css');").expect("re-point");
+    assert_eq!(pump_until_events(&rt, &mut engine, view, 2), "l:error l:load");
+}
+
+/// A link removed before its sheet lands hears nothing.
+#[test]
+fn a_stylesheet_link_removed_before_its_sheet_lands_fires_nothing() {
+    let (mut engine, view, _server, rt) = served_page(BARE);
+    engine
+        .execute_script(view, &format!("window.__ev = []; {} l.remove();", noted("gone", "/helds.css")))
+        .expect("insert and remove");
+    pump_for(&rt, &mut engine, view, 700);
+    assert_eq!(read(&mut engine, view, "__ev.join(' ')"), "");
+}
+
+/// A `disabled` link is not fetched and hears nothing.
+#[test]
+fn a_disabled_stylesheet_link_fires_nothing() {
+    let (mut engine, view, server, rt) = served_page(BARE);
+    engine
+        .execute_script(
+            view,
+            &format!("window.__ev = []; {}", noted("off", "/u.css")).replace(
+                "document.head.appendChild(l);",
+                "l.setAttribute('disabled', ''); document.head.appendChild(l);",
+            ),
+        )
+        .expect("insert");
+    pump_for(&rt, &mut engine, view, 400);
+    assert_eq!(read(&mut engine, view, "__ev.join(' ')"), "");
+    assert_eq!(server.served("/u.css").len(), 0, "not fetched");
+}
