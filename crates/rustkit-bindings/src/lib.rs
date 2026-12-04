@@ -82,6 +82,8 @@ mod inline_style_cost_tests;
 #[cfg(test)]
 mod dom_accessor_cost_tests;
 #[cfg(test)]
+mod dom_create_cost_tests;
+#[cfg(test)]
 mod class_list_cost_tests;
 #[cfg(test)]
 mod attr_write_cost_tests;
