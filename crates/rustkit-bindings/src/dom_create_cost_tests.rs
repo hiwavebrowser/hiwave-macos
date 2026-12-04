@@ -60,3 +60,26 @@ fn a_node_creating_call_stays_cheap() {
     assert_eq!(seen, CALLS.len(), "child output: {text}{}", String::from_utf8_lossy(&out.stderr));
     assert!(over.is_empty(), "{over:?}");
 }
+
+/// A tag name is page text: a name `Object.prototype` has (`constructor`, `toString`, `__proto__`) is an
+/// unknown element, as in Chrome, not a lookup that answers with an inherited member. Cheap insurance for the
+/// interface table the creation path reads (found by the automated security review of this PR; the lookup
+/// was the same before it).
+#[test]
+fn an_object_prototype_name_makes_an_unknown_element() {
+    let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+    b.set_document(Rc::new(Document::parse_html("<html><body></body></html>").unwrap())).unwrap();
+    let got = match b
+        .evaluate(
+            "['constructor', 'toString', '__proto__', 'hasOwnProperty', 'valueOf'].map(function (n) { \
+               var el = document.createElement(n); \
+               return Object.getPrototypeOf(el) === HTMLElement.prototype && el.localName === n.toLowerCase(); \
+             }).join()",
+        )
+        .unwrap()
+    {
+        JsValue::String(s) => s,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(got, "true,true,true,true,true");
+}
