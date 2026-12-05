@@ -4,7 +4,9 @@ Each has a per-member override in the batch config (`allow_draft = true`, `allow
 
 An R1 verdict is an APPROVED review (CLEAR) or CHANGES_REQUESTED review (HOLD), or a review or PR comment whose
 first line reads like "**Prometheus R1: CLEAR WITH NITS** @ `abc1234`", "**Atlas delta R1: CLEAR**",
-"### R1 Review: CLEAR", "**R1: HOLD** ..." or "R1: BLOCK". Any verdict word other than CLEAR fails.
+"### R1 Review: CLEAR", "**R1: HOLD** ..." or "R1: BLOCK"; a review (not a comment) may also open with the
+verdict alone at a sha, "CLEAR WITH NITS @ bb9c5e16c" or "delta CLEAR @ ddeee938e". Any verdict word other
+than CLEAR fails.
 A review's head is its commit. A comment's head is the sha after `@` (or `headRefOid:`), else the first hex
 token with a letter in it (so a review id like 6129054890 is not taken for a sha); a comment naming none does
 not count. The latest verdict on the head or an accepted older head decides.
@@ -16,6 +18,9 @@ import re
 import subprocess
 
 VERDICT = re.compile(r"^(?:[A-Za-z]+\s+)?(?:delta\s+)?R1\b[^\n]{0,40}?\b(CLEAR|HOLD|BLOCK|BLOCKED|FAIL|REJECT|CHANGES)\b", re.I)
+# A REVIEW (not a PR comment) may open with the verdict alone, at a sha: "CLEAR WITH NITS @ bb9c5e16c",
+# "delta CLEAR @ ddeee938e" (Prometheus's GitHub reviews). Without the "@ <sha>" it is not a verdict.
+BARE_VERDICT = re.compile(r"^(?:delta\s+)?(CLEAR|HOLD|BLOCK|BLOCKED|FAIL|REJECT)\b[^\n@]{0,20}@\s*`?[0-9a-f]{7,40}\b", re.I)
 AT_SHA = re.compile(r"(?:@|headRefOid:)\s*`?([0-9a-f]{7,40})\b")
 ANY_SHA = re.compile(r"\b(?=[0-9a-f]*[a-f])([0-9a-f]{7,40})\b")
 
@@ -39,7 +44,8 @@ def verdicts(pr: dict) -> list[tuple[str, str, str | None]]:
         if state in ("APPROVED", "CHANGES_REQUESTED"):
             out.append((r.get("submittedAt") or "", "CLEAR" if state == "APPROVED" else "HOLD", sha))
             continue
-        m = VERDICT.match(first_line(r.get("body")))
+        line = first_line(r.get("body"))
+        m = VERDICT.match(line) or BARE_VERDICT.match(line)
         if m:
             out.append((r.get("submittedAt") or "", m.group(1).upper(), sha))
     for c in pr.get("comments") or []:

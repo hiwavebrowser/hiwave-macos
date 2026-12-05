@@ -64,6 +64,23 @@ class Config(unittest.TestCase):
         self.assertIn("realwindow", [n for n, _, _ in stages.stages(cfg(member_tier="full"))])
         self.assertEqual(cfg('tier = "full"').tier, "full")
 
+    def test_a_member_resolve_reaches_the_member_and_does_not_set_allow_draft(self):
+        # Batch 173 (2026-12-04): Member was built with `resolve` as a positional argument after allow_draft and
+        # allow_no_r1 were added before it, so the resolve dict landed in allow_draft and resolve stayed empty: the
+        # dry run stopped on a conflict the config resolves, and a member with a resolve passed preflight as a draft.
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "res").mkdir()
+            (d / "res" / "lib.rs").write_text("x\n", encoding="utf-8")
+            text = ('number = 9\nbase = "%s"\nbase_tree = "%s"\nworktree = "/nonexistent/wt"\n'
+                    '[[member]]\npr = 1\nhead = "%s"\n'
+                    '  [member.resolve]\n  "crates/x/src/lib.rs" = "res/lib.rs"\n') % (SHA_A, SHA_B, SHA_A)
+            (d / "b.toml").write_text(text, encoding="utf-8")
+            m = config.load(d / "b.toml").members[0]
+            self.assertEqual(m.resolve, {"crates/x/src/lib.rs": d / "res" / "lib.rs"})
+            self.assertIs(m.allow_draft, False)
+            self.assertIs(m.allow_no_r1, False)
+
     def test_a_short_sha_a_repeated_pr_and_an_unknown_tier_are_refused(self):
         with self.assertRaises(config.ConfigError):
             config.parse('number = 1\nbase = "abc"\nbase_tree = "%s"\nworktree = "x"\n[[member]]\npr = 1\nhead = "%s"\n' % (SHA_B, SHA_A))

@@ -82,6 +82,12 @@ mod inline_style_cost_tests;
 #[cfg(test)]
 mod dom_accessor_cost_tests;
 #[cfg(test)]
+mod proto_name_tables_tests;
+#[cfg(test)]
+mod structured_clone_key_tests;
+#[cfg(test)]
+mod dom_create_cost_tests;
+#[cfg(test)]
 mod dom_insert_cost_tests;
 #[cfg(test)]
 mod class_list_cost_tests;
@@ -545,7 +551,7 @@ delete globalThis.__rustkit_app_read;
 /// `host_object_tests` checks the list against the scripts.
 pub(crate) const HOST_SLOTS: &[&str] = &[
     "FocusEvent", "adoptTo", "advanceTimers", "advanceTimersFramed", "animatedStyle", "animationNow", "animationRound", "becomeFrame", "builtins",
-    "canvasCall", "canvasSlot", "compose",
+    "canvasCall", "canvasSlot", "compose", "cookieAccess",
     "decodeWait", "dispatchTo", "domDirty", "domHooks", "domReset", "dragStore", "dropEventProto", "dropTimers", "editKey",
     "finishComposing", "fire", "fireAnimation", "fireDrag", "fireError", "fireInput", "fireKey", "fireMouse", "fireOn",
     "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "followLink", "fragmentNavigation", "framePending", "frameRounds", "hasCtor", "historyReset",
@@ -554,7 +560,7 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaEvent", "net", "newTextEvent", "nextTimer",
     "now", "observersTick", "pendingFrameRound", "perfNow", "pickOption", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
-    "setSheetDisabled", "sheetGeneration", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timelineNow", "treeTurn", "trust", "turnFrameAt", "userEdit",
+    "setDocState", "setSheetDisabled", "sheetGeneration", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timelineNow", "treeTurn", "trust", "turnFrameAt", "userEdit",
     "userScrolled", "userScrolledElement", "viewFocused", "wakeSoon", "wheelBlocks",
     // Installed only in an app page loaded for its reads (`new_internal_page`).
     "appRead",
@@ -2762,16 +2768,14 @@ impl DomBindings {
                 JsValue::Null
             }),
         )?;
-        runtime.evaluate_script(
+        runtime.evaluate_with_host(
             r#"(function (g) {
                 var get = g.__rustkit_cookie_get, set = g.__rustkit_cookie_set;
                 delete g.__rustkit_cookie_get;
                 delete g.__rustkit_cookie_set;
-                Object.defineProperty(g.document, 'cookie', {
-                    get: function () { return get(); },
-                    set: function (v) { set(String(v)); },
-                    configurable: true, enumerable: true
-                });
+                // The accessor is Document.prototype's (dom.rs); it reads
+                // and writes this jar for the page's own document.
+                __rk.cookieAccess(function () { return get(); }, function (v) { set(String(v)); });
             })(globalThis);"#,
         )?;
         Ok(())
@@ -2938,22 +2942,36 @@ impl DomBindings {
                     replaceState: function(state, title, url) {}
                 },
                 localStorage: {
-                    _data: {},
-                    getItem: function(key) { return this._data[key] || null; },
-                    setItem: function(key, value) { this._data[key] = String(value); },
-                    removeItem: function(key) { delete this._data[key]; },
-                    clear: function() { this._data = {}; },
-                    get length() { return Object.keys(this._data).length; },
-                    key: function(n) { return Object.keys(this._data)[n] || null; }
+                    // A Map, not an object: a key is page text (`constructor`, `__proto__`), and a stored
+                    // empty string is a value.
+                    _data: new Map(),
+                    getItem: function(key) { key = String(key); return this._data.has(key) ? this._data.get(key) : null; },
+                    setItem: function(key, value) { this._data.set(String(key), String(value)); },
+                    removeItem: function(key) { this._data.delete(String(key)); },
+                    clear: function() { this._data.clear(); },
+                    get length() { return this._data.size; },
+                    key: function(n) {
+                        n = n >>> 0;
+                        var i = 0;
+                        for (var k of this._data.keys()) { if (i++ === n) return k; }
+                        return null;
+                    }
                 },
                 sessionStorage: {
-                    _data: {},
-                    getItem: function(key) { return this._data[key] || null; },
-                    setItem: function(key, value) { this._data[key] = String(value); },
-                    removeItem: function(key) { delete this._data[key]; },
-                    clear: function() { this._data = {}; },
-                    get length() { return Object.keys(this._data).length; },
-                    key: function(n) { return Object.keys(this._data)[n] || null; }
+                    // A Map, not an object: a key is page text (`constructor`, `__proto__`), and a stored
+                    // empty string is a value.
+                    _data: new Map(),
+                    getItem: function(key) { key = String(key); return this._data.has(key) ? this._data.get(key) : null; },
+                    setItem: function(key, value) { this._data.set(String(key), String(value)); },
+                    removeItem: function(key) { this._data.delete(String(key)); },
+                    clear: function() { this._data.clear(); },
+                    get length() { return this._data.size; },
+                    key: function(n) {
+                        n = n >>> 0;
+                        var i = 0;
+                        for (var k of this._data.keys()) { if (i++ === n) return k; }
+                        return null;
+                    }
                 },
                 addEventListener: function(type, callback, options) {},
                 removeEventListener: function(type, callback, options) {},
@@ -3551,7 +3569,7 @@ impl DomBindings {
         // Sync to JS
         // (`document.title` reads the new document's <title> itself.)
         let mut runtime = self.runtime.borrow_mut();
-        runtime.evaluate_script("document.readyState = 'complete';")?;
+        runtime.evaluate_with_host("__rk.setDocState(document, 'readyState', 'complete');")?;
 
         // Rebind the DOM wrappers. Wrappers handed out for a previous
         // document stop resolving (their generation no longer matches).
@@ -3595,7 +3613,7 @@ impl DomBindings {
             window.location.search = {:?};
             if (__rk.locationHashSync) __rk.locationHashSync({:?});
             window.location.origin = {:?};
-            document.URL = {:?};
+            __rk.setDocState(document, 'URL', {:?});
             if (__rk.historyReset) __rk.historyReset();
             "#,
             location.href,
@@ -3646,6 +3664,15 @@ impl DomBindings {
     /// script source). See [`JsRuntime::evaluate_host_turn`].
     pub fn host_turn(&self, body: &str, strings: &[&str]) -> Result<JsValue, BindingError> {
         self.runtime.borrow_mut().evaluate_host_turn(body, strings).map_err(Into::into)
+    }
+
+    /// Run one of the engine's own scripts with the host object (`__rk`) in
+    /// scope, NOT as a turn of page script: no recursion reset, no
+    /// interrupt consumed, no rejection report. For a write the engine makes
+    /// after a Stop (the stopped document's `readyState`), where a turn
+    /// would take the Stop's interrupt as its own (#1679 R1).
+    pub fn host_script(&self, body: &str) -> Result<JsValue, BindingError> {
+        self.runtime.borrow_mut().evaluate_with_host(body).map_err(Into::into)
     }
 
     /// Evaluate a script in the bound context.
@@ -4247,7 +4274,7 @@ impl DomBindings {
     /// nothing and fires nothing.
     pub fn set_ready_state(&self, state: &str) -> Result<(), BindingError> {
         self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "if (document.readyState !== {0:?}) {{ document.readyState = {0:?}; __rk.fire('document', 'readystatechange'); }}",
+            "if (document.readyState !== {0:?}) {{ __rk.setDocState(document, 'readyState', {0:?}); __rk.fire('document', 'readystatechange'); }}",
             state
         ), &[])?;
         Ok(())

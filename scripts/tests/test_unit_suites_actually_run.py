@@ -22,10 +22,10 @@ it:
    exists to end — a did-not-run wearing a green check.
 3. A red suite is reported RED.
 4. It runs on macos-15, and F1's whole-workspace compile falsifier survives.
-   Since 2026-12-02 `runs-on` may be the batch-PR routing expression instead
+   Since 2026-12-02 `runs-on` may be the PR routing expression instead
    of the bare label: its fallback must still be macos-15, and its other
    branch (a self-hosted macOS arm64 runner, so still CoreText) must be behind
-   the four conditions batch_runner_routing.py names. Nothing else passes.
+   the conditions batch_runner_routing.py names. Nothing else passes.
 
 Property 4 is static (there is nothing to execute); 1-3 are behavioural.
 
