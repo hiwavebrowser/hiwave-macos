@@ -598,6 +598,11 @@ impl Drop for WindowHold {
     }
 }
 
+/// IDLE-TURNS: the content thread's loop says why it woke for the live turn it is about to run
+/// (`timer`, `due`, `idle_cap`, `cap`, `notified`, `after_cmd`, `start`). The hold summary line
+/// counts them as `by_reason=`.
+pub(crate) fn note_wake(_reason: &'static str) {}
+
 /// A navigation of `view` to `host` on this thread (LAT1b): logs the
 /// visit before it, and the entries from here on are the new visit's.
 /// `host` is the URL's hostname, `None` for an HTML load.
@@ -1207,6 +1212,35 @@ mod tests {
         assert!(line.contains(" by_entry=key:1:2.0,scroll:1:1.0 "), "{line}");
         // Entries before any navigation are no site's.
         assert!(line.starts_with("Content thread holds view=- host=- n=2 "), "{line}");
+    }
+
+    /// IDLE-TURNS: the summary line says why the content thread's loop woke for its live turns,
+    /// so an idle page that keeps turning shows whether a timer, the loop's 50 ms cap or a wake
+    /// is the reason (Pete's Aftermath log 12-05: about 100 turns a second on idle pages).
+    #[test]
+    fn the_hold_summary_counts_live_turns_by_wake_reason() {
+        on_page_thread(|| {
+            end_visits();
+            let _ = take_last_summary();
+            begin_visit(3, Some("a.example"));
+            for reason in ["idle_cap", "timer", "idle_cap", "idle_cap", "notified"] {
+                note_wake(reason);
+                let _h = hold("live_turn");
+            }
+            begin_visit(3, Some("b.example"));
+            let line = take_last_summary().expect("a navigation ends the visit");
+            assert!(
+                line.ends_with(" by_reason=idle_cap:3,notified:1,timer:1 at=navigation"),
+                "{line}"
+            );
+            // Reasons belong to the visit they were counted in.
+            {
+                let _h = hold("move");
+            }
+            begin_visit(3, None);
+            let line = take_last_summary().expect("a line");
+            assert!(!line.contains("by_reason="), "no live turn, no field: {line}");
+        });
     }
 
     /// Runs `f` on a thread named as the content thread is (`page`).
