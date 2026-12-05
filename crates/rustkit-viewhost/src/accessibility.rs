@@ -69,20 +69,25 @@ pub fn accessibility_enabled(view: ViewId) -> bool {
 }
 
 /// A client asked `view` something (the platform glue calls this on every
-/// question a view or one of its elements answers, enabled or not). A
-/// client asking any view is listening to the app, so every enabled view
-/// keeps its tree current, not only the one asked: the keyboard can move
-/// to a view the client has not asked yet (Cmd+L from the page to the
-/// chrome), and that view's first answer must come from a tree, not from
-/// its empty self.
+/// question a view or one of its elements answers, enabled or not). The
+/// view starts its tree if it serves one, and so does every enabled view
+/// shown in the same window ([`set_accessibility_window`]): the keyboard
+/// can move to one the client has not asked yet (Cmd+L from the page to
+/// the chrome), and that view's first answer must come from a tree, not
+/// from its empty self. Views in other windows, or hidden, start only
+/// when asked themselves.
 pub fn note_accessibility_query(view: ViewId) {
     note_accessibility_query_at(view, Instant::now());
 }
 
-pub fn note_accessibility_query_at(_view: ViewId, at: Instant) {
+pub fn note_accessibility_query_at(view: ViewId, at: Instant) {
     with(|map| {
-        for entry in map.values_mut().filter(|e| e.enabled) {
-            entry.asked = Some(at);
+        let window = map.get(&view.raw()).and_then(|e| e.window);
+        for (raw, entry) in map.iter_mut() {
+            let mate = window.is_some() && entry.window == window;
+            if entry.enabled && (*raw == view.raw() || mate) {
+                entry.asked = Some(at);
+            }
         }
     });
 }
@@ -175,8 +180,8 @@ mod tests {
     /// client's first question went to the page's view, which serves no
     /// tree. Cmd+L moved the keyboard to the chrome, whose first question
     /// then started its tree and was answered by the empty view (AXGroup),
-    /// not the address field. A client asking any view of the app is
-    /// listening to the app: every view that serves a tree starts it.
+    /// not the address field. A question to the page starts the trees of
+    /// the views shown in its window.
     #[test]
     fn a_question_to_a_view_without_a_tree_starts_the_enabled_views_trees() {
         let _turn = turn();
@@ -220,9 +225,18 @@ mod tests {
         let t0 = Instant::now();
         let t1 = t0 + Duration::from_secs(1);
         note_accessibility_query_at(page, t0);
-        assert!(accessibility_wanted_at(chrome, t1), "window 1's chrome starts");
-        assert!(!accessibility_wanted_at(panel, t1), "window 2's panel does not");
-        assert!(!accessibility_wanted_at(hidden, t1), "a hidden view does not");
+        assert!(
+            accessibility_wanted_at(chrome, t1),
+            "window 1's chrome starts"
+        );
+        assert!(
+            !accessibility_wanted_at(panel, t1),
+            "window 2's panel does not"
+        );
+        assert!(
+            !accessibility_wanted_at(hidden, t1),
+            "a hidden view does not"
+        );
 
         // Asked itself, a view starts, whatever its window.
         note_accessibility_query_at(hidden, t0);

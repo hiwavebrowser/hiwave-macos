@@ -476,8 +476,10 @@ fn element_class() -> &'static Class {
 /// remembered so its elements can find it.
 fn enabled_view(this: &Object) -> Option<u64> {
     let view = crate::macos::view_id_of_object(this);
-    // Any view's question counts, a page's too: it starts the enabled
-    // views' trees before the keyboard reaches one of them.
+    // Any view's question counts, a page's too: it starts the trees of the
+    // enabled views shown in its window before the keyboard reaches one of
+    // them (the chrome, from the page). Other windows' views are left be.
+    note_window_views(this, view);
     crate::accessibility::note_accessibility_query(view);
     if !crate::accessibility_enabled(view) {
         return None;
@@ -487,6 +489,39 @@ fn enabled_view(this: &Object) -> Option<u64> {
             .insert(view.raw(), this as *const Object as usize)
     });
     Some(view.raw())
+}
+
+/// Record the window of every RustKit content view in `this`'s window
+/// (`None` for a hidden one), so a question to `this` reaches exactly the
+/// views shown beside it. A view in no window is in none.
+fn note_window_views(this: &Object, view: ViewId) {
+    unsafe {
+        let window: id = msg_send![this, window];
+        if window == nil {
+            crate::set_accessibility_window(view, None);
+            return;
+        }
+        let Some(class) = Class::get("RustKitContentView") else {
+            return;
+        };
+        let mut stack: Vec<id> = vec![msg_send![window, contentView]];
+        while let Some(v) = stack.pop() {
+            if v == nil {
+                continue;
+            }
+            let ours: BOOL = msg_send![v, isKindOfClass: class];
+            if ours == YES {
+                let hidden: BOOL = msg_send![v, isHiddenOrHasHiddenAncestor];
+                let key = (hidden == NO).then_some(window as usize as u64);
+                crate::set_accessibility_window(crate::macos::view_id_of_object(&*v), key);
+            }
+            let subviews: id = msg_send![v, subviews];
+            let count: usize = msg_send![subviews, count];
+            for i in 0..count {
+                stack.push(msg_send![subviews, objectAtIndex: i]);
+            }
+        }
+    }
 }
 
 /// Add the accessibility answers to `RustKitContentView`'s class: an
@@ -545,6 +580,8 @@ pub(crate) fn add_view_methods(decl: &mut ClassDecl) {
     extern "C" fn dealloc(this: &mut Object, _sel: Sel) {
         let view = crate::macos::view_id_of_object(this).raw();
         forget_view(view);
+        // A page's view has an entry once its window was recorded.
+        crate::retire_accessibility(ViewId::from_raw(view));
         unsafe {
             let _: () = msg_send![super(this, superclass()), dealloc];
         }
