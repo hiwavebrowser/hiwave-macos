@@ -620,6 +620,8 @@ mod whl3_wheel_sequence_tests;
 mod grid_item_final_width_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
 mod icon_box_shrink_tests;
+#[cfg(all(test, feature = "headless"))]
+mod idle_turns_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
 mod stretched_row_height_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]

@@ -350,6 +350,9 @@ thread_local! {
     /// Every outermost content-thread entry since the last hold summary
     /// line: its name and milliseconds (LAT1).
     static HOLD_SUMMARY: RefCell<Vec<(&'static str, f64)>> = const { RefCell::new(Vec::new()) };
+    /// Why the content thread's loop woke for each live turn since the last summary line
+    /// (IDLE-TURNS), counted by reason.
+    static WAKE_REASONS: RefCell<Vec<(&'static str, u32)>> = const { RefCell::new(Vec::new()) };
     /// The visit those entries belong to: its view id and hostname (LAT1b).
     static VISIT: RefCell<Option<(u64, String)>> = const { RefCell::new(None) };
     /// Whether this is the content thread, read once per thread.
@@ -601,7 +604,31 @@ impl Drop for WindowHold {
 /// IDLE-TURNS: the content thread's loop says why it woke for the live turn it is about to run
 /// (`timer`, `due`, `idle_cap`, `cap`, `notified`, `after_cmd`, `start`). The hold summary line
 /// counts them as `by_reason=`.
-pub(crate) fn note_wake(_reason: &'static str) {}
+pub(crate) fn note_wake(reason: &'static str) {
+    if !ON_CONTENT.with(|on| *on) {
+        return;
+    }
+    WAKE_REASONS.with(|reasons| {
+        let mut reasons = reasons.borrow_mut();
+        match reasons.iter_mut().find(|(name, _)| *name == reason) {
+            Some((_, n)) => *n += 1,
+            None => reasons.push((reason, 1)),
+        }
+    });
+}
+
+/// The `by_reason=` field for `reasons` (most first, ties by name), or `None` when there are none.
+pub(crate) fn wake_reasons_field(reasons: &[(&'static str, u32)]) -> Option<String> {
+    if reasons.is_empty() {
+        return None;
+    }
+    let mut sorted = reasons.to_vec();
+    sorted.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    Some(format!(
+        "by_reason={}",
+        sorted.iter().map(|(name, n)| format!("{name}:{n}")).collect::<Vec<_>>().join(",")
+    ))
+}
 
 /// A navigation of `view` to `host` on this thread (LAT1b): logs the
 /// visit before it, and the entries from here on are the new visit's.
@@ -630,6 +657,15 @@ pub(crate) fn flush_hold_summary(at: &str) {
         });
         summary.clear();
         line
+    });
+    let reasons = WAKE_REASONS.with(|r| std::mem::take(&mut *r.borrow_mut()));
+    let line = line.map(|line| match wake_reasons_field(&reasons) {
+        // Before ` at=`, which stays last.
+        Some(field) => match line.rfind(" at=") {
+            Some(at) => format!("{} {field}{}", &line[..at], &line[at..]),
+            None => format!("{line} {field}"),
+        },
+        None => line,
     });
     if let Some(line) = line {
         #[cfg(test)]
