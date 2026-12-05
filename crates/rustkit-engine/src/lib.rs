@@ -55629,6 +55629,22 @@ mod css_url_base_tests {
         );
     }
 
+    // WEB-1000 12-04 (discord): `url("..._Background%20(3)%20(1).png")` closed at its first `)`, was rewritten
+    // as an unquoted URL, and left stray quotes that swallowed the rules after it in a 2.6 MB sheet.
+    #[test]
+    fn a_quoted_url_with_parentheses_is_one_argument() {
+        assert_eq!(
+            abs(r#"a{background:url("img/bg%20(3)%20(1).png");color:red} b{c:d}"#),
+            r#"a{background:url("https://cdn.example/assets/img/bg%20(3)%20(1).png");color:red} b{c:d}"#
+        );
+        assert_eq!(
+            abs("a{background:url( 'x(1).png' )} b{c:d}"),
+            r#"a{background:url('https://cdn.example/assets/x(1).png')} b{c:d}"#
+        );
+        // An unquoted URL still ends at the first `)`.
+        assert_eq!(abs("a{background:url(x.png) no-repeat}"), r#"a{background:url("https://cdn.example/assets/x.png") no-repeat}"#);
+    }
+
     #[test]
     fn absolute_data_fragment_comments_and_strings_are_left_alone() {
         for css in [
