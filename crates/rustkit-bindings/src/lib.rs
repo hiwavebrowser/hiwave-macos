@@ -552,7 +552,7 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "finishComposing", "fire", "fireAnimation", "fireDrag", "fireError", "fireInput", "fireKey", "fireMouse", "fireOn",
     "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "followLink", "fragmentNavigation", "framePending", "frameRounds", "hasCtor", "historyReset",
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
-    "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "locationHashSync",
+    "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
     "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaEvent", "net", "newTextEvent", "nextTimer",
     "now", "observersTick", "pendingFrameRound", "perfNow", "pickOption", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",

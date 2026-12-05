@@ -700,6 +700,13 @@ pub struct Document {
     /// the generation is the same. Keyed by the text instead, a sheet came
     /// back disabled when its text did (A -> B -> A; #964 R1 HOLD).
     disabled_style_sheets: RefCell<HashMap<NodeId, u64>>,
+    /// The sheet each `<link rel=stylesheet>` has loaded, for the CSSOM
+    /// (`cssRules`): a number that changes when the sheet does, and its
+    /// text, `None` when script may not read it (another origin's sheet).
+    /// The engine publishes them ([`Document::set_link_sheets`]); a link
+    /// with no loaded sheet has no entry.
+    link_sheets: RefCell<HashMap<NodeId, (u64, Option<std::sync::Arc<str>>)>>,
+    link_sheet_serial: Cell<u64>,
     /// `CSS.registerProperty()` registrations, each as `@property` rule
     /// text, in call order (TRANS-F). The cascade reads them after the
     /// document's sheets; a name is registered once.
@@ -1001,6 +1008,8 @@ impl Document {
             custom_element_definitions_settled: Cell::new(false),
             settled_custom_elements: RefCell::new(std::collections::HashSet::new()),
             disabled_style_sheets: RefCell::new(HashMap::new()),
+            link_sheets: RefCell::new(HashMap::new()),
+            link_sheet_serial: Cell::new(0),
             registered_properties: RefCell::new(Vec::new()),
         }
     }
@@ -1017,6 +1026,40 @@ impl Document {
         } else {
             map.remove(&element.id);
         }
+    }
+
+    /// Publish the loaded sheet of each `<link rel=stylesheet>`: the
+    /// link, and the sheet's text when script may read its rules (`None`
+    /// for another origin's sheet, whose `cssRules` throws). Replaces what
+    /// was published: a link left out has no loaded sheet. A link whose
+    /// sheet is the same text object keeps its number, so the CSSOM does
+    /// not reparse it.
+    pub fn set_link_sheets(&self, sheets: Vec<(NodeId, Option<std::sync::Arc<str>>)>) {
+        let mut map = self.link_sheets.borrow_mut();
+        let mut next = HashMap::with_capacity(sheets.len());
+        for (owner, text) in sheets {
+            let kept = map.get(&owner).filter(|(_, was)| match (was, &text) {
+                (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            });
+            let serial = match kept {
+                Some((serial, _)) => *serial,
+                None => {
+                    self.link_sheet_serial.set(self.link_sheet_serial.get() + 1);
+                    self.link_sheet_serial.get()
+                }
+            };
+            next.insert(owner, (serial, text));
+        }
+        *map = next;
+    }
+
+    /// `<link>` element `element`'s loaded sheet as published by
+    /// [`Document::set_link_sheets`]: its number (never 0) and its text,
+    /// `None` when script may not read it. `None` when it has none.
+    pub fn link_sheet(&self, element: &Node) -> Option<(u64, Option<std::sync::Arc<str>>)> {
+        self.link_sheets.borrow().get(&element.id).cloned()
     }
 
     /// Record a `CSS.registerProperty()` registration of `name` as `rule`

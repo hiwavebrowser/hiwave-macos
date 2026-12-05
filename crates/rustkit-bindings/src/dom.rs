@@ -2246,6 +2246,14 @@ fn node_info(
         // web_cssom.js: the lifetime of a <style>'s sheet (new children or
         // a move make a new one); a sheet's `disabled` belongs to one.
         "sheetGen" => JsValue::Number(node.sheet_generation() as f64),
+        // web_cssom.js: a `<link>`'s loaded sheet (LINK-STYLESHEET-CSSRULES):
+        // its number, 0 for none, then its text, null when the sheet is
+        // another origin's.
+        "linkSheet" => JsValue::Number(page.and_then(|d| d.link_sheet(node)).map_or(0.0, |(serial, _)| serial as f64)),
+        "linkSheetText" => match page.and_then(|d| d.link_sheet(node)) {
+            Some((_, Some(text))) => JsValue::String(text.to_string()),
+            _ => JsValue::Null,
+        },
         "first" => node_id(node.first_child()),
         "last" => node_id(node.last_child()),
         "next" => node_id(node.next_sibling()),
@@ -8389,6 +8397,14 @@ const WRAPPERS_JS: &str = r#"
         var s = node != null ? node[SLOT] : undefined;
         if (!s || s.gen !== gen) return -1;
         return N.info(s.gen, s.id, 'sheetGen');
+    };
+    // web_cssom.js: a <link rel=stylesheet>'s loaded sheet. Without `text`:
+    // a number that changes when the sheet does, 0 while it has none. With
+    // `text`: the sheet's text, or null when it is another origin's.
+    __rk.linkSheet = function (node, text) {
+        var s = node != null ? node[SLOT] : undefined;
+        if (!s || s.gen !== gen) return text ? null : 0;
+        return N.info(s.gen, s.id, text ? 'linkSheetText' : 'linkSheet');
     };
 
     // For dom/editing.js, which deletes it.

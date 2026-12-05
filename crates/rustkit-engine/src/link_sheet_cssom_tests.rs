@@ -156,3 +156,21 @@ fn a_cross_origin_link_sheets_rules_throw_a_security_error() {
         "threw SecurityError"
     );
 }
+
+/// A link a script inserts: its sheet lands on a live turn, and its
+/// `onload` sees the rules (the live path publishes as the load does).
+#[test]
+fn an_inserted_link_sheet_has_its_rules_in_its_onload() {
+    let (mut engine, view, _server, rt) =
+        served("<!doctype html><html><head></head><body></body></html>", "127.0.0.1");
+    engine
+        .execute_script(
+            view,
+            &format!(
+                "var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'probe.css'; \
+                 l.onload = function () {{ window.__seen = {RULES}; }}; document.head.appendChild(l);"
+            ),
+        )
+        .expect("insert");
+    assert_eq!(pump_until_seen(&rt, &mut engine, view), "1 .sentinel");
+}

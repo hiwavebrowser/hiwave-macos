@@ -16,8 +16,12 @@
 // `@media`. A later `replaceSync`, `insertRule`, `deleteRule`, declaration
 // edit, `disabled` or `media.mediaText` change republishes every root that
 // adopted the sheet, and so does a change to the observable
-// `adoptedStyleSheets` list itself (`push`, `splice`, `length = 0`). A `<link>`'s sheet has no rules (the bindings never see its
-// text);
+// `adoptedStyleSheets` list itself (`push`, `splice`, `length = 0`). A
+// `<link>`'s sheet is parsed from the text of the sheet it loaded, which
+// the engine publishes once the sheet has arrived (`__rk.linkSheet`); until
+// then it has no rules, and another origin's sheet throws a SecurityError
+// on `cssRules` (no CORS request is made for it). A rule edit on a link's
+// sheet stays in the sheet object (it does not reach the cascade);
 // at-rules (@media, @font-face, ...) are CSSRule objects with their text only,
 // no nested cssRules; CSS.supports checks property names against the list the
 // engine applies and validates values only for display and position.
@@ -275,6 +279,17 @@
         return s;
     }
     function isStyle(o) { return o && o._owner && o._owner.localName === 'style'; }
+    function isLink(o) { return o && o._owner && o._owner.localName === 'link'; }
+    // Another origin's link sheet: its rules are not script's to read
+    // (CSSOM §6.1 origin-clean flag; Chrome's messages).
+    function readable(sheet, what) {
+        if (sheet._crossOrigin) {
+            throw domError(what === 'cssRules' || what === 'rules'
+                ? "Failed to read the '" + what + "' property from 'CSSStyleSheet': Cannot access rules"
+                : "Failed to execute '" + what + "' on 'CSSStyleSheet': Cannot access StyleSheet to " + what, 'SecurityError');
+        }
+        return sheet;
+    }
     // A <style>'s wrapper the element no longer owns (its children changed,
     // or it or an ancestor was inserted or removed since: a new generation).
     // Chromium makes a new CSSStyleSheet then; the old object keeps its
@@ -292,6 +307,17 @@
         if (isStyle(sheet) && !sheet._detached) {
             var text = sheet._owner.textContent || '';
             if (text !== sheet._text) { sheet._text = text; sheet._rules = parseSheet(text, sheet, false); }
+        } else if (isLink(sheet) && typeof __rk.linkSheet === 'function') {
+            // A <link>'s rules follow the sheet it loaded: reparse when the
+            // engine published another (a new href, a late arrival).
+            var serial = __rk.linkSheet(sheet._owner, false);
+            if (serial !== sheet._serial) {
+                var loaded = serial ? __rk.linkSheet(sheet._owner, true) : null;
+                sheet._serial = serial;
+                sheet._crossOrigin = !!serial && loaded === null;
+                sheet._text = loaded;
+                sheet._rules = loaded ? parseSheet(loaded, sheet, false) : [];
+            }
         }
         fill(sheet._list, sheet._rules);
         return sheet;
@@ -332,7 +358,7 @@
     }
     var sheetMethods = {
         insertRule: function (rule, index) {
-            sync(this);
+            readable(sync(this), 'insertRule');
             index = index === undefined ? 0 : index >>> 0;
             checkIndex(this, index, this._rules.length);
             var raws = splitRules(String(rule)), r = raws.length === 1 ? parseRule(raws[0], this) : null;
@@ -350,7 +376,7 @@
             return index;
         },
         deleteRule: function (index) {
-            sync(this);
+            readable(sync(this), 'deleteRule');
             index = index >>> 0;
             checkIndex(this, index, this._rules.length - 1);
             this._rules.splice(index, 1)[0]._sheet = null;
@@ -368,8 +394,8 @@
         }
     };
     Object.keys(sheetMethods).forEach(function (k) { CSSStyleSheet.prototype[k] = sheetMethods[k]; });
-    getter(CSSStyleSheet.prototype, 'cssRules', function () { return sync(this)._list; });
-    getter(CSSStyleSheet.prototype, 'rules', function () { return sync(this)._list; });
+    getter(CSSStyleSheet.prototype, 'cssRules', function () { return readable(sync(this), 'cssRules')._list; });
+    getter(CSSStyleSheet.prototype, 'rules', function () { return readable(sync(this), 'rules')._list; });
     getter(CSSStyleSheet.prototype, 'ownerRule', function () { return null; });
     getter(StyleSheet.prototype, 'type', function () { return 'text/css'; });
     getter(StyleSheet.prototype, 'ownerNode', function () { return this._detached ? null : (this._owner || null); });
