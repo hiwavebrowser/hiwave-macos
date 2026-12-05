@@ -1639,6 +1639,14 @@ impl RustKitView {
         self.accessibility.borrow().clone()
     }
 
+    /// The tree to answer a client's question from now, waiting at most
+    /// `wait`: the newest one the page sent.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn accessibility_tree_now(&self, wait: Duration) -> Option<Arc<rustkit_viewhost::AxSnapshot>> {
+        let _ = wait;
+        self.accessibility.borrow().clone()
+    }
+
     /// Do what an assistive client asked of a node (CH3.A8): through the
     /// page's own activation and focus paths, so its listeners run.
     pub fn accessibility_action(&self, action: rustkit_viewhost::AxAction) {

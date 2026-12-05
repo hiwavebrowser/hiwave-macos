@@ -60,7 +60,8 @@ pub use input_queue::{
 };
 pub use accessibility::{
     accessibility_enabled, accessibility_tree, accessibility_wanted, enable_accessibility, push_accessibility_action,
-    retire_accessibility, set_accessibility_tree, set_accessibility_window,
+    accessibility_tree_now, retire_accessibility, set_accessibility_source, set_accessibility_tree,
+    set_accessibility_window, AccessibilitySource, ANSWER_WAIT,
 };
 /// The snapshot types the view answers from (CH3.A8), for the app.
 pub use rustkit_a11y::{AxAction, AxChecked, AxNode, AxRect, AxSnapshot, Role as AxRole};

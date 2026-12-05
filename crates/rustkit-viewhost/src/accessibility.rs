@@ -133,9 +133,38 @@ pub fn push_accessibility_action(view: ViewId, action: AxAction) {
     crate::input_queue::push_input(view, crate::InputKind::Accessibility(action));
 }
 
+/// How long a question waits for the page to build its tree now
+/// ([`accessibility_tree_now`]) before it answers from the tree it has.
+pub const ANSWER_WAIT: Duration = Duration::from_millis(250);
+
+/// Builds `view`'s tree now, waiting at most the given time: the app's
+/// handle on the page (main thread only).
+pub type AccessibilitySource = Box<dyn Fn(Duration) -> Option<Arc<AxSnapshot>>>;
+
+thread_local! {
+    static SOURCES: std::cell::RefCell<HashMap<u64, AccessibilitySource>> =
+        std::cell::RefCell::new(HashMap::new());
+}
+
+/// Let the platform glue ask `view`'s page for its tree while it answers
+/// a client (`None` removes it). Called on the main thread, where the
+/// glue answers.
+pub fn set_accessibility_source(view: ViewId, source: Option<AccessibilitySource>) {
+    SOURCES.with(|s| match source {
+        Some(source) => s.borrow_mut().insert(view.raw(), source),
+        None => s.borrow_mut().remove(&view.raw()),
+    });
+}
+
+/// The tree to answer a client's question from now: the one `view` holds.
+pub fn accessibility_tree_now(view: ViewId) -> Option<Arc<AxSnapshot>> {
+    accessibility_tree(view)
+}
+
 /// Forget `view` (it was destroyed).
 pub fn retire_accessibility(view: ViewId) {
     with(|map| map.remove(&view.raw()));
+    let _ = SOURCES.try_with(|s| s.borrow_mut().remove(&view.raw()));
 }
 
 #[cfg(test)]
@@ -245,6 +274,37 @@ mod tests {
         for view in [page, chrome, hidden, panel] {
             retire_accessibility(view);
         }
+    }
+
+    /// Real-window a8 on 0e039c5ab: after Cmd+L the chrome's first
+    /// question was still answered by its empty view (AXGroup). Whoever
+    /// asked before, a view whose page can build a tree answers from one
+    /// built now, not from what it held (nothing, or a tree from before
+    /// the focus moved).
+    #[test]
+    fn a_question_is_answered_from_a_tree_the_page_builds_now() {
+        let view = ViewId::new();
+        enable_accessibility(view);
+        let mut field = AxNode::new(4, Role::TextBox);
+        field.focused = true;
+        let mut root = AxNode::new(1, Role::Document);
+        root.children = vec![4];
+        let built = Arc::new(AxSnapshot::new(vec![root, field]));
+        let given = built.clone();
+        set_accessibility_source(view, Some(Box::new(move |_| Some(given.clone()))));
+        assert!(accessibility_tree(view).is_none(), "nothing held yet");
+        let tree = accessibility_tree_now(view).expect("a tree built now");
+        assert_eq!(tree.focused, Some(4));
+        assert_eq!(
+            accessibility_tree(view).as_deref(),
+            Some(&*built),
+            "and kept for the questions after it"
+        );
+
+        // A source that cannot answer in time leaves the held tree.
+        set_accessibility_source(view, Some(Box::new(|_| None)));
+        assert_eq!(accessibility_tree_now(view).as_deref(), Some(&*built));
+        retire_accessibility(view);
     }
 
     #[test]

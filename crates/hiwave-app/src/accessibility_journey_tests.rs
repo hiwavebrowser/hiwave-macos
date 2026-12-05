@@ -35,6 +35,17 @@ fn settings_page() -> RustKitView {
     )
 }
 
+/// The chrome as the app loads it, with no client listening yet.
+fn chrome_unasked() -> RustKitView {
+    let view = RustKitView::headless_content(Bounds::new(0, 0, 1200, 800));
+    crate::load_app_document(&view, &crate::chrome_html_with_bridge()).expect("load");
+    let deadline = Instant::now() + WAIT;
+    while view.step_load() {
+        assert!(Instant::now() < deadline, "the page did not load");
+    }
+    view
+}
+
 /// The chrome with its sidebar open (the app opens it at startup when
 /// `sidebar_default_open` is on, the default).
 fn chrome() -> RustKitView {
@@ -215,6 +226,23 @@ fn after_cmd_l_the_focused_node_is_the_address_bars_text_field() {
         (field, Role::TextBox),
         "{focused:#?}"
     );
+}
+
+/// Real-window a8 on 0e039c5ab: after Cmd+L, the chrome's first
+/// question came before any tree of its own and was answered by the empty
+/// view. The question builds the tree there and then: the address bar's
+/// text field, focused.
+#[test]
+fn a_first_question_after_cmd_l_is_answered_from_a_tree_built_then() {
+    let view = chrome_unasked();
+    view.read_for_test(crate::FOCUS_ADDRESS_BAR_JS);
+    view.process_events();
+    let tree = view
+        .accessibility_tree_now(Duration::from_secs(5))
+        .expect("a tree built for the question");
+    let focused = tree.focused.and_then(|id| tree.get(id)).expect("a focused node");
+    assert_eq!(focused.role, Role::TextBox, "{focused:#?}");
+    assert!(focused.focusable && !focused.rect.is_empty(), "{focused:#?}");
 }
 
 #[test]
