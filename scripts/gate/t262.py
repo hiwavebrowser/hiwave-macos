@@ -75,6 +75,10 @@ def cmp(base_json, head_json, base_bin, head_bin):
         print("  GAIN %s [%s]" % k)
     print("newly failing (first run): %d" % len(lost))
     stand = 0
+    # A failure the head's expectations.txt lists is declared, not new: a member that deliberately follows
+    # V8/Chrome over a test262 assertion adds the FAIL line in the same PR (e.g. #1681, RegExp compile on a
+    # subclass instance). Read the head tree's list here; the stale/unlisted checks below use the same list.
+    exp = t.read_list(REPO / "trench" / "test262" / "expectations.txt")
     for f in sorted({k[0] for k in lost}):
         hr = [t.run_chunk(pathlib.Path(head_bin), [f], 10000, t.DEFAULT_MEM_MB) for _ in range(2)]
         br = [t.run_chunk(pathlib.Path(base_bin), [f], 10000, t.DEFAULT_MEM_MB) for _ in range(2)]
@@ -82,9 +86,11 @@ def cmp(base_json, head_json, base_bin, head_bin):
             h = [r.get(k, ("ABSENT", ""))[0] for r in hr]
             s = [r.get(k, ("ABSENT", ""))[0] for r in br]
             real = all(x != "PASS" for x in h) and all(x == "PASS" for x in s)
-            stand += real
-            print("  %s %s [%s]: reruns head %s base %s" % ("NEW FAILURE" if real else "not reproduced", f, k[1], h, s))
-    exp = t.read_list(REPO / "trench" / "test262" / "expectations.txt")
+            declared = real and k in exp
+            stand += real and not declared
+            print("  %s %s [%s]: reruns head %s base %s" % (
+                "DECLARED (listed in head expectations)" if declared else "NEW FAILURE" if real else "not reproduced",
+                f, k[1], h, s))
     notp = {k for k, v in b.items() if v[0] != "PASS"}
     reg = sorted(k for k in notp if k not in exp)
     stale = sorted(k for k in exp if b.get(k, ("PASS",))[0] == "PASS")
