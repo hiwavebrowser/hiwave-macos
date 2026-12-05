@@ -8219,6 +8219,109 @@ const WRAPPERS_JS: &str = r#"
     // The global `document` becomes the Document wrapper.
     var doc = g.document;
     Object.setPrototypeOf(doc, Document.prototype);
+    // DOCUMENT-ACCESSORS-ON-PROTOTYPE: readyState, cookie, referrer, URL,
+    // domain and lastModified are accessors on Document.prototype, as in
+    // Chrome for Testing 148 (enumerable, configurable; cookie and domain
+    // with setters; a getter called on a non-document throws TypeError), not
+    // own data properties of `document`. A page that wraps one does
+    // Object.getOwnPropertyDescriptor(Document.prototype, name).get.call(document)
+    // (Transcend's airgap.js on vimeo): that descriptor was undefined.
+    // Each document's values live here; the engine writes them through
+    // __rk.setDocState, since a page's assignment to a getter-only docAccessor
+    // does nothing (TypeError in strict code), as in Chrome.
+    var docStateMap = new WeakMap();
+    function docPad2(n) { return (n < 10 ? '0' : '') + n; }
+    function docLastModifiedNow() {
+        var t = new Date();
+        return docPad2(t.getMonth() + 1) + '/' + docPad2(t.getDate()) + '/' + t.getFullYear() + ' ' +
+            docPad2(t.getHours()) + ':' + docPad2(t.getMinutes()) + ':' + docPad2(t.getSeconds());
+    }
+    // A document no engine code set up (DOMParser's, createHTMLDocument's)
+    // reads Chrome's defaults: complete, the creator's URL, no referrer.
+    function docStateOf(d) {
+        // A real document is a host node (slotOf throws 'Illegal
+        // invocation' for an object that only inherits the prototype).
+        if (!(d instanceof Document)) throw new TypeError('Illegal invocation');
+        slotOf(d);
+        var st = docStateMap.get(d);
+        if (!st) {
+            st = { readyState: 'complete', URL: docStateMap.get(doc) ? docStateMap.get(doc).URL : 'about:blank',
+                   referrer: '', lastModified: docLastModifiedNow() };
+            docStateMap.set(d, st);
+        }
+        return st;
+    }
+    docStateMap.set(doc, {
+        readyState: Object.prototype.hasOwnProperty.call(doc, 'readyState') ? String(doc.readyState) : 'loading',
+        URL: Object.prototype.hasOwnProperty.call(doc, 'URL') ? String(doc.URL) : 'about:blank',
+        referrer: Object.prototype.hasOwnProperty.call(doc, 'referrer') ? String(doc.referrer) : '',
+        lastModified: docLastModifiedNow()
+    });
+    ['readyState', 'cookie', 'referrer', 'URL', 'domain', 'lastModified'].forEach(function (k) { delete doc[k]; });
+    // The window's effective domain (HTML "document.domain"): the host of
+    // the page's URL until script sets a parent domain. Every document of
+    // this window reads it, as Chrome's DOMParser and createHTMLDocument
+    // documents do.
+    var docEffectiveDomain = null;
+    function docHostOf(url) {
+        var m = /^[a-z][a-z0-9+.-]*:\/\/(?:[^@\/?#]*@)?(\[[^\]]*\]|[^:\/?#]*)/i.exec(url);
+        return m ? m[1].toLowerCase() : '';
+    }
+    var docCookieAccess = null;
+    function docAccessor(name, get, set) {
+        // No `set` key at all for a getter-only member: Boa refuses an
+        // explicit `set: undefined`.
+        var desc = { get: get, enumerable: true, configurable: true };
+        if (set) desc.set = set;
+        Object.defineProperty(Document.prototype, name, desc);
+    }
+    docAccessor('readyState', function () { return docStateOf(this).readyState; });
+    docAccessor('URL', function () { return docStateOf(this).URL; });
+    docAccessor('referrer', function () { return docStateOf(this).referrer; });
+    docAccessor('lastModified', function () { return docStateOf(this).lastModified; });
+    docAccessor('domain', function () {
+        docStateOf(this);
+        return docEffectiveDomain !== null ? docEffectiveDomain : docHostOf(docStateOf(doc).URL);
+    }, function (v) {
+        docStateOf(this);
+        // HTML "document.domain" setter: a document with no browsing context
+        // (DOMParser's, createHTMLDocument's) refuses it, as Chrome 148 does.
+        if (this !== doc) {
+            throw new DOMException("Failed to set the 'domain' property on 'Document': " +
+                "the document has no browsing context.", 'SecurityError');
+        }
+        var now = docEffectiveDomain !== null ? docEffectiveDomain : docHostOf(docStateOf(doc).URL);
+        v = String(v).toLowerCase();
+        // A single label is a public suffix ('test', 'com'); Chrome refuses it.
+        // Multi-label public suffixes (co.uk) need the public suffix list,
+        // which the engine does not carry yet.
+        if (v.indexOf('.') < 0) {
+            throw new DOMException("Failed to set the 'domain' property on 'Document': '" + v +
+                "' is a top-level domain.", 'SecurityError');
+        }
+        // The current host or a parent of it; anything else is refused.
+        if (v === '' || !(v === now || (now.length > v.length && now.slice(-(v.length + 1)) === '.' + v))) {
+            throw new DOMException("Failed to set the 'domain' property on 'Document': '" + v +
+                "' is not a suffix of '" + now + "'.", 'SecurityError');
+        }
+        docEffectiveDomain = v;
+    });
+    // The page's own document reads and writes the cookie jar the engine
+    // hands over (__rk.cookieAccess); any other document has no cookies.
+    docAccessor('cookie', function () {
+        docStateOf(this);
+        return this === doc && docCookieAccess ? docCookieAccess.get() : '';
+    }, function (v) {
+        docStateOf(this);
+        if (this === doc && docCookieAccess) docCookieAccess.set(String(v));
+    });
+    __rk.cookieAccess = function (get, set) { docCookieAccess = { get: get, set: set }; };
+    // The engine's writes: `document.readyState = ...` and friends from Rust.
+    __rk.setDocState = function (d, name, value) {
+        var st = docStateOf(d);
+        st[name] = String(value);
+        if (name === 'URL') docEffectiveDomain = d === doc ? null : docEffectiveDomain;
+    };
     // The stub's own factories would shadow the Rust-backed ones.
     delete doc.createElement;
     delete doc.createTextNode;

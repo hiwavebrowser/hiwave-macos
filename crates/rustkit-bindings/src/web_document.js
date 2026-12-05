@@ -302,7 +302,11 @@
             html += '<title>' + String(title).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</title>';
         }
         html += '</head><body></body></html>';
-        return new g.DOMParser().parseFromString(html, 'text/html');
+        var d = new g.DOMParser().parseFromString(html, 'text/html');
+        // Chrome for Testing 148: a created document reads loading and about:blank.
+        __rk.setDocState(d, 'readyState', 'loading');
+        __rk.setDocState(d, 'URL', 'about:blank');
+        return d;
     });
     defDI('createDocument', function createDocument(ns, qname, doctype) {
         var html = '<!DOCTYPE html><html><head></head><body></body></html>';
@@ -333,9 +337,9 @@
         var d = inert.get(frame);
         if (!d) {
             d = new g.DOMParser().parseFromString(BLANK, 'text/html');
-            setLive(d, 'URL', 'about:blank');
+            __rk.setDocState(d, 'URL', 'about:blank');
             setLive(d, 'documentURI', 'about:blank');
-            setLive(d, 'readyState', 'complete');
+            __rk.setDocState(d, 'readyState', 'complete');
             inert.set(frame, d);
             inertState.set(d, { buffer: '', open: false });
             __rk.inertDocumentMethods(d);
@@ -361,7 +365,7 @@
         var s = inertDoc(this);
         emptyDoc(this);
         s.buffer = ''; s.open = true;
-        this.readyState = 'loading';
+        __rk.setDocState(this, 'readyState', 'loading');
         return this;
     }
     function writeInert() {
@@ -377,7 +381,7 @@
     function closeInert() {
         var s = inertDoc(this);
         s.open = false;
-        this.readyState = 'complete';
+        __rk.setDocState(this, 'readyState', 'complete');
     }
     // ---- A frame's own document: open / write / close that run the written
     // scripts (JETSTREAM-IFRAME-SYNC phase 3). Installed when this realm
@@ -498,7 +502,7 @@
         method(d, 'open', function open() {
             while (d.firstChild) d.removeChild(d.firstChild);
             st.buffer = ''; st.open = true; st.inBody = false;
-            d.readyState = 'loading';
+            __rk.setDocState(d, 'readyState', 'loading');
             return d;
         });
         method(d, 'write', function write() {
@@ -514,7 +518,7 @@
             if (!st.open) return;
             pump(d, st, true);
             st.open = false;
-            d.readyState = 'complete';
+            __rk.setDocState(d, 'readyState', 'complete');
         });
     };
     __rk.inertDocumentMethods = function (d) {
