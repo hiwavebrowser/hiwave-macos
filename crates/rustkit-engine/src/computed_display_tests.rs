@@ -249,6 +249,44 @@ fn an_element_appended_to_head_reads_its_own_computed_style() {
     assert_eq!(head, "none", "<head> itself stays display: none");
 }
 
+/// yahoo.com's ad-block check (benji, inline in the document): a script-made `<ins>` with an
+/// inline `display: inline-block` goes into `<head>`, takes ad class names one by one, and reads
+/// `display`/`visibility` back; `none` or `hidden` means "an ad blocker hid it". Reading `none`
+/// here made yahoo load its ad-recovery script (ADSHIELD-RETRY-LOOP). Chrome for Testing
+/// 148.0.7778.216: `block` (absolute positioning blockifies inline-block), `visible`, `absolute`.
+/// Chrome also reads `width: 300px` (the computed value of a boxless element); RustKit reads
+/// `0px`, a separate gap (row HIDDEN-BOXLESS-WIDTH) the check does not read.
+#[test]
+fn a_script_made_ins_in_head_reads_its_inline_display_for_every_class() {
+    let (mut e, id) = loaded();
+    eval(
+        &mut e,
+        id,
+        "(() => { const e = document.createElement('ins'); e.id = 'adunit'; \
+         e.style = 'display:inline-block; width:300px !important; height:250px !important; \
+         position: absolute; top: -10000px; left: -10000px; visibility: visible'; \
+         document.head.appendChild(e); return 1; })()",
+    );
+    let mut wrong = Vec::new();
+    for class in ["", "ad", "adsbygoogle", "banner_ad"] {
+        let got = eval(
+            &mut e,
+            id,
+            &format!(
+                "(() => {{ const e = document.getElementById('adunit'); e.className = '{class}'; \
+                 const s = getComputedStyle(e); \
+                 return [s.display, s.visibility, s.position].join(' '); }})()"
+            ),
+        );
+        if got != "block visible absolute" {
+            wrong.push(format!(
+                "class {class:?}: chrome \"block visible absolute\", engine {got:?}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// LIMITS_LEDGER (#501): `z-index: 0` read `auto`.
 #[test]
 fn z_index_zero_reads_zero_and_auto_reads_auto() {
