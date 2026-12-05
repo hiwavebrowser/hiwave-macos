@@ -77,7 +77,15 @@ def warn_check(ctx, tag: str, logs: list[str], baseline: str, want: int) -> bool
     if r.returncode:
         for l in r.stdout.splitlines()[1:20]:
             ctx.note("  " + l[:200])
-    return r.returncode == 0 and n == want
+    return warn_count_ok(r.returncode, n, want)
+
+
+def warn_count_ok(rc: int, n: int, want: int) -> bool:
+    """Gate 0 passes when warnings.py check finds no new key (rc 0) and the key count is at most `want`.
+    The count may fall (a member fixes a warning; batch 179's #1678 removed an unused import, 42 -> 41)
+    but never rise: a new key already fails the check, so `<=` cannot let one through. One batch-level
+    `gate0_warnings` covers the base and every member, so `==` failed a batch whose member removed a warning."""
+    return rc == 0 and n <= want
 
 
 def gate0(ctx, tag: str) -> bool:
