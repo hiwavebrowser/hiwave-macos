@@ -892,6 +892,13 @@ impl ResourceLoader {
                     };
                     match next {
                         Some(next_url) => {
+                            // Each hop keeps the origin restriction (the WPT harness): before hops were
+                            // followed here, the address policy refused a foreign one (R1 on #1683).
+                            if let Some(interceptor) = &self.interceptor {
+                                if !interceptor.read().await.permits_origin(&next_url) {
+                                    return Err(NetError::Blocked(None));
+                                }
+                            }
                             chain.push((current.url.clone(), response.status));
                             // As the HTTP client does: a followed hop is a GET with fresh headers.
                             current = Request::get(next_url);
