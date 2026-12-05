@@ -2846,14 +2846,15 @@ pub(crate) fn install(
                 (Some("computed"), _) => Some("computed_style"),
                 (Some("scroll"), _) => Some("element_scroll"),
                 (Some("scrollChain"), _) => Some("scroll_chain"),
-                (Some("innerText"), _) => Some("inner_text"),
                 _ => None,
             };
             // REBUILD-AUDIT-READS: reads of computed style alone style the DOM without laying it
-            // out: `cstyle` (a property outside `getComputedStyle`'s layout-dependent set). An
+            // out: `cstyle` (a property outside `getComputedStyle`'s layout-dependent set) and
+            // `innerText` (it reads `display`, `visibility` and `white-space`, never a box). An
             // element in no document is in no build: nothing to bring up to date.
             let style_read = match field {
                 Some("cstyle") => Some("computed_style"),
+                Some("innerText") => Some("inner_text"),
                 _ => None,
             };
             if let Some(read) = style_read {
@@ -2982,7 +2983,7 @@ pub(crate) fn install(
                 },
                 (Some(node), Some("innerText")) if node.is_element() => {
                     let style = |n: &rustkit_dom::Node| {
-                        host.computed_of(n.id.raw()).and_then(|l| inner_text::Computed::from_lines(&l))
+                        host.style_of(fresh, n.id.raw()).and_then(|l| inner_text::Computed::from_lines(&l))
                     };
                     JsValue::String(inner_text::inner_text(&node, &style))
                 }
