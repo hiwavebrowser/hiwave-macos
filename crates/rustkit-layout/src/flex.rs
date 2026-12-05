@@ -3778,6 +3778,23 @@ fn get_intrinsic_main_size(layout_box: &crate::LayoutBox, main_axis: Axis, defin
                 // skips childless items, so the guess would stand: a UA `<hr>`
                 // in an auto-height column came out 19 tall instead of 2.
                 Axis::Vertical if layout_box.children.is_empty() => 0.0,
+                // Nor has an item whose only children are out of flow
+                // (css-flexbox-1 §4.1: they do not take part in its
+                // layout). The guess would stand: step 11 lays a nested
+                // flex item out at it as a used height, and 11d then reads
+                // the guess back as content (PERPLEXITY-CENTERING: a
+                // column item holding only an abspos hero was 18 tall,
+                // Chrome 148: 0).
+                Axis::Vertical
+                    if layout_box.children.iter().all(|c| {
+                        matches!(
+                            c.style.position,
+                            rustkit_css::Position::Absolute | rustkit_css::Position::Fixed
+                        )
+                    }) =>
+                {
+                    0.0
+                }
                 Axis::Vertical => crate::resolve_line_height(style, font_size),
             }
         }
