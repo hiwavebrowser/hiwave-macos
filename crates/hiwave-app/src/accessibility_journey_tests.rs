@@ -251,6 +251,45 @@ fn a_first_question_after_cmd_l_is_answered_from_a_tree_built_then() {
     );
 }
 
+/// R1 (ff74142c1): the window asks the page only when its tree is not of
+/// the page's current generation. With nothing changed the generation
+/// holds and the page answers from the tree it built; the Cmd+L focus
+/// moves it, and the tree built then carries it.
+#[test]
+fn the_pages_generation_holds_while_nothing_changes_and_moves_with_the_focus() {
+    let view = chrome_unasked();
+    let first = view
+        .accessibility_tree_now(Duration::from_secs(5))
+        .expect("a tree");
+    let generation = view.accessibility_generation().unwrap();
+    assert_eq!(first.generation, generation);
+    let again = view
+        .accessibility_tree_now(Duration::from_secs(5))
+        .expect("a tree");
+    assert_eq!(view.accessibility_generation(), Some(generation));
+    assert!(
+        Arc::ptr_eq(&first, &again),
+        "nothing changed: the same tree"
+    );
+
+    view.read_for_test(crate::FOCUS_ADDRESS_BAR_JS);
+    let deadline = Instant::now() + WAIT;
+    while view.accessibility_generation() == Some(generation) {
+        assert!(
+            Instant::now() < deadline,
+            "the focus did not move the generation"
+        );
+        view.process_events();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let moved = view
+        .accessibility_tree_now(Duration::from_secs(5))
+        .expect("a tree");
+    assert!(moved.generation > generation);
+    let focused = moved.focused.and_then(|id| moved.get(id)).expect("focused");
+    assert_eq!(focused.role, Role::TextBox);
+}
+
 #[test]
 fn tab_and_shift_tab_reach_settings_and_enter_and_space_open_it() {
     let view = chrome();

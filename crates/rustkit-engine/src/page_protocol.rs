@@ -477,6 +477,14 @@ pub(crate) struct EndpointSide {
     last_accessibility: Option<crate::AccessibilityKey>,
     /// The last tree built, sent or asked for, and what it was built from.
     accessibility_built: Option<(crate::AccessibilityKey, Arc<rustkit_a11y::AxSnapshot>)>,
+    /// The page's accessibility generation, shared with the window: it
+    /// moves when the key it was last compared at changes (checked where
+    /// a tree would be sent, once a client listens or asked). Trees carry
+    /// it ([`rustkit_a11y::AxSnapshot::generation`]); the window answers
+    /// from a held tree of the current one without asking the page.
+    accessibility_generation: Arc<AtomicU64>,
+    accessibility_tracked: Option<(crate::AccessibilityKey, u64)>,
+    accessibility_asked: bool,
 }
 
 /// Pair a handle with the endpoint that applies its commands.
@@ -508,6 +516,9 @@ pub(crate) fn adopt(
             accessibility: false,
             last_accessibility: None,
             accessibility_built: None,
+            accessibility_generation: Arc::new(AtomicU64::new(1)),
+            accessibility_tracked: None,
+            accessibility_asked: false,
         },
     }
 }
@@ -1295,36 +1306,66 @@ impl EndpointSide {
     /// what it is built from changed since the last one sent. With nobody
     /// listening this is one flag test; with no change, one key compare.
     fn report_accessibility(&mut self, engine: &mut Engine) {
-        if !self.accessibility {
+        if !self.accessibility && !self.accessibility_asked {
             return;
         }
-        let Some(key) = engine.accessibility_key(self.view) else {
+        let Some((key, _)) = self.track_accessibility(engine) else {
             return;
         };
-        if self.last_accessibility == Some(key) {
+        if !self.accessibility || self.last_accessibility == Some(key) {
             return;
         }
-        let Some(tree) = engine.accessibility_snapshot(self.view) else {
+        let Some(tree) = self.accessibility_tree(engine, key) else {
             return;
         };
         self.last_accessibility = Some(key);
-        let tree = Arc::new(tree);
-        self.accessibility_built = Some((key, tree.clone()));
         self.emit(PageEvent::Accessibility(tree));
     }
 
-    /// The tree as it is now: the last one built when nothing it is built
-    /// from changed since, else a new one.
-    fn accessibility_now(&mut self, engine: &mut Engine) -> Option<Arc<rustkit_a11y::AxSnapshot>> {
+    /// The key the view's tree is built from now and the generation it
+    /// belongs to: the generation moves when the key differs from the one
+    /// last compared.
+    fn track_accessibility(&mut self, engine: &Engine) -> Option<(crate::AccessibilityKey, u64)> {
         let key = engine.accessibility_key(self.view)?;
+        match self.accessibility_tracked {
+            Some((tracked, generation)) if tracked == key => Some((key, generation)),
+            _ => {
+                let generation = self.accessibility_generation.fetch_add(1, Ordering::AcqRel) + 1;
+                self.accessibility_tracked = Some((key, generation));
+                Some((key, generation))
+            }
+        }
+    }
+
+    /// The tree for `key`: the last one built when it was built from the
+    /// same, else a new one, tagged with the key's generation.
+    fn accessibility_tree(
+        &mut self,
+        engine: &Engine,
+        key: crate::AccessibilityKey,
+    ) -> Option<Arc<rustkit_a11y::AxSnapshot>> {
         if let Some((built, tree)) = &self.accessibility_built {
             if *built == key {
                 return Some(tree.clone());
             }
         }
-        let tree = Arc::new(engine.accessibility_snapshot(self.view)?);
+        let generation = self.accessibility_tracked.map_or(0, |(_, g)| g);
+        let tree = Arc::new(engine.accessibility_snapshot(self.view)?.with_generation(generation));
         self.accessibility_built = Some((key, tree.clone()));
         Some(tree)
+    }
+
+    /// The tree as it is now, for a question the window waits on. From
+    /// here on the generation is kept current, so the window can tell
+    /// when the tree it holds is still the page's.
+    fn accessibility_now(&mut self, engine: &mut Engine) -> Option<Arc<rustkit_a11y::AxSnapshot>> {
+        self.accessibility_asked = true;
+        let (key, _) = self.track_accessibility(engine)?;
+        self.accessibility_tree(engine, key)
+    }
+
+    pub(crate) fn set_accessibility_generation(&mut self, generation: Arc<AtomicU64>) {
+        self.accessibility_generation = generation;
     }
 
     fn emit(&self, event: PageEvent) {
@@ -1887,6 +1928,11 @@ impl PageEndpoint {
 
     pub(crate) fn set_command_wake(&mut self, wake: Arc<tokio::sync::Notify>) {
         self.side.set_command_wake(wake);
+    }
+
+    /// CH3.A8: share the page's accessibility generation with the window.
+    pub(crate) fn set_accessibility_generation(&mut self, generation: Arc<AtomicU64>) {
+        self.side.set_accessibility_generation(generation);
     }
 
     /// What devtools has cost this page so far.

@@ -393,7 +393,7 @@ pub const LIVE_SCRIPT_STOP_MS: u64 = 30_000;
 /// real time and `performance.now()` jumped with it.
 pub const LIVE_TIMER_HORIZON_MS: u64 = 0;
 pub use content_thread::{
-    content_stack_bytes, content_thread_enabled, ContentThread, ContentThreadError,
+    content_stack_bytes, content_thread_enabled, ContentThread, ContentThreadError, PageAccessibility,
 };
 mod wgate;
 pub use wgate::{InputClass, InputMark, VisitTag};

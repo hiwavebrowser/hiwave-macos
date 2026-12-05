@@ -819,7 +819,7 @@ impl RustKitView {
             if let Some(thread) = &self.content {
                 rustkit_viewhost::set_accessibility_source(
                     id,
-                    Some(Box::new(AskPage(Box::new(thread.accessibility_asker())))),
+                    Some(Box::new(thread.accessibility_source())),
                 );
             }
         }
@@ -1648,15 +1648,24 @@ impl RustKitView {
     }
 
     /// The tree to answer a client's question from now, waiting at most
-    /// `wait`: the newest one the page sent.
     /// `wait`: one the page builds for it, else the newest one it sent.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn accessibility_tree_now(&self, wait: Duration) -> Option<Arc<rustkit_viewhost::AxSnapshot>> {
+        use rustkit_viewhost::AccessibilitySource;
         let built = self
             .content
             .as_ref()
-            .and_then(|thread| thread.accessibility_asker()(wait));
+            .and_then(|thread| thread.accessibility_source().build(wait));
         built.or_else(|| self.accessibility.borrow().clone())
+    }
+
+    /// The page's accessibility generation now (the tests read it).
+    #[cfg(test)]
+    pub fn accessibility_generation(&self) -> Option<u64> {
+        use rustkit_viewhost::AccessibilitySource;
+        self.content
+            .as_ref()
+            .map(|thread| thread.accessibility_source().generation())
     }
 
     /// Do what an assistive client asked of a node (CH3.A8): through the
@@ -1667,6 +1676,15 @@ impl RustKitView {
 
     fn keep_accessibility(&self, tree: Arc<rustkit_viewhost::AxSnapshot>) {
         if !self.accessibility_on.get() {
+            return;
+        }
+        // Never an older tree over a newer one (the view host drops it too).
+        if self
+            .accessibility
+            .borrow()
+            .as_ref()
+            .is_some_and(|held| tree.generation < held.generation)
+        {
             return;
         }
         if let Some(id) = self.input_view() {
@@ -1835,19 +1853,6 @@ impl RustKitView {
 /// `data:` URLs, and their tab keeps the address the app gave it.
 fn shown_in_address_bar(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https" | "file")
-}
-
-/// The page's accessibility asker as the view host's source (CH3.A8).
-#[allow(clippy::type_complexity)]
-struct AskPage(Box<dyn Fn(Duration) -> Option<Arc<rustkit_viewhost::AxSnapshot>>>);
-
-impl rustkit_viewhost::AccessibilitySource for AskPage {
-    fn generation(&self) -> u64 {
-        0
-    }
-    fn build(&self, wait: Duration) -> Option<Arc<rustkit_viewhost::AxSnapshot>> {
-        (self.0)(wait)
-    }
 }
 
 fn stale(accepted: u64, event: &PageEvent) -> bool {

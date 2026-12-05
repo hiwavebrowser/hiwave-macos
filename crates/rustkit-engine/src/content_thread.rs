@@ -96,6 +96,8 @@ pub struct ContentThread {
     join: Mutex<Option<JoinHandle<()>>>,
     exited: Arc<AtomicBool>,
     stack_bytes: usize,
+    /// CH3.A8: the page's accessibility generation (the endpoint moves it).
+    accessibility_generation: Arc<AtomicU64>,
 }
 
 /// The window's end of the page's command channel. Every command also
@@ -118,6 +120,40 @@ impl CmdSender {
     }
 }
 
+/// A content thread's page as the view host's accessibility source
+/// ([`ContentThread::accessibility_source`]).
+pub struct PageAccessibility {
+    cmd: CmdSender,
+    generation: Arc<AtomicU64>,
+}
+
+impl rustkit_viewhost::AccessibilitySource for PageAccessibility {
+    fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
+    }
+
+    /// Waits at most `wait` for the answer (`None` past it, or once the
+    /// page is gone): the window thread waits inside the platform's
+    /// question, so the wait is short and bounded, and only taken when
+    /// the window's tree is not of the current generation.
+    fn build(&self, wait: Duration) -> Option<Arc<rustkit_a11y::AxSnapshot>> {
+        let (reply, mut rx) = oneshot::channel();
+        self.cmd.send(PageCmd::AccessibilityNow { reply }).ok()?;
+        let deadline = Instant::now() + wait;
+        loop {
+            match rx.try_recv() {
+                Ok(tree) => return tree,
+                Err(oneshot::error::TryRecvError::Closed) => return None,
+                Err(oneshot::error::TryRecvError::Empty) => {}
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_micros(200));
+        }
+    }
+}
+
 impl ContentThread {
     pub fn spawn(builder: EngineBuilder, bounds: Bounds) -> Result<Self, ContentThreadError> {
         Self::spawn_with_stack(builder, bounds, content_stack_bytes())
@@ -137,6 +173,8 @@ impl ContentThread {
         let nav_for_thread = Arc::clone(&nav_seq);
         let exited = Arc::new(AtomicBool::new(false));
         let exited_for_thread = Arc::clone(&exited);
+        let accessibility_generation = Arc::new(AtomicU64::new(1));
+        let generation_for_thread = Arc::clone(&accessibility_generation);
         // pthread on Linux accepts a 1-byte request and the thread then
         // aborts the process. Refuse anything under the usual minimum
         // before spawn, and still surface a real spawn error.
@@ -170,6 +208,7 @@ impl ContentThread {
                     endpoint.set_settle_keys(true);
                     endpoint.set_wake_window(true);
                     endpoint.set_command_wake(cmd_wake_for_thread);
+                    endpoint.set_accessibility_generation(generation_for_thread);
                     let _ = boot_tx.send(Ok(Boot {
                         control,
                         canceller,
@@ -201,6 +240,7 @@ impl ContentThread {
             join: Mutex::new(Some(join)),
             exited,
             stack_bytes,
+            accessibility_generation,
         })
     }
 
@@ -390,38 +430,21 @@ impl ContentThread {
         let _ = self.cmd.send(cmd);
     }
 
+    /// CH3.A8: the page as the window's accessibility glue asks it: its
+    /// accessibility generation, and its tree as it is now
+    /// ([`PageCmd::AccessibilityNow`]). It outlives this borrow: the glue
+    /// keeps it for the view's questions.
+    pub fn accessibility_source(&self) -> PageAccessibility {
+        PageAccessibility {
+            cmd: self.cmd.clone(),
+            generation: Arc::clone(&self.accessibility_generation),
+        }
+    }
+
     /// Ask a developer-tools question. Console reads are answered by the
     /// devtools thread from the view's Inspector, without the page (T6a);
     /// the rest are page commands. Before the page has booted every
     /// question is a page command, answered once it runs.
-    /// CH3.A8: a way to ask the page for its accessibility tree as it is
-    /// now ([`PageCmd::AccessibilityNow`]) that outlives this borrow: the
-    /// window's accessibility glue keeps it for the view's questions. A
-    /// call waits at most the given time for the answer (`None` past it,
-    /// or once the page is gone): the window thread waits inside the
-    /// platform's question, so the wait is short and bounded.
-    pub fn accessibility_asker(
-        &self,
-    ) -> impl Fn(Duration) -> Option<Arc<rustkit_a11y::AxSnapshot>> + 'static {
-        let cmd = self.cmd.clone();
-        move |wait| {
-            let (reply, mut rx) = oneshot::channel();
-            cmd.send(PageCmd::AccessibilityNow { reply }).ok()?;
-            let deadline = Instant::now() + wait;
-            loop {
-                match rx.try_recv() {
-                    Ok(tree) => return tree,
-                    Err(oneshot::error::TryRecvError::Closed) => return None,
-                    Err(oneshot::error::TryRecvError::Empty) => {}
-                }
-                if Instant::now() >= deadline {
-                    return None;
-                }
-                std::thread::sleep(Duration::from_micros(200));
-            }
-        }
-    }
-
     pub fn devtools_ask(&self, query: DevtoolsQuery) -> oneshot::Receiver<DevtoolsAnswer> {
         if let (DevtoolsQuery::Console { since }, Some(Ok(boot))) = (&query, self.boot()) {
             return devtools_ask_console(boot.inspector, *since, Some(boot.devtools_counters));

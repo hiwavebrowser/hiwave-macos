@@ -110,12 +110,20 @@ pub fn accessibility_wanted_at(view: ViewId, now: Instant) -> bool {
 }
 
 /// The page's newest tree for `view`, or `None` once nobody listens (the
-/// view then answers as empty rather than from a stale tree).
+/// view then answers as empty rather than from a stale tree). A tree of
+/// an older generation than the one held is dropped: the page sent it
+/// before it built the held one for a question
+/// ([`accessibility_tree_now`]), and the window handled it after.
 pub fn set_accessibility_tree(view: ViewId, tree: Option<Arc<AxSnapshot>>) {
-    let old = with(|map| {
+    let replaced = with(|map| {
         let entry = map.entry(view.raw()).or_default();
-        std::mem::replace(&mut entry.tree, tree.clone())
+        let older = match (&entry.tree, &tree) {
+            (Some(held), Some(new)) => new.generation < held.generation,
+            _ => false,
+        };
+        (!older).then(|| std::mem::replace(&mut entry.tree, tree.clone()))
     });
+    let Some(old) = replaced else { return };
     #[cfg(target_os = "macos")]
     crate::macos_accessibility::tree_changed(view, old.as_deref(), tree.as_deref());
     #[cfg(not(target_os = "macos"))]
@@ -161,34 +169,41 @@ pub fn set_accessibility_source(view: ViewId, source: Option<Box<dyn Accessibili
     });
 }
 
-/// The tree to answer a client's question from now: one `view`'s page
-/// builds for it (within [`ANSWER_WAIT`]), kept as the view's newest; else
-/// the one the view holds. The page's next sent tree replaces it as usual.
-/// Without this the first question of a view nobody asked yet, or one
-/// asked right after the focus moved, is answered from no tree or an old
-/// one.
+/// The tree to answer a client's question from now. The held tree when
+/// it is of the page's current generation (no wait); else one the page
+/// builds for the question (within [`ANSWER_WAIT`]), kept as the view's
+/// newest as a sent tree is (a client is told what changed); else the
+/// held one. Without this the first question of a view nobody asked yet,
+/// or one asked after the focus moved and before the page's tree came,
+/// is answered from no tree or an old one.
+///
+/// The generation moves when the page publishes a change; a command the
+/// page has not run yet (a Cmd+L script just queued) is not in it.
 pub fn accessibility_tree_now(view: ViewId) -> Option<Arc<AxSnapshot>> {
     if !accessibility_enabled(view) {
         return None;
     }
+    let held = accessibility_tree(view);
     let built = SOURCES
         .try_with(|s| {
-            s.borrow()
-                .get(&view.raw())
-                .and_then(|source| source.build(ANSWER_WAIT))
+            let sources = s.borrow();
+            let source = sources.get(&view.raw())?;
+            if held
+                .as_ref()
+                .is_some_and(|t| t.generation == source.generation())
+            {
+                return None;
+            }
+            source.build(ANSWER_WAIT)
         })
         .ok()
         .flatten();
     match built {
         Some(tree) => {
-            with(|map| {
-                if let Some(entry) = map.get_mut(&view.raw()) {
-                    entry.tree = Some(tree.clone());
-                }
-            });
-            Some(tree)
+            set_accessibility_tree(view, Some(tree));
+            accessibility_tree(view)
         }
-        None => accessibility_tree(view),
+        None => held,
     }
 }
 
