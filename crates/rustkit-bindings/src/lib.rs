@@ -1516,14 +1516,6 @@ pub(crate) struct DirtyMark {
     /// adopted or disabled, a write or mutation the log does not record, Web Animations' layer, the
     /// embedder's `mark_dirty`). The engine then trusts no dirty set built from the log alone.
     unlogged: Cell<bool>,
-    /// REBUILD-EMPTY-SKIP: the page's mutation log, and how many records it held when a forced layout
-    /// last built (`note_forced_build`); reset by `take`.
-    log: RefCell<Option<Rc<RefCell<MutationLog>>>>,
-    forced_at: Cell<Option<usize>>,
-    /// How far this page's script DOM writes moved `rustkit_dom::mutation_generation` in all, and as of the
-    /// forced build (the writes of a frame's document or outside a script write are not in it).
-    script_bumps: Cell<u64>,
-    script_bumps_at_forced: Cell<u64>,
 }
 
 /// Whether a dirty mark's write pushed a `MutationLog` record (LPF1 R1): every caller of
@@ -1677,34 +1669,7 @@ impl DirtyMark {
         self.bucket.get()
     }
 
-    /// A forced layout built the document as it is now: the writes after it are the log's records from here.
-    pub(crate) fn note_forced_build(&self) {
-        let len = self.log.borrow().as_ref().map(|log| log.borrow().records.len());
-        self.forced_at.set(len);
-        self.script_bumps_at_forced.set(self.script_bumps.get());
-    }
-
-    /// `bumps` of the write count were one of this page's script DOM writes.
-    pub(crate) fn note_script_bumps(&self, bumps: u64) {
-        self.script_bumps.set(self.script_bumps.get().wrapping_add(bumps));
-    }
-
-    fn since_forced_build(&self) -> Option<(MutationLog, u64)> {
-        let from = self.forced_at.get()?;
-        if self.unlogged.get() {
-            return None;
-        }
-        let log = self.log.borrow();
-        let log = log.as_ref()?.borrow();
-        if log.full {
-            return None;
-        }
-        let bumps = self.script_bumps.get().wrapping_sub(self.script_bumps_at_forced.get());
-        Some((MutationLog { records: log.records.get(from..)?.to_vec(), full: false }, bumps))
-    }
-
     fn take(&self) -> DomDirty {
-        self.forced_at.set(None);
         self.beyond_animation_layer.set(false);
         self.unlogged.set(false);
         self.bucket.replace(DomDirty::Clean)
@@ -2476,7 +2441,6 @@ impl DomBindings {
         let dirty = Rc::new(DirtyMark::default());
         let mutations = Rc::new(RefCell::new(ScriptMutations::default()));
         let mutation_log = Rc::new(RefCell::new(MutationLog::default()));
-        *dirty.log.borrow_mut() = Some(mutation_log.clone());
         dom::install(&mut *runtime, &dom_host, &dirty, &mutations, &mutation_log)?;
         // Event subclasses, geometry types and interface objects pages test with
         // instanceof/typeof; needs the wrappers dom::install just made (web_interfaces.js).
@@ -2710,13 +2674,6 @@ impl DomBindings {
     /// `mark_dirty` from the embedder records nothing here.
     pub fn take_mutation_log(&self) -> MutationLog {
         self.mutation_log.take()
-    }
-
-    /// REBUILD-EMPTY-SKIP: the mutation log's records since a forced layout last built, when one did
-    /// since the last `take_dirty` and every write since it has a record (no mark without one is
-    /// pending, which could also have come before the build). Not taken.
-    pub fn dirty_since_forced_build(&self) -> Option<(MutationLog, u64)> {
-        self.dirty.since_forced_build()
     }
 
     /// The `<input>`/`<textarea>` values script set since the last call, as

@@ -263,3 +263,100 @@ fn stale_timer_scenarios() {
         assert_eq!(shown, fresh, "CASE {name}: skips={skips} real={has_real}: the list shown is stale");
     }
 }
+
+/// Talos's yahoo mover on #1669 (forced_reuse=hit 2 -> 29, the widget's child never appended): a
+/// forced layout, then a write that changes the box (a child, a style) in the same task, then a read
+/// or an observer. What the page reads and what an observer fires on is the DOM as written, never the
+/// tree the forced layout built before the write. Run by the engine unit suite
+/// (`cargo test -p rustkit-engine --lib rebuild_empty_skip_tests`).
+#[test]
+fn a_write_after_a_forced_layout_is_seen_by_the_next_read_and_observer() {
+    let html = "<html><head><style>body{margin:0} #box{width:200px;border:1px solid red} .real{height:60px;background:green} .ph{height:10px;background:#ccc}</style></head><body><div id=box><div class=ph id=ph>placeholder</div></div><p id=t>after</p></body></html>";
+    let read = "document.getElementById('box').offsetHeight";
+    let cases: Vec<(&str, String, &str)> = vec![
+        ("child_list", format!("var a={read}; var d=document.createElement('div'); d.className='real'; document.getElementById('box').appendChild(d); var b={read}; return a+'>'+b"), "12>72"),
+        ("style", format!("var a={read}; document.getElementById('ph').style.height='60px'; var b={read}; return a+'>'+b"), "12>62"),
+        ("body child_list", "var a=document.body.offsetHeight; var d=document.createElement('div'); d.style.height='50px'; document.body.appendChild(d); var b=document.body.offsetHeight; return a+'>'+b".to_string(), "?"),
+        ("read, write, read, write, read", format!("var a={read}; document.getElementById('ph').style.height='30px'; var b={read}; document.getElementById('ph').style.height='60px'; var c={read}; return a+'>'+b+'>'+c"), "12>32>62"),
+    ];
+    for (name, script, want) in cases {
+        for timer in [false, true] {
+            let _mode = ModeGuard::set(Mode::Off);
+            let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+            let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 300 }).expect("view");
+            engine.load_html(view, html).expect("load_html");
+            let got = if timer {
+                engine
+                    .execute_script(view, &format!("window.__r=''; setTimeout(function(){{window.__r=(function(){{{script}}})();}},10);"))
+                    .expect("script");
+                let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+                for _ in 0..6 {
+                    rt.block_on(engine.pump_live(view, 20));
+                }
+                engine.execute_script(view, "String(window.__r)").expect("read").to_string()
+            } else {
+                engine.execute_script(view, &format!("String((function(){{{script}}})())")).expect("script").to_string()
+            };
+            let got = got.trim_start_matches("String(\"").trim_end_matches("\")").to_string();
+            if want != "?" {
+                assert_eq!(got, want, "CASE {name} timer={timer}: the read after the write saw an older tree");
+            } else {
+                let (a, b) = got.split_once('>').expect("a>b");
+                // 50px child + the last <p>'s 16px bottom margin, which no longer collapses out through the body.
+                assert_eq!(b.parse::<i32>().unwrap() - a.parse::<i32>().unwrap(), 66, "CASE {name} timer={timer}: got {got}");
+            }
+        }
+    }
+}
+
+/// The observer half of the same shape: a read forces a layout, the task then writes a child, and a
+/// ResizeObserver on the container must report the new size (the box the page ends up with).
+#[test]
+fn a_resize_observer_fires_for_a_write_after_a_forced_layout() {
+    let html = "<html><head><style>body{margin:0} #box{width:200px} .real{height:60px;background:green} .ph{height:10px;background:#ccc}</style></head><body><div id=box><div class=ph id=ph>placeholder</div></div><p id=t>after</p></body></html>";
+    let write = "var d=document.createElement('div'); d.className='real'; document.getElementById('box').appendChild(d);";
+    let cases = [
+        ("read+append", format!("void document.getElementById('box').offsetHeight; {write}")),
+        ("read+append+read", format!("void document.getElementById('box').offsetHeight; {write} void document.getElementById('box').offsetHeight;")),
+        ("read+append+data", format!("void document.getElementById('box').offsetHeight; {write} document.getElementById('t').setAttribute('data-x','1');")),
+        ("append+read+data", format!("{write} void document.getElementById('box').offsetHeight; document.getElementById('t').setAttribute('data-x','1');")),
+    ];
+    for (name, task) in cases {
+        let _mode = ModeGuard::set(Mode::Off);
+        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 300 }).expect("view");
+        engine.load_html(view, html).expect("load_html");
+        engine
+            .execute_script(
+                view,
+                &format!("window.__ro=[]; new ResizeObserver(function(es){{window.__ro.push(Math.round(es[0].contentRect.height));}}).observe(document.getElementById('box')); setTimeout(function(){{{task}}},30);"),
+            )
+            .expect("script");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        for _ in 0..8 {
+            rt.block_on(engine.pump_live(view, 20));
+        }
+        let got = engine.execute_script(view, "window.__ro.join(',')").expect("read").to_string();
+        assert!(got.ends_with("70\")"), "CASE {name}: the observer saw {got}, not the 70px box the page has");
+    }
+}
+
+/// A write the mutation log has no record of (here a shadow tree's) must not be taken for "no change":
+/// after a forced layout, the read that follows sees the box the write made.
+#[test]
+fn an_unrecorded_write_after_a_forced_layout_is_seen() {
+    let html = "<html><head><style>body{margin:0}</style></head><body><div id=h></div><p id=t>after</p></body></html>";
+    let cases = [
+        ("shadow child", "var h=document.getElementById('h'); var r=h.attachShadow({mode:'open'}); r.innerHTML='<div style=\"height:10px\"></div>'; var a=h.offsetHeight; r.innerHTML='<div style=\"height:60px\"></div>'; return a+'>'+h.offsetHeight;", "10>60"),
+        ("shadow style", "var h=document.getElementById('h'); var r=h.attachShadow({mode:'open'}); r.innerHTML='<div id=i style=\"height:10px\"></div>'; var a=h.offsetHeight; r.getElementById('i').style.height='60px'; return a+'>'+h.offsetHeight;", "10>60"),
+        ("custom element", "customElements.define('x-w', class extends HTMLElement{connectedCallback(){this.attachShadow({mode:'open'}).innerHTML='<div style=\"height:10px\"></div>';}}); var h=document.getElementById('h'); h.innerHTML='<x-w id=w></x-w>'; var a=h.offsetHeight; var w=document.getElementById('w'); w.shadowRoot.innerHTML='<div style=\"height:60px\"></div>'; return a+'>'+h.offsetHeight;", "10>60"),
+    ];
+    for (name, script, want) in cases {
+        let _mode = ModeGuard::set(Mode::Off);
+        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 300 }).expect("view");
+        engine.load_html(view, html).expect("load_html");
+        let got = engine.execute_script(view, &format!("String((function(){{{script}}})())")).expect("script").to_string();
+        assert!(got.contains(want), "CASE {name}: got {got}, want {want}");
+    }
+}

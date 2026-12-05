@@ -485,13 +485,14 @@ fn a_forced_layout_stopped_with_styled_scrollbars_still_appearing_is_built_again
     assert_eq!(number(&mut engine, view, last_top), 10.0, "#l3's bar wraps #l4's blocks");
 }
 
-/// REBUILD-EMPTY-SKIP: a write nothing reads (an unread `data-*`) after the forced layout leaves the forced
-/// tree as the build the task's relayout would make: it is painted, not built again.
+/// REBUILD-EMPTY-SKIP: a write after the forced layout, even one nothing reads (an unread `data-*`), refuses the
+/// forced tree: the task's relayout builds the document as written. (The tree was once adopted after such a
+/// write; a yahoo replay showed a lost update, `forced_reuse=hit` 2 -> 29, so it is not.)
 #[test]
-fn a_write_nothing_reads_after_the_forced_read_takes_the_forced_tree() {
+fn a_write_nothing_reads_after_the_forced_read_is_built_not_adopted() {
     let (mut engine, view) = engine_with(PAGE);
     let script = "document.getElementById('t').style.height = '20px'; window.__h = document.body.offsetHeight;                   document.getElementById('t').setAttribute('data-tick', '1');";
-    assert_eq!(run(&mut engine, view, script), HIT);
+    assert_eq!(task(&mut engine, view, script), (0, "miss:dom_written"));
 }
 
 /// A write that restyles after the read still refuses the tree, with or without a nothing-reads write beside it.
