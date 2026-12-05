@@ -122,6 +122,10 @@ mod clip_rect_unit_tests;
 mod word_shape_cache_tests;
 #[cfg(test)]
 mod wrapped_inline_align_unit_tests;
+#[cfg(test)]
+mod inline_mid_line_unit_tests;
+#[cfg(test)]
+mod spaced_width_hanging_unit_tests;
 
 pub use flex::{layout_flex_container, Axis, FlexItem, FlexLine};
 pub use forms::{
@@ -3710,7 +3714,7 @@ impl LayoutBox {
     /// it adds no line. PRE-WRAP-NEWLINE-BEFORE-INLINE: a text run in the flow that ends with one
     /// ends the line the same way (`1 2\n<span>4</span>6 7 8` under pre-wrap is 12 / 4678; the run
     /// kept the line open when it had room).
-    fn inline_ends_with_preserved_newline(b: &LayoutBox) -> bool {
+    pub(crate) fn inline_ends_with_preserved_newline(b: &LayoutBox) -> bool {
         fn ends(b: &LayoutBox) -> bool {
             match &b.box_type {
                 BoxType::Text(text) => {
