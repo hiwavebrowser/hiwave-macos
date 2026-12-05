@@ -15,6 +15,17 @@ default port removed, fragment removed, query pairs sorted. The nth request
 for a key replays the nth entry, then repeats the last. A miss is logged as
 `MISS METHOD url` (no cookie or authorization values) and answered 404.
 
+Next.js's `_rsc=<hash>` cache-buster is left out of the key: its value
+differs between runs and browsers, so keeping it made every RSC fetch a miss.
+Without it, the prefetch and the full RSC payload for one route share a key.
+A recording does not always keep request headers (the yahoo recording has
+none for these), so they cannot tell the two apart. Order does: the
+prefetch (a few hundred bytes) is recorded first and served to the first
+request, and the full payload to the second. A browser that skips the
+prefetch gets the prefetch body when it navigates. A measurement that
+depends on an RSC payload must check, in the page, which body it received
+(its size), not assume it. The server does not log response sizes.
+
 `www.redditstatic.com/js/concat?prefix=…&chunks=id,id,…` is built by the
 page, so the chunk list often matches no recorded URL. The server parses
 those ids and, when a recorded body is `SML.dm("id", …)` registrations
