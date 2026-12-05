@@ -648,8 +648,12 @@ impl Client {
                     .join(location)
                     .map_err(|e| HttpError::InvalidUrl(e.to_string()))?;
                 debug!(from = %url, to = %redirect_url, "Following redirect");
+                // HEAD stays HEAD on every redirect, as in Chrome; other
+                // methods are replayed as GET here (the governed fetch path
+                // follows hops itself with full method rules).
+                let next_method = if method == Method::HEAD { Method::HEAD } else { Method::GET };
                 let mut followed =
-                    Box::pin(self.request_url(Method::GET, redirect_url, HeaderMap::new(), None, redirect_count + 1))
+                    Box::pin(self.request_url(next_method, redirect_url, HeaderMap::new(), None, redirect_count + 1))
                         .await?;
                 followed.redirect_chain.insert(0, (url, response.status));
                 return Ok(followed);
@@ -943,10 +947,18 @@ image/avif,image/webp,*/*;q=0.8",
             }
         }
 
-        // Read body
-        let body = read_body(&mut reader, &response_headers, self.max_body).await?;
-        let encoded_len = body.len() as u64;
-        let body = decode_content_encoding_capped(body, &mut response_headers, self.max_body)?;
+        // Read body. A response to HEAD, and any 1xx/204/304, ends at the
+        // blank line whatever its Content-Length or Transfer-Encoding says
+        // (RFC 9112 §6.3): reading on would wait forever on a keep-alive
+        // connection (vk's adblock HEAD probe: 301 + chunked, no body).
+        // Its headers are kept as sent, so no decoding either.
+        let (body, encoded_len) = if response_has_no_body(method, status) {
+            (Bytes::new(), 0)
+        } else {
+            let body = read_body(&mut reader, &response_headers, self.max_body).await?;
+            let encoded_len = body.len() as u64;
+            (decode_content_encoding_capped(body, &mut response_headers, self.max_body)?, encoded_len)
+        };
 
         trace!(status = %status, body_len = body.len(), "Response received");
 
@@ -1201,6 +1213,14 @@ fn decode_content_encoding_capped(
     headers.remove("content-encoding");
     headers.remove("content-length");
     Ok(Bytes::from(out))
+}
+
+/// RFC 9112 §6.3: these responses carry no body regardless of framing headers.
+fn response_has_no_body(method: &Method, status: StatusCode) -> bool {
+    *method == Method::HEAD
+        || status.is_informational()
+        || status == StatusCode::NO_CONTENT
+        || status == StatusCode::NOT_MODIFIED
 }
 
 /// Read response body based on headers.
