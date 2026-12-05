@@ -11403,12 +11403,17 @@ impl Engine {
         // Parse HTML
         let html = match (error_page, response) {
             (Some(body), _) => body,
-            (None, Some(response)) => match watch.unless_cancelled(response.text()).await {
+            // Decoded by the HTML encoding sniffing algorithm, not as strict UTF-8:
+            // a windows-1251 or GBK page failed the load (NAV-UTF8-REFUSED).
+            (None, Some(response)) => match watch.unless_cancelled(response.html_text()).await {
                 None => {
                     debug!(?id, %url, "Navigation cancelled while its body was read");
                     return Ok(());
                 }
-                Some(Ok(text)) => {
+                Some(Ok((text, encoding))) => {
+                    if encoding != "UTF-8" {
+                        debug!(?id, encoding, "Document decoded from a legacy encoding");
+                    }
                     if let Some(received) = received.take() {
                         received.read(text.len());
                     }
@@ -11416,7 +11421,7 @@ impl Engine {
                 }
                 Some(Err(e)) => {
                     if let Some(received) = received.take() {
-                        received.fail(FailureStage::Decode, "body is not UTF-8");
+                        received.fail(FailureStage::Decode, "body could not be read");
                     }
                     return Err(e.into());
                 }
@@ -56223,7 +56228,8 @@ mod document_encoding_tests {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         rt.block_on(engine.load_url(view, Url::parse(&format!("http://127.0.0.1:{port}{path}")).unwrap()))
             .expect("a document that is not UTF-8 must load");
-        engine.execute_script(view, "document.getElementById('t').textContent").unwrap()
+        let out = engine.execute_script(view, "document.getElementById('t').textContent").unwrap();
+        out.strip_prefix("String(\"").and_then(|o| o.strip_suffix("\")")).unwrap_or(&out).to_string()
     }
 
     // "Привет" in windows-1251, and "中文" in GBK.

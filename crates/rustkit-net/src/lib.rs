@@ -26,6 +26,7 @@ use url::Url;
 
 pub mod cache;
 pub mod download;
+pub mod encoding;
 pub mod har;
 pub mod intercept;
 pub mod policy;
@@ -545,6 +546,22 @@ impl Response {
     pub async fn text(self) -> Result<String, NetError> {
         let bytes = self.bytes().await?;
         String::from_utf8(bytes.to_vec()).map_err(|e| NetError::RequestFailed(e.to_string()))
+    }
+
+    /// The body of an HTML document as text, decoded by the HTML encoding
+    /// sniffing algorithm ([`encoding::decode_html`]): BOM, the Content-Type
+    /// charset, a `<meta>` in the first 1024 bytes, then a default. Never
+    /// fails on bytes that are not UTF-8; malformed sequences become U+FFFD,
+    /// as in every browser. Returns the text and the encoding's name.
+    pub async fn html_text(self) -> Result<(String, &'static str), NetError> {
+        let content_type = self
+            .headers
+            .get(http::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        let bytes = self.bytes().await?;
+        let (text, enc) = encoding::decode_html(&bytes, content_type.as_deref());
+        Ok((text, enc.name()))
     }
 
     /// Get the body as JSON.

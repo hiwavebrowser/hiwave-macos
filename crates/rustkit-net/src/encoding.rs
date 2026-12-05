@@ -1,0 +1,208 @@
+//! Character encoding of HTML documents (HTML Living Standard §13.2.3,
+//! "Determining the character encoding"; labels and decoders from the WHATWG
+//! Encoding Standard via `encoding_rs`).
+//!
+//! The order, as Chrome applies it to a navigation:
+//! 1. a byte order mark;
+//! 2. the `charset` parameter of the Content-Type header;
+//! 3. the prescan: a `<meta charset>` or `<meta http-equiv=content-type
+//!    content="...charset=...">` in the first 1024 bytes;
+//! 4. UTF-8 when the bytes are valid UTF-8 (Chrome's detector picks UTF-8 for
+//!    such bytes), otherwise windows-1252 (the default for an en-US user).
+//!
+//! A UTF-16 label found by the prescan means UTF-8, and `x-user-defined`
+//! means windows-1252 (§13.2.3.2 step "get an attribute" outcome rules).
+
+use encoding_rs::{Encoding, UTF_8, WINDOWS_1252};
+
+/// Decode an HTML document. Malformed byte sequences become U+FFFD; this
+/// never fails.
+pub fn decode_html(bytes: &[u8], content_type: Option<&str>) -> (String, &'static Encoding) {
+    let enc = sniff(bytes, content_type);
+    // `decode` strips a BOM and, as the standard requires, lets a BOM override `enc`.
+    let (text, used, _) = enc.decode(bytes);
+    (text.into_owned(), used)
+}
+
+/// The encoding [`decode_html`] would use.
+pub fn sniff(bytes: &[u8], content_type: Option<&str>) -> &'static Encoding {
+    if let Some((enc, _)) = Encoding::for_bom(bytes) {
+        return enc;
+    }
+    if let Some(enc) = content_type.and_then(charset_param).and_then(|l| Encoding::for_label(l.as_bytes())) {
+        return enc;
+    }
+    if let Some(enc) = prescan(&bytes[..bytes.len().min(1024)]) {
+        return enc;
+    }
+    if std::str::from_utf8(bytes).is_ok() {
+        UTF_8
+    } else {
+        WINDOWS_1252
+    }
+}
+
+/// The `charset` parameter of a Content-Type value, unquoted.
+fn charset_param(ct: &str) -> Option<&str> {
+    ct.split(';').skip(1).find_map(|p| {
+        let (k, v) = p.split_once('=')?;
+        k.trim()
+            .eq_ignore_ascii_case("charset")
+            .then(|| v.trim().trim_matches(|c| c == '"' || c == '\''))
+            .filter(|v| !v.is_empty())
+    })
+}
+
+/// The prescan (§13.2.3.2), reduced to what decides the outcome: each
+/// `<meta` tag's attributes; comments are skipped, other tags are passed over.
+fn prescan(head: &[u8]) -> Option<&'static Encoding> {
+    let mut i = 0;
+    while i < head.len() {
+        if head[i..].starts_with(b"<!--") {
+            i = find(head, i + 4, b"-->").map_or(head.len(), |e| e + 3);
+            continue;
+        }
+        if head[i] == b'<'
+            && head.len() > i + 5
+            && head[i + 1..i + 5].eq_ignore_ascii_case(b"meta")
+            && matches!(head[i + 5], b' ' | b'\t' | b'\n' | b'\x0c' | b'\r' | b'/')
+        {
+            let mut j = i + 5;
+            let (mut http_equiv_ct, mut content_charset, mut charset) = (false, None, None);
+            while let Some((name, value, next)) = attribute(head, j) {
+                j = next;
+                match name.as_slice() {
+                    b"http-equiv" => http_equiv_ct |= value.eq_ignore_ascii_case(b"content-type"),
+                    b"content" if content_charset.is_none() => {
+                        content_charset = charset_from_content(&value);
+                    }
+                    b"charset" if charset.is_none() => charset = Some(value),
+                    _ => {}
+                }
+            }
+            let label = charset.or(if http_equiv_ct { content_charset } else { None });
+            if let Some(enc) = label.and_then(|l| Encoding::for_label(&l)) {
+                return Some(prescan_outcome(enc));
+            }
+            i = j;
+            continue;
+        }
+        i += 1;
+    }
+    None
+}
+
+fn prescan_outcome(enc: &'static Encoding) -> &'static Encoding {
+    if enc == encoding_rs::UTF_16BE || enc == encoding_rs::UTF_16LE {
+        UTF_8
+    } else if enc == encoding_rs::X_USER_DEFINED {
+        WINDOWS_1252
+    } else {
+        enc
+    }
+}
+
+fn find(h: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
+    h.get(from..)?.windows(needle.len()).position(|w| w == needle).map(|p| from + p)
+}
+
+/// One attribute from `at`: (lowercased name, value, index after it), or
+/// None at `>` or the end.
+fn attribute(h: &[u8], mut at: usize) -> Option<(Vec<u8>, Vec<u8>, usize)> {
+    while at < h.len() && matches!(h[at], b' ' | b'\t' | b'\n' | b'\x0c' | b'\r' | b'/') {
+        at += 1;
+    }
+    if at >= h.len() || h[at] == b'>' {
+        return None;
+    }
+    let mut name = Vec::new();
+    while at < h.len() && !matches!(h[at], b'=' | b' ' | b'\t' | b'\n' | b'\x0c' | b'\r' | b'/' | b'>') {
+        name.push(h[at].to_ascii_lowercase());
+        at += 1;
+    }
+    while at < h.len() && matches!(h[at], b' ' | b'\t' | b'\n' | b'\x0c' | b'\r') {
+        at += 1;
+    }
+    if at >= h.len() || h[at] != b'=' {
+        return Some((name, Vec::new(), at));
+    }
+    at += 1;
+    while at < h.len() && matches!(h[at], b' ' | b'\t' | b'\n' | b'\x0c' | b'\r') {
+        at += 1;
+    }
+    let mut value = Vec::new();
+    if at < h.len() && matches!(h[at], b'"' | b'\'') {
+        let q = h[at];
+        at += 1;
+        while at < h.len() && h[at] != q {
+            value.push(h[at].to_ascii_lowercase());
+            at += 1;
+        }
+        at += 1;
+    } else {
+        while at < h.len() && !matches!(h[at], b' ' | b'\t' | b'\n' | b'\x0c' | b'\r' | b'>') {
+            value.push(h[at].to_ascii_lowercase());
+            at += 1;
+        }
+    }
+    Some((name, value, at.min(h.len())))
+}
+
+/// "Extracting a character encoding from a meta element": the value after
+/// `charset=` in a `content` attribute.
+fn charset_from_content(v: &[u8]) -> Option<Vec<u8>> {
+    let p = find(v, 0, b"charset")?;
+    let mut i = p + 7;
+    while i < v.len() && v[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    if v.get(i) != Some(&b'=') {
+        return None;
+    }
+    i += 1;
+    while i < v.len() && v[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    let rest = &v[i..];
+    let out: Vec<u8> = match rest.first() {
+        Some(&q @ (b'"' | b'\'')) => rest[1..].iter().take_while(|&&c| c != q).copied().collect(),
+        _ => rest.iter().take_while(|&&c| !c.is_ascii_whitespace() && c != b';').copied().collect(),
+    };
+    (!out.is_empty()).then_some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn order_bom_header_meta_default() {
+        let meta = b"<meta charset=windows-1251><p>\xCF";
+        assert_eq!(sniff(meta, None).name(), "windows-1251");
+        assert_eq!(sniff(meta, Some("text/html; charset=\"GBK\"")).name(), "GBK");
+        assert_eq!(sniff(b"\xEF\xBB\xBF<meta charset=gbk>", Some("text/html; charset=gbk")).name(), "UTF-8");
+        assert_eq!(sniff(b"<p>plain ascii", None).name(), "UTF-8");
+        assert_eq!(sniff(b"<p>caf\xE9", None).name(), "windows-1252");
+    }
+
+    #[test]
+    fn prescan_reads_http_equiv_skips_comments_and_maps_utf16() {
+        let equiv = b"<META HTTP-EQUIV='Content-Type' CONTENT='text/html; charset=koi8-r'>";
+        assert_eq!(sniff(equiv, None).name(), "KOI8-R");
+        // content= without http-equiv=content-type is ignored.
+        assert_eq!(sniff(b"<meta content='text/html; charset=koi8-r'>\xE9", None).name(), "windows-1252");
+        assert_eq!(sniff(b"<!-- <meta charset=gbk> --><p>\xE9", None).name(), "windows-1252");
+        assert_eq!(sniff(b"<meta charset=utf-16le><p>", None).name(), "UTF-8");
+        // Only the first 1024 bytes are scanned.
+        let mut late = vec![b' '; 1100];
+        late.extend_from_slice(b"<meta charset=gbk>\xE9");
+        assert_eq!(sniff(&late, None).name(), "windows-1252");
+    }
+
+    #[test]
+    fn decoding_never_fails_and_replaces_malformed_bytes() {
+        let (t, e) = decode_html(b"<p>\xFF\xFE\xFD</p>", Some("text/html; charset=utf-8"));
+        assert_eq!(e.name(), "UTF-8");
+        assert_eq!(t, "<p>\u{FFFD}\u{FFFD}\u{FFFD}</p>");
+    }
+}
