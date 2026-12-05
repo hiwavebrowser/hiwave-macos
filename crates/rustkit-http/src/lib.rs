@@ -26,6 +26,8 @@ use url::Url;
 
 mod addr;
 pub mod cookies;
+#[cfg(test)]
+mod no_body_tests;
 pub use cookies::{CookieJar, CookieSource};
 pub use addr::{is_local_name, is_public_ip, AddressPolicy, Resolve, ResolveFuture, SystemResolver};
 
