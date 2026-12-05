@@ -864,6 +864,8 @@ mod resize_coalesce_tests;
 #[cfg(all(test, feature = "headless"))]
 mod flex_percent_basis_tests;
 #[cfg(all(test, feature = "headless"))]
+mod flex_pplx_centering_tests;
+#[cfg(all(test, feature = "headless"))]
 mod flex_aspect_ratio_tests;
 #[cfg(all(test, feature = "headless"))]
 mod render_on_change_tests;
