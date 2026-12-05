@@ -547,7 +547,7 @@ delete globalThis.__rustkit_app_read;
 /// `host_object_tests` checks the list against the scripts.
 pub(crate) const HOST_SLOTS: &[&str] = &[
     "FocusEvent", "adoptTo", "advanceTimers", "advanceTimersFramed", "animatedStyle", "animationNow", "animationRound", "becomeFrame", "builtins",
-    "canvasCall", "canvasSlot", "compose",
+    "canvasCall", "canvasSlot", "compose", "cookieAccess",
     "decodeWait", "dispatchTo", "domDirty", "domHooks", "domReset", "dragStore", "dropEventProto", "dropTimers", "editKey",
     "finishComposing", "fire", "fireAnimation", "fireDrag", "fireError", "fireInput", "fireKey", "fireMouse", "fireOn",
     "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "followLink", "fragmentNavigation", "framePending", "frameRounds", "hasCtor", "historyReset",
@@ -556,7 +556,7 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaEvent", "net", "newTextEvent", "nextTimer",
     "now", "observersTick", "pendingFrameRound", "perfNow", "pickOption", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
-    "setSheetDisabled", "sheetGeneration", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timelineNow", "treeTurn", "trust", "turnFrameAt", "userEdit",
+    "setDocState", "setSheetDisabled", "sheetGeneration", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timelineNow", "treeTurn", "trust", "turnFrameAt", "userEdit",
     "userScrolled", "userScrolledElement", "viewFocused", "wakeSoon", "wheelBlocks",
     // Installed only in an app page loaded for its reads (`new_internal_page`).
     "appRead",
@@ -2758,7 +2758,7 @@ impl DomBindings {
                 JsValue::Null
             }),
         )?;
-        runtime.evaluate_script(
+        runtime.evaluate_with_host(
             r#"(function (g) {
                 var get = g.__rustkit_cookie_get, set = g.__rustkit_cookie_set;
                 delete g.__rustkit_cookie_get;
@@ -3559,7 +3559,7 @@ impl DomBindings {
         // Sync to JS
         // (`document.title` reads the new document's <title> itself.)
         let mut runtime = self.runtime.borrow_mut();
-        runtime.evaluate_script("__rk.setDocState(document, 'readyState', 'complete');")?;
+        runtime.evaluate_with_host("__rk.setDocState(document, 'readyState', 'complete');")?;
 
         // Rebind the DOM wrappers. Wrappers handed out for a previous
         // document stop resolving (their generation no longer matches).

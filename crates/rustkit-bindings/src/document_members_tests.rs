@@ -240,7 +240,7 @@ fn a_wrapped_cookie_accessor_reaches_the_jar_and_readystate_ignores_assignment()
     assert_eq!(&*jar.borrow(), "a=1");
     let before = ev(&b, "document.readyState");
     assert_eq!(ev(&b, "document.readyState = 'bogus'; document.readyState"), before);
-    assert_eq!(thrown(&b, "'use strict'; document.readyState = 'x';"), "TypeError");
+    assert_eq!(thrown(&b, "(function () { 'use strict'; document.readyState = 'x'; })();"), "TypeError");
 }
 
 /// document.domain (Chrome for Testing 148.0.7778.216 on a.b.test): the
