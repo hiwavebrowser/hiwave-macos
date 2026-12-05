@@ -5,10 +5,14 @@
 //! The order, as Chrome applies it to a navigation:
 //! 1. a byte order mark;
 //! 2. the `charset` parameter of the Content-Type header;
-//! 3. the prescan: a `<meta charset>` or `<meta http-equiv=content-type
-//!    content="...charset=...">` in the first 1024 bytes;
+//! 3. the prescan: the first `<meta charset>` or `<meta http-equiv=content-type
+//!    content="...charset=...">` anywhere in the document. The spec's prescan
+//!    reads 1024 bytes, but Chrome also honours a later one (after a long <head>,
+//!    or inside <body>) by re-decoding; decoding once with it gives the same text;
 //! 4. UTF-8 when the bytes are valid UTF-8 (Chrome's detector picks UTF-8 for
 //!    such bytes), otherwise windows-1252 (the default for an en-US user).
+//!    Chrome runs a content detector here (undeclared Cyrillic windows-1251
+//!    text reads as windows-1251); that is row CHARSET-DETECTOR.
 //!
 //! A UTF-16 label found by the prescan means UTF-8, and `x-user-defined`
 //! means windows-1252 (§13.2.3.2 step "get an attribute" outcome rules).
@@ -32,7 +36,7 @@ pub fn sniff(bytes: &[u8], content_type: Option<&str>) -> &'static Encoding {
     if let Some(enc) = content_type.and_then(charset_param).and_then(|l| Encoding::for_label(l.as_bytes())) {
         return enc;
     }
-    if let Some(enc) = prescan(&bytes[..bytes.len().min(1024)]) {
+    if let Some(enc) = prescan(bytes) {
         return enc;
     }
     if std::str::from_utf8(bytes).is_ok() {
