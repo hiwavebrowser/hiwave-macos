@@ -76,6 +76,7 @@ HOP_BY_HOP = {
 class HarArchive:
     def __init__(self, data: dict):
         self.by_key: Dict[Tuple[str, str], List[dict]] = {}
+        self.sizes: Dict[Tuple[str, str], List[int]] = {}
         self.cursor: Dict[Tuple[str, str], int] = {}
         self.misses: List[str] = []
         self._lock = threading.Lock()
@@ -89,6 +90,7 @@ class HarArchive:
             url = str(request.get("url") or "")
             key = (method, normalize_url(url))
             self.by_key.setdefault(key, []).append(entry)
+            self.sizes.setdefault(key, []).append(len(_entry_text(entry)))
             if method == "GET":
                 self._index_concat(url, entry)
 
@@ -118,11 +120,12 @@ class HarArchive:
     def take(self, method: str, url: str, rsc_prefetch: Optional[bool] = None) -> Tuple[Optional[dict], List[str]]:
         """Return the HAR entry (or a concat assembly) and log lines for this request.
 
-        `rsc_prefetch` is None unless the live request is a Next.js RSC fetch (an `RSC` header):
-        then True for a prefetch (`Next-Router-Prefetch` or `Next-Router-Segment-Prefetch`) and
+        `rsc_prefetch` is None unless the live request is a Next.js route fetch (an `RSC` header and
+        no `Next-Router-Segment-Prefetch`): then True for a prefetch (`Next-Router-Prefetch`) and
         False for a navigation. Recordings may keep no request headers, so RSC entries that share
-        a key are picked by size: a prefetch gets the smallest body and a navigation the largest.
-        Everything else replays the nth entry for the nth request.
+        a key are picked by size: a prefetch gets the smallest body and a navigation the largest,
+        and the pick is logged. Everything else, including segment prefetches and a size shared by
+        two entries, replays the nth entry for the nth request.
 
         Log lines never include cookie or authorization values.
         """
@@ -130,8 +133,13 @@ class HarArchive:
         with self._lock:
             entries = self.by_key.get(key)
             if entries and len(entries) > 1 and rsc_prefetch is not None:
-                pick = min if rsc_prefetch else max
-                return pick(entries, key=lambda entry: len(_entry_text(entry))), []
+                sizes = self.sizes[key]
+                want = min(sizes) if rsc_prefetch else max(sizes)
+                hits = [index for index, size in enumerate(sizes) if size == want]
+                if len(hits) == 1:
+                    kind = "prefetch" if rsc_prefetch else "navigation"
+                    note = f"RSC {kind}: entry {hits[0] + 1} of {len(entries)} by size ({want} B) for {key[0]} {key[1]}"
+                    return entries[hits[0]], [note]
             if entries:
                 index = self.cursor.get(key, 0)
                 self.cursor[key] = index + 1
@@ -282,11 +290,8 @@ class ReplayHandler(BaseHTTPRequestHandler):
             self._send(204, "No Content", [], b"", send_body, 0)
             return
         rsc_prefetch = None
-        if self.headers.get("RSC") is not None:
-            rsc_prefetch = (
-                self.headers.get("Next-Router-Prefetch") is not None
-                or self.headers.get("Next-Router-Segment-Prefetch") is not None
-            )
+        if self.headers.get("RSC") is not None and self.headers.get("Next-Router-Segment-Prefetch") is None:
+            rsc_prefetch = self.headers.get("Next-Router-Prefetch") is not None
         entry, notes = self.server.archive.take(self.command, target, rsc_prefetch)
         for line in notes:
             self.server.log_miss(line)

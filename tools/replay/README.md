@@ -21,11 +21,14 @@ every RSC fetch a miss, and dropping the name too would let an RSC fetch
 take the document's entry for the same path. The prefetch and the full RSC
 payload for one route still share a key, and a recording does not always
 keep request headers (the yahoo recording has none for these). So the live
-request picks: a request with an `RSC` header and `Next-Router-Prefetch` or
-`Next-Router-Segment-Prefetch` gets the smallest recorded body, one with
-`RSC` and neither gets the largest, and a request without `RSC` takes the
-nth entry as above. Two prefetches of different segments, or two
-navigations from different pages, are still not told apart. A measurement
+request picks: a request with an `RSC` header and `Next-Router-Prefetch`
+gets the smallest recorded body, one with `RSC` and no prefetch header gets
+the largest, and each such pick is logged (`RSC prefetch: entry i of n by
+size`). Everything else takes the nth entry as above: requests without
+`RSC`, segment prefetches (`Next-Router-Segment-Prefetch`, which differ
+only in a header), and a smallest or largest size shared by two entries.
+Two navigations from different pages are still not told apart: both get
+the largest. A measurement
 that depends on an RSC payload checks, in the page, the size it received.
 The server does not log response sizes.
 
