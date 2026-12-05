@@ -2,7 +2,8 @@
 
 Method is uppercased by callers. A URL loses its fragment and userinfo,
 lowercases its scheme and host, drops a default port, and sorts its query
-pairs. The path is kept as written, including a trailing slash.
+pairs, leaving out Next.js's `_rsc` cache-buster. The path is kept as
+written, including a trailing slash.
 """
 
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
@@ -23,7 +24,9 @@ def normalize_url(url: str) -> str:
     else:
         netloc = host
     path = parts.path or "/"
-    pairs = parse_qsl(parts.query, keep_blank_values=True)
+    # Next.js's `_rsc` cache-buster differs between runs and browsers; it never selects the
+    # response, so it is not part of the key (YAHOO-REACT-RENDER).
+    pairs = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k != "_rsc"]
     pairs.sort()
     query = urlencode(pairs)
     return urlunparse((scheme, netloc, path, "", query, ""))
