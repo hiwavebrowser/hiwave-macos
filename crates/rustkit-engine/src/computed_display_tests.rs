@@ -370,6 +370,31 @@ fn a_write_inside_a_hidden_subtree_is_read_back_in_the_same_task() {
     );
 }
 
+/// #1670 delta R1 (review 6201077224): a restyle build that does not walk
+/// the hidden subtrees must not leave notes from an earlier walk behind.
+/// Two visible-only writes after the first hidden read, then a write inside
+/// the hidden subtree and a read in one task: Chrome for Testing
+/// 148.0.7778.216 reads the new style (the same `rgb(1, 2, 3) -> rgb(4, 5,
+/// 6)` rule as the test above). Each `eval` is one task. Run by the headless
+/// engine suite.
+#[test]
+fn visible_restyles_after_a_hidden_read_leave_no_stale_hidden_style() {
+    let page = HIDDEN_PAGE
+        .replace(".ad { color: rgb(4, 5, 6) }", ".ad { color: rgb(4, 5, 6) } .x { color: rgb(7, 8, 9) } .y { color: rgb(10, 11, 12) }")
+        .replace("<div id=\"hidden\">", "<p id=\"vis\">v</p><div id=\"hidden\">");
+    assert!(page.contains("<p id=\"vis\">") && page.contains(".y {"), "fixture edits did not apply");
+    let mut e = Engine::new(EngineConfig::default()).expect("engine");
+    let id = e.create_headless_view(Bounds::new(0, 0, 1280, 800)).expect("headless view");
+    e.load_html(id, &page).expect("load_html");
+    assert_reads(&mut e, id, &[("deep", "color", "rgb(1, 2, 3)")]);
+    eval(&mut e, id, "document.getElementById('vis').className = 'x'; 0");
+    eval(&mut e, id, "document.getElementById('vis').className = 'y'; 0");
+    assert_eq!(
+        eval(&mut e, id, "document.body.offsetHeight; var x = document.getElementById('deep'); x.className = 'ad'; getComputedStyle(x).color"),
+        "rgb(4, 5, 6)"
+    );
+}
+
 /// #1670 cost: an element the hidden walk never styles (a `<style>` in
 /// `<head>`, a `<script>` under `display: none`) does not force a build per
 /// read. On yahoo that loop forced 127 builds a run (develop: 8). Chrome
