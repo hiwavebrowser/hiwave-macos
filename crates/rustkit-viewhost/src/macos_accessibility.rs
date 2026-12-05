@@ -476,10 +476,12 @@ fn element_class() -> &'static Class {
 /// remembered so its elements can find it.
 fn enabled_view(this: &Object) -> Option<u64> {
     let view = crate::macos::view_id_of_object(this);
+    // Any view's question counts, a page's too: it starts the enabled
+    // views' trees before the keyboard reaches one of them.
+    crate::accessibility::note_accessibility_query(view);
     if !crate::accessibility_enabled(view) {
         return None;
     }
-    crate::accessibility::note_accessibility_query(view);
     VIEWS.with(|v| {
         v.borrow_mut()
             .insert(view.raw(), this as *const Object as usize)

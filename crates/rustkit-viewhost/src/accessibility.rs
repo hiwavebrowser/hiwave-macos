@@ -10,7 +10,8 @@
 //!
 //! Lazy on both ends: a view serves a tree only once the app enabled it
 //! ([`enable_accessibility`], the app's own views), and the page builds
-//! one only while a client has asked within [`LISTEN_WINDOW`]
+//! one only while a client has asked one of the app's views within
+//! [`LISTEN_WINDOW`]
 //! ([`accessibility_wanted`]). With no client, nothing is built.
 //!
 //! [`InputKind::Accessibility`]: crate::InputKind::Accessibility
@@ -58,14 +59,19 @@ pub fn accessibility_enabled(view: ViewId) -> bool {
 }
 
 /// A client asked `view` something (the platform glue calls this on every
-/// question it answers from the tree).
+/// question a view or one of its elements answers, enabled or not). A
+/// client asking any view is listening to the app, so every enabled view
+/// keeps its tree current, not only the one asked: the keyboard can move
+/// to a view the client has not asked yet (Cmd+L from the page to the
+/// chrome), and that view's first answer must come from a tree, not from
+/// its empty self.
 pub fn note_accessibility_query(view: ViewId) {
     note_accessibility_query_at(view, Instant::now());
 }
 
-pub fn note_accessibility_query_at(view: ViewId, at: Instant) {
+pub fn note_accessibility_query_at(_view: ViewId, at: Instant) {
     with(|map| {
-        if let Some(entry) = map.get_mut(&view.raw()).filter(|e| e.enabled) {
+        for entry in map.values_mut().filter(|e| e.enabled) {
             entry.asked = Some(at);
         }
     });
