@@ -235,17 +235,34 @@
     // `attributes[i]` is live too, so the map is a Proxy over its indices.
     var INDEX = /^(0|[1-9][0-9]*)$/;
     function isIndex(t, k) { return typeof k === 'string' && INDEX.test(k) && Number(k) < t.length; }
+    // Named properties (WebIDL legacy platform object): an attribute's name reads its Attr, unless
+    // the prototype chain has the name (`length`, `item`). Unenumerable, after the indices.
+    function isName(t, k) {
+        return typeof k === 'string' && !INDEX.test(k) && !Reflect.has(t, k) && t[OWNER].getAttributeNames().indexOf(k) >= 0;
+    }
     var traps = {
-        get: function (t, k, r) { return isIndex(t, k) ? t.item(Number(k)) : Reflect.get(t, k, r); },
-        has: function (t, k) { return isIndex(t, k) || Reflect.has(t, k); },
+        get: function (t, k, r) {
+            if (isIndex(t, k)) return t.item(Number(k));
+            if (typeof k === 'string' && !INDEX.test(k) && !Reflect.has(t, k)) {
+                var a = t.getNamedItem(k);
+                if (a) return a;
+            }
+            return Reflect.get(t, k, r);
+        },
+        has: function (t, k) { return isIndex(t, k) || isName(t, k) || Reflect.has(t, k); },
         ownKeys: function (t) {
             var keys = [];
             for (var i = 0; i < t.length; i++) keys.push(String(i));
+            var seen = Object.create(null);
+            t[OWNER].getAttributeNames().forEach(function (n) {
+                if (!seen[n] && !INDEX.test(n) && !Reflect.has(t, n)) { seen[n] = true; keys.push(n); }
+            });
             return keys.concat(Reflect.ownKeys(t));
         },
         getOwnPropertyDescriptor: function (t, k) {
-            return isIndex(t, k) ? { value: t.item(Number(k)), enumerable: true, configurable: true }
-                                 : Reflect.getOwnPropertyDescriptor(t, k);
+            if (isIndex(t, k)) return { value: t.item(Number(k)), enumerable: true, configurable: true };
+            if (isName(t, k)) return { value: t.getNamedItem(k), writable: false, enumerable: false, configurable: true };
+            return Reflect.getOwnPropertyDescriptor(t, k);
         }
     };
     getter(Element.prototype, 'attributes', function () {
