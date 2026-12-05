@@ -2,8 +2,8 @@
 
 Method is uppercased by callers. A URL loses its fragment and userinfo,
 lowercases its scheme and host, drops a default port, and sorts its query
-pairs, leaving out Next.js's `_rsc` cache-buster. The path is kept as
-written, including a trailing slash.
+pairs. Next.js's `_rsc` cache-buster keeps its name and loses its value.
+The path is kept as written, including a trailing slash.
 """
 
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
@@ -24,9 +24,11 @@ def normalize_url(url: str) -> str:
     else:
         netloc = host
     path = parts.path or "/"
-    # Next.js's `_rsc` cache-buster differs between runs and browsers; it never selects the
-    # response, so it is not part of the key (YAHOO-REACT-RENDER).
-    pairs = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k != "_rsc"]
+    # Next.js's `_rsc` value is a hash of the request's router headers (prefetch, segment, state
+    # tree, Next-Url) and differs between runs and browsers, so its value is dropped. The marker
+    # stays, so an RSC fetch never shares a key with the document at the same path. Entries that
+    # still share a key are picked by the live request's headers (server.HarArchive.take).
+    pairs = [(k, "" if k == "_rsc" else v) for k, v in parse_qsl(parts.query, keep_blank_values=True)]
     pairs.sort()
     query = urlencode(pairs)
     return urlunparse((scheme, netloc, path, "", query, ""))
