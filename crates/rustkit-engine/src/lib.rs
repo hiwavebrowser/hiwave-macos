@@ -605,6 +605,8 @@ mod spd3_range_rects_tests;
 // Menlo: the expected rects are Chrome's on macOS.
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
 mod wrapped_inline_align_tests;
+#[cfg(all(test, feature = "headless"))]
+mod ro_hidden_target_tests;
 // Menlo: the expected boxes are Chrome's on macOS.
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
 mod root_rem_tests;
