@@ -174,3 +174,18 @@ fn an_inserted_link_sheet_has_its_rules_in_its_onload() {
         .expect("insert");
     assert_eq!(pump_until_seen(&rt, &mut engine, view), "1 .sentinel");
 }
+
+/// A `data:` sheet (#1687 R1 nit 1): a `data:` fetch is a basic response,
+/// so the sheet is origin-clean and its rules readable, though a `data:`
+/// URL's origin is opaque. Chrome 148: `1 .sentinel`, no throw.
+#[test]
+fn a_data_url_link_sheet_has_its_rules() {
+    let (mut engine, view, _server, _rt) = served(
+        "<!doctype html><html><head>\
+         <link rel=stylesheet href=\"data:text/css,.sentinel{color:rgb(1,2,3);width:17px}\"></head>\
+         <body><div class=sentinel></div></body></html>",
+        "127.0.0.1",
+    );
+    assert_eq!(read(&mut engine, view, "getComputedStyle(document.querySelector('.sentinel')).width"), "17px");
+    assert_eq!(read(&mut engine, view, RULES), "1 .sentinel");
+}
