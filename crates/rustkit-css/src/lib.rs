@@ -5474,6 +5474,22 @@ mod tests {
         }
     }
 
+    /// perplexity's spacer height parses whole: the layout bug (content height
+    /// for `height: clamp(...)`) is not a parse failure.
+    #[test]
+    fn clamp_of_rem_calc_over_vh_and_vh_parses() {
+        let Some(Length::Clamp(triple)) = parse_length("clamp(10rem, calc(60vh - 10rem), 40vh)")
+        else {
+            panic!("expected Length::Clamp");
+        };
+        assert_eq!(triple.0, Length::Rem(10.0));
+        let Length::Calc(sum) = &triple.1 else {
+            panic!("expected a calc() preferred value, got {:?}", triple.1);
+        };
+        assert_eq!((sum.vh, sum.rem, sum.px, sum.percent), (60.0, -10.0, 0.0, 0.0));
+        assert_eq!(triple.2, Length::Vh(40.0));
+    }
+
     fn calc_of(value: &str) -> CalcSum {
         match parse_length(value) {
             Some(Length::Calc(sum)) => *sum,
