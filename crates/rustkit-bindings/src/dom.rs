@@ -290,6 +290,22 @@ pub struct ForcedGeometry {
     pub framed: bool,
 }
 
+/// REBUILD-AUDIT-READS: what a read of computed style alone reads: an element, and for
+/// `innerText` its subtree too. `None`: unknown (counts as under a query container).
+pub(crate) struct StyleScope {
+    pub(crate) node: Option<Rc<Node>>,
+    pub(crate) subtree: bool,
+}
+
+/// Which built styles `DomHost::container_reach` asks.
+#[derive(Clone, Copy)]
+pub(crate) enum StyleLines {
+    /// The last style-only build's (`style_lines`).
+    Styled,
+    /// What was built before this read: the last layout's, and a style-only build since it.
+    LastBuilt,
+}
+
 /// Lays the page out again for a read of geometry or computed style that
 /// follows a script write in the same task (forced layout,
 /// `DomBindings::set_forced_layout`). `None` when it cannot now: the read
@@ -506,6 +522,60 @@ impl DomHost {
     /// Whether the page's sheets have an `@container` rule (see `container_rules`).
     fn container_rules_present(&self) -> bool {
         self.container_rules.as_ref().is_none_or(|has| has())
+    }
+
+    /// REBUILD-AUDIT-READS: whether a container query could answer differently after a layout
+    /// for the read `scope`. A style-only build answers `@container` queries with the last
+    /// layout's container sizes, so only an element with a query container among its flat-tree
+    /// ancestors (css-contain-3 §6.1 "query container": the nearest shadow-including ancestor
+    /// in the flat tree with a `container-type` other than `normal`), or one that is a container
+    /// itself (its pseudo-elements query it), can read a stale answer. `innerText` reads its
+    /// descendants' styles too: its subtree counts. `which` names the styles asked
+    /// (`StyleLines`). A page with no `@container` rule is never reached. An element whose
+    /// flat-tree parent cannot be told (a host child with no assigned slot) counts as reached;
+    /// an ancestor with no published style generated no box in that build, so it measures no
+    /// size a layout could change, and does not.
+    fn container_reach(&self, scope: &StyleScope, which: StyleLines) -> bool {
+        if !self.container_rules_present() {
+            return false;
+        }
+        let Some(node) = scope.node.as_ref() else {
+            return true;
+        };
+        let container = |n: &Node| {
+            let raw = n.id.raw();
+            let has = |lines: Option<String>| lines.is_some_and(|l| l.lines().any(|r| r.starts_with("container-type\t")));
+            match which {
+                StyleLines::Styled => has(self.style_of(true, raw)),
+                StyleLines::LastBuilt => {
+                    has(self.computed_of(raw)) || (self.style_lines.is_some() && has(self.style_of(true, raw)))
+                }
+            }
+        };
+        let mut at = Some(node.clone());
+        while let Some(n) = at {
+            if n.is_element() && container(&n) {
+                return true;
+            }
+            at = match n.parent() {
+                Some(p) if p.shadow_root().is_some() => match n.assigned_slot() {
+                    Some(slot) => Some(slot),
+                    None => return true,
+                },
+                Some(p) => Some(p),
+                None => n.shadow_host(),
+            };
+        }
+        if scope.subtree {
+            let mut stack: Vec<Rc<Node>> = node.children();
+            while let Some(n) = stack.pop() {
+                if n.is_element() && container(&n) {
+                    return true;
+                }
+                stack.extend(n.children());
+            }
+        }
+        false
     }
 
     /// Whether `node` is in the bound document's tree (shadow trees included): what a build
@@ -748,7 +818,18 @@ impl DomHost {
     /// rendered box (CSSOM §resolved value). A write to Web Animations' layer alone keeps
     /// today's path: an animation frame over the published boxes answers it without a build
     /// (LAT19), and a build when it cannot.
-    pub(crate) fn ensure_fresh_style(host: &SharedDomHost, dirty: &crate::DirtyMark, read: &'static str) {
+    ///
+    /// `scope` is the element read (and, for `innerText`, its subtree): a container query that
+    /// could reach it makes the read lay out (`DomHost::container_reach`).
+    pub(crate) fn ensure_fresh_style(host: &SharedDomHost, dirty: &crate::DirtyMark, read: &'static str, scope: &StyleScope) {
+        if dirty.style_fresh() {
+            // A style-only build has every write, but it answered container queries with the
+            // last layout's sizes: under a query container this read needs the layout.
+            if host.borrow().container_reach(scope, StyleLines::Styled) {
+                Self::force_layout(host, dirty, read, dirty.cause().unwrap_or("other"));
+            }
+            return;
+        }
         if !dirty.needs_style() {
             return;
         }
@@ -757,7 +838,7 @@ impl DomHost {
             return;
         }
         let cause = dirty.cause().unwrap_or("other");
-        Self::force_style(host, dirty, read, cause);
+        Self::force_style(host, dirty, read, cause, scope);
     }
 
     /// Style the page again now, without a layout pass (the engine's forced layout closure in
@@ -766,9 +847,16 @@ impl DomHost {
     /// forced-layout budget like a layout (it is a build), but not as a forced layout: the
     /// report's `styled`. The published geometry stays the last layout's, and a geometry read
     /// after it still lays out (`since_layout` is left set).
-    pub(crate) fn force_style(host: &SharedDomHost, dirty: &crate::DirtyMark, read: &'static str, cause: &'static str) {
-        // Container queries need the layout's container sizes: a forced layout, as on develop.
-        if host.borrow().container_rules_present() {
+    pub(crate) fn force_style(
+        host: &SharedDomHost,
+        dirty: &crate::DirtyMark,
+        read: &'static str,
+        cause: &'static str,
+        scope: &StyleScope,
+    ) {
+        // Container queries need the layout's container sizes: under a query container in the
+        // last built styles, a forced layout, as on develop.
+        if host.borrow().container_reach(scope, StyleLines::LastBuilt) {
             Self::force_layout(host, dirty, read, cause);
             return;
         }
@@ -815,15 +903,18 @@ impl DomHost {
             h.note_forced_decline("build state in use");
             return;
         };
-        // The build met an `@container` rule the last one did not have (a sheet the task
-        // wrote): its answers are the old sizes' (CQ1). Lay out instead.
-        if h.container_rules_present() {
+        let old_lines = std::mem::replace(&mut h.style_lines, styled.computed_lines);
+        let old_computed = std::mem::take(&mut *h.style_computed.borrow_mut());
+        // The build's own styles put a query container above the element (a write this task
+        // made one, or a sheet brought the first `@container` rule): its answers are the old
+        // sizes' (CQ1). Set it aside and lay out instead.
+        if h.container_reach(scope, StyleLines::Styled) {
+            h.style_lines = old_lines;
+            *h.style_computed.borrow_mut() = old_computed;
             drop(h);
             Self::force_layout(host, dirty, read, cause);
             return;
         }
-        h.style_computed.borrow_mut().clear();
-        h.style_lines = styled.computed_lines;
         h.hidden_retried = false;
         h.forced_in_task += 1;
         h.forced_report.styled += 1;
@@ -873,11 +964,12 @@ impl DomHost {
                 return;
             }
             h.hidden_retried = true;
-            flags
+            (flags, node)
         };
+        let (flags, node) = flags;
         flags.wanted.set(true);
         match style_only {
-            true => Self::force_style(host, dirty, "computed_style", "hidden_style"),
+            true => Self::force_style(host, dirty, "computed_style", "hidden_style", &StyleScope { node: Some(node), subtree: false }),
             false => Self::force_layout(host, dirty, "computed_style", "hidden_style"),
         }
     }
@@ -2880,14 +2972,15 @@ pub(crate) fn install(
                 _ => None,
             };
             if let Some(read) = style_read {
-                let in_document = {
+                let (in_document, node) = {
                     let mut host = h.borrow_mut();
                     let node = host.node(args);
                     host.forced_read_node = node.as_ref().map(|n| n.id.raw());
-                    node.is_some_and(|n| host.in_bound_document(&n))
+                    (node.as_ref().is_some_and(|n| host.in_bound_document(n)), node)
                 };
                 if in_document {
-                    DomHost::ensure_fresh_style(&h, &d, read);
+                    let scope = StyleScope { node, subtree: read == "inner_text" };
+                    DomHost::ensure_fresh_style(&h, &d, read, &scope);
                 }
                 let mut host = h.borrow_mut();
                 host.forced_read_node = None;

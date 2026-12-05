@@ -265,3 +265,57 @@ fn a_style_read_under_a_container_query_reads_the_value_after_layout() {
     assert_eq!(got, "none", "the query answered with the container's new width");
     assert_eq!(forced(&e, view) - before, 1, "a page with container rules lays out, as on develop");
 }
+
+/// A page with `@container` rules, a query container `#box` holding `#kid`, a block `#wrap`
+/// (400px, not a container) holding `#k2`, and `#free` outside both.
+const CONTAINER_PAGE: &str = "<!doctype html><html><head><style>body { margin: 0 }\
+    #box { container-type: inline-size; width: 200px }\
+    #wrap { width: 400px } #wrap.ct { container-type: inline-size }\
+    @container (min-width: 300px) { #kid, #k2 { display: none } }\
+    .x { display: flex; visibility: hidden }\
+    </style></head><body><div id=box><span id=kid>k</span></div>\
+    <div id=wrap><span id=k2>k2</span></div><p id=free>f <span id=fs>s</span></p></body></html>";
+
+/// (1) The `@container` guard is per element: on a page with container rules, an element no
+/// query container is above reads style after a write with no layout, and right.
+#[test]
+fn a_style_read_outside_every_query_container_forces_no_layout() {
+    let (mut e, view) = engine_with(CONTAINER_PAGE);
+    run(&mut e, view, "document.body.offsetHeight");
+    let before = forced(&e, view);
+    let got = run(
+        &mut e,
+        view,
+        "document.getElementById('box').style.width = '400px'; \
+         var f = document.getElementById('fs'); f.className = 'x'; \
+         var s = getComputedStyle(f); [s.display, s.visibility, document.getElementById('free').innerText].join(' ')",
+    );
+    assert_eq!(got, "flex hidden f");
+    assert_eq!(forced(&e, view) - before, 0, "no query container above #fs or in #free");
+    assert!(e.relayout_stats(view).unwrap().forced_styles >= 1);
+    // The same task, then the element under the resized container: a layout, and its answer.
+    let got = run(
+        &mut e,
+        view,
+        "document.getElementById('box').style.width = '200px'; getComputedStyle(document.getElementById('fs')).display + ' ' + \
+         (document.getElementById('box').style.width = '400px', getComputedStyle(document.getElementById('kid')).display)",
+    );
+    assert_eq!(got, "flex none");
+}
+
+/// (2) A write in the task makes an ancestor a query container: the style-only build shows it,
+/// is set aside, and the read lays out. `#wrap` is 400px, so `#k2` under it matches
+/// `@container (min-width: 300px)` once `#wrap` is a container (Chrome: `none`).
+#[test]
+fn a_write_that_makes_an_ancestor_a_container_reads_the_value_after_layout() {
+    let (mut e, view) = engine_with(CONTAINER_PAGE);
+    assert_eq!(run(&mut e, view, "getComputedStyle(document.getElementById('k2')).display"), "inline");
+    let before = forced(&e, view);
+    let got = run(
+        &mut e,
+        view,
+        "document.getElementById('wrap').className = 'ct'; getComputedStyle(document.getElementById('k2')).display",
+    );
+    assert_eq!(got, "none");
+    assert_eq!(forced(&e, view) - before, 1, "the read under the new container lays out");
+}
