@@ -687,3 +687,16 @@ fn a_new_frames_blank_document_has_a_head_a_script_can_be_appended_to() {
         r#"String("1|true|HEAD|HEAD,BODY|HEAD|1")"#
     );
 }
+
+/// The same frame document's class query takes every token of its argument (Chrome 148: `x y`
+/// needs both classes; an empty argument matches nothing).
+#[test]
+fn a_flat_frames_class_query_needs_every_token() {
+    let mut page = Page::load(false, WITH_MAGIC);
+    assert_eq!(
+        page.js(
+            "var a = document.createElement('iframe'); document.body.appendChild(a); var d = a.contentDocument;              var e = d.createElement('div'); e.className = 'x y'; d.body.appendChild(e);              var f = d.createElement('div'); f.className = 'x'; d.body.appendChild(f);              [d.getElementsByClassName('x').length, d.getElementsByClassName('x y').length, d.getElementsByClassName('y x').length,               d.getElementsByClassName('x z').length, d.getElementsByClassName('').length].join('|')"
+        ),
+        r#"String("2|1|1|0|0")"#
+    );
+}

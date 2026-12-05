@@ -2548,7 +2548,11 @@ pub(crate) fn install(
                         && if tag {
                             arg == "*" || n.tag_name().is_some_and(|t| t.eq_ignore_ascii_case(arg))
                         } else {
-                            n.get_attribute("class").is_some_and(|c| c.split_whitespace().any(|cls| cls == arg))
+                            // Every token of `arg` (Chrome: 'x y' needs both; none matches nothing).
+                            let wanted: Vec<&str> = arg.split_whitespace().collect();
+                            !wanted.is_empty()
+                                && n.get_attribute("class")
+                                    .is_some_and(|c| wanted.iter().all(|w| c.split_whitespace().any(|cls| cls == *w)))
                         };
                     if hit {
                         under.push(n);
