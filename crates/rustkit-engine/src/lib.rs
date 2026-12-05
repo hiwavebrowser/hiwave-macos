@@ -305,6 +305,8 @@ use rustkit_layout::{
 };
 use std::borrow::Cow;
 use std::cell::Cell;
+mod accessibility;
+pub use accessibility::AccessibilityKey;
 pub mod inspector;
 mod inspector_glue;
 mod svg_computed;
@@ -391,7 +393,7 @@ pub const LIVE_SCRIPT_STOP_MS: u64 = 30_000;
 /// real time and `performance.now()` jumped with it.
 pub const LIVE_TIMER_HORIZON_MS: u64 = 0;
 pub use content_thread::{
-    content_stack_bytes, content_thread_enabled, ContentThread, ContentThreadError,
+    content_stack_bytes, content_thread_enabled, ContentThread, ContentThreadError, PageAccessibility,
 };
 mod wgate;
 pub use wgate::{InputClass, InputMark, VisitTag};
@@ -843,6 +845,8 @@ mod pseudo_display_none_tests;
 mod positioned_paint_order_tests;
 #[cfg(test)]
 mod abspos_percent_height_image_tests;
+#[cfg(test)]
+mod accessibility_tests;
 #[cfg(test)]
 mod flex_abspos_static_position_tests;
 #[cfg(test)]

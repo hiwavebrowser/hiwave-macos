@@ -74,11 +74,12 @@ still sets exit code `1`, but it is labelled so it is not read as a regression:
 its detail starts `A8-blocked (...)`, its `result.json` row has
 `"blocked_by": "A8"` (every row has the field, `null` when unlabelled),
 `tally.blocked` counts them per gap, and the summary line reads
-`FAIL 3 (1 A8-blocked)`. Today the one entry is b11's "the sidebar shows a
-Settings item": `hwdrive find` is an Accessibility lookup and the RustKit
-chrome has no AX tree until A8 (T39). The label applies only on the RustKit
-chrome; with `HIWAVE_RUSTKIT_CHROME=0` a miss is a plain `FAIL`. When a
-labelled assertion passes, its detail says to drop the entry.
+`FAIL 3 (1 A8-blocked)`. The table is empty today: its one entry, b11's
+"the sidebar shows a Settings item", was dropped once A8 gave the RustKit
+chrome an Accessibility tree and b11 passed on the real path (#1678). The
+label applies only on the RustKit chrome; with `HIWAVE_RUSTKIT_CHROME=0` a
+miss is a plain `FAIL`. When a labelled assertion passes, its detail says to
+drop the entry.
 
 ## Recording a pass (`--record`)
 
@@ -122,6 +123,7 @@ every batch.
 | move, click, wheel, keys | Accessibility grant, screen unlocked |
 | resize | Accessibility grant, screen unlocked |
 | `hwdrive find` (elements of the chrome and settings WebViews by their accessible text or role) | Accessibility grant |
+| `hwdrive focused` (the app's focused element: role, title, box) | Accessibility grant |
 
 The grants belong to the program that starts the driver (the terminal, or
 the program a launchd job runs), not to the script. `hwdrive request`, run by
@@ -166,6 +168,7 @@ of a run (about a minute for all checks).
 | `e19_icon_hover` | CH2.E19 | `e19_icon_hover.html`: an inline svg icon filled red, green by `#b:hover svg path`; the frame at rest, under the pointer, and off the button | yes |
 | `e22_focus_ring` | CH2.E22 | `e22_focus_ring.html`: the chrome's toolbar row before and after a click in the address bar (its `:focus-within` accent border); a field bordered red, green by `#f:focus`, before and after Tab from the page's blank half | yes |
 | `b11_settings_save` | CH2.B11 Save Settings | `e9_final.html`; the sidebar's Settings, the 'Sidebar Open on Startup' toggle and Save Settings, found by `hwdrive find` (Accessibility) and clicked; asserts settings.json changed and that the page said 'Settings saved!' only when it was written | yes, and Accessibility |
+| `a8_settings_keyboard` | CH3.A8 keyboard-only Settings | `e9_final.html`; Cmd+L, then Tab until `hwdrive focused` (the app's AXFocusedUIElement) is the sidebar's Settings button, Shift-Tab back and Tab again, then Space; asserts the focused element follows each key and the settings window opens | yes, and Accessibility |
 
 ### The I0(a) checks
 
@@ -234,7 +237,7 @@ a bundle; one window; the fixture is plain HTTP on 127.0.0.1.
 
 Pete approved trimming the per-batch real window (2026-12-01). A batch now runs the **smoke set**, one pass of the
 11 checks in `scripts/gate/rw_smoke.txt` (gate config `rw_set = "smoke"`, about 3 min), and the **full suite** (all
-63 checks, two passes) runs **nightly on Aftermath** through its queue runner, outside batches, and posts any failure.
+64 checks, two passes) runs **nightly on Aftermath** through its queue runner, outside batches, and posts any failure.
 
 Why: in 99 full passes over batches 60-158 the per-batch full suite's only non-blocked FAILs were `i0a_close` and
 `i0a_layout` (batch 71, input timing), and the flakes `h2` (FLK-RW-SIDEPANEL-RESIZE) and `e3_cut_copy` (pasteboard);
@@ -242,7 +245,7 @@ Why: in 99 full passes over batches 60-158 the per-batch full suite's only non-b
 scroll, click-navigation, keyboard, focus, resize, context-menu, redirect and busy-page coverage, and the two checks
 that did catch something; everything else is still run every night.
 
-Moved to nightly (52 checks):
+Moved to nightly (53 checks):
 
 - `a2`: `a2_chrome_boots`, `a2_chrome_navigate`, `a2_chrome_typed_url`
 - `a3`: `a3_passthrough_click`, `a3_dropdown_over_page`, `a3_cmd_l_from_page`, `a3_resize`
@@ -251,6 +254,7 @@ Moved to nightly (52 checks):
 - `a4`: `a4_shelf`, `a4_inspector`, `a4_settings`, `a4_private`
 - `a6`: `a6_url_log`
 - `a7`: `a7_no_bridge_in_content`
+- `a8`: `a8_settings_keyboard`
 - `b11`: `b11_settings_save`
 - `e12`: `e12_input_select_all`
 - `e19`: `e19_icon_hover`
