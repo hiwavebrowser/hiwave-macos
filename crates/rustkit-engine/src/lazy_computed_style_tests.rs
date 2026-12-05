@@ -319,3 +319,21 @@ fn a_write_that_makes_an_ancestor_a_container_reads_the_value_after_layout() {
     assert_eq!(got, "none");
     assert_eq!(forced(&e, view) - before, 1, "the read under the new container lays out");
 }
+
+/// #1699 R1 nit (b): a held declaration whose two maps are taken at two moments. `display`
+/// (style map) is read before a write, `width` (layout map) first after it: each map is the
+/// DOM as it was at its first read, so the object answers `block` (before the write) beside
+/// `100px` (after it). Pinned as it is. Chrome's object is fully live: it reads `flex 100px`
+/// (both after the write).
+#[test]
+fn a_held_declaration_takes_each_map_at_its_first_read() {
+    let (mut e, view) = loaded();
+    run(&mut e, view, "window.cs = getComputedStyle(document.getElementById('a')); cs.display");
+    let got = run(
+        &mut e,
+        view,
+        "var a = document.getElementById('a'); a.className = 'x'; a.style.width = '100px'; \
+         [cs.display, cs.width].join(' ')",
+    );
+    assert_eq!(got, "block 100px");
+}
