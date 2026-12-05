@@ -740,6 +740,9 @@ pub(crate) struct ViewLayout {
     /// set is empty (nothing restyles, nothing changes a box), so it keeps the last layout and
     /// builds nothing (`Engine::relayout` sets it, the relayout takes it); with how many did.
     pub(crate) empty_skip: Cell<bool>,
+    /// REBUILD-EMPTY-SKIP: the task drew on a canvas that no frame has shown yet, so its relayout may
+    /// not be skipped (the build's list is what paints it). Set at the task's flush, taken by the relayout.
+    pub(crate) painted_in_task: Cell<bool>,
     pub(crate) empty_skips: Cell<u32>,
     /// REBUILD-EMPTY-SKIP: every script write since the task's forced layout built has a record, and
     /// the records dirty nothing; how far they moved the DOM write count (set at the task's flush,

@@ -12407,6 +12407,13 @@ impl Engine {
                     .all(|(kind, _)| matches!(kind, "script_mutation" | "timer" | "scroll" | "observer_callback"));
             let nothing_dirty = dirty.as_ref().is_some_and(|d| d.full.is_none() && d.nodes.is_empty());
             let skippable = only_script && nothing_dirty && pointer_restyle.is_none();
+            // REBUILD-EMPTY-SKIP: a task that scrolled an element (or the page) or drew on a canvas has
+            // something to show that only a build's list carries: its relayout is built (R1 on #1669).
+            // `scrolled_in_task` is read here, before the trust check below clears it.
+            let shows_something = self.views.get(&id).is_some_and(|view| {
+                let painted = view.lay.painted_in_task.replace(false);
+                painted || view.lay.scrolled_in_task.get()
+            });
             if let Some(view) = self.views.get(&id) {
                 if incremental_layout::mode() != incremental_layout::Mode::Off {
                     view.lay.incremental_skip_build.set(skippable);
@@ -12415,7 +12422,7 @@ impl Engine {
                 // it, so only Off takes it here.
                 view.lay
                     .empty_skip
-                    .set(skippable && incremental_layout::mode() == incremental_layout::Mode::Off);
+                    .set(skippable && !shows_something && incremental_layout::mode() == incremental_layout::Mode::Off);
             }
         }
         // LPF1: script writes that marked their elements for a new style and paint only (no box,
@@ -12755,7 +12762,6 @@ impl Engine {
             && with.focus_chain == *lay.focus_chain.borrow()
             && with.focus_visible == lay.focus_visible.get();
         if !same
-            || lay.scrolled_in_task.get()
             || lay.forced_tree.borrow().is_some()
             || lay.animations.borrow().running()
             || lay.animations.borrow().svg_moving()
@@ -28672,6 +28678,9 @@ impl Engine {
         if scrolled || element_scrolled {
             view.doc.lay.scrolled_in_task.set(true);
         }
+        if canvas_painted && dirty != DomDirty::Clean {
+            view.doc.lay.painted_in_task.set(true);
+        }
         if dirty != DomDirty::Clean {
             // A mark with no log record behind it: the set from the log is not the whole.
             view.doc.pending_dirty = Some(if unlogged {
@@ -29056,6 +29065,11 @@ impl Engine {
                 self.relist_after_element_scroll(id);
             }
             return;
+        }
+        if canvas_painted {
+            if let Some(view) = self.views.get(&id) {
+                view.lay.painted_in_task.set(true);
+            }
         }
         let started = std::time::Instant::now();
         if let Err(e) = self.relayout(id) {
