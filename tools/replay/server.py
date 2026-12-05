@@ -164,6 +164,9 @@ class HarArchive:
 
 
 class ReplayServer(ThreadingHTTPServer):
+    # socketserver's default listen backlog is 5: a page that opens a dozen connections at once got the rest reset
+    # ("Connection reset by peer", "could not connect") and replayed differently from its recording.
+    request_queue_size = 256
     allow_reuse_address = True
     daemon_threads = True
 

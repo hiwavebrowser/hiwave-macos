@@ -829,30 +829,8 @@ impl ResourceLoader {
             }
         }
 
-        // If replay_proxy is configured, rewrite outbound socket request to proxy on first entry
-        if let Some(ref proxy) = self.config.replay_proxy {
-            if !request.is_replay_proxied {
-                let mut req = request.clone();
-                req.is_replay_proxied = true;
-                let orig_url_str = req.url.to_string();
-                if let Ok(val) = HeaderValue::try_from(orig_url_str.as_str()) {
-                    req.headers.insert(HeaderName::from_static("x-original-url"), val);
-                }
-                if let Some(host) = req.url.host_str() {
-                    if let Ok(val) = HeaderValue::try_from(host) {
-                        req.headers.insert(HeaderName::from_static("host"), val);
-                    }
-                }
-                let mut proxy_target = proxy.clone();
-                proxy_target.set_path(req.url.path());
-                proxy_target.set_query(req.url.query());
-                req.url = proxy_target;
-                return Box::pin(self.fetch_with(req, client, false)).await;
-            }
-        }
-
         // Apply interception
-        if let Some(interceptor) = &self.interceptor {
+        if let Some(interceptor) = self.interceptor.as_ref().filter(|_| !request.is_replay_proxied) {
             let action = interceptor.read().await.intercept(&request).await;
             match action {
                 InterceptAction::Allow => {}
@@ -876,6 +854,64 @@ impl ResourceLoader {
             }
         }
         
+        // If replay_proxy is configured, send the request to the proxy on first entry. Redirects are
+        // followed here, hop by hop, each through the proxy with its own original URL: the HTTP client
+        // would follow a replayed 301's absolute `Location` straight to the real host, which the
+        // loopback-only address policy refuses (REPLAY-REDIRECT-ABSOLUTE).
+        if let Some(ref proxy) = self.config.replay_proxy {
+            if !request.is_replay_proxied {
+                let follow = client.follows_redirects();
+                let hop_client = client.clone().with_follow_redirects(false);
+                let mut current = request.clone();
+                let mut chain: Vec<(Url, StatusCode)> = Vec::new();
+                loop {
+                    let mut req = current.clone();
+                    req.is_replay_proxied = true;
+                    let orig_url_str = req.url.to_string();
+                    if let Ok(val) = HeaderValue::try_from(orig_url_str.as_str()) {
+                        req.headers.insert(HeaderName::from_static("x-original-url"), val);
+                    }
+                    if let Some(host) = req.url.host_str() {
+                        if let Ok(val) = HeaderValue::try_from(host) {
+                            req.headers.insert(HeaderName::from_static("host"), val);
+                        }
+                    }
+                    let mut proxy_target = proxy.clone();
+                    proxy_target.set_path(req.url.path());
+                    proxy_target.set_query(req.url.query());
+                    req.url = proxy_target;
+                    let mut response = Box::pin(self.fetch_with(req, if follow { &hop_client } else { client }, false)).await?;
+                    let next = if follow && response.status.is_redirection() && chain.len() < self.config.max_redirects {
+                        response
+                            .headers
+                            .get("location")
+                            .and_then(|v| v.to_str().ok())
+                            .and_then(|loc| current.url.join(loc).ok())
+                    } else {
+                        None
+                    };
+                    match next {
+                        Some(next_url) => {
+                            chain.push((current.url.clone(), response.status));
+                            // As the HTTP client does: a followed hop is a GET with fresh headers.
+                            current = Request::get(next_url);
+                            current.credentials = request.credentials;
+                            current.id = request.id;
+                        }
+                        None => {
+                            // The response answers the original URL, not the loopback one it travelled to: the
+                            // policy checks that follow (mixed content on module scripts, redirect chains) read it.
+                            response.url = current.url.clone();
+                            if !chain.is_empty() {
+                                response.redirect_chain = chain;
+                            }
+                            return Ok(response);
+                        }
+                    }
+                }
+            }
+        }
+
         // Check cache for GET requests
         let cache_key = if use_cache && request.method == Method::GET && self.cache.enabled() {
             let key = CacheKey::new(&request.url);

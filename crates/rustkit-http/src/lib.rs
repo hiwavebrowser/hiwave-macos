@@ -530,6 +530,11 @@ impl Client {
         self
     }
 
+    /// Whether this client follows redirects itself.
+    pub fn follows_redirects(&self) -> bool {
+        self.config.follow_redirects
+    }
+
     /// The same client, following redirects or not. With `false` a 3xx comes
     /// back as the response (status, `Location` and all) for the caller to
     /// vet and follow itself, hop by hop.
