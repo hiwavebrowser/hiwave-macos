@@ -56200,9 +56200,11 @@ mod document_encoding_tests {
                     .find(|(p, _, _)| *p == path)
                     .map(|(_, c, b)| (c.clone(), b.clone()))
                     .unwrap_or(("text/plain".into(), Vec::new()));
+                // A path under /e403/ answers 403, the rest 200.
+                let status = if path.starts_with("/e403/") { "403 Forbidden" } else { "200 OK" };
                 let _ = write!(
                     stream,
-                    "HTTP/1.1 200 OK\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                     body.len()
                 );
                 let _ = stream.write_all(&body);
@@ -56259,6 +56261,37 @@ mod document_encoding_tests {
         ]);
         assert_eq!(text_of(port, "/gbk"), "中文");
         assert_eq!(text_of(port, "/both"), "中文");
+    }
+
+    /// A server's error page is shown as the page, so it is decoded the same
+    /// way. Chrome for Testing 148.0.7778.216, status 403, body
+    /// `<p id=p>Acc\xe8s refus\xe9 caf\xe9</p>`: "Accès refusé café" with the
+    /// charset in the header, in a <meta>, and with no declaration (Talos,
+    /// 12-05). The strict UTF-8 read made the body '' and failed the load.
+    #[test]
+    fn an_error_page_that_is_not_utf8_is_decoded_like_any_document() {
+        let body = b"Acc\xe8s refus\xe9 caf\xe9";
+        let port = serve(vec![
+            ("/e403/header", "text/html; charset=windows-1252".into(), page(b"", body)),
+            ("/e403/meta", "text/html".into(), page(b"<meta charset=windows-1252>", body)),
+            ("/e403/bare", "text/html".into(), page(b"", body)),
+        ]);
+        for path in ["/e403/header", "/e403/meta", "/e403/bare"] {
+            assert_eq!(text_of(port, path), "Accès refusé café", "{path}");
+        }
+    }
+
+    #[test]
+    fn an_error_response_with_no_body_still_fails_the_navigation() {
+        let port = serve(vec![("/e403/empty", "text/html".into(), Vec::new())]);
+        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        let view = engine
+            .create_headless_view(Bounds { x: 0, y: 0, width: 200, height: 100 })
+            .expect("view");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        assert!(rt
+            .block_on(engine.load_url(view, Url::parse(&format!("http://127.0.0.1:{port}/e403/empty")).unwrap()))
+            .is_err());
     }
 
     #[test]
