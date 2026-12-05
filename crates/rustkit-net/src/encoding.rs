@@ -209,6 +209,31 @@ mod tests {
     }
 
     #[test]
+    fn a_meta_inside_raw_text_or_another_tags_attribute_is_not_a_declaration() {
+        // Chrome for Testing 148.0.7778.216 ignores a `<meta charset=koi8-r>` written inside
+        // <script>, <style>, <title>, <textarea> and <noscript>, early or after 2 KB (R1 on #1673:
+        // the whole-document scan must not read script strings).
+        let pad = format!("<!--{}-->", "x".repeat(2000));
+        for wrap in [
+            "<script>var s='<meta charset=koi8-r>';</script>",
+            "<style>/*<meta charset=koi8-r>*/</style>",
+            "<title><meta charset=koi8-r></title>",
+            "<textarea><meta charset=koi8-r></textarea>",
+            "<noscript><meta charset=koi8-r></noscript>",
+            "<div title='<meta charset=koi8-r>'></div>",
+        ] {
+            for pre in ["", pad.as_str()] {
+                let page = format!("<head>{pre}{wrap}</head><body><p>caf");
+                let mut bytes = page.into_bytes();
+                bytes.push(0xE9);
+                assert_eq!(sniff(&bytes, None).name(), "windows-1252", "{wrap} after {} bytes", pre.len());
+            }
+        }
+        // A real meta after a script still counts.
+        assert_eq!(sniff(b"<script>var a='<b>';</script><meta charset=koi8-r>\xE9", None).name(), "KOI8-R");
+    }
+
+    #[test]
     fn decoding_never_fails_and_replaces_malformed_bytes() {
         let (t, e) = decode_html(b"<p>\xFF\xFE\xFD</p>", Some("text/html; charset=utf-8"));
         assert_eq!(e.name(), "UTF-8");
