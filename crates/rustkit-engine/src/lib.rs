@@ -23556,7 +23556,7 @@ impl Engine {
     /// Fetch and parse one external stylesheet. Owns what it uses, so a
     /// fetch still out at the load's budget can finish on a live turn.
     /// `page`: the document's URL. A sheet that came from its origin, every
-    /// redirect hop included, keeps its text for the CSSOM
+    /// redirect hop included, or from a `data:` URL, keeps its text for the CSSOM
     /// (`Stylesheet::cssom_text`); another origin's does not, as no CORS
     /// request is made for it (CSSOM §6.1 origin-clean flag).
     async fn fetch_stylesheet(
@@ -23576,8 +23576,11 @@ impl Engine {
             Ok(response) => {
                 let received = guard.map(|g| g.received(&response));
                 let same_origin = |u: &Url| page.as_ref().is_some_and(|p| p.origin() == u.origin());
-                let origin_clean =
-                    same_origin(&response.url) && response.redirect_chain.iter().all(|(hop, _)| same_origin(hop));
+                // A `data:` fetch with no redirect is a basic response, so
+                // origin-clean though its origin is opaque (#1687 R1 nit 1).
+                let data = response.url.scheme() == "data" && response.redirect_chain.is_empty();
+                let origin_clean = data
+                    || (same_origin(&response.url) && response.redirect_chain.iter().all(|(hop, _)| same_origin(hop)));
                 if response.ok() {
                     let text = response.text().await;
                     if let Some(received) = received {
