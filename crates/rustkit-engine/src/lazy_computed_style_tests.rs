@@ -1,0 +1,228 @@
+//! REBUILD-AUDIT-READS (A): `getComputedStyle` laid the page out at the
+//! call, before any property was read, and for every property. Chrome brings
+//! style up to date when a property is read and lays out only for a
+//! layout-dependent property of a rendered box (CSSOM §resolved value:
+//! width, height, margins, paddings, insets and the like). On yahoo's
+//! offline replay (develop after #1670, 60 s, 2 runs) 42-43 of the 73-78
+//! forced `computed_style` layouts read only `display`, `visibility`,
+//! `overflow` or `position`: 3.5-3.6 s a run.
+//!
+//! (B): `innerText` of an element that is not being rendered (no box:
+//! `display: none` on itself or an ancestor, or never in the rendered tree)
+//! is its `textContent` (HTML §3.2.7). On the same replay 14 of 46 forced
+//! `inner_text` layouts were of `<script>` elements.
+//!
+//! Each `execute_script` is one task; `forced_layouts` counts the forced
+//! layouts of all tasks so far (`RelayoutStats`).
+
+#![cfg(all(test, feature = "headless"))]
+
+use super::*;
+
+const PAGE: &str = "<!doctype html><html><head><style>\
+    body { margin: 0 }\
+    #a { width: 50%; height: 20px; padding: 3px; margin: 4px }\
+    .x { display: flex; visibility: hidden; overflow: hidden; position: relative; color: rgb(1, 2, 3) }\
+    .y { display: inline-block; visibility: visible; overflow: scroll; position: absolute }\
+    #h { display: none }\
+    </style></head><body>\
+    <div id=a>a<span>s</span></div>\
+    <div id=h><span id=inh>i</span><script id=hs>var hidden = 1;</script></div>\
+    <p id=p>para <b>bold</b></p>\
+    <script id=sc>var t = 1;</script>\
+    </body></html>";
+
+fn engine_with(page: &str) -> (Engine, EngineViewId) {
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine
+        .create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 200 })
+        .expect("view");
+    engine.load_html(view, page).expect("load_html");
+    (engine, view)
+}
+
+fn run(engine: &mut Engine, view: EngineViewId, script: &str) -> String {
+    let value = engine.execute_script(view, &format!("String(eval({script:?}))")).unwrap();
+    value
+        .strip_prefix("String(\"")
+        .and_then(|v| v.strip_suffix("\")"))
+        .unwrap_or_else(|| panic!("{script} evaluated to {value}"))
+        .replace("\\\"", "\"")
+}
+
+fn forced(engine: &Engine, view: EngineViewId) -> u64 {
+    engine.relayout_stats(view).unwrap().forced_layouts
+}
+
+/// The page, with an `<ins>` script put in `<head>` (yahoo's ad-bait shape,
+/// #1670) and every element read once, so the reads below start from a
+/// published layout with nothing pending.
+fn loaded() -> (Engine, EngineViewId) {
+    let (mut e, view) = engine_with(PAGE);
+    run(
+        &mut e,
+        view,
+        "(() => { const i = document.createElement('ins'); i.id = 'hi'; \
+         i.style = 'display:inline-block; position:absolute; visibility:visible'; \
+         document.head.appendChild(i); return 1; })()",
+    );
+    run(&mut e, view, "document.body.offsetHeight");
+    (e, view)
+}
+
+const STYLE_READS: &str = "['a', 'inh', 'hi'].map(function (id) { \
+    var s = getComputedStyle(document.getElementById(id)); \
+    return id + ':' + [s.display, s.visibility, s.overflow, s.position].join(' '); }).join(', ')";
+
+/// A write, then reads of `display`, `visibility`, `overflow` and `position`
+/// in the same task: a visible element, one under `display: none`, one in
+/// `<head>`. No forced layout, and the values the write made. Chrome for
+/// Testing 148 reads `#inh` (a span under `display: none`) as its own
+/// `inline`, and `#hi` (an absolute `inline-block` in `<head>`) as `block`.
+#[test]
+fn style_reads_after_a_write_force_no_layout() {
+    let (mut e, view) = loaded();
+    let before = forced(&e, view);
+    let got = run(
+        &mut e,
+        view,
+        &format!(
+            "document.getElementById('a').className = 'x'; \
+             document.getElementById('inh').className = 'y'; \
+             document.getElementById('hi').style.visibility = 'hidden'; {STYLE_READS}"
+        ),
+    );
+    assert_eq!(
+        got,
+        "a:flex hidden hidden relative, inh:block visible scroll absolute, hi:block hidden visible absolute"
+    );
+    assert_eq!(forced(&e, view) - before, 0, "style reads lay nothing out");
+}
+
+/// The same task, then `width` and `height` of the rendered box: exactly one
+/// forced layout, and the used values (`50%` of 400px is 200px).
+#[test]
+fn a_layout_read_after_the_style_reads_forces_exactly_one_layout() {
+    let (mut e, view) = loaded();
+    let before = forced(&e, view);
+    let got = run(
+        &mut e,
+        view,
+        &format!(
+            "var a = document.getElementById('a'); a.className = 'x'; \
+             document.getElementById('inh').className = 'y'; var st = {STYLE_READS}; \
+             a.style.height = '30px'; \
+             var s = getComputedStyle(a); \
+             st + ' | ' + [s.width, s.height, s.paddingLeft, s.marginTop, s.display].join(' ')"
+        ),
+    );
+    assert_eq!(
+        got,
+        "a:flex hidden hidden relative, inh:block visible scroll absolute, hi:block visible visible absolute \
+         | 200px 30px 3px 4px flex"
+    );
+    assert_eq!(forced(&e, view) - before, 1, "one layout, for the layout-dependent reads");
+}
+
+/// A property read with no write before it, on a published layout, still
+/// lays nothing out (LAT7), and the layout-dependent ones answer as before.
+#[test]
+fn reads_on_a_clean_tree_force_nothing() {
+    let (mut e, view) = loaded();
+    let before = forced(&e, view);
+    let got = run(
+        &mut e,
+        view,
+        "var s = getComputedStyle(document.getElementById('a')); [s.display, s.width, s.height, s.top].join(' ')",
+    );
+    assert_eq!(got, "block 200px 20px auto");
+    assert_eq!(forced(&e, view) - before, 0);
+}
+
+/// What the style-only reads give is what a layout gives, property by
+/// property: every name the computed declaration lists, read after a write
+/// from the style path, then again after a layout read in the same task.
+#[test]
+fn every_property_reads_the_same_before_and_after_the_layout() {
+    let (mut e, view) = loaded();
+    let names = run(
+        &mut e,
+        view,
+        "var n = [], s = getComputedStyle(document.getElementById('a')); \
+         for (var i = 0; i < s.length; i++) n.push(s.item(i)); n.join(',')",
+    );
+    assert!(names.split(',').count() > 100, "the declaration lists its longhands: {names}");
+    let names: Vec<&str> = names.split(',').collect();
+    let list = names.iter().map(|n| format!("'{n}'")).collect::<Vec<_>>().join(",");
+    for (id, write) in [
+        ("a", "el.className = 'x'"),
+        ("inh", "el.className = 'y'"),
+        ("hi", "el.style.color = 'rgb(9, 8, 7)'"),
+        ("p", "el.style.cssText = 'font-size: 20px; border: 2px solid red; transform: rotate(10deg)'"),
+    ] {
+        let got = run(
+            &mut e,
+            view,
+            &format!(
+                "var el = document.getElementById('{id}'); {write}; var names = [{list}]; \
+                 var s1 = getComputedStyle(el), before = names.map(function (n) {{ return s1.getPropertyValue(n); }}); \
+                 document.body.offsetHeight; \
+                 var s2 = getComputedStyle(el), after = names.map(function (n) {{ return s2.getPropertyValue(n); }}); \
+                 names.filter(function (n, i) {{ return before[i] !== after[i]; }}) \
+                     .map(function (n) {{ return n + ' ' + s1.getPropertyValue(n) + ' -> ' + s2.getPropertyValue(n); }}).join('; ')"
+            ),
+        );
+        assert_eq!(got, "", "#{id}: values differ between the style read and the layout read");
+    }
+}
+
+/// A computed declaration held across tasks. Pinned as it was before the
+/// reads went lazy (#1670's develop): a value already read stays what it
+/// read; a later `getComputedStyle` reads the write.
+#[test]
+fn a_held_declaration_keeps_what_it_read() {
+    let (mut e, view) = loaded();
+    run(&mut e, view, "window.cs = getComputedStyle(document.getElementById('a')); cs.display + cs.width");
+    run(&mut e, view, "document.getElementById('a').className = 'x'; 0");
+    let got = run(
+        &mut e,
+        view,
+        "[cs.display, cs.width, getComputedStyle(document.getElementById('a')).display].join(' ')",
+    );
+    assert_eq!(got, "block 200px flex");
+}
+
+/// (B) A write, then `innerText` of elements that are not being rendered: a
+/// `<script>` in `<body>`, one under `display: none`, the hidden `<div>`
+/// itself. Each is its `textContent`, and nothing is laid out. Chrome for
+/// Testing 148: the script text as written.
+#[test]
+fn inner_text_of_an_element_not_rendered_is_its_text_content_with_no_layout() {
+    let (mut e, view) = loaded();
+    let before = forced(&e, view);
+    let got = run(
+        &mut e,
+        view,
+        "document.getElementById('a').className = 'x'; \
+         ['sc', 'hs', 'h'].map(function (id) { var el = document.getElementById(id); \
+           return el.innerText === el.textContent ? el.innerText : 'differs: ' + el.innerText; }).join('|')",
+    );
+    assert_eq!(got, "var t = 1;|var hidden = 1;|ivar hidden = 1;");
+    assert_eq!(forced(&e, view) - before, 0, "an element with no box needs no layout");
+}
+
+/// (B) A rendered element's `innerText` after a write still follows the
+/// write's styles (CH2.E13): `#a` set to `display: none` reads its text
+/// content; `#p` reads its rendered text. A guard, green on develop.
+#[test]
+fn inner_text_after_a_write_reads_the_new_styles() {
+    let (mut e, view) = loaded();
+    let got = run(
+        &mut e,
+        view,
+        "var p = document.getElementById('p'); p.lastChild.style.display = 'none'; \
+         var a = document.getElementById('a'); a.style.display = 'none'; \
+         JSON.stringify([p.innerText, a.innerText])",
+    );
+    assert_eq!(got, r#"["para","as"]"#, "as develop reads them");
+}

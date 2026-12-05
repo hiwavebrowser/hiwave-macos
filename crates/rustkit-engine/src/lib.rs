@@ -950,6 +950,8 @@ mod lat19_animation_rect_read_tests;
 #[cfg(all(test, feature = "headless"))]
 mod lat22_forced_read_build_tests;
 #[cfg(all(test, feature = "headless"))]
+mod lazy_computed_style_tests;
+#[cfg(all(test, feature = "headless"))]
 mod hidden_tiles_build_tests;
 #[cfg(all(test, feature = "headless"))]
 mod retained_style_tests;
