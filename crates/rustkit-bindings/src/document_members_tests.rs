@@ -267,3 +267,29 @@ fn domain_setter_and_other_documents_read_chromes_values() {
         "loading,about:blank,b.test"
     );
 }
+
+/// #1679 R1 nits, Chrome for Testing 148.0.7778.216 on a.b.example.test:
+/// the getters refuse an object that only inherits from Document.prototype
+/// (TypeError, 'Illegal invocation'); a document with no browsing context
+/// (DOMParser, createHTMLDocument) refuses a `domain` write with
+/// SecurityError and leaves the page's alone; a public suffix ('test') is
+/// refused, a parent domain is taken. Run by `cargo test -p rustkit-bindings
+/// --lib` (CI and gate stage 1).
+#[test]
+fn document_accessors_check_the_receiver_and_domain_refuses_other_documents_and_suffixes() {
+    let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+    b.set_document(Rc::new(Document::parse_html(PAGE).unwrap())).unwrap();
+    b.set_location(&url::Url::parse("http://a.b.example.test:40413/").unwrap()).unwrap();
+    for name in ["cookie", "readyState", "URL"] {
+        assert_eq!(
+            thrown(&b, &format!("Object.getOwnPropertyDescriptor(Document.prototype, '{name}').get.call(Object.create(Document.prototype));")),
+            "TypeError",
+            "{name} on a fake document"
+        );
+    }
+    assert_eq!(thrown(&b, "new DOMParser().parseFromString('<p>x', 'text/html').domain = 'example.test';"), "SecurityError");
+    assert_eq!(thrown(&b, "document.implementation.createHTMLDocument('x').domain = 'example.test';"), "SecurityError");
+    assert_eq!(ev(&b, "document.domain"), "a.b.example.test", "the page's domain is unchanged");
+    assert_eq!(thrown(&b, "document.domain = 'test';"), "SecurityError");
+    assert_eq!(ev(&b, "document.domain = 'b.example.test'; document.domain"), "b.example.test");
+}
