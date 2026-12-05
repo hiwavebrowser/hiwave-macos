@@ -2763,11 +2763,9 @@ impl DomBindings {
                 var get = g.__rustkit_cookie_get, set = g.__rustkit_cookie_set;
                 delete g.__rustkit_cookie_get;
                 delete g.__rustkit_cookie_set;
-                Object.defineProperty(g.document, 'cookie', {
-                    get: function () { return get(); },
-                    set: function (v) { set(String(v)); },
-                    configurable: true, enumerable: true
-                });
+                // The accessor is Document.prototype's (dom.rs); it reads
+                // and writes this jar for the page's own document.
+                __rk.cookieAccess(function () { return get(); }, function (v) { set(String(v)); });
             })(globalThis);"#,
         )?;
         Ok(())
@@ -3561,7 +3559,7 @@ impl DomBindings {
         // Sync to JS
         // (`document.title` reads the new document's <title> itself.)
         let mut runtime = self.runtime.borrow_mut();
-        runtime.evaluate_script("document.readyState = 'complete';")?;
+        runtime.evaluate_script("__rk.setDocState(document, 'readyState', 'complete');")?;
 
         // Rebind the DOM wrappers. Wrappers handed out for a previous
         // document stop resolving (their generation no longer matches).
@@ -3605,7 +3603,7 @@ impl DomBindings {
             window.location.search = {:?};
             if (__rk.locationHashSync) __rk.locationHashSync({:?});
             window.location.origin = {:?};
-            document.URL = {:?};
+            __rk.setDocState(document, 'URL', {:?});
             if (__rk.historyReset) __rk.historyReset();
             "#,
             location.href,
@@ -4257,7 +4255,7 @@ impl DomBindings {
     /// nothing and fires nothing.
     pub fn set_ready_state(&self, state: &str) -> Result<(), BindingError> {
         self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "if (document.readyState !== {0:?}) {{ document.readyState = {0:?}; __rk.fire('document', 'readystatechange'); }}",
+            "if (document.readyState !== {0:?}) {{ __rk.setDocState(document, 'readyState', {0:?}); __rk.fire('document', 'readystatechange'); }}",
             state
         ), &[])?;
         Ok(())

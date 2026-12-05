@@ -2520,7 +2520,7 @@ thread_local! {
 fn settle_ready_state(bindings: Option<&DomBindings>) {
     let Some(bindings) = bindings else { return };
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        bindings.evaluate("if (document.readyState !== 'complete') { document.readyState = 'complete'; }")
+        bindings.evaluate("if (document.readyState !== 'complete') { __rk.setDocState(document, 'readyState', 'complete'); }")
     }));
 }
 

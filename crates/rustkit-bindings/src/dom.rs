@@ -8219,6 +8219,91 @@ const WRAPPERS_JS: &str = r#"
     // The global `document` becomes the Document wrapper.
     var doc = g.document;
     Object.setPrototypeOf(doc, Document.prototype);
+    // DOCUMENT-ACCESSORS-ON-PROTOTYPE: readyState, cookie, referrer, URL,
+    // domain and lastModified are accessors on Document.prototype, as in
+    // Chrome for Testing 148 (enumerable, configurable; cookie and domain
+    // with setters; a getter called on a non-document throws TypeError), not
+    // own data properties of `document`. A page that wraps one does
+    // Object.getOwnPropertyDescriptor(Document.prototype, name).get.call(document)
+    // (Transcend's airgap.js on vimeo): that descriptor was undefined.
+    // Each document's values live here; the engine writes them through
+    // __rk.setDocState, since a page's assignment to a getter-only accessor
+    // does nothing (TypeError in strict code), as in Chrome.
+    var docState = new WeakMap();
+    function pad2(n) { return (n < 10 ? '0' : '') + n; }
+    function lastModifiedNow() {
+        var t = new Date();
+        return pad2(t.getMonth() + 1) + '/' + pad2(t.getDate()) + '/' + t.getFullYear() + ' ' +
+            pad2(t.getHours()) + ':' + pad2(t.getMinutes()) + ':' + pad2(t.getSeconds());
+    }
+    // A document no engine code set up (DOMParser's, createHTMLDocument's)
+    // reads Chrome's defaults: complete, the creator's URL, no referrer.
+    function stateOf(d) {
+        if (!(d instanceof Document)) throw new TypeError('Illegal invocation');
+        var st = docState.get(d);
+        if (!st) {
+            st = { readyState: 'complete', URL: docState.get(doc) ? docState.get(doc).URL : 'about:blank',
+                   referrer: '', lastModified: lastModifiedNow() };
+            docState.set(d, st);
+        }
+        return st;
+    }
+    docState.set(doc, {
+        readyState: Object.prototype.hasOwnProperty.call(doc, 'readyState') ? String(doc.readyState) : 'loading',
+        URL: Object.prototype.hasOwnProperty.call(doc, 'URL') ? String(doc.URL) : 'about:blank',
+        referrer: Object.prototype.hasOwnProperty.call(doc, 'referrer') ? String(doc.referrer) : '',
+        lastModified: lastModifiedNow()
+    });
+    ['readyState', 'cookie', 'referrer', 'URL', 'domain', 'lastModified'].forEach(function (k) { delete doc[k]; });
+    // The window's effective domain (HTML "document.domain"): the host of
+    // the page's URL until script sets a parent domain. Every document of
+    // this window reads it, as Chrome's DOMParser and createHTMLDocument
+    // documents do.
+    var effectiveDomain = null;
+    function hostOf(url) {
+        var m = /^[a-z][a-z0-9+.-]*:\/\/(?:[^@\/?#]*@)?(\[[^\]]*\]|[^:\/?#]*)/i.exec(url);
+        return m ? m[1].toLowerCase() : '';
+    }
+    var cookieAccess = null;
+    function accessor(name, get, set) {
+        Object.defineProperty(Document.prototype, name, {
+            get: get, set: set, enumerable: true, configurable: true
+        });
+    }
+    accessor('readyState', function () { return stateOf(this).readyState; });
+    accessor('URL', function () { return stateOf(this).URL; });
+    accessor('referrer', function () { return stateOf(this).referrer; });
+    accessor('lastModified', function () { return stateOf(this).lastModified; });
+    accessor('domain', function () {
+        stateOf(this);
+        return effectiveDomain !== null ? effectiveDomain : hostOf(stateOf(doc).URL);
+    }, function (v) {
+        stateOf(this);
+        var now = effectiveDomain !== null ? effectiveDomain : hostOf(stateOf(doc).URL);
+        v = String(v).toLowerCase();
+        // The current host or a parent of it; anything else is refused.
+        if (v === '' || !(v === now || (now.length > v.length && now.slice(-(v.length + 1)) === '.' + v))) {
+            throw new DOMException("Failed to set the 'domain' property on 'Document': '" + v +
+                "' is not a suffix of '" + now + "'.", 'SecurityError');
+        }
+        effectiveDomain = v;
+    });
+    // The page's own document reads and writes the cookie jar the engine
+    // hands over (__rk.cookieAccess); any other document has no cookies.
+    accessor('cookie', function () {
+        stateOf(this);
+        return this === doc && cookieAccess ? cookieAccess.get() : '';
+    }, function (v) {
+        stateOf(this);
+        if (this === doc && cookieAccess) cookieAccess.set(String(v));
+    });
+    __rk.cookieAccess = function (get, set) { cookieAccess = { get: get, set: set }; };
+    // The engine's writes: `document.readyState = ...` and friends from Rust.
+    __rk.setDocState = function (d, name, value) {
+        var st = stateOf(d);
+        st[name] = String(value);
+        if (name === 'URL') effectiveDomain = d === doc ? null : effectiveDomain;
+    };
     // The stub's own factories would shadow the Rust-backed ones.
     delete doc.createElement;
     delete doc.createTextNode;

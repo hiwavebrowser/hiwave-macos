@@ -136,7 +136,7 @@
             ['href', 'protocol', 'host', 'hostname', 'port', 'pathname', 'search', 'hash', 'origin']
                 .forEach(function (k) { loc[k] = u[k]; });
         } finally { syncing = false; }
-        if (g.document) g.document.URL = u.href;
+        if (g.document && __rk.setDocState) __rk.setDocState(g.document, 'URL', u.href);
     }
     // `window.location = url` is the same request. Until this was an
     // accessor the assignment replaced the Location object with a string.
