@@ -19,7 +19,9 @@ script-phase-tracing = ["boa"]
 [dependencies]
 rustkit-flight = { path = "../rustkit-flight" }
 # Pure Rust JS engine (default)
-boa_engine = { version = "0.22", optional = true }
+# `annex-b`: ES Annex B (HTML-like comments, the legacy RegExp grammar, web-compat function
+# declarations in blocks), which every browser ships and pages rely on (SCRIPT-ANNEX-B).
+boa_engine = { version = "0.22", optional = true, features = ["annex-b"] }
 # WebAssembly (WASM W1): the wasmi side, behind the same feature as Boa.
 rustkit-wasm = { path = "../rustkit-wasm", optional = true }
 
