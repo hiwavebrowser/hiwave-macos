@@ -950,6 +950,8 @@ mod lat19_animation_rect_read_tests;
 #[cfg(all(test, feature = "headless"))]
 mod lat22_forced_read_build_tests;
 #[cfg(all(test, feature = "headless"))]
+mod lazy_computed_style_tests;
+#[cfg(all(test, feature = "headless"))]
 mod hidden_tiles_build_tests;
 #[cfg(all(test, feature = "headless"))]
 mod retained_style_tests;
@@ -2105,7 +2107,7 @@ impl ViewState {
             .map(relayout_cause::summary_url)
             .unwrap_or_default();
         info!(
-            "relayout summary url={} relayouts={} by_cause={} causes={} mutations={} trees_reused={} total_ms={:.1} layouts_skipped={} animation_frames_painted={} animation_paint_ms={:.1} forced_layouts={} forced_ms={:.1} forced_build_ms={:.1} forced_layout_ms={:.1}",
+            "relayout summary url={} relayouts={} by_cause={} causes={} mutations={} trees_reused={} total_ms={:.1} layouts_skipped={} animation_frames_painted={} animation_paint_ms={:.1} forced_layouts={} forced_ms={:.1} forced_build_ms={:.1} forced_layout_ms={:.1} forced_styles={} forced_style_ms={:.1}",
             url,
             stats.relayouts,
             stats.by_first_cause,
@@ -2119,7 +2121,9 @@ impl ViewState {
             stats.forced_layouts,
             stats.forced_ms,
             forced_build_ms,
-            forced_layout_ms
+            forced_layout_ms,
+            stats.forced_styles,
+            stats.forced_style_ms
         );
         // LAT22 probe: why the document's forced reads built the tree.
         let reasons = std::mem::take(&mut *self.lay.forced_build_reasons.borrow_mut());
@@ -14450,6 +14454,38 @@ impl Engine {
 }
 
 impl layout_ctx::LayoutCtx {
+    /// REBUILD-AUDIT-READS: `document` styled for `building` and built into boxes, not laid
+    /// out: what a read of computed style alone needs after a script write (a forced layout's
+    /// style-only mode, `Engine::forced_layout_for`). The boxes carry each element's computed
+    /// style; their geometry is a build's (unset), and only the style rows of a read that is
+    /// not layout-dependent are taken from them. `@container` rules would answer with the sizes
+    /// of the view's last layout, so a page with one never asks for this build (the bindings'
+    /// container-rules probe) and a build that meets one is set aside for a layout.
+    fn style_document(
+        &self,
+        building: layout_ctx::BuildView,
+        document: &Document,
+        external_stylesheets: &[Stylesheet],
+        javascript_enabled: bool,
+    ) -> LayoutBox {
+        let lay = building.lay.clone();
+        rustkit_css::set_root_font_px(lay.as_ref().and_then(|l| l.root_font_px.get()).unwrap_or(16.0));
+        let tree = {
+            let _build_span = tracing::info_span!("style_only_build").entered();
+            let _build_time = time_stage(Stage::Build);
+            self.with_building(building, || {
+                self.build_layout_from_document(document, external_stylesheets, javascript_enabled)
+            })
+        };
+        if let (Some(lay), Some(facts)) = (lay.as_ref(), container_query::take_build_facts()) {
+            if facts.replayed() {
+                lay.container_replays.set(lay.container_replays.get() + 1);
+            }
+            lay.container_facts.borrow_mut().absorb(facts);
+        }
+        tree
+    }
+
     /// Build `document` for `building` and lay it out in a `bounds`
     /// viewport: the box tree a relayout paints, and the one a forced
     /// layout measures.
@@ -28802,6 +28838,7 @@ impl Engine {
             values: bindings.take_value_writes(),
             checked: bindings.take_checked_writes(),
             layer_only: false,
+            style_only: false,
             probe: Default::default(),
         };
         Self::apply_control_writes(edit_states, checked_states, &mut writes);
@@ -28856,6 +28893,16 @@ impl Engine {
             );
             stats.forced_layouts = stats.forced_layouts.saturating_add(report.count);
             stats.forced_ms += report.ms;
+        }
+        if report.styled > 0 {
+            info!(
+                ?id,
+                forced_styles = report.styled,
+                ms = %format!("{:.1}", report.styled_ms),
+                "Reads of computed style alone answered from a style-only build (no layout)"
+            );
+            stats.forced_styles = stats.forced_styles.saturating_add(report.styled);
+            stats.forced_style_ms += report.styled_ms;
         }
         if report.framed > 0 {
             debug!(
@@ -28923,6 +28970,47 @@ impl Engine {
             if let Some(busy) = busy {
                 debug!(?id, busy, "Forced layout skipped: build state in use");
                 return None;
+            }
+            // REBUILD-AUDIT-READS: a read of computed style alone (`getComputedStyle(el).display`,
+            // `innerText`): the build, with what a build reads prepared as below, and no layout
+            // pass. Nothing of it is kept for the end-of-task relayout (FORCED-LAYOUT-REUSE keeps
+            // laid-out trees only).
+            if writes.style_only {
+                let started = std::time::Instant::now();
+                let baseline = AnimationBaseline::save(&lay);
+                built_since_publish.set(true);
+                Engine::apply_control_writes(
+                    &mut lay.edit_states.borrow_mut(),
+                    &mut lay.checked_states.borrow_mut(),
+                    writes,
+                );
+                lctx.install_web_fonts_for(&Engine::font_partition(building.url.as_ref()));
+                lctx.cache_svg_paint_styles(&document, Some(&lay), &sheets, &owners, javascript_enabled, building.viewport);
+                lctx.svg_paint_transitions(&lay, &document);
+                lctx.note_svg_paint(&lay, &document);
+                lctx.cache_inline_svgs(&document, Some(&lay));
+                let memo_aside = StyleMemoAside::take();
+                let styled = lctx.style_document(building.for_build(), &document, &sheets, javascript_enabled);
+                drop(memo_aside);
+                baseline.restore(&lay);
+                let root_element = document.document_element().map(|e| e.id.raw());
+                debug!(
+                    ?id,
+                    read = writes.probe.read,
+                    cause = writes.probe.cause,
+                    ms = started.elapsed().as_secs_f64() * 1000.0,
+                    elements = lay.last_build_elements.get(),
+                    "Forced style (no layout)"
+                );
+                let styled = Rc::new(styled);
+                return Some(rustkit_bindings::ForcedGeometry {
+                    source: Box::new(|| (HashMap::new(), HashMap::new())),
+                    text_rects: None,
+                    hit_tester: None,
+                    computed_lines: Some(computed_lines_source(move || Some(styled.clone()), root_element, lay.clone())),
+                    max_scroll: (0.0, 0.0),
+                    framed: false,
+                });
             }
             // LAT22 probe: why this read builds the tree instead of being
             // answered from an animation frame (same decisions as before,
@@ -33371,6 +33459,12 @@ fn publish_geometry(
                 })
                 .unwrap_or(true)
         })
+    })));
+    // REBUILD-AUDIT-READS: whether the sheets of the last build, a style-only one included,
+    // have an `@container` rule (a style read then lays out). Live; unknown counts as yes.
+    let reads = Rc::downgrade(&lay);
+    bindings.set_container_rules_probe(Some(Rc::new(move || {
+        reads.upgrade().is_none_or(|lay| lay.container_rules.get())
     })));
     let layout = Rc::downgrade(layout);
     let hit_layout = layout.clone();

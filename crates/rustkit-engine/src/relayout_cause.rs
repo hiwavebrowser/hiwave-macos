@@ -252,6 +252,11 @@ pub struct RelayoutStats {
     /// LAT19: reads after a paint-only Web Animations write answered from
     /// an animation frame over the published boxes instead of a build.
     pub forced_frames: u64,
+    /// REBUILD-AUDIT-READS: reads of computed style alone after a write, answered from a
+    /// style-only build (the cascade, no layout pass) instead of a forced layout, and their
+    /// time in milliseconds. Not in `forced_layouts` or `forced_ms`.
+    pub forced_styles: u64,
+    pub forced_style_ms: f64,
     /// Their time in milliseconds (LAT7; LAT1's sizing input).
     pub forced_ms: f64,
     /// Time spent in them, layout and the paint it ends with.

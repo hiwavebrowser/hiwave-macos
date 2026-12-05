@@ -1536,6 +1536,10 @@ pub(crate) struct DirtyMark {
     /// adopted or disabled, a write or mutation the log does not record, Web Animations' layer, the
     /// embedder's `mark_dirty`). The engine then trusts no dirty set built from the log alone.
     unlogged: Cell<bool>,
+    /// REBUILD-AUDIT-READS: a style-only build (`DomHost::force_style`) styled the DOM as it is
+    /// now, since the last published layout: a read that needs style alone answers from it. Any
+    /// write the computed style can see, and every published layout, clear it.
+    style_fresh: Cell<bool>,
 }
 
 /// Whether a dirty mark's write pushed a `MutationLog` record (LPF1 R1): every caller of
@@ -1581,6 +1585,7 @@ impl DirtyMark {
     }
 
     fn bump(&self, bucket: DomDirty, kind: &'static str) {
+        self.style_fresh.set(false);
         self.bucket.set(self.bucket.get().max(bucket));
         if !self.since_layout.replace(true) {
             self.cause.set(Some(kind));
@@ -1613,6 +1618,7 @@ impl DirtyMark {
     pub(crate) fn mark_animation_paint(&self, bucket: DomDirty, reads: u8) {
         if bucket != DomDirty::Clean {
             self.unlogged.set(true);
+            self.style_fresh.set(false);
             self.bucket.set(self.bucket.get().max(bucket));
             self.layer_since_layout.set(self.layer_since_layout.get() | reads);
         }
@@ -1631,6 +1637,7 @@ impl DirtyMark {
             if logged == Logged::No {
                 self.unlogged.set(true);
             }
+            self.style_fresh.set(false);
             self.bucket.set(self.bucket.get().max(bucket));
             self.layer_since_layout.set(self.layer_since_layout.get() | reads);
             if self.cause.get().is_none() {
@@ -1670,6 +1677,7 @@ impl DirtyMark {
                 self.unlogged.set(true);
             }
             self.beyond_animation_layer.set(true);
+            self.style_fresh.set(false);
             self.bucket.set(self.bucket.get().max(bucket));
         }
     }
@@ -1700,8 +1708,25 @@ impl DirtyMark {
         self.since_layout.get()
     }
 
+    /// REBUILD-AUDIT-READS: a style-only build styled the DOM as it is now (see `style_fresh`).
+    pub(crate) fn styled(&self) {
+        self.style_fresh.set(true);
+    }
+
+    /// Whether the last style-only build has every write so far (see `style_fresh`).
+    pub(crate) fn style_fresh(&self) -> bool {
+        self.style_fresh.get()
+    }
+
+    /// Whether a read of computed style alone must style the DOM first: a write the computed
+    /// style can see since the last published layout, and no style-only build since.
+    pub(crate) fn needs_style(&self) -> bool {
+        !self.style_fresh.get() && self.needs_layout_for("computed_style")
+    }
+
     /// A layout of the DOM as it is now was published.
     pub(crate) fn laid_out(&self) {
+        self.style_fresh.set(false);
         self.since_layout.set(false);
         self.other_since_layout.set(false);
         self.layer_since_layout.set(0);
@@ -1727,6 +1752,11 @@ pub struct ForcedLayoutReport {
     /// time. Not in `count`.
     pub framed: u64,
     pub framed_ms: f64,
+    /// REBUILD-AUDIT-READS: reads of computed style alone (`display`, `visibility`, an
+    /// unrendered element's `innerText`, ...) answered from a style-only build: the cascade
+    /// without a layout pass. Not in `count`.
+    pub styled: u64,
+    pub styled_ms: f64,
 }
 
 impl ForcedLayoutReport {
@@ -3491,6 +3521,14 @@ impl DomBindings {
     /// step (2)). Without a probe the answer is yes.
     pub fn set_style_attr_rules_probe(&self, probe: Option<std::rc::Rc<dyn Fn() -> bool>>) {
         self.dom_host.borrow_mut().style_attr_rules = probe;
+    }
+
+    /// REBUILD-AUDIT-READS: whether the page's sheets have an `@container` rule, asked before a
+    /// read of computed style alone styles the page without a layout: with one, the read lays
+    /// the page out instead (container queries answer with laid-out sizes). Without a probe
+    /// the answer is yes.
+    pub fn set_container_rules_probe(&self, probe: Option<std::rc::Rc<dyn Fn() -> bool>>) {
+        self.dom_host.borrow_mut().container_rules = probe;
     }
 
     /// How many times a source from `set_geometry_source` was built.
