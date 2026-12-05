@@ -15184,6 +15184,11 @@ fn finish_root(root_box: &mut LayoutBox, bounds: (u32, u32)) -> incremental_layo
     raw
 }
 
+/// RO-TICK-FORCED-LAYOUT: builds that keep walking the hidden subtrees after
+/// the page last read one of their styles. Long enough to cover a reader that
+/// skips a few turns; short enough that a page that read once stops paying.
+const HIDDEN_WALK_GRACE_BUILDS: u32 = 8;
+
 impl layout_ctx::LayoutCtx {
     fn build_layout_from_document(
         &self,
@@ -15205,11 +15210,23 @@ impl layout_ctx::LayoutCtx {
         }
         // YAHOO-Y1: hidden subtrees and `<head>` are styled only for a page
         // that reads them: script asked for one no build styled, or read
-        // one since the last build.
+        // one since the last build. RO-TICK-FORCED-LAYOUT: a page that read
+        // them keeps the walk for `HIDDEN_WALK_GRACE_BUILDS` builds with no
+        // read, so a reader that skips a turn (a ResizeObserver tick holding
+        // for a frame) does not force a full build on its next read.
         self.with_building_lay(|lay| {
             let wanted = lay.hidden_styles.wanted.replace(false);
             let read = lay.hidden_style_reads.replace(0) > 0;
-            lay.hidden_styles.walked.set(wanted || read);
+            let walk = if wanted || read {
+                lay.hidden_quiet_builds.set(0);
+                true
+            } else if lay.hidden_styles.walked.get() && lay.hidden_quiet_builds.get() < HIDDEN_WALK_GRACE_BUILDS {
+                lay.hidden_quiet_builds.set(lay.hidden_quiet_builds.get() + 1);
+                true
+            } else {
+                false
+            };
+            lay.hidden_styles.walked.set(walk);
             // A restyle that does not walk keeps the hidden notes outside
             // what it restyles (rebuilding them would walk the whole page
             // per write); `held` tells `under_hidden` they exist (#1670 R1).

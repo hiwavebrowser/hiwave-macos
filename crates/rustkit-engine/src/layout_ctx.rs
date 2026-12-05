@@ -661,6 +661,12 @@ pub(crate) struct ViewLayout {
     /// Reads answered from a hidden subtree's style since the last build:
     /// the page reads them, so the next build styles them again.
     pub(crate) hidden_style_reads: std::cell::Cell<u32>,
+    /// RO-TICK-FORCED-LAYOUT: builds in a row that walked the hidden
+    /// subtrees with no read of them since the one before. A page that
+    /// reads them on some turns and not others (a ResizeObserver poll that
+    /// waits a frame) keeps the walk for a grace of builds instead of
+    /// forcing one on the next read.
+    pub(crate) hidden_quiet_builds: std::cell::Cell<u32>,
     /// The cascaded `::before`/`::after` styles of this view's elements, by
     /// raw NodeId and pseudo name, for `getComputedStyle(el, pseudo)`. Kept
     /// like `boxless_styles`.

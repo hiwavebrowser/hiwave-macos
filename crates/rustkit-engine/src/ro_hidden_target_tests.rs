@@ -69,3 +69,105 @@ fn a_resize_observer_on_a_hidden_target_does_not_force_a_layout_per_relayout() {
          forced layouts per cycle {per_cycle:?}; the hidden walk lapses on a build no read preceded"
     );
 }
+
+/// The walk kept for the grace builds must not hold back a real size change:
+/// a hidden observed target that is shown reports its new content box in the
+/// task that showed it. Chrome 148.0.7778.216 (tools: a ResizeObserver on this
+/// page's iframe, then `#h` shown, two animation frames later):
+/// `0x0/0x0,300x150/304x154` (contentRect / borderBoxSize). The content box
+/// is asserted here; the missing first `0x0` observation of a hidden target
+/// and the iframe's 2px default border in borderBoxSize are rows of their own.
+#[test]
+fn a_hidden_observed_target_that_is_shown_reports_its_new_content_box() {
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine
+        .create_headless_view(Bounds {
+            x: 0,
+            y: 0,
+            width: 400,
+            height: 200,
+        })
+        .expect("view");
+    engine.load_html(view, PAGE).expect("load_html");
+    engine
+        .execute_script(
+            view,
+            "window.__sizes = []; new ResizeObserver(function (es) { es.forEach(function (e) { \
+             window.__sizes.push(e.contentRect.width + 'x' + e.contentRect.height); }); })\
+             .observe(document.getElementById('f')); 1",
+        )
+        .unwrap();
+    // Builds with no hidden read in between, past the grace, then shown.
+    for i in 0..(HIDDEN_WALK_GRACE_BUILDS + 3) {
+        engine
+            .execute_script(
+                view,
+                &format!(
+                    "document.getElementById('v').style.width = '{}px'; 1",
+                    120 + i
+                ),
+            )
+            .unwrap();
+    }
+    engine
+        .execute_script(
+            view,
+            "document.getElementById('h').style.display = 'block'; 1",
+        )
+        .unwrap();
+    let sizes = engine
+        .execute_script(view, "String(window.__sizes[window.__sizes.length - 1])")
+        .unwrap();
+    assert_eq!(
+        sizes, "String(\"300x150\")",
+        "the shown iframe's content box (Chrome: 300x150)"
+    );
+}
+
+/// The grace is bounded: a page that read a hidden style once and never
+/// again stops paying for the hidden walk after `HIDDEN_WALK_GRACE_BUILDS`
+/// builds.
+#[test]
+fn one_hidden_read_keeps_the_walk_only_for_the_grace_builds() {
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine
+        .create_headless_view(Bounds {
+            x: 0,
+            y: 0,
+            width: 400,
+            height: 200,
+        })
+        .expect("view");
+    engine.load_html(view, PAGE).expect("load_html");
+    engine
+        .execute_script(view, "getComputedStyle(document.getElementById('f')).width")
+        .unwrap();
+    let walked = |engine: &Engine| {
+        engine
+            .views
+            .get(&view)
+            .unwrap()
+            .lay
+            .hidden_styles
+            .walked
+            .get()
+    };
+    let mut seen = Vec::new();
+    for i in 0..(HIDDEN_WALK_GRACE_BUILDS + 4) {
+        engine
+            .execute_script(
+                view,
+                &format!(
+                    "document.getElementById('v').style.width = '{}px'; 1",
+                    140 + i
+                ),
+            )
+            .unwrap();
+        seen.push(walked(&engine));
+    }
+    assert!(seen[0], "the build after the read walks: {seen:?}");
+    assert!(
+        !*seen.last().unwrap(),
+        "and the walk ends once the grace is spent: {seen:?}"
+    );
+}
