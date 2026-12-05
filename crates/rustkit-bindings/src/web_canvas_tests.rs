@@ -473,7 +473,7 @@ fn png_bytes(url: &str) -> Vec<u8> {
     let body = b64.trim_end_matches('=').bytes().map(value).collect::<Vec<_>>();
     let mut out = Vec::new();
     for chunk in body.chunks(4) {
-        let n = chunk.iter().fold(0u32, |n, v| n << 6 | *v as u32) << (6 * (4 - chunk.len()));
+        let n = chunk.iter().fold(0u32, |n, v| n << 6 | *v as u32) << (6 * (4 - chunk.len()) + 8);
         out.extend_from_slice(&n.to_be_bytes()[..chunk.len() * 6 / 8]);
     }
     out
