@@ -357,6 +357,11 @@ pub(crate) struct DomHost {
     /// uses `:has()` (the engine's rule index), so an inline style write can change which rules
     /// match. `None` until the engine installs it: assumed yes (TREE-REUSE step (2)).
     pub(crate) style_attr_rules: Option<Rc<dyn Fn() -> bool>>,
+    /// REBUILD-AUDIT-READS: whether the page's sheets have an `@container` rule (as of the last
+    /// build, the style-only ones included). A style-only build answers container queries with
+    /// the last layout's container sizes, so with one a read of style alone lays out as before.
+    /// `None` until the engine installs it: assumed yes.
+    pub(crate) container_rules: Option<Rc<dyn Fn() -> bool>>,
     /// YAHOO-Y1: the engine's flags for hidden subtrees' styles
     /// (`DomBindings::set_hidden_styles`). A computed read of an element
     /// under `display: none` or in `<head>` that no build styled sets
@@ -496,6 +501,11 @@ impl DomHost {
         let lines = (self.computed_lines.as_ref()?)(node)?;
         self.computed.borrow_mut().insert(node, lines.clone());
         Some(lines)
+    }
+
+    /// Whether the page's sheets have an `@container` rule (see `container_rules`).
+    fn container_rules_present(&self) -> bool {
+        self.container_rules.as_ref().is_none_or(|has| has())
     }
 
     /// Whether `node` is in the bound document's tree (shadow trees included): what a build
@@ -757,6 +767,11 @@ impl DomHost {
     /// report's `styled`. The published geometry stays the last layout's, and a geometry read
     /// after it still lays out (`since_layout` is left set).
     pub(crate) fn force_style(host: &SharedDomHost, dirty: &crate::DirtyMark, read: &'static str, cause: &'static str) {
+        // Container queries need the layout's container sizes: a forced layout, as on develop.
+        if host.borrow().container_rules_present() {
+            Self::force_layout(host, dirty, read, cause);
+            return;
+        }
         let forced = {
             let mut h = host.borrow_mut();
             let spent = h.forced_in_task >= FORCED_LAYOUTS_PER_TASK;
@@ -800,6 +815,13 @@ impl DomHost {
             h.note_forced_decline("build state in use");
             return;
         };
+        // The build met an `@container` rule the last one did not have (a sheet the task
+        // wrote): its answers are the old sizes' (CQ1). Lay out instead.
+        if h.container_rules_present() {
+            drop(h);
+            Self::force_layout(host, dirty, read, cause);
+            return;
+        }
         h.style_computed.borrow_mut().clear();
         h.style_lines = styled.computed_lines;
         h.hidden_retried = false;

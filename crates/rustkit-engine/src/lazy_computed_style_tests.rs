@@ -240,3 +240,28 @@ fn inner_text_after_a_write_reads_the_new_styles() {
     );
     assert_eq!(got, r#"["para","as"]"#, "as develop reads them");
 }
+
+/// A style read on a page with an `@container` rule takes the forced layout, as on develop: a
+/// style-only build answers the queries with the last layout's container sizes, so a write that
+/// resizes a container would read the old answer. Here the container grows from 200px to 400px
+/// and the child's `@container (min-width: 300px)` rule hides it: the same task reads `none`,
+/// the value after a layout (Chrome reads it after its layout too).
+#[test]
+fn a_style_read_under_a_container_query_reads_the_value_after_layout() {
+    let (mut e, view) = engine_with(
+        "<!doctype html><html><head><style>body { margin: 0 }\
+         #box { container-type: inline-size; width: 200px }\
+         @container (min-width: 300px) { #kid { display: none } }\
+         </style></head><body><div id=box><span id=kid>k</span></div></body></html>",
+    );
+    assert_eq!(run(&mut e, view, "getComputedStyle(document.getElementById('kid')).display"), "inline");
+    let before = forced(&e, view);
+    let got = run(
+        &mut e,
+        view,
+        "document.getElementById('box').style.width = '400px'; \
+         getComputedStyle(document.getElementById('kid')).display",
+    );
+    assert_eq!(got, "none", "the query answered with the container's new width");
+    assert_eq!(forced(&e, view) - before, 1, "a page with container rules lays out, as on develop");
+}

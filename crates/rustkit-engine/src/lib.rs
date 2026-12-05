@@ -14458,8 +14458,9 @@ impl layout_ctx::LayoutCtx {
     /// out: what a read of computed style alone needs after a script write (a forced layout's
     /// style-only mode, `Engine::forced_layout_for`). The boxes carry each element's computed
     /// style; their geometry is a build's (unset), and only the style rows of a read that is
-    /// not layout-dependent are taken from them. `@container` rules answer with the sizes of
-    /// the view's last layout, as a build's first pass does.
+    /// not layout-dependent are taken from them. `@container` rules would answer with the sizes
+    /// of the view's last layout, so a page with one never asks for this build (the bindings'
+    /// container-rules probe) and a build that meets one is set aside for a layout.
     fn style_document(
         &self,
         building: layout_ctx::BuildView,
@@ -33458,6 +33459,12 @@ fn publish_geometry(
                 })
                 .unwrap_or(true)
         })
+    })));
+    // REBUILD-AUDIT-READS: whether the sheets of the last build, a style-only one included,
+    // have an `@container` rule (a style read then lays out). Live; unknown counts as yes.
+    let reads = Rc::downgrade(&lay);
+    bindings.set_container_rules_probe(Some(Rc::new(move || {
+        reads.upgrade().is_none_or(|lay| lay.container_rules.get())
     })));
     let layout = Rc::downgrade(layout);
     let hit_layout = layout.clone();

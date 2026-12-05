@@ -3523,6 +3523,14 @@ impl DomBindings {
         self.dom_host.borrow_mut().style_attr_rules = probe;
     }
 
+    /// REBUILD-AUDIT-READS: whether the page's sheets have an `@container` rule, asked before a
+    /// read of computed style alone styles the page without a layout: with one, the read lays
+    /// the page out instead (container queries answer with laid-out sizes). Without a probe
+    /// the answer is yes.
+    pub fn set_container_rules_probe(&self, probe: Option<std::rc::Rc<dyn Fn() -> bool>>) {
+        self.dom_host.borrow_mut().container_rules = probe;
+    }
+
     /// How many times a source from `set_geometry_source` was built.
     pub fn geometry_builds(&self) -> u64 {
         self.dom_host.borrow().geometry_builds
