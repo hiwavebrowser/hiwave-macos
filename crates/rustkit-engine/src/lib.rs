@@ -305,6 +305,8 @@ use rustkit_layout::{
 };
 use std::borrow::Cow;
 use std::cell::Cell;
+mod accessibility;
+pub use accessibility::AccessibilityKey;
 pub mod inspector;
 mod inspector_glue;
 mod svg_computed;
@@ -391,7 +393,7 @@ pub const LIVE_SCRIPT_STOP_MS: u64 = 30_000;
 /// real time and `performance.now()` jumped with it.
 pub const LIVE_TIMER_HORIZON_MS: u64 = 0;
 pub use content_thread::{
-    content_stack_bytes, content_thread_enabled, ContentThread, ContentThreadError,
+    content_stack_bytes, content_thread_enabled, ContentThread, ContentThreadError, PageAccessibility,
 };
 mod wgate;
 pub use wgate::{InputClass, InputMark, VisitTag};
@@ -572,6 +574,8 @@ mod inline_mid_line_tests;
 mod logical_size_tests;
 #[cfg(all(test, feature = "headless"))]
 mod window_event_path_tests;
+#[cfg(all(test, feature = "headless"))]
+mod window_frame_element_tests;
 #[cfg(all(test, feature = "headless"))]
 mod flex_remeasure_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
@@ -843,6 +847,8 @@ mod pseudo_display_none_tests;
 mod positioned_paint_order_tests;
 #[cfg(test)]
 mod abspos_percent_height_image_tests;
+#[cfg(test)]
+mod accessibility_tests;
 #[cfg(test)]
 mod flex_abspos_static_position_tests;
 #[cfg(test)]
@@ -1207,6 +1213,8 @@ mod work_counters_tests;
 mod scroll_into_view_tests;
 #[cfg(all(test, feature = "headless"))]
 mod inserted_link_tests;
+#[cfg(all(test, feature = "headless"))]
+mod link_sheet_cssom_tests;
 #[cfg(all(test, feature = "headless"))]
 mod link_sheet_order_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -2049,6 +2057,26 @@ impl ViewState {
         let (owners, sheets) = link_sheets(&self.sheet_links, &self.fetched_sheets);
         self.external_sheet_owners = Rc::new(owners);
         self.external_stylesheets = Rc::new(sheets);
+        self.publish_link_sheets();
+    }
+
+    /// Row LINK-STYLESHEET-CSSRULES: give the document each stylesheet
+    /// link's loaded sheet, so its CSSOM `cssRules` are the sheet's rules
+    /// (web_cssom.js parses the text as it does a `<style>`'s). Another
+    /// origin's sheet is published without text: its `cssRules` throws.
+    fn publish_link_sheets(&self) {
+        let Some(document) = self.document.as_deref() else {
+            return;
+        };
+        let sheets = self
+            .sheet_links
+            .iter()
+            .filter_map(|link| {
+                let sheet = self.fetched_sheets.get(&link.url)?.as_ref()?;
+                Some((link.owner, sheet.cssom_text.clone()))
+            })
+            .collect();
+        document.set_link_sheets(sheets);
     }
 
     /// What `log`'s writes could restyle, against the rule index this view
@@ -23404,6 +23432,7 @@ impl Engine {
                     referrer.get_for(url.clone(), RequestDestination::Style),
                     url.clone(),
                     deadline,
+                    base_url.cloned(),
                 ));
                 async move {
                     match tokio::time::timeout_at(deadline, &mut fetch).await {
@@ -23529,6 +23558,7 @@ impl Engine {
             None => Vec::new(),
         };
         let inspector = view.inspector.clone();
+        let page = view.url.clone();
         let Some(view) = self.views.get_mut(&id) else {
             return false;
         };
@@ -23545,6 +23575,7 @@ impl Engine {
                 referrer.get_for(url.clone(), RequestDestination::Style),
                 url.clone(),
                 deadline,
+                page.clone(),
             );
             let url = url.clone();
             view.live_sheets.push(Box::pin(async move { (url, fetch.await) }));
@@ -23575,12 +23606,17 @@ impl Engine {
 
     /// Fetch and parse one external stylesheet. Owns what it uses, so a
     /// fetch still out at the load's budget can finish on a live turn.
+    /// `page`: the document's URL. A sheet that came from its origin, every
+    /// redirect hop included, or from a `data:` URL, keeps its text for the CSSOM
+    /// (`Stylesheet::cssom_text`); another origin's does not, as no CORS
+    /// request is made for it (CSSOM §6.1 origin-clean flag).
     async fn fetch_stylesheet(
         loader: Arc<ResourceLoader>,
         inspector: Arc<Inspector>,
         request: Request,
         url: Url,
         deadline: tokio::time::Instant,
+        page: Option<Url>,
     ) -> Option<Stylesheet> {
         info!(url = %url_for_log(&url), "Loading external stylesheet");
         // A sheet still loading at the deadline is recorded over budget.
@@ -23590,6 +23626,12 @@ impl Engine {
         match loader.fetch(request).await {
             Ok(response) => {
                 let received = guard.map(|g| g.received(&response));
+                let same_origin = |u: &Url| page.as_ref().is_some_and(|p| p.origin() == u.origin());
+                // A `data:` fetch with no redirect is a basic response, so
+                // origin-clean though its origin is opaque (#1687 R1 nit 1).
+                let data = response.url.scheme() == "data" && response.redirect_chain.is_empty();
+                let origin_clean = data
+                    || (same_origin(&response.url) && response.redirect_chain.iter().all(|(hop, _)| same_origin(hop)));
                 if response.ok() {
                     let text = response.text().await;
                     if let Some(received) = received {
@@ -23603,8 +23645,11 @@ impl Engine {
                             let _style = wgate::bucket(wgate::HoldBucket::Style);
                             Stylesheet::parse(&absolutize_css_urls(&css_text, &url))
                         } {
-                            Ok(stylesheet) => {
+                            Ok(mut stylesheet) => {
                                 debug!(rules = stylesheet.rules.len(), url = %url_for_log(&url), "Parsed external stylesheet");
+                                if origin_clean {
+                                    stylesheet.cssom_text = Some(Arc::from(css_text.as_str()));
+                                }
                                 Some(stylesheet)
                             }
                             Err(e) => {
@@ -24791,6 +24836,7 @@ impl Engine {
             view.sheet_links = sheet_links;
             view.fetched_sheets = fetched_sheets;
             view.live_sheets = late_sheets;
+            view.publish_link_sheets();
             // Read, not taken: a cancel before the relayout below (which
             // may drop this future at any await) finds it still set and
             // lays the document out (`load_cancelled`).

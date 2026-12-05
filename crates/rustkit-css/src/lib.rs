@@ -3906,6 +3906,11 @@ pub struct Stylesheet {
     pub layer_statements: Vec<LayerStatement>,
     /// What each `@keyframes` of the sheet says about `opacity`.
     pub keyframes: Vec<rustkit_cssparser::KeyframesAst>,
+    /// The text a fetched `<link>` sheet was parsed from, kept when the
+    /// document's script may read its rules (a same-origin sheet): the
+    /// CSSOM builds the link's `cssRules` from it. `None` for every other
+    /// sheet.
+    pub cssom_text: Option<std::sync::Arc<str>>,
 }
 
 impl ComputedStyle {
@@ -4016,6 +4021,7 @@ impl Stylesheet {
             rules,
             layer_statements,
             keyframes: ast.keyframes,
+            cssom_text: None,
         })
     }
 
