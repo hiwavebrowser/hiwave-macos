@@ -5490,6 +5490,63 @@ mod tests {
         assert_eq!(triple.2, Length::Vh(40.0));
     }
 
+    /// css-values-4 §10.1: each argument of min()/max()/clamp() is a
+    /// calc-sum, so bare arithmetic needs no calc() around it. Tailwind's
+    /// minified `md:h-[clamp(10rem,60vh-10rem,40vh)]` emits exactly this.
+    #[test]
+    fn math_function_arguments_are_calc_sums() {
+        let Some(Length::Clamp(triple)) = parse_length("clamp(10rem,60vh - 10rem,40vh)") else {
+            panic!("bare arithmetic in clamp() must parse");
+        };
+        assert_eq!(triple.0, Length::Rem(10.0));
+        assert_eq!(triple.1.to_calc_sum().map(|s| (s.vh, s.rem)), Some((60.0, -10.0)));
+        assert_eq!(triple.2, Length::Vh(40.0));
+
+        // to_px_with_viewport(font, root, container, vw, vh)
+        let px = |v: &str, container: f32| {
+            parse_length(v)
+                .unwrap_or_else(|| panic!("{v:?} must parse"))
+                .to_px_with_viewport(10.0, 16.0, container, 1280.0, 800.0)
+        };
+        assert_eq!(px("clamp(10rem,60vh - 10rem,40vh)", 0.0), 320.0);
+        assert_eq!(px("min(100px, 50% + 10px)", 100.0), 60.0);
+        assert_eq!(px("max(2 * 10px, 1em)", 0.0), 20.0);
+        assert_eq!(px("max(10px, (5px + 5px) * 3)", 0.0), 30.0);
+        // Nested math functions inside calc() and inside each other.
+        assert_eq!(px("calc(min(100px, 50%) + 10px)", 1000.0), 110.0);
+        assert_eq!(px("calc(min(100px, 50%) + 10px)", 100.0), 60.0);
+        assert_eq!(px("calc(2 * clamp(10px, 5vw, 30px) - 5px)", 0.0), 55.0);
+        assert_eq!(px("calc(-1 * clamp(10px, 20px, 30px))", 0.0), -20.0);
+        assert_eq!(px("calc(-1 * clamp(10px, 5px, 30px))", 0.0), -10.0);
+        assert_eq!(px("min(max(10px, 5vw - 50px), 100px)", 0.0), 14.0);
+        // Any number of arguments to min()/max(), one included.
+        assert_eq!(px("min(30px, 10px, 20px)", 0.0), 10.0);
+        assert_eq!(px("max(30px, 10px, 20px + 15px)", 0.0), 35.0);
+        assert_eq!(px("min(5px)", 0.0), 5.0);
+
+        // Still invalid: `-` needs whitespace on both sides, empty and extra
+        // arguments, a unit times a unit.
+        for bad in [
+            "clamp(10rem,60vh -10rem,40vh)",
+            "clamp(10rem,60vh-10rem,40vh)",
+            "min(10px,)",
+            "clamp(1px, 2px)",
+            "clamp(1px, 2px, 3px, 4px)",
+            "min(10px * 2px, 5px)",
+            "calc(min(10px, 5px) * 2px)",
+        ] {
+            assert_eq!(parse_length(bad), None, "{bad:?}");
+        }
+    }
+
+    /// css-values-4 §10.1: clamp(MIN, VAL, MAX) is max(MIN, min(VAL, MAX)),
+    /// so MIN wins over a smaller MAX. `f32::clamp` panics there.
+    #[test]
+    fn clamp_with_min_above_max_resolves_to_min() {
+        let l = parse_length("clamp(10rem, 20vh, 5vh)").expect("parses");
+        assert_eq!(l.to_px_with_viewport(16.0, 16.0, 0.0, 1280.0, 800.0), 160.0);
+    }
+
     fn calc_of(value: &str) -> CalcSum {
         match parse_length(value) {
             Some(Length::Calc(sum)) => *sum,

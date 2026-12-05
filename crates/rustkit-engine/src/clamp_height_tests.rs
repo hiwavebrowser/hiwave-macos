@@ -111,3 +111,84 @@ fn a_clamp_height_is_a_definite_base_for_a_percentage_child() {
     let half = by_id(&root, "half").expect("half box");
     assert_eq!(half.dimensions.content.height, 100.0);
 }
+
+/// Loads `body` in a 1280x800 headless view (ZeuzGb's fixture size) and
+/// returns what `script` evaluates to.
+fn read_at_1280x800(body: &str, script: &str) -> String {
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine
+        .create_headless_view(Bounds { x: 0, y: 0, width: 1280, height: 800 })
+        .expect("view");
+    let html = format!(r#"<!doctype html><html><body style="margin: 0">{body}</body></html>"#);
+    engine.load_html(view, &html).expect("load");
+    engine.execute_script(view, script).expect("js")
+}
+
+/// `rect.top` / `rect.height` and the computed height of each id, joined.
+fn geometry(ids: &[&str]) -> String {
+    let list = ids.iter().map(|i| format!("'{i}'")).collect::<Vec<_>>().join(",");
+    format!(
+        "[{list}].map(function (i) {{ var e = document.getElementById(i), r = e.getBoundingClientRect(); \
+         return i + ' ' + r.top + ' ' + r.width + 'x' + r.height + ' ' + getComputedStyle(e).height; }}).join(' | ')"
+    )
+}
+
+/// Tailwind's minified arbitrary value: the middle argument is bare
+/// arithmetic, no calc() around it. css-values-4 makes every min()/max()/
+/// clamp() argument a calc-sum, so `60vh - 10rem` is valid there. At
+/// 1280x800 that is 480 - 160 = 320, inside [160, 320]. Chrome 148: the
+/// spacer is 320 tall in block flow and as a column flex item, and
+/// getComputedStyle reads 320px. HiWave dropped the declaration (0 tall).
+#[test]
+fn bare_arithmetic_in_clamp_is_the_perplexity_spacer_height() {
+    let got = read_at_1280x800(
+        r#"<div id="block" style="height: clamp(10rem,60vh - 10rem,40vh)"></div>
+        <div style="display: flex; flex-direction: column">
+          <div id="item" style="height: clamp(10rem,60vh - 10rem,40vh)"></div>
+        </div>
+        <div id="after" style="height: 10px"></div>"#,
+        &geometry(&["block", "item", "after"]),
+    );
+    assert_eq!(
+        got,
+        r#"String("block 0 1280x320 320px | item 320 1280x320 320px | after 640 1280x10 10px")"#
+    );
+}
+
+/// The same bare arithmetic in `width`: Chrome 148 gives 640 - 440 = 200;
+/// HiWave dropped it and the block filled the 1280px line.
+#[test]
+fn bare_arithmetic_in_clamp_width() {
+    let got = read_at_1280x800(
+        r#"<div id="w" style="width: clamp(100px, 50vw - 440px, 300px); height: 10px"></div>"#,
+        &geometry(&["w"]),
+    );
+    assert_eq!(got, r#"String("w 0 200x10 10px")"#);
+}
+
+/// clamp() in `margin-top`, plain arguments and bare arithmetic: Chrome
+/// 148 puts the box's top at the margin (320 for both).
+#[test]
+fn clamp_margin_top_moves_the_box() {
+    let got = read_at_1280x800(
+        r#"<div id="plain" style="margin-top: clamp(100px, 320px, 400px); height: 10px"></div>
+        <div id="bare" style="margin-top: clamp(10rem,60vh - 10rem,40vh); height: 10px"></div>"#,
+        &geometry(&["plain", "bare"]),
+    );
+    assert_eq!(
+        got,
+        r#"String("plain 320 1280x10 10px | bare 650 1280x10 10px")"#
+    );
+}
+
+/// A math function nested in calc(): `calc(min(100px, 50vw) + 10px)` is
+/// 110 (Chrome 148); HiWave read 20.
+#[test]
+fn a_math_function_nested_in_calc() {
+    let got = read_at_1280x800(
+        r#"<div id="n" style="height: calc(min(100px, 50vw) + 10px)"></div>
+        <div id="k" style="height: calc(2 * clamp(10px, 5vw, 30px) - 5px)"></div>"#,
+        &geometry(&["n", "k"]),
+    );
+    assert_eq!(got, r#"String("n 0 1280x110 110px | k 110 1280x55 55px")"#);
+}
