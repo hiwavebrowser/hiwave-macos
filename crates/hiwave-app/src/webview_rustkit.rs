@@ -811,9 +811,17 @@ impl RustKitView {
     /// before the first load. A web content view is never marked.
     pub fn set_app_owned(&self) {
         self.app_owned.set(true);
-        // CH3.A8: the app's own pages serve an accessibility tree.
+        // CH3.A8: the app's own pages serve an accessibility tree, and a
+        // client's question is answered from one the page builds for it
+        // (the first question has no tree sent yet to answer from).
         if let Some(id) = self.input_view() {
             rustkit_viewhost::enable_accessibility(id);
+            if let Some(thread) = &self.content {
+                rustkit_viewhost::set_accessibility_source(
+                    id,
+                    Some(Box::new(thread.accessibility_asker())),
+                );
+            }
         }
         if let Some(thread) = &self.content {
             thread.set_app_owned(true);
@@ -1641,10 +1649,14 @@ impl RustKitView {
 
     /// The tree to answer a client's question from now, waiting at most
     /// `wait`: the newest one the page sent.
+    /// `wait`: one the page builds for it, else the newest one it sent.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn accessibility_tree_now(&self, wait: Duration) -> Option<Arc<rustkit_viewhost::AxSnapshot>> {
-        let _ = wait;
-        self.accessibility.borrow().clone()
+        let built = self
+            .content
+            .as_ref()
+            .and_then(|thread| thread.accessibility_asker()(wait));
+        built.or_else(|| self.accessibility.borrow().clone())
     }
 
     /// Do what an assistive client asked of a node (CH3.A8): through the

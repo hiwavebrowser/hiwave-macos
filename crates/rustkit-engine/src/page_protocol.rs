@@ -50,6 +50,13 @@ pub enum PageCmd {
     /// built from changed ([`crate::Engine::accessibility_key`]), and once
     /// at once.
     SetAccessibility { on: bool },
+    /// CH3.A8: the view's accessibility tree as it is now, for a client's
+    /// question the window answers while it waits (`None` before the view
+    /// has a document). Whether trees are sent ([`Self::SetAccessibility`])
+    /// does not change.
+    AccessibilityNow {
+        reply: oneshot::Sender<Option<Arc<rustkit_a11y::AxSnapshot>>>,
+    },
     /// Load `url`. `nav_id` is the window side's number for this request
     /// (see [`PageHandle::last_sent_nav_id`]). The engine still assigns the
     /// id the cancel path reads; the handle's counter is the one a later
@@ -468,6 +475,8 @@ pub(crate) struct EndpointSide {
     accessibility: bool,
     /// What the last [`PageEvent::Accessibility`] was built from.
     last_accessibility: Option<crate::AccessibilityKey>,
+    /// The last tree built, sent or asked for, and what it was built from.
+    accessibility_built: Option<(crate::AccessibilityKey, Arc<rustkit_a11y::AxSnapshot>)>,
 }
 
 /// Pair a handle with the endpoint that applies its commands.
@@ -498,6 +507,7 @@ pub(crate) fn adopt(
             asked_to_leave: std::cell::Cell::new(false),
             accessibility: false,
             last_accessibility: None,
+            accessibility_built: None,
         },
     }
 }
@@ -687,6 +697,9 @@ impl EndpointSide {
                 self.accessibility = on;
                 self.last_accessibility = None;
                 self.report_accessibility(engine);
+            }
+            PageCmd::AccessibilityNow { reply } => {
+                let _ = reply.send(self.accessibility_now(engine));
             }
             PageCmd::AnswerInternalRead { nav_id, response_json } => {
                 engine.answer_view_internal_read(self.view, nav_id, &response_json);
@@ -1295,7 +1308,23 @@ impl EndpointSide {
             return;
         };
         self.last_accessibility = Some(key);
-        self.emit(PageEvent::Accessibility(Arc::new(tree)));
+        let tree = Arc::new(tree);
+        self.accessibility_built = Some((key, tree.clone()));
+        self.emit(PageEvent::Accessibility(tree));
+    }
+
+    /// The tree as it is now: the last one built when nothing it is built
+    /// from changed since, else a new one.
+    fn accessibility_now(&mut self, engine: &mut Engine) -> Option<Arc<rustkit_a11y::AxSnapshot>> {
+        let key = engine.accessibility_key(self.view)?;
+        if let Some((built, tree)) = &self.accessibility_built {
+            if *built == key {
+                return Some(tree.clone());
+            }
+        }
+        let tree = Arc::new(engine.accessibility_snapshot(self.view)?);
+        self.accessibility_built = Some((key, tree.clone()));
+        Some(tree)
     }
 
     fn emit(&self, event: PageEvent) {
@@ -1894,6 +1923,7 @@ pub(crate) fn runs_mid_load(cmd: &PageCmd) -> bool {
         | PageCmd::GrabKeyboard
         | PageCmd::Relayout
         | PageCmd::SetAccessibility { .. }
+        | PageCmd::AccessibilityNow { .. }
         | PageCmd::Devtools { .. } => true,
         PageCmd::Navigate { .. }
         | PageCmd::LoadHtml { .. }

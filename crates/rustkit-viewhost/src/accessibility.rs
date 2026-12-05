@@ -156,9 +156,35 @@ pub fn set_accessibility_source(view: ViewId, source: Option<AccessibilitySource
     });
 }
 
-/// The tree to answer a client's question from now: the one `view` holds.
+/// The tree to answer a client's question from now: one `view`'s page
+/// builds for it (within [`ANSWER_WAIT`]), kept as the view's newest; else
+/// the one the view holds. The page's next sent tree replaces it as usual.
+/// Without this the first question of a view nobody asked yet, or one
+/// asked right after the focus moved, is answered from no tree or an old
+/// one.
 pub fn accessibility_tree_now(view: ViewId) -> Option<Arc<AxSnapshot>> {
-    accessibility_tree(view)
+    if !accessibility_enabled(view) {
+        return None;
+    }
+    let built = SOURCES
+        .try_with(|s| {
+            s.borrow()
+                .get(&view.raw())
+                .and_then(|source| source(ANSWER_WAIT))
+        })
+        .ok()
+        .flatten();
+    match built {
+        Some(tree) => {
+            with(|map| {
+                if let Some(entry) = map.get_mut(&view.raw()) {
+                    entry.tree = Some(tree.clone());
+                }
+            });
+            Some(tree)
+        }
+        None => accessibility_tree(view),
+    }
 }
 
 /// Forget `view` (it was destroyed).

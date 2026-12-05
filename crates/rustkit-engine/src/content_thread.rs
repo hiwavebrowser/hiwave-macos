@@ -102,6 +102,7 @@ pub struct ContentThread {
 /// wakes the content thread, which otherwise sleeps until its page's next
 /// timer (up to 50 ms) before it looks at the channel again (CH3.A9: the
 /// RustKit chrome's Cmd+T waited out that sleep).
+#[derive(Clone)]
 struct CmdSender {
     tx: Sender<PageCmd>,
     wake: Arc<tokio::sync::Notify>,
@@ -393,6 +394,34 @@ impl ContentThread {
     /// devtools thread from the view's Inspector, without the page (T6a);
     /// the rest are page commands. Before the page has booted every
     /// question is a page command, answered once it runs.
+    /// CH3.A8: a way to ask the page for its accessibility tree as it is
+    /// now ([`PageCmd::AccessibilityNow`]) that outlives this borrow: the
+    /// window's accessibility glue keeps it for the view's questions. A
+    /// call waits at most the given time for the answer (`None` past it,
+    /// or once the page is gone): the window thread waits inside the
+    /// platform's question, so the wait is short and bounded.
+    pub fn accessibility_asker(
+        &self,
+    ) -> impl Fn(Duration) -> Option<Arc<rustkit_a11y::AxSnapshot>> + 'static {
+        let cmd = self.cmd.clone();
+        move |wait| {
+            let (reply, mut rx) = oneshot::channel();
+            cmd.send(PageCmd::AccessibilityNow { reply }).ok()?;
+            let deadline = Instant::now() + wait;
+            loop {
+                match rx.try_recv() {
+                    Ok(tree) => return tree,
+                    Err(oneshot::error::TryRecvError::Closed) => return None,
+                    Err(oneshot::error::TryRecvError::Empty) => {}
+                }
+                if Instant::now() >= deadline {
+                    return None;
+                }
+                std::thread::sleep(Duration::from_micros(200));
+            }
+        }
+    }
+
     pub fn devtools_ask(&self, query: DevtoolsQuery) -> oneshot::Receiver<DevtoolsAnswer> {
         if let (DevtoolsQuery::Console { since }, Some(Ok(boot))) = (&query, self.boot()) {
             return devtools_ask_console(boot.inspector, *since, Some(boot.devtools_counters));

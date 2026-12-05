@@ -240,9 +240,15 @@ fn a_first_question_after_cmd_l_is_answered_from_a_tree_built_then() {
     let tree = view
         .accessibility_tree_now(Duration::from_secs(5))
         .expect("a tree built for the question");
-    let focused = tree.focused.and_then(|id| tree.get(id)).expect("a focused node");
+    let focused = tree
+        .focused
+        .and_then(|id| tree.get(id))
+        .expect("a focused node");
     assert_eq!(focused.role, Role::TextBox, "{focused:#?}");
-    assert!(focused.focusable && !focused.rect.is_empty(), "{focused:#?}");
+    assert!(
+        focused.focusable && !focused.rect.is_empty(),
+        "{focused:#?}"
+    );
 }
 
 #[test]

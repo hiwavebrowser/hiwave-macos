@@ -381,7 +381,8 @@ fn element_class() -> &'static Class {
         }
         extern "C" fn focused_element(this: &Object, _sel: Sel) -> id {
             let (view, _) = ivars(this);
-            match crate::accessibility_tree(ViewId::from_raw(view)).and_then(|t| t.focused) {
+            // The focus as it is now: a tree from before it moved is wrong.
+            match crate::accessibility_tree_now(ViewId::from_raw(view)).and_then(|t| t.focused) {
                 Some(node) => element(view, node),
                 None => this as *const Object as id,
             }
@@ -524,6 +525,13 @@ fn note_window_views(this: &Object, view: ViewId) {
     }
 }
 
+/// The tree `view` holds, or, before it holds one, one its page builds for
+/// the question (instead of answering as an empty view).
+fn tree_or_build(view: u64) -> Option<std::sync::Arc<AxSnapshot>> {
+    let view = ViewId::from_raw(view);
+    crate::accessibility_tree(view).or_else(|| crate::accessibility_tree_now(view))
+}
+
 /// Add the accessibility answers to `RustKitContentView`'s class: an
 /// enabled view is an `AXGroup` holding its page's tree; any other keeps
 /// NSView's answers.
@@ -547,7 +555,7 @@ pub(crate) fn add_view_methods(decl: &mut ClassDecl) {
         let Some(view) = enabled_view(this) else {
             return unsafe { msg_send![super(this, superclass()), accessibilityChildren] };
         };
-        match crate::accessibility_tree(ViewId::from_raw(view)) {
+        match tree_or_build(view) {
             Some(tree) => {
                 let top = tree.root().map(|r| r.children.clone()).unwrap_or_default();
                 children_array(view, &tree, &top)
@@ -560,10 +568,9 @@ pub(crate) fn add_view_methods(decl: &mut ClassDecl) {
             return unsafe { msg_send![super(this, superclass()), accessibilityHitTest: point] };
         };
         let me = this as *const Object as id;
-        match view_point(me, point).and_then(|(x, y)| {
-            crate::accessibility_tree(ViewId::from_raw(view))
-                .and_then(|t| t.hit(x, y).map(|n| n.id))
-        }) {
+        match view_point(me, point)
+            .and_then(|(x, y)| tree_or_build(view).and_then(|t| t.hit(x, y).map(|n| n.id)))
+        {
             Some(node) => element(view, node),
             None => me,
         }
@@ -572,7 +579,10 @@ pub(crate) fn add_view_methods(decl: &mut ClassDecl) {
         let Some(view) = enabled_view(this) else {
             return unsafe { msg_send![super(this, superclass()), accessibilityFocusedUIElement] };
         };
-        match crate::accessibility_tree(ViewId::from_raw(view)).and_then(|t| t.focused) {
+        // The focus as it is now, built for the question when need be: the
+        // view's first question (Cmd+L moved the keyboard here) has no tree
+        // sent yet, and one sent before the focus moved is wrong.
+        match crate::accessibility_tree_now(ViewId::from_raw(view)).and_then(|t| t.focused) {
             Some(node) => element(view, node),
             None => this as *const Object as id,
         }
