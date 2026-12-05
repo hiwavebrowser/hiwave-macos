@@ -1792,12 +1792,13 @@ fn under_hidden(host: &DomHost, container: &Rc<Node>, dirty: &crate::DirtyMark) 
     {
         return false;
     }
-    // #1670 R1: the last build walked the hidden subtrees, so their elements
-    // publish a style a write here makes stale; the write must reach the next
-    // read. Without a walk their notes are forgotten and a read styles them
-    // afresh (`style_hidden_if_unstyled`), so LAT7 keeps its saving on pages
-    // that never read a hidden style.
-    if host.hidden_styles.as_ref().is_some_and(|h| h.walked.get()) {
+    // #1670 R1: while the view holds a hidden subtree's style note (the last
+    // build walked, or a restyle kept notes from an earlier walk), a write
+    // here can make a note a read would find stale; the write must reach the
+    // next read. With no note held a read styles them afresh
+    // (`style_hidden_if_unstyled`), so LAT7 keeps its saving on pages that
+    // never read a hidden style.
+    if host.hidden_styles.as_ref().is_some_and(|h| h.walked.get() || h.held.get()) {
         return false;
     }
     if host.document.as_ref().is_none_or(|d| d.has_shadow_roots()) {

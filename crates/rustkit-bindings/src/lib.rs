@@ -499,6 +499,10 @@ pub struct HiddenStyles {
     /// style after such a build answers from the fallback and forces
     /// nothing: no build would style it.
     pub walked: std::cell::Cell<bool>,
+    /// Whether the view holds any hidden subtree's style note, from this
+    /// build or an earlier walk a restyle kept. A write inside a hidden
+    /// subtree is then not unseen: a read could find the old note.
+    pub held: std::cell::Cell<bool>,
 }
 
 /// Event targets for `window` and `document`, timers on a virtual clock, and
