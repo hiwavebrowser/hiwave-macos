@@ -2220,3 +2220,129 @@ mod governed_tests {
         assert_eq!(r.text().unwrap(), "hello");
     }
 }
+
+/// H2-WINDOW-SIZE: the h2 client's advertised flow-control windows, checked from
+/// the server side of a loopback h2 connection (prior-knowledge h2 over plain TCP,
+/// straight into `send_request_h2`). No wall-clock assertions: the timeouts below
+/// are hang guards only.
+#[cfg(test)]
+mod h2_window_tests {
+    use super::*;
+    use std::future::poll_fn;
+    use tokio::net::{TcpListener, TcpStream};
+
+    const TWO_MB: usize = 2 * 1024 * 1024;
+
+    /// One h2 connection on a loopback listener. For the single request it
+    /// reserves `body_len` of send capacity and reports the capacity the client
+    /// granted BEFORE any byte of body is sent (so before the client could
+    /// release anything), then sends the body in capacity-sized pieces.
+    async fn serve_h2_once(
+        body_len: usize,
+    ) -> (u16, tokio::sync::oneshot::Receiver<usize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (granted_tx, granted_rx) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let (sock, _) = listener.accept().await.unwrap();
+            // The server's own send buffer (h2 default 400 KiB) would cap the
+            // capacity it can report; lift it so only the client's windows limit.
+            let mut conn = h2::server::Builder::new()
+                .max_send_buffer_size(4 * TWO_MB)
+                .handshake::<_, Bytes>(sock)
+                .await
+                .unwrap();
+            let mut granted_tx = Some(granted_tx);
+            while let Some(req) = conn.accept().await {
+                let (_req, mut respond) = req.unwrap();
+                let granted_tx = granted_tx.take();
+                tokio::spawn(async move {
+                    let response = http::Response::builder().status(200).body(()).unwrap();
+                    let mut send = respond.send_response(response, false).unwrap();
+
+                    // Capacity the client's windows allow without any release:
+                    // min(stream window, connection window, body_len). Wait for it
+                    // to stop growing (the connection WINDOW_UPDATE may trail the
+                    // request HEADERS); a stall at the default 65,535 ends the wait.
+                    send.reserve_capacity(body_len.min(TWO_MB));
+                    loop {
+                        if send.capacity() >= body_len.min(TWO_MB) {
+                            break;
+                        }
+                        let grew = tokio::time::timeout(
+                            Duration::from_secs(2),
+                            poll_fn(|cx| send.poll_capacity(cx)),
+                        )
+                        .await;
+                        if !matches!(grew, Ok(Some(Ok(_)))) {
+                            break;
+                        }
+                    }
+                    if let Some(tx) = granted_tx {
+                        let _ = tx.send(send.capacity());
+                    }
+
+                    // Send the whole body, only as fast as the client's window
+                    // allows: completes only if the client releases capacity.
+                    let mut left = body_len;
+                    while left > 0 {
+                        send.reserve_capacity(left);
+                        let cap = match send.capacity() {
+                            0 => match poll_fn(|cx| send.poll_capacity(cx)).await {
+                                Some(Ok(n)) => n,
+                                _ => return,
+                            },
+                            n => n,
+                        };
+                        let n = cap.min(left);
+                        send.send_data(Bytes::from(vec![b'x'; n]), n == left).unwrap();
+                        left -= n;
+                    }
+                });
+            }
+        });
+        (port, granted_rx)
+    }
+
+    async fn fetch(port: u16) -> RawResponse {
+        let client = Client::new().unwrap();
+        let url = Url::parse(&format!("http://127.0.0.1:{port}/big")).unwrap();
+        let tcp = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(120),
+            client.send_request_h2(tcp, &Method::GET, &url, &HeaderMap::new(), &None),
+        )
+        .await
+        .expect("h2 fetch hung (capacity never released?)")
+        .unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_client_grants_a_2mb_body_in_one_window() {
+        // Default h2 windows are 65,535 bytes per stream and per connection:
+        // a 2 MB body then needs ~32 WINDOW_UPDATE round trips. The client
+        // must advertise enough window that the server can send all of it
+        // before the client hands any capacity back.
+        let (port, granted) = serve_h2_once(TWO_MB).await;
+        let raw = fetch(port).await;
+        assert_eq!(raw.body.len(), TWO_MB);
+        let granted = granted.await.unwrap();
+        assert!(
+            granted >= TWO_MB,
+            "client granted only {granted} bytes up front; a 2 MB body needs one window, not {} round trips",
+            TWO_MB.div_ceil(granted.max(1))
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_body_far_larger_than_the_window_still_completes() {
+        // 40 MB is larger than both windows, so this only finishes if the
+        // client keeps releasing capacity as chunks arrive.
+        let len = 40 * 1024 * 1024;
+        let (port, _granted) = serve_h2_once(len).await;
+        let raw = fetch(port).await;
+        assert_eq!(raw.body.len(), len);
+        assert_eq!(raw.encoded_len, len as u64);
+        assert!(raw.body.iter().all(|&b| b == b'x'));
+    }
+}
