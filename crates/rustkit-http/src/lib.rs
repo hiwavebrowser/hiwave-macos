@@ -650,7 +650,9 @@ impl Client {
                 debug!(from = %url, to = %redirect_url, "Following redirect");
                 // HEAD stays HEAD on every redirect, as in Chrome; other
                 // methods are replayed as GET here (the governed fetch path
-                // follows hops itself with full method rules).
+                // follows hops itself with full method rules). Known gap,
+                // a follow-up row: a 307/308 must keep a POST's method and
+                // body, which this follower does not do yet.
                 let next_method = if method == Method::HEAD { Method::HEAD } else { Method::GET };
                 let mut followed =
                     Box::pin(self.request_url(next_method, redirect_url, HeaderMap::new(), None, redirect_count + 1))
@@ -921,31 +923,41 @@ image/avif,image/webp,*/*;q=0.8",
 
         writer.flush().await?;
 
-        // Read response status line
-        let mut status_line = String::new();
-        reader.read_line(&mut status_line).await?;
+        // Read the status line and headers. Interim 1xx responses (100
+        // Continue, 103 Early Hints) come ahead of the final one on the same
+        // connection and are discarded with their headers (RFC 9110 §15.2);
+        // 101 Switching Protocols is final.
+        let (version, status, response_headers) = loop {
+            let mut status_line = String::new();
+            reader.read_line(&mut status_line).await?;
+            let (version, status) = parse_status_line(&status_line)?;
 
-        let (version, status) = parse_status_line(&status_line)?;
+            let mut response_headers = HeaderMap::new();
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).await?;
+                let line = line.trim();
+                if line.is_empty() {
+                    break;
+                }
 
-        // Read headers
-        let mut response_headers = HeaderMap::new();
-        loop {
-            let mut line = String::new();
-            reader.read_line(&mut line).await?;
-            let line = line.trim();
-            if line.is_empty() {
-                break;
-            }
-
-            if let Some((name, value)) = line.split_once(':') {
-                if let (Ok(n), Ok(v)) = (
-                    HeaderName::try_from(name.trim()),
-                    HeaderValue::try_from(value.trim()),
-                ) {
-                    response_headers.insert(n, v);
+                if let Some((name, value)) = line.split_once(':') {
+                    if let (Ok(n), Ok(v)) = (
+                        HeaderName::try_from(name.trim()),
+                        HeaderValue::try_from(value.trim()),
+                    ) {
+                        response_headers.insert(n, v);
+                    }
                 }
             }
-        }
+
+            if status.is_informational() && status != StatusCode::SWITCHING_PROTOCOLS {
+                trace!(status = %status, "Interim response skipped");
+                continue;
+            }
+            break (version, status, response_headers);
+        };
+        let mut response_headers = response_headers;
 
         // Read body. A response to HEAD, and any 1xx/204/304, ends at the
         // blank line whatever its Content-Length or Transfer-Encoding says
