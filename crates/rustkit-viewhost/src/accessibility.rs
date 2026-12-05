@@ -34,6 +34,8 @@ struct Entry {
     enabled: bool,
     tree: Option<Arc<AxSnapshot>>,
     asked: Option<Instant>,
+    /// The window the view is shown in (`None`: in none, or hidden).
+    window: Option<u64>,
 }
 
 fn store() -> &'static Mutex<HashMap<u64, Entry>> {
@@ -51,6 +53,14 @@ fn with<R>(f: impl FnOnce(&mut HashMap<u64, Entry>) -> R) -> R {
 /// default answers.
 pub fn enable_accessibility(view: ViewId) {
     with(|map| map.entry(view.raw()).or_default().enabled = true);
+}
+
+/// Record the window `view` is shown in (an opaque key, the same for every
+/// view of one window), or `None` when it is in none or hidden. The
+/// platform glue keeps this current for the views of a window a client
+/// asks about.
+pub fn set_accessibility_window(view: ViewId, window: Option<u64>) {
+    with(|map| map.entry(view.raw()).or_default().window = window);
 }
 
 /// Whether [`enable_accessibility`] was called for `view`.
@@ -173,6 +183,8 @@ mod tests {
         let page = ViewId::new();
         let chrome = ViewId::new();
         enable_accessibility(chrome);
+        set_accessibility_window(page, Some(1));
+        set_accessibility_window(chrome, Some(1));
         let t0 = Instant::now();
         note_accessibility_query_at(page, t0);
         assert!(
@@ -185,6 +197,40 @@ mod tests {
         );
         assert!(!accessibility_wanted_at(chrome, t0 + LISTEN_WINDOW));
         retire_accessibility(chrome);
+        retire_accessibility(page);
+    }
+
+    /// Scope: a question starts the trees of the enabled views shown in
+    /// the asked view's window only. A view in another window, or hidden
+    /// in this one, builds nothing until it is asked itself.
+    #[test]
+    fn a_question_starts_only_the_trees_of_views_shown_in_the_asked_views_window() {
+        let _turn = turn();
+        let page = ViewId::new();
+        let chrome = ViewId::new();
+        let hidden = ViewId::new();
+        let panel = ViewId::new();
+        for view in [chrome, hidden, panel] {
+            enable_accessibility(view);
+        }
+        set_accessibility_window(page, Some(1));
+        set_accessibility_window(chrome, Some(1));
+        set_accessibility_window(hidden, None);
+        set_accessibility_window(panel, Some(2));
+        let t0 = Instant::now();
+        let t1 = t0 + Duration::from_secs(1);
+        note_accessibility_query_at(page, t0);
+        assert!(accessibility_wanted_at(chrome, t1), "window 1's chrome starts");
+        assert!(!accessibility_wanted_at(panel, t1), "window 2's panel does not");
+        assert!(!accessibility_wanted_at(hidden, t1), "a hidden view does not");
+
+        // Asked itself, a view starts, whatever its window.
+        note_accessibility_query_at(hidden, t0);
+        assert!(accessibility_wanted_at(hidden, t1));
+        assert!(!accessibility_wanted_at(panel, t1));
+        for view in [page, chrome, hidden, panel] {
+            retire_accessibility(view);
+        }
     }
 
     #[test]
