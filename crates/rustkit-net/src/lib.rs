@@ -1563,7 +1563,7 @@ mod replay_proxy_tests {
                         .trim()
                         .to_string();
                     log.lock().unwrap().push(original.clone());
-                    let reply = if original == "http://a.test/" {
+                    let reply = if original == "http://a.test/" || original.ends_with("/redir") {
                         "HTTP/1.1 301 Moved Permanently\r\nlocation: http://www.a.test/home\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_string()
                     } else {
                         "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok".to_string()
@@ -1587,6 +1587,23 @@ mod replay_proxy_tests {
         assert_eq!(response.url.as_str(), "http://www.a.test/home");
         assert_eq!(response.redirect_chain.len(), 1);
         assert_eq!(*seen.lock().unwrap(), vec!["http://a.test/".to_string(), "http://www.a.test/home".to_string()]);
+    }
+
+    /// R1 on #1683: under an origin restriction (the WPT harness), a replayed redirect to another
+    /// origin is refused at the hop, as the address policy refused it before hops were followed here.
+    #[tokio::test]
+    async fn a_replayed_redirect_out_of_a_restricted_origin_is_blocked_at_the_hop() {
+        let (proxy, seen) = stub_replay_proxy().await;
+        let mut config = LoaderConfig::default();
+        config.replay_proxy = Some(proxy.clone());
+        let mut interceptor = RequestInterceptor::new();
+        // As --wpt: the page is the replay server's own origin, and a redirect leaves it.
+        let page = proxy.join("/redir").unwrap();
+        interceptor.restrict_origin(page.origin());
+        let loader = ResourceLoader::with_interceptor(config, Some(interceptor)).unwrap();
+        let hop = loader.fetch(Request::get(page.clone())).await;
+        assert!(matches!(hop, Err(NetError::Blocked(_))), "{hop:?}");
+        assert_eq!(*seen.lock().unwrap(), vec![page.to_string()], "the foreign hop never reaches the proxy");
     }
 
     /// REPLAY-SHIELD: the interceptor judges the original URL, not the loopback one it was rewritten to.
