@@ -395,6 +395,40 @@ fn visible_restyles_after_a_hidden_read_leave_no_stale_hidden_style() {
     );
 }
 
+/// #1670 delta R1 cost (review 6201317834): on a page with 300 visible and
+/// 300 hidden elements, a loop of "read a hidden style, write a visible
+/// class, write it again" must not run a whole-page walking build per step.
+/// At ac8971865 a round cost ~1,230 cascades (two 613-cascade walks);
+/// c379d288f cost ~10. Each `eval` is one task. Run by the headless engine
+/// suite.
+#[test]
+fn a_hidden_read_between_visible_writes_walks_no_whole_page_per_write() {
+    let mut page = String::from("<!doctype html><html><head><style>#hidden { display: none; color: rgb(1, 2, 3) } .x { color: rgb(7, 8, 9) } .y { color: rgb(10, 11, 12) }</style></head><body><p id=\"vis\">v</p>");
+    for i in 0..300 {
+        page.push_str(&format!("<div class=\"v{i}\">v</div>"));
+    }
+    page.push_str("<div id=\"hidden\">");
+    for i in 0..300 {
+        page.push_str(&format!("<span class=\"h{i}\">h</span>"));
+    }
+    page.push_str("<span id=\"deep\">z</span></div></body></html>");
+    let mut e = Engine::new(EngineConfig::default()).expect("engine");
+    let id = e.create_headless_view(Bounds::new(0, 0, 1280, 800)).expect("headless view");
+    e.load_html(id, &page).expect("load_html");
+    let round = |e: &mut Engine| {
+        assert_eq!(eval(e, id, "getComputedStyle(document.getElementById('deep')).color"), "rgb(1, 2, 3)");
+        eval(e, id, "document.getElementById('vis').className = 'x'; document.body.offsetHeight; 0");
+        eval(e, id, "document.getElementById('vis').className = 'y'; document.body.offsetHeight; 0");
+    };
+    round(&mut e);
+    let before = cascades_for_test();
+    for _ in 0..3 {
+        round(&mut e);
+    }
+    let per_round = (cascades_for_test() - before) / 3;
+    assert!(per_round < 200, "a hidden read between visible writes ran {per_round} cascades a round (a whole-page walk is ~600)");
+}
+
 /// #1670 cost: an element the hidden walk never styles (a `<style>` in
 /// `<head>`, a `<script>` under `display: none`) does not force a build per
 /// read. On yahoo that loop forced 127 builds a run (develop: 8). Chrome
