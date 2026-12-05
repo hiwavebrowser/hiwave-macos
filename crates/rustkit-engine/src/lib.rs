@@ -11343,8 +11343,10 @@ impl Engine {
         let mut error_page = None;
         if !status.is_success() {
             let body = match response.take() {
-                Some(response) => match watch.unless_cancelled(response.text()).await {
-                    Some(text) => text.unwrap_or_default(),
+                // Decoded like any document (NAV-UTF8-REFUSED): a strict UTF-8 read
+                // turned a windows-1252 403 page into '' and failed the load.
+                Some(response) => match watch.unless_cancelled(response.html_text()).await {
+                    Some(text) => text.map(|(text, _)| text).unwrap_or_default(),
                     None => return Ok(()),
                 },
                 None => String::new(),
