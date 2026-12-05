@@ -49,6 +49,10 @@ FAIL	test/annexB/built-ins/RegExp/legacy-accessors/rightContext/this-not-regexp-
 FAIL	test/annexB/built-ins/RegExp/legacy-accessors/rightContext/this-not-regexp-constructor.js	strict
 FAIL	test/annexB/built-ins/RegExp/legacy-accessors/rightContext/this-subclass-constructor.js	sloppy
 FAIL	test/annexB/built-ins/RegExp/legacy-accessors/rightContext/this-subclass-constructor.js	strict
+FAIL	test/annexB/built-ins/RegExp/prototype/compile/this-cross-realm-instance.js	sloppy
+FAIL	test/annexB/built-ins/RegExp/prototype/compile/this-cross-realm-instance.js	strict
+FAIL	test/annexB/built-ins/RegExp/prototype/compile/this-subclass-instance.js	sloppy
+FAIL	test/annexB/built-ins/RegExp/prototype/compile/this-subclass-instance.js	strict
 FAIL	test/annexB/built-ins/String/prototype/match/custom-matcher-emulates-undefined.js	sloppy
 FAIL	test/annexB/built-ins/String/prototype/match/custom-matcher-emulates-undefined.js	strict
 FAIL	test/annexB/built-ins/String/prototype/matchAll/custom-matcher-emulates-undefined.js	sloppy

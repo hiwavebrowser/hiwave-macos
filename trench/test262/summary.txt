@@ -1,6 +1,6 @@
 test262 @ 2e58f87d8350ad51224617a041c6e041d52f8444  area=test
-runs 103352  pass 97542 (94.38%)  not passing 5810
-  test/annexB/built-ins                                      418/482     86.72%
+runs 103352  pass 97538 (94.37%)  not passing 5814
+  test/annexB/built-ins                                      414/482     85.89%
   test/annexB/language                                       851/895     95.08%
   test/built-ins/AbstractModuleSource                          0/8        0.00%
   test/built-ins/AggregateError                               50/50     100.00%
