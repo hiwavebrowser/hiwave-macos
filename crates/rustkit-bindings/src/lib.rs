@@ -194,6 +194,8 @@ mod engine_event_origin_tests;
 #[cfg(test)]
 mod window_error_event_tests;
 #[cfg(test)]
+mod window_frame_element_tests;
+#[cfg(test)]
 mod host_object_tests;
 #[cfg(test)]
 mod bookkeeping_paths_tests;
