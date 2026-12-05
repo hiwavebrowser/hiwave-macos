@@ -122,7 +122,12 @@ fn view_of(view: u64) -> Option<id> {
 }
 
 fn ivars(this: &Object) -> (u64, u64) {
-    unsafe { (*this.get_ivar::<u64>(ELEMENT_VIEW_IVAR), *this.get_ivar::<u64>(ELEMENT_NODE_IVAR)) }
+    unsafe {
+        (
+            *this.get_ivar::<u64>(ELEMENT_VIEW_IVAR),
+            *this.get_ivar::<u64>(ELEMENT_NODE_IVAR),
+        )
+    }
 }
 
 /// The node an element stands for, in its view's newest tree.
@@ -153,7 +158,9 @@ fn element(view: u64, node: u64) -> id {
 /// A node's rect in screen coordinates (Cocoa's, bottom-left origin).
 fn screen_rect(view: u64, node: &AxNode) -> NSRect {
     let zero = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(0.0, 0.0));
-    let Some(ns_view) = view_of(view) else { return zero };
+    let Some(ns_view) = view_of(view) else {
+        return zero;
+    };
     unsafe {
         let window: id = msg_send![ns_view, window];
         if window == nil {
@@ -162,7 +169,11 @@ fn screen_rect(view: u64, node: &AxNode) -> NSRect {
         let bounds: NSRect = msg_send![ns_view, bounds];
         let flipped: BOOL = msg_send![ns_view, isFlipped];
         let r = node.rect;
-        let y = if flipped == YES { r.y as f64 } else { bounds.size.height - r.y as f64 - r.height as f64 };
+        let y = if flipped == YES {
+            r.y as f64
+        } else {
+            bounds.size.height - r.y as f64 - r.height as f64
+        };
         let local = NSRect::new(
             NSPoint::new(bounds.origin.x + r.x as f64, bounds.origin.y + y),
             NSSize::new(r.width as f64, r.height as f64),
@@ -184,13 +195,21 @@ fn view_point(ns_view: id, point: NSPoint) -> Option<(f32, f32)> {
         let local: NSPoint = msg_send![ns_view, convertPoint: in_window.origin fromView: nil];
         let bounds: NSRect = msg_send![ns_view, bounds];
         let flipped: BOOL = msg_send![ns_view, isFlipped];
-        let y = if flipped == YES { local.y - bounds.origin.y } else { bounds.size.height - (local.y - bounds.origin.y) };
+        let y = if flipped == YES {
+            local.y - bounds.origin.y
+        } else {
+            bounds.size.height - (local.y - bounds.origin.y)
+        };
         Some(((local.x - bounds.origin.x) as f32, y as f32))
     }
 }
 
 fn children_array(view: u64, tree: &AxSnapshot, ids: &[u64]) -> id {
-    let items: Vec<id> = ids.iter().filter(|c| tree.get(**c).is_some()).map(|c| element(view, *c)).collect();
+    let items: Vec<id> = ids
+        .iter()
+        .filter(|c| tree.get(**c).is_some())
+        .map(|c| element(view, *c))
+        .collect();
     unsafe { ns_array(&items) }
 }
 
@@ -218,7 +237,8 @@ fn element_class() -> &'static Class {
     static REGISTER: std::sync::Once = std::sync::Once::new();
     REGISTER.call_once(|| {
         let superclass = Class::get("NSAccessibilityElement").expect("NSAccessibilityElement");
-        let mut decl = ClassDecl::new("RustKitAxElement", superclass).expect("register RustKitAxElement");
+        let mut decl =
+            ClassDecl::new("RustKitAxElement", superclass).expect("register RustKitAxElement");
         decl.add_ivar::<u64>(ELEMENT_VIEW_IVAR);
         decl.add_ivar::<u64>(ELEMENT_NODE_IVAR);
 
@@ -236,19 +256,29 @@ fn element_class() -> &'static Class {
             }
         }
         extern "C" fn title(this: &Object, _sel: Sel) -> id {
-            match with_node(this, |_, n| (titled(n.role) && !n.name.is_empty()).then(|| n.name.clone())).flatten() {
+            match with_node(this, |_, n| {
+                (titled(n.role) && !n.name.is_empty()).then(|| n.name.clone())
+            })
+            .flatten()
+            {
                 Some(s) => unsafe { ns_string(&s) },
                 None => nil,
             }
         }
         extern "C" fn label(this: &Object, _sel: Sel) -> id {
-            match with_node(this, |_, n| (!titled(n.role) && !n.name.is_empty()).then(|| n.name.clone())).flatten() {
+            match with_node(this, |_, n| {
+                (!titled(n.role) && !n.name.is_empty()).then(|| n.name.clone())
+            })
+            .flatten()
+            {
                 Some(s) => unsafe { ns_string(&s) },
                 None => nil,
             }
         }
         extern "C" fn value(this: &Object, _sel: Sel) -> id {
-            let value = with_node(this, |_, n| (n.checked.map(|c| c.as_number()), n.value.clone()));
+            let value = with_node(this, |_, n| {
+                (n.checked.map(|c| c.as_number()), n.value.clone())
+            });
             unsafe {
                 match value {
                     Some((Some(number), _)) => msg_send![class!(NSNumber), numberWithInt: number],
@@ -276,7 +306,8 @@ fn element_class() -> &'static Class {
         }
         extern "C" fn children(this: &Object, _sel: Sel) -> id {
             let (view, _) = ivars(this);
-            with_node(this, |tree, n| children_array(view, tree, &n.children)).unwrap_or_else(|| unsafe { ns_array(&[]) })
+            with_node(this, |tree, n| children_array(view, tree, &n.children))
+                .unwrap_or_else(|| unsafe { ns_array(&[]) })
         }
         extern "C" fn window(this: &Object, _sel: Sel) -> id {
             let (view, _) = ivars(this);
@@ -286,10 +317,18 @@ fn element_class() -> &'static Class {
             }
         }
         extern "C" fn enabled(this: &Object, _sel: Sel) -> BOOL {
-            if with_node(this, |_, n| n.disabled).unwrap_or(false) { NO } else { YES }
+            if with_node(this, |_, n| n.disabled).unwrap_or(false) {
+                NO
+            } else {
+                YES
+            }
         }
         extern "C" fn focused(this: &Object, _sel: Sel) -> BOOL {
-            if with_node(this, |_, n| n.focused).unwrap_or(false) { YES } else { NO }
+            if with_node(this, |_, n| n.focused).unwrap_or(false) {
+                YES
+            } else {
+                NO
+            }
         }
         extern "C" fn set_focused(this: &Object, _sel: Sel, on: BOOL) {
             let focusable = with_node(this, |_, n| n.focusable).unwrap_or(false);
@@ -298,7 +337,8 @@ fn element_class() -> &'static Class {
             }
         }
         extern "C" fn press(this: &Object, _sel: Sel) -> BOOL {
-            let pressable = with_node(this, |_, n| n.is_pressable() || n.focusable).unwrap_or(false);
+            let pressable =
+                with_node(this, |_, n| n.is_pressable() || n.focusable).unwrap_or(false);
             if !pressable {
                 return NO;
             }
@@ -306,7 +346,8 @@ fn element_class() -> &'static Class {
             YES
         }
         extern "C" fn action_names(this: &Object, _sel: Sel) -> id {
-            let pressable = with_node(this, |_, n| n.is_pressable() || n.focusable).unwrap_or(false);
+            let pressable =
+                with_node(this, |_, n| n.is_pressable() || n.focusable).unwrap_or(false);
             unsafe {
                 let mut names = vec![ns_string("AXScrollToVisible")];
                 if pressable {
@@ -327,9 +368,12 @@ fn element_class() -> &'static Class {
         }
         extern "C" fn hit_test(this: &Object, _sel: Sel, point: NSPoint) -> id {
             let (view, _) = ivars(this);
-            let Some(ns_view) = view_of(view) else { return nil };
+            let Some(ns_view) = view_of(view) else {
+                return nil;
+            };
             match view_point(ns_view, point).and_then(|(x, y)| {
-                crate::accessibility_tree(ViewId::from_raw(view)).and_then(|t| t.hit(x, y).map(|n| n.id))
+                crate::accessibility_tree(ViewId::from_raw(view))
+                    .and_then(|t| t.hit(x, y).map(|n| n.id))
             }) {
                 Some(node) => element(view, node),
                 None => this as *const Object as id,
@@ -344,25 +388,82 @@ fn element_class() -> &'static Class {
         }
 
         unsafe {
-            decl.add_method(sel!(isAccessibilityElement), is_element as extern "C" fn(&Object, Sel) -> BOOL);
-            decl.add_method(sel!(accessibilityRole), role as extern "C" fn(&Object, Sel) -> id);
-            decl.add_method(sel!(accessibilitySubrole), subrole as extern "C" fn(&Object, Sel) -> id);
-            decl.add_method(sel!(accessibilityTitle), title as extern "C" fn(&Object, Sel) -> id);
-            decl.add_method(sel!(accessibilityLabel), label as extern "C" fn(&Object, Sel) -> id);
-            decl.add_method(sel!(accessibilityValue), value as extern "C" fn(&Object, Sel) -> id);
-            decl.add_method(sel!(accessibilityFrame), frame as extern "C" fn(&Object, Sel) -> NSRect);
-            decl.add_method(sel!(accessibilityParent), parent as extern "C" fn(&Object, Sel) -> id);
-            decl.add_method(sel!(accessibilityChildren), children as extern "C" fn(&Object, Sel) -> id);
-            decl.add_method(sel!(accessibilityWindow), window as extern "C" fn(&Object, Sel) -> id);
-            decl.add_method(sel!(accessibilityTopLevelUIElement), window as extern "C" fn(&Object, Sel) -> id);
-            decl.add_method(sel!(isAccessibilityEnabled), enabled as extern "C" fn(&Object, Sel) -> BOOL);
-            decl.add_method(sel!(isAccessibilityFocused), focused as extern "C" fn(&Object, Sel) -> BOOL);
-            decl.add_method(sel!(setAccessibilityFocused:), set_focused as extern "C" fn(&Object, Sel, BOOL));
-            decl.add_method(sel!(accessibilityPerformPress), press as extern "C" fn(&Object, Sel) -> BOOL);
-            decl.add_method(sel!(accessibilityActionNames), action_names as extern "C" fn(&Object, Sel) -> id);
-            decl.add_method(sel!(accessibilityPerformAction:), perform_action as extern "C" fn(&Object, Sel, id));
-            decl.add_method(sel!(accessibilityHitTest:), hit_test as extern "C" fn(&Object, Sel, NSPoint) -> id);
-            decl.add_method(sel!(accessibilityFocusedUIElement), focused_element as extern "C" fn(&Object, Sel) -> id);
+            decl.add_method(
+                sel!(isAccessibilityElement),
+                is_element as extern "C" fn(&Object, Sel) -> BOOL,
+            );
+            decl.add_method(
+                sel!(accessibilityRole),
+                role as extern "C" fn(&Object, Sel) -> id,
+            );
+            decl.add_method(
+                sel!(accessibilitySubrole),
+                subrole as extern "C" fn(&Object, Sel) -> id,
+            );
+            decl.add_method(
+                sel!(accessibilityTitle),
+                title as extern "C" fn(&Object, Sel) -> id,
+            );
+            decl.add_method(
+                sel!(accessibilityLabel),
+                label as extern "C" fn(&Object, Sel) -> id,
+            );
+            decl.add_method(
+                sel!(accessibilityValue),
+                value as extern "C" fn(&Object, Sel) -> id,
+            );
+            decl.add_method(
+                sel!(accessibilityFrame),
+                frame as extern "C" fn(&Object, Sel) -> NSRect,
+            );
+            decl.add_method(
+                sel!(accessibilityParent),
+                parent as extern "C" fn(&Object, Sel) -> id,
+            );
+            decl.add_method(
+                sel!(accessibilityChildren),
+                children as extern "C" fn(&Object, Sel) -> id,
+            );
+            decl.add_method(
+                sel!(accessibilityWindow),
+                window as extern "C" fn(&Object, Sel) -> id,
+            );
+            decl.add_method(
+                sel!(accessibilityTopLevelUIElement),
+                window as extern "C" fn(&Object, Sel) -> id,
+            );
+            decl.add_method(
+                sel!(isAccessibilityEnabled),
+                enabled as extern "C" fn(&Object, Sel) -> BOOL,
+            );
+            decl.add_method(
+                sel!(isAccessibilityFocused),
+                focused as extern "C" fn(&Object, Sel) -> BOOL,
+            );
+            decl.add_method(
+                sel!(setAccessibilityFocused:),
+                set_focused as extern "C" fn(&Object, Sel, BOOL),
+            );
+            decl.add_method(
+                sel!(accessibilityPerformPress),
+                press as extern "C" fn(&Object, Sel) -> BOOL,
+            );
+            decl.add_method(
+                sel!(accessibilityActionNames),
+                action_names as extern "C" fn(&Object, Sel) -> id,
+            );
+            decl.add_method(
+                sel!(accessibilityPerformAction:),
+                perform_action as extern "C" fn(&Object, Sel, id),
+            );
+            decl.add_method(
+                sel!(accessibilityHitTest:),
+                hit_test as extern "C" fn(&Object, Sel, NSPoint) -> id,
+            );
+            decl.add_method(
+                sel!(accessibilityFocusedUIElement),
+                focused_element as extern "C" fn(&Object, Sel) -> id,
+            );
         }
         decl.register();
     });
@@ -379,7 +480,10 @@ fn enabled_view(this: &Object) -> Option<u64> {
         return None;
     }
     crate::accessibility::note_accessibility_query(view);
-    VIEWS.with(|v| v.borrow_mut().insert(view.raw(), this as *const Object as usize));
+    VIEWS.with(|v| {
+        v.borrow_mut()
+            .insert(view.raw(), this as *const Object as usize)
+    });
     Some(view.raw())
 }
 
@@ -420,7 +524,8 @@ pub(crate) fn add_view_methods(decl: &mut ClassDecl) {
         };
         let me = this as *const Object as id;
         match view_point(me, point).and_then(|(x, y)| {
-            crate::accessibility_tree(ViewId::from_raw(view)).and_then(|t| t.hit(x, y).map(|n| n.id))
+            crate::accessibility_tree(ViewId::from_raw(view))
+                .and_then(|t| t.hit(x, y).map(|n| n.id))
         }) {
             Some(node) => element(view, node),
             None => me,
@@ -443,11 +548,26 @@ pub(crate) fn add_view_methods(decl: &mut ClassDecl) {
         }
     }
     unsafe {
-        decl.add_method(sel!(isAccessibilityElement), is_element as extern "C" fn(&Object, Sel) -> BOOL);
-        decl.add_method(sel!(accessibilityRole), role as extern "C" fn(&Object, Sel) -> id);
-        decl.add_method(sel!(accessibilityChildren), children as extern "C" fn(&Object, Sel) -> id);
-        decl.add_method(sel!(accessibilityHitTest:), hit_test as extern "C" fn(&Object, Sel, NSPoint) -> id);
-        decl.add_method(sel!(accessibilityFocusedUIElement), focused_element as extern "C" fn(&Object, Sel) -> id);
+        decl.add_method(
+            sel!(isAccessibilityElement),
+            is_element as extern "C" fn(&Object, Sel) -> BOOL,
+        );
+        decl.add_method(
+            sel!(accessibilityRole),
+            role as extern "C" fn(&Object, Sel) -> id,
+        );
+        decl.add_method(
+            sel!(accessibilityChildren),
+            children as extern "C" fn(&Object, Sel) -> id,
+        );
+        decl.add_method(
+            sel!(accessibilityHitTest:),
+            hit_test as extern "C" fn(&Object, Sel, NSPoint) -> id,
+        );
+        decl.add_method(
+            sel!(accessibilityFocusedUIElement),
+            focused_element as extern "C" fn(&Object, Sel) -> id,
+        );
         decl.add_method(sel!(dealloc), dealloc as extern "C" fn(&mut Object, Sel));
     }
 }
@@ -496,7 +616,9 @@ pub(crate) fn tree_changed(view: ViewId, old: Option<&AxSnapshot>, new: Option<&
         }
         if let Some(old) = old {
             for node in new.nodes() {
-                let Some(before) = old.get(node.id) else { continue };
+                let Some(before) = old.get(node.id) else {
+                    continue;
+                };
                 if before.checked != node.checked || before.value != node.value {
                     post(element(raw, node.id), "AXValueChanged");
                 }

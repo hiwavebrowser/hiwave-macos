@@ -81,7 +81,9 @@ pub fn accessibility_wanted(view: ViewId) -> bool {
 pub fn accessibility_wanted_at(view: ViewId, now: Instant) -> bool {
     with(|map| {
         map.get(&view.raw()).is_some_and(|e| {
-            e.enabled && e.asked.is_some_and(|asked| now.saturating_duration_since(asked) < LISTEN_WINDOW)
+            e.enabled
+                && e.asked
+                    .is_some_and(|asked| now.saturating_duration_since(asked) < LISTEN_WINDOW)
         })
     })
 }
@@ -126,12 +128,21 @@ mod tests {
         let t0 = Instant::now();
         assert!(!accessibility_wanted_at(view, t0));
         note_accessibility_query_at(view, t0);
-        assert!(!accessibility_wanted_at(view, t0), "a view the app did not enable never listens");
+        assert!(
+            !accessibility_wanted_at(view, t0),
+            "a view the app did not enable never listens"
+        );
         enable_accessibility(view);
-        assert!(!accessibility_wanted_at(view, t0), "enabled, but nobody asked yet");
+        assert!(
+            !accessibility_wanted_at(view, t0),
+            "enabled, but nobody asked yet"
+        );
         note_accessibility_query_at(view, t0);
         assert!(accessibility_wanted_at(view, t0 + Duration::from_secs(1)));
-        assert!(!accessibility_wanted_at(view, t0 + LISTEN_WINDOW), "quiet for the whole window");
+        assert!(
+            !accessibility_wanted_at(view, t0 + LISTEN_WINDOW),
+            "quiet for the whole window"
+        );
         retire_accessibility(view);
         assert!(!accessibility_enabled(view));
     }
@@ -146,7 +157,10 @@ mod tests {
         push_accessibility_action(view, AxAction::Press(7));
         let queued = crate::input_queue::drain_input_view(view);
         assert_eq!(queued.len(), 1);
-        assert_eq!(queued[0].kind, crate::InputKind::Accessibility(AxAction::Press(7)));
+        assert_eq!(
+            queued[0].kind,
+            crate::InputKind::Accessibility(AxAction::Press(7))
+        );
         set_accessibility_tree(view, None);
         assert!(accessibility_tree(view).is_none());
         retire_accessibility(view);

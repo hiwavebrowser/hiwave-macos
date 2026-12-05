@@ -29,19 +29,29 @@ fn app_page(html: &str, bounds: Bounds) -> RustKitView {
 }
 
 fn settings_page() -> RustKitView {
-    app_page(&crate::html_with_bridge(crate::SETTINGS_HTML, ""), Bounds::new(0, 0, 720, 680))
+    app_page(
+        &crate::html_with_bridge(crate::SETTINGS_HTML, ""),
+        Bounds::new(0, 0, 720, 680),
+    )
 }
 
 /// The chrome with its sidebar open (the app opens it at startup when
 /// `sidebar_default_open` is on, the default).
 fn chrome() -> RustKitView {
-    let view = app_page(&crate::chrome_html_with_bridge(), Bounds::new(0, 0, 1200, 800));
+    let view = app_page(
+        &crate::chrome_html_with_bridge(),
+        Bounds::new(0, 0, 1200, 800),
+    );
     view.read_for_test("document.getElementById('sidebar').classList.remove('collapsed'); 'ok'");
     view
 }
 
 /// The view's newest tree once `ready` takes it.
-fn tree_when(view: &RustKitView, what: &str, ready: impl Fn(&AxSnapshot) -> bool) -> Arc<AxSnapshot> {
+fn tree_when(
+    view: &RustKitView,
+    what: &str,
+    ready: impl Fn(&AxSnapshot) -> bool,
+) -> Arc<AxSnapshot> {
     let deadline = Instant::now() + WAIT;
     loop {
         view.process_events();
@@ -50,7 +60,11 @@ fn tree_when(view: &RustKitView, what: &str, ready: impl Fn(&AxSnapshot) -> bool
                 return tree;
             }
         }
-        assert!(Instant::now() < deadline, "no tree with {what}: {:#?}", view.accessibility_tree());
+        assert!(
+            Instant::now() < deadline,
+            "no tree with {what}: {:#?}",
+            view.accessibility_tree()
+        );
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -67,7 +81,9 @@ fn named<'a>(tree: &'a AxSnapshot, role: Role, name: &str) -> Option<&'a AxNode>
 fn checkbox_on_row_of<'a>(tree: &'a AxSnapshot, label: &AxNode) -> Vec<&'a AxNode> {
     let mid = label.rect.y + label.rect.height / 2.0;
     tree.find_all(|n| {
-        n.role == Role::Checkbox && n.rect.x > label.rect.x && (n.rect.y + n.rect.height / 2.0 - mid).abs() < 30.0
+        n.role == Role::Checkbox
+            && n.rect.x > label.rect.x
+            && (n.rect.y + n.rect.height / 2.0 - mid).abs() < 30.0
     })
 }
 
@@ -89,7 +105,10 @@ fn ipc_with(view: &RustKitView, needle: &str) -> String {
             }
             seen.push(message);
         }
-        assert!(Instant::now() < deadline, "no message with {needle}; got {seen:?}");
+        assert!(
+            Instant::now() < deadline,
+            "no message with {needle}; got {seen:?}"
+        );
         std::thread::sleep(Duration::from_millis(10));
     }
 }
@@ -102,14 +121,27 @@ fn the_settings_page_shows_the_sidebar_toggle_on_its_labels_row_and_a_press_flip
     let (toggle, checked) = sidebar_toggle(&tree).unwrap();
     assert_eq!(checked, Some(AxChecked::True), "the page's default");
     let node = tree.get(toggle).unwrap();
-    assert!(node.rect.width >= 20.0 && node.rect.height >= 10.0, "the toggle's box: {:?}", node.rect);
-    assert!(node.rect.x > label.rect.x + label.rect.width, "right of the label: {:?} {:?}", node.rect, label.rect);
+    assert!(
+        node.rect.width >= 20.0 && node.rect.height >= 10.0,
+        "the toggle's box: {:?}",
+        node.rect
+    );
+    assert!(
+        node.rect.x > label.rect.x + label.rect.width,
+        "right of the label: {:?} {:?}",
+        node.rect,
+        label.rect
+    );
     assert!(node.focusable && node.is_pressable());
 
     view.accessibility_action(AxAction::Press(toggle));
-    tree_when(&view, "the toggle off", |t| t.get(toggle).and_then(|n| n.checked) == Some(AxChecked::False));
+    tree_when(&view, "the toggle off", |t| {
+        t.get(toggle).and_then(|n| n.checked) == Some(AxChecked::False)
+    });
     view.accessibility_action(AxAction::Press(toggle));
-    tree_when(&view, "the toggle on again", |t| t.get(toggle).and_then(|n| n.checked) == Some(AxChecked::True));
+    tree_when(&view, "the toggle on again", |t| {
+        t.get(toggle).and_then(|n| n.checked) == Some(AxChecked::True)
+    });
 }
 
 #[test]
@@ -120,28 +152,43 @@ fn a_press_on_save_settings_posts_the_flipped_setting_and_the_reply_shows_settin
     });
     let (toggle, _) = sidebar_toggle(&tree).unwrap();
     let save = named(&tree, Role::Button, "Save Settings").unwrap().id;
-    assert!(text(&tree, "Settings saved!").is_none(), "nothing saved yet");
+    assert!(
+        text(&tree, "Settings saved!").is_none(),
+        "nothing saved yet"
+    );
 
     view.accessibility_action(AxAction::Press(toggle));
-    tree_when(&view, "the toggle off", |t| t.get(toggle).and_then(|n| n.checked) == Some(AxChecked::False));
+    tree_when(&view, "the toggle off", |t| {
+        t.get(toggle).and_then(|n| n.checked) == Some(AxChecked::False)
+    });
     view.take_ipc_messages();
     view.accessibility_action(AxAction::Press(save));
     let body = ipc_with(&view, r#""cmd":"save_settings""#);
     let message: serde_json::Value = serde_json::from_str(&body).expect("json");
-    assert_eq!(message["settings"]["sidebar_default_open"], false, "the flipped toggle is in the save");
+    assert_eq!(
+        message["settings"]["sidebar_default_open"], false,
+        "the flipped toggle is in the save"
+    );
 
     // The window's answer to a written file (`save_settings_reply`).
     view.read_for_test("window.postMessage({type: 'settings_saved', ok: true}, '*'); 'ok'");
-    tree_when(&view, "'Settings saved!'", |t| text(t, "Settings saved!").is_some());
+    tree_when(&view, "'Settings saved!'", |t| {
+        text(t, "Settings saved!").is_some()
+    });
 }
 
 #[test]
 fn the_chromes_settings_item_is_a_button_named_settings_and_a_press_opens_settings() {
     let view = chrome();
-    let tree = tree_when(&view, "a Settings button", |t| named(t, Role::Button, "Settings").is_some());
+    let tree = tree_when(&view, "a Settings button", |t| {
+        named(t, Role::Button, "Settings").is_some()
+    });
     let settings = named(&tree, Role::Button, "Settings").unwrap();
     assert!(!settings.rect.is_empty(), "{:?}", settings.rect);
-    assert!(settings.children.is_empty(), "a button's content is its name, not children");
+    assert!(
+        settings.children.is_empty(),
+        "a button's content is its name, not children"
+    );
     assert!(named(&tree, Role::Button, "Analytics Report").is_some());
     view.take_ipc_messages();
     view.accessibility_action(AxAction::Press(settings.id));
@@ -151,7 +198,9 @@ fn the_chromes_settings_item_is_a_button_named_settings_and_a_press_opens_settin
 #[test]
 fn tab_and_shift_tab_reach_settings_and_enter_and_space_open_it() {
     let view = chrome();
-    let tree = tree_when(&view, "a Settings button", |t| named(t, Role::Button, "Settings").is_some());
+    let tree = tree_when(&view, "a Settings button", |t| {
+        named(t, Role::Button, "Settings").is_some()
+    });
     let settings = named(&tree, Role::Button, "Settings").unwrap().id;
     let report = named(&tree, Role::Button, "Analytics Report").unwrap().id;
     let tab = |shift: bool| {
@@ -165,25 +214,38 @@ fn tab_and_shift_tab_reach_settings_and_enter_and_space_open_it() {
     // tree follows the focus at each step.
     let mut steps = 0;
     while focused(&view) != Some(settings) {
-        assert!(steps < 80, "80 Tabs did not reach Settings (focus on {:?})", focused(&view));
+        assert!(
+            steps < 80,
+            "80 Tabs did not reach Settings (focus on {:?})",
+            focused(&view)
+        );
         let before = focused(&view);
         tab(false);
         let deadline = Instant::now() + WAIT;
         while focused(&view) == before {
-            assert!(Instant::now() < deadline, "a Tab did not move the focus from {before:?}");
+            assert!(
+                Instant::now() < deadline,
+                "a Tab did not move the focus from {before:?}"
+            );
             std::thread::sleep(Duration::from_millis(5));
         }
         steps += 1;
     }
     tab(true);
-    tree_when(&view, "Shift-Tab back to Analytics Report", |t| t.focused == Some(report));
+    tree_when(&view, "Shift-Tab back to Analytics Report", |t| {
+        t.focused == Some(report)
+    });
     tab(false);
-    tree_when(&view, "Tab forward to Settings", |t| t.focused == Some(settings));
+    tree_when(&view, "Tab forward to Settings", |t| {
+        t.focused == Some(settings)
+    });
 
     view.take_ipc_messages();
     view.handle_text_key(0x0D, "", false, false, false);
     ipc_with(&view, r#""cmd":"open_settings""#);
     view.handle_text_key(0x20, " ", false, false, false);
     ipc_with(&view, r#""cmd":"open_settings""#);
-    tree_when(&view, "the focus still on Settings", |t| t.focused == Some(settings));
+    tree_when(&view, "the focus still on Settings", |t| {
+        t.focused == Some(settings)
+    });
 }

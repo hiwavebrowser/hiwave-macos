@@ -27,7 +27,12 @@ pub struct AxRect {
 
 impl AxRect {
     pub fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
-        Self { x, y, width, height }
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
     }
 
     /// No area: a box that draws nothing (a zero-size or empty element).
@@ -47,7 +52,12 @@ impl AxRect {
         let y = self.y.min(other.y);
         let right = (self.x + self.width).max(other.x + other.width);
         let bottom = (self.y + self.height).max(other.y + other.height);
-        AxRect { x, y, width: right - x, height: bottom - y }
+        AxRect {
+            x,
+            y,
+            width: right - x,
+            height: bottom - y,
+        }
     }
 
     /// The part of `self` inside `clip` (a zero-size rect keeps its
@@ -57,7 +67,12 @@ impl AxRect {
         let y = self.y.max(clip.y);
         let right = (self.x + self.width).min(clip.x + clip.width).max(x);
         let bottom = (self.y + self.height).min(clip.y + clip.height).max(y);
-        AxRect { x, y, width: right - x, height: bottom - y }
+        AxRect {
+            x,
+            y,
+            width: right - x,
+            height: bottom - y,
+        }
     }
 
     /// Whether any of `self` shows inside `clip`: an overlap with area, or
@@ -184,7 +199,12 @@ impl AxSnapshot {
             }
         }
         let focused = nodes.iter().find(|n| n.focused).map(|n| n.id);
-        Self { nodes, index, parents, focused }
+        Self {
+            nodes,
+            index,
+            parents,
+            focused,
+        }
     }
 
     pub fn root(&self) -> Option<&AxNode> {
@@ -320,8 +340,14 @@ mod tests {
         assert!(r.shows_in(&clip));
         assert_eq!(r.intersect(&clip), AxRect::new(80.0, 40.0, 20.0, 10.0));
         assert!(!AxRect::new(120.0, 0.0, 10.0, 10.0).shows_in(&clip));
-        assert!(AxRect::new(10.0, 10.0, 0.0, 0.0).shows_in(&clip), "a zero-size box inside");
-        assert!(!r.shows_in(&AxRect::new(0.0, 0.0, 0.0, 800.0)), "a collapsed (0 wide) clip");
+        assert!(
+            AxRect::new(10.0, 10.0, 0.0, 0.0).shows_in(&clip),
+            "a zero-size box inside"
+        );
+        assert!(
+            !r.shows_in(&AxRect::new(0.0, 0.0, 0.0, 800.0)),
+            "a collapsed (0 wide) clip"
+        );
     }
 
     #[test]
@@ -329,6 +355,9 @@ mod tests {
         let r = AxRect::new(10.0, 10.0, 5.0, 5.0);
         assert_eq!(r.union(&AxRect::default()), r);
         assert_eq!(AxRect::default().union(&r), r);
-        assert_eq!(r.union(&AxRect::new(0.0, 12.0, 2.0, 10.0)), AxRect::new(0.0, 10.0, 15.0, 12.0));
+        assert_eq!(
+            r.union(&AxRect::new(0.0, 12.0, 2.0, 10.0)),
+            AxRect::new(0.0, 10.0, 15.0, 12.0)
+        );
     }
 }

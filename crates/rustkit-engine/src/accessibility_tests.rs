@@ -80,14 +80,19 @@ const SIDEBAR: &str = r#"<!doctype html><html><head><style>
     </body></html>"#;
 
 fn page_with(html: &str) -> (Engine, EngineViewId) {
-    let mut engine = Engine::new_page(EngineConfig::default(), None, Arc::new(AtomicU64::new(0))).expect("engine");
-    let id = engine.create_page_view(Bounds::new(0, 0, 800, 600)).expect("page view");
+    let mut engine = Engine::new_page(EngineConfig::default(), None, Arc::new(AtomicU64::new(0)))
+        .expect("engine");
+    let id = engine
+        .create_page_view(Bounds::new(0, 0, 800, 600))
+        .expect("page view");
     engine.load_html(id, html).expect("load_html");
     (engine, id)
 }
 
 fn js(engine: &mut Engine, id: EngineViewId, script: &str) -> String {
-    let out = engine.execute_script(id, &format!("String(eval({script:?}))")).expect("script");
+    let out = engine
+        .execute_script(id, &format!("String(eval({script:?}))"))
+        .expect("script");
     out.strip_prefix("String(\"")
         .and_then(|s| s.strip_suffix("\")"))
         .map(|s| s.replace("\\\"", "\""))
@@ -109,7 +114,9 @@ fn named<'a>(tree: &'a AxSnapshot, role: Role, name: &str) -> Option<&'a AxNode>
 fn checkbox_on_row_of<'a>(tree: &'a AxSnapshot, label: &AxNode) -> Vec<&'a AxNode> {
     let mid = label.rect.y + label.rect.height / 2.0;
     tree.find_all(|n| {
-        n.role == Role::Checkbox && n.rect.x > label.rect.x && (n.rect.y + n.rect.height / 2.0 - mid).abs() < 30.0
+        n.role == Role::Checkbox
+            && n.rect.x > label.rect.x
+            && (n.rect.y + n.rect.height / 2.0 - mid).abs() < 30.0
     })
 }
 
@@ -119,16 +126,28 @@ fn a_toggle_row_shows_its_label_text_and_a_checkbox_on_the_same_row() {
     let t = tree(&engine, id);
     assert_eq!(t.root().map(|r| r.role), Some(Role::Document));
     let label = text(&t, "Sidebar Open on Startup").expect("the label's text is static text");
-    assert!(!label.rect.is_empty() && label.rect.x >= 32.0 && label.rect.y >= 32.0, "{:?}", label.rect);
+    assert!(
+        !label.rect.is_empty() && label.rect.x >= 32.0 && label.rect.y >= 32.0,
+        "{:?}",
+        label.rect
+    );
     let row = checkbox_on_row_of(&t, label);
     assert_eq!(row.len(), 1, "one checkbox on the label's row: {row:?}");
     let toggle = row[0];
     assert_eq!(toggle.checked, Some(AxChecked::True));
     assert_eq!(toggle.name, "", "the toggle's label holds no text");
     // The input is 0 x 0; the label is the switch drawn on screen.
-    assert_eq!((toggle.rect.width, toggle.rect.height), (48.0, 26.0), "{:?}", toggle.rect);
+    assert_eq!(
+        (toggle.rect.width, toggle.rect.height),
+        (48.0, 26.0),
+        "{:?}",
+        toggle.rect
+    );
     assert!(toggle.focusable && !toggle.disabled);
-    assert!(toggle.children.is_empty(), "a checkbox has no children of its own");
+    assert!(
+        toggle.children.is_empty(),
+        "a checkbox has no children of its own"
+    );
     // The second row's checkbox is not on the first row.
     assert_eq!(t.find_all(|n| n.role == Role::Checkbox).len(), 2);
     // Hidden status: no text yet.
@@ -143,12 +162,30 @@ fn a_press_on_the_checkbox_flips_it_and_runs_its_listeners() {
     let toggle = checkbox_on_row_of(&t, label)[0].id;
     engine.accessibility_action(id, AxAction::Press(toggle));
     let t = tree(&engine, id);
-    assert_eq!(t.get(toggle).and_then(|n| n.checked), Some(AxChecked::False), "the press unchecked it");
-    assert_eq!(js(&mut engine, id, "document.getElementById('sidebarDefaultOpen').checked"), "false");
-    assert_eq!(js(&mut engine, id, "window.changes"), "1", "its change listener ran once");
+    assert_eq!(
+        t.get(toggle).and_then(|n| n.checked),
+        Some(AxChecked::False),
+        "the press unchecked it"
+    );
+    assert_eq!(
+        js(
+            &mut engine,
+            id,
+            "document.getElementById('sidebarDefaultOpen').checked"
+        ),
+        "false"
+    );
+    assert_eq!(
+        js(&mut engine, id, "window.changes"),
+        "1",
+        "its change listener ran once"
+    );
     assert_eq!(t.focused, Some(toggle), "the pressed control has the focus");
     engine.accessibility_action(id, AxAction::Press(toggle));
-    assert_eq!(tree(&engine, id).get(toggle).and_then(|n| n.checked), Some(AxChecked::True));
+    assert_eq!(
+        tree(&engine, id).get(toggle).and_then(|n| n.checked),
+        Some(AxChecked::True)
+    );
 }
 
 #[test]
@@ -156,7 +193,10 @@ fn a_button_is_named_from_its_text_and_a_press_clicks_it() {
     let (mut engine, id) = page_with(SETTINGS_ROW);
     let t = tree(&engine, id);
     let save = named(&t, Role::Button, "Save Settings").expect("the Save Settings button");
-    assert!(save.children.is_empty(), "the button's text is its name, not a child");
+    assert!(
+        save.children.is_empty(),
+        "the button's text is its name, not a child"
+    );
     assert!(text(&t, "Save Settings").is_none());
     let save = save.id;
     engine.accessibility_action(id, AxAction::Press(save));
@@ -170,12 +210,21 @@ fn frames_follow_the_scroll_and_scroll_into_view_shows_the_node() {
     let (mut engine, id) = page_with(SETTINGS_ROW);
     let t = tree(&engine, id);
     let save = named(&t, Role::Button, "Save Settings").unwrap().clone();
-    assert!(save.rect.y > 600.0, "below the fold at first: {:?}", save.rect);
+    assert!(
+        save.rect.y > 600.0,
+        "below the fold at first: {:?}",
+        save.rect
+    );
     let key = engine.accessibility_key(id);
     engine.accessibility_action(id, AxAction::ScrollIntoView(save.id));
     let scrolled = tree(&engine, id).get(save.id).unwrap().rect;
-    assert!(scrolled.y >= 0.0 && scrolled.y + scrolled.height <= 600.0, "in the viewport now: {scrolled:?}");
-    let label = text(&tree(&engine, id), "Sidebar Open on Startup").unwrap().rect;
+    assert!(
+        scrolled.y >= 0.0 && scrolled.y + scrolled.height <= 600.0,
+        "in the viewport now: {scrolled:?}"
+    );
+    let label = text(&tree(&engine, id), "Sidebar Open on Startup")
+        .unwrap()
+        .rect;
     assert!(label.y < 0.0, "the label moved up with the page: {label:?}");
     assert_ne!(engine.accessibility_key(id), key, "a scroll is a new tree");
 }
@@ -192,7 +241,11 @@ fn the_key_holds_while_nothing_changes() {
     let toggle = t.find(|n| n.role == Role::Checkbox).unwrap().id;
     engine.accessibility_action(id, AxAction::Press(toggle));
     let _ = engine.render_view(id);
-    assert_ne!(engine.accessibility_key(id), a, "a press that toggled a checkbox changes the key");
+    assert_ne!(
+        engine.accessibility_key(id),
+        a,
+        "a press that toggled a checkbox changes the key"
+    );
 }
 
 #[test]
@@ -202,16 +255,39 @@ fn a_role_button_is_named_by_its_aria_label_and_hidden_things_are_left_out() {
     let settings = named(&t, Role::Button, "Settings").expect("the sidebar's Settings button");
     assert!(settings.focusable);
     assert!(settings.children.is_empty());
-    assert!(!settings.rect.is_empty() && settings.rect.x < 220.0, "{:?}", settings.rect);
+    assert!(
+        !settings.rect.is_empty() && settings.rect.x < 220.0,
+        "{:?}",
+        settings.rect
+    );
     // Its visible label is not a second "Settings".
-    assert_eq!(t.find_all(|n| n.name == "Settings" || n.value.as_deref() == Some("Settings")).len(), 1);
-    assert!(named(&t, Role::Button, "Hidden Button").is_none(), "display: none");
-    assert!(named(&t, Role::Button, "Unseen Button").is_none(), "aria-hidden");
-    let field = t.find(|n| n.role == Role::TextBox).expect("the address field");
-    assert_eq!(field.name, "Search or enter address", "a field with no label is named by its placeholder");
+    assert_eq!(
+        t.find_all(|n| n.name == "Settings" || n.value.as_deref() == Some("Settings"))
+            .len(),
+        1
+    );
+    assert!(
+        named(&t, Role::Button, "Hidden Button").is_none(),
+        "display: none"
+    );
+    assert!(
+        named(&t, Role::Button, "Unseen Button").is_none(),
+        "aria-hidden"
+    );
+    let field = t
+        .find(|n| n.role == Role::TextBox)
+        .expect("the address field");
+    assert_eq!(
+        field.name, "Search or enter address",
+        "a field with no label is named by its placeholder"
+    );
     let settings = settings.id;
     engine.accessibility_action(id, AxAction::Press(settings));
-    assert_eq!(js(&mut engine, id, "window.opened"), "1", "the press ran the item's click listener");
+    assert_eq!(
+        js(&mut engine, id, "window.opened"),
+        "1",
+        "the press ran the item's click listener"
+    );
 }
 
 #[test]
@@ -224,20 +300,41 @@ fn ax_focus_and_tab_move_the_focused_node() {
     engine.accessibility_action(id, AxAction::Focus(report));
     assert_eq!(tree(&engine, id).focused, Some(report));
     engine.handle_text_key(id, 0x09, "Tab", false, false, false);
-    assert_eq!(tree(&engine, id).focused, Some(settings), "Tab moved to the next item");
+    assert_eq!(
+        tree(&engine, id).focused,
+        Some(settings),
+        "Tab moved to the next item"
+    );
     engine.handle_text_key(id, 0x09, "Tab", false, true, false);
-    assert_eq!(tree(&engine, id).focused, Some(report), "Shift+Tab moved back");
+    assert_eq!(
+        tree(&engine, id).focused,
+        Some(report),
+        "Shift+Tab moved back"
+    );
 }
 
 #[test]
 fn a_collapsed_sidebar_hides_its_items_until_it_opens() {
     let html = SIDEBAR
-        .replace(".hidden { display: none; }", ".hidden { display: none; } .sidebar.collapsed { width: 0; overflow: hidden; }")
-        .replace("<aside class=\"sidebar\">", "<aside class=\"sidebar collapsed\" id=\"sidebar\">");
+        .replace(
+            ".hidden { display: none; }",
+            ".hidden { display: none; } .sidebar.collapsed { width: 0; overflow: hidden; }",
+        )
+        .replace(
+            "<aside class=\"sidebar\">",
+            "<aside class=\"sidebar collapsed\" id=\"sidebar\">",
+        );
     let (mut engine, id) = page_with(&html);
     let t = tree(&engine, id);
-    assert!(named(&t, Role::Button, "Settings").is_none(), "cut off by the 0-wide sidebar");
-    js(&mut engine, id, "document.getElementById('sidebar').classList.remove('collapsed')");
+    assert!(
+        named(&t, Role::Button, "Settings").is_none(),
+        "cut off by the 0-wide sidebar"
+    );
+    js(
+        &mut engine,
+        id,
+        "document.getElementById('sidebar').classList.remove('collapsed')",
+    );
     let t = tree(&engine, id);
     let settings = named(&t, Role::Button, "Settings").expect("shown once the sidebar opens");
     assert!(settings.rect.width > 100.0, "{:?}", settings.rect);
