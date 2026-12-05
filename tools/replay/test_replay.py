@@ -41,6 +41,17 @@ class NormalizeTests(unittest.TestCase):
         self.assertEqual(normalize_url("http://example.test:8080/a"), "http://example.test:8080/a")
         self.assertEqual(normalize_url("https://example.test/a/"), "https://example.test/a/")
 
+    def test_drops_the_next_js_rsc_cache_buster(self):
+        # Next.js adds `_rsc=<hash>` to an RSC fetch. The hash changes between runs and
+        # browsers, so without this a replayed RSC payload (yahoo's 312 KB article) never
+        # matches its recorded entry and is answered 404 (YAHOO-REACT-RENDER).
+        self.assertEqual(
+            normalize_url("https://example.test/news/a.html?_rsc=1x2y3&p=1"),
+            normalize_url("https://example.test/news/a.html?p=1&_rsc=zz9"),
+        )
+        self.assertEqual(normalize_url("https://example.test/a?_rsc=abc"), "https://example.test/a")
+        self.assertEqual(normalize_url("https://example.test/a?rsc=1&x_rsc=2"), "https://example.test/a?rsc=1&x_rsc=2")
+
 
 class ServerTests(unittest.TestCase):
     def setUp(self):
