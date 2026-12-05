@@ -671,3 +671,22 @@ fn a_background_size_animation_paints_each_frame_without_layout() {
         assert_eq!(painted, list_by_a_full_relayout(&mut engine, view), "frame {i}");
     }
 }
+
+/// The same, for a raster tile (`url()`): R1 on #1674 asked for a case beyond the gradient.
+#[test]
+fn a_background_size_animation_of_an_image_tile_paints_each_frame_without_layout() {
+    let (mut engine, view, _server) = load(
+        "<!doctype html><style>body{margin:0}         #b{width:200px;height:100px;background:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEUlEQVR4nGP4zwAEIOI/kAAAG/ID/VxhF44AAAAASUVORK5CYII=) 0 0/10px 10px;         animation:grow 1s linear infinite}         @keyframes grow{from{background-size:10px 10px}to{background-size:80px 80px}}         </style><div id=b></div><p>a paragraph below</p>",
+    );
+    let (anim0, skip0) = (animation_relayouts(&engine, view), skipped(&engine, view));
+    let mut last = list(&engine, view);
+    for i in 0..10u32 {
+        frame(&mut engine, view, 16);
+        let now = list(&engine, view);
+        assert_ne!(now, last, "frame {i}: the tile size moved with the clock");
+        last = now;
+        assert_eq!(animation_relayouts(&engine, view), anim0, "frame {i}: no animation relayout");
+        assert_eq!(skipped(&engine, view), skip0 + i + 1, "frame {i}: the layout was skipped");
+        assert_eq!(list(&engine, view), list_by_a_full_relayout(&mut engine, view), "frame {i}");
+    }
+}
