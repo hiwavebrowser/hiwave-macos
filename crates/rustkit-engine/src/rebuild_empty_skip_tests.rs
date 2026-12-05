@@ -163,3 +163,103 @@ fn a_canvas_draw_with_an_unread_write_still_paints_a_frame() {
     );
     assert!(skips == 0 && frame, "skips={skips} new frame={frame}");
 }
+
+#[test]
+/// A sweep (Talos's yahoo mover on #1669: a placeholder swapped for content, never drawn): in every
+/// task shape below the list the page shows is the list a full relayout paints. None was stale at
+/// `1590ec380`; the shapes are the ones the skip, the forced-tree adoption and the repaint paths touch.
+fn stale_layout_scenarios() {
+    let html = "<html><head><style>p{margin:0 0 8px} #box{width:200px;border:1px solid red} .real{height:60px;background:green} .ph{height:10px;background:#ccc}</style></head><body><div id=box><div class=ph id=ph>placeholder</div></div><p id=t>after</p></body></html>";
+    let swap = "var b=document.getElementById('box'); b.innerHTML='<div class=real id=real>real content</div>';";
+    let data = "document.getElementById('t').setAttribute('data-tick','1');";
+    let read = "void document.getElementById('box').offsetHeight;";
+    let cases: Vec<(&str, Vec<String>)> = vec![
+        ("swap+data", vec![format!("{swap}{data}")]),
+        ("swap+read+data", vec![format!("{swap}{read}{data}")]),
+        ("swap+read", vec![format!("{swap}{read}")]),
+        ("swap | data", vec![swap.to_string(), data.to_string()]),
+        ("swap+read | data", vec![format!("{swap}{read}"), data.to_string()]),
+        ("read+swap+data", vec![format!("{read}{swap}{data}")]),
+        ("swap+read+data | data", vec![format!("{swap}{read}{data}"), data.to_string()]),
+        ("swap+read+swapback+data", vec![format!("{swap}{read}document.getElementById('box').innerHTML='<div class=ph>placeholder</div>';{data}")]),
+        ("write+gcs+data", vec![format!("document.getElementById('ph').className='real'; void getComputedStyle(document.getElementById('ph')).height;{data}")]),
+        ("write+read+write+data", vec![format!("document.getElementById('ph').className='real'; {read} document.getElementById('ph').textContent='real content'; {data}")]),
+        ("append+read+data", vec![format!("var d=document.createElement('div'); d.className='real'; document.getElementById('box').appendChild(d); {read}{data}")]),
+        ("display none swap+data", vec![format!("var b=document.getElementById('box'); b.style.display='none'; {read} b.style.display=''; {swap}{data}")]),
+    ];
+    for (name, tasks) in cases {
+        let _mode = ModeGuard::set(Mode::Off);
+        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 300 }).expect("view");
+        engine.load_html(view, html).expect("load_html");
+        for t in &tasks {
+            engine.execute_script(view, t).expect("script");
+        }
+        let shown = format!("{:?}", engine.views[&view].display_list.as_ref().unwrap().commands);
+        let skips = engine.views[&view].lay.empty_skips.get();
+        engine.relayout(view).expect("relayout");
+        let fresh = format!("{:?}", engine.views[&view].display_list.as_ref().unwrap().commands);
+        assert_eq!(shown, fresh, "CASE {name}: skips={skips}: the list shown is stale");
+    }
+}
+
+#[test]
+fn no_task_shape_leaves_a_stale_list_after_timers()
+{
+    stale_timer_scenarios();
+}
+
+fn stale_timer_scenarios() {
+    let html = "<html><head><style>p{margin:0 0 8px} #box{width:200px;border:1px solid red} .real{height:60px;background:green} .ph{height:10px;background:#ccc}</style></head><body><div id=box><div class=ph id=ph>placeholder</div></div><p id=t>after</p></body></html>";
+    let swap = "document.getElementById('box').innerHTML='<div class=real id=real>real content</div>';";
+    let data = "document.getElementById('t').setAttribute('data-tick','1');";
+    let read = "void document.getElementById('box').offsetHeight;";
+    let sc = "document.documentElement.scrollTop=0;";
+    let html = "<html><head><style>p{margin:0 0 8px} #s{width:200px;height:80px;overflow:auto;white-space:nowrap} #box{display:inline-block;width:500px;border:1px solid red} .real{height:60px;background:green} .ph{height:10px;background:#ccc}</style></head><body><div id=s><div id=box><div class=ph id=ph>placeholder</div></div></div><canvas id=c width=40 height=40></canvas><p id=t>after</p></body></html>";
+    let cases: Vec<(&str, String)> = vec![
+        ("io swap+data", format!("new IntersectionObserver(function(){{{swap}{data}}}).observe(document.getElementById('t'));")),
+        ("io data | timer swap", format!("new IntersectionObserver(function(){{{data}}}).observe(document.getElementById('box')); setTimeout(function(){{{swap}}},30);")),
+        ("ric swap+data", format!("requestIdleCallback(function(){{{swap}{data}}});")),
+        ("hidden toggle", "document.getElementById('box').hidden=true; setTimeout(function(){document.getElementById('box').hidden=false; document.getElementById('t').setAttribute('data-tick','1');},30);".to_string()),
+        ("shadow swap", format!("var h=document.getElementById('box'); var r=h.attachShadow({{mode:'open'}}); r.innerHTML='<div class=ph>x</div>'; setTimeout(function(){{r.innerHTML='<div style=\"height:60px;background:green\">real</div>'; {data}}},30);")),
+        ("class toggle ph->real after read", format!("setTimeout(function(){{ {read} document.getElementById('ph').className='real'; {data} }},10);")),
+        ("style write then data", format!("setTimeout(function(){{ document.getElementById('ph').style.height='60px'; {data} }},10);")),
+        ("attr hidden swap", format!("setTimeout(function(){{ document.getElementById('ph').setAttribute('hidden',''); {data} }},10);")),
+        ("scroll+swap+data", format!("setTimeout(function(){{document.getElementById('s').scrollLeft=100;{swap}{data}}},10);")),
+        ("scroll+data | swap+data", format!("setTimeout(function(){{document.getElementById('s').scrollLeft=100;{data}}},10); setTimeout(function(){{{swap}{data}}},40);")),
+        ("swap | scroll+data", format!("setTimeout(function(){{{swap}}},10); setTimeout(function(){{document.getElementById('s').scrollLeft=100;{data}}},40);")),
+        ("canvas+swap+data", format!("setTimeout(function(){{document.getElementById('c').getContext('2d').fillRect(0,0,9,9);{swap}{data}}},10);")),
+        ("swap+canvas+data", format!("setTimeout(function(){{{swap}document.getElementById('c').getContext('2d').fillRect(0,0,9,9);{data}}},10);")),
+        ("swap+scroll+read+data", format!("setTimeout(function(){{{swap}document.getElementById('s').scrollLeft=100;{read}{data}}},10);")),
+        ("timer swap+data", format!("setTimeout(function(){{{swap}{data}}},10);")),
+        ("timer swap+data x2", format!("setTimeout(function(){{{swap}{data}}},10); setTimeout(function(){{{data}}},50);")),
+        ("timer swap+data", format!("setTimeout(function(){{{swap}{data}}},10);")),
+        ("timer swap+read+data", format!("setTimeout(function(){{{swap}{read}{data}}},10);")),
+        ("timer read | timer swap+data", format!("setTimeout(function(){{{read}{data}}},10); setTimeout(function(){{{swap}{data}}},30);")),
+        ("timer data x3 | swap", format!("setInterval(function(){{{data}}},5); setTimeout(function(){{{swap}}},40);")),
+        ("timer swap | interval data", format!("setTimeout(function(){{{swap}}},10); setInterval(function(){{{data}}},7);")),
+        ("raf swap+data", format!("requestAnimationFrame(function(){{{swap}{data}}});")),
+        ("raf read | timer swap", format!("requestAnimationFrame(function(){{{read}{data}}}); setTimeout(function(){{{swap}}},30);")),
+        ("promise swap+data", format!("setTimeout(function(){{Promise.resolve().then(function(){{{swap}{read}}}).then(function(){{{data}}});}},10);")),
+        ("timer swap+scroll+data", format!("setTimeout(function(){{{swap}{sc}window.scrollTo(0,0);{data}}},10);")),
+        ("mo swap", format!("new MutationObserver(function(){{{read}{data}}}).observe(document.getElementById('t'),{{attributes:true}}); setTimeout(function(){{{data}{swap}}},10);")),
+        ("ro swap", format!("new ResizeObserver(function(){{{data}}}).observe(document.getElementById('box')); setTimeout(function(){{{swap}}},10);")),
+    ];
+    for (name, script) in cases {
+        let _mode = ModeGuard::set(Mode::Off);
+        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 300 }).expect("view");
+        engine.load_html(view, html).expect("load_html");
+        engine.execute_script(view, &script).expect("script");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        for _ in 0..12 {
+            rt.block_on(engine.pump_live(view, 20));
+        }
+        let shown = format!("{:?}", engine.views[&view].display_list.as_ref().unwrap().commands);
+        let skips = engine.views[&view].lay.empty_skips.get();
+        let has_real = engine.execute_script(view, "String(!!document.getElementById('real'))").unwrap();
+        engine.relayout(view).expect("relayout");
+        let fresh = format!("{:?}", engine.views[&view].display_list.as_ref().unwrap().commands);
+        assert_eq!(shown, fresh, "CASE {name}: skips={skips} real={has_real}: the list shown is stale");
+    }
+}
