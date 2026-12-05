@@ -193,10 +193,15 @@ mod tests {
         assert_eq!(sniff(b"<meta content='text/html; charset=koi8-r'>\xE9", None).name(), "windows-1252");
         assert_eq!(sniff(b"<!-- <meta charset=gbk> --><p>\xE9", None).name(), "windows-1252");
         assert_eq!(sniff(b"<meta charset=utf-16le><p>", None).name(), "UTF-8");
-        // Only the first 1024 bytes are scanned.
-        let mut late = vec![b' '; 1100];
-        late.extend_from_slice(b"<meta charset=gbk>\xE9");
-        assert_eq!(sniff(&late, None).name(), "windows-1252");
+        // Not only the first 1024 bytes: Chrome for Testing 148.0.7778.216 (no Content-Type
+        // charset) reads KOI8-R from a `<meta charset>` after a 50,000-byte comment in <head>, and
+        // from one inside <body> after a <div> (R1 on #1673).
+        let mut late = b"<head><!--".to_vec();
+        late.extend(std::iter::repeat(b'x').take(50_000));
+        late.extend_from_slice(b"--><meta charset=koi8-r></head><body><p>\xE9");
+        assert_eq!(sniff(&late, None).name(), "KOI8-R");
+        let in_body = b"<head></head><body><div>xxxx</div><meta charset=koi8-r><p>\xE9";
+        assert_eq!(sniff(in_body, None).name(), "KOI8-R");
     }
 
     #[test]
