@@ -15151,7 +15151,16 @@ impl layout_ctx::LayoutCtx {
         self.with_building_lay(|lay| {
             let wanted = lay.hidden_styles.wanted.replace(false);
             let read = lay.hidden_style_reads.replace(0) > 0;
-            lay.hidden_styles.walked.set(wanted || read);
+            let walk = wanted || read;
+            lay.hidden_styles.walked.set(walk);
+            // A build that does not walk keeps no hidden notes at all, so
+            // "a hidden note exists" still means "the last build walked".
+            // A restyle forgets only the notes under what it restyles; one
+            // left elsewhere would let `under_hidden` class a later write
+            // as unseen while a read still finds the old note (#1670 R1).
+            if !walk {
+                lay.boxless_styles.borrow_mut().retain(|_, n| !n.hidden);
+            }
         });
         let parse_started = cascade_timing_enabled().then(std::time::Instant::now);
 
