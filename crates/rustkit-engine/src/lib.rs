@@ -573,6 +573,8 @@ mod logical_size_tests;
 #[cfg(all(test, feature = "headless"))]
 mod window_event_path_tests;
 #[cfg(all(test, feature = "headless"))]
+mod window_frame_element_tests;
+#[cfg(all(test, feature = "headless"))]
 mod flex_remeasure_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
 mod emoji_presentation_fallback_tests;
