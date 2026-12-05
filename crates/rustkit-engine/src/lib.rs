@@ -1206,6 +1206,8 @@ mod scroll_into_view_tests;
 #[cfg(all(test, feature = "headless"))]
 mod inserted_link_tests;
 #[cfg(all(test, feature = "headless"))]
+mod link_sheet_cssom_tests;
+#[cfg(all(test, feature = "headless"))]
 mod link_sheet_order_tests;
 #[cfg(all(test, feature = "headless"))]
 mod svg_paint_sheet_order_tests;
