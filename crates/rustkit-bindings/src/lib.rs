@@ -3656,6 +3656,15 @@ impl DomBindings {
         self.runtime.borrow_mut().evaluate_host_turn(body, strings).map_err(Into::into)
     }
 
+    /// Run one of the engine's own scripts with the host object (`__rk`) in
+    /// scope, NOT as a turn of page script: no recursion reset, no
+    /// interrupt consumed, no rejection report. For a write the engine makes
+    /// after a Stop (the stopped document's `readyState`), where a turn
+    /// would take the Stop's interrupt as its own (#1679 R1).
+    pub fn host_script(&self, body: &str) -> Result<JsValue, BindingError> {
+        self.runtime.borrow_mut().evaluate_with_host(body).map_err(Into::into)
+    }
+
     /// Evaluate a script in the bound context.
     pub fn evaluate(&self, script: &str) -> Result<JsValue, BindingError> {
         self.runtime

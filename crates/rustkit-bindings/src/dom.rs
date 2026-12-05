@@ -8239,7 +8239,10 @@ const WRAPPERS_JS: &str = r#"
     // A document no engine code set up (DOMParser's, createHTMLDocument's)
     // reads Chrome's defaults: complete, the creator's URL, no referrer.
     function docStateOf(d) {
+        // A real document is a host node (slotOf throws 'Illegal
+        // invocation' for an object that only inherits the prototype).
         if (!(d instanceof Document)) throw new TypeError('Illegal invocation');
+        slotOf(d);
         var st = docStateMap.get(d);
         if (!st) {
             st = { readyState: 'complete', URL: docStateMap.get(doc) ? docStateMap.get(doc).URL : 'about:blank',
@@ -8281,8 +8284,21 @@ const WRAPPERS_JS: &str = r#"
         return docEffectiveDomain !== null ? docEffectiveDomain : docHostOf(docStateOf(doc).URL);
     }, function (v) {
         docStateOf(this);
+        // HTML "document.domain" setter: a document with no browsing context
+        // (DOMParser's, createHTMLDocument's) refuses it, as Chrome 148 does.
+        if (this !== doc) {
+            throw new DOMException("Failed to set the 'domain' property on 'Document': " +
+                "the document has no browsing context.", 'SecurityError');
+        }
         var now = docEffectiveDomain !== null ? docEffectiveDomain : docHostOf(docStateOf(doc).URL);
         v = String(v).toLowerCase();
+        // A single label is a public suffix ('test', 'com'); Chrome refuses it.
+        // Multi-label public suffixes (co.uk) need the public suffix list,
+        // which the engine does not carry yet.
+        if (v.indexOf('.') < 0) {
+            throw new DOMException("Failed to set the 'domain' property on 'Document': '" + v +
+                "' is a top-level domain.", 'SecurityError');
+        }
         // The current host or a parent of it; anything else is refused.
         if (v === '' || !(v === now || (now.length > v.length && now.slice(-(v.length + 1)) === '.' + v))) {
             throw new DOMException("Failed to set the 'domain' property on 'Document': '" + v +
