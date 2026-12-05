@@ -62,10 +62,9 @@ WEBKIT_CHROME = {"HIWAVE_RUSTKIT_CHROME": "0"}
 # them so a batch reader can tell them apart. Drop an entry when its gap lands
 # (a pass of a labelled assertion says so in its detail).
 KNOWN_GAPS = {
-    # hwdrive find is an Accessibility lookup; the RustKit chrome has no AX
-    # tree until A8 (T39, Trace #243). a4_settings covers the flow meanwhile.
-    ("b11_settings_save", "the sidebar shows a Settings item"):
-        ("A8", "the RustKit chrome exposes no Accessibility tree"),
+    # (check, assertion): (gap, why). Empty: b11's Settings lookup, the one
+    # entry, passes since A8 gave the RustKit chrome an Accessibility tree
+    # (#1678, 2/2 real-window passes).
 }
 
 
