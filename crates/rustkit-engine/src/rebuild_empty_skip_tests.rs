@@ -360,3 +360,39 @@ fn an_unrecorded_write_after_a_forced_layout_is_seen() {
         assert!(got.contains(want), "CASE {name}: got {got}, want {want}");
     }
 }
+
+/// Atlas #2668: a task whose relayout is skipped (an unread `data-*` write) must still deliver what an
+/// observer registered in it reports: the initial IntersectionObserver and ResizeObserver entries, and
+/// the same again in a task after the page is idle. Run by the engine unit suite.
+#[test]
+fn a_skipped_relayout_still_delivers_observer_callbacks() {
+    let html = "<html><head><style>body{margin:0} #box{width:200px;height:40px;background:#ccc}</style></head><body><div id=box></div><p id=t>after</p></body></html>";
+    let data = "document.getElementById('t').setAttribute('data-tick','1');";
+    let cases = [
+        ("io then data, one task", format!("window.__n=[]; new IntersectionObserver(function(es){{__n.push('io:'+es[0].isIntersecting);}}).observe(document.getElementById('box')); {data}")),
+        ("ro then data, one task", format!("window.__n=[]; new ResizeObserver(function(es){{__n.push('ro:'+Math.round(es[0].contentRect.height));}}).observe(document.getElementById('box')); {data}")),
+        ("io, data in a later timer", format!("window.__n=[]; new IntersectionObserver(function(es){{__n.push('io:'+es[0].isIntersecting);}}).observe(document.getElementById('box')); setTimeout(function(){{{data}}},30);")),
+        ("ro, data in a later timer", format!("window.__n=[]; new ResizeObserver(function(es){{__n.push('ro:'+Math.round(es[0].contentRect.height));}}).observe(document.getElementById('box')); setTimeout(function(){{{data}}},30);")),
+        ("observe in a timer, data in the same task", format!("window.__n=[]; setTimeout(function(){{ new IntersectionObserver(function(es){{__n.push('io:'+es[0].isIntersecting);}}).observe(document.getElementById('box')); new ResizeObserver(function(es){{__n.push('ro:'+Math.round(es[0].contentRect.height));}}).observe(document.getElementById('box')); {data} }},30);")),
+        ("observe, then style via data attr after idle", format!("window.__n=[]; new ResizeObserver(function(es){{__n.push('ro:'+Math.round(es[0].contentRect.height));}}).observe(document.getElementById('box')); setTimeout(function(){{{data}}},30); setTimeout(function(){{{data}}},80);")),
+    ];
+    for (name, script) in cases {
+        let _mode = ModeGuard::set(Mode::Off);
+        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 300 }).expect("view");
+        engine.load_html(view, html).expect("load_html");
+        engine.execute_script(view, &script).expect("script");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        for _ in 0..10 {
+            rt.block_on(engine.pump_live(view, 20));
+        }
+        let got = engine.execute_script(view, "__n.join(',')").expect("read").to_string();
+        let skips = engine.views[&view].lay.empty_skips.get();
+        assert!(skips >= 1, "CASE {name}: no relayout was skipped, so the case does not test the skip");
+        let want = if name.contains("observe in a timer") { "io:true" } else if name.starts_with("io") { "io:true" } else { "ro:40" };
+        assert!(got.contains(want), "CASE {name}: skips={skips}: the observer reported {got:?}, wanted {want}");
+        if name.contains("observe in a timer") {
+            assert!(got.contains("ro:40"), "CASE {name}: skips={skips}: {got:?}");
+        }
+    }
+}
