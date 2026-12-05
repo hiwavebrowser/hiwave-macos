@@ -23,8 +23,9 @@ payload for one route still share a key, and a recording does not always
 keep request headers (the yahoo recording has none for these). So the live
 request picks: a request with an `RSC` header and `Next-Router-Prefetch`
 gets the smallest recorded body, one with `RSC` and no prefetch header gets
-the largest, and each such pick is logged (`RSC prefetch: entry i of n by
-size`). Everything else takes the nth entry as above: requests without
+the largest, and each such pick is logged on stderr (`RSC prefetch: entry
+i of n by size`), never in the miss log, whose lines callers count as
+misses. Everything else takes the nth entry as above: requests without
 `RSC`, segment prefetches (`Next-Router-Segment-Prefetch`, which differ
 only in a header), and a smallest or largest size shared by two entries.
 Two navigations from different pages are still not told apart: both get

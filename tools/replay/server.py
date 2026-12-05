@@ -73,6 +73,9 @@ HOP_BY_HOP = {
     "content-length",
 }
 
+RSC_PICK_PREFIX = "RSC "
+
+
 class HarArchive:
     def __init__(self, data: dict):
         self.by_key: Dict[Tuple[str, str], List[dict]] = {}
@@ -138,7 +141,7 @@ class HarArchive:
                 hits = [index for index, size in enumerate(sizes) if size == want]
                 if len(hits) == 1:
                     kind = "prefetch" if rsc_prefetch else "navigation"
-                    note = f"RSC {kind}: entry {hits[0] + 1} of {len(entries)} by size ({want} B) for {key[0]} {key[1]}"
+                    note = f"{RSC_PICK_PREFIX}{kind}: entry {hits[0] + 1} of {len(entries)} by size ({want} B) for {key[0]} {key[1]}"
                     return entries[hits[0]], [note]
             if entries:
                 index = self.cursor.get(key, 0)
@@ -294,7 +297,13 @@ class ReplayHandler(BaseHTTPRequestHandler):
             rsc_prefetch = self.headers.get("Next-Router-Prefetch") is not None
         entry, notes = self.server.archive.take(self.command, target, rsc_prefetch)
         for line in notes:
-            self.server.log_miss(line)
+            if line.startswith(RSC_PICK_PREFIX):
+                # A size pick is not a miss: stderr only, never the miss log, which callers
+                # count line by line (scripts/realsite_har.py).
+                sys.stderr.write(line + "\n")
+                sys.stderr.flush()
+            else:
+                self.server.log_miss(line)
         if entry is None:
             normalized = normalize_url(target)
             # The miss line is method + URL only. Header values (cookies)
