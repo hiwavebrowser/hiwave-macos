@@ -19,9 +19,10 @@
 
     var OldHTMLElement = g.HTMLElement;
     var names = [];                 // defined names, in definition order
-    var byName = {};                // name -> definition
+    // No prototype on either table: a name is page text (`constructor`, `__proto__`).
+    var byName = Object.create(null);  // name -> definition
     var byCtor = typeof Map === 'function' ? new Map() : null;
-    var pending = {};               // name -> [resolve] for whenDefined
+    var pending = Object.create(null); // name -> [resolve] for whenDefined
     var state = typeof WeakMap === 'function' ? new WeakMap() : new Map();
     var stack = [];                 // upgrade/construct in progress
     var rawCreateElement = null;    // the DOM's own createElement, below

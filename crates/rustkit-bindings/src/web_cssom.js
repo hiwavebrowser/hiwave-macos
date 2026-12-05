@@ -168,6 +168,7 @@
                   PAGE_RULE: 6, KEYFRAMES_RULE: 7, KEYFRAME_RULE: 8, NAMESPACE_RULE: 10, SUPPORTS_RULE: 12 };
     Object.keys(TYPES).forEach(function (k) { CSSRule[k] = CSSRule.prototype[k] = TYPES[k]; });
     var AT_TYPES = { charset: 2, 'import': 3, media: 4, 'font-face': 5, page: 6, keyframes: 7, namespace: 10, supports: 12 };
+    Object.setPrototypeOf(AT_TYPES, null);
     getter(CSSRule.prototype, 'cssText', function () { return this._raw; });
     getter(CSSRule.prototype, 'type', function () { return this._type; });
     getter(CSSRule.prototype, 'parentStyleSheet', function () { return this._sheet; });

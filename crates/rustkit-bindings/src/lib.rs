@@ -82,6 +82,10 @@ mod inline_style_cost_tests;
 #[cfg(test)]
 mod dom_accessor_cost_tests;
 #[cfg(test)]
+mod proto_name_registry_tests;
+#[cfg(test)]
+mod proto_name_lookup_tests;
+#[cfg(test)]
 mod proto_name_tables_tests;
 #[cfg(test)]
 mod structured_clone_key_tests;
@@ -589,7 +593,7 @@ const PAGE_LIFECYCLE_JS: &str = r#"
     }
 
     function makeEventTarget(target) {
-        var listeners = {};
+        var listeners = Object.create(null);
         target.addEventListener = function (type, cb) {
             if (typeof cb !== 'function' && !(cb && typeof cb.handleEvent === 'function')) return;
             var list = listeners[type] || (listeners[type] = []);
