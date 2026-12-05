@@ -5524,7 +5524,18 @@ impl LayoutBox {
                 Some(h) if flex::has_percentage(&self.style.height) => {
                     flex::layout_flex_container_at_resolved_percent_height(self, h)
                 }
-                _ => flex::layout_flex_container(self, &self.dimensions.clone()),
+                // An auto-height column's `min-height: <percentage>` floor
+                // against a definite containing block (css-flexbox-1 §9.2
+                // step 4): its items flex into the clamped size.
+                _ => match percent_height_base.filter(|_| {
+                    !self.style.flex_direction.is_row() && matches!(self.style.height, Length::Auto)
+                }) {
+                    Some(base) => match flex::percent_min_inner_main_size(self, base) {
+                        Some(min) => flex::layout_flex_container_with_percent_min_height(self, min),
+                        None => flex::layout_flex_container(self, &self.dimensions.clone()),
+                    },
+                    None => flex::layout_flex_container(self, &self.dimensions.clone()),
+                },
             }
         } else if self.style.display.is_grid() {
             // For grid containers, layout children normally first
