@@ -185,6 +185,10 @@ pub struct AxSnapshot {
     parents: HashMap<u64, u64>,
     /// The node the page's focus is on, if it is exposed.
     pub focused: Option<u64>,
+    /// The page's accessibility generation when the tree was built: it
+    /// moves whenever what a tree is built from changes. A tree never
+    /// replaces one of a newer generation (0: untagged).
+    pub generation: u64,
 }
 
 impl AxSnapshot {
@@ -204,7 +208,14 @@ impl AxSnapshot {
             index,
             parents,
             focused,
+            generation: 0,
         }
+    }
+
+    /// This tree, tagged as built at `generation`.
+    pub fn with_generation(mut self, generation: u64) -> Self {
+        self.generation = generation;
+        self
     }
 
     pub fn root(&self) -> Option<&AxNode> {

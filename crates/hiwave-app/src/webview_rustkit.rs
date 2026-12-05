@@ -819,7 +819,7 @@ impl RustKitView {
             if let Some(thread) = &self.content {
                 rustkit_viewhost::set_accessibility_source(
                     id,
-                    Some(Box::new(thread.accessibility_asker())),
+                    Some(Box::new(AskPage(Box::new(thread.accessibility_asker())))),
                 );
             }
         }
@@ -1835,6 +1835,19 @@ impl RustKitView {
 /// `data:` URLs, and their tab keeps the address the app gave it.
 fn shown_in_address_bar(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https" | "file")
+}
+
+/// The page's accessibility asker as the view host's source (CH3.A8).
+#[allow(clippy::type_complexity)]
+struct AskPage(Box<dyn Fn(Duration) -> Option<Arc<rustkit_viewhost::AxSnapshot>>>);
+
+impl rustkit_viewhost::AccessibilitySource for AskPage {
+    fn generation(&self) -> u64 {
+        0
+    }
+    fn build(&self, wait: Duration) -> Option<Arc<rustkit_viewhost::AxSnapshot>> {
+        (self.0)(wait)
+    }
 }
 
 fn stale(accepted: u64, event: &PageEvent) -> bool {

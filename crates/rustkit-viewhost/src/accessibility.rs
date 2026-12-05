@@ -137,19 +137,24 @@ pub fn push_accessibility_action(view: ViewId, action: AxAction) {
 /// ([`accessibility_tree_now`]) before it answers from the tree it has.
 pub const ANSWER_WAIT: Duration = Duration::from_millis(250);
 
-/// Builds `view`'s tree now, waiting at most the given time: the app's
-/// handle on the page (main thread only).
-pub type AccessibilitySource = Box<dyn Fn(Duration) -> Option<Arc<AxSnapshot>>>;
+/// The app's handle on a view's page, for the platform glue's questions
+/// (main thread only).
+pub trait AccessibilitySource {
+    /// The page's accessibility generation now ([`AxSnapshot::generation`]).
+    fn generation(&self) -> u64;
+    /// The page's tree as it is now, waiting at most `wait`.
+    fn build(&self, wait: Duration) -> Option<Arc<AxSnapshot>>;
+}
 
 thread_local! {
-    static SOURCES: std::cell::RefCell<HashMap<u64, AccessibilitySource>> =
+    static SOURCES: std::cell::RefCell<HashMap<u64, Box<dyn AccessibilitySource>>> =
         std::cell::RefCell::new(HashMap::new());
 }
 
 /// Let the platform glue ask `view`'s page for its tree while it answers
 /// a client (`None` removes it). Called on the main thread, where the
 /// glue answers.
-pub fn set_accessibility_source(view: ViewId, source: Option<AccessibilitySource>) {
+pub fn set_accessibility_source(view: ViewId, source: Option<Box<dyn AccessibilitySource>>) {
     SOURCES.with(|s| match source {
         Some(source) => s.borrow_mut().insert(view.raw(), source),
         None => s.borrow_mut().remove(&view.raw()),
@@ -170,7 +175,7 @@ pub fn accessibility_tree_now(view: ViewId) -> Option<Arc<AxSnapshot>> {
         .try_with(|s| {
             s.borrow()
                 .get(&view.raw())
-                .and_then(|source| source(ANSWER_WAIT))
+                .and_then(|source| source.build(ANSWER_WAIT))
         })
         .ok()
         .flatten();
@@ -302,6 +307,46 @@ mod tests {
         }
     }
 
+    /// A page for the source tests: its generation, and how many trees
+    /// it was asked to build.
+    #[derive(Default)]
+    struct FakePage {
+        generation: std::cell::Cell<u64>,
+        answers: std::cell::Cell<bool>,
+        builds: std::cell::Cell<u32>,
+    }
+
+    struct Source(std::rc::Rc<FakePage>);
+
+    impl AccessibilitySource for Source {
+        fn generation(&self) -> u64 {
+            self.0.generation.get()
+        }
+        fn build(&self, _wait: Duration) -> Option<Arc<AxSnapshot>> {
+            self.0.builds.set(self.0.builds.get() + 1);
+            self.0
+                .answers
+                .get()
+                .then(|| Arc::new(focused_on(4).with_generation(self.0.generation.get())))
+        }
+    }
+
+    fn focused_on(id: u64) -> AxSnapshot {
+        let mut field = AxNode::new(id, Role::TextBox);
+        field.focused = true;
+        let mut root = AxNode::new(1, Role::Document);
+        root.children = vec![id];
+        AxSnapshot::new(vec![root, field])
+    }
+
+    fn with_fake_page(view: ViewId, generation: u64) -> std::rc::Rc<FakePage> {
+        let page = std::rc::Rc::new(FakePage::default());
+        page.generation.set(generation);
+        page.answers.set(true);
+        set_accessibility_source(view, Some(Box::new(Source(page.clone()))));
+        page
+    }
+
     /// Real-window a8 on 0e039c5ab: after Cmd+L the chrome's first
     /// question was still answered by its empty view (AXGroup). Whoever
     /// asked before, a view whose page can build a tree answers from one
@@ -311,25 +356,70 @@ mod tests {
     fn a_question_is_answered_from_a_tree_the_page_builds_now() {
         let view = ViewId::new();
         enable_accessibility(view);
-        let mut field = AxNode::new(4, Role::TextBox);
-        field.focused = true;
-        let mut root = AxNode::new(1, Role::Document);
-        root.children = vec![4];
-        let built = Arc::new(AxSnapshot::new(vec![root, field]));
-        let given = built.clone();
-        set_accessibility_source(view, Some(Box::new(move |_| Some(given.clone()))));
+        let page = with_fake_page(view, 1);
         assert!(accessibility_tree(view).is_none(), "nothing held yet");
         let tree = accessibility_tree_now(view).expect("a tree built now");
         assert_eq!(tree.focused, Some(4));
         assert_eq!(
             accessibility_tree(view).as_deref(),
-            Some(&*built),
+            Some(&*tree),
             "and kept for the questions after it"
         );
 
-        // A source that cannot answer in time leaves the held tree.
-        set_accessibility_source(view, Some(Box::new(|_| None)));
-        assert_eq!(accessibility_tree_now(view).as_deref(), Some(&*built));
+        // A page that cannot answer in time leaves the held tree.
+        page.answers.set(false);
+        page.generation.set(2);
+        assert_eq!(accessibility_tree_now(view).as_deref(), Some(&*tree));
+        retire_accessibility(view);
+    }
+
+    /// R1 (ff74142c1): every focus question waited on the page. A held
+    /// tree of the page's current generation is the answer, with no wait;
+    /// the page is asked only once its generation moved.
+    #[test]
+    fn a_second_question_with_nothing_changed_does_not_ask_the_page() {
+        let view = ViewId::new();
+        enable_accessibility(view);
+        let page = with_fake_page(view, 1);
+        let first = accessibility_tree_now(view).expect("built");
+        assert_eq!(page.builds.get(), 1);
+        let second = accessibility_tree_now(view).expect("held");
+        assert_eq!(
+            page.builds.get(),
+            1,
+            "nothing changed: the page is not asked"
+        );
+        assert!(Arc::ptr_eq(&first, &second));
+
+        page.generation.set(2);
+        let third = accessibility_tree_now(view).expect("built again");
+        assert_eq!(page.builds.get(), 2, "the generation moved: asked again");
+        assert_eq!(third.generation, 2);
+        retire_accessibility(view);
+    }
+
+    /// R1 (ff74142c1): a tree the page sent before it answered a question,
+    /// handled after it, replaced the newer tree built for the question.
+    #[test]
+    fn an_older_tree_never_replaces_a_newer_one() {
+        let view = ViewId::new();
+        enable_accessibility(view);
+        with_fake_page(view, 5);
+        let built = accessibility_tree_now(view).expect("built at 5");
+        set_accessibility_tree(view, Some(Arc::new(focused_on(9).with_generation(3))));
+        assert_eq!(
+            accessibility_tree(view).map(|t| t.generation),
+            Some(5),
+            "the in-flight tree from generation 3 is dropped"
+        );
+        assert_eq!(accessibility_tree(view).as_deref(), Some(&*built));
+        set_accessibility_tree(view, Some(Arc::new(focused_on(9).with_generation(6))));
+        assert_eq!(accessibility_tree(view).map(|t| t.generation), Some(6));
+        set_accessibility_tree(view, None);
+        assert!(
+            accessibility_tree(view).is_none(),
+            "stopping still drops it"
+        );
         retire_accessibility(view);
     }
 
