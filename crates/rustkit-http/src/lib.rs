@@ -719,7 +719,8 @@ impl Client {
     where
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
     {
-        let (mut send_request, connection) = h2::client::handshake(stream)
+        let (mut send_request, connection) = h2_client_builder()
+            .handshake(stream)
             .await
             .map_err(|e| HttpError::ConnectionFailed(format!("h2 handshake: {e}")))?;
 
@@ -1080,6 +1081,32 @@ fn is_h2_illegal_request_header(name: &str) -> bool {
             | "upgrade"
             | "host"
     )
+}
+
+/// SETTINGS_INITIAL_WINDOW_SIZE the h2 client advertises: how many body bytes
+/// one stream may receive before it must send WINDOW_UPDATE. The protocol
+/// default is 65,535, which turned a 2.26 MB download into ~35 round trips
+/// (H2-WINDOW-SIZE). Chrome advertises 6 MiB (6,291,456); we match it.
+const H2_INITIAL_STREAM_WINDOW: u32 = 6 * 1024 * 1024;
+
+/// Connection-level receive window, sent as a WINDOW_UPDATE on stream 0 right
+/// after the preface (the connection window cannot be set via SETTINGS).
+/// Chrome uses 15 MiB (15,728,640); we match it.
+const H2_INITIAL_CONNECTION_WINDOW: u32 = 15 * 1024 * 1024;
+
+/// The one h2 client configuration every h2 connection uses. Only the flow
+/// control windows differ from h2's defaults. Max frame size stays at the
+/// 16,384 default, which is also what Chrome advertises. Chrome's header table
+/// size (65,536) and max header list size (262,144) are not mirrored: each h2
+/// connection carries one request today, so a larger HPACK table buys nothing.
+/// Capacity is released per received chunk in `send_request_h2`, so the window
+/// refills as the body is read.
+fn h2_client_builder() -> h2::client::Builder {
+    let mut builder = h2::client::Builder::new();
+    builder
+        .initial_window_size(H2_INITIAL_STREAM_WINDOW)
+        .initial_connection_window_size(H2_INITIAL_CONNECTION_WINDOW);
+    builder
 }
 
 /// Header pairs `send_request_h2` writes onto the request, in emission order.
