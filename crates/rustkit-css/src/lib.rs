@@ -4414,19 +4414,12 @@ pub fn parse_length(value: &str) -> Option<Length> {
     }
 
     if let Some(inner) = function_body(value, "calc") {
-        let inner = inner.trim();
-        // A single value wrapped in `calc()` is still that value, and stayed
-        // on its own `Length` variant before this parser existed. Kept first
-        // so the collapse in `CalcSum::into_length` is never the only thing
-        // holding that up.
-        if let Some(len) = parse_length(inner) {
-            return Some(len);
-        }
-        if let Some(sum) = parse_calc_sum(inner) {
-            return Some(sum.into_length());
-        }
-        // A sum with a math function among its terms:
-        // `calc(min(100px, 50%) + 10px)`.
+        // One pass over the body, math functions among its terms included
+        // (`calc(min(100px, 50%) + 10px)`). A single value collapses to its
+        // own `Length` variant (`CalcSum::into_length`), as it always has.
+        // Each nested function is read once: trying one reading and then
+        // another at every level made an invalid nested value take time
+        // exponential in its depth.
         return parse_math_sum(inner);
     }
 
@@ -4793,9 +4786,10 @@ fn bounded_math(l: Length) -> Option<Length> {
 }
 
 /// One argument of `min()`, `max()` or `clamp()`: a calc-sum, written as a
-/// plain value or as bare arithmetic.
+/// plain value or as bare arithmetic. Read in one pass (see the `calc()`
+/// branch of [`parse_length`]).
 fn parse_math_arg(arg: &str) -> Option<Length> {
-    parse_length(arg).or_else(|| parse_math_sum(arg))
+    parse_math_sum(arg)
 }
 
 /// How many nodes a math tree may hold. A nested function distributed over a
