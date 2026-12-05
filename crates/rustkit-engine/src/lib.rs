@@ -3945,10 +3945,29 @@ fn absolutize_css_urls(css: &str, sheet_url: &Url) -> String {
                     && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'-' || b[i - 1] == b'_')) =>
             {
                 let arg_start = i + 4;
-                let Some(close) = css[arg_start..].find(')').map(|e| arg_start + e) else {
-                    break;
+                // A quoted argument ends at its closing quote: a `)` inside it is part of the URL
+                // (`url("a_(1).png")`); the first `)` after the quote closes the function.
+                let lead = css[arg_start..].len() - css[arg_start..].trim_start().len();
+                let (raw_end, close) = match b.get(arg_start + lead) {
+                    Some(&q @ (b'"' | b'\'')) => {
+                        let mut j = arg_start + lead + 1;
+                        while j < b.len() && b[j] != q {
+                            j += if b[j] == b'\\' { 2 } else { 1 };
+                        }
+                        let after = (j + 1).min(b.len());
+                        let Some(close) = css[after..].find(')').map(|e| after + e) else {
+                            break;
+                        };
+                        (after, close)
+                    }
+                    _ => {
+                        let Some(close) = css[arg_start..].find(')').map(|e| arg_start + e) else {
+                            break;
+                        };
+                        (close, close)
+                    }
                 };
-                let raw = css[arg_start..close].trim();
+                let raw = css[arg_start..raw_end].trim();
                 let (quote, inner) = match raw.as_bytes().first() {
                     Some(&q @ (b'"' | b'\'')) if raw.len() >= 2 && raw.as_bytes()[raw.len() - 1] == q => {
                         (Some((q as char).to_string()), &raw[1..raw.len() - 1])
