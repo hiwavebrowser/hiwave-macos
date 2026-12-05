@@ -73,9 +73,13 @@ HOP_BY_HOP = {
     "content-length",
 }
 
+RSC_PICK_PREFIX = "RSC "
+
+
 class HarArchive:
     def __init__(self, data: dict):
         self.by_key: Dict[Tuple[str, str], List[dict]] = {}
+        self.sizes: Dict[Tuple[str, str], List[int]] = {}
         self.cursor: Dict[Tuple[str, str], int] = {}
         self.misses: List[str] = []
         self._lock = threading.Lock()
@@ -89,6 +93,7 @@ class HarArchive:
             url = str(request.get("url") or "")
             key = (method, normalize_url(url))
             self.by_key.setdefault(key, []).append(entry)
+            self.sizes.setdefault(key, []).append(len(_entry_text(entry)))
             if method == "GET":
                 self._index_concat(url, entry)
 
@@ -115,14 +120,29 @@ class HarArchive:
         with open(path, "r", encoding="utf-8", errors="replace") as handle:
             return cls(json.load(handle))
 
-    def take(self, method: str, url: str) -> Tuple[Optional[dict], List[str]]:
+    def take(self, method: str, url: str, rsc_prefetch: Optional[bool] = None) -> Tuple[Optional[dict], List[str]]:
         """Return the HAR entry (or a concat assembly) and log lines for this request.
+
+        `rsc_prefetch` is None unless the live request is a Next.js route fetch (an `RSC` header and
+        no `Next-Router-Segment-Prefetch`): then True for a prefetch (`Next-Router-Prefetch`) and
+        False for a navigation. Recordings may keep no request headers, so RSC entries that share
+        a key are picked by size: a prefetch gets the smallest body and a navigation the largest,
+        and the pick is logged. Everything else, including segment prefetches and a size shared by
+        two entries, replays the nth entry for the nth request.
 
         Log lines never include cookie or authorization values.
         """
         key = (method.upper(), normalize_url(url))
         with self._lock:
             entries = self.by_key.get(key)
+            if entries and len(entries) > 1 and rsc_prefetch is not None:
+                sizes = self.sizes[key]
+                want = min(sizes) if rsc_prefetch else max(sizes)
+                hits = [index for index, size in enumerate(sizes) if size == want]
+                if len(hits) == 1:
+                    kind = "prefetch" if rsc_prefetch else "navigation"
+                    note = f"{RSC_PICK_PREFIX}{kind}: entry {hits[0] + 1} of {len(entries)} by size ({want} B) for {key[0]} {key[1]}"
+                    return entries[hits[0]], [note]
             if entries:
                 index = self.cursor.get(key, 0)
                 self.cursor[key] = index + 1
@@ -275,9 +295,18 @@ class ReplayHandler(BaseHTTPRequestHandler):
             self.server.log_miss(f"SHIM204 {self.command.upper()} {normalize_url(target)}")
             self._send(204, "No Content", [], b"", send_body, 0)
             return
-        entry, notes = self.server.archive.take(self.command, target)
+        rsc_prefetch = None
+        if self.headers.get("RSC") is not None and self.headers.get("Next-Router-Segment-Prefetch") is None:
+            rsc_prefetch = self.headers.get("Next-Router-Prefetch") is not None
+        entry, notes = self.server.archive.take(self.command, target, rsc_prefetch)
         for line in notes:
-            self.server.log_miss(line)
+            if line.startswith(RSC_PICK_PREFIX):
+                # A size pick is not a miss: stderr only, never the miss log, which callers
+                # count line by line (scripts/realsite_har.py).
+                sys.stderr.write(line + "\n")
+                sys.stderr.flush()
+            else:
+                self.server.log_miss(line)
         if entry is None:
             normalized = normalize_url(target)
             # The miss line is method + URL only. Header values (cookies)
