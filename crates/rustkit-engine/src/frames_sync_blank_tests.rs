@@ -66,6 +66,18 @@ impl Page {
         self.engine.execute_script(self.view, script).unwrap()
     }
 
+    /// `js`, run again after idle turns while it throws: the spare a script's first frame takes is built
+    /// on an idle turn, which a loaded runner may not have reached yet (R1 nit on #1689).
+    fn js_when_ready(&mut self, script: &str) -> String {
+        for _ in 0..30 {
+            if let Ok(out) = self.engine.execute_script(self.view, script) {
+                return out;
+            }
+            self.turns("false", 2);
+        }
+        self.js(script)
+    }
+
     fn served(&self, path: &str) -> usize {
         self._server.served(path).len()
     }
@@ -676,7 +688,7 @@ fn a_new_frames_blank_document_has_a_head_a_script_can_be_appended_to() {
     // parent's engine, built apart from the nested path.
     let mut page = Page::load(false, WITH_MAGIC);
     assert_eq!(
-        page.js(
+        page.js_when_ready(
             "var a = document.createElement('iframe'); document.body.appendChild(a); \
              var d = a.contentDocument || a.contentWindow.document; var hs = d.getElementsByTagName('head'); \
              var out = [hs.length, hs[0] === d.head, d.head && d.head.tagName, \
@@ -694,7 +706,7 @@ fn a_new_frames_blank_document_has_a_head_a_script_can_be_appended_to() {
 fn a_flat_frames_class_query_needs_every_token() {
     let mut page = Page::load(false, WITH_MAGIC);
     assert_eq!(
-        page.js(
+        page.js_when_ready(
             "var a = document.createElement('iframe'); document.body.appendChild(a); var d = a.contentDocument;              var e = d.createElement('div'); e.className = 'x y'; d.body.appendChild(e);              var f = d.createElement('div'); f.className = 'x'; d.body.appendChild(f);              [d.getElementsByClassName('x').length, d.getElementsByClassName('x y').length, d.getElementsByClassName('y x').length,               d.getElementsByClassName('x z').length, d.getElementsByClassName('').length].join('|')"
         ),
         r#"String("2|1|1|0|0")"#
