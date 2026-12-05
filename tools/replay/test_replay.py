@@ -308,7 +308,8 @@ class RscTests(unittest.TestCase):
         self.tearDown()
         har = Path(tempfile.mkdtemp()) / "rsc.har"
         har.write_text(json.dumps({"log": {"entries": entries}}), encoding="utf-8")
-        self.server = serve(har, time_scale=0, tls=False)
+        self.miss = har.parent / "miss.log"
+        self.server = serve(har, time_scale=0, tls=False, miss_log=self.miss)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.port = self.server.server_address[1]
 
@@ -338,6 +339,11 @@ class RscTests(unittest.TestCase):
     def test_a_prefetch_then_a_navigation_get_their_own_payloads(self):
         self.assertEqual(self.get(self.DOC + "?_rsc=p9", {"RSC": "1", "Next-Router-Prefetch": "1"}), self.PREFETCH)
         self.assertEqual(self.get(self.DOC + "?_rsc=n1", {"RSC": "1"}), self.FULL)
+
+    def test_a_size_pick_is_not_written_to_the_miss_log(self):
+        # scripts/realsite_har.py counts every miss-log line as a miss; a pick is not one.
+        self.assertEqual(self.get(self.DOC + "?_rsc=n1", {"RSC": "1"}), self.FULL)
+        self.assertEqual(self.miss.read_text(encoding="utf-8") if self.miss.exists() else "", "")
 
     def test_segment_prefetches_in_recorded_order_get_their_own_entries(self):
         # Segment prefetches of one URL differ only in a header the recording may not keep, so
