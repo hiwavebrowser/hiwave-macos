@@ -622,7 +622,9 @@ impl Length {
                     viewport_width,
                     viewport_height,
                 );
-                pref.clamp(min_val, max_val)
+                // css-values-4 §10.1: max(MIN, min(VAL, MAX)), so MIN wins
+                // over a smaller MAX. `f32::clamp` panics there.
+                pref.min(max_val).max(min_val)
             }
             Length::Calc(sum) => {
                 sum.px
@@ -4392,43 +4394,27 @@ pub fn parse_length(value: &str) -> Option<Length> {
         return None;
     }
 
-    // Handle min(), max(), clamp() CSS math functions
-    if value.starts_with("min(") && value.ends_with(')') {
-        let inner = &value[4..value.len() - 1];
-        let args = split_css_function_args(inner);
-        if args.len() >= 2 {
-            let a = parse_length(args[0])?;
-            let b = parse_length(args[1])?;
-            return Some(Length::Min(Box::new((a, b))));
-        }
-        return None;
+    // min(), max(), clamp() and calc(). Each argument of min(), max() and
+    // clamp() is a calc-sum (css-values-4 §10.1), so bare arithmetic needs no
+    // calc() around it: Tailwind's minified `clamp(10rem,60vh - 10rem,40vh)`.
+    if let Some(inner) = function_body(value, "min") {
+        return parse_min_max(inner, true);
+    }
+    if let Some(inner) = function_body(value, "max") {
+        return parse_min_max(inner, false);
+    }
+    if let Some(inner) = function_body(value, "clamp") {
+        let args = math_function_args(inner)?;
+        let [min, preferred, max] = <[&str; 3]>::try_from(args).ok()?;
+        return Some(Length::Clamp(Box::new((
+            parse_math_arg(min)?,
+            parse_math_arg(preferred)?,
+            parse_math_arg(max)?,
+        ))));
     }
 
-    if value.starts_with("max(") && value.ends_with(')') {
-        let inner = &value[4..value.len() - 1];
-        let args = split_css_function_args(inner);
-        if args.len() >= 2 {
-            let a = parse_length(args[0])?;
-            let b = parse_length(args[1])?;
-            return Some(Length::Max(Box::new((a, b))));
-        }
-        return None;
-    }
-
-    if value.starts_with("clamp(") && value.ends_with(')') {
-        let inner = &value[6..value.len() - 1];
-        let args = split_css_function_args(inner);
-        if args.len() >= 3 {
-            let min = parse_length(args[0])?;
-            let preferred = parse_length(args[1])?;
-            let max = parse_length(args[2])?;
-            return Some(Length::Clamp(Box::new((min, preferred, max))));
-        }
-        return None;
-    }
-
-    if value.starts_with("calc(") && value.ends_with(')') {
-        let inner = value[5..value.len() - 1].trim();
+    if let Some(inner) = function_body(value, "calc") {
+        let inner = inner.trim();
         // A single value wrapped in `calc()` is still that value, and stayed
         // on its own `Length` variant before this parser existed. Kept first
         // so the collapse in `CalcSum::into_length` is never the only thing
@@ -4436,7 +4422,12 @@ pub fn parse_length(value: &str) -> Option<Length> {
         if let Some(len) = parse_length(inner) {
             return Some(len);
         }
-        return parse_calc_sum(inner).map(CalcSum::into_length);
+        if let Some(sum) = parse_calc_sum(inner) {
+            return Some(sum.into_length());
+        }
+        // A sum with a math function among its terms:
+        // `calc(min(100px, 50%) + 10px)`.
+        return parse_math_sum(inner);
     }
 
     // css-values-4 §6.1.2: the small / large / dynamic viewport units. The
@@ -4702,11 +4693,192 @@ fn parse_calc_sum(input: &str) -> Option<CalcSum> {
     if s.is_empty() {
         return None;
     }
-    let bytes = s.as_bytes();
-
     // Split on top-level ' + ' / ' - ': the first product, then each sign and the product after
     // it, folded left to right (((p0 ± p1) ± p2) ...). A loop, not a recursion per term: a sum is
     // as long as its author makes it (Chrome 148 parses 100000 terms).
+    let cuts = calc_sum_cuts(s);
+    let first_end = cuts.first().map_or(s.len(), |&(i, _)| i);
+    let mut sum = parse_calc_product(&s[..first_end])?;
+    for (k, &(i, sign)) in cuts.iter().enumerate() {
+        let end = cuts.get(k + 1).map_or(s.len(), |&(j, _)| j);
+        sum = sum.add(parse_calc_product(&s[i + 1..end])?, sign);
+    }
+    Some(sum)
+}
+
+/// The inside of `name(...)` when `value` is that one function call whole:
+/// the parenthesis after `name` closes at the last character. `None` for
+/// `min(1px, 2px) + max(3px, 4px)`, which starts and ends like one call.
+fn function_body<'a>(value: &'a str, name: &str) -> Option<&'a str> {
+    let rest = value.strip_prefix(name)?.strip_prefix('(')?;
+    let inner = rest.strip_suffix(')')?;
+    let mut depth = 0i32;
+    for b in inner.bytes() {
+        match b {
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth < 0 {
+                    return None;
+                }
+            }
+            _ => {}
+        }
+    }
+    (depth == 0).then_some(inner)
+}
+
+/// The comma-separated arguments of a math function; `None` when one is
+/// empty (`min(10px,)`, `min(,10px)`).
+fn math_function_args(inner: &str) -> Option<Vec<&str>> {
+    if inner.trim().is_empty() || inner.trim_end().ends_with(',') {
+        return None;
+    }
+    let args = split_css_function_args(inner);
+    args.iter().all(|a| !a.is_empty()).then_some(args)
+}
+
+/// `min()` (`is_min`) or `max()` of one or more calc-sum arguments, folded
+/// into nested pairs: `min(a, b, c)` is `min(a, min(b, c))`.
+fn parse_min_max(inner: &str, is_min: bool) -> Option<Length> {
+    let args = math_function_args(inner)?;
+    let mut parsed = args
+        .into_iter()
+        .map(parse_math_arg)
+        .collect::<Option<Vec<_>>>()?;
+    let mut acc = parsed.pop()?;
+    while let Some(next) = parsed.pop() {
+        let pair = Box::new((next, acc));
+        acc = if is_min { Length::Min(pair) } else { Length::Max(pair) };
+    }
+    Some(acc)
+}
+
+/// One argument of `min()`, `max()` or `clamp()`: a calc-sum, written as a
+/// plain value or as bare arithmetic.
+fn parse_math_arg(arg: &str) -> Option<Length> {
+    parse_length(arg).or_else(|| parse_math_sum(arg))
+}
+
+/// How many nodes a math tree may grow to while a nested function is
+/// distributed over a sum (`min(a, b) + c` is `min(a + c, b + c)`). Each
+/// sum term after a function copies itself into every branch; past this the
+/// value is refused rather than built.
+const MATH_MAX_NODES: usize = 256;
+
+fn math_nodes(l: &Length) -> usize {
+    match l {
+        Length::Min(p) | Length::Max(p) => 1 + math_nodes(&p.0) + math_nodes(&p.1),
+        Length::Clamp(t) => 1 + math_nodes(&t.0) + math_nodes(&t.1) + math_nodes(&t.2),
+        _ => 1,
+    }
+}
+
+/// `a + sign * b` over calc-sums and the comparison functions. A sum of two
+/// sums is a sum; a function distributes the other operand into each of its
+/// arguments, since adding a constant commutes with min, max and clamp.
+fn math_add(a: Length, b: Length, sign: f32) -> Option<Length> {
+    if let (Some(x), Some(y)) = (a.to_calc_sum(), b.to_calc_sum()) {
+        return Some(x.add(y, sign).into_length());
+    }
+    let out = match a {
+        Length::Min(p) => {
+            let (x, y) = *p;
+            Length::Min(Box::new((math_add(x, b.clone(), sign)?, math_add(y, b, sign)?)))
+        }
+        Length::Max(p) => {
+            let (x, y) = *p;
+            Length::Max(Box::new((math_add(x, b.clone(), sign)?, math_add(y, b, sign)?)))
+        }
+        Length::Clamp(t) => {
+            let (lo, v, hi) = *t;
+            Length::Clamp(Box::new((
+                math_add(lo, b.clone(), sign)?,
+                math_add(v, b.clone(), sign)?,
+                math_add(hi, b, sign)?,
+            )))
+        }
+        a if a.to_calc_sum().is_some() => {
+            // `a` is a sum and `b` a function: a + sign*b, with sign*b
+            // distributed first so the subtraction flips min and max.
+            let b = math_scale(b, sign)?;
+            return math_add(b, a, 1.0);
+        }
+        _ => return None,
+    };
+    (math_nodes(&out) <= MATH_MAX_NODES).then_some(out)
+}
+
+/// `k * a`. A negative factor turns min into max and back:
+/// `-min(x, y)` is `max(-x, -y)`, and `k * clamp(lo, v, hi)` with `k < 0`
+/// is `min(k*lo, max(k*v, k*hi))`.
+fn math_scale(a: Length, k: f32) -> Option<Length> {
+    if let Some(sum) = a.to_calc_sum() {
+        return Some(sum.scaled(k).into_length());
+    }
+    let is_min = matches!(a, Length::Min(_));
+    Some(match a {
+        Length::Min(p) | Length::Max(p) => {
+            let (x, y) = *p;
+            let pair = Box::new((math_scale(x, k)?, math_scale(y, k)?));
+            if is_min == (k >= 0.0) { Length::Min(pair) } else { Length::Max(pair) }
+        }
+        Length::Clamp(t) => {
+            let (lo, v, hi) = *t;
+            let (lo, v, hi) = (math_scale(lo, k)?, math_scale(v, k)?, math_scale(hi, k)?);
+            if k >= 0.0 {
+                Length::Clamp(Box::new((lo, v, hi)))
+            } else {
+                Length::Min(Box::new((lo, Length::Max(Box::new((v, hi))))))
+            }
+        }
+        _ => return None,
+    })
+}
+
+/// A calc-sum whose terms may be math functions, as a `Length`: the calc
+/// grammar of [`parse_calc_sum`] with `min()`, `max()`, `clamp()` and
+/// `calc()` allowed wherever a value is, the functions distributed over the
+/// sum (see [`math_add`]).
+fn parse_math_sum(input: &str) -> Option<Length> {
+    let s = input.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let cuts = calc_sum_cuts(s);
+    let first_end = cuts.first().map_or(s.len(), |&(i, _)| i);
+    let mut sum = parse_math_product(&s[..first_end])?;
+    for (k, &(i, sign)) in cuts.iter().enumerate() {
+        let end = cuts.get(k + 1).map_or(s.len(), |&(j, _)| j);
+        sum = math_add(sum, parse_math_product(&s[i + 1..end])?, sign)?;
+    }
+    Some(sum)
+}
+
+fn parse_math_product(input: &str) -> Option<Length> {
+    let (unit, scales) = split_calc_product(input)?;
+    let mut product = parse_math_unit(unit)?;
+    for k in scales.into_iter().rev() {
+        product = math_scale(product, k)?;
+    }
+    Some(product)
+}
+
+fn parse_math_unit(input: &str) -> Option<Length> {
+    let s = input.trim();
+    if let Some(inner) = s.strip_prefix('(') {
+        return parse_math_sum(inner.strip_suffix(')')?);
+    }
+    if ["min(", "max(", "clamp(", "calc("].iter().any(|f| s.starts_with(f)) {
+        return parse_length(s);
+    }
+    parse_calc_unit(s).map(CalcSum::into_length)
+}
+
+/// The top-level ` + ` / ` - ` of a calc sum: each operator's byte index
+/// and sign. `+` and `-` need whitespace on both sides (css-values-3 §8.1).
+fn calc_sum_cuts(s: &str) -> Vec<(usize, f32)> {
+    let bytes = s.as_bytes();
     let mut depth = 0i32;
     let mut cuts: Vec<(usize, f32)> = Vec::new();
     for i in 0..bytes.len() {
@@ -4726,17 +4898,22 @@ fn parse_calc_sum(input: &str) -> Option<CalcSum> {
             _ => {}
         }
     }
-    let first_end = cuts.first().map_or(s.len(), |&(i, _)| i);
-    let mut sum = parse_calc_product(&s[..first_end])?;
-    for (k, &(i, sign)) in cuts.iter().enumerate() {
-        let end = cuts.get(k + 1).map_or(s.len(), |&(j, _)| j);
-        sum = sum.add(parse_calc_product(&s[i + 1..end])?, sign);
-    }
-    Some(sum)
+    cuts
 }
 
 /// One `product` of the calc grammar: a unit scaled by plain numbers.
 fn parse_calc_product(input: &str) -> Option<CalcSum> {
+    let (unit, scales) = split_calc_product(input)?;
+    let mut product = parse_calc_unit(unit)?;
+    for k in scales.into_iter().rev() {
+        product = product.scaled(k);
+    }
+    Some(product)
+}
+
+/// A calc `product` split into its one non-number operand and the plain
+/// numbers that scale it, innermost scale last.
+fn split_calc_product(input: &str) -> Option<(&str, Vec<f32>)> {
     let s = input.trim();
     if s.is_empty() {
         return None;
@@ -4788,11 +4965,7 @@ fn parse_calc_product(input: &str) -> Option<CalcSum> {
     if s.is_empty() {
         return None;
     }
-    let mut product = parse_calc_unit(s)?;
-    for k in scales.into_iter().rev() {
-        product = product.scaled(k);
-    }
-    Some(product)
+    Some((s, scales))
 }
 
 /// One `unit`: a parenthesised sum, or a single length/percentage/number.
