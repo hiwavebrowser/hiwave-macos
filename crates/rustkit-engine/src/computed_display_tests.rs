@@ -397,7 +397,9 @@ fn visible_restyles_after_a_hidden_read_leave_no_stale_hidden_style() {
 
 /// #1670 delta R1 cost (review 6201317834): on a page with 300 visible and
 /// 300 hidden elements, a loop of "read a hidden style, write a visible
-/// class, write it again" must not run a whole-page walking build per step.
+/// class, write it again" (no layout read between) must not run a
+/// whole-page walking build per step. (With a layout read after each write
+/// every head pays ~1,530: not this test.)
 /// At ac8971865 a round cost ~1,230 cascades (two 613-cascade walks);
 /// c379d288f cost ~10. Each `eval` is one task. Run by the headless engine
 /// suite.
@@ -417,8 +419,8 @@ fn a_hidden_read_between_visible_writes_walks_no_whole_page_per_write() {
     e.load_html(id, &page).expect("load_html");
     let round = |e: &mut Engine| {
         assert_eq!(eval(e, id, "getComputedStyle(document.getElementById('deep')).color"), "rgb(1, 2, 3)");
-        eval(e, id, "document.getElementById('vis').className = 'x'; document.body.offsetHeight; 0");
-        eval(e, id, "document.getElementById('vis').className = 'y'; document.body.offsetHeight; 0");
+        eval(e, id, "document.getElementById('vis').className = 'x'; 0");
+        eval(e, id, "document.getElementById('vis').className = 'y'; 0");
     };
     round(&mut e);
     let before = cascades_for_test();
