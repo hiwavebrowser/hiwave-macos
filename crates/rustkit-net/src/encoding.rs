@@ -107,10 +107,23 @@ fn prescan(head: &[u8]) -> Option<&'static Encoding> {
                 j = next;
             }
             j = (j + 1).min(head.len());
+            if name == b"plaintext" {
+                return None; // the rest of the document is text
+            }
             if RAW_TEXT.contains(&name.as_slice()) {
                 let mut close = b"</".to_vec();
                 close.extend_from_slice(&name);
-                j = find_ignore_case(head, j, &close).unwrap_or(head.len());
+                // Only `</name` followed by whitespace, `/` or `>` ends it (`</scriptx` does not).
+                let mut from = j;
+                j = loop {
+                    match find_ignore_case(head, from, &close) {
+                        Some(at) if head.get(at + close.len()).is_some_and(|c| {
+                            matches!(c, b' ' | b'\t' | b'\n' | b'\x0c' | b'\r' | b'/' | b'>')
+                        }) => break at,
+                        Some(at) if at + close.len() < head.len() => from = at + 1,
+                        _ => break head.len(),
+                    }
+                };
             }
             i = j;
             continue;
@@ -265,6 +278,9 @@ mod tests {
                 assert_eq!(sniff(&bytes, None).name(), "windows-1252", "{wrap} after {} bytes", pre.len());
             }
         }
+        // `</scriptx` does not end a script; <plaintext> makes the rest text.
+        assert_eq!(sniff(b"<script></scriptx><meta charset=koi8-r></script><p>\xE9", None).name(), "windows-1252");
+        assert_eq!(sniff(b"<plaintext><meta charset=koi8-r><p>\xE9", None).name(), "windows-1252");
         // A real meta after a script still counts.
         assert_eq!(sniff(b"<script>var a='<b>';</script><meta charset=koi8-r>\xE9", None).name(), "KOI8-R");
     }
