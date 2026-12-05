@@ -44,6 +44,12 @@ pub enum LoadState {
 /// Commands that answer something carry a oneshot. On this PR the endpoint
 /// sends the answer inside `drain`, on the same thread.
 pub enum PageCmd {
+    /// CH3.A8: an assistive client is (`on`) or is no longer listening to
+    /// this view. While one is, the page sends
+    /// [`PageEvent::Accessibility`] with its tree whenever what the tree is
+    /// built from changed ([`crate::Engine::accessibility_key`]), and once
+    /// at once.
+    SetAccessibility { on: bool },
     /// Load `url`. `nav_id` is the window side's number for this request
     /// (see [`PageHandle::last_sent_nav_id`]). The engine still assigns the
     /// id the cancel path reads; the handle's counter is the one a later
@@ -230,6 +236,9 @@ pub(crate) fn devtools_wakes_window(answer: &DevtoolsAnswer, frame_changed: bool
 /// callers stay synchronous. A later PR turns the questions the page can
 /// answer on its own into events.
 pub enum PageInput {
+    /// CH3.A8: what an assistive client asked a node to do (press it,
+    /// focus it, scroll it into view).
+    Accessibility(rustkit_a11y::AxAction),
     TextKey {
         key_code: u32,
         key: String,
@@ -382,6 +391,9 @@ pub enum PageEvent {
     /// A secondary press no listener cancelled: the window shows its
     /// context menu at view point `x`, `y` (CH2.E4).
     ContextMenu { x: f32, y: f32 },
+    /// CH3.A8: the view's accessibility tree, after it changed, while an
+    /// assistive client listens ([`PageCmd::SetAccessibility`]).
+    Accessibility(Arc<rustkit_a11y::AxSnapshot>),
     /// Not produced on this PR. The variant is the protocol's.
     #[allow(dead_code)]
     Unresponsive,
@@ -452,6 +464,10 @@ pub(crate) struct EndpointSide {
     /// A command served at a safe point asked to leave the page (a
     /// followed link, a submit, a script navigation).
     asked_to_leave: std::cell::Cell<bool>,
+    /// CH3.A8: an assistive client listens ([`PageCmd::SetAccessibility`]).
+    accessibility: bool,
+    /// What the last [`PageEvent::Accessibility`] was built from.
+    last_accessibility: Option<crate::AccessibilityKey>,
 }
 
 /// Pair a handle with the endpoint that applies its commands.
@@ -480,6 +496,8 @@ pub(crate) fn adopt(
             devtools_counters: Arc::default(),
             deferred: VecDeque::new(),
             asked_to_leave: std::cell::Cell::new(false),
+            accessibility: false,
+            last_accessibility: None,
         },
     }
 }
@@ -664,6 +682,11 @@ impl EndpointSide {
             }
             PageCmd::SetAppOwned { owned } => {
                 engine.set_app_owned(self.view, owned);
+            }
+            PageCmd::SetAccessibility { on } => {
+                self.accessibility = on;
+                self.last_accessibility = None;
+                self.report_accessibility(engine);
             }
             PageCmd::AnswerInternalRead { nav_id, response_json } => {
                 engine.answer_view_internal_read(self.view, nav_id, &response_json);
@@ -878,6 +901,18 @@ impl EndpointSide {
             PageInput::HasFocus { reply } => {
                 let (focused, _) = self.emit_focus(engine);
                 let _ = reply.send(focused);
+            }
+            PageInput::Accessibility(action) => {
+                let outcome = engine.accessibility_action(view, action);
+                if let Some(url) = outcome.navigate {
+                    let nav_id = engine.nav_id(view).unwrap_or(0);
+                    self.emit(PageEvent::NavigateRequested {
+                        url,
+                        replace: false,
+                        nav_id,
+                        from_user: true,
+                    });
+                }
             }
             PageInput::HasTextFocus { reply } => {
                 let (_, text) = self.emit_focus(engine);
@@ -1236,11 +1271,31 @@ impl EndpointSide {
             return;
         }
         let key = (commit.nav_generation, commit.generation, commit.scroll_offset);
-        if self.last_commit == Some(key) {
+        if self.last_commit != Some(key) {
+            self.last_commit = Some(key);
+            self.emit(PageEvent::Commit(commit));
+        }
+        self.report_accessibility(engine);
+    }
+
+    /// CH3.A8: the view's accessibility tree, when a client listens and
+    /// what it is built from changed since the last one sent. With nobody
+    /// listening this is one flag test; with no change, one key compare.
+    fn report_accessibility(&mut self, engine: &mut Engine) {
+        if !self.accessibility {
             return;
         }
-        self.last_commit = Some(key);
-        self.emit(PageEvent::Commit(commit));
+        let Some(key) = engine.accessibility_key(self.view) else {
+            return;
+        };
+        if self.last_accessibility == Some(key) {
+            return;
+        }
+        let Some(tree) = engine.accessibility_snapshot(self.view) else {
+            return;
+        };
+        self.last_accessibility = Some(key);
+        self.emit(PageEvent::Accessibility(Arc::new(tree)));
     }
 
     fn emit(&self, event: PageEvent) {
@@ -1838,6 +1893,7 @@ pub(crate) fn runs_mid_load(cmd: &PageCmd) -> bool {
         | PageCmd::NoteInput { .. }
         | PageCmd::GrabKeyboard
         | PageCmd::Relayout
+        | PageCmd::SetAccessibility { .. }
         | PageCmd::Devtools { .. } => true,
         PageCmd::Navigate { .. }
         | PageCmd::LoadHtml { .. }

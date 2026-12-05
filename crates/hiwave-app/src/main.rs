@@ -1080,6 +1080,8 @@ fn pump_rustkit_panel(
         warn!(panel = name, url = %url_for_log(&url), "RustKit panel navigation not followed");
     }
     view.render();
+    // CH3.A8: its accessibility tree, while a client listens.
+    view.sync_accessibility();
     view.input_view()
 }
 
@@ -2303,6 +2305,19 @@ fn dispatch_view_input(
             view.ime_input(input);
             view.relayout();
         }
+        // CH3.A8: an assistive client's press, focus or scroll-to-visible,
+        // through the page's own activation path (its listeners run). Only
+        // the app's own views serve a tree, so only they get these. The
+        // log carries the action's kind, not what the node says.
+        rustkit_viewhost::InputKind::Accessibility(action) => {
+            let kind = match action {
+                rustkit_viewhost::AxAction::Press(_) => "press",
+                rustkit_viewhost::AxAction::Focus(_) => "focus",
+                rustkit_viewhost::AxAction::ScrollIntoView(_) => "scroll into view",
+            };
+            info!(kind, "accessibility action");
+            view.accessibility_action(action);
+        }
         // An Edit menu item (CH2.E3): the command in the focused text field.
         rustkit_viewhost::InputKind::Edit(action) => {
             use rustkit_engine::EditCommand;
@@ -2411,6 +2426,9 @@ fn mac_key_to_vk(key: &rustkit_viewhost::PendingKey) -> (u32, &str) {
         _ => (0, key.text.as_str()),
     }
 }
+
+#[cfg(all(test, target_os = "macos", feature = "rustkit"))]
+mod accessibility_journey_tests;
 
 #[cfg(all(test, target_os = "macos", feature = "rustkit"))]
 mod inspector_page_tests;
@@ -4350,6 +4368,8 @@ fn main() {
                         warn!(url = %crate::page_url_for_log(&url), "RustKit chrome navigation not followed");
                     }
                     chrome.render();
+                    // CH3.A8: its accessibility tree, while a client listens.
+                    chrome.sync_accessibility();
                     // A right press the chrome's script let through (the
                     // sidebar's) gets no menu: the WebKit chrome's would be
                     // WebKit's own (CH2.E4).

@@ -169,6 +169,10 @@ pub struct RustKitView {
     /// both live as long as the view, so a console read needs no borrow of
     /// the endpoint a load is holding.
     devtools_page: Option<(Arc<rustkit_engine::Inspector>, Arc<rustkit_engine::DevtoolsCounters>)>,
+    /// CH3.A8: the page sends its accessibility tree (an assistive client
+    /// asked the view within the listen window), and the newest one.
+    accessibility_on: Cell<bool>,
+    accessibility: RefCell<Option<Arc<rustkit_viewhost::AxSnapshot>>>,
     /// Events the flag-off page published, kept for the tests.
     #[cfg(test)]
     seen_events: RefCell<Vec<PageEvent>>,
@@ -487,6 +491,8 @@ impl RustKitView {
             pending_load: RefCell::new(None),
             pending_bounds: Cell::new(None),
             pending_attach: Cell::new(None),
+            accessibility_on: Cell::new(false),
+            accessibility: RefCell::new(None),
             #[cfg(test)]
             seen_events: RefCell::new(Vec::new()),
         }
@@ -805,6 +811,10 @@ impl RustKitView {
     /// before the first load. A web content view is never marked.
     pub fn set_app_owned(&self) {
         self.app_owned.set(true);
+        // CH3.A8: the app's own pages serve an accessibility tree.
+        if let Some(id) = self.input_view() {
+            rustkit_viewhost::enable_accessibility(id);
+        }
         if let Some(thread) = &self.content {
             thread.set_app_owned(true);
         } else {
@@ -1498,6 +1508,9 @@ impl Drop for RustKitView {
         if self.closed.replace(true) {
             return;
         }
+        if let Some(id) = self.input_view() {
+            rustkit_viewhost::retire_accessibility(id);
+        }
         if let Some(thread) = &self.content {
             thread.shutdown();
             self.view_id = None;
@@ -1583,12 +1596,63 @@ impl RustKitView {
                     rustkit_viewhost::finish_key_equivalent(token, claimed);
                 }
                 PageEvent::TextInput(state) => self.mirror_text_input(state),
+                PageEvent::Accessibility(tree) => self.keep_accessibility(tree),
                 PageEvent::Cursor(_) | PageEvent::Tooltip(_) | PageEvent::ContextMenu { .. } => {
                     self.pointer_event(&event)
                 }
                 PageEvent::Unresponsive | PageEvent::Closed => {}
             }
         }
+    }
+
+    /// CH3.A8: once a turn, keep the page's accessibility tree coming
+    /// while an assistive client listens to this view, and stop it once the
+    /// client has been quiet for the listen window. With nobody listening
+    /// this is one map lookup; the page builds nothing.
+    pub fn sync_accessibility(&self) {
+        let Some(id) = self.input_view() else { return };
+        self.set_accessibility(rustkit_viewhost::accessibility_wanted(id));
+    }
+
+    /// Start (`on`) or stop the page's accessibility trees. Stopping drops
+    /// the tree the view answers from: an answer from a stale tree would
+    /// be wrong, an empty view is only late.
+    pub fn set_accessibility(&self, on: bool) {
+        if self.accessibility_on.get() == on || !self.is_open() {
+            return;
+        }
+        self.accessibility_on.set(on);
+        self.submit(PageCmd::SetAccessibility { on });
+        if !on {
+            self.accessibility.borrow_mut().take();
+            if let Some(id) = self.input_view() {
+                rustkit_viewhost::set_accessibility_tree(id, None);
+            }
+        }
+    }
+
+    /// The newest accessibility tree the page sent (the tests read it; the
+    /// window hands it to the view host as it arrives).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn accessibility_tree(&self) -> Option<Arc<rustkit_viewhost::AxSnapshot>> {
+        self.harvest();
+        self.accessibility.borrow().clone()
+    }
+
+    /// Do what an assistive client asked of a node (CH3.A8): through the
+    /// page's own activation and focus paths, so its listeners run.
+    pub fn accessibility_action(&self, action: rustkit_viewhost::AxAction) {
+        self.submit(PageCmd::Input(PageInput::Accessibility(action)));
+    }
+
+    fn keep_accessibility(&self, tree: Arc<rustkit_viewhost::AxSnapshot>) {
+        if !self.accessibility_on.get() {
+            return;
+        }
+        if let Some(id) = self.input_view() {
+            rustkit_viewhost::set_accessibility_tree(id, Some(tree.clone()));
+        }
+        *self.accessibility.borrow_mut() = Some(tree);
     }
 
     /// Keep the page's text-input state where the content view's input
@@ -1766,6 +1830,7 @@ fn stale(accepted: u64, event: &PageEvent) -> bool {
         | PageEvent::TextFocused(_)
         | PageEvent::KeyEquivalentDone { .. }
         | PageEvent::TextInput(_)
+        | PageEvent::Accessibility(_)
         | PageEvent::Cursor(_)
         | PageEvent::Tooltip(_)
         | PageEvent::ContextMenu { .. }

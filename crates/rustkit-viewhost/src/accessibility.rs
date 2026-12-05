@@ -1,0 +1,154 @@
+//! CH3.A8: the accessibility tree each view answers the platform from.
+//!
+//! The platform asks synchronously, inside its own dispatch (on macOS, on
+//! the main thread, from the accessibility server's requests), where the
+//! page cannot be asked: the same trap the input queue and the text-input
+//! mirror exist for. So the page sends its tree when it changes (the app
+//! hands it to [`set_accessibility_tree`]) and the view answers from the
+//! newest one; what a client asks the page to do goes back as an
+//! [`InputKind::Accessibility`] on the input queue.
+//!
+//! Lazy on both ends: a view serves a tree only once the app enabled it
+//! ([`enable_accessibility`], the app's own views), and the page builds
+//! one only while a client has asked within [`LISTEN_WINDOW`]
+//! ([`accessibility_wanted`]). With no client, nothing is built.
+//!
+//! [`InputKind::Accessibility`]: crate::InputKind::Accessibility
+
+use crate::ViewId;
+use rustkit_a11y::{AxAction, AxSnapshot};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+/// How long after a client's last question a view keeps its tree current.
+/// A screen reader asks many times a second while it runs; once it has been
+/// quiet this long the page stops building trees, and the next question
+/// starts them again (it is answered with an empty view until the page's
+/// tree arrives a turn later).
+pub const LISTEN_WINDOW: Duration = Duration::from_secs(60);
+
+#[derive(Default)]
+struct Entry {
+    enabled: bool,
+    tree: Option<Arc<AxSnapshot>>,
+    asked: Option<Instant>,
+}
+
+fn store() -> &'static Mutex<HashMap<u64, Entry>> {
+    static STORE: OnceLock<Mutex<HashMap<u64, Entry>>> = OnceLock::new();
+    STORE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn with<R>(f: impl FnOnce(&mut HashMap<u64, Entry>) -> R) -> R {
+    let mut map = store().lock().unwrap_or_else(|e| e.into_inner());
+    f(&mut map)
+}
+
+/// Let `view` serve an accessibility tree (the app's own views: the chrome,
+/// its panels, the settings page). A view not enabled keeps the platform's
+/// default answers.
+pub fn enable_accessibility(view: ViewId) {
+    with(|map| map.entry(view.raw()).or_default().enabled = true);
+}
+
+/// Whether [`enable_accessibility`] was called for `view`.
+pub fn accessibility_enabled(view: ViewId) -> bool {
+    with(|map| map.get(&view.raw()).is_some_and(|e| e.enabled))
+}
+
+/// A client asked `view` something (the platform glue calls this on every
+/// question it answers from the tree).
+pub fn note_accessibility_query(view: ViewId) {
+    note_accessibility_query_at(view, Instant::now());
+}
+
+pub fn note_accessibility_query_at(view: ViewId, at: Instant) {
+    with(|map| {
+        if let Some(entry) = map.get_mut(&view.raw()).filter(|e| e.enabled) {
+            entry.asked = Some(at);
+        }
+    });
+}
+
+/// Whether the page behind `view` should keep its tree current: the view
+/// is enabled and a client asked within [`LISTEN_WINDOW`]. The app asks
+/// once a turn; it is a map lookup.
+pub fn accessibility_wanted(view: ViewId) -> bool {
+    accessibility_wanted_at(view, Instant::now())
+}
+
+pub fn accessibility_wanted_at(view: ViewId, now: Instant) -> bool {
+    with(|map| {
+        map.get(&view.raw()).is_some_and(|e| {
+            e.enabled && e.asked.is_some_and(|asked| now.saturating_duration_since(asked) < LISTEN_WINDOW)
+        })
+    })
+}
+
+/// The page's newest tree for `view`, or `None` once nobody listens (the
+/// view then answers as empty rather than from a stale tree).
+pub fn set_accessibility_tree(view: ViewId, tree: Option<Arc<AxSnapshot>>) {
+    let old = with(|map| {
+        let entry = map.entry(view.raw()).or_default();
+        std::mem::replace(&mut entry.tree, tree.clone())
+    });
+    #[cfg(target_os = "macos")]
+    crate::macos_accessibility::tree_changed(view, old.as_deref(), tree.as_deref());
+    #[cfg(not(target_os = "macos"))]
+    let _ = old;
+}
+
+/// The tree `view` answers from now.
+pub fn accessibility_tree(view: ViewId) -> Option<Arc<AxSnapshot>> {
+    with(|map| map.get(&view.raw()).and_then(|e| e.tree.clone()))
+}
+
+/// What a client asked a node of `view`'s page to do: queued with the
+/// view's input, in arrival order.
+pub fn push_accessibility_action(view: ViewId, action: AxAction) {
+    crate::input_queue::push_input(view, crate::InputKind::Accessibility(action));
+}
+
+/// Forget `view` (it was destroyed).
+pub fn retire_accessibility(view: ViewId) {
+    with(|map| map.remove(&view.raw()));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustkit_a11y::{AxNode, Role};
+
+    #[test]
+    fn a_view_listens_only_when_enabled_and_asked_recently() {
+        let view = ViewId::new();
+        let t0 = Instant::now();
+        assert!(!accessibility_wanted_at(view, t0));
+        note_accessibility_query_at(view, t0);
+        assert!(!accessibility_wanted_at(view, t0), "a view the app did not enable never listens");
+        enable_accessibility(view);
+        assert!(!accessibility_wanted_at(view, t0), "enabled, but nobody asked yet");
+        note_accessibility_query_at(view, t0);
+        assert!(accessibility_wanted_at(view, t0 + Duration::from_secs(1)));
+        assert!(!accessibility_wanted_at(view, t0 + LISTEN_WINDOW), "quiet for the whole window");
+        retire_accessibility(view);
+        assert!(!accessibility_enabled(view));
+    }
+
+    #[test]
+    fn the_newest_tree_is_kept_and_an_action_is_queued_for_its_view() {
+        let view = ViewId::new();
+        enable_accessibility(view);
+        let tree = Arc::new(AxSnapshot::new(vec![AxNode::new(1, Role::Document)]));
+        set_accessibility_tree(view, Some(tree.clone()));
+        assert_eq!(accessibility_tree(view).as_deref(), Some(&*tree));
+        push_accessibility_action(view, AxAction::Press(7));
+        let queued = crate::input_queue::drain_input_view(view);
+        assert_eq!(queued.len(), 1);
+        assert_eq!(queued[0].kind, crate::InputKind::Accessibility(AxAction::Press(7)));
+        set_accessibility_tree(view, None);
+        assert!(accessibility_tree(view).is_none());
+        retire_accessibility(view);
+    }
+}
