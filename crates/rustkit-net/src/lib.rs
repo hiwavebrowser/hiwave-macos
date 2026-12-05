@@ -1504,6 +1504,71 @@ mod replay_proxy_tests {
         assert!(!policy.permits(&loopback_wrong_port), "loopback with different port must be denied");
         assert!(!policy.permits(&non_loopback), "non-loopback address must be denied");
     }
+
+    /// A stand-in replay server on loopback: answers by the `x-original-url` header, as `tools/replay/server.py` does.
+    async fn stub_replay_proxy() -> (Url, Arc<std::sync::Mutex<Vec<String>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen: Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+        let log = seen.clone();
+        tokio::spawn(async move {
+            loop {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let log = log.clone();
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 8192];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    let text = String::from_utf8_lossy(&buf[..n]).to_lowercase();
+                    let original = text
+                        .lines()
+                        .find_map(|l| l.strip_prefix("x-original-url: "))
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    log.lock().unwrap().push(original.clone());
+                    let reply = if original == "http://a.test/" {
+                        "HTTP/1.1 301 Moved Permanently\r\nlocation: http://www.a.test/home\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_string()
+                    } else {
+                        "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok".to_string()
+                    };
+                    let _ = sock.write_all(reply.as_bytes()).await;
+                });
+            }
+        });
+        (Url::parse(&format!("http://127.0.0.1:{port}")).unwrap(), seen)
+    }
+
+    /// REPLAY-REDIRECT-ABSOLUTE: a replayed 301 to an absolute host is followed back through the proxy.
+    #[tokio::test]
+    async fn a_replayed_redirect_to_an_absolute_host_goes_back_through_the_proxy() {
+        let (proxy, seen) = stub_replay_proxy().await;
+        let mut config = LoaderConfig::default();
+        config.replay_proxy = Some(proxy);
+        let loader = ResourceLoader::new(config).unwrap();
+        let response = loader.fetch(Request::get(Url::parse("http://a.test/").unwrap())).await.expect("the hop is replayed");
+        assert_eq!(response.status, StatusCode::OK);
+        assert_eq!(response.url.as_str(), "http://www.a.test/home");
+        assert_eq!(response.redirect_chain.len(), 1);
+        assert_eq!(*seen.lock().unwrap(), vec!["http://a.test/".to_string(), "http://www.a.test/home".to_string()]);
+    }
+
+    /// REPLAY-SHIELD: the interceptor judges the original URL, not the loopback one it was rewritten to.
+    #[tokio::test]
+    async fn the_interceptor_still_blocks_by_original_url_under_replay() {
+        let (proxy, seen) = stub_replay_proxy().await;
+        let mut config = LoaderConfig::default();
+        config.replay_proxy = Some(proxy);
+        let mut interceptor = RequestInterceptor::new();
+        interceptor.block(crate::intercept::UrlPattern::prefix("http://tracker.test/"));
+        let loader = ResourceLoader::with_interceptor(config, Some(interceptor)).unwrap();
+        let blocked = loader.fetch(Request::get(Url::parse("http://tracker.test/t.js").unwrap())).await;
+        assert!(matches!(blocked, Err(NetError::Blocked(_))), "{blocked:?}");
+        assert!(seen.lock().unwrap().is_empty(), "a blocked request never reaches the proxy");
+        let allowed = loader.fetch(Request::get(Url::parse("http://fine.test/x").unwrap())).await.expect("allowed");
+        assert_eq!(allowed.status, StatusCode::OK);
+        assert_eq!(allowed.url.as_str(), "http://fine.test/x", "the response names the original URL, not the proxy");
+    }
 }
 
 #[cfg(test)]
