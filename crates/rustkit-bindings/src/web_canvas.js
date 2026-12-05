@@ -11,7 +11,7 @@
 // (getImageData, putImageData, createImageData, ImageData, drawImage of a
 // canvas or a loaded <img>, createPattern, createRadialGradient). Members
 // not listed are absent, not stubbed: no shadows, globalCompositeOperation,
-// isPointInPath, toDataURL. getContext of any other kind is null.
+// isPointInPath. toDataURL is a PNG of the bitmap (no JPEG or WebP encoder). getContext of any other kind is null.
 (function (g) {
     var C = __rk.canvasCall, slot = __rk.canvasSlot;
     var Canvas = g.HTMLCanvasElement;
@@ -133,6 +133,24 @@
         CTX.set(this, ctx);
         C(s[0], s[1], 'create', this.width, this.height);
         return ctx;
+    });
+
+    // toDataURL(type, quality): always a PNG of the whole bitmap, as
+    // Chrome's own answer for any type it does not encode. image/jpeg and
+    // image/webp are encodings HiWave has no encoder for, so they take the
+    // unsupported-type answer too. The arguments are converted as the
+    // interface converts them (type to a string, quality read and ignored
+    // by PNG).
+    method(Canvas.prototype, 'toDataURL', function toDataURL() {
+        var s = slot(this);
+        if (arguments.length > 0 && arguments[0] !== undefined) String(arguments[0]);
+        var w = this.width, h = this.height;
+        if (w === 0 || h === 0) return 'data:,';
+        var out = C(s[0], s[1], 'toDataURL', w, h);
+        if (out === 'SecurityError') {
+            throw domError('SecurityError', "Failed to execute 'toDataURL' on 'HTMLCanvasElement': Tainted canvases may not be exported.");
+        }
+        return out === '' ? 'data:,' : out;
     });
 
     function initial() {
