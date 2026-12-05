@@ -339,6 +339,37 @@ fn a_hidden_elements_style_follows_a_write_above_it() {
     assert_reads(&mut e, id, &[("hflex", "display", "none"), ("deep", "display", "inline")]);
 }
 
+/// #1670 R1 HOLD: a write to an element INSIDE a hidden subtree, read back
+/// in the same task. Such writes were "unseen" (LAT7: no box to change), so
+/// the read forced no build and returned the style published before the
+/// write. Chrome for Testing 148.0.7778.216, each line one task after a
+/// layout read: `inline -> block`, `rgb(1, 2, 3) -> rgb(4, 5, 6)`,
+/// `block absolute` (an absolutely positioned inline-block blockifies), and
+/// `block` (a grid container's span child blockifies). Run by the headless
+/// engine suite.
+#[test]
+fn a_write_inside_a_hidden_subtree_is_read_back_in_the_same_task() {
+    let (mut e, id) = loaded_hidden();
+    assert_reads(&mut e, id, &[("deep", "color", "rgb(1, 2, 3)")]);
+    let got = |e: &mut Engine, script: &str| eval(e, id, &format!("document.body.offsetHeight; {script}"));
+    assert_eq!(
+        got(&mut e, "var x = document.getElementById('inhidden'), b = getComputedStyle(x).display; x.style.display = 'block'; b + ' -> ' + getComputedStyle(x).display"),
+        "inline -> block"
+    );
+    assert_eq!(
+        got(&mut e, "var x = document.getElementById('deep'), b = getComputedStyle(x).color; x.className = 'ad'; b + ' -> ' + getComputedStyle(x).color"),
+        "rgb(1, 2, 3) -> rgb(4, 5, 6)"
+    );
+    assert_eq!(
+        got(&mut e, "var x = document.getElementById('hib'); x.style.position = 'absolute'; getComputedStyle(x).display + ' ' + getComputedStyle(x).position"),
+        "block absolute"
+    );
+    assert_eq!(
+        got(&mut e, "document.getElementById('hflex').style.display = 'grid'; getComputedStyle(document.getElementById('deep')).display"),
+        "block"
+    );
+}
+
 /// #1670 cost: an element the hidden walk never styles (a `<style>` in
 /// `<head>`, a `<script>` under `display: none`) does not force a build per
 /// read. On yahoo that loop forced 127 builds a run (develop: 8). Chrome
