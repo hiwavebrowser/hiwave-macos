@@ -5712,6 +5712,18 @@ mod tests {
         }
     }
 
+    /// css-syntax-3 whitespace around `+` / `-` is a space, a tab or a newline.
+    #[test]
+    fn sum_operators_take_any_whitespace() {
+        let px = |v: &str| {
+            parse_length(v)
+                .unwrap_or_else(|| panic!("{v:?} must parse"))
+                .to_px_with_viewport(16.0, 16.0, 0.0, 1280.0, 800.0)
+        };
+        assert_eq!(px("clamp(10rem,60vh\n-\n10rem,40vh)"), 320.0);
+        assert_eq!(px("calc(10px\t+\r\n5px)"), 15.0);
+    }
+
     /// css-values-4 §10.1: clamp(MIN, VAL, MAX) is max(MIN, min(VAL, MAX)),
     /// so MIN wins over a smaller MAX. `f32::clamp` panics there.
     #[test]

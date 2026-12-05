@@ -1,0 +1,60 @@
+//! min()/max()/clamp() with many arguments, and sums with many function
+//! terms: each value parses to an answer (a length, or "invalid"), and
+//! resolving and dropping what was parsed stays shallow.
+//!
+//! Each case runs on a thread with a 2 MB stack, smaller than a main
+//! thread's, so the answer does not lean on stack headroom. Runs in
+//! `cargo test -p rustkit-css`.
+
+use rustkit_css::parse_length;
+
+/// Parses `value`, resolves it (16px font, 1280x800 viewport) and drops it,
+/// all on a 2 MB stack. `None` where it does not parse.
+fn resolve_on_small_stack(value: String) -> Option<f32> {
+    std::thread::Builder::new()
+        .stack_size(2 << 20)
+        .spawn(move || {
+            let length = parse_length(&value)?;
+            let px = length.to_px_with_viewport(16.0, 16.0, 0.0, 1280.0, 800.0);
+            drop(length);
+            Some(px)
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+fn args(n: usize) -> String {
+    (1..=n).map(|i| format!("{i}px")).collect::<Vec<_>>().join(", ")
+}
+
+#[test]
+fn a_min_with_fifty_thousand_arguments_gets_an_answer() {
+    // Refused (past the argument cap) or the right value; either way an answer.
+    let got = resolve_on_small_stack(format!("min({})", args(50_000)));
+    assert!(matches!(got, None | Some(1.0)), "{got:?}");
+    let got = resolve_on_small_stack(format!("max({})", args(50_000)));
+    assert!(matches!(got, None | Some(50_000.0)), "{got:?}");
+}
+
+#[test]
+fn min_and_max_up_to_the_argument_cap_resolve() {
+    assert_eq!(resolve_on_small_stack(format!("min({})", args(1000))), Some(1.0));
+    assert_eq!(resolve_on_small_stack(format!("max({})", args(1000))), Some(1000.0));
+    assert_eq!(resolve_on_small_stack(format!("max({})", args(1001))), None);
+    // The argument order does not matter: the smallest last, in the middle.
+    let mut reversed: Vec<String> = (1..=999).rev().map(|i| format!("{i}px")).collect();
+    reversed.insert(500, "0.5px".into());
+    assert_eq!(resolve_on_small_stack(format!("min({})", reversed.join(","))), Some(0.5));
+}
+
+#[test]
+fn a_sum_of_many_function_terms_gets_an_answer() {
+    let sum = |n: usize| format!("calc({})", vec!["min(1px, 2px)"; n].join(" + "));
+    // Eight function terms are an ordinary sum and parse.
+    assert_eq!(resolve_on_small_stack(sum(8)), Some(8.0));
+    for n in [40, 400, 4000] {
+        let got = resolve_on_small_stack(sum(n));
+        assert!(matches!(got, None) || got == Some(n as f32), "{n}: {got:?}");
+    }
+}
