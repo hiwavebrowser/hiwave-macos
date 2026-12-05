@@ -70,6 +70,10 @@ fn loaded() -> (Engine, EngineViewId) {
     (e, view)
 }
 
+/// Many properties at once, percentages among them (against the box where a layout
+/// resolves them), for the comparison of the style read with the layout read.
+const RICH: &str = "font-size: 20px; border: 2px solid red; border-radius: 10%; transform: rotate(10deg) translateX(10%); transform-origin: 10% 20%; box-shadow: 1px 2px 3px red; display: flex; flex: 1 2 30%; gap: 4px; opacity: 0.5; outline: 1px dotted blue; text-decoration: underline; letter-spacing: 2px; line-height: 1.5; min-width: 10%; max-height: 50px; top: 5%; left: 3px; position: relative; inset-inline-end: 2px; transition: color 1s; z-index: 2; cursor: pointer; white-space: pre; --v: 3px; grid-template-columns: 1fr 2fr";
+
 const STYLE_READS: &str = "['a', 'inh', 'hi'].map(function (id) { \
     var s = getComputedStyle(document.getElementById(id)); \
     return id + ':' + [s.display, s.visibility, s.overflow, s.position].join(' '); }).join(', ')";
@@ -97,6 +101,8 @@ fn style_reads_after_a_write_force_no_layout() {
         "a:flex hidden hidden relative, inh:block visible scroll absolute, hi:block hidden visible absolute"
     );
     assert_eq!(forced(&e, view) - before, 0, "style reads lay nothing out");
+    // They were brought up to date by style-only builds, which are counted on their own.
+    assert!(e.relayout_stats(view).unwrap().forced_styles >= 1);
 }
 
 /// The same task, then `width` and `height` of the rendered box: exactly one
@@ -148,17 +154,25 @@ fn every_property_reads_the_same_before_and_after_the_layout() {
     let names = run(
         &mut e,
         view,
-        "var n = [], s = getComputedStyle(document.getElementById('a')); \
-         for (var i = 0; i < s.length; i++) n.push(s.item(i)); n.join(',')",
+        &format!(
+            "var n = {{}}, r = document.createElement('div'); r.style.cssText = '{RICH}'; \
+             document.body.appendChild(r); \
+             [document.getElementById('a'), r].forEach(function (el) {{ var s = getComputedStyle(el); \
+               for (var i = 0; i < s.length; i++) n[s.item(i)] = 1; }}); \
+             r.remove(); Object.keys(n).concat(['--v', 'border-radius', 'inset', 'margin', 'padding', 'float']).join(',')"
+        ),
     );
     assert!(names.split(',').count() > 100, "the declaration lists its longhands: {names}");
     let names: Vec<&str> = names.split(',').collect();
     let list = names.iter().map(|n| format!("'{n}'")).collect::<Vec<_>>().join(",");
+    let rich = format!("el.style.cssText = '{RICH}'");
     for (id, write) in [
         ("a", "el.className = 'x'"),
         ("inh", "el.className = 'y'"),
         ("hi", "el.style.color = 'rgb(9, 8, 7)'"),
         ("p", "el.style.cssText = 'font-size: 20px; border: 2px solid red; transform: rotate(10deg)'"),
+        ("p", rich.as_str()),
+        ("p", "el.style.cssText = 'display: inline; border-radius: 3px 50%; padding: 1em'"),
     ] {
         let got = run(
             &mut e,
