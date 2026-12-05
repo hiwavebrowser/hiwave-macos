@@ -137,25 +137,15 @@ fn latin1_as_ucs2(input: &JsString) -> Ucs2Input {
 
 /// The internal representation of a `RegExp` object.
 #[derive(Debug, Clone, Trace, Finalize, JsData)]
-// HIWAVE PATCH (regexp-compile-legacy): only `legacy_realm` holds a GC object; the other fields
-// hold none, so they are not traced (they were the whole struct's `unsafe_empty_trace` before).
+// Safety: `RegExp` does not contain any objects which needs to be traced, so this is safe.
+#[boa_gc(unsafe_empty_trace)]
 pub struct RegExp {
     /// Regex matcher. HIWAVE PATCH (regex-literal-cache): shared, so every evaluation of one regex
     /// literal uses the matcher its code block compiled once.
-    #[unsafe_ignore_trace]
     matcher: Rc<Regex>,
-    #[unsafe_ignore_trace]
     flags: RegExpFlags,
-    #[unsafe_ignore_trace]
     original_source: JsString,
-    #[unsafe_ignore_trace]
     original_flags: JsString,
-    /// HIWAVE PATCH (regexp-compile-legacy): the object's [[Realm]] when its
-    /// [[LegacyFeaturesEnabled]] is true (made by its realm's own %RegExp%: `new RegExp`,
-    /// `RegExp()`, RegExpCreate or a literal); `None` for a subclass instance (another NewTarget)
-    /// and for the records in a literal cache. `RegExp.prototype.compile` (Annex B) reads it.
-    #[cfg_attr(not(feature = "annex-b"), allow(dead_code))]
-    legacy_realm: Option<Realm>,
 }
 
 impl RegExp {
@@ -425,28 +415,12 @@ impl BuiltInConstructor for RegExp {
                 (pattern.clone(), flags.clone())
             };
 
-        // HIWAVE PATCH (regexp-compile-legacy): RegExpAlloc, legacy RegExp features proposal:
-        // [[LegacyFeaturesEnabled]] is true only when newTarget is the current realm's %RegExp%
-        // (an undefined NewTarget is the active function object, which is that).
-        let legacy = new_target.is_undefined()
-            || new_target.as_object().is_some_and(|new_target| {
-                let regexp = context.intrinsics().constructors().regexp().constructor();
-                JsObject::equals(&new_target, &regexp)
-            });
-
         // 7. Let O be ? RegExpAlloc(newTarget).
         let proto =
             get_prototype_from_constructor(new_target, StandardConstructors::regexp, context)?;
 
         // 8.Return ? RegExpInitialize(O, P, F).
-        let obj = Self::initialize(Some(proto), &p, &f, context)?;
-        if !legacy
-            && let Some(obj) = obj.as_object()
-            && let Some(mut regexp) = obj.downcast_mut::<RegExp>()
-        {
-            regexp.legacy_realm = None;
-        }
-        Ok(obj)
+        Self::initialize(Some(proto), &p, &f, context)
     }
 }
 
@@ -571,7 +545,6 @@ impl RegExp {
             flags,
             original_source: p,
             original_flags: f,
-            legacy_realm: None,
         })
     }
 
@@ -592,7 +565,7 @@ impl RegExp {
             .iter()
             .find(|(p, f, _)| (*p, *f) == key)
             .map(|(_, _, regexp)| regexp.clone());
-        let mut regexp = if let Some(regexp) = cached {
+        let regexp = if let Some(regexp) = cached {
             regexp
         } else {
             // Converting strings runs no script, so nothing here can re-enter the cache.
@@ -601,8 +574,6 @@ impl RegExp {
             cache.borrow_mut().push((key.0, key.1, regexp.clone()));
             regexp
         };
-        // HIWAVE PATCH (regexp-compile-legacy): a literal's object has legacy features enabled.
-        regexp.legacy_realm = Some(context.realm().clone());
         let obj = context
             .intrinsics()
             .templates()
@@ -626,10 +597,7 @@ impl RegExp {
         context: &mut Context,
     ) -> JsResult<JsValue> {
         // Has the steps  of `RegExpInitialize`.
-        let mut regexp = Self::compile_native_regexp(pattern, flags, context)?;
-        // HIWAVE PATCH (regexp-compile-legacy): RegExpAlloc sets [[Realm]] to the current realm
-        // and [[LegacyFeaturesEnabled]] to true; the constructor clears it for another NewTarget.
-        regexp.legacy_realm = Some(context.realm().clone());
+        let regexp = Self::compile_native_regexp(pattern, flags, context)?;
 
         // 22. Perform ? Set(obj, "lastIndex", +0𝔽, true).
         let obj = if let Some(prototype) = prototype {
@@ -2386,24 +2354,6 @@ impl RegExp {
                 JsNativeError::typ()
                     .with_message("`RegExp.prototype.compile` cannot be called for a non-object")
             })?;
-        // HIWAVE PATCH (regexp-compile-legacy), legacy RegExp features proposal:
-        // 3. Let thisRealm be the current Realm Record.
-        // 4. Let oRealm be the value of O's [[Realm]] internal slot.
-        // 5. If SameValue(thisRealm, oRealm) is false, throw a TypeError exception.
-        // 6. If O.[[LegacyFeaturesEnabled]] is false, throw a TypeError exception.
-        let legacy_realm = this
-            .downcast_ref::<RegExp>()
-            .expect("already checked that the object was a RegExp")
-            .legacy_realm
-            .clone();
-        if legacy_realm.as_ref() != Some(context.realm()) {
-            return Err(JsNativeError::typ()
-                .with_message(
-                    "`RegExp.prototype.compile` cannot be called on a RegExp subclass \
-                instance or a RegExp from another realm",
-                )
-                .into());
-        }
         let pattern = args.get_or_undefined(0);
         let flags = args.get_or_undefined(1);
         // 3. If pattern is an Object and pattern has a [[RegExpMatcher]] internal slot, then
@@ -2430,8 +2380,7 @@ impl RegExp {
             (pattern.clone(), flags.clone())
         };
 
-        let mut regexp = Self::compile_native_regexp(&pattern, &flags, context)?;
-        regexp.legacy_realm = legacy_realm;
+        let regexp = Self::compile_native_regexp(&pattern, &flags, context)?;
 
         // 5. Return ? RegExpInitialize(O, P, F).
         {
