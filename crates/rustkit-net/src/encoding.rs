@@ -58,7 +58,8 @@ fn charset_param(ct: &str) -> Option<&str> {
 }
 
 /// The prescan (§13.2.3.2), reduced to what decides the outcome: each
-/// `<meta` tag's attributes; comments are skipped, other tags are passed over.
+/// `<meta` tag's attributes; comments are skipped, other tags are passed over with
+/// their attributes, and raw-text elements with their content.
 fn prescan(head: &[u8]) -> Option<&'static Encoding> {
     let mut i = 0;
     while i < head.len() {
@@ -91,9 +92,44 @@ fn prescan(head: &[u8]) -> Option<&'static Encoding> {
             i = j;
             continue;
         }
+        // Any other start tag: pass over its attributes (a quoted value may hold `<meta`), and
+        // over the whole content of a raw-text element, where Chrome's tokenizer sees no tags.
+        if head[i] == b'<' && head.get(i + 1).is_some_and(u8::is_ascii_alphabetic) {
+            let mut j = i + 1;
+            while j < head.len() && !matches!(head[j], b' ' | b'\t' | b'\n' | b'\x0c' | b'\r' | b'/' | b'>') {
+                j += 1;
+            }
+            let name = head[i + 1..j].to_ascii_lowercase();
+            while let Some((_, _, next)) = attribute(head, j) {
+                if next <= j {
+                    break;
+                }
+                j = next;
+            }
+            j = (j + 1).min(head.len());
+            if RAW_TEXT.contains(&name.as_slice()) {
+                let mut close = b"</".to_vec();
+                close.extend_from_slice(&name);
+                j = find_ignore_case(head, j, &close).unwrap_or(head.len());
+            }
+            i = j;
+            continue;
+        }
         i += 1;
     }
     None
+}
+
+/// Elements whose content the tokenizer reads as text, not tags (with scripting on, as in
+/// Chrome, `noscript` is one).
+const RAW_TEXT: [&[u8]; 9] =
+    [b"script", b"style", b"title", b"textarea", b"xmp", b"iframe", b"noembed", b"noframes", b"noscript"];
+
+fn find_ignore_case(h: &[u8], from: usize, needle: &[u8]) -> Option<usize> {
+    h.get(from..)?
+        .windows(needle.len())
+        .position(|w| w.eq_ignore_ascii_case(needle))
+        .map(|p| from + p)
 }
 
 fn prescan_outcome(enc: &'static Encoding) -> &'static Encoding {
