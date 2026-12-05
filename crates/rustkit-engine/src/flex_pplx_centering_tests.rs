@@ -39,3 +39,17 @@ fn column_flex_grows_into_min_height() {
         "Chrome 148.0.7778.216"
     );
 }
+
+/// FLEX-ITEM-ABS-ONLY-HEIGHT: a flex item that is itself a flex container
+/// whose only child is absolutely positioned has no in-flow content, so its
+/// content-based main size is 0 (css-flexbox-1 §4.1: absolutely-positioned
+/// children do not participate in flex layout). The abs child then sits
+/// 36px above the container's bottom edge.
+#[test]
+fn flex_item_with_only_abspos_child_is_zero_tall() {
+    let html = "<style>body{margin:0} #wrap{display:flex;flex-direction:column;height:400px}\
+        #mid{display:flex;flex-direction:column;justify-content:center;position:relative}\
+        #hero{position:absolute;bottom:0;margin-bottom:36px}</style>\
+        <div id=\"wrap\"><div id=\"mid\"><div id=\"hero\">x</div></div></div>";
+    assert_eq!(read(html), "mid=0+0 hero=-54+18", "Chrome 148.0.7778.216");
+}
