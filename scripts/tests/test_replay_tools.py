@@ -14,7 +14,6 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 
-
 def run_suite() -> int:
     return subprocess.call([sys.executable, "-m", "unittest", "-v", str(ROOT / "tools" / "replay" / "test_replay.py")], cwd=str(ROOT))
 

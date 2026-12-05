@@ -293,23 +293,30 @@ class RscTests(unittest.TestCase):
     PREFETCH = "P" * 40
     FULL = "F" * 4000
 
+    SEGMENT = {"RSC": "1", "Next-Router-Segment-Prefetch": "/_tree"}
+
     def setUp(self):
-        tmp = Path(tempfile.mkdtemp())
-        har = tmp / "rsc.har"
+        self.server = None
         # As recorded: the document, then the prefetch, then the full payload.
-        entries = [
+        self.start([
             _har_entry(self.DOC, self.HTML),
             _har_entry(self.DOC + "?_rsc=p1", self.PREFETCH),
             _har_entry(self.DOC + "?_rsc=f2", self.FULL),
-        ]
+        ])
+
+    def start(self, entries):
+        self.tearDown()
+        har = Path(tempfile.mkdtemp()) / "rsc.har"
         har.write_text(json.dumps({"log": {"entries": entries}}), encoding="utf-8")
         self.server = serve(har, time_scale=0, tls=False)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.port = self.server.server_address[1]
 
     def tearDown(self):
-        self.server.shutdown()
-        self.server.server_close()
+        if self.server is not None:
+            self.server.shutdown()
+            self.server.server_close()
+            self.server = None
 
     def get(self, original, headers=None):
         from urllib.parse import urlparse
@@ -332,8 +339,22 @@ class RscTests(unittest.TestCase):
         self.assertEqual(self.get(self.DOC + "?_rsc=p9", {"RSC": "1", "Next-Router-Prefetch": "1"}), self.PREFETCH)
         self.assertEqual(self.get(self.DOC + "?_rsc=n1", {"RSC": "1"}), self.FULL)
 
-    def test_a_segment_prefetch_counts_as_a_prefetch(self):
-        self.assertEqual(self.get(self.DOC + "?_rsc=s1", {"RSC": "1", "Next-Router-Segment-Prefetch": "/_tree"}), self.PREFETCH)
+    def test_segment_prefetches_in_recorded_order_get_their_own_entries(self):
+        # Segment prefetches of one URL differ only in a header the recording may not keep, so
+        # recorded order decides, not size.
+        self.start([_har_entry(self.DOC + "?_rsc=s1", "S" * 10), _har_entry(self.DOC + "?_rsc=s2", "T" * 90)])
+        self.assertEqual(self.get(self.DOC + "?_rsc=x", self.SEGMENT), "S" * 10)
+        self.assertEqual(self.get(self.DOC + "?_rsc=y", self.SEGMENT), "T" * 90)
+
+    def test_equal_sizes_fall_back_to_recorded_order(self):
+        self.start([_har_entry(self.DOC + "?_rsc=a", "A" * 50), _har_entry(self.DOC + "?_rsc=b", "B" * 50)])
+        self.assertEqual(self.get(self.DOC + "?_rsc=x", {"RSC": "1"}), "A" * 50)
+        self.assertEqual(self.get(self.DOC + "?_rsc=y", {"RSC": "1"}), "B" * 50)
+
+    def test_three_segment_entries_are_all_served(self):
+        bodies = ["1" * 30, "2" * 10, "3" * 20]
+        self.start([_har_entry(self.DOC + f"?_rsc={i}", body) for i, body in enumerate(bodies)])
+        self.assertEqual([self.get(self.DOC + f"?_rsc=q{i}", self.SEGMENT) for i in range(3)], bodies)
 
     def test_without_next_headers_the_recorded_order_decides(self):
         self.assertEqual(self.get(self.DOC + "?_rsc=a"), self.PREFETCH)
