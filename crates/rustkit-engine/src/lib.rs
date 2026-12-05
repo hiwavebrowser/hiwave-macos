@@ -11362,8 +11362,10 @@ impl Engine {
         let mut error_page = None;
         if !status.is_success() {
             let body = match response.take() {
-                Some(response) => match watch.unless_cancelled(response.text()).await {
-                    Some(text) => text.unwrap_or_default(),
+                // Decoded like any document (NAV-UTF8-REFUSED): a strict UTF-8 read
+                // turned a windows-1252 403 page into '' and failed the load.
+                Some(response) => match watch.unless_cancelled(response.html_text()).await {
+                    Some(text) => text.map(|(text, _)| text).unwrap_or_default(),
                     None => return Ok(()),
                 },
                 None => String::new(),
@@ -11422,12 +11424,17 @@ impl Engine {
         // Parse HTML
         let html = match (error_page, response) {
             (Some(body), _) => body,
-            (None, Some(response)) => match watch.unless_cancelled(response.text()).await {
+            // Decoded by the HTML encoding sniffing algorithm, not as strict UTF-8:
+            // a windows-1251 or GBK page failed the load (NAV-UTF8-REFUSED).
+            (None, Some(response)) => match watch.unless_cancelled(response.html_text()).await {
                 None => {
                     debug!(?id, %url, "Navigation cancelled while its body was read");
                     return Ok(());
                 }
-                Some(Ok(text)) => {
+                Some(Ok((text, encoding))) => {
+                    if encoding != "UTF-8" {
+                        debug!(?id, encoding, "Document decoded from a legacy encoding");
+                    }
                     if let Some(received) = received.take() {
                         received.read(text.len());
                     }
@@ -11435,7 +11442,7 @@ impl Engine {
                 }
                 Some(Err(e)) => {
                     if let Some(received) = received.take() {
-                        received.fail(FailureStage::Decode, "body is not UTF-8");
+                        received.fail(FailureStage::Decode, "body could not be read");
                     }
                     return Err(e.into());
                 }
@@ -56484,6 +56491,133 @@ mod image_loader_routing_tests {
             .unwrap();
         assert!(rt.block_on(manager.load(url)).is_err());
         assert!(seen.lock().unwrap().is_empty(), "{:?}", seen.lock().unwrap());
+    }
+}
+
+// ── A document that is not UTF-8 (NAV-UTF8-REFUSED, WEB-1000 12-04: vk.com,
+//    vk.ru, netease, userapi). The navigation read the body as strict UTF-8 and
+//    failed the load ("body is not UTF-8"); Chrome decodes it by the HTML
+//    encoding sniffing algorithm: BOM, then the Content-Type charset, then a
+//    <meta> in the first 1024 bytes, then a default. ──
+#[cfg(all(test, feature = "headless"))]
+mod document_encoding_tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    fn serve(routes: Vec<(&'static str, String, Vec<u8>)>) -> u16 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut buf = [0u8; 8192];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).to_string();
+                let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
+                let (ctype, body) = routes
+                    .iter()
+                    .find(|(p, _, _)| *p == path)
+                    .map(|(_, c, b)| (c.clone(), b.clone()))
+                    .unwrap_or(("text/plain".into(), Vec::new()));
+                // A path under /e403/ answers 403, the rest 200.
+                let status = if path.starts_with("/e403/") { "403 Forbidden" } else { "200 OK" };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(&body);
+            }
+        });
+        port
+    }
+
+    fn page(head: &[u8], text: &[u8]) -> Vec<u8> {
+        let mut b = b"<!doctype html><html><head>".to_vec();
+        b.extend_from_slice(head);
+        b.extend_from_slice(b"</head><body><p id=t>");
+        b.extend_from_slice(text);
+        b.extend_from_slice(b"</p></body></html>");
+        b
+    }
+
+    fn text_of(port: u16, path: &str) -> String {
+        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        let view = engine
+            .create_headless_view(Bounds { x: 0, y: 0, width: 200, height: 100 })
+            .expect("view");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(engine.load_url(view, Url::parse(&format!("http://127.0.0.1:{port}{path}")).unwrap()))
+            .expect("a document that is not UTF-8 must load");
+        let out = engine.execute_script(view, "document.getElementById('t').textContent").unwrap();
+        out.strip_prefix("String(\"").and_then(|o| o.strip_suffix("\")")).unwrap_or(&out).to_string()
+    }
+
+    // "Привет" in windows-1251, and "中文" in GBK.
+    const CP1251: &[u8] = &[0xCF, 0xF0, 0xE8, 0xE2, 0xE5, 0xF2];
+    const GBK: &[u8] = &[0xD6, 0xD0, 0xCE, 0xC4];
+
+    #[test]
+    fn a_meta_charset_in_the_first_1024_bytes_decodes_the_document() {
+        let port = serve(vec![
+            ("/meta", "text/html".into(), page(b"<meta charset=\"windows-1251\">", CP1251)),
+            (
+                "/equiv",
+                "text/html".into(),
+                page(b"<meta http-equiv=\"Content-Type\" content=\"text/html; charset=windows-1251\">", CP1251),
+            ),
+        ]);
+        assert_eq!(text_of(port, "/meta"), "Привет");
+        assert_eq!(text_of(port, "/equiv"), "Привет");
+    }
+
+    #[test]
+    fn the_content_type_charset_decodes_the_document_and_beats_the_meta() {
+        let port = serve(vec![
+            ("/gbk", "text/html; charset=GBK".into(), page(b"", GBK)),
+            // The header wins over a <meta> that says otherwise.
+            ("/both", "text/html; charset=gbk".into(), page(b"<meta charset=\"windows-1251\">", GBK)),
+        ]);
+        assert_eq!(text_of(port, "/gbk"), "中文");
+        assert_eq!(text_of(port, "/both"), "中文");
+    }
+
+    /// A server's error page is shown as the page, so it is decoded the same
+    /// way. Chrome for Testing 148.0.7778.216, status 403, body
+    /// `<p id=p>Acc\xe8s refus\xe9 caf\xe9</p>`: "Accès refusé café" with the
+    /// charset in the header, in a <meta>, and with no declaration (Talos,
+    /// 12-05). The strict UTF-8 read made the body '' and failed the load.
+    #[test]
+    fn an_error_page_that_is_not_utf8_is_decoded_like_any_document() {
+        let body = b"Acc\xe8s refus\xe9 caf\xe9";
+        let port = serve(vec![
+            ("/e403/header", "text/html; charset=windows-1252".into(), page(b"", body)),
+            ("/e403/meta", "text/html".into(), page(b"<meta charset=windows-1252>", body)),
+            ("/e403/bare", "text/html".into(), page(b"", body)),
+        ]);
+        for path in ["/e403/header", "/e403/meta", "/e403/bare"] {
+            assert_eq!(text_of(port, path), "Accès refusé café", "{path}");
+        }
+    }
+
+    #[test]
+    fn an_error_response_with_no_body_still_fails_the_navigation() {
+        let port = serve(vec![("/e403/empty", "text/html".into(), Vec::new())]);
+        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        let view = engine
+            .create_headless_view(Bounds { x: 0, y: 0, width: 200, height: 100 })
+            .expect("view");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        assert!(rt
+            .block_on(engine.load_url(view, Url::parse(&format!("http://127.0.0.1:{port}/e403/empty")).unwrap()))
+            .is_err());
+    }
+
+    #[test]
+    fn an_undeclared_document_that_is_not_utf8_loads_as_windows_1252() {
+        // No BOM, header charset or meta: Chrome for Testing 148.0.7778.216
+        // decodes it as windows-1252 (characterSet "windows-1252", text "café").
+        let port = serve(vec![("/bare", "text/html".into(), page(b"", b"caf\xE9"))]);
+        assert_eq!(text_of(port, "/bare"), "café");
     }
 }
 
