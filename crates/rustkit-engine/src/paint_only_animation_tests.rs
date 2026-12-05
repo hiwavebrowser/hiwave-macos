@@ -643,3 +643,31 @@ fn lat7_an_unseen_write_in_a_web_animation_frame_still_takes_the_full_path() {
     run(&mut engine, view, "h.style.display='block'");
     assert_eq!(read(&mut engine, view, "p.textContent+','+p.className"), "new,x");
 }
+
+/// REBUILD-ANIMATION: `background-size` paints and nothing layout reads
+/// (wordpress.com's shimmer: 58% of the animation rebuild ms in the REBUILD
+/// census, every tick a full build). A tick that moves only it keeps the
+/// laid-out boxes, and the list is the one a full relayout paints.
+#[test]
+fn a_background_size_animation_paints_each_frame_without_layout() {
+    let (mut engine, view, _server) = load(
+        "<!doctype html><style>body{margin:0}\
+         #b{width:200px;height:100px;background:linear-gradient(red,blue) 0 0/10px 10px;\
+         animation:grow 1s linear infinite}\
+         @keyframes grow{from{background-size:10px 10px}to{background-size:80px 80px}}\
+         </style><div id=b></div><p>a paragraph below</p>",
+    );
+    let (anim0, skip0) = (animation_relayouts(&engine, view), skipped(&engine, view));
+    let mut last = list(&engine, view);
+    const N: u32 = 10;
+    for i in 0..N {
+        frame(&mut engine, view, 16);
+        let now = list(&engine, view);
+        assert_ne!(now, last, "frame {i}: the background size moved with the clock");
+        last = now;
+        assert_eq!(animation_relayouts(&engine, view), anim0, "frame {i}: no animation relayout");
+        assert_eq!(skipped(&engine, view), skip0 + i + 1, "frame {i}: the layout was skipped");
+        let painted = list(&engine, view);
+        assert_eq!(painted, list_by_a_full_relayout(&mut engine, view), "frame {i}");
+    }
+}
