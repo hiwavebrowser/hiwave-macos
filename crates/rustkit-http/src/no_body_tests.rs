@@ -174,3 +174,43 @@ async fn a_followed_redirect_keeps_head() {
     assert!(r.body.is_empty());
     assert_eq!(target_seen.lock().unwrap().as_slice(), ["HEAD /t HTTP/1.1"]);
 }
+
+#[tokio::test]
+async fn an_early_hints_103_is_skipped_for_the_final_response() {
+    // Interim 1xx responses precede the real one on the same connection
+    // (RFC 9110 §15.2); the client must read on to the final status.
+    let (port, _) = serve_keep_alive(
+        "HTTP/1.1 103 Early Hints\r\nLink: </style.css>; rel=preload; as=style\r\n\r\n\
+         HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello"
+            .into(),
+    )
+    .await;
+    let r = settle(Method::GET, port).await;
+    assert_eq!(r.status.as_u16(), 200);
+    assert_eq!(r.text().unwrap(), "hello");
+}
+
+#[tokio::test]
+async fn a_100_continue_is_skipped_for_the_final_response() {
+    let (port, _) = serve_keep_alive(
+        "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello".into(),
+    )
+    .await;
+    let r = settle(Method::GET, port).await;
+    assert_eq!(r.status.as_u16(), 200);
+    assert_eq!(r.text().unwrap(), "hello");
+}
+
+#[tokio::test]
+async fn a_head_after_interim_responses_settles_on_the_final_status() {
+    let (port, _) = serve_keep_alive(
+        "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early Hints\r\nLink: </a.js>; rel=preload\r\n\r\n\
+         HTTP/1.1 301 Moved Permanently\r\nLocation: /x\r\nTransfer-Encoding: chunked\r\n\r\n"
+            .into(),
+    )
+    .await;
+    let r = settle(Method::HEAD, port).await;
+    assert_eq!(r.status.as_u16(), 301);
+    assert!(r.body.is_empty());
+    assert!(r.header("link").is_none(), "an interim response's headers leaked into the final one");
+}
