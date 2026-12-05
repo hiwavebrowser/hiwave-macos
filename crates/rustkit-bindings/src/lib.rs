@@ -196,6 +196,8 @@ mod window_error_event_tests;
 #[cfg(test)]
 mod host_object_tests;
 #[cfg(test)]
+mod binding_parse_once_tests;
+#[cfg(test)]
 mod bookkeeping_paths_tests;
 mod web_canvas;
 mod web_media;

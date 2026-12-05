@@ -411,9 +411,11 @@ fn spare_build_cost() {
     let id = page.view;
     let mut times = Vec::new();
     for _ in 0..40 {
-        // The page takes the spare as a page does (a frame inserted, here
-        // removed at once), then the engine's side is taken too.
-        page.js("var f = document.createElement('iframe'); document.body.appendChild(f); f.remove(); 0");
+        // The page takes the spare as a page does (a frame inserted and
+        // read: SPARE-COST attaches it at the first read, so a frame nobody
+        // reads leaves it with the page; here removed at once), then the
+        // engine's side is taken too.
+        page.js("var f = document.createElement('iframe'); document.body.appendChild(f); f.contentWindow; f.remove(); 0");
         let bindings = page.engine.views.get(&id).and_then(|v| v.doc.bindings.as_ref()).expect("bindings");
         let spare = bindings.take_spare().expect("a spare to take");
         bindings.drop_child(spare);
@@ -427,7 +429,7 @@ fn spare_build_cost() {
     let before = rss_kb();
     let mut held = Vec::new();
     for _ in 0..20 {
-        page.js("var f = document.createElement('iframe'); document.body.appendChild(f); f.remove(); 0");
+        page.js("var f = document.createElement('iframe'); document.body.appendChild(f); f.contentWindow; f.remove(); 0");
         let bindings = page.engine.views.get(&id).and_then(|v| v.doc.bindings.as_ref()).expect("bindings");
         held.push(bindings.take_spare().expect("a spare"));
         page.engine.refill_spare(id);
