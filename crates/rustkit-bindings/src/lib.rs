@@ -2685,6 +2685,9 @@ impl DomBindings {
         if bucket != DomDirty::Clean {
             self.dirty.beyond_animation_layer.set(true);
             self.dirty.note_unlogged();
+            // Whatever the embedder changed, a style-only build from before it is not current
+            // (REBUILD-AUDIT-READS; #1699 R1 nit). Its own publish clears it as well.
+            self.dirty.style_fresh.set(false);
         }
         self.dirty.bucket.set(self.dirty.get().max(bucket));
     }
@@ -5637,6 +5640,26 @@ mod tests {
 
     // LAT7c: a Web Animations write of paint properties only marks the
     // layer for the reads that see it, not the published layout.
+    // REBUILD-AUDIT-READS (#1699 R1 nit): a style-only build is current until a write, a
+    // published layout, or the embedder's own mark.
+    #[test]
+    fn a_style_only_build_is_not_fresh_after_any_mark() {
+        let bindings = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+        let d = &bindings.dirty;
+        d.styled();
+        assert!(d.style_fresh());
+        bindings.mark_dirty(DomDirty::Clean);
+        assert!(d.style_fresh(), "a Clean mark marks nothing");
+        bindings.mark_dirty(DomDirty::Layout);
+        assert!(!d.style_fresh(), "the embedder's mark");
+        d.styled();
+        d.mark(DomDirty::Style, "class", Logged::Yes);
+        assert!(!d.style_fresh(), "a script write");
+        d.styled();
+        d.laid_out();
+        assert!(!d.style_fresh(), "a published layout");
+    }
+
     #[test]
     fn lat7c_a_paint_layer_write_leaves_offset_reads_clean() {
         let d = DirtyMark::default();
