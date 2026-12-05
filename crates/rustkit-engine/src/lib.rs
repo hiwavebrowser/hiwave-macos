@@ -3941,14 +3941,33 @@ fn absolutize_css_urls(css: &str, sheet_url: &Url) -> String {
             }
             b'u' | b'U'
                 if b.len() >= i + 4
-                    && css[i..i + 4].eq_ignore_ascii_case("url(")
+                    && b[i..i + 4].eq_ignore_ascii_case(b"url(")
                     && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'-' || b[i - 1] == b'_')) =>
             {
                 let arg_start = i + 4;
-                let Some(close) = css[arg_start..].find(')').map(|e| arg_start + e) else {
-                    break;
+                // A quoted argument ends at its closing quote: a `)` inside it is part of the URL
+                // (`url("a_(1).png")`); the first `)` after the quote closes the function.
+                let lead = css[arg_start..].len() - css[arg_start..].trim_start().len();
+                let (raw_end, close) = match b.get(arg_start + lead) {
+                    Some(&q @ (b'"' | b'\'')) => {
+                        let mut j = arg_start + lead + 1;
+                        while j < b.len() && b[j] != q {
+                            j += if b[j] == b'\\' { 2 } else { 1 };
+                        }
+                        let after = (j + 1).min(b.len());
+                        let Some(close) = css[after..].find(')').map(|e| after + e) else {
+                            break;
+                        };
+                        (after, close)
+                    }
+                    _ => {
+                        let Some(close) = css[arg_start..].find(')').map(|e| arg_start + e) else {
+                            break;
+                        };
+                        (close, close)
+                    }
                 };
-                let raw = css[arg_start..close].trim();
+                let raw = css[arg_start..raw_end].trim();
                 let (quote, inner) = match raw.as_bytes().first() {
                     Some(&q @ (b'"' | b'\'')) if raw.len() >= 2 && raw.as_bytes()[raw.len() - 1] == q => {
                         (Some((q as char).to_string()), &raw[1..raw.len() - 1])
@@ -55609,6 +55628,40 @@ mod css_url_base_tests {
             abs("i{background-image:url( //other.example/y.svg )}"),
             r#"i{background-image:url("https://other.example/y.svg")}"#
         );
+    }
+
+    // WEB-1000 12-04: discord, roblox, miui, newrelic crashed the content
+    // thread here ("byte index is not a char boundary"): a `u` followed by
+    // a multi-byte character made the 4-byte `url(` probe slice mid-char.
+    #[test]
+    fn a_u_before_multibyte_text_does_not_panic() {
+        for css in [
+            "a{content:\"x\"}u\u{e9}\u{20ac}",
+            "/*\u{fc}*/ b{font-family:u\u{e9}\u{20ac}x}",
+            "Ub\u{1F600}",
+        ] {
+            assert_eq!(abs(css), css, "{css}");
+        }
+        assert_eq!(
+            abs("i{background:url(\u{e9}t\u{e9}.png)} u\u{e9}\u{20ac}"),
+            "i{background:url(\"https://cdn.example/assets/%C3%A9t%C3%A9.png\")} u\u{e9}\u{20ac}"
+        );
+    }
+
+    // WEB-1000 12-04 (discord): `url("..._Background%20(3)%20(1).png")` closed at its first `)`, was rewritten
+    // as an unquoted URL, and left stray quotes that swallowed the rules after it in a 2.6 MB sheet.
+    #[test]
+    fn a_quoted_url_with_parentheses_is_one_argument() {
+        assert_eq!(
+            abs(r#"a{background:url("img/bg%20(3)%20(1).png");color:red} b{c:d}"#),
+            r#"a{background:url("https://cdn.example/assets/img/bg%20(3)%20(1).png");color:red} b{c:d}"#
+        );
+        assert_eq!(
+            abs("a{background:url( 'x(1).png' )} b{c:d}"),
+            r#"a{background:url('https://cdn.example/assets/x(1).png')} b{c:d}"#
+        );
+        // An unquoted URL still ends at the first `)`.
+        assert_eq!(abs("a{background:url(x.png) no-repeat}"), r#"a{background:url("https://cdn.example/assets/x.png") no-repeat}"#);
     }
 
     #[test]
