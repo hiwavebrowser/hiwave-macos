@@ -58,3 +58,17 @@ fn a_sum_of_many_function_terms_gets_an_answer() {
         assert!(matches!(got, None) || got == Some(n as f32), "{n}: {got:?}");
     }
 }
+
+#[test]
+fn nested_functions_at_chromes_nesting_limit_resolve() {
+    let nest = |open: &str, inner: &str, close: &str, n: usize| {
+        format!("{}{inner}{}", open.repeat(n), close.repeat(n))
+    };
+    // 100 levels, Chrome 148's limit, each a min() or a clamp().
+    assert_eq!(resolve_on_small_stack(nest("min(1px, ", "2px", ")", 100)), Some(1.0));
+    assert_eq!(resolve_on_small_stack(nest("clamp(1px, ", "5px", ", 3px)", 100)), Some(3.0));
+    // Each level a sum with the function distributed over it.
+    let got = resolve_on_small_stack(nest("calc(1px + min(1px, ", "2px", "))", 50));
+    // Every level is 1px + min(1px, >= 1px) = 2px.
+    assert!(matches!(got, None | Some(2.0)), "{got:?}");
+}

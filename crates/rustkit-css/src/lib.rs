@@ -4406,7 +4406,7 @@ pub fn parse_length(value: &str) -> Option<Length> {
     if let Some(inner) = function_body(value, "clamp") {
         let args = math_function_args(inner)?;
         let [min, preferred, max] = <[&str; 3]>::try_from(args).ok()?;
-        return Some(Length::Clamp(Box::new((
+        return bounded_math(Length::Clamp(Box::new((
             parse_math_arg(min)?,
             parse_math_arg(preferred)?,
             parse_math_arg(max)?,
@@ -4738,20 +4738,58 @@ fn math_function_args(inner: &str) -> Option<Vec<&str>> {
     args.iter().all(|a| !a.is_empty()).then_some(args)
 }
 
+/// How many arguments one `min()` or `max()` takes; past it the declaration
+/// is refused. Far above anything authored (Tailwind and friends write two
+/// or three), and it keeps the balanced tree below at depth 10.
+const MATH_MAX_ARGS: usize = 1000;
+
 /// `min()` (`is_min`) or `max()` of one or more calc-sum arguments, folded
-/// into nested pairs: `min(a, b, c)` is `min(a, min(b, c))`.
+/// into a balanced tree of pairs (depth log2 of the argument count).
 fn parse_min_max(inner: &str, is_min: bool) -> Option<Length> {
     let args = math_function_args(inner)?;
-    let mut parsed = args
+    if args.len() > MATH_MAX_ARGS {
+        return None;
+    }
+    let mut level = args
         .into_iter()
         .map(parse_math_arg)
         .collect::<Option<Vec<_>>>()?;
-    let mut acc = parsed.pop()?;
-    while let Some(next) = parsed.pop() {
-        let pair = Box::new((next, acc));
-        acc = if is_min { Length::Min(pair) } else { Length::Max(pair) };
+    while level.len() > 1 {
+        let mut next = Vec::with_capacity(level.len().div_ceil(2));
+        let mut items = level.into_iter();
+        while let Some(a) = items.next() {
+            next.push(match items.next() {
+                Some(b) if is_min => Length::Min(Box::new((a, b))),
+                Some(b) => Length::Max(Box::new((a, b))),
+                None => a,
+            });
+        }
+        level = next;
     }
-    Some(acc)
+    bounded_math(level.pop()?)
+}
+
+/// How deep a tree of min()/max()/clamp() nodes may be. Resolving one and
+/// dropping it recurse once per level, so this bounds both. Chrome's
+/// nesting limit (100 levels of parentheses, `MATH_MAX_NESTING`) is the
+/// deepest a page writes by hand; the rest is headroom for the balanced
+/// min()/max() folds and the distribution in [`math_add`].
+const MATH_MAX_TREE_DEPTH: usize = 128;
+
+/// Tree depth of a math value, a plain value being 1. Its children were
+/// each bounded when built, so this recursion is too.
+fn math_depth(l: &Length) -> usize {
+    match l {
+        Length::Min(p) | Length::Max(p) => 1 + math_depth(&p.0).max(math_depth(&p.1)),
+        Length::Clamp(t) => 1 + math_depth(&t.0).max(math_depth(&t.1)).max(math_depth(&t.2)),
+        _ => 1,
+    }
+}
+
+/// `l` when its tree is within [`MATH_MAX_TREE_DEPTH`] and
+/// [`MATH_MAX_NODES`]; `None` (the declaration refused) past either.
+fn bounded_math(l: Length) -> Option<Length> {
+    (math_depth(&l) <= MATH_MAX_TREE_DEPTH && math_nodes(&l) <= MATH_MAX_NODES).then_some(l)
 }
 
 /// One argument of `min()`, `max()` or `clamp()`: a calc-sum, written as a
@@ -4760,11 +4798,12 @@ fn parse_math_arg(arg: &str) -> Option<Length> {
     parse_length(arg).or_else(|| parse_math_sum(arg))
 }
 
-/// How many nodes a math tree may grow to while a nested function is
-/// distributed over a sum (`min(a, b) + c` is `min(a + c, b + c)`). Each
-/// sum term after a function copies itself into every branch; past this the
-/// value is refused rather than built.
-const MATH_MAX_NODES: usize = 256;
+/// How many nodes a math tree may hold. A nested function distributed over a
+/// sum (`min(a, b) + c` is `min(a + c, b + c)`) copies each later term into
+/// every branch, so k two-argument function terms make 2^k leaves; this
+/// takes eleven (and a full 1000-argument min()), and refuses the value
+/// past it rather than build it.
+const MATH_MAX_NODES: usize = 4096;
 
 fn math_nodes(l: &Length) -> usize {
     match l {
@@ -4806,7 +4845,7 @@ fn math_add(a: Length, b: Length, sign: f32) -> Option<Length> {
         }
         _ => return None,
     };
-    (math_nodes(&out) <= MATH_MAX_NODES).then_some(out)
+    bounded_math(out)
 }
 
 /// `k * a`. A negative factor turns min into max and back:
@@ -4829,7 +4868,7 @@ fn math_scale(a: Length, k: f32) -> Option<Length> {
             if k >= 0.0 {
                 Length::Clamp(Box::new((lo, v, hi)))
             } else {
-                Length::Min(Box::new((lo, Length::Max(Box::new((v, hi))))))
+                return bounded_math(Length::Min(Box::new((lo, Length::Max(Box::new((v, hi)))))));
             }
         }
         _ => return None,
@@ -4888,8 +4927,10 @@ fn calc_sum_cuts(s: &str) -> Vec<(usize, f32)> {
             b'+' | b'-' if depth == 0 => {
                 let prev = bytes.get(i.wrapping_sub(1)).copied();
                 let next = bytes.get(i + 1).copied();
-                let spaced = matches!(prev, Some(b' ') | Some(b'\t'))
-                    && matches!(next, Some(b' ') | Some(b'\t'));
+                // css-syntax-3 whitespace: space, tab, newline (CR and FF
+                // preprocess to newline).
+                let ws = |b: Option<u8>| matches!(b, Some(b' ' | b'\t' | b'\n' | b'\r' | 0x0c));
+                let spaced = ws(prev) && ws(next);
                 if !spaced || i == 0 {
                     continue;
                 }
