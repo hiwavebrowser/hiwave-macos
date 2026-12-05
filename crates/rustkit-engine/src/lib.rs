@@ -56262,11 +56262,11 @@ mod document_encoding_tests {
     }
 
     #[test]
-    fn an_undeclared_document_that_is_not_utf8_still_loads() {
-        // No BOM, header charset or meta: the load must not fail. Which
-        // legacy encoding is guessed is not asserted here.
+    fn an_undeclared_document_that_is_not_utf8_loads_as_windows_1252() {
+        // No BOM, header charset or meta: Chrome for Testing 148.0.7778.216
+        // decodes it as windows-1252 (characterSet "windows-1252", text "café").
         let port = serve(vec![("/bare", "text/html".into(), page(b"", b"caf\xE9"))]);
-        assert!(text_of(port, "/bare").starts_with("caf"));
+        assert_eq!(text_of(port, "/bare"), "café");
     }
 }
 
