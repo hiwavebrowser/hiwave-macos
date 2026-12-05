@@ -2534,6 +2534,28 @@ pub(crate) fn install(
                 }
                 return id_list(all.into_iter().filter(|n| is_connected(n, document)));
             }
+            // A scope the bound document's walk does not reach (a flat frame's document, whose
+            // nodes sit apart from the root's tree) is searched through its own subtree: the
+            // walk below would find the root's elements and drop them all as not under it.
+            // IFRAME-BLANK-DOC-HEAD.
+            if matches!(string_arg(args, 2), Some("tag" | "class")) && !is_connected(&scope, document) {
+                let tag = string_arg(args, 2) == Some("tag");
+                let mut under = Vec::new();
+                let mut stack: Vec<Rc<Node>> = scope.children().into_iter().rev().collect();
+                while let Some(n) = stack.pop() {
+                    stack.extend(n.children().into_iter().rev());
+                    let hit = n.is_element()
+                        && if tag {
+                            arg == "*" || n.tag_name().is_some_and(|t| t.eq_ignore_ascii_case(arg))
+                        } else {
+                            n.get_attribute("class").is_some_and(|c| c.split_whitespace().any(|cls| cls == arg))
+                        };
+                    if hit {
+                        under.push(n);
+                    }
+                }
+                return id_list(under.into_iter());
+            }
             let found = match string_arg(args, 2) {
                 Some("tag") if arg == "*" => {
                     let mut all = Vec::new();
