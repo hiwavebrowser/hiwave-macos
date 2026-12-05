@@ -23,12 +23,16 @@ const HTML: &str = "<html><head><style>p{margin:0 0 8px} .on{color:red}</style><
 /// Load `HTML`, run `script`, and return (builds the script's relayout ran, relayouts skipped, whether the
 /// published layout is the same allocation as before, frame generation moved).
 fn run(mode: Mode, script: &str) -> (u32, u32, bool, bool) {
+    run_page(mode, HTML, script)
+}
+
+fn run_page(mode: Mode, html: &str, script: &str) -> (u32, u32, bool, bool) {
     let _mode = ModeGuard::set(mode);
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
     let view = engine
         .create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 300 })
         .expect("view");
-    engine.load_html(view, HTML).expect("load_html");
+    engine.load_html(view, html).expect("load_html");
     let (builds, tree, frame) = {
         let v = engine.views.get(&view).expect("view");
         (v.lay.layout_builds.get(), v.layout.clone().expect("laid out"), v.frame_generation)
@@ -133,4 +137,29 @@ fn a_size_change_after_a_skipped_write_builds() {
     assert_eq!(v.laid_with.as_ref().map(|w| w.size), Some((250, 300)));
     let root = v.layout.as_ref().expect("laid out");
     assert!(root.dimensions.content.width <= 250.5, "laid out at the old width: {}", root.dimensions.content.width);
+}
+
+const PAINT_HTML: &str = "<html><head><style>p{margin:0} #s{width:200px;height:100px;overflow:auto} #s div{height:600px}</style></head><body><div id=s><div>tall</div></div><canvas id=c width=50 height=50></canvas><p id=t>one</p></body></html>";
+
+/// R1 on #1669, blocker 1: an element scroll in the same task as an unread write is still painted (develop
+/// builds and so draws a new frame; the skip must not lose it).
+#[test]
+fn an_element_scroll_with_an_unread_write_still_paints_a_frame() {
+    let (_, skips, _, frame) = run_page(
+        Mode::Off,
+        PAINT_HTML,
+        "document.getElementById('s').scrollTop = 40; document.getElementById('t').setAttribute('data-tick', '1');",
+    );
+    assert!(skips == 0 && frame, "skips={skips} new frame={frame}");
+}
+
+/// R1 on #1669, blocker 1: canvas pixels drawn in the same task as an unread write are painted.
+#[test]
+fn a_canvas_draw_with_an_unread_write_still_paints_a_frame() {
+    let (_, skips, _, frame) = run_page(
+        Mode::Off,
+        PAINT_HTML,
+        "document.getElementById('c').getContext('2d').fillRect(0, 0, 20, 20);          document.getElementById('t').setAttribute('data-tick', '1');",
+    );
+    assert!(skips == 0 && frame, "skips={skips} new frame={frame}");
 }
