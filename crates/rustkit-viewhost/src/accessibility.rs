@@ -122,8 +122,16 @@ mod tests {
     use super::*;
     use rustkit_a11y::{AxNode, Role};
 
+    /// The store is the process's: tests that enable views and ask them
+    /// take turns.
+    fn turn() -> std::sync::MutexGuard<'static, ()> {
+        static TURN: Mutex<()> = Mutex::new(());
+        TURN.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     #[test]
     fn a_view_listens_only_when_enabled_and_asked_recently() {
+        let _turn = turn();
         let view = ViewId::new();
         let t0 = Instant::now();
         assert!(!accessibility_wanted_at(view, t0));
@@ -145,6 +153,32 @@ mod tests {
         );
         retire_accessibility(view);
         assert!(!accessibility_enabled(view));
+    }
+
+    /// Real-window a8 (2 passes): the keyboard was on the page, so the
+    /// client's first question went to the page's view, which serves no
+    /// tree. Cmd+L moved the keyboard to the chrome, whose first question
+    /// then started its tree and was answered by the empty view (AXGroup),
+    /// not the address field. A client asking any view of the app is
+    /// listening to the app: every view that serves a tree starts it.
+    #[test]
+    fn a_question_to_a_view_without_a_tree_starts_the_enabled_views_trees() {
+        let _turn = turn();
+        let page = ViewId::new();
+        let chrome = ViewId::new();
+        enable_accessibility(chrome);
+        let t0 = Instant::now();
+        note_accessibility_query_at(page, t0);
+        assert!(
+            accessibility_wanted_at(chrome, t0 + Duration::from_secs(1)),
+            "the chrome's tree is current before the keyboard reaches it"
+        );
+        assert!(
+            !accessibility_wanted_at(page, t0 + Duration::from_secs(1)),
+            "the page's view still serves no tree"
+        );
+        assert!(!accessibility_wanted_at(chrome, t0 + LISTEN_WINDOW));
+        retire_accessibility(chrome);
     }
 
     #[test]

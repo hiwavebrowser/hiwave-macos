@@ -734,6 +734,11 @@ fn chrome_html_with_bridge() -> String {
     html_with_bridge(CHROME_HTML, CHROME_OUTSIDE_CLICK)
 }
 
+/// What Cmd+L (the Focus Address Bar menu item) runs in the chrome.
+#[cfg(target_os = "macos")]
+const FOCUS_ADDRESS_BAR_JS: &str =
+    "document.getElementById('urlInput').focus(); document.getElementById('urlInput').select();";
+
 /// Load one of the app's own documents (the chrome, a panel; built with
 /// [`html_with_bridge`]) into `view`, and make it an app-owned view first (CH3.A7): only
 /// these documents get `window.ipc` / `window.hiwaveChrome`. The content
@@ -6633,7 +6638,7 @@ fn main() {
                     let _ = chrome_for_events.eval("toggleSidebar();");
                 }
                 id if id == menu_ids::FOCUS_URL => {
-                    let _ = chrome_for_events.eval("document.getElementById('urlInput').focus(); document.getElementById('urlInput').select();");
+                    let _ = chrome_for_events.eval(FOCUS_ADDRESS_BAR_JS);
                     chrome_for_events.take_keyboard();
                 }
                 id if id == menu_ids::GO_BACK => {

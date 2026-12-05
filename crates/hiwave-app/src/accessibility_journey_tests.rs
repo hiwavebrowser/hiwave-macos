@@ -196,6 +196,28 @@ fn the_chromes_settings_item_is_a_button_named_settings_and_a_press_opens_settin
 }
 
 #[test]
+fn after_cmd_l_the_focused_node_is_the_address_bars_text_field() {
+    let view = chrome();
+    let tree = tree_when(&view, "the address bar", |t| {
+        t.find(|n| n.role == Role::TextBox).is_some()
+    });
+    let field = tree
+        .find(|n| n.role == Role::TextBox && n.focusable && !n.rect.is_empty())
+        .expect("the address bar is a focusable text field")
+        .id;
+    assert_ne!(tree.focused, Some(field), "nothing focused it yet");
+    // What the window does for Cmd+L (the Focus Address Bar menu item).
+    view.read_for_test(crate::FOCUS_ADDRESS_BAR_JS);
+    let tree = tree_when(&view, "the address bar focused", |t| t.focused.is_some());
+    let focused = tree.get(tree.focused.unwrap()).unwrap();
+    assert_eq!(
+        (focused.id, focused.role),
+        (field, Role::TextBox),
+        "{focused:#?}"
+    );
+}
+
+#[test]
 fn tab_and_shift_tab_reach_settings_and_enter_and_space_open_it() {
     let view = chrome();
     let tree = tree_when(&view, "a Settings button", |t| {
