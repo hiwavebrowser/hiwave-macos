@@ -4031,6 +4031,7 @@ const WRAPPERS_JS: &str = r#"
             InvalidStateError: 11, SyntaxError: 12, InvalidModificationError: 13, NamespaceError: 14, InvalidAccessError: 15,
             TypeMismatchError: 17, SecurityError: 18, NetworkError: 19, AbortError: 20, URLMismatchError: 21,
             QuotaExceededError: 22, TimeoutError: 23, InvalidNodeTypeError: 24, DataCloneError: 25 };
+        Object.setPrototypeOf(DOM_CODES, null);
         g.DOMException.prototype = Object.create(Error.prototype, {
             constructor: { value: g.DOMException, writable: true, configurable: true },
             code: { get: function () { return DOM_CODES[this.name] || 0; }, configurable: true, enumerable: true }
