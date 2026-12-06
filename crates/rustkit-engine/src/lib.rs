@@ -541,6 +541,8 @@ mod computed_display_tests;
 #[cfg(test)]
 mod empty_block_box_tests;
 #[cfg(test)]
+mod clamp_height_tests;
+#[cfg(test)]
 mod inline_size_ignored_tests;
 #[cfg(test)]
 mod aspect_ratio_width_tests;
