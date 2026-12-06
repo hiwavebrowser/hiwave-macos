@@ -2974,6 +2974,8 @@ impl CustomProperties {
 
     /// Every property in effect, flattened.
     pub fn to_map(&self) -> std::collections::HashMap<String, String> {
+        #[cfg(test)]
+        TO_MAP_MERGES.with(|n| n.set(n.get() + 1));
         let mut chain = vec![self];
         while let Some(p) = chain.last().and_then(|l| l.parent.as_deref()) {
             chain.push(p);
@@ -2993,6 +2995,13 @@ impl CustomProperties {
         }
         map
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// `CustomProperties::to_map` calls on this thread (CUSTOM-PROPS-EQ: an
+    /// equality that merges whole chains is what the tests catch).
+    pub(crate) static TO_MAP_MERGES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 impl PartialEq for CustomProperties {
@@ -4049,6 +4058,8 @@ mod color_fn;
 pub use color_fn::is_unreadable_color_function;
 #[cfg(test)]
 mod color_syntax_tests;
+#[cfg(test)]
+mod custom_properties_eq_tests;
 #[cfg(test)]
 mod unreadable_color_tests;
 #[cfg(test)]
