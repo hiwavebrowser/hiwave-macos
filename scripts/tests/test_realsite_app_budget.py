@@ -104,6 +104,10 @@ class Arm(unittest.TestCase):
         self.assertNotIn("--script-budget-ms", captures[0], "the primary capture keeps the engine's 5 s")
         self.assertEqual(captures[1][captures[1].index("--script-budget-ms") + 1], "15000")
         self.assertIn("app-budget", captures[1][captures[1].index("--dump-frame") + 1], "its own files")
+        # The app stops a script still running at its budget (interrupt_scripts_at_budget(true)); the
+        # arm must too, or it is more generous than what a user sees. The primary capture doesn't.
+        self.assertIn("--interrupt-scripts", captures[1])
+        self.assertNotIn("--interrupt-scripts", captures[0])
         arm = rec["app_budget"]
         self.assertEqual(arm["budget_ms"], 15000)
         for check in ("loads", "readable", "looks_right"):
@@ -131,6 +135,13 @@ class Arm(unittest.TestCase):
     def test_the_flag_is_checked_against_the_binary_when_the_arm_is_on(self):
         self.assertIn("--script-budget-ms", realsite_board.capture_flags(False, app_budget=True))
         self.assertNotIn("--script-budget-ms", realsite_board.capture_flags(False))
+        self.assertIn("--interrupt-scripts", realsite_board.capture_flags(False, app_budget=True))
+        self.assertNotIn("--interrupt-scripts", realsite_board.capture_flags(False))
+
+    def test_the_app_stops_a_running_script_at_its_budget(self):
+        # Why the arm passes --interrupt-scripts: the app's content engine is built with it. If the app
+        # stops doing so, the arm must follow.
+        self.assertIn(".interrupt_scripts_at_budget(true)", APP_SOURCE.read_text())
 
 
 
