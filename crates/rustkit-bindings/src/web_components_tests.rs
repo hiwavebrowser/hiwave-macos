@@ -381,6 +381,20 @@ fn a_define_costs_a_constant_number_of_host_calls_whatever_the_document_holds() 
         rustkit_js::set_host_call_timing(false);
         calls
     }
-    let (small, large) = (calls_for_one_define(20), calls_for_one_define(400));
+    let (small, large, larger) = (calls_for_one_define(20), calls_for_one_define(400), calls_for_one_define(2000));
     assert!(large <= 60, "a define in a 400-element document made {large} host calls ({small} in a 20-element one)");
+    // Constant: five times the document costs no more than a few calls (the walk was three per element).
+    assert!(larger <= large + 8, "a define in a 2000-element document made {larger} host calls, {large} in a 400-element one");
+}
+
+/// The walk is iterative: a shadow tree nested thousands deep, with the candidate at the bottom, upgrades
+/// it (a recursive walk, in script or in Rust, would run out of stack before it got there).
+#[test]
+fn a_define_upgrades_an_element_at_the_bottom_of_a_very_deep_shadow_tree() {
+    let b = bound("<html><body><div id=host></div></body></html>");
+    b.evaluate(
+        "var root = document.getElementById('host').attachShadow({ mode: 'open' });          var p = root;          for (var i = 0; i < 3000; i++) { var d = document.createElement('div'); p.appendChild(d); p = d; }          var deep = document.createElement('x-deep'); p.appendChild(deep);          customElements.define('x-deep', class extends HTMLElement {});",
+    )
+    .unwrap();
+    assert_eq!(ev(&b, "String(deep instanceof customElements.get('x-deep'))"), "true");
 }
