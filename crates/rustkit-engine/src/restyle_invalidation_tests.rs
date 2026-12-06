@@ -437,7 +437,11 @@ fn an_insert_under_a_parent_the_rule_cannot_match_leaves_its_siblings_alone() {
 
 #[test]
 fn an_insert_under_a_parent_the_rule_can_match_still_restyles_its_siblings() {
-    let (set, ids) = check(SPACE_X, "document.getElementById('sx').appendChild(document.createElement('i'));");
+    // An insert at the front: the `~` rule reads what comes before each sibling, so all three change.
+    let (set, ids) = check(
+        SPACE_X,
+        "var s = document.getElementById('sx'); s.insertBefore(document.createElement('i'), s.firstChild);",
+    );
     for id in ["i1", "i2", "i3"] {
         assert_eq!(set.bits(ids[id]) & STYLE, STYLE, "{id}: {set:?}");
     }
@@ -460,6 +464,85 @@ fn a_bare_positional_target_without_a_parent_still_restyles_every_sibling() {
     let (set, ids) = check(page, "var w = document.getElementById('w'); w.insertBefore(document.createElement('s'), w.firstChild);");
     assert_eq!(set.bits(ids["i1"]) & STYLE, STYLE, "{set:?}");
     assert_eq!(set.bits(ids["u1"]) & STYLE, STYLE, "{set:?}");
+}
+
+/// POSITIONAL-DIRECTION: an insert reaches only the siblings its direction can change. A rule that counts
+/// from the start (`:first-child`, `:nth-child`, `+`, `~`) is read again only by the siblings after the new
+/// node; one that counts from the end (`:last-child`, `:nth-last-child`) only by the siblings before it. An
+/// append has none after it: yahoo appends ad iframes after `<body>` under `<html>`, and a bare
+/// `:first-child` rule used to restyle `<body>` each time.
+/// Runs in: `cargo test -p rustkit-engine --lib --features headless restyle_invalidation_tests`.
+const DIRECTION: &str = "<!DOCTYPE html><html><head><style>:first-child{color:red} .e:last-child{color:blue}    .m:nth-last-child(2){color:green} .f:first-child + .g{color:teal}    </style></head><body id=bd><div id=w><i id=i1>1</i><i id=i2 class=e>2</i><i id=i3 class=m>3</i><i id=i4 class=e>4</i></div></body></html>";
+
+/// A start-counting rule alone: an append touches no existing sibling.
+const FROM_START_ONLY: &str = "<!DOCTYPE html><html><head><style>:first-child{color:red} .a ~ .b{color:blue}    </style></head><body id=bd><div id=w><i id=i1 class=a>1</i><i id=i2 class=b>2</i></div></body></html>";
+
+#[test]
+fn an_append_leaves_the_siblings_a_start_counting_rule_reads_alone() {
+    let (set, ids) = check(
+        FROM_START_ONLY,
+        "document.documentElement.appendChild(document.createElement('iframe'));",
+    );
+    assert_eq!(set.full, None, "{set:?}");
+    assert_eq!(set.bits(ids["bd"]) & (STYLE | SUBTREE_STYLE), 0, "<body> is before the new node: {set:?}");
+    let (set, ids) = check(FROM_START_ONLY, "document.getElementById('w').appendChild(document.createElement('i'));");
+    for id in ["i1", "i2"] {
+        assert_eq!(set.bits(ids[id]) & (STYLE | SUBTREE_STYLE), 0, "{id} precedes the append: {set:?}");
+    }
+}
+
+#[test]
+fn an_append_still_restyles_the_siblings_an_end_counting_rule_reads() {
+    let (set, ids) = check(DIRECTION, "document.getElementById('w').appendChild(document.createElement('i'));");
+    // `.e:last-child` was on #i4; `.m:nth-last-child(2)` now counts one more from #i3.
+    for id in ["i4", "i3"] {
+        assert_eq!(set.bits(ids[id]) & STYLE, STYLE, "{id}: {set:?}");
+    }
+}
+
+#[test]
+fn an_insert_in_the_middle_restyles_both_directions() {
+    let (set, ids) = check(
+        DIRECTION,
+        "var w = document.getElementById('w'); w.insertBefore(document.createElement('i'), document.getElementById('i3'));",
+    );
+    // After the new node: the start-counting rules. Before it: the end-counting ones, for what matches them.
+    for id in ["i3", "i4"] {
+        assert_eq!(set.bits(ids[id]) & STYLE, STYLE, "{id} follows the new node: {set:?}");
+    }
+    assert_eq!(set.bits(ids["i2"]) & STYLE, STYLE, "#i2 is before it and `.e:last-child` is end-counting: {set:?}");
+    let (set, ids) = check(
+        DIRECTION,
+        "var w = document.getElementById('w'); w.insertBefore(document.createElement('i'), w.firstChild);",
+    );
+    for id in ["i1", "i2", "i3", "i4"] {
+        assert_eq!(set.bits(ids[id]) & STYLE, STYLE, "{id} follows a prepend: {set:?}");
+    }
+}
+
+/// A removal, a move and a replaced child list carry no old place in the log: every sibling stays.
+#[test]
+fn a_remove_or_a_move_still_restyles_every_sibling_that_can_match() {
+    let (set, ids) = check(DIRECTION, "var x = document.getElementById('i4'); x.parentNode.removeChild(x);");
+    for id in ["i1", "i2", "i3"] {
+        assert_eq!(set.bits(ids[id]) & STYLE, STYLE, "{id}: {set:?}");
+    }
+    let (set, ids) = check(
+        DIRECTION,
+        "var w = document.getElementById('w'); w.insertBefore(document.getElementById('i4'), w.firstChild);",
+    );
+    for id in ["i1", "i2", "i3", "i4"] {
+        assert_eq!(set.bits(ids[id]) & STYLE, STYLE, "{id}: {set:?}");
+    }
+}
+
+/// A text node counts for no structural pseudo-class: appending one moves no element.
+#[test]
+fn a_text_append_moves_no_element() {
+    let (set, ids) = check(DIRECTION, "document.getElementById('w').appendChild(document.createTextNode('t'));");
+    for id in ["i1", "i2", "i3", "i4"] {
+        assert_eq!(set.bits(ids[id]) & (STYLE | SUBTREE_STYLE), 0, "{id}: {set:?}");
+    }
 }
 
 #[test]
