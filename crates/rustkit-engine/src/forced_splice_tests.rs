@@ -9,7 +9,7 @@
 
 use super::*;
 
-/// 150 cards of 13 elements each (about 2,000 elements), and 12 headlines of a definite width,
+/// 150 cards of 13 elements each (about 2,000 elements), and 4 headlines of a definite width,
 /// each holding a long title that the loop below shortens word by word until it fits two lines.
 fn page() -> String {
     let mut html = String::from(
@@ -20,7 +20,7 @@ fn page() -> String {
          .hl { width: 180px; margin: 0 0 6px }\
          </style></head><body><div id=heads>",
     );
-    for i in 0..12 {
+    for i in 0..4 {
         html.push_str(&format!(
             "<h3 class=hl>Headline {i} with a long title that runs on and on past the two lines this box allows for it</h3>"
         ));
@@ -72,6 +72,8 @@ fn a_clamp_loop_read_builds_the_headline_not_the_page() {
     let (_, elements, spliced_reads) = run(forced_splice::Mode::On);
     assert_eq!(reads, spliced_reads, "the same loop");
     assert!(reads > 30, "the loop reads many times ({reads})");
+    // Kept short (4 headlines): the GPU test guard allows a test 120 s, and a debug build of the
+    // full-build arm takes about 0.4 s a read.
     let per_read_full = full_elements / reads;
     assert!(per_read_full > 1500, "a full build is the whole page ({per_read_full} per read)");
     // The first read of the task has no kept tree and builds in full; each later one builds the
