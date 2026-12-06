@@ -8383,41 +8383,32 @@ const WRAPPERS_JS: &str = r#"
         var SE = HOOKS.shadowEvent, nodes = [];
         var rt0 = hasOwn(event, 'relatedTarget') ? event.relatedTarget : null;
         if (rt0 !== null && rt0 !== g && rt0 !== doc && !(typeof rt0 === 'object' && rt0[SLOT])) rt0 = null;
-        var info = { tgt: [], rt: [], adj: [], rootClosed: [], slotClosed: [], rt0: rt0 };
+        var info = { tgt: [], rt: [], adj: [], rootClosed: [], slotClosed: [], shadowed: [], rt0: rt0 };
+        // The parent chain, in one host call; the Window after the document (not for `load`).
+        var chain = t === g || t === doc ? null : SE.path(t, !!event.composed);
+        if (!chain) return null;
+        var n = chain.nodes.length;
+        if (chain.nodes[n - 1] === doc && evType(event) !== 'load') {
+            chain.nodes.push(g); chain.flags.push(0); chain.ids.push(-1); chain.roots.push(-1);
+        }
+        var total = chain.nodes.length;
         var related = rt0 ? HOOKS.retarget(rt0, t) : null;
         if (t === related && t !== rt0) return { nodes: nodes, info: info };
-        function add(inv, adj, rel, slotClosed, cur) {
-            nodes.push(inv); info.tgt.push(cur); info.adj.push(adj); info.rt.push(rel);
-            info.rootClosed.push(SE.closedRoot(inv)); info.slotClosed.push(slotClosed);
+        function add(k, adj, rel, cur) {
+            nodes.push(chain.nodes[k]); info.tgt.push(cur); info.adj.push(adj); info.rt.push(rel);
+            info.shadowed.push((chain.flags[k] & 16) !== 0); info.rootClosed.push((chain.flags[k] & 2) !== 0); info.slotClosed.push((chain.flags[k] & 4) !== 0);
         }
-        var root0 = SE.rootOf(t), viaSlot = false, viaHost = false;
-        function parentOf(n) {
-            viaSlot = viaHost = false;
-            if (n === g) return null;
-            if (n === doc) return evType(event) === 'load' ? null : g;
-            if (!n[SLOT]) return null;
-            var s = SE.assigned(n);
-            if (s) { viaSlot = true; return s; }
-            var p = n.parentNode;
-            if (p) return p;
-            if (n.nodeType !== 11 || !HOOKS.hostOf) return null;
-            if (!event.composed && n === root0) return null;
-            var h = HOOKS.hostOf(n);
-            viaHost = h !== null;
-            return h;
-        }
-        add(t, t, related, false, t);
-        var cur = t, troot = root0, inside = true, parent = parentOf(t);
-        while (parent) {
-            var sc = viaSlot && SE.rootClosed(parent);
+        add(0, t, related, t);
+        var cur = t, troot = chain.roots[0], inside = true;
+        // Out of the target's own tree: the next node is the host of the tree's root.
+        if (total > 1 && (chain.flags[1] & 8) && chain.ids[0] === troot) inside = false;
+        for (var k = 1; k < total; k++) {
+            var parent = chain.nodes[k];
             var rel = rt0 ? HOOKS.retarget(rt0, parent) : null;
-            if (parent === g || inside) add(parent, null, rel, sc, cur);
+            if (parent === g || inside) add(k, null, rel, cur);
             else if (parent === rel) break;
-            else { cur = parent; troot = SE.rootOf(parent); inside = true; add(parent, parent, rel, sc, cur); }
-            var prev = parent;
-            parent = parentOf(prev);
-            // Out of the target's own tree, by the host of its root.
-            if (viaHost && prev === troot) inside = false;
+            else { cur = parent; troot = chain.roots[k]; inside = true; add(k, parent, rel, cur); }
+            if (k + 1 < total && (chain.flags[k + 1] & 8) && chain.ids[k] === troot) inside = false;
         }
         return { nodes: nodes, info: info };
     }
@@ -8490,9 +8481,9 @@ const WRAPPERS_JS: &str = r#"
         var t = thisTarget(this), path = [], i, pinfo = null;
         if (HOOKS.shadowEvent) {
             var built = shadowPath(t, event);
-            path = built.nodes; pinfo = built.info;
-            mapSet(PINFO, event, pinfo);
-        } else {
+            if (built) { path = built.nodes; pinfo = built.info; mapSet(PINFO, event, pinfo); }
+        }
+        if (!pinfo) {
             for (var n = t; n; n = eventParent(n, event)) path.push(n);
         }
         mapSet(EV_TARGET, event, t);
@@ -8522,7 +8513,7 @@ const WRAPPERS_JS: &str = r#"
                 for (var j = pinfo.adj.length - 1; j >= 0 && last < 0; j--) if (pinfo.adj[j]) last = j;
                 var SEnd = HOOKS.shadowEvent;
                 if (last < 0) mapSet(EV_TARGET, event, null);
-                else if (SEnd && (SEnd.inShadow(pinfo.adj[last]) || (pinfo.rt[last] && SEnd.inShadow(pinfo.rt[last])))) {
+                else if (pinfo.shadowed[last] || (pinfo.rt[last] && SEnd && SEnd.inShadow(pinfo.rt[last]))) {
                     mapSet(EV_TARGET, event, null);
                     if (pinfo.rt0) setRelated(event, null);
                 } else mapSet(EV_TARGET, event, pinfo.adj[last]);
