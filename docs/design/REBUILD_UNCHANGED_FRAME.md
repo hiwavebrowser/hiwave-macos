@@ -10,14 +10,15 @@ The row, as asked: yahoo spends ~10 s per 60 s on ~100 timer-driven relayouts of
 relay out only the dirty subtree. Questions: what does incremental layout already have, why is it off, and
 which of yahoo's relayouts have a dirty set small enough for a subtree path?
 
-Short answer: on yahoo the box tree almost never changes, layout is 7% of relayout time, and the incremental
+Short answer: on yahoo the box tree almost never changes (28 of 30 relayouts in a verify run), layout is 7% of relayout time, and the incremental
 path that exists is 2.6x slower than the full one there. The first fix is one `PartialEq` (`CustomProperties`).
 After that, the target is relayouts with nothing dirty, then the build. Subtree layout comes last.
 
 ## Inputs
 
 - Recording: `yahoo_off.har`, a HiWave-side capture of www.yahoo.com, shield off, 2026-12-06 (sha256 `affca467…`,
-  kept on legion5 only, per the HAR rule). Replayed offline with `replay_shim2 --time-scale 0`, 60 s live,
+  kept on legion5 only, per the HAR rule). Replayed offline with a scratch replay server on legion5
+  (`replay_shim2`, not in the tree; `tools/replay/server.py` is the in-tree one), `--time-scale 0`, 60 s live,
   1280x800, `RUST_LOG=warn,rustkit_engine=info`.
 - Binary: parity-capture at develop `dea790448` (parity profile).
 - Runs: 6 with the flag off (3 from #1701's base arm, 3 from the off/on pair below), 3 with
@@ -54,7 +55,8 @@ Causes per run: `timer` 84 (each with `script_mutation`s: mostly `attribute`, so
 `script_restyle` (the LPF short path) per run: `refused:empty` 32, `refused:not_paint` 21, `refused:full` 20
 (`full_reason=root_or_body`), `refused:cause` 9, `hit` 10, `miss:script` 4.
 
-By group, per run (n, took ms; build / layout / render+svg):
+By group, per run (n, took ms; build / layout / render+svg). Counts here and in 3a are per-run means over 3
+runs, rounded, so rows can sum one off the total:
 
 | would_path, script_restyle | n | took | build | layout | render+svg |
 |---|---|---|---|---|---|
@@ -65,9 +67,10 @@ By group, per run (n, took ms; build / layout / render+svg):
 | the rest | 14 | 1,636 | 518 | 109 | 937 |
 
 **The box tree doesn't change.** With `RUSTKIT_INCREMENTAL_LAYOUT=verify` (1 run, 30 relayouts; verify runs
-both passes, so fewer relayouts fit in 60 s), the fresh unlaid tree diffed equal to the retained one in **29
-of 30** (`inc_layout=unchanged`, ~830 boxes compared). The others were 1 `abspos_on_path` and the first layout
-(`no_retained`). There were 0 `skip hint, but the build changed` warnings. Yahoo's timer ticks write
+both passes, so fewer relayouts fit in 60 s), the fresh unlaid tree diffed equal to the retained one in **28
+of 30** (`inc_layout=unchanged`, ~830 boxes compared: 28 of the 29 after the first layout). The other two were 1
+`abspos_on_path` and the first layout (`no_retained`). (An earlier draft said 29 of 30; the outcome counts are
+14 + 7 + 3 + 2 + 1 + 1 `unchanged`.) There were 0 `skip hint, but the build changed` warnings. Yahoo's timer ticks write
 attributes and swap children whose boxes come out the same; most of them are read by no selector at all.
 
 ## 3. What exists, and why it is off
@@ -130,15 +133,16 @@ The same develop binary on `yahoo_on.har` (shield on, sha256 `f470ceac…`), 3 r
 - `dirty_nodes=0`: 31 (shield off: 61). Most of them go `refused:full`, not `refused:empty`.
 
 The shield-off `refused:empty` relayouts come mostly from scripts the shield blocks, as #1669's did (the empty-dirty
-skip is #1669's mechanism, and #1669 cost yahoo's Scout box). A skip of the build on empty-dirty relayouts saves
-~0.3 s per 60 s shield on. Any change in this area keeps the Scout gate: a stable rail check on today's recordings
+skip is #1669's mechanism, and #1669 cost yahoo's Scout box). Shield on, the `refused:empty` relayouts (6 in 3 runs)
+take 0.31 s per 60 s in all stages, of which build 0.11 s, layout 0.03 s, render + svg 0.15 s: that bounds what
+skipping them saves shield on. Any change in this area keeps the Scout gate: a stable rail check on today's recordings
 (live4's rail hash doesn't apply to them).
 
 ## 3b. Render runs for every relayout, changed or not
 
 Read from the code (`Engine::render`, develop `dea790448`), not measured: a frame is "moved", and is committed
 and presented, when its `frame_generation`, navigation or scroll offset changed. Every relayout bumps
-`frame_generation` (7 sites). Nothing compares the new display list with the last one, so a relayout whose
+`frame_generation` (7 sites in `lib.rs`, 9 in the crate). Nothing compares the new display list with the last one, so a relayout whose
 display list is identical still uploads, executes and presents. `DisplayList` (`rustkit-layout`) derives only
 `Debug` and `Clone`: a compare needs an equality or hash over its paint commands (floats, image handles).
 
@@ -152,9 +156,10 @@ skip.
    and count identical consecutive lists on both recordings. That's the size of the render half.
 1. **CUSTOM-PROPS-EQ (small, first).** An equality that doesn't allocate:
    - `Arc::ptr_eq` on the layers;
-   - otherwise compare layer by layer (`own == own`, then the parents), which is exact when both chains have
-     the same shape;
-   - fall back to the merged view only when the shapes differ.
+   - otherwise compare layer by layer: equal `own` layers are equal exactly when their parents are (a layer is
+     a function of its parent's merged view and its own entries), so the walk goes on to the parents;
+   - at the first layer whose `own` entries differ, or where one chain ends first, fall back to the merged
+     view (a different layering can hold the same values). Equal layers are sufficient, not necessary.
 
    Also worth checking: whether the build can keep the `:root` layer's `Arc` across builds when the sheets are
    unchanged (sheet-keyed), so most chains share their big bottom layer and compare by pointer.
@@ -178,7 +183,7 @@ skip.
    mostly `child_list` mutations under `<body>`. Find which elements they are (shapes only), and whether a
    body-child insert can take the subtree path.
 4. **The build for `not_paint` relayouts** (21 per minute, ~0.6 s build): BOXES-DIFF splice coverage.
-5. **Subtree layout** (INC5 stages 4-6): last. On yahoo the tree is unchanged in 29 of 30 relayouts, and
+5. **Subtree layout** (INC5 stages 4-6): last. On yahoo the tree is unchanged in 28 of 30 relayouts, and
    `unchanged` already skips layout once item 1 makes the diff cheap.
 
 What items 2-5 are worth on a Mac depends on its render share. ZeuzGb's stage split on aftermath (GPU) would
