@@ -410,6 +410,58 @@ fn an_unplaceable_positional_rule_still_restyles_every_sibling() {
     assert_eq!(set.bits(ids["u1"]) & STYLE, STYLE, "{set:?}");
 }
 
+/// POSITIONAL-PARENT: a positional rule whose left side is a child combinator (`.sx > a ~ a`, Tailwind's
+/// `space-x-N`/`divide-y`) reads position only among the children of a parent that carries `.sx`. Its
+/// target (`:not([hidden])` once pseudo-classes are dropped) names nothing, so it matched every sibling
+/// of every insert, `<body>` of an append under `<html>` included (yahoo: 87 such rules).
+/// Runs in: `cargo test -p rustkit-engine --lib --features headless restyle_invalidation_tests`.
+const SPACE_X: &str = "<!DOCTYPE html><html><head><style>    .sx > :not([hidden]) ~ :not([hidden]){margin-left:8px} .dv > :not([hidden]) + :not([hidden]){border-top:1px solid red}    </style></head><body id=bd><div id=out>o</div><div class=sx id=sx><i id=i1>1</i><i id=i2>2</i><i id=i3>3</i></div>    <div class=dv id=dv><i id=j1>1</i><i id=j2>2</i></div></body></html>";
+
+#[test]
+fn an_insert_under_a_parent_the_rule_cannot_match_leaves_its_siblings_alone() {
+    // Appended under <html>: <body> and <head> are its siblings, and html is no `.sx`.
+    let (set, ids) = check(
+        SPACE_X,
+        "document.documentElement.appendChild(document.createElement('iframe'));",
+    );
+    assert_eq!(set.full, None, "{set:?}");
+    for id in ["bd", "out", "sx", "dv", "i1", "i2", "i3"] {
+        assert_eq!(set.bits(ids[id]) & (STYLE | SUBTREE_STYLE), 0, "{id}: {set:?}");
+    }
+    // Appended under <body>: its children are not `.sx`/`.dv` children either.
+    let (set, ids) = check(SPACE_X, "document.body.appendChild(document.createElement('iframe'));");
+    for id in ["out", "sx", "dv"] {
+        assert_eq!(set.bits(ids[id]) & (STYLE | SUBTREE_STYLE), 0, "{id}: {set:?}");
+    }
+}
+
+#[test]
+fn an_insert_under_a_parent_the_rule_can_match_still_restyles_its_siblings() {
+    let (set, ids) = check(SPACE_X, "document.getElementById('sx').appendChild(document.createElement('i'));");
+    for id in ["i1", "i2", "i3"] {
+        assert_eq!(set.bits(ids[id]) & STYLE, STYLE, "{id}: {set:?}");
+    }
+    assert_eq!(set.bits(ids["dv"]) & (STYLE | SUBTREE_STYLE), 0, "the other parent's rule is not this one: {set:?}");
+    let (set, ids) = check(SPACE_X, "var d = document.getElementById('dv'); d.insertBefore(document.createElement('i'), d.firstChild);");
+    for id in ["j1", "j2"] {
+        assert_eq!(set.bits(ids[id]) & STYLE, STYLE, "{id}: {set:?}");
+    }
+    let (set, ids) = check(SPACE_X, "var x = document.getElementById('i2'); x.parentNode.removeChild(x);");
+    for id in ["i1", "i3"] {
+        assert_eq!(set.bits(ids[id]) & STYLE, STYLE, "{id}: {set:?}");
+    }
+}
+
+/// A rule with no child-combinator parent keeps reading every sibling, however bare its target: `:first-child`
+/// alone names no class, and an insert in front of the first child changes who it matches.
+#[test]
+fn a_bare_positional_target_without_a_parent_still_restyles_every_sibling() {
+    let page = "<!DOCTYPE html><html><head><style>:first-child{color:red} .a ~ :not(.z){color:blue}</style></head>        <body><div id=w><i id=i1>i</i><u id=u1>u</u></div></body></html>";
+    let (set, ids) = check(page, "var w = document.getElementById('w'); w.insertBefore(document.createElement('s'), w.firstChild);");
+    assert_eq!(set.bits(ids["i1"]) & STYLE, STYLE, "{set:?}");
+    assert_eq!(set.bits(ids["u1"]) & STYLE, STYLE, "{set:?}");
+}
+
 #[test]
 fn text_edits_and_empty() {
     let script = "document.getElementById('p1').firstChild.data = 'Changed text';";
