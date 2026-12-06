@@ -5318,6 +5318,7 @@ dependencies = [
  "boa_gc",
  "num_cpus",
  "rustkit-canvas",
+ "rustkit-codecs",
  "rustkit-common",
  "rustkit-core",
  "rustkit-css",

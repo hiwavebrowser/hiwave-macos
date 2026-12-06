@@ -543,6 +543,8 @@ mod computed_display_tests;
 #[cfg(test)]
 mod empty_block_box_tests;
 #[cfg(test)]
+mod clamp_height_tests;
+#[cfg(test)]
 mod inline_size_ignored_tests;
 #[cfg(test)]
 mod aspect_ratio_width_tests;
@@ -871,6 +873,8 @@ mod aspect_ratio_tests;
 mod relative_offset_tests;
 #[cfg(test)]
 mod checked_sibling_tests;
+#[cfg(all(test, feature = "headless"))]
+mod svg_attr_var_tests;
 #[cfg(test)]
 mod svg_background_clip_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1201,6 +1205,8 @@ mod table_engine_tests;
 mod ws_beside_block_replaced_tests;
 #[cfg(all(test, feature = "headless"))]
 mod shadow_tree_tests;
+#[cfg(all(test, feature = "headless"))]
+mod skip_identical_render_tests;
 #[cfg(all(test, feature = "headless"))]
 mod box_sizing_inherit_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1724,6 +1730,48 @@ struct PresentedFrame {
 /// costs a second of staleness and not a stuck window.
 const PRESENTED_FRAME_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(1);
 
+/// SKIP-IDENTICAL-RENDER: whether `next`, a new commit, is the frame already on screen. `shown` is what
+/// was presented and `previous` the commit it was drawn from. True only when everything the frame is
+/// drawn from is known and equal: the document, scroll, viewport, background, popup state and the
+/// display list's commands, with no image the presented frame missed that has `arrived` since, and no
+/// video or GPU canvas named in the list (their content changes under a key the list names unchanged).
+/// Fonts: a web face that loads changes the shaped runs, so the list. Anything else (a resize, an input
+/// this does not know) is the presented frame's own bookkeeping: [`Engine::frame_is_current`] and the
+/// one-second refresh draw it.
+fn same_frame(
+    previous: &presenter::FrameCommit,
+    shown: &PresentedFrame,
+    next: &presenter::FrameCommit,
+    arrived: impl Fn(&Url) -> bool,
+) -> bool {
+    let (Some(old), Some(new)) = (previous.list.as_deref(), next.list.as_deref()) else {
+        return false;
+    };
+    shown.generation == previous.generation
+        && shown.scroll_offset == previous.scroll_offset
+        && previous.nav_generation == next.nav_generation
+        && previous.scroll_offset == next.scroll_offset
+        && previous.max_scroll_offset == next.max_scroll_offset
+        && previous.laid_out_for == next.laid_out_for
+        && previous.canvas == next.canvas
+        && previous.modal_popup == next.modal_popup
+        && previous.web_fonts.same_as(&next.web_fonts)
+        && !shown.missing_images.iter().any(|url| arrived(url))
+        && !new.commands.iter().any(names_live_content)
+        && (std::ptr::eq(old, new) || old.commands == new.commands)
+}
+
+/// A list command whose pixels live outside the list, under a key it names unchanged while they move.
+fn names_live_content(cmd: &rustkit_layout::DisplayCommand) -> bool {
+    use rustkit_layout::DisplayCommand as C;
+    match cmd {
+        C::Image { url, .. } | C::BackgroundImage { url, .. } | C::MaskedColor { url, .. } => {
+            media::is_video_key(url) || canvas_paint::is_gpu_key(url)
+        }
+        _ => false,
+    }
+}
+
 /// The most inputs a view holds for its next commit (LAT1c); more are
 /// counted `no_frame`. A page that commits nothing through 256 inputs is
 /// already the story.
@@ -1945,6 +1993,8 @@ struct ViewState {
     /// plan's per-view frame count; the tests read it to see how many draws
     /// one input cost).
     frames_presented: u64,
+    /// SKIP-IDENTICAL-RENDER: commits that were the frame on screen, so not drawn again.
+    frames_unchanged: u64,
     /// CH3.A7: the app owns this view (its chrome, a panel). Only a
     /// document the app loads into such a view (`load_html`) gets the app
     /// bridge (`window.ipc`, `window.hiwaveChrome`); web content never does.
@@ -4168,15 +4218,97 @@ pub(crate) struct SvgPaintStyle {
     inherit: Vec<String>,
     transitions: Vec<(String, String)>,
     animated: String,
+    /// SVG-ATTR-VAR: the element's presentation attributes that hold
+    /// `var()`, as (name, value after substitution); `None` when the value
+    /// is invalid at computed-value time, which is `unset`: the attribute
+    /// is left out, so an inherited property takes the parent's value and
+    /// another its initial one. Written in place of the attribute.
+    attrs: Vec<(String, Option<String>)>,
 }
 
 impl SvgPaintStyle {
     /// Whether this changes the element's markup: a style that only names
     /// transitions serializes as no entry, so its cache key stays.
     fn paints(&self) -> bool {
-        !self.normal.is_empty() || !self.important.is_empty() || !self.inherit.is_empty() || !self.animated.is_empty()
+        !self.normal.is_empty()
+            || !self.important.is_empty()
+            || !self.inherit.is_empty()
+            || !self.animated.is_empty()
+            || !self.attrs.is_empty()
+    }
+
+    /// SVG-ATTR-VAR: presentation attribute `name` as the element has it
+    /// after `var()` substitution: `Some(None)` when it is left out,
+    /// `None` when this style does not rewrite it.
+    pub(crate) fn attr(&self, name: &str) -> Option<Option<&str>> {
+        self.attrs
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v.as_deref())
     }
 }
+
+/// SVG-ATTR-VAR: whether `value`, presentation attribute `name` after
+/// `var()` substitution, reads as that property's value. A substituted
+/// value that does not (`fill` from `--x: 12px`) is invalid at
+/// computed-value time: `unset`, so the attribute is left out (Chrome 148:
+/// the parent's fill), where rustkit-svg would paint an unreadable `fill`
+/// black. Checked for the paints and colours; other values pass.
+fn svg_attr_value_reads(name: &str, value: &str) -> bool {
+    if value.is_empty() {
+        return false;
+    }
+    match name {
+        "fill" | "stroke" => svg_computed::parse_paint(value, svg_computed::BLACK).is_some(),
+        "stop-color" | "flood-color" | "lighting-color" | "color" => {
+            value.eq_ignore_ascii_case("currentcolor") || parse_color(value).is_some()
+        }
+        _ => true,
+    }
+}
+
+/// SVG-ATTR-VAR: the presentation attributes (SVG 2 §6.6) whose `var()`
+/// the svg paint pass substitutes: the CSS properties rustkit-svg reads
+/// from attributes. `transform` (its attribute grammar is SVG's own) and
+/// the geometry properties are left out.
+const SVG_PRESENTATION_ATTRIBUTES: &[&str] = &[
+    "clip-path",
+    "clip-rule",
+    "color",
+    "display",
+    "fill",
+    "fill-opacity",
+    "fill-rule",
+    "filter",
+    "flood-color",
+    "flood-opacity",
+    "font-family",
+    "font-size",
+    "font-style",
+    "font-weight",
+    "letter-spacing",
+    "lighting-color",
+    "marker-end",
+    "marker-mid",
+    "marker-start",
+    "mask",
+    "opacity",
+    "paint-order",
+    "stop-color",
+    "stop-opacity",
+    "stroke",
+    "stroke-dasharray",
+    "stroke-dashoffset",
+    "stroke-linecap",
+    "stroke-linejoin",
+    "stroke-miterlimit",
+    "stroke-opacity",
+    "stroke-width",
+    "text-anchor",
+    "text-decoration",
+    "visibility",
+    "word-spacing",
+];
 
 /// The `transition*` properties the svg paint side cascade collects (A2.2).
 const SVG_TRANSITION_PROPERTIES: &[&str] = &[
@@ -4571,6 +4703,7 @@ impl Engine {
             frame_generation: 0,
             presented: None,
             frames_presented: 0,
+            frames_unchanged: 0,
             navigation,
             nav_id: 0,
             nav_signal: Arc::new(tokio::sync::Notify::new()),
@@ -4703,6 +4836,7 @@ impl Engine {
             frame_generation: 0,
             presented: None,
             frames_presented: 0,
+            frames_unchanged: 0,
             navigation,
             nav_id: 0,
             nav_signal: Arc::new(tokio::sync::Notify::new()),
@@ -4852,6 +4986,7 @@ impl Engine {
             frame_generation: 0,
             presented: None,
             frames_presented: 0,
+            frames_unchanged: 0,
             navigation,
             nav_id: 0,
             nav_signal: Arc::new(tokio::sync::Notify::new()),
@@ -22612,6 +22747,12 @@ impl Engine {
                     let attributes = match paint.get(&node.id.raw()).filter(|p| p.paints()) {
                         Some(p) => {
                             let mut a = attributes.clone();
+                            for (name, value) in &p.attrs {
+                                match value {
+                                    Some(value) => a.insert(name.clone(), value.clone()),
+                                    None => a.remove(name),
+                                };
+                            }
                             for property in &p.inherit {
                                 a.remove(property);
                             }
@@ -22753,12 +22894,10 @@ impl layout_ctx::LayoutCtx {
         // key is checked against: with the sheets the same (the rest of
         // the key), they are the same rules.
         let state = Self::svg_element_state(document, lay);
-        let reads_state = self
-            .svg_prepass
-            .borrow()
-            .paint_rules
-            .as_ref()
-            .is_none_or(|rules| rules.reads_state);
+        let reads_state = {
+            let prepass = self.svg_prepass.borrow();
+            prepass.paint_rules.as_ref().is_none_or(|rules| rules.map_reads_state(prepass.var_attrs))
+        };
         let key = svg_prepass::PaintKey {
             gen: rustkit_dom::mutation_generation(),
             external: Rc::downgrade(external),
@@ -22774,13 +22913,11 @@ impl layout_ctx::LayoutCtx {
         let map = self.svg_paint_styles_of(document, lay, external, owners, javascript_enabled, viewport, &state);
         // The rules read now decide whether the state is in the key.
         let key = svg_prepass::PaintKey {
-            state: self
-                .svg_prepass
-                .borrow()
-                .paint_rules
-                .as_ref()
-                .is_none_or(|rules| rules.reads_state)
-                .then_some(state),
+            state: {
+                let prepass = self.svg_prepass.borrow();
+                prepass.paint_rules.as_ref().is_none_or(|rules| rules.map_reads_state(prepass.var_attrs))
+            }
+            .then_some(state),
             ..key
         };
         // An unchanged map stays the same `Rc`, which is what the markup
@@ -22919,8 +23056,10 @@ impl layout_ctx::LayoutCtx {
             })
             .collect();
         let root_vars = &rules.root_vars;
+        // The rules match against the view's element state (CH2.E19).
+        let _state = WalkCheckedScope::enter_for_svg_paint(state);
         if paint_rules.is_empty() {
-            return HashMap::new();
+            return self.with_svg_attr_vars(document, &rules, &state.checked, HashMap::new());
         }
 
         fn walk(node: &Rc<Node>, f: &mut impl FnMut(&Rc<Node>)) {
@@ -22929,8 +23068,6 @@ impl layout_ctx::LayoutCtx {
                 walk(&child, f);
             }
         }
-        // The rules match against the view's element state (CH2.E19).
-        let _state = WalkCheckedScope::enter_for_svg_paint(state);
         let checked = &state.checked;
         let compute = |n: &Rc<Node>| -> Option<SvgPaintStyle> {
             #[cfg(test)]
@@ -23030,7 +23167,157 @@ impl layout_ctx::LayoutCtx {
                 }
             });
         }
+        drop(prepass);
+        self.with_svg_attr_vars(document, &rules, checked, styles)
+    }
+
+    /// SVG-ATTR-VAR: `styles` with the `var()` of every svg element's
+    /// presentation attributes substituted (`SvgPaintStyle::attrs`), against
+    /// the element's own custom properties: the `--*` declarations of the
+    /// author rules (`SvgPaintRules::vars`) and `style` attributes on it and
+    /// its ancestors, HTML ones included, folded down from the root as the
+    /// cascade folds them (`Engine::element_custom_properties`). Chrome 148
+    /// computes github's hero `<rect fill="var(--brand-color-canvas-subtle)">`
+    /// from a rule on an HTML ancestor; RustKit handed rustkit-svg the raw
+    /// `var(...)`, which painted black.
+    ///
+    /// Not modelled: registered custom properties (`@property`), cascade
+    /// layers, `var()` in an svg element's `style` attribute or in an author
+    /// paint rule beyond the root's custom properties.
+    ///
+    /// Cost: one look at each svg element's attributes; the custom
+    /// properties are worked out only for an element holding `var(` in a
+    /// presentation attribute, and each ancestor's once per pass.
+    fn with_svg_attr_vars(
+        &self,
+        document: &Document,
+        rules: &SvgPaintRules,
+        checked: &HashMap<usize, bool>,
+        mut styles: HashMap<usize, SvgPaintStyle>,
+    ) -> HashMap<usize, SvgPaintStyle> {
+        let mut memo: HashMap<usize, Arc<CustomProperties>> = HashMap::new();
+        let mut seen: std::collections::HashSet<usize> = std::collections::HashSet::new();
+        let mut any = false;
+        for svg_el in document.get_elements_by_tag_name("svg") {
+            let mut stack = vec![svg_el];
+            while let Some(n) = stack.pop() {
+                stack.extend(n.children());
+                let NodeType::Element { attributes, .. } = &n.node_type else { continue };
+                if !seen.insert(n.id.raw()) {
+                    continue;
+                }
+                let mut attrs: Vec<(String, Option<String>)> = Vec::new();
+                for &name in SVG_PRESENTATION_ATTRIBUTES {
+                    let Some(value) = attributes.get(name) else { continue };
+                    if !value.to_ascii_lowercase().contains("var(") {
+                        continue;
+                    }
+                    let vars = self.svg_custom_properties(&n, rules, checked, &mut memo);
+                    let value = self
+                        .resolve_css_variables_or_invalid(value, &*vars)
+                        .map(|v| v.trim().replace('"', "'"))
+                        .filter(|v| svg_attr_value_reads(name, v));
+                    attrs.push((name.to_string(), value));
+                }
+                if !attrs.is_empty() {
+                    any = true;
+                    styles.entry(n.id.raw()).or_default().attrs = attrs;
+                }
+            }
+        }
+        self.svg_prepass.borrow_mut().var_attrs = any;
         styles
+    }
+
+    /// SVG-ATTR-VAR: the custom properties in effect on `node`, through
+    /// `memo` (by raw NodeId) for the ancestors already worked out. The
+    /// climb and the fold keep their own lists (no recursion on depth).
+    fn svg_custom_properties(
+        &self,
+        node: &Rc<Node>,
+        rules: &SvgPaintRules,
+        checked: &HashMap<usize, bool>,
+        memo: &mut HashMap<usize, Arc<CustomProperties>>,
+    ) -> Arc<CustomProperties> {
+        let mut chain: Vec<Rc<Node>> = Vec::new();
+        let mut at = Some(node.clone());
+        let mut base: Arc<CustomProperties> = Arc::default();
+        while let Some(n) = at {
+            if let Some(known) = memo.get(&n.id.raw()) {
+                base = known.clone();
+                break;
+            }
+            at = n.parent();
+            if n.is_element() {
+                chain.push(n);
+            }
+        }
+        let external = rules.external.upgrade();
+        for n in chain.into_iter().rev() {
+            let NodeType::Element { tag_name, attributes, .. } = &n.node_type else { continue };
+            let keyed = KeyedElement::of(tag_name, attributes);
+            // (important, specificity, order, rule)
+            let mut matched: Vec<(bool, (usize, usize, usize), usize, &rustkit_css::Rule)> = Vec::new();
+            for (order, source, index, keys, members) in &rules.vars {
+                if !Engine::keys_may_match_keyed(keys, &keyed) {
+                    continue;
+                }
+                let rule = match *source {
+                    SheetRef::Inline(i) => rules.inline.get(i).and_then(|s| s.rules.get(*index)),
+                    SheetRef::External(i) => external.as_ref().and_then(|e| e.get(i)).and_then(|s| s.rules.get(*index)),
+                };
+                let Some(rule) = rule else { continue };
+                let specificity = members
+                    .iter()
+                    .filter(|(member, _)| SelectorMatcher.node_matches(&n, member, checked) == Some(true))
+                    .map(|(_, specificity)| *specificity)
+                    .max();
+                if let Some(specificity) = specificity {
+                    for important in [false, true] {
+                        if rule.declarations.iter().any(|d| d.important == important && d.property.starts_with("--")) {
+                            matched.push((important, specificity, *order, rule));
+                        }
+                    }
+                }
+            }
+            matched.sort_by(|a, b| (a.0, a.1, a.2).cmp(&(b.0, b.1, b.2)));
+            let inline_decls: Vec<String> = attributes
+                .get("style")
+                .map(|s| rustkit_css::split_declaration_list(s))
+                .unwrap_or_default();
+            let mut declared: Vec<(&str, Option<&str>)> = Vec::new();
+            for important_pass in [false, true] {
+                for (important, _, _, rule) in &matched {
+                    if *important != important_pass {
+                        continue;
+                    }
+                    for decl in &rule.declarations {
+                        if decl.important != important_pass || !decl.property.starts_with("--") {
+                            continue;
+                        }
+                        match &decl.value {
+                            rustkit_css::PropertyValue::Specified(v) => declared.push((decl.property.as_str(), Some(v.as_str()))),
+                            rustkit_css::PropertyValue::Initial => declared.push((decl.property.as_str(), None)),
+                            rustkit_css::PropertyValue::Inherit => {}
+                        }
+                    }
+                }
+                for declaration in &inline_decls {
+                    let Some((property, value)) = declaration.split_once(':') else { continue };
+                    let property = property.trim();
+                    if !property.starts_with("--") {
+                        continue;
+                    }
+                    let (value, important) = split_important(value.trim());
+                    if important == important_pass {
+                        declared.push((property, Some(value)));
+                    }
+                }
+            }
+            base = Engine::element_custom_properties(&base, &declared);
+            memo.insert(n.id.raw(), base.clone());
+        }
+        base
     }
 }
 
@@ -23070,6 +23357,7 @@ impl layout_ctx::LayoutCtx {
         }
         let mut root_vars: HashMap<String, String> = HashMap::new();
         let mut paint = Vec::new();
+        let mut vars = Vec::new();
         // A `<link>` sheet whose media does not match this viewport (or
         // any, without one: conditional rules stay out, as in the cascade)
         // contributes nothing.
@@ -23094,6 +23382,9 @@ impl layout_ctx::LayoutCtx {
                 }) {
                     let keys = self.subject_keys(&rule.selector);
                     paint.push((order, source, index, keys, selector_members(&rule.selector)));
+                }
+                if rule.declarations.iter().any(|d| d.property.starts_with("--")) {
+                    vars.push((order, source, index, self.subject_keys(&rule.selector), selector_members(&rule.selector)));
                 }
                 if selects_the_root(&rule.selector) {
                     for decl in &rule.declarations {
@@ -23131,15 +23422,24 @@ impl layout_ctx::LayoutCtx {
             };
             STATE.iter().any(|t| selector.contains(t))
         });
+        let vars_read_state = vars.iter().any(|(_, source, index, ..)| {
+            let selector = match *source {
+                SheetRef::Inline(i) => &inline[i].rules[*index].selector,
+                SheetRef::External(i) => &external[i].rules[*index].selector,
+            };
+            STATE.iter().any(|t| selector.contains(t))
+        });
         let rules = Rc::new(SvgPaintRules {
             inline,
             external: Rc::downgrade(external),
             viewport: viewport_bits,
             order: sheet_order.to_vec(),
             paint,
+            vars,
             root_vars,
             local,
             reads_state,
+            vars_read_state,
         });
         let mut prepass = self.svg_prepass.borrow_mut();
         prepass.paint_rules = Some(rules.clone());
@@ -23194,11 +23494,25 @@ pub(crate) struct SvgPaintRules {
     order: Vec<(SheetRef, String)>,
     /// (cascade order, sheet, rule index, subject keys, selector members with their specificities)
     paint: Vec<(usize, SheetRef, usize, Rc<Vec<SubjectKey>>, Rc<Vec<SelectorMember>>)>,
+    /// SVG-ATTR-VAR: the rules that declare a custom property, as `paint`.
+    vars: Vec<(usize, SheetRef, usize, Rc<Vec<SubjectKey>>, Rc<Vec<SelectorMember>>)>,
     root_vars: HashMap<String, String>,
     /// No paint rule reads more than the element and its ancestors.
     pub(crate) local: bool,
     /// A paint rule reads element state (CH2.E19).
     pub(crate) reads_state: bool,
+    /// SVG-ATTR-VAR: a custom-property rule reads element state; the paint
+    /// map then follows it while some presentation attribute holds `var()`
+    /// (`SvgPrepass::var_attrs`).
+    pub(crate) vars_read_state: bool,
+}
+
+impl SvgPaintRules {
+    /// Whether the paint map read element state: a paint rule did, or a
+    /// custom-property rule did and some attribute's `var()` read it.
+    pub(crate) fn map_reads_state(&self, var_attrs: bool) -> bool {
+        self.reads_state || (var_attrs && self.vars_read_state)
+    }
 }
 
 impl Engine {
@@ -28506,6 +28820,36 @@ impl Engine {
                 || generation != commit.generation
                 || scroll != commit.scroll_offset
         });
+        // SKIP-IDENTICAL-RENDER: a new commit that is the frame on screen (a timer's relayout that
+        // changed nothing) is committed, and what was presented becomes this generation's, undrawn.
+        // The presented frame keeps its time, so the one-second refresh still draws it.
+        let identical = moved
+            && self.presenter.is_some()
+            && match (
+                self.presenter.as_ref().and_then(|presenter| presenter.latest(id)),
+                self.views.get(&id).and_then(|view| view.presented.as_ref()),
+            ) {
+                (Some(previous), Some(shown)) => {
+                    same_frame(previous, shown, &commit, |url| self.lctx.image_manager.is_cached(url))
+                }
+                _ => false,
+            };
+        if identical {
+            let mut commit = commit;
+            // The inputs this commit took moved no frame (LAT1c).
+            let n = (std::mem::take(&mut commit.inputs).len() as u32)
+                .saturating_add(std::mem::take(&mut commit.inputs_unpresented));
+            let generation = commit.generation;
+            self.presenter.as_mut().unwrap().commit(id, commit);
+            if let Some(view) = self.views.get_mut(&id) {
+                view.inputs_unpresented = view.inputs_unpresented.saturating_add(n);
+                if let Some(shown) = view.presented.as_mut() {
+                    shown.generation = generation;
+                }
+                view.frames_unchanged += 1;
+            }
+            return Ok(());
+        }
         if !moved {
             // A draw for any other reason presents the commit already held.
             // The inputs this commit took moved no frame (LAT1c).
