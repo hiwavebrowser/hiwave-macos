@@ -576,10 +576,19 @@ impl DomHost {
         // would then cost a whole style-only build before the layout. Sharing one walk needs a
         // cheaper `container-type` probe than formatted lines (an engine-side per-node flag).
         if scope.subtree {
+            // Shadow trees too: a container in a descendant host's shadow tree can sit above a
+            // slotted light child the read walks (#1699 HOLD 1). The read element's own shadow
+            // tree first, then every descendant's.
             let mut stack: Vec<Rc<Node>> = node.children();
+            if let Some(root) = node.shadow_root() {
+                stack.extend(root.children());
+            }
             while let Some(n) = stack.pop() {
                 if n.is_element() && container(&n) {
                     return true;
+                }
+                if let Some(root) = n.shadow_root() {
+                    stack.extend(root.children());
                 }
                 stack.extend(n.children());
             }

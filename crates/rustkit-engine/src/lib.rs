@@ -14458,9 +14458,11 @@ impl layout_ctx::LayoutCtx {
     /// out: what a read of computed style alone needs after a script write (a forced layout's
     /// style-only mode, `Engine::forced_layout_for`). The boxes carry each element's computed
     /// style; their geometry is a build's (unset), and only the style rows of a read that is
-    /// not layout-dependent are taken from them. `@container` rules would answer with the sizes
-    /// of the view's last layout, so a page with one never asks for this build (the bindings'
-    /// container-rules probe) and a build that meets one is set aside for a layout.
+    /// not layout-dependent are taken from them. `@container` rules answer with the sizes of the
+    /// view's last layout, so the bindings ask for this build only for a read no query container
+    /// can reach (`DomHost::container_reach`, per element: the element, its flat-tree ancestors
+    /// and, for `innerText`, its subtree with shadow trees), and set a build whose own styles
+    /// show such a container aside for a layout.
     fn style_document(
         &self,
         building: layout_ctx::BuildView,
