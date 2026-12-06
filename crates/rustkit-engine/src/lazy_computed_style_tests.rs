@@ -384,3 +384,32 @@ fn a_host_child_with_no_assigned_slot_takes_the_layout_path() {
     let after = run(&mut e, view, "getComputedStyle(document.getElementById('u')).visibility");
     assert_eq!(got, after, "the read gave what a layout gives");
 }
+
+/// #1699 HOLD (review 6207232352): `innerText`'s subtree check must see a query container in
+/// a descendant host's shadow tree, above a slotted light child. `#sc` in `#host`'s shadow tree
+/// grows from 200px to 400px; `@container (min-width: 300px)` hides the slotted `.q`. The same
+/// task reads `kept`, as the layout path (and develop) does.
+#[test]
+fn inner_text_sees_a_query_container_in_a_descendant_shadow_tree() {
+    let (mut e, view) = engine_with(
+        "<!doctype html><html><head><style>body { margin: 0 }\
+         @container (min-width: 300px) { .q { display: none } }\
+         </style></head><body><div id=outer><div id=host><span class=q>gone</span><span>kept</span></div></div></body></html>",
+    );
+    run(
+        &mut e,
+        view,
+        "document.getElementById('host').attachShadow({mode: 'open'}).innerHTML = \
+         '<div id=sc style=\"container-type:inline-size;width:200px\"><slot></slot></div>'; \
+         document.body.offsetHeight",
+    );
+    let before = forced(&e, view);
+    let got = run(
+        &mut e,
+        view,
+        "document.getElementById('host').shadowRoot.getElementById('sc').style.width = '400px'; \
+         document.getElementById('outer').innerText",
+    );
+    assert_eq!(got, "kept");
+    assert_eq!(forced(&e, view) - before, 1, "a container in a shadow tree below: the layout path");
+}
