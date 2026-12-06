@@ -1,4 +1,7 @@
-# REBUILD-SUBTREE-LAYOUT: what yahoo's relayouts spend, and what to build first (2026-12-06)
+# REBUILD-UNCHANGED-FRAME (was REBUILD-SUBTREE-LAYOUT): what yahoo's relayouts spend, and what to build first (2026-12-06)
+
+Renamed by Atlas (2026-12-06): an identical tree with render at 61% means the lever is not rebuilding or
+repainting a frame that didn't change, not subtree layout.
 
 Status: design note, no code. Measured on develop `dea790448` on legion5 (Linux, headless parity-capture under
 Xvfb with lavapipe). Read `INCREMENTAL_LAYOUT_PLAN.md` (INC5) and `INCREMENTAL_RESTYLE.md` first.
@@ -117,8 +120,36 @@ forced layouts (33 s with the flag on, against 7-9 s off) probably pay the same 
 The batch 59 A/B and the INC5 corpus didn't see this: their pages carry few custom properties. The plan's
 timing table (2026-11-11) predates Tailwind-heavy pages in our sets.
 
+## 3a. Shield on: the empty-dirty skip is mostly a shield-off win
+
+The same develop binary on `yahoo_on.har` (shield on, sha256 `f470ceac…`), 3 runs (#1701's base arm), per 60 s:
+116 relayouts, 13,973 ms: build 5,034, layout 603, render 5,522, svg 2,344.
+
+- `script_restyle`: `hit` 57, `refused:not_paint` 24, `refused:full` 21, `refused:cause` 9, `refused:empty`
+  **2** (shield off: 32), `miss:script` 2.
+- `dirty_nodes=0`: 31 (shield off: 61). Most of them go `refused:full`, not `refused:empty`.
+
+The shield-off `refused:empty` relayouts come mostly from scripts the shield blocks, as #1669's did (the empty-dirty
+skip is #1669's mechanism, and #1669 cost yahoo's Scout box). A skip of the build on empty-dirty relayouts saves
+~0.3 s per 60 s shield on. Any change in this area keeps the Scout gate: a stable rail check on today's recordings
+(live4's rail hash doesn't apply to them).
+
+## 3b. Render runs for every relayout, changed or not
+
+Read from the code (`Engine::render`, develop `dea790448`), not measured: a frame is "moved", and is committed
+and presented, when its `frame_generation`, navigation or scroll offset changed. Every relayout bumps
+`frame_generation` (7 sites). Nothing compares the new display list with the last one, so a relayout whose
+display list is identical still uploads, executes and presents. `DisplayList` (`rustkit-layout`) derives only
+`Debug` and `Clone`: a compare needs an equality or hash over its paint commands (floats, image handles).
+
+Shield on, render + svg is 7.9 s of 14.0 s per 60 s on this box (lavapipe). The fraction of yahoo's display lists
+that come out identical is the next number to measure. A count needs only a hash logged per relayout, with no
+skip.
+
 ## 4. Proposal, in order
 
+0. **UNCHANGED-FRAME-COUNT (measurement, no behaviour change).** Log a display-list hash per relayout
+   and count identical consecutive lists on both recordings. That's the size of the render half.
 1. **CUSTOM-PROPS-EQ (small, first).** An equality that doesn't allocate:
    - `Arc::ptr_eq` on the layers;
    - otherwise compare layer by layer (`own == own`, then the parents), which is exact when both chains have
@@ -130,7 +161,9 @@ timing table (2026-11-11) predates Tailwind-heavy pages in our sets.
 
    - Red test: two equal styles from two builds compare equal with 0 `to_map` calls, or under an allocation
      bound.
-   - Then re-measure yahoo with the flag `on` vs `off`, in total layout time.
+   - Then re-measure yahoo with the flag `on` vs `off` on BOTH recordings, in total frame work (build + layout
+     + render + svg) per 60 s, with the Scout gate. Before this fix, an on/off comparison measures the
+     equality's cost and nothing else.
    - This also cuts any other diff or `PartialEq` user of `ComputedStyle` (the LPF short path's compare,
      style sharing's verify).
 2. **NOTHING-DIRTY-SKIP.** 61 of ~97 relayouts per minute have `dirty_nodes=0`; 32 of them (3.7 s on this box)
@@ -153,7 +186,7 @@ set their order.
 
 ## 5. Not measured
 
-- Shield on: `yahoo_on.har` exists (REPLAY-YAHOO-SHIELD-BOOT is closed), but these runs were shield off.
+- Shield on, with the flag: only the flag-off counts in 3a are shield on.
 - Mac or GPU stage split, youtube, x.
 - Item 1's fix itself: no code yet. The profile names the function; the size of the saving is the red
   test's and the re-measure's job.
