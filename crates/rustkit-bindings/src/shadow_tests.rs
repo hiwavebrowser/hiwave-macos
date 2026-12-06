@@ -359,6 +359,9 @@ fn a_dispatch_costs_host_calls_in_proportion_to_its_path_not_its_path_times_dept
         rustkit_js::set_host_call_timing(false);
         calls
     }
-    let (shallow, deep) = (calls_for_one_dispatch(10), calls_for_one_dispatch(60));
+    let (shallow, deep, deeper) = (calls_for_one_dispatch(10), calls_for_one_dispatch(60), calls_for_one_dispatch(240));
     assert!(deep <= 6 * 64, "a dispatch through a 60-deep tree made {deep} host calls ({shallow} through a 10-deep one)");
+    // Linear in the path, not quadratic: 180 more levels cost at most 6 more calls each (the walk cost
+    // two parent reads a level for every listener, so it grew with the square).
+    assert!(deeper <= deep + 6 * 180, "a 240-deep tree made {deeper} host calls, a 60-deep one {deep}");
 }
