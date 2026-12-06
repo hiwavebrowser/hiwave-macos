@@ -74,7 +74,10 @@ fn a_computed_style_read_after_a_paint_write_still_builds() {
         )
         .unwrap();
     assert_eq!(read(&mut engine, view, "window.__w"), "100,rgb(255, 0, 0)");
-    assert_eq!(forced(&engine, view), 1, "the computed style sees the written value");
+    // REBUILD-AUDIT-READS: `color` needs style alone, so it reads a style-only build (no
+    // layout pass), not a forced layout.
+    assert_eq!(forced(&engine, view), 0, "colour is not layout-dependent");
+    assert_eq!(engine.relayout_stats(view).unwrap().forced_styles, 1, "the computed style sees the written value");
 }
 
 #[test]

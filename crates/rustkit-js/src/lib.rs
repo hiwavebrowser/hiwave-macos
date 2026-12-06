@@ -339,6 +339,14 @@ pub fn code_block_flag_clashes() -> (Vec<&'static str>, usize) {
     boa_engine::vm::code_block_flag_clashes()
 }
 
+/// HIWAVE PATCH (func-env-alloc): the eval-added lists function environments made on this thread so
+/// far (a call with no direct eval makes none). Tests.
+#[cfg(feature = "boa")]
+#[doc(hidden)]
+pub fn function_env_eval_lists_made() -> u64 {
+    boa_engine::environments::eval_lists_made()
+}
+
 /// HIWAVE PATCH (ic-mono): inline-cache lookups that walked an entry list so far in this process,
 /// counted with `RUSTKIT_VM_STATS=1` (a monomorphic hit does not walk it). Tests.
 #[cfg(feature = "boa")]
