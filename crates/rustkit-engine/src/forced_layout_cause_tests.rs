@@ -422,9 +422,12 @@ fn number(line: &str, key: &str) -> Option<f64> {
 /// FORCED-READ: the line for a read that builds the tree says which read it was, how many elements
 /// the build styled, and what it cost, split into the build and the layout. The view's summary
 /// carries the two sums. The figures are checked for being there and for how they relate, never
-/// against a time.
+/// against a time. Both reads build in full: no rule reads the class written before the second, so
+/// FORCED-SPLICE would answer it from the first read's tree (elements=0), which
+/// `forced_splice_tests` covers.
 #[test]
 fn a_forced_reads_line_carries_the_builds_cost_and_its_element_count() {
+    crate::forced_splice::set_mode_for_test(Some(crate::forced_splice::Mode::Off));
     let more: String = (0..10).map(|i| format!("<div class=x>{i}</div>")).collect();
     let bigger = PAGE.replace("</body>", &format!("{more}</body>"));
     let mut elements = Vec::new();
@@ -466,5 +469,6 @@ fn a_forced_reads_line_carries_the_builds_cost_and_its_element_count() {
     // Ten more elements in the page are ten more in the count.
     assert!(elements[0] >= 2.0, "{elements:?}");
     assert_eq!(elements[1] - elements[0], 10.0, "{elements:?}");
+    crate::forced_splice::set_mode_for_test(None);
 }
 

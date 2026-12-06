@@ -227,15 +227,3 @@ pub(crate) fn note_difference(difference: &str) {
 pub(crate) fn last_outcome() -> String {
     LAST.with(|l| l.borrow().clone())
 }
-
-/// This thread's forced reads so far: spliced, unchanged, built in full by reason, and verify
-/// differences.
-#[cfg(test)]
-pub(crate) fn counts() -> (u64, u64, BTreeMap<String, u64>, u64) {
-    (
-        SPLICED.with(Cell::get),
-        UNCHANGED.with(Cell::get),
-        MISSES.with(|m| m.borrow().clone()),
-        DIFFERENCES.with(Cell::get),
-    )
-}
