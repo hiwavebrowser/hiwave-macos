@@ -47439,7 +47439,7 @@ row.forEach(function () { row.forEach(function () { spun++; document.getElementB
         };
         let (outcomes, events, units_before) = run();
         // At 1 ms a unit the first script is far past 1 s of budget (its 22,500 inner callbacks are
-        // a unit each before anything they call: about 158,000 units on legion5), so the second is
+        // a unit each before anything they call: about 158,000 units on a Linux lane machine), so the second is
         // skipped.
         assert_eq!(outcomes, vec![ScriptOutcome::Ran, ScriptOutcome::OverBudget]);
         let (first, stop) = (events.first().copied(), events.get(1).copied());
