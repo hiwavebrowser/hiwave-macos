@@ -119,6 +119,15 @@ class Judge(unittest.TestCase):
         self.assertIn("unstable", line)
 
 
+class Capture(unittest.TestCase):
+    def test_a_missing_binary_is_a_failed_capture_not_a_traceback(self):
+        # #1702 R1 nit 1: a bank without parity-capture raised FileNotFoundError and ended the stage.
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(anim.capture(Path(d) / "no-such-parity-capture", anim.FIXTURES[0], Path(d) / "f.ppm"),
+                             (None, None))
+
+
 class Fixtures(unittest.TestCase):
     def test_every_fixture_exists_animates_and_loads_nothing(self):
         self.assertEqual(len(anim.FIXTURES), 3)
