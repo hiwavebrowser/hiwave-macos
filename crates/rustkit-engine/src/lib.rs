@@ -336,6 +336,7 @@ mod select_popup_overlay_tests;
 mod restyle_invalidation;
 mod incremental_layout;
 mod forced_reuse;
+mod forced_splice;
 #[cfg(test)]
 mod restyle_invalidation_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -674,6 +675,8 @@ mod load_virtual_frame_tests;
 mod forced_layout_cause_tests;
 #[cfg(all(test, feature = "headless"))]
 mod forced_layout_reuse_tests;
+#[cfg(all(test, feature = "headless"))]
+mod forced_splice_tests;
 #[cfg(all(test, feature = "headless"))]
 mod flex_item_paint_order_tests;
 #[cfg(all(test, feature = "headless"))]
