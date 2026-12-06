@@ -20898,7 +20898,7 @@ impl layout_ctx::LayoutCtx {
                 let gap_length = |part: &str| {
                     let bare_number = part.parse::<f32>().is_ok_and(|v| v != 0.0);
                     (!part.starts_with('-') && !bare_number)
-                        .then(|| parse_length(part))
+                        .then(|| parse_gap_length(part))
                         .flatten()
                 };
                 let parts: Vec<_> = split_top_level_whitespace(value)
@@ -20918,12 +20918,12 @@ impl layout_ctx::LayoutCtx {
                 }
             }
             "row-gap" => {
-                if let Some(length) = parse_length(value) {
+                if let Some(length) = parse_gap_length(value) {
                     style.row_gap = length;
                 }
             }
             "column-gap" => {
-                if let Some(length) = parse_length(value) {
+                if let Some(length) = parse_gap_length(value) {
                     style.column_gap = length;
                 }
             }
@@ -31109,6 +31109,20 @@ fn parse_length(value: &str) -> Option<rustkit_css::Length> {
     rustkit_css::parse_length(value)
 }
 
+/// A `row-gap` / `column-gap` length. `normal` is the initial
+/// `Length::Zero` and an explicit `0` is `Px(0.0)`, so layout can tell them
+/// apart: a subgrid's `normal` gap is its parent's (CSS Grid 2 §9.5), and
+/// its `0` is 0.
+fn parse_gap_length(value: &str) -> Option<rustkit_css::Length> {
+    if value.trim().eq_ignore_ascii_case("normal") {
+        return Some(rustkit_css::Length::Zero);
+    }
+    match parse_length(value)? {
+        rustkit_css::Length::Zero => Some(rustkit_css::Length::Px(0.0)),
+        other => Some(other),
+    }
+}
+
 /// A length for `width`/`height` and their `min-`/`max-` forms.
 ///
 /// A unitless `0` parses to `Length::Zero`, the enum's default, and layout's
@@ -33062,6 +33076,24 @@ fn parse_grid_template(value: &str) -> Option<rustkit_css::GridTemplate> {
         return Some(rustkit_css::GridTemplate::none());
     }
 
+    // SUBGRID (CSS Grid 2 §9.2): `subgrid <line-name-list>?`. Each `[...]`
+    // group names one line of the subgrid, from its first. `repeat()` in
+    // the list is not read (the declaration is dropped, as before).
+    if let Some(rest) = value.strip_prefix("subgrid") {
+        if !(rest.is_empty() || rest.starts_with([' ', '\t', '\n', '['])) {
+            return None;
+        }
+        let mut lines: Vec<Vec<String>> = Vec::new();
+        let mut rest = rest.trim();
+        while !rest.is_empty() {
+            let open = rest.strip_prefix('[')?;
+            let close = open.find(']')?;
+            lines.push(open[..close].split_whitespace().map(str::to_string).collect());
+            rest = open[close + 1..].trim_start();
+        }
+        return Some(rustkit_css::GridTemplate { subgrid: Some(lines), ..Default::default() });
+    }
+
     let mut tracks: Vec<rustkit_css::TrackDefinition> = Vec::new();
     let mut repeats: Vec<(usize, rustkit_css::TrackRepeat)> = Vec::new();
     let mut pending_names: Vec<String> = Vec::new();
@@ -33136,6 +33168,7 @@ fn parse_grid_template(value: &str) -> Option<rustkit_css::GridTemplate> {
         tracks,
         repeats,
         final_line_names: pending_names,
+        subgrid: None,
     })
 }
 
@@ -33441,6 +33474,7 @@ fn parse_grid_template_shorthand(
         tracks,
         repeats: Vec::new(),
         final_line_names: pending_names,
+        subgrid: None,
     };
     Some((rows, columns, Some(areas)))
 }

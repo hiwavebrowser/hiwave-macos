@@ -757,6 +757,12 @@ pub struct GridLayout {
     pub row_auto_repeat: Option<AutoRepeatPattern>,
     /// Template areas for named area placement.
     pub template_areas: Option<GridTemplateAreas>,
+    /// Names of the line after the last explicit column (`[d]` in
+    /// `50px [d]`), which no track carries. SUBGRID: a subgrid's last
+    /// lent line takes the parent's names there.
+    pub final_column_names: Vec<String>,
+    /// The same for rows.
+    pub final_row_names: Vec<String>,
 }
 
 impl GridLayout {
@@ -817,6 +823,8 @@ impl GridLayout {
             column_auto_repeat,
             row_auto_repeat,
             template_areas: None,
+            final_column_names: template_columns.final_line_names.clone(),
+            final_row_names: template_rows.final_line_names.clone(),
         }
     }
 
@@ -1143,6 +1151,9 @@ impl GridLayout {
                 return Some((track_idx + 1) as i32);
             }
         }
+        if self.final_column_names.iter().any(|n| n == name) {
+            return Some((self.columns.len() + 1) as i32);
+        }
 
         // Check implicit line names from template-areas
         if let Some(ref areas) = self.template_areas {
@@ -1178,6 +1189,9 @@ impl GridLayout {
             if track.line_names.iter().any(|n| n == name) {
                 return Some((track_idx + 1) as i32);
             }
+        }
+        if self.final_row_names.iter().any(|n| n == name) {
+            return Some((self.rows.len() + 1) as i32);
         }
 
         // Check implicit line names from template-areas
@@ -1298,6 +1312,9 @@ impl GridLayout {
                 return Some((track_idx + 1) as i32);
             }
         }
+        if self.final_column_names.iter().any(|n| n == name) {
+            return Some((self.columns.len() + 1) as i32);
+        }
         None
     }
 
@@ -1307,6 +1324,9 @@ impl GridLayout {
             if track.line_names.iter().any(|n| n == name) {
                 return Some((track_idx + 1) as i32);
             }
+        }
+        if self.final_row_names.iter().any(|n| n == name) {
+            return Some((self.rows.len() + 1) as i32);
         }
         None
     }
@@ -1464,8 +1484,15 @@ impl GridLayout {
     }
 
     /// Find next available row at a specific column for items with explicit column placement.
-    pub fn find_next_row_at_column(&self, col_start: usize, col_span: usize, row_span: usize, occupied: &[Vec<bool>]) -> usize {
-        let mut row = 0;
+    pub fn find_next_row_at_column(
+        &self,
+        col_start: usize,
+        col_span: usize,
+        row_span: usize,
+        from_row: usize,
+        occupied: &[Vec<bool>],
+    ) -> usize {
+        let mut row = from_row;
         
         loop {
             // Check if cells are available at this row for the given column range
@@ -1573,6 +1600,346 @@ pub(crate) fn height_is_percent_of_containing_block(style: &ComputedStyle) -> bo
         Length::Percent(_) => true,
         Length::Calc(sum) => sum.percent != 0.0,
         _ => false,
+    }
+}
+
+// SUBGRID (CSS Grid 2 §9). A grid item whose `grid-template-columns` or
+// `grid-template-rows` is `subgrid` has no tracks of its own in that axis:
+// it lays its items out on the tracks of the parent it spans. Two halves:
+//
+// - Sizing. The parent sizes those tracks from the subgrid's items as if
+//   they were its own, each contribution in the parent's lines, plus the
+//   subgrid's margin, border and padding on an item at its first or last
+//   track, and half the difference between the gaps on an inner side
+//   (§9.5). The subgrid's own contribution in that axis is dropped.
+// - Layout. Before laying the subgrid out, the parent lends it the sized
+//   tracks in its content box, through `SUBGRID_LEND`; the subgrid builds
+//   fixed tracks of those sizes and keeps its items inside them.
+//
+// Not done: a subgrid's items do not feed the parent's Phase 9.5 real-height
+// repair, so rows sized from an estimate that was short stay short.
+
+/// The tracks a parent lends a subgrid in one axis.
+#[derive(Debug, Clone)]
+struct LentTracks {
+    /// Track sizes in the subgrid's content box: the parent's track less the
+    /// subgrid's edge (margin, border, padding) at the first and last, and
+    /// half the gap difference on each inner side.
+    sizes: Vec<f32>,
+    /// One list of line names per line, `sizes.len() + 1` of them.
+    names: Vec<Vec<String>>,
+    /// The subgrid's gap in this axis.
+    gap: f32,
+}
+
+thread_local! {
+    /// The tracks lent to the next subgrid laid out: the subgrid's address,
+    /// then its columns and rows. Set by the parent's Phase 9 around the
+    /// call and taken at the top of the subgrid's layout.
+    static SUBGRID_LEND: std::cell::RefCell<Option<(usize, Option<LentTracks>, Option<LentTracks>)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Is this grid item a subgrid in (columns, rows)?
+fn subgrid_axes(item: &LayoutBox) -> (bool, bool) {
+    let s = &item.style;
+    if !s.display.is_grid() {
+        return (false, false);
+    }
+    (s.grid_template_columns.subgrid.is_some(), s.grid_template_rows.subgrid.is_some())
+}
+
+/// The gap of a subgrid in one axis: its own, or the parent's for `normal`
+/// (stored as the initial `Length::Zero`; an explicit `0` is `Px(0)`).
+fn subgrid_gap(item: &LayoutBox, horizontal: bool, parent_gap: f32) -> f32 {
+    let gap = if horizontal { &item.style.column_gap } else { &item.style.row_gap };
+    match gap {
+        Length::Zero => parent_gap,
+        g => item.length_to_px(g, 0.0).max(0.0),
+    }
+}
+
+/// A subgrid's margin + border + padding at the start and end of one axis,
+/// from its style (track sizing runs before its box is placed).
+fn subgrid_style_edges(item: &LayoutBox, horizontal: bool) -> (f32, f32) {
+    let s = &item.style;
+    let fs = style_font_size_px(s);
+    let px = |l: &Length| intrinsic_len_px(l, fs);
+    let border = |w: &Length, st: &rustkit_css::BorderStyle| {
+        if matches!(st, rustkit_css::BorderStyle::None) { 0.0 } else { px(w) }
+    };
+    if horizontal {
+        (
+            px(&s.margin_left) + border(&s.border_left_width, &s.border_left_style) + px(&s.padding_left),
+            px(&s.margin_right) + border(&s.border_right_width, &s.border_right_style) + px(&s.padding_right),
+        )
+    } else {
+        (
+            px(&s.margin_top) + border(&s.border_top_width, &s.border_top_style) + px(&s.padding_top),
+            px(&s.margin_bottom) + border(&s.border_bottom_width, &s.border_bottom_style) + px(&s.padding_bottom),
+        )
+    }
+}
+
+/// The names of lines `start + 1 ..= start + span + 1` (1-based) of a grid's
+/// tracks in one axis.
+fn line_names_of(tracks: &[GridTrack], final_names: &[String], start: usize, span: usize) -> Vec<Vec<String>> {
+    (start..=start + span)
+        .map(|line| match tracks.get(line) {
+            Some(t) => t.line_names.clone(),
+            None if line == tracks.len() => final_names.to_vec(),
+            None => Vec::new(),
+        })
+        .collect()
+}
+
+/// Replace one axis of a subgrid's grid with lent tracks of `sizes`, named
+/// by the parent's lines and then the subgrid's own `subgrid [..]` lists.
+fn install_lent_tracks(
+    tracks: &mut Vec<GridTrack>,
+    explicit: &mut usize,
+    final_names: &mut Vec<String>,
+    auto_repeat: &mut Option<AutoRepeatPattern>,
+    sizes: &[f32],
+    names: &[Vec<String>],
+    template: &GridTemplate,
+) {
+    let own = template.subgrid.as_deref().unwrap_or(&[]);
+    let names_at = |line: usize| {
+        let mut n = names.get(line).cloned().unwrap_or_default();
+        n.extend(own.get(line).into_iter().flatten().cloned());
+        n
+    };
+    *tracks = sizes
+        .iter()
+        .enumerate()
+        .map(|(i, &size)| {
+            let mut t = GridTrack::new(&TrackSize::Px(size.max(0.0)));
+            t.line_names = names_at(i);
+            t
+        })
+        .collect();
+    *explicit = sizes.len();
+    *final_names = names_at(sizes.len());
+    *auto_repeat = None;
+}
+
+/// A subgrid lays out only on the tracks it was lent: items placed past
+/// them (auto-placed or by line) are clamped into the last one, and the
+/// implicit tracks placement added are dropped.
+fn clamp_to_lent_tracks(items: &mut [GridItem], tracks: &mut Vec<GridTrack>, count: usize, columns: bool) {
+    tracks.truncate(count);
+    let last = count as i32 + 1;
+    for item in items {
+        let (start, end, span) = if columns {
+            (&mut item.column_start, &mut item.column_end, &mut item.column_span)
+        } else {
+            (&mut item.row_start, &mut item.row_end, &mut item.row_span)
+        };
+        *start = (*start).clamp(1, last - 1);
+        *end = (*end).clamp(*start + 1, last);
+        *span = (*end - *start) as u32;
+    }
+}
+
+/// The subgrid's grid for placing its items: its own template, with each
+/// subgridded axis replaced by `names.len() - 1` lent tracks.
+fn subgrid_placement_grid(
+    sub: &LayoutBox,
+    columns: Option<&[Vec<String>]>,
+    rows: Option<&[Vec<String>]>,
+) -> GridLayout {
+    let s = &sub.style;
+    let mut grid = GridLayout::new(
+        &s.grid_template_columns,
+        &s.grid_template_rows,
+        &s.grid_auto_columns,
+        &s.grid_auto_rows,
+        0.0,
+        0.0,
+        s.grid_auto_flow,
+    );
+    grid.set_template_areas(s.grid_template_areas.clone());
+    if let Some(names) = columns {
+        let sizes = vec![0.0; names.len().saturating_sub(1)];
+        install_lent_tracks(
+            &mut grid.columns,
+            &mut grid.explicit_columns,
+            &mut grid.final_column_names,
+            &mut grid.column_auto_repeat,
+            &sizes,
+            names,
+            &s.grid_template_columns,
+        );
+    }
+    if let Some(names) = rows {
+        let sizes = vec![0.0; names.len().saturating_sub(1)];
+        install_lent_tracks(
+            &mut grid.rows,
+            &mut grid.explicit_rows,
+            &mut grid.final_row_names,
+            &mut grid.row_auto_repeat,
+            &sizes,
+            names,
+            &s.grid_template_rows,
+        );
+    }
+    grid
+}
+
+/// The contributions a subgrid's items make to the parent tracks it spans
+/// in one axis, as `(track, span, size)` in the subgrid's own tracks
+/// (`names.len() - 1` of them): each item's contribution with the subgrid's
+/// edge or half the gap difference on each side, and an empty item at each
+/// end so the edges count even with no item there. A nested subgrid's items
+/// count through it. `other` is the names of the other axis when the
+/// subgrid is a subgrid there too.
+fn subgrid_contributions(
+    sub: &LayoutBox,
+    horizontal: bool,
+    names: &[Vec<String>],
+    other: Option<&[Vec<String>]>,
+    parent_gap: f32,
+    width_basis: f32,
+    height_basis: f32,
+) -> Vec<(usize, usize, f32)> {
+    let span = names.len().saturating_sub(1).max(1);
+    let gap = subgrid_gap(sub, horizontal, parent_gap);
+    let half = (gap - parent_gap) / 2.0;
+    let (e0, e1) = subgrid_style_edges(sub, horizontal);
+    let (cols, rows) = if horizontal { (Some(names), other) } else { (other, Some(names)) };
+    let mut grid = subgrid_placement_grid(sub, cols, rows);
+    let mut items = place_grid_items(&mut grid, &sub.children, &sub.style);
+    if cols.is_some() {
+        clamp_to_lent_tracks(&mut items, &mut grid.columns, span, true);
+    }
+    if rows.is_some() {
+        clamp_to_lent_tracks(&mut items, &mut grid.rows, span, false);
+    }
+    let mut local: Vec<(usize, usize, f32)> = vec![(0, 1, 0.0), (span - 1, 1, 0.0)];
+    for item in &items {
+        let (start, len) = if horizontal {
+            ((item.column_start - 1).max(0) as usize, item.column_span.max(1) as usize)
+        } else {
+            ((item.row_start - 1).max(0) as usize, item.row_span.max(1) as usize)
+        };
+        let (inner_cols, inner_rows) = subgrid_axes(item.layout_box);
+        if (horizontal && inner_cols) || (!horizontal && inner_rows) {
+            let (r0, rn) = ((item.row_start - 1).max(0) as usize, item.row_span.max(1) as usize);
+            let (c0, cn) = ((item.column_start - 1).max(0) as usize, item.column_span.max(1) as usize);
+            let col_names = line_names_of(&grid.columns, &grid.final_column_names, c0, cn);
+            let row_names = line_names_of(&grid.rows, &grid.final_row_names, r0, rn);
+            let (own, other_names) = if horizontal {
+                (col_names, inner_rows.then_some(row_names))
+            } else {
+                (row_names, inner_cols.then_some(col_names))
+            };
+            for (s, n, c) in subgrid_contributions(
+                item.layout_box,
+                horizontal,
+                &own,
+                other_names.as_deref(),
+                gap,
+                width_basis,
+                height_basis,
+            ) {
+                local.push((start + s, n, c));
+            }
+        } else {
+            let c = if horizontal {
+                item.get_width_contribution(width_basis)
+            } else {
+                item.get_height_contribution(height_basis)
+            };
+            local.push((start, len, c));
+        }
+    }
+    for (start, len, c) in &mut local {
+        *c += if *start == 0 { e0 } else { half };
+        *c += if *start + *len >= span { e1 } else { half };
+        *c = c.max(0.0);
+    }
+    local
+}
+
+/// The tracks a parent lends a subgrid item spanning `tracks[start..start
+/// + span]`, from the item's placed box.
+fn lend_tracks(
+    item: &LayoutBox,
+    horizontal: bool,
+    tracks: &[GridTrack],
+    final_names: &[String],
+    start: usize,
+    span: usize,
+    parent_gap: f32,
+) -> LentTracks {
+    let span = span.min(tracks.len().saturating_sub(start)).max(1);
+    let gap = subgrid_gap(item, horizontal, parent_gap);
+    let half = (gap - parent_gap) / 2.0;
+    let d = &item.dimensions;
+    let (e0, e1) = if horizontal {
+        (
+            d.margin.left + d.border.left + d.padding.left,
+            d.margin.right + d.border_with_gutter().right + d.padding.right,
+        )
+    } else {
+        (
+            d.margin.top + d.border.top + d.padding.top,
+            d.margin.bottom + d.border_with_gutter().bottom + d.padding.bottom,
+        )
+    };
+    let sizes = (0..span)
+        .map(|i| {
+            let size = tracks.get(start + i).map_or(0.0, |t| t.size);
+            let lead = if i == 0 { e0 } else { half };
+            let trail = if i + 1 == span { e1 } else { half };
+            (size - lead - trail).max(0.0)
+        })
+        .collect();
+    LentTracks { sizes, names: line_names_of(tracks, final_names, start, span), gap }
+}
+
+/// SUBGRID: in `contributions` (one per item, in `items` order), drop each
+/// axis-`horizontal` subgrid item's own contribution and add its items'.
+#[allow(clippy::too_many_arguments)]
+fn subgrid_axis_contributions(
+    items: &[GridItem],
+    grid: &GridLayout,
+    horizontal: bool,
+    column_gap: f32,
+    row_gap: f32,
+    width_basis: f32,
+    height_basis: f32,
+    contributions: &mut Vec<(usize, usize, f32)>,
+) {
+    for (i, item) in items.iter().enumerate() {
+        let (sub_cols, sub_rows) = subgrid_axes(item.layout_box);
+        if !(if horizontal { sub_cols } else { sub_rows }) {
+            continue;
+        }
+        let (c0, cn) = ((item.column_start - 1).max(0) as usize, item.column_span.max(1) as usize);
+        let (r0, rn) = ((item.row_start - 1).max(0) as usize, item.row_span.max(1) as usize);
+        let col_names = line_names_of(&grid.columns, &grid.final_column_names, c0, cn);
+        let row_names = line_names_of(&grid.rows, &grid.final_row_names, r0, rn);
+        let (start, own, other, gap) = if horizontal {
+            (c0, col_names, sub_rows.then_some(row_names), column_gap)
+        } else {
+            (r0, row_names, sub_cols.then_some(col_names), row_gap)
+        };
+        if let Some(c) = contributions.get_mut(i) {
+            c.2 = 0.0;
+        }
+        for (s, n, c) in subgrid_contributions(
+            item.layout_box,
+            horizontal,
+            &own,
+            other.as_deref(),
+            gap,
+            width_basis,
+            height_basis,
+        ) {
+            contributions.push((start + s, n, c));
+        }
     }
 }
 
@@ -1712,7 +2079,18 @@ fn place_grid_items<'a>(
             let row_span = item.row_span.max(1) as usize;
 
             grid.ensure_tracks(col_end, grid.row_count(), &style.grid_auto_columns, &style.grid_auto_rows);
-            let row = grid.find_next_row_at_column(col_start, col_span, row_span, &occupied);
+            // Sparse row flow (css-grid-1 §8.5 step 4.1.1): the search
+            // starts at the cursor's row, and the next row when this item's
+            // column is before the cursor. From row 0 an item with a
+            // definite column backfilled holes the cursor had passed
+            // (`grid-column: a` after a `b / d` item shared its row;
+            // Chrome 148 puts it in the next one).
+            let from_row = if grid.auto_flow.is_row() && !grid.auto_flow.is_dense() {
+                grid.cursor.1 + usize::from(col_start < grid.cursor.0)
+            } else {
+                0
+            };
+            let row = grid.find_next_row_at_column(col_start, col_span, row_span, from_row, &occupied);
 
             (col_start, row, col_span, row_span)
         } else if item.auto_column && !item.auto_row {
@@ -1829,6 +2207,18 @@ fn layout_grid_container_in(
     container_height: f32,
     percent_resolution: Option<Option<f32>>,
 ) {
+    // SUBGRID: the tracks the parent lent this box, if it is the subgrid
+    // the parent is laying out.
+    let address = container as *const LayoutBox as usize;
+    let (lent_columns, lent_rows) = SUBGRID_LEND
+        .with(|l| {
+            let mut l = l.borrow_mut();
+            match l.as_ref() {
+                Some((a, _, _)) if *a == address => l.take().map(|(_, c, r)| (c, r)),
+                _ => None,
+            }
+        })
+        .unwrap_or((None, None));
     let style = &container.style;
 
     // Skip if not a grid container
@@ -1865,8 +2255,14 @@ fn layout_grid_container_in(
     // Compute gaps
     // Against the container's own font size and viewport, not a fixed 16px:
     // `column-gap: 1em` at 20px is 20.
-    let column_gap = container.length_to_px(&style.column_gap, container_width);
-    let row_gap = container.length_to_px(&style.row_gap, container_height);
+    let column_gap = match &lent_columns {
+        Some(lent) => lent.gap,
+        None => container.length_to_px(&style.column_gap, container_width),
+    };
+    let row_gap = match &lent_rows {
+        Some(lent) => lent.gap,
+        None => container.length_to_px(&style.row_gap, container_height),
+    };
 
     // Create grid layout
     let mut grid = GridLayout::new(
@@ -1884,8 +2280,36 @@ fn layout_grid_container_in(
 
     // Expand auto-fill/auto-fit patterns now that we have container size
     grid.expand_auto_repeats(container_width, container_height, definite_height);
+    if let Some(lent) = &lent_columns {
+        install_lent_tracks(
+            &mut grid.columns,
+            &mut grid.explicit_columns,
+            &mut grid.final_column_names,
+            &mut grid.column_auto_repeat,
+            &lent.sizes,
+            &lent.names,
+            &style.grid_template_columns,
+        );
+    }
+    if let Some(lent) = &lent_rows {
+        install_lent_tracks(
+            &mut grid.rows,
+            &mut grid.explicit_rows,
+            &mut grid.final_row_names,
+            &mut grid.row_auto_repeat,
+            &lent.sizes,
+            &lent.names,
+            &style.grid_template_rows,
+        );
+    }
     // Phases 1-4.5: resolve, place and auto-place the items (`place_grid_items`).
     let mut items: Vec<GridItem> = place_grid_items(&mut grid, &container.children, style);
+    if let Some(lent) = &lent_columns {
+        clamp_to_lent_tracks(&mut items, &mut grid.columns, lent.sizes.len(), true);
+    }
+    if let Some(lent) = &lent_rows {
+        clamp_to_lent_tracks(&mut items, &mut grid.rows, lent.sizes.len(), false);
+    }
 
     // Phase 5: Size tracks with item contributions
     // Per CSS Grid Level 1, Section 11.5: Resolve intrinsic track sizes
@@ -1942,6 +2366,17 @@ fn layout_grid_container_in(
             (start, span, contribution)
         })
         .collect();
+    let mut column_contributions = column_contributions;
+    subgrid_axis_contributions(
+        &items,
+        &grid,
+        true,
+        column_gap,
+        row_gap,
+        container_width,
+        height_for_contributions,
+        &mut column_contributions,
+    );
     let max_col_span = column_contributions.iter().map(|c| c.1).max().unwrap_or(1);
     distribute_span_contributions(
         &mut grid.columns,
@@ -2162,6 +2597,17 @@ fn layout_grid_container_in(
             )
         })
         .collect();
+    let mut row_contributions = row_contributions;
+    subgrid_axis_contributions(
+        &items,
+        &grid,
+        false,
+        column_gap,
+        row_gap,
+        container_width,
+        height_for_contributions,
+        &mut row_contributions,
+    );
     let max_row_span = row_contributions.iter().map(|c| c.1).max().unwrap_or(1);
 
     // Rows: the same span-ordered distribution (see
@@ -2271,6 +2717,11 @@ fn layout_grid_container_in(
             )
         })
         .collect();
+    // SUBGRID: column spans too, to lend a subgrid item its columns.
+    let col_spans: Vec<(usize, usize)> = items
+        .iter()
+        .map(|it| ((it.column_start - 1).max(0) as usize, it.column_span.max(1) as usize))
+        .collect();
     drop(items); // Explicitly drop to release borrow
 
     // Phase 8: Apply positions to children
@@ -2378,11 +2829,25 @@ fn layout_grid_container_in(
                 // its area back. Without this it kept the content height
                 // unless a row repair happened to fire.
                 let area_height = child.dimensions.content.height;
+                let (sub_cols, sub_rows) = subgrid_axes(child);
+                if sub_cols || sub_rows {
+                    let cols = sub_cols.then(|| {
+                        let (c0, cn) = col_spans.get(item_idx).copied().unwrap_or((0, 1));
+                        lend_tracks(child, true, &grid.columns, &grid.final_column_names, c0, cn, column_gap)
+                    });
+                    let rows = sub_rows.then(|| {
+                        let (r0, r1) = row_spans.get(item_idx).copied().unwrap_or((0, 1));
+                        lend_tracks(child, false, &grid.rows, &grid.final_row_names, r0, r1.saturating_sub(r0), row_gap)
+                    });
+                    let address = &*child as *const LayoutBox as usize;
+                    SUBGRID_LEND.with(|l| *l.borrow_mut() = Some((address, cols, rows)));
+                }
                 layout_grid_container(
                     child,
                     child.dimensions.content.width,
                     child.dimensions.content.height,
                 );
+                SUBGRID_LEND.with(|l| l.borrow_mut().take());
                 let content_height = child.dimensions.content.height;
                 if let Some(slot) = real_heights.get_mut(item_idx) {
                     *slot = Some(content_height);
@@ -6463,6 +6928,7 @@ mod tests {
                 ))]),
             )],
             final_line_names: Vec::new(),
+            subgrid: None,
         };
         container_style.column_gap = Length::Px(12.0);
         container_style.row_gap = Length::Px(12.0);
@@ -7225,6 +7691,8 @@ mod tests {
             column_auto_repeat: None,
             row_auto_repeat: None,
             template_areas: None,
+            final_column_names: Vec::new(),
+            final_row_names: Vec::new(),
         };
 
         // Mark only the first and third columns as occupied
@@ -7371,6 +7839,8 @@ mod tests {
             column_auto_repeat: None,
             row_auto_repeat: None,
             template_areas: None,
+            final_column_names: Vec::new(),
+            final_row_names: Vec::new(),
         };
 
         // Find lines by name
@@ -7407,6 +7877,8 @@ mod tests {
             column_auto_repeat: None,
             row_auto_repeat: None,
             template_areas: None,
+            final_column_names: Vec::new(),
+            final_row_names: Vec::new(),
         };
 
         // Test resolve_column_line with named line
@@ -7467,6 +7939,8 @@ mod tests {
             column_auto_repeat: None,
             row_auto_repeat: None,
             template_areas: None,
+            final_column_names: Vec::new(),
+            final_row_names: Vec::new(),
         };
 
         let style = ComputedStyle::new();
@@ -7519,6 +7993,8 @@ mod tests {
             column_auto_repeat: None,
             row_auto_repeat: None,
             template_areas: None,
+            final_column_names: Vec::new(),
+            final_row_names: Vec::new(),
         };
 
         let style = ComputedStyle::new();
@@ -7573,6 +8049,8 @@ mod tests {
             column_auto_repeat: None,
             row_auto_repeat: None,
             template_areas: Some(areas),
+            final_column_names: Vec::new(),
+            final_row_names: Vec::new(),
         };
 
         // Test area lookup
@@ -7615,6 +8093,8 @@ mod tests {
             column_auto_repeat: None,
             row_auto_repeat: None,
             template_areas: Some(areas),
+            final_column_names: Vec::new(),
+            final_row_names: Vec::new(),
         };
 
         let style = ComputedStyle::new();
@@ -7667,6 +8147,8 @@ mod tests {
             column_auto_repeat: None,
             row_auto_repeat: None,
             template_areas: Some(areas),
+            final_column_names: Vec::new(),
+            final_row_names: Vec::new(),
         };
 
         // Test implicit line names
@@ -7707,6 +8189,8 @@ mod tests {
             column_auto_repeat: None,
             row_auto_repeat: None,
             template_areas: Some(areas),
+            final_column_names: Vec::new(),
+            final_row_names: Vec::new(),
         };
 
         let style = ComputedStyle::new();
@@ -7756,6 +8240,8 @@ mod tests {
             column_auto_repeat: None,
             row_auto_repeat: None,
             template_areas: None,
+            final_column_names: Vec::new(),
+            final_row_names: Vec::new(),
         };
 
         // Simulate occupied grid:
@@ -7788,6 +8274,8 @@ mod tests {
             column_auto_repeat: None,
             row_auto_repeat: None,
             template_areas: None,
+            final_column_names: Vec::new(),
+            final_row_names: Vec::new(),
         };
 
         let grid_dense = GridLayout {
@@ -7806,6 +8294,8 @@ mod tests {
             column_auto_repeat: None,
             row_auto_repeat: None,
             template_areas: None,
+            final_column_names: Vec::new(),
+            final_row_names: Vec::new(),
         };
 
         // Occupied: col 0 taken, col 1 free, col 2 cursor position
@@ -7846,6 +8336,8 @@ mod tests {
             column_auto_repeat: None,
             row_auto_repeat: None,
             template_areas: None,
+            final_column_names: Vec::new(),
+            final_row_names: Vec::new(),
         };
 
         // Occupied: row 0 taken, row 1 free
@@ -7879,6 +8371,8 @@ mod tests {
             column_auto_repeat: None,
             row_auto_repeat: None,
             template_areas: None,
+            final_column_names: Vec::new(),
+            final_row_names: Vec::new(),
         };
 
         // Test resolving SpanName for column end position
@@ -7934,6 +8428,8 @@ mod tests {
             column_auto_repeat: None,
             row_auto_repeat: None,
             template_areas: Some(areas),
+            final_column_names: Vec::new(),
+            final_row_names: Vec::new(),
         };
 
         // Test "span header" at column end - should resolve to header's column_end (4)
@@ -7995,6 +8491,8 @@ mod tests {
             column_auto_repeat: None,
             row_auto_repeat: None,
             template_areas: Some(areas),
+            final_column_names: Vec::new(),
+            final_row_names: Vec::new(),
         };
 
         // Verify sidebar area bounds
@@ -8114,6 +8612,8 @@ mod tests {
             column_auto_repeat: None,
             row_auto_repeat: None,
             template_areas: None,
+            final_column_names: Vec::new(),
+            final_row_names: Vec::new(),
         };
 
         // Initial grid: 2 columns, 1 row
@@ -8162,6 +8662,8 @@ mod tests {
             column_auto_repeat: None,
             row_auto_repeat: None,
             template_areas: None,
+            final_column_names: Vec::new(),
+            final_row_names: Vec::new(),
         };
 
         // Item 1: grid-column: 1 / 3; grid-row: 1 / 2; (spans both columns, row 1)
@@ -8232,6 +8734,8 @@ mod tests {
             column_auto_repeat: None,
             row_auto_repeat: None,
             template_areas: None,
+            final_column_names: Vec::new(),
+            final_row_names: Vec::new(),
         };
 
         // Test resolving -1 (last line) for columns
