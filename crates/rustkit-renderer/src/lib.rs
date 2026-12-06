@@ -6153,7 +6153,7 @@ impl Renderer {
         let advances = if value.is_empty() {
             Vec::new()
         } else {
-            self.text_pen_advances(value, text_x, text_color, font_size, font_family, font_weight, 0)
+            text_control_advances(value, text_x, text_color, font_size, font_family, font_weight)
         };
 
         // The selected part of the value, behind the text, measured as the
@@ -6723,7 +6723,7 @@ impl Renderer {
         let inner_top = rect.y + border_width + padding[0];
         let inner_h = (rect.height - 2.0 * border_width - padding[0] - padding[2]).max(0.0);
         let text_top = inner_top + (inner_h - (ascent + descent)) / 2.0;
-        let text_x = rect.x + border_width + padding[3];
+        let text_x = text_control_origin_x(rect, border_width, padding);
         (text_x, text_top, ascent, descent)
     }
 
@@ -6936,6 +6936,9 @@ impl Renderer {
     /// none is drawn. CARET-ONE-RUN: a text control paints its value at
     /// these advances and places its caret and selection on their prefix
     /// sums, so the three cannot disagree.
+    /// Paint's text controls draw at `text_control_advances`, which a test
+    /// pins equal to these.
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     fn text_pen_advances(
         &mut self,
