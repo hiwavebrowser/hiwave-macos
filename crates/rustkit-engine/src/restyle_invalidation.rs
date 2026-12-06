@@ -82,8 +82,9 @@ pub(crate) struct InvalidationIndex {
     /// The compounds (tag, classes, id and attribute selectors only, pseudo-classes dropped, parsed once) that a
     /// positional rule reads position for: the compound that carries a structural pseudo-class, and
     /// the one right of a `+` or `~`. An insert or remove restyles a sibling only if one matches it
-    /// (POSITIONAL-SCOPE).
-    pub(crate) positional_targets: Vec<Carrier>,
+    /// (POSITIONAL-SCOPE), and, when the rule's left side is a child combinator (`.sx > a ~ a`), only
+    /// among the children of a parent that matches that compound (POSITIONAL-PARENT).
+    pub(crate) positional_targets: Vec<PositionalTarget>,
     /// Some positional rule the index cannot place (inside `:has()`, or a complex `:is()` member):
     /// every sibling may change.
     pub(crate) positional_any: bool,
@@ -132,6 +133,37 @@ impl Carrier {
             }
             _ => true,
         }
+    }
+}
+
+/// A compound a positional rule reads position for, and the parent compound its left side requires (the
+/// `.sx` of `.sx > :not([hidden]) ~ :not([hidden])`), if it has one.
+#[derive(Debug)]
+pub(crate) struct PositionalTarget {
+    target: Carrier,
+    parent: Option<Carrier>,
+}
+
+impl PositionalTarget {
+    /// Whether an insert or remove under `parent` can change what a rule reads of `sibling`.
+    fn matches(&self, parent: &Rc<Node>, sibling: &Rc<Node>) -> bool {
+        self.parent.as_ref().map_or(true, |p| p.matches(parent)) && self.target.matches(sibling)
+    }
+}
+
+/// File a positional target (and its parent compound) in `list`, once.
+fn push_positional(list: &mut Vec<PositionalTarget>, compound: &str, parent: Option<&str>) {
+    let carrier = |c: &str| {
+        let text = plain_compound(c);
+        let parsed = super::AncestorCompound::parse(&text);
+        Carrier { text, parsed }
+    };
+    let (target, parent) = (carrier(compound), parent.map(carrier));
+    let same = |t: &PositionalTarget| {
+        t.target.text == target.text && t.parent.as_ref().map(|p| &p.text) == parent.as_ref().map(|p| &p.text)
+    };
+    if !list.iter().any(same) {
+        list.push(PositionalTarget { target, parent });
     }
 }
 
@@ -192,7 +224,11 @@ impl InvalidationIndex {
                 && (STRUCTURAL.iter().any(|name| *name != "empty" && lower.contains(&format!(":{name}")))
                     || (i > 0 && matches!(tokens[i - 1].1.as_str(), "+" | "~")))
             {
-                push_carrier(&mut self.positional_targets, compound);
+                // The first compound of the `+`/`~` chain the target ends: a `>` before it names the parent.
+                let beside = |j: usize| matches!(tokens[j - 1].1.as_str(), "+" | "~");
+                let first = (0..=i).rev().find(|&j| j == 0 || !beside(j)).unwrap_or(0);
+                let parent = (first > 0 && tokens[first - 1].1 == ">").then(|| tokens[first - 1].0.as_str());
+                push_positional(&mut self.positional_targets, compound, parent);
             }
             let at = forced.unwrap_or(match combinator.as_str() {
                 "" => SUBJECT,
@@ -733,7 +769,7 @@ impl DirtySet {
         }
         if index.positional && !replaced && siblings_done.insert(parent.id.raw()) {
             for sibling in parent.children().iter().filter(|c| c.is_element()) {
-                if index.positional_any || index.positional_targets.iter().any(|t| t.matches(sibling)) {
+                if index.positional_any || index.positional_targets.iter().any(|t| t.matches(parent, sibling)) {
                     self.mark(sibling, STYLE | SUBTREE_STYLE);
                 }
             }
