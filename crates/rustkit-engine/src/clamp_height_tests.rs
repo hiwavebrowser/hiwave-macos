@@ -192,3 +192,33 @@ fn a_math_function_nested_in_calc() {
     );
     assert_eq!(got, r#"String("n 0 1280x110 110px | k 110 1280x55 55px")"#);
 }
+
+/// github.com's home page, its declarations minimized (Primer Brand). Both
+/// reach a math function through a custom property, so the function lands
+/// nested in a calc(): `--home-grid-gutter` is a clamp() whose middle
+/// argument divides a calc(), used in `calc(100% - 2 * var(--home-grid-gutter))`;
+/// `--brand-borderWidth-thin` is `max(1px, .0625rem)`, used in
+/// `calc(var(--heroMediaWidth) - var(--brand-borderWidth-thin) * 2)`.
+/// Chrome 148 at 1280x800: the gutter box is 1024 wide at x 128, the media
+/// box 542 wide, the border 1px. HiWave dropped both calc()s (1280 wide):
+/// github's hero grid filled the page and its hero video sized to 0.
+#[test]
+fn github_math_functions_through_custom_properties() {
+    let got = read_at_1280x800(
+        r#"<style>
+        :root { --base-size-20: 1.25rem; --base-size-128: 8rem;
+          --brand-borderWidth-thin: max(1px, .0625rem);
+          --home-grid-gutter: clamp(var(--base-size-20), calc((100vw - 768px) / 4), var(--base-size-128)) }
+        #gutter { width: calc(100% - 2 * var(--home-grid-gutter)); margin-inline: auto; height: 10px }
+        #media { --heroMediaWidth: 34rem; inline-size: calc(var(--heroMediaWidth) - var(--brand-borderWidth-thin) * 2); height: 10px }
+        #border { border: var(--brand-borderWidth-thin) solid; height: 10px }
+        </style><div id="gutter"></div><div id="media"></div><div id="border"></div>"#,
+        "['gutter', 'media', 'border'].map(function (i) { var e = document.getElementById(i), \
+         r = e.getBoundingClientRect(); return i + ' ' + r.left + ' ' + r.width + 'x' + r.height + ' ' \
+         + getComputedStyle(e).width; }).join(' | ')",
+    );
+    assert_eq!(
+        got,
+        r#"String("gutter 128 1024x10 1024px | media 0 542x10 542px | border 0 1280x12 1278px")"#
+    );
+}
