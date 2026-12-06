@@ -456,10 +456,13 @@ fn a_spinner_on_a_500_box_page_never_relays_out_and_is_cheap() {
     let per_frame = started.elapsed().as_secs_f64() * 1000.0 / N as f64;
     eprintln!("LAT2 reduced page: {per_frame:.2} ms per animation frame (pump included)");
     assert_eq!(animation_relayouts(&engine, view), anim0, "no frame after the first lays out");
+    // The relayout a frame replaces draws its new frame. These five change nothing, so since
+    // SKIP-IDENTICAL-RENDER (#1708) they are not drawn: the draw is asked for, as it was paid before.
     let full = {
         let started = std::time::Instant::now();
         for _ in 0..5 {
             engine.relayout(view).expect("relayout");
+            engine.render_view(view).expect("draw");
         }
         started.elapsed().as_secs_f64() * 1000.0 / 5.0
     };
