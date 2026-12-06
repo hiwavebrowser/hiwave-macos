@@ -348,6 +348,16 @@ pub(crate) struct DomHost {
     /// uses `:has()` (the engine's rule index), so an inline style write can change which rules
     /// match. `None` until the engine installs it: assumed yes (TREE-REUSE step (2)).
     pub(crate) style_attr_rules: Option<Rc<dyn Fn() -> bool>>,
+    /// YAHOO-Y1: the engine's flags for hidden subtrees' styles
+    /// (`DomBindings::set_hidden_styles`). A computed read of an element
+    /// under `display: none` or in `<head>` that no build styled sets
+    /// `wanted` and forces that build.
+    pub(crate) hidden_styles: Option<Rc<crate::HiddenStyles>>,
+    /// A read already forced a build for hidden styles since this layout
+    /// was published: the next miss answers from the fallback, so a
+    /// page that reads an element no build styles cannot force a build
+    /// per read.
+    pub(crate) hidden_retried: bool,
     /// NATIVE-SETPROPERTY: each element's inline declarations as last parsed, with the attribute text
     /// they were parsed from (`style_decls`). A pure function of the text, so an entry is right for any
     /// element whose attribute holds that text; at most `STYLE_DECLS_KEPT` are kept.
@@ -607,6 +617,13 @@ impl DomHost {
             true => dirty.cause().unwrap_or("other"),
             false => dirty.cause().unwrap_or("animation"),
         };
+        Self::force_layout(host, dirty, read, cause);
+    }
+
+    /// Lay the page out again now, through the engine's forced layout,
+    /// whatever was written: `force_layout_if_written` once it decided to,
+    /// and a computed read that wants hidden subtrees styled (YAHOO-Y1).
+    pub(crate) fn force_layout(host: &SharedDomHost, dirty: &crate::DirtyMark, read: &'static str, cause: &'static str) {
         let forced = {
             let mut h = host.borrow_mut();
             let spent = h.forced_in_task >= FORCED_LAYOUTS_PER_TASK;
@@ -629,7 +646,8 @@ impl DomHost {
             ControlWrites {
                 values: std::mem::take(&mut h.value_writes),
                 checked: std::mem::take(&mut h.checked_writes),
-                layer_only: dirty.only_layer_written_since_layout(),
+                // A read for hidden styles wants a build, not a frame over the published boxes.
+                layer_only: dirty.only_layer_written_since_layout() && cause != "hidden_style",
                 probe: ForcedReadProbe {
                     read,
                     cause,
@@ -654,6 +672,7 @@ impl DomHost {
         };
         h.geometry.clear();
         h.computed.borrow_mut().clear();
+        h.hidden_retried = false;
         h.computed_lines = laid.computed_lines;
         h.geometry_source = Some(laid.source);
         h.hit_tester = laid.hit_tester;
@@ -676,6 +695,76 @@ impl DomHost {
             h.forced_report.note(cause, read, ms);
         }
         dirty.laid_out();
+    }
+
+    /// YAHOO-Y1: before a computed read of an element no build styled,
+    /// under a `display: none` element or in `<head>`, ask the engine to
+    /// style hidden subtrees and lay the page out again, once per
+    /// published layout. A page that never reads such an element never
+    /// pays for styling them.
+    fn style_hidden_if_unstyled(host: &SharedDomHost, dirty: &crate::DirtyMark, args: &[JsValue]) {
+        let flags = {
+            let mut h = host.borrow_mut();
+            if h.hidden_retried || h.geometry.is_empty() && h.geometry_source.is_none() {
+                return;
+            }
+            let Some(flags) = h.hidden_styles.clone() else {
+                return;
+            };
+            // The published layout styled the hidden subtrees: what it left
+            // unstyled (a `<script>` in `<head>`, a detached tree) no build
+            // styles. A forced build per read would buy nothing (#1670: 127
+            // forced builds a run on yahoo).
+            if flags.walked.get() {
+                return;
+            }
+            let Some(node) = h.node(args) else {
+                return;
+            };
+            // Metadata elements are never styled under a hidden ancestor.
+            let metadata = node.tag_name().is_some_and(|t| {
+                matches!(
+                    t.to_ascii_lowercase().as_str(),
+                    "script" | "style" | "meta" | "link" | "title" | "base" | "template" | "noscript"
+                )
+            });
+            if !node.is_element() || metadata || h.computed_of(node.id.raw()).is_some() || !h.under_unstyled_hidden(&node) {
+                return;
+            }
+            h.hidden_retried = true;
+            flags
+        };
+        flags.wanted.set(true);
+        Self::force_layout(host, dirty, "computed_style", "hidden_style");
+    }
+
+    /// Whether `node` (an element with no published style) is in `<head>`
+    /// or under an element whose published style is `display: none`: the
+    /// first ancestor with a published style decides. Elements of no
+    /// document, or of another document's tree, are not.
+    fn under_unstyled_hidden(&self, node: &Rc<Node>) -> bool {
+        let Some(document) = self.document.as_ref() else {
+            return false;
+        };
+        let mut up = node.parent();
+        while let Some(n) = up {
+            if n.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("head")) {
+                return n.parent().is_some_and(|p| document.document_element().is_some_and(|html| Rc::ptr_eq(&p, &html)));
+            }
+            if let Some(lines) = self.computed_of(n.id.raw()) {
+                if !lines.lines().any(|l| l == "display\tnone") {
+                    return false;
+                }
+                // Hidden: and in this document's tree.
+                let mut top = n.clone();
+                while let Some(p) = top.parent() {
+                    top = p;
+                }
+                return Rc::ptr_eq(document.root(), &top);
+            }
+            up = n.parent();
+        }
+        false
     }
 
     /// A read that wanted a forced layout answers from the last layout:
@@ -1703,6 +1792,15 @@ fn under_hidden(host: &DomHost, container: &Rc<Node>, dirty: &crate::DirtyMark) 
     {
         return false;
     }
+    // #1670 R1: while the view holds a hidden subtree's style note (the last
+    // build walked, or a restyle kept notes from an earlier walk), a write
+    // here can make a note a read would find stale; the write must reach the
+    // next read. With no note held a read styles them afresh
+    // (`style_hidden_if_unstyled`), so LAT7 keeps its saving on pages that
+    // never read a hidden style.
+    if host.hidden_styles.as_ref().is_some_and(|h| h.walked.get() || h.held.get()) {
+        return false;
+    }
     if host.document.as_ref().is_none_or(|d| d.has_shadow_roots()) {
         return false;
     }
@@ -1717,16 +1815,23 @@ fn under_hidden(host: &DomHost, container: &Rc<Node>, dirty: &crate::DirtyMark) 
         return false;
     }
     // A box of its own: shown.
-    if host.computed_of(container.id.raw()).is_some_and(|l| !display_none(&l)) {
+    if host.geometry.contains_key(&container.id.raw()) {
         return false;
     }
+    // Up to the first ancestor with a box (shown) or computed `display:
+    // none` (hidden). A box-less ancestor in between is styled but not
+    // decisive: `display: contents`, a dropped empty box, or (YAHOO-Y1)
+    // an element under the hidden one, which now publishes its own style.
     let mut up = container.parent();
     while let Some(n) = up {
         if !plain(&n) {
             return false;
         }
-        if let Some(lines) = host.computed_of(n.id.raw()) {
-            return display_none(&lines);
+        if host.geometry.contains_key(&n.id.raw()) {
+            return false;
+        }
+        if host.computed_of(n.id.raw()).is_some_and(|l| display_none(&l)) {
+            return true;
         }
         up = n.parent();
     }
@@ -2246,6 +2351,14 @@ fn node_info(
         // web_cssom.js: the lifetime of a <style>'s sheet (new children or
         // a move make a new one); a sheet's `disabled` belongs to one.
         "sheetGen" => JsValue::Number(node.sheet_generation() as f64),
+        // web_cssom.js: a `<link>`'s loaded sheet (LINK-STYLESHEET-CSSRULES):
+        // its number, 0 for none, then its text, null when the sheet is
+        // another origin's.
+        "linkSheet" => JsValue::Number(page.and_then(|d| d.link_sheet(node)).map_or(0.0, |(serial, _)| serial as f64)),
+        "linkSheetText" => match page.and_then(|d| d.link_sheet(node)) {
+            Some((_, Some(text))) => JsValue::String(text.to_string()),
+            _ => JsValue::Null,
+        },
         "first" => node_id(node.first_child()),
         "last" => node_id(node.last_child()),
         "next" => node_id(node.next_sibling()),
@@ -2622,6 +2735,9 @@ pub(crate) fn install(
                 }
                 DomHost::ensure_fresh_geometry(&h, &d, read);
                 h.borrow_mut().forced_read_node = None;
+            }
+            if field == Some("computed") {
+                DomHost::style_hidden_if_unstyled(&h, &d, args);
             }
             let host = h.borrow();
             match (host.node(args), field) {
@@ -8219,6 +8335,109 @@ const WRAPPERS_JS: &str = r#"
     // The global `document` becomes the Document wrapper.
     var doc = g.document;
     Object.setPrototypeOf(doc, Document.prototype);
+    // DOCUMENT-ACCESSORS-ON-PROTOTYPE: readyState, cookie, referrer, URL,
+    // domain and lastModified are accessors on Document.prototype, as in
+    // Chrome for Testing 148 (enumerable, configurable; cookie and domain
+    // with setters; a getter called on a non-document throws TypeError), not
+    // own data properties of `document`. A page that wraps one does
+    // Object.getOwnPropertyDescriptor(Document.prototype, name).get.call(document)
+    // (Transcend's airgap.js on vimeo): that descriptor was undefined.
+    // Each document's values live here; the engine writes them through
+    // __rk.setDocState, since a page's assignment to a getter-only docAccessor
+    // does nothing (TypeError in strict code), as in Chrome.
+    var docStateMap = new WeakMap();
+    function docPad2(n) { return (n < 10 ? '0' : '') + n; }
+    function docLastModifiedNow() {
+        var t = new Date();
+        return docPad2(t.getMonth() + 1) + '/' + docPad2(t.getDate()) + '/' + t.getFullYear() + ' ' +
+            docPad2(t.getHours()) + ':' + docPad2(t.getMinutes()) + ':' + docPad2(t.getSeconds());
+    }
+    // A document no engine code set up (DOMParser's, createHTMLDocument's)
+    // reads Chrome's defaults: complete, the creator's URL, no referrer.
+    function docStateOf(d) {
+        // A real document is a host node (slotOf throws 'Illegal
+        // invocation' for an object that only inherits the prototype).
+        if (!(d instanceof Document)) throw new TypeError('Illegal invocation');
+        slotOf(d);
+        var st = docStateMap.get(d);
+        if (!st) {
+            st = { readyState: 'complete', URL: docStateMap.get(doc) ? docStateMap.get(doc).URL : 'about:blank',
+                   referrer: '', lastModified: docLastModifiedNow() };
+            docStateMap.set(d, st);
+        }
+        return st;
+    }
+    docStateMap.set(doc, {
+        readyState: Object.prototype.hasOwnProperty.call(doc, 'readyState') ? String(doc.readyState) : 'loading',
+        URL: Object.prototype.hasOwnProperty.call(doc, 'URL') ? String(doc.URL) : 'about:blank',
+        referrer: Object.prototype.hasOwnProperty.call(doc, 'referrer') ? String(doc.referrer) : '',
+        lastModified: docLastModifiedNow()
+    });
+    ['readyState', 'cookie', 'referrer', 'URL', 'domain', 'lastModified'].forEach(function (k) { delete doc[k]; });
+    // The window's effective domain (HTML "document.domain"): the host of
+    // the page's URL until script sets a parent domain. Every document of
+    // this window reads it, as Chrome's DOMParser and createHTMLDocument
+    // documents do.
+    var docEffectiveDomain = null;
+    function docHostOf(url) {
+        var m = /^[a-z][a-z0-9+.-]*:\/\/(?:[^@\/?#]*@)?(\[[^\]]*\]|[^:\/?#]*)/i.exec(url);
+        return m ? m[1].toLowerCase() : '';
+    }
+    var docCookieAccess = null;
+    function docAccessor(name, get, set) {
+        // No `set` key at all for a getter-only member: Boa refuses an
+        // explicit `set: undefined`.
+        var desc = { get: get, enumerable: true, configurable: true };
+        if (set) desc.set = set;
+        Object.defineProperty(Document.prototype, name, desc);
+    }
+    docAccessor('readyState', function () { return docStateOf(this).readyState; });
+    docAccessor('URL', function () { return docStateOf(this).URL; });
+    docAccessor('referrer', function () { return docStateOf(this).referrer; });
+    docAccessor('lastModified', function () { return docStateOf(this).lastModified; });
+    docAccessor('domain', function () {
+        docStateOf(this);
+        return docEffectiveDomain !== null ? docEffectiveDomain : docHostOf(docStateOf(doc).URL);
+    }, function (v) {
+        docStateOf(this);
+        // HTML "document.domain" setter: a document with no browsing context
+        // (DOMParser's, createHTMLDocument's) refuses it, as Chrome 148 does.
+        if (this !== doc) {
+            throw new DOMException("Failed to set the 'domain' property on 'Document': " +
+                "the document has no browsing context.", 'SecurityError');
+        }
+        var now = docEffectiveDomain !== null ? docEffectiveDomain : docHostOf(docStateOf(doc).URL);
+        v = String(v).toLowerCase();
+        // A single label is a public suffix ('test', 'com'); Chrome refuses it.
+        // Multi-label public suffixes (co.uk) need the public suffix list,
+        // which the engine does not carry yet.
+        if (v.indexOf('.') < 0) {
+            throw new DOMException("Failed to set the 'domain' property on 'Document': '" + v +
+                "' is a top-level domain.", 'SecurityError');
+        }
+        // The current host or a parent of it; anything else is refused.
+        if (v === '' || !(v === now || (now.length > v.length && now.slice(-(v.length + 1)) === '.' + v))) {
+            throw new DOMException("Failed to set the 'domain' property on 'Document': '" + v +
+                "' is not a suffix of '" + now + "'.", 'SecurityError');
+        }
+        docEffectiveDomain = v;
+    });
+    // The page's own document reads and writes the cookie jar the engine
+    // hands over (__rk.cookieAccess); any other document has no cookies.
+    docAccessor('cookie', function () {
+        docStateOf(this);
+        return this === doc && docCookieAccess ? docCookieAccess.get() : '';
+    }, function (v) {
+        docStateOf(this);
+        if (this === doc && docCookieAccess) docCookieAccess.set(String(v));
+    });
+    __rk.cookieAccess = function (get, set) { docCookieAccess = { get: get, set: set }; };
+    // The engine's writes: `document.readyState = ...` and friends from Rust.
+    __rk.setDocState = function (d, name, value) {
+        var st = docStateOf(d);
+        st[name] = String(value);
+        if (name === 'URL') docEffectiveDomain = d === doc ? null : docEffectiveDomain;
+    };
     // The stub's own factories would shadow the Rust-backed ones.
     delete doc.createElement;
     delete doc.createTextNode;
@@ -8286,6 +8505,14 @@ const WRAPPERS_JS: &str = r#"
         var s = node != null ? node[SLOT] : undefined;
         if (!s || s.gen !== gen) return -1;
         return N.info(s.gen, s.id, 'sheetGen');
+    };
+    // web_cssom.js: a <link rel=stylesheet>'s loaded sheet. Without `text`:
+    // a number that changes when the sheet does, 0 while it has none. With
+    // `text`: the sheet's text, or null when it is another origin's.
+    __rk.linkSheet = function (node, text) {
+        var s = node != null ? node[SLOT] : undefined;
+        if (!s || s.gen !== gen) return text ? null : 0;
+        return N.info(s.gen, s.id, text ? 'linkSheetText' : 'linkSheet');
     };
 
     // For dom/editing.js, which deletes it.

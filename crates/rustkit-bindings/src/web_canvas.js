@@ -11,7 +11,7 @@
 // (getImageData, putImageData, createImageData, ImageData, drawImage of a
 // canvas or a loaded <img>, createPattern, createRadialGradient). Members
 // not listed are absent, not stubbed: no shadows, globalCompositeOperation,
-// isPointInPath. toDataURL is a PNG of the bitmap (no JPEG or WebP encoder). getContext of any other kind is null.
+// toDataURL is a PNG of the bitmap (no JPEG or WebP encoder). isPointInPath and isPointInStroke answer for the current path. getContext of any other kind is null.
 (function (g) {
     var C = __rk.canvasCall, slot = __rk.canvasSlot;
     var Canvas = g.HTMLCanvasElement;
@@ -473,6 +473,23 @@
         C(d.gen, d.id, 'stroke');
     });
     method(P, 'clip', function clip(r) { var d = data(this); call(d, 'clip', rule(r)); });
+    // The current path only: no Path2D exists yet, so the (path, x, y)
+    // overload cannot be called.
+    method(P, 'isPointInPath', function isPointInPath(x, y) {
+        need(2, arguments, 'CanvasRenderingContext2D', 'isPointInPath');
+        var d = data(this), r = arguments[2];
+        if (r !== undefined) {
+            r = String(r);
+            if (r !== 'nonzero' && r !== 'evenodd') {
+                throw new TypeErrorAtInstall("Failed to execute 'isPointInPath' on 'CanvasRenderingContext2D': The provided value '" + r + "' is not a valid enum value of type CanvasFillRule.");
+            }
+        }
+        return call(d, 'isPointInPath', +x, +y, r === undefined ? 'nonzero' : r) === true;
+    });
+    method(P, 'isPointInStroke', function isPointInStroke(x, y) {
+        need(2, arguments, 'CanvasRenderingContext2D', 'isPointInStroke');
+        return call(data(this), 'isPointInStroke', +x, +y) === true;
+    });
 
     // ---- Pixels: the bitmap rasterized behind the recording (STR-7).
     // An ImageData's bytes are a real Uint8ClampedArray that the host fills

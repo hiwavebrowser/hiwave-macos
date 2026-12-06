@@ -3645,13 +3645,13 @@
 
         <!-- Quick actions -->
         <section class="sidebar-section actions-section">
-            <div class="action-item shield-status" id="sidebarShieldStatus">
-                <span class="action-icon">&#128737;</span>
+            <div class="action-item shield-status" id="sidebarShieldStatus" role="button" tabindex="0">
+                <span class="action-icon" aria-hidden="true">&#128737;</span>
                 <span class="action-label">Shield</span>
                 <span class="action-badge" id="sidebarShieldBadge">0</span>
             </div>
-            <div class="action-item" id="sidebarBlocklistBtn" style="position: relative;">
-                <span class="action-icon">&#128683;</span>
+            <div class="action-item" id="sidebarBlocklistBtn" style="position: relative;" role="button" tabindex="0" aria-label="Blocked Sites">
+                <span class="action-icon" aria-hidden="true">&#128683;</span>
                 <span class="action-label">Blocked Sites</span>
                 <span class="action-badge" id="sidebarBlocklistBadge">0</span>
                 <div class="blocklist-dropdown hidden" id="blocklistDropdown">
@@ -3659,12 +3659,12 @@
                     <div id="blocklistContent"></div>
                 </div>
             </div>
-            <div class="action-item" id="sidebarReportBtn">
-                <span class="action-icon">&#128200;</span>
+            <div class="action-item" id="sidebarReportBtn" role="button" tabindex="0" aria-label="Analytics Report">
+                <span class="action-icon" aria-hidden="true">&#128200;</span>
                 <span class="action-label">Analytics Report</span>
             </div>
-            <div class="action-item" id="sidebarSettingsBtn">
-                <span class="action-icon">&#9881;</span>
+            <div class="action-item" id="sidebarSettingsBtn" role="button" tabindex="0" aria-label="Settings">
+                <span class="action-icon" aria-hidden="true">&#9881;</span>
                 <span class="action-label">Settings</span>
             </div>
         </section>
@@ -5724,6 +5724,18 @@
                 dropdown.classList.add('hidden');
             }
         }
+
+        // CH3.A8: a div with role="button" (the sidebar's actions) answers
+        // Enter and Space as a <button> does, so the keyboard alone reaches
+        // what the mouse does.
+        document.addEventListener('keydown', (e) => {
+            const el = e.target;
+            if (!el || !el.getAttribute || el.getAttribute('role') !== 'button' || el.tagName === 'BUTTON') return;
+            if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                el.click();
+            }
+        });
 
         // Initialize sidebar actions
         function initSidebarActions() {

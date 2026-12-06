@@ -113,7 +113,7 @@ fn drawing_members_are_there_and_the_rest_absent() {
                 var have = ['save','restore','scale','rotate','translate','transform','setTransform','resetTransform','fillRect','clearRect','strokeRect', \
                 'beginPath','moveTo','lineTo','arc','arcTo','bezierCurveTo','quadraticCurveTo','rect','closePath','fill','stroke','clip', \
                 'setLineDash','getLineDash','fillText','strokeText','measureText','createLinearGradient','getImageData','putImageData','createImageData','drawImage','createPattern','createRadialGradient'].filter(function (m) { return typeof x[m] !== 'function'; }); \
-                var absent = ['isPointInPath','shadowBlur','globalCompositeOperation'].filter(function (m) { return m in x; }); \
+                var absent = ['shadowBlur','globalCompositeOperation'].filter(function (m) { return m in x; }); \
                 JSON.stringify([have, absent, typeof document.getElementById('c').toDataURL])"),
         "[[],[],\"function\"]"
     );
@@ -523,6 +523,31 @@ fn to_data_url_types_quality_and_empty_canvases() {
     );
 }
 
+/// CANVAS-ISPOINTINPATH: every expected value below is Chrome for Testing
+/// 148.0.7778.216's (`tools/parity_oracle/canvas_ispointinpath_log.mjs`).
+/// The AWS WAF challenge on amazon, booking and binance calls it and dies on
+/// "not a callable function" when it is absent.
+#[test]
+fn is_point_in_path_answers_as_chrome_148_does() {
+    let b = bound();
+    assert_eq!(
+        ev(&b, "var x = document.getElementById('c').getContext('2d'), r = [], t = function (v) { r.push(v); }; \
+                x.beginPath(); x.rect(10, 10, 50, 50); \
+                t(x.isPointInPath(30, 30)); t(x.isPointInPath(70, 30)); t(x.isPointInPath(10, 30)); t(x.isPointInPath(10, 10)); t(x.isPointInPath(60, 30)); \
+                x.beginPath(); x.rect(0, 0, 80, 80); x.rect(20, 20, 40, 40); \
+                t(x.isPointInPath(40, 40)); t(x.isPointInPath(40, 40, 'evenodd')); t(x.isPointInPath(40, 40, 'nonzero')); \
+                x.beginPath(); x.rect(0, 0, 80, 80); x.moveTo(20, 20); x.lineTo(20, 60); x.lineTo(60, 60); x.lineTo(60, 20); x.closePath(); \
+                t(x.isPointInPath(40, 40)); t(x.isPointInPath(40, 40, 'evenodd')); \
+                x.beginPath(); x.scale(2, 2); x.rect(10, 10, 10, 10); t(x.isPointInPath(30, 30)); t(x.isPointInPath(15, 15)); x.setTransform(1, 0, 0, 1, 0, 0); \
+                x.beginPath(); x.moveTo(0, 0); x.lineTo(40, 0); x.lineTo(0, 40); t(x.isPointInPath(10, 10)); t(x.isPointInPath(35, 35)); \
+                x.beginPath(); x.rect(0, 0, 50, 50); t(x.isPointInPath(NaN, 5)); t(x.isPointInPath(Infinity, 5)); t(x.isPointInPath('5', '5')); \
+                x.beginPath(); x.arc(50, 50, 20, 0, Math.PI * 2); t(x.isPointInPath(50, 50)); t(x.isPointInPath(75, 50)); \
+                x.beginPath(); t(x.isPointInPath(5, 5)); \
+                JSON.stringify(r)"),
+        "[true,false,true,true,true,true,false,true,false,false,true,false,true,false,false,false,true,true,false,false]"
+    );
+}
+
 #[test]
 fn to_data_url_of_a_tainted_canvas_is_a_security_error() {
     let doc = Rc::new(Document::parse_html("<!DOCTYPE html><html><body><canvas id=c width=4 height=3></canvas><img id=o></body></html>").unwrap());
@@ -538,5 +563,37 @@ fn to_data_url_of_a_tainted_canvas_is_a_security_error() {
         ev(&b, "var c = document.getElementById('c'); c.getContext('2d').drawImage(document.getElementById('o'), 0, 0); \
                 try { c.toDataURL(); 'none'; } catch (e) { e.name + ': ' + e.message; }"),
         "SecurityError: Failed to execute 'toDataURL' on 'HTMLCanvasElement': Tainted canvases may not be exported."
+    );
+}
+
+#[test]
+fn is_point_in_path_checks_its_arguments_as_chrome_148_does() {
+    let b = bound();
+    assert_eq!(
+        ev(&b, "var x = document.getElementById('c').getContext('2d'); x.beginPath(); x.rect(0, 0, 50, 50); \
+                var m = function (f) { try { return String(f()); } catch (e) { return e.name + ': ' + e.message; } }; \
+                JSON.stringify([m(function () { return x.isPointInPath(5, 5, 'bogus'); }), m(function () { return x.isPointInPath(5); }), \
+                m(function () { return x.isPointInPath(); }), m(function () { return x.isPointInStroke(5); }), x.isPointInPath.length, x.isPointInStroke.length])"),
+        "[\"TypeError: Failed to execute 'isPointInPath' on 'CanvasRenderingContext2D': The provided value 'bogus' is not a valid enum value of type CanvasFillRule.\",\
+\"TypeError: Failed to execute 'isPointInPath' on 'CanvasRenderingContext2D': 2 arguments required, but only 1 present.\",\
+\"TypeError: Failed to execute 'isPointInPath' on 'CanvasRenderingContext2D': 2 arguments required, but only 0 present.\",\
+\"TypeError: Failed to execute 'isPointInStroke' on 'CanvasRenderingContext2D': 2 arguments required, but only 1 present.\",2,2]"
+    );
+}
+
+#[test]
+fn is_point_in_stroke_answers_as_chrome_148_does() {
+    let b = bound();
+    assert_eq!(
+        ev(&b, "var x = document.getElementById('c').getContext('2d'), r = [], t = function (v) { r.push(v); }; \
+                x.beginPath(); x.moveTo(10, 50); x.lineTo(90, 50); x.lineWidth = 10; \
+                t(x.isPointInStroke(50, 53)); t(x.isPointInStroke(50, 57)); t(x.isPointInStroke(50, 55)); t(x.isPointInStroke(11, 50)); t(x.isPointInStroke(8, 50)); \
+                x.lineWidth = 1; x.beginPath(); x.moveTo(10, 10); x.lineTo(60, 10); x.lineTo(60, 60); t(x.isPointInStroke(35, 35)); \
+                x.beginPath(); x.moveTo(10, 10); x.lineTo(60, 10); x.lineTo(60, 60); x.closePath(); t(x.isPointInStroke(35, 35)); t(x.isPointInStroke(40, 20)); \
+                x.lineWidth = 10; x.lineCap = 'square'; x.beginPath(); x.moveTo(10, 80); x.lineTo(90, 80); t(x.isPointInStroke(7, 80)); \
+                x.lineCap = 'round'; t(x.isPointInStroke(6, 84)); t(x.isPointInStroke(6, 80)); \
+                x.lineCap = 'butt'; t(x.isPointInStroke(NaN, 80)); \
+                JSON.stringify(r)"),
+        "[true,false,true,true,false,false,true,false,true,false,true,false]"
     );
 }

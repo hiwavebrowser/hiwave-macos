@@ -12,6 +12,7 @@
 //   hwdrive window   <pid>
 //   hwdrive windows  <pid>                  (every ordinary window, on screen or not)
 //   hwdrive find     <pid> <text>|role:<AXRole>  (elements by their accessible text or role)
+//   hwdrive focused  <pid>                  (the app's AXFocusedUIElement: role, title, box)
 //   hwdrive activate <pid>
 //   hwdrive move     <pid> <x> <y>
 //   hwdrive click    <pid> <x> <y>
@@ -327,6 +328,41 @@ case "find":
         return out
     }
     emit(role == nil ? describe(hits[0]) : ["found": hits.prefix(50).map(describe)])
+
+case "focused":
+    // The element the keyboard focus is on, as Accessibility reports it
+    // (the app's AXFocusedUIElement): its role, title (or description),
+    // value and box in the main window's coordinates. Reads only.
+    if !AXIsProcessTrusted() {
+        emit(["error": "no Accessibility grant (System Settings > Privacy & Security > Accessibility)"], code: 3)
+    }
+    func attr(_ e: AXUIElement, _ name: String) -> CFTypeRef? {
+        var v: CFTypeRef?
+        return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil
+    }
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    var focusedEl: AXUIElement?
+    for _ in 0..<10 {
+        if let v = attr(app, kAXFocusedUIElementAttribute as String), CFGetTypeID(v) == AXUIElementGetTypeID() {
+            focusedEl = (v as! AXUIElement)
+            break
+        }
+        usleep(100_000)
+    }
+    guard let el = focusedEl else { emit(["error": "no focused element"], code: 2) }
+    let origin = requireWindow(pid).frame.origin
+    var pos = CGPoint.zero, size = CGSize.zero
+    if let v = attr(el, kAXPositionAttribute as String) { AXValueGetValue(v as! AXValue, .cgPoint, &pos) }
+    if let v = attr(el, kAXSizeAttribute as String) { AXValueGetValue(v as! AXValue, .cgSize, &size) }
+    var out: [String: Any] = [
+        "role": (attr(el, kAXRoleAttribute as String) as? String) ?? "",
+        "title": (attr(el, kAXTitleAttribute as String) as? String)
+            ?? (attr(el, kAXDescriptionAttribute as String) as? String) ?? "",
+        "box": [pos.x - origin.x, pos.y - origin.y, size.width, size.height],
+    ]
+    if let n = attr(el, kAXValueAttribute as String) as? NSNumber { out["value"] = n.intValue }
+    emit(out)
 
 case "activate":
     requireInput()

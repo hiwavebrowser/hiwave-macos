@@ -412,6 +412,17 @@ pub(crate) fn install(
                     Err(_) => JsValue::String(String::new()),
                 };
             }
+            if matches!(op, "isPointInPath" | "isPointInStroke") {
+                let Some(ctx) = store.contexts.get(&node) else {
+                    return JsValue::Boolean(false);
+                };
+                let (x, y) = (num(args, 3), num(args, 4));
+                return JsValue::Boolean(if op == "isPointInPath" {
+                    ctx.is_point_in_path(x, y, text(args, 5) == Some("evenodd"))
+                } else {
+                    ctx.is_point_in_stroke(x, y)
+                });
+            }
             if op == "measure" {
                 let (Some(t), Some(font)) = (
                     text(args, 3),

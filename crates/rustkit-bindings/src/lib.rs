@@ -194,6 +194,8 @@ mod engine_event_origin_tests;
 #[cfg(test)]
 mod window_error_event_tests;
 #[cfg(test)]
+mod window_frame_element_tests;
+#[cfg(test)]
 mod host_object_tests;
 #[cfg(test)]
 mod bookkeeping_paths_tests;
@@ -487,6 +489,24 @@ pub struct IpcMessage {
 /// IPC callback type for handling messages from JavaScript.
 pub type IpcCallback = Box<dyn Fn(IpcMessage) + Send + Sync>;
 
+/// YAHOO-Y1: a view's flags for the styles of elements with no box under
+/// a `display: none` ancestor or in `<head>`, shared by the engine and the
+/// bindings. A build styles those subtrees only when the page reads them.
+#[derive(Debug, Default)]
+pub struct HiddenStyles {
+    /// Set by a computed read of such an element that no build styled:
+    /// the next build styles the hidden subtrees (and clears it).
+    pub wanted: std::cell::Cell<bool>,
+    /// Whether the last build styled them. A read that still finds no
+    /// style after such a build answers from the fallback and forces
+    /// nothing: no build would style it.
+    pub walked: std::cell::Cell<bool>,
+    /// Whether the view holds any hidden subtree's style note, from this
+    /// build or an earlier walk a restyle kept. A write inside a hidden
+    /// subtree is then not unseen: a read could find the old note.
+    pub held: std::cell::Cell<bool>,
+}
+
 /// Event targets for `window` and `document`, timers on a virtual clock, and
 /// the sink for exceptions nothing catches.
 ///
@@ -547,16 +567,16 @@ delete globalThis.__rustkit_app_read;
 /// `host_object_tests` checks the list against the scripts.
 pub(crate) const HOST_SLOTS: &[&str] = &[
     "FocusEvent", "adoptTo", "advanceTimers", "advanceTimersFramed", "animatedStyle", "animationNow", "animationRound", "becomeFrame", "builtins",
-    "canvasCall", "canvasSlot", "compose",
+    "canvasCall", "canvasSlot", "compose", "cookieAccess",
     "decodeWait", "dispatchTo", "domDirty", "domHooks", "domReset", "dragStore", "dropEventProto", "dropTimers", "editKey",
     "finishComposing", "fire", "fireAnimation", "fireDrag", "fireError", "fireInput", "fireKey", "fireMouse", "fireOn",
     "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "followLink", "fragmentNavigation", "framePending", "frameRounds", "hasCtor", "historyReset",
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
-    "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "locationHashSync",
+    "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
     "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaEvent", "net", "newTextEvent", "nextTimer",
     "now", "observersTick", "pendingFrameRound", "perfNow", "pickOption", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
-    "setSheetDisabled", "sheetGeneration", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timelineNow", "treeTurn", "trust", "turnFrameAt", "userEdit",
+    "setDocState", "setSheetDisabled", "sheetGeneration", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timelineNow", "treeTurn", "trust", "turnFrameAt", "userEdit",
     "userScrolled", "userScrolledElement", "viewFocused", "wakeSoon", "wheelBlocks",
     // Installed only in an app page loaded for its reads (`new_internal_page`).
     "appRead",
@@ -2758,16 +2778,14 @@ impl DomBindings {
                 JsValue::Null
             }),
         )?;
-        runtime.evaluate_script(
+        runtime.evaluate_with_host(
             r#"(function (g) {
                 var get = g.__rustkit_cookie_get, set = g.__rustkit_cookie_set;
                 delete g.__rustkit_cookie_get;
                 delete g.__rustkit_cookie_set;
-                Object.defineProperty(g.document, 'cookie', {
-                    get: function () { return get(); },
-                    set: function (v) { set(String(v)); },
-                    configurable: true, enumerable: true
-                });
+                // The accessor is Document.prototype's (dom.rs); it reads
+                // and writes this jar for the page's own document.
+                __rk.cookieAccess(function () { return get(); }, function (v) { set(String(v)); });
             })(globalThis);"#,
         )?;
         Ok(())
@@ -3544,7 +3562,17 @@ impl DomBindings {
     /// with the geometry (LAT8). Call after `set_geometry_source`, which
     /// drops the previous layout's.
     pub fn set_computed_lines(&self, lines: Option<ComputedLines>) {
-        self.dom_host.borrow_mut().computed_lines = lines;
+        let mut host = self.dom_host.borrow_mut();
+        host.computed_lines = lines;
+        host.hidden_retried = false;
+    }
+
+    /// YAHOO-Y1: the engine's flags for styling the subtrees under
+    /// `display: none` elements and `<head>` (`HiddenStyles`). A computed
+    /// read of such an element that no build styled sets `wanted` and
+    /// forces that build (`DomHost::style_hidden_if_unstyled`).
+    pub fn set_hidden_styles(&self, flags: Option<std::rc::Rc<HiddenStyles>>) {
+        self.dom_host.borrow_mut().hidden_styles = flags;
     }
 
     /// Set the document.
@@ -3561,7 +3589,7 @@ impl DomBindings {
         // Sync to JS
         // (`document.title` reads the new document's <title> itself.)
         let mut runtime = self.runtime.borrow_mut();
-        runtime.evaluate_script("document.readyState = 'complete';")?;
+        runtime.evaluate_with_host("__rk.setDocState(document, 'readyState', 'complete');")?;
 
         // Rebind the DOM wrappers. Wrappers handed out for a previous
         // document stop resolving (their generation no longer matches).
@@ -3605,7 +3633,7 @@ impl DomBindings {
             window.location.search = {:?};
             if (__rk.locationHashSync) __rk.locationHashSync({:?});
             window.location.origin = {:?};
-            document.URL = {:?};
+            __rk.setDocState(document, 'URL', {:?});
             if (__rk.historyReset) __rk.historyReset();
             "#,
             location.href,
@@ -3656,6 +3684,15 @@ impl DomBindings {
     /// script source). See [`JsRuntime::evaluate_host_turn`].
     pub fn host_turn(&self, body: &str, strings: &[&str]) -> Result<JsValue, BindingError> {
         self.runtime.borrow_mut().evaluate_host_turn(body, strings).map_err(Into::into)
+    }
+
+    /// Run one of the engine's own scripts with the host object (`__rk`) in
+    /// scope, NOT as a turn of page script: no recursion reset, no
+    /// interrupt consumed, no rejection report. For a write the engine makes
+    /// after a Stop (the stopped document's `readyState`), where a turn
+    /// would take the Stop's interrupt as its own (#1679 R1).
+    pub fn host_script(&self, body: &str) -> Result<JsValue, BindingError> {
+        self.runtime.borrow_mut().evaluate_with_host(body).map_err(Into::into)
     }
 
     /// Evaluate a script in the bound context.
@@ -4257,7 +4294,7 @@ impl DomBindings {
     /// nothing and fires nothing.
     pub fn set_ready_state(&self, state: &str) -> Result<(), BindingError> {
         self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "if (document.readyState !== {0:?}) {{ document.readyState = {0:?}; __rk.fire('document', 'readystatechange'); }}",
+            "if (document.readyState !== {0:?}) {{ __rk.setDocState(document, 'readyState', {0:?}); __rk.fire('document', 'readystatechange'); }}",
             state
         ), &[])?;
         Ok(())

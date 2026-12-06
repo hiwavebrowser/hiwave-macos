@@ -305,6 +305,8 @@ use rustkit_layout::{
 };
 use std::borrow::Cow;
 use std::cell::Cell;
+mod accessibility;
+pub use accessibility::AccessibilityKey;
 pub mod inspector;
 mod inspector_glue;
 mod svg_computed;
@@ -391,7 +393,7 @@ pub const LIVE_SCRIPT_STOP_MS: u64 = 30_000;
 /// real time and `performance.now()` jumped with it.
 pub const LIVE_TIMER_HORIZON_MS: u64 = 0;
 pub use content_thread::{
-    content_stack_bytes, content_thread_enabled, ContentThread, ContentThreadError,
+    content_stack_bytes, content_thread_enabled, ContentThread, ContentThreadError, PageAccessibility,
 };
 mod wgate;
 pub use wgate::{InputClass, InputMark, VisitTag};
@@ -572,6 +574,8 @@ mod inline_mid_line_tests;
 mod logical_size_tests;
 #[cfg(all(test, feature = "headless"))]
 mod window_event_path_tests;
+#[cfg(all(test, feature = "headless"))]
+mod window_frame_element_tests;
 #[cfg(all(test, feature = "headless"))]
 mod flex_remeasure_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
@@ -778,6 +782,8 @@ fn serialize_font_family_list(stored: &str) -> String {
 #[cfg(test)]
 mod ancestor_attribute_query_tests;
 #[cfg(test)]
+mod annex_b_tests;
+#[cfg(test)]
 mod font_family_serialization_tests;
 #[cfg(test)]
 mod match_media_tests;
@@ -844,6 +850,8 @@ mod positioned_paint_order_tests;
 #[cfg(test)]
 mod abspos_percent_height_image_tests;
 #[cfg(test)]
+mod accessibility_tests;
+#[cfg(test)]
 mod flex_abspos_static_position_tests;
 #[cfg(test)]
 mod offset_parent_tests;
@@ -863,6 +871,8 @@ mod script_scroll_tests;
 mod resize_coalesce_tests;
 #[cfg(all(test, feature = "headless"))]
 mod flex_percent_basis_tests;
+#[cfg(all(test, feature = "headless"))]
+mod flex_pplx_centering_tests;
 #[cfg(all(test, feature = "headless"))]
 mod flex_aspect_ratio_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1205,6 +1215,8 @@ mod work_counters_tests;
 mod scroll_into_view_tests;
 #[cfg(all(test, feature = "headless"))]
 mod inserted_link_tests;
+#[cfg(all(test, feature = "headless"))]
+mod link_sheet_cssom_tests;
 #[cfg(all(test, feature = "headless"))]
 mod link_sheet_order_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -2047,6 +2059,26 @@ impl ViewState {
         let (owners, sheets) = link_sheets(&self.sheet_links, &self.fetched_sheets);
         self.external_sheet_owners = Rc::new(owners);
         self.external_stylesheets = Rc::new(sheets);
+        self.publish_link_sheets();
+    }
+
+    /// Row LINK-STYLESHEET-CSSRULES: give the document each stylesheet
+    /// link's loaded sheet, so its CSSOM `cssRules` are the sheet's rules
+    /// (web_cssom.js parses the text as it does a `<style>`'s). Another
+    /// origin's sheet is published without text: its `cssRules` throws.
+    fn publish_link_sheets(&self) {
+        let Some(document) = self.document.as_deref() else {
+            return;
+        };
+        let sheets = self
+            .sheet_links
+            .iter()
+            .filter_map(|link| {
+                let sheet = self.fetched_sheets.get(&link.url)?.as_ref()?;
+                Some((link.owner, sheet.cssom_text.clone()))
+            })
+            .collect();
+        document.set_link_sheets(sheets);
     }
 
     /// What `log`'s writes could restyle, against the rule index this view
@@ -2520,7 +2552,7 @@ thread_local! {
 fn settle_ready_state(bindings: Option<&DomBindings>) {
     let Some(bindings) = bindings else { return };
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        bindings.evaluate("if (document.readyState !== 'complete') { document.readyState = 'complete'; }")
+        bindings.host_script("if (document.readyState !== 'complete') { __rk.setDocState(document, 'readyState', 'complete'); }")
     }));
 }
 
@@ -3941,14 +3973,33 @@ fn absolutize_css_urls(css: &str, sheet_url: &Url) -> String {
             }
             b'u' | b'U'
                 if b.len() >= i + 4
-                    && css[i..i + 4].eq_ignore_ascii_case("url(")
+                    && b[i..i + 4].eq_ignore_ascii_case(b"url(")
                     && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'-' || b[i - 1] == b'_')) =>
             {
                 let arg_start = i + 4;
-                let Some(close) = css[arg_start..].find(')').map(|e| arg_start + e) else {
-                    break;
+                // A quoted argument ends at its closing quote: a `)` inside it is part of the URL
+                // (`url("a_(1).png")`); the first `)` after the quote closes the function.
+                let lead = css[arg_start..].len() - css[arg_start..].trim_start().len();
+                let (raw_end, close) = match b.get(arg_start + lead) {
+                    Some(&q @ (b'"' | b'\'')) => {
+                        let mut j = arg_start + lead + 1;
+                        while j < b.len() && b[j] != q {
+                            j += if b[j] == b'\\' { 2 } else { 1 };
+                        }
+                        let after = (j + 1).min(b.len());
+                        let Some(close) = css[after..].find(')').map(|e| after + e) else {
+                            break;
+                        };
+                        (after, close)
+                    }
+                    _ => {
+                        let Some(close) = css[arg_start..].find(')').map(|e| arg_start + e) else {
+                            break;
+                        };
+                        (close, close)
+                    }
                 };
-                let raw = css[arg_start..close].trim();
+                let raw = css[arg_start..raw_end].trim();
                 let (quote, inner) = match raw.as_bytes().first() {
                     Some(&q @ (b'"' | b'\'')) if raw.len() >= 2 && raw.as_bytes()[raw.len() - 1] == q => {
                         (Some((q as char).to_string()), &raw[1..raw.len() - 1])
@@ -11343,8 +11394,10 @@ impl Engine {
         let mut error_page = None;
         if !status.is_success() {
             let body = match response.take() {
-                Some(response) => match watch.unless_cancelled(response.text()).await {
-                    Some(text) => text.unwrap_or_default(),
+                // Decoded like any document (NAV-UTF8-REFUSED): a strict UTF-8 read
+                // turned a windows-1252 403 page into '' and failed the load.
+                Some(response) => match watch.unless_cancelled(response.html_text()).await {
+                    Some(text) => text.map(|(text, _)| text).unwrap_or_default(),
                     None => return Ok(()),
                 },
                 None => String::new(),
@@ -11403,12 +11456,17 @@ impl Engine {
         // Parse HTML
         let html = match (error_page, response) {
             (Some(body), _) => body,
-            (None, Some(response)) => match watch.unless_cancelled(response.text()).await {
+            // Decoded by the HTML encoding sniffing algorithm, not as strict UTF-8:
+            // a windows-1251 or GBK page failed the load (NAV-UTF8-REFUSED).
+            (None, Some(response)) => match watch.unless_cancelled(response.html_text()).await {
                 None => {
                     debug!(?id, %url, "Navigation cancelled while its body was read");
                     return Ok(());
                 }
-                Some(Ok(text)) => {
+                Some(Ok((text, encoding))) => {
+                    if encoding != "UTF-8" {
+                        debug!(?id, encoding, "Document decoded from a legacy encoding");
+                    }
                     if let Some(received) = received.take() {
                         received.read(text.len());
                     }
@@ -11416,7 +11474,7 @@ impl Engine {
                 }
                 Some(Err(e)) => {
                     if let Some(received) = received.take() {
-                        received.fail(FailureStage::Decode, "body is not UTF-8");
+                        received.fail(FailureStage::Decode, "body could not be read");
                     }
                     return Err(e.into());
                 }
@@ -15145,6 +15203,19 @@ impl layout_ctx::LayoutCtx {
                 lay.pseudo_styles.borrow_mut().clear();
             });
         }
+        // YAHOO-Y1: hidden subtrees and `<head>` are styled only for a page
+        // that reads them: script asked for one no build styled, or read
+        // one since the last build.
+        self.with_building_lay(|lay| {
+            let wanted = lay.hidden_styles.wanted.replace(false);
+            let read = lay.hidden_style_reads.replace(0) > 0;
+            lay.hidden_styles.walked.set(wanted || read);
+            // A restyle that does not walk keeps the hidden notes outside
+            // what it restyles (rebuilding them would walk the whole page
+            // per write); `held` tells `under_hidden` they exist (#1670 R1).
+            let held = lay.boxless_styles.borrow().values().any(|n| n.hidden);
+            lay.hidden_styles.held.set(held);
+        });
         let parse_started = cascade_timing_enabled().then(std::time::Instant::now);
 
         // `@media` rules apply only where their queries match this view's
@@ -15536,6 +15607,12 @@ impl layout_ctx::LayoutCtx {
                 false,
             );
             self.with_building_lay(|lay| lay.last_build_elements.set(element_ids.get() as u32));
+            // `<head>` generates no box and the walk starts at body, but
+            // script appends elements to it and reads their style (yahoo's
+            // ad-block bait, YAHOO-Y1): style it and what is under it.
+            if let (Some(head), Some(html_style)) = (document.head(), html_style.as_deref()) {
+                self.note_head_styles(&head, &stylesheets, &css_vars, &root_ancestor, html_style);
+            }
             // CSS 2.1 §14.2: the CANVAS background comes from the html
             // element, or from body when html's is transparent. The root box
             // paints it across the whole viewport (see the post-layout
@@ -16237,93 +16314,26 @@ impl layout_ctx::LayoutCtx {
                     note_retained_animating(node.id);
                 }
 
-                // CSS computed-value resolution: font-size absolutizes at
-                // style time — em/% against the PARENT's computed font-size,
-                // rem against the root (16px). Layout falls back to 16px on
-                // any non-Px font-size, so leaving Em here made
-                // h1 { font-size: 2em } render at 16px.
-                let parent_font_px = parent_style
-                    .map(|p| match p.font_size {
-                        rustkit_css::Length::Px(px) => px,
-                        _ => 16.0,
-                    })
-                    .unwrap_or(16.0);
-                style.font_size = match style.font_size {
-                    rustkit_css::Length::Em(em) => rustkit_css::Length::Px(em * parent_font_px),
-                    rustkit_css::Length::Percent(pct) => {
-                        rustkit_css::Length::Px(pct / 100.0 * parent_font_px)
-                    }
-                    rustkit_css::Length::Rem(rem) => rustkit_css::Length::Px(rem * rustkit_css::root_font_px()),
-                    // `font-size: 0` parses to `Zero`, which is not `Px`:
-                    // layout read it as 16px. A line holding only a 10px
-                    // inline-block was 18 tall (Chromium 143: 10) and text
-                    // meant to be hidden was laid out at full size.
-                    rustkit_css::Length::Zero => rustkit_css::Length::Px(0.0),
-                    // Viewport units and math functions (`4.1vw`,
-                    // `calc(2vw + 4px)`, `clamp(2rem, 5vw, 4rem)`) absolutize
-                    // here too, against this view's viewport: left alone they
-                    // hit the same 16px layout fallback. facebook's headline
-                    // is `font-size: 4.1vw`. With no view (ad-hoc builds) the
-                    // viewport is unknown, so they stay as they were.
-                    other @ (rustkit_css::Length::Vw(_)
-                    | rustkit_css::Length::Vh(_)
-                    | rustkit_css::Length::Vmin(_)
-                    | rustkit_css::Length::Vmax(_)
-                    | rustkit_css::Length::Min(_)
-                    | rustkit_css::Length::Max(_)
-                    | rustkit_css::Length::Clamp(_)
-                    | rustkit_css::Length::Calc(_)) => {
-                        let viewport = self.building_viewport();
-                        match viewport {
-                            Some((vw, vh)) => rustkit_css::Length::Px(
-                                other
-                                    .to_px_with_viewport(
-                                        parent_font_px,
-                                        rustkit_css::root_font_px(),
-                                        parent_font_px,
-                                        vw,
-                                        vh,
-                                    )
-                                    .max(0.0),
-                            ),
-                            None => other,
-                        }
-                    }
-                    other => other,
-                };
-                // TX2: the bare generic `monospace` takes the 13px fixed-font
-                // default where a parent with another family had 16px.
-                style.apply_fixed_font_default(parent_style);
+                self.resolve_computed_values(&mut style, parent_style);
 
-                // `line-height` is an inherited property, but rustkit only inherited it into text
-                // nodes (see the NodeType::Text arm), never from one element to a descendant
-                // element. That dropped cross-element inheritance of the computed value: e.g.
-                // `html { line-height: 1.5 }` (as every websuite fixture sets via parity-reset.css)
-                // never reached headings/paragraphs, so they fell back to the `Normal` 1.2
-                // multiplier while Chrome inherits the 1.5 factor. The vertical drift shifted every
-                // block below the first heading.
-                //
-                // The UA defaults in `compute_style_for_element` never set `line_height`, so a value
-                // of `Normal` here reliably means "not specified by UA or author": inherit the
-                // parent's computed value. `Number` inherits as a factor (re-resolved against this
-                // element's own font-size); `Px` inherits as the absolute length — both match CSS
-                // 2.1 §10.8 computed-value inheritance.
-                if let Some(parent) = parent_style {
-                    if matches!(style.line_height, rustkit_css::LineHeight::Normal)
-                        && !matches!(parent.line_height, rustkit_css::LineHeight::Normal)
-                    {
-                        style.line_height = parent.line_height;
-                    }
-                }
-
-                // Check for display: none. The element generates no box
-                // (and nothing under it is styled), but it is styled:
+                // Check for display: none. The element generates no box,
+                // but it and everything under it are styled:
                 // `getComputedStyle` reads `none` with the rest of its
-                // cascaded values, as in Chrome.
+                // cascaded values, and a descendant its own (YAHOO-Y1), as
+                // in Chrome.
                 if style.display == rustkit_css::Display::None {
                     let mut styled = LayoutBox::new(BoxType::Block, style);
                     styled.node_id = Some(node.id.raw());
                     self.note_boxless_style(&styled, parent_style);
+                    self.note_hidden_subtree_styles(
+                        node,
+                        &tag_lower,
+                        attributes,
+                        stylesheets,
+                        css_vars,
+                        ancestors,
+                        &styled.style,
+                    );
                     // The empty box handed back says `none`, so the parent
                     // drops it even where an empty block is kept (a flex or
                     // grid item): CH2.B10, chrome.html's hidden panels were
@@ -18302,6 +18312,90 @@ impl Engine {
 }
 
 impl layout_ctx::LayoutCtx {
+    /// The computed-value step after the cascade, shared by the build and
+    /// `note_hidden_subtree_styles`: font sizes absolutize against the
+    /// parent, the bare `monospace` default, and `line-height` inherits.
+    fn resolve_computed_values(&self, style: &mut ComputedStyle, parent_style: Option<&ComputedStyle>) {
+        // CSS computed-value resolution: font-size absolutizes at
+        // style time — em/% against the PARENT's computed font-size,
+        // rem against the root (16px). Layout falls back to 16px on
+        // any non-Px font-size, so leaving Em here made
+        // h1 { font-size: 2em } render at 16px.
+        let parent_font_px = parent_style
+            .map(|p| match p.font_size {
+                rustkit_css::Length::Px(px) => px,
+                _ => 16.0,
+            })
+            .unwrap_or(16.0);
+        style.font_size = match std::mem::replace(&mut style.font_size, rustkit_css::Length::Zero) {
+            rustkit_css::Length::Em(em) => rustkit_css::Length::Px(em * parent_font_px),
+            rustkit_css::Length::Percent(pct) => {
+                rustkit_css::Length::Px(pct / 100.0 * parent_font_px)
+            }
+            rustkit_css::Length::Rem(rem) => rustkit_css::Length::Px(rem * rustkit_css::root_font_px()),
+            // `font-size: 0` parses to `Zero`, which is not `Px`:
+            // layout read it as 16px. A line holding only a 10px
+            // inline-block was 18 tall (Chromium 143: 10) and text
+            // meant to be hidden was laid out at full size.
+            rustkit_css::Length::Zero => rustkit_css::Length::Px(0.0),
+            // Viewport units and math functions (`4.1vw`,
+            // `calc(2vw + 4px)`, `clamp(2rem, 5vw, 4rem)`) absolutize
+            // here too, against this view's viewport: left alone they
+            // hit the same 16px layout fallback. facebook's headline
+            // is `font-size: 4.1vw`. With no view (ad-hoc builds) the
+            // viewport is unknown, so they stay as they were.
+            other @ (rustkit_css::Length::Vw(_)
+            | rustkit_css::Length::Vh(_)
+            | rustkit_css::Length::Vmin(_)
+            | rustkit_css::Length::Vmax(_)
+            | rustkit_css::Length::Min(_)
+            | rustkit_css::Length::Max(_)
+            | rustkit_css::Length::Clamp(_)
+            | rustkit_css::Length::Calc(_)) => {
+                let viewport = self.building_viewport();
+                match viewport {
+                    Some((vw, vh)) => rustkit_css::Length::Px(
+                        other
+                            .to_px_with_viewport(
+                                parent_font_px,
+                                rustkit_css::root_font_px(),
+                                parent_font_px,
+                                vw,
+                                vh,
+                            )
+                            .max(0.0),
+                    ),
+                    None => other,
+                }
+            }
+            other => other,
+        };
+        // TX2: the bare generic `monospace` takes the 13px fixed-font
+        // default where a parent with another family had 16px.
+        style.apply_fixed_font_default(parent_style);
+
+        // `line-height` is an inherited property, but rustkit only inherited it into text
+        // nodes (see the NodeType::Text arm), never from one element to a descendant
+        // element. That dropped cross-element inheritance of the computed value: e.g.
+        // `html { line-height: 1.5 }` (as every websuite fixture sets via parity-reset.css)
+        // never reached headings/paragraphs, so they fell back to the `Normal` 1.2
+        // multiplier while Chrome inherits the 1.5 factor. The vertical drift shifted every
+        // block below the first heading.
+        //
+        // The UA defaults in `compute_style_for_element` never set `line_height`, so a value
+        // of `Normal` here reliably means "not specified by UA or author": inherit the
+        // parent's computed value. `Number` inherits as a factor (re-resolved against this
+        // element's own font-size); `Px` inherits as the absolute length — both match CSS
+        // 2.1 §10.8 computed-value inheritance.
+        if let Some(parent) = parent_style {
+            if matches!(style.line_height, rustkit_css::LineHeight::Normal)
+                && !matches!(parent.line_height, rustkit_css::LineHeight::Normal)
+            {
+                style.line_height = parent.line_height;
+            }
+        }
+    }
+
     /// Compute a basic style for an element based on its tag and attributes.
     fn compute_style_for_element(
         &self,
@@ -23340,6 +23434,7 @@ impl Engine {
                     referrer.get_for(url.clone(), RequestDestination::Style),
                     url.clone(),
                     deadline,
+                    base_url.cloned(),
                 ));
                 async move {
                     match tokio::time::timeout_at(deadline, &mut fetch).await {
@@ -23465,6 +23560,7 @@ impl Engine {
             None => Vec::new(),
         };
         let inspector = view.inspector.clone();
+        let page = view.url.clone();
         let Some(view) = self.views.get_mut(&id) else {
             return false;
         };
@@ -23481,6 +23577,7 @@ impl Engine {
                 referrer.get_for(url.clone(), RequestDestination::Style),
                 url.clone(),
                 deadline,
+                page.clone(),
             );
             let url = url.clone();
             view.live_sheets.push(Box::pin(async move { (url, fetch.await) }));
@@ -23511,12 +23608,17 @@ impl Engine {
 
     /// Fetch and parse one external stylesheet. Owns what it uses, so a
     /// fetch still out at the load's budget can finish on a live turn.
+    /// `page`: the document's URL. A sheet that came from its origin, every
+    /// redirect hop included, or from a `data:` URL, keeps its text for the CSSOM
+    /// (`Stylesheet::cssom_text`); another origin's does not, as no CORS
+    /// request is made for it (CSSOM §6.1 origin-clean flag).
     async fn fetch_stylesheet(
         loader: Arc<ResourceLoader>,
         inspector: Arc<Inspector>,
         request: Request,
         url: Url,
         deadline: tokio::time::Instant,
+        page: Option<Url>,
     ) -> Option<Stylesheet> {
         info!(url = %url_for_log(&url), "Loading external stylesheet");
         // A sheet still loading at the deadline is recorded over budget.
@@ -23526,6 +23628,12 @@ impl Engine {
         match loader.fetch(request).await {
             Ok(response) => {
                 let received = guard.map(|g| g.received(&response));
+                let same_origin = |u: &Url| page.as_ref().is_some_and(|p| p.origin() == u.origin());
+                // A `data:` fetch with no redirect is a basic response, so
+                // origin-clean though its origin is opaque (#1687 R1 nit 1).
+                let data = response.url.scheme() == "data" && response.redirect_chain.is_empty();
+                let origin_clean = data
+                    || (same_origin(&response.url) && response.redirect_chain.iter().all(|(hop, _)| same_origin(hop)));
                 if response.ok() {
                     let text = response.text().await;
                     if let Some(received) = received {
@@ -23539,8 +23647,11 @@ impl Engine {
                             let _style = wgate::bucket(wgate::HoldBucket::Style);
                             Stylesheet::parse(&absolutize_css_urls(&css_text, &url))
                         } {
-                            Ok(stylesheet) => {
+                            Ok(mut stylesheet) => {
                                 debug!(rules = stylesheet.rules.len(), url = %url_for_log(&url), "Parsed external stylesheet");
+                                if origin_clean {
+                                    stylesheet.cssom_text = Some(Arc::from(css_text.as_str()));
+                                }
                                 Some(stylesheet)
                             }
                             Err(e) => {
@@ -24727,6 +24838,7 @@ impl Engine {
             view.sheet_links = sheet_links;
             view.fetched_sheets = fetched_sheets;
             view.live_sheets = late_sheets;
+            view.publish_link_sheets();
             // Read, not taken: a cancel before the relayout below (which
             // may drop this future at any await) finds it still set and
             // lays the document out (`load_cancelled`).
@@ -33269,6 +33381,7 @@ fn publish_geometry(
     bindings.set_text_rects(Some(layout_text_rects(move || text_layout.upgrade())));
     let styles_layout = layout.clone();
     let styles = computed_lines_source(move || styles_layout.upgrade(), root_element, lay.clone());
+    let hidden_styles = lay.hidden_styles.clone();
     bindings.set_geometry_source(Box::new(move || {
         let Some(layout) = layout.upgrade() else {
             return Default::default();
@@ -33286,6 +33399,8 @@ fn publish_geometry(
     }));
     // LAT8: each element's computed style is formatted on its first read.
     bindings.set_computed_lines(Some(styles));
+    // YAHOO-Y1: a read of an unstyled hidden element asks the next build to style it.
+    bindings.set_hidden_styles(Some(hidden_styles));
 }
 
 /// The CSS animations as of this frame, for `getAnimations()`, and the
@@ -33558,6 +33673,12 @@ impl layout_ctx::LayoutCtx {
     /// box for the same node wins in `geometry_with_root`. An ad-hoc build
     /// with no view has no script to read it, and notes nothing.
     fn note_boxless_style(&self, box_: &LayoutBox, parent: Option<&ComputedStyle>) {
+        self.note_boxless_style_as(box_, parent, false);
+    }
+
+    /// `note_boxless_style`, marking the note as a hidden subtree's
+    /// (`BoxlessStyle::hidden`) when `hidden`.
+    fn note_boxless_style_as(&self, box_: &LayoutBox, parent: Option<&ComputedStyle>, hidden: bool) {
         let Some(node) = box_.node_id else {
             return;
         };
@@ -33569,8 +33690,223 @@ impl layout_ctx::LayoutCtx {
             noted.node_id = Some(node);
             lay.boxless_styles
                 .borrow_mut()
-                .insert(node, layout_ctx::BoxlessStyle { box_: noted, own_vars });
+                .insert(node, layout_ctx::BoxlessStyle { box_: noted, own_vars, hidden });
+            if hidden {
+                lay.hidden_styles.held.set(true);
+            }
         });
+    }
+
+    /// `<head>`'s computed style (`display: none` whatever is declared:
+    /// it never generates a box here) and its subtree's, for script
+    /// (YAHOO-Y1). `root_ancestor` is `<html>`'s chain entry.
+    fn note_head_styles(
+        &self,
+        head: &Rc<Node>,
+        stylesheets: &[Stylesheet],
+        css_vars: &HashMap<String, String>,
+        root_ancestor: &[Ancestor],
+        html_style: &ComputedStyle,
+    ) {
+        match self.with_building_lay(|lay| lay.hidden_styles.walked.get()) {
+            None => return,
+            Some(false) => {
+                self.forget_hidden_notes(head);
+                return;
+            }
+            Some(true) => {}
+        }
+        let NodeType::Element { tag_name, attributes, .. } = &head.node_type else {
+            return;
+        };
+        let _relational = RelationalNodeScope::enter(Some(head.clone()));
+        let siblings = head.parent().map(|p| {
+            p.children().iter().filter(|c| matches!(c.node_type, NodeType::Element { .. })).count()
+        });
+        let sib = SiblingContext {
+            index: 0,
+            count: siblings.unwrap_or(1).max(1),
+            type_index: 0,
+            type_count: 1,
+            has_children: Engine::node_has_children(head),
+        };
+        let mut style = self.compute_style_for_element(
+            tag_name,
+            attributes,
+            stylesheets,
+            css_vars,
+            root_ancestor,
+            &[],
+            sib,
+            Some(html_style),
+        );
+        self.resolve_computed_values(&mut style, Some(html_style));
+        style.display = rustkit_css::Display::None;
+        let mut styled = LayoutBox::new(BoxType::Block, style);
+        styled.node_id = Some(head.id.raw());
+        self.note_boxless_style(&styled, Some(html_style));
+        self.note_hidden_subtree_styles(
+            head,
+            "head",
+            attributes,
+            stylesheets,
+            css_vars,
+            root_ancestor,
+            &styled.style,
+        );
+    }
+
+    /// Drop the hidden-subtree notes (`BoxlessStyle::hidden`) of every
+    /// element under `node`.
+    fn forget_hidden_notes(&self, node: &Rc<Node>) {
+        self.with_building_lay(|lay| {
+            let mut notes = lay.boxless_styles.borrow_mut();
+            if !notes.values().any(|n| n.hidden) {
+                return;
+            }
+            let mut stack: Vec<Rc<Node>> = node.children().iter().cloned().collect();
+            while let Some(n) = stack.pop() {
+                if notes.get(&n.id.raw()).is_some_and(|b| b.hidden) {
+                    notes.remove(&n.id.raw());
+                }
+                stack.extend(n.children().iter().cloned());
+            }
+            lay.hidden_styles.held.set(notes.values().any(|n| n.hidden));
+        });
+    }
+
+    /// YAHOO-Y1: style the element children of `node`, an element that
+    /// generates no box (`display: none`, `<head>`), and everything under
+    /// them, for `getComputedStyle` alone. Chrome reads each such element's
+    /// own computed value (an abspos `inline-block` in `<head>` reads
+    /// `block`); with nothing styled they read `none`, and ad-block bait
+    /// checks took that for an ad blocker. Cascade and computed values
+    /// only: no boxes, no transitions, no memo, no restyle bookkeeping.
+    /// `ancestors` are `node`'s, `style` is its computed style. A build
+    /// with no view (nothing can read the notes) walks nothing.
+    #[allow(clippy::too_many_arguments)]
+    fn note_hidden_subtree_styles(
+        &self,
+        node: &Rc<Node>,
+        tag_lower: &str,
+        attributes: &rustkit_dom::AttrMap,
+        stylesheets: &[Stylesheet],
+        css_vars: &HashMap<String, String>,
+        ancestors: &[Ancestor],
+        style: &ComputedStyle,
+    ) {
+        match self.with_building_lay(|lay| lay.hidden_styles.walked.get()) {
+            None => return,
+            Some(false) => {
+                // A restyle keeps the notes it does not walk: under an
+                // element it built, they may be stale. Forgotten, a read
+                // misses and asks for the walk again.
+                if RESTYLE_BUILD.with(|b| b.borrow().is_some()) {
+                    self.forget_hidden_notes(node);
+                }
+                return;
+            }
+            Some(true) => {}
+        }
+        let children: Vec<Rc<Node>> = node
+            .children()
+            .iter()
+            .filter(|c| matches!(c.node_type, NodeType::Element { .. }))
+            .cloned()
+            .collect();
+        if children.is_empty() {
+            return;
+        }
+        let carried = match document_rule_index(stylesheets) {
+            Some(ix) => ix.reads.ancestor_entry_attributes(attributes),
+            None => attributes.clone(),
+        };
+        let mut chain: Vec<Ancestor> = Vec::with_capacity(ancestors.len() + 1);
+        chain.push(Rc::new((
+            tag_lower.to_string(),
+            element_classes(attributes),
+            attributes.get("id").cloned(),
+            Some(Rc::new(carried)),
+        )));
+        chain.extend(ancestors.iter().cloned());
+        let mut type_totals: HashMap<String, usize> = HashMap::new();
+        for c in &children {
+            if let NodeType::Element { tag_name, .. } = &c.node_type {
+                *type_totals.entry(lower_tag(tag_name).into_owned()).or_insert(0) += 1;
+            }
+        }
+        let mut type_seen: HashMap<String, usize> = HashMap::new();
+        let mut preceding: Vec<SiblingKey> = Vec::with_capacity(children.len());
+        for child in &children {
+            let NodeType::Element { tag_name, attributes, .. } = &child.node_type else {
+                continue;
+            };
+            let t = lower_tag(tag_name).into_owned();
+            let live = self.live_attributes(child.id.raw(), &t, attributes);
+            // Metadata elements read `display: none` from the no-style
+            // fallback, as in Chrome; a site's `<head>` holds hundreds, and
+            // styling them would cost every build. They still count as
+            // siblings for `:nth-child()`.
+            if matches!(
+                &*t,
+                "script" | "style" | "meta" | "link" | "title" | "base" | "template" | "noscript"
+            ) {
+                *type_seen.entry(t.clone()).or_insert(0) += 1;
+                let state = ElementState::of(&t, &live);
+                preceding.push((t, element_classes(&live), attributes.get("id").cloned(), state));
+                continue;
+            }
+            let sib = SiblingContext {
+                index: preceding.len(),
+                count: children.len(),
+                type_index: type_seen.get(&t).copied().unwrap_or(0),
+                type_count: type_totals.get(&t).copied().unwrap_or(1),
+                has_children: Engine::node_has_children(child),
+            };
+            let mut child_style = {
+                let _relational = RelationalNodeScope::enter(Some(child.clone()));
+                let _own = shadow_tree::OwnRules::install(child, &t, &live, &chain, sib);
+                self.compute_style_for_element(
+                    tag_name,
+                    &live,
+                    stylesheets,
+                    css_vars,
+                    &chain,
+                    &preceding,
+                    sib,
+                    Some(style),
+                )
+            };
+            self.resolve_computed_values(&mut child_style, Some(style));
+            // The build's blockification (CSS Display 3 §2.7), for the
+            // value script reads; `none` and `contents` stay.
+            let out_of_flow = matches!(
+                child_style.position,
+                rustkit_css::Position::Absolute | rustkit_css::Position::Fixed
+            );
+            if out_of_flow {
+                child_style.float = rustkit_css::Float::None;
+            }
+            let is_item = style.display.is_flex() || style.display.is_grid();
+            if is_item || out_of_flow || child_style.float != rustkit_css::Float::None {
+                child_style.display = child_style.display.blockified();
+            }
+            let mut noted = LayoutBox::new(BoxType::Block, child_style);
+            noted.node_id = Some(child.id.raw());
+            self.note_boxless_style_as(&noted, Some(style), true);
+            self.note_hidden_subtree_styles(
+                child,
+                &t,
+                &live,
+                stylesheets,
+                css_vars,
+                &chain,
+                &noted.style,
+            );
+            *type_seen.entry(t.clone()).or_insert(0) += 1;
+            let state = ElementState::of(&t, &live);
+            preceding.push((t, element_classes(&live), attributes.get("id").cloned(), state));
+        }
     }
 
     /// Remember the cascaded `::before`/`::after` style of `node` for
@@ -33865,6 +34201,9 @@ fn computed_lines_source(
             }
             None => match boxless.get(&node) {
                 Some(style) => {
+                    if style.hidden {
+                        lay.hidden_style_reads.set(lay.hidden_style_reads.get().saturating_add(1));
+                    }
                     let mut lines = computed_style_lines(&style.box_);
                     if style.own_vars {
                         lines.push_str(&custom_property_lines(&style.box_.style.custom_properties));
@@ -55611,6 +55950,40 @@ mod css_url_base_tests {
         );
     }
 
+    // WEB-1000 12-04: discord, roblox, miui, newrelic crashed the content
+    // thread here ("byte index is not a char boundary"): a `u` followed by
+    // a multi-byte character made the 4-byte `url(` probe slice mid-char.
+    #[test]
+    fn a_u_before_multibyte_text_does_not_panic() {
+        for css in [
+            "a{content:\"x\"}u\u{e9}\u{20ac}",
+            "/*\u{fc}*/ b{font-family:u\u{e9}\u{20ac}x}",
+            "Ub\u{1F600}",
+        ] {
+            assert_eq!(abs(css), css, "{css}");
+        }
+        assert_eq!(
+            abs("i{background:url(\u{e9}t\u{e9}.png)} u\u{e9}\u{20ac}"),
+            "i{background:url(\"https://cdn.example/assets/%C3%A9t%C3%A9.png\")} u\u{e9}\u{20ac}"
+        );
+    }
+
+    // WEB-1000 12-04 (discord): `url("..._Background%20(3)%20(1).png")` closed at its first `)`, was rewritten
+    // as an unquoted URL, and left stray quotes that swallowed the rules after it in a 2.6 MB sheet.
+    #[test]
+    fn a_quoted_url_with_parentheses_is_one_argument() {
+        assert_eq!(
+            abs(r#"a{background:url("img/bg%20(3)%20(1).png");color:red} b{c:d}"#),
+            r#"a{background:url("https://cdn.example/assets/img/bg%20(3)%20(1).png");color:red} b{c:d}"#
+        );
+        assert_eq!(
+            abs("a{background:url( 'x(1).png' )} b{c:d}"),
+            r#"a{background:url('https://cdn.example/assets/x(1).png')} b{c:d}"#
+        );
+        // An unquoted URL still ends at the first `)`.
+        assert_eq!(abs("a{background:url(x.png) no-repeat}"), r#"a{background:url("https://cdn.example/assets/x.png") no-repeat}"#);
+    }
+
     #[test]
     fn absolute_data_fragment_comments_and_strings_are_left_alone() {
         for css in [
@@ -56168,6 +56541,133 @@ mod image_loader_routing_tests {
             .unwrap();
         assert!(rt.block_on(manager.load(url)).is_err());
         assert!(seen.lock().unwrap().is_empty(), "{:?}", seen.lock().unwrap());
+    }
+}
+
+// ── A document that is not UTF-8 (NAV-UTF8-REFUSED, WEB-1000 12-04: vk.com,
+//    vk.ru, netease, userapi). The navigation read the body as strict UTF-8 and
+//    failed the load ("body is not UTF-8"); Chrome decodes it by the HTML
+//    encoding sniffing algorithm: BOM, then the Content-Type charset, then a
+//    <meta> in the first 1024 bytes, then a default. ──
+#[cfg(all(test, feature = "headless"))]
+mod document_encoding_tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    fn serve(routes: Vec<(&'static str, String, Vec<u8>)>) -> u16 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut buf = [0u8; 8192];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).to_string();
+                let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
+                let (ctype, body) = routes
+                    .iter()
+                    .find(|(p, _, _)| *p == path)
+                    .map(|(_, c, b)| (c.clone(), b.clone()))
+                    .unwrap_or(("text/plain".into(), Vec::new()));
+                // A path under /e403/ answers 403, the rest 200.
+                let status = if path.starts_with("/e403/") { "403 Forbidden" } else { "200 OK" };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(&body);
+            }
+        });
+        port
+    }
+
+    fn page(head: &[u8], text: &[u8]) -> Vec<u8> {
+        let mut b = b"<!doctype html><html><head>".to_vec();
+        b.extend_from_slice(head);
+        b.extend_from_slice(b"</head><body><p id=t>");
+        b.extend_from_slice(text);
+        b.extend_from_slice(b"</p></body></html>");
+        b
+    }
+
+    fn text_of(port: u16, path: &str) -> String {
+        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        let view = engine
+            .create_headless_view(Bounds { x: 0, y: 0, width: 200, height: 100 })
+            .expect("view");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(engine.load_url(view, Url::parse(&format!("http://127.0.0.1:{port}{path}")).unwrap()))
+            .expect("a document that is not UTF-8 must load");
+        let out = engine.execute_script(view, "document.getElementById('t').textContent").unwrap();
+        out.strip_prefix("String(\"").and_then(|o| o.strip_suffix("\")")).unwrap_or(&out).to_string()
+    }
+
+    // "Привет" in windows-1251, and "中文" in GBK.
+    const CP1251: &[u8] = &[0xCF, 0xF0, 0xE8, 0xE2, 0xE5, 0xF2];
+    const GBK: &[u8] = &[0xD6, 0xD0, 0xCE, 0xC4];
+
+    #[test]
+    fn a_meta_charset_in_the_first_1024_bytes_decodes_the_document() {
+        let port = serve(vec![
+            ("/meta", "text/html".into(), page(b"<meta charset=\"windows-1251\">", CP1251)),
+            (
+                "/equiv",
+                "text/html".into(),
+                page(b"<meta http-equiv=\"Content-Type\" content=\"text/html; charset=windows-1251\">", CP1251),
+            ),
+        ]);
+        assert_eq!(text_of(port, "/meta"), "Привет");
+        assert_eq!(text_of(port, "/equiv"), "Привет");
+    }
+
+    #[test]
+    fn the_content_type_charset_decodes_the_document_and_beats_the_meta() {
+        let port = serve(vec![
+            ("/gbk", "text/html; charset=GBK".into(), page(b"", GBK)),
+            // The header wins over a <meta> that says otherwise.
+            ("/both", "text/html; charset=gbk".into(), page(b"<meta charset=\"windows-1251\">", GBK)),
+        ]);
+        assert_eq!(text_of(port, "/gbk"), "中文");
+        assert_eq!(text_of(port, "/both"), "中文");
+    }
+
+    /// A server's error page is shown as the page, so it is decoded the same
+    /// way. Chrome for Testing 148.0.7778.216, status 403, body
+    /// `<p id=p>Acc\xe8s refus\xe9 caf\xe9</p>`: "Accès refusé café" with the
+    /// charset in the header, in a <meta>, and with no declaration (Talos,
+    /// 12-05). The strict UTF-8 read made the body '' and failed the load.
+    #[test]
+    fn an_error_page_that_is_not_utf8_is_decoded_like_any_document() {
+        let body = b"Acc\xe8s refus\xe9 caf\xe9";
+        let port = serve(vec![
+            ("/e403/header", "text/html; charset=windows-1252".into(), page(b"", body)),
+            ("/e403/meta", "text/html".into(), page(b"<meta charset=windows-1252>", body)),
+            ("/e403/bare", "text/html".into(), page(b"", body)),
+        ]);
+        for path in ["/e403/header", "/e403/meta", "/e403/bare"] {
+            assert_eq!(text_of(port, path), "Accès refusé café", "{path}");
+        }
+    }
+
+    #[test]
+    fn an_error_response_with_no_body_still_fails_the_navigation() {
+        let port = serve(vec![("/e403/empty", "text/html".into(), Vec::new())]);
+        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        let view = engine
+            .create_headless_view(Bounds { x: 0, y: 0, width: 200, height: 100 })
+            .expect("view");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        assert!(rt
+            .block_on(engine.load_url(view, Url::parse(&format!("http://127.0.0.1:{port}/e403/empty")).unwrap()))
+            .is_err());
+    }
+
+    #[test]
+    fn an_undeclared_document_that_is_not_utf8_loads_as_windows_1252() {
+        // No BOM, header charset or meta: Chrome for Testing 148.0.7778.216
+        // decodes it as windows-1252 (characterSet "windows-1252", text "café").
+        let port = serve(vec![("/bare", "text/html".into(), page(b"", b"caf\xE9"))]);
+        assert_eq!(text_of(port, "/bare"), "café");
     }
 }
 
