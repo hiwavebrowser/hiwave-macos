@@ -70,6 +70,8 @@ mod layer_cost_tests;
 mod clip_mask_cache_tests;
 #[cfg(all(test, target_os = "macos"))]
 mod face_cache_tests;
+#[cfg(all(test, target_os = "macos"))]
+mod text_input_caret_tests;
 pub use frame_stats::FrameStats;
 mod glyph;
 mod pipeline;
@@ -581,6 +583,16 @@ pub struct Renderer {
     /// reference the one-submit frame is compared against.
     #[cfg(test)]
     immediate_submits: bool,
+    /// Tests: the x of every caret drawn, in order.
+    #[cfg(test)]
+    caret_probe: Vec<f32>,
+    /// Tests: the pen after each character of the last run
+    /// `draw_text_with_metrics` drew (the painted end of that prefix).
+    #[cfg(test)]
+    pen_probe: Vec<f32>,
+    /// Tests: the selection rects every text control drew.
+    #[cfg(test)]
+    selection_probe: Vec<Rect>,
     /// `set_measure`: time the overlap check and count off-screen quads.
     measure: bool,
     /// The batched glyph quads, by screen cell, for the overlap check.
@@ -927,6 +939,12 @@ impl Renderer {
             arena: std::sync::Mutex::new(DrawArena::default()),
             #[cfg(test)]
             immediate_submits: false,
+            #[cfg(test)]
+            caret_probe: Vec::new(),
+            #[cfg(test)]
+            pen_probe: Vec::new(),
+            #[cfg(test)]
+            selection_probe: Vec::new(),
             measure: false,
             glyph_grid: Default::default(),
             max_buffer_bytes,
@@ -6139,6 +6157,8 @@ impl Renderer {
                 &measure,
             );
             for r in rects {
+                #[cfg(test)]
+                self.selection_probe.push(r);
                 self.draw_solid_rect(r, rustkit_layout::SELECTION_COLOR);
             }
         }
@@ -6370,6 +6390,8 @@ impl Renderer {
     
     /// Draw a text caret (cursor).
     fn draw_caret(&mut self, x: f32, y: f32, height: f32, color: Color) {
+        #[cfg(test)]
+        self.caret_probe.push(x);
         self.draw_solid_rect(
             Rect::new(x, y, 2.0, height),
             color,
@@ -6825,6 +6847,8 @@ impl Renderer {
         undilated: bool,
     ) {
         let mut cursor_x = x;
+        #[cfg(test)]
+        self.pen_probe.clear();
         // The glyph-mask law for this colour, once per command
         // (`glyph::coverage_for` costs three `powf`).
         let coverage = crate::glyph::coverage_for([color.r, color.g, color.b], undilated);
@@ -6960,6 +6984,8 @@ impl Renderer {
                 } else {
                     font_size * 0.6
                 });
+                #[cfg(test)]
+                self.pen_probe.push(cursor_x);
                 continue;
             };
 
@@ -6971,6 +6997,8 @@ impl Renderer {
             // The advance is owed whether or not the glyph survives the
             // clip — a clipped-away glyph still occupies its run.
             cursor_x += layout_advance.unwrap_or(entry.advance);
+            #[cfg(test)]
+            self.pen_probe.push(cursor_x);
 
             if colour {
                 for ([[x0, y0], [x1, y1], [x2, y2], [x3, y3]], tex, coverage) in self

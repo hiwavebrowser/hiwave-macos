@@ -401,3 +401,24 @@ fn non_ascii_get_selection_to_string_returns_the_dragged_substring() {
     assert_eq!(rects.len(), 1, "{rects:?}");
     assert!((rects[0].0 - x1).abs() < 0.5, "{rects:?} from {x1}");
 }
+
+/// The caret reaches the painter as a CHARACTER index, as the selection
+/// does: the edit state counts UTF-8 bytes, and the painter takes that many
+/// characters, so after `é` (two bytes) the caret sat one character right of
+/// where it is. CARET-ONE-RUN (ZeuzGb's side note, 12-06).
+#[test]
+fn the_painted_caret_is_a_character_index_after_non_ascii() {
+    let (mut engine, view) = page(
+        "<html><body style='margin:0'><input id=f value='café au lait' style='font-size:16px;width:300px'></body></html>",
+    );
+    engine.execute_script(view, "f.focus(); f.setSelectionRange(4, 4)").unwrap();
+    engine.relayout(view).unwrap();
+    let caret = commands(&engine, view)
+        .into_iter()
+        .find_map(|c| match c {
+            DisplayCommand::TextInput { caret_position, .. } => Some(caret_position),
+            _ => None,
+        })
+        .expect("a text input");
+    assert_eq!(caret, Some(4), "after \"café\": 4 characters (5 bytes)");
+}
