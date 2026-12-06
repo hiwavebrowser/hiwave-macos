@@ -1179,6 +1179,8 @@ mod grid_item_percent_block_tests;
 mod grid_percent_height_cyclic_tests;
 #[cfg(test)]
 mod grid_percent_height_indefinite_tests;
+#[cfg(test)]
+mod grid_span_calc_tests;
 #[cfg(all(test, feature = "headless"))]
 mod image_sizing_matrix_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -33251,6 +33253,33 @@ fn is_grid_ident(value: &str) -> bool {
         && !matches!(value, "auto" | "span" | "-")
 }
 
+/// A grid line `<integer>` written as `calc()` (`calc(10 - 3 + 1)`, with any
+/// `var()` already substituted), rounded to the nearest integer, halves up
+/// (css-values-4 §10.9).
+fn grid_calc_integer(value: &str) -> Option<i32> {
+    let n = rustkit_css::parse_calc_number(value)?;
+    Some((n + 0.5).floor().clamp(i32::MIN as f32, i32::MAX as f32) as i32)
+}
+
+/// `value` split at each `/` outside parentheses, so a `calc(22 / 2)` line
+/// stays whole.
+fn split_grid_slashes(value: &str) -> Vec<&str> {
+    let (mut parts, mut depth, mut start) = (Vec::new(), 0i32, 0);
+    for (i, b) in value.bytes().enumerate() {
+        match b {
+            b'(' => depth += 1,
+            b')' => depth -= 1,
+            b'/' if depth == 0 => {
+                parts.push(value[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(value[start..].trim());
+    parts
+}
+
 /// Parse a grid line value (e.g., "1", "span 2", "auto").
 fn parse_grid_line(value: &str) -> Option<rustkit_css::GridLine> {
     let value = value.trim();
@@ -33265,6 +33294,10 @@ fn parse_grid_line(value: &str) -> Option<rustkit_css::GridLine> {
         if let Ok(span) = span_str.parse::<u32>() {
             return Some(rustkit_css::GridLine::Span(span));
         }
+        // `span calc(...)`: a calc() integer is clamped to the span's range.
+        if let Some(span) = grid_calc_integer(span_str) {
+            return Some(rustkit_css::GridLine::Span(span.max(1) as u32));
+        }
         if is_grid_ident(span_str) {
             return Some(rustkit_css::GridLine::SpanName(span_str.to_string()));
         }
@@ -33272,6 +33305,9 @@ fn parse_grid_line(value: &str) -> Option<rustkit_css::GridLine> {
 
     // Try as a number
     if let Ok(num) = value.parse::<i32>() {
+        return Some(rustkit_css::GridLine::Number(num));
+    }
+    if let Some(num) = grid_calc_integer(value) {
         return Some(rustkit_css::GridLine::Number(num));
     }
 
@@ -33304,7 +33340,7 @@ fn parse_grid_area(
     rustkit_css::GridLine,
     rustkit_css::GridLine,
 )> {
-    let parts: Vec<&str> = value.split('/').map(str::trim).collect();
+    let parts = split_grid_slashes(value);
     if parts.len() > 4 || parts.iter().any(|p| p.is_empty()) {
         return None;
     }
@@ -33450,14 +33486,15 @@ fn parse_grid_line_shorthand(
     let value = value.trim();
 
     // Check for "start / end" format
-    if let Some(slash_pos) = value.find('/') {
-        let start_str = value[..slash_pos].trim();
-        let end_str = value[slash_pos + 1..].trim();
-
-        let start = parse_grid_line(start_str)?;
-        let end = parse_grid_line(end_str)?;
-
-        return Some((start, end));
+    match split_grid_slashes(value)[..] {
+        [start_str, end_str] => {
+            let start = parse_grid_line(start_str)?;
+            let end = parse_grid_line(end_str)?;
+            return Some((start, end));
+        }
+        [_] => {}
+        // More than one `/`: an invalid declaration changes nothing.
+        _ => return None,
     }
 
     // Single value: the end is auto, or the same name (`grid-column: nav`).
