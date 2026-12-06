@@ -16,3 +16,6 @@ none deleted"; `delete_binding` of a slot of a `None` list is `false`, as before
 **Tests.** `crates/rustkit-js/tests/function_env_bytes.rs` (a call `f(i)()` of a closure-capturing
 function: 472 -> 424 bytes on the collector's heap, bound 440; red before). `eval_var_per_call.rs`
 (10 cases against Chrome 148) and the eval, closure and generator suites pin the behaviour.
+**Laziness pin.** `eval_lists_made()` (a per-thread counter of the lists made, `rustkit_js::function_env_eval_lists_made`)
+stays 0 across 3,000 calls of an environment-bearing function with no eval, and rises for a function whose
+direct eval declares a `var`; an environment that made the list eagerly fails the first check.

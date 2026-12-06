@@ -7,7 +7,7 @@
 //!
 //! Runs in: `cargo test -p rustkit-js --test function_env_bytes` (the rustkit-js suite, gate stage 1).
 
-use rustkit_js::{gc_work, GcWork, JsRuntime};
+use rustkit_js::{function_env_eval_lists_made, gc_work, GcWork, JsRuntime};
 
 fn work_for(rt: &mut JsRuntime, n: u32) -> GcWork {
     let before = gc_work().expect("counting is on");
@@ -30,6 +30,11 @@ fn a_call_that_needs_an_environment_allocates_no_eval_lists() {
     let calls = 2_000u64;
     let per_call_bytes = (large.allocated_bytes - small.allocated_bytes) / calls;
     let per_call_allocs = (large.allocations - small.allocations) / calls;
+    // The laziness itself: 3,000 calls of an environment-bearing function with no eval made no list;
+    // a function whose direct eval declares a `var` makes one (the counter is alive).
+    assert_eq!(function_env_eval_lists_made(), 0, "calls with no eval made eval-added lists");
+    rt.evaluate_script("(function () { var a = 1; (function () { return a; })(); eval('var z = 2'); return z; })()").unwrap();
+    assert!(function_env_eval_lists_made() >= 1, "a direct eval that declares a var made no list");
     eprintln!("per call: {per_call_allocs} allocations, {per_call_bytes} bytes");
     assert!(per_call_bytes <= BOUND, "a call of f(i)() took {per_call_bytes} bytes ({per_call_allocs} allocations)");
 }

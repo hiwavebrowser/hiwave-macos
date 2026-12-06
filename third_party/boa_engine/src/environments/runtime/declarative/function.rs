@@ -21,13 +21,31 @@ pub(crate) struct FunctionEnvironment {
 
 /// The eval-added (deletable) and deleted flags of a function environment's slots, equal in length.
 /// A slot past either list's end is neither.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct EvalAdded {
     deletable: Vec<bool>,
     deleted: Vec<bool>,
 }
 
+thread_local! {
+    /// HIWAVE PATCH (func-env-alloc): the eval-added lists made on this thread (tests pin that a call
+    /// with no eval makes none).
+    static EVAL_LISTS_MADE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The eval-added lists function environments made on this thread so far (`func-env-alloc`).
+#[doc(hidden)]
+#[must_use]
+pub fn eval_lists_made() -> u64 {
+    EVAL_LISTS_MADE.with(std::cell::Cell::get)
+}
+
 impl EvalAdded {
+    fn new() -> Box<Self> {
+        EVAL_LISTS_MADE.with(|n| n.set(n.get() + 1));
+        Box::new(Self { deletable: Vec::new(), deleted: Vec::new() })
+    }
+
     /// Both lists `len` long, the slots from `from` on deletable.
     fn resize(&mut self, len: usize, from: usize) {
         self.deletable.resize(len, false);
@@ -45,7 +63,7 @@ impl FunctionEnvironment {
     pub(crate) fn new(bindings_count: u32, compiled_count: u32, slots: FunctionSlots, scope: Scope) -> Self {
         let compiled = (compiled_count as usize).min(bindings_count as usize);
         let eval_added = (compiled < bindings_count as usize).then(|| {
-            let mut added = Box::<EvalAdded>::default();
+            let mut added = EvalAdded::new();
             added.resize(bindings_count as usize, compiled);
             added
         });
@@ -86,7 +104,7 @@ impl FunctionEnvironment {
         if i >= bindings.len() {
             let old_len = bindings.len();
             bindings.resize(i + 1, None);
-            self.eval_added.borrow_mut().get_or_insert_with(Default::default).resize(i + 1, old_len);
+            self.eval_added.borrow_mut().get_or_insert_with(EvalAdded::new).resize(i + 1, old_len);
         }
         bindings[i] = Some(value);
     }
@@ -104,7 +122,7 @@ impl FunctionEnvironment {
 
         self.eval_added
             .borrow_mut()
-            .get_or_insert_with(Default::default)
+            .get_or_insert_with(EvalAdded::new)
             .resize(compile_bindings_len, bindings_len);
     }
 
