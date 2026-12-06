@@ -20,8 +20,9 @@
 // fire. Manual slot assignment (`slot.assign()`) assigns nothing.
 // `adoptedStyleSheets` is installed by web_cssom.js, which loads next, and
 // the engine applies that CSS with this tree's `<style>` elements.
-// composedPath() does not hide the inside of a closed shadow root from
-// listeners outside it.
+// composedPath() hides the inside of a closed shadow root from listeners
+// outside it (DOM section 2.2), and an event's path is built once, before
+// its first listener runs (dom.rs `shadowPath`, one host call).
 //
 // The event hooks are installed only once a document has a shadow root
 // (attachShadow, or a declarative one when the document is bound).
@@ -88,6 +89,12 @@
         HOOKS.hostOf = hostOf;
         HOOKS.shadowParent = function (n, event) { return event.composed ? hostOf(n) : null; };
         HOOKS.retarget = retarget;
+        // What dispatch's path building asks (DOM §2.9 "dispatch"): a node's parent chain, and whether a
+        // node is in a shadow tree.
+        HOOKS.shadowEvent = {
+            path: function (n, composed) { return S.path(n, composed); },
+            inShadow: function (n) { var r = n === g ? g : rootNode(n); return r !== g && r.nodeType === 11 && initOf(r) !== null; }
+        };
     }
     // A newly bound document may come with declarative shadow roots.
     var reset = __rk.domReset;
