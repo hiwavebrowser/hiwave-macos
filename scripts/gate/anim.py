@@ -12,7 +12,7 @@ relayout whose first cause is another (a script write the same turn) is not coun
 scripts, so on them every animation relayout is counted.
 
 The final frame is the frame at a fixed clock: the live loop's last frame is the same run to run and across
-binaries (measured on legion5, 2026-12-06), where a --deterministic-clock capture leaves every CSS animation at
+binaries (a Linux lane machine, 2026-12-06), where a --deterministic-clock capture leaves every CSS animation at
 its start. Each fixture's period doesn't divide the 10 s window, so that frame is mid-animation.
 
 Judging (`judge`):
