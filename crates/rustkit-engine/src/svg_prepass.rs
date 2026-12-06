@@ -195,6 +195,9 @@ pub(crate) struct SvgPrepass {
     /// so two documents laid out in turn (a page and its frame) each find their own set again
     /// (the same `Rc`, which `element_paint` checks) instead of replacing each other's.
     pub(crate) paint_rules_kept: Vec<Rc<SvgPaintRules>>,
+    /// SVG-ATTR-VAR: the last paint map holds a presentation attribute
+    /// whose `var()` was substituted (`SvgPaintRules::map_reads_state`).
+    pub(crate) var_attrs: bool,
     /// Per svg element (by pointer), when the paint rules read only the
     /// element and its ancestors: the element and its ancestors, the
     /// rules, and the element's paint style under them; and (CH2.E19) the

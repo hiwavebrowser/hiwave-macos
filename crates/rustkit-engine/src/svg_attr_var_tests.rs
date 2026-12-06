@@ -76,7 +76,10 @@ fn computed(html: &str) -> (String, String) {
     engine.load_html(view, html).expect("load_html");
     let read = |engine: &mut Engine, prop: &str| {
         let value = engine
-            .execute_script(view, &format!("String(getComputedStyle(document.getElementById('p')).{prop})"))
+            .execute_script(
+                view,
+                &format!("String(getComputedStyle(document.getElementById('p')).{prop})"),
+            )
             .unwrap();
         value
             .strip_prefix("String(\"")
@@ -164,7 +167,10 @@ fn an_invalid_stop_color_var_is_the_initial_black() {
 #[test]
 fn an_author_rule_beats_the_attribute() {
     // Chrome 148: rgb(0, 0, 255).
-    let html = page("#p{fill:rgb(0,0,255)}", &format!("{RECT} fill=\"var(--c)\"/>"));
+    let html = page(
+        "#p{fill:rgb(0,0,255)}",
+        &format!("{RECT} fill=\"var(--c)\"/>"),
+    );
     assert_eq!(painted(&html).0, vec![(0, 0, 255, 100)]);
     assert_eq!(computed(&html).0, "rgb(0, 0, 255)");
 }
@@ -173,10 +179,16 @@ fn an_author_rule_beats_the_attribute() {
 fn variables_set_inside_the_svg() {
     // Chrome 148: rgb(1, 2, 3) from a `style` attribute on a `<g>`,
     // rgb(4, 5, 6) from a rule matching a `<g>`.
-    let html = page("", &format!("<g style=\"--c: rgb(1,2,3)\">{RECT} fill=\"var(--c)\"/></g>"));
+    let html = page(
+        "",
+        &format!("<g style=\"--c: rgb(1,2,3)\">{RECT} fill=\"var(--c)\"/></g>"),
+    );
     assert_eq!(painted(&html).0, vec![(1, 2, 3, 100)]);
     assert_eq!(computed(&html).0, "rgb(1, 2, 3)");
-    let html = page("g.k{--c:rgb(4,5,6)}", &format!("<g class=k>{RECT} fill=\"var(--c)\"/></g>"));
+    let html = page(
+        "g.k{--c:rgb(4,5,6)}",
+        &format!("<g class=k>{RECT} fill=\"var(--c)\"/></g>"),
+    );
     assert_eq!(painted(&html).0, vec![(4, 5, 6, 100)]);
     assert_eq!(computed(&html).0, "rgb(4, 5, 6)");
 }
@@ -193,6 +205,9 @@ fn a_root_variable() {
 #[test]
 fn opacity_var() {
     // Chrome 148: opacity 0.5.
-    let html = page("", &format!("{RECT} fill=\"rgb(0,0,255)\" opacity=\"var(--o)\"/>"));
+    let html = page(
+        "",
+        &format!("{RECT} fill=\"rgb(0,0,255)\" opacity=\"var(--o)\"/>"),
+    );
     assert_eq!(painted(&html).0, vec![(0, 0, 255, 50)]);
 }
