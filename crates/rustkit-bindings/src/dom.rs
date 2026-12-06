@@ -244,6 +244,10 @@ pub struct ControlWrites {
     /// (a constant `width` beside a `transform`) made every read of every
     /// frame build the whole tree.
     pub layer_only: bool,
+    /// REBUILD-AUDIT-READS: the read needs computed style alone. The engine styles the DOM
+    /// (the build) without the layout pass, and the result carries only `computed_lines`; its
+    /// geometry, hit tester and text rects are not a layout's and are not used.
+    pub style_only: bool,
     /// LAT22 probe: what the read was and what was pending, for the
     /// engine's log line when the read builds the tree.
     pub probe: ForcedReadProbe,
@@ -286,6 +290,22 @@ pub struct ForcedGeometry {
     pub framed: bool,
 }
 
+/// REBUILD-AUDIT-READS: what a read of computed style alone reads: an element, and for
+/// `innerText` its subtree too. `None`: unknown (counts as under a query container).
+pub(crate) struct StyleScope {
+    pub(crate) node: Option<Rc<Node>>,
+    pub(crate) subtree: bool,
+}
+
+/// Which built styles `DomHost::container_reach` asks.
+#[derive(Clone, Copy)]
+pub(crate) enum StyleLines {
+    /// The last style-only build's (`style_lines`).
+    Styled,
+    /// What was built before this read: the last layout's, and a style-only build since it.
+    LastBuilt,
+}
+
 /// Lays the page out again for a read of geometry or computed style that
 /// follows a script write in the same task (forced layout,
 /// `DomBindings::set_forced_layout`). `None` when it cannot now: the read
@@ -320,6 +340,11 @@ pub(crate) struct DomHost {
     /// Formats an element's computed style of the last layout on its first
     /// read (`DomBindings::set_computed_lines`, LAT8).
     pub(crate) computed_lines: Option<ComputedLines>,
+    /// REBUILD-AUDIT-READS: the computed style of the last style-only build (`force_style`),
+    /// formatted per element on its first read like `computed_lines`, and the elements read so
+    /// far. Read only while `DirtyMark::style_fresh` (no write and no layout since).
+    pub(crate) style_lines: Option<ComputedLines>,
+    pub(crate) style_computed: RefCell<HashMap<usize, String>>,
     /// What builds `geometry` and `computed` from the last layout, until
     /// script first reads either (`DomBindings::set_geometry_source`).
     pub(crate) geometry_source: Option<GeometrySource>,
@@ -348,6 +373,11 @@ pub(crate) struct DomHost {
     /// uses `:has()` (the engine's rule index), so an inline style write can change which rules
     /// match. `None` until the engine installs it: assumed yes (TREE-REUSE step (2)).
     pub(crate) style_attr_rules: Option<Rc<dyn Fn() -> bool>>,
+    /// REBUILD-AUDIT-READS: whether the page's sheets have an `@container` rule (as of the last
+    /// build, the style-only ones included). A style-only build answers container queries with
+    /// the last layout's container sizes, so with one a read of style alone lays out as before.
+    /// `None` until the engine installs it: assumed yes.
+    pub(crate) container_rules: Option<Rc<dyn Fn() -> bool>>,
     /// YAHOO-Y1: the engine's flags for hidden subtrees' styles
     /// (`DomBindings::set_hidden_styles`). A computed read of an element
     /// under `display: none` or in `<head>` that no build styled sets
@@ -487,6 +517,107 @@ impl DomHost {
         let lines = (self.computed_lines.as_ref()?)(node)?;
         self.computed.borrow_mut().insert(node, lines.clone());
         Some(lines)
+    }
+
+    /// Whether the page's sheets have an `@container` rule (see `container_rules`).
+    fn container_rules_present(&self) -> bool {
+        self.container_rules.as_ref().is_none_or(|has| has())
+    }
+
+    /// REBUILD-AUDIT-READS: whether a container query could answer differently after a layout
+    /// for the read `scope`. A style-only build answers `@container` queries with the last
+    /// layout's container sizes, so only an element with a query container among its flat-tree
+    /// ancestors (css-contain-3 §6.1 "query container": the nearest shadow-including ancestor
+    /// in the flat tree with a `container-type` other than `normal`), or one that is a container
+    /// itself (its pseudo-elements query it), can read a stale answer. `innerText` reads its
+    /// descendants' styles too: its subtree counts. `which` names the styles asked
+    /// (`StyleLines`). A page with no `@container` rule is never reached. An element whose
+    /// flat-tree parent cannot be told (a host child with no assigned slot) counts as reached;
+    /// an ancestor with no published style generated no box in that build, so it measures no
+    /// size a layout could change, and does not.
+    fn container_reach(&self, scope: &StyleScope, which: StyleLines) -> bool {
+        if !self.container_rules_present() {
+            return false;
+        }
+        let Some(node) = scope.node.as_ref() else {
+            return true;
+        };
+        let container = |n: &Node| {
+            let raw = n.id.raw();
+            let has = |lines: Option<String>| lines.is_some_and(|l| l.lines().any(|r| r.starts_with("container-type\t")));
+            match which {
+                StyleLines::Styled => has(self.style_of(true, raw)),
+                StyleLines::LastBuilt => {
+                    has(self.computed_of(raw)) || (self.style_lines.is_some() && has(self.style_of(true, raw)))
+                }
+            }
+        };
+        let mut at = Some(node.clone());
+        while let Some(n) = at {
+            if n.is_element() && container(&n) {
+                return true;
+            }
+            at = match n.parent() {
+                Some(p) if p.shadow_root().is_some() => match n.assigned_slot() {
+                    Some(slot) => Some(slot),
+                    None => return true,
+                },
+                Some(p) => Some(p),
+                None => n.shadow_host(),
+            };
+        }
+        // `innerText`'s subtree (#1699 delta R1 nit 3: the walk is not shared with the read's).
+        // Asked of the styles the read then uses (`Styled`: a fresh build, or the one just
+        // made), the lines this walk formats are the read's own, kept in `style_computed`, so
+        // the read formats nothing twice; only the tree is walked twice. Asked before a build
+        // (`LastBuilt`), it formats the last layout's lines, which the read also uses when the
+        // answer is "lay out"; when it is not, the read formats the new build's lines for the
+        // same elements again. Skipping the subtree here would save that, but a container in it
+        // would then cost a whole style-only build before the layout. Sharing one walk needs a
+        // cheaper `container-type` probe than formatted lines (an engine-side per-node flag).
+        if scope.subtree {
+            // Shadow trees too: a container in a descendant host's shadow tree can sit above a
+            // slotted light child the read walks (#1699 HOLD 1). The read element's own shadow
+            // tree first, then every descendant's.
+            let mut stack: Vec<Rc<Node>> = node.children();
+            if let Some(root) = node.shadow_root() {
+                stack.extend(root.children());
+            }
+            while let Some(n) = stack.pop() {
+                if n.is_element() && container(&n) {
+                    return true;
+                }
+                if let Some(root) = n.shadow_root() {
+                    stack.extend(root.children());
+                }
+                stack.extend(n.children());
+            }
+        }
+        false
+    }
+
+    /// Whether `node` is in the bound document's tree (shadow trees included): what a build
+    /// of that document styles.
+    pub(crate) fn in_bound_document(&self, node: &Rc<Node>) -> bool {
+        let mut top = node.clone();
+        while let Some(up) = top.parent().or_else(|| top.shadow_host()) {
+            top = up;
+        }
+        self.document.as_ref().is_some_and(|d| Rc::ptr_eq(d.root(), &top))
+    }
+
+    /// REBUILD-AUDIT-READS: an element's computed-style lines for a read of style alone: the
+    /// last style-only build's while `fresh` (`DirtyMark::style_fresh`), else the last layout's.
+    pub(crate) fn style_of(&self, fresh: bool, node: usize) -> Option<String> {
+        let Some(lines) = self.style_lines.as_ref().filter(|_| fresh) else {
+            return self.computed_of(node);
+        };
+        if let Some(kept) = self.style_computed.borrow().get(&node) {
+            return Some(kept.clone());
+        }
+        let formatted = lines(node)?;
+        self.style_computed.borrow_mut().insert(node, formatted.clone());
+        Some(formatted)
     }
 
     /// The rect of a box under a transform, its own or one above it, as x, y,
@@ -648,6 +779,7 @@ impl DomHost {
                 checked: std::mem::take(&mut h.checked_writes),
                 // A read for hidden styles wants a build, not a frame over the published boxes.
                 layer_only: dirty.only_layer_written_since_layout() && cause != "hidden_style",
+                style_only: false,
                 probe: ForcedReadProbe {
                     read,
                     cause,
@@ -697,12 +829,126 @@ impl DomHost {
         dirty.laid_out();
     }
 
+    /// REBUILD-AUDIT-READS: what `ensure_fresh_geometry` is for a read that needs computed
+    /// style alone (`getComputedStyle(el).display`, `innerText`): after a write the computed
+    /// style can see, style the DOM without laying it out (`force_style`). Chrome brings style
+    /// up to date for such a read and lays out only for a layout-dependent property of a
+    /// rendered box (CSSOM §resolved value). A write to Web Animations' layer alone keeps
+    /// today's path: an animation frame over the published boxes answers it without a build
+    /// (LAT19), and a build when it cannot.
+    ///
+    /// `scope` is the element read (and, for `innerText`, its subtree): a container query that
+    /// could reach it makes the read lay out (`DomHost::container_reach`).
+    pub(crate) fn ensure_fresh_style(host: &SharedDomHost, dirty: &crate::DirtyMark, read: &'static str, scope: &StyleScope) {
+        if dirty.style_fresh() {
+            // A style-only build has every write, but it answered container queries with the
+            // last layout's sizes: under a query container this read needs the layout.
+            if host.borrow().container_reach(scope, StyleLines::Styled) {
+                Self::force_layout(host, dirty, read, dirty.cause().unwrap_or("other"));
+            }
+            return;
+        }
+        if !dirty.needs_style() {
+            return;
+        }
+        if dirty.only_layer_written_since_layout() {
+            Self::ensure_fresh_geometry(host, dirty, read);
+            return;
+        }
+        let cause = dirty.cause().unwrap_or("other");
+        Self::force_style(host, dirty, read, cause, scope);
+    }
+
+    /// Style the page again now, without a layout pass (the engine's forced layout closure in
+    /// its style-only mode), whatever was written: `ensure_fresh_style` once it decided to, and
+    /// a style read that wants hidden subtrees styled (YAHOO-Y1). Counts against the task's
+    /// forced-layout budget like a layout (it is a build), but not as a forced layout: the
+    /// report's `styled`. The published geometry stays the last layout's, and a geometry read
+    /// after it still lays out (`since_layout` is left set).
+    pub(crate) fn force_style(
+        host: &SharedDomHost,
+        dirty: &crate::DirtyMark,
+        read: &'static str,
+        cause: &'static str,
+        scope: &StyleScope,
+    ) {
+        // Container queries need the layout's container sizes: under a query container in the
+        // last built styles, a forced layout, as on develop.
+        if host.borrow().container_reach(scope, StyleLines::LastBuilt) {
+            Self::force_layout(host, dirty, read, cause);
+            return;
+        }
+        let forced = {
+            let mut h = host.borrow_mut();
+            let spent = h.forced_in_task >= FORCED_LAYOUTS_PER_TASK;
+            match (h.forced_layout.clone(), spent) {
+                (Some(_), true) => {
+                    h.note_forced_decline("budget spent");
+                    None
+                }
+                (forced, _) => forced,
+            }
+        };
+        let Some(forced) = forced else {
+            return;
+        };
+        let started = std::time::Instant::now();
+        let mut writes = {
+            let mut h = host.borrow_mut();
+            ControlWrites {
+                values: std::mem::take(&mut h.value_writes),
+                checked: std::mem::take(&mut h.checked_writes),
+                layer_only: false,
+                style_only: true,
+                probe: ForcedReadProbe {
+                    read,
+                    cause,
+                    read_node: h.forced_read_node.take(),
+                    other_write_pending: dirty.beyond_animation_layer(),
+                    layout_write_pending: dirty.written_since_layout(),
+                },
+            }
+        };
+        let styled = forced(&mut writes);
+        let mut h = host.borrow_mut();
+        let ms = started.elapsed().as_secs_f64() * 1000.0;
+        h.forced_ms += ms;
+        writes.values.append(&mut h.value_writes);
+        h.value_writes = writes.values;
+        writes.checked.append(&mut h.checked_writes);
+        h.checked_writes = writes.checked;
+        let Some(styled) = styled else {
+            h.note_forced_decline("build state in use");
+            return;
+        };
+        let old_lines = std::mem::replace(&mut h.style_lines, styled.computed_lines);
+        let old_computed = std::mem::take(&mut *h.style_computed.borrow_mut());
+        // The build's own styles put a query container above the element (a write this task
+        // made one, or a sheet brought the first `@container` rule): its answers are the old
+        // sizes' (CQ1). Set it aside and lay out instead.
+        if h.container_reach(scope, StyleLines::Styled) {
+            h.style_lines = old_lines;
+            *h.style_computed.borrow_mut() = old_computed;
+            drop(h);
+            Self::force_layout(host, dirty, read, cause);
+            return;
+        }
+        h.hidden_retried = false;
+        h.forced_in_task += 1;
+        h.forced_report.styled += 1;
+        h.forced_report.styled_ms += ms;
+        dirty.styled();
+    }
+
     /// YAHOO-Y1: before a computed read of an element no build styled,
     /// under a `display: none` element or in `<head>`, ask the engine to
     /// style hidden subtrees and lay the page out again, once per
     /// published layout. A page that never reads such an element never
     /// pays for styling them.
-    fn style_hidden_if_unstyled(host: &SharedDomHost, dirty: &crate::DirtyMark, args: &[JsValue]) {
+    /// `style_only`: the read needs style alone, and the build is a style-only one
+    /// (`force_style`); the element's style is looked up as such a read looks it up.
+    fn style_hidden_if_unstyled(host: &SharedDomHost, dirty: &crate::DirtyMark, args: &[JsValue], style_only: bool) {
+        let fresh = style_only && dirty.style_fresh();
         let flags = {
             let mut h = host.borrow_mut();
             if h.hidden_retried || h.geometry.is_empty() && h.geometry_source.is_none() {
@@ -728,21 +974,29 @@ impl DomHost {
                     "script" | "style" | "meta" | "link" | "title" | "base" | "template" | "noscript"
                 )
             });
-            if !node.is_element() || metadata || h.computed_of(node.id.raw()).is_some() || !h.under_unstyled_hidden(&node) {
+            if !node.is_element()
+                || metadata
+                || h.style_of(fresh, node.id.raw()).is_some()
+                || !h.under_unstyled_hidden(&node, fresh)
+            {
                 return;
             }
             h.hidden_retried = true;
-            flags
+            (flags, node)
         };
+        let (flags, node) = flags;
         flags.wanted.set(true);
-        Self::force_layout(host, dirty, "computed_style", "hidden_style");
+        match style_only {
+            true => Self::force_style(host, dirty, "computed_style", "hidden_style", &StyleScope { node: Some(node), subtree: false }),
+            false => Self::force_layout(host, dirty, "computed_style", "hidden_style"),
+        }
     }
 
     /// Whether `node` (an element with no published style) is in `<head>`
     /// or under an element whose published style is `display: none`: the
     /// first ancestor with a published style decides. Elements of no
     /// document, or of another document's tree, are not.
-    fn under_unstyled_hidden(&self, node: &Rc<Node>) -> bool {
+    fn under_unstyled_hidden(&self, node: &Rc<Node>, fresh: bool) -> bool {
         let Some(document) = self.document.as_ref() else {
             return false;
         };
@@ -751,7 +1005,7 @@ impl DomHost {
             if n.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("head")) {
                 return n.parent().is_some_and(|p| document.document_element().is_some_and(|html| Rc::ptr_eq(&p, &html)));
             }
-            if let Some(lines) = self.computed_of(n.id.raw()) {
+            if let Some(lines) = self.style_of(fresh, n.id.raw()) {
                 if !lines.lines().any(|l| l == "display\tnone") {
                     return false;
                 }
@@ -2724,9 +2978,36 @@ pub(crate) fn install(
                 (Some("computed"), _) => Some("computed_style"),
                 (Some("scroll"), _) => Some("element_scroll"),
                 (Some("scrollChain"), _) => Some("scroll_chain"),
-                (Some("innerText"), _) => Some("inner_text"),
                 _ => None,
             };
+            // REBUILD-AUDIT-READS: reads of computed style alone style the DOM without laying it
+            // out: `cstyle` (a property outside `getComputedStyle`'s layout-dependent set) and
+            // `innerText` (it reads `display`, `visibility` and `white-space`, never a box). An
+            // element in no document is in no build: nothing to bring up to date.
+            let style_read = match field {
+                Some("cstyle") => Some("computed_style"),
+                Some("innerText") => Some("inner_text"),
+                _ => None,
+            };
+            if let Some(read) = style_read {
+                let (in_document, node) = {
+                    let mut host = h.borrow_mut();
+                    let node = host.node(args);
+                    host.forced_read_node = node.as_ref().map(|n| n.id.raw());
+                    (node.as_ref().is_some_and(|n| host.in_bound_document(n)), node)
+                };
+                if in_document {
+                    let scope = StyleScope { node, subtree: read == "inner_text" };
+                    DomHost::ensure_fresh_style(&h, &d, read, &scope);
+                }
+                let mut host = h.borrow_mut();
+                host.forced_read_node = None;
+                // Read from the last layout: built from its source as a layout read builds it (a
+                // layout published with its styles in the source has them only then).
+                if !d.style_fresh() {
+                    host.ensure_geometry();
+                }
+            }
             if let Some(read) = read {
                 // LAT22 probe: which element the read is of.
                 {
@@ -2736,9 +3017,12 @@ pub(crate) fn install(
                 DomHost::ensure_fresh_geometry(&h, &d, read);
                 h.borrow_mut().forced_read_node = None;
             }
-            if field == Some("computed") {
-                DomHost::style_hidden_if_unstyled(&h, &d, args);
+            match field {
+                Some("computed") => DomHost::style_hidden_if_unstyled(&h, &d, args, false),
+                Some("cstyle") => DomHost::style_hidden_if_unstyled(&h, &d, args, true),
+                _ => {}
             }
+            let fresh = d.style_fresh();
             let host = h.borrow();
             match (host.node(args), field) {
                 // DOM-NODE-TABLE: the bindings make a wrapper for this node. Its type, plus 256
@@ -2756,9 +3040,18 @@ pub(crate) fn install(
                     };
                     JsValue::Number(if in_page { t } else { t + 256.0 })
                 }
+                // `stale:style`: for the rows a read of style alone took (`cstyle`), which a
+                // style-only build since the write brought up to date.
                 (Some(_), Some("stale")) => {
-                    JsValue::String(if d.written_since_layout() { "1".into() } else { String::new() })
+                    let stale = d.written_since_layout() && !(why == Some("style") && fresh);
+                    JsValue::String(if stale { "1".into() } else { String::new() })
                 }
+                // `laidout` without bringing anything up to date (a read of style alone).
+                (Some(_), Some("haslayout")) => {
+                    let laid = !host.geometry.is_empty() || host.geometry_source.is_some();
+                    JsValue::String(if laid { "1".into() } else { String::new() })
+                }
+                (Some(node), Some("cstyle")) => JsValue::String(host.style_of(fresh, node.id.raw()).unwrap_or_default()),
                 (Some(_), Some("laidout")) => {
                     JsValue::String(if host.geometry.is_empty() { String::new() } else { "1".into() })
                 }
@@ -2823,7 +3116,7 @@ pub(crate) fn install(
                 },
                 (Some(node), Some("innerText")) if node.is_element() => {
                     let style = |n: &rustkit_dom::Node| {
-                        host.computed_of(n.id.raw()).and_then(|l| inner_text::Computed::from_lines(&l))
+                        host.style_of(fresh, n.id.raw()).and_then(|l| inner_text::Computed::from_lines(&l))
                     };
                     JsValue::String(inner_text::inner_text(&node, &style))
                 }
@@ -5450,7 +5743,7 @@ const WRAPPERS_JS: &str = r#"
     }
     function customVars(el) {
         for (var e = el; e; e = e.parentElement) {
-            var raw = info(e, 'computed');
+            var raw = info(e, 'cstyle');
             if (!raw || raw.indexOf('\ncustom\t') < 0) continue;
             var vars = {};
             raw.split('\n').forEach(function (line) {
@@ -5462,8 +5755,33 @@ const WRAPPERS_JS: &str = r#"
         }
         return null;
     }
-    function computedMap(el, pseudo) {
-        var raw = info(el, 'computed');
+    // REBUILD-AUDIT-READS: the properties whose resolved value is the used value, which
+    // only a layout knows (CSSOM §9 "resolved value": `height`, `margin-*`, `padding-*`,
+    // `width` are the used value for an element that is rendered; `bottom`, `left`, `right`,
+    // `top` the used value for a positioned element; Blink's `IsLayoutDependent` adds the
+    // logical sizes and insets, `transform` (a matrix with percentages resolved against the
+    // box), `transform-origin`, `perspective-origin` and the grid templates (the used track
+    // sizes)). `line-height` is the resolved computed value (`normal`, or px from the font
+    // size): no layout. RustKit adds the border widths and styles and the corner radii (and
+    // every shorthand and logical name over them): Blink reads them off the computed style,
+    // but `computed_style_lines` takes the widths from the laid-out box (a `none` style is
+    // told from its zero width) and resolves radii against the border box, so a box that was
+    // never laid out reads 0. A read of one of these lays the page out first (forced layout),
+    // as before; every other property reads a style-only build (`cstyle`). Names arrive
+    // kebab-cased, flow-relative sizes already mapped to `width`/`height`.
+    var LAYOUT_DEPENDENT = { 'width': 1, 'height': 1, 'top': 1, 'right': 1, 'bottom': 1, 'left': 1,
+        'transform': 1, 'transform-origin': 1, 'perspective-origin': 1,
+        'grid-template-columns': 1, 'grid-template-rows': 1, 'grid-template': 1, 'grid': 1 };
+    function layoutDependent(n) {
+        if (hasOwn(WEBKIT_ALIASES, n)) n = WEBKIT_ALIASES[n];
+        if (hasOwn(LAYOUT_DEPENDENT, n) || /^(margin|padding|inset)(-|$)/.test(n)) return true;
+        return /^border(-|$)/.test(n) && !/(-color|^border-(collapse|spacing|image.*))$/.test(n);
+    }
+    // `mode` 'layout' reads the last layout, laid out again after a write (`computed`);
+    // 'style' reads a style-only build (`cstyle`, REBUILD-AUDIT-READS).
+    function computedMap(el, pseudo, mode) {
+        var style = mode === 'style';
+        var raw = info(el, style ? 'cstyle' : 'computed');
         var m = {}, own = null, prefix = pseudo ? pseudo + ' ' : null;
         if (raw) {
             raw.split('\n').forEach(function (line) {
@@ -5488,13 +5806,13 @@ const WRAPPERS_JS: &str = r#"
                 }
             });
             markFill(m, true);
-        } else if (info(el, 'laidout')) {
+        } else if (info(el, style ? 'haslayout' : 'laidout')) {
             m.display = 'none';
             m.visibility = 'visible';
         }
         // Unset radii are 0px, the way Chrome serialises the computed
         // initial value. An empty string makes Number.parseInt return NaN.
-        if (raw || info(el, 'laidout')) {
+        if (raw || info(el, style ? 'haslayout' : 'laidout')) {
             ['border-radius', 'border-top-left-radius', 'border-top-right-radius',
              'border-bottom-right-radius', 'border-bottom-left-radius'].forEach(function (n) {
                 if (!Object.prototype.hasOwnProperty.call(m, n)) m[n] = '0px';
@@ -5514,7 +5832,7 @@ const WRAPPERS_JS: &str = r#"
         // and publishes no row for them, where Chromium reads the value.
         var inline = el.style;
         if (inline) {
-            var stale = !!info(el, 'stale');
+            var stale = !!info(el, style ? 'stale:style' : 'stale');
             var slot = inline.length ? slotOf(el) : null;
             // A flow-relative size and its physical property are one property (LOGICAL-SIZE):
             // the later of the two declarations is the one that counts, under the physical name.
@@ -5606,7 +5924,15 @@ const WRAPPERS_JS: &str = r#"
     };
     var PHYSICAL_SIZES = { 'width': 1, 'height': 1, 'min-width': 1, 'min-height': 1, 'max-width': 1, 'max-height': 1 };
     function makeComputed(el, pseudo) {
-        var m = pseudo === null ? {} : computedMap(el, pseudo);
+        // REBUILD-AUDIT-READS: nothing is resolved at the call. The first read of a property
+        // takes the map of its kind (`layoutDependent`): a layout's, or a style-only build's.
+        // Each map is kept once taken, as the one map was before, so a value read stays what
+        // it read; the map not yet taken reads the DOM as it is at its first read.
+        var maps = { layout: null, style: null };
+        function mapOf(mode) {
+            return maps[mode] || (maps[mode] = pseudo === null ? {} : computedMap(el, pseudo, mode));
+        }
+        function mapFor(n) { return mapOf(layoutDependent(n) ? 'layout' : 'style'); }
         // Listed on demand: a read of one property should not pay for the
         // list. Longhands with a value, `-webkit-` names last, as Chromium.
         // Built once per object. Only a published value can be empty; a name
@@ -5620,6 +5946,8 @@ const WRAPPERS_JS: &str = r#"
                 seen[n] = true;
                 list.push(n);
             };
+            // The list is the whole declaration: the layout's map.
+            var m = mapOf('layout');
             for (var n in m) {
                 if (hasOwn(m, n) && m[n] !== '') add(n);
                 else if (hasOwn(m, n)) seen[n] = true;
@@ -5639,7 +5967,8 @@ const WRAPPERS_JS: &str = r#"
             var v = cache[n];
             if (v !== undefined) return v;
             // A flow-relative size reads its physical property (horizontal-tb; LOGICAL-SIZE).
-            v = computedValue(m, hasOwn(LOGICAL_SIZES, n) ? LOGICAL_SIZES[n] : n);
+            var name = hasOwn(LOGICAL_SIZES, n) ? LOGICAL_SIZES[n] : n;
+            v = computedValue(mapFor(name), name);
             if (v === undefined) return customValue(n);
             return (cache[n] = v);
         }
@@ -5648,7 +5977,7 @@ const WRAPPERS_JS: &str = r#"
         // A custom property not set inline: the cascaded (inherited) value.
         function customValue(n) {
             if (pseudo === null || n.indexOf('--') !== 0) return '';
-            var vars = m.__vars || customVars(el);
+            var vars = mapOf('style').__vars || customVars(el);
             return vars && Object.prototype.hasOwnProperty.call(vars, n) ? vars[n] : '';
         }
         var own = {
@@ -5674,7 +6003,7 @@ const WRAPPERS_JS: &str = r#"
                 if (c0 >= 48 && c0 <= 57 && /^(0|[1-9][0-9]*)$/.test(p)) return names()[+p];
                 if (p in t) return Reflect.get(t, p, r);
                 var n = p.indexOf('--') === 0 ? p : kebab(p).replace(/^webkit-/, '-webkit-');
-                return p === 'cssFloat' ? (m['float'] || '') : read(n);
+                return p === 'cssFloat' ? (mapOf('style')['float'] || '') : read(n);
             },
             set: function (t, p) { if (typeof p === 'string' && !(p in t)) ro(); return false; }
         });
