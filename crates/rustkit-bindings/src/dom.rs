@@ -4162,8 +4162,23 @@ const WRAPPERS_JS: &str = r#"
     };
 
     function illegal() { throw new TypeError('Illegal constructor'); }
+    // The node interfaces script may construct (DOM §4.5, §4.7, §4.10,
+    // §4.14): their factories, filled in below with the document methods.
+    // Every other interface here throws. A subclass's instance gets its
+    // own prototype.
+    var MAKE = objCreate(null);
     function iface(name, parent) {
-        var ctor = function () { illegal(); };
+        var ctor = function () {
+            var make = MAKE[name];
+            if (!make) illegal();
+            if (!new.target) {
+                throw new TypeError("Failed to construct '" + name + "': Please use the 'new' operator, " +
+                    "this DOM object constructor cannot be called as a function.");
+            }
+            var made = make.apply(null, arguments);
+            if (new.target !== ctor) Object.setPrototypeOf(made, new.target.prototype);
+            return made;
+        };
         Object.defineProperty(ctor, 'name', { value: name });
         if (parent) Object.setPrototypeOf(ctor.prototype, parent.prototype);
         Object.defineProperty(ctor.prototype, Symbol.toStringTag, { value: name });
@@ -6726,6 +6741,18 @@ const WRAPPERS_JS: &str = r#"
             throw new DOMException("Failed to execute 'createDocumentFragment' on 'Document'.", r);
         }
         return wrapNew(r, 11, DocumentFragment.prototype);
+    };
+    // `new DocumentFragment()`, `new Text(data)` and `new Comment(data)` make
+    // nodes of the current document, as its factories do; cargurus.com's
+    // header (Radix UI Select) builds its portal in a `new DocumentFragment()`.
+    MAKE.DocumentFragment = function () { return Document.prototype.createDocumentFragment.call(g.document); };
+    MAKE.Text = function (data) { return Document.prototype.createTextNode.call(g.document, data === undefined ? '' : data); };
+    MAKE.Comment = function (data) { return Document.prototype.createComment.call(g.document, data === undefined ? '' : data); };
+    // `new Document()`: a new document with no children.
+    MAKE.Document = function () {
+        var d = new g.DOMParser().parseFromString('<html></html>', 'text/html');
+        while (d.firstChild) d.removeChild(d.firstChild);
+        return d;
     };
     // DOM Range (DOM §5) and createContextualFragment (DOM Parsing). A new
     // range is collapsed at the start of its document. createContextualFragment
