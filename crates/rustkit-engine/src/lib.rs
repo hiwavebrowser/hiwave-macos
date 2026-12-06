@@ -14810,6 +14810,12 @@ impl layout_ctx::LayoutCtx {
         // FORCED-SPLICE: a forced read's build may build only what was written since the task's
         // previous forced build and splice it into the tree that build kept (`forced_splice`).
         let forced_input = lay.as_ref().and_then(|lay| lay.forced_splice_now.borrow_mut().take());
+        // Verify mode's unchanged read: nothing a build reads was written since the kept tree, so a
+        // full build must equal it.
+        let (forced_input, verify_unchanged) = match forced_input {
+            Some(input) if input.unchanged => (None, Some(input.base.tree)),
+            other => (other, None),
+        };
         let forced_spliced = forced_input.is_some();
         let root_box = {
             let _build_span = tracing::info_span!("build_layout_tree").entered();
@@ -14854,6 +14860,16 @@ impl layout_ctx::LayoutCtx {
                     }
                     tree
                 };
+                if let Some(kept) = verify_unchanged {
+                    let full = full_build();
+                    let mut numbered = full.clone();
+                    number_in_document_order(&mut numbered);
+                    if let Some(difference) = first_box_difference(&kept, &numbered, &mut Vec::new()) {
+                        forced_splice::note_difference(&format!("unchanged: {difference}"));
+                    }
+                    forced_splice::note_unchanged();
+                    return full;
+                }
                 match spliced {
                     Some(spliced) if forced_spliced && forced_splice::mode() == forced_splice::Mode::Verify => {
                         // FORCED-SPLICE verify: the full build beside the splice, numbered as the
@@ -14908,17 +14924,14 @@ impl layout_ctx::LayoutCtx {
             // FORCED-SPLICE: a forced read's build keeps a copy of its tree, numbered in document
             // order as a splice numbers it, for the task's next forced read to splice into.
             // Every pass of the build keeps its own: the last (a container query pass) is the read's.
-            if let Some(at) = lay.forced_keep_now.borrow().clone() {
+            if lay.forced_keep_now.get() {
                 let mut tree = root_box.clone();
                 number_in_document_order(&mut tree);
-                *lay.forced_unlaid.borrow_mut() = Some(forced_splice::Kept {
-                    base: SpliceBase {
-                        tree,
-                        animated: lay.animations.borrow().running() || lay.animations.borrow().svg_moving(),
-                        generation: lay.animated.borrow().generation,
-                        images: self.image_generation(),
-                    },
-                    at,
+                *lay.forced_built_unlaid.borrow_mut() = Some(SpliceBase {
+                    tree,
+                    animated: lay.animations.borrow().running() || lay.animations.borrow().svg_moving(),
+                    generation: lay.animated.borrow().generation,
+                    images: self.image_generation(),
                 });
             }
             // TREE-REUSE step (1): or a forced layout's own build, in `boxes` mode.
@@ -29131,6 +29144,42 @@ impl Engine {
                 writes,
             );
             lctx.install_web_fonts_for(&Engine::font_partition(building.url.as_ref()));
+            // FORCED-SPLICE: build only what was written since the task's previous forced read,
+            // into the tree it kept, or answer from that tree when nothing a build reads was
+            // written; any doubt builds in full. A read that wants hidden subtrees styled
+            // (YAHOO-Y1) needs the full build's walk.
+            let splice_key = forced_splice::Key::of(&lay, &building.for_build(), bounds);
+            let plan = if writes.probe.cause == "hidden_style" {
+                lay.forced_unlaid.borrow_mut().take();
+                Err("hidden style read")
+            } else {
+                forced_splice::plan(&lay, &document, writes, control_writes, &splice_key)
+            };
+            let keep_at = (forced_splice::mode() != forced_splice::Mode::Off)
+                .then(|| forced_splice::at_now(writes, splice_key))
+                .flatten();
+            match plan {
+                Ok(forced_splice::Plan::Unchanged(kept)) => {
+                    baseline.restore(&lay);
+                    let laid = kept.laid.clone();
+                    let max_scroll = kept.max_scroll;
+                    *lay.forced_unlaid.borrow_mut() = Some(kept);
+                    forced_splice::note_unchanged();
+                    let cost = ForcedBuildCost {
+                        took_ms: started.elapsed().as_secs_f64() * 1000.0,
+                        prepare_ms: started.elapsed().as_secs_f64() * 1000.0,
+                        build_ms: 0.0,
+                        layout_ms: 0.0,
+                        elements: 0,
+                        passes: 0,
+                    };
+                    forced_read_probe(id, &lay, &document, &writes.probe, &why, &cost);
+                    let root_element = document.document_element().map(|e| e.id.raw());
+                    return Some(forced_geometry(laid, root_element, lay.clone(), max_scroll));
+                }
+                Ok(forced_splice::Plan::Splice(input)) => *lay.forced_splice_now.borrow_mut() = Some(input),
+                Err(why) => forced_splice::note_miss(why),
+            }
             lctx.cache_svg_paint_styles(&document, Some(&lay), &sheets, &owners, javascript_enabled, building.viewport);
             lctx.svg_paint_transitions(&lay, &document);
             lctx.note_svg_paint(&lay, &document);
@@ -29153,16 +29202,8 @@ impl Engine {
             });
             let build_as = building.for_build();
             let unsettled_before = (lay.container_unsettled.get(), lay.scrollbars_unsettled.get());
-            // FORCED-SPLICE: build only what was written since the task's previous forced build,
-            // into the tree it kept; any doubt builds in full. This build keeps its own tree.
-            let splice_key = forced_splice::Key::of(&lay, &build_as, bounds);
-            match forced_splice::plan(&lay, &document, writes, control_writes, &splice_key) {
-                Ok(input) => *lay.forced_splice_now.borrow_mut() = Some(input),
-                Err(why) => forced_splice::note_miss(why),
-            }
-            *lay.forced_keep_now.borrow_mut() = (forced_splice::mode() != forced_splice::Mode::Off)
-                .then(|| forced_splice::at_now(writes, splice_key))
-                .flatten();
+            // FORCED-SPLICE: this build keeps a copy of its tree for the task's next forced read.
+            lay.forced_keep_now.set(keep_at.is_some());
             let built = lctx.lay_out_document(
                 build_as.clone(),
                 &document,
@@ -29170,7 +29211,7 @@ impl Engine {
                 javascript_enabled,
                 bounds,
             );
-            lay.forced_keep_now.borrow_mut().take();
+            lay.forced_keep_now.set(false);
             if lay.forced_splice_now.borrow_mut().take().is_some() {
                 forced_splice::note_miss("no build pass took it");
             }
@@ -29184,6 +29225,11 @@ impl Engine {
             let content_height = scrollable_bottom(&built, lay.html_clips.get());
             let max_scroll = (0.0, (content_height - bounds.1 as f32).max(0.0));
             let built = Rc::new(built);
+            let kept_base = lay.forced_built_unlaid.borrow_mut().take();
+            if let (Some(base), Some(at)) = (kept_base, keep_at) {
+                *lay.forced_unlaid.borrow_mut() =
+                    Some(forced_splice::Kept { base, laid: built.clone(), max_scroll, at });
+            }
             incremental_layout::adopt(&lay, &built);
             // FORCED-LAYOUT-REUSE: the end-of-task relayout paints this tree when nothing this
             // build read has changed by then (`forced_reuse`).
@@ -29218,24 +29264,7 @@ impl Engine {
             // `publish_geometry` does: a scrollTo after the write needs only
             // `max_scroll`. Each element's computed style is formatted on
             // its own first read (LAT8).
-            let snapshot_of = built.clone();
-            let styled = lay.clone();
-            let styles_of = built.clone();
-            Some(rustkit_bindings::ForcedGeometry {
-                source: Box::new(move || {
-                    let _snapshot_time = time_stage(Stage::Snapshot);
-                    set_root_font_for(&snapshot_of, root_element, &styled);
-                    geometry_only(&snapshot_of, root_element)
-                }),
-                text_rects: Some(layout_text_rects({
-                    let built = built.clone();
-                    move || Some(built.clone())
-                })),
-                hit_tester: Some(layout_hit_tester(move || Some(built.clone()), lay.element_scrolls.clone())),
-                computed_lines: Some(computed_lines_source(move || Some(styles_of.clone()), root_element, lay.clone())),
-                max_scroll,
-                framed: false,
-            })
+            Some(forced_geometry(built, root_element, lay.clone(), max_scroll))
         }))
     }
 
@@ -51532,6 +51561,35 @@ impl AnimationBaseline {
 /// frame still finds what moved and paints it. `Err` when the frame needs
 /// a build (a layout property moved, a box does not show the last frame,
 /// script's pause/play is pending, ...).
+/// What a forced layout publishes from its laid-out tree: the geometry, built on the first read
+/// that needs it, as `publish_geometry` does (a scrollTo after the write needs only
+/// `max_scroll`), and each element's computed style, formatted on its own first read (LAT8).
+fn forced_geometry(
+    built: Rc<LayoutBox>,
+    root_element: Option<usize>,
+    lay: Rc<layout_ctx::ViewLayout>,
+    max_scroll: (f32, f32),
+) -> rustkit_bindings::ForcedGeometry {
+    let snapshot_of = built.clone();
+    let styled = lay.clone();
+    let styles_of = built.clone();
+    rustkit_bindings::ForcedGeometry {
+        source: Box::new(move || {
+            let _snapshot_time = time_stage(Stage::Snapshot);
+            set_root_font_for(&snapshot_of, root_element, &styled);
+            geometry_only(&snapshot_of, root_element)
+        }),
+        text_rects: Some(layout_text_rects({
+            let built = built.clone();
+            move || Some(built.clone())
+        })),
+        hit_tester: Some(layout_hit_tester(move || Some(built.clone()), lay.element_scrolls.clone())),
+        computed_lines: Some(computed_lines_source(move || Some(styles_of.clone()), root_element, lay.clone())),
+        max_scroll,
+        framed: false,
+    }
+}
+
 fn forced_animation_frame(
     lctx: &layout_ctx::LayoutCtx,
     lay: &Rc<layout_ctx::ViewLayout>,

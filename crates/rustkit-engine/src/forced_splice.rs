@@ -14,6 +14,7 @@ use rustkit_dom::Document;
 use rustkit_layout::LayoutBox;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Mode {
@@ -62,7 +63,7 @@ pub(crate) struct SpliceBase {
 }
 
 /// What a build reads besides the DOM and the animation and image state `SpliceBase` holds: a
-/// kept tree built under other inputs is not spliced into.
+/// kept tree built under other inputs is not spliced into or answered from.
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) struct Key {
     bounds: (u32, u32),
@@ -74,6 +75,8 @@ pub(crate) struct Key {
     fonts: u64,
     /// The view's control edit and checked state (`retained_controls_fingerprint`).
     controls: u64,
+    /// Element scroll offsets (`ElementScrolls::generation`): a laid-out tree carries them.
+    scrolls: u64,
 }
 
 impl Key {
@@ -85,40 +88,55 @@ impl Key {
             sheets: std::rc::Rc::as_ptr(&build.external_sheets) as *const () as usize,
             fonts: rustkit_layout::webfonts::generation(),
             controls: crate::retained_controls_fingerprint(lay),
+            scrolls: lay.element_scrolls.borrow().generation,
         }
     }
 }
 
-/// Where a kept tree was built: the mutation log's epoch and length then, and the build inputs.
+/// When a kept tree was built: the mutation log's epoch then (a log taken since is another
+/// task's), and the build inputs.
 #[derive(Clone, Debug)]
 pub(crate) struct At {
     epoch: u64,
-    log_len: usize,
     key: Key,
 }
 
-/// The task's last forced build's tree, before layout (`ViewLayout::forced_unlaid`).
+/// The task's last forced build (`ViewLayout::forced_unlaid`): its tree before layout, to splice
+/// into, and as laid out, to answer a read after writes that changed nothing a build reads.
 pub(crate) struct Kept {
     pub(crate) base: SpliceBase,
+    pub(crate) laid: Rc<LayoutBox>,
+    pub(crate) max_scroll: (f32, f32),
     pub(crate) at: At,
 }
 
-/// What a forced read splices: the elements to build (the dirty set's nodes since the kept
-/// tree) and the tree to put them in.
+/// What a forced read splices: the elements to build (the dirty set's nodes since the last
+/// forced read) and the tree to put them in. `unchanged`: none (verify mode builds in full beside
+/// the kept tree and compares).
 pub(crate) struct Input {
     pub(crate) base: SpliceBase,
     pub(crate) roots: Vec<usize>,
+    pub(crate) unchanged: bool,
 }
 
-/// Where the log stands now, for the tree this read builds to be kept at; `None` when it cannot
-/// be kept (no log, or a log that overflowed).
+/// A forced read's plan.
+pub(crate) enum Plan {
+    /// Build `Input::roots` into the kept tree.
+    Splice(Input),
+    /// Nothing a build reads changed since the kept tree: answer from it as laid out.
+    Unchanged(Kept),
+}
+
+/// Where the log stands now, for the tree this read builds to be kept at; `None` without a log.
 pub(crate) fn at_now(writes: &ControlWrites, key: Key) -> Option<At> {
     let log = writes.mutation_log.as_ref()?.borrow();
-    (!log.full).then(|| At { epoch: log.epoch, log_len: log.records.len(), key })
+    Some(At { epoch: log.epoch, key })
 }
 
-/// What this forced read can splice, or why it builds in full. Takes the kept tree either way:
-/// the read's own build keeps the next one.
+/// What this forced read can do instead of a full build, or why it builds in full. Takes the
+/// records since the last forced read and the kept tree either way: the read's own build keeps
+/// the next ones.
+///
 /// `control_writes`: the read carried control value or checkedness writes (drained before the
 /// build, so told apart here).
 pub(crate) fn plan(
@@ -127,8 +145,13 @@ pub(crate) fn plan(
     writes: &ControlWrites,
     control_writes: bool,
     key: &Key,
-) -> Result<Input, &'static str> {
+) -> Result<Plan, &'static str> {
     let kept = lay.forced_unlaid.borrow_mut().take();
+    let since = writes.mutation_log.as_ref().map(|log| {
+        let mut log = log.borrow_mut();
+        let epoch = log.epoch;
+        (log.take_since_forced(), epoch)
+    });
     if mode() == Mode::Off {
         return Err("off");
     }
@@ -143,38 +166,39 @@ pub(crate) fn plan(
     if control_writes {
         return Err("control write");
     }
-    let Some(log) = writes.mutation_log.as_ref() else {
+    let Some(((records, overflowed), epoch)) = since else {
         return Err("no log");
     };
-    let log = log.borrow();
-    if log.full {
+    if overflowed {
         return Err("log full");
     }
-    if log.epoch != kept.at.epoch || log.records.len() < kept.at.log_len {
+    if epoch != kept.at.epoch {
         return Err("log taken since");
     }
     if kept.at.key != *key {
         return Err("build inputs changed");
     }
-    let since = MutationLog { records: log.records[kept.at.log_len..].to_vec(), full: false, epoch: log.epoch };
-    drop(log);
+    let since = MutationLog { records, full: false, epoch, ..MutationLog::default() };
     let index = lay.rule_reads.borrow();
     let dirty = DirtySet::compute(&since, document, index.as_deref().map(|ix| &ix.reads.invalidation));
+    drop(index);
     if let Some(why) = dirty.full {
         return Err(why);
     }
-    // Nothing a build reads was written since: the kept tree is the answer, but a build that
-    // builds nothing would end as if every element had gone (the animations' sweep). Built in
-    // full; rare, since a read forces a build only after a write.
+    // Nothing a build reads was written since: the kept tree is what a build would build.
     if dirty.nodes.is_empty() {
-        return Err("nothing written since");
+        if mode() == Mode::Verify {
+            return Ok(Plan::Splice(Input { base: kept.base, roots: Vec::new(), unchanged: true }));
+        }
+        return Ok(Plan::Unchanged(kept));
     }
     let mut roots: Vec<usize> = dirty.nodes.keys().copied().collect();
     roots.sort_unstable();
-    Ok(Input { base: kept.base, roots })
+    Ok(Plan::Splice(Input { base: kept.base, roots, unchanged: false }))
 }
 
 thread_local! {
+    static UNCHANGED: Cell<u64> = const { Cell::new(0) };
     static SPLICED: Cell<u64> = const { Cell::new(0) };
     static MISSES: RefCell<BTreeMap<String, u64>> = const { RefCell::new(BTreeMap::new()) };
     static DIFFERENCES: Cell<u64> = const { Cell::new(0) };
@@ -198,6 +222,12 @@ pub(crate) fn note_outcome(refused: Option<String>) {
     }
 }
 
+/// A forced read answered from the kept tree: nothing a build reads was written since.
+pub(crate) fn note_unchanged() {
+    UNCHANGED.with(|c| c.set(c.get() + 1));
+    LAST.with(|l| *l.borrow_mut() = "unchanged".to_string());
+}
+
 /// Verify mode: the splice differs from the full build beside it.
 pub(crate) fn note_difference(difference: &str) {
     DIFFERENCES.with(|c| c.set(c.get() + 1));
@@ -211,8 +241,14 @@ pub(crate) fn last_outcome() -> String {
     LAST.with(|l| l.borrow().clone())
 }
 
-/// This thread's forced reads so far: spliced, built in full by reason, and verify differences.
+/// This thread's forced reads so far: spliced, unchanged, built in full by reason, and verify
+/// differences.
 #[cfg(test)]
-pub(crate) fn counts() -> (u64, BTreeMap<String, u64>, u64) {
-    (SPLICED.with(Cell::get), MISSES.with(|m| m.borrow().clone()), DIFFERENCES.with(Cell::get))
+pub(crate) fn counts() -> (u64, u64, BTreeMap<String, u64>, u64) {
+    (
+        SPLICED.with(Cell::get),
+        UNCHANGED.with(Cell::get),
+        MISSES.with(|m| m.borrow().clone()),
+        DIFFERENCES.with(Cell::get),
+    )
 }

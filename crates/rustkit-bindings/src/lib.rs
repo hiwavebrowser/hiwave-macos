@@ -1900,13 +1900,28 @@ pub struct MutationLog {
     pub records: Vec<MutationRecord>,
     pub full: bool,
     /// How many times the log was taken before this one started (`DomBindings::take_mutation_log`):
-    /// a reader that kept a position in it (FORCED-SPLICE) knows the log since is another one.
+    /// a reader that kept a tree built from it (FORCED-SPLICE) knows the log since is another one.
     pub epoch: u64,
+    /// FORCED-SPLICE: the records since a forced read last took them (`take_since_forced`), kept
+    /// beside `records` with a cap of their own, so a task that writes past the log's cap between
+    /// many reads (cnn's clamp: an attribute write and a read, thousands of times) still tells
+    /// each read what changed since the one before.
+    pub since_forced: Vec<MutationRecord>,
+    /// `since_forced` overflowed its cap: what changed since the last forced read is unknown.
+    pub since_forced_full: bool,
 }
 
 impl MutationLog {
     /// Append one record, or overflow into `full`.
     pub fn push(&mut self, record: MutationRecord) {
+        if !self.since_forced_full {
+            if self.since_forced.len() >= MUTATION_LOG_CAP {
+                self.since_forced_full = true;
+                self.since_forced = Vec::new();
+            } else {
+                self.since_forced.push(record.clone());
+            }
+        }
         if self.full {
             return;
         }
@@ -1920,6 +1935,13 @@ impl MutationLog {
 
     pub fn is_empty(&self) -> bool {
         self.records.is_empty() && !self.full
+    }
+
+    /// FORCED-SPLICE: the records since the last call (or since the log started), and whether
+    /// they overflowed; reset. `records` is not touched.
+    pub fn take_since_forced(&mut self) -> (Vec<MutationRecord>, bool) {
+        let full = std::mem::replace(&mut self.since_forced_full, false);
+        (std::mem::take(&mut self.since_forced), full)
     }
 }
 

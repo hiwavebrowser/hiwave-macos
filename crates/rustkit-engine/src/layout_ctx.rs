@@ -794,16 +794,18 @@ pub(crate) struct ViewLayout {
     pub(crate) forced_tree: RefCell<Option<crate::forced_reuse::ForcedTree>>,
     /// Relayouts that painted a forced layout's tree (tests read it).
     pub(crate) forced_reuses: Cell<u32>,
-    /// FORCED-SPLICE: the tree the task's last forced build built, before layout, and where in the
-    /// mutation log and under which build inputs (`forced_splice::Kept`). The task's next forced
-    /// read splices what was written since into it; the end of the task drops it.
+    /// FORCED-SPLICE: the tree the task's last forced build built, before layout and as laid out,
+    /// and under which log epoch and build inputs (`forced_splice::Kept`). The next forced read
+    /// splices what was written since into it, or answers from it when nothing was.
     pub(crate) forced_unlaid: RefCell<Option<crate::forced_splice::Kept>>,
     /// FORCED-SPLICE: set by a forced read for its own build: what to splice into which kept tree
     /// (taken by the build's first pass).
     pub(crate) forced_splice_now: RefCell<Option<crate::forced_splice::Input>>,
-    /// FORCED-SPLICE: set by a forced read for its own build: keep the built tree, at this log
-    /// position and these inputs (every pass keeps; the read clears it after the build).
-    pub(crate) forced_keep_now: RefCell<Option<crate::forced_splice::At>>,
+    /// FORCED-SPLICE: set by a forced read for its own build: keep a copy of the built tree before
+    /// layout in `forced_built_unlaid` (every pass keeps; the read clears it after the build).
+    pub(crate) forced_keep_now: Cell<bool>,
+    /// FORCED-SPLICE: that copy, which the read puts in `forced_unlaid` with the tree as laid out.
+    pub(crate) forced_built_unlaid: RefCell<Option<crate::forced_splice::SpliceBase>>,
     /// After a script write that changed more than paint, the relayouts the short path sits out
     /// (no kept tree, no attempt) before it tries again: a page that keeps changing layout does
     /// not pay for a kept copy of its tree every frame.
