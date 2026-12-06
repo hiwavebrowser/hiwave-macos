@@ -879,9 +879,9 @@ mod restore_tests {
             ..Default::default()
         };
         b.percent_height_is_auto = false;
-        let with_definite = flex_key(&b, &cb, None, Some(50.0), Some(50.0));
+        let with_definite = flex_key(&b, &cb, None, Some(50.0), Some(50.0), None);
         b.percent_height_is_auto = true;
-        let with_auto = flex_key(&b, &cb, None, Some(50.0), Some(50.0));
+        let with_auto = flex_key(&b, &cb, None, Some(50.0), Some(50.0), None);
         assert!(
             with_definite != with_auto,
             "container percent_height_is_auto must change the flex memo key"
