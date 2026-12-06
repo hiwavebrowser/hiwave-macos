@@ -3005,8 +3005,35 @@ thread_local! {
 }
 
 impl PartialEq for CustomProperties {
+    /// Equal when the properties in effect are (the merged views agree).
+    /// CUSTOM-PROPS-EQ: layer by layer first, without allocating. A layer is
+    /// a pure function of its parent's merged view and its own entries, so
+    /// two layers with equal own entries are equal exactly when their parents
+    /// are; parents shared by `Arc` (the `:root` layer, usually) end the walk
+    /// by pointer. Only where two own layers differ, which another layering of
+    /// the same values can do, do both sides merge (`to_map`). Two builds of
+    /// one page make chains of the same shape, so an unchanged style no longer
+    /// merges its whole chain twice.
     fn eq(&self, other: &Self) -> bool {
-        std::ptr::eq(self, other) || self.to_map() == other.to_map()
+        let (mut a, mut b) = (self, other);
+        loop {
+            if std::ptr::eq(a, b) {
+                return true;
+            }
+            if a.own != b.own {
+                return a.to_map() == b.to_map();
+            }
+            match (a.parent.as_deref(), b.parent.as_deref()) {
+                (None, None) => return true,
+                (Some(pa), Some(pb)) => {
+                    a = pa;
+                    b = pb;
+                }
+                // One chain ends where the other goes on: the parent's
+                // properties may all be masked or restated, so merge.
+                _ => return a.to_map() == b.to_map(),
+            }
+        }
     }
 }
 
