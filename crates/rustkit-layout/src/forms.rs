@@ -603,6 +603,39 @@ mod tests {
     /// TEXTINPUT-SPACING: the drawn text and where each value boundary
     /// lands in it; a transform that changes the count moves every later
     /// index.
+    /// Prometheus's nits on #1739, against Chrome 148.0.7778.216 span
+    /// widths: capitalize uppercases a word's first letter after leading
+    /// punctuation and after a hyphen or a period ("(Hello", "Hello-World",
+    /// "X.Y"), not after a letter's apostrophe, a digit or an underscore
+    /// ("Don't", "1imi", "_ab"); letter-spacing is added once per grapheme
+    /// cluster (e + combining acute + x: 2; the ZWJ family emoji: 1; a
+    /// thumbs-up with a skin tone: 1).
+    #[test]
+    fn capitalize_follows_word_starts_and_spacing_follows_clusters() {
+        use rustkit_css::TextTransform as T;
+        let cap = |v: &str| TextInputSpacing { text_transform: T::Capitalize, ..Default::default() }.display(v).0;
+        for (value, chrome) in [
+            ("(hello", "(Hello"),
+            ("hello-world", "Hello-World"),
+            ("x.y", "X.Y"),
+            ("«abc", "«Abc"),
+            ("don't", "Don't"),
+            ("1imi", "1imi"),
+            ("_ab", "_ab"),
+        ] {
+            assert_eq!(cap(value), chrome, "capitalize {value:?}");
+        }
+        let spaced = |text: &str| {
+            let mut advances = vec![0.0; text.chars().count()];
+            TextInputSpacing { letter_spacing: 10.0, ..Default::default() }.space(text, &mut advances);
+            advances.iter().sum::<f32>()
+        };
+        assert_eq!(spaced("e\u{301}x"), 20.0);
+        assert_eq!(spaced("\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"), 10.0);
+        assert_eq!(spaced("a\u{1F44D}\u{1F3FD}b"), 30.0);
+        assert_eq!(spaced("a\u{2764}\u{FE0F}b"), 30.0);
+    }
+
     #[test]
     fn a_transform_maps_value_indices_to_drawn_ones() {
         use rustkit_css::TextTransform as T;
