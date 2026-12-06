@@ -133,5 +133,45 @@ class Arm(unittest.TestCase):
         self.assertNotIn("--script-budget-ms", realsite_board.capture_flags(False))
 
 
+
+class Main(unittest.TestCase):
+    """The board stops before any capture when the arm is on and the app's budget can't be read: no
+    silent fallback to the engine's 5 s (Prometheus's R1 nit on #1712)."""
+
+    def run_main(self, source_text, flag=True):
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "webview_rustkit.rs"
+            if source_text is not None:
+                src.write_text(source_text)
+            argv = ["realsite_board.py", "--out", td] + (["--app-budget-arm"] if flag else [])
+            with mock.patch.object(sys, "argv", argv), \
+                    mock.patch.object(realsite_board, "APP_BUDGET_SOURCE", src), \
+                    mock.patch.object(realsite_board, "score_site") as scored, \
+                    mock.patch.object(realsite_board, "OracleSession") as oracle, \
+                    mock.patch.dict("os.environ", {"PARITY_CHROME_PATH": str(Path(td) / "no-chrome")}):
+                with self.assertRaises(SystemExit) as cm:
+                    realsite_board.main()
+            self.assertFalse(scored.called, "no site is scored")
+            self.assertFalse(oracle.called, "no oracle is started")
+            return str(cm.exception.code)
+
+    def test_a_renamed_constant_is_instrument_broken(self):
+        msg = self.run_main("const LIVE_SCRIPT_BUDGET: u64 = 15_000;\n")
+        self.assertIn("INSTRUMENT BROKEN", msg)
+        self.assertIn("app-budget arm: LIVE_SCRIPT_BUDGET_MS not found", msg)
+
+    def test_a_missing_source_is_instrument_broken(self):
+        msg = self.run_main(None)
+        self.assertIn("INSTRUMENT BROKEN", msg)
+        self.assertIn("app-budget arm:", msg)
+
+    def test_without_the_flag_the_source_is_not_read(self):
+        # Falsifier for the two above: the same broken source, no flag, and the only problems are the
+        # environment's (no Chrome here), not the arm's.
+        msg = self.run_main(None, flag=False)
+        self.assertIn("INSTRUMENT BROKEN", msg)
+        self.assertNotIn("app-budget arm", msg)
+
+
 if __name__ == "__main__":
     unittest.main()
