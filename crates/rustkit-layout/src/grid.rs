@@ -3930,9 +3930,11 @@ fn min_content_width_impl(layout_box: &LayoutBox, use_own_width: bool) -> f32 {
         return length_min_width_border_box(layout_box).unwrap_or(padding_border);
     }
 
-    // An explicit pixel width fixes the contribution regardless of content.
-    if let (true, Length::Px(w)) = (use_own_width, &style.width) {
-        let w = *w;
+    // An explicit width fixes the contribution regardless of content: `px`,
+    // and the font- and viewport-relative units and `calc()` over them
+    // (`definite_len`); a `width: 11.25rem` card used to fall through to its
+    // text (netflix's Trending Now, Chrome 148: 180).
+    if let Some(w) = use_own_width.then(|| definite_len(layout_box, &style.width)).flatten() {
         return match style.box_sizing {
             BoxSizing::BorderBox => w,
             BoxSizing::ContentBox => w + padding_border,
@@ -4302,7 +4304,8 @@ pub(crate) fn own_max_content_width(layout_box: &LayoutBox) -> f32 {
 
     let padding_border = horizontal_padding_border(style);
 
-    if let Length::Px(w) = style.width {
+    // An explicit width, as in `min_content_width_impl`.
+    if let Some(w) = definite_len(layout_box, &style.width) {
         return match style.box_sizing {
             BoxSizing::BorderBox => w,
             BoxSizing::ContentBox => w + padding_border,
