@@ -2647,6 +2647,35 @@ pub(crate) fn install(
                 }
                 return id_list(all.into_iter().filter(|n| is_connected(n, document)));
             }
+            // A scope that is not the document's root: walk its own subtree. The
+            // document-wide lists below only see connected nodes, so an element
+            // that is not in the document (jQuery 1.8's support test, a fragment's
+            // child) found nothing (DETACHED-SUBTREE-QUERIES). DOM Standard: the
+            // descendants of the root, connected or not.
+            if scope.id != document.root().id {
+                let test: Box<dyn Fn(&Rc<Node>) -> bool> = match string_arg(args, 2) {
+                    Some("tag") if arg == "*" => Box::new(|_| true),
+                    Some("tag") => Box::new(move |n: &Rc<Node>| n.tag_name().is_some_and(|t| t.eq_ignore_ascii_case(arg))),
+                    Some("class") => {
+                        let wanted: Vec<&str> = arg.split_whitespace().collect();
+                        if wanted.is_empty() {
+                            return id_list(std::iter::empty());
+                        }
+                        Box::new(move |n: &Rc<Node>| {
+                            n.get_attribute("class").is_some_and(|c| {
+                                let have: Vec<&str> = c.split_whitespace().collect();
+                                wanted.iter().all(|w| have.contains(w))
+                            })
+                        })
+                    }
+                    _ => Box::new(|_| false),
+                };
+                if matches!(string_arg(args, 2), Some("tag" | "class")) {
+                    let mut found = Vec::new();
+                    query_walk(&scope, None, true, false, &*test, &mut found);
+                    return id_list(found.into_iter());
+                }
+            }
             let found = match string_arg(args, 2) {
                 Some("tag") if arg == "*" => {
                     let mut all = Vec::new();

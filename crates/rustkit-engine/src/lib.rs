@@ -645,6 +645,8 @@ mod color_shorthand_keep_tests;
 #[cfg(test)]
 mod depth_perspective_refuse_tests;
 #[cfg(test)]
+mod detached_query_tests;
+#[cfg(test)]
 mod outline_apply_tests;
 #[cfg(test)]
 mod computed_read_unit_tests;
