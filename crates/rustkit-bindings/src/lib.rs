@@ -1899,6 +1899,9 @@ pub const MUTATION_LOG_CAP: usize = 4096;
 pub struct MutationLog {
     pub records: Vec<MutationRecord>,
     pub full: bool,
+    /// How many times the log was taken before this one started (`DomBindings::take_mutation_log`):
+    /// a reader that kept a position in it (FORCED-SPLICE) knows the log since is another one.
+    pub epoch: u64,
 }
 
 impl MutationLog {
@@ -2726,7 +2729,9 @@ impl DomBindings {
     /// `MutationLog`), which are reset. Taken with `take_dirty`; a
     /// `mark_dirty` from the embedder records nothing here.
     pub fn take_mutation_log(&self) -> MutationLog {
-        self.mutation_log.take()
+        let mut log = self.mutation_log.borrow_mut();
+        let epoch = log.epoch.wrapping_add(1);
+        std::mem::replace(&mut *log, MutationLog { epoch, ..MutationLog::default() })
     }
 
     /// The `<input>`/`<textarea>` values script set since the last call, as
@@ -3625,7 +3630,7 @@ impl DomBindings {
         self.dirty.take();
         self.dirty.laid_out();
         self.mutations.take();
-        self.mutation_log.take();
+        self.take_mutation_log();
 
         // Sync to JS
         // (`document.title` reads the new document's <title> itself.)

@@ -337,6 +337,7 @@ mod restyle_invalidation;
 mod incremental_layout;
 mod forced_reuse;
 mod forced_splice;
+use forced_splice::SpliceBase;
 #[cfg(test)]
 mod restyle_invalidation_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -14610,13 +14611,14 @@ impl layout_ctx::LayoutCtx {
         external_stylesheets: &[Stylesheet],
         javascript_enabled: bool,
         written: &[usize],
+        base: Option<SpliceBase>,
     ) -> Option<LayoutBox> {
         let miss = |why: &str| {
             debug!(why, "Kept box tree: a full build");
             LAST_SPLICE_MISS.with(|last| *last.borrow_mut() = why.to_string());
             None
         };
-        let Some(mut tree) = lay.script_unlaid.borrow_mut().take() else {
+        let Some(SpliceBase { mut tree, animated, generation, images }) = base else {
             return miss("no kept tree");
         };
         // A running transition or animation moves boxes no write reached: their kept boxes hold
@@ -14627,18 +14629,18 @@ impl layout_ctx::LayoutCtx {
         // One that moved while the kept tree was built may have moved on or ended since, in frames
         // no build saw (a paint-only animation frame patches the laid-out tree, not the kept one):
         // the boxes no write reaches would keep its value (#1247 R1 item 2).
-        if lay.script_unlaid_animated.get() {
+        if animated {
             return miss("the kept tree was built while animations ran");
         }
         // `running()` covers CSS transitions and animations only. A script animation is applied
         // from the view's script layer, and can start, move or fill in frames no build saw: any
         // write to that layer since the kept tree was built refuses it (#1247 delta R1).
-        if lay.animated.borrow().generation != lay.script_unlaid_generation.get() {
+        if lay.animated.borrow().generation != generation {
             return miss("script animations moved since the kept tree was built");
         }
         // An image that arrived since the kept tree was built: its kept box has the natural size of
         // before (BOXES-DIFF receipt: 150x150 spliced, 184x184 built, one live capture of two).
-        if self.image_generation() != lay.script_unlaid_images.get() {
+        if self.image_generation() != images {
             return miss("an image arrived since the kept tree was built");
         }
         let plan = match restyle_plan(document, written) {
@@ -14803,16 +14805,40 @@ impl layout_ctx::LayoutCtx {
             .as_ref()
             .filter(|lay| lay.retain_script_unlaid_now.get())
             .and_then(|lay| lay.splice_roots.borrow_mut().take());
+        // FORCED-SPLICE: a forced read's build may build only what was written since the task's
+        // previous forced build and splice it into the tree that build kept (`forced_splice`).
+        let forced_input = lay.as_ref().and_then(|lay| lay.forced_splice_now.borrow_mut().take());
+        let forced_spliced = forced_input.is_some();
         let root_box = {
             let _build_span = tracing::info_span!("build_layout_tree").entered();
             let _build_time = time_stage(Stage::Build);
             self.with_building(building, || {
-                let spliced = match (splice, lay.as_ref()) {
-                    (Some(written), Some(lay)) => {
-                        self.spliced_build(lay, document, external_stylesheets, javascript_enabled, &written)
+                let spliced = match (forced_input, splice, lay.as_ref()) {
+                    (Some(input), _, Some(lay)) => self.spliced_build(
+                        lay,
+                        document,
+                        external_stylesheets,
+                        javascript_enabled,
+                        &input.roots,
+                        Some(input.base),
+                    ),
+                    (None, Some(written), Some(lay)) => {
+                        let base = lay.script_unlaid.borrow_mut().take().map(|tree| SpliceBase {
+                            tree,
+                            animated: lay.script_unlaid_animated.get(),
+                            generation: lay.script_unlaid_generation.get(),
+                            images: lay.script_unlaid_images.get(),
+                        });
+                        self.spliced_build(lay, document, external_stylesheets, javascript_enabled, &written, base)
                     }
                     _ => None,
                 };
+                if forced_spliced {
+                    forced_splice::note_outcome(match spliced {
+                        Some(_) => None,
+                        None => Some(LAST_SPLICE_MISS.with(|last| last.borrow().clone())),
+                    });
+                }
                 // BOXES-DIFF: with the box tree kept, a full build numbers its elements as a splice
                 // does (`number_in_document_order`: in tree order, one number per element with a
                 // box). The build itself numbers each element's box as it builds it, also boxes a
@@ -14827,6 +14853,17 @@ impl layout_ctx::LayoutCtx {
                     tree
                 };
                 match spliced {
+                    Some(spliced) if forced_spliced && forced_splice::mode() == forced_splice::Mode::Verify => {
+                        // FORCED-SPLICE verify: the full build beside the splice, numbered as the
+                        // splice numbers (document order), compared box for box; the read is
+                        // answered from the full build.
+                        let mut full = self.build_layout_from_document(document, external_stylesheets, javascript_enabled);
+                        number_in_document_order(&mut full);
+                        if let Some(difference) = first_box_difference(&spliced, &full, &mut Vec::new()) {
+                            forced_splice::note_difference(&difference);
+                        }
+                        full
+                    }
                     Some(spliced) if retained_styles_mode() == RetainedStyles::BoxesVerify => {
                         // What the animation state's sweep would drop if the build ended with the
                         // splice, as `with_building` decides it (#1257 delta R1): the comparison
@@ -14866,6 +14903,22 @@ impl layout_ctx::LayoutCtx {
         // LPF1: the tree as built, before layout writes into it, for script paint writes to
         // compare their elements with; dropped when no such writes asked for it.
         if let Some(lay) = lay.as_ref() {
+            // FORCED-SPLICE: a forced read's build keeps a copy of its tree, numbered in document
+            // order as a splice numbers it, for the task's next forced read to splice into.
+            // Every pass of the build keeps its own: the last (a container query pass) is the read's.
+            if let Some(at) = lay.forced_keep_now.borrow().clone() {
+                let mut tree = root_box.clone();
+                number_in_document_order(&mut tree);
+                *lay.forced_unlaid.borrow_mut() = Some(forced_splice::Kept {
+                    base: SpliceBase {
+                        tree,
+                        animated: lay.animations.borrow().running() || lay.animations.borrow().svg_moving(),
+                        generation: lay.animated.borrow().generation,
+                        images: self.image_generation(),
+                    },
+                    at,
+                });
+            }
             // TREE-REUSE step (1): or a forced layout's own build, in `boxes` mode.
             let forced = lay.keep_forced_tree_now.get();
             let keep = lay.want_script_unlaid.get() && (lay.retain_script_unlaid_now.get() || forced);
@@ -28866,6 +28919,7 @@ impl Engine {
             layer_only: false,
             style_only: false,
             probe: Default::default(),
+            ..Default::default()
         };
         Self::apply_control_writes(edit_states, checked_states, &mut writes);
     }
@@ -29067,6 +29121,8 @@ impl Engine {
             // painted nothing (reddit: no frame for as long as the loop ran).
             let baseline = AnimationBaseline::save(&lay);
             built_since_publish.set(true);
+            // FORCED-SPLICE: told apart before they are drained.
+            let control_writes = !writes.values.is_empty() || !writes.checked.is_empty();
             Engine::apply_control_writes(
                 &mut lay.edit_states.borrow_mut(),
                 &mut lay.checked_states.borrow_mut(),
@@ -29095,6 +29151,16 @@ impl Engine {
             });
             let build_as = building.for_build();
             let unsettled_before = (lay.container_unsettled.get(), lay.scrollbars_unsettled.get());
+            // FORCED-SPLICE: build only what was written since the task's previous forced build,
+            // into the tree it kept; any doubt builds in full. This build keeps its own tree.
+            let splice_key = forced_splice::Key::of(&lay, &build_as, bounds);
+            match forced_splice::plan(&lay, &document, writes, control_writes, &splice_key) {
+                Ok(input) => *lay.forced_splice_now.borrow_mut() = Some(input),
+                Err(why) => forced_splice::note_miss(why),
+            }
+            *lay.forced_keep_now.borrow_mut() = (forced_splice::mode() != forced_splice::Mode::Off)
+                .then(|| forced_splice::at_now(writes, splice_key))
+                .flatten();
             let built = lctx.lay_out_document(
                 build_as.clone(),
                 &document,
@@ -29102,6 +29168,10 @@ impl Engine {
                 javascript_enabled,
                 bounds,
             );
+            lay.forced_keep_now.borrow_mut().take();
+            if lay.forced_splice_now.borrow_mut().take().is_some() {
+                forced_splice::note_miss("no build pass took it");
+            }
             drop(keep_tree);
             drop(memo_aside);
             baseline.restore(&lay);
@@ -51597,6 +51667,8 @@ fn forced_read_probe(
         prepare_ms = %format!("{:.2}", cost.prepare_ms),
         build_ms = %format!("{:.2}", cost.build_ms),
         layout_ms = %format!("{:.2}", cost.layout_ms),
+        // FORCED-SPLICE: `spliced`, or `miss:<why>` (built in full).
+        splice = %forced_splice::last_outcome(),
         "Forced read builds the tree"
     );
     let mut counts = lay.forced_build_reasons.borrow_mut();

@@ -251,6 +251,12 @@ pub struct ControlWrites {
     /// LAT22 probe: what the read was and what was pending, for the
     /// engine's log line when the read builds the tree.
     pub probe: ForcedReadProbe,
+    /// FORCED-SPLICE: the task's mutation log (records since the engine last took it), read, not
+    /// taken: a forced read builds only what was written since the task's previous forced build.
+    pub mutation_log: Option<Rc<RefCell<crate::MutationLog>>>,
+    /// FORCED-SPLICE: a mark with no log record behind it is pending (`DirtyMark::unlogged`):
+    /// the log is then not the whole of what changed, and the read builds in full.
+    pub unlogged: bool,
 }
 
 /// LAT22 probe (diagnostics only; shapes, never page content): the read
@@ -352,6 +358,8 @@ pub(crate) struct DomHost {
     pub(crate) geometry_builds: u64,
     /// Lays out the document the engine last published a layout of.
     pub(crate) forced_layout: Option<ForcedLayout>,
+    /// FORCED-SPLICE: the mutation log the host functions write (`install`), for forced reads.
+    pub(crate) mutation_log: Option<Rc<RefCell<MutationLog>>>,
     /// LAT22 probe: the element of the geometry read in progress.
     pub(crate) forced_read_node: Option<usize>,
     /// Forced layouts since the engine last took the count
@@ -787,6 +795,8 @@ impl DomHost {
                     other_write_pending: dirty.beyond_animation_layer(),
                     layout_write_pending: dirty.written_since_layout(),
                 },
+                mutation_log: h.mutation_log.clone(),
+                unlogged: dirty.unlogged(),
             }
         };
         let laid = forced(&mut writes);
@@ -907,6 +917,8 @@ impl DomHost {
                     other_write_pending: dirty.beyond_animation_layer(),
                     layout_write_pending: dirty.written_since_layout(),
                 },
+                mutation_log: None,
+                unlogged: dirty.unlogged(),
             }
         };
         let styled = forced(&mut writes);
@@ -2654,6 +2666,7 @@ pub(crate) fn install(
     mutations: &Rc<RefCell<ScriptMutations>>,
     log: &Rc<RefCell<MutationLog>>,
 ) -> Result<(), JsError> {
+    host.borrow_mut().mutation_log = Some(log.clone());
     // `__rustkit_dom_resolve(base, relative)`: the absolute URL `relative`
     // names against `base`, or null when either does not parse. Backs the
     // URL-reflecting attributes (`script.src`).
