@@ -156,10 +156,12 @@ skip.
    and count identical consecutive lists on both recordings. That's the size of the render half.
 1. **CUSTOM-PROPS-EQ (small, first).** An equality that doesn't allocate:
    - `Arc::ptr_eq` on the layers;
-   - otherwise compare layer by layer: equal `own` layers are equal exactly when their parents are (a layer is
-     a function of its parent's merged view and its own entries), so the walk goes on to the parents;
-   - at the first layer whose `own` entries differ, or where one chain ends first, fall back to the merged
-     view (a different layering can hold the same values). Equal layers are sufficient, not necessary.
+   - otherwise walk both chains: equal `own` entries at every layer down to a shared layer or both ends means
+     equal merged views;
+   - anything else decides nothing (an `own` layer can override or mask exactly what differs below it, and
+     another layering can hold the same values), so both WHOLE chains are merged and compared. The walk can only
+     answer "equal"; "not equal" always comes from the merged views. (#1704 R1 found a first version that
+     answered "not equal" from the parents alone.)
 
    Also worth checking: whether the build can keep the `:root` layer's `Arc` across builds when the sheets are
    unchanged (sheet-keyed), so most chains share their big bottom layer and compare by pointer.
