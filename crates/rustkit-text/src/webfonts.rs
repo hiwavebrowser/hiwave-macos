@@ -937,6 +937,15 @@ impl FaceSet {
     pub fn is_empty(&self) -> bool {
         self.0.as_ref().map_or(true, |set| set.1.is_empty())
     }
+
+    /// The same handed-over set (one `Arc`, or both empty). A set built again with equal faces is not
+    /// the same: false, never a wrong true.
+    pub fn same_as(&self, other: &FaceSet) -> bool {
+        match (&self.0, &other.0) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b) || (self.is_empty() && other.is_empty()),
+            _ => self.is_empty() && other.is_empty(),
+        }
+    }
 }
 
 thread_local! {
