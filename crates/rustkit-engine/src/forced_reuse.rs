@@ -243,6 +243,13 @@ impl Stamp {
         }
     }
 
+    /// This stamp without the DOM's write count (FORCED-SPLICE): what a build reads besides the
+    /// DOM, which the dirty set since the stamped build accounts for instead.
+    pub(crate) fn without_dom(mut self) -> Stamp {
+        self.dom = 0;
+        self
+    }
+
     /// This stamp, for a build that stopped unsettled for `why` (a `miss:` outcome).
     pub(crate) fn unsettled(mut self, why: Option<&'static str>) -> Stamp {
         self.unsettled = why;

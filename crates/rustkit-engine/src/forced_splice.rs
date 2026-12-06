@@ -7,7 +7,7 @@
 //! or `verify` (splice, then build in full beside it, compare the two box trees, count and log
 //! the first difference, and answer from the full build; under `cfg(test)` a difference panics).
 
-use crate::layout_ctx::{BuildView, ViewLayout};
+use crate::layout_ctx::ViewLayout;
 use crate::restyle_invalidation::DirtySet;
 use rustkit_bindings::{ControlWrites, MutationLog};
 use rustkit_dom::Document;
@@ -62,34 +62,16 @@ pub(crate) struct SpliceBase {
     pub(crate) images: u64,
 }
 
-/// What a build reads besides the DOM and the animation and image state `SpliceBase` holds: a
-/// kept tree built under other inputs is not spliced into or answered from.
+/// What a build reads besides the DOM: FORCED-LAYOUT-REUSE's stamp (`forced_reuse::Stamp`)
+/// without its DOM write count, whose writes the dirty set since the kept build stands for. A kept
+/// tree built under another key is not spliced into or answered from. One record of a build's
+/// inputs for both, so the two cannot drift.
 #[derive(Clone, PartialEq, Debug)]
-pub(crate) struct Key {
-    bounds: (u32, u32),
-    focus: Option<usize>,
-    dpr: u32,
-    /// The `<link>` sheets the build was handed (their list, by address).
-    sheets: usize,
-    /// The web font generation (`rustkit_layout::webfonts::generation`): text metrics.
-    fonts: u64,
-    /// The view's control edit and checked state (`retained_controls_fingerprint`).
-    controls: u64,
-    /// Element scroll offsets (`ElementScrolls::generation`): a laid-out tree carries them.
-    scrolls: u64,
-}
+pub(crate) struct Key(crate::forced_reuse::Stamp);
 
 impl Key {
-    pub(crate) fn of(lay: &ViewLayout, build: &BuildView, bounds: (u32, u32)) -> Key {
-        Key {
-            bounds,
-            focus: build.focus.map(|n| n.raw()),
-            dpr: build.dpr.to_bits(),
-            sheets: std::rc::Rc::as_ptr(&build.external_sheets) as *const () as usize,
-            fonts: rustkit_layout::webfonts::generation(),
-            controls: crate::retained_controls_fingerprint(lay),
-            scrolls: lay.element_scrolls.borrow().generation,
-        }
+    pub(crate) fn of(stamp: crate::forced_reuse::Stamp) -> Key {
+        Key(stamp.without_dom())
     }
 }
 
@@ -187,6 +169,11 @@ pub(crate) fn plan(
     }
     // Nothing a build reads was written since: the kept tree is what a build would build.
     if dirty.nodes.is_empty() {
+        // Which attributes (names only, never values) a reuse trusted the index about.
+        let mut names: Vec<&str> = since.records.iter().filter_map(|r| r.attr.as_deref()).collect();
+        names.sort_unstable();
+        names.dedup();
+        tracing::info!(records = since.records.len(), attrs = %names.join(","), "Forced read: nothing a build reads was written");
         if mode() == Mode::Verify {
             return Ok(Plan::Splice(Input { base: kept.base, roots: Vec::new(), unchanged: true }));
         }

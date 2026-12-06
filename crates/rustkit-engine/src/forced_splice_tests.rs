@@ -168,3 +168,35 @@ fn verify_mode_finds_the_unchanged_reads_unchanged() {
     let (full, _, _) = run_script(forced_splice::Mode::Off, &attribute_loop(12, 1));
     assert_eq!(verified, full);
 }
+
+/// The reuse trusts the restyle index that a `data-*` attribute no selector names is read by
+/// nothing in a build. `content: attr()` would read one without a selector: RustKit computes no
+/// `attr()` today (`rustkit_css::content::content_string`), so this page's answers equal a full
+/// build's. The day `attr()` is computed, this fails until the index notes the attributes
+/// `attr()` reads (Atlas, 2026-12-06: an empty dirty set is trusted only for a write the index
+/// provably sees).
+#[test]
+fn an_attribute_read_by_content_attr_is_not_reused_stale() {
+    forced_splice::set_mode_for_test(Some(forced_splice::Mode::On));
+    let page = "<!doctype html><html><head><style>body { margin: 0; font: 16px/20px sans-serif }\
+                #t::before { content: attr(data-label) }</style></head>\
+                <body><div id=t style='width: 120px'>x</div></body></html>";
+    let script = "window.__answers = []; var t = document.getElementById('t');\
+                  for (var i = 0; i < 6; i++) {\
+                    t.setAttribute('data-label', 'a long label that wraps ' + 'w '.repeat(i * 4));\
+                    window.__answers.push(t.innerText + ':' + t.offsetHeight);\
+                  }";
+    let answers = |mode| {
+        forced_splice::set_mode_for_test(Some(mode));
+        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        let view = engine
+            .create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 300 })
+            .expect("view");
+        engine.load_html(view, page).expect("load_html");
+        engine.execute_script(view, script).expect("loop");
+        let got = engine.execute_script(view, "JSON.stringify(window.__answers)").expect("answers");
+        forced_splice::set_mode_for_test(None);
+        got
+    };
+    assert_eq!(answers(forced_splice::Mode::On), answers(forced_splice::Mode::Off));
+}

@@ -29148,16 +29148,22 @@ impl Engine {
             // into the tree it kept, or answer from that tree when nothing a build reads was
             // written; any doubt builds in full. A read that wants hidden subtrees styled
             // (YAHOO-Y1) needs the full build's walk.
-            let splice_key = forced_splice::Key::of(&lay, &building.for_build(), bounds);
+            let splice_key = forced_splice::Key::of(forced_reuse::Stamp::take(
+                &lctx,
+                &lay,
+                &document,
+                &building.for_build(),
+                bounds,
+            ));
             let plan = if writes.probe.cause == "hidden_style" {
                 lay.forced_unlaid.borrow_mut().take();
                 Err("hidden style read")
             } else {
                 forced_splice::plan(&lay, &document, writes, control_writes, &splice_key)
             };
-            let keep_at = (forced_splice::mode() != forced_splice::Mode::Off)
-                .then(|| forced_splice::at_now(writes, splice_key))
-                .flatten();
+            // The tree this read builds is kept for the next read (its key is taken after the build,
+            // as FORCED-LAYOUT-REUSE's stamp is: a build moves container and media sizes).
+            let keep = forced_splice::mode() != forced_splice::Mode::Off && writes.mutation_log.is_some();
             match plan {
                 Ok(forced_splice::Plan::Unchanged(kept)) => {
                     baseline.restore(&lay);
@@ -29203,7 +29209,7 @@ impl Engine {
             let build_as = building.for_build();
             let unsettled_before = (lay.container_unsettled.get(), lay.scrollbars_unsettled.get());
             // FORCED-SPLICE: this build keeps a copy of its tree for the task's next forced read.
-            lay.forced_keep_now.set(keep_at.is_some());
+            lay.forced_keep_now.set(keep);
             let built = lctx.lay_out_document(
                 build_as.clone(),
                 &document,
@@ -29225,26 +29231,29 @@ impl Engine {
             let content_height = scrollable_bottom(&built, lay.html_clips.get());
             let max_scroll = (0.0, (content_height - bounds.1 as f32).max(0.0));
             let built = Rc::new(built);
+            let stamp = forced_reuse::Stamp::take(&lctx, &lay, &document, &build_as, bounds).unsettled(
+                if lay.container_unsettled.get() != unsettled_before.0 {
+                    Some("miss:containers_unsettled")
+                } else if lay.scrollbars_unsettled.get() != unsettled_before.1 {
+                    Some("miss:scrollbars_unsettled")
+                } else {
+                    None
+                },
+            );
+            // FORCED-SPLICE: the tree as built and as laid out, for the task's next forced read. An
+            // unsettled build's stamp never equals a later one's, so it is never used.
             let kept_base = lay.forced_built_unlaid.borrow_mut().take();
-            if let (Some(base), Some(at)) = (kept_base, keep_at) {
+            if let (Some(base), Some(at)) =
+                (kept_base, forced_splice::at_now(writes, forced_splice::Key::of(stamp.clone())))
+            {
                 *lay.forced_unlaid.borrow_mut() =
                     Some(forced_splice::Kept { base, laid: built.clone(), max_scroll, at });
             }
             incremental_layout::adopt(&lay, &built);
             // FORCED-LAYOUT-REUSE: the end-of-task relayout paints this tree when nothing this
             // build read has changed by then (`forced_reuse`).
-            *lay.forced_tree.borrow_mut() = forced_reuse::keeps_trees().then(|| forced_reuse::ForcedTree {
-                tree: built.clone(),
-                stamp: forced_reuse::Stamp::take(&lctx, &lay, &document, &build_as, bounds).unsettled(
-                    if lay.container_unsettled.get() != unsettled_before.0 {
-                        Some("miss:containers_unsettled")
-                    } else if lay.scrollbars_unsettled.get() != unsettled_before.1 {
-                        Some("miss:scrollbars_unsettled")
-                    } else {
-                        None
-                    },
-                ),
-            });
+            *lay.forced_tree.borrow_mut() =
+                forced_reuse::keeps_trees().then(|| forced_reuse::ForcedTree { tree: built.clone(), stamp });
             let stages = relayout_cause::stage_ms_so_far();
             let cost = ForcedBuildCost {
                 took_ms: started.elapsed().as_secs_f64() * 1000.0,
