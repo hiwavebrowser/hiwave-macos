@@ -57,7 +57,11 @@ const PROBE: &str = r#"String((() => { const ids = ['k1','k2','k2n','k3','k4','k
  return o.join('|'); })())"#;
 
 fn probe() -> Vec<String> {
-    let server = serve_routes(vec![("/", "text/html", PAGE.to_string())]);
+    probe_page(PAGE, PROBE)
+}
+
+fn probe_page(page: &str, expr: &str) -> Vec<String> {
+    let server = serve_routes(vec![("/", "text/html", page.to_string())]);
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
     let view = engine
         .create_headless_view(Bounds { x: 0, y: 0, width: 800, height: 600 })
@@ -68,7 +72,7 @@ fn probe() -> Vec<String> {
         .build()
         .unwrap();
     rt.block_on(engine.load_url(view, url)).expect("load_url");
-    let value = engine.execute_script(view, PROBE).unwrap();
+    let value = engine.execute_script(view, expr).unwrap();
     let value = value
         .strip_prefix("String(\"")
         .and_then(|v| v.strip_suffix("\")"))
@@ -99,6 +103,75 @@ fn complex_selectors_inside_is_where_not_has_match_as_chrome() {
         "k14 114>10", // and removing it
         "k15 115",  // .x :is(.a .b .t), the :is() as subject compound with outer context
         "qs 1,true",
+    ];
+    assert_eq!(got, want);
+}
+
+/// Structural pseudo-classes and `:has()` on a complex member's subject
+/// read the element's real place: `.bN` is the second of three children
+/// and has one child (`.t`), except in s15/s16 where it is an only child.
+const STRUCTURAL_PAGE: &str = r#"<!DOCTYPE html><html><head><style>
+body { margin: 0 }
+.t { width: 10px; height: 2px }
+:is(.p1 .b1:first-child) .t { width: 101px }
+:is(.p2 > .b2:last-child) .t { width: 102px }
+:is(.a3 + .b3:first-child) .t { width: 103px }
+:is(.a4 + .b4:last-child) .t { width: 104px }
+:is(.p5 .b5:nth-child(2)) .t { width: 105px }
+:is(.p6 .b6:nth-child(1)) .t { width: 106px }
+:is(.p7 .b7:nth-last-child(2)) .t { width: 107px }
+:is(.p8 .b8:only-child) .t { width: 108px }
+:is(.p9 .b9:empty) .t { width: 109px }
+:is(.p10 .b10:has(> .t)) .t { width: 110px }
+:is(.p11 .b11:has(> .zz)) .t { width: 111px }
+:is(.p12 .b12:not(:first-child)) .t { width: 112px }
+:where(.p13 .b13:last-of-type) .t { width: 113px }
+:is(.p14 .b14:nth-of-type(2)) .t { width: 114px }
+:is(.p15 .b15:only-child) .t { width: 115px }
+:is(.p16 .b16:first-child:last-child) .t { width: 116px }
+</style></head><body>
+<div class="p1"><div class="a1"></div><div class="b1"><div class="t" id="s1"></div></div><div></div></div>
+<div class="p2"><div class="a2"></div><div class="b2"><div class="t" id="s2"></div></div><div></div></div>
+<div class="p3"><div class="a3"></div><div class="b3"><div class="t" id="s3"></div></div><div></div></div>
+<div class="p4"><div class="a4"></div><div class="b4"><div class="t" id="s4"></div></div><div></div></div>
+<div class="p5"><div class="a5"></div><div class="b5"><div class="t" id="s5"></div></div><div></div></div>
+<div class="p6"><div class="a6"></div><div class="b6"><div class="t" id="s6"></div></div><div></div></div>
+<div class="p7"><div class="a7"></div><div class="b7"><div class="t" id="s7"></div></div><div></div></div>
+<div class="p8"><div class="a8"></div><div class="b8"><div class="t" id="s8"></div></div><div></div></div>
+<div class="p9"><div class="a9"></div><div class="b9"><div class="t" id="s9"></div></div><div></div></div>
+<div class="p10"><div class="a10"></div><div class="b10"><div class="t" id="s10"></div></div><div></div></div>
+<div class="p11"><div class="a11"></div><div class="b11"><div class="t" id="s11"></div></div><div></div></div>
+<div class="p12"><div class="a12"></div><div class="b12"><div class="t" id="s12"></div></div><div></div></div>
+<div class="p13"><div class="a13"></div><div class="b13"><div class="t" id="s13"></div></div><div></div></div>
+<div class="p14"><div class="a14"></div><div class="b14"><div class="t" id="s14"></div></div><div></div></div>
+<div class="p15"><div class="b15"><div class="t" id="s15"></div></div></div>
+<div class="p16"><div class="b16"><div class="t" id="s16"></div></div></div>
+</body></html>
+"#;
+
+#[test]
+fn structural_pseudo_classes_in_a_complex_is_member_read_the_real_element() {
+    let got = probe_page(
+        STRUCTURAL_PAGE,
+        "String((() => { const o = []; for (let k = 1; k <= 16; k++) o.push('s' + k + ' ' + document.getElementById('s' + k).offsetWidth); return o.join('|'); })())",
+    );
+    let want = [
+        "s1 10",  // :is(.p .b:first-child) .t, .b second of three
+        "s2 10",  // :is(.p > .b:last-child) .t
+        "s3 10",  // :is(.a + .b:first-child) .t
+        "s4 10",  // :is(.a + .b:last-child) .t
+        "s5 105", // :is(.p .b:nth-child(2)) .t
+        "s6 10",  // :is(.p .b:nth-child(1)) .t
+        "s7 107", // :is(.p .b:nth-last-child(2)) .t
+        "s8 10",  // :is(.p .b:only-child) .t
+        "s9 10",  // :is(.p .b:empty) .t, .b has a child
+        "s10 110", // :is(.p .b:has(> .t)) .t
+        "s11 10", // :is(.p .b:has(> .zz)) .t
+        "s12 112", // :is(.p .b:not(:first-child)) .t
+        "s13 10", // :where(.p .b:last-of-type) .t
+        "s14 114", // :is(.p .b:nth-of-type(2)) .t
+        "s15 115", // :is(.p .b:only-child) .t, .b an only child
+        "s16 116", // :is(.p .b:first-child:last-child) .t, the same
     ];
     assert_eq!(got, want);
 }
