@@ -14,6 +14,14 @@ from pass to fail is LOST and the stage is RED, except:
 Anything else that flips pass -> fail is lost. A site in base but missing from the candidate run is
 lost (unless live-variant). Gains and new sites are reported only.
 
+The app-budget arm (realsite_board.py --app-budget-arm, RS-PAIR-APP-BUDGET-ARM): a site whose capture
+ran a script over the board's 5 s budget is captured again at the app's budget, under `app_budget`.
+5. A 5 s loss of a check the candidate's app-budget arm passes is a SPEED note, not lost: the user,
+   at the app's budget, sees it.
+6. A loss in the app-budget arm (both runs have it, pass -> fail) is LOST as `<site>:app-budget:<check>`:
+   that is what a user sees. Rules 1-4 apply to it as to the primary.
+7. An arm in one run only is a note.
+
 CLI: python3 scripts/gate/rs_pair.py compare <out-dir> [--base base] [--cand cand] [--flakes a,b]
 reads <out-dir>/<base>/*.json and <out-dir>/<cand>/*.json (realsite_board.py --out dirs; summary.json
 is skipped), prints the report and ends with `RS-PAIR GREEN|RED: lost [...]`. Exit 0 GREEN, 1 RED,
@@ -80,6 +88,27 @@ def judge_looks(b, c):
     return None
 
 
+def _losses(sid, b, c, flakes, notes, label=""):
+    """The checks `b` -> `c` lost (rules 1-4), the excused ones noted; and the flip column."""
+    lost, flips = [], []
+    for check in CHECKS:
+        bp, cp = _passed(b, check), _passed(c, check)
+        flips.append("%s %s->%s" % (check, "P" if bp else "f", "P" if cp else "f"))
+        if not bp and cp:
+            notes.append("%s: %s%s gained" % (sid, label, check))
+        if not (bp and not cp):
+            continue
+        if sid in flakes:
+            notes.append("%s: %s%s lost (live-variant site: settle on replay)" % (sid, label, check))
+            continue
+        why = judge_readable(b, c) if check == "readable" else judge_looks(b, c) if check == "looks_right" else None
+        if why:
+            notes.append("%s: %s%s loss is %s, not counted" % (sid, label, check, why))
+        else:
+            lost.append(check)
+    return lost, flips
+
+
 def compare(base, cand, flakes=FLAKES):
     """base/cand: {site_id: realsite_board record}. Returns {green, lost, notes, rows}."""
     lost, notes, rows = [], [], []
@@ -95,25 +124,25 @@ def compare(base, cand, flakes=FLAKES):
                 lost.append("%s:missing" % sid)
                 rows.append("%-12s LOST missing from candidate run" % sid)
             continue
-        flips = []
-        for check in CHECKS:
-            bp, cp = _passed(b, check), _passed(c, check)
-            flips.append("%s %s->%s" % (check, "P" if bp else "f", "P" if cp else "f"))
-            if not bp and cp:
-                notes.append("%s: %s gained" % (sid, check))
-            if not (bp and not cp):
-                continue
-            if sid in flakes:
-                notes.append("%s: %s lost (live-variant site: settle on replay)" % (sid, check))
-                continue
-            why = judge_readable(b, c) if check == "readable" else judge_looks(b, c) if check == "looks_right" else None
-            if why:
-                notes.append("%s: %s loss is %s, not counted" % (sid, check, why))
+        checks, flips = _losses(sid, b, c, flakes, notes)
+        arm_c = c.get("app_budget")
+        for check in checks:
+            if arm_c and _passed(arm_c, check):
+                notes.append("%s: %s lost at the 5 s budget but passes at the app budget (%s ms): speed, "
+                             "not counted" % (sid, check, arm_c.get("budget_ms")))
             else:
                 lost.append("%s:%s" % (sid, check))
         rows.append("%-12s %s  words chrome %s/%s rustkit %s/%s" % (
             sid, "  ".join(flips), _words(b, "chrome_words"), _words(c, "chrome_words"),
             _words(b, "rustkit_words"), _words(c, "rustkit_words")))
+        arm_b = b.get("app_budget")
+        if arm_b and arm_c:
+            arm_lost, arm_flips = _losses(sid, arm_b, arm_c, flakes, notes, label="app-budget ")
+            lost += ["%s:app-budget:%s" % (sid, check) for check in arm_lost]
+            rows.append("%-12s %s  (app budget %s ms)" % (sid, "  ".join(arm_flips), arm_c.get("budget_ms")))
+        elif arm_b or arm_c:
+            notes.append("%s: app budget arm in the %s run only (scripts over budget there)" % (
+                sid, "base" if arm_b else "candidate"))
     return {"green": not lost, "lost": lost, "notes": notes, "rows": rows}
 
 

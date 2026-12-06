@@ -3000,8 +3000,10 @@ mod tests {
     }
 
     // The board is measured at the engine's 5 s script budget, and the live
-    // app runs pages at 60 s (#573). `--script-budget-ms` lets one labelled
-    // run be taken at the app's budget; without the flag nothing changes.
+    // app runs pages at 15 s (`LIVE_SCRIPT_BUDGET_MS`; 60 s in #573, 15 s
+    // since 2026-10-08). `--script-budget-ms` lets one labelled run be taken
+    // at the app's budget (realsite_board.py --app-budget-arm); without the
+    // flag nothing changes.
     #[test]
     fn the_script_budget_is_the_engines_default_without_the_flag() {
         let config = capture_config(&parsed(&[]), None);

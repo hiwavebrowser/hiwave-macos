@@ -171,5 +171,63 @@ class Cli(unittest.TestCase):
         self.assertEqual(text.strip().splitlines()[-1], "RS-PAIR RED: lost ['wikipedia:readable']")
 
 
+
+def with_app(rec, **arm):
+    """`rec` with an app-budget arm (realsite_board.py --app-budget-arm) scored as site(**arm)."""
+    out = dict(rec)
+    a = site(rec["id"], **arm)
+    a.pop("id")
+    a["budget_ms"] = 15000
+    out["app_budget"] = a
+    return out
+
+
+class AppBudgetArm(unittest.TestCase):
+    """RS-PAIR-APP-BUDGET-ARM (Atlas 2026-12-06): a loss in the app-budget arm is a correctness loss (what a
+    user sees); a loss only at the board's 5 s budget is a speed note."""
+
+    BLANK = dict(loads=False, readable=False, rustkit_words=0, looks=False, diff=None)
+
+    def test_a_loss_at_5s_that_the_app_budget_arm_keeps_is_a_speed_note(self):
+        base = site("msn")
+        cand = with_app(site("msn", **self.BLANK))
+        res = rs_pair.compare({"msn": base}, {"msn": cand})
+        self.assertTrue(res["green"], res)
+        self.assertEqual(res["lost"], [])
+        self.assertTrue(any("msn" in n and "speed" in n and "app budget" in n for n in res["notes"]), res["notes"])
+
+    def test_a_loss_in_the_app_budget_arm_is_lost(self):
+        base = with_app(site("msn", **self.BLANK))
+        cand = with_app(site("msn", **self.BLANK), **self.BLANK)
+        res = rs_pair.compare({"msn": base}, {"msn": cand})
+        self.assertFalse(res["green"])
+        self.assertIn("msn:app-budget:loads", res["lost"])
+
+    def test_a_5s_loss_with_the_arm_also_failing_is_lost(self):
+        base = site("msn")
+        cand = with_app(site("msn", **self.BLANK), **self.BLANK)
+        res = rs_pair.compare({"msn": base}, {"msn": cand})
+        self.assertFalse(res["green"])
+        self.assertIn("msn:loads", res["lost"])
+
+    def test_the_arm_keeps_the_chrome_side_and_live_variant_rules(self):
+        base = with_app(WIKI_BASE, readable=True, chrome_words=179, rustkit_words=163)
+        cand = with_app(WIKI_CAND, readable=False, chrome_words=218, rustkit_words=163)
+        res = rs_pair.compare({"wikipedia": base}, {"wikipedia": cand})
+        self.assertTrue(res["green"], res)
+        base = with_app(site("walmart"))
+        cand = with_app(site("walmart"), **self.BLANK)
+        res = rs_pair.compare({"walmart": base}, {"walmart": cand})
+        self.assertTrue(res["green"], res)
+
+    def test_an_arm_in_one_run_only_is_a_note(self):
+        res = rs_pair.compare({"msn": with_app(site("msn"))}, {"msn": site("msn")})
+        self.assertTrue(res["green"])
+        self.assertTrue(any("msn" in n and "app budget" in n for n in res["notes"]), res["notes"])
+
+    def test_runs_without_the_arm_are_judged_as_before(self):
+        res = rs_pair.compare({"msn": site("msn")}, {"msn": site("msn", **self.BLANK)})
+        self.assertEqual(res["lost"], ["msn:loads", "msn:readable", "msn:looks_right"])
+
 if __name__ == "__main__":
     unittest.main()
