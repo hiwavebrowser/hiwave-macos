@@ -9256,6 +9256,9 @@ impl LayoutBox {
             && match &self.style.height {
                 Length::Percent(_) => true,
                 Length::Calc(sum) => sum.percent != 0.0,
+                l @ (Length::Min(_) | Length::Max(_) | Length::Clamp(_)) => {
+                    crate::flex::has_percentage(l)
+                }
                 _ => false,
             }
     }
@@ -9301,6 +9304,15 @@ impl LayoutBox {
                 em * font_size
             }
             Length::Rem(rem) => rem * rustkit_css::root_font_px(),
+            // `min()`, `max()` and `clamp()` are definite on the same terms
+            // as `calc()`: a base is needed only for a percentage inside.
+            Length::Min(_) | Length::Max(_) | Length::Clamp(_)
+                if !crate::flex::has_percentage(&self.style.height)
+                    || base_is_definite
+                    || containing_block_height > 0.0 =>
+            {
+                self.length_to_px(&self.style.height, containing_block_height)
+            }
             _ => return None,
         };
         let content = if self.style.box_sizing == BoxSizing::BorderBox {
@@ -9359,7 +9371,13 @@ impl LayoutBox {
             // for `auto`, an aspect-ratio gives the height from the width
             // (Chrome 148: `height:50%; aspect-ratio:1` in a 600px-wide
             // auto-height parent is 600x600).
-            Length::Percent(_) | Length::Calc(_) if percent_is_auto => {
+            Length::Percent(_)
+            | Length::Calc(_)
+            | Length::Min(_)
+            | Length::Max(_)
+            | Length::Clamp(_)
+                if percent_is_auto =>
+            {
                 let padding_border_width = self.dimensions.padding.left
                     + self.dimensions.padding.right
                     + self.dimensions.border.left
@@ -9450,6 +9468,32 @@ impl LayoutBox {
                 } else {
                     specified
                 };
+            }
+            // The comparison functions are lengths too, resolved like
+            // `calc()`: a percentage inside takes the base a bare percentage
+            // takes (viewport fallback included); without one no base is
+            // needed. They fell to the `auto` arm, so every `height: clamp()`
+            // laid out at its content height (perplexity's empty spacer
+            // `clamp(10rem, calc(60vh - 10rem), 40vh)` stayed 0 tall). A
+            // percentage against a content-sized parent took the
+            // `percent_is_auto` arm above already.
+            Length::Min(_) | Length::Max(_) | Length::Clamp(_) => {
+                let reference_height = match percent_base {
+                    Some(h) => Some(h),
+                    None if !crate::flex::has_percentage(&self.style.height) => Some(0.0),
+                    None if self.viewport.1 > 0.0 => Some(self.viewport.1),
+                    None => None,
+                };
+                if let Some(reference_height) = reference_height {
+                    let specified = self
+                        .length_to_px(&self.style.height, reference_height)
+                        .max(0.0);
+                    self.dimensions.content.height = if is_border_box {
+                        (specified - padding_border_height).max(0.0)
+                    } else {
+                        specified
+                    };
+                }
             }
             // The other viewport units are lengths like `vh`: they fell to
             // the `auto` arm, so `height: 2vw` was content-sized.
