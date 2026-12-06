@@ -337,3 +337,50 @@ fn a_held_declaration_takes_each_map_at_its_first_read() {
     );
     assert_eq!(got, "block 100px");
 }
+
+/// #1699 delta R1 (1): `innerText` reads its descendants' styles, so a query container in its
+/// subtree sends it to the layout. `#ct` (a container inside `#outer`, which is none) grows
+/// from 200px to 400px, and `@container (min-width: 300px)` hides `#gone`: the same task
+/// reads the text after the layout, without it.
+#[test]
+fn inner_text_with_a_query_container_below_reads_the_text_after_layout() {
+    let (mut e, view) = engine_with(
+        "<!doctype html><html><head><style>body { margin: 0 }\
+         #ct { container-type: inline-size; width: 200px }\
+         @container (min-width: 300px) { #gone { display: none } }\
+         </style></head><body><div id=outer><div id=ct>kept <span id=gone>gone</span></div></div></body></html>",
+    );
+    assert_eq!(run(&mut e, view, "document.getElementById('outer').innerText"), "kept gone");
+    let before = forced(&e, view);
+    let got = run(
+        &mut e,
+        view,
+        "document.getElementById('ct').style.width = '400px'; document.getElementById('outer').innerText",
+    );
+    assert_eq!(got, "kept");
+    assert_eq!(forced(&e, view) - before, 1, "a container in the subtree: the layout path");
+}
+
+/// #1699 delta R1 (2): a shadow host's child that no slot takes has no flat-tree parent to
+/// follow up to a container, so on a page with `@container` rules its style read takes the
+/// layout, and reads what a layout read gives.
+#[test]
+fn a_host_child_with_no_assigned_slot_takes_the_layout_path() {
+    let (mut e, view) = engine_with(CONTAINER_PAGE);
+    run(
+        &mut e,
+        view,
+        "var h = document.getElementById('free'); var u = document.createElement('span'); u.id = 'u'; \
+         h.appendChild(u); h.attachShadow({mode: 'open'}).innerHTML = '<b>no slot</b>'; \
+         document.body.offsetHeight",
+    );
+    let before = forced(&e, view);
+    let got = run(
+        &mut e,
+        view,
+        "var u = document.getElementById('u'); u.className = 'x'; getComputedStyle(u).visibility",
+    );
+    assert_eq!(forced(&e, view) - before, 1, "unknown flat-tree parent: the layout path");
+    let after = run(&mut e, view, "getComputedStyle(document.getElementById('u')).visibility");
+    assert_eq!(got, after, "the read gave what a layout gives");
+}

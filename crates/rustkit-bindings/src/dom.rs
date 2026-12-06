@@ -566,6 +566,15 @@ impl DomHost {
                 None => n.shadow_host(),
             };
         }
+        // `innerText`'s subtree (#1699 delta R1 nit 3: the walk is not shared with the read's).
+        // Asked of the styles the read then uses (`Styled`: a fresh build, or the one just
+        // made), the lines this walk formats are the read's own, kept in `style_computed`, so
+        // the read formats nothing twice; only the tree is walked twice. Asked before a build
+        // (`LastBuilt`), it formats the last layout's lines, which the read also uses when the
+        // answer is "lay out"; when it is not, the read formats the new build's lines for the
+        // same elements again. Skipping the subtree here would save that, but a container in it
+        // would then cost a whole style-only build before the layout. Sharing one walk needs a
+        // cheaper `container-type` probe than formatted lines (an engine-side per-node flag).
         if scope.subtree {
             let mut stack: Vec<Rc<Node>> = node.children();
             while let Some(n) = stack.pop() {
