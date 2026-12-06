@@ -4524,6 +4524,9 @@ pub struct FontCacheKey {
     pub style: String,
     pub stretch: String,
     pub src: String,
+    /// The rule's `unicode-range` as written: two rules for one file with
+    /// different ranges are two faces (WEBFONT-UNICODE-RANGE).
+    pub unicode_range: String,
 }
 
 impl FontCacheKey {
@@ -4535,6 +4538,7 @@ impl FontCacheKey {
             style: format!("{:?}", rule.style),
             stretch: format!("{:?}", rule.stretch),
             src: rule.src.clone(),
+            unicode_range: rule.unicode_range.clone().unwrap_or_default(),
         }
     }
 }
@@ -4556,6 +4560,7 @@ struct LoadedFont {
     weight: u16,
     italic: bool,
     data: std::sync::Arc<Vec<u8>>,
+    unicode_range: Vec<(u32, u32)>,
 }
 
 impl FontLoader {
@@ -4602,6 +4607,7 @@ impl FontLoader {
             weight: key.weight,
             italic: key.style != "Normal",
             data: std::sync::Arc::new(data),
+            unicode_range: rustkit_text::webfonts::parse_unicode_range(&key.unicode_range),
         };
         self.failed.write().unwrap().remove(&key);
         self.loaded.write().unwrap().insert(key, entry);
@@ -4634,8 +4640,8 @@ impl FontLoader {
         // HashMap order is arbitrary; a stable order keeps the installed set
         // (and its identity tag) the same across relayouts.
         faces.sort_by(|(a, _), (b, _)| {
-            (&a.family, a.weight, &a.style, &a.stretch, &a.src)
-                .cmp(&(&b.family, b.weight, &b.style, &b.stretch, &b.src))
+            (&a.family, a.weight, &a.style, &a.stretch, &a.src, &a.unicode_range)
+                .cmp(&(&b.family, b.weight, &b.style, &b.stretch, &b.src, &b.unicode_range))
         });
         faces
             .into_iter()
@@ -4644,6 +4650,7 @@ impl FontLoader {
                 weight: f.weight,
                 italic: f.italic,
                 data: f.data.clone(),
+                unicode_range: f.unicode_range.clone(),
             })
             .collect()
     }
@@ -6480,6 +6487,7 @@ mod font_resolve_tests {
                 weight: 400,
                 italic: false,
                 data: std::sync::Arc::new(vec![0u8; 64]),
+                unicode_range: Vec::new(),
             }],
         );
         shape();
@@ -6559,6 +6567,7 @@ mod font_resolve_tests {
                 // Rejected by Core Graphics (as in rustkit-text's own
                 // garbage-bytes test); the set still changed.
                 data: std::sync::Arc::new(vec![0u8; 64]),
+                unicode_range: Vec::new(),
             }],
         );
         shape();

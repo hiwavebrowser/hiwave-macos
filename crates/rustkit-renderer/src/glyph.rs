@@ -1767,6 +1767,7 @@ mod tests {
             weight: 400,
             italic: false,
             data: Arc::new(bytes.to_vec()),
+            unicode_range: Vec::new(),
         };
         let key = || GlyphKey {
             cluster: None,
