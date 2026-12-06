@@ -2974,6 +2974,8 @@ impl CustomProperties {
 
     /// Every property in effect, flattened.
     pub fn to_map(&self) -> std::collections::HashMap<String, String> {
+        #[cfg(test)]
+        TO_MAP_MERGES.with(|n| n.set(n.get() + 1));
         let mut chain = vec![self];
         while let Some(p) = chain.last().and_then(|l| l.parent.as_deref()) {
             chain.push(p);
@@ -2995,9 +2997,43 @@ impl CustomProperties {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// `CustomProperties::to_map` calls on this thread (CUSTOM-PROPS-EQ: an
+    /// equality that merges whole chains is what the tests catch).
+    pub(crate) static TO_MAP_MERGES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 impl PartialEq for CustomProperties {
+    /// Equal when the properties in effect are (the merged views agree).
+    /// CUSTOM-PROPS-EQ: a walk down both chains first, without allocating.
+    /// Layer after layer with equal own entries down to one shared layer (an
+    /// `Arc`, usually the root's) or to both chains' ends means the merged
+    /// views are equal. Anything else (own entries that differ, chains of
+    /// different length) decides nothing, since an own layer can override or
+    /// mask exactly what differs below it, or another layering can hold the
+    /// same values: both whole chains are merged and compared, as before.
+    /// Two builds of one page make chains of the same shape, so an unchanged
+    /// style no longer merges its whole chain twice.
     fn eq(&self, other: &Self) -> bool {
-        std::ptr::eq(self, other) || self.to_map() == other.to_map()
+        let (mut a, mut b) = (self, other);
+        loop {
+            if std::ptr::eq(a, b) {
+                return true;
+            }
+            if a.own != b.own {
+                break;
+            }
+            match (a.parent.as_deref(), b.parent.as_deref()) {
+                (None, None) => return true,
+                (Some(pa), Some(pb)) => {
+                    a = pa;
+                    b = pb;
+                }
+                _ => break,
+            }
+        }
+        self.to_map() == other.to_map()
     }
 }
 
@@ -4049,6 +4085,8 @@ mod color_fn;
 pub use color_fn::is_unreadable_color_function;
 #[cfg(test)]
 mod color_syntax_tests;
+#[cfg(test)]
+mod custom_properties_eq_tests;
 #[cfg(test)]
 mod unreadable_color_tests;
 #[cfg(test)]
