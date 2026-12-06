@@ -71,3 +71,112 @@ fn a_draw_without_a_new_frame_still_presents() {
     engine.render_view(view).expect("render");
     assert_eq!(engine.views[&view].frames_presented, frames + 1);
 }
+
+fn commit_with(list: Arc<rustkit_layout::DisplayList>) -> crate::presenter::FrameCommit {
+    crate::presenter::FrameCommit {
+        generation: 2,
+        nav_generation: 1,
+        list: Some(list),
+        scroll_offset: (0.0, 0.0),
+        max_scroll_offset: (0.0, 0.0),
+        laid_out_for: (400, 200),
+        inputs: Vec::new(),
+        inputs_unpresented: 0,
+        visit: crate::wgate::VisitTag::none(),
+        canvas: [1.0; 4],
+        modal_popup: false,
+        web_fonts: Default::default(),
+    }
+}
+
+fn list_of(commands: Vec<rustkit_layout::DisplayCommand>) -> Arc<rustkit_layout::DisplayList> {
+    let mut list = rustkit_layout::DisplayList::new();
+    list.commands = commands;
+    Arc::new(list)
+}
+
+fn image(url: &str) -> rustkit_layout::DisplayCommand {
+    let rect = rustkit_layout::Rect::new(0.0, 0.0, 10.0, 10.0);
+    rustkit_layout::DisplayCommand::Image {
+        url: url.to_string(),
+        src_rect: None,
+        dest_rect: rect,
+        object_fit: rustkit_layout::ObjectFit::Fill,
+        content_box: rect,
+        object_position: (0.5, 0.5),
+        object_position_offset: (0.0, 0.0),
+        opacity: 1.0,
+        current_color: rustkit_css::Color::BLACK,
+    }
+}
+
+fn shown(missing: Vec<Url>) -> PresentedFrame {
+    PresentedFrame {
+        generation: 2,
+        scroll_offset: (0.0, 0.0),
+        surface: (400, 200),
+        missing_images: missing,
+        at: std::time::Instant::now(),
+    }
+}
+
+fn next_of(previous: &crate::presenter::FrameCommit) -> crate::presenter::FrameCommit {
+    let list = previous.list.as_ref().map(|l| Arc::new((**l).clone()));
+    let mut next = previous.clone();
+    next.generation += 1;
+    next.list = list;
+    next
+}
+
+const NOTHING_ARRIVED: fn(&Url) -> bool = |_| false;
+
+/// (a), Atlas 2026-12-06: an image that was still loading when the frame was presented has arrived.
+/// The list doesn't change when it does, so an equal list is not the same frame: draw. Still loading:
+/// the same frame (its arrival draws it, `frame_is_current`).
+#[test]
+fn an_image_that_arrived_behind_an_equal_list_draws() {
+    let previous = commit_with(list_of(vec![image("http://x.test/a.png")]));
+    let next = next_of(&previous);
+    let a = Url::parse("http://x.test/a.png").unwrap();
+    assert!(same_frame(&previous, &shown(Vec::new()), &next, NOTHING_ARRIVED), "all loaded: the same frame");
+    assert!(same_frame(&previous, &shown(vec![a.clone()]), &next, NOTHING_ARRIVED), "still loading: the same frame");
+    assert!(!same_frame(&previous, &shown(vec![a]), &next, |_| true), "it arrived: draw");
+}
+
+/// A video's frames and a GPU canvas's draws live under a stable key the list names unchanged: draw.
+#[test]
+fn a_video_or_gpu_canvas_in_the_list_always_draws() {
+    for key in [format!("{}7", crate::media::VIDEO_KEY_PREFIX), "rustkit-canvas:7@g1".to_string()] {
+        assert!(crate::media::is_video_key(&key) || crate::canvas_paint::is_gpu_key(&key), "precondition: {key}");
+        let previous = commit_with(list_of(vec![image(&key)]));
+        assert!(!same_frame(&previous, &shown(Vec::new()), &next_of(&previous), NOTHING_ARRIVED), "{key}");
+    }
+}
+
+/// Every other input of the frame: a different value draws.
+#[test]
+fn a_different_scroll_viewport_background_or_document_draws() {
+    let previous = commit_with(list_of(vec![image("http://x.test/a.png")]));
+    assert!(same_frame(&previous, &shown(Vec::new()), &next_of(&previous), NOTHING_ARRIVED));
+    let changes: Vec<(&str, Box<dyn Fn(&mut crate::presenter::FrameCommit)>)> = vec![
+        ("scroll", Box::new(|c| c.scroll_offset = (0.0, 5.0))),
+        ("max scroll", Box::new(|c| c.max_scroll_offset = (0.0, 5.0))),
+        ("viewport", Box::new(|c| c.laid_out_for = (401, 200))),
+        ("background", Box::new(|c| c.canvas = [0.0, 0.0, 0.0, 1.0])),
+        ("document", Box::new(|c| c.nav_generation = 2)),
+        ("popup", Box::new(|c| c.modal_popup = true)),
+        ("no list", Box::new(|c| c.list = None)),
+        ("list", Box::new(|c| c.list = Some(list_of(vec![image("http://x.test/b.png")])))),
+    ];
+    for (name, change) in changes {
+        let mut next = next_of(&previous);
+        change(&mut next);
+        assert!(!same_frame(&previous, &shown(Vec::new()), &next, NOTHING_ARRIVED), "{name}");
+    }
+    let mut stale = shown(Vec::new());
+    stale.generation = 1;
+    assert!(
+        !same_frame(&previous, &stale, &next_of(&previous), NOTHING_ARRIVED),
+        "what was presented is not the previous commit"
+    );
+}

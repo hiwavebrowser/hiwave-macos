@@ -11075,7 +11075,9 @@ impl BorderRadius {
 }
 
 /// A paint command for rendering.
-#[derive(Debug, Clone)]
+/// `PartialEq` (SKIP-IDENTICAL-RENDER): two lists of equal commands draw the same frame. Floats compare
+/// as floats, so a NaN anywhere makes a list unequal to itself: drawn, never wrongly skipped.
+#[derive(Debug, Clone, PartialEq)]
 pub enum DisplayCommand {
     /// Fill a rectangle with a solid color.
     SolidColor(Color, Rect),
