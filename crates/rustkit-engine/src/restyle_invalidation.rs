@@ -91,6 +91,14 @@ pub(crate) struct InvalidationIndex {
     /// `~` (the subject is beside an ancestor), or it sits where the index
     /// places nothing. Every write `has` covers is then full.
     pub(crate) has_anywhere: bool,
+    /// The compounds that carry `:empty` (tag, classes, id and attributes only): a child-list change
+    /// restyles the parent for the `:empty` rules only if the parent matches one (EMPTY-MATCH).
+    pub(crate) empty_targets: Vec<String>,
+    /// Some `:empty` the index cannot place (inside a complex `:is()` member, `:has()`, or an unparsed
+    /// selector): every parent may change.
+    pub(crate) empty_any: bool,
+    /// How many complex selectors deep `note_complex` is: 0 for a rule's own members.
+    depth: u32,
 }
 
 impl InvalidationIndex {
@@ -112,14 +120,28 @@ impl InvalidationIndex {
         let well_formed = tokens.last().is_some_and(|(_, combinator)| combinator.is_empty());
         if !balanced || !well_formed || member.contains('&') {
             // Unparsed, or nesting the sheet parser left in: place nothing.
+            self.empty_any |= member.to_ascii_lowercase().contains(":empty");
+            self.depth += 1;
             self.note_compound(member, ANYWHERE, false);
+            self.depth -= 1;
             return;
         }
         let positional = outer_positional
             || tokens.iter().any(|(_, c)| c == "+" || c == "~")
             || STRUCTURAL.iter().any(|name| member.contains(&format!(":{name}")));
         self.positional |= positional;
+        let rule_level = self.depth == 0 && forced.is_none() && !outer_positional;
+        if !rule_level && member.to_ascii_lowercase().contains(":empty") {
+            // An `:empty` inside a `:has()` or a list member: not placed, so any parent may change.
+            self.empty_any = true;
+        }
         for (compound, combinator) in &tokens {
+            if rule_level && compound.to_ascii_lowercase().contains(":empty") {
+                let target = plain_compound(compound);
+                if !self.empty_targets.contains(&target) {
+                    self.empty_targets.push(target);
+                }
+            }
             let at = forced.unwrap_or(match combinator.as_str() {
                 "" => SUBJECT,
                 " " | ">" => ANCESTOR,
@@ -132,7 +154,9 @@ impl InvalidationIndex {
                     false => self.has_anywhere = true,
                 }
             }
+            self.depth += 1;
             self.note_compound(compound, at, positional);
+            self.depth -= 1;
         }
     }
 
@@ -535,7 +559,7 @@ impl DirtySet {
                         set.set_full("sheet");
                     }
                     set.mark(&parent, LAYOUT);
-                    set.apply(index, &parent, index.pseudos.get("empty").copied().unwrap_or(0));
+                    set.apply_empty(index, &parent);
                 }
                 MutationKind::ChildList => {
                     set.child_list(index, &node, record.child, &mut siblings_done, document);
@@ -611,6 +635,32 @@ impl DirtySet {
         }
     }
 
+    /// The `:empty` rules, if `parent` matches a compound that carries `:empty` (EMPTY-MATCH).
+    fn apply_empty(&mut self, index: &InvalidationIndex, parent: &Rc<Node>) {
+        let empty = index.pseudos.get("empty").copied().unwrap_or(0);
+        if empty == 0 {
+            return;
+        }
+        let named = index.empty_any
+            || match &parent.node_type {
+                rustkit_dom::NodeType::Element { tag_name, attributes, .. } => {
+                    let classes = super::element_classes(attributes);
+                    index.empty_targets.iter().any(|t| {
+                        super::AncestorCompound::parse(t).matches_carried(
+                            tag_name,
+                            &classes,
+                            attributes.get("id"),
+                            Some(attributes),
+                        )
+                    })
+                }
+                _ => true,
+            };
+        if named {
+            self.apply(index, parent, empty);
+        }
+    }
+
     fn child_list(
         &mut self,
         index: &InvalidationIndex,
@@ -648,7 +698,7 @@ impl DirtySet {
                 self.mark(sibling, STYLE | SUBTREE_STYLE);
             }
         }
-        self.apply(index, parent, index.pseudos.get("empty").copied().unwrap_or(0));
+        self.apply_empty(index, parent);
     }
 }
 
