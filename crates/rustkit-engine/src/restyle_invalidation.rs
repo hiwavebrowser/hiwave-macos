@@ -81,16 +81,37 @@ pub(crate) struct InvalidationIndex {
     pub(crate) positional: bool,
     /// Some rule uses `:has()`: a structure change can restyle ancestors.
     pub(crate) has: bool,
-    /// The compounds that carry a `:has()`, as tag, classes, id and
-    /// attribute selectors only (every pseudo-class dropped: a wider
-    /// match), each with where it sits (`SUBJECT`, `ANCESTOR`, `SIBLING`).
-    /// A write under one of their elements, or to a token an argument
-    /// names, restyles that element as its place says (LAT6).
-    pub(crate) has_subjects: Vec<(String, u8)>,
-    /// Some `:has()` these cannot scope: its argument starts with `+` or
-    /// `~` (the subject is beside an ancestor), or it sits where the index
-    /// places nothing. Every write `has` covers is then full.
+    /// One entry per `:has()` argument: the compound that carries it and
+    /// the tokens that argument names. A write under one of the compound's
+    /// elements, or to a token the argument names, restyles that element
+    /// as its place says (LAT6, HAS-SCOPE).
+    pub(crate) has_subjects: Vec<HasSubject>,
+    /// Some `:has()` the index cannot scope: it sits where the index places
+    /// nothing (inside another `:has()`, or in a shadow pseudo or an
+    /// unparsed selector). Every write `has` covers is then full.
     pub(crate) has_anywhere: bool,
+    /// The compound (plain, and where it sits) whose `:has()` arguments
+    /// `note_compound` is reading; none outside a placeable one.
+    has_compound: Option<(String, u8)>,
+    /// Collects the tokens of the `:has()` argument being read.
+    has_tokens: Option<Vec<(char, String)>>,
+}
+
+/// One `:has()` argument and the compound that carries it.
+#[derive(Debug, PartialEq)]
+pub(crate) struct HasSubject {
+    /// The carrying compound as tag, classes, id and attribute selectors
+    /// only (every pseudo-class dropped: a wider match).
+    pub(crate) compound: String,
+    /// Where the compound sits: `SUBJECT`, `ANCESTOR` or `SIBLING`.
+    pub(crate) at: u8,
+    /// The classes (`.`), ids (`#`), attributes (`[`, lowercased) and
+    /// pseudo-classes (`:`) the argument names.
+    pub(crate) tokens: Vec<(char, String)>,
+    /// The argument starts with `+` or `~`: the subject is an earlier
+    /// sibling of the written node or of one of its ancestors, not an
+    /// ancestor. `'+'` reaches the one before, `'~'` any before.
+    pub(crate) beside: Option<char>,
 }
 
 impl InvalidationIndex {
@@ -126,13 +147,16 @@ impl InvalidationIndex {
                 "+" | "~" => SIBLING,
                 _ => ANYWHERE,
             });
-            if compound.to_ascii_lowercase().contains(":has(") {
+            let carries_has = compound.to_ascii_lowercase().contains(":has(");
+            let outer = self.has_compound.take();
+            if carries_has {
                 match forced.is_none() && at != ANYWHERE {
-                    true => self.has_subjects.push((plain_compound(compound), at)),
+                    true => self.has_compound = Some((plain_compound(compound), at)),
                     false => self.has_anywhere = true,
                 }
             }
             self.note_compound(compound, at, positional);
+            self.has_compound = outer;
         }
     }
 
@@ -151,8 +175,11 @@ impl InvalidationIndex {
                     if name.is_empty() {
                         continue;
                     }
-                    let map = if chars[start - 1] == '.' { &mut self.classes } else { &mut self.ids };
-                    *map.entry(css_ident(&name).into_owned()).or_default() |= flags;
+                    let kind = chars[start - 1];
+                    let name = css_ident(&name).into_owned();
+                    self.in_has_argument(at, kind, &name);
+                    let map = if kind == '.' { &mut self.classes } else { &mut self.ids };
+                    *map.entry(name).or_default() |= flags;
                 }
                 '[' => {
                     let start = i + 1;
@@ -162,7 +189,9 @@ impl InvalidationIndex {
                         inner.split(['=', '~', '^', '$', '*', ']']).next().unwrap_or("").trim().trim_end_matches('|');
                     let name = name.rsplit('|').next().unwrap_or(name);
                     if !name.is_empty() {
-                        *self.attributes.entry(css_ident(name).to_ascii_lowercase()).or_default() |= flags;
+                        let name = css_ident(name).to_ascii_lowercase();
+                        self.in_has_argument(at, '[', &name);
+                        *self.attributes.entry(name).or_default() |= flags;
                     }
                     i = end + 1;
                 }
@@ -205,22 +234,27 @@ impl InvalidationIndex {
                         }
                         ("has", argument) => {
                             self.has = true;
+                            let carrier = self.has_compound.clone();
                             for member in SelectorMatcher::split_top_level_commas(&argument.unwrap_or_default()) {
                                 let member = member.trim();
                                 // `:has(+ .x)` / `:has(~ .x)`: the subject is an
                                 // earlier sibling, not an ancestor.
-                                let place = match member.starts_with(['+', '~']) {
-                                    true => {
-                                        self.has_anywhere = true;
-                                        ANYWHERE
-                                    }
-                                    false => IN_HAS,
-                                };
+                                let beside = member.chars().next().filter(|c| matches!(c, '+' | '~'));
                                 let member = member.trim_start_matches(['>', '+', '~']).trim();
-                                self.note_complex(member, Some(place), false);
+                                self.has_tokens = carrier.is_some().then(Vec::new);
+                                self.note_complex(member, Some(IN_HAS), false);
+                                if let (Some((compound, at)), Some(tokens)) = (&carrier, self.has_tokens.take()) {
+                                    self.has_subjects.push(HasSubject {
+                                        compound: compound.clone(),
+                                        at: *at,
+                                        tokens,
+                                        beside,
+                                    });
+                                }
                             }
                         }
                         ("nth-child" | "nth-last-child", Some(argument)) => {
+                            self.in_has_argument(at, ':', &name);
                             *self.pseudos.entry(name).or_default() |= flags;
                             if let Some((_, of)) = argument.split_once(" of ") {
                                 self.note_selector_anywhere(of);
@@ -232,10 +266,22 @@ impl InvalidationIndex {
                         }
                         // `:lang(en)`, `:dir(rtl)`, `:nth-of-type(2n)`: the
                         // argument is no selector.
-                        _ => *self.pseudos.entry(name).or_default() |= flags,
+                        _ => {
+                            self.in_has_argument(at, ':', &name);
+                            *self.pseudos.entry(name).or_default() |= flags;
+                        }
                     }
                 }
                 _ => i += 1,
+            }
+        }
+    }
+
+    /// A token of a `:has()` argument being read, for the subject it scopes.
+    fn in_has_argument(&mut self, at: u8, kind: char, name: &str) {
+        if at & IN_HAS != 0 {
+            if let Some(tokens) = &mut self.has_tokens {
+                tokens.push((kind, name.to_string()));
             }
         }
     }
@@ -436,11 +482,18 @@ impl DirtySet {
     /// Restyle what `flags` (an [`InvalidationIndex`] entry) says a change
     /// to a token on `node` can reach.
     fn apply(&mut self, index: &InvalidationIndex, node: &Rc<Node>, flags: u8) {
+        self.apply_token(index, node, flags, None);
+    }
+
+    /// [`Self::apply`] for a write to one named token (`kind` as in
+    /// [`HasSubject::tokens`]): only the `:has()` arguments that name it can
+    /// change. Without one, any argument may.
+    fn apply_token(&mut self, index: &InvalidationIndex, node: &Rc<Node>, flags: u8, token: Option<(char, &str)>) {
         if flags & ANYWHERE != 0 {
             self.set_full("anywhere");
         }
         if flags & IN_HAS != 0 {
-            self.has_subjects_from(index, node.parent());
+            self.has_subjects_from(index, node, token, false);
         }
         if flags & SUBJECT != 0 {
             self.mark(node, STYLE);
@@ -459,33 +512,75 @@ impl DirtySet {
         }
     }
 
-    /// The `:has()` subjects at `from` and above it, restyled as their
-    /// places say: what a change under them (or to a token an argument
-    /// names) can change (LAT6). Root and body are the full path (`mark`).
-    fn has_subjects_from(&mut self, index: &InvalidationIndex, from: Option<Rc<Node>>) {
+    /// The `:has()` subjects a change at `node` can reach, restyled as their
+    /// places say (LAT6, HAS-SCOPE): the ancestors above it (`inside`: from
+    /// `node` itself, whose children were added or taken away) and, for an
+    /// argument that starts with `+` or `~`, the earlier siblings of `node`
+    /// and of each ancestor (`inside`: and `node`'s children). Only the
+    /// arguments that name `token` are read; without one, every argument.
+    /// Root and body are the full path (`mark`).
+    fn has_subjects_from(
+        &mut self,
+        index: &InvalidationIndex,
+        node: &Rc<Node>,
+        token: Option<(char, &str)>,
+        inside: bool,
+    ) {
         if index.has_anywhere {
             self.set_full("has");
             return;
         }
-        let subjects: Vec<(super::AncestorCompound, u8)> = index
-            .has_subjects
-            .iter()
-            .map(|(compound, at)| (super::AncestorCompound::parse(compound), *at))
-            .collect();
-        let mut at = from;
-        while let Some(node) = at {
-            if self.full.is_some() {
-                return;
-            }
-            if let rustkit_dom::NodeType::Element { tag_name, attributes, .. } = &node.node_type {
+        let named = |s: &&HasSubject| {
+            token.map_or(true, |(kind, name)| s.tokens.iter().any(|(k, n)| *k == kind && n == name))
+        };
+        let parse = |s: &HasSubject| (super::AncestorCompound::parse(&s.compound), s.at, s.beside);
+        let (beside, above): (Vec<_>, Vec<_>) =
+            index.has_subjects.iter().filter(named).map(parse).partition(|(_, _, beside)| beside.is_some());
+        // `general` skips the `+` arguments: only the sibling just before reaches them.
+        let restyle = |this: &mut Self, at: &Rc<Node>, subjects: &[Subject], general: bool| {
+            if let rustkit_dom::NodeType::Element { tag_name, attributes, .. } = &at.node_type {
                 let classes = super::element_classes(attributes);
-                for (compound, place) in &subjects {
+                for (compound, place, beside) in subjects {
+                    if general && *beside == Some('+') {
+                        continue;
+                    }
                     if compound.matches_carried(tag_name, &classes, attributes.get("id"), Some(attributes)) {
-                        self.apply(index, &node, *place);
+                        this.apply(index, at, *place);
                     }
                 }
             }
-            at = node.parent();
+        };
+        let mut at = if inside { Some(node.clone()) } else { node.parent() };
+        while let Some(up) = at {
+            if self.full.is_some() {
+                return;
+            }
+            restyle(self, &up, &above, false);
+            at = up.parent();
+        }
+        if beside.is_empty() {
+            return;
+        }
+        if inside {
+            for child in node.children().iter().filter(|c| c.is_element()) {
+                restyle(self, child, &beside, false);
+            }
+        }
+        let mut level = Some(node.clone());
+        while let Some(here) = level {
+            let mut before = here.previous_sibling();
+            let mut nearest = true;
+            while let Some(sibling) = before {
+                if self.full.is_some() {
+                    return;
+                }
+                if sibling.is_element() {
+                    restyle(self, &sibling, &beside, !nearest);
+                    nearest = false;
+                }
+                before = sibling.previous_sibling();
+            }
+            level = here.parent();
         }
     }
 
@@ -521,7 +616,8 @@ impl DirtySet {
                         set.set_full("sheet");
                     }
                     set.mark(&node, STYLE | PAINT);
-                    set.apply(index, &node, index.attributes.get("style").copied().unwrap_or(0));
+                    let style = index.attributes.get("style").copied().unwrap_or(0);
+                    set.apply_token(index, &node, style, Some(('[', "style")));
                 }
                 MutationKind::Attribute => {
                     let name = record.attr.as_deref().unwrap_or("");
@@ -580,7 +676,7 @@ impl DirtySet {
         let read = |map: &HashMap<String, u8>, key: &str| map.get(key).copied().unwrap_or(0);
         // The index holds names lowercased; an SVG attribute keeps its case.
         let name = name.to_ascii_lowercase();
-        self.apply(index, node, read(&index.attributes, &name));
+        self.apply_token(index, node, read(&index.attributes, &name), Some(('[', &name)));
         match name.as_str() {
             "class" => {
                 let split = |v: Option<&str>| -> HashSet<String> {
@@ -588,12 +684,12 @@ impl DirtySet {
                 };
                 let (before, after) = (split(old), split(node.get_attribute("class")));
                 for class in before.symmetric_difference(&after) {
-                    self.apply(index, node, read(&index.classes, class));
+                    self.apply_token(index, node, read(&index.classes, class), Some(('.', class)));
                 }
             }
             "id" => {
                 for id in [old, node.get_attribute("id")].into_iter().flatten() {
-                    self.apply(index, node, read(&index.ids, id));
+                    self.apply_token(index, node, read(&index.ids, id), Some(('#', id)));
                 }
             }
             // No pseudo-class, presentational hint or box decision reads
@@ -622,7 +718,7 @@ impl DirtySet {
         // The `:has()` subjects above the parent: an argument can match in
         // what was added or taken away.
         if index.has {
-            self.has_subjects_from(index, Some(parent.clone()));
+            self.has_subjects_from(index, parent, None, true);
         }
         let child = child.and_then(|c| document.get_node(NodeId::new(c)));
         let replaced = child.is_none();
@@ -651,6 +747,9 @@ impl DirtySet {
         self.apply(index, parent, index.pseudos.get("empty").copied().unwrap_or(0));
     }
 }
+
+/// A `:has()` subject to look for: its compound, where it sits, and its argument's lead.
+type Subject = (super::AncestorCompound, u8, Option<char>);
 
 /// A `<style>` or `<link>`: a write to it changes the sheets themselves.
 fn is_sheet_owner(node: &Rc<Node>) -> bool {

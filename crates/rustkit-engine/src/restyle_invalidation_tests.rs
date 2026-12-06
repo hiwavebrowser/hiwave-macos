@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::restyle_invalidation::{
-    DirtySet, InvalidationIndex, ANCESTOR, ANYWHERE, BOX, IN_HAS, LAYOUT, PAINT, POSITIONAL, SIBLING, STYLE,
+    DirtySet, HasSubject, InvalidationIndex, ANCESTOR, ANYWHERE, BOX, IN_HAS, LAYOUT, PAINT, POSITIONAL, SIBLING, STYLE,
     SUBJECT, SUBTREE_STYLE,
 };
 
@@ -72,7 +72,10 @@ fn index_reads_into_functional_pseudo_classes() {
     assert_eq!(flags(&ix.classes, "i"), SUBJECT);
     assert_eq!(flags(&ix.classes, "j"), IN_HAS, ":has() reaches the subjects above (LAT6)");
     assert!(ix.has);
-    assert_eq!(ix.has_subjects, vec![(".i".to_string(), SUBJECT)]);
+    assert_eq!(
+        ix.has_subjects,
+        vec![HasSubject { compound: ".i".to_string(), at: SUBJECT, tokens: vec![('.', "j".to_string())], beside: None }]
+    );
     assert!(!ix.has_anywhere);
     assert_eq!(flags(&ix.classes, "k") & ANYWHERE, ANYWHERE);
     assert_eq!(flags(&ix.classes, "l") & ANYWHERE, ANYWHERE);
@@ -348,10 +351,10 @@ fn inner_html_restyles_the_new_children() {
 
 #[test]
 fn writes_the_index_cannot_place_are_full() {
-    // A `:has()` whose subject is an earlier sibling (LAT6 scopes the rest).
-    let has = PAGE.replace(".on{color:red}", ".on{color:red} .title:has(+ .hot){color:red}");
+    // A `:has()` inside a `:has()`: the index places nothing there.
+    let has = PAGE.replace(".on{color:red}", ".on{color:red} .card:has(.title:has(.hot)){color:red}");
     let (set, _) = check(&has, "document.getElementById('p1').classList.add('hot');");
-    assert_eq!(set.full, Some("anywhere"));
+    assert!(set.full.is_some(), "{set:?}");
     let (set, _) = check(PAGE, "document.body.classList.add('on');");
     assert_eq!(set.full, Some("root_or_body"));
     let (set, _) = check(
