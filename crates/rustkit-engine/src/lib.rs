@@ -2217,6 +2217,7 @@ impl ViewState {
         self.lay.container_sizes.borrow_mut().clear();
         *self.lay.container_facts.borrow_mut() = container_query::BuildFacts::default();
         self.lay.container_rules.set(false);
+        self.lay.cq_units_seen.set(false);
         self.lay.incremental_layout.borrow_mut().take();
         self.lay.focused_node.set(None);
         // Likewise the old page's transitions and their per-node values.
@@ -14655,6 +14656,8 @@ impl layout_ctx::LayoutCtx {
                 return tree;
             }
         }
+        // CQ-UNITS: whether this pass parses a `cq*` unit with no walk to ask.
+        rustkit_css::take_cq_unresolved();
         let mut root_box = self.lay_out_document_pass(
             building.clone(),
             document,
@@ -14686,18 +14689,26 @@ impl layout_ctx::LayoutCtx {
                 lay.container_facts.borrow_mut().absorb(facts);
             }
             for pass in 0..=2 {
-                if !lay.container_rules.get() {
+                // CQ-UNITS: a pass that met a `cq*` unit the sheet scan did
+                // not (an inline style) resolved it against the viewport;
+                // this document's builds run the walk from now on, starting
+                // with another pass.
+                let unwalked_cq = rustkit_css::take_cq_unresolved()
+                    && !lay.container_rules.get()
+                    && !lay.cq_units_seen.replace(true);
+                if !lay.container_rules.get() && !unwalked_cq {
                     break;
                 }
                 let mut sizes = container_query::MeasuredContainers::new();
-                collect_container_sizes(&root_box, &lay.container_facts.borrow().trusted, &mut sizes);
+                collect_container_sizes(&root_box, &lay.container_facts.borrow().measured_nodes(), &mut sizes);
                 // CQ3: only a size that changes an answer the build gave
                 // is worth another build and layout. The new sizes are
                 // stored either way; the next build answers with them.
                 let moved = lay
                     .container_facts
                     .borrow()
-                    .answers_change(&lay.container_sizes.borrow(), &sizes);
+                    .answers_change(&lay.container_sizes.borrow(), &sizes)
+                    || unwalked_cq;
                 *lay.container_sizes.borrow_mut() = sizes;
                 if !moved {
                     break;
@@ -15428,8 +15439,12 @@ impl layout_ctx::LayoutCtx {
             hover: self.building_lay().and_then(|lay| lay.hover_chain.borrow().first().copied()),
             active: self.building_lay().and_then(|lay| lay.active_chain.borrow().first().copied()),
             fonts: self.web_font_count(),
+            // CQ-UNITS: a build that runs the walk for `cq*` units seen in an
+            // inline style is another cascade than the one before it.
             containers: self
-                .with_building_lay(|lay| containers_fingerprint(&lay.container_sizes.borrow()))
+                .with_building_lay(|lay| {
+                    containers_fingerprint(&lay.container_sizes.borrow()) ^ u64::from(lay.cq_units_seen.get())
+                })
                 .unwrap_or(0),
         };
 
@@ -15540,6 +15555,16 @@ impl layout_ctx::LayoutCtx {
                 // `@container` rule (#782 R2 nit).
                 let any_container_rule =
                     stylesheets.iter().any(|s| s.rules.iter().any(|r| !r.container.is_empty()));
+                // CQ-UNITS: a container query length unit anywhere in the
+                // sheets needs the walk as much as an `@container` rule.
+                let any_cq_unit = stylesheets.iter().any(|s| {
+                    s.rules.iter().any(|r| {
+                        r.declarations.iter().any(|d| match &d.value {
+                            rustkit_css::PropertyValue::Specified(v) => rustkit_css::value_has_cq_unit(v),
+                            _ => false,
+                        })
+                    })
+                });
                 let container_first_letter = any_container_rule
                     && stylesheets
                         .iter()
@@ -15555,6 +15580,7 @@ impl layout_ctx::LayoutCtx {
                     registry,
                     css_vars,
                     any_container_rule,
+                    any_cq_unit,
                     container_first_letter,
                 };
                 if let (Some(_), Some(lay)) = (&prepared.from, &lay) {
@@ -15579,15 +15605,17 @@ impl layout_ctx::LayoutCtx {
         let index_started = mark();
         // CQ1: the view's last layout's container sizes answer the queries;
         // `lay_out_document` lays out again while they move.
+        let cq_units_seen = self.with_building_lay(|lay| lay.cq_units_seen.get()).unwrap_or(false);
+        let walk = prepared.any_container_rule || prepared.any_cq_unit || cq_units_seen;
         let measured_containers = self
             .with_building_lay(|lay| {
-                lay.container_rules.set(prepared.any_container_rule);
+                lay.container_rules.set(walk);
                 lay.container_sizes.borrow().clone()
             })
             .unwrap_or_default();
         let _container_queries = container_query::DocumentScope::install(
             viewport,
-            prepared.any_container_rule,
+            walk,
             prepared.container_first_letter,
             measured_containers,
         );
@@ -50063,6 +50091,8 @@ pub(crate) struct PreparedSheets {
     sheets: Rc<Vec<Stylesheet>>,
     css_vars: Rc<HashMap<String, String>>,
     any_container_rule: bool,
+    /// CQ-UNITS: some declaration holds a container query length unit.
+    any_cq_unit: bool,
     container_first_letter: bool,
     /// The registered custom properties of these sheets (TRANS-F).
     registry: Option<Arc<rustkit_css::PropertyRegistry>>,
