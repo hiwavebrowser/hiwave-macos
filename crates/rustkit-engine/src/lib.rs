@@ -1192,6 +1192,8 @@ mod ws_beside_block_replaced_tests;
 #[cfg(all(test, feature = "headless"))]
 mod shadow_tree_tests;
 #[cfg(all(test, feature = "headless"))]
+mod skip_identical_render_tests;
+#[cfg(all(test, feature = "headless"))]
 mod box_sizing_inherit_tests;
 #[cfg(all(test, feature = "headless"))]
 mod display_inherit_tests;
