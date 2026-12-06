@@ -23,6 +23,10 @@ use std::rc::Rc;
 /// - "retarget": DOM §2.7 "retarget" of node `id` against the node whose id is `a` (-1 for none): the
 ///   node itself, or the host of the shadow root it is in, repeated while that root does not include
 ///   `a` (RETARGET-ROOTNODE: one host call, not a script walk of the parents per listener).
+/// - "named": the elements whose local name is `a`, in the document's (`id`'s) shadow-including tree
+///   order (HTML §4.13.4 define, "upgrade candidates"): an element, then its shadow tree (open or
+///   closed, whichever the host has), then its children. An id list; the walk is one host call
+///   whatever the document holds (DEFINE-UPGRADE-SCAN).
 /// - "define": `customElements.define` defined the name `a` (`id` is the
 ///   document); elements of that name are `:defined` from now on.
 pub(super) fn install(
@@ -90,6 +94,10 @@ pub(super) fn install(
                     let against = host.node_at(args, 3);
                     node_id(Some(retarget(&node, against.as_ref())))
                 }
+                Some("named") => match string_arg(args, 3) {
+                    Some(name) => id_list(shadow_including_named(&node, name)),
+                    None => JsValue::Null,
+                },
                 Some("define") => {
                     if let Some(name) = string_arg(args, 3) {
                         document.define_custom_element(name);
@@ -131,6 +139,29 @@ fn retarget(a: &Rc<rustkit_dom::Node>, b: Option<&Rc<rustkit_dom::Node>>) -> Rc<
     }
 }
 
+/// The elements named `name` (a local name) under `root`, in shadow-including tree order. An explicit
+/// stack, not recursion: a document nested ten thousand deep must not overflow the host's stack, as
+/// the script walk this replaces would have overflowed Boa's instead.
+fn shadow_including_named(root: &Rc<rustkit_dom::Node>, name: &str) -> Vec<Rc<rustkit_dom::Node>> {
+    let mut out = Vec::new();
+    let mut stack = vec![root.clone()];
+    while let Some(node) = stack.pop() {
+        if node.is_element() {
+            if node.tag_name().is_some_and(|tag| tag.eq_ignore_ascii_case(name)) && !Rc::ptr_eq(&node, root) {
+                out.push(node.clone());
+            }
+            // The children go on first so the shadow tree, pushed last, is walked first.
+            stack.extend(node.children().into_iter().rev());
+            if let Some(shadow) = node.shadow_root() {
+                stack.push(shadow);
+            }
+        } else {
+            stack.extend(node.children().into_iter().rev());
+        }
+    }
+    out
+}
+
 /// Hands web_shadow.js the host function and the wrapper internals it
 /// needs, under a name it deletes when it loads.
 const SHADOW_JS: &str = r#"
@@ -164,7 +195,7 @@ const SHADOW_JS: &str = r#"
                 var id = SH(gen, 'retarget', sa.id, sb);
                 return typeof id === 'number' ? I.wrap(id) : undefined;
             },
-            nodes: function (op, node) { return nodes(call(op, node)); }
+            nodes: function (op, node, a, b) { return nodes(call(op, node, a, b)); }
         },
         configurable: true
     });
