@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""RS-PAIR compare (scripts/gate/rs_pair.py): the real-site board run on a base and a candidate binary,
+on live sites. A site that flips a check pass -> fail is lost (RED), unless the loss is Chrome's side
+(its reference words moved while RustKit's held), Chrome's reference was unstable, or the site is a
+known live-variant site (settle on replay). Those are reported as notes and the stage stays GREEN.
+
+Pure Python standard library only (script-guards CI lane). Run: python3 scripts/tests/test_gate_rs_pair.py
+"""
+import contextlib
+import io
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+GATE = Path(__file__).resolve().parents[1] / "gate"
+sys.path.insert(0, str(GATE))
+import rs_pair  # noqa: E402
+
+
+def site(sid, loads=True, readable=True, chrome_words=200, rustkit_words=190, looks=True,
+         chrome_self_diff=2.0, diff=8.0, looks_unstable=False):
+    rd = {"pass": readable, "chrome_words": chrome_words, "rustkit_words": rustkit_words,
+          "ratio": 0.9 if readable else 0.5}
+    lk = {"pass": looks, "chrome_self_diff": chrome_self_diff, "diff": diff}
+    if looks_unstable:
+        lk.update({"pass": False, "unstable": True,
+                   "why": "chrome-vs-chrome %.1f%% > 20%% (unstable, 0 points)" % chrome_self_diff})
+    return {"id": sid, "loads": {"pass": loads, "why": None if loads else "blank frame"},
+            "readable": rd, "looks_right": lk,
+            "points": int(loads) + int(readable) + int(looks and not looks_unstable)}
+
+
+# The batch 177 / 180 / 180b wikipedia case: Chrome's reference grew (donation banner), RustKit's did not move.
+WIKI_BASE = site("wikipedia", readable=True, chrome_words=179, rustkit_words=163)
+WIKI_CAND = site("wikipedia", readable=False, chrome_words=218, rustkit_words=163)
+
+
+class Compare(unittest.TestCase):
+    def test_wikipedia_chrome_banner_is_chrome_side_not_lost(self):
+        res = rs_pair.compare({"wikipedia": WIKI_BASE}, {"wikipedia": WIKI_CAND})
+        self.assertTrue(res["green"])
+        self.assertEqual(res["lost"], [])
+        self.assertTrue(any("wikipedia" in n and "chrome-side" in n for n in res["notes"]), res["notes"])
+
+    def test_real_readable_loss_is_red(self):
+        base = site("wikipedia", readable=True, chrome_words=179, rustkit_words=163)
+        cand = site("wikipedia", readable=False, chrome_words=181, rustkit_words=40)
+        res = rs_pair.compare({"wikipedia": base}, {"wikipedia": cand})
+        self.assertFalse(res["green"])
+        self.assertEqual(res["lost"], ["wikipedia:readable"])
+
+    def test_live_variant_loss_is_settle_on_replay(self):
+        base = site("walmart", loads=True)
+        cand = site("walmart", loads=False, readable=False, rustkit_words=0, looks=False, diff=None)
+        res = rs_pair.compare({"walmart": base}, {"walmart": cand})
+        self.assertTrue(res["green"])
+        self.assertEqual(res["lost"], [])
+        self.assertTrue(any("walmart" in n and "settle on replay" in n for n in res["notes"]), res["notes"])
+
+    def test_looks_right_unstable_is_not_lost(self):
+        base = site("github", looks=True, chrome_self_diff=3.0)
+        cand = site("github", chrome_self_diff=31.0, looks_unstable=True)
+        res = rs_pair.compare({"github": base}, {"github": cand})
+        self.assertTrue(res["green"])
+        self.assertEqual(res["lost"], [])
+        self.assertTrue(any("github" in n and "unstable" in n for n in res["notes"]), res["notes"])
+
+    def test_readable_unstable_when_chrome_words_swing_and_rustkit_moved_too(self):
+        # Chrome 100 -> 140 (29% of the larger): the reference itself is unstable, even though RustKit moved.
+        base = site("bbc", readable=True, chrome_words=100, rustkit_words=95)
+        cand = site("bbc", readable=False, chrome_words=140, rustkit_words=80)
+        res = rs_pair.compare({"bbc": base}, {"bbc": cand})
+        self.assertTrue(res["green"])
+        self.assertTrue(any("bbc" in n and "unstable" in n for n in res["notes"]), res["notes"])
+
+    def test_readable_unstable_when_either_chrome_reference_is_marked_unstable(self):
+        base = site("cnn", readable=True, chrome_words=200, rustkit_words=190, chrome_self_diff=25.0,
+                    looks_unstable=True)
+        cand = site("cnn", readable=False, chrome_words=205, rustkit_words=120)
+        res = rs_pair.compare({"cnn": base}, {"cnn": cand})
+        self.assertEqual(res["lost"], [])
+
+    def test_small_chrome_move_with_rustkit_drop_is_lost(self):
+        # Chrome moved 2% and RustKit dropped 30%: not chrome-side, not unstable.
+        base = site("bbc", readable=True, chrome_words=200, rustkit_words=180)
+        cand = site("bbc", readable=False, chrome_words=204, rustkit_words=126)
+        res = rs_pair.compare({"bbc": base}, {"bbc": cand})
+        self.assertEqual(res["lost"], ["bbc:readable"])
+
+    def test_loads_loss_is_red_and_gain_is_not(self):
+        res = rs_pair.compare({"bbc": site("bbc"), "cnn": site("cnn", loads=False)},
+                              {"bbc": site("bbc", loads=False), "cnn": site("cnn")})
+        self.assertFalse(res["green"])
+        self.assertEqual(res["lost"], ["bbc:loads"])
+
+    def test_site_missing_from_candidate_is_lost(self):
+        res = rs_pair.compare({"bbc": site("bbc")}, {})
+        self.assertEqual(res["lost"], ["bbc:missing"])
+
+
+class Cli(unittest.TestCase):
+    def run_cli(self, base, cand):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            for arm, rows in (("base", base), ("cand", cand)):
+                (out / arm).mkdir()
+                for r in rows:
+                    (out / arm / ("%s.json" % r["id"])).write_text(json.dumps(r))
+                (out / arm / "summary.json").write_text(json.dumps({"points": 0}))
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = rs_pair.main(["compare", str(out)])
+            return rc, buf.getvalue()
+
+    def test_cli_green_with_chrome_side_note(self):
+        rc, text = self.run_cli([WIKI_BASE], [WIKI_CAND])
+        self.assertEqual(rc, 0)
+        self.assertIn("chrome-side", text)
+        self.assertEqual(text.strip().splitlines()[-1], "RS-PAIR GREEN: lost []")
+
+    def test_cli_red_names_the_loss(self):
+        cand = site("wikipedia", readable=False, chrome_words=181, rustkit_words=40)
+        rc, text = self.run_cli([WIKI_BASE], [cand])
+        self.assertEqual(rc, 1)
+        self.assertEqual(text.strip().splitlines()[-1], "RS-PAIR RED: lost ['wikipedia:readable']")
+
+
+if __name__ == "__main__":
+    unittest.main()
