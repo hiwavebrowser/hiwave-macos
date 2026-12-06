@@ -79,6 +79,14 @@ pub(crate) struct InvalidationIndex {
     /// or a `+`/`~` combinator. An insert or a remove can then restyle the
     /// parent's other children.
     pub(crate) positional: bool,
+    /// The compounds (tag, classes, id and attribute selectors only, pseudo-classes dropped) that a
+    /// positional rule reads position for: the compound that carries a structural pseudo-class, and
+    /// the one right of a `+` or `~`. An insert or remove restyles a sibling only if one matches it
+    /// (POSITIONAL-SCOPE).
+    pub(crate) positional_targets: Vec<String>,
+    /// Some positional rule the index cannot place (inside `:has()`, or a complex `:is()` member):
+    /// every sibling may change.
+    pub(crate) positional_any: bool,
     /// Some rule uses `:has()`: a structure change can restyle ancestors.
     pub(crate) has: bool,
     /// The compounds that carry a `:has()`, as tag, classes, id and
@@ -91,6 +99,8 @@ pub(crate) struct InvalidationIndex {
     /// `~` (the subject is beside an ancestor), or it sits where the index
     /// places nothing. Every write `has` covers is then full.
     pub(crate) has_anywhere: bool,
+    /// How many complex selectors deep `note_complex` is: 0 for a rule's own members.
+    depth: u32,
 }
 
 impl InvalidationIndex {
@@ -112,14 +122,30 @@ impl InvalidationIndex {
         let well_formed = tokens.last().is_some_and(|(_, combinator)| combinator.is_empty());
         if !balanced || !well_formed || member.contains('&') {
             // Unparsed, or nesting the sheet parser left in: place nothing.
+            self.depth += 1;
             self.note_compound(member, ANYWHERE, false);
+            self.depth -= 1;
             return;
         }
-        let positional = outer_positional
-            || tokens.iter().any(|(_, c)| c == "+" || c == "~")
+        let own_positional = tokens.iter().any(|(_, c)| c == "+" || c == "~")
             || STRUCTURAL.iter().any(|name| member.contains(&format!(":{name}")));
+        let positional = outer_positional || own_positional;
         self.positional |= positional;
-        for (compound, combinator) in &tokens {
+        let rule_level = self.depth == 0 && forced.is_none() && !outer_positional;
+        if own_positional && !rule_level {
+            // A position read inside a `:has()` or a list member: not placed, so any sibling may change.
+            self.positional_any = true;
+        }
+        for (i, (compound, combinator)) in tokens.iter().enumerate() {
+            if rule_level
+                && (STRUCTURAL.iter().any(|name| compound.to_ascii_lowercase().contains(&format!(":{name}")))
+                    || (i > 0 && matches!(tokens[i - 1].1.as_str(), "+" | "~")))
+            {
+                let target = plain_compound(compound);
+                if !self.positional_targets.contains(&target) {
+                    self.positional_targets.push(target);
+                }
+            }
             let at = forced.unwrap_or(match combinator.as_str() {
                 "" => SUBJECT,
                 " " | ">" => ANCESTOR,
@@ -132,7 +158,9 @@ impl InvalidationIndex {
                     false => self.has_anywhere = true,
                 }
             }
+            self.depth += 1;
             self.note_compound(compound, at, positional);
+            self.depth -= 1;
         }
     }
 
@@ -644,8 +672,22 @@ impl DirtySet {
             self.mark(&child, STYLE | SUBTREE_STYLE);
         }
         if index.positional && !replaced && siblings_done.insert(parent.id.raw()) {
+            let targets: Vec<super::AncestorCompound> =
+                index.positional_targets.iter().map(|t| super::AncestorCompound::parse(t)).collect();
             for sibling in parent.children().iter().filter(|c| c.is_element()) {
-                self.mark(sibling, STYLE | SUBTREE_STYLE);
+                let named = index.positional_any
+                    || match &sibling.node_type {
+                        rustkit_dom::NodeType::Element { tag_name, attributes, .. } => {
+                            let classes = super::element_classes(attributes);
+                            targets.iter().any(|t| {
+                                t.matches_carried(tag_name, &classes, attributes.get("id"), Some(attributes))
+                            })
+                        }
+                        _ => true,
+                    };
+                if named {
+                    self.mark(sibling, STYLE | SUBTREE_STYLE);
+                }
             }
         }
         self.apply(index, parent, index.pseudos.get("empty").copied().unwrap_or(0));
