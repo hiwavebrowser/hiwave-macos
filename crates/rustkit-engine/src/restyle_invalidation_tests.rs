@@ -325,14 +325,99 @@ fn inserts_and_removes_restyle_positional_siblings() {
     );
 }
 
+/// EMPTY-MATCH: a child-list change marks the parent for the `:empty` rules only if the parent matches
+/// the compound carrying `:empty` (`.box:empty`: tag, classes, id and attributes, pseudo-classes
+/// dropped). A parent that is not a `.box` keeps its style; one that is still restyles.
+/// Runs in: `cargo test -p rustkit-engine --lib --features headless restyle_invalidation_tests`.
+#[test]
+fn a_child_list_change_marks_the_parent_only_if_it_matches_an_empty_compound() {
+    let (set, ids) = check(PAGE, "document.getElementById('other').appendChild(document.createElement('b'));");
+    assert_eq!(set.bits(ids["other"]) & STYLE, 0, "#other is no `.box`: {set:?}");
+    assert_eq!(set.bits(ids["other"]) & (BOX | LAYOUT), BOX | LAYOUT);
+    let (set, ids) = check(PAGE, "document.getElementById('other').textContent = '';");
+    assert_eq!(set.bits(ids["other"]) & STYLE, 0, "{set:?}");
+    // A `.box` flips between empty and not.
+    let (set, ids) = check(PAGE, "document.getElementById('e1').appendChild(document.createElement('b'));");
+    assert_eq!(set.bits(ids["e1"]) & STYLE, STYLE, "{set:?}");
+    let (set, ids) = check(
+        &PAGE.replace("<div id=e1 class=box></div>", "<div id=e1 class=box><i>x</i></div>"),
+        "var e = document.getElementById('e1'); e.removeChild(e.firstChild);",
+    );
+    assert_eq!(set.bits(ids["e1"]) & STYLE, STYLE, "{set:?}");
+}
+
+/// An `:empty` the index cannot place (a complex `:is()` member) marks every parent, as before.
+#[test]
+fn an_unplaceable_empty_rule_still_marks_every_parent() {
+    let page = "<!DOCTYPE html><html><head><style>.x:is(.a :empty){color:red}</style></head><body>        <div id=w class=x><i id=i1>i</i></div></body></html>";
+    let (set, ids) = check(page, "document.getElementById('w').appendChild(document.createElement('s'));");
+    assert_eq!(set.bits(ids["w"]) & STYLE, STYLE, "{set:?}");
+}
+
+/// POSITIONAL-SCOPE: an insert or remove restyles the parent's other children only where a positional
+/// rule (a structural pseudo-class, a `+` or `~` combinator) can match them. `PAGE`'s positional rules
+/// name `li` (`li:nth-child(odd)`, `.sel + li`, `.sel ~ li`; `.box:empty` reads children, not siblings): a `div` appended
+/// among the divs of `#wrap` leaves the other divs alone.
+/// Runs in: `cargo test -p rustkit-engine --lib --features headless restyle_invalidation_tests`.
+#[test]
+fn an_insert_leaves_siblings_no_positional_rule_can_match() {
+    let (set, ids) = check(
+        PAGE,
+        "var d = document.createElement('div'); d.id = 'added'; document.getElementById('wrap').appendChild(d);",
+    );
+    for id in ["s1", "s2", "theme", "list", "d1", "other"] {
+        assert_eq!(set.bits(ids[id]) & (STYLE | SUBTREE_STYLE), 0, "{id} matches no positional rule: {set:?}");
+    }
+    assert_eq!(set.bits(ids["added"]) & STYLE, STYLE, "the new element itself is styled");
+    assert_eq!(set.bits(ids["wrap"]) & (BOX | LAYOUT), BOX | LAYOUT);
+    // A remove too.
+    let (set, ids) = check(PAGE, "var o = document.getElementById('other'); o.parentNode.removeChild(o);");
+    for id in ["s1", "s2", "theme", "list", "d1"] {
+        assert_eq!(set.bits(ids[id]) & (STYLE | SUBTREE_STYLE), 0, "{id}: {set:?}");
+    }
+}
+
+/// The other side: a sibling a positional rule can match is still restyled, whichever carrier names it.
+#[test]
+fn an_insert_still_restyles_siblings_a_positional_rule_can_match() {
+    // `li:nth-child(odd)`, `.sel + li`: the list's items.
+    let (set, ids) = check(
+        PAGE,
+        "var l = document.getElementById('list'); l.insertBefore(document.createElement('li'), l.firstChild);",
+    );
+    for id in ["l1", "l2", "l3", "l4"] {
+        assert_eq!(set.bits(ids[id]) & STYLE, STYLE, "{id}: {set:?}");
+    }
+    // `.box:empty` reads the box's own children, not its place among siblings: no positional target.
+    let (set, ids) = check(PAGE, "document.getElementById('wrap').appendChild(document.createElement('div'));");
+    assert_eq!(set.bits(ids["e1"]) & (STYLE | SUBTREE_STYLE), 0, "{set:?}");
+    // The right-hand compound of `.p + .q`, and the left-hand carrier of `a:first-child + b`.
+    let page = "<!DOCTYPE html><html><head><style>.p + .q{color:red} a:first-child + b{color:blue}        </style></head><body><div id=w><a id=a1>a</a><b id=b1>b</b><i id=i1>i</i><span class=q id=q1>q</span></div>        </body></html>";
+    let (set, ids) = check(page, "var w = document.getElementById('w'); w.insertBefore(document.createElement('a'), w.firstChild);");
+    for id in ["a1", "b1", "q1"] {
+        assert_eq!(set.bits(ids[id]) & STYLE, STYLE, "{id} is a carrier or a right-hand compound: {set:?}");
+    }
+    assert_eq!(set.bits(ids["i1"]) & (STYLE | SUBTREE_STYLE), 0, "<i> is named by no positional rule: {set:?}");
+}
+
+/// A positional rule the index cannot place (inside `:has()`, a complex `:is()` member) falls back to
+/// every sibling.
+#[test]
+fn an_unplaceable_positional_rule_still_restyles_every_sibling() {
+    let page = "<!DOCTYPE html><html><head><style>.x:is(.a + .b){color:red}</style></head><body>        <div id=w><i id=i1>i</i><u id=u1>u</u></div></body></html>";
+    let (set, ids) = check(page, "var w = document.getElementById('w'); w.insertBefore(document.createElement('s'), w.firstChild);");
+    assert_eq!(set.bits(ids["i1"]) & STYLE, STYLE, "{set:?}");
+    assert_eq!(set.bits(ids["u1"]) & STYLE, STYLE, "{set:?}");
+}
+
 #[test]
 fn text_edits_and_empty() {
     let script = "document.getElementById('p1').firstChild.data = 'Changed text';";
     let (set, ids) = check(&PAGE.replace(".box:empty{height:7px}", ""), script);
     assert_eq!(set.bits(ids["p1"]), LAYOUT, "a text edit restyles nothing");
-    // With an `:empty` rule, the parent is restyled.
+    // With an `:empty` rule, a parent the rule's compound (`.box`) can match is restyled; `#p1` is not one.
     let (set, ids) = check(PAGE, script);
-    assert_eq!(set.bits(ids["p1"]), STYLE | LAYOUT);
+    assert_eq!(set.bits(ids["p1"]), LAYOUT, "EMPTY-MATCH: the `:empty` compound is matched before the parent is marked");
     let (set, ids) = check(PAGE, "document.getElementById('e1').textContent = 'now full';");
     assert_eq!(set.bits(ids["e1"]) & STYLE, STYLE, ":empty flips");
     check(PAGE, "document.getElementById('e1').appendChild(document.createTextNode('x'));");
