@@ -861,6 +861,8 @@ mod aspect_ratio_tests;
 mod relative_offset_tests;
 #[cfg(test)]
 mod checked_sibling_tests;
+#[cfg(all(test, feature = "headless"))]
+mod svg_attr_var_tests;
 #[cfg(test)]
 mod svg_background_clip_tests;
 #[cfg(all(test, feature = "headless"))]
