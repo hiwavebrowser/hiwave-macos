@@ -1,5 +1,8 @@
 //! Custom elements (web_components.js). The page is a real parsed document;
 //! the selector matcher stands in for the engine's (tag-name lists only).
+//!
+//! Runs in: `cargo test -p rustkit-bindings --lib web_components_tests` (every crate's suite, batch
+//! gate stage 1).
 
 use super::*;
 
@@ -307,4 +310,77 @@ fn define_upgrades_elements_inside_shadow_trees() {
         ev(&b, "String(document.getElementById('open').shadowRoot.firstChild instanceof customElements.get('x-in'))"),
         "true"
     );
+}
+
+/// The setup the three scenarios below share: `mk` is a constructor that logs the element's id (`_`
+/// when it has none), `frag` a detached `div` holding markup, `box_` that div inserted in the body.
+const SCENARIO_JS: &str = "function mk() { return class extends HTMLElement { constructor() { super(); log.push(this.id || '_'); } }; }      function box_(html) { var d = document.createElement('div'); d.innerHTML = html; document.body.appendChild(d); return d; }";
+
+/// Pinned Chrome 148.0.7778.216 logs `d1,d1c,s1,n1,n2,s4,h1l,d2` for this page: shadow-including tree
+/// order through two levels of hosts (open, then closed), a host's shadow tree before its light children.
+#[test]
+fn define_upgrades_in_shadow_including_order_through_nested_hosts() {
+    let b = bound("<html><body></body></html>");
+    b.evaluate(SCENARIO_JS).unwrap();
+    b.evaluate(
+        "var box = box_(\"<x-n id=d1><x-n id=d1c></x-n></x-n><div id=h1><x-n id=h1l></x-n></div><x-n id=d2></x-n>\");          var s1 = document.getElementById('h1').attachShadow({ mode: 'open' });          s1.innerHTML = \"<x-n id=s1></x-n><div id=h2></div><x-n id=s4></x-n>\";          var s2 = s1.getElementById('h2').attachShadow({ mode: 'closed' });          s2.innerHTML = \"<x-n id=n1></x-n><p><x-n id=n2></x-n></p>\";          customElements.define('x-n', mk());",
+    )
+    .unwrap();
+    assert_eq!(ev(&b, "log.join()"), "d1,d1c,s1,n1,n2,s4,h1l,d2");
+}
+
+/// Pinned Chrome 148: an element created before the define and not in the document is not upgraded
+/// until it is inserted; one created after is constructed by `createElement`; one inserted already
+/// constructed is not constructed again. Logs `in1,|defined,_,|created,pre,|appended-pre,|appended-post`.
+#[test]
+fn elements_created_before_and_after_define_upgrade_when_they_should() {
+    let b = bound("<html><body></body></html>");
+    b.evaluate(SCENARIO_JS).unwrap();
+    b.evaluate(
+        "var pre = document.createElement('x-c'); pre.id = 'pre';          var box = box_('<x-c id=in1></x-c>');          customElements.define('x-c', mk()); log.push('|defined');          var post = document.createElement('x-c'); post.id = 'post'; log.push('|created');          box.appendChild(pre); log.push('|appended-pre');          box.appendChild(post); log.push('|appended-post');",
+    )
+    .unwrap();
+    assert_eq!(ev(&b, "log.join()"), "in1,|defined,_,|created,pre,|appended-pre,|appended-post");
+}
+
+/// Pinned Chrome 148: an element moved into a shadow root before the define is upgraded in its place
+/// (`a,b`); one removed from the document before it is not, and is upgraded when put back. Logs
+/// `a,b,|defined,gone,|reinserted`.
+#[test]
+fn an_element_moved_between_trees_upgrades_where_it_ends_up() {
+    let b = bound("<html><body></body></html>");
+    b.evaluate(SCENARIO_JS).unwrap();
+    b.evaluate(
+        "var box = box_('<x-m id=a></x-m><div id=h></div><x-m id=b></x-m><x-m id=gone></x-m>');          var sr = document.getElementById('h').attachShadow({ mode: 'open' });          sr.appendChild(document.getElementById('b'));          var gone = document.getElementById('gone'); gone.remove();          customElements.define('x-m', mk()); log.push('|defined');          box.appendChild(gone); log.push('|reinserted');",
+    )
+    .unwrap();
+    assert_eq!(ev(&b, "log.join()"), "a,b,|defined,gone,|reinserted");
+}
+
+/// microsoft.com defines about a hundred names on a page of two thousand elements with shadow roots
+/// in it, and each define walked the whole document from script (one host call for the element's
+/// children, one for its shadow root, and more, per element: 21% of the page's work units). A define
+/// is a constant number of host calls whatever the document holds. The bound has room for the
+/// native lookup and the upgrades themselves; the walk was three calls per element.
+#[test]
+fn a_define_costs_a_constant_number_of_host_calls_whatever_the_document_holds() {
+    fn calls_for_one_define(elements: usize) -> u64 {
+        rustkit_js::set_host_call_timing(true);
+        let mut html = String::from("<html><body><div id=host></div>");
+        for i in 0..elements {
+            html.push_str(&format!("<div class=c><span>{i}</span></div>"));
+        }
+        html.push_str("</body></html>");
+        let b = bound(&html);
+        b.evaluate("document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<x-q id=q1></x-q>';").unwrap();
+        b.evaluate("var Q = class extends HTMLElement {};").unwrap();
+        let before = rustkit_js::host_call_totals();
+        b.evaluate("customElements.define('x-q', Q);").unwrap();
+        let calls = rustkit_js::host_call_totals().since(&before).calls;
+        assert_eq!(ev(&b, "String(document.getElementById('host').shadowRoot.firstChild instanceof Q)"), "true");
+        rustkit_js::set_host_call_timing(false);
+        calls
+    }
+    let (small, large) = (calls_for_one_define(20), calls_for_one_define(400));
+    assert!(large <= 60, "a define in a 400-element document made {large} host calls ({small} in a 20-element one)");
 }
