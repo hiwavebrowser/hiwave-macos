@@ -3545,6 +3545,7 @@ impl Renderer {
                 padding,
                 kind,
                 selection,
+                ..
             } => {
                 self.draw_text_input(
                     *rect,

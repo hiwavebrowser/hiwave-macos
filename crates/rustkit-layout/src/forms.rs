@@ -121,6 +121,16 @@ pub fn calculate_caret_position(
     }
 }
 
+/// The text-spacing properties a text control's value is drawn with
+/// (TEXTINPUT-SPACING): `letter-spacing` and `word-spacing` in px, and
+/// `text-transform`, which changes the characters drawn, never the value.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct TextInputSpacing {
+    pub letter_spacing: f32,
+    pub word_spacing: f32,
+    pub text_transform: rustkit_css::TextTransform,
+}
+
 /// The rectangles that paint the selected characters `[start, end)` (in
 /// characters, not bytes) of a text control's value: one per line the
 /// selection touches, lines split at `\n` (a textarea). `origin_x` is where
