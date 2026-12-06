@@ -758,6 +758,8 @@ impl InputClass {
             InputKind::Key(_) | InputKind::KeyEquivalent { .. } | InputKind::Ime(_) => InputClass::Key,
             InputKind::Wheel(_) => InputClass::Wheel,
             InputKind::Edit(_) => InputClass::Edit,
+            // An assistive client's press is a click's release (CH3.A8).
+            InputKind::Accessibility(_) => InputClass::Up,
         }
     }
 

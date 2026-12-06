@@ -71,7 +71,7 @@ class Split(unittest.TestCase):
         self.assertEqual([n for n, _, _ in before], ["merge", "members"])
         self.assertEqual([n for n, _, _ in after], ["engine", "counts", "realwindow"])
         self.assertEqual(list(side), ["crates", "captures", "test262"])
-        self.assertEqual([n for n, _, _ in side["captures"]], ["campaign", "board", "ab", "wpt"])
+        self.assertEqual([n for n, _, _ in side["captures"]], ["campaign", "board", "ab", "anim", "wpt"])
         self.assertEqual([n for n, _, _ in side["test262"]], ["test262"])
         crates = [n for n, _, _ in side["crates"]]
         self.assertEqual(crates[-2:], ["scripts", "builds"])

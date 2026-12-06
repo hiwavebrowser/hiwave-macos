@@ -82,6 +82,10 @@ mod inline_style_cost_tests;
 #[cfg(test)]
 mod dom_accessor_cost_tests;
 #[cfg(test)]
+mod proto_name_registry_tests;
+#[cfg(test)]
+mod proto_name_lookup_tests;
+#[cfg(test)]
 mod proto_name_tables_tests;
 #[cfg(test)]
 mod structured_clone_key_tests;
@@ -197,6 +201,8 @@ mod internal_names_tests;
 mod engine_event_origin_tests;
 #[cfg(test)]
 mod window_error_event_tests;
+#[cfg(test)]
+mod window_frame_element_tests;
 #[cfg(test)]
 mod host_object_tests;
 #[cfg(test)]
@@ -491,6 +497,24 @@ pub struct IpcMessage {
 /// IPC callback type for handling messages from JavaScript.
 pub type IpcCallback = Box<dyn Fn(IpcMessage) + Send + Sync>;
 
+/// YAHOO-Y1: a view's flags for the styles of elements with no box under
+/// a `display: none` ancestor or in `<head>`, shared by the engine and the
+/// bindings. A build styles those subtrees only when the page reads them.
+#[derive(Debug, Default)]
+pub struct HiddenStyles {
+    /// Set by a computed read of such an element that no build styled:
+    /// the next build styles the hidden subtrees (and clears it).
+    pub wanted: std::cell::Cell<bool>,
+    /// Whether the last build styled them. A read that still finds no
+    /// style after such a build answers from the fallback and forces
+    /// nothing: no build would style it.
+    pub walked: std::cell::Cell<bool>,
+    /// Whether the view holds any hidden subtree's style note, from this
+    /// build or an earlier walk a restyle kept. A write inside a hidden
+    /// subtree is then not unseen: a read could find the old note.
+    pub held: std::cell::Cell<bool>,
+}
+
 /// Event targets for `window` and `document`, timers on a virtual clock, and
 /// the sink for exceptions nothing catches.
 ///
@@ -556,7 +580,7 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "finishComposing", "fire", "fireAnimation", "fireDrag", "fireError", "fireInput", "fireKey", "fireMouse", "fireOn",
     "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "followLink", "fragmentNavigation", "framePending", "frameRounds", "hasCtor", "historyReset",
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
-    "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "locationHashSync",
+    "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
     "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaEvent", "net", "newTextEvent", "nextTimer",
     "now", "observersTick", "pendingFrameRound", "perfNow", "pickOption", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
@@ -593,7 +617,7 @@ const PAGE_LIFECYCLE_JS: &str = r#"
     }
 
     function makeEventTarget(target) {
-        var listeners = {};
+        var listeners = Object.create(null);
         target.addEventListener = function (type, cb) {
             if (typeof cb !== 'function' && !(cb && typeof cb.handleEvent === 'function')) return;
             var list = listeners[type] || (listeners[type] = []);
@@ -1520,6 +1544,10 @@ pub(crate) struct DirtyMark {
     /// adopted or disabled, a write or mutation the log does not record, Web Animations' layer, the
     /// embedder's `mark_dirty`). The engine then trusts no dirty set built from the log alone.
     unlogged: Cell<bool>,
+    /// REBUILD-AUDIT-READS: a style-only build (`DomHost::force_style`) styled the DOM as it is
+    /// now, since the last published layout: a read that needs style alone answers from it. Any
+    /// write the computed style can see, and every published layout, clear it.
+    style_fresh: Cell<bool>,
 }
 
 /// Whether a dirty mark's write pushed a `MutationLog` record (LPF1 R1): every caller of
@@ -1565,6 +1593,7 @@ impl DirtyMark {
     }
 
     fn bump(&self, bucket: DomDirty, kind: &'static str) {
+        self.style_fresh.set(false);
         self.bucket.set(self.bucket.get().max(bucket));
         if !self.since_layout.replace(true) {
             self.cause.set(Some(kind));
@@ -1597,6 +1626,7 @@ impl DirtyMark {
     pub(crate) fn mark_animation_paint(&self, bucket: DomDirty, reads: u8) {
         if bucket != DomDirty::Clean {
             self.unlogged.set(true);
+            self.style_fresh.set(false);
             self.bucket.set(self.bucket.get().max(bucket));
             self.layer_since_layout.set(self.layer_since_layout.get() | reads);
         }
@@ -1615,6 +1645,7 @@ impl DirtyMark {
             if logged == Logged::No {
                 self.unlogged.set(true);
             }
+            self.style_fresh.set(false);
             self.bucket.set(self.bucket.get().max(bucket));
             self.layer_since_layout.set(self.layer_since_layout.get() | reads);
             if self.cause.get().is_none() {
@@ -1654,6 +1685,7 @@ impl DirtyMark {
                 self.unlogged.set(true);
             }
             self.beyond_animation_layer.set(true);
+            self.style_fresh.set(false);
             self.bucket.set(self.bucket.get().max(bucket));
         }
     }
@@ -1684,8 +1716,25 @@ impl DirtyMark {
         self.since_layout.get()
     }
 
+    /// REBUILD-AUDIT-READS: a style-only build styled the DOM as it is now (see `style_fresh`).
+    pub(crate) fn styled(&self) {
+        self.style_fresh.set(true);
+    }
+
+    /// Whether the last style-only build has every write so far (see `style_fresh`).
+    pub(crate) fn style_fresh(&self) -> bool {
+        self.style_fresh.get()
+    }
+
+    /// Whether a read of computed style alone must style the DOM first: a write the computed
+    /// style can see since the last published layout, and no style-only build since.
+    pub(crate) fn needs_style(&self) -> bool {
+        !self.style_fresh.get() && self.needs_layout_for("computed_style")
+    }
+
     /// A layout of the DOM as it is now was published.
     pub(crate) fn laid_out(&self) {
+        self.style_fresh.set(false);
         self.since_layout.set(false);
         self.other_since_layout.set(false);
         self.layer_since_layout.set(0);
@@ -1711,6 +1760,11 @@ pub struct ForcedLayoutReport {
     /// time. Not in `count`.
     pub framed: u64,
     pub framed_ms: f64,
+    /// REBUILD-AUDIT-READS: reads of computed style alone (`display`, `visibility`, an
+    /// unrendered element's `innerText`, ...) answered from a style-only build: the cascade
+    /// without a layout pass. Not in `count`.
+    pub styled: u64,
+    pub styled_ms: f64,
 }
 
 impl ForcedLayoutReport {
@@ -2645,6 +2699,9 @@ impl DomBindings {
         if bucket != DomDirty::Clean {
             self.dirty.beyond_animation_layer.set(true);
             self.dirty.note_unlogged();
+            // Whatever the embedder changed, a style-only build from before it is not current
+            // (REBUILD-AUDIT-READS; #1699 R1 nit). Its own publish clears it as well.
+            self.dirty.style_fresh.set(false);
         }
         self.dirty.bucket.set(self.dirty.get().max(bucket));
     }
@@ -3483,6 +3540,14 @@ impl DomBindings {
         self.dom_host.borrow_mut().style_attr_rules = probe;
     }
 
+    /// REBUILD-AUDIT-READS: whether the page's sheets have an `@container` rule, asked before a
+    /// read of computed style alone styles the page without a layout: with one, the read lays
+    /// the page out instead (container queries answer with laid-out sizes). Without a probe
+    /// the answer is yes.
+    pub fn set_container_rules_probe(&self, probe: Option<std::rc::Rc<dyn Fn() -> bool>>) {
+        self.dom_host.borrow_mut().container_rules = probe;
+    }
+
     /// How many times a source from `set_geometry_source` was built.
     pub fn geometry_builds(&self) -> u64 {
         self.dom_host.borrow().geometry_builds
@@ -3552,7 +3617,17 @@ impl DomBindings {
     /// with the geometry (LAT8). Call after `set_geometry_source`, which
     /// drops the previous layout's.
     pub fn set_computed_lines(&self, lines: Option<ComputedLines>) {
-        self.dom_host.borrow_mut().computed_lines = lines;
+        let mut host = self.dom_host.borrow_mut();
+        host.computed_lines = lines;
+        host.hidden_retried = false;
+    }
+
+    /// YAHOO-Y1: the engine's flags for styling the subtrees under
+    /// `display: none` elements and `<head>` (`HiddenStyles`). A computed
+    /// read of such an element that no build styled sets `wanted` and
+    /// forces that build (`DomHost::style_hidden_if_unstyled`).
+    pub fn set_hidden_styles(&self, flags: Option<std::rc::Rc<HiddenStyles>>) {
+        self.dom_host.borrow_mut().hidden_styles = flags;
     }
 
     /// Set the document.
@@ -5579,6 +5654,26 @@ mod tests {
 
     // LAT7c: a Web Animations write of paint properties only marks the
     // layer for the reads that see it, not the published layout.
+    // REBUILD-AUDIT-READS (#1699 R1 nit): a style-only build is current until a write, a
+    // published layout, or the embedder's own mark.
+    #[test]
+    fn a_style_only_build_is_not_fresh_after_any_mark() {
+        let bindings = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+        let d = &bindings.dirty;
+        d.styled();
+        assert!(d.style_fresh());
+        bindings.mark_dirty(DomDirty::Clean);
+        assert!(d.style_fresh(), "a Clean mark marks nothing");
+        bindings.mark_dirty(DomDirty::Layout);
+        assert!(!d.style_fresh(), "the embedder's mark");
+        d.styled();
+        d.mark(DomDirty::Style, "class", Logged::Yes);
+        assert!(!d.style_fresh(), "a script write");
+        d.styled();
+        d.laid_out();
+        assert!(!d.style_fresh(), "a published layout");
+    }
+
     #[test]
     fn lat7c_a_paint_layer_write_leaves_offset_reads_clean() {
         let d = DirtyMark::default();

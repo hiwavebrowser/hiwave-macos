@@ -18,7 +18,7 @@ import config  # noqa: E402
 SHA, TREE, OTHER = "c" * 40, "d" * 40, "e" * 40
 
 
-def batch(extra='linux_seat = "legion5-6bc8ef.talos"\nlinux_announce = true'):
+def batch(extra='linux_seat = "lane-0a1b2c.talos"\nlinux_announce = true'):
     return config.parse("""
 number = 156
 base = "%s"
@@ -78,7 +78,7 @@ class Announce(unittest.TestCase):
 
     def test_off_unless_configured(self):
         announce.RUN = fake = FakeRun()
-        self.assertFalse(announce.announce(Ctx(batch('linux_seat = "legion5-6bc8ef.talos"')), SHA, TREE))
+        self.assertFalse(announce.announce(Ctx(batch('linux_seat = "lane-0a1b2c.talos"')), SHA, TREE))
         self.assertFalse(announce.announce(Ctx(batch("linux_announce = true")), SHA, TREE))
         self.assertEqual(fake.calls, [])
 

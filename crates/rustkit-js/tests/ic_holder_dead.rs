@@ -6,7 +6,7 @@
 //!
 //! LIMIT, stated plainly: this pins the behaviour (a dead holder's entry never yields a wrong
 //! value), but it does not prove the weak check is what keeps it so. With the epoch/weak check
-//! disabled (the address compare trusted across collections) the test still passed on legion5: the
+//! disabled (the address compare trusted across collections) the test still passed on a Linux lane machine: the
 //! allocator did not hand the freed address to P's next shape in 20 attempts, and that cannot be
 //! forced from a test. The check's soundness rests on the invariant written at `Holder::valid` and
 //! `mono_holder_alive` (any collection bumps the epoch before it frees anything).
@@ -24,7 +24,7 @@ fn eval(context: &mut Context, src: &str) -> JsValue {
 fn a_prototype_entry_whose_holder_died_misses_and_reads_afresh() {
     // Several attempts at the dangerous case: P's NEW shape landing on the dead holder's address
     // (the allocator reuses a just-freed block of the same size first). Every attempt must read the
-    // right value. (An address compare trusted across collections did NOT fail it on legion5: see
+    // right value. (An address compare trusted across collections did NOT fail it on a Linux lane machine: see
     // the LIMIT note above.)
     let mut wrong = Vec::new();
     for attempt in 0..20 {

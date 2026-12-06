@@ -6,7 +6,7 @@
 //! recorded as a later sibling's earlier one (tag, a copy of its attributes, its classes, its
 //! state) for selectors that read earlier siblings. Only children that come after it and are built
 //! read that record. MotionMark Multiply keeps ~11,176 tiles under one parent and writes the first
-//! one's style a frame: every frame recorded ~11k siblings nothing read (legion5 ~8 ms, Mac ~4 ms
+//! one's style a frame: every frame recorded ~11k siblings nothing read (Linux lane ~8 ms, Mac ~4 ms
 //! of build at complexity 1). The restyle build now stops after the last child it builds or walks.
 
 use super::*;

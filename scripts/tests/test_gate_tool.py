@@ -58,7 +58,7 @@ class Config(unittest.TestCase):
         self.assertEqual(light.tier, "light")
         names = [n for n, _, _ in stages.stages(light)]
         self.assertIn("campaign", names)
-        for full in ("board", "ab", "wpt", "test262", "realwindow"):
+        for full in ("board", "ab", "anim", "wpt", "test262", "realwindow"):
             self.assertNotIn(full, names)
         self.assertEqual(cfg(member_tier="full").tier, "full")
         self.assertIn("realwindow", [n for n, _, _ in stages.stages(cfg(member_tier="full"))])
@@ -543,6 +543,46 @@ class T262Progressions(unittest.TestCase):
             f.write_text("# comment\ntest/a.js\ntest/b.js [strict]  # note\n\n")
             self.assertEqual(ns["progressions"](str(f)), {("test/a.js", "*"), ("test/b.js", "strict")})
         self.assertEqual(ns["progressions"](""), set())
+
+class T262DeclaredFailure(unittest.TestCase):
+    """A failure the head's expectations.txt lists (a deliberate V8 match, #1681) is not a new failure."""
+    def _cmp(self, listed):
+        import types
+        src = (GATE / "t262.py").read_text()
+        with tempfile.TemporaryDirectory() as d:
+            repo = Path(d)
+            (repo / "trench/test262").mkdir(parents=True)
+            (repo / "trench/test262/expectations.txt").write_text("".join("FAIL\t%s\t%s\n" % k for k in listed))
+            base, head = repo / "b.json", repo / "h.json"
+            base.write_text(json.dumps({"x.js\tstrict": ["PASS", ""], "y.js\tstrict": ["PASS", ""]}))
+            head.write_text(json.dumps({"x.js\tstrict": ["FAIL", "e"], "y.js\tstrict": ["PASS", ""]}))
+            def run_chunk(binp, files, *_):
+                return {("x.js", "strict"): ("FAIL" if binp.name == "head" else "PASS", "")}
+            def read_list(path):
+                out = {}
+                for line in path.read_text().splitlines():
+                    st, test, mode = line.split("\t")
+                    out[(test, mode)] = st
+                return out
+            t = types.SimpleNamespace(run_chunk=run_chunk, read_list=read_list, DEFAULT_MEM_MB=1)
+            ns = {"pathlib": __import__("pathlib"), "json": json, "os": os, "t": t, "REPO": repo}
+            exec(src[src.index("def load"):src.index('if __name__')], ns)
+            import io, contextlib
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = ns["cmp"](str(base), str(head), "base", "head")
+            return rc, buf.getvalue()
+
+    def test_an_unlisted_new_failure_is_red(self):
+        rc, out = self._cmp([])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("NEW FAILURE x.js [strict]", out)
+
+    def test_a_failure_listed_in_the_head_expectations_is_declared(self):
+        rc, out = self._cmp([("x.js", "strict")])
+        self.assertEqual(rc, 0, out)
+        self.assertIn("DECLARED (listed in head expectations) x.js [strict]", out)
+        self.assertIn("T262 OK: new failures standing 0", out)
 
 class MachineSettings(unittest.TestCase):
     def test_machine_toml_sets_cargo_jobs_and_a_path_suffix(self):

@@ -567,6 +567,11 @@ async function main() {
     if (url && networkByUrl.has(url)) networkByUrl.get(url).failed = true;
   });
   await page.goto(url, { waitUntil: "load", timeout: 30000 });
+  // goto resolves on Playwright's own session; scriptParsed arrives on this one, and the two are
+  // not ordered. One round trip here delivers every event this session emitted before load (CDP
+  // sends a session's events ahead of a later reply). The command parses no script itself. Without
+  // it the page's last inline script was sometimes missing (script-guards, 2026-12-05).
+  await cdp.send("Debugger.setSkipAllPauses", { skip: false });
   // CSS/DOM/Runtime calls below parse helper scripts in the page. Those are
   // not the document's scripts; snapshot before them so they do not take
   // the next inline#N.

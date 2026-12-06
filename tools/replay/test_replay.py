@@ -41,6 +41,19 @@ class NormalizeTests(unittest.TestCase):
         self.assertEqual(normalize_url("http://example.test:8080/a"), "http://example.test:8080/a")
         self.assertEqual(normalize_url("https://example.test/a/"), "https://example.test/a/")
 
+    def test_drops_the_next_js_rsc_cache_buster(self):
+        # Next.js adds `_rsc=<hash>` to an RSC fetch. The hash changes between runs and
+        # browsers, so without this a replayed RSC payload (yahoo's 312 KB article) never
+        # matches its recorded entry and is answered 404 (YAHOO-REACT-RENDER).
+        self.assertEqual(
+            normalize_url("https://example.test/news/a.html?_rsc=1x2y3&p=1"),
+            normalize_url("https://example.test/news/a.html?p=1&_rsc=zz9"),
+        )
+        # The marker stays, valueless, so an RSC fetch never shares a key with the document.
+        self.assertEqual(normalize_url("https://example.test/a?_rsc=abc"), "https://example.test/a?_rsc=")
+        self.assertNotEqual(normalize_url("https://example.test/a?_rsc=abc"), normalize_url("https://example.test/a"))
+        self.assertEqual(normalize_url("https://example.test/a?rsc=1&x_rsc=2"), "https://example.test/a?rsc=1&x_rsc=2")
+
 
 class ServerTests(unittest.TestCase):
     def setUp(self):
@@ -364,6 +377,88 @@ def _har_entry(url, body, time_ms=0):
 
 def _sml(chunk_id):
     return f'SML.dm("{chunk_id}",[],()=>{{}});'
+
+
+class RscTests(unittest.TestCase):
+    """Next.js RSC fetches share a key once `_rsc` is valueless; the live request's headers pick."""
+
+    DOC = "https://example.test/news/a.html"
+    HTML = "<!doctype html><title>doc</title>"
+    PREFETCH = "P" * 40
+    FULL = "F" * 4000
+
+    SEGMENT = {"RSC": "1", "Next-Router-Segment-Prefetch": "/_tree"}
+
+    def setUp(self):
+        self.server = None
+        # As recorded: the document, then the prefetch, then the full payload.
+        self.start([
+            _har_entry(self.DOC, self.HTML),
+            _har_entry(self.DOC + "?_rsc=p1", self.PREFETCH),
+            _har_entry(self.DOC + "?_rsc=f2", self.FULL),
+        ])
+
+    def start(self, entries):
+        self.tearDown()
+        har = Path(tempfile.mkdtemp()) / "rsc.har"
+        har.write_text(json.dumps({"log": {"entries": entries}}), encoding="utf-8")
+        self.miss = har.parent / "miss.log"
+        self.server = serve(har, time_scale=0, tls=False, miss_log=self.miss)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.port = self.server.server_address[1]
+
+    def tearDown(self):
+        if self.server is not None:
+            self.server.shutdown()
+            self.server.server_close()
+            self.server = None
+
+    def get(self, original, headers=None):
+        from urllib.parse import urlparse
+        parsed = urlparse(original)
+        path = parsed.path + (f"?{parsed.query}" if parsed.query else "")
+        sent = {"X-Original-Url": original, "Host": parsed.netloc}
+        sent.update(headers or {})
+        return request(self.port, f"http://127.0.0.1:{self.port}{path}", sent)[2].decode()
+
+    def test_a_reload_after_an_rsc_fetch_still_gets_the_document(self):
+        self.assertEqual(self.get(self.DOC), self.HTML)
+        self.assertNotEqual(self.get(self.DOC + "?_rsc=zz", {"RSC": "1"}), self.HTML)
+        self.assertEqual(self.get(self.DOC), self.HTML)
+
+    def test_a_navigation_fetch_issued_first_gets_the_full_payload(self):
+        self.assertEqual(self.get(self.DOC + "?_rsc=n1", {"RSC": "1"}), self.FULL)
+        self.assertEqual(self.get(self.DOC + "?_rsc=p9", {"RSC": "1", "Next-Router-Prefetch": "1"}), self.PREFETCH)
+
+    def test_a_prefetch_then_a_navigation_get_their_own_payloads(self):
+        self.assertEqual(self.get(self.DOC + "?_rsc=p9", {"RSC": "1", "Next-Router-Prefetch": "1"}), self.PREFETCH)
+        self.assertEqual(self.get(self.DOC + "?_rsc=n1", {"RSC": "1"}), self.FULL)
+
+    def test_a_size_pick_is_not_written_to_the_miss_log(self):
+        # scripts/realsite_har.py counts every miss-log line as a miss; a pick is not one.
+        self.assertEqual(self.get(self.DOC + "?_rsc=n1", {"RSC": "1"}), self.FULL)
+        self.assertEqual(self.miss.read_text(encoding="utf-8") if self.miss.exists() else "", "")
+
+    def test_segment_prefetches_in_recorded_order_get_their_own_entries(self):
+        # Segment prefetches of one URL differ only in a header the recording may not keep, so
+        # recorded order decides, not size.
+        self.start([_har_entry(self.DOC + "?_rsc=s1", "S" * 10), _har_entry(self.DOC + "?_rsc=s2", "T" * 90)])
+        self.assertEqual(self.get(self.DOC + "?_rsc=x", self.SEGMENT), "S" * 10)
+        self.assertEqual(self.get(self.DOC + "?_rsc=y", self.SEGMENT), "T" * 90)
+
+    def test_equal_sizes_fall_back_to_recorded_order(self):
+        self.start([_har_entry(self.DOC + "?_rsc=a", "A" * 50), _har_entry(self.DOC + "?_rsc=b", "B" * 50)])
+        self.assertEqual(self.get(self.DOC + "?_rsc=x", {"RSC": "1"}), "A" * 50)
+        self.assertEqual(self.get(self.DOC + "?_rsc=y", {"RSC": "1"}), "B" * 50)
+
+    def test_three_segment_entries_are_all_served(self):
+        bodies = ["1" * 30, "2" * 10, "3" * 20]
+        self.start([_har_entry(self.DOC + f"?_rsc={i}", body) for i, body in enumerate(bodies)])
+        self.assertEqual([self.get(self.DOC + f"?_rsc=q{i}", self.SEGMENT) for i in range(3)], bodies)
+
+    def test_without_next_headers_the_recorded_order_decides(self):
+        self.assertEqual(self.get(self.DOC + "?_rsc=a"), self.PREFETCH)
+        self.assertEqual(self.get(self.DOC + "?_rsc=b"), self.FULL)
 
 
 class ConcatTests(unittest.TestCase):

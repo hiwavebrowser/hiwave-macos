@@ -22,6 +22,7 @@
         'cookie2': 1, 'date': 1, 'dnt': 1, 'expect': 1, 'host': 1, 'keep-alive': 1, 'origin': 1,
         'referer': 1, 'te': 1, 'trailer': 1, 'transfer-encoding': 1, 'upgrade': 1, 'via': 1
     };
+    Object.setPrototypeOf(FORBIDDEN_REQUEST, null);
     var H = typeof Symbol === 'function' ? Symbol('headers') : '__headers';
     var B = typeof Symbol === 'function' ? Symbol('body') : '__body';
     var R = typeof Symbol === 'function' ? Symbol('request') : '__request';
@@ -75,6 +76,7 @@
     // `no-cors` request may carry, however the headers object is mutated
     // after the request is built.
     var SAFELISTED = { 'accept': 1, 'accept-language': 1, 'content-language': 1, 'content-type': 1 };
+    Object.setPrototypeOf(SAFELISTED, null);
     function safelisted(name, value) {
         if (!SAFELISTED[name]) return false;
         if (value.length > 128) return false;
@@ -127,7 +129,7 @@
     });
     // Sorted by name, equal names combined; each Set-Cookie on its own.
     function entriesOf(h) {
-        var names = [], combined = {}, out = [];
+        var names = [], combined = Object.create(null), out = [];
         h[H].list.forEach(function (e) {
             if (e[0] === 'set-cookie') { out.push([e[0], e[1]]); return; }
             if (!(e[0] in combined)) { names.push(e[0]); combined[e[0]] = []; }
@@ -259,8 +261,11 @@
 
     // ---- Request (Fetch §5.3)
     var MODES = { 'cors': 1, 'no-cors': 1, 'same-origin': 1, 'navigate': 1 };
+    Object.setPrototypeOf(MODES, null);
     var CREDENTIALS = { 'omit': 1, 'same-origin': 1, 'include': 1 };
+    Object.setPrototypeOf(CREDENTIALS, null);
     var REDIRECTS = { 'follow': 1, 'error': 1, 'manual': 1 };
+    Object.setPrototypeOf(REDIRECTS, null);
     function normalizeMethod(m) {
         m = String(m);
         if (!TOKEN.test(m)) throw typeError("Failed to construct 'Request': '" + m + "' is not a valid HTTP method.");
@@ -428,7 +433,7 @@
         var headers = new Headers(init && init.headers);
         if (!headers.has('content-type')) headers.set('content-type', 'application/json');
         var copy = {};
-        if (init) Object.keys(init).forEach(function (k) { copy[k] = init[k]; });
+        if (init) Object.keys(init).forEach(function (k) { Object.defineProperty(copy, k, { value: init[k], writable: true, enumerable: true, configurable: true }); });
         copy.headers = headers;
         return new Response(text, copy);
     };

@@ -7,7 +7,7 @@
 //! the module rooted itself through its own namespace (module -> namespace -> binding -> module),
 //! and the module's realm, its global and its document with it, for the life of the thread. On
 //! Speedometer 3.1 that kept the frame of every workload that loads code with `import()` from a
-//! classic script (8 of 20, every iteration; legion5, 2026-12-01, a root walk named
+//! classic script (8 of 20, every iteration; a Linux lane machine, 2026-12-01, a root walk named
 //! `ModuleRepr` with one outside handle as the realm's only root).
 //!
 //! The probe is #1558's (`realm_release.rs`): a native registered in the realm owns an `Rc` token,

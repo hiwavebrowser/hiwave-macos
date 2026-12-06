@@ -731,7 +731,7 @@ def test_a_raised_budget_run_says_so_and_records_it(monkeypatch, tmp_path, capsy
 def test_the_suites_that_run_in_frames_are_given_the_frames_flag_and_the_others_are_not():
     # MotionMark's and Speedometer's runners load each test in an iframe and wait for its load event;
     # the engine makes no request for a frame unless HIWAVE_NESTED_CONTEXTS=1, so without it neither
-    # suite starts. Speedometer (HEADLESS-SPEEDO-LINUX, 2026-11-30): on legion5, without the flag, a
+    # suite starts. Speedometer (HEADLESS-SPEEDO-LINUX, 2026-11-30): on a Linux lane machine, without the flag, a
     # headless run reported client-ready and then idled to its timeout every time; with it, TodoMVC-ES5
     # scored. The batch gate passed the flag itself, which is why the Mac never saw it.
     for framed in ("motionmark", "speedometer"):

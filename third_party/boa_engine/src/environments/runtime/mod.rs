@@ -10,6 +10,7 @@ mod declarative;
 mod private;
 
 use self::declarative::ModuleEnvironment;
+pub use self::declarative::eval_lists_made;
 pub(crate) use self::{
     declarative::{
         DeclarativeEnvironment, DeclarativeEnvironmentKind, FunctionEnvironment, FunctionSlots,

@@ -2,7 +2,7 @@
 //! seen one shape answers a hit on an own data property with one address compare, as a read site
 //! does (`ic_mono_hit.rs`), instead of walking its entry list (a weak upgrade per entry) on every
 //! write: an own-property write hit was 5.4x V8 Ignition on develop a6500714 (jsbench micro
-//! prop_write_hit, legion5). The count is the vm-stats list-lookup counter, switched on for this
+//! prop_write_hit, a Linux lane machine). The count is the vm-stats list-lookup counter, switched on for this
 //! process: one test in this file (the counter is per process). Runs in `cargo test -p rustkit-js`.
 
 use rustkit_js::{JsRuntime, JsValue};

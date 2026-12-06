@@ -305,6 +305,8 @@ use rustkit_layout::{
 };
 use std::borrow::Cow;
 use std::cell::Cell;
+mod accessibility;
+pub use accessibility::AccessibilityKey;
 pub mod inspector;
 mod inspector_glue;
 mod svg_computed;
@@ -393,7 +395,7 @@ pub const LIVE_SCRIPT_STOP_MS: u64 = 30_000;
 /// real time and `performance.now()` jumped with it.
 pub const LIVE_TIMER_HORIZON_MS: u64 = 0;
 pub use content_thread::{
-    content_stack_bytes, content_thread_enabled, ContentThread, ContentThreadError,
+    content_stack_bytes, content_thread_enabled, ContentThread, ContentThreadError, PageAccessibility,
 };
 mod wgate;
 pub use wgate::{InputClass, InputMark, VisitTag};
@@ -545,6 +547,8 @@ mod computed_display_tests;
 #[cfg(test)]
 mod empty_block_box_tests;
 #[cfg(test)]
+mod clamp_height_tests;
+#[cfg(test)]
 mod inline_size_ignored_tests;
 #[cfg(test)]
 mod aspect_ratio_width_tests;
@@ -579,6 +583,8 @@ mod logical_size_tests;
 #[cfg(all(test, feature = "headless"))]
 mod window_event_path_tests;
 #[cfg(all(test, feature = "headless"))]
+mod window_frame_element_tests;
+#[cfg(all(test, feature = "headless"))]
 mod flex_remeasure_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
 mod emoji_presentation_fallback_tests;
@@ -607,6 +613,8 @@ mod spd3_range_rects_tests;
 // Menlo: the expected rects are Chrome's on macOS.
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
 mod wrapped_inline_align_tests;
+#[cfg(all(test, feature = "headless"))]
+mod ro_hidden_target_tests;
 // Menlo: the expected boxes are Chrome's on macOS.
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
 mod root_rem_tests;
@@ -790,6 +798,8 @@ fn serialize_font_family_list(stored: &str) -> String {
 #[cfg(test)]
 mod ancestor_attribute_query_tests;
 #[cfg(test)]
+mod annex_b_tests;
+#[cfg(test)]
 mod font_family_serialization_tests;
 #[cfg(test)]
 mod match_media_tests;
@@ -856,6 +866,8 @@ mod positioned_paint_order_tests;
 #[cfg(test)]
 mod abspos_percent_height_image_tests;
 #[cfg(test)]
+mod accessibility_tests;
+#[cfg(test)]
 mod flex_abspos_static_position_tests;
 #[cfg(test)]
 mod offset_parent_tests;
@@ -867,6 +879,8 @@ mod aspect_ratio_tests;
 mod relative_offset_tests;
 #[cfg(test)]
 mod checked_sibling_tests;
+#[cfg(all(test, feature = "headless"))]
+mod svg_attr_var_tests;
 #[cfg(test)]
 mod svg_background_clip_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -875,6 +889,8 @@ mod script_scroll_tests;
 mod resize_coalesce_tests;
 #[cfg(all(test, feature = "headless"))]
 mod flex_percent_basis_tests;
+#[cfg(all(test, feature = "headless"))]
+mod flex_pplx_centering_tests;
 #[cfg(all(test, feature = "headless"))]
 mod flex_aspect_ratio_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -953,6 +969,8 @@ mod script_restyle_tests;
 mod lat19_animation_rect_read_tests;
 #[cfg(all(test, feature = "headless"))]
 mod lat22_forced_read_build_tests;
+#[cfg(all(test, feature = "headless"))]
+mod lazy_computed_style_tests;
 #[cfg(all(test, feature = "headless"))]
 mod hidden_tiles_build_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1194,6 +1212,8 @@ mod ws_beside_block_replaced_tests;
 #[cfg(all(test, feature = "headless"))]
 mod shadow_tree_tests;
 #[cfg(all(test, feature = "headless"))]
+mod skip_identical_render_tests;
+#[cfg(all(test, feature = "headless"))]
 mod box_sizing_inherit_tests;
 #[cfg(all(test, feature = "headless"))]
 mod display_inherit_tests;
@@ -1217,6 +1237,8 @@ mod work_counters_tests;
 mod scroll_into_view_tests;
 #[cfg(all(test, feature = "headless"))]
 mod inserted_link_tests;
+#[cfg(all(test, feature = "headless"))]
+mod link_sheet_cssom_tests;
 #[cfg(all(test, feature = "headless"))]
 mod link_sheet_order_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1714,6 +1736,48 @@ struct PresentedFrame {
 /// costs a second of staleness and not a stuck window.
 const PRESENTED_FRAME_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(1);
 
+/// SKIP-IDENTICAL-RENDER: whether `next`, a new commit, is the frame already on screen. `shown` is what
+/// was presented and `previous` the commit it was drawn from. True only when everything the frame is
+/// drawn from is known and equal: the document, scroll, viewport, background, popup state and the
+/// display list's commands, with no image the presented frame missed that has `arrived` since, and no
+/// video or GPU canvas named in the list (their content changes under a key the list names unchanged).
+/// Fonts: a web face that loads changes the shaped runs, so the list. Anything else (a resize, an input
+/// this does not know) is the presented frame's own bookkeeping: [`Engine::frame_is_current`] and the
+/// one-second refresh draw it.
+fn same_frame(
+    previous: &presenter::FrameCommit,
+    shown: &PresentedFrame,
+    next: &presenter::FrameCommit,
+    arrived: impl Fn(&Url) -> bool,
+) -> bool {
+    let (Some(old), Some(new)) = (previous.list.as_deref(), next.list.as_deref()) else {
+        return false;
+    };
+    shown.generation == previous.generation
+        && shown.scroll_offset == previous.scroll_offset
+        && previous.nav_generation == next.nav_generation
+        && previous.scroll_offset == next.scroll_offset
+        && previous.max_scroll_offset == next.max_scroll_offset
+        && previous.laid_out_for == next.laid_out_for
+        && previous.canvas == next.canvas
+        && previous.modal_popup == next.modal_popup
+        && previous.web_fonts.same_as(&next.web_fonts)
+        && !shown.missing_images.iter().any(|url| arrived(url))
+        && !new.commands.iter().any(names_live_content)
+        && (std::ptr::eq(old, new) || old.commands == new.commands)
+}
+
+/// A list command whose pixels live outside the list, under a key it names unchanged while they move.
+fn names_live_content(cmd: &rustkit_layout::DisplayCommand) -> bool {
+    use rustkit_layout::DisplayCommand as C;
+    match cmd {
+        C::Image { url, .. } | C::BackgroundImage { url, .. } | C::MaskedColor { url, .. } => {
+            media::is_video_key(url) || canvas_paint::is_gpu_key(url)
+        }
+        _ => false,
+    }
+}
+
 /// The most inputs a view holds for its next commit (LAT1c); more are
 /// counted `no_frame`. A page that commits nothing through 256 inputs is
 /// already the story.
@@ -1935,6 +1999,8 @@ struct ViewState {
     /// plan's per-view frame count; the tests read it to see how many draws
     /// one input cost).
     frames_presented: u64,
+    /// SKIP-IDENTICAL-RENDER: commits that were the frame on screen, so not drawn again.
+    frames_unchanged: u64,
     /// CH3.A7: the app owns this view (its chrome, a panel). Only a
     /// document the app loads into such a view (`load_html`) gets the app
     /// bridge (`window.ipc`, `window.hiwaveChrome`); web content never does.
@@ -2059,6 +2125,26 @@ impl ViewState {
         let (owners, sheets) = link_sheets(&self.sheet_links, &self.fetched_sheets);
         self.external_sheet_owners = Rc::new(owners);
         self.external_stylesheets = Rc::new(sheets);
+        self.publish_link_sheets();
+    }
+
+    /// Row LINK-STYLESHEET-CSSRULES: give the document each stylesheet
+    /// link's loaded sheet, so its CSSOM `cssRules` are the sheet's rules
+    /// (web_cssom.js parses the text as it does a `<style>`'s). Another
+    /// origin's sheet is published without text: its `cssRules` throws.
+    fn publish_link_sheets(&self) {
+        let Some(document) = self.document.as_deref() else {
+            return;
+        };
+        let sheets = self
+            .sheet_links
+            .iter()
+            .filter_map(|link| {
+                let sheet = self.fetched_sheets.get(&link.url)?.as_ref()?;
+                Some((link.owner, sheet.cssom_text.clone()))
+            })
+            .collect();
+        document.set_link_sheets(sheets);
     }
 
     /// What `log`'s writes could restyle, against the rule index this view
@@ -2087,7 +2173,7 @@ impl ViewState {
             .map(relayout_cause::summary_url)
             .unwrap_or_default();
         info!(
-            "relayout summary url={} relayouts={} by_cause={} causes={} mutations={} trees_reused={} total_ms={:.1} layouts_skipped={} animation_frames_painted={} animation_paint_ms={:.1} forced_layouts={} forced_ms={:.1} forced_build_ms={:.1} forced_layout_ms={:.1}",
+            "relayout summary url={} relayouts={} by_cause={} causes={} mutations={} trees_reused={} total_ms={:.1} layouts_skipped={} animation_frames_painted={} animation_paint_ms={:.1} forced_layouts={} forced_ms={:.1} forced_build_ms={:.1} forced_layout_ms={:.1} forced_styles={} forced_style_ms={:.1}",
             url,
             stats.relayouts,
             stats.by_first_cause,
@@ -2101,7 +2187,9 @@ impl ViewState {
             stats.forced_layouts,
             stats.forced_ms,
             forced_build_ms,
-            forced_layout_ms
+            forced_layout_ms,
+            stats.forced_styles,
+            stats.forced_style_ms
         );
         // LAT22 probe: why the document's forced reads built the tree.
         let reasons = std::mem::take(&mut *self.lay.forced_build_reasons.borrow_mut());
@@ -4169,15 +4257,97 @@ pub(crate) struct SvgPaintStyle {
     inherit: Vec<String>,
     transitions: Vec<(String, String)>,
     animated: String,
+    /// SVG-ATTR-VAR: the element's presentation attributes that hold
+    /// `var()`, as (name, value after substitution); `None` when the value
+    /// is invalid at computed-value time, which is `unset`: the attribute
+    /// is left out, so an inherited property takes the parent's value and
+    /// another its initial one. Written in place of the attribute.
+    attrs: Vec<(String, Option<String>)>,
 }
 
 impl SvgPaintStyle {
     /// Whether this changes the element's markup: a style that only names
     /// transitions serializes as no entry, so its cache key stays.
     fn paints(&self) -> bool {
-        !self.normal.is_empty() || !self.important.is_empty() || !self.inherit.is_empty() || !self.animated.is_empty()
+        !self.normal.is_empty()
+            || !self.important.is_empty()
+            || !self.inherit.is_empty()
+            || !self.animated.is_empty()
+            || !self.attrs.is_empty()
+    }
+
+    /// SVG-ATTR-VAR: presentation attribute `name` as the element has it
+    /// after `var()` substitution: `Some(None)` when it is left out,
+    /// `None` when this style does not rewrite it.
+    pub(crate) fn attr(&self, name: &str) -> Option<Option<&str>> {
+        self.attrs
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v.as_deref())
     }
 }
+
+/// SVG-ATTR-VAR: whether `value`, presentation attribute `name` after
+/// `var()` substitution, reads as that property's value. A substituted
+/// value that does not (`fill` from `--x: 12px`) is invalid at
+/// computed-value time: `unset`, so the attribute is left out (Chrome 148:
+/// the parent's fill), where rustkit-svg would paint an unreadable `fill`
+/// black. Checked for the paints and colours; other values pass.
+fn svg_attr_value_reads(name: &str, value: &str) -> bool {
+    if value.is_empty() {
+        return false;
+    }
+    match name {
+        "fill" | "stroke" => svg_computed::parse_paint(value, svg_computed::BLACK).is_some(),
+        "stop-color" | "flood-color" | "lighting-color" | "color" => {
+            value.eq_ignore_ascii_case("currentcolor") || parse_color(value).is_some()
+        }
+        _ => true,
+    }
+}
+
+/// SVG-ATTR-VAR: the presentation attributes (SVG 2 §6.6) whose `var()`
+/// the svg paint pass substitutes: the CSS properties rustkit-svg reads
+/// from attributes. `transform` (its attribute grammar is SVG's own) and
+/// the geometry properties are left out.
+const SVG_PRESENTATION_ATTRIBUTES: &[&str] = &[
+    "clip-path",
+    "clip-rule",
+    "color",
+    "display",
+    "fill",
+    "fill-opacity",
+    "fill-rule",
+    "filter",
+    "flood-color",
+    "flood-opacity",
+    "font-family",
+    "font-size",
+    "font-style",
+    "font-weight",
+    "letter-spacing",
+    "lighting-color",
+    "marker-end",
+    "marker-mid",
+    "marker-start",
+    "mask",
+    "opacity",
+    "paint-order",
+    "stop-color",
+    "stop-opacity",
+    "stroke",
+    "stroke-dasharray",
+    "stroke-dashoffset",
+    "stroke-linecap",
+    "stroke-linejoin",
+    "stroke-miterlimit",
+    "stroke-opacity",
+    "stroke-width",
+    "text-anchor",
+    "text-decoration",
+    "visibility",
+    "word-spacing",
+];
 
 /// The `transition*` properties the svg paint side cascade collects (A2.2).
 const SVG_TRANSITION_PROPERTIES: &[&str] = &[
@@ -4572,6 +4742,7 @@ impl Engine {
             frame_generation: 0,
             presented: None,
             frames_presented: 0,
+            frames_unchanged: 0,
             navigation,
             nav_id: 0,
             nav_signal: Arc::new(tokio::sync::Notify::new()),
@@ -4704,6 +4875,7 @@ impl Engine {
             frame_generation: 0,
             presented: None,
             frames_presented: 0,
+            frames_unchanged: 0,
             navigation,
             nav_id: 0,
             nav_signal: Arc::new(tokio::sync::Notify::new()),
@@ -4853,6 +5025,7 @@ impl Engine {
             frame_generation: 0,
             presented: None,
             frames_presented: 0,
+            frames_unchanged: 0,
             navigation,
             nav_id: 0,
             nav_signal: Arc::new(tokio::sync::Notify::new()),
@@ -11423,8 +11596,10 @@ impl Engine {
         let mut error_page = None;
         if !status.is_success() {
             let body = match response.take() {
-                Some(response) => match watch.unless_cancelled(response.text()).await {
-                    Some(text) => text.unwrap_or_default(),
+                // Decoded like any document (NAV-UTF8-REFUSED): a strict UTF-8 read
+                // turned a windows-1252 403 page into '' and failed the load.
+                Some(response) => match watch.unless_cancelled(response.html_text()).await {
+                    Some(text) => text.map(|(text, _)| text).unwrap_or_default(),
                     None => return Ok(()),
                 },
                 None => String::new(),
@@ -11483,12 +11658,17 @@ impl Engine {
         // Parse HTML
         let html = match (error_page, response) {
             (Some(body), _) => body,
-            (None, Some(response)) => match watch.unless_cancelled(response.text()).await {
+            // Decoded by the HTML encoding sniffing algorithm, not as strict UTF-8:
+            // a windows-1251 or GBK page failed the load (NAV-UTF8-REFUSED).
+            (None, Some(response)) => match watch.unless_cancelled(response.html_text()).await {
                 None => {
                     debug!(?id, %url, "Navigation cancelled while its body was read");
                     return Ok(());
                 }
-                Some(Ok(text)) => {
+                Some(Ok((text, encoding))) => {
+                    if encoding != "UTF-8" {
+                        debug!(?id, encoding, "Document decoded from a legacy encoding");
+                    }
                     if let Some(received) = received.take() {
                         received.read(text.len());
                     }
@@ -11496,7 +11676,7 @@ impl Engine {
                 }
                 Some(Err(e)) => {
                     if let Some(received) = received.take() {
-                        received.fail(FailureStage::Decode, "body is not UTF-8");
+                        received.fail(FailureStage::Decode, "body could not be read");
                     }
                     return Err(e.into());
                 }
@@ -14474,6 +14654,40 @@ impl Engine {
 }
 
 impl layout_ctx::LayoutCtx {
+    /// REBUILD-AUDIT-READS: `document` styled for `building` and built into boxes, not laid
+    /// out: what a read of computed style alone needs after a script write (a forced layout's
+    /// style-only mode, `Engine::forced_layout_for`). The boxes carry each element's computed
+    /// style; their geometry is a build's (unset), and only the style rows of a read that is
+    /// not layout-dependent are taken from them. `@container` rules answer with the sizes of the
+    /// view's last layout, so the bindings ask for this build only for a read no query container
+    /// can reach (`DomHost::container_reach`, per element: the element, its flat-tree ancestors
+    /// and, for `innerText`, its subtree with shadow trees), and set a build whose own styles
+    /// show such a container aside for a layout.
+    fn style_document(
+        &self,
+        building: layout_ctx::BuildView,
+        document: &Document,
+        external_stylesheets: &[Stylesheet],
+        javascript_enabled: bool,
+    ) -> LayoutBox {
+        let lay = building.lay.clone();
+        rustkit_css::set_root_font_px(lay.as_ref().and_then(|l| l.root_font_px.get()).unwrap_or(16.0));
+        let tree = {
+            let _build_span = tracing::info_span!("style_only_build").entered();
+            let _build_time = time_stage(Stage::Build);
+            self.with_building(building, || {
+                self.build_layout_from_document(document, external_stylesheets, javascript_enabled)
+            })
+        };
+        if let (Some(lay), Some(facts)) = (lay.as_ref(), container_query::take_build_facts()) {
+            if facts.replayed() {
+                lay.container_replays.set(lay.container_replays.get() + 1);
+            }
+            lay.container_facts.borrow_mut().absorb(facts);
+        }
+        tree
+    }
+
     /// Build `document` for `building` and lay it out in a `bounds`
     /// viewport: the box tree a relayout paints, and the one a forced
     /// layout measures.
@@ -15206,6 +15420,11 @@ fn finish_root(root_box: &mut LayoutBox, bounds: (u32, u32)) -> incremental_layo
     raw
 }
 
+/// RO-TICK-FORCED-LAYOUT: builds that keep walking the hidden subtrees after
+/// the page last read one of their styles. Long enough to cover a reader that
+/// skips a few turns; short enough that a page that read once stops paying.
+const HIDDEN_WALK_GRACE_BUILDS: u32 = 8;
+
 impl layout_ctx::LayoutCtx {
     fn build_layout_from_document(
         &self,
@@ -15225,6 +15444,31 @@ impl layout_ctx::LayoutCtx {
                 lay.pseudo_styles.borrow_mut().clear();
             });
         }
+        // YAHOO-Y1: hidden subtrees and `<head>` are styled only for a page
+        // that reads them: script asked for one no build styled, or read
+        // one since the last build. RO-TICK-FORCED-LAYOUT: a page that read
+        // them keeps the walk for `HIDDEN_WALK_GRACE_BUILDS` builds with no
+        // read, so a reader that skips a turn (a ResizeObserver tick holding
+        // for a frame) does not force a full build on its next read.
+        self.with_building_lay(|lay| {
+            let wanted = lay.hidden_styles.wanted.replace(false);
+            let read = lay.hidden_style_reads.replace(0) > 0;
+            let walk = if wanted || read {
+                lay.hidden_quiet_builds.set(0);
+                true
+            } else if lay.hidden_styles.walked.get() && lay.hidden_quiet_builds.get() < HIDDEN_WALK_GRACE_BUILDS {
+                lay.hidden_quiet_builds.set(lay.hidden_quiet_builds.get() + 1);
+                true
+            } else {
+                false
+            };
+            lay.hidden_styles.walked.set(walk);
+            // A restyle that does not walk keeps the hidden notes outside
+            // what it restyles (rebuilding them would walk the whole page
+            // per write); `held` tells `under_hidden` they exist (#1670 R1).
+            let held = lay.boxless_styles.borrow().values().any(|n| n.hidden);
+            lay.hidden_styles.held.set(held);
+        });
         let parse_started = cascade_timing_enabled().then(std::time::Instant::now);
 
         // `@media` rules apply only where their queries match this view's
@@ -15616,6 +15860,12 @@ impl layout_ctx::LayoutCtx {
                 false,
             );
             self.with_building_lay(|lay| lay.last_build_elements.set(element_ids.get() as u32));
+            // `<head>` generates no box and the walk starts at body, but
+            // script appends elements to it and reads their style (yahoo's
+            // ad-block bait, YAHOO-Y1): style it and what is under it.
+            if let (Some(head), Some(html_style)) = (document.head(), html_style.as_deref()) {
+                self.note_head_styles(&head, &stylesheets, &css_vars, &root_ancestor, html_style);
+            }
             // CSS 2.1 §14.2: the CANVAS background comes from the html
             // element, or from body when html's is transparent. The root box
             // paints it across the whole viewport (see the post-layout
@@ -16317,93 +16567,26 @@ impl layout_ctx::LayoutCtx {
                     note_retained_animating(node.id);
                 }
 
-                // CSS computed-value resolution: font-size absolutizes at
-                // style time — em/% against the PARENT's computed font-size,
-                // rem against the root (16px). Layout falls back to 16px on
-                // any non-Px font-size, so leaving Em here made
-                // h1 { font-size: 2em } render at 16px.
-                let parent_font_px = parent_style
-                    .map(|p| match p.font_size {
-                        rustkit_css::Length::Px(px) => px,
-                        _ => 16.0,
-                    })
-                    .unwrap_or(16.0);
-                style.font_size = match style.font_size {
-                    rustkit_css::Length::Em(em) => rustkit_css::Length::Px(em * parent_font_px),
-                    rustkit_css::Length::Percent(pct) => {
-                        rustkit_css::Length::Px(pct / 100.0 * parent_font_px)
-                    }
-                    rustkit_css::Length::Rem(rem) => rustkit_css::Length::Px(rem * rustkit_css::root_font_px()),
-                    // `font-size: 0` parses to `Zero`, which is not `Px`:
-                    // layout read it as 16px. A line holding only a 10px
-                    // inline-block was 18 tall (Chromium 143: 10) and text
-                    // meant to be hidden was laid out at full size.
-                    rustkit_css::Length::Zero => rustkit_css::Length::Px(0.0),
-                    // Viewport units and math functions (`4.1vw`,
-                    // `calc(2vw + 4px)`, `clamp(2rem, 5vw, 4rem)`) absolutize
-                    // here too, against this view's viewport: left alone they
-                    // hit the same 16px layout fallback. facebook's headline
-                    // is `font-size: 4.1vw`. With no view (ad-hoc builds) the
-                    // viewport is unknown, so they stay as they were.
-                    other @ (rustkit_css::Length::Vw(_)
-                    | rustkit_css::Length::Vh(_)
-                    | rustkit_css::Length::Vmin(_)
-                    | rustkit_css::Length::Vmax(_)
-                    | rustkit_css::Length::Min(_)
-                    | rustkit_css::Length::Max(_)
-                    | rustkit_css::Length::Clamp(_)
-                    | rustkit_css::Length::Calc(_)) => {
-                        let viewport = self.building_viewport();
-                        match viewport {
-                            Some((vw, vh)) => rustkit_css::Length::Px(
-                                other
-                                    .to_px_with_viewport(
-                                        parent_font_px,
-                                        rustkit_css::root_font_px(),
-                                        parent_font_px,
-                                        vw,
-                                        vh,
-                                    )
-                                    .max(0.0),
-                            ),
-                            None => other,
-                        }
-                    }
-                    other => other,
-                };
-                // TX2: the bare generic `monospace` takes the 13px fixed-font
-                // default where a parent with another family had 16px.
-                style.apply_fixed_font_default(parent_style);
+                self.resolve_computed_values(&mut style, parent_style);
 
-                // `line-height` is an inherited property, but rustkit only inherited it into text
-                // nodes (see the NodeType::Text arm), never from one element to a descendant
-                // element. That dropped cross-element inheritance of the computed value: e.g.
-                // `html { line-height: 1.5 }` (as every websuite fixture sets via parity-reset.css)
-                // never reached headings/paragraphs, so they fell back to the `Normal` 1.2
-                // multiplier while Chrome inherits the 1.5 factor. The vertical drift shifted every
-                // block below the first heading.
-                //
-                // The UA defaults in `compute_style_for_element` never set `line_height`, so a value
-                // of `Normal` here reliably means "not specified by UA or author": inherit the
-                // parent's computed value. `Number` inherits as a factor (re-resolved against this
-                // element's own font-size); `Px` inherits as the absolute length — both match CSS
-                // 2.1 §10.8 computed-value inheritance.
-                if let Some(parent) = parent_style {
-                    if matches!(style.line_height, rustkit_css::LineHeight::Normal)
-                        && !matches!(parent.line_height, rustkit_css::LineHeight::Normal)
-                    {
-                        style.line_height = parent.line_height;
-                    }
-                }
-
-                // Check for display: none. The element generates no box
-                // (and nothing under it is styled), but it is styled:
+                // Check for display: none. The element generates no box,
+                // but it and everything under it are styled:
                 // `getComputedStyle` reads `none` with the rest of its
-                // cascaded values, as in Chrome.
+                // cascaded values, and a descendant its own (YAHOO-Y1), as
+                // in Chrome.
                 if style.display == rustkit_css::Display::None {
                     let mut styled = LayoutBox::new(BoxType::Block, style);
                     styled.node_id = Some(node.id.raw());
                     self.note_boxless_style(&styled, parent_style);
+                    self.note_hidden_subtree_styles(
+                        node,
+                        &tag_lower,
+                        attributes,
+                        stylesheets,
+                        css_vars,
+                        ancestors,
+                        &styled.style,
+                    );
                     // The empty box handed back says `none`, so the parent
                     // drops it even where an empty block is kept (a flex or
                     // grid item): CH2.B10, chrome.html's hidden panels were
@@ -18382,6 +18565,90 @@ impl Engine {
 }
 
 impl layout_ctx::LayoutCtx {
+    /// The computed-value step after the cascade, shared by the build and
+    /// `note_hidden_subtree_styles`: font sizes absolutize against the
+    /// parent, the bare `monospace` default, and `line-height` inherits.
+    fn resolve_computed_values(&self, style: &mut ComputedStyle, parent_style: Option<&ComputedStyle>) {
+        // CSS computed-value resolution: font-size absolutizes at
+        // style time — em/% against the PARENT's computed font-size,
+        // rem against the root (16px). Layout falls back to 16px on
+        // any non-Px font-size, so leaving Em here made
+        // h1 { font-size: 2em } render at 16px.
+        let parent_font_px = parent_style
+            .map(|p| match p.font_size {
+                rustkit_css::Length::Px(px) => px,
+                _ => 16.0,
+            })
+            .unwrap_or(16.0);
+        style.font_size = match std::mem::replace(&mut style.font_size, rustkit_css::Length::Zero) {
+            rustkit_css::Length::Em(em) => rustkit_css::Length::Px(em * parent_font_px),
+            rustkit_css::Length::Percent(pct) => {
+                rustkit_css::Length::Px(pct / 100.0 * parent_font_px)
+            }
+            rustkit_css::Length::Rem(rem) => rustkit_css::Length::Px(rem * rustkit_css::root_font_px()),
+            // `font-size: 0` parses to `Zero`, which is not `Px`:
+            // layout read it as 16px. A line holding only a 10px
+            // inline-block was 18 tall (Chromium 143: 10) and text
+            // meant to be hidden was laid out at full size.
+            rustkit_css::Length::Zero => rustkit_css::Length::Px(0.0),
+            // Viewport units and math functions (`4.1vw`,
+            // `calc(2vw + 4px)`, `clamp(2rem, 5vw, 4rem)`) absolutize
+            // here too, against this view's viewport: left alone they
+            // hit the same 16px layout fallback. facebook's headline
+            // is `font-size: 4.1vw`. With no view (ad-hoc builds) the
+            // viewport is unknown, so they stay as they were.
+            other @ (rustkit_css::Length::Vw(_)
+            | rustkit_css::Length::Vh(_)
+            | rustkit_css::Length::Vmin(_)
+            | rustkit_css::Length::Vmax(_)
+            | rustkit_css::Length::Min(_)
+            | rustkit_css::Length::Max(_)
+            | rustkit_css::Length::Clamp(_)
+            | rustkit_css::Length::Calc(_)) => {
+                let viewport = self.building_viewport();
+                match viewport {
+                    Some((vw, vh)) => rustkit_css::Length::Px(
+                        other
+                            .to_px_with_viewport(
+                                parent_font_px,
+                                rustkit_css::root_font_px(),
+                                parent_font_px,
+                                vw,
+                                vh,
+                            )
+                            .max(0.0),
+                    ),
+                    None => other,
+                }
+            }
+            other => other,
+        };
+        // TX2: the bare generic `monospace` takes the 13px fixed-font
+        // default where a parent with another family had 16px.
+        style.apply_fixed_font_default(parent_style);
+
+        // `line-height` is an inherited property, but rustkit only inherited it into text
+        // nodes (see the NodeType::Text arm), never from one element to a descendant
+        // element. That dropped cross-element inheritance of the computed value: e.g.
+        // `html { line-height: 1.5 }` (as every websuite fixture sets via parity-reset.css)
+        // never reached headings/paragraphs, so they fell back to the `Normal` 1.2
+        // multiplier while Chrome inherits the 1.5 factor. The vertical drift shifted every
+        // block below the first heading.
+        //
+        // The UA defaults in `compute_style_for_element` never set `line_height`, so a value
+        // of `Normal` here reliably means "not specified by UA or author": inherit the
+        // parent's computed value. `Number` inherits as a factor (re-resolved against this
+        // element's own font-size); `Px` inherits as the absolute length — both match CSS
+        // 2.1 §10.8 computed-value inheritance.
+        if let Some(parent) = parent_style {
+            if matches!(style.line_height, rustkit_css::LineHeight::Normal)
+                && !matches!(parent.line_height, rustkit_css::LineHeight::Normal)
+            {
+                style.line_height = parent.line_height;
+            }
+        }
+    }
+
     /// Compute a basic style for an element based on its tag and attributes.
     fn compute_style_for_element(
         &self,
@@ -22466,6 +22733,12 @@ impl Engine {
                     let attributes = match paint.get(&node.id.raw()).filter(|p| p.paints()) {
                         Some(p) => {
                             let mut a = attributes.clone();
+                            for (name, value) in &p.attrs {
+                                match value {
+                                    Some(value) => a.insert(name.clone(), value.clone()),
+                                    None => a.remove(name),
+                                };
+                            }
                             for property in &p.inherit {
                                 a.remove(property);
                             }
@@ -22607,12 +22880,10 @@ impl layout_ctx::LayoutCtx {
         // key is checked against: with the sheets the same (the rest of
         // the key), they are the same rules.
         let state = Self::svg_element_state(document, lay);
-        let reads_state = self
-            .svg_prepass
-            .borrow()
-            .paint_rules
-            .as_ref()
-            .is_none_or(|rules| rules.reads_state);
+        let reads_state = {
+            let prepass = self.svg_prepass.borrow();
+            prepass.paint_rules.as_ref().is_none_or(|rules| rules.map_reads_state(prepass.var_attrs))
+        };
         let key = svg_prepass::PaintKey {
             gen: rustkit_dom::mutation_generation(),
             external: Rc::downgrade(external),
@@ -22628,13 +22899,11 @@ impl layout_ctx::LayoutCtx {
         let map = self.svg_paint_styles_of(document, lay, external, owners, javascript_enabled, viewport, &state);
         // The rules read now decide whether the state is in the key.
         let key = svg_prepass::PaintKey {
-            state: self
-                .svg_prepass
-                .borrow()
-                .paint_rules
-                .as_ref()
-                .is_none_or(|rules| rules.reads_state)
-                .then_some(state),
+            state: {
+                let prepass = self.svg_prepass.borrow();
+                prepass.paint_rules.as_ref().is_none_or(|rules| rules.map_reads_state(prepass.var_attrs))
+            }
+            .then_some(state),
             ..key
         };
         // An unchanged map stays the same `Rc`, which is what the markup
@@ -22773,8 +23042,10 @@ impl layout_ctx::LayoutCtx {
             })
             .collect();
         let root_vars = &rules.root_vars;
+        // The rules match against the view's element state (CH2.E19).
+        let _state = WalkCheckedScope::enter_for_svg_paint(state);
         if paint_rules.is_empty() {
-            return HashMap::new();
+            return self.with_svg_attr_vars(document, &rules, &state.checked, HashMap::new());
         }
 
         fn walk(node: &Rc<Node>, f: &mut impl FnMut(&Rc<Node>)) {
@@ -22783,8 +23054,6 @@ impl layout_ctx::LayoutCtx {
                 walk(&child, f);
             }
         }
-        // The rules match against the view's element state (CH2.E19).
-        let _state = WalkCheckedScope::enter_for_svg_paint(state);
         let checked = &state.checked;
         let compute = |n: &Rc<Node>| -> Option<SvgPaintStyle> {
             #[cfg(test)]
@@ -22884,7 +23153,157 @@ impl layout_ctx::LayoutCtx {
                 }
             });
         }
+        drop(prepass);
+        self.with_svg_attr_vars(document, &rules, checked, styles)
+    }
+
+    /// SVG-ATTR-VAR: `styles` with the `var()` of every svg element's
+    /// presentation attributes substituted (`SvgPaintStyle::attrs`), against
+    /// the element's own custom properties: the `--*` declarations of the
+    /// author rules (`SvgPaintRules::vars`) and `style` attributes on it and
+    /// its ancestors, HTML ones included, folded down from the root as the
+    /// cascade folds them (`Engine::element_custom_properties`). Chrome 148
+    /// computes github's hero `<rect fill="var(--brand-color-canvas-subtle)">`
+    /// from a rule on an HTML ancestor; RustKit handed rustkit-svg the raw
+    /// `var(...)`, which painted black.
+    ///
+    /// Not modelled: registered custom properties (`@property`), cascade
+    /// layers, `var()` in an svg element's `style` attribute or in an author
+    /// paint rule beyond the root's custom properties.
+    ///
+    /// Cost: one look at each svg element's attributes; the custom
+    /// properties are worked out only for an element holding `var(` in a
+    /// presentation attribute, and each ancestor's once per pass.
+    fn with_svg_attr_vars(
+        &self,
+        document: &Document,
+        rules: &SvgPaintRules,
+        checked: &HashMap<usize, bool>,
+        mut styles: HashMap<usize, SvgPaintStyle>,
+    ) -> HashMap<usize, SvgPaintStyle> {
+        let mut memo: HashMap<usize, Arc<CustomProperties>> = HashMap::new();
+        let mut seen: std::collections::HashSet<usize> = std::collections::HashSet::new();
+        let mut any = false;
+        for svg_el in document.get_elements_by_tag_name("svg") {
+            let mut stack = vec![svg_el];
+            while let Some(n) = stack.pop() {
+                stack.extend(n.children());
+                let NodeType::Element { attributes, .. } = &n.node_type else { continue };
+                if !seen.insert(n.id.raw()) {
+                    continue;
+                }
+                let mut attrs: Vec<(String, Option<String>)> = Vec::new();
+                for &name in SVG_PRESENTATION_ATTRIBUTES {
+                    let Some(value) = attributes.get(name) else { continue };
+                    if !value.to_ascii_lowercase().contains("var(") {
+                        continue;
+                    }
+                    let vars = self.svg_custom_properties(&n, rules, checked, &mut memo);
+                    let value = self
+                        .resolve_css_variables_or_invalid(value, &*vars)
+                        .map(|v| v.trim().replace('"', "'"))
+                        .filter(|v| svg_attr_value_reads(name, v));
+                    attrs.push((name.to_string(), value));
+                }
+                if !attrs.is_empty() {
+                    any = true;
+                    styles.entry(n.id.raw()).or_default().attrs = attrs;
+                }
+            }
+        }
+        self.svg_prepass.borrow_mut().var_attrs = any;
         styles
+    }
+
+    /// SVG-ATTR-VAR: the custom properties in effect on `node`, through
+    /// `memo` (by raw NodeId) for the ancestors already worked out. The
+    /// climb and the fold keep their own lists (no recursion on depth).
+    fn svg_custom_properties(
+        &self,
+        node: &Rc<Node>,
+        rules: &SvgPaintRules,
+        checked: &HashMap<usize, bool>,
+        memo: &mut HashMap<usize, Arc<CustomProperties>>,
+    ) -> Arc<CustomProperties> {
+        let mut chain: Vec<Rc<Node>> = Vec::new();
+        let mut at = Some(node.clone());
+        let mut base: Arc<CustomProperties> = Arc::default();
+        while let Some(n) = at {
+            if let Some(known) = memo.get(&n.id.raw()) {
+                base = known.clone();
+                break;
+            }
+            at = n.parent();
+            if n.is_element() {
+                chain.push(n);
+            }
+        }
+        let external = rules.external.upgrade();
+        for n in chain.into_iter().rev() {
+            let NodeType::Element { tag_name, attributes, .. } = &n.node_type else { continue };
+            let keyed = KeyedElement::of(tag_name, attributes);
+            // (important, specificity, order, rule)
+            let mut matched: Vec<(bool, (usize, usize, usize), usize, &rustkit_css::Rule)> = Vec::new();
+            for (order, source, index, keys, members) in &rules.vars {
+                if !Engine::keys_may_match_keyed(keys, &keyed) {
+                    continue;
+                }
+                let rule = match *source {
+                    SheetRef::Inline(i) => rules.inline.get(i).and_then(|s| s.rules.get(*index)),
+                    SheetRef::External(i) => external.as_ref().and_then(|e| e.get(i)).and_then(|s| s.rules.get(*index)),
+                };
+                let Some(rule) = rule else { continue };
+                let specificity = members
+                    .iter()
+                    .filter(|(member, _)| SelectorMatcher.node_matches(&n, member, checked) == Some(true))
+                    .map(|(_, specificity)| *specificity)
+                    .max();
+                if let Some(specificity) = specificity {
+                    for important in [false, true] {
+                        if rule.declarations.iter().any(|d| d.important == important && d.property.starts_with("--")) {
+                            matched.push((important, specificity, *order, rule));
+                        }
+                    }
+                }
+            }
+            matched.sort_by(|a, b| (a.0, a.1, a.2).cmp(&(b.0, b.1, b.2)));
+            let inline_decls: Vec<String> = attributes
+                .get("style")
+                .map(|s| rustkit_css::split_declaration_list(s))
+                .unwrap_or_default();
+            let mut declared: Vec<(&str, Option<&str>)> = Vec::new();
+            for important_pass in [false, true] {
+                for (important, _, _, rule) in &matched {
+                    if *important != important_pass {
+                        continue;
+                    }
+                    for decl in &rule.declarations {
+                        if decl.important != important_pass || !decl.property.starts_with("--") {
+                            continue;
+                        }
+                        match &decl.value {
+                            rustkit_css::PropertyValue::Specified(v) => declared.push((decl.property.as_str(), Some(v.as_str()))),
+                            rustkit_css::PropertyValue::Initial => declared.push((decl.property.as_str(), None)),
+                            rustkit_css::PropertyValue::Inherit => {}
+                        }
+                    }
+                }
+                for declaration in &inline_decls {
+                    let Some((property, value)) = declaration.split_once(':') else { continue };
+                    let property = property.trim();
+                    if !property.starts_with("--") {
+                        continue;
+                    }
+                    let (value, important) = split_important(value.trim());
+                    if important == important_pass {
+                        declared.push((property, Some(value)));
+                    }
+                }
+            }
+            base = Engine::element_custom_properties(&base, &declared);
+            memo.insert(n.id.raw(), base.clone());
+        }
+        base
     }
 }
 
@@ -22924,6 +23343,7 @@ impl layout_ctx::LayoutCtx {
         }
         let mut root_vars: HashMap<String, String> = HashMap::new();
         let mut paint = Vec::new();
+        let mut vars = Vec::new();
         // A `<link>` sheet whose media does not match this viewport (or
         // any, without one: conditional rules stay out, as in the cascade)
         // contributes nothing.
@@ -22948,6 +23368,9 @@ impl layout_ctx::LayoutCtx {
                 }) {
                     let keys = self.subject_keys(&rule.selector);
                     paint.push((order, source, index, keys, selector_members(&rule.selector)));
+                }
+                if rule.declarations.iter().any(|d| d.property.starts_with("--")) {
+                    vars.push((order, source, index, self.subject_keys(&rule.selector), selector_members(&rule.selector)));
                 }
                 if selects_the_root(&rule.selector) {
                     for decl in &rule.declarations {
@@ -22985,15 +23408,24 @@ impl layout_ctx::LayoutCtx {
             };
             STATE.iter().any(|t| selector.contains(t))
         });
+        let vars_read_state = vars.iter().any(|(_, source, index, ..)| {
+            let selector = match *source {
+                SheetRef::Inline(i) => &inline[i].rules[*index].selector,
+                SheetRef::External(i) => &external[i].rules[*index].selector,
+            };
+            STATE.iter().any(|t| selector.contains(t))
+        });
         let rules = Rc::new(SvgPaintRules {
             inline,
             external: Rc::downgrade(external),
             viewport: viewport_bits,
             order: sheet_order.to_vec(),
             paint,
+            vars,
             root_vars,
             local,
             reads_state,
+            vars_read_state,
         });
         let mut prepass = self.svg_prepass.borrow_mut();
         prepass.paint_rules = Some(rules.clone());
@@ -23048,11 +23480,25 @@ pub(crate) struct SvgPaintRules {
     order: Vec<(SheetRef, String)>,
     /// (cascade order, sheet, rule index, subject keys, selector members with their specificities)
     paint: Vec<(usize, SheetRef, usize, Rc<Vec<SubjectKey>>, Rc<Vec<SelectorMember>>)>,
+    /// SVG-ATTR-VAR: the rules that declare a custom property, as `paint`.
+    vars: Vec<(usize, SheetRef, usize, Rc<Vec<SubjectKey>>, Rc<Vec<SelectorMember>>)>,
     root_vars: HashMap<String, String>,
     /// No paint rule reads more than the element and its ancestors.
     pub(crate) local: bool,
     /// A paint rule reads element state (CH2.E19).
     pub(crate) reads_state: bool,
+    /// SVG-ATTR-VAR: a custom-property rule reads element state; the paint
+    /// map then follows it while some presentation attribute holds `var()`
+    /// (`SvgPrepass::var_attrs`).
+    pub(crate) vars_read_state: bool,
+}
+
+impl SvgPaintRules {
+    /// Whether the paint map read element state: a paint rule did, or a
+    /// custom-property rule did and some attribute's `var()` read it.
+    pub(crate) fn map_reads_state(&self, var_attrs: bool) -> bool {
+        self.reads_state || (var_attrs && self.vars_read_state)
+    }
 }
 
 impl Engine {
@@ -23416,6 +23862,7 @@ impl Engine {
                     referrer.get_for(url.clone(), RequestDestination::Style),
                     url.clone(),
                     deadline,
+                    base_url.cloned(),
                 ));
                 async move {
                     match tokio::time::timeout_at(deadline, &mut fetch).await {
@@ -23541,6 +23988,7 @@ impl Engine {
             None => Vec::new(),
         };
         let inspector = view.inspector.clone();
+        let page = view.url.clone();
         let Some(view) = self.views.get_mut(&id) else {
             return false;
         };
@@ -23557,6 +24005,7 @@ impl Engine {
                 referrer.get_for(url.clone(), RequestDestination::Style),
                 url.clone(),
                 deadline,
+                page.clone(),
             );
             let url = url.clone();
             view.live_sheets.push(Box::pin(async move { (url, fetch.await) }));
@@ -23587,12 +24036,17 @@ impl Engine {
 
     /// Fetch and parse one external stylesheet. Owns what it uses, so a
     /// fetch still out at the load's budget can finish on a live turn.
+    /// `page`: the document's URL. A sheet that came from its origin, every
+    /// redirect hop included, or from a `data:` URL, keeps its text for the CSSOM
+    /// (`Stylesheet::cssom_text`); another origin's does not, as no CORS
+    /// request is made for it (CSSOM §6.1 origin-clean flag).
     async fn fetch_stylesheet(
         loader: Arc<ResourceLoader>,
         inspector: Arc<Inspector>,
         request: Request,
         url: Url,
         deadline: tokio::time::Instant,
+        page: Option<Url>,
     ) -> Option<Stylesheet> {
         info!(url = %url_for_log(&url), "Loading external stylesheet");
         // A sheet still loading at the deadline is recorded over budget.
@@ -23602,6 +24056,12 @@ impl Engine {
         match loader.fetch(request).await {
             Ok(response) => {
                 let received = guard.map(|g| g.received(&response));
+                let same_origin = |u: &Url| page.as_ref().is_some_and(|p| p.origin() == u.origin());
+                // A `data:` fetch with no redirect is a basic response, so
+                // origin-clean though its origin is opaque (#1687 R1 nit 1).
+                let data = response.url.scheme() == "data" && response.redirect_chain.is_empty();
+                let origin_clean = data
+                    || (same_origin(&response.url) && response.redirect_chain.iter().all(|(hop, _)| same_origin(hop)));
                 if response.ok() {
                     let text = response.text().await;
                     if let Some(received) = received {
@@ -23615,8 +24075,11 @@ impl Engine {
                             let _style = wgate::bucket(wgate::HoldBucket::Style);
                             Stylesheet::parse(&absolutize_css_urls(&css_text, &url))
                         } {
-                            Ok(stylesheet) => {
+                            Ok(mut stylesheet) => {
                                 debug!(rules = stylesheet.rules.len(), url = %url_for_log(&url), "Parsed external stylesheet");
+                                if origin_clean {
+                                    stylesheet.cssom_text = Some(Arc::from(css_text.as_str()));
+                                }
                                 Some(stylesheet)
                             }
                             Err(e) => {
@@ -24803,6 +25266,7 @@ impl Engine {
             view.sheet_links = sheet_links;
             view.fetched_sheets = fetched_sheets;
             view.live_sheets = late_sheets;
+            view.publish_link_sheets();
             // Read, not taken: a cancel before the relayout below (which
             // may drop this future at any await) finds it still set and
             // lays the document out (`load_cancelled`).
@@ -28342,6 +28806,36 @@ impl Engine {
                 || generation != commit.generation
                 || scroll != commit.scroll_offset
         });
+        // SKIP-IDENTICAL-RENDER: a new commit that is the frame on screen (a timer's relayout that
+        // changed nothing) is committed, and what was presented becomes this generation's, undrawn.
+        // The presented frame keeps its time, so the one-second refresh still draws it.
+        let identical = moved
+            && self.presenter.is_some()
+            && match (
+                self.presenter.as_ref().and_then(|presenter| presenter.latest(id)),
+                self.views.get(&id).and_then(|view| view.presented.as_ref()),
+            ) {
+                (Some(previous), Some(shown)) => {
+                    same_frame(previous, shown, &commit, |url| self.lctx.image_manager.is_cached(url))
+                }
+                _ => false,
+            };
+        if identical {
+            let mut commit = commit;
+            // The inputs this commit took moved no frame (LAT1c).
+            let n = (std::mem::take(&mut commit.inputs).len() as u32)
+                .saturating_add(std::mem::take(&mut commit.inputs_unpresented));
+            let generation = commit.generation;
+            self.presenter.as_mut().unwrap().commit(id, commit);
+            if let Some(view) = self.views.get_mut(&id) {
+                view.inputs_unpresented = view.inputs_unpresented.saturating_add(n);
+                if let Some(shown) = view.presented.as_mut() {
+                    shown.generation = generation;
+                }
+                view.frames_unchanged += 1;
+            }
+            return Ok(());
+        }
         if !moved {
             // A draw for any other reason presents the commit already held.
             // The inputs this commit took moved no frame (LAT1c).
@@ -28768,6 +29262,7 @@ impl Engine {
             values: bindings.take_value_writes(),
             checked: bindings.take_checked_writes(),
             layer_only: false,
+            style_only: false,
             probe: Default::default(),
         };
         Self::apply_control_writes(edit_states, checked_states, &mut writes);
@@ -28822,6 +29317,16 @@ impl Engine {
             );
             stats.forced_layouts = stats.forced_layouts.saturating_add(report.count);
             stats.forced_ms += report.ms;
+        }
+        if report.styled > 0 {
+            info!(
+                ?id,
+                forced_styles = report.styled,
+                ms = %format!("{:.1}", report.styled_ms),
+                "Reads of computed style alone answered from a style-only build (no layout)"
+            );
+            stats.forced_styles = stats.forced_styles.saturating_add(report.styled);
+            stats.forced_style_ms += report.styled_ms;
         }
         if report.framed > 0 {
             debug!(
@@ -28889,6 +29394,47 @@ impl Engine {
             if let Some(busy) = busy {
                 debug!(?id, busy, "Forced layout skipped: build state in use");
                 return None;
+            }
+            // REBUILD-AUDIT-READS: a read of computed style alone (`getComputedStyle(el).display`,
+            // `innerText`): the build, with what a build reads prepared as below, and no layout
+            // pass. Nothing of it is kept for the end-of-task relayout (FORCED-LAYOUT-REUSE keeps
+            // laid-out trees only).
+            if writes.style_only {
+                let started = std::time::Instant::now();
+                let baseline = AnimationBaseline::save(&lay);
+                built_since_publish.set(true);
+                Engine::apply_control_writes(
+                    &mut lay.edit_states.borrow_mut(),
+                    &mut lay.checked_states.borrow_mut(),
+                    writes,
+                );
+                lctx.install_web_fonts_for(&Engine::font_partition(building.url.as_ref()));
+                lctx.cache_svg_paint_styles(&document, Some(&lay), &sheets, &owners, javascript_enabled, building.viewport);
+                lctx.svg_paint_transitions(&lay, &document);
+                lctx.note_svg_paint(&lay, &document);
+                lctx.cache_inline_svgs(&document, Some(&lay));
+                let memo_aside = StyleMemoAside::take();
+                let styled = lctx.style_document(building.for_build(), &document, &sheets, javascript_enabled);
+                drop(memo_aside);
+                baseline.restore(&lay);
+                let root_element = document.document_element().map(|e| e.id.raw());
+                debug!(
+                    ?id,
+                    read = writes.probe.read,
+                    cause = writes.probe.cause,
+                    ms = started.elapsed().as_secs_f64() * 1000.0,
+                    elements = lay.last_build_elements.get(),
+                    "Forced style (no layout)"
+                );
+                let styled = Rc::new(styled);
+                return Some(rustkit_bindings::ForcedGeometry {
+                    source: Box::new(|| (HashMap::new(), HashMap::new())),
+                    text_rects: None,
+                    hit_tester: None,
+                    computed_lines: Some(computed_lines_source(move || Some(styled.clone()), root_element, lay.clone())),
+                    max_scroll: (0.0, 0.0),
+                    framed: false,
+                });
             }
             // LAT22 probe: why this read builds the tree instead of being
             // answered from an animation frame (same decisions as before,
@@ -33357,6 +33903,12 @@ fn publish_geometry(
                 .unwrap_or(true)
         })
     })));
+    // REBUILD-AUDIT-READS: whether the sheets of the last build, a style-only one included,
+    // have an `@container` rule (a style read then lays out). Live; unknown counts as yes.
+    let reads = Rc::downgrade(&lay);
+    bindings.set_container_rules_probe(Some(Rc::new(move || {
+        reads.upgrade().is_none_or(|lay| lay.container_rules.get())
+    })));
     let layout = Rc::downgrade(layout);
     let hit_layout = layout.clone();
     bindings.set_hit_tester(Some(layout_hit_tester(move || hit_layout.upgrade(), lay.element_scrolls.clone())));
@@ -33364,6 +33916,7 @@ fn publish_geometry(
     bindings.set_text_rects(Some(layout_text_rects(move || text_layout.upgrade())));
     let styles_layout = layout.clone();
     let styles = computed_lines_source(move || styles_layout.upgrade(), root_element, lay.clone());
+    let hidden_styles = lay.hidden_styles.clone();
     bindings.set_geometry_source(Box::new(move || {
         let Some(layout) = layout.upgrade() else {
             return Default::default();
@@ -33381,6 +33934,8 @@ fn publish_geometry(
     }));
     // LAT8: each element's computed style is formatted on its first read.
     bindings.set_computed_lines(Some(styles));
+    // YAHOO-Y1: a read of an unstyled hidden element asks the next build to style it.
+    bindings.set_hidden_styles(Some(hidden_styles));
 }
 
 /// The CSS animations as of this frame, for `getAnimations()`, and the
@@ -33653,6 +34208,12 @@ impl layout_ctx::LayoutCtx {
     /// box for the same node wins in `geometry_with_root`. An ad-hoc build
     /// with no view has no script to read it, and notes nothing.
     fn note_boxless_style(&self, box_: &LayoutBox, parent: Option<&ComputedStyle>) {
+        self.note_boxless_style_as(box_, parent, false);
+    }
+
+    /// `note_boxless_style`, marking the note as a hidden subtree's
+    /// (`BoxlessStyle::hidden`) when `hidden`.
+    fn note_boxless_style_as(&self, box_: &LayoutBox, parent: Option<&ComputedStyle>, hidden: bool) {
         let Some(node) = box_.node_id else {
             return;
         };
@@ -33664,8 +34225,223 @@ impl layout_ctx::LayoutCtx {
             noted.node_id = Some(node);
             lay.boxless_styles
                 .borrow_mut()
-                .insert(node, layout_ctx::BoxlessStyle { box_: noted, own_vars });
+                .insert(node, layout_ctx::BoxlessStyle { box_: noted, own_vars, hidden });
+            if hidden {
+                lay.hidden_styles.held.set(true);
+            }
         });
+    }
+
+    /// `<head>`'s computed style (`display: none` whatever is declared:
+    /// it never generates a box here) and its subtree's, for script
+    /// (YAHOO-Y1). `root_ancestor` is `<html>`'s chain entry.
+    fn note_head_styles(
+        &self,
+        head: &Rc<Node>,
+        stylesheets: &[Stylesheet],
+        css_vars: &HashMap<String, String>,
+        root_ancestor: &[Ancestor],
+        html_style: &ComputedStyle,
+    ) {
+        match self.with_building_lay(|lay| lay.hidden_styles.walked.get()) {
+            None => return,
+            Some(false) => {
+                self.forget_hidden_notes(head);
+                return;
+            }
+            Some(true) => {}
+        }
+        let NodeType::Element { tag_name, attributes, .. } = &head.node_type else {
+            return;
+        };
+        let _relational = RelationalNodeScope::enter(Some(head.clone()));
+        let siblings = head.parent().map(|p| {
+            p.children().iter().filter(|c| matches!(c.node_type, NodeType::Element { .. })).count()
+        });
+        let sib = SiblingContext {
+            index: 0,
+            count: siblings.unwrap_or(1).max(1),
+            type_index: 0,
+            type_count: 1,
+            has_children: Engine::node_has_children(head),
+        };
+        let mut style = self.compute_style_for_element(
+            tag_name,
+            attributes,
+            stylesheets,
+            css_vars,
+            root_ancestor,
+            &[],
+            sib,
+            Some(html_style),
+        );
+        self.resolve_computed_values(&mut style, Some(html_style));
+        style.display = rustkit_css::Display::None;
+        let mut styled = LayoutBox::new(BoxType::Block, style);
+        styled.node_id = Some(head.id.raw());
+        self.note_boxless_style(&styled, Some(html_style));
+        self.note_hidden_subtree_styles(
+            head,
+            "head",
+            attributes,
+            stylesheets,
+            css_vars,
+            root_ancestor,
+            &styled.style,
+        );
+    }
+
+    /// Drop the hidden-subtree notes (`BoxlessStyle::hidden`) of every
+    /// element under `node`.
+    fn forget_hidden_notes(&self, node: &Rc<Node>) {
+        self.with_building_lay(|lay| {
+            let mut notes = lay.boxless_styles.borrow_mut();
+            if !notes.values().any(|n| n.hidden) {
+                return;
+            }
+            let mut stack: Vec<Rc<Node>> = node.children().iter().cloned().collect();
+            while let Some(n) = stack.pop() {
+                if notes.get(&n.id.raw()).is_some_and(|b| b.hidden) {
+                    notes.remove(&n.id.raw());
+                }
+                stack.extend(n.children().iter().cloned());
+            }
+            lay.hidden_styles.held.set(notes.values().any(|n| n.hidden));
+        });
+    }
+
+    /// YAHOO-Y1: style the element children of `node`, an element that
+    /// generates no box (`display: none`, `<head>`), and everything under
+    /// them, for `getComputedStyle` alone. Chrome reads each such element's
+    /// own computed value (an abspos `inline-block` in `<head>` reads
+    /// `block`); with nothing styled they read `none`, and ad-block bait
+    /// checks took that for an ad blocker. Cascade and computed values
+    /// only: no boxes, no transitions, no memo, no restyle bookkeeping.
+    /// `ancestors` are `node`'s, `style` is its computed style. A build
+    /// with no view (nothing can read the notes) walks nothing.
+    #[allow(clippy::too_many_arguments)]
+    fn note_hidden_subtree_styles(
+        &self,
+        node: &Rc<Node>,
+        tag_lower: &str,
+        attributes: &rustkit_dom::AttrMap,
+        stylesheets: &[Stylesheet],
+        css_vars: &HashMap<String, String>,
+        ancestors: &[Ancestor],
+        style: &ComputedStyle,
+    ) {
+        match self.with_building_lay(|lay| lay.hidden_styles.walked.get()) {
+            None => return,
+            Some(false) => {
+                // A restyle keeps the notes it does not walk: under an
+                // element it built, they may be stale. Forgotten, a read
+                // misses and asks for the walk again.
+                if RESTYLE_BUILD.with(|b| b.borrow().is_some()) {
+                    self.forget_hidden_notes(node);
+                }
+                return;
+            }
+            Some(true) => {}
+        }
+        let children: Vec<Rc<Node>> = node
+            .children()
+            .iter()
+            .filter(|c| matches!(c.node_type, NodeType::Element { .. }))
+            .cloned()
+            .collect();
+        if children.is_empty() {
+            return;
+        }
+        let carried = match document_rule_index(stylesheets) {
+            Some(ix) => ix.reads.ancestor_entry_attributes(attributes),
+            None => attributes.clone(),
+        };
+        let mut chain: Vec<Ancestor> = Vec::with_capacity(ancestors.len() + 1);
+        chain.push(Rc::new((
+            tag_lower.to_string(),
+            element_classes(attributes),
+            attributes.get("id").cloned(),
+            Some(Rc::new(carried)),
+        )));
+        chain.extend(ancestors.iter().cloned());
+        let mut type_totals: HashMap<String, usize> = HashMap::new();
+        for c in &children {
+            if let NodeType::Element { tag_name, .. } = &c.node_type {
+                *type_totals.entry(lower_tag(tag_name).into_owned()).or_insert(0) += 1;
+            }
+        }
+        let mut type_seen: HashMap<String, usize> = HashMap::new();
+        let mut preceding: Vec<SiblingKey> = Vec::with_capacity(children.len());
+        for child in &children {
+            let NodeType::Element { tag_name, attributes, .. } = &child.node_type else {
+                continue;
+            };
+            let t = lower_tag(tag_name).into_owned();
+            let live = self.live_attributes(child.id.raw(), &t, attributes);
+            // Metadata elements read `display: none` from the no-style
+            // fallback, as in Chrome; a site's `<head>` holds hundreds, and
+            // styling them would cost every build. They still count as
+            // siblings for `:nth-child()`.
+            if matches!(
+                &*t,
+                "script" | "style" | "meta" | "link" | "title" | "base" | "template" | "noscript"
+            ) {
+                *type_seen.entry(t.clone()).or_insert(0) += 1;
+                let state = ElementState::of(&t, &live);
+                preceding.push((t, element_classes(&live), attributes.get("id").cloned(), state));
+                continue;
+            }
+            let sib = SiblingContext {
+                index: preceding.len(),
+                count: children.len(),
+                type_index: type_seen.get(&t).copied().unwrap_or(0),
+                type_count: type_totals.get(&t).copied().unwrap_or(1),
+                has_children: Engine::node_has_children(child),
+            };
+            let mut child_style = {
+                let _relational = RelationalNodeScope::enter(Some(child.clone()));
+                let _own = shadow_tree::OwnRules::install(child, &t, &live, &chain, sib);
+                self.compute_style_for_element(
+                    tag_name,
+                    &live,
+                    stylesheets,
+                    css_vars,
+                    &chain,
+                    &preceding,
+                    sib,
+                    Some(style),
+                )
+            };
+            self.resolve_computed_values(&mut child_style, Some(style));
+            // The build's blockification (CSS Display 3 §2.7), for the
+            // value script reads; `none` and `contents` stay.
+            let out_of_flow = matches!(
+                child_style.position,
+                rustkit_css::Position::Absolute | rustkit_css::Position::Fixed
+            );
+            if out_of_flow {
+                child_style.float = rustkit_css::Float::None;
+            }
+            let is_item = style.display.is_flex() || style.display.is_grid();
+            if is_item || out_of_flow || child_style.float != rustkit_css::Float::None {
+                child_style.display = child_style.display.blockified();
+            }
+            let mut noted = LayoutBox::new(BoxType::Block, child_style);
+            noted.node_id = Some(child.id.raw());
+            self.note_boxless_style_as(&noted, Some(style), true);
+            self.note_hidden_subtree_styles(
+                child,
+                &t,
+                &live,
+                stylesheets,
+                css_vars,
+                &chain,
+                &noted.style,
+            );
+            *type_seen.entry(t.clone()).or_insert(0) += 1;
+            let state = ElementState::of(&t, &live);
+            preceding.push((t, element_classes(&live), attributes.get("id").cloned(), state));
+        }
     }
 
     /// Remember the cascaded `::before`/`::after` style of `node` for
@@ -33960,6 +34736,9 @@ fn computed_lines_source(
             }
             None => match boxless.get(&node) {
                 Some(style) => {
+                    if style.hidden {
+                        lay.hidden_style_reads.set(lay.hidden_style_reads.get().saturating_add(1));
+                    }
                     let mut lines = computed_style_lines(&style.box_);
                     if style.own_vars {
                         lines.push_str(&custom_property_lines(&style.box_.style.custom_properties));
@@ -47080,7 +47859,7 @@ row.forEach(function () { row.forEach(function () { spun++; document.getElementB
         };
         let (outcomes, events, units_before) = run();
         // At 1 ms a unit the first script is far past 1 s of budget (its 22,500 inner callbacks are
-        // a unit each before anything they call: about 158,000 units on legion5), so the second is
+        // a unit each before anything they call: about 158,000 units on a Linux lane machine), so the second is
         // skipped.
         assert_eq!(outcomes, vec![ScriptOutcome::Ran, ScriptOutcome::OverBudget]);
         let (first, stop) = (events.first().copied(), events.get(1).copied());
@@ -56316,6 +57095,133 @@ mod image_loader_routing_tests {
             .unwrap();
         assert!(rt.block_on(manager.load(url)).is_err());
         assert!(seen.lock().unwrap().is_empty(), "{:?}", seen.lock().unwrap());
+    }
+}
+
+// ── A document that is not UTF-8 (NAV-UTF8-REFUSED, WEB-1000 12-04: vk.com,
+//    vk.ru, netease, userapi). The navigation read the body as strict UTF-8 and
+//    failed the load ("body is not UTF-8"); Chrome decodes it by the HTML
+//    encoding sniffing algorithm: BOM, then the Content-Type charset, then a
+//    <meta> in the first 1024 bytes, then a default. ──
+#[cfg(all(test, feature = "headless"))]
+mod document_encoding_tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    fn serve(routes: Vec<(&'static str, String, Vec<u8>)>) -> u16 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut buf = [0u8; 8192];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).to_string();
+                let path = head.split_whitespace().nth(1).unwrap_or("").to_string();
+                let (ctype, body) = routes
+                    .iter()
+                    .find(|(p, _, _)| *p == path)
+                    .map(|(_, c, b)| (c.clone(), b.clone()))
+                    .unwrap_or(("text/plain".into(), Vec::new()));
+                // A path under /e403/ answers 403, the rest 200.
+                let status = if path.starts_with("/e403/") { "403 Forbidden" } else { "200 OK" };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(&body);
+            }
+        });
+        port
+    }
+
+    fn page(head: &[u8], text: &[u8]) -> Vec<u8> {
+        let mut b = b"<!doctype html><html><head>".to_vec();
+        b.extend_from_slice(head);
+        b.extend_from_slice(b"</head><body><p id=t>");
+        b.extend_from_slice(text);
+        b.extend_from_slice(b"</p></body></html>");
+        b
+    }
+
+    fn text_of(port: u16, path: &str) -> String {
+        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        let view = engine
+            .create_headless_view(Bounds { x: 0, y: 0, width: 200, height: 100 })
+            .expect("view");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(engine.load_url(view, Url::parse(&format!("http://127.0.0.1:{port}{path}")).unwrap()))
+            .expect("a document that is not UTF-8 must load");
+        let out = engine.execute_script(view, "document.getElementById('t').textContent").unwrap();
+        out.strip_prefix("String(\"").and_then(|o| o.strip_suffix("\")")).unwrap_or(&out).to_string()
+    }
+
+    // "Привет" in windows-1251, and "中文" in GBK.
+    const CP1251: &[u8] = &[0xCF, 0xF0, 0xE8, 0xE2, 0xE5, 0xF2];
+    const GBK: &[u8] = &[0xD6, 0xD0, 0xCE, 0xC4];
+
+    #[test]
+    fn a_meta_charset_in_the_first_1024_bytes_decodes_the_document() {
+        let port = serve(vec![
+            ("/meta", "text/html".into(), page(b"<meta charset=\"windows-1251\">", CP1251)),
+            (
+                "/equiv",
+                "text/html".into(),
+                page(b"<meta http-equiv=\"Content-Type\" content=\"text/html; charset=windows-1251\">", CP1251),
+            ),
+        ]);
+        assert_eq!(text_of(port, "/meta"), "Привет");
+        assert_eq!(text_of(port, "/equiv"), "Привет");
+    }
+
+    #[test]
+    fn the_content_type_charset_decodes_the_document_and_beats_the_meta() {
+        let port = serve(vec![
+            ("/gbk", "text/html; charset=GBK".into(), page(b"", GBK)),
+            // The header wins over a <meta> that says otherwise.
+            ("/both", "text/html; charset=gbk".into(), page(b"<meta charset=\"windows-1251\">", GBK)),
+        ]);
+        assert_eq!(text_of(port, "/gbk"), "中文");
+        assert_eq!(text_of(port, "/both"), "中文");
+    }
+
+    /// A server's error page is shown as the page, so it is decoded the same
+    /// way. Chrome for Testing 148.0.7778.216, status 403, body
+    /// `<p id=p>Acc\xe8s refus\xe9 caf\xe9</p>`: "Accès refusé café" with the
+    /// charset in the header, in a <meta>, and with no declaration (Talos,
+    /// 12-05). The strict UTF-8 read made the body '' and failed the load.
+    #[test]
+    fn an_error_page_that_is_not_utf8_is_decoded_like_any_document() {
+        let body = b"Acc\xe8s refus\xe9 caf\xe9";
+        let port = serve(vec![
+            ("/e403/header", "text/html; charset=windows-1252".into(), page(b"", body)),
+            ("/e403/meta", "text/html".into(), page(b"<meta charset=windows-1252>", body)),
+            ("/e403/bare", "text/html".into(), page(b"", body)),
+        ]);
+        for path in ["/e403/header", "/e403/meta", "/e403/bare"] {
+            assert_eq!(text_of(port, path), "Accès refusé café", "{path}");
+        }
+    }
+
+    #[test]
+    fn an_error_response_with_no_body_still_fails_the_navigation() {
+        let port = serve(vec![("/e403/empty", "text/html".into(), Vec::new())]);
+        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        let view = engine
+            .create_headless_view(Bounds { x: 0, y: 0, width: 200, height: 100 })
+            .expect("view");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        assert!(rt
+            .block_on(engine.load_url(view, Url::parse(&format!("http://127.0.0.1:{port}/e403/empty")).unwrap()))
+            .is_err());
+    }
+
+    #[test]
+    fn an_undeclared_document_that_is_not_utf8_loads_as_windows_1252() {
+        // No BOM, header charset or meta: Chrome for Testing 148.0.7778.216
+        // decodes it as windows-1252 (characterSet "windows-1252", text "café").
+        let port = serve(vec![("/bare", "text/html".into(), page(b"", b"caf\xE9"))]);
+        assert_eq!(text_of(port, "/bare"), "café");
     }
 }
 

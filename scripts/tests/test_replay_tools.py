@@ -11,6 +11,10 @@ ChromeReplayTests is left out on purpose: when google-chrome-stable is
 present the class is not skipped, and the synthetic HAR trace has disagreed
 with the pin on CI (missing inline#2 execute). That is environment-dependent;
 the portable pins still run.
+
+Develop also added a thin unittest wrapper for the same path; this file
+keeps the portable-only filter so script-guards stay deterministic on
+machines that happen to have chrome-stable.
 """
 from __future__ import annotations
 

@@ -1207,7 +1207,7 @@ def log_findings(path):
 # count): a span this does not know, or one with any other text in its braces, is not the engine's prefix.
 # The names are every span the engine's code opens (tests/test_stress.py reads them out of crates/ and
 # holds this list to them: a span missing here would drop the records written inside it).
-ENGINE_SPAN_NAMES = ("relayout", "render", "build_display_list", "build_layout_tree", "layout_compute",
+ENGINE_SPAN_NAMES = ("relayout", "render", "build_display_list", "build_layout_tree", "style_only_build", "layout_compute",
                      "renderer_execute", "get_surface_size", "get_surface_texture", "get_headless_texture_view")
 ENGINE_SPAN = (r"(?:" + "|".join(ENGINE_SPAN_NAMES) + r")"
                r"(?:\{[a-z_]+=(?:EngineViewId\(\d+\)|\d+)(?: [a-z_]+=(?:EngineViewId\(\d+\)|\d+))*\})?")
