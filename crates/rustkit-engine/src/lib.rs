@@ -16695,16 +16695,22 @@ impl layout_ctx::LayoutCtx {
                 // (`rustkit_layout::NO_RATIO_KEY_PREFIX`). `width=` / `height=` are
                 // presentational hints, as on `<img>`. It paints nothing yet.
                 if tag_lower == "video" || (tag_lower == "audio" && attributes.contains_key("controls")) {
-                    let hint = |name: &str| attributes.get(name).and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| *v >= 0.0);
+                    // HTML dimension values: `245px` is 245, `100%` a percentage.
+                    let hint = |name: &str| {
+                        attributes
+                            .get(name)
+                            .and_then(|v| html_dimension(v, false))
+                            .and_then(|v| rustkit_css::parse_length(&v))
+                    };
                     let mut style = style.clone();
                     if let Some(w) = hint("width") {
                         if matches!(style.width, rustkit_css::Length::Auto) && !style.size_declared[0] {
-                            style.width = rustkit_css::Length::Px(w);
+                            style.width = w;
                         }
                     }
                     if let Some(h) = hint("height") {
                         if matches!(style.height, rustkit_css::Length::Auto) && !style.size_declared[1] {
-                            style.height = rustkit_css::Length::Px(h);
+                            style.height = h;
                         }
                     }
                     // MEDIA-AVF M1.2: once a video's metadata is in, its box takes the
