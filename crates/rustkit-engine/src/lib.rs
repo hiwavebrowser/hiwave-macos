@@ -993,6 +993,8 @@ mod attr_value_escape_tests;
 mod css_has_tests;
 #[cfg(test)]
 mod container_query_tests;
+#[cfg(test)]
+mod cq_units_tests;
 #[cfg(all(test, feature = "headless"))]
 mod nav_state_reset_tests;
 #[cfg(all(test, feature = "headless"))]

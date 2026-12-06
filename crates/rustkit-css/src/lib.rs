@@ -4099,6 +4099,8 @@ mod monospace_size_unit_tests;
 mod clip_parse_tests;
 #[cfg(test)]
 mod outline_parse_tests;
+#[cfg(test)]
+mod cq_unit_parse_tests;
 pub mod content;
 pub mod scrollbar;
 pub use scrollbar::{parse_scrollbar_color, parse_scrollbar_width, ScrollbarPart, WebkitScrollbar};
