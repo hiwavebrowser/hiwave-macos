@@ -4,7 +4,7 @@
 //! `pump_frames` relaid the parent out (`RelayoutCause::Timer`) whenever any of its frames had, because
 //! the parent's paint includes the frame's. MotionMark's runner page (one test frame changing two styles
 //! a frame) paid a full style and box build every frame for no mutation of its own: 673 of 678 of its
-//! relayouts had `mutations={}` (legion5, Multiply held at complexity 1). Speedometer's runner holds one
+//! relayouts had `mutations={}` (a Linux lane machine, Multiply held at complexity 1). Speedometer's runner holds one
 //! test frame too.
 
 use super::*;
