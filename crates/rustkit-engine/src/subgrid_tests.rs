@@ -25,6 +25,8 @@ div { box-sizing: border-box }
 #s5 { grid-column: 1 / 4; display: grid; grid-template-columns: subgrid }
 #g6 { display: grid; grid-template-columns: 120px 120px; grid-template-rows: auto auto; margin-top: 10px }
 #s6 { grid-row: 1 / 3; grid-column: 1; display: grid; grid-template-rows: subgrid; grid-template-columns: subgrid }
+#g7 { display: grid; grid-template-rows: repeat(3, minmax(0, auto)); grid-auto-flow: column; grid-auto-columns: 200px; column-gap: 10px; margin-top: 10px; font: 16px/20px sans-serif }
+.c7 { grid-row: span 3; display: grid; grid-template-rows: subgrid }
 </style></head><body>
 <div id="g1">
  <div class="card" id="cA"><div id="k1" style="height:30px"></div><div id="k2" style="height:10px"></div><div id="k3" style="height:5px"></div></div>
@@ -47,6 +49,10 @@ div { box-sizing: border-box }
 <div id="g6">
  <div id="s6"><div id="k23" style="height:25px"></div><div id="k24" style="height:15px"></div></div>
  <div id="k25" style="grid-column:2;grid-row:1;height:40px"></div>
+</div>
+<div id="g7">
+ <div class="c7"><div id="k26"><div style="display:inline-block;vertical-align:top;width:50px;height:100px"></div></div><div id="k27" style="display:flex"><span>a</span><span>b</span><span>c</span><span>d</span></div><div id="k28">x</div></div>
+ <div class="c7"><div id="k29" style="height:20px"></div><div id="k30">one</div><div id="k31">two</div></div>
 </div>
 </body></html>"#;
 
@@ -143,4 +149,22 @@ fn subgrid_items_place_by_the_parent_line_names() {
 #[test]
 fn subgrid_in_both_axes_shares_the_parent_rows() {
     assert_eq!(boxes(23, 25), ["k23 0,452,120,25", "k24 0,492,120,15", "k25 120,452,120,40"]);
+}
+
+/// The parent's rows come from the subgrid items' laid-out heights, not
+/// the estimates: a one-line flex row of four spans the estimate charges
+/// four lines (80px; Chrome 20).
+#[test]
+fn subgrid_rows_follow_the_items_real_heights() {
+    assert_eq!(
+        boxes(26, 31),
+        [
+            "k26 0,517,200,100",
+            "k27 0,617,200,20",
+            "k28 0,637,200,20",
+            "k29 210,517,200,20",
+            "k30 210,617,200,20",
+            "k31 210,637,200,20",
+        ]
+    );
 }
