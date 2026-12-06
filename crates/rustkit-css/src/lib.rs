@@ -4615,6 +4615,24 @@ pub fn parse_opacity(value: &str) -> Option<f32> {
     Some(opacity.clamp(0.0, 1.0))
 }
 
+/// A `calc()` whose terms are all plain numbers (`calc(10 - 3 + 1)`), as its
+/// number. `None` for anything else, including a unit or a percentage. Callers
+/// that need an `<integer>` round the result (css-values-4 §10.9).
+pub fn parse_calc_number(value: &str) -> Option<f32> {
+    let value = value.trim().to_ascii_lowercase();
+    let inner = value.strip_prefix("calc(")?.strip_suffix(')')?;
+    let inner = inner.replace(['\t', '\n', '\r', '\u{c}'], " ");
+    // `parse_calc_sum` files a bare number under `px`: no unit may reach it.
+    let bare = inner.replace("calc", "");
+    if !bare.chars().all(|c| c.is_ascii_digit() || " .+-*/()e".contains(c))
+        || nesting_depth(&value) > MATH_MAX_NESTING
+    {
+        return None;
+    }
+    let sum = parse_calc_sum(&hold_at_float_max(&inner))?;
+    sum.px.is_finite().then_some(sum.px)
+}
+
 /// Rewrites each number past `f32`'s range as `f32::MAX`, where Chromium holds it
 /// (`calc(1e40 * 1e-40)` is 0.034), because the calc parser refuses an infinity
 /// for every property.
@@ -5902,6 +5920,16 @@ mod tests {
         assert_eq!(parse_length("calc(100% - )"), None);
         assert_eq!(parse_length("calc(100% - 10foo)"), None);
         assert_eq!(parse_length("calc()"), None);
+    }
+
+    #[test]
+    fn a_unitless_calc_is_a_number() {
+        assert_eq!(parse_calc_number("calc(10 - 3 + 1)"), Some(8.0));
+        assert_eq!(parse_calc_number("calc(22 / 2)"), Some(11.0));
+        assert_eq!(parse_calc_number("calc((2 + 1) * 4)"), Some(12.0));
+        assert_eq!(parse_calc_number("calc(8px)"), None);
+        assert_eq!(parse_calc_number("calc(50%)"), None);
+        assert_eq!(parse_calc_number("8"), None);
     }
 
     #[test]
