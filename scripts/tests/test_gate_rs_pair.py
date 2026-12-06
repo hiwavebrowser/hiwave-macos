@@ -95,13 +95,34 @@ class Compare(unittest.TestCase):
         self.assertFalse(res["green"])
         self.assertEqual(res["lost"], ["bbc:loads"])
 
+    def test_chrome_move_under_five_percent_is_not_chrome_side(self):
+        # Chrome 200 -> 205 (2.4%) with RustKit steady: too small a move to blame Chrome, so lost.
+        base = site("bbc", readable=True, chrome_words=200, rustkit_words=180)
+        cand = site("bbc", readable=False, chrome_words=205, rustkit_words=178)
+        res = rs_pair.compare({"bbc": base}, {"bbc": cand})
+        self.assertEqual(res["lost"], ["bbc:readable"])
+        self.assertFalse(any("chrome-side" in n for n in res["notes"]), res["notes"])
+
+    def test_live_variant_site_missing_from_candidate_is_settle_on_replay(self):
+        res = rs_pair.compare({"walmart": site("walmart")}, {})
+        self.assertTrue(res["green"])
+        self.assertTrue(any("walmart" in n and "settle on replay" in n for n in res["notes"]), res["notes"])
+
+    def test_x_and_microsoft_are_live_variant(self):
+        for sid in ("x", "microsoft"):
+            res = rs_pair.compare({sid: site(sid)}, {sid: site(sid, loads=False)})
+            self.assertTrue(res["green"], sid)
+            self.assertTrue(any(n.startswith(sid + ":") and "settle on replay" in n for n in res["notes"]),
+                            res["notes"])
+
     def test_site_missing_from_candidate_is_lost(self):
         res = rs_pair.compare({"bbc": site("bbc")}, {})
         self.assertEqual(res["lost"], ["bbc:missing"])
 
 
 class Cli(unittest.TestCase):
-    def run_cli(self, base, cand):
+    def run_cli(self, base, cand, extra=(), raw=None):
+        """raw: {(arm, filename): text} written as-is (e.g. malformed JSON)."""
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
             for arm, rows in (("base", base), ("cand", cand)):
@@ -109,10 +130,33 @@ class Cli(unittest.TestCase):
                 for r in rows:
                     (out / arm / ("%s.json" % r["id"])).write_text(json.dumps(r))
                 (out / arm / "summary.json").write_text(json.dumps({"points": 0}))
-            buf = io.StringIO()
-            with contextlib.redirect_stdout(buf):
-                rc = rs_pair.main(["compare", str(out)])
-            return rc, buf.getvalue()
+            for (arm, name), text in (raw or {}).items():
+                (out / arm / name).write_text(text)
+            buf, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err):
+                rc = rs_pair.main(["compare", str(out)] + list(extra))
+            return rc, buf.getvalue() + err.getvalue()
+
+    def test_cli_flakes_overrides_the_list(self):
+        base = [site("bbc"), site("walmart")]
+        cand = [site("bbc", loads=False), site("walmart", loads=False)]
+        rc, text = self.run_cli(base, cand, ["--flakes", "bbc"])
+        self.assertEqual(rc, 1)
+        self.assertIn("bbc: loads lost (live-variant site: settle on replay)", text)
+        self.assertEqual(text.strip().splitlines()[-1], "RS-PAIR RED: lost ['walmart:loads']")
+
+    def test_cli_malformed_json_is_usage_error(self):
+        rc, text = self.run_cli([WIKI_BASE], [WIKI_CAND], raw={("cand", "bbc.json"): "{not json"})
+        self.assertEqual(rc, 2)
+        self.assertIn("malformed JSON", text)
+        self.assertNotIn("RS-PAIR GREEN", text)
+
+    def test_cli_empty_arm_is_usage_error_not_green(self):
+        for base, cand in (([], [WIKI_CAND]), ([WIKI_BASE], [])):
+            rc, text = self.run_cli(base, cand)
+            self.assertEqual(rc, 2)
+            self.assertIn("no site JSON", text)
+            self.assertNotIn("RS-PAIR GREEN", text)
 
     def test_cli_green_with_chrome_side_note(self):
         rc, text = self.run_cli([WIKI_BASE], [WIKI_CAND])

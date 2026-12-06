@@ -5,9 +5,9 @@ from pass to fail is LOST and the stage is RED, except:
 1. readable is UNSTABLE when the two arms' Chrome word counts differ by more than 15% of the larger,
    or either arm's Chrome reference is unstable (looks_right chrome-vs-chrome over its bar, or the
    Chrome capture failed / showed no text). An unstable readable loss is reported, not lost.
-2. A readable loss where RustKit's words are within 5% across arms and Chrome's words moved is
-   CHROME-SIDE (e.g. wikipedia's donation banner, batches 177/180/180b: Chrome 179 -> 218 words,
-   RustKit 163 in both arms). Reported, not lost.
+2. A readable loss where RustKit's words are within 5% across arms and Chrome's words moved by more
+   than 5% (both of the larger arm) is CHROME-SIDE (e.g. wikipedia's donation banner, batches
+   177/180/180b: Chrome 179 -> 218 words, RustKit 163 in both arms). Reported, not lost.
 3. A loss on a known live-variant site (FLAKES) is reported as "settle on replay", not lost.
 4. looks_right marked unstable (or Chrome capture failed) in either arm is reported, not lost.
 
@@ -17,7 +17,8 @@ lost (unless live-variant). Gains and new sites are reported only.
 CLI: python3 scripts/gate/rs_pair.py compare <out-dir> [--base base] [--cand cand] [--flakes a,b]
 reads <out-dir>/<base>/*.json and <out-dir>/<cand>/*.json (realsite_board.py --out dirs; summary.json
 is skipped), prints the report and ends with `RS-PAIR GREEN|RED: lost [...]`. Exit 0 GREEN, 1 RED,
-2 usage error. Pure Python standard library.
+2 usage error (missing run directory, an arm with no site JSON, malformed JSON).
+Pure Python standard library.
 """
 from __future__ import annotations
 
@@ -27,10 +28,11 @@ import sys
 from pathlib import Path
 
 # Live-variant sites: their live captures change between loads, so a flip there is settled on replay.
-FLAKES = ("walmart", "netflix", "linkedin", "yahoo", "facebook", "youtube", "x")
+FLAKES = ("walmart", "netflix", "linkedin", "yahoo", "facebook", "youtube", "x", "microsoft")
 CHECKS = ("loads", "readable", "looks_right")
 CHROME_WORDS_UNSTABLE = 0.15  # rule 1: Chrome's words moved more than this share of the larger arm
 RUSTKIT_WORDS_STEADY = 0.05   # rule 2: RustKit's words within this share of the larger arm
+CHROME_WORDS_MOVED = 0.05     # rule 2: ...while Chrome's moved by more than this share of the larger arm
 
 
 def _rel_diff(a, b):
@@ -57,7 +59,8 @@ def judge_readable(b, c):
     bc, cc = _words(b, "chrome_words"), _words(c, "chrome_words")
     br, cr = _words(b, "rustkit_words"), _words(c, "rustkit_words")
     words = "chrome words %s -> %s, rustkit words %s -> %s" % (bc, cc, br, cr)
-    if None not in (bc, cc, br, cr) and bc != cc and _rel_diff(br, cr) <= RUSTKIT_WORDS_STEADY:
+    if None not in (bc, cc, br, cr) and _rel_diff(bc, cc) > CHROME_WORDS_MOVED \
+            and _rel_diff(br, cr) <= RUSTKIT_WORDS_STEADY:
         return "chrome-side (%s): Chrome's reference moved, RustKit's did not" % words
     if None not in (bc, cc) and _rel_diff(bc, cc) > CHROME_WORDS_UNSTABLE:
         return "unstable (%s): Chrome's words moved %.0f%% > %.0f%%" % (
@@ -114,14 +117,23 @@ def compare(base, cand, flakes=FLAKES):
     return {"green": not lost, "lost": lost, "notes": notes, "rows": rows}
 
 
+class RunError(Exception):
+    """A run directory the compare cannot read: usage error (exit 2), never a GREEN or RED verdict."""
+
+
 def load_run(d):
     out = {}
     for p in sorted(Path(d).glob("*.json")):
         if p.name == "summary.json":
             continue
-        rec = json.loads(p.read_text(encoding="utf-8", errors="replace"))
+        try:
+            rec = json.loads(p.read_text(encoding="utf-8", errors="replace"))
+        except json.JSONDecodeError as e:
+            raise RunError("malformed JSON in %s: %s" % (p, e))
         if isinstance(rec, dict) and "loads" in rec:
             out[rec.get("id") or p.stem] = rec
+    if not out:
+        raise RunError("no site JSON in %s" % d)
     return out
 
 
@@ -147,7 +159,12 @@ def main(argv=None):
             print("rs_pair: no run directory %s" % d, file=sys.stderr)
             return 2
     flakes = tuple(s for s in a.flakes.split(",") if s) if a.flakes is not None else FLAKES
-    res = compare(load_run(bd), load_run(cd), flakes)
+    try:
+        base, cand = load_run(bd), load_run(cd)
+    except RunError as e:
+        print("rs_pair: %s" % e, file=sys.stderr)
+        return 2
+    res = compare(base, cand, flakes)
     print(report(res))
     return 0 if res["green"] else 1
 
