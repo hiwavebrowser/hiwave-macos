@@ -58,7 +58,7 @@ class Config(unittest.TestCase):
         self.assertEqual(light.tier, "light")
         names = [n for n, _, _ in stages.stages(light)]
         self.assertIn("campaign", names)
-        for full in ("board", "ab", "wpt", "test262", "realwindow"):
+        for full in ("board", "ab", "anim", "wpt", "test262", "realwindow"):
             self.assertNotIn(full, names)
         self.assertEqual(cfg(member_tier="full").tier, "full")
         self.assertIn("realwindow", [n for n, _, _ in stages.stages(cfg(member_tier="full"))])
