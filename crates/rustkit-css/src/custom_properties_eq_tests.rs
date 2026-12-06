@@ -85,3 +85,26 @@ fn an_override_that_restates_the_inherited_value_is_equal() {
     let b = CustomProperties::over(&root(4), layer(&[]));
     assert!(a == b);
 }
+
+/// #1704 R1 (Prometheus, Atlas 2026-12-06): equal own layers over parents that differ only in what those layers
+/// override are equal. The walk must not answer from the parents alone.
+#[test]
+fn an_override_that_hides_the_parents_difference_is_equal() {
+    let pa = Arc::new(CustomProperties::from_map([("--x".to_string(), "a".to_string())].into()));
+    let pb = Arc::new(CustomProperties::from_map([("--x".to_string(), "b".to_string())].into()));
+    let a = CustomProperties::over(&pa, layer(&[("--x", Some("1"))]));
+    let b = CustomProperties::over(&pb, layer(&[("--x", Some("1"))]));
+    assert_eq!(a.to_map(), b.to_map());
+    assert!(a == b);
+}
+
+/// The same with a `None` entry: a mask hides the parents' difference.
+#[test]
+fn a_mask_that_hides_the_parents_difference_is_equal() {
+    let pa = Arc::new(CustomProperties::from_map([("--x".to_string(), "a".to_string())].into()));
+    let pb = Arc::new(CustomProperties::from_map([("--x".to_string(), "b".to_string())].into()));
+    let a = CustomProperties::over(&pa, layer(&[("--x", None)]));
+    let b = CustomProperties::over(&pb, layer(&[("--x", None)]));
+    assert_eq!(a.to_map(), b.to_map());
+    assert!(a == b);
+}
