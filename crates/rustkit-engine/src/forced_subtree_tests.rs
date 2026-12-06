@@ -9,8 +9,9 @@
 //! * `the_clamp_loop_reads_what_a_full_build_reads` (correctness, green on develop and it must stay
 //!   so): every iteration's answers (`offsetHeight`, `innerText`, `getBoundingClientRect().height`)
 //!   equal what a freshly loaded document with that text reads, i.e. a full build.
-//! * `a_forced_read_after_a_text_write_lays_out_only_the_dirty_block` (RED on develop): the elements
-//!   laid out per forced read stay in the dirty block's subtree, far below the document's size.
+//! * `a_forced_read_after_a_text_write_lays_out_only_the_dirty_block` (RED on develop): after the
+//!   task's first forced read (one full build), the elements laid out per forced read stay in the
+//!   dirty block's subtree, far below the document's size.
 //!
 //! Expected values do not come from Chrome here: the answers are compared with this engine's own
 //! full build, and the bound is a count of laid-out elements, which Chrome has no analogue for.
@@ -136,12 +137,15 @@ fn a_forced_read_after_a_text_write_lays_out_only_the_dirty_block() {
     .expect("count");
     assert!(total > 2000, "the page is cnn-sized: {total} elements");
     let (n, laid) = run_loop(&mut engine, view);
-    let per_read = laid / n as u64;
-    // The dirty block is `#clamp` and its two descendants and a text node's parent: a handful.
-    // The bound leaves room for the box, its children and anything the splice must re-place; it is
-    // far under the document's size, which is what every read lays out today.
+    // The task's first forced read has no earlier forced build to splice into and builds the
+    // document (at most `total` elements); every later read builds the dirty block. The dirty block
+    // is `#t` and what is on its path: a handful. The bound leaves room for the box, its children
+    // and anything the splice must re-place; it is far under the document's size, which is what
+    // every read lays out today (Atlas, 2026-12-06: reads after the task's first <= 50 each).
+    let after_first = laid.saturating_sub(total) / (n as u64 - 1);
     assert!(
-        per_read <= 50,
-        "{per_read} elements laid out per forced read ({laid} over {n} reads) in a {total}-element page"
+        laid <= total + 50 * (n as u64 - 1),
+        "{laid} elements laid out over {n} forced reads in a {total}-element page: \
+         {after_first} per read after the first, beyond one full build"
     );
 }
