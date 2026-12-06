@@ -3006,14 +3006,15 @@ thread_local! {
 
 impl PartialEq for CustomProperties {
     /// Equal when the properties in effect are (the merged views agree).
-    /// CUSTOM-PROPS-EQ: layer by layer first, without allocating. A layer is
-    /// a pure function of its parent's merged view and its own entries, so
-    /// two layers with equal own entries are equal exactly when their parents
-    /// are; parents shared by `Arc` (the `:root` layer, usually) end the walk
-    /// by pointer. Only where two own layers differ, which another layering of
-    /// the same values can do, do both sides merge (`to_map`). Two builds of
-    /// one page make chains of the same shape, so an unchanged style no longer
-    /// merges its whole chain twice.
+    /// CUSTOM-PROPS-EQ: a walk down both chains first, without allocating.
+    /// Layer after layer with equal own entries down to one shared layer (an
+    /// `Arc`, usually the root's) or to both chains' ends means the merged
+    /// views are equal. Anything else (own entries that differ, chains of
+    /// different length) decides nothing, since an own layer can override or
+    /// mask exactly what differs below it, or another layering can hold the
+    /// same values: both whole chains are merged and compared, as before.
+    /// Two builds of one page make chains of the same shape, so an unchanged
+    /// style no longer merges its whole chain twice.
     fn eq(&self, other: &Self) -> bool {
         let (mut a, mut b) = (self, other);
         loop {
@@ -3021,7 +3022,7 @@ impl PartialEq for CustomProperties {
                 return true;
             }
             if a.own != b.own {
-                return a.to_map() == b.to_map();
+                break;
             }
             match (a.parent.as_deref(), b.parent.as_deref()) {
                 (None, None) => return true,
@@ -3029,11 +3030,10 @@ impl PartialEq for CustomProperties {
                     a = pa;
                     b = pb;
                 }
-                // One chain ends where the other goes on: the parent's
-                // properties may all be masked or restated, so merge.
-                _ => return a.to_map() == b.to_map(),
+                _ => break,
             }
         }
+        self.to_map() == other.to_map()
     }
 }
 
