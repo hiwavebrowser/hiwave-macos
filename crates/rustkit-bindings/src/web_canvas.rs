@@ -222,6 +222,23 @@ fn nums<const N: usize>(args: &[JsValue], from: usize) -> Option<[f32; N]> {
     Some(out)
 }
 
+/// Standard base64 with padding (RFC 4648 section 4).
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = chunk.iter().enumerate().fold(0u32, |n, (i, b)| n | (*b as u32) << (16 - 8 * i));
+        for k in 0..4 {
+            if k <= chunk.len() {
+                out.push(ALPHABET[(n >> (18 - 6 * k) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
 fn text(args: &[JsValue], i: usize) -> Option<&str> {
     match args.get(i) {
         Some(JsValue::String(s)) => Some(s.as_str()),
@@ -374,6 +391,26 @@ pub(crate) fn install(
                     .or_insert_with(|| CanvasRenderingContext2D::new(w, hgt));
                 store.painted = true;
                 return JsValue::Undefined;
+            }
+            // `toDataURL`: the canvas's whole bitmap as a PNG data URL. A
+            // canvas with no context yet is transparent. "SecurityError"
+            // when the bitmap is not origin-clean; "" when it is too large
+            // to hold or to encode (the script answers "data:,").
+            if op == "toDataURL" {
+                let (w, hgt) = (dimension(args, 3, 300), dimension(args, 4, 150));
+                let rgba = match store.contexts.get(&node) {
+                    Some(ctx) if !ctx.is_origin_clean() => return JsValue::String("SecurityError".into()),
+                    Some(ctx) if rustkit_canvas::bitmap_fits(w, hgt) => ctx.get_image_data(0, 0, w, hgt).data,
+                    None => match rustkit_canvas::rgba_len(w, hgt) {
+                        Some(n) if rustkit_canvas::bitmap_fits(w, hgt) => vec![0; n],
+                        _ => Vec::new(),
+                    },
+                    _ => Vec::new(),
+                };
+                return match rustkit_codecs::encode_png(w, hgt, &rgba) {
+                    Ok(png) => JsValue::String(format!("data:image/png;base64,{}", base64(&png))),
+                    Err(_) => JsValue::String(String::new()),
+                };
             }
             if matches!(op, "isPointInPath" | "isPointInStroke") {
                 let Some(ctx) = store.contexts.get(&node) else {
