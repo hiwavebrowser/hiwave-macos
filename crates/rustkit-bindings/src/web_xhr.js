@@ -49,7 +49,7 @@
     // ---- a small event target (the DOM one is for nodes)
     var TYPES = ['readystatechange', 'loadstart', 'progress', 'abort', 'error', 'load', 'timeout', 'loadend'];
     function initTarget(target) {
-        var listeners = {};
+        var listeners = Object.create(null);
         Object.defineProperty(target, L, { value: listeners });
         TYPES.forEach(function (t) { target['on' + t] = null; });
     }
@@ -103,8 +103,10 @@
         'cookie2': 1, 'date': 1, 'dnt': 1, 'expect': 1, 'host': 1, 'keep-alive': 1, 'origin': 1,
         'referer': 1, 'te': 1, 'trailer': 1, 'transfer-encoding': 1, 'upgrade': 1, 'via': 1
     };
+    Object.setPrototypeOf(FORBIDDEN, null);
     var TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
     var RESPONSE_TYPES = { '': 1, 'text': 1, 'json': 1, 'arraybuffer': 1, 'blob': 1, 'document': 1 };
+    Object.setPrototypeOf(RESPONSE_TYPES, null);
 
     function normalizeMethod(method) {
         var m = String(method);

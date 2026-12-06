@@ -181,6 +181,7 @@
     });
     // tabIndex: the attribute, else 0 for the elements that are focusable by default, else -1.
     var FOCUSABLE = { a: 1, area: 1, button: 1, input: 1, select: 1, textarea: 1, iframe: 1, summary: 1, details: 0, object: 1, embed: 1 };
+    Object.setPrototypeOf(FOCUSABLE, null);
     [H, SV].forEach(function (C) {
         def(C, 'tabIndex', function () {
             var n = parseInt(this.getAttribute('tabindex'), 10);

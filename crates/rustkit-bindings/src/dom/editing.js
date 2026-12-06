@@ -54,6 +54,7 @@
     // ---- document.execCommand (the Editing API's text-control subset) ----
     var COMMANDS = { copy: 'copy', cut: 'cut', paste: 'paste', selectall: 'selectAll',
                      undo: 'undo', redo: 'redo', inserttext: 'insertText' };
+    Object.setPrototypeOf(COMMANDS, null);
     function name(cmd) { return COMMANDS[String(cmd).toLowerCase()] || null; }
     // The focused text control execCommand acts on.
     function target() {
