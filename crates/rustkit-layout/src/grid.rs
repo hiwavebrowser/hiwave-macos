@@ -1633,6 +1633,10 @@ struct LentTracks {
 }
 
 thread_local! {
+    /// What the subgrid just laid out measured in its lent rows: its
+    /// address, then per lent row the margin box its items need.
+    static SUBGRID_ROW_REPORT: std::cell::RefCell<Option<(usize, Vec<f32>)>> =
+        const { std::cell::RefCell::new(None) };
     /// The tracks lent to the next subgrid laid out: the subgrid's address,
     /// then its columns and rows. Set by the parent's Phase 9 around the
     /// call and taken at the top of the subgrid's layout.
@@ -1862,6 +1866,26 @@ fn subgrid_contributions(
     local
 }
 
+/// A placed subgrid's edge (margin, border, padding) at the start and end
+/// of one axis, and half the difference between its gap and the parent's.
+fn lent_edges(item: &LayoutBox, horizontal: bool, parent_gap: f32) -> (f32, f32, f32) {
+    let half = (subgrid_gap(item, horizontal, parent_gap) - parent_gap) / 2.0;
+    let d = &item.dimensions;
+    if horizontal {
+        (
+            d.margin.left + d.border.left + d.padding.left,
+            d.margin.right + d.border_with_gutter().right + d.padding.right,
+            half,
+        )
+    } else {
+        (
+            d.margin.top + d.border.top + d.padding.top,
+            d.margin.bottom + d.border_with_gutter().bottom + d.padding.bottom,
+            half,
+        )
+    }
+}
+
 /// The tracks a parent lends a subgrid item spanning `tracks[start..start
 /// + span]`, from the item's placed box.
 fn lend_tracks(
@@ -1875,19 +1899,7 @@ fn lend_tracks(
 ) -> LentTracks {
     let span = span.min(tracks.len().saturating_sub(start)).max(1);
     let gap = subgrid_gap(item, horizontal, parent_gap);
-    let half = (gap - parent_gap) / 2.0;
-    let d = &item.dimensions;
-    let (e0, e1) = if horizontal {
-        (
-            d.margin.left + d.border.left + d.padding.left,
-            d.margin.right + d.border_with_gutter().right + d.padding.right,
-        )
-    } else {
-        (
-            d.margin.top + d.border.top + d.padding.top,
-            d.margin.bottom + d.border_with_gutter().bottom + d.padding.bottom,
-        )
-    };
+    let (e0, e1, half) = lent_edges(item, horizontal, parent_gap);
     let sizes = (0..span)
         .map(|i| {
             let size = tracks.get(start + i).map_or(0.0, |t| t.size);
@@ -2219,11 +2231,62 @@ fn layout_grid_container_in(
             }
         })
         .unwrap_or((None, None));
+    let lends_rows = lent_rows.is_some();
+    let mut pass = layout_grid_pass(
+        container,
+        container_width,
+        container_height,
+        percent_resolution,
+        lent_columns.clone(),
+        lent_rows.clone(),
+        &[],
+    );
+    // SUBGRID: a row subgrid's items measured taller than the estimates
+    // its rows were sized from. Size the rows again with those heights as
+    // floors and lay out again (once).
+    if let Some(floors) = pass.rerun_floors.take() {
+        pass = layout_grid_pass(
+            container,
+            container_width,
+            container_height,
+            percent_resolution,
+            lent_columns,
+            lent_rows,
+            &floors,
+        );
+    }
+    if lends_rows {
+        SUBGRID_ROW_REPORT.with(|r| *r.borrow_mut() = Some((address, pass.row_needs)));
+    }
+}
+
+/// What one grid layout pass tells its caller about subgrids.
+#[derive(Default)]
+struct GridPassReport {
+    /// For a subgrid lent its rows: per lent row, the margin box its items
+    /// need, for the parent's rows. Otherwise empty.
+    row_needs: Vec<f32>,
+    /// For a grid with row subgrids among its items: per row, the size the
+    /// subgrids' items need, when one is larger than its row.
+    rerun_floors: Option<Vec<f32>>,
+}
+
+/// One grid layout of `container` on `lent_*` tracks (SUBGRID), with
+/// `row_floors` as extra row contributions.
+fn layout_grid_pass(
+    container: &mut LayoutBox,
+    container_width: f32,
+    container_height: f32,
+    percent_resolution: Option<Option<f32>>,
+    lent_columns: Option<LentTracks>,
+    lent_rows: Option<LentTracks>,
+    row_floors: &[f32],
+) -> GridPassReport {
     let style = &container.style;
 
     // Skip if not a grid container
     if !style.display.is_grid() {
-        return;
+        return GridPassReport::default();
     }
     // A grid item is a formatting root (css-grid-1 §6): it encloses its
     // floats. Marked before anything lays an item out.
@@ -2598,6 +2661,7 @@ fn layout_grid_container_in(
         })
         .collect();
     let mut row_contributions = row_contributions;
+    let own_count = row_contributions.len();
     subgrid_axis_contributions(
         &items,
         &grid,
@@ -2608,6 +2672,21 @@ fn layout_grid_container_in(
         height_for_contributions,
         &mut row_contributions,
     );
+    // Second pass: the subgrids' single-row items measured their real
+    // heights (`row_floors`), which replace their estimates; those can be
+    // far over (one line per text node) as well as under.
+    if !row_floors.is_empty() {
+        let mut i = 0;
+        row_contributions.retain(|c| {
+            i += 1;
+            i <= own_count || c.1 > 1
+        });
+    }
+    for (row, &floor) in row_floors.iter().enumerate() {
+        if floor > 0.0 && row < grid.rows.len() {
+            row_contributions.push((row, 1, floor));
+        }
+    }
     let max_row_span = row_contributions.iter().map(|c| c.1).max().unwrap_or(1);
 
     // Rows: the same span-ordered distribution (see
@@ -2742,6 +2821,11 @@ fn layout_grid_container_in(
     // the track-sizing pass only had estimate_content_height (blind to
     // wrapped text), so auto rows can be far too short.
     let mut real_heights: Vec<Option<f32>> = vec![None; positions.len()];
+    // SUBGRID: per row, what the row subgrids' items measured (margin
+    // boxes, with the subgrid's edges and gap halves).
+    let mut subgrid_row_needs: Vec<f32> = vec![0.0; grid.rows.len()];
+    // The rows a row subgrid spans.
+    let mut subgrid_rows: Vec<bool> = vec![false; grid.rows.len()];
     let container_align_items = container.style.align_items;
     let mut phase9_idx: usize = 0;
     for child in container.children.iter_mut() {
@@ -2848,6 +2932,26 @@ fn layout_grid_container_in(
                     child.dimensions.content.height,
                 );
                 SUBGRID_LEND.with(|l| l.borrow_mut().take());
+                let address = &*child as *const LayoutBox as usize;
+                let report = SUBGRID_ROW_REPORT.with(|r| r.borrow_mut().take());
+                if let (true, Some((a, needs))) = (sub_rows, report) {
+                    let (r0, r1) = row_spans.get(item_idx).copied().unwrap_or((0, 1));
+                    let (e0, e1, half) = lent_edges(child, false, row_gap);
+                    for covered in subgrid_rows.iter_mut().take(r1).skip(r0) {
+                        *covered = true;
+                    }
+                    let n = needs.len();
+                    for (i, need) in needs.into_iter().enumerate() {
+                        let row = r0 + i;
+                        if a != address || row >= r1 || row >= subgrid_row_needs.len() {
+                            continue;
+                        }
+                        let outer = need
+                            + if i == 0 { e0 } else { half }
+                            + if i + 1 == n { e1 } else { half };
+                        subgrid_row_needs[row] = subgrid_row_needs[row].max(outer);
+                    }
+                }
                 let content_height = child.dimensions.content.height;
                 if let Some(slot) = real_heights.get_mut(item_idx) {
                     *slot = Some(content_height);
@@ -3333,6 +3437,34 @@ fn layout_grid_container_in(
                     *slot = Some((current_y + seam_margins.resolve() - grid_item_y).max(0.0));
                 }
             }
+        }
+    }
+
+    // SUBGRID: in lent rows, the margin box each single-row item needs,
+    // from its laid-out content (the rows are fixed here, so Phase 9.5
+    // below leaves them; the parent sizes its rows from this).
+    let mut own_row_real: Vec<f32> = Vec::new();
+    if lent_rows.is_some() {
+        own_row_real = vec![0.0; grid.rows.len()];
+        let mut idx = 0usize;
+        for child in container.children.iter() {
+            if !is_grid_item(child) {
+                continue;
+            }
+            if let (Some(&(r0, r1)), Some(real)) = (row_spans.get(idx), real_heights.get(idx)) {
+                if r1 == r0 + 1 && r0 < own_row_real.len() {
+                    let d = &child.dimensions;
+                    let pb = d.padding.top + d.padding.bottom + d.border.top + d.border_with_gutter().bottom;
+                    let border_box = match definite_len(child, &child.style.height) {
+                        Some(h) if child.style.box_sizing == BoxSizing::BorderBox => h,
+                        Some(h) => h + pb,
+                        None => real.map_or(d.content.height, |h| h) + pb,
+                    };
+                    let outer = border_box + d.margin.top + d.margin.bottom;
+                    own_row_real[r0] = own_row_real[r0].max(outer);
+                }
+            }
+            idx += 1;
         }
     }
 
@@ -4126,6 +4258,27 @@ fn layout_grid_container_in(
         grid.row_count(),
         item_count
     );
+
+    if lent_rows.is_some() {
+        let row_needs = (0..grid.rows.len())
+            .map(|i| {
+                own_row_real
+                    .get(i)
+                    .copied()
+                    .unwrap_or(0.0)
+                    .max(subgrid_row_needs.get(i).copied().unwrap_or(0.0))
+            })
+            .collect();
+        return GridPassReport { row_needs, rerun_floors: None };
+    }
+    let off = subgrid_rows
+        .iter()
+        .zip(subgrid_row_needs.iter().zip(&grid.rows))
+        .any(|(&covered, (need, track))| covered && (need - track.size).abs() > 0.5 && !track_is_fixed(track));
+    GridPassReport {
+        row_needs: Vec::new(),
+        rerun_floors: (off && row_floors.is_empty()).then_some(subgrid_row_needs),
+    }
 }
 
 /// The min- or max-content width (content box) of a grid container whose
