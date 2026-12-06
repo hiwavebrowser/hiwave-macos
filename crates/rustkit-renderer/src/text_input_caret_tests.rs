@@ -258,3 +258,29 @@ fn the_value_is_drawn_with_its_spacing_and_transform_and_the_caret_follows() {
     }
     assert!(wrong.is_empty(), "spacing/transform off Chrome:\n{}", wrong.join("\n"));
 }
+
+/// The shared measure the engine's click-to-caret uses
+/// (`text_control_advances`, no GPU) is the advance paint's glyph atlas
+/// gives each character, for every case above.
+#[test]
+fn the_shared_control_measure_is_the_painted_advance() {
+    let Some(gpu) = gpu() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    let mut r = Renderer::new(gpu.device.clone(), gpu.queue.clone(), FORMAT).expect("renderer");
+    r.set_viewport_size(VIEW_W, VIEW_H);
+    let mixed = "abc 漢字かな 😀 def 中文 ✓ → ghi";
+    let black = Color::new(0, 0, 0, 1.0);
+    for (text, family, weight, size) in [
+        (LATIN, "Arial", 700, 16.0),
+        (LATIN, "system-ui", 600, 13.333),
+        (LATIN, "'Geeza Pro', sans-serif", 400, 17.0),
+        (mixed, "Helvetica Neue", 400, 14.0),
+        (mixed, "system-ui", 400, 16.0),
+    ] {
+        let painted = r.text_pen_advances(text, 12.0, black, size, family, weight, 0);
+        let shared = text_control_advances(text, 12.0, black, size, family, weight);
+        assert_eq!(painted, shared, "{family} {weight} {size}px");
+    }
+}

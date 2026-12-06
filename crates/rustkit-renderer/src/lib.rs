@@ -6161,8 +6161,7 @@ impl Renderer {
         let advances = if value.is_empty() {
             Vec::new()
         } else {
-            let mut advances =
-                self.text_pen_advances(&shown, text_x, text_color, font_size, font_family, font_weight, 0);
+            let mut advances = text_control_advances(&shown, text_x, text_color, font_size, font_family, font_weight);
             spacing.space(&shown, &mut advances);
             advances
         };
@@ -6735,7 +6734,7 @@ impl Renderer {
         let inner_top = rect.y + border_width + padding[0];
         let inner_h = (rect.height - 2.0 * border_width - padding[0] - padding[2]).max(0.0);
         let text_top = inner_top + (inner_h - (ascent + descent)) / 2.0;
-        let text_x = rect.x + border_width + padding[3];
+        let text_x = text_control_origin_x(rect, border_width, padding);
         (text_x, text_top, ascent, descent)
     }
 
@@ -6948,6 +6947,9 @@ impl Renderer {
     /// none is drawn. CARET-ONE-RUN: a text control paints its value at
     /// these advances and places its caret and selection on their prefix
     /// sums, so the three cannot disagree.
+    /// Paint's text controls draw at `text_control_advances`, which a test
+    /// pins equal to these.
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     fn text_pen_advances(
         &mut self,
@@ -8457,6 +8459,80 @@ fn invert_matrix_2d(m: [f32; 6]) -> Option<[f32; 6]> {
 /// The texture-cache key a mask image is stored under: the same image
 /// used as a mask and as an ordinary image needs two textures, the mask
 /// one white.
+/// Where a text control's text starts: the left edge of its border box,
+/// inside its border and left padding (`form_text_seat`). CARET-ONE-RUN:
+/// the engine's click-to-caret starts from the same x paint does.
+pub fn text_control_origin_x(rect: Rect, border_width: f32, padding: [f32; 4]) -> f32 {
+    rect.x + border_width + padding[3]
+}
+
+/// CARET-ONE-RUN: the pen advance of each character of a text control's
+/// text drawn from `text_x`, as paint draws it: per character, the glyph
+/// key `run_glyph` builds (face chosen per character, pen phase, colour
+/// coverage) and the advance the glyph atlas files for it
+/// (`GlyphCache::raster_advance`, no GPU), or for a character nothing
+/// draws the advance paint owes. The value is painted at these advances,
+/// its caret and selection sit on their sums, and the engine maps a click
+/// or drag back to a character with the same numbers, so none of them can
+/// drift from the glyphs. Elsewhere than macOS, layout's per-character
+/// measure.
+#[allow(clippy::too_many_arguments)]
+pub fn text_control_advances(
+    text: &str,
+    text_x: f32,
+    color: Color,
+    font_size: f32,
+    font_family: &str,
+    font_weight: u16,
+) -> Vec<f32> {
+    let chars: Vec<char> = text.chars().collect();
+    #[cfg(target_os = "macos")]
+    {
+        let coverage = crate::glyph::coverage_for([color.r, color.g, color.b], false);
+        let web_face = GlyphKey::web_face_for(font_family, font_weight, 0);
+        let mut cursor_x = text_x;
+        let mut advances = Vec::with_capacity(chars.len());
+        for (i, &ch) in chars.iter().enumerate() {
+            let (_, phase) = crate::glyph::skia_glyph_origin(cursor_x);
+            let key = GlyphKey {
+                cluster: None,
+                subpixel_phase: phase,
+                codepoint: ch,
+                font_family: font_family.to_string(),
+                font_size: (font_size * 10.0) as u32,
+                font_weight,
+                font_style: 0,
+                web_face,
+                face: FaceKey::Auto(rustkit_text::Variation::after(chars.get(i + 1).copied())),
+                coverage,
+            };
+            let advance = crate::glyph::GlyphCache::raster_advance(&key).unwrap_or(
+                if rustkit_text::is_default_ignorable(ch) { 0.0 } else { font_size * 0.6 },
+            );
+            cursor_x += advance;
+            advances.push(advance);
+        }
+        advances
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (text_x, color);
+        chars
+            .iter()
+            .map(|c| {
+                rustkit_layout::measure_text_advanced(
+                    &c.to_string(),
+                    font_family,
+                    font_size,
+                    rustkit_css::FontWeight(font_weight),
+                    rustkit_css::FontStyle::Normal,
+                )
+                .width
+            })
+            .collect()
+    }
+}
+
 pub fn mask_texture_key(url: &str) -> String {
     format!("mask-alpha:{url}")
 }

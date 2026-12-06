@@ -197,6 +197,32 @@ pub fn calculate_selection_rects(
     selection_rects_by(&chars, start, end, origin_x, top, line_height, &width)
 }
 
+/// The character boundary of `text` nearest to `dx` px from where line
+/// `line` (lines split at `\n`) starts, with `advances` the advance each
+/// character of `text` is drawn at: a click or drag point mapped to a caret
+/// index (CARET-ONE-RUN: the advances the control is painted with, so the
+/// caret lands between the glyphs under the pointer). A point past the end
+/// of the line is its end.
+pub fn char_index_at(text: &str, advances: &[f32], line: usize, dx: f32) -> usize {
+    let chars: Vec<char> = text.chars().collect();
+    let mut start = 0usize;
+    for (index, piece) in chars.split(|&c| c == '\n').enumerate() {
+        if index == line {
+            let mut left = 0.0;
+            for i in start..start + piece.len() {
+                let advance = advances.get(i).copied().unwrap_or(0.0);
+                if dx < left + advance / 2.0 {
+                    return i;
+                }
+                left += advance;
+            }
+            return start + piece.len();
+        }
+        start += piece.len() + 1;
+    }
+    chars.len()
+}
+
 /// `calculate_selection_rects` over the advance each character of `text`
 /// was painted at (CARET-ONE-RUN: a text control's selection is placed on
 /// the advances its value is drawn with, so the highlight ends where the
