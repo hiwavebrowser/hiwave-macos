@@ -86,6 +86,16 @@
         HOOKS.hostOf = hostOf;
         HOOKS.shadowParent = function (n, event) { return event.composed ? hostOf(n) : null; };
         HOOKS.retarget = retarget;
+        // What dispatch's path building asks (DOM §2.9 "dispatch"): the slot a node is assigned to, a
+        // node's root, and whether a root is a closed (or any) shadow root.
+        function closedRoot(r) { var i = initOf(r); return i !== null && i.mode === 'closed'; }
+        HOOKS.shadowEvent = {
+            assigned: function (n) { return n.nodeType === 1 || n.nodeType === 3 ? S.node('slot', n) : null; },
+            rootOf: rootNode,
+            closedRoot: function (n) { return n !== g && n.nodeType === 11 && closedRoot(n); },
+            rootClosed: function (n) { var r = rootNode(n); return r !== g && r.nodeType === 11 && closedRoot(r); },
+            inShadow: function (n) { var r = n === g ? g : rootNode(n); return r !== g && r.nodeType === 11 && initOf(r) !== null; }
+        };
     }
     // A newly bound document may come with declarative shadow roots.
     var reset = __rk.domReset;
