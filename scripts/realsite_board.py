@@ -486,10 +486,10 @@ def pixel_diff(a, b, diff_png, env):
 
 def capture_flags(archive, app_budget=False):
     """Every flag score_site passes parity-capture (--dump-har only while archiving,
-    --script-budget-ms only with the app-budget arm)."""
+    --script-budget-ms and --interrupt-scripts only with the app-budget arm)."""
     flags = ["--url", "--width", "--height", "--timeout-ms", "--dump-frame",
              "--dump-display-list", "--dump-scripts"]
-    return flags + (["--dump-har"] if archive else []) + (["--script-budget-ms"] if app_budget else [])
+    return flags + (["--dump-har"] if archive else []) + (["--script-budget-ms", "--interrupt-scripts"] if app_budget else [])
 
 
 # RS-PAIR-APP-BUDGET-ARM. The board's primary bar is measured at the engine's 5 s script budget on purpose
@@ -674,7 +674,8 @@ def score_site(site, capture_bin, outdir, width, height, env, app_budget=None):
             [str(capture_bin), "--url", url, "--width", str(width), "--height", str(height),
              "--timeout-ms", str(LOAD_TIMEOUT_MS), "--dump-frame", str(a_frame),
              "--dump-display-list", str(a_dl), "--dump-scripts", str(ad / "rustkit-scripts.json"),
-             "--script-budget-ms", str(app_budget)],
+             # The app's budget AND its stop: the app stops a script still running at the budget.
+             "--script-budget-ms", str(app_budget), "--interrupt-scripts"],
             timeout=LOAD_TIMEOUT_MS // 1000 + 15,
         )
         arm = {"budget_ms": app_budget}
@@ -792,7 +793,8 @@ def main():
                          "(default %(default)s)")
     ap.add_argument("--app-budget-arm", action="store_true",
                     help="capture a site whose scripts ran over the 5 s budget again at the app's script "
-                         "budget (LIVE_SCRIPT_BUDGET_MS), scored beside the primary score (RS-PAIR)")
+                         "budget (LIVE_SCRIPT_BUDGET_MS) and stop (--interrupt-scripts), scored beside the "
+                         "primary score (RS-PAIR)")
     args = ap.parse_args()
     want_headed = ((args.oracle_headed or os.environ.get("REALSITE_ORACLE_HEADED") == "1")
                    and not (args.oracle_headless or os.environ.get("REALSITE_ORACLE_HEADLESS") == "1"))
