@@ -1,33 +1,46 @@
-//! REBUILD-SUBTREE-LAYOUT, the cnn case: a page script that clamps a headline writes its text and
-//! reads a height back, up to 500 times. Each read is a forced layout. cnn's 2,354 elements were
-//! rebuilt whole 230 times (36 s of a 53 s load, ~150 ms each) where Chrome relays out the one
-//! dirty block (~0.1 ms).
+//! REBUILD-SUBTREE-LAYOUT, the cnn case: a page script that clamps a headline writes (its text, a
+//! style, a class) and reads a height back, up to 500 times. Each read is a forced layout. cnn's
+//! 2,354 elements were rebuilt whole 230 times (36 s of a 53 s load, ~150 ms each) where Chrome
+//! relays out the one dirty block (~0.1 ms).
 //!
-//! The page below has that shape: about two thousand elements, and a clamp box of definite width and
-//! height, so the box's size does not depend on the text written inside it. Two tests:
+//! The page has that shape: about two thousand elements and a clamp box whose size does not depend
+//! on what is written inside it. A loop writes, then reads, N times. Each case runs two ways:
 //!
-//! * `the_clamp_loop_reads_what_a_full_build_reads` (correctness, green on develop and it must stay
-//!   so): every iteration's answers (`offsetHeight`, `innerText`, `getBoundingClientRect().height`)
-//!   equal what a freshly loaded document with that text reads, i.e. a full build.
-//! * `a_forced_read_after_a_text_write_lays_out_only_the_dirty_block` (RED on develop): after the
-//!   task's first forced read (one full build), the elements laid out per forced read stay in the
-//!   dirty block's subtree, far below the document's size.
+//! * Correctness (green on develop, and it must stay green): every iteration's answers equal what a
+//!   freshly loaded document in that iteration's state reads, i.e. a full build. The fallback cases
+//!   (writes that must NOT be spliced: a content-sized box, a display change, a write to body) are
+//!   correctness only.
+//! * Cost (RED on develop, the splice cases only): the elements laid out by the loop's forced reads
+//!   are at most one full build for the task's first read plus `PER_READ_BOUND` for each later one.
+//!   Develop lays the whole document out for every read.
 //!
-//! Expected values do not come from Chrome here: the answers are compared with this engine's own
-//! full build, and the bound is a count of laid-out elements, which Chrome has no analogue for.
+//! Expected values are this engine's own full build, not Chrome's (the question is whether a
+//! shortcut agrees with the build), and the bound counts laid-out elements, which Chrome has no
+//! analogue for.
 //!
 //! Runs in: `cargo test -p rustkit-engine --lib --features headless forced_subtree_tests`
 //! (the headless engine suite, gate stage 1).
 
 use super::*;
 
-/// How many words the clamp text starts with, and so how many iterations the loop runs.
-const WORDS: usize = 40;
+/// Iterations of every loop, and so reads per task.
+const N: usize = 24;
 
-/// 240 cards of nine elements each, then the clamp box: 200 px wide, 60 px tall, clipped. Its child
-/// `#t` is auto height, so the loop reads a height that changes with every write while the box (and
-/// so every element outside it) keeps its size.
-fn page(text: &str) -> String {
+/// Elements a read after the first may lay out: the dirty block, its children, and what a splice
+/// re-places. A document is ~2,200.
+const PER_READ_BOUND: u64 = 50;
+
+/// Twelve words, then `n` words, as the text a clamp starts with.
+fn words(n: usize) -> String {
+    (0..n)
+        .map(|i| format!("w{i}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// 240 cards of nine elements each, then the clamp box with its child `#t`. `clamp_css` is the
+/// box's rules, `t_attrs` and `body_attrs` are attributes written into the markup.
+fn doc(text: &str, clamp_css: &str, t_attrs: &str, body_attrs: &str) -> String {
     let mut cards = String::new();
     for i in 0..240 {
         cards.push_str(&format!(
@@ -37,17 +50,14 @@ fn page(text: &str) -> String {
     format!(
         "<!doctype html><html><head><style>\
          body {{ margin: 0 }} .card {{ margin: 2px; padding: 1px }}\
-         #clamp {{ width: 200px; height: 60px; overflow: hidden; font: 16px/20px sans-serif }}\
-         </style></head><body>{cards}<div id=clamp><div id=t>{text}</div></div></body></html>"
+         #clamp {{ {clamp_css} }}\
+         .s0 {{ font-size: 12px }} .s1 {{ font-size: 16px }} .s2 {{ font-size: 20px }} .s3 {{ font-size: 24px }}\
+         </style></head><body {body_attrs}>{cards}<div id=clamp><div id=t {t_attrs}>{text}</div></div></body></html>"
     )
 }
 
-fn words(n: usize) -> String {
-    (0..n)
-        .map(|i| format!("w{i}"))
-        .collect::<Vec<_>>()
-        .join(" ")
-}
+/// The definite box: 200 x 60, clipped, its own font.
+const DEFINITE: &str = "width: 200px; height: 60px; overflow: hidden; font: 16px/20px sans-serif";
 
 fn engine_with(html: &str) -> (Engine, EngineViewId) {
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
@@ -74,60 +84,25 @@ fn text(engine: &mut Engine, view: EngineViewId, expr: &str) -> String {
         .to_string()
 }
 
-/// What the three reads answer for `#t`, as one string.
-const READ: &str =
-    "[t.offsetHeight, t.getBoundingClientRect().height, t.innerText.length].join(',')";
-
-fn read(engine: &mut Engine, view: EngineViewId) -> String {
-    text(
-        engine,
-        view,
-        &format!("(function(){{ var t = document.getElementById('t'); return {READ}; }})()"),
-    )
+/// One loop: the page in state `i`, the write that takes the first page to state `i`, and the read.
+struct Case {
+    name: &'static str,
+    /// The whole document as a fresh load reads it in state `i` (a full build).
+    page: fn(usize) -> String,
+    /// A statement list run with `i`, `t`, `clamp` in scope: the write.
+    write: &'static str,
+    /// An expression with the same scope: the read.
+    read: &'static str,
 }
 
-/// The clamp loop as cnn writes it: shorten the text, read the height, until it fits (or the words
-/// run out). Returns the answers after each write, in `window.__log`.
-const LOOP: &str = "(function(){ var t = document.getElementById('t'); window.__log = [];\
-    var w = t.innerText.split(' ');\
-    while (w.length > 1) { w.pop(); t.innerText = w.join(' ');\
-      window.__log.push([t.offsetHeight, t.getBoundingClientRect().height, t.innerText.length].join(',')); }\
-    return window.__log.length; })()";
+/// The scope a case's script runs in.
+const SCOPE: &str =
+    "var t = document.getElementById('t'), clamp = document.getElementById('clamp');";
 
-fn run_loop(engine: &mut Engine, view: EngineViewId) -> (usize, u64) {
-    let before = forced_layout_elements();
-    let n = text(engine, view, LOOP);
-    let laid = forced_layout_elements().wrapping_sub(before);
-    let n: usize = n.parse().unwrap_or_else(|_| panic!("loop returned {n}"));
-    (n, laid)
-}
-
-#[test]
-fn the_clamp_loop_reads_what_a_full_build_reads() {
-    let (mut engine, view) = engine_with(&page(&words(WORDS)));
-    let (n, _) = run_loop(&mut engine, view);
-    assert_eq!(n, WORDS - 1, "one read per shortened text");
-    let log = text(&mut engine, view, "window.__log.join('|')");
-    let answers: Vec<&str> = log.split('|').collect();
-    assert_eq!(answers.len(), WORDS - 1);
-    for (i, got) in answers.iter().enumerate() {
-        // Iteration i left `WORDS - 1 - i` words. A fresh document with that text is a full build.
-        let (mut fresh, fview) = engine_with(&page(&words(WORDS - 1 - i)));
-        let want = read(&mut fresh, fview);
-        assert_eq!(*got, want, "iteration {i}: the loop's read vs a full build");
-    }
-    // The text really did change the height, so the loop is not reading a constant.
-    let first = answers[0].split(',').next().unwrap();
-    let last = answers[answers.len() - 1].split(',').next().unwrap();
-    assert_ne!(
-        first, last,
-        "the page must wrap differently across the loop"
-    );
-}
-
-#[test]
-fn a_forced_read_after_a_text_write_lays_out_only_the_dirty_block() {
-    let (mut engine, view) = engine_with(&page(&words(WORDS)));
+/// Runs the case's loop in one task. Returns the answers after each write and the elements the
+/// task's forced layouts laid out.
+fn run_loop(c: &Case) -> (Vec<String>, u64, u64) {
+    let (mut engine, view) = engine_with(&(c.page)(0));
     let total: u64 = text(
         &mut engine,
         view,
@@ -135,17 +110,195 @@ fn a_forced_read_after_a_text_write_lays_out_only_the_dirty_block() {
     )
     .parse()
     .expect("count");
-    assert!(total > 2000, "the page is cnn-sized: {total} elements");
-    let (n, laid) = run_loop(&mut engine, view);
-    // The task's first forced read has no earlier forced build to splice into and builds the
-    // document (at most `total` elements); every later read builds the dirty block. The dirty block
-    // is `#t` and what is on its path: a handful. The bound leaves room for the box, its children
-    // and anything the splice must re-place; it is far under the document's size, which is what
-    // every read lays out today (Atlas, 2026-12-06: reads after the task's first <= 50 each).
-    let after_first = laid.saturating_sub(total) / (n as u64 - 1);
     assert!(
-        laid <= total + 50 * (n as u64 - 1),
-        "{laid} elements laid out over {n} forced reads in a {total}-element page: \
-         {after_first} per read after the first, beyond one full build"
+        total > 2000,
+        "{}: the page is cnn-sized: {total} elements",
+        c.name
     );
+    let script = format!(
+        "(function(){{ {SCOPE} var log = [];\
+           var words = function(n) {{ var a = []; for (var k = 0; k < n; k++) a.push('w' + k); return a.join(' '); }};\
+           for (var i = 1; i <= {N}; i++) {{ {write}\n log.push(String({read})); }}\
+           return log.join('|'); }})()",
+        write = c.write,
+        read = c.read
+    );
+    let before = forced_layout_elements();
+    let log = text(&mut engine, view, &script);
+    let laid = forced_layout_elements().wrapping_sub(before);
+    (log.split('|').map(str::to_string).collect(), laid, total)
+}
+
+/// What a fresh load of the case in state `i` reads.
+fn full_build(c: &Case, i: usize) -> String {
+    let (mut engine, view) = engine_with(&(c.page)(i));
+    text(
+        &mut engine,
+        view,
+        &format!("(function(){{ {SCOPE} return {}; }})()", c.read),
+    )
+}
+
+fn answers_equal_a_full_build(c: &Case) -> Vec<String> {
+    let (log, _, _) = run_loop(c);
+    assert_eq!(log.len(), N, "{}: one read per write", c.name);
+    for (k, got) in log.iter().enumerate() {
+        let want = full_build(c, k + 1);
+        assert_eq!(
+            *got,
+            want,
+            "{}: iteration {} read vs a full build",
+            c.name,
+            k + 1
+        );
+    }
+    log
+}
+
+fn costs_a_dirty_block_per_read(c: &Case) {
+    let (_, laid, total) = run_loop(c);
+    let allowed = total + (N as u64 - 1) * PER_READ_BOUND;
+    assert!(
+        laid <= allowed,
+        "{}: {laid} elements laid out over {N} forced reads in a {total}-element page \
+         (one full build for the first read plus {PER_READ_BOUND} each is {allowed})",
+        c.name
+    );
+}
+
+fn varies(c: &Case, log: &[String]) {
+    assert!(
+        log.iter().any(|a| a != &log[0]),
+        "{}: the answers must change across the loop: {log:?}",
+        c.name
+    );
+}
+
+// Splice cases: the write is inside a box whose size the content does not decide. State `i` is the
+// document after `i` writes, and `i = 0` is the page as loaded.
+
+/// cnn's loop: shorten the text, read the height (and the rect and the text back).
+const TEXT: Case = Case {
+    name: "text write",
+    page: |i| doc(&words(25 - i), DEFINITE, "", ""),
+    write: "t.innerText = words(25 - i);",
+    read: "[t.offsetHeight, t.getBoundingClientRect().height, t.innerText.length].join(',')",
+};
+
+/// cnn's "rect after a style write".
+const STYLE: Case = Case {
+    name: "style write, rect read",
+    page: |i| {
+        doc(
+            &words(12),
+            DEFINITE,
+            &format!("style='letter-spacing: {}px'", i as f64 * 0.25),
+            "",
+        )
+    },
+    write: "t.style.letterSpacing = (i * 0.25) + 'px';",
+    read: "[t.getBoundingClientRect().height, t.offsetHeight].join(',')",
+};
+
+/// cnn's "offset after a class write".
+const CLASS: Case = Case {
+    name: "class write, offset read",
+    page: |i| doc(&words(12), DEFINITE, &format!("class='s{}'", i % 4), ""),
+    write: "t.className = 's' + (i % 4);",
+    read: "t.offsetHeight",
+};
+
+// Fallback cases: writes a splice must refuse (the box's own size, its level, or an ancestor
+// changes), so the answers have to come from a full build. Correctness only.
+
+/// A content-sized box: its width is the text's, so the write moves the box.
+const CONTENT_SIZED: Case = Case {
+    name: "text write in a content-sized box",
+    page: |i| {
+        doc(
+            &words(i),
+            "display: inline-block; max-width: 300px; font: 16px/20px sans-serif",
+            "",
+            "",
+        )
+    },
+    write: "t.innerText = words(i);",
+    read: "[clamp.offsetWidth, clamp.offsetHeight, t.offsetHeight].join(',')",
+};
+
+/// The child changes display (block, inline, none) so its level and presence change.
+const DISPLAY: Case = Case {
+    name: "display write",
+    page: |i| {
+        let d = ["block", "inline", "none"][i % 3];
+        doc(&words(12), DEFINITE, &format!("style='display: {d}'"), "")
+    },
+    write: "t.style.display = ['block', 'inline', 'none'][i % 3];",
+    read: "[t.offsetHeight, t.offsetWidth, clamp.scrollHeight].join(',')",
+};
+
+/// A write to `body`: every font size in the page moves.
+const BODY: Case = Case {
+    name: "write to body",
+    page: |i| {
+        doc(
+            &words(12),
+            "width: 200px; height: 60px; overflow: hidden",
+            "",
+            &format!("style='font-size: {}px'", 10 + i),
+        )
+    },
+    write: "document.body.style.fontSize = (10 + i) + 'px';",
+    read: "[t.offsetHeight, t.getBoundingClientRect().width].join(',')",
+};
+
+#[test]
+fn a_text_write_then_a_forced_read_reads_what_a_full_build_reads() {
+    let log = answers_equal_a_full_build(&TEXT);
+    varies(&TEXT, &log);
+}
+
+#[test]
+fn a_text_write_then_a_forced_read_lays_out_only_the_dirty_block() {
+    costs_a_dirty_block_per_read(&TEXT);
+}
+
+#[test]
+fn a_style_write_then_a_rect_read_reads_what_a_full_build_reads() {
+    let log = answers_equal_a_full_build(&STYLE);
+    varies(&STYLE, &log);
+}
+
+#[test]
+fn a_style_write_then_a_rect_read_lays_out_only_the_dirty_block() {
+    costs_a_dirty_block_per_read(&STYLE);
+}
+
+#[test]
+fn a_class_write_then_an_offset_read_reads_what_a_full_build_reads() {
+    let log = answers_equal_a_full_build(&CLASS);
+    varies(&CLASS, &log);
+}
+
+#[test]
+fn a_class_write_then_an_offset_read_lays_out_only_the_dirty_block() {
+    costs_a_dirty_block_per_read(&CLASS);
+}
+
+#[test]
+fn a_write_in_a_content_sized_box_reads_what_a_full_build_reads() {
+    let log = answers_equal_a_full_build(&CONTENT_SIZED);
+    varies(&CONTENT_SIZED, &log);
+}
+
+#[test]
+fn a_display_write_reads_what_a_full_build_reads() {
+    let log = answers_equal_a_full_build(&DISPLAY);
+    varies(&DISPLAY, &log);
+}
+
+#[test]
+fn a_write_to_body_reads_what_a_full_build_reads() {
+    let log = answers_equal_a_full_build(&BODY);
+    varies(&BODY, &log);
 }
