@@ -782,6 +782,8 @@ fn serialize_font_family_list(stored: &str) -> String {
 #[cfg(test)]
 mod ancestor_attribute_query_tests;
 #[cfg(test)]
+mod annex_b_tests;
+#[cfg(test)]
 mod font_family_serialization_tests;
 #[cfg(test)]
 mod match_media_tests;
