@@ -121,7 +121,7 @@ class Batch:
     members: list[Member]
     floors: dict[str, int]
     tier_override: str | None = None
-    gate0_warnings: int = 42
+    gate0_warnings: int = 41   # 42 -> 41 at batch 179 (#1678 removed an unused import)
     renderer_warnings: int = 4
     test_build_warnings: int | None = None   # engine `cargo test --no-run` warnings, when pinned
     load_max: float | None = None   # the load gate's 1-min limit; unset: machine.toml `load_max`, else 6
