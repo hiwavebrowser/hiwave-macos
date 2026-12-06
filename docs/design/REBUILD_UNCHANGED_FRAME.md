@@ -3,7 +3,7 @@
 Renamed by Atlas (2026-12-06): an identical tree with render at 61% means the lever is not rebuilding or
 repainting a frame that didn't change, not subtree layout.
 
-Status: design note, no code. Measured on develop `dea790448` on legion5 (Linux, headless parity-capture under
+Status: design note, no code. Measured on develop `dea790448` on a Linux lane machine (headless parity-capture under
 Xvfb with lavapipe). Read `INCREMENTAL_LAYOUT_PLAN.md` (INC5) and `INCREMENTAL_RESTYLE.md` first.
 
 The row, as asked: yahoo spends ~10 s per 60 s on ~100 timer-driven relayouts of the whole tree. Restyle and
@@ -17,14 +17,14 @@ After that, the target is relayouts with nothing dirty, then the build. Subtree 
 ## Inputs
 
 - Recording: `yahoo_off.har`, a HiWave-side capture of www.yahoo.com, shield off, 2026-12-06 (sha256 `affca467…`,
-  kept on legion5 only, per the HAR rule). Replayed offline with a scratch replay server on legion5
+  kept on the capturing machine only, per the HAR rule). Replayed offline with a scratch replay server on that machine
   (`replay_shim2`, not in the tree; `tools/replay/server.py` is the in-tree one), `--time-scale 0`, 60 s live,
   1280x800, `RUST_LOG=warn,rustkit_engine=info`.
 - Binary: parity-capture at develop `dea790448` (parity profile).
 - Runs: 6 with the flag off (3 from #1701's base arm, 3 from the off/on pair below), 3 with
   `RUSTKIT_INCREMENTAL_LAYOUT=on`, 1 with `verify`, 2 under `perf` with the flag on (flat, then DWARF call
   graphs, 15-30 s).
-- Caveat: legion5 renders with lavapipe (CPU), so `render_ms` and `svg_ms` here are larger than on a Mac's GPU.
+- Caveat: that machine renders with lavapipe (CPU), so `render_ms` and `svg_ms` here are larger than on a Mac's GPU.
   Build and layout don't depend on the GPU.
 
 ## 1. Where the relayout time goes (flag off)
