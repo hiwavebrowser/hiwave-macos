@@ -6143,18 +6143,30 @@ impl Renderer {
             self.draw_menu_list_arrow(rect, text_color);
         }
 
+        // CARET-ONE-RUN: the value is painted at these advances, and the
+        // caret and the selection are placed on their prefix sums, so all
+        // three agree. They used to come from `measure_run_width`: one font
+        // for the whole value (the first family that exists, weight 400, no
+        // per-character fallback) while the glyphs are drawn per character
+        // in the run's weight and face, and the caret drifted from the last
+        // letter with every character typed.
+        let advances = if value.is_empty() {
+            Vec::new()
+        } else {
+            self.text_pen_advances(value, text_x, text_color, font_size, font_family, font_weight, 0)
+        };
+
         // The selected part of the value, behind the text, measured as the
         // caret is so the highlight ends at it.
         if let (true, Some((start, end))) = (focused && !value.is_empty(), selection) {
-            let measure = |t: &str| Self::measure_run_width(t, font_family, font_size);
-            let rects = rustkit_layout::forms::calculate_selection_rects(
+            let rects = rustkit_layout::forms::selection_rects_from_advances(
                 value,
                 start,
                 end,
                 text_x,
                 text_top,
                 ascent + descent,
-                &measure,
+                &advances,
             );
             for r in rects {
                 #[cfg(test)]
@@ -6173,7 +6185,7 @@ impl Renderer {
                 font_family,
                 font_weight,
                 0,
-                None,
+                (!value.is_empty()).then_some(advances.as_slice()),
                 Some(ascent),
                 None,
                 false,
@@ -6184,12 +6196,13 @@ impl Renderer {
         // `:focus-visible { outline: auto }`, which an author `outline:
         // none` turns off (CH2.E22).
 
-        // Draw caret if focused and position is set: after the measured
-        // width of the value's first `pos` chars, spanning the text line.
+        // Draw caret if focused and position is set: after the painted
+        // advances of the value's first `pos` characters, spanning the text
+        // line. `pos` is a character index (the engine converts the edit
+        // state's byte offset).
         if focused {
             if let Some(pos) = caret_position {
-                let prefix: String = value.chars().take(pos).collect();
-                let caret_x = text_x + Self::measure_run_width(&prefix, font_family, font_size);
+                let caret_x = text_x + advances.iter().take(pos).sum::<f32>();
                 self.draw_caret(caret_x, text_top, ascent + descent, text_color);
             }
         }
@@ -6825,6 +6838,135 @@ impl Renderer {
         true
     }
 
+    /// The glyph `draw_text_with_metrics` draws for `chars[char_idx]` with
+    /// its pen at `cursor_x` (the key includes the pen's quarter phase): the
+    /// atlas entry and whether it is colour artwork, or `None` when nothing
+    /// is drawn. Shared with `text_pen_advances`, so a caret measured from
+    /// it lands where the glyphs end.
+    #[allow(clippy::too_many_arguments)]
+    fn run_glyph(
+        &mut self,
+        chars: &[char],
+        char_idx: usize,
+        faces: Option<&[rustkit_text::GlyphFace]>,
+        cursor_x: f32,
+        font_size: f32,
+        font_family: &str,
+        font_weight: u16,
+        font_style: u8,
+        web_face: u64,
+        coverage: u8,
+    ) -> Option<(crate::glyph::GlyphEntry, bool)> {
+        let ch = chars[char_idx];
+        let next = chars.get(char_idx + 1).copied();
+        let face = match faces {
+            Some(faces) => FaceKey::Recorded(faces[char_idx]),
+            None => FaceKey::Auto(rustkit_text::Variation::after(next)),
+        };
+        // TX3: the quarter phase of the pen (`glyph::skia_glyph_origin`).
+        let (_, phase) = crate::glyph::skia_glyph_origin(cursor_x);
+        let key = GlyphKey {
+            // EM1: an emoji sequence layout folded into this character.
+            cluster: Self::emoji_cluster_at(chars, faces, char_idx),
+            // The quarter phase Skia rounds this glyph to (TX3).
+            subpixel_phase: phase,
+            codepoint: ch,
+            font_family: font_family.to_string(),
+            font_size: (font_size * 10.0) as u32,
+            font_weight,
+            font_style,
+            web_face,
+            face,
+            coverage,
+        };
+
+        // The glyph, and whether it is colour artwork (the RGBA atlas +
+        // blit pipeline, untinted) or a coverage mask (the grayscale
+        // atlas the text pipeline tints). On macOS the face in the key
+        // decides the path (`get_or_rasterize_faced`): a colour face's
+        // glyph is colour, any other a mask, whatever the character.
+        #[cfg(target_os = "macos")]
+        let drawn = self.glyph_cache.get_or_rasterize_faced(&self.queue, &key);
+        #[cfg(windows)]
+        let drawn = match crate::glyph::windows_paint(ch, face) {
+            // A text-presentation symbol, or a character the run's face
+            // lacks: the coverage mask from the text face layout measured
+            // it in (Segoe UI Symbol, Cambria Math, ...), as Chrome draws
+            // it, not Segoe UI Emoji's colour artwork.
+            crate::glyph::WindowsPaint::TextFallback => {
+                let symbol = GlyphKey {
+                    font_family: crate::glyph::windows_text_fallback_family(ch, font_family),
+                    font_weight: 400,
+                    font_style: 0,
+                    web_face: 0,
+                    ..key.clone()
+                };
+                self.glyph_cache
+                    .get_or_rasterize(&self.device, &self.queue, &symbol)
+                    .map(|entry| (entry, false))
+            }
+            paint => {
+                let colour = if paint == crate::glyph::WindowsPaint::Colour {
+                    self.glyph_cache
+                        .get_or_rasterize_color(&self.device, &self.queue, &key)
+                        .map(|entry| (entry, true))
+                } else {
+                    None
+                };
+                colour.or_else(|| {
+                    self.glyph_cache
+                        .get_or_rasterize(&self.device, &self.queue, &key)
+                        .map(|entry| (entry, false))
+                })
+            }
+        };
+        #[cfg(not(any(target_os = "macos", windows)))]
+        let drawn = {
+            let _ = &face;
+            self.glyph_cache
+                .get_or_rasterize(&self.device, &self.queue, &key)
+                .map(|entry| (entry, false))
+        };
+        drawn
+    }
+
+    /// The pen advance `draw_text_with_metrics` gives each character of
+    /// `text` drawn from `x` in `color` with no layout advances or faces:
+    /// the same glyph per character (`run_glyph`), the same fallback when
+    /// none is drawn. CARET-ONE-RUN: a text control paints its value at
+    /// these advances and places its caret and selection on their prefix
+    /// sums, so the three cannot disagree.
+    #[allow(clippy::too_many_arguments)]
+    fn text_pen_advances(
+        &mut self,
+        text: &str,
+        x: f32,
+        color: Color,
+        font_size: f32,
+        font_family: &str,
+        font_weight: u16,
+        font_style: u8,
+    ) -> Vec<f32> {
+        let coverage = crate::glyph::coverage_for([color.r, color.g, color.b], false);
+        let web_face = GlyphKey::web_face_for(font_family, font_weight, font_style);
+        let chars: Vec<char> = text.chars().collect();
+        let mut cursor_x = x;
+        let mut advances = Vec::with_capacity(chars.len());
+        for (char_idx, &ch) in chars.iter().enumerate() {
+            let advance = match self.run_glyph(
+                &chars, char_idx, None, cursor_x, font_size, font_family, font_weight, font_style, web_face,
+                coverage,
+            ) {
+                Some((entry, _)) => entry.advance,
+                None if rustkit_text::is_default_ignorable(ch) => 0.0,
+                None => font_size * 0.6,
+            };
+            cursor_x += advance;
+            advances.push(advance);
+        }
+        advances
+    }
+
     /// Draw text honoring the ADVANCE CONTRACT: when layout ships per-char
     /// advances and an ascent, glyphs are placed at layout's advances and
     /// the baseline sits at y + layout_ascent — the renderer's own advance
@@ -6901,79 +7043,16 @@ impl Renderer {
         // its own font, from the selector after the character.
         let faces = layout_faces.filter(|faces| faces.len() == chars.len());
         for (char_idx, &ch) in chars.iter().enumerate() {
-            let next = chars.get(char_idx + 1).copied();
-            let face = match faces {
-                Some(faces) => FaceKey::Recorded(faces[char_idx]),
-                None => FaceKey::Auto(rustkit_text::Variation::after(next)),
-            };
             // TX3: whole-pixel origin and quarter phase (`glyph::skia_glyph_origin`).
-            let (origin_x, phase) = crate::glyph::skia_glyph_origin(cursor_x);
-            let key = GlyphKey {
-                // EM1: an emoji sequence layout folded into this character.
-                cluster: Self::emoji_cluster_at(&chars, faces, char_idx),
-                // The quarter phase Skia rounds this glyph to (TX3).
-                subpixel_phase: phase,
-                codepoint: ch,
-                font_family: font_family.to_string(),
-                font_size: (font_size * 10.0) as u32,
-                font_weight,
-                font_style,
-                web_face,
-                face,
-                coverage,
-            };
+            let (origin_x, _) = crate::glyph::skia_glyph_origin(cursor_x);
             // ADVANCE CONTRACT: layout's advance wins when present so
             // painted ink tracks measured width 1:1; the atlas advance is
             // the fallback for legacy callers.
             let layout_advance = layout_advances.and_then(|a| a.get(char_idx).copied());
-
-            // The glyph, and whether it is colour artwork (the RGBA atlas +
-            // blit pipeline, untinted) or a coverage mask (the grayscale
-            // atlas the text pipeline tints). On macOS the face in the key
-            // decides the path (`get_or_rasterize_faced`): a colour face's
-            // glyph is colour, any other a mask, whatever the character.
-            #[cfg(target_os = "macos")]
-            let drawn = self.glyph_cache.get_or_rasterize_faced(&self.queue, &key);
-            #[cfg(windows)]
-            let drawn = match crate::glyph::windows_paint(ch, face) {
-                // A text-presentation symbol, or a character the run's face
-                // lacks: the coverage mask from the text face layout measured
-                // it in (Segoe UI Symbol, Cambria Math, ...), as Chrome draws
-                // it, not Segoe UI Emoji's colour artwork.
-                crate::glyph::WindowsPaint::TextFallback => {
-                    let symbol = GlyphKey {
-                        font_family: crate::glyph::windows_text_fallback_family(ch, font_family),
-                        font_weight: 400,
-                        font_style: 0,
-                        web_face: 0,
-                        ..key.clone()
-                    };
-                    self.glyph_cache
-                        .get_or_rasterize(&self.device, &self.queue, &symbol)
-                        .map(|entry| (entry, false))
-                }
-                paint => {
-                    let colour = if paint == crate::glyph::WindowsPaint::Colour {
-                        self.glyph_cache
-                            .get_or_rasterize_color(&self.device, &self.queue, &key)
-                            .map(|entry| (entry, true))
-                    } else {
-                        None
-                    };
-                    colour.or_else(|| {
-                        self.glyph_cache
-                            .get_or_rasterize(&self.device, &self.queue, &key)
-                            .map(|entry| (entry, false))
-                    })
-                }
-            };
-            #[cfg(not(any(target_os = "macos", windows)))]
-            let drawn = {
-                let _ = &face;
-                self.glyph_cache
-                    .get_or_rasterize(&self.device, &self.queue, &key)
-                    .map(|entry| (entry, false))
-            };
+            let drawn = self.run_glyph(
+                &chars, char_idx, faces, cursor_x, font_size, font_family, font_weight, font_style, web_face,
+                coverage,
+            );
 
             let Some((entry, colour)) = drawn else {
                 // Nothing to draw (a selector, or a character no face has):
