@@ -79,6 +79,14 @@ pub(crate) struct InvalidationIndex {
     /// or a `+`/`~` combinator. An insert or a remove can then restyle the
     /// parent's other children.
     pub(crate) positional: bool,
+    /// The compounds (tag, classes, id and attribute selectors only, pseudo-classes dropped, parsed once) that a
+    /// positional rule reads position for: the compound that carries a structural pseudo-class, and
+    /// the one right of a `+` or `~`. An insert or remove restyles a sibling only if one matches it
+    /// (POSITIONAL-SCOPE).
+    pub(crate) positional_targets: Vec<Carrier>,
+    /// Some positional rule the index cannot place (inside `:has()`, or a complex `:is()` member):
+    /// every sibling may change.
+    pub(crate) positional_any: bool,
     /// Some rule uses `:has()`: a structure change can restyle ancestors.
     pub(crate) has: bool,
     /// The compounds that carry a `:has()`, as tag, classes, id and
@@ -91,14 +99,49 @@ pub(crate) struct InvalidationIndex {
     /// `~` (the subject is beside an ancestor), or it sits where the index
     /// places nothing. Every write `has` covers is then full.
     pub(crate) has_anywhere: bool,
-    /// The compounds that carry `:empty` (tag, classes, id and attributes only): a child-list change
+    /// The compounds that carry `:empty` (tag, classes, id and attributes only), parsed once: a child-list change
     /// restyles the parent for the `:empty` rules only if the parent matches one (EMPTY-MATCH).
-    pub(crate) empty_targets: Vec<String>,
+    pub(crate) empty_targets: Vec<Carrier>,
     /// Some `:empty` the index cannot place (inside a complex `:is()` member, `:has()`, or an unparsed
     /// selector): every parent may change.
     pub(crate) empty_any: bool,
     /// How many complex selectors deep `note_complex` is: 0 for a rule's own members.
     depth: u32,
+}
+
+/// A compound (tag, classes, id and attributes) parsed once, when the index is built, so a mutation
+/// matches it without parsing.
+pub(crate) struct Carrier {
+    text: String,
+    parsed: super::AncestorCompound,
+}
+
+impl std::fmt::Debug for Carrier {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+impl Carrier {
+    /// Whether `node` carries what the compound needs. Anything but an element does (conservative).
+    fn matches(&self, node: &Rc<Node>) -> bool {
+        match &node.node_type {
+            rustkit_dom::NodeType::Element { tag_name, attributes, .. } => {
+                let classes = super::element_classes(attributes);
+                self.parsed.matches_carried(tag_name, &classes, attributes.get("id"), Some(attributes))
+            }
+            _ => true,
+        }
+    }
+}
+
+/// File the plain form of `compound` in `list`, once.
+fn push_carrier(list: &mut Vec<Carrier>, compound: &str) {
+    let text = plain_compound(compound);
+    if !list.iter().any(|c| c.text == text) {
+        let parsed = super::AncestorCompound::parse(&text);
+        list.push(Carrier { text, parsed });
+    }
 }
 
 impl InvalidationIndex {
@@ -126,21 +169,30 @@ impl InvalidationIndex {
             self.depth -= 1;
             return;
         }
-        let positional = outer_positional
-            || tokens.iter().any(|(_, c)| c == "+" || c == "~")
+        let own_positional = tokens.iter().any(|(_, c)| c == "+" || c == "~")
             || STRUCTURAL.iter().any(|name| member.contains(&format!(":{name}")));
+        let positional = outer_positional || own_positional;
         self.positional |= positional;
         let rule_level = self.depth == 0 && forced.is_none() && !outer_positional;
         if !rule_level && member.to_ascii_lowercase().contains(":empty") {
             // An `:empty` inside a `:has()` or a list member: not placed, so any parent may change.
             self.empty_any = true;
         }
-        for (compound, combinator) in &tokens {
-            if rule_level && compound.to_ascii_lowercase().contains(":empty") {
-                let target = plain_compound(compound);
-                if !self.empty_targets.contains(&target) {
-                    self.empty_targets.push(target);
-                }
+        if own_positional && !rule_level {
+            // A position read inside a `:has()` or a list member: not placed, so any sibling may change.
+            self.positional_any = true;
+        }
+        for (i, (compound, combinator)) in tokens.iter().enumerate() {
+            let lower = compound.to_ascii_lowercase();
+            if rule_level && lower.contains(":empty") {
+                push_carrier(&mut self.empty_targets, compound);
+            }
+            // `:empty` reads the element's own children, not its place among siblings.
+            if rule_level
+                && (STRUCTURAL.iter().any(|name| *name != "empty" && lower.contains(&format!(":{name}")))
+                    || (i > 0 && matches!(tokens[i - 1].1.as_str(), "+" | "~")))
+            {
+                push_carrier(&mut self.positional_targets, compound);
             }
             let at = forced.unwrap_or(match combinator.as_str() {
                 "" => SUBJECT,
@@ -641,21 +693,7 @@ impl DirtySet {
         if empty == 0 {
             return;
         }
-        let named = index.empty_any
-            || match &parent.node_type {
-                rustkit_dom::NodeType::Element { tag_name, attributes, .. } => {
-                    let classes = super::element_classes(attributes);
-                    index.empty_targets.iter().any(|t| {
-                        super::AncestorCompound::parse(t).matches_carried(
-                            tag_name,
-                            &classes,
-                            attributes.get("id"),
-                            Some(attributes),
-                        )
-                    })
-                }
-                _ => true,
-            };
+        let named = index.empty_any || index.empty_targets.iter().any(|t| t.matches(parent));
         if named {
             self.apply(index, parent, empty);
         }
@@ -695,7 +733,9 @@ impl DirtySet {
         }
         if index.positional && !replaced && siblings_done.insert(parent.id.raw()) {
             for sibling in parent.children().iter().filter(|c| c.is_element()) {
-                self.mark(sibling, STYLE | SUBTREE_STYLE);
+                if index.positional_any || index.positional_targets.iter().any(|t| t.matches(sibling)) {
+                    self.mark(sibling, STYLE | SUBTREE_STYLE);
+                }
             }
         }
         self.apply_empty(index, parent);
