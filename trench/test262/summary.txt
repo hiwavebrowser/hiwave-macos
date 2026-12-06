@@ -1,7 +1,7 @@
 test262 @ 2e58f87d8350ad51224617a041c6e041d52f8444  area=test
-runs 103352  pass 96528 (93.40%)  not passing 6824
-  test/annexB/built-ins                                       78/482     16.18%
-  test/annexB/language                                       208/895     23.24%
+runs 103352  pass 97538 (94.37%)  not passing 5814
+  test/annexB/built-ins                                      414/482     85.89%
+  test/annexB/language                                       851/895     95.08%
   test/built-ins/AbstractModuleSource                          0/8        0.00%
   test/built-ins/AggregateError                               50/50     100.00%
   test/built-ins/Array                                      5931/6119    96.93%
@@ -85,7 +85,7 @@ runs 103352  pass 96528 (93.40%)  not passing 6824
   test/intl402/RelativeTimeFormat                              0/160      0.00%
   test/intl402/Segmenter                                       0/158      0.00%
   test/intl402/String                                         14/38      36.84%
-  test/intl402/Temporal                                     3848/4080    94.31%
+  test/intl402/Temporal                                     3850/4080    94.36%
   test/intl402/TypedArray                                      2/2      100.00%
   test/language/arguments-object                             458/460     99.57%
   test/language/asi                                          204/204    100.00%
@@ -122,6 +122,6 @@ runs 103352  pass 96528 (93.40%)  not passing 6824
   test/staging/decorators                                     10/14      71.43%
   test/staging/explicit-resource-management                   16/105     15.24%
   test/staging/set-methods                                     6/6      100.00%
-  test/staging/sm                                           2456/2631    93.35%
+  test/staging/sm                                           2485/2631    94.45%
   test/staging/source-phase-imports                            2/4       50.00%
   test/staging/top-level-await                                 1/1      100.00%

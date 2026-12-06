@@ -2039,6 +2039,8 @@ pub(crate) fn is_paint_prop(index: usize) -> bool {
             | "border-bottom-color"
             | "border-left-color"
             | "outline-color"
+            // Tile size only: the layer is placed and drawn from the box, which does not move.
+            | "background-size"
             // Ink only: a shadow adds to no box and no overflow layout reads.
             | "box-shadow"
     )
