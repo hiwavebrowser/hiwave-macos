@@ -131,6 +131,51 @@ pub struct TextInputSpacing {
     pub text_transform: rustkit_css::TextTransform,
 }
 
+impl TextInputSpacing {
+    /// The characters drawn for `value`, and for each character boundary
+    /// of `value` (`0..=n`) the index of the drawn character at it: the
+    /// transform can change the count (uppercase `ß` draws `SS`), and the
+    /// caret and selection are indices into `value`. Character by
+    /// character, with `capitalize` as `text::apply_text_transform` does it
+    /// (the first character after whitespace).
+    pub fn display(&self, value: &str) -> (String, Vec<usize>) {
+        use rustkit_css::TextTransform as T;
+        let mut shown = String::with_capacity(value.len());
+        let mut starts = Vec::with_capacity(value.len() + 1);
+        let (mut drawn, mut word_start) = (0usize, true);
+        for c in value.chars() {
+            starts.push(drawn);
+            let before = shown.len();
+            match self.text_transform {
+                T::Uppercase => shown.extend(c.to_uppercase()),
+                T::Lowercase => shown.extend(c.to_lowercase()),
+                T::Capitalize if word_start && !c.is_whitespace() => shown.extend(c.to_uppercase()),
+                _ => shown.push(c),
+            }
+            word_start = c.is_whitespace();
+            drawn += shown[before..].chars().count();
+        }
+        starts.push(drawn);
+        (shown, starts)
+    }
+
+    /// Add the spacing to the advances `shown` (as `display` gives it) is
+    /// drawn at, one per character: letter-spacing after every character
+    /// but a line break, the last one included (Chrome counts n x ls, not
+    /// n - 1), and word-spacing on each space and no-break space.
+    pub fn space(&self, shown: &str, advances: &mut [f32]) {
+        for (c, advance) in shown.chars().zip(advances.iter_mut()) {
+            if c == '\n' {
+                continue;
+            }
+            if c == ' ' || c == '\u{a0}' {
+                *advance += self.word_spacing;
+            }
+            *advance += self.letter_spacing;
+        }
+    }
+}
+
 /// The rectangles that paint the selected characters `[start, end)` (in
 /// characters, not bytes) of a text control's value: one per line the
 /// selection touches, lines split at `\n` (a textarea). `origin_x` is where
@@ -528,6 +573,22 @@ fn lighten_color(color: &Color, factor: f32) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// TEXTINPUT-SPACING: the drawn text and where each value boundary
+    /// lands in it; a transform that changes the count moves every later
+    /// index.
+    #[test]
+    fn a_transform_maps_value_indices_to_drawn_ones() {
+        use rustkit_css::TextTransform as T;
+        let spacing = |t| TextInputSpacing { text_transform: t, ..Default::default() };
+        assert_eq!(spacing(T::Uppercase).display("straße x"), ("STRASSE X".into(), vec![0, 1, 2, 3, 4, 6, 7, 8, 9]));
+        assert_eq!(spacing(T::Capitalize).display("bROWN 1imi"), ("BROWN 1imi".into(), (0..=10).collect()));
+        assert_eq!(spacing(T::None).display(""), (String::new(), vec![0]));
+
+        let mut advances = [5.0, 3.0, 5.0, 3.0];
+        TextInputSpacing { letter_spacing: 1.0, word_spacing: 8.0, ..Default::default() }.space("a b\n", &mut advances);
+        assert_eq!(advances, [6.0, 12.0, 6.0, 3.0], "ls after each, the last too; ws on the space; none on the break");
+    }
 
     #[test]
     fn test_caret_position() {

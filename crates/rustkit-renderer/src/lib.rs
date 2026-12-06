@@ -3545,7 +3545,7 @@ impl Renderer {
                 padding,
                 kind,
                 selection,
-                ..
+                spacing,
             } => {
                 self.draw_text_input(
                     *rect,
@@ -3564,6 +3564,7 @@ impl Renderer {
                     *padding,
                     *kind,
                     *selection,
+                    *spacing,
                 );
             }
 
@@ -6097,6 +6098,7 @@ impl Renderer {
         padding: [f32; 4],
         kind: rustkit_layout::TextControlKind,
         selection: Option<(usize, usize)>,
+        spacing: rustkit_layout::forms::TextInputSpacing,
     ) {
         let menu_list = kind == rustkit_layout::TextControlKind::MenuList;
 
@@ -6134,10 +6136,14 @@ impl Renderer {
             text_x
         };
 
+        // TEXTINPUT-SPACING: what is drawn is the value transformed
+        // (`text-transform`), and `drawn` maps a character index of the
+        // value (the caret, the selection) to one of the drawn text.
+        let (shown, starts) = spacing.display(value);
         let (display_text, display_color) = if value.is_empty() {
             (placeholder, placeholder_color)
         } else {
-            (value, text_color)
+            (shown.as_str(), text_color)
         };
 
         if menu_list {
@@ -6151,19 +6157,24 @@ impl Renderer {
         // per-character fallback) while the glyphs are drawn per character
         // in the run's weight and face, and the caret drifted from the last
         // letter with every character typed.
+        // The drawn text's advances carry its letter- and word-spacing.
         let advances = if value.is_empty() {
             Vec::new()
         } else {
-            self.text_pen_advances(value, text_x, text_color, font_size, font_family, font_weight, 0)
+            let mut advances =
+                self.text_pen_advances(&shown, text_x, text_color, font_size, font_family, font_weight, 0);
+            spacing.space(&shown, &mut advances);
+            advances
         };
+        let drawn = |i: usize| starts.get(i).copied().unwrap_or(advances.len());
 
         // The selected part of the value, behind the text, measured as the
         // caret is so the highlight ends at it.
         if let (true, Some((start, end))) = (focused && !value.is_empty(), selection) {
             let rects = rustkit_layout::forms::selection_rects_from_advances(
-                value,
-                start,
-                end,
+                &shown,
+                drawn(start),
+                drawn(end),
                 text_x,
                 text_top,
                 ascent + descent,
@@ -6203,7 +6214,7 @@ impl Renderer {
         // state's byte offset).
         if focused {
             if let Some(pos) = caret_position {
-                let caret_x = text_x + advances.iter().take(pos).sum::<f32>();
+                let caret_x = text_x + advances.iter().take(drawn(pos)).sum::<f32>();
                 self.draw_caret(caret_x, text_top, ascent + descent, text_color);
             }
         }
