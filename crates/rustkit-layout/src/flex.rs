@@ -2258,7 +2258,35 @@ fn create_flex_item<'a>(
         Axis::Horizontal => &layout_box.style.height,
         Axis::Vertical => &layout_box.style.width,
     };
+    // css-sizing-3 §3.2: `fit-content`, `max-content` and `min-content` are the
+    // item's own intrinsic sizes, not `auto`: the item does not stretch. On a
+    // column's cross axis (the width) they are measured here; `fit-content`
+    // used to read as 0px (`Length::to_px`), so netflix's FAQ heading box was
+    // 0 wide, and `max-content` (a flag beside an `auto` width) stretched. A
+    // row item's `height: fit-content` is its content height (no stretch).
+    let cross_keyword = match main_axis {
+        Axis::Vertical => {
+            let style = &layout_box.style;
+            matches!(explicit_cross_length, rustkit_css::Length::FitContent)
+                || (matches!(explicit_cross_length, rustkit_css::Length::Auto)
+                    && (style.width_max_content || style.width_min_content))
+        }
+        Axis::Horizontal => matches!(explicit_cross_length, rustkit_css::Length::FitContent),
+    };
     let explicit_cross_size = match explicit_cross_length {
+        _ if cross_keyword && matches!(main_axis, Axis::Horizontal) => None,
+        _ if cross_keyword => {
+            let pb = crate::grid::horizontal_padding_border(&layout_box.style);
+            Some(if layout_box.style.width_max_content {
+                crate::grid::own_max_content_width(layout_box)
+            } else if layout_box.style.width_min_content {
+                crate::grid::own_min_content_width(layout_box)
+            } else {
+                let available =
+                    (container_cross - cross_margin_start - cross_margin_end - pb).max(0.0);
+                crate::shrink_to_fit_content_width(layout_box, available) + pb
+            })
+        }
         rustkit_css::Length::Auto => None,
         // css-sizing-3 §5.1: a percentage resolves against the containing
         // block's corresponding size when that size is DEFINITE, and behaves
@@ -2281,7 +2309,8 @@ fn create_flex_item<'a>(
             container_cross,
         ))),
     };
-    let has_explicit_cross_size = !matches!(explicit_cross_length, rustkit_css::Length::Auto);
+    let has_explicit_cross_size =
+        cross_keyword || !matches!(explicit_cross_length, rustkit_css::Length::Auto);
 
     // An author's `min-height: 0` (or `min-width: 0` in a column) is a
     // minimum too, not the absence of one: the intrinsic floor below is
