@@ -1200,6 +1200,8 @@ mod ws_beside_block_replaced_tests;
 #[cfg(all(test, feature = "headless"))]
 mod shadow_tree_tests;
 #[cfg(all(test, feature = "headless"))]
+mod skip_identical_render_tests;
+#[cfg(all(test, feature = "headless"))]
 mod box_sizing_inherit_tests;
 #[cfg(all(test, feature = "headless"))]
 mod display_inherit_tests;
@@ -1722,6 +1724,48 @@ struct PresentedFrame {
 /// costs a second of staleness and not a stuck window.
 const PRESENTED_FRAME_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(1);
 
+/// SKIP-IDENTICAL-RENDER: whether `next`, a new commit, is the frame already on screen. `shown` is what
+/// was presented and `previous` the commit it was drawn from. True only when everything the frame is
+/// drawn from is known and equal: the document, scroll, viewport, background, popup state and the
+/// display list's commands, with no image the presented frame missed that has `arrived` since, and no
+/// video or GPU canvas named in the list (their content changes under a key the list names unchanged).
+/// Fonts: a web face that loads changes the shaped runs, so the list. Anything else (a resize, an input
+/// this does not know) is the presented frame's own bookkeeping: [`Engine::frame_is_current`] and the
+/// one-second refresh draw it.
+fn same_frame(
+    previous: &presenter::FrameCommit,
+    shown: &PresentedFrame,
+    next: &presenter::FrameCommit,
+    arrived: impl Fn(&Url) -> bool,
+) -> bool {
+    let (Some(old), Some(new)) = (previous.list.as_deref(), next.list.as_deref()) else {
+        return false;
+    };
+    shown.generation == previous.generation
+        && shown.scroll_offset == previous.scroll_offset
+        && previous.nav_generation == next.nav_generation
+        && previous.scroll_offset == next.scroll_offset
+        && previous.max_scroll_offset == next.max_scroll_offset
+        && previous.laid_out_for == next.laid_out_for
+        && previous.canvas == next.canvas
+        && previous.modal_popup == next.modal_popup
+        && previous.web_fonts.same_as(&next.web_fonts)
+        && !shown.missing_images.iter().any(|url| arrived(url))
+        && !new.commands.iter().any(names_live_content)
+        && (std::ptr::eq(old, new) || old.commands == new.commands)
+}
+
+/// A list command whose pixels live outside the list, under a key it names unchanged while they move.
+fn names_live_content(cmd: &rustkit_layout::DisplayCommand) -> bool {
+    use rustkit_layout::DisplayCommand as C;
+    match cmd {
+        C::Image { url, .. } | C::BackgroundImage { url, .. } | C::MaskedColor { url, .. } => {
+            media::is_video_key(url) || canvas_paint::is_gpu_key(url)
+        }
+        _ => false,
+    }
+}
+
 /// The most inputs a view holds for its next commit (LAT1c); more are
 /// counted `no_frame`. A page that commits nothing through 256 inputs is
 /// already the story.
@@ -1943,6 +1987,8 @@ struct ViewState {
     /// plan's per-view frame count; the tests read it to see how many draws
     /// one input cost).
     frames_presented: u64,
+    /// SKIP-IDENTICAL-RENDER: commits that were the frame on screen, so not drawn again.
+    frames_unchanged: u64,
     /// CH3.A7: the app owns this view (its chrome, a panel). Only a
     /// document the app loads into such a view (`load_html`) gets the app
     /// bridge (`window.ipc`, `window.hiwaveChrome`); web content never does.
@@ -4651,6 +4697,7 @@ impl Engine {
             frame_generation: 0,
             presented: None,
             frames_presented: 0,
+            frames_unchanged: 0,
             navigation,
             nav_id: 0,
             nav_signal: Arc::new(tokio::sync::Notify::new()),
@@ -4783,6 +4830,7 @@ impl Engine {
             frame_generation: 0,
             presented: None,
             frames_presented: 0,
+            frames_unchanged: 0,
             navigation,
             nav_id: 0,
             nav_signal: Arc::new(tokio::sync::Notify::new()),
@@ -4932,6 +4980,7 @@ impl Engine {
             frame_generation: 0,
             presented: None,
             frames_presented: 0,
+            frames_unchanged: 0,
             navigation,
             nav_id: 0,
             nav_signal: Arc::new(tokio::sync::Notify::new()),
@@ -28700,6 +28749,36 @@ impl Engine {
                 || generation != commit.generation
                 || scroll != commit.scroll_offset
         });
+        // SKIP-IDENTICAL-RENDER: a new commit that is the frame on screen (a timer's relayout that
+        // changed nothing) is committed, and what was presented becomes this generation's, undrawn.
+        // The presented frame keeps its time, so the one-second refresh still draws it.
+        let identical = moved
+            && self.presenter.is_some()
+            && match (
+                self.presenter.as_ref().and_then(|presenter| presenter.latest(id)),
+                self.views.get(&id).and_then(|view| view.presented.as_ref()),
+            ) {
+                (Some(previous), Some(shown)) => {
+                    same_frame(previous, shown, &commit, |url| self.lctx.image_manager.is_cached(url))
+                }
+                _ => false,
+            };
+        if identical {
+            let mut commit = commit;
+            // The inputs this commit took moved no frame (LAT1c).
+            let n = (std::mem::take(&mut commit.inputs).len() as u32)
+                .saturating_add(std::mem::take(&mut commit.inputs_unpresented));
+            let generation = commit.generation;
+            self.presenter.as_mut().unwrap().commit(id, commit);
+            if let Some(view) = self.views.get_mut(&id) {
+                view.inputs_unpresented = view.inputs_unpresented.saturating_add(n);
+                if let Some(shown) = view.presented.as_mut() {
+                    shown.generation = generation;
+                }
+                view.frames_unchanged += 1;
+            }
+            return Ok(());
+        }
         if !moved {
             // A draw for any other reason presents the commit already held.
             // The inputs this commit took moved no frame (LAT1c).
