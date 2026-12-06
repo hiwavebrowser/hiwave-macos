@@ -100,3 +100,71 @@ fn verify_mode_finds_no_difference_on_the_loop() {
     let (full, _, _) = run(forced_splice::Mode::Off);
     assert_eq!(verified, full);
 }
+
+/// cnn's real loop shape (the replay of 2026-12-06: 139 of its 213 forced reads): an attribute no
+/// rule reads is written, then `innerText` (which needs the layout) is read. Nothing a build reads
+/// changed, so after the task's first read each read builds nothing. `writes` attributes are
+/// written per read: 20 a read past 200 reads overflows the task's mutation log (4,096 records),
+/// which must not end it (the replay: one overflow, then 130 full builds).
+fn attribute_loop(reads: usize, writes: usize) -> String {
+    format!(
+        "window.__answers = []; var h = document.querySelector('.hl');\
+         for (var i = 0; i < {reads}; i++) {{\
+           for (var k = 0; k < {writes}; k++) h.setAttribute('data-k' + k, i);\
+           window.__answers.push(h.innerText.length + ':' + h.offsetHeight);\
+         }}\
+         window.__reads = {reads};"
+    )
+}
+
+fn run_script(mode: forced_splice::Mode, script: &str) -> (String, u64, u64) {
+    forced_splice::set_mode_for_test(Some(mode));
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine
+        .create_headless_view(Bounds { x: 0, y: 0, width: 800, height: 600 })
+        .expect("view");
+    engine.load_html(view, &page()).expect("load_html");
+    let total: u64 = engine
+        .execute_script(view, "String(document.getElementsByTagName('*').length)")
+        .expect("count")
+        .trim_matches(|c: char| !c.is_ascii_digit())
+        .parse()
+        .expect("element count");
+    let before = forced_layout_elements();
+    engine.execute_script(view, script).expect("loop");
+    let elements = forced_layout_elements().wrapping_sub(before);
+    let answers = engine.execute_script(view, "JSON.stringify(window.__answers)").expect("answers");
+    forced_splice::set_mode_for_test(None);
+    (answers, elements, total)
+}
+
+#[test]
+fn an_attribute_no_rule_reads_then_a_read_builds_nothing_after_the_first() {
+    let reads = 40;
+    let (answers, elements, total) = run_script(forced_splice::Mode::On, &attribute_loop(reads, 1));
+    assert!(
+        elements <= total,
+        "{elements} elements built over {reads} reads in a {total}-element page: more than the first read's full build"
+    );
+    let (full, _, _) = run_script(forced_splice::Mode::Off, &attribute_loop(reads, 1));
+    assert_eq!(answers, full, "innerText and offsetHeight, read for read");
+}
+
+#[test]
+fn a_task_log_that_overflows_does_not_end_the_reuse() {
+    // 210 reads (under the 256 forced layouts a task may run) of 20 writes each: 4,200 records.
+    let reads = 210;
+    let (_, elements, total) = run_script(forced_splice::Mode::On, &attribute_loop(reads, 20));
+    assert!(
+        elements <= total,
+        "{elements} elements built over {reads} reads in a {total}-element page once the task's log overflowed"
+    );
+}
+
+#[test]
+fn verify_mode_finds_the_unchanged_reads_unchanged() {
+    // Under `cfg(test)` a kept tree that differs from the full build beside it panics.
+    let (verified, _, _) = run_script(forced_splice::Mode::Verify, &attribute_loop(12, 1));
+    let (full, _, _) = run_script(forced_splice::Mode::Off, &attribute_loop(12, 1));
+    assert_eq!(verified, full);
+}
