@@ -20,6 +20,13 @@ use std::rc::Rc;
 /// - "assigned": the slot's assigned nodes, as an id list.
 /// - "slot": the slot the node is assigned to, or null.
 /// - "any": has any node of this document a shadow root?
+/// - "retarget": DOM §2.7 "retarget" of node `id` against the node whose id is `a` (-1 for none): the
+///   node itself, or the host of the shadow root it is in, repeated while that root does not include
+///   `a` (RETARGET-ROOTNODE: one host call, not a script walk of the parents per listener).
+/// - "named": the elements whose local name is `a`, in the document's (`id`'s) shadow-including tree
+///   order (HTML §4.13.4 define, "upgrade candidates"): an element, then its shadow tree (open or
+///   closed, whichever the host has), then its children. An id list; the walk is one host call
+///   whatever the document holds (DEFINE-UPGRADE-SCAN).
 /// - "define": `customElements.define` defined the name `a` (`id` is the
 ///   document); elements of that name are `:defined` from now on.
 pub(super) fn install(
@@ -83,6 +90,14 @@ pub(super) fn install(
                 Some("assigned") => id_list(node.assigned_nodes()),
                 Some("slot") => node_id(node.assigned_slot()),
                 Some("any") => JsValue::Boolean(document.has_shadow_roots()),
+                Some("retarget") => {
+                    let against = host.node_at(args, 3);
+                    node_id(Some(retarget(&node, against.as_ref())))
+                }
+                Some("named") => match string_arg(args, 3) {
+                    Some(name) => id_list(shadow_including_named(&node, name)),
+                    None => JsValue::Null,
+                },
                 Some("define") => {
                     if let Some(name) = string_arg(args, 3) {
                         document.define_custom_element(name);
@@ -97,6 +112,54 @@ pub(super) fn install(
     )?;
     runtime.evaluate_script(SHADOW_JS)?;
     Ok(())
+}
+
+/// DOM §2.7 "retarget" of `a` against `b`: `a`, or the outermost host of the shadow roots `a` is in that
+/// `b` is not in. The walk of web_shadow.js's `rootNode`, `hostOf` and `includes`, in Rust.
+fn retarget(a: &Rc<rustkit_dom::Node>, b: Option<&Rc<rustkit_dom::Node>>) -> Rc<rustkit_dom::Node> {
+    let mut a = a.clone();
+    loop {
+        let mut root = a.clone();
+        while let Some(parent) = root.parent() {
+            root = parent;
+        }
+        // Only a shadow root has a host: any other root (a document, a detached tree) ends the walk.
+        let Some(host) = root.shadow_host() else { return a };
+        if let Some(b) = b {
+            // `root` is a shadow-including inclusive ancestor of `b`.
+            let mut n = Some(b.clone());
+            while let Some(node) = n {
+                if node.id == root.id {
+                    return a;
+                }
+                n = node.parent().or_else(|| node.shadow_host());
+            }
+        }
+        a = host;
+    }
+}
+
+/// The elements named `name` (a local name) under `root`, in shadow-including tree order. An explicit
+/// stack, not recursion: a document nested ten thousand deep must not overflow the host's stack, as
+/// the script walk this replaces would have overflowed Boa's instead.
+fn shadow_including_named(root: &Rc<rustkit_dom::Node>, name: &str) -> Vec<Rc<rustkit_dom::Node>> {
+    let mut out = Vec::new();
+    let mut stack = vec![root.clone()];
+    while let Some(node) = stack.pop() {
+        if node.is_element() {
+            if node.tag_name().is_some_and(|tag| tag.eq_ignore_ascii_case(name)) && !Rc::ptr_eq(&node, root) {
+                out.push(node.clone());
+            }
+            // The children go on first so the shadow tree, pushed last, is walked first.
+            stack.extend(node.children().into_iter().rev());
+            if let Some(shadow) = node.shadow_root() {
+                stack.push(shadow);
+            }
+        } else {
+            stack.extend(node.children().into_iter().rev());
+        }
+    }
+    out
 }
 
 /// Hands web_shadow.js the host function and the wrapper internals it
@@ -120,7 +183,19 @@ const SHADOW_JS: &str = r#"
         value: {
             call: call,
             node: function (op, node, a, b) { return I.wrap(call(op, node, a, b)); },
-            nodes: function (op, node) { return nodes(call(op, node)); }
+            // DOM §2.7 retarget in one host call; undefined when `a` is not a node of this document (the
+            // Window, another document's node), which web_shadow.js then walks itself.
+            retarget: function (a, b) {
+                var sa, sb = -1, gen = I.gen();
+                try { sa = I.slotOf(a); } catch (e) { return undefined; }
+                if (sa.gen !== gen) return undefined;
+                if (b != null && b !== g) {
+                    try { var s = I.slotOf(b); if (s.gen === gen) sb = s.id; } catch (e) { sb = -1; }
+                }
+                var id = SH(gen, 'retarget', sa.id, sb);
+                return typeof id === 'number' ? I.wrap(id) : undefined;
+            },
+            nodes: function (op, node, a, b) { return nodes(call(op, node, a, b)); }
         },
         configurable: true
     });

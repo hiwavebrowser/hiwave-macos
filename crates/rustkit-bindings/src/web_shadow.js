@@ -71,6 +71,8 @@
     }
     // DOM §2.7 "retarget".
     function retarget(a, b) {
+        var fast = S.retarget(a, b);
+        if (fast !== undefined) return fast;
         for (;;) {
             var r = rootNode(a);
             var host = hostOf(r);
