@@ -7,6 +7,9 @@ moved nothing in the 19-site A/B, and its 5x win showed only on a fixture captur
 This leg captures each fixture in fixtures/anim_gate/ with --animations --live-ms 10000 --frame-stages, develop's
 binary (A) and the candidate's (B) as A, B, A, B, and reports per fixture: live turns, animation relayouts
 (`relayout cause=animation` lines), summed build/layout/render ms from the frame stages, and the final frame.
+An animation relayout is one whose line names `animation` as its cause (`cause=`, the first of `causes=`); a
+relayout whose first cause is another (a script write the same turn) is not counted. The fixtures have no
+scripts, so on them every animation relayout is counted.
 
 The final frame is the frame at a fixed clock: the live loop's last frame is the same run to run and across
 binaries (measured on legion5, 2026-12-06), where a --deterministic-clock capture leaves every CSS animation at
@@ -134,7 +137,8 @@ def capture(binary, name, frame: Path, timeout_s=120):
     try:
         p = subprocess.run([str(c) for c in capture_cmd(binary, FIXTURE_DIR / (name + ".html"), frame)],
                            capture_output=True, text=True, timeout=timeout_s, env=capture_env(os.environ))
-    except subprocess.TimeoutExpired:
+    except (subprocess.TimeoutExpired, OSError):
+        # a hung capture, or a binary that isn't there (a bank without parity-capture): a failed capture
         return None, None
     return parse_run(p.stdout, p.stderr), sha1(frame)
 
