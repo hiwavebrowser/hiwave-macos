@@ -6139,7 +6139,11 @@ impl Renderer {
         // TEXTINPUT-SPACING: what is drawn is the value transformed
         // (`text-transform`), and `drawn` maps a character index of the
         // value (the caret, the selection) to one of the drawn text.
-        let (shown, starts) = spacing.display(value);
+        let (shown, starts, advances) = if value.is_empty() {
+            (String::new(), vec![0], Vec::new())
+        } else {
+            text_control_run(value, spacing, text_x, text_color, font_size, font_family, font_weight)
+        };
         let (display_text, display_color) = if value.is_empty() {
             (placeholder, placeholder_color)
         } else {
@@ -6157,14 +6161,6 @@ impl Renderer {
         // per-character fallback) while the glyphs are drawn per character
         // in the run's weight and face, and the caret drifted from the last
         // letter with every character typed.
-        // The drawn text's advances carry its letter- and word-spacing.
-        let advances = if value.is_empty() {
-            Vec::new()
-        } else {
-            let mut advances = text_control_advances(&shown, text_x, text_color, font_size, font_family, font_weight);
-            spacing.space(&shown, &mut advances);
-            advances
-        };
         let drawn = |i: usize| starts.get(i).copied().unwrap_or(advances.len());
 
         // The selected part of the value, behind the text, measured as the
@@ -8531,6 +8527,29 @@ pub fn text_control_advances(
             })
             .collect()
     }
+}
+
+/// A text control's text as drawn (TEXTINPUT-SPACING): the value
+/// transformed (`TextInputSpacing::display`), the map from each value
+/// character boundary to a drawn index, and the advance each drawn character
+/// is painted at (`text_control_advances` plus letter- and word-spacing).
+/// Paint draws exactly this, and the engine's click and drag hit test maps a
+/// point back to the value with the same run (`forms::value_index_at`), so
+/// the two cannot drift.
+#[allow(clippy::too_many_arguments)]
+pub fn text_control_run(
+    value: &str,
+    spacing: rustkit_layout::forms::TextInputSpacing,
+    text_x: f32,
+    color: Color,
+    font_size: f32,
+    font_family: &str,
+    font_weight: u16,
+) -> (String, Vec<usize>, Vec<f32>) {
+    let (shown, starts) = spacing.display(value);
+    let mut advances = text_control_advances(&shown, text_x, color, font_size, font_family, font_weight);
+    spacing.space(&shown, &mut advances);
+    (shown, starts, advances)
 }
 
 pub fn mask_texture_key(url: &str) -> String {

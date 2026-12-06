@@ -136,23 +136,44 @@ impl TextInputSpacing {
     /// of `value` (`0..=n`) the index of the drawn character at it: the
     /// transform can change the count (uppercase `ß` draws `SS`), and the
     /// caret and selection are indices into `value`. Character by
-    /// character, with `capitalize` as `text::apply_text_transform` does it
-    /// (the first character after whitespace).
+    /// character; `capitalize` uppercases the first letter of each word,
+    /// a word starting at any grapheme cluster that does not follow a word
+    /// character (a letter, a digit, `_`, or an apostrophe after one): as
+    /// Chrome 148 does, "(hello" -> "(Hello", "x.y" -> "X.Y", "don't" ->
+    /// "Don't", "1imi" stays.
     pub fn display(&self, value: &str) -> (String, Vec<usize>) {
         use rustkit_css::TextTransform as T;
+        use unicode_segmentation::UnicodeSegmentation;
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        // The first character of each grapheme cluster, by char index.
+        let mut heads = vec![false; value.chars().count()];
+        let mut at = 0usize;
+        for g in value.graphemes(true) {
+            heads[at] = true;
+            at += g.chars().count();
+        }
         let mut shown = String::with_capacity(value.len());
         let mut starts = Vec::with_capacity(value.len() + 1);
-        let (mut drawn, mut word_start) = (0usize, true);
-        for c in value.chars() {
+        let mut drawn = 0usize;
+        // The heads of the two clusters before this one.
+        let (mut prev, mut prev2): (Option<char>, Option<char>) = (None, None);
+        for (i, c) in value.chars().enumerate() {
             starts.push(drawn);
             let before = shown.len();
+            let in_word = match prev {
+                Some('\'' | '\u{2019}') => prev2.is_some_and(word),
+                Some(p) => word(p),
+                None => false,
+            };
             match self.text_transform {
                 T::Uppercase => shown.extend(c.to_uppercase()),
                 T::Lowercase => shown.extend(c.to_lowercase()),
-                T::Capitalize if word_start && !c.is_whitespace() => shown.extend(c.to_uppercase()),
+                T::Capitalize if heads[i] && !in_word && c.is_alphabetic() => shown.extend(c.to_uppercase()),
                 _ => shown.push(c),
             }
-            word_start = c.is_whitespace();
+            if heads[i] {
+                (prev2, prev) = (prev, Some(c));
+            }
             drawn += shown[before..].chars().count();
         }
         starts.push(drawn);
@@ -160,15 +181,21 @@ impl TextInputSpacing {
     }
 
     /// Add the spacing to the advances `shown` (as `display` gives it) is
-    /// drawn at, one per character: letter-spacing after every character
-    /// but a line break, the last one included (Chrome counts n x ls, not
-    /// n - 1), and word-spacing on each space and no-break space.
+    /// drawn at, one per character: letter-spacing once per grapheme
+    /// cluster, on its last character (a combining mark or the parts of an
+    /// emoji sequence are not spaced apart, as Chrome does), the last
+    /// cluster included (n x ls, not n - 1), none on a line break; and
+    /// word-spacing on each space and no-break space.
     pub fn space(&self, shown: &str, advances: &mut [f32]) {
-        for (c, advance) in shown.chars().zip(advances.iter_mut()) {
-            if c == '\n' {
+        use unicode_segmentation::UnicodeSegmentation;
+        let mut at = 0usize;
+        for g in shown.graphemes(true) {
+            at += g.chars().count();
+            let Some(advance) = advances.get_mut(at - 1) else { break };
+            if g == "\n" || g == "\r\n" {
                 continue;
             }
-            if c == ' ' || c == '\u{a0}' {
+            if g == " " || g == "\u{a0}" {
                 *advance += self.word_spacing;
             }
             *advance += self.letter_spacing;
@@ -197,30 +224,41 @@ pub fn calculate_selection_rects(
     selection_rects_by(&chars, start, end, origin_x, top, line_height, &width)
 }
 
-/// The character boundary of `text` nearest to `dx` px from where line
-/// `line` (lines split at `\n`) starts, with `advances` the advance each
-/// character of `text` is drawn at: a click or drag point mapped to a caret
-/// index (CARET-ONE-RUN: the advances the control is painted with, so the
-/// caret lands between the glyphs under the pointer). A point past the end
-/// of the line is its end.
-pub fn char_index_at(text: &str, advances: &[f32], line: usize, dx: f32) -> usize {
-    let chars: Vec<char> = text.chars().collect();
-    let mut start = 0usize;
-    for (index, piece) in chars.split(|&c| c == '\n').enumerate() {
-        if index == line {
-            let mut left = 0.0;
-            for i in start..start + piece.len() {
-                let advance = advances.get(i).copied().unwrap_or(0.0);
-                if dx < left + advance / 2.0 {
-                    return i;
-                }
-                left += advance;
-            }
-            return start + piece.len();
+/// The caret index in `value` nearest to `dx` px from where line `line`
+/// (lines split at `\n`) starts, with `starts` and `advances` the drawn
+/// text's map and advances (`TextInputSpacing::display`, then the advance
+/// each drawn character is painted at): a click or drag point mapped back
+/// to the value (CARET-ONE-RUN, TEXTINPUT-SPACING). Only grapheme cluster
+/// boundaries are candidates, so a point inside a character the transform
+/// expanded (the two S of an uppercase `ß`) snaps to the nearer side of it,
+/// and a caret never lands inside a cluster. A point past the end of the
+/// line is its end.
+pub fn value_index_at(value: &str, starts: &[usize], advances: &[f32], line: usize, dx: f32) -> usize {
+    use unicode_segmentation::UnicodeSegmentation;
+    let chars: Vec<char> = value.chars().collect();
+    let mut line_start = 0usize;
+    for _ in 0..line {
+        match chars[line_start..].iter().position(|&c| c == '\n') {
+            Some(p) => line_start += p + 1,
+            None => break,
         }
-        start += piece.len() + 1;
     }
-    chars.len()
+    let line_end = chars[line_start..].iter().position(|&c| c == '\n').map_or(chars.len(), |p| line_start + p);
+    let drawn = |i: usize| starts.get(i).copied().unwrap_or(advances.len()).min(advances.len());
+    let x_of = |i: usize| advances[drawn(line_start)..drawn(i).max(drawn(line_start))].iter().sum::<f32>();
+    let mut best = (line_start, f32::INFINITY);
+    let mut at = 0usize;
+    for g in std::iter::once("").chain(value.graphemes(true)) {
+        at += g.chars().count();
+        if at < line_start || at > line_end {
+            continue;
+        }
+        let distance = (x_of(at) - dx).abs();
+        if distance < best.1 {
+            best = (at, distance);
+        }
+    }
+    best.0
 }
 
 /// `calculate_selection_rects` over the advance each character of `text`
