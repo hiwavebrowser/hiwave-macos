@@ -108,3 +108,17 @@ fn a_mask_that_hides_the_parents_difference_is_equal() {
     assert_eq!(a.to_map(), b.to_map());
     assert!(a == b);
 }
+
+/// #1704 R1 nit: one chain ends while the other goes on below a layer that shadows everything under it. The
+/// walk reaches the `_ => break` branch and the merged views decide (equal here).
+#[test]
+fn an_extra_layer_below_a_shadowing_layer_is_equal() {
+    let below = Arc::new(CustomProperties::from_map([("--x".to_string(), "a".to_string())].into()));
+    let a = CustomProperties::over(&below, layer(&[("--x", Some("1"))]));
+    let b = CustomProperties::from_map([("--x".to_string(), "1".to_string())].into());
+    assert!(a.parent.is_some() && b.parent.is_none(), "the shapes differ in length");
+    assert!(a == b);
+    assert!(b == a);
+    let c = CustomProperties::from_map([("--x".to_string(), "2".to_string())].into());
+    assert!(a != c);
+}
