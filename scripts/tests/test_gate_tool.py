@@ -437,6 +437,39 @@ class RunMachinery(unittest.TestCase):
             self.assertTrue(any("WPT baseline" in m for m in missing(store.inputs(b, "full"))))
 
 
+
+class OfflinePullHeads(unittest.TestCase):
+    # Batch 188 try 1 (2026-12-07): a test-only commit moved #1750's head after the cut; the offline preflight
+    # passed and the merge stage stopped ("fetched head of #1750 is not f63954ae") after base gate 0.
+    def test_a_moved_pull_head_stops_an_offline_preflight(self):
+        members = [config.Member(1, SHA_A), config.Member(2, SHA_B)]
+        live = {1: SHA_A, 2: "c" * 40}
+        probs = stages.pull_head_problems(members, live.get)
+        self.assertEqual(len(probs), 1)
+        self.assertTrue(probs[0].startswith("#2 pull/2/head is cccccccc, not the batch file's bbbbbbbb"), probs[0])
+
+    def test_pull_heads_at_the_batch_heads_or_unreadable_pass(self):
+        members = [config.Member(1, SHA_A), config.Member(2, SHA_B)]
+        self.assertEqual(stages.pull_head_problems(members, {1: SHA_A, 2: SHA_B}.get), [])
+        self.assertEqual(stages.pull_head_problems(members, lambda pr: ""), [])
+
+    def test_the_pull_head_is_read_from_origin_with_ls_remote(self):
+        with tempfile.TemporaryDirectory() as d:
+            origin, wt = Path(d) / "origin", Path(d) / "wt"
+            origin.mkdir()
+            git(origin, "init", "-q", "-b", "main")
+            git(origin, "config", "user.email", "t@example.invalid")
+            git(origin, "config", "user.name", "t")
+            (origin / "f.txt").write_text("1\n")
+            git(origin, "add", "f.txt")
+            git(origin, "commit", "-q", "-m", "base")
+            head = git(origin, "rev-parse", "HEAD")
+            git(origin, "update-ref", "refs/pull/7/head", head)
+            subprocess.run(["git", "clone", "-q", str(origin), str(wt)], check=True, capture_output=True)
+            self.assertEqual(stages.pull_head(wt, 7), head)
+            self.assertEqual(stages.pull_head(wt, 8), "")
+
+
 def git(cwd, *a):
     return subprocess.run(["git", "-C", str(cwd), *a], capture_output=True, text=True, check=True).stdout.strip()
 
