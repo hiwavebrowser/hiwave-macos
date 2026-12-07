@@ -1,0 +1,114 @@
+{
+ "chrome": "148.0.7778.216",
+ "tests": {
+  "slots_rendered_after_the_light_children_fire_once_each_and_an_empty_one_not_at_all": [
+   {
+    "kind": "ev",
+    "value": "0",
+    "logged": "a:hd:1 a:():1"
+   },
+   {
+    "kind": "ev",
+    "value": "a:hd:1 a:():1",
+    "logged": ""
+   }
+  ],
+  "a_light_child_added_or_removed_fires_on_its_slot": [
+   {
+    "kind": "step",
+    "value": "[object HTMLDivElement]",
+    "logged": "b:hd:1"
+   },
+   {
+    "kind": "step",
+    "value": "[object HTMLDivElement]",
+    "logged": "b:hd:0"
+   }
+  ],
+  "several_writes_in_one_task_fire_one_event_even_when_they_cancel_out": [
+   {
+    "kind": "step",
+    "value": "[object Text]",
+    "logged": "c:():2"
+   },
+   {
+    "kind": "step",
+    "value": "[object HTMLElement]",
+    "logged": "c:():2"
+   },
+   {
+    "kind": "step",
+    "value": "zz",
+    "logged": ""
+   }
+  ],
+  "a_slot_attribute_or_a_slot_name_change_moves_the_assignment": [
+   {
+    "kind": "evaluate",
+    "value": null,
+    "logged": "d:x:1"
+   },
+   {
+    "kind": "step",
+    "value": null,
+    "logged": ""
+   },
+   {
+    "kind": "step",
+    "value": "y",
+    "logged": "d:x:0 d:y:1"
+   },
+   {
+    "kind": "step",
+    "value": null,
+    "logged": ""
+   },
+   {
+    "kind": "step",
+    "value": "y",
+    "logged": "d:y:1 d:y:0"
+   }
+  ],
+  "a_removed_slot_and_an_empty_slots_fallback_fire": [
+   {
+    "kind": "evaluate",
+    "value": "<slot name=\"y\"></slot><slot name=\"z\"></slot>",
+    "logged": ""
+   },
+   {
+    "kind": "ev",
+    "value": "",
+    "logged": ""
+   },
+   {
+    "kind": "step",
+    "value": null,
+    "logged": "removed:0"
+   },
+   {
+    "kind": "step",
+    "value": "[object HTMLElement]",
+    "logged": "e:z:0"
+   }
+  ],
+  "a_slot_slotted_into_an_inner_host_fires_in_signal_order_and_bubbles_through_both_roots": [
+   {
+    "kind": "step",
+    "value": "[object HTMLDivElement]",
+    "logged": "nin:():1 nin:hd:1 nout:hd:1"
+   }
+  ],
+  "replacing_a_hosts_children_with_inner_html_fires_each_changed_slot": [
+   {
+    "kind": "evaluate",
+    "value": "<slot name=\"hd\"></slot><slot></slot>",
+    "logged": ""
+   },
+   {
+    "kind": "step",
+    "value": "<div slot=\"hd\">m</div>",
+    "logged": "a:hd:1 a:():0"
+   }
+  ]
+ }
+}

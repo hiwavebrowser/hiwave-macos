@@ -1,0 +1,117 @@
+{
+ "page": "<html><body><div id=stage></div></body></html>",
+ "helpers": "\nvar log = [];\nfunction host(id) { var h = document.createElement('div'); h.id = id; document.getElementById('stage').appendChild(h); return h; }\nfunction watch(root, tag) {\n    root.addEventListener('slotchange', function (e) {\n        log.push(tag + ':' + (e.target.name || '()') + ':' + e.target.assignedNodes().length +\n            (e.bubbles ? '' : ':nobubble') + (e.composed ? ':composed' : ''));\n    });\n}\nfunction take() { var s = log.join(' '); log = []; return s; }\n",
+ "tests": [
+  {
+   "name": "slots_rendered_after_the_light_children_fire_once_each_and_an_empty_one_not_at_all",
+   "steps": [
+    [
+     "ev",
+     "var h = host('a'); h.innerHTML = '<div slot=\"hd\">n</div><p>d</p>';var r = h.attachShadow({ mode: 'open' }); watch(r, 'a');var t = document.createElement('template');t.innerHTML = '<div style=\"display:none\"><slot name=\"hd\"></slot></div><slot></slot><slot name=\"empty\"></slot>';r.appendChild(t.content.cloneNode(true)); String(log.length)"
+    ],
+    [
+     "ev",
+     "take()"
+    ]
+   ]
+  },
+  {
+   "name": "a_light_child_added_or_removed_fires_on_its_slot",
+   "steps": [
+    [
+     "step",
+     "var h = host('b'); var r = h.attachShadow({ mode: 'open' }); watch(r, 'b');r.innerHTML = '<slot name=\"hd\"></slot>';var c = document.createElement('div'); c.slot = 'hd'; h.appendChild(c);"
+    ],
+    [
+     "step",
+     "h.removeChild(h.firstChild);"
+    ]
+   ]
+  },
+  {
+   "name": "several_writes_in_one_task_fire_one_event_even_when_they_cancel_out",
+   "steps": [
+    [
+     "step",
+     "var h = host('c'); var r = h.attachShadow({ mode: 'open' }); watch(r, 'c'); r.innerHTML = '<slot></slot>';h.appendChild(document.createElement('i')); h.appendChild(document.createTextNode('t'));"
+    ],
+    [
+     "step",
+     "var x = document.createElement('b'); h.appendChild(x); h.removeChild(x);"
+    ],
+    [
+     "step",
+     "h.lastChild.data = 'zz';"
+    ]
+   ]
+  },
+  {
+   "name": "a_slot_attribute_or_a_slot_name_change_moves_the_assignment",
+   "steps": [
+    [
+     "evaluate",
+     "var h = host('d'); h.innerHTML = '<span slot=\"x\">s</span>';var r = h.attachShadow({ mode: 'open' }); r.innerHTML = '<slot name=\"x\"></slot><slot name=\"y\"></slot>'; watch(r, 'd');"
+    ],
+    [
+     "step",
+     ""
+    ],
+    [
+     "step",
+     "h.querySelector('span').slot = 'y';"
+    ],
+    [
+     "step",
+     "h.querySelector('span').setAttribute('slot', 'y');"
+    ],
+    [
+     "step",
+     "r.firstChild.name = 'y';"
+    ]
+   ]
+  },
+  {
+   "name": "a_removed_slot_and_an_empty_slots_fallback_fire",
+   "steps": [
+    [
+     "evaluate",
+     "var h = host('e'); h.innerHTML = '<span slot=\"y\">s</span>';var r = h.attachShadow({ mode: 'open' }); r.innerHTML = '<slot name=\"y\"></slot><slot name=\"z\"></slot>';"
+    ],
+    [
+     "ev",
+     "take()"
+    ],
+    [
+     "step",
+     "var s = r.firstChild; s.addEventListener('slotchange', function () { log.push('removed:' + s.assignedNodes().length); }); s.remove();"
+    ],
+    [
+     "step",
+     "watch(r, 'e'); r.lastChild.appendChild(document.createElement('u'));"
+    ]
+   ]
+  },
+  {
+   "name": "a_slot_slotted_into_an_inner_host_fires_in_signal_order_and_bubbles_through_both_roots",
+   "steps": [
+    [
+     "step",
+     "var h = host('n'); var r = h.attachShadow({ mode: 'open' });var inner = document.createElement('div'); var ir = inner.attachShadow({ mode: 'open' });ir.innerHTML = '<slot></slot>'; watch(ir, 'nin'); r.appendChild(inner);inner.innerHTML = '<slot name=\"hd\"></slot>'; watch(r, 'nout');var c = document.createElement('div'); c.slot = 'hd'; h.appendChild(c);"
+    ]
+   ]
+  },
+  {
+   "name": "replacing_a_hosts_children_with_inner_html_fires_each_changed_slot",
+   "steps": [
+    [
+     "evaluate",
+     "var h = host('a'); h.innerHTML = '<div slot=\"hd\">n</div><p>d</p>'; var r = h.attachShadow({ mode: 'open' });r.innerHTML = '<slot name=\"hd\"></slot><slot></slot>';"
+    ],
+    [
+     "step",
+     "watch(r, 'a'); h.innerHTML = '<div slot=\"hd\">m</div>';"
+    ]
+   ]
+  }
+ ]
+}
