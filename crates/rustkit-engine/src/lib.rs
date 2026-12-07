@@ -463,6 +463,8 @@ mod svg_prepass;
 #[cfg(test)]
 mod script_net_tests;
 #[cfg(all(test, feature = "headless"))]
+mod worker_globals_tests;
+#[cfg(all(test, feature = "headless"))]
 mod worker_global_scope_tests;
 #[cfg(test)]
 mod script_net_t7_tests;
