@@ -381,3 +381,48 @@ fn the_text_control_run_is_pair_kerned_as_in_chrome() {
     }
     assert!(wrong.is_empty(), "text control runs off Chrome's kerned width:\n{}", wrong.join("\n"));
 }
+
+/// BUTTON-LABEL-ONE-RUN: a button's label is centred on the width it is
+/// painted at. The centring measured it with `measure_run_width` (the
+/// first family, weight 400, no per-character fallback) while the glyphs
+/// are drawn in the run's weight, so a bold label sat off centre by half
+/// the difference. Chrome 148 (CfT 148.0.7778.216): the label's painted end
+/// from the button's left edge, lowercase text with no kerning pairs.
+#[test]
+#[cfg(target_os = "macos")]
+fn a_button_label_is_centred_on_its_painted_width() {
+    let Some(gpu) = gpu() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    let mut r = Renderer::new(gpu.device.clone(), gpu.queue.clone(), FORMAT).expect("renderer");
+    r.set_viewport_size(VIEW_W, VIEW_H);
+    let mut wrong = Vec::new();
+    for (label, family, weight, size, border, padding, chrome_end) in [
+        ("minimum hill nun", "Arial", 700, 16.0, 2.0, [0.0; 4], 53.781 + 132.438),
+        ("mini humbling", "Helvetica", 700, 20.0, 1.0, [0.0, 10.0, 0.0, 30.0], 61.672 + 136.656),
+        ("lilium minimum", "Times New Roman", 400, 15.0, 0.0, [0.0; 4], 71.031 + 97.938),
+    ] {
+        r.pen_probe.clear();
+        r.process_command(&DisplayCommand::Button {
+            rect: Rect::new(10.0, 10.0, 240.0, size * 2.0),
+            label: label.to_string(),
+            font_size: size,
+            text_color: Color::new(0, 0, 0, 1.0),
+            background_color: Color::new(239, 239, 239, 1.0),
+            border_color: Color::new(0, 0, 0, 1.0),
+            border_width: border,
+            border_radius: 0.0,
+            pressed: false,
+            focused: false,
+            font_family: family.to_string(),
+            font_weight: weight,
+            padding,
+        });
+        let end = r.pen_probe.last().copied().unwrap_or(0.0) - 10.0;
+        if (end - chrome_end).abs() > 0.5 {
+            wrong.push(format!("{family} {weight} {size}px {label:?}: label ends at {end:.3}, Chrome {chrome_end:.3}"));
+        }
+    }
+    assert!(wrong.is_empty(), "button labels off Chrome's centre:\n{}", wrong.join("\n"));
+}
