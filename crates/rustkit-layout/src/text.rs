@@ -5200,6 +5200,39 @@ mod tests {
         );
     }
 
+    /// TEXT-TRANSFORM-EDGES, from Chrome 148 (CfT 148.0.7778.216), one
+    /// text node each. `capitalize` titlecases (simple mapping, so the
+    /// count never changes): a digraph takes its titlecase form (ǆ -> ǅ),
+    /// a Greek letter with ypogegrammeni its prosgegrammeni form (ᾳ -> ᾼ),
+    /// and a letter whose uppercase is two letters stays (ß, ﬁ, ŉ, ǰ),
+    /// where uppercasing drew "SStraße". A word starts after any
+    /// character that is not a letter, digit, `_`, or a letter's
+    /// apostrophe: "(Hello)", "Foo-Bar", "X.Y", but "Don't", "1st",
+    /// "Baz_qux". `lowercase` gives a word-final capital sigma the final
+    /// form (ς), not before a letter, after an apostrophe or alone.
+    #[test]
+    fn text_transform_edges_match_chrome() {
+        for (transform, text, chrome) in [
+            (TextTransform::Capitalize, "ǆungla ǉubav", "ǅungla ǈubav"),
+            (TextTransform::Capitalize, "ßtraße", "ßtraße"),
+            (TextTransform::Capitalize, "ﬁsh ﬂow", "ﬁsh ﬂow"),
+            (TextTransform::Capitalize, "(hello) \"world\"", "(Hello) \"World\""),
+            (TextTransform::Capitalize, "foo-bar baz_qux x.y", "Foo-Bar Baz_qux X.Y"),
+            (TextTransform::Capitalize, "1st 2nd", "1st 2nd"),
+            (TextTransform::Capitalize, "ﬀ ǳ ᾳβ ᾀx", "ﬀ ǲ ᾼβ ᾈx"),
+            (TextTransform::Capitalize, "ŉx ǰy", "ŉx ǰy"),
+            (TextTransform::Capitalize, "don't o'neil", "Don't O'neil"),
+            (TextTransform::Lowercase, "ΟΔΥΣΣΕΥΣ", "οδυσσευς"),
+            (TextTransform::Lowercase, "ΣΑΣ ΣΟΦΟΣ.", "σας σοφος."),
+            (TextTransform::Lowercase, "ΑΣ1", "ας1"),
+            (TextTransform::Lowercase, "ΑΣ'Β", "ασ'β"),
+            (TextTransform::Lowercase, "Σ", "σ"),
+            (TextTransform::Uppercase, "ß ﬁ ŉ", "SS FI ʼN"),
+        ] {
+            assert_eq!(apply_text_transform(text, transform), chrome, "{transform:?} {text:?}");
+        }
+    }
+
     #[test]
     fn test_collapse_whitespace() {
         assert_eq!(

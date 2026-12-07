@@ -719,6 +719,20 @@ mod tests {
         assert_eq!(spaced("a\u{2764}\u{FE0F}b"), 30.0);
     }
 
+    /// TEXT-TRANSFORM-EDGES: a control's value is transformed as page
+    /// text is (Chrome 148): titlecase for `capitalize` (one character
+    /// for one, so no index moves), the final sigma for `lowercase`.
+    #[test]
+    fn a_value_is_transformed_as_page_text_is() {
+        use rustkit_css::TextTransform as T;
+        let spacing = |t| TextInputSpacing { text_transform: t, ..Default::default() };
+        let n = |s: &str| (0..=s.chars().count()).collect::<Vec<_>>();
+        let v = "ǆungla ßtraße ﬁsh ᾳβ";
+        assert_eq!(spacing(T::Capitalize).display(v), ("ǅungla ßtraße ﬁsh ᾼβ".into(), n(v)));
+        let v = "ΟΔΥΣΣΕΥΣ ΣΑΣ";
+        assert_eq!(spacing(T::Lowercase).display(v), ("οδυσσευς σας".into(), n(v)));
+    }
+
     /// TEXTINPUT-SPACING: the drawn text and where each value boundary
     /// lands in it; a transform that changes the count moves every later
     /// index.
