@@ -15428,7 +15428,7 @@ impl DisplayList {
                     font_weight,
                     padding,
                     text_color,
-                    placeholder_color: Color::new(160, 160, 160, 1.0),
+                    placeholder_color: PLACEHOLDER_COLOR,
                     // The UA layer supplies the default background for form
                     // controls, so an authored `transparent` survives here
                     // instead of being replaced with white at paint time.
@@ -15463,7 +15463,7 @@ impl DisplayList {
                     font_weight,
                     padding,
                     text_color,
-                    placeholder_color: Color::new(160, 160, 160, 1.0),
+                    placeholder_color: PLACEHOLDER_COLOR,
                     // The UA layer supplies the default background for form
                     // controls, so an authored `transparent` survives here
                     // instead of being replaced with white at paint time.
@@ -15630,7 +15630,7 @@ impl DisplayList {
                     font_weight,
                     padding,
                     text_color,
-                    placeholder_color: Color::new(160, 160, 160, 1.0),
+                    placeholder_color: PLACEHOLDER_COLOR,
                     // The UA layer supplies the default background for form
                     // controls, so an authored `transparent` survives here
                     // instead of being replaced with white at paint time.
@@ -15861,6 +15861,10 @@ fn shape_text_metrics(
         }
     }
 }
+
+/// The UA `::placeholder` colour, Chrome's `#757575`, whatever the control's
+/// own `color` (Chrome for Testing 148.0.7778.216).
+const PLACEHOLDER_COLOR: Color = Color { r: 117, g: 117, b: 117, a: 1.0 };
 
 /// A text control's [`forms::TextInputSpacing`]: its style's spacing in px
 /// at `font_size`, and its `text-transform`.
