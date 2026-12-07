@@ -3,7 +3,9 @@
 
     gate.py stages     <config>                  the stages this batch runs (its tier: light or full)
     gate.py preflight  <config> [--offline]      every input, the checkout, the PR heads, the dry-run merge,
-                                                 a deps/*.o + stale incremental prune, the disk floor
+                                                 a deps/*.o + stale incremental prune, the disk floor.
+                                                 --offline skips the GitHub API checks (labels, reviews), not the
+                                                 heads: pull/N/head must still be the batch file's head
     gate.py run        <config> [--offline] [--from STAGE] [--dry] [--lanes]
                                                  preflight, then the stages in order; stops on the first red.
                                                  Rerunning resumes after the last green stage of this run dir.
@@ -258,7 +260,7 @@ def main(argv=None):
         p = sub.add_parser(name)
         p.add_argument("config")
         p.add_argument("--run-dir")
-        p.add_argument("--offline", action="store_true", help="skip the GitHub head / label checks")
+        p.add_argument("--offline", action="store_true", help="skip the GitHub API checks (live head, labels, reviews); the merge stage still fetches pull/N/head and needs it to be the batch file's head")
         if name == "run":
             p.add_argument("--from", dest="from_stage")
             p.add_argument("--dry", action="store_true", help="preflight and the stage plan; run no stage")
