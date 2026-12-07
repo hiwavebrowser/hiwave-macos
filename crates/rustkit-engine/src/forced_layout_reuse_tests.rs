@@ -397,7 +397,7 @@ fn a_forced_build_stopped_unsettled_at_the_container_pass_cap_is_built_again() {
     // takes more passes than one build has (`LayoutCtx::lay_out_document`). The forced build
     // stops with #c measured and #d not, and stores #c's size; a build after it goes on from
     // there, and the one after the read must too.
-    let page = "<!doctype html><html><head><style>body { margin: 0 }\
+    let page = "<!doctype html><html><head><style>body { margin: 0 } .alt { outline-color: inherit }\
         .c { container-type: inline-size } #a, #b, #c, #d { width: 100px } #e { width: 10px; height: 10px }\
         @container (min-width: 300px) { #b, #c, #d { width: 300px } #e { width: 77px } }\
         </style></head><body><div id=a class=c><div id=b class=c><div id=c class=c><div id=d class=c>\
@@ -448,7 +448,7 @@ fn a_write_to_a_frames_document_after_the_read_is_built() {
 fn a_custom_element_defined_after_the_read_is_built() {
     // `:defined` is document state outside the tree (#1644 R1): a define after the read must not
     // leave the `:not(:defined)` rule painted.
-    let page = "<!doctype html><html><head><style>body { margin: 0 }\
+    let page = "<!doctype html><html><head><style>body { margin: 0 } .alt { outline-color: inherit }\
         x-a { display: block; width: 70px; height: 10px } x-a:not(:defined) { display: none }\
         </style></head><body><x-a id=x></x-a><p>text</p></body></html>";
     let (mut engine, view) = engine_with(page);
@@ -465,7 +465,7 @@ fn a_forced_layout_stopped_with_styled_scrollbars_still_appearing_is_built_again
     // box inside by 10px, which wraps its two inline blocks onto a second line, so it overflows
     // and its bar appears in turn. The layout's overflow passes stop after four rounds (#1644 R1), with
     // #l3's bar marked and nothing laid out with it: #l4's blocks still on one line.
-    let page = "<!doctype html><html><head><style>body { margin: 0 }\
+    let page = "<!doctype html><html><head><style>body { margin: 0 } .alt { outline-color: inherit }\
         .s { overflow: auto; font-size: 0; line-height: 0 } .s::-webkit-scrollbar { width: 10px }\
         .f { display: inline-block; vertical-align: top; height: 10px }\
         #l0 { width: 400px; height: 50px } #l1 { height: 40px } #l2 { height: 30px } #l3 { height: 20px }\
