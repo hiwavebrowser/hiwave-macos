@@ -321,3 +321,32 @@ fn the_placeholder_is_drawn_with_the_fields_spacing_and_transform() {
     }
     assert!(wrong.is_empty(), "placeholder off Chrome:\n{}", wrong.join("\n"));
 }
+
+/// GLYPHKEY-SIZE-TRUNCATION (#1752) on the text-control paths CARET-ONE-RUN
+/// added: at rest a control's glyphs are keyed at the exact font size, in
+/// paint (`run_glyph`) and in the shared measure (`text_control_advances`).
+/// Keyed in tenths, the default control size 13.333px rasterizes at 13.3,
+/// 0.25% narrow: 381.39 for this line where Chrome for Testing 148 spans
+/// 382.3438 (the span width `glyph::tests` pins the atlas to).
+#[test]
+fn a_text_controls_glyphs_are_keyed_at_the_exact_size_at_rest() {
+    let Some(gpu) = gpu() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    let mut r = Renderer::new(gpu.device.clone(), gpu.queue.clone(), FORMAT).expect("renderer");
+    r.set_viewport_size(VIEW_W, VIEW_H);
+    const LINE: &str = "quick brown fox jumps over the lazy dog 0123456789 WiWi abcd";
+    let black = Color::new(0, 0, 0, 1.0);
+    let mut wrong = Vec::new();
+    for family in ["Arial", "Helvetica"] {
+        let painted: f32 = r.text_pen_advances(LINE, 0.0, black, 13.333, family, 400, 0).iter().sum();
+        let shared: f32 = text_control_advances(LINE, 0.0, black, 13.333, family, 400).iter().sum();
+        for (path, width) in [("paint", painted), ("shared measure", shared)] {
+            if (width - 382.3438).abs() > 0.1 {
+                wrong.push(format!("{family} 13.333px {path}: {width:.4}, Chrome 382.3438"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "text-control glyphs keyed off the exact size:\n{}", wrong.join("\n"));
+}
