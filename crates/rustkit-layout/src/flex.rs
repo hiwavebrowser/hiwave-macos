@@ -529,7 +529,10 @@ fn layout_flex_container_at_run(
     let style_max_inner_main = max_inner_main_size(container);
     // A row's cross axis is the height, so the same min/max-height reads are
     // its line's clamp in §9.4.8 rule 3 (step 5 and step 11b).
-    let row_cross_clamp = (min_inner_main_size(container), max_inner_main_size(container));
+    // A percentage `min-height` resolved against a definite containing
+    // block counts as well (MIN-HEIGHT-PERCENT-BASE: Chrome 148 stretches
+    // the item of a `min-height: 50%` row under a 200px parent to 100).
+    let row_cross_clamp = (style_min_inner_main, max_inner_main_size(container));
 
     let style = &container.style;
 

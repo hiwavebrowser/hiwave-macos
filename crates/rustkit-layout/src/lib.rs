@@ -5526,9 +5526,11 @@ impl LayoutBox {
                 }
                 // An auto-height column's `min-height: <percentage>` floor
                 // against a definite containing block (css-flexbox-1 §9.2
-                // step 4): its items flex into the clamped size.
+                // step 4): its items flex into the clamped size. A row's
+                // single line is clamped by it the same way (§9.4.8), and
+                // its items stretch to it.
                 _ => match percent_height_base.filter(|_| {
-                    !self.style.flex_direction.is_row() && matches!(self.style.height, Length::Auto)
+                    matches!(self.style.height, Length::Auto) && !self.percent_height_is_auto
                 }) {
                     Some(base) => match flex::percent_min_inner_main_size(self, base) {
                         Some(min) => flex::layout_flex_container_with_percent_min_height(self, min),
@@ -9535,18 +9537,40 @@ impl LayoutBox {
             }
         }
 
+        // CSS 2.1 §10.7: a percentage `min-height` / `max-height` resolves
+        // against the containing block's height, and when that height is
+        // not definite it is 0 / none. They resolved against the viewport:
+        // `min-height: 50%` under a 200px parent was 300 in a 600px view
+        // (MIN-HEIGHT-PERCENT-BASE; Chrome 148: 100). With no base handed in
+        // the viewport stands, as for `height` above.
+        let limit_base = if self.percent_height_is_auto {
+            None
+        } else {
+            Some(percent_base.unwrap_or(self.viewport.1))
+        };
+        let limit_has_percent = |l: &Length| match l {
+            Length::Percent(_) => true,
+            Length::Calc(sum) => sum.percent != 0.0,
+            l @ (Length::Min(_) | Length::Max(_) | Length::Clamp(_)) => crate::flex::has_percentage(l),
+            _ => false,
+        };
+        let min_unresolvable = limit_base.is_none() && limit_has_percent(&self.style.min_height);
+        let max_unresolvable = limit_base.is_none() && limit_has_percent(&self.style.max_height);
+        let limit_base = limit_base.unwrap_or(0.0);
+
         // Apply min-height constraint (also respects box-sizing)
         let min_height_raw = match self.style.min_height {
+            _ if min_unresolvable => 0.0,
             Length::Px(px) => px,
             Length::Vh(vh) => vh / 100.0 * self.viewport.1,
-            Length::Percent(pct) => pct / 100.0 * self.viewport.1,
+            Length::Percent(pct) => pct / 100.0 * limit_base,
             // Same basis as the `Percent` arm above, deliberately: a `calc()`
             // is a length, so it must not resolve against a different
             // reference from the bare percentage sitting next to it. (That
             // basis is `self.viewport.1` rather than `percent_base` here —
             // a pre-existing inconsistency with the height arm, left as it is
             // so this change carries one rule and not two.)
-            Length::Calc(_) => self.length_to_px(&self.style.min_height, self.viewport.1),
+            Length::Calc(_) => self.length_to_px(&self.style.min_height, limit_base),
             // Font-relative and viewport units, and the comparison functions:
             // lengths like any other. They fell through to "no minimum", so
             // `min-height: 2rem` did nothing on any box (GitHub's small
@@ -9559,7 +9583,7 @@ impl LayoutBox {
             | Length::Vmax(_)
             | Length::Min(_)
             | Length::Max(_)
-            | Length::Clamp(_) => self.length_to_px(&self.style.min_height, self.viewport.1),
+            | Length::Clamp(_) => self.length_to_px(&self.style.min_height, limit_base),
             _ => 0.0,
         };
         let min_height = if is_border_box && min_height_raw > 0.0 {
@@ -9573,10 +9597,11 @@ impl LayoutBox {
 
         // Apply max-height constraint (also respects box-sizing)
         let max_height_raw = match self.style.max_height {
+            _ if max_unresolvable => f32::INFINITY,
             Length::Px(px) => px,
             Length::Vh(vh) => vh / 100.0 * self.viewport.1,
-            Length::Percent(pct) => pct / 100.0 * self.viewport.1,
-            Length::Calc(_) => self.length_to_px(&self.style.max_height, self.viewport.1),
+            Length::Percent(pct) => pct / 100.0 * limit_base,
+            Length::Calc(_) => self.length_to_px(&self.style.max_height, limit_base),
             // As for `min-height` above: these were "no maximum".
             Length::Em(_)
             | Length::Rem(_)
@@ -9585,7 +9610,7 @@ impl LayoutBox {
             | Length::Vmax(_)
             | Length::Min(_)
             | Length::Max(_)
-            | Length::Clamp(_) => self.length_to_px(&self.style.max_height, self.viewport.1),
+            | Length::Clamp(_) => self.length_to_px(&self.style.max_height, limit_base),
             _ => f32::INFINITY,
         };
         let max_height = if is_border_box && max_height_raw < f32::INFINITY {
