@@ -1099,6 +1099,40 @@ impl Document {
         Self::parse_html_scripted(html, false)
     }
 
+    /// `parse_html_scripted` for a document served as XHTML
+    /// (`application/xhtml+xml`). There is no XML parser: the markup goes
+    /// through the HTML parser, and then the text of every `<style>` and
+    /// `<script>` is read the way an XML parser reads it (`xml_raw_text`).
+    /// In HTML those elements are raw text, so a CSS2.1-era stylesheet
+    /// wrapped in `<![CDATA[ ... ]]>` kept its markers, and CSS read
+    /// `<![CDATA[ div { ... } ]]>` as one invalid rule: WPT's
+    /// `css/reference/ref-filled-green-100px-square.xht` had no square.
+    pub fn parse_xhtml_scripted(html: &str, scripting: bool) -> Result<Self, DomError> {
+        let doc = Self::parse_html_scripted(html, scripting)?;
+        doc.read_raw_text_as_xml();
+        Ok(doc)
+    }
+
+    fn read_raw_text_as_xml(&self) {
+        for tag in ["style", "script"] {
+            for element in self.get_elements_by_tag_name(tag) {
+                let texts: Vec<Rc<Node>> = element.children().into_iter().filter(|c| c.is_text()).collect();
+                if texts.is_empty() {
+                    continue;
+                }
+                let raw: String = texts.iter().map(|t| t.text_content()).collect();
+                let text = xml_raw_text(&raw);
+                if text == raw {
+                    continue;
+                }
+                for (i, node) in texts.iter().enumerate() {
+                    let data = if i == 0 { text.clone() } else { String::new() };
+                    self.replace_node_data(node.id, NodeType::Text(data));
+                }
+            }
+        }
+    }
+
     /// Whether the document's scripts run (see `parse_html_scripted`).
     pub fn scripting(&self) -> bool {
         self.scripting.get()
@@ -1618,6 +1652,66 @@ impl QuerySelector {
             // Tag selector
             doc.get_elements_by_tag_name(selector)
         }
+    }
+}
+
+
+/// The text an XML parser gives an element whose content the HTML parser
+/// kept as raw text: a CDATA section is its contents, a comment is
+/// nothing, and character references elsewhere are decoded (Chrome 148 on
+/// an `application/xhtml+xml` page: `<style><![CDATA[ ... ]]></style>`
+/// applies, `<!-- #b { ... } -->` inside `<style>` does not, and
+/// `#c &gt; i` is a child selector). An unterminated section or comment
+/// runs to the end.
+pub fn xml_raw_text(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    loop {
+        let cdata = rest.find("<![CDATA[");
+        let comment = rest.find("<!--");
+        let (at, is_cdata) = match (cdata, comment) {
+            (Some(c), Some(m)) if m < c => (m, false),
+            (Some(c), _) => (c, true),
+            (None, Some(m)) => (m, false),
+            (None, None) => break,
+        };
+        out.push_str(&rustkit_html::entities::decode(&rest[..at]));
+        if is_cdata {
+            let body = &rest[at + "<![CDATA[".len()..];
+            let end = body.find("]]>").unwrap_or(body.len());
+            out.push_str(&body[..end]);
+            rest = body.get(end + 3..).unwrap_or("");
+        } else {
+            let body = &rest[at + "<!--".len()..];
+            rest = body.find("-->").map_or("", |end| &body[end + 3..]);
+        }
+    }
+    out.push_str(&rustkit_html::entities::decode(rest));
+    out
+}
+
+
+#[cfg(test)]
+mod xml_raw_text_tests {
+    use super::*;
+
+    #[test]
+    fn sections_are_their_contents_comments_are_nothing_references_decode() {
+        assert_eq!(xml_raw_text("<![CDATA[\na { b: c }\n]]>"), "\na { b: c }\n");
+        assert_eq!(xml_raw_text(" x <!-- y --> z &gt; <![CDATA[&gt;]]>"), " x  z > &gt;");
+        assert_eq!(xml_raw_text("a <![CDATA[ open"), "a  open");
+        assert_eq!(xml_raw_text("a <!-- open"), "a ");
+    }
+
+    #[test]
+    fn an_xhtml_document_reads_its_style_text_as_xml() {
+        let doc = Document::parse_xhtml_scripted(
+            "<html><head><style><![CDATA[\np { }\n]]></style></head></html>",
+            false,
+        )
+        .unwrap();
+        let style = doc.get_elements_by_tag_name("style").remove(0);
+        assert_eq!(style.text_content(), "\np { }\n");
     }
 }
 

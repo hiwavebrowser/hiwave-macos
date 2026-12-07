@@ -1372,7 +1372,13 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
         }
     } else if let Some(html) = html_content {
         let load_began = Instant::now();
-        if let Err(e) = engine.load_html(view_id, &html) {
+        // A `.xht`/`.xhtml` file is XHTML, as a browser opening it takes it.
+        let xhtml = args.html_file.as_deref().is_some_and(|f| {
+            let f = f.to_ascii_lowercase();
+            f.ends_with(".xht") || f.ends_with(".xhtml")
+        });
+        let loaded = if xhtml { engine.load_xhtml(view_id, &html) } else { engine.load_html(view_id, &html) };
+        if let Err(e) = loaded {
             return result.failed("error", format!("Failed to load HTML: {:?}", e));
         }
         // `--run-inline-scripts` and `--live-ms` both turn script on for a

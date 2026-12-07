@@ -996,12 +996,18 @@ impl<S: TreeSink> TreeBuilder<S> {
             Token::StartTag {
                 name, attrs, self_closing: _
             } if matches!(name.as_str(), "base" | "basefont" | "bgsound" | "link" | "meta") => {
+                // The whitespace before it is the head's, inserted now:
+                // left in the buffer it was flushed into the next element
+                // that took text, so `<head>\n<style>x` gave the sheet the
+                // text "\nx" (Chrome 148: "x", the newline a head child).
+                self.flush_text();
                 let _node_id = self.sink.start_element(name.clone(), attrs.into_iter().collect(), true);
                 // Void element, no end tag needed
             }
             Token::StartTag {
                 name, attrs, self_closing: _
             } if matches!(name.as_str(), "title" | "style" | "script" | "noframes") => {
+                self.flush_text();
                 let node_id = self.sink.start_element(name.clone(), attrs.into_iter().collect(), false);
                 self.open_elements.push((name, node_id));
                 // No "text" mode here: `process_token` sends this element's

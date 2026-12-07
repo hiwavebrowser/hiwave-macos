@@ -11509,6 +11509,12 @@ impl Engine {
         };
 
         let status = response.status;
+        // An XHTML document reads its <style>/<script> text as XML does
+        // (`Document::parse_xhtml_scripted`).
+        let xhtml = response
+            .content_type
+            .as_ref()
+            .is_some_and(|m| m.essence_str().eq_ignore_ascii_case("application/xhtml+xml"));
         let header_referrer_policy = response
             .headers
             .get("referrer-policy")
@@ -11632,9 +11638,9 @@ impl Engine {
             return Ok(());
         }
         let parsing = wgate::bucket(wgate::HoldBucket::Parse);
-        let document =
-            Document::parse_html_scripted(&html, self.config.javascript_enabled)
-                .map_err(|e| EngineError::RenderError(e.to_string()))?;
+        let parse = if xhtml { Document::parse_xhtml_scripted } else { Document::parse_html_scripted };
+        let document = parse(&html, self.config.javascript_enabled)
+            .map_err(|e| EngineError::RenderError(e.to_string()))?;
         drop(parsing);
         let document = Rc::new(document);
         load_phase("parse");
@@ -12086,6 +12092,14 @@ impl Engine {
         self.load_html_doc(id, html, preset_nav, false)
     }
 
+    /// [`Engine::load_html`] for markup served as `application/xhtml+xml`
+    /// (a `.xht`/`.xhtml` file): `<style>` and `<script>` text is read as
+    /// XML reads it, CDATA sections and comments included
+    /// ([`Document::parse_xhtml_scripted`]).
+    pub fn load_xhtml(&mut self, id: EngineViewId, html: &str) -> Result<(), EngineError> {
+        self.load_html_doc_kind(id, html, None, false, true)
+    }
+
     /// [`Engine::load_html_as`] for one of the app's own pages shown in a
     /// web content view (the report page). That document, and no later
     /// one, gets the internal page's `window.ipc`
@@ -12107,6 +12121,17 @@ impl Engine {
         html: &str,
         preset_nav: Option<u64>,
         internal_page: bool,
+    ) -> Result<(), EngineError> {
+        self.load_html_doc_kind(id, html, preset_nav, internal_page, false)
+    }
+
+    fn load_html_doc_kind(
+        &mut self,
+        id: EngineViewId,
+        html: &str,
+        preset_nav: Option<u64>,
+        internal_page: bool,
+        xhtml: bool,
     ) -> Result<(), EngineError> {
         self.begin_view_visit(id, None);
         let _hold = wgate::hold("load_html");
@@ -12174,7 +12199,8 @@ impl Engine {
         });
 
         // Parse HTML
-        let document = Document::parse_html_scripted(html, self.config.javascript_enabled)
+        let parse = if xhtml { Document::parse_xhtml_scripted } else { Document::parse_html_scripted };
+        let document = parse(html, self.config.javascript_enabled)
             .map_err(|e| EngineError::RenderError(e.to_string()))?;
         let document = Rc::new(document);
 
