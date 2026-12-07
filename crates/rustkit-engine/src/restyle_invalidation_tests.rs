@@ -450,10 +450,10 @@ fn an_insert_under_a_parent_the_rule_can_match_still_restyles_its_siblings() {
     for id in ["j1", "j2"] {
         assert_eq!(set.bits(ids[id]) & STYLE, STYLE, "{id}: {set:?}");
     }
+    // A removal in the middle: `~` reads what comes before, so only #i3, after the gap, can change.
     let (set, ids) = check(SPACE_X, "var x = document.getElementById('i2'); x.parentNode.removeChild(x);");
-    for id in ["i1", "i3"] {
-        assert_eq!(set.bits(ids[id]) & STYLE, STYLE, "{id}: {set:?}");
-    }
+    assert_eq!(set.bits(ids["i3"]) & STYLE, STYLE, "{set:?}");
+    assert_eq!(set.bits(ids["i1"]) & (STYLE | SUBTREE_STYLE), 0, "#i1 is before the gap: {set:?}");
 }
 
 /// A rule with no child-combinator parent keeps reading every sibling, however bare its target: `:first-child`

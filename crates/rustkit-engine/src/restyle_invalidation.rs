@@ -16,7 +16,7 @@
 //! never correctness: anything the index cannot place is `ANYWHERE`.
 
 use super::SelectorMatcher;
-use rustkit_bindings::{MutationKind, MutationLog};
+use rustkit_bindings::{Gap, MutationKind, MutationLog};
 use rustkit_css::css_ident;
 use rustkit_dom::{Document, Node, NodeId};
 use std::collections::{HashMap, HashSet};
@@ -676,7 +676,7 @@ impl DirtySet {
                     set.apply_empty(index, &parent);
                 }
                 MutationKind::ChildList => {
-                    set.child_list(index, &node, record.child, &mut placed, document);
+                    set.child_list(index, &node, (record.child, record.gap), &mut placed, document);
                 }
                 MutationKind::FormValue => {
                     let bits = match record.attr.as_deref() {
@@ -768,7 +768,7 @@ impl DirtySet {
         &mut self,
         index: &InvalidationIndex,
         parent: &Rc<Node>,
-        child: Option<usize>,
+        (child, gap): (Option<usize>, Option<Gap>),
         placed: &mut HashMap<usize, Placed>,
         document: &Document,
     ) {
@@ -799,16 +799,21 @@ impl DirtySet {
         // A text or comment node counts for no structural pseudo-class or sibling combinator.
         if index.positional && !replaced && child.as_ref().map_or(true, |c| c.is_element()) {
             let entry = placed.entry(parent.id.raw()).or_insert_with(|| Placed::new(parent));
-            match &child {
-                // Once, and still under the parent: a plain insert.
-                Some(c)
+            match (&child, gap) {
+                // Left the parent: a remove, or the old side of a move.
+                (Some(c), Some(gap)) => {
+                    entry.gaps.push(gap.after);
+                    entry.gone.insert(c.id.raw());
+                }
+                // Put under the parent, once.
+                (Some(c), None)
                     if c.parent().is_some_and(|p| Rc::ptr_eq(&p, parent))
                         && !entry.added.iter().any(|a| Rc::ptr_eq(a, c)) =>
                 {
                     entry.added.push(c.clone());
                 }
-                // A remove, or a move (the log holds no old place for either): any sibling may change.
-                _ => entry.anywhere = true,
+                // Put under it and gone again by the end: its own gap record says where it left.
+                _ => {}
             }
         }
         self.apply_empty(index, parent);
@@ -820,12 +825,30 @@ impl DirtySet {
     fn siblings(&mut self, index: &InvalidationIndex, placed: &Placed) {
         let elements: Vec<Rc<Node>> = placed.parent.children().into_iter().filter(|c| c.is_element()).collect();
         let added: HashSet<usize> = placed.added.iter().map(|a| a.id.raw()).collect();
-        let at: Vec<usize> = (0..elements.len()).filter(|&i| added.contains(&elements[i].id.raw())).collect();
-        let (first, last) = (at.first().copied(), at.last().copied());
+        // Each change as a cut between element `i - 1` and `i`: a new node at `a` cuts at `a` (and `a + 1`,
+        // as the siblings after it are the ones past it); a gap after element `k` cuts at `k + 1`.
+        // `start`: the first sibling a start-counting rule can read; `end`: how many an end-counting one can.
+        let (mut start, mut end, mut anywhere) = (usize::MAX, 0, false);
+        for (i, element) in elements.iter().enumerate() {
+            if added.contains(&element.id.raw()) {
+                (start, end) = (start.min(i + 1), end.max(i));
+            }
+        }
+        for after in &placed.gaps {
+            // The element before the gap, still under the parent and still where it was.
+            let at = match after {
+                None => Some(0),
+                Some(id) if added.contains(id) || placed.gone.contains(id) => None,
+                Some(id) => elements.iter().position(|e| e.id.raw() == *id).map(|k| k + 1),
+            };
+            match at {
+                Some(cut) => (start, end) = (start.min(cut), end.max(cut)),
+                None => anywhere = true,
+            }
+        }
         for (i, sibling) in elements.iter().enumerate() {
-            let after = placed.anywhere || first.is_some_and(|f| i > f);
-            let before = placed.anywhere || last.is_some_and(|l| i < l);
-            let moved = (if after { FROM_START } else { 0 }) | (if before { FROM_END } else { 0 });
+            let moved = (if anywhere || i >= start { FROM_START } else { 0 })
+                | (if anywhere || i < end { FROM_END } else { 0 });
             if moved != 0
                 && (index.positional_any
                     || index.positional_targets.iter().any(|t| t.matches(&placed.parent, sibling, moved)))
@@ -836,17 +859,18 @@ impl DirtySet {
     }
 }
 
-/// What a batch's child-list writes did under one parent: the element children it added, once each, and
-/// whether any write is one the log gives no place for (a remove or a move).
+/// What a batch's child-list writes did under one parent: the element children it put there (once each),
+/// where its removes left from (the element before each gap), and which children left.
 struct Placed {
     parent: Rc<Node>,
     added: Vec<Rc<Node>>,
-    anywhere: bool,
+    gaps: Vec<Option<usize>>,
+    gone: HashSet<usize>,
 }
 
 impl Placed {
     fn new(parent: &Rc<Node>) -> Self {
-        Self { parent: parent.clone(), added: Vec::new(), anywhere: false }
+        Self { parent: parent.clone(), added: Vec::new(), gaps: Vec::new(), gone: HashSet::new() }
     }
 }
 
