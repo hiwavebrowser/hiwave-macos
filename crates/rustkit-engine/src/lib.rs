@@ -1892,6 +1892,10 @@ struct DocState {
     /// budget (Z row S6) and those for links scripts inserted (CH2.E20).
     /// Each lands in `fetched_sheets` under its URL on a live turn.
     live_sheets: Vec<script_net::LiveFuture<(Url, Option<Stylesheet>)>>,
+    /// `@font-face` files still out past the load's subresource budget: each
+    /// is swapped in on a live turn when it lands, as its `font-display`
+    /// allows ([`LateFont`]).
+    live_fonts: Vec<script_net::LiveFuture<LateFont>>,
     /// The document's `<link rel=stylesheet>` elements in document order,
     /// each with its resolved URL: the load's, then as the live loop
     /// finds them. `external_stylesheets` is the sheet of each link whose
@@ -2278,6 +2282,7 @@ impl ViewState {
         self.live_media.clear();
         self.lay.media_sizes.borrow_mut().clear();
         self.live_sheets.clear();
+        self.live_fonts.clear();
         self.sheet_links.clear();
         self.external_sheet_owners = Rc::default();
         self.fetched_sheets.clear();
@@ -4683,6 +4688,7 @@ impl Engine {
                 media: media::MediaElements::default(),
                 live_media: Vec::new(),
                 live_sheets: Vec::new(),
+                live_fonts: Vec::new(),
                 sheet_links: Vec::new(),
                 external_sheet_owners: Rc::default(),
                 fetched_sheets: std::collections::HashMap::new(),
@@ -4816,6 +4822,7 @@ impl Engine {
                 media: media::MediaElements::default(),
                 live_media: Vec::new(),
                 live_sheets: Vec::new(),
+                live_fonts: Vec::new(),
                 sheet_links: Vec::new(),
                 external_sheet_owners: Rc::default(),
                 fetched_sheets: std::collections::HashMap::new(),
@@ -4966,6 +4973,7 @@ impl Engine {
                 media: media::MediaElements::default(),
                 live_media: Vec::new(),
                 live_sheets: Vec::new(),
+                live_fonts: Vec::new(),
                 sheet_links: Vec::new(),
                 external_sheet_owners: Rc::default(),
                 fetched_sheets: std::collections::HashMap::new(),
@@ -8747,6 +8755,26 @@ impl Engine {
                 Err(e) => debug!(?id, error = %e, "relayout after late stylesheets failed"),
             }
         }
+        // `@font-face` files that missed the load's budget: each one its
+        // `font-display` still lets in is filed, and the runs re-match.
+        let late_fonts = match self.views.get_mut(&id) {
+            Some(view) => script_net::settle_live(&mut view.live_fonts, LIVE_NETWORK_SLICE).await,
+            None => Vec::new(),
+        };
+        let mut swapped = 0;
+        for late in late_fonts {
+            if let Some((key, bytes)) = late.swap_in() {
+                self.lctx.font_loader.insert_loaded(key, bytes);
+                swapped += 1;
+            }
+        }
+        if swapped > 0 {
+            info!(count = swapped, "Swapped in web fonts that arrived after the load");
+            match self.relayout_for(id, RelayoutCause::FontLoaded) {
+                Ok(()) => out.relaid_out = true,
+                Err(e) => debug!(?id, error = %e, "relayout after late web fonts failed"),
+            }
+        }
         // YAHOO-Y1: each stylesheet link whose sheet has an outcome fires
         // `load` (a sheet) or `error` (a failed fetch or parse) once, as
         // HTML's link fetch does. webpack settles a route's CSS chunk only
@@ -8810,7 +8838,8 @@ impl Engine {
             }
         }
         if let Some(view) = self.views.get(&id) {
-            out.in_flight += view.live_images.len() + view.live_sheets.len() + view.live_media.len();
+            out.in_flight +=
+                view.live_images.len() + view.live_sheets.len() + view.live_fonts.len() + view.live_media.len();
         }
         if out.timers_ran > 0 || out.requests > 0 {
             debug!(?id, ?out, "Live turn");
@@ -25279,11 +25308,14 @@ impl Engine {
         let rules = self.view_font_face_rules(id);
         let base = self.views.get(&id).and_then(|v| v.url.as_ref());
         let local_fonts = self.load_local_web_fonts_from(base, &rules);
-        let Some(remote_fonts) =
-            nav_cancel::unless_cancelled(watch, self.load_remote_web_fonts(id, rules)).await
+        let Some((remote_fonts, late_fonts)) =
+            nav_cancel::unless_cancelled(watch, self.fetch_remote_web_fonts(id, rules)).await
         else {
             return Ok(());
         };
+        if let Some(view) = self.views.get_mut(&id) {
+            view.live_fonts.extend(late_fonts);
+        }
         drop(fonts);
         let fonts_loaded = local_fonts + remote_fonts;
         if fonts_loaded > 0 {
@@ -25456,12 +25488,30 @@ impl Engine {
         n
     }
 
-    /// Fetch the view's http(s)-sourced faces. Returns how many newly loaded.
+    /// Fetch the view's http(s)-sourced faces. Returns how many newly loaded;
+    /// a face still out at the budget lands on a live turn.
     async fn load_remote_web_fonts(
-        &self,
+        &mut self,
         id: EngineViewId,
         rules: Vec<rustkit_css::FontFaceRule>,
     ) -> usize {
+        let (loaded, late) = self.fetch_remote_web_fonts(id, rules).await;
+        if let Some(view) = self.views.get_mut(&id) {
+            view.live_fonts.extend(late);
+        }
+        loaded
+    }
+
+    /// Fetch the view's http(s)-sourced faces until the subresource budget.
+    /// Returns how many newly loaded, and the fetches still out that the
+    /// face's `font-display` lets swap in later ([`LateFont`]): a face cut
+    /// at the budget is marked failed (the page draws the next family) and
+    /// filed again if one of these lands.
+    async fn fetch_remote_web_fonts(
+        &self,
+        id: EngineViewId,
+        rules: Vec<rustkit_css::FontFaceRule>,
+    ) -> (usize, Vec<script_net::LiveFuture<LateFont>>) {
         let base = self.views.get(&id).and_then(|v| v.url.clone());
         let partition = Self::font_partition(base.as_ref());
         let mut targets = Vec::new();
@@ -25473,7 +25523,7 @@ impl Engine {
                 continue;
             }
             if let FontSource::Remote(url) = resolve_font_source(base.as_ref(), &rule.src) {
-                targets.push((key, rule.family, url));
+                targets.push((key, rule.family, url, rule.display));
             }
         }
 
@@ -25484,19 +25534,24 @@ impl Engine {
         use futures::stream::{self, StreamExt};
         const MAX_IN_FLIGHT: usize = 16;
         let loader = &self.loader;
+        let started = std::time::Instant::now();
         let deadline = self.subresource_deadline();
         let referrer = self.subresource_referrer(id);
         let referrer = &referrer;
         let inspector = self.views.get(&id).map(|v| v.inspector.clone());
         let inspector = &inspector;
-        let fetches = targets.into_iter().enumerate().map(|(index, (key, family, url))| async move {
+        let fetches = targets.into_iter().enumerate().map(|(index, (key, family, url, display))| async move {
             info!(%family, url = %url_for_log(&url), "Loading web font");
-            let load = async {
+            // Owned, so the fetch can outlive this phase (below).
+            let (loader, inspector) = (loader.clone(), inspector.clone());
+            let request = referrer.get_for(url.clone(), RequestDestination::Font);
+            let log_url = url.clone();
+            let load = async move {
                 let guard = inspector
                     .as_ref()
                     .and_then(|i| i.begin_request(&url, "GET", ResourceType::Font, Some("css")))
                     .map(|g| g.over_budget_at(deadline, "subresource budget spent"));
-                match loader.fetch(referrer.get_for(url.clone(), RequestDestination::Font)).await {
+                match loader.fetch(request).await {
                     Ok(response) if response.ok() => {
                         let received = guard.map(|g| g.received(&response));
                         match response.bytes().await {
@@ -25526,10 +25581,29 @@ impl Engine {
                     }
                 }
             };
-            let outcome = tokio::time::timeout_at(deadline, load)
-                .await
-                .unwrap_or_else(|_| Err("Web font over the subresource budget".to_string()));
-            (index, key, family, url, outcome)
+            // Not dropped at the budget: a face its `font-display` can still
+            // swap in keeps fetching on the live loop.
+            let mut load: script_net::LiveFuture<Result<Vec<u8>, String>> = Box::pin(load);
+            let outcome = tokio::select! {
+                outcome = &mut load => Ok(outcome),
+                _ = tokio::time::sleep_until(deadline) => Err(load),
+            };
+            let (outcome, late) = match outcome {
+                Ok(outcome) => (outcome, None),
+                Err(load) => {
+                    let late = LateFont::swap_until(display, started)
+                        .filter(|until| until.is_none_or(|until| std::time::Instant::now() <= until))
+                        .map(|swap_until| {
+                            let key = key.clone();
+                            Box::pin(async move {
+                                let outcome = load.await;
+                                LateFont { key, outcome, arrived: std::time::Instant::now(), swap_until }
+                            }) as script_net::LiveFuture<LateFont>
+                        });
+                    (Err("Web font over the subresource budget".to_string()), late)
+                }
+            };
+            (index, key, family, log_url, outcome, late)
         });
         let mut fetched: Vec<_> = stream::iter(fetches)
             .buffer_unordered(MAX_IN_FLIGHT)
@@ -25538,7 +25612,9 @@ impl Engine {
 
         fetched.sort_unstable_by_key(|entry| entry.0);
         let mut loaded = 0;
-        for (_, key, family, url, outcome) in fetched {
+        let mut still_out = Vec::new();
+        for (_, key, family, url, outcome, late) in fetched {
+            still_out.extend(late);
             match outcome {
                 Ok(bytes) => {
                     self.lctx.font_loader.insert_loaded(key, bytes);
@@ -25550,9 +25626,53 @@ impl Engine {
                 }
             }
         }
-        loaded
+        (loaded, still_out)
     }
 
+}
+
+/// An `@font-face` file still out when the load's subresource budget ran
+/// out, once it lands. Chrome draws the next family meanwhile and swaps the
+/// face in when it arrives, within the swap period of its `font-display`:
+/// for ever for `auto`, `block` and `swap`, 3 s from the request for
+/// `fallback`, never for `optional` (whose fetch is not kept at all).
+struct LateFont {
+    key: rustkit_layout::FontCacheKey,
+    outcome: Result<Vec<u8>, String>,
+    arrived: std::time::Instant,
+    /// The end of the swap period; `None`: no end.
+    swap_until: Option<std::time::Instant>,
+}
+
+impl LateFont {
+    /// css-fonts-4 §4.9 swap periods, timed from the font phase's start.
+    /// `None`: the face can never swap in.
+    fn swap_until(
+        display: rustkit_css::FontDisplayValue,
+        started: std::time::Instant,
+    ) -> Option<Option<std::time::Instant>> {
+        use rustkit_css::FontDisplayValue as D;
+        match display {
+            D::Auto | D::Block | D::Swap => Some(None),
+            D::Fallback => Some(Some(started + std::time::Duration::from_secs(3))),
+            D::Optional => None,
+        }
+    }
+
+    /// The face to file, if it arrived inside its swap period.
+    fn swap_in(self) -> Option<(rustkit_layout::FontCacheKey, Vec<u8>)> {
+        match self.outcome {
+            Ok(bytes) if self.swap_until.is_none_or(|until| self.arrived <= until) => Some((self.key, bytes)),
+            Ok(_) => {
+                debug!(family = %self.key.family, "Web font arrived after its swap period; not swapped in");
+                None
+            }
+            Err(reason) => {
+                warn!(family = %self.key.family, %reason, "Web font not loaded after the budget");
+                None
+            }
+        }
+    }
 }
 
 impl layout_ctx::LayoutCtx {
