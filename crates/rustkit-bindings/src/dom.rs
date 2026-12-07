@@ -4348,6 +4348,8 @@ const WRAPPERS_JS: &str = r#"
         getter(TimeRanges.prototype, 'length', function () { var l = rangesOf.get(this); if (!l) throw new TypeError('Illegal invocation'); return l.length; });
         TimeRanges.prototype.start = function start(i) { return rangeAt(this, i, false); };
         TimeRanges.prototype.end = function end(i) { return rangeAt(this, i, true); };
+        // SourceBuffer.buffered (web_mse.js) answers the same interface.
+        __rk.timeRanges = ranges;
         getter(media, 'buffered', function () { return ranges(mstate(this).buffered); });
         getter(media, 'seekable', function () { return ranges(mstate(this).seekable); });
         var video = made.HTMLVideoElement.prototype;

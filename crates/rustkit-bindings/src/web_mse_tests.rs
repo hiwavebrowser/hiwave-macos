@@ -326,31 +326,29 @@ fn chrome_log(log: &Value) -> Vec<String> {
 #[test]
 fn appends_fire_chromes_events_and_buffered_grows_by_segment() {
     let b = rig(&[AV]);
-    for p in ["av/init.mp4", "av/seg1.m4s", "av/seg2.m4s", "av/seg3.m4s"] {
+    for p in ["av/init.mp4", "av/seg1.m4s", "av/seg2.m4s"] {
         append(&b, 0, p);
     }
+    // As the oracle: segment 3, then a second append while it is updating.
+    give(&b, "s3", fixture("av/seg3.m4s"));
+    let busy = ev(
+        &b,
+        "sbs[0].appendBuffer(__bytes.s3); (function () { try { sbs[0].appendBuffer(new Uint8Array(4)); return 'no throw'; } catch (e) { return e.name; } })()",
+    );
+    b.run_timers(0, 1_000).unwrap();
     assert_eq!(log(&b), chrome_log(&chrome(&["append", "log"])));
+    assert_eq!(
+        busy,
+        chrome(&["append", "append_while_updating"])
+            .as_str()
+            .unwrap()
+    );
     assert_eq!(
         ev(&b, "sbs[0].mode"),
         chrome(&["append", "mode"]).as_str().unwrap()
     );
     // After the init segment, the stream's duration (no mehd: Infinity).
     assert_eq!(ev(&b, "String(ms.duration)"), "Infinity");
-}
-
-#[test]
-fn appending_while_updating_throws_invalid_state() {
-    let b = rig(&[AV]);
-    give(&b, "i", fixture("av/init.mp4"));
-    assert_eq!(
-        err(
-            &b,
-            "sbs[0].appendBuffer(__bytes.i); sbs[0].appendBuffer(__bytes.i)"
-        ),
-        chrome(&["append", "append_while_updating"])
-            .as_str()
-            .unwrap()
-    );
 }
 
 #[test]
@@ -443,4 +441,33 @@ fn abort_cancels_the_append_and_resets_the_window() {
         ev(&b, "sbs[0].appendWindowStart"),
         chrome(&["abort", "window_after_abort"]).to_string()
     );
+}
+
+#[test]
+fn end_of_stream_runs_buffered_to_the_highest_end_and_an_append_reopens() {
+    let b = rig(&[AV]);
+    for p in [
+        "av/init.mp4",
+        "av/seg1.m4s",
+        "av/seg2.m4s",
+        "av/seg3.m4s",
+        "av/seg4.m4s",
+        "av/seg5.m4s",
+    ] {
+        append(&b, 0, p);
+    }
+    b.evaluate("ms.endOfStream()").unwrap();
+    b.run_timers(0, 1_000).unwrap();
+    let ended = chrome(&["end", "after_end_of_stream"]);
+    assert_eq!(
+        ev(&b, "JSON.stringify([ranges(sbs[0].buffered)])"),
+        ended["sb"].to_string()
+    );
+    assert_eq!(ev(&b, "dur(ms.duration)"), ended["ms_duration"].to_string());
+    assert_eq!(
+        ev(&b, "(function () { try { sbs[0].appendBuffer(new Uint8Array(4)); return 'ok:' + ms.readyState; } catch (e) { return e.name; } })()"),
+        chrome(&["end", "append_after_ended"]).as_str().unwrap()
+    );
+    b.run_timers(0, 1_000).unwrap();
+    assert_eq!(log(&b), chrome_log(&chrome(&["end", "log"])));
 }

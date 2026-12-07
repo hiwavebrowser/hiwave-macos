@@ -104,6 +104,15 @@ impl SourceBuffer {
         }
     }
 
+    /// abort() and an append error: the spec's reset parser state. Bytes of a box not yet
+    /// complete are dropped, and each track waits for a random access point again.
+    pub fn reset_parser(&mut self) {
+        self.pending.clear();
+        for t in &mut self.tracks {
+            t.need_sync = true;
+        }
+    }
+
     fn parse(&mut self, buf: &[u8]) -> Result<(Appended, usize), fmp4::Error> {
         let (boxes, _) = fmp4::split_boxes(buf)?;
         let mut out = Appended::default();

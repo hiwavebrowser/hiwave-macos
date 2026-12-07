@@ -9,11 +9,17 @@
 //!   without one.
 //! - `mseType`: `MediaSource.isTypeSupported` (web_mse.js), yes only to what RustKit
 //!   demuxes and decodes ([`mse_type_supported`]).
+//! - `mseNew`, `mseAdd`, `mseDrop`, `mseAppend`, `mseRemove`, `mseReset`, `mseBuffered`:
+//!   a MediaSource's SourceBuffers ([`rustkit_media::mse::SourceBuffer`]) for web_mse.js.
+//!   A MediaSource's buffers live while script holds the native handle
+//!   `__rustkit_mse_handle(id)` made for it ([`SourceGuard`]).
 
 use crate::dom::{DomHost, SharedDomHost};
 use rustkit_js::{JsError, JsRuntime, JsValue};
+use rustkit_media::mse;
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::collections::HashMap;
+use std::rc::{Rc, Weak};
 
 /// `canPlayType`'s answer for a MIME type: `""`, `"maybe"` or `"probably"`.
 pub type MediaCanPlay = Box<dyn Fn(&str) -> &'static str>;
@@ -23,6 +29,159 @@ pub(crate) struct MediaStore {
     /// Elements (raw NodeIds) whose `load()` script called, in call order.
     pub(crate) loads: Vec<usize>,
     pub(crate) can_play: Option<MediaCanPlay>,
+    /// Each live MediaSource's SourceBuffers, by the id `mseNew` gave it; a removed buffer
+    /// leaves `None` so the others keep their index.
+    sources: HashMap<u32, Vec<Option<mse::SourceBuffer>>>,
+    next_source: u32,
+}
+
+impl MediaStore {
+    fn buffer(&mut self, args: &[JsValue]) -> Option<&mut mse::SourceBuffer> {
+        let id = num(args, 3)? as u32;
+        let i = num(args, 4)? as usize;
+        self.sources.get_mut(&id)?.get_mut(i)?.as_mut()
+    }
+}
+
+/// Frees a MediaSource's buffers when script lets go of it.
+struct SourceGuard(Weak<RefCell<MediaStore>>, u32);
+
+impl Drop for SourceGuard {
+    fn drop(&mut self) {
+        if let Some(store) = self.0.upgrade() {
+            if let Ok(mut store) = store.try_borrow_mut() {
+                store.sources.remove(&self.1);
+            }
+        }
+    }
+}
+
+fn num(args: &[JsValue], i: usize) -> Option<f64> {
+    match args.get(i) {
+        Some(JsValue::Number(n)) => Some(*n),
+        _ => None,
+    }
+}
+
+/// `[[start, end], ...]` as JSON; an infinite end is `null`.
+fn spans_json(spans: &[mse::Span]) -> String {
+    let f = |x: f64| {
+        if x.is_finite() {
+            x.to_string()
+        } else {
+            "null".into()
+        }
+    };
+    let parts: Vec<String> = spans
+        .iter()
+        .map(|(a, b)| format!("[{},{}]", f(*a), f(*b)))
+        .collect();
+    format!("[{}]", parts.join(","))
+}
+
+/// The MediaSource ops of `__rk.mediaCall` (arguments from index 3).
+fn mse_call(store: &mut MediaStore, op: &str, args: &[JsValue]) -> JsValue {
+    match op {
+        "mseNew" => {
+            store.next_source += 1;
+            let id = store.next_source;
+            store.sources.insert(id, Vec::new());
+            JsValue::Number(id as f64)
+        }
+        // `(id)`: the new buffer's index.
+        "mseAdd" => {
+            let Some(list) = num(args, 3).and_then(|id| store.sources.get_mut(&(id as u32))) else {
+                return JsValue::Undefined;
+            };
+            list.push(Some(mse::SourceBuffer::new()));
+            JsValue::Number((list.len() - 1) as f64)
+        }
+        // `(id, index)`.
+        "mseDrop" => {
+            if let (Some(id), Some(i)) = (num(args, 3), num(args, 4)) {
+                if let Some(slot) = store
+                    .sources
+                    .get_mut(&(id as u32))
+                    .and_then(|l| l.get_mut(i as usize))
+                {
+                    *slot = None;
+                }
+            }
+            JsValue::Undefined
+        }
+        // `(id, index, timestampOffset, windowStart, windowEnd, bytes)`, the bytes as a
+        // binary string (`__rk.binaryDecode`): `{"init": bool, "duration": n|null}` as
+        // JSON, or `null` when the bytes do not parse (the append error algorithm).
+        "mseAppend" => {
+            let (offset, start, end) = (
+                num(args, 5).unwrap_or(0.0),
+                num(args, 6).unwrap_or(0.0),
+                num(args, 7).unwrap_or(f64::INFINITY),
+            );
+            let bytes: Vec<u8> = match args.get(8) {
+                Some(JsValue::String(s)) => s.chars().map(|c| c as u32 as u8).collect(),
+                _ => Vec::new(),
+            };
+            let Some(sb) = store.buffer(args) else {
+                return JsValue::Null;
+            };
+            sb.timestamp_offset = offset;
+            sb.append_window = start..end;
+            match sb.append(&bytes) {
+                Ok(done) => {
+                    let duration = done.init.and_then(|i| i.duration).filter(|d| d.is_finite());
+                    JsValue::String(format!(
+                        "{{\"init\":{},\"duration\":{}}}",
+                        done.init.is_some(),
+                        duration.map_or("null".into(), |d| d.to_string())
+                    ))
+                }
+                Err(_) => {
+                    sb.reset_parser();
+                    JsValue::Null
+                }
+            }
+        }
+        // `(id, index, start, end)`.
+        "mseRemove" => {
+            let (start, end) = (num(args, 5).unwrap_or(0.0), num(args, 6).unwrap_or(0.0));
+            if let Some(sb) = store.buffer(args) {
+                sb.remove(start, end);
+            }
+            JsValue::Undefined
+        }
+        // `(id, index)`: abort()'s reset parser state.
+        "mseReset" => {
+            if let Some(sb) = store.buffer(args) {
+                sb.reset_parser();
+            }
+            JsValue::Undefined
+        }
+        // `(id, index, ended)`: one buffer's ranges; index -1 for the MediaSource's
+        // (the intersection of its buffers'), which also answers the highest end as the
+        // last element's end when `ended`.
+        "mseBuffered" => {
+            let ended = matches!(args.get(5), Some(JsValue::Boolean(true)));
+            let Some(id) = num(args, 3) else {
+                return JsValue::Undefined;
+            };
+            let Some(list) = store.sources.get(&(id as u32)) else {
+                return JsValue::Undefined;
+            };
+            let i = num(args, 4).unwrap_or(-1.0);
+            let spans = if i < 0.0 {
+                let all: Vec<&mse::SourceBuffer> = list.iter().flatten().collect();
+                mse::buffered(&all, ended)
+            } else {
+                match list.get(i as usize) {
+                    Some(Some(sb)) => sb.buffered(ended),
+                    _ => Vec::new(),
+                }
+            };
+            JsValue::String(spans_json(&spans))
+        }
+        _ => JsValue::Undefined,
+    }
 }
 
 pub(crate) type SharedMedia = Rc<RefCell<MediaStore>>;
@@ -70,8 +229,20 @@ pub(crate) fn install(
                             .is_some_and(|f| mse_type_supported(mime, f)),
                     )
                 }
+                op if op.starts_with("mse") => mse_call(&mut s.borrow_mut(), op, args),
                 _ => JsValue::Undefined,
             }
+        }),
+    )?;
+    // `__rustkit_mse_handle(id)`: the native handle a MediaSource keeps (web_mse.js takes
+    // it off the global before any page script runs).
+    let weak = Rc::downgrade(store);
+    runtime.register_handle_function(
+        "__rustkit_mse_handle",
+        1,
+        Box::new(move |args| {
+            let id = num(args, 0)? as u32;
+            Some(Box::new(SourceGuard(weak.clone(), id)))
         }),
     )?;
     runtime.evaluate_with_host(
@@ -107,7 +278,7 @@ pub(crate) fn mse_type_supported(mime: &str, can_play: &MediaCanPlay) -> bool {
     if codecs.is_empty() {
         return false;
     }
-    let one = |c: &str| can_play(&format!("{container}; codecs=\"{c}\"")) != "";
+    let one = |c: &str| !can_play(&format!("{container}; codecs=\"{c}\"")).is_empty();
     let ours = codecs.iter().all(|c| {
         if let Some(p) = c.strip_prefix("avc1.").or_else(|| c.strip_prefix("avc3.")) {
             p.len() == 6 && p.bytes().all(|b| b.is_ascii_hexdigit())
@@ -120,5 +291,5 @@ pub(crate) fn mse_type_supported(mime: &str, can_play: &MediaCanPlay) -> bool {
             )
         }
     });
-    ours && can_play(&format!("{container}; codecs=\"{}\"", codecs.join(","))) != ""
+    ours && !can_play(&format!("{container}; codecs=\"{}\"", codecs.join(","))).is_empty()
 }
