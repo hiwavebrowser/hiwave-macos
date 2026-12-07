@@ -176,6 +176,7 @@
 
     // An uncaught error: an `error` event on the scope first, and if no
     // handler cancels it, an `error` event on the Worker object in the page.
+    function reportErrorTo(e) { reportError(e, false); }
     function reportError(e, inHandler) {
         var msg = 'Uncaught ' + (e && typeof e === 'object' && e.name !== undefined ? e.name + ': ' + e.message : String(e));
         var href = g.location ? g.location.href : '';
@@ -239,6 +240,26 @@
         try { (0, eval)(source); } catch (e) { reportError(e); }
     });
 
+    hide('structuredClone', function structuredClone(value, options) {
+        if (arguments.length < 1) throw new TypeError("Failed to execute 'structuredClone' on 'WorkerGlobalScope': 1 argument required, but only 0 present.");
+        var transfer = options && options.transfer;
+        return sc.deserialize(sc.serialize(value, transfer, 'WorkerGlobalScope'));
+    });
+    hide('reportError', function reportError(e) {
+        if (arguments.length < 1) throw new TypeError("Failed to execute 'reportError' on 'WorkerGlobalScope': 1 argument required, but only 0 present.");
+        reportErrorTo(e);
+    });
+    // Milliseconds since the worker started, from the wall clock (the
+    // worker has no monotonic host clock of its own here).
+    var timeOrigin = Date.now();
+    function Performance() { throw new TypeError('Illegal constructor'); }
+    Performance.prototype.now = function now() { return Date.now() - timeOrigin; };
+    Object.defineProperty(Performance.prototype, 'timeOrigin', { get: function () { return timeOrigin; }, configurable: true });
+    Performance.prototype.toJSON = function toJSON() { return { timeOrigin: timeOrigin }; };
+    Object.defineProperty(Performance.prototype, Symbol.toStringTag, { value: 'Performance', configurable: true });
+    hide('Performance', Performance);
+    hide('performance', Object.create(Performance.prototype));
+
     hide('self', g);
     hide('name', '');
     hide('postMessage', function postMessage(message, transfer) {
@@ -268,6 +289,12 @@
         delete loc.ua;
         loc.toString = function () { return loc.href; };
         hide('location', loc);
+        // The creator's origin, and whether it is a secure context: https,
+        // or loopback / localhost (HTML "potentially trustworthy origin").
+        var host = String(loc.hostname || '');
+        hide('origin', String(loc.origin || 'null'));
+        hide('isSecureContext', loc.protocol === 'https:' || loc.protocol === 'wss:' || loc.protocol === 'file:'
+            || host === 'localhost' || /\.localhost$/.test(host) || /^127\./.test(host) || host === '[::1]');
         hide('navigator', { userAgent: ua, hardwareConcurrency: 1, onLine: true, language: 'en-US', languages: ['en-US'] });
     });
     hide('__rk_worker_dispatch', function (json) {

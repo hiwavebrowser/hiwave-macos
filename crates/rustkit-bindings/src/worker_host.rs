@@ -372,7 +372,15 @@ fn worker_main(
     rt.begin_turn(&stamp, TURN_BUDGET);
     // The prelude's entry points, held by the host from here on and removed from the worker's global, so
     // the worker's own script cannot replace what each turn calls.
-    let entry = if rt.evaluate_script(STRUCTURED_CLONE).is_ok() && rt.evaluate_script(PRELUDE).is_ok() {
+    // The page's own URL, encoding (atob/btoa, TextEncoder/TextDecoder) and
+    // crypto layers work on any runtime: their host functions are pure. They
+    // go in after the prelude, which defines the DOMException they throw.
+    let shared = |rt: &mut JsRuntime| {
+        crate::web_url::install(rt).is_ok()
+            && rt.evaluate_with_host(include_str!("web_encoding.js")).is_ok()
+            && crate::web_crypto::install(rt).is_ok()
+    };
+    let entry = if rt.evaluate_script(STRUCTURED_CLONE).is_ok() && rt.evaluate_script(PRELUDE).is_ok() && shared(&mut rt) {
         Entry::take(&mut rt)
     } else {
         None
