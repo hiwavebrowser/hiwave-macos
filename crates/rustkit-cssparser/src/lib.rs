@@ -418,6 +418,48 @@ fn supports_function(name: &str, arg: &str) -> bool {
     }
 }
 
+/// `container-type: normal | size | inline-size`, as its lower-case keyword; `None` when
+/// invalid. (`scroll-state` is not implemented.) rustkit-css's parse_container_type maps
+/// it onto its enum, so `@supports`, CSS.supports and the cascade share one grammar.
+pub fn container_type_keyword(value: &str) -> Option<&'static str> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "normal" => Some("normal"),
+        "inline-size" => Some("inline-size"),
+        "size" => Some("size"),
+        _ => None,
+    }
+}
+
+/// `container-name: none | <custom-ident>+`; `None` when invalid, empty for `none`.
+pub fn container_name_idents(value: &str) -> Option<Vec<String>> {
+    let names: Vec<&str> = value.split_whitespace().collect();
+    if names.len() == 1 && names[0].eq_ignore_ascii_case("none") {
+        return Some(Vec::new());
+    }
+    let reserved = |n: &str| {
+        ["none", "and", "or", "not", "initial", "inherit", "unset", "default"]
+            .iter()
+            .any(|r| n.eq_ignore_ascii_case(r))
+    };
+    let ident = |n: &str| {
+        let body = n.strip_prefix('-').unwrap_or(n);
+        body.starts_with(|c: char| c.is_alphabetic() || c == '_' || c == '-' || !c.is_ascii())
+            && n.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_' || !c.is_ascii())
+    };
+    (!names.is_empty() && names.iter().all(|n| ident(n) && !reserved(n)))
+        .then(|| names.iter().map(|n| n.to_string()).collect())
+}
+
+/// The `container` shorthand: `<container-name> [ / <container-type> ]?`, as
+/// (names, type keyword); `None` when invalid.
+pub fn container_shorthand(value: &str) -> Option<(Vec<String>, &'static str)> {
+    let (name, kind) = match value.split_once('/') {
+        Some((n, t)) => (n, container_type_keyword(t)?),
+        None => (value, "normal"),
+    };
+    Some((container_name_idents(name)?, kind))
+}
+
 fn supports_declaration(prop: &str, value: &str) -> bool {
     let value = value
         .trim_end_matches("!important")
@@ -455,6 +497,9 @@ fn supports_declaration(prop: &str, value: &str) -> bool {
         return true;
     }
     match prop.as_str() {
+        "container-type" => container_type_keyword(&value).is_some(),
+        "container-name" => container_name_idents(&value).is_some(),
+        "container" => container_shorthand(&value).is_some(),
         "display" => supports_display(&value),
         "position" => matches!(
             value.as_str(),

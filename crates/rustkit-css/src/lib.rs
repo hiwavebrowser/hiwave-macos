@@ -5426,43 +5426,25 @@ pub enum ContainerType {
     Size,
 }
 
-/// `container-type: normal | size | inline-size`; `None` when invalid.
+/// `container-type: normal | size | inline-size`; `None` when invalid. The grammar is
+/// rustkit-cssparser's, which `@supports` and CSS.supports also answer by.
 pub fn parse_container_type(value: &str) -> Option<ContainerType> {
-    match value.trim().to_ascii_lowercase().as_str() {
-        "normal" => Some(ContainerType::Normal),
+    match rustkit_cssparser::container_type_keyword(value)? {
         "inline-size" => Some(ContainerType::InlineSize),
         "size" => Some(ContainerType::Size),
-        _ => None,
+        _ => Some(ContainerType::Normal),
     }
 }
 
 /// `container-name: none | <custom-ident>+`; `None` when invalid.
 pub fn parse_container_name(value: &str) -> Option<Vec<String>> {
-    let names: Vec<&str> = value.split_whitespace().collect();
-    if names.len() == 1 && names[0].eq_ignore_ascii_case("none") {
-        return Some(Vec::new());
-    }
-    let reserved = |n: &str| {
-        ["none", "and", "or", "not", "initial", "inherit", "unset", "default"]
-            .iter()
-            .any(|r| n.eq_ignore_ascii_case(r))
-    };
-    let ident = |n: &str| {
-        let body = n.strip_prefix('-').unwrap_or(n);
-        body.starts_with(|c: char| c.is_alphabetic() || c == '_' || c == '-' || !c.is_ascii())
-            && n.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_' || !c.is_ascii())
-    };
-    (!names.is_empty() && names.iter().all(|n| ident(n) && !reserved(n)))
-        .then(|| names.iter().map(|n| n.to_string()).collect())
+    rustkit_cssparser::container_name_idents(value)
 }
 
 /// The `container` shorthand: `<container-name> [ / <container-type> ]?`.
 pub fn parse_container(value: &str) -> Option<(Vec<String>, ContainerType)> {
-    let (name, kind) = match value.split_once('/') {
-        Some((n, t)) => (n, parse_container_type(t)?),
-        None => (value, ContainerType::Normal),
-    };
-    Some((parse_container_name(name)?, kind))
+    let (names, kind) = rustkit_cssparser::container_shorthand(value)?;
+    Some((names, parse_container_type(kind)?))
 }
 
 /// `-webkit-line-clamp: none | <integer [1,∞]>`. `Some(None)` is `none`;
