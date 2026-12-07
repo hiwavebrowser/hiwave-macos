@@ -1893,6 +1893,16 @@ pub struct MutationRecord {
     /// under `node`. `None` means all of `node`'s children were replaced
     /// (`innerHTML`, `textContent`, `innerText` on an element).
     pub child: Option<usize>,
+    /// [`MutationKind::ChildList`], a node that left `node` (a remove, or the old side of a move): where
+    /// it was. `None` for an insert and for every other kind.
+    pub gap: Option<Gap>,
+}
+
+/// The place a node left: the element before it among its siblings, `None` if it was the first element.
+/// Text and comment siblings do not count (no structural pseudo-class or sibling combinator reads them).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Gap {
+    pub after: Option<usize>,
 }
 
 /// The most records a [`MutationLog`] keeps between takes.
