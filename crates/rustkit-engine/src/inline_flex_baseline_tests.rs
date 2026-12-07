@@ -123,3 +123,48 @@ fn an_inline_flex_min_content_is_at_least_its_min_width() {
         .collect();
     assert!(wrong.is_empty(), "widths off Chrome:\n{}", wrong.join("\n"));
 }
+
+/// Part 1, R1 nit: which item the synthesized baseline comes from
+/// (css-flexbox-1 §8.5): the first in order-modified document order; the
+/// last when the main axis is reversed (`row-reverse`, `column-reverse`);
+/// on the last line when the cross axis is (`wrap-reverse`). The same for a
+/// block-level flex container inside an inline-block. Chrome 148: the
+/// baseline's offset from the container's top, read from an empty
+/// inline-block beside it (its bottom edge sits on the baseline).
+#[test]
+fn a_synthesized_flex_baseline_comes_from_the_startmost_item() {
+    let html = "<body style=\"margin:0;font:16px Arial\">\
+         <div style=\"margin-bottom:4px;line-height:0\"><span id=row style=\"display:inline-flex\"><i style=\"display:block;width:10px;height:10px;\"></i><i style=\"display:block;width:10px;height:30px;\"></i></span><i id=rowx style=\"display:inline-block;width:5px;height:5px\"></i></div>\
+         <div style=\"margin-bottom:4px;line-height:0\"><span id=order style=\"display:inline-flex\"><i style=\"display:block;width:10px;height:10px;order:2\"></i><i style=\"display:block;width:10px;height:30px;order:1\"></i></span><i id=orderx style=\"display:inline-block;width:5px;height:5px\"></i></div>\
+         <div style=\"margin-bottom:4px;line-height:0\"><span id=rowrev style=\"display:inline-flex;flex-direction:row-reverse\"><i style=\"display:block;width:10px;height:10px;\"></i><i style=\"display:block;width:10px;height:30px;\"></i></span><i id=rowrevx style=\"display:inline-block;width:5px;height:5px\"></i></div>\
+         <div style=\"margin-bottom:4px;line-height:0\"><span id=col style=\"display:inline-flex;flex-direction:column\"><i style=\"display:block;width:10px;height:10px;\"></i><i style=\"display:block;width:10px;height:30px;\"></i></span><i id=colx style=\"display:inline-block;width:5px;height:5px\"></i></div>\
+         <div style=\"margin-bottom:4px;line-height:0\"><span id=colrev style=\"display:inline-flex;flex-direction:column-reverse\"><i style=\"display:block;width:10px;height:10px;\"></i><i style=\"display:block;width:10px;height:30px;\"></i></span><i id=colrevx style=\"display:inline-block;width:5px;height:5px\"></i></div>\
+         <div style=\"margin-bottom:4px;line-height:0\"><span id=wrap style=\"display:inline-flex;flex-wrap:wrap;width:15px\"><i style=\"display:block;width:10px;height:10px;\"></i><i style=\"display:block;width:10px;height:30px;\"></i></span><i id=wrapx style=\"display:inline-block;width:5px;height:5px\"></i></div>\
+         <div style=\"margin-bottom:4px;line-height:0\"><span id=wraprev style=\"display:inline-flex;flex-wrap:wrap-reverse;width:15px\"><i style=\"display:block;width:10px;height:10px;\"></i><i style=\"display:block;width:10px;height:30px;\"></i></span><i id=wraprevx style=\"display:inline-block;width:5px;height:5px\"></i></div>\
+         <div style=\"margin-bottom:4px;line-height:0\"><span id=center style=\"display:inline-flex;align-items:center;height:50px\"><i style=\"display:block;width:10px;height:10px;\"></i><i style=\"display:block;width:10px;height:30px;\"></i></span><i id=centerx style=\"display:inline-block;width:5px;height:5px\"></i></div>\
+         <div style=\"margin-bottom:4px;line-height:0\"><span id=colwraprev style=\"display:inline-flex;flex-direction:column;flex-wrap:wrap-reverse;height:35px\"><i style=\"display:block;width:10px;height:10px;\"></i><i style=\"display:block;width:10px;height:30px;\"></i></span><i id=colwraprevx style=\"display:inline-block;width:5px;height:5px\"></i></div>\
+         <div style=\"line-height:0\"><span id=blk style=\"display:inline-block\"><div style=\"display:flex\"><i style=\"display:block;width:10px;height:10px;\"></i><i style=\"display:block;width:10px;height:30px;\"></i></div></span><i id=blkx style=\"display:inline-block;width:5px;height:5px\"></i></div>\
+         <div style=\"line-height:0\"><span id=blk2 style=\"display:inline-block\"><div style=\"display:flex;flex-direction:column-reverse\"><i style=\"display:block;width:10px;height:10px;\"></i><i style=\"display:block;width:10px;height:30px;\"></i></div></span><i id=blk2x style=\"display:inline-block;width:5px;height:5px\"></i></div>\
+         ";
+    let mut engine =
+        Engine::new_page(EngineConfig::default(), None, Arc::new(AtomicU64::new(0))).expect("engine");
+    let view = engine.create_page_view(Bounds::new(0, 0, 600, 400)).expect("page view");
+    engine.load_html(view, html).expect("load");
+    let mut wrong = Vec::new();
+    for (id, chrome) in [("row", 10), ("order", 30), ("rowrev", 30), ("col", 10), ("colrev", 30), ("wrap", 10), ("wraprev", 30), ("center", 30), ("colwraprev", 30), ("blk", 10), ("blk2", 30)] {
+        let v = engine
+            .execute_script(
+                view,
+                &format!(
+                    "document.getElementById('{id}x').getBoundingClientRect().bottom - \
+                     document.getElementById('{id}').getBoundingClientRect().top"
+                ),
+            )
+            .unwrap();
+        let got: f64 = v.trim_start_matches("Number(").trim_end_matches(')').parse().unwrap_or(f64::NAN);
+        if (got - chrome as f64).abs() > 0.5 {
+            wrong.push(format!("{id}: {got:.1}, Chrome {chrome}"));
+        }
+    }
+    assert!(wrong.is_empty(), "synthesized baselines off Chrome:\n{}", wrong.join("\n"));
+}
