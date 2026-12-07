@@ -191,3 +191,171 @@ fn a_rule_under_has_keeps_the_build() {
     assert_eq!(read(&mut engine, view, "window.__w"), "30");
     assert_eq!(forced(&engine, view), 1, "a :has() rule can match on what the write changed");
 }
+
+// STYLE-PAINT-CHECK (IDLE-RELAYOUT-FULL-REBUILD; atlas-impl's SLOTCHANGE forced-read path builds
+// on it): which inline style writes move no box, so a geometry read after one answers from the
+// published layout.
+
+fn forced_after(page: &str, script: &str) -> (String, u64) {
+    let (mut engine, view) = engine_with(page);
+    let before = forced(&engine, view);
+    engine.execute_script(view, script).unwrap();
+    (read(&mut engine, view, "window.__w"), forced(&engine, view) - before)
+}
+
+/// workspace.google.com: `.button[style*=--material-icon]`. A colour write that leaves the test
+/// as it was cannot change which rules match.
+#[test]
+fn a_style_attribute_rule_the_write_cannot_flip_answers_from_the_layout() {
+    let page = "<html><head><style>body{margin:0} [style*=--icon] b{display:block;width:30px}</style></head><body>\
+        <div id=a style='width:100px;height:20px'><b>x</b></div></body></html>";
+    let (w, n) = forced_after(page, "var a = document.getElementById('a'); a.style.color = 'red'; window.__w = a.offsetWidth;");
+    assert_eq!((w.as_str(), n), ("100", 0), "the [style*=--icon] test passes on neither side");
+    let (w, n) = forced_after(
+        page,
+        "var a = document.getElementById('a'); a.style.setProperty('--icon', '1'); window.__w = a.firstChild.offsetWidth;",
+    );
+    assert_eq!((w.as_str(), n), ("30", 1), "the write makes the test pass");
+}
+
+/// A custom property every use of which paints (a gradient stop, a colour) moves no box; the
+/// computed style still sees the written value.
+#[test]
+fn a_custom_property_write_whose_uses_paint_answers_from_the_layout() {
+    let page = "<html><head><style>body{margin:0} #a{width:100px;height:20px;\
+        background-image:linear-gradient(rgba(0,0,0,var(--o)),red);color:var(--c,blue)}</style></head><body>\
+        <div id=a style='--o:0.5'>text</div></body></html>";
+    let (mut engine, view) = engine_with(page);
+    engine
+        .execute_script(
+            view,
+            "var a = document.getElementById('a'); a.style.setProperty('--o', '0.7'); a.style.setProperty('--c', 'green');\
+             window.__w = a.offsetWidth + ',' + a.getBoundingClientRect().height;",
+        )
+        .unwrap();
+    assert_eq!(read(&mut engine, view, "window.__w"), "100,20");
+    assert_eq!(forced(&engine, view), 0, "every use paints");
+    assert_eq!(read(&mut engine, view, "getComputedStyle(document.getElementById('a')).color"), "rgb(0, 128, 0)");
+}
+
+/// The use reaches a layout property through another custom property: the read builds.
+#[test]
+fn a_custom_property_that_feeds_a_layout_property_through_another_still_builds() {
+    let page = "<html><head><style>body{margin:0} #a{--w2:var(--w);width:var(--w2);height:10px}</style></head><body>\
+        <div id=a style='--w:50px'>a</div></body></html>";
+    let (w, n) = forced_after(page, "var a = document.getElementById('a'); a.style.setProperty('--w', '70px'); window.__w = a.offsetWidth;");
+    assert_eq!((w.as_str(), n), ("70", 1));
+}
+
+/// A use in a property the table does not know, beside paint uses, keeps the build.
+#[test]
+fn a_custom_property_with_one_layout_use_among_paint_uses_still_builds() {
+    let page = "<html><head><style>body{margin:0} #a{color:var(--s)} #a b{display:block;padding-left:var(--s, 0px)}</style></head><body>\
+        <div id=a style='--s:0px'><b>x</b></div></body></html>";
+    let (w, n) = forced_after(
+        page,
+        "var a = document.getElementById('a'); a.style.setProperty('--s', '9px'); window.__w = a.firstChild.clientWidth;",
+    );
+    assert_eq!(n, 1, "padding-left lays out ({w})");
+}
+
+/// A custom property a container query names keeps the build.
+#[test]
+fn a_custom_property_a_container_query_names_still_builds() {
+    let page = "<html><head><style>body{margin:0} #a{container-type:inline-size;color:var(--t)} \
+        @container style(--t: red) { b{display:block;width:40px} }</style></head><body>\
+        <div id=a style='--t:blue'><b>x</b></div></body></html>";
+    let (_, n) = forced_after(page, "var a = document.getElementById('a'); a.style.setProperty('--t', 'red'); window.__w = a.firstChild.offsetWidth;");
+    assert_eq!(n, 1);
+}
+
+fn shadow_page(shadow_css: &str) -> String {
+    format!(
+        "<html><head><style>body{{margin:0}}</style></head><body><x-h id=h style='--p:10'></x-h>\
+         <script>customElements.define('x-h', class extends HTMLElement {{ constructor() {{ super(); \
+         this.attachShadow({{mode:'open'}}).innerHTML = '<style>:host{{display:block;width:100px}} {shadow_css}</style><div class=bar></div>'; }} }});</script></body></html>"
+    )
+}
+
+/// The shadow tree under the host uses the property in a layout property: the read builds.
+#[test]
+fn a_custom_property_a_shadow_tree_uses_for_layout_still_builds() {
+    let (w, n) = forced_after(
+        &shadow_page(".bar{height:calc(var(--p) * 1px)}"),
+        "var h = document.getElementById('h'); h.offsetWidth; h.style.setProperty('--p', '30'); window.__w = h.offsetHeight;",
+    );
+    assert_eq!((w.as_str(), n), ("30", 1));
+}
+
+/// workspace's progress bar: the shadow tree uses the property only in a transform. An offset
+/// read answers from the layout; a rect read sees the transform and lays out.
+#[test]
+fn a_custom_property_a_shadow_tree_uses_in_a_transform_lays_out_only_for_rects() {
+    let page = shadow_page(".bar{height:50px;transform:scaleY(calc(var(--p) / 100));transform-origin:0 0}");
+    let (w, n) = forced_after(
+        &page,
+        "var h = document.getElementById('h'); h.offsetWidth; h.style.setProperty('--p', '40'); window.__w = h.offsetHeight;",
+    );
+    assert_eq!((w.as_str(), n), ("50", 0), "an offset read sees no transform");
+    let (w, n) = forced_after(
+        &page,
+        "var h = document.getElementById('h'); var bar = h.shadowRoot.querySelector('.bar'); h.offsetWidth; \
+         h.style.setProperty('--p', '40'); window.__w = bar.getBoundingClientRect().height;",
+    );
+    assert_eq!((w.as_str(), n), ("20", 1), "a rect read sees the transform");
+}
+
+/// A shadow sheet that reads the host's `style` attribute: the write can change which rules match.
+#[test]
+fn a_paint_write_on_a_host_whose_shadow_sheet_reads_its_style_still_builds() {
+    let (w, n) = forced_after(
+        &shadow_page(":host([style*=red]){width:30px}"),
+        "var h = document.getElementById('h'); h.offsetWidth; h.style.color = 'red'; window.__w = h.offsetWidth;",
+    );
+    assert_eq!((w.as_str(), n), ("30", 1));
+}
+
+/// A change between two transforms moves no box: offsets answer from the layout; a rect and a
+/// text rect see the new transform.
+#[test]
+fn a_change_between_two_transforms_lays_out_only_for_what_sees_it() {
+    let page = "<html><head><style>body{margin:0} #a{width:100px;height:20px}</style></head><body>\
+        <div id=a style='transform:translateX(1px)'>text</div></body></html>";
+    let (w, n) = forced_after(
+        page,
+        "var a = document.getElementById('a'); a.style.transform = 'translateX(5px)'; window.__w = a.offsetLeft + ',' + a.offsetWidth;",
+    );
+    assert_eq!((w.as_str(), n), ("0,100", 0));
+    let (w, n) = forced_after(
+        page,
+        "var a = document.getElementById('a'); a.style.transform = 'translateX(5px)'; window.__w = a.getBoundingClientRect().left;",
+    );
+    assert_eq!((w.as_str(), n), ("5", 1));
+    let (w, n) = forced_after(
+        page,
+        "var a = document.getElementById('a'); a.style.transform = 'translateX(7px)'; var r = document.createRange(); \
+         r.selectNodeContents(a.firstChild); window.__w = Math.round(r.getClientRects()[0].left);",
+    );
+    // The text rects themselves leave transforms out here (a separate gap: Chrome maps them):
+    // what this asserts is that the read lays out first, as before the write was taken.
+    assert_eq!(n, 1, "a text rect read lays out after a transform write ({w})");
+}
+
+/// A transform that comes makes the box a containing block for its fixed descendants: it builds.
+#[test]
+fn a_transform_that_comes_still_builds() {
+    let page = "<html><head><style>body{margin:0} #a{margin-left:50px;width:100px;height:20px} #f{position:fixed;left:0;top:0}</style></head><body>\
+        <div id=a><span id=f>f</span></div></body></html>";
+    let (w, n) = forced_after(
+        page,
+        "var a = document.getElementById('a'); a.style.transform = 'translateX(0px)'; window.__w = document.getElementById('f').offsetLeft;",
+    );
+    assert_eq!(n, 1, "the fixed child's containing block changed ({w})");
+}
+
+/// A background image that must be fetched is not taken.
+#[test]
+fn a_background_image_url_write_still_builds() {
+    let (_, n) = forced_after(PAGE, "var a = document.getElementById('a'); a.style.backgroundImage = 'url(data:image/gif;base64,R0lGODlhAQABAAAAACw=)'; window.__w = a.offsetWidth;");
+    assert_eq!(n, 1);
+}

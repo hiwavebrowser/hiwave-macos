@@ -901,3 +901,21 @@ fn a_paint_write_on_a_slotted_element_paints_as_the_full_rebuild() {
     let took = cross_check(page, 8, "");
     assert_eq!(took, 0, "a slotted element is not reached by the restyle build");
 }
+
+/// workspace.google.com's sheet has `.button[style*=--material-icon] ...`: every inline style
+/// write on the page applied the `style` rules (a subtree restyle) and was not paint. A write
+/// that leaves the test as it was takes the short path; one that flips it paints as the full
+/// rebuild.
+#[test]
+fn a_document_style_attribute_rule_the_write_cannot_flip_keeps_the_short_path() {
+    let took = cross_check(&shadow_host_page("", ".btn[style*=--material-icon] .c:after{content:'i'}"), 12, "");
+    assert!(took >= 8, "short path {took} times of 12 (last miss {:?})", last_restyle_miss_for_test());
+}
+
+#[test]
+fn a_write_that_flips_a_document_style_attribute_rule_paints_as_the_full_rebuild() {
+    let page = "<!doctype html><style>body{margin:0} [style*=red] i{display:block;width:40px;height:9px;background:#08f}</style>\
+         <div id=a><i></i></div><script>var a = document.getElementById('a'), n = 0; \
+         requestAnimationFrame(function f() { n++; a.style.color = n % 2 ? 'red' : 'blue'; requestAnimationFrame(f); });</script>";
+    cross_check(page, 8, "");
+}
