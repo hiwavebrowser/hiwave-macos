@@ -462,8 +462,6 @@ mod layout_ctx;
 mod svg_prepass;
 #[cfg(test)]
 mod script_net_tests;
-#[cfg(all(test, feature = "headless"))]
-mod min_height_percent_base_tests;
 #[cfg(test)]
 mod script_net_t7_tests;
 #[cfg(test)]
@@ -1045,6 +1043,8 @@ mod button_line_height_tests;
 mod button_width_tests;
 #[cfg(all(test, feature = "headless"))]
 mod microtask_cap_tests;
+#[cfg(all(test, feature = "headless"))]
+mod min_height_percent_base_tests;
 #[cfg(all(test, feature = "headless"))]
 mod record_elapsed_tests;
 #[cfg(all(test, feature = "headless"))]
