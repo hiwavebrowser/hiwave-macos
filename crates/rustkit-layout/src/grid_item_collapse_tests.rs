@@ -60,3 +60,35 @@ fn an_empty_block_in_a_grid_item_collapses_its_margins_as_in_chrome() {
     }
     assert!(wrong.is_empty(), "grid item heights off Chrome:\n{}", wrong.join("\n"));
 }
+
+/// R1 nit: the same with a negative margin in the collapse (the most
+/// positive plus the most negative), and with an empty block that clears a
+/// float (it takes clearance, and the item holds the float). Chrome 148
+/// heights.
+#[test]
+fn a_grid_item_collapses_negative_margins_and_holds_a_cleared_empty_block_as_in_chrome() {
+    let float_left = || {
+        let mut b = block(&|s| { s.float = Float::Left; s.width = Length::Px(10.0); s.height = Length::Px(50.0); }, vec![]);
+        b.float = Float::Left;
+        b
+    };
+    let cleared = || {
+        let mut b = block(&|s| { s.clear = Clear::Both; s.margin_top = Length::Px(24.0); s.margin_bottom = Length::Px(24.0); }, vec![]);
+        b.clear = Clear::Both;
+        b
+    };
+    let mut wrong = Vec::new();
+    for (label, children, chrome) in [
+        ("empty -10/24", vec![block(&margins(-10.0, 24.0), vec![])], 14.0),
+        ("empty 24/-10 then a 10px block", vec![block(&margins(24.0, -10.0), vec![]), block(&height(10.0), vec![])], 24.0),
+        ("a float, then a cleared empty 24/24", vec![float_left(), cleared()], 50.0),
+        ("a float, a cleared empty 24/24, a 10px block", vec![float_left(), cleared(), block(&height(10.0), vec![])], 60.0),
+        ("a cleared empty 24/24, no float", vec![cleared()], 24.0),
+    ] {
+        let ours = grid_height(children);
+        if (ours - chrome).abs() > 0.01 {
+            wrong.push(format!("{label}: {ours}, Chrome {chrome}"));
+        }
+    }
+    assert!(wrong.is_empty(), "grid item heights off Chrome:\n{}", wrong.join("\n"));
+}
