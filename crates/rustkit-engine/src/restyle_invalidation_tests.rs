@@ -410,6 +410,70 @@ fn an_unplaceable_positional_rule_still_restyles_every_sibling() {
     assert_eq!(set.bits(ids["u1"]) & STYLE, STYLE, "{set:?}");
 }
 
+/// SHEET-SWAP-FULL: a `<style>` that is added or removed restyles only the elements its rules can match (the
+/// subject compound of each selector: tag, classes, id and attributes), not the whole page. A sheet only a
+/// full restyle covers stays full: a subject no compound names (`*`, `:root`, `:is(...)`), an at-rule the
+/// index does not read (`@font-face`, `@import`, `@keyframes`, `@layer`), or another write in the same flush
+/// (the rule index was built without the new sheet's selectors).
+/// Runs in: `cargo test -p rustkit-engine --lib --features headless restyle_invalidation_tests`.
+fn add_sheet(css: &str) -> String {
+    format!("var s = document.createElement('style'); s.textContent = '{css}'; document.head.appendChild(s);")
+}
+
+#[test]
+fn an_added_sheet_restyles_only_the_elements_its_rules_can_match() {
+    let (set, ids) = check(PAGE, &add_sheet(".item{color:blue}"));
+    assert_eq!(set.full, None, "{set:?}");
+    for id in ["s2", "i1"] {
+        assert_eq!(set.bits(ids[id]) & STYLE, STYLE, "{id} is an `.item`: {set:?}");
+    }
+    for id in ["s1", "theme", "list", "e1", "d1", "other", "wrap"] {
+        assert_eq!(set.bits(ids[id]) & (STYLE | SUBTREE_STYLE), 0, "{id} matches no rule of the sheet: {set:?}");
+    }
+    // A subject by tag and by id, in a list, behind a combinator.
+    let (set, ids) = check(PAGE, &add_sheet("#other, ul > li.x, p{margin:3px}"));
+    assert_eq!(set.full, None, "{set:?}");
+    for id in ["other", "p1"] {
+        assert_eq!(set.bits(ids[id]) & STYLE, STYLE, "{id}: {set:?}");
+    }
+    assert_eq!(set.bits(ids["l1"]) & (STYLE | SUBTREE_STYLE), 0, "no `li.x` here: {set:?}");
+    // The sheet that matches nothing.
+    let (set, _) = check(PAGE, &add_sheet(".nothing{color:red}"));
+    assert_eq!(set.full, None, "{set:?}");
+    assert_eq!(style_bits(&set), 0, "{set:?}");
+}
+
+#[test]
+fn a_removed_sheet_restyles_only_the_elements_its_rules_matched() {
+    let page = PAGE.replace("</head>", "<style id=ex>.item{color:blue}</style></head>");
+    let (set, ids) = check(&page, "var s = document.getElementById('ex'); s.parentNode.removeChild(s);");
+    assert_eq!(set.full, None, "{set:?}");
+    assert_eq!(set.bits(ids["s2"]) & STYLE, STYLE, "{set:?}");
+    assert_eq!(set.bits(ids["other"]) & (STYLE | SUBTREE_STYLE), 0, "{set:?}");
+}
+
+#[test]
+fn a_sheet_only_a_full_restyle_covers_stays_full() {
+    for css in [
+        "*{margin:0}",
+        ":root{--c:red}",
+        ".a:is(.b,.c){color:red}",
+        "@font-face{font-family:x;src:url(x.woff)}",
+        "@keyframes k{from{opacity:0}to{opacity:1}}",
+        "@layer base{.item{color:red}}",
+        "@import url(x.css);",
+    ] {
+        let (set, _) = check(PAGE, &add_sheet(css));
+        assert_eq!(set.full, Some("sheet"), "`{css}`: {set:?}");
+    }
+    // Another write in the flush: the index lacks the new sheet's selectors (here `.late`).
+    let (set, _) = check(
+        PAGE,
+        &format!("{} document.getElementById('other').classList.add('late');", add_sheet(".late{color:red}")),
+    );
+    assert_eq!(set.full, Some("sheet"), "{set:?}");
+}
+
 #[test]
 fn text_edits_and_empty() {
     let script = "document.getElementById('p1').firstChild.data = 'Changed text';";
@@ -439,12 +503,6 @@ fn writes_the_index_cannot_place_are_full() {
     assert_eq!(set.full, Some("anywhere"));
     let (set, _) = check(PAGE, "document.body.classList.add('on');");
     assert_eq!(set.full, Some("root_or_body"));
-    let (set, _) = check(
-        PAGE,
-        "var s = document.createElement('style'); s.textContent = '.item{color:blue}'; \
-         document.head.appendChild(s);",
-    );
-    assert_eq!(set.full, Some("sheet"));
     let (set, _) = check(PAGE, "document.querySelector('style').firstChild.data += '#other{color:red}';");
     assert_eq!(set.full, Some("sheet"));
 }
