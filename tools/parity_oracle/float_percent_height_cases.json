@@ -44,8 +44,7 @@
   {
    "name": "float-min-height-pct",
    "html": "<!doctype html><html><head><style>body{margin:0}#p{height:200px;width:300px}#f{float:left;width:50px;min-height:25%}</style></head><body><div id=p><div id=f></div></div></body></html>",
-   "chrome_boxes": "p:0:0:300:200 f:0:0:50:50",
-   "known": "every box: min-height % resolves against the viewport (calculate_block_height min-height arm), not the containing block - not float-specific"
+   "chrome_boxes": "p:0:0:300:200 f:0:0:50:50"
   }
  ],
  "chrome": "143.0.7499.4"
