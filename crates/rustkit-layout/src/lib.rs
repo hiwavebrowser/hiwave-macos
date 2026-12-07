@@ -6303,8 +6303,16 @@ impl LayoutBox {
         // flex row stacked); a plain block below.
         let plain_block = matches!(self.box_type, BoxType::Block | BoxType::AnonymousBlock)
             && !(self.style.display.is_flex() || self.style.display.is_grid() || self.style.display.is_table());
+        // So is one whose percentage height the real containing block just
+        // changed: its items were stretched and its `height: 100%` children
+        // resolved against the stand-in (a Material text field's outline
+        // spans stayed 24 tall in a 56px field; WS-SIGNUP-FIELD-BOX).
+        let percent_resized = matches!(self.style.height, Length::Percent(_) | Length::Calc(_))
+            && (self.dimensions.content.height - origin_h).abs() > 0.01;
         if self.style.display.is_flex()
-            && (ratio_rewidth || self.inset_definite_content_height(containing_block).is_some())
+            && (ratio_rewidth
+                || percent_resized
+                || self.inset_definite_content_height(containing_block).is_some())
         {
             crate::flex::layout_flex_container_in(
                 self,

@@ -1634,6 +1634,13 @@ fn layout_flex_container_at_run(
                             None,
                         );
                     }
+                    // Its abspos children were anchored to the step-11
+                    // height; the box is final now. A `min-height: 56px`
+                    // field's `height: 100%` outline stayed at the 24px
+                    // line (WS-SIGNUP-FIELD-BOX; Chrome 148: 56).
+                    if resized {
+                        item.layout_box.reanchor_absolute_children();
+                    }
                 }
             }
         }
