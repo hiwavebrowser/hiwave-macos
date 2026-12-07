@@ -2369,6 +2369,10 @@ pub fn get_available_fonts() -> Vec<String> {
 }
 
 #[cfg(test)]
+#[path = "named_family_match_tests.rs"]
+mod named_family_match_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
