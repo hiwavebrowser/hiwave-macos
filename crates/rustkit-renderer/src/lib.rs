@@ -6144,10 +6144,15 @@ impl Renderer {
         } else {
             text_control_run(value, spacing, text_x, text_color, font_size, font_family, font_weight)
         };
-        let (display_text, display_color) = if value.is_empty() {
-            (placeholder, placeholder_color)
-        } else {
-            (shown.as_str(), text_color)
+        // TEXTINPUT-PLACEHOLDER-SPACING: an empty field's placeholder is
+        // drawn as its value would be, with the field's spacing and
+        // transform (Chrome 148).
+        let placeholder_run = (value.is_empty() && !placeholder.is_empty()).then(|| {
+            text_control_run(placeholder, spacing, text_x, placeholder_color, font_size, font_family, font_weight)
+        });
+        let (display_text, display_color, display_advances) = match &placeholder_run {
+            Some((drawn, _, placeholder_advances)) => (drawn.as_str(), placeholder_color, placeholder_advances.as_slice()),
+            None => (shown.as_str(), text_color, advances.as_slice()),
         };
 
         if menu_list {
@@ -6192,7 +6197,7 @@ impl Renderer {
                 font_family,
                 font_weight,
                 0,
-                (!value.is_empty()).then_some(advances.as_slice()),
+                Some(display_advances),
                 Some(ascent),
                 None,
                 false,
