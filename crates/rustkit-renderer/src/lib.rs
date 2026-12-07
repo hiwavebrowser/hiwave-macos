@@ -3929,10 +3929,25 @@ impl Renderer {
         // inside `collect_clipped_pieces` does not collide with the mutable
         // borrow the emit loop needs. Reused rather than freshly allocated
         // because gradients call this once per cell — up to 100k times a frame.
+        let m = self.current_transform();
+        // A rotation or skew under a clip: clip the quad where it lands, as
+        // a polygon (ROTATED-CLIP). The axis-aligned paths below are as they
+        // were.
+        if m[1] != 0.0 || m[2] != 0.0 {
+            if let Some(entry) = self.clip_stack.last() {
+                let corners = quad_corners_under(m, rect);
+                match clip_quad_polygon(corners, entry) {
+                    PolygonClip::Inside => self.push_screen_corners(corners, color),
+                    PolygonClip::Outside => {}
+                    PolygonClip::Cut(poly) => self.push_screen_polygon(&poly, color),
+                }
+                return;
+            }
+        }
         let mut pieces = std::mem::take(&mut self.clip_pieces);
         pieces.clear();
         let space = clip_quad_under(
-            self.current_transform(),
+            m,
             self.clip_stack.last(),
             rect,
             &mut pieces,
@@ -3991,6 +4006,19 @@ impl Renderer {
             base, base + 1, base + 2,
             base, base + 2, base + 3,
         ]);
+    }
+
+    /// A convex polygon ALREADY in screen space, as a triangle fan.
+    fn push_screen_polygon(&mut self, p: &[[f32; 2]], c: [f32; 4]) {
+        if p.len() < 3 {
+            return;
+        }
+        let base = self.color_vertices.len() as u32;
+        self.color_vertices
+            .extend(p.iter().map(|&position| ColorVertex { position, color: c }));
+        for i in 1..p.len() as u32 - 1 {
+            self.color_indices.extend_from_slice(&[base, base + i, base + i + 1]);
+        }
     }
 
     /// `push_screen_corners` with a colour per corner, interpolated across
@@ -7823,6 +7851,10 @@ struct ClipEntry {
     /// Rounded constraints still in force, outermost first. A point must be
     /// inside every one of them.
     rounded: Vec<(Rect, rustkit_layout::BorderRadius)>,
+    /// `rounded` as convex polygons, built the first time a rotated quad is
+    /// clipped under this entry (ROTATED-CLIP) and reused for every quad
+    /// after it: a gradient under a rotation is thousands of cells.
+    rounded_polygons: std::cell::OnceCell<Vec<Vec<[f32; 2]>>>,
 }
 
 /// The most opacity scopes one display list may hold and still have each
@@ -8271,6 +8303,7 @@ fn clip_entry_for(
     ClipEntry {
         rect: clip,
         rounded,
+        ..ClipEntry::default()
     }
 }
 
@@ -8447,7 +8480,7 @@ fn clip_quad_under(
             if let Some(inv) = invert_matrix_2d(m) {
                 let fallback = ClipEntry {
                     rect: map_rect_bounds(inv, entry.rect),
-                    rounded: Vec::new(),
+                    ..ClipEntry::default()
                 };
                 collect_clipped_pieces(Some(&fallback), rect, out);
             }
@@ -8455,6 +8488,181 @@ fn clip_quad_under(
         }
     }
     QuadSpace::Document
+}
+
+/// The four corners of `rect` mapped through `m`, in emit order (top-left,
+/// top-right, bottom-right, bottom-left).
+fn quad_corners_under(m: [f32; 6], rect: Rect) -> [[f32; 2]; 4] {
+    let map = |x: f32, y: f32| [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+    [
+        map(rect.x, rect.y),
+        map(rect.x + rect.width, rect.y),
+        map(rect.x + rect.width, rect.y + rect.height),
+        map(rect.x, rect.y + rect.height),
+    ]
+}
+
+/// What is left of a screen-space quad under a clip entry.
+#[derive(Debug, Clone, PartialEq)]
+enum PolygonClip {
+    /// All of it: emit the quad as it is.
+    Inside,
+    /// None of it.
+    Outside,
+    /// The convex polygon that survives.
+    Cut(Vec<[f32; 2]>),
+}
+
+/// A rotated or skewed quad (`corners` in screen space) clipped to `entry`:
+/// its rect, then each rounded constraint as a convex polygon whose corners
+/// are arcs cut into short segments. Sutherland-Hodgman against each edge;
+/// a rect and a rounded rect are both convex, so the result is one convex
+/// polygon. Rounded corners are cut without the antialiasing ramp
+/// `clip_quad_to_rounded` gives an axis-aligned quad.
+fn clip_quad_polygon(corners: [[f32; 2]; 4], entry: &ClipEntry) -> PolygonClip {
+    let r = entry.rect;
+    if r.width <= 0.0 || r.height <= 0.0 {
+        return PolygonClip::Outside;
+    }
+    let inside_rect = |p: &[f32; 2]| {
+        p[0] >= r.x && p[0] <= r.x + r.width && p[1] >= r.y && p[1] <= r.y + r.height
+    };
+    let all_inside_rect = corners.iter().all(inside_rect);
+    if all_inside_rect
+        && entry.rounded.iter().all(|(rect, radius)| {
+            let radius = radius.fitted(rect.width, rect.height);
+            corners.iter().all(|p| inside_rounded_rect(*rect, radius, *p))
+        })
+    {
+        return PolygonClip::Inside;
+    }
+    // Wholly to one side of the clip rect: nothing survives.
+    let (min_x, max_x) = corners.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p[0]), b.max(p[0])));
+    let (min_y, max_y) = corners.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p[1]), b.max(p[1])));
+    if max_x <= r.x || min_x >= r.x + r.width || max_y <= r.y || min_y >= r.y + r.height {
+        return PolygonClip::Outside;
+    }
+    let rounded = entry.rounded_polygons.get_or_init(|| {
+        entry
+            .rounded
+            .iter()
+            .map(|(rect, radius)| rounded_rect_polygon(*rect, radius.fitted(rect.width, rect.height)))
+            .collect()
+    });
+    let rect_poly = [
+        [r.x, r.y],
+        [r.x + r.width, r.y],
+        [r.x + r.width, r.y + r.height],
+        [r.x, r.y + r.height],
+    ];
+    let mut poly = if all_inside_rect { corners.to_vec() } else { clip_convex(&corners, &rect_poly) };
+    for clip in rounded {
+        if poly.len() < 3 {
+            break;
+        }
+        poly = clip_convex(&poly, clip);
+    }
+    if poly.len() < 3 {
+        PolygonClip::Outside
+    } else {
+        PolygonClip::Cut(poly)
+    }
+}
+
+/// Whether `p` is inside `rect` with its corners rounded by `radius`
+/// (fitted): in the rect, and inside the ellipse of any corner box it is in.
+fn inside_rounded_rect(rect: Rect, radius: rustkit_layout::BorderRadius, p: [f32; 2]) -> bool {
+    let (x0, y0, x1, y1) = (rect.x, rect.y, rect.x + rect.width, rect.y + rect.height);
+    if p[0] < x0 || p[0] > x1 || p[1] < y0 || p[1] > y1 {
+        return false;
+    }
+    let corners = [
+        (radius.top_left, x0 + radius.top_left.h, y0 + radius.top_left.v, p[0] < x0 + radius.top_left.h && p[1] < y0 + radius.top_left.v),
+        (radius.top_right, x1 - radius.top_right.h, y0 + radius.top_right.v, p[0] > x1 - radius.top_right.h && p[1] < y0 + radius.top_right.v),
+        (radius.bottom_right, x1 - radius.bottom_right.h, y1 - radius.bottom_right.v, p[0] > x1 - radius.bottom_right.h && p[1] > y1 - radius.bottom_right.v),
+        (radius.bottom_left, x0 + radius.bottom_left.h, y1 - radius.bottom_left.v, p[0] < x0 + radius.bottom_left.h && p[1] > y1 - radius.bottom_left.v),
+    ];
+    corners.iter().all(|&(c, cx, cy, in_box)| {
+        if !in_box || c.h <= 0.0 || c.v <= 0.0 {
+            return true;
+        }
+        let (dx, dy) = ((p[0] - cx) / c.h, (p[1] - cy) / c.v);
+        dx * dx + dy * dy <= 1.0
+    })
+}
+
+/// A rounded rect as a convex polygon, clockwise on screen (y down). Each
+/// corner arc is cut into segments about 3px long, 2 to 16 of them.
+fn rounded_rect_polygon(rect: Rect, radius: rustkit_layout::BorderRadius) -> Vec<[f32; 2]> {
+    let (x0, y0, x1, y1) = (rect.x, rect.y, rect.x + rect.width, rect.y + rect.height);
+    let corners = [
+        (radius.top_left, x0 + radius.top_left.h, y0 + radius.top_left.v, 180.0_f32),
+        (radius.top_right, x1 - radius.top_right.h, y0 + radius.top_right.v, 270.0),
+        (radius.bottom_right, x1 - radius.bottom_right.h, y1 - radius.bottom_right.v, 0.0),
+        (radius.bottom_left, x0 + radius.bottom_left.h, y1 - radius.bottom_left.v, 90.0),
+    ];
+    let mut out = Vec::with_capacity(36);
+    for (c, cx, cy, start) in corners {
+        if c.h <= 0.0 || c.v <= 0.0 {
+            out.push([cx, cy]);
+            continue;
+        }
+        let n = ((c.h.max(c.v) / 3.0).ceil() as usize).clamp(2, 16);
+        for i in 0..=n {
+            let a = (start + 90.0 * i as f32 / n as f32).to_radians();
+            out.push([cx + c.h * a.cos(), cy + c.v * a.sin()]);
+        }
+    }
+    out
+}
+
+/// Twice the signed area of `poly`: positive when it is clockwise on screen.
+fn signed_area2(poly: &[[f32; 2]]) -> f32 {
+    let mut a = 0.0;
+    for i in 0..poly.len() {
+        let (p, q) = (poly[i], poly[(i + 1) % poly.len()]);
+        a += p[0] * q[1] - q[0] * p[1];
+    }
+    a
+}
+
+/// Whether `p` is inside the convex polygon `clip` (either winding).
+fn inside_convex(clip: &[[f32; 2]], p: [f32; 2]) -> bool {
+    let sign = signed_area2(clip).signum();
+    (0..clip.len()).all(|i| {
+        let (a, b) = (clip[i], clip[(i + 1) % clip.len()]);
+        sign * ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) >= -1e-3
+    })
+}
+
+/// Sutherland-Hodgman: `poly` cut to the convex polygon `clip`.
+fn clip_convex(poly: &[[f32; 2]], clip: &[[f32; 2]]) -> Vec<[f32; 2]> {
+    let sign = signed_area2(clip).signum();
+    let mut out: Vec<[f32; 2]> = poly.to_vec();
+    for i in 0..clip.len() {
+        if out.is_empty() {
+            break;
+        }
+        let (a, b) = (clip[i], clip[(i + 1) % clip.len()]);
+        if a == b {
+            continue;
+        }
+        let side =
+            |p: [f32; 2]| sign * ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]));
+        let input = std::mem::take(&mut out);
+        for j in 0..input.len() {
+            let (p, q) = (input[j], input[(j + 1) % input.len()]);
+            let (sp, sq) = (side(p), side(q));
+            if sp >= 0.0 {
+                out.push(p);
+            }
+            if (sp >= 0.0) != (sq >= 0.0) {
+                let t = sp / (sp - sq);
+                out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]);
+            }
+        }
+    }
+    out
 }
 
 /// `clip_textured_rect` under transform `m`, on the same law as
@@ -9496,6 +9704,50 @@ mod tests {
         let mut out = Vec::new();
         let space = clip_quad_under(m, clip, rect, &mut out);
         (out, space)
+    }
+
+    fn rotate(deg: f32) -> [f32; 6] {
+        let (sn, cs) = deg.to_radians().sin_cos();
+        [cs, sn, -sn, cs, 0.0, 0.0]
+    }
+
+    /// ROTATED-CLIP: a 45deg square over a smaller clip is cut where it
+    /// lands; nothing of it is left outside the clip rect.
+    #[test]
+    fn a_rotated_quad_is_cut_to_the_clip_in_screen_space() {
+        let clip = clip_entry_under(None, IDENTITY_2D, Rect::new(0.0, 0.0, 200.0, 100.0), radius(0.0));
+        let corners = quad_corners_under(rotate(45.0), Rect::new(0.0, 0.0, 300.0, 300.0));
+        let PolygonClip::Cut(poly) = clip_quad_polygon(corners, &clip) else {
+            panic!("expected a cut polygon");
+        };
+        for p in &poly {
+            assert!(p[0] >= -1e-3 && p[0] <= 200.001 && p[1] >= -1e-3 && p[1] <= 100.001, "{p:?}");
+        }
+        // Turned about its top-left corner, the square covers the clip's
+        // lower left and misses its upper right.
+        assert!(inside_convex(&poly, [50.0, 90.0]));
+        assert!(!inside_convex(&poly, [190.0, 10.0]));
+    }
+
+    #[test]
+    fn a_rotated_quad_inside_or_outside_the_clip_is_whole_or_gone() {
+        let clip = clip_entry_under(None, IDENTITY_2D, Rect::new(0.0, 0.0, 400.0, 400.0), radius(0.0));
+        let small = quad_corners_under(rotate(30.0), Rect::new(100.0, 50.0, 50.0, 50.0));
+        assert_eq!(clip_quad_polygon(small, &clip), PolygonClip::Inside);
+        let away = quad_corners_under(rotate(30.0), Rect::new(900.0, 900.0, 50.0, 50.0));
+        assert_eq!(clip_quad_polygon(away, &clip), PolygonClip::Outside);
+    }
+
+    /// A rounded clipper cuts its corners off a rotated quad too.
+    #[test]
+    fn a_rounded_clip_cuts_the_corners_of_a_rotated_quad() {
+        let clip = clip_entry_under(None, IDENTITY_2D, Rect::new(0.0, 0.0, 200.0, 100.0), radius(40.0));
+        let corners = quad_corners_under(rotate(1.0), Rect::new(-50.0, -50.0, 400.0, 300.0));
+        let PolygonClip::Cut(poly) = clip_quad_polygon(corners, &clip) else {
+            panic!("expected a cut polygon");
+        };
+        assert!(!inside_convex(&poly, [2.0, 2.0]), "the corner outside the arc is cut");
+        assert!(inside_convex(&poly, [100.0, 50.0]));
     }
 
     #[test]
