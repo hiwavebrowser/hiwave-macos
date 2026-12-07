@@ -4807,6 +4807,25 @@ impl LayoutBox {
                     return Some(mb.y + mb.height);
                 }
                 BoxType::LineBreak => continue,
+                // A scroll container's lines are not the box's (Chrome
+                // 148). In a block, the search ends there: an inline-block
+                // whose last in-flow child is an `overflow: hidden` block
+                // sits on its bottom margin edge, even with lines in that
+                // child or in an earlier one. A flex or grid container's
+                // baseline comes from another item, so the search goes on.
+                // Netflix's FAQ answers are such blocks, collapsed to
+                // `max-height: 0`: the hidden answer's last line set the
+                // baseline 54px down and the line under the FAQ grew by it.
+                _ if !c.style.display.is_atomic_inline()
+                    && [c.style.overflow_x, c.style.overflow_y]
+                        .iter()
+                        .any(|o| !matches!(o, rustkit_css::Overflow::Visible | rustkit_css::Overflow::Clip)) =>
+                {
+                    if self.style.display.is_flex() || self.style.display.is_grid() {
+                        continue;
+                    }
+                    return None;
+                }
                 _ => {
                     if c.style.display.is_atomic_inline() && c.baseline_is_bottom_edge() {
                         let mb = c.dimensions.margin_box();
