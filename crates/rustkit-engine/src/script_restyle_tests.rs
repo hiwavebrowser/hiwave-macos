@@ -839,3 +839,63 @@ fn a_navigation_ends_the_backoff() {
     engine.load_html(view, "<!doctype html><p>next</p>").unwrap();
     assert_eq!(engine.views[&view].lay.script_cooldown.get(), 0, "the new page inherited {left} cooling relayouts");
 }
+
+/// IDLE-RELAYOUT-FULL-REBUILD F2: workspace.google.com's accordion. A Lit element in the
+/// light DOM sets a custom property on its own inline style every tick (`setProgress`), and only
+/// its shadow tree's progress bar reads it, as a `transform`. Each write took a full build:
+/// the dirty set gave up on any write in a shadow scope (`full=shadow`). No sheet that can see
+/// the host reads its `style` attribute, so the write restyles the host alone: paint only.
+fn shadow_host_page(shadow_css: &str, document_css: &str) -> String {
+    format!(
+        "<!doctype html><style>body{{margin:0}}{document_css}</style>\
+         <x-acc><div slot=heading>Heading</div><p>body text</p></x-acc>\
+         <script>customElements.define('x-acc', class extends HTMLElement {{ constructor() {{ super(); \
+         this.attachShadow({{mode: 'open'}}).innerHTML = '<style>:host{{display:block;position:relative;padding-left:8px}}\
+         .bar{{position:absolute;left:0;top:0;width:3px;height:60px;background:rgb(26,115,232);\
+         transform:scaleY(calc(var(--p) / 100));transform-origin:0 0}}{shadow_css}</style>\
+         <div class=bar></div><slot name=heading></slot><slot></slot>'; }} }}); \
+         var host = document.querySelector('x-acc'), n = 0; \
+         requestAnimationFrame(function f() {{ n++; host.style.setProperty('--p', String(n * 7 % 100)); \
+         requestAnimationFrame(f); }});</script>"
+    )
+}
+
+#[test]
+fn a_custom_property_write_on_a_shadow_host_takes_the_short_path() {
+    let took = cross_check(&shadow_host_page("", ""), 12, "");
+    assert!(took >= 8, "the host's writes took the short path {took} times of 12 (last miss {:?})", last_restyle_miss_for_test());
+}
+
+/// The host's own shadow sheet reads its `style` attribute (`:host([style*=...])`): the write can
+/// change which rules match, so the page restyles in full, and paints what the full rebuild does.
+#[test]
+fn a_host_whose_shadow_sheet_reads_its_style_attribute_restyles_in_full() {
+    let took = cross_check(&shadow_host_page(":host([style*=\"--p: 3\"]) .bar{background:red}", ""), 12, "");
+    assert_eq!(took, 0, "a sheet reads the attribute written");
+}
+
+/// A slotted element's inline style, read by the host's `::slotted([style])`: in full.
+#[test]
+fn a_slotted_element_whose_style_attribute_a_shadow_sheet_reads_restyles_in_full() {
+    let page = "<!doctype html><style>body{margin:0}</style>\
+         <x-s><p id=s>slotted</p></x-s>\
+         <script>customElements.define('x-s', class extends HTMLElement { constructor() { super(); \
+         this.attachShadow({mode: 'open'}).innerHTML = '<style>::slotted([style*=\"red\"]){font-size:30px}</style><slot></slot>'; } }); \
+         var s = document.getElementById('s'), n = 0; \
+         requestAnimationFrame(function f() { n++; s.style.color = n % 2 ? 'red' : 'blue'; requestAnimationFrame(f); });</script>";
+    let took = cross_check(page, 8, "");
+    assert_eq!(took, 0, "the shadow sheet reads the attribute written");
+}
+
+/// A slotted element's paint write, no sheet reading `style`: the short path.
+#[test]
+fn a_paint_write_on_a_slotted_element_takes_the_short_path() {
+    let page = "<!doctype html><style>body{margin:0}</style>\
+         <x-s><p id=s>slotted</p></x-s>\
+         <script>customElements.define('x-s', class extends HTMLElement { constructor() { super(); \
+         this.attachShadow({mode: 'open'}).innerHTML = '<style>::slotted(p){margin:4px}</style><slot></slot>'; } }); \
+         var s = document.getElementById('s'), n = 0; \
+         requestAnimationFrame(function f() { n++; s.style.color = 'rgb(' + (n * 20 % 256) + ',0,0)'; requestAnimationFrame(f); });</script>";
+    let took = cross_check(page, 8, "");
+    assert!(took >= 5, "the slotted element's writes took the short path {took} times of 8 (last miss {:?})", last_restyle_miss_for_test());
+}
