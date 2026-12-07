@@ -551,6 +551,8 @@ mod attr_write_style_tests;
 #[cfg(all(test, feature = "headless"))]
 mod pseudo_custom_props_var_tests;
 #[cfg(all(test, feature = "headless"))]
+mod keyframes_inherit_tests;
+#[cfg(all(test, feature = "headless"))]
 mod keyframes_opacity_tests;
 #[cfg(all(test, feature = "headless"))]
 mod flight_recorder_tests;
