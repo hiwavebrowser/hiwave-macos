@@ -45,6 +45,12 @@ const SAME_ELEMENT_LISTS: [&str; 6] = ["not", "is", "where", "matches", "-webkit
 
 /// Pseudo-classes decided by an element's place among its siblings, or by
 /// its children.
+/// Which way a positional rule reads a sibling's place (POSITIONAL-DIRECTION): counting from the start
+/// (`:first-child`, `:nth-child`, `+`, `~`), so a node added before it can change it, or from the end
+/// (`:last-child`, `:nth-last-child`), so a node added after it can.
+const FROM_START: u8 = 1;
+const FROM_END: u8 = 2;
+
 const STRUCTURAL: [&str; 11] = [
     "nth-child",
     "nth-last-child",
@@ -142,17 +148,32 @@ impl Carrier {
 pub(crate) struct PositionalTarget {
     target: Carrier,
     parent: Option<Carrier>,
+    /// `FROM_START`, `FROM_END` or both: which siblings of a new node can read it.
+    reads: u8,
 }
 
 impl PositionalTarget {
-    /// Whether an insert or remove under `parent` can change what a rule reads of `sibling`.
-    fn matches(&self, parent: &Rc<Node>, sibling: &Rc<Node>) -> bool {
-        self.parent.as_ref().map_or(true, |p| p.matches(parent)) && self.target.matches(sibling)
+    /// Whether an insert or remove under `parent` can change what a rule reads of `sibling`, when the change
+    /// is on the side(s) `moved` names.
+    fn matches(&self, parent: &Rc<Node>, sibling: &Rc<Node>, moved: u8) -> bool {
+        self.reads & moved != 0
+            && self.parent.as_ref().map_or(true, |p| p.matches(parent))
+            && self.target.matches(sibling)
     }
 }
 
+/// Which way a compound reads position: by the structural pseudo-classes it names.
+fn compound_reads(compound: &str) -> u8 {
+    let lower = compound.to_ascii_lowercase();
+    let names = |list: &[&str]| list.iter().any(|name| lower.contains(&format!(":{name}")));
+    let both = names(&["only-child", "only-of-type"]);
+    let start = names(&["first-child", "nth-child", "first-of-type", "nth-of-type"]);
+    let end = names(&["last-child", "nth-last-child", "last-of-type", "nth-last-of-type"]);
+    (if start || both { FROM_START } else { 0 }) | (if end || both { FROM_END } else { 0 })
+}
+
 /// File a positional target (and its parent compound) in `list`, once.
-fn push_positional(list: &mut Vec<PositionalTarget>, compound: &str, parent: Option<&str>) {
+fn push_positional(list: &mut Vec<PositionalTarget>, compound: &str, parent: Option<&str>, reads: u8) {
     let carrier = |c: &str| {
         let text = plain_compound(c);
         let parsed = super::AncestorCompound::parse(&text);
@@ -162,8 +183,9 @@ fn push_positional(list: &mut Vec<PositionalTarget>, compound: &str, parent: Opt
     let same = |t: &PositionalTarget| {
         t.target.text == target.text && t.parent.as_ref().map(|p| &p.text) == parent.as_ref().map(|p| &p.text)
     };
-    if !list.iter().any(same) {
-        list.push(PositionalTarget { target, parent });
+    match list.iter_mut().find(|t| same(t)) {
+        Some(known) => known.reads |= reads,
+        None => list.push(PositionalTarget { target, parent, reads }),
     }
 }
 
@@ -228,7 +250,11 @@ impl InvalidationIndex {
                 let beside = |j: usize| matches!(tokens[j - 1].1.as_str(), "+" | "~");
                 let first = (0..=i).rev().find(|&j| j == 0 || !beside(j)).unwrap_or(0);
                 let parent = (first > 0 && tokens[first - 1].1 == ">").then(|| tokens[first - 1].0.as_str());
-                push_positional(&mut self.positional_targets, compound, parent);
+                // A `+`/`~` target counts from the start; so does each pseudo-class in the chain up to it
+                // (`.a:nth-last-child(2) + .b` also reads from the end).
+                let own = if i > first { FROM_START } else { 0 };
+                let reads = tokens[first..=i].iter().fold(own, |acc, (c, _)| acc | compound_reads(c));
+                push_positional(&mut self.positional_targets, compound, parent, reads);
             }
             let at = forced.unwrap_or(match combinator.as_str() {
                 "" => SUBJECT,
@@ -612,7 +638,7 @@ impl DirtySet {
             return Self::full("no_index");
         };
         let mut set = DirtySet::default();
-        let mut siblings_done = HashSet::new();
+        let mut placed: HashMap<usize, Placed> = HashMap::new();
         for record in &log.records {
             if set.full.is_some() {
                 break;
@@ -650,7 +676,7 @@ impl DirtySet {
                     set.apply_empty(index, &parent);
                 }
                 MutationKind::ChildList => {
-                    set.child_list(index, &node, record.child, &mut siblings_done, document);
+                    set.child_list(index, &node, record.child, &mut placed, document);
                 }
                 MutationKind::FormValue => {
                     let bits = match record.attr.as_deref() {
@@ -677,6 +703,9 @@ impl DirtySet {
                     }
                 }
             }
+        }
+        for placed in placed.values() {
+            set.siblings(index, placed);
         }
         if set.full.is_some() {
             set.nodes.clear();
@@ -740,7 +769,7 @@ impl DirtySet {
         index: &InvalidationIndex,
         parent: &Rc<Node>,
         child: Option<usize>,
-        siblings_done: &mut HashSet<usize>,
+        placed: &mut HashMap<usize, Placed>,
         document: &Document,
     ) {
         // The `:has()` subjects above the parent: an argument can match in
@@ -763,18 +792,61 @@ impl DirtySet {
             // Every child is new.
             self.mark(parent, SUBTREE_STYLE);
         } else if let Some(child) =
-            child.filter(|c| c.is_element() && c.parent().is_some_and(|p| Rc::ptr_eq(&p, parent)))
+            child.clone().filter(|c| c.is_element() && c.parent().is_some_and(|p| Rc::ptr_eq(&p, parent)))
         {
             self.mark(&child, STYLE | SUBTREE_STYLE);
         }
-        if index.positional && !replaced && siblings_done.insert(parent.id.raw()) {
-            for sibling in parent.children().iter().filter(|c| c.is_element()) {
-                if index.positional_any || index.positional_targets.iter().any(|t| t.matches(parent, sibling)) {
-                    self.mark(sibling, STYLE | SUBTREE_STYLE);
+        // A text or comment node counts for no structural pseudo-class or sibling combinator.
+        if index.positional && !replaced && child.as_ref().map_or(true, |c| c.is_element()) {
+            let entry = placed.entry(parent.id.raw()).or_insert_with(|| Placed::new(parent));
+            match &child {
+                // Once, and still under the parent: a plain insert.
+                Some(c)
+                    if c.parent().is_some_and(|p| Rc::ptr_eq(&p, parent))
+                        && !entry.added.iter().any(|a| Rc::ptr_eq(a, c)) =>
+                {
+                    entry.added.push(c.clone());
                 }
+                // A remove, or a move (the log holds no old place for either): any sibling may change.
+                _ => entry.anywhere = true,
             }
         }
         self.apply_empty(index, parent);
+    }
+
+    /// The parent's other element children, after a batch's inserts and removes under it: the ones
+    /// a positional rule can read from where the new nodes sit (POSITIONAL-DIRECTION). A sibling after the
+    /// first new node counts one more from the start; one before the last counts one more from the end.
+    fn siblings(&mut self, index: &InvalidationIndex, placed: &Placed) {
+        let elements: Vec<Rc<Node>> = placed.parent.children().into_iter().filter(|c| c.is_element()).collect();
+        let added: HashSet<usize> = placed.added.iter().map(|a| a.id.raw()).collect();
+        let at: Vec<usize> = (0..elements.len()).filter(|&i| added.contains(&elements[i].id.raw())).collect();
+        let (first, last) = (at.first().copied(), at.last().copied());
+        for (i, sibling) in elements.iter().enumerate() {
+            let after = placed.anywhere || first.is_some_and(|f| i > f);
+            let before = placed.anywhere || last.is_some_and(|l| i < l);
+            let moved = (if after { FROM_START } else { 0 }) | (if before { FROM_END } else { 0 });
+            if moved != 0
+                && (index.positional_any
+                    || index.positional_targets.iter().any(|t| t.matches(&placed.parent, sibling, moved)))
+            {
+                self.mark(sibling, STYLE | SUBTREE_STYLE);
+            }
+        }
+    }
+}
+
+/// What a batch's child-list writes did under one parent: the element children it added, once each, and
+/// whether any write is one the log gives no place for (a remove or a move).
+struct Placed {
+    parent: Rc<Node>,
+    added: Vec<Rc<Node>>,
+    anywhere: bool,
+}
+
+impl Placed {
+    fn new(parent: &Rc<Node>) -> Self {
+        Self { parent: parent.clone(), added: Vec::new(), anywhere: false }
     }
 }
 
