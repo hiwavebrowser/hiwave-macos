@@ -68,6 +68,8 @@ mod web_streams_tests;
 #[cfg(test)]
 mod web_interfaces_tests;
 #[cfg(test)]
+mod web_mse_tests;
+#[cfg(test)]
 mod dnd_tests;
 #[cfg(test)]
 mod web_blob_tests;
