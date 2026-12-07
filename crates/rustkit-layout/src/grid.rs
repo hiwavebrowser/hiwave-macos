@@ -1542,7 +1542,7 @@ pub fn layout_grid_container(
     container_width: f32,
     container_height: f32,
 ) {
-    layout_grid_container_in(container, container_width, container_height, None)
+    layout_grid_container_in(container, container_width, container_height, None, None)
 }
 
 /// As [`layout_grid_container`], for a caller that resolved the container's
@@ -1563,7 +1563,23 @@ pub(crate) fn layout_grid_container_at_percent_height(
     container_height: f32,
     resolved: Option<f32>,
 ) {
-    layout_grid_container_in(container, container_width, container_height, Some(resolved))
+    layout_grid_container_in(container, container_width, container_height, Some(resolved), None)
+}
+
+/// As [`layout_grid_container_at_percent_height`], with the definite height
+/// of the containing block a percentage `min-height` resolves against
+/// (`None`: indefinite, the percentage is 0). The grid pass read only a
+/// pixel or font/viewport-relative `min-height`, so `min-height: 50%` under
+/// a 200px parent left the auto rows at their content where Chrome 148
+/// stretches them to 100 (GRID-PERCENT-MIN-HEIGHT-ROW).
+pub(crate) fn layout_grid_container_with_min_height_base(
+    container: &mut LayoutBox,
+    container_width: f32,
+    container_height: f32,
+    resolved: Option<f32>,
+    min_height_base: Option<f32>,
+) {
+    layout_grid_container_in(container, container_width, container_height, Some(resolved), min_height_base)
 }
 
 /// Whether a grid container's `height` is a percentage form the block pass
@@ -1581,6 +1597,7 @@ fn layout_grid_container_in(
     container_width: f32,
     container_height: f32,
     percent_resolution: Option<Option<f32>>,
+    min_height_base: Option<f32>,
 ) {
     let style = &container.style;
 
@@ -3128,6 +3145,9 @@ fn layout_grid_container_in(
             let min_height = match &style.min_height {
                 Length::Px(h) => *h,
                 l if is_font_or_viewport_relative(l) => container.length_to_px(l, 0.0),
+                l if crate::flex::has_percentage(l) => {
+                    min_height_base.map_or(0.0, |base| container.length_to_px(l, base))
+                }
                 _ => 0.0,
             };
             if min_height > 0.0 {
@@ -3243,6 +3263,9 @@ fn layout_grid_container_in(
         let min_height = match &style.min_height {
             Length::Px(h) => *h,
             l if is_font_or_viewport_relative(l) => container.length_to_px(l, 0.0),
+            l if crate::flex::has_percentage(l) => {
+                min_height_base.map_or(0.0, |base| container.length_to_px(l, base))
+            }
             _ => 0.0,
         };
         let own = if style.box_sizing == BoxSizing::BorderBox {

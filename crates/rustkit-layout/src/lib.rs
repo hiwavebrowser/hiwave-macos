@@ -5547,12 +5547,15 @@ impl LayoutBox {
                 definite_for_children,
             );
             // Then apply grid layout algorithm, at the height a percentage
-            // resolved to above (or none: it behaves as `auto`).
-            grid::layout_grid_container_at_percent_height(
+            // resolved to above (or none: it behaves as `auto`), with the
+            // base a percentage `min-height` resolves against.
+            let min_height_base = percent_height_base.filter(|_| !self.percent_height_is_auto);
+            grid::layout_grid_container_with_min_height_base(
                 self,
                 self.dimensions.content.width,
                 self.dimensions.content.height,
                 definite_for_children,
+                min_height_base,
             );
         } else if let Some(cols) =
             multicol::column_geometry(&self.style, self.dimensions.content.width)

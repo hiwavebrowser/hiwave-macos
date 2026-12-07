@@ -20,7 +20,7 @@ const PAGE: &str = "<!doctype html><body style='margin:0'>\
 <div><div id=g style='min-height:50%'>x</div></div>\
 </body>";
 
-const CHROME: &str = "a:0:100 b:200:100 bi:200:100 c:400:100 ci:400:100 d:600:100 e:800:100 ei:800:100 f:1000:100 g:1200:18";
+const CHROME: &str = "a:0:100 b:200:100 bi:200:100 c:400:100 ci:400:100 d:600:100 e:800:100 ei:800:100 f:1000:100 fi:1000:100 g:1200:18";
 
 #[test]
 fn a_percent_min_height_resolves_against_the_parents_height() {
@@ -32,7 +32,7 @@ fn a_percent_min_height_resolves_against_the_parents_height() {
     let got = engine
         .execute_script(
             view,
-            "String(['a','b','bi','c','ci','d','e','ei','f','g'].map(function (i) { \
+            "String(['a','b','bi','c','ci','d','e','ei','f','fi','g'].map(function (i) { \
              var r = document.getElementById(i).getBoundingClientRect(); \
              return i + ':' + Math.round(r.top) + ':' + Math.round(r.height); }).join(' '))",
         )
