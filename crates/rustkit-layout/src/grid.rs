@@ -4401,7 +4401,10 @@ pub(crate) fn own_max_content_width(layout_box: &LayoutBox) -> f32 {
         } else {
             widest
         };
-        return content + padding_border;
+        // Floored at the container's own `min-width` (Chrome 148): the
+        // wikipedia page-tools button (`min-width: 32px`, a 20px icon)
+        // contributed 22, and its shrink-to-fit nav came out 2 px wide.
+        return (content + padding_border).max(length_min_width_border_box(layout_box).unwrap_or(0.0));
     }
 
     // One line of max-content: the inline content laid end to end, plus the
