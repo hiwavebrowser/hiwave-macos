@@ -6435,7 +6435,7 @@ impl LayoutBox {
         let cb = self.abspos_containing_block();
         for child in &mut self.children {
             child.reanchor_absolute(&cb);
-            child.reanchor_absolute_in_inline(&cb);
+            child.reanchor_absolute_in_flow(&cb);
         }
         // A flex container's out-of-flow children take their static
         // position as the sole flex item (Flexbox 1 §4.1). Step 13 placed
@@ -6460,22 +6460,36 @@ impl LayoutBox {
         }
     }
 
-    /// An abspos box inside a non-positioned inline (`<a><img style="position:
-    /// absolute; width: 100%">`) has the inline's block ancestor's containing
-    /// block, not the inline: re-anchor it against `cb` too. The inline's own
-    /// layout sized it against the inline's line (ebay Live's thumbnails were
-    /// 0 wide; Chrome 148 245x375). A positioned inline is the containing
-    /// block itself and is left alone.
-    fn reanchor_absolute_in_inline(&mut self, cb: &Dimensions) {
-        if !matches!(self.box_type, BoxType::Inline)
-            || self.style.position != rustkit_css::Position::Static
-        {
+    /// An abspos box inside a non-positioned box (an inline, `<a><img
+    /// style="position: absolute; width: 100%">`, or a block, `<div
+    /// style="position: relative"><div><span style="position: absolute;
+    /// left: 16px">`) has the nearest positioned ancestor's containing block,
+    /// not that box's (CSS 2.1 §10.1): re-anchor it against `cb` too. The
+    /// box's own layout anchored it to itself: ebay Live's thumbnails were 0
+    /// wide (Chrome 148 245x375), and a Material text field's floating label
+    /// sat 12px right of where Chrome puts it. A box that is a containing
+    /// block itself (positioned, transformed or filtered) is left alone: its
+    /// own re-anchor covers what it holds.
+    fn reanchor_absolute_in_flow(&mut self, cb: &Dimensions) {
+        if self.is_abspos_containing_block() || matches!(self.box_type, BoxType::Image { .. }) {
             return;
         }
         for child in &mut self.children {
             child.reanchor_absolute(cb);
-            child.reanchor_absolute_in_inline(cb);
+            child.reanchor_absolute_in_flow(cb);
         }
+    }
+
+    /// Whether this box is the containing block of its absolutely
+    /// positioned descendants: positioned (by its style; `relative` is laid
+    /// out as `Static`, see `transfer_positioning`), or with a transform or
+    /// a filter (css-transforms-1 §3, filter-effects-1 §4).
+    fn is_abspos_containing_block(&self) -> bool {
+        self.style.position != rustkit_css::Position::Static
+            || !matches!(self.position, Position::Static)
+            || !self.style.transform.is_identity()
+            || !(self.style.filter.is_empty() || self.style.filter.eq_ignore_ascii_case("none"))
+            || !(self.style.backdrop_filter.is_empty() || self.style.backdrop_filter.eq_ignore_ascii_case("none"))
     }
 
     /// Apply absolute positioning offsets.
