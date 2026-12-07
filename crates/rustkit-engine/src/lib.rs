@@ -630,6 +630,8 @@ mod whl3_wheel_sequence_tests;
 mod grid_item_final_width_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
 mod icon_box_shrink_tests;
+#[cfg(all(test, feature = "headless"))]
+mod idle_turns_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
 mod stretched_row_height_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
@@ -997,6 +999,8 @@ mod css_has_tests;
 mod container_query_tests;
 #[cfg(test)]
 mod cq_units_tests;
+#[cfg(test)]
+mod is_complex_selector_tests;
 #[cfg(all(test, feature = "headless"))]
 mod nav_state_reset_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -48144,6 +48148,15 @@ enum PreparedSelector {
 }
 
 impl PreparedSelector {
+    /// Some member has a `+` or `~` combinator (reads earlier siblings).
+    fn has_sibling_combinator(&self) -> bool {
+        match self {
+            PreparedSelector::Never => false,
+            PreparedSelector::List(members) => members.iter().any(|m| m.has_sibling_combinator()),
+            PreparedSelector::Complex { tokens, .. } => tokens.iter().any(|(_, c)| c == "+" || c == "~"),
+        }
+    }
+
     /// True when no member can match an element with this tag and these
     /// attributes, decided from each member's subject compound alone where
     /// that compound reads no context. False when unsure.
@@ -49729,13 +49742,14 @@ impl AncestorCompound {
     /// - read as false (under-match): where attributes are not carried, any
     ///   attribute selector other than `[class]`/`[id]` (the synthesized map
     ///   holds only those and the marks), and form state (`:checked`);
-    ///   `+`/`~` to the subject (no earlier siblings are carried, so the
-    ///   sibling walk finds none); `:nth-child(n)`/`:nth-last-child(n)` and
-    ///   the `-of-type` forms for any n other than 1;
-    /// - read as true: `:first-child`, `:last-child`, `:only-child`,
-    ///   `:nth-child(1)`, their `-of-type` forms and `:empty` (the stand-in
-    ///   is `SiblingContext::SOLE`: an only child with no children), and
-    ///   `:not([attr])` where attributes are not carried.
+    ///   `+`/`~` to the subject where the walk names no DOM element (its
+    ///   earlier siblings are read from the named one);
+    /// - decided from the named DOM element: its place among its siblings
+    ///   (`:first-child`, `:last-child`, `:only-child`, `:nth-*`, the
+    ///   `-of-type` forms) and `:empty`; where the walk names none, the
+    ///   stand-in is `SiblingContext::SOLE` (an only child with no
+    ///   children) and those read as for one;
+    /// - read as true: `:not([attr])` where attributes are not carried.
     /// Only a compound with such a member pays for this: the others return
     /// at the first check.
     fn complex_alternatives_hold(
@@ -49753,18 +49767,57 @@ impl AncestorCompound {
         // `matches_ancestor` does, from the carried map only; read by tag,
         // classes and id alone, `[data-theme="dark"]` matched every element.
         let carried = attributes;
-        let synthesized;
-        let attributes = match attributes {
-            Some(attributes) => attributes,
-            None => {
-                synthesized = key_attributes(classes, id);
-                &synthesized
+        // The complex members' subject reads `class` and `id` from the map.
+        // A carried map holds only the attributes some rule's ancestor
+        // compound reads (`ancestor_entry_attributes`), never the classes
+        // and id, which ride in the tuple: so the tuple's go in beside it.
+        // Taking the carried map alone made every member whose subject has
+        // a class or id fail: ebay's `:is(.home-item-carousel
+        // .carousel__container) .carousel__viewport`.
+        let mut synthesized = key_attributes(classes, id);
+        if let Some(carried) = attributes {
+            for (name, value) in carried.iter() {
+                if synthesized.get(name).is_none() {
+                    synthesized.insert(name.to_string(), value.to_string());
+                }
             }
+        }
+        let attributes = &synthesized;
+        // A member with `+` or `~` reads the element's earlier siblings: from
+        // the DOM element the walk names (`needs_node` holds for any compound
+        // with a complex member), in document order. Without one there are
+        // none, as before: `:is(.a + .b) .t` read false.
+        let node = RELATIONAL_NODE.with(|n| n.borrow().clone());
+        // The member's subject is the element in its real place among its
+        // siblings, as at the top level: `:first-child`, `:last-child`,
+        // `:nth-*`, `:only-child` and `:empty` read it from the DOM element
+        // the walk names. A stand-in only child with no children made
+        // `:is(.p .b:first-child) .t` match a `.b` second of three.
+        let place = match &node {
+            Some(node) => dom_sibling_context(node, tag, Engine::node_has_children(node)),
+            None => SiblingContext::SOLE,
+        };
+        let reads_siblings = self.any_of.iter().any(|alts| alts.complex.iter().any(|p| p.has_sibling_combinator()));
+        let siblings: Vec<SiblingKey> = match reads_siblings {
+            true => node
+                .clone()
+                .map(|node| {
+                    let mut out = Vec::new();
+                    let mut at = previous_element_sibling(&node);
+                    while let Some(prev) = at {
+                        out.extend(dom_sibling_key(&prev));
+                        at = previous_element_sibling(&prev);
+                    }
+                    out.reverse();
+                    out
+                })
+                .unwrap_or_default(),
+            false => Vec::new(),
         };
         self.any_of.iter().filter(|alts| alts.undecidable()).all(|alts| {
             alts.compounds.iter().any(|a| a.matches_carried(tag, classes, id, carried))
                 || alts.complex.iter().any(|p| {
-                    SelectorMatcher.selector_matches_prepared(p, tag, attributes, chain, &[], SiblingContext::SOLE)
+                    SelectorMatcher.selector_matches_prepared(p, tag, attributes, chain, &siblings, place)
                 })
         })
     }
