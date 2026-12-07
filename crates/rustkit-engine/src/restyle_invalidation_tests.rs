@@ -564,6 +564,15 @@ fn a_has_subject_left_of_a_combinator_restyles_its_subtree() {
 /// the ancestors, an earlier sibling of the written node or of one of its
 /// ancestors (HAS-SCOPE): those siblings are restyled, not the page.
 #[test]
+fn a_sibling_has_argument_that_goes_on_through_siblings_still_reaches_its_subject() {
+    // `+ li + .hot`: the written node is two siblings after #l1.
+    let has = with_rule("#l1:has(+ li + .hot){color:red}");
+    check(&has, "document.getElementById('l3').classList.add('hot');");
+    let has = with_rule("#l1:has(+ li ~ .hot){color:red}");
+    check(&has, "document.getElementById('l4').classList.add('hot');");
+}
+
+#[test]
 fn a_sibling_relative_has_restyles_the_earlier_siblings() {
     let has = with_rule(".title:has(+ .hot){color:red}");
     // `.title` is the sibling just before #p1.
