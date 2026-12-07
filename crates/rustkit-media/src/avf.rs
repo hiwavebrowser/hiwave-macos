@@ -58,6 +58,17 @@ struct SourceState {
     /// Spans AVFoundation asked for and that are not held: [start, end).
     wants: Vec<(u64, u64)>,
     failed: bool,
+    /// When each chunk (by start) was last added or read, as a count of those: what
+    /// [`MediaSource::evict_to`] keeps.
+    touched: std::collections::HashMap<u64, u64>,
+    clock: u64,
+}
+
+impl SourceState {
+    fn touch(&mut self, start: u64) {
+        self.clock += 1;
+        self.touched.insert(start, self.clock);
+    }
 }
 
 impl MediaSource {
@@ -86,10 +97,29 @@ impl MediaSource {
             return;
         }
         s.chunks.insert(start, bytes);
+        s.touch(start);
     }
 
-    /// Playback (step 4, red): keep at most `limit` bytes. Not done yet.
-    pub fn evict_to(&self, _limit: u64) {}
+    /// Playback (step 4): drop the chunks read longest ago until at most `limit` bytes
+    /// are held. The first chunk (the file's header) stays. A dropped span AVFoundation
+    /// reads again is fetched again, so a resource of any length plays within `limit`.
+    pub fn evict_to(&self, limit: u64) {
+        let mut s = self.state.lock().unwrap();
+        let mut held: u64 = s.chunks.values().map(|b| b.len() as u64).sum();
+        while held > limit {
+            let oldest = s
+                .chunks
+                .keys()
+                .filter(|start| **start != 0)
+                .min_by_key(|start| s.touched.get(start).copied().unwrap_or(0))
+                .copied();
+            let Some(start) = oldest else { break };
+            if let Some(bytes) = s.chunks.remove(&start) {
+                held -= bytes.len() as u64;
+            }
+            s.touched.remove(&start);
+        }
+    }
 
     /// The fetch failed (refused, blocked, not found): every waiting request fails.
     pub fn fail(&self) {
@@ -155,12 +185,14 @@ impl MediaSource {
 
     /// The held bytes from `offset`, at most `max` (within one chunk).
     fn read(&self, offset: u64, max: u64) -> Option<Bytes> {
-        let s = self.state.lock().unwrap();
+        let mut s = self.state.lock().unwrap();
         let (start, bytes) = s
             .chunks
             .range(..=offset)
             .rev()
-            .find(|(start, b)| offset < start.saturating_add(b.len() as u64))?;
+            .find(|(start, b)| offset < start.saturating_add(b.len() as u64))
+            .map(|(start, b)| (*start, b.clone()))?;
+        s.touch(start);
         let from = (offset - start) as usize;
         let to = (from as u64 + max).min(bytes.len() as u64) as usize;
         Some(bytes.slice(from..to))

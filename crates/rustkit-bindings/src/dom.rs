@@ -4264,8 +4264,12 @@ const WRAPPERS_JS: &str = r#"
         __rk.canvasSlot = function (el) { var s = slotOf(el); return [s.gen, s.id]; };
         // MEDIA-AVF M1.2: the media element's state is the engine's, pushed with each
         // event (`__rk.mediaEvent` below) and read here; `load()` and `canPlayType()`
-        // ask the engine (`__rk.mediaCall`, web_media.rs). Playing, pausing and seeking
-        // come in later steps: `play()` still rejects and `pause()` does nothing.
+        // ask the engine (`__rk.mediaCall`, web_media.rs). M1.4: `play()`, `pause()`, a
+        // `currentTime` write, `volume`, `muted` and `playbackRate` are calls the engine
+        // runs at its next turn (where their events fire, as in Chrome 148,
+        // docs/diagnostics/2026-12-07/media_play_cft148.json). What a call changes at
+        // once (`paused`, `seeking`, `currentTime`) reads from the element's overrides
+        // until the engine's state has seen the call (`seq`).
         var media = HTMLMediaElement.prototype;
         ['HAVE_NOTHING', 'HAVE_METADATA', 'HAVE_CURRENT_DATA', 'HAVE_FUTURE_DATA', 'HAVE_ENOUGH_DATA'].forEach(function (k, i) {
             HTMLMediaElement[k] = media[k] = i;
@@ -4274,18 +4278,113 @@ const WRAPPERS_JS: &str = r#"
             HTMLMediaElement[k] = media[k] = i;
         });
         function mstate(el) { slotOf(el); return mediaStates.get(el) || MEDIA_INITIAL; }
+        function mval(el, k) {
+            var l = mediaLocal.get(el);
+            if (l && l.over && k in l.over) return l.over[k];
+            return mstate(el)[k];
+        }
+        function mcall(el, op, a, b) {
+            var s = slotOf(el), r = __rk.mediaCall(s.gen, s.id, op, a, b);
+            if (r === 'ok') mediaLocalOf(el).seq++;
+            return r;
+        }
+        function mover(el, values) {
+            var l = mediaLocalOf(el);
+            l.over = l.over || {};
+            for (var k in values) l.over[k] = values[k];
+        }
+        function mmuted(el) {
+            var l = mediaLocalOf(el);
+            return l.muted === null ? el.hasAttribute('muted') : l.muted;
+        }
         function getter(proto, name, read, write) {
             Object.defineProperty(proto, name, { get: read, set: write, enumerable: true, configurable: true });
         }
+        function finite(v, name) {
+            v = Number(v);
+            if (!isFinite(v)) throw new TypeError("Failed to set the '" + name + "' property on 'HTMLMediaElement': The provided double value is non-finite.");
+            return v;
+        }
         media.load = function load() { var s = slotOf(this); __rk.mediaCall(s.gen, s.id, 'load'); };
-        media.pause = function pause() {};
         media.canPlayType = function canPlayType(type) {
             if (arguments.length < 1) throw new TypeError("Failed to execute 'canPlayType' on 'HTMLMediaElement': 1 argument required, but only 0 present.");
             return __rk.mediaCall(0, 0, 'canPlayType', String(type));
         };
         media.play = function play() {
-            return Promise.reject(new g.DOMException('The element has no supported sources.', 'NotSupportedError'));
+            var el = this, l = mediaLocalOf(el);
+            if (mstate(el).error === 4) {
+                return Promise.reject(new g.DOMException('The element has no supported sources.', 'NotSupportedError'));
+            }
+            var wasPaused = mval(el, 'paused');
+            var r = mcall(el, 'play', mmuted(el));
+            if (r === 'none') return Promise.reject(new g.DOMException('The element has no supported sources.', 'NotSupportedError'));
+            if (r === 'blocked') {
+                return Promise.reject(new g.DOMException("play() failed because the user didn't interact with the document first.", 'NotAllowedError'));
+            }
+            var p = new Promise(function (resolve, reject) { l.pending.push([resolve, reject]); });
+            if (!wasPaused && mval(el, 'rs') >= 3) {
+                // Already playing: the promise resolves (HTML §4.8.11.8, play() step 7).
+                var now = l.pending.splice(0);
+                Promise.resolve().then(function () { now.forEach(function (x) { x[0](); }); });
+            }
+            mover(el, { paused: false, ended: false });
+            return p;
         };
+        media.pause = function pause() {
+            if (mcall(this, 'pause') === 'ok') mover(this, { paused: true });
+        };
+        getter(media, 'paused', function () { return mval(this, 'paused') !== false; });
+        getter(media, 'ended', function () { return !!mval(this, 'ended'); });
+        getter(media, 'seeking', function () { return !!mval(this, 'seeking'); });
+        getter(media, 'currentTime', function () { return mval(this, 't') || 0; }, function (v) {
+            v = finite(v, 'currentTime');
+            var st = mstate(this);
+            if (mcall(this, 'seek', v) !== 'ok' || st.rs === 0) return;
+            var end = st.duration === null ? v : Math.min(v, st.duration);
+            mover(this, { t: Math.max(0, end), seeking: true, ended: false });
+        });
+        getter(media, 'volume', function () { return mediaLocalOf(this).volume; }, function (v) {
+            v = finite(v, 'volume');
+            if (v < 0 || v > 1) {
+                throw new g.DOMException("Failed to set the 'volume' property on 'HTMLMediaElement': The volume provided (" + v + ") is outside the range [0, 1].", 'IndexSizeError');
+            }
+            var l = mediaLocalOf(this);
+            if (l.volume === v) return;
+            l.volume = v;
+            mcall(this, 'volume', mmuted(this) ? 0 : v, mmuted(this));
+            mcall(this, 'event', 'volumechange');
+        });
+        getter(media, 'muted', function () { return mmuted(this); }, function (v) {
+            v = !!v;
+            var l = mediaLocalOf(this);
+            if (mmuted(this) === v) { l.muted = v; return; }
+            l.muted = v;
+            mcall(this, 'volume', v ? 0 : l.volume, v);
+            mcall(this, 'event', 'volumechange');
+        });
+        getter(media, 'defaultMuted', function () { return this.hasAttribute('muted'); }, function (v) {
+            if (v) this.setAttribute('muted', ''); else this.removeAttribute('muted');
+        });
+        getter(media, 'playbackRate', function () { return mediaLocalOf(this).rate; }, function (v) {
+            v = finite(v, 'playbackRate');
+            var l = mediaLocalOf(this);
+            if (l.rate === v) return;
+            l.rate = v;
+            mcall(this, 'rate', v);
+            mcall(this, 'event', 'ratechange');
+        });
+        getter(media, 'defaultPlaybackRate', function () { return mediaLocalOf(this).defaultRate; }, function (v) {
+            v = finite(v, 'defaultPlaybackRate');
+            var l = mediaLocalOf(this);
+            if (l.defaultRate === v) return;
+            l.defaultRate = v;
+            mcall(this, 'event', 'ratechange');
+        });
+        ['autoplay', 'loop', 'controls'].forEach(function (name) {
+            getter(media, name, function () { return this.hasAttribute(name); }, function (v) {
+                if (v) this.setAttribute(name, ''); else this.removeAttribute(name);
+            });
+        });
         getter(media, 'src', function () {
             var v = this.getAttribute('src');
             if (v === null) return '';
@@ -4316,10 +4415,6 @@ const WRAPPERS_JS: &str = r#"
         getter(media, 'networkState', function () { return mstate(this).ns; });
         getter(media, 'duration', function () { var d = mstate(this).duration; return d === null ? NaN : d; });
         getter(media, 'currentSrc', function () { return mstate(this).src; });
-        getter(media, 'paused', function () { return true; });
-        getter(media, 'ended', function () { return false; });
-        getter(media, 'seeking', function () { return false; });
-        getter(media, 'currentTime', function () { return 0; }, function () {});
         getter(media, 'error', function () {
             var st = mstate(this);
             if (st.error === null) return null;
@@ -7718,16 +7813,47 @@ const WRAPPERS_JS: &str = r#"
     // by the HTMLMediaElement getters. `__rk.mediaEvent(id, type, state)` sets it (when
     // `state` is given, as JSON) and then fires `type` (when given): trusted, at the
     // element only, so a handler reads the state as of its own event.
-    var MEDIA_INITIAL = { rs: 0, ns: 0, duration: null, src: '', error: null, w: 0, h: 0, buffered: [], seekable: [] };
+    // M1.4: what a playback call changed at once (`over`), the volume, muted and rate
+    // script set, and the play() promises waiting (HTML §4.8.11.8): resolved when
+    // `playing` fires, rejected when `pause` (AbortError) or a source failure
+    // (NotSupportedError) does.
+    var MEDIA_INITIAL = { rs: 0, ns: 0, duration: null, src: '', error: null, w: 0, h: 0, buffered: [], seekable: [], paused: true, seeking: false, ended: false, t: 0, seq: 0 };
     var mediaStates = new WeakMap();
+    var mediaLocal = new WeakMap();
+    function mediaLocalOf(el) {
+        var l = mediaLocal.get(el);
+        if (!l) {
+            l = { seq: 0, over: null, volume: 1, muted: null, rate: 1, defaultRate: 1, pending: [] };
+            mediaLocal.set(el, l);
+        }
+        return l;
+    }
     __rk.mediaEvent = function (id, type, state) {
         var target = typeof id === 'number' ? wrap(id) : null;
         if (!target) return;
-        if (state) mediaStates.set(target, JSON.parse(state));
+        if (state) {
+            var st = JSON.parse(state);
+            mediaStates.set(target, st);
+            var l = mediaLocal.get(target);
+            if (l && l.over && st.seq >= l.seq) l.over = null;
+        }
         if (!type) return;
         var ev = make('Event', type);
         trust(ev);
         dispatchTo(target, ev);
+        var local = mediaLocal.get(target);
+        if (!local || !local.pending.length) return;
+        if (type === 'playing') {
+            local.pending.splice(0).forEach(function (x) { x[0](); });
+        } else if (type === 'pause') {
+            local.pending.splice(0).forEach(function (x) {
+                x[1](new g.DOMException('The play() request was interrupted by a call to pause().', 'AbortError'));
+            });
+        } else if (type === 'error' && mediaStates.get(target).error === 4) {
+            local.pending.splice(0).forEach(function (x) {
+                x[1](new g.DOMException('The element has no supported sources.', 'NotSupportedError'));
+            });
+        }
     };
     __rk.imageLoaded = function (id, width, height, url) {
         var target = typeof id === 'number' ? wrap(id) : null;
