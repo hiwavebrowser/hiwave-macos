@@ -1,0 +1,20 @@
+SVG-USE-EXTERNAL: Chrome for Testing 148.0.7778.216, headless, 100x200 at 1x.
+page.html served from 127.0.0.1:18731 (serve.py site 18731 log), the cross-origin
+cases from localhost:18732 (serve.py site 18732 log; any path with "acao" gets
+Access-Control-Allow-Origin: *). chrome_svguse.mjs (copy into tools/parity_oracle to run).
+
+Requests (whole load):
+  18731 /page.html   navigate document
+  18731 /sprite.svg  same-origin image    <- once, for "sprite.svg#.." and "/sprite.svg#.." alike
+  (nothing to 18732: neither the plain nor the ACAO cross-origin sprite is requested)
+
+Each svg is 20x20 at x=0, y=20*i. Pixels:
+  a sprite.svg#sq     (symbol viewBox 0 0 10 10, red rect)    red   rgb(255,0,0) over all 20x20
+  b /sprite.svg#cc    (fill=currentColor, svg color blue)      blue  rgb(0,0,255) over all 20x20
+  c sprite.svg#outer  (symbol that uses #inner in the sprite)  green rgb(0,128,0) over all 20x20
+  d sprite.svg#nope   (no such id)                             nothing
+  e localhost:18732/sprite.svg#sq (cross-origin)               nothing
+  f localhost:18732/acao.svg#sq   (cross-origin, ACAO *)       nothing
+  g data:image/svg+xml,...#s                                   nothing
+  h xlink:href=sprite.svg#half x=2 y=3 (g with 5x5 rect)        magenta rgb(255,0,255) at x 2..7, y 3..8
+  i sprite.svg (no fragment)                                   nothing

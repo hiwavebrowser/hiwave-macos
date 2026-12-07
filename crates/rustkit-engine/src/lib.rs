@@ -921,6 +921,8 @@ mod css_transitions_grid_tests;
 mod svg_computed_paint_tests;
 #[cfg(all(test, feature = "headless"))]
 mod svg_gradient_fill_tests;
+#[cfg(all(test, feature = "headless"))]
+mod svg_use_external_tests;
 #[cfg(test)]
 mod block_in_inline_tests;
 #[cfg(all(test, feature = "headless"))]
