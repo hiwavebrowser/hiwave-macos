@@ -5740,17 +5740,24 @@ impl LayoutBox {
     /// first in-flow block child's, ... — as long as each edge on the way is
     /// open (no border-top / padding-top, not a formatting root) and no line
     /// box or float intervenes. Empty when this box's own top edge is closed.
-    /// Percentage margins resolve against this box's content width (the
-    /// deeper widths are not laid out yet — ledgered approximation).
+    /// A percentage margin resolves against ITS OWN containing block's width
+    /// (CSS 2.1 §8.3): each level of the chain against the content width of
+    /// the box above it. Below this box nothing is laid out yet, so those
+    /// widths come from style (`chain_content_width`). Against this box's
+    /// width throughout, a first child's `margin-top: 10%` in a 600px div
+    /// collapsing into an 800px body was 80, Chromium 148 60.
     fn first_child_top_margin_chain(&self, floats_before: FloatSides) -> Vec<f32> {
-        let width = self.dimensions.content.width;
+        // `width` is the containing block of `node`'s children; `edge_base`
+        // the one `node`'s own padding and border resolve against.
+        let mut width = self.dimensions.content.width;
+        let mut edge_base = width;
         let mut chain = Vec::new();
         let mut node = self;
         let mut float_before = floats_before;
         let mut memo = CollapseMemo::new();
         loop {
-            let border_top = node.length_to_px(&node.style.border_top_width, width);
-            let padding_top = node.length_to_px(&node.style.padding_top, width);
+            let border_top = node.length_to_px(&node.style.border_top_width, edge_base);
+            let padding_top = node.length_to_px(&node.style.padding_top, edge_base);
             if !should_collapse_with_first_child(&node.style, node.float, border_top, padding_top) {
                 break;
             }
@@ -5801,9 +5808,38 @@ impl LayoutBox {
             if establishes_bfc(&child.style, child.float) {
                 break;
             }
+            edge_base = width;
+            width = child.chain_content_width(width);
             node = child;
         }
         chain
+    }
+
+    /// The content width a block box not yet laid out will get in a
+    /// containing block `cb` wide, from style (CSS 2.1 §10.3.3): its
+    /// `width` less padding and border under `border-box`, or for `auto`
+    /// what its margins, padding and border leave of `cb`, within its
+    /// `min-width`/`max-width`. For `first_child_top_margin_chain`, which has
+    /// to resolve percentage margins below the box being laid out.
+    fn chain_content_width(&self, cb: f32) -> f32 {
+        let s = &self.style;
+        let px = |l: &Length| self.length_to_px(l, cb);
+        let pb = px(&s.padding_left) + px(&s.padding_right) + px(&s.border_left_width) + px(&s.border_right_width);
+        let content = match s.width {
+            Length::Auto | Length::FitContent => cb - px(&s.margin_left) - px(&s.margin_right) - pb,
+            ref w if s.box_sizing == rustkit_css::BoxSizing::BorderBox => px(w) - pb,
+            ref w => px(w),
+        };
+        let border_box = |v: f32| if s.box_sizing == rustkit_css::BoxSizing::BorderBox { v - pb } else { v };
+        let content = match s.max_width {
+            Length::Auto | Length::FitContent => content,
+            ref m => content.min(border_box(px(m))),
+        };
+        let content = match s.min_width {
+            Length::Auto | Length::FitContent => content,
+            ref m => content.max(border_box(px(m))),
+        };
+        content.max(0.0)
     }
 
     /// Calculate vertical box model values (margin, border, padding).
