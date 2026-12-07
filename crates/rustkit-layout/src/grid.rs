@@ -2076,11 +2076,29 @@ fn place_grid_items<'a>(
         item.row_end = row_end as i32 + 1;
     }
 
-    // Phase 2-4 Combined: Place remaining items in DOM order
-    // CSS Grid spec requires items to maintain document order during auto-placement.
-    // Items with partial explicit placement (explicit column OR explicit row) are
-    // interleaved with fully auto-placed items in their source order.
-    for item in items.iter_mut().filter(|i| !i.is_fully_placed()) {
+    // Phase 2-4: place the remaining items in order-modified document order.
+    // css-grid-1 §8.5 step 1 first places the items locked to a row (a
+    // definite row, an auto column, in row flow; a definite column in
+    // column flow), and they do not move the auto-placement cursor; then
+    // the cursor walk places the rest in order, the items with a definite
+    // column interleaved with the fully auto ones. Interleaving the
+    // row-locked ones too let a `grid-row: 3` item drag the cursor (and a
+    // later `grid-column: 1` item) down to row 4 (Chrome 148: row 1).
+    let row_flow = grid.auto_flow.is_row();
+    let locked = |i: &GridItem| {
+        if row_flow {
+            i.auto_column && !i.auto_row
+        } else {
+            !i.auto_column && i.auto_row
+        }
+    };
+    let mut order: Vec<usize> = (0..items.len())
+        .filter(|&i| !items[i].is_fully_placed() && locked(&items[i]))
+        .collect();
+    order.extend((0..items.len()).filter(|&i| !items[i].is_fully_placed() && !locked(&items[i])));
+    for index in order {
+        let item = &mut items[index];
+        let is_locked = locked(item);
         let (col, row, col_span, row_span) = if !item.auto_column && item.auto_row {
             // Item has explicit column, auto row (e.g., grid-column: 1 / -1)
             let resolved_col_start = resolve_line(item.column_start, grid.column_count());
@@ -2172,12 +2190,14 @@ fn place_grid_items<'a>(
         item.column_span = col_span as u32;
         item.row_span = row_span as u32;
 
-        // Update cursor for sparse packing
-        grid.cursor = if grid.auto_flow.is_row() {
-            (col + col_span, row)
-        } else {
-            (col, row + row_span)
-        };
+        // Update cursor for sparse packing (step 1's locked items do not).
+        if !is_locked {
+            grid.cursor = if grid.auto_flow.is_row() {
+                (col + col_span, row)
+            } else {
+                (col, row + row_span)
+            };
+        }
 
         trace!(
             "Placed item at ({}, {}) span ({}, {})",
