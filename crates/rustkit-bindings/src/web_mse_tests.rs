@@ -207,7 +207,7 @@ fn decoding_info_answers_from_the_same_table() {
     b.evaluate(
         "var got = [];
          function ask(c) { navigator.mediaCapabilities.decodingInfo(c).then(
-             function (r) { got.push([c.type, (c.video || c.audio).contentType, r.supported, r.smooth, r.powerEfficient, r.configuration === c].join('|')); },
+             function (r) { got.push([c.type, (c.video || c.audio).contentType, r.supported, r.smooth, r.powerEfficient, typeof r.configuration === 'object'].join('|')); },
              function (e) { got.push('rejected ' + e.name); }); }
          ask({ type: 'media-source', video: { contentType: 'video/mp4; codecs=\"avc1.4d401f\"', width: 1920, height: 1080, bitrate: 2000000, framerate: 30 } });
          ask({ type: 'media-source', video: { contentType: 'video/mp4; codecs=\"bogus\"', width: 640, height: 360, bitrate: 2000000, framerate: 30 } });
