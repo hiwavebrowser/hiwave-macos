@@ -5579,7 +5579,8 @@ fn apply_justify_self(
     // `auto`, so a content-box bound on an auto width gets the item's px
     // padding and border added.
     // Every length that needs no base, not px alone: a `1.25rem` bound was
-    // no bound at all. Percentages stay as they were (unread).
+    // no bound at all. Used for the item's own padding and border below;
+    // the bounds themselves resolve percentages against the cell.
     let definite = |l: &Length| match l {
         Length::Auto | Length::FitContent | Length::Percent(_) => None,
         Length::Calc(sum) if sum.percent != 0.0 => None,
@@ -5598,11 +5599,19 @@ fn apply_justify_self(
             0.0
         }
     };
+    // A percentage bound is a share of the grid area's width, known here
+    // (css-grid-1 §6.5, CSS 2.1 §10.4). Unread, `max-width: 50%` left an
+    // item in a 200px column 200 wide (Chromium 148: 100) and `min-width:
+    // 50%` did not raise a 20px one.
+    let bound = |l: &Length| match l {
+        Length::Auto | Length::FitContent => None,
+        l => Some(child.length_to_px(l, cell_width)),
+    };
     let mut child_width = child_width;
-    if let Some(max_w) = definite(&child.style.max_width) {
+    if let Some(max_w) = bound(&child.style.max_width) {
         child_width = child_width.min(max_w + own);
     }
-    if let Some(min_w) = definite(&child.style.min_width) {
+    if let Some(min_w) = bound(&child.style.min_width) {
         child_width = child_width.max(min_w + own);
     }
 
