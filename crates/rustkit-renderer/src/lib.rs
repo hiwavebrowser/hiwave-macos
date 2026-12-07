@@ -6360,10 +6360,17 @@ impl Renderer {
         if !label.is_empty() {
             let (_left, text_top, ascent, _descent) =
                 Self::form_text_seat(rect, border_width, padding, font_family, font_size);
-            let label_width = Self::measure_run_width(label, font_family, font_size);
+            // Centred on the width it is painted at: the control run
+            // (`text_control_advances`: the run's weight, per-character
+            // faces, pair kerning), drawn at those advances. The old
+            // `measure_run_width` read one weight-400 font, so a bold label
+            // sat off centre by half the difference (BUTTON-LABEL-ONE-RUN).
             let inner_x = rect.x + border_width + padding[3];
             let inner_w = (rect.width - 2.0 * border_width - padding[1] - padding[3]).max(0.0);
-            let text_x = inner_x + (inner_w - label_width) / 2.0;
+            let measured = text_control_advances(label, inner_x, text_color, font_size, font_family, font_weight);
+            let text_x = inner_x + (inner_w - measured.iter().sum::<f32>()) / 2.0;
+            // The advances depend on the subpixel phase the run starts at.
+            let advances = text_control_advances(label, text_x, text_color, font_size, font_family, font_weight);
             self.draw_text_with_metrics(
                 label,
                 text_x,
@@ -6373,7 +6380,7 @@ impl Renderer {
                 font_family,
                 font_weight,
                 0,
-                None,
+                Some(&advances),
                 Some(ascent),
                 None,
                 false,
@@ -6689,22 +6696,6 @@ impl Renderer {
     #[cfg(not(target_os = "macos"))]
     fn fallback_run_metrics(_font_family: &str, font_size: f32) -> (f32, f32) {
         (font_size * 0.8, font_size * 0.2)
-    }
-
-    /// Advance width of `text` in the run font. Form-control callers use it
-    /// to centre a button label / place a caret; the old code guessed
-    /// `chars * 0.5em`.
-    #[cfg(target_os = "macos")]
-    fn measure_run_width(text: &str, font_family: &str, font_size: f32) -> f32 {
-        Self::run_shaper(font_family, font_size)
-            .shape(text)
-            .map(|shaped| shaped.advances.iter().sum())
-            .unwrap_or_else(|_| text.chars().count() as f32 * font_size * 0.5)
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    fn measure_run_width(text: &str, _font_family: &str, font_size: f32) -> f32 {
-        text.chars().count() as f32 * font_size * 0.5
     }
 
     #[cfg(target_os = "macos")]
