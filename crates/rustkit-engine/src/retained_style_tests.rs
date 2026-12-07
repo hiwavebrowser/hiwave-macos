@@ -713,7 +713,7 @@ fn an_svg_image_that_arrived_since_the_kept_build_is_not_spliced_stale() {
     let doc = rustkit_svg::SvgDocument::parse(SVG).expect("the SVG parses");
     engine.keep_fetched_images(
         view,
-        FetchedImages { loaded: 0, svgs: vec![(url, doc)], failed: Vec::new(), gave_up: Vec::new(), offscreen: 0 },
+        FetchedImages { loaded: 0, svgs: vec![(url, doc)], sprites: Vec::new(), failed: Vec::new(), gave_up: Vec::new(), offscreen: 0 },
     );
     engine.views[&view].lay.loaded_images.borrow_mut().due = false;
     write(&mut engine, 40);

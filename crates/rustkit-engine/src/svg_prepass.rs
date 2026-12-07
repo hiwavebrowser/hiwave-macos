@@ -338,6 +338,13 @@ impl SvgPrepass {
         })
     }
 
+    /// SVG-USE-EXTERNAL: a sprite came in, so a markup that names it is
+    /// another markup now: no kept key or whole pass stands.
+    pub(crate) fn forget_keys(&mut self) {
+        self.entries.clear();
+        self.last_pass = None;
+    }
+
     pub(crate) fn note_pass(&mut self, document_root: &Rc<Node>, paint: &Rc<PaintMap>) {
         self.last_pass = Some((
             Rc::downgrade(document_root),

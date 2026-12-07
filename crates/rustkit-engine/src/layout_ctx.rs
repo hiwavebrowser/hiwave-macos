@@ -49,12 +49,16 @@ pub(crate) struct LayoutCtx {
     /// rejects them as "Unknown image format") and are spliced into the
     /// display list as vector commands at build time.
     pub(crate) svg_cache: RefCell<HashMap<String, rustkit_svg::SvgDocument>>,
+    /// SVG-USE-EXTERNAL: the sprite documents external `<use>`s name, per
+    /// document (`svg_sprites`).
+    pub(crate) svg_sprites: RefCell<crate::svg_sprites::SvgSprites>,
     /// The SVG images of `svg_cache` (fetched or data: URLs, not inline
     /// `<svg>`), shared with the canvas image loader: a canvas
     /// `drawImage` of an SVG `<img>` rasterizes its path list (STR-7
     /// slice 3).
     pub(crate) canvas_svgs: crate::canvas_paint::CanvasSvgs,
-    /// Moves whenever an SVG image (fetched or a `data:` URL) enters `svg_cache`: an `<img>`'s
+    /// Moves whenever an SVG image (fetched or a `data:` URL) enters `svg_cache`, or an external
+    /// `<use>` sprite arrives (`svg_sprites`: the icons' markup and keys change): an `<img>`'s
     /// natural size can come from there, so a kept box tree built before it is stale
     /// ([`Self::image_generation`]).
     pub(crate) svg_images: std::cell::Cell<u64>,
@@ -83,6 +87,7 @@ impl Default for LayoutCtx {
             style_trace: RefCell::default(),
             building: RefCell::default(),
             svg_cache: RefCell::default(),
+            svg_sprites: RefCell::default(),
             canvas_svgs: Default::default(),
             svg_images: std::cell::Cell::new(0),
             svg_paint_styles: RefCell::default(),

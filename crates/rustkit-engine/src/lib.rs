@@ -460,6 +460,7 @@ mod script_net;
 mod module_prefetch;
 mod layout_ctx;
 mod svg_prepass;
+mod svg_sprites;
 #[cfg(test)]
 mod script_net_tests;
 #[cfg(test)]
@@ -1591,6 +1592,9 @@ struct ImagePlan {
     /// Raster images (and anything not named `.svg`).
     pending: Vec<Url>,
     svg_urls: Vec<Url>,
+    /// SVG-USE-EXTERNAL: sprite documents external `<use>`s name, fetched
+    /// as markup (`svg_sprites`).
+    sprites: Vec<Url>,
     /// Images already in a cache that the pass counts as loaded.
     already_loaded: usize,
     /// The URLs only an `<img>` outside the document asks for (E54).
@@ -1620,7 +1624,7 @@ struct ImagePlan {
 impl ImagePlan {
     /// Nothing to fetch.
     fn is_empty(&self) -> bool {
-        self.pending.is_empty() && self.svg_urls.is_empty()
+        self.pending.is_empty() && self.svg_urls.is_empty() && self.sprites.is_empty()
     }
 }
 
@@ -1648,6 +1652,8 @@ pub(crate) struct SheetLink {
 struct FetchedImages {
     loaded: usize,
     svgs: Vec<(String, rustkit_svg::SvgDocument)>,
+    /// SVG-USE-EXTERNAL: sprite documents by URL, `None` for a failed one.
+    sprites: Vec<(Url, Option<String>)>,
     /// The URLs whose load failed (LAT9-r1): an error status, a failed
     /// connection, bytes that do not decode. What Chrome would show as a
     /// broken image. See [`layout_ctx::FailedImages`].
@@ -1677,7 +1683,7 @@ enum ImageEvent {
 
 impl FetchedImages {
     fn loaded(count: usize, svgs: Vec<(String, rustkit_svg::SvgDocument)>) -> Self {
-        Self { loaded: count, svgs, failed: Vec::new(), gave_up: Vec::new(), offscreen: 0 }
+        Self { loaded: count, svgs, sprites: Vec::new(), failed: Vec::new(), gave_up: Vec::new(), offscreen: 0 }
     }
 
     /// The image's load failed: the page is told ([`FetchedImages::failed`]).
@@ -22822,8 +22828,17 @@ impl layout_ctx::LayoutCtx {
     fn inline_svg_key_for(&self, svg: &Rc<Node>) -> String {
         let paint = self.svg_paint_styles.borrow().clone();
         self.svg_prepass.borrow_mut().key_for(svg, &paint, |parts, paint| {
-            Engine::inline_svg_key(&Engine::inline_svg_markup_from_parts(parts, paint))
+            Engine::inline_svg_key(&self.inline_svg_markup_with_sprites(parts, paint))
         })
+    }
+
+    /// `inline_svg_markup_from_parts` followed by the sprite elements its
+    /// external `<use>`s name (SVG-USE-EXTERNAL): what the key is hashed
+    /// from and the cache parses, so a sprite's arrival is a new key.
+    fn inline_svg_markup_with_sprites(&self, parts: &svg_prepass::SvgParts, paint: &HashMap<usize, SvgPaintStyle>) -> String {
+        let mut xml = Engine::inline_svg_markup_from_parts(parts, paint);
+        xml.push_str(&svg_sprites::sprite_markup(&parts.nodes, &self.svg_sprites.borrow()));
+        xml
     }
 
     /// Collect, for every element inside an inline `<svg>`, the SVG paint
@@ -23598,7 +23613,7 @@ impl layout_ctx::LayoutCtx {
                 continue;
             }
             let parts = self.svg_prepass.borrow_mut().parts(&svg_el);
-            let xml = Engine::inline_svg_markup_from_parts(&parts, &paint);
+            let xml = self.inline_svg_markup_with_sprites(&parts, &paint);
             match rustkit_svg::SvgDocument::parse(&xml) {
                 Ok(doc) => {
                     if moving_svgs.contains(&svg_el.id.raw()) {
@@ -24350,11 +24365,13 @@ impl Engine {
             }
         }
 
+        let sprites = self.plan_svg_sprites(id);
         let budget = std::time::Duration::from_millis(self.config.subresource_budget_ms);
         let now = tokio::time::Instant::now();
         Ok(Some(ImagePlan {
             pending,
             svg_urls,
+            sprites,
             already_loaded: loaded,
             offscreen,
             budget,
@@ -24368,6 +24385,79 @@ impl Engine {
             initiator: if only_new { "script" } else { "parser" },
             css_urls,
         }))
+    }
+
+    /// SVG-USE-EXTERNAL: the sprite files the view's external `<use>`s name
+    /// that no pass has asked for yet: each recorded (`svg_sprites`) and,
+    /// when it is a same-origin http(s) file, returned to be fetched, once
+    /// per document. A use whose path is recorded already costs a lookup.
+    fn plan_svg_sprites(&self, id: EngineViewId) -> Vec<Url> {
+        let Some(view) = self.views.get(&id) else {
+            return Vec::new();
+        };
+        let Some(document) = &view.document else {
+            return Vec::new();
+        };
+        let mut sprites = self.lctx.svg_sprites.borrow_mut();
+        sprites.prune();
+        let mut fetch = Vec::new();
+        let mut noted = false;
+        for node in document.get_elements_by_tag_name_shadow_including("use") {
+            let Some((path, _)) = svg_sprites::external_href(&node) else {
+                continue;
+            };
+            let owner = svg_sprites::document_of(&node);
+            if sprites.knows(&owner, &path) {
+                continue;
+            }
+            noted = true;
+            let url = svg_sprites::sprite_url(view.url.as_ref(), &path);
+            if url.is_none() {
+                debug!(path_len = path.len(), "External <use> sprite not fetched: not same-origin http(s)");
+            }
+            fetch.extend(sprites.note_ref(&owner, &path, url));
+        }
+        if noted {
+            // A path newly resolved to a sprite already in changes markup.
+            self.lctx.svg_prepass.borrow_mut().forget_keys();
+        }
+        fetch
+    }
+
+    /// One sprite of a pass: fetched as text within the image budget,
+    /// through the loader like an image. Chrome fetches it in `same-origin`
+    /// mode, so a redirect to another origin fails it.
+    async fn fetch_sprite(
+        url: Url,
+        slots: Arc<tokio::sync::Semaphore>,
+        start_by: tokio::time::Instant,
+        budget: std::time::Duration,
+        referrer: Arc<SubresourceReferrer>,
+        loader: Arc<ResourceLoader>,
+    ) -> FetchedImages {
+        let done = |markup: Option<String>| FetchedImages {
+            sprites: vec![(url.clone(), markup)],
+            ..FetchedImages::loaded(0, Vec::new())
+        };
+        let Ok(Ok(_slot)) = tokio::time::timeout_at(start_by, slots.acquire_owned()).await else {
+            return done(None);
+        };
+        let deadline = tokio::time::Instant::now() + budget;
+        let fetch = loader.fetch(referrer.get_for(url.clone(), RequestDestination::Image));
+        let response = match tokio::time::timeout_at(deadline, fetch).await {
+            Ok(Ok(response)) if response.ok() && response.url.origin() == url.origin() => response,
+            _ => {
+                warn!(url = %url_for_log(&url), "External <use> sprite not loaded");
+                return done(None);
+            }
+        };
+        match tokio::time::timeout_at(deadline, response.text()).await {
+            Ok(Ok(xml)) => {
+                info!(url = %url_for_log(&url), bytes = xml.len(), "Loaded external <use> sprite");
+                done(Some(xml))
+            }
+            _ => done(None),
+        }
     }
 
     /// The second part: start every image the plan lists, each its own
@@ -24507,6 +24597,7 @@ impl Engine {
         let ImagePlan {
             pending,
             svg_urls,
+            sprites,
             already_loaded,
             offscreen,
             budget,
@@ -24525,6 +24616,18 @@ impl Engine {
         let mut started: Vec<script_net::LiveFuture<FetchedImages>> = Vec::new();
         if already_loaded > 0 {
             started.push(Box::pin(std::future::ready(FetchedImages::loaded(already_loaded, Vec::new()))));
+        }
+        for url in sprites {
+            let work = Self::fetch_sprite(url.clone(), slots.clone(), start_by, budget, referrer.clone(), loader.clone());
+            started.push(match script_net::spawn_on_net(work) {
+                Ok(on_net) => Box::pin(async move {
+                    on_net.await.unwrap_or_else(|| FetchedImages {
+                        sprites: vec![(url, None)],
+                        ..FetchedImages::loaded(0, Vec::new())
+                    })
+                }),
+                Err(work) => Box::pin(work),
+            });
         }
         let svgs = svg_urls.into_iter().map(|url| (url, true));
         let rasters = pending.into_iter().map(|url| (url, false));
@@ -24721,6 +24824,7 @@ impl Engine {
                         out.loaded += fetched.loaded;
                         out.offscreen += fetched.offscreen;
                         out.svgs.extend(fetched.svgs);
+                        out.sprites.extend(fetched.sprites);
                         out.failed.extend(fetched.failed);
                         out.gave_up.extend(fetched.gave_up);
                     }
@@ -24746,6 +24850,31 @@ impl Engine {
     /// The last part: keep what a fetch brought. Returns how many images
     /// the pass loaded.
     fn keep_fetched_images(&mut self, id: EngineViewId, fetched: FetchedImages) -> usize {
+        // SVG-USE-EXTERNAL: a sprite in changes the markup of the svgs that
+        // name it; one that came in counts as an image loaded (a relayout).
+        let mut sprites_in = 0;
+        if !fetched.sprites.is_empty() {
+            let mut sprites = self.lctx.svg_sprites.borrow_mut();
+            for (url, markup) in &fetched.sprites {
+                let loaded = markup.is_some();
+                if sprites.arrived(url, markup.as_deref().map(Rc::from)) && loaded {
+                    sprites_in += 1;
+                }
+            }
+            drop(sprites);
+            if sprites_in > 0 {
+                self.lctx.svg_prepass.borrow_mut().forget_keys();
+                // A kept box tree holds the icons' old keys: the forced-read
+                // stamp moves with the image generation, and the tree the
+                // images relayout would take again (`reused_tree`) is let go.
+                self.lctx.svg_images.set(self.lctx.svg_images.get() + 1);
+                STYLE_MEMO.with(|m| {
+                    if let Some(memo) = m.borrow_mut().as_mut() {
+                        memo.tree = None;
+                    }
+                });
+            }
+        }
         if fetched.loaded + fetched.offscreen > 0 || !fetched.svgs.is_empty() {
             // Their elements hear `load` (E54).
             if let Some(view) = self.views.get(&id) {
@@ -24776,7 +24905,7 @@ impl Engine {
                 failed.due = true;
             }
         }
-        fetched.loaded
+        fetched.loaded + sprites_in
     }
 
     /// The `<img>` elements script gave a `src` outside the document

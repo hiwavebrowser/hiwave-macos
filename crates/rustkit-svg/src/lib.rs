@@ -2278,6 +2278,112 @@ fn collect_ids(xml: &str) -> HashMap<String, IdDef> {
     ids
 }
 
+/// The id under which an external reference (`file.svg#icon`) finds its
+/// target in a document's markup: [`sprite_defs`] appends the sprite's
+/// elements under it. `None` for a same-document `#id`, an href with no
+/// fragment (Chrome paints nothing for one) or an empty one. `href` is read
+/// as the markup has it, trimmed; the path part is hashed so the id stays a
+/// plain name whatever characters the URL holds.
+pub fn external_use_id(href: &str) -> Option<String> {
+    let (path, fragment) = href.trim().split_once('#')?;
+    if path.is_empty() || fragment.is_empty() {
+        return None;
+    }
+    Some(external_id(path, fragment))
+}
+
+fn external_id(path: &str, fragment: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in path.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("hw-ext-{hash:016x}-{fragment}")
+}
+
+/// SVG-USE-EXTERNAL: the elements of the external document `sprite` that
+/// `fragments` name, followed through the sprite's own `#id` references
+/// (a symbol that `<use>`s another, a gradient its shapes paint with), as
+/// markup for a trailing `<defs>`. Every id the sprite defines is renamed to
+/// [`external_use_id`] of `path#id` and every `#id` reference to one of them
+/// with it, so the sprite resolves inside itself and never against the
+/// document's own ids. `path` is the reference's part before `#`, as the
+/// document's markup has it.
+pub fn sprite_defs(sprite: &str, path: &str, fragments: &[&str]) -> String {
+    let ids = collect_ids(sprite);
+    let rename = |name: &str| external_id(path, name);
+    let mut out = String::new();
+    let mut done: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut wanted: Vec<String> = fragments.iter().rev().map(|f| f.to_string()).collect();
+    while let Some(id) = wanted.pop() {
+        if !done.insert(id.clone()) {
+            continue;
+        }
+        let Some(def) = ids.get(&id) else {
+            continue;
+        };
+        let markup = if def.open_tag.ends_with("/>") {
+            def.open_tag.clone()
+        } else {
+            format!("{}{}</{}>", def.open_tag, def.body, def.name)
+        };
+        out.push_str(&rename_sprite_ids(&markup, &|name| ids.contains_key(name), &rename, &mut |name| {
+            wanted.push(name.to_string())
+        }));
+    }
+    out
+}
+
+/// `markup` with each `id="x"` and each `#x` reference (after a quote or
+/// `(`) renamed by `rename` when `defined(x)`; `referenced` hears every
+/// renamed reference.
+fn rename_sprite_ids(
+    markup: &str,
+    defined: &dyn Fn(&str) -> bool,
+    rename: &dyn Fn(&str) -> String,
+    referenced: &mut dyn FnMut(&str),
+) -> String {
+    let is_name = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':');
+    let mut out = String::with_capacity(markup.len());
+    let mut rest = markup;
+    while let Some(at) = rest.find(['#', '=']) {
+        let (before, after) = rest.split_at(at);
+        out.push_str(before);
+        let mark = &after[..1];
+        let tail = &after[1..];
+        if mark == "#" {
+            let quoted = out.ends_with(['"', '\'', '(']);
+            let end = tail.find(|c: char| !is_name(c)).unwrap_or(tail.len());
+            let name = &tail[..end];
+            if quoted && !name.is_empty() && defined(name) {
+                referenced(name);
+                out.push('#');
+                out.push_str(&rename(name));
+                rest = &tail[end..];
+                continue;
+            }
+        } else if out.ends_with(" id") || out.ends_with("\tid") || out.ends_with("\nid") {
+            if let Some(quote) = tail.chars().next().filter(|q| *q == '"' || *q == '\'') {
+                if let Some(close) = tail[1..].find(quote) {
+                    let name = &tail[1..1 + close];
+                    if defined(name) {
+                        out.push('=');
+                        out.push(quote);
+                        out.push_str(&rename(name));
+                        out.push(quote);
+                        rest = &tail[2 + close..];
+                        continue;
+                    }
+                }
+            }
+        }
+        out.push_str(mark);
+        rest = tail;
+    }
+    out.push_str(rest);
+    out
+}
+
 /// The transform mapping `vb` into a `width` × `height` viewport under
 /// `preserveAspectRatio` (SVG 2 §8.2, default `xMidYMid meet`). `None` for
 /// an empty viewBox, which disables rendering.
@@ -2333,9 +2439,18 @@ fn resolve_uses(element: &mut SvgElement, ctx: &mut UseContext, viewport: (f32, 
 /// the use's style as the inherited one, under `transform` then
 /// `translate(x, y)`; a `<symbol>` (or `<svg>`) target becomes a viewport
 /// of the use's width/height (else its own, else 100%) with its viewBox
-/// mapped in. Only same-document `#id` references resolve.
+/// mapped in. A same-document `#id` resolves, and an external `file.svg#id`
+/// through the sprite markup the engine appended (`sprite_defs`).
 fn instantiate_use(u: &SvgUse, ctx: &mut UseContext, viewport: (f32, f32)) -> Option<SvgElement> {
-    let id = u.href.trim().strip_prefix('#')?;
+    // SVG-USE-EXTERNAL: `file.svg#id` names the sprite element the engine
+    // appended under its external id (`sprite_defs`); until the sprite is
+    // in, nothing carries that id and the use paints nothing, as in Chrome.
+    let href = u.href.trim();
+    let id = match href.strip_prefix('#') {
+        Some(id) => id.to_string(),
+        None => external_use_id(href)?,
+    };
+    let id = id.as_str();
     if ctx.budget == 0 || ctx.stack.len() >= MAX_USE_DEPTH || ctx.stack.iter().any(|s| s == id) {
         return None;
     }
@@ -3673,6 +3788,25 @@ mod tests {
         .expect("parse");
         let rects = fill_rects(&doc.render(0.0, 0.0, 50.0, 50.0));
         assert_eq!(rects, vec![(6.0, 5.0, 40.0, 40.0, (0, 128, 0))]);
+    }
+
+    /// SVG-USE-EXTERNAL: a sprite's elements come in under their external
+    /// ids, so `s.svg#sq` finds the sprite's `sq` and never the document's
+    /// own `#sq`, and the sprite's inner `#inner` reference stays inside it.
+    #[test]
+    fn test_external_use_resolves_in_its_sprite_only() {
+        let sprite = r##"<svg xmlns="http://www.w3.org/2000/svg"><symbol id="sq" viewBox="0 0 10 10"><use href="#inner"/></symbol><g id="inner"><rect width="10" height="10" fill="rgb(255,0,0)"/></g><g id="unused"><rect width="1" height="1"/></g></svg>"##;
+        let defs = super::sprite_defs(sprite, "s.svg", &["sq"]);
+        assert!(!defs.contains("unused"), "only what the use names, and what that names: {defs}");
+        let doc = SvgDocument::parse(&format!(
+            r##"<svg height="20" width="40"><use href="s.svg#sq" width="20" height="20"></use><use href="#sq" x="20"></use><g id="inner"><rect width="1" height="1" fill="blue"></rect></g></svg><defs><g id="sq"><rect x="20" width="5" height="5" fill="rgb(0,128,0)"></rect></g></defs><defs>{defs}</defs>"##
+        ))
+        .expect("parse");
+        let rects = fill_rects(&doc.render(0.0, 0.0, 40.0, 20.0));
+        assert!(rects.contains(&(0.0, 0.0, 20.0, 20.0, (255, 0, 0))), "the sprite's symbol, its #inner from the sprite: {rects:?}");
+        assert!(rects.iter().any(|r| r.4 == (0, 128, 0)), "#sq stays the document's own: {rects:?}");
+        assert_eq!(super::external_use_id("s.svg"), None, "no fragment: nothing");
+        assert_eq!(super::external_use_id("#sq"), None, "same-document");
     }
 
     /// ebay's icon (H24): `<svg class="icon"><use href="#icon-..."></svg>`,
