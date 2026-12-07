@@ -628,6 +628,8 @@ mod whl3_wheel_sequence_tests;
 mod grid_item_final_width_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
 mod icon_box_shrink_tests;
+#[cfg(all(test, feature = "headless"))]
+mod idle_turns_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
 mod stretched_row_height_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
@@ -993,6 +995,10 @@ mod attr_value_escape_tests;
 mod css_has_tests;
 #[cfg(test)]
 mod container_query_tests;
+#[cfg(test)]
+mod cq_units_tests;
+#[cfg(test)]
+mod is_complex_selector_tests;
 #[cfg(all(test, feature = "headless"))]
 mod nav_state_reset_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1169,6 +1175,8 @@ mod abspos_static_rest_tests;
 mod abspos_inline_line_tests;
 #[cfg(test)]
 mod grid_in_flex_tests;
+#[cfg(test)]
+mod grid_inline_item_percent_tests;
 #[cfg(all(test, feature = "headless"))]
 mod grid_auto_repeat_percent_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1181,6 +1189,8 @@ mod grid_item_percent_block_tests;
 mod grid_percent_height_cyclic_tests;
 #[cfg(test)]
 mod grid_percent_height_indefinite_tests;
+#[cfg(test)]
+mod grid_span_calc_tests;
 #[cfg(all(test, feature = "headless"))]
 mod image_sizing_matrix_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -2217,6 +2227,7 @@ impl ViewState {
         self.lay.container_sizes.borrow_mut().clear();
         *self.lay.container_facts.borrow_mut() = container_query::BuildFacts::default();
         self.lay.container_rules.set(false);
+        self.lay.cq_units_seen.set(false);
         self.lay.incremental_layout.borrow_mut().take();
         self.lay.focused_node.set(None);
         // Likewise the old page's transitions and their per-node values.
@@ -9404,6 +9415,15 @@ impl layout_ctx::LayoutCtx {
     ///
     /// Layout reads through this so an edited field renders its typed text
     /// while the DOM attribute stays untouched.
+    /// The caret of a control's live edit state as the painter takes it: a
+    /// CHARACTER index into the value, as `edit_selection` gives the
+    /// selection (the edit state counts UTF-8 bytes; after `é` the painter
+    /// put the caret a character too far right). CARET-ONE-RUN.
+    fn edit_caret(&self, node_raw: usize) -> Option<usize> {
+        self.edit_value(node_raw)
+            .map(|(value, caret)| selection::char_of_byte(&value, caret))
+    }
+
     pub fn edit_value(&self, node_raw: usize) -> Option<(String, usize)> {
         // Resolves against the view currently being laid out; outside a
         // build there is no unambiguous answer, so it declines rather than
@@ -14655,6 +14675,8 @@ impl layout_ctx::LayoutCtx {
                 return tree;
             }
         }
+        // CQ-UNITS: whether this pass parses a `cq*` unit with no walk to ask.
+        rustkit_css::take_cq_unresolved();
         let mut root_box = self.lay_out_document_pass(
             building.clone(),
             document,
@@ -14686,18 +14708,26 @@ impl layout_ctx::LayoutCtx {
                 lay.container_facts.borrow_mut().absorb(facts);
             }
             for pass in 0..=2 {
-                if !lay.container_rules.get() {
+                // CQ-UNITS: a pass that met a `cq*` unit the sheet scan did
+                // not (an inline style) resolved it against the viewport;
+                // this document's builds run the walk from now on, starting
+                // with another pass.
+                let unwalked_cq = rustkit_css::take_cq_unresolved()
+                    && !lay.container_rules.get()
+                    && !lay.cq_units_seen.replace(true);
+                if !lay.container_rules.get() && !unwalked_cq {
                     break;
                 }
                 let mut sizes = container_query::MeasuredContainers::new();
-                collect_container_sizes(&root_box, &lay.container_facts.borrow().trusted, &mut sizes);
+                collect_container_sizes(&root_box, &lay.container_facts.borrow().measured_nodes(), &mut sizes);
                 // CQ3: only a size that changes an answer the build gave
                 // is worth another build and layout. The new sizes are
                 // stored either way; the next build answers with them.
                 let moved = lay
                     .container_facts
                     .borrow()
-                    .answers_change(&lay.container_sizes.borrow(), &sizes);
+                    .answers_change(&lay.container_sizes.borrow(), &sizes)
+                    || unwalked_cq;
                 *lay.container_sizes.borrow_mut() = sizes;
                 if !moved {
                     break;
@@ -15428,8 +15458,12 @@ impl layout_ctx::LayoutCtx {
             hover: self.building_lay().and_then(|lay| lay.hover_chain.borrow().first().copied()),
             active: self.building_lay().and_then(|lay| lay.active_chain.borrow().first().copied()),
             fonts: self.web_font_count(),
+            // CQ-UNITS: a build that runs the walk for `cq*` units seen in an
+            // inline style is another cascade than the one before it.
             containers: self
-                .with_building_lay(|lay| containers_fingerprint(&lay.container_sizes.borrow()))
+                .with_building_lay(|lay| {
+                    containers_fingerprint(&lay.container_sizes.borrow()) ^ u64::from(lay.cq_units_seen.get())
+                })
                 .unwrap_or(0),
         };
 
@@ -15540,6 +15574,16 @@ impl layout_ctx::LayoutCtx {
                 // `@container` rule (#782 R2 nit).
                 let any_container_rule =
                     stylesheets.iter().any(|s| s.rules.iter().any(|r| !r.container.is_empty()));
+                // CQ-UNITS: a container query length unit anywhere in the
+                // sheets needs the walk as much as an `@container` rule.
+                let any_cq_unit = stylesheets.iter().any(|s| {
+                    s.rules.iter().any(|r| {
+                        r.declarations.iter().any(|d| match &d.value {
+                            rustkit_css::PropertyValue::Specified(v) => rustkit_css::value_has_cq_unit(v),
+                            _ => false,
+                        })
+                    })
+                });
                 let container_first_letter = any_container_rule
                     && stylesheets
                         .iter()
@@ -15555,6 +15599,7 @@ impl layout_ctx::LayoutCtx {
                     registry,
                     css_vars,
                     any_container_rule,
+                    any_cq_unit,
                     container_first_letter,
                 };
                 if let (Some(_), Some(lay)) = (&prepared.from, &lay) {
@@ -15579,15 +15624,17 @@ impl layout_ctx::LayoutCtx {
         let index_started = mark();
         // CQ1: the view's last layout's container sizes answer the queries;
         // `lay_out_document` lays out again while they move.
+        let cq_units_seen = self.with_building_lay(|lay| lay.cq_units_seen.get()).unwrap_or(false);
+        let walk = prepared.any_container_rule || prepared.any_cq_unit || cq_units_seen;
         let measured_containers = self
             .with_building_lay(|lay| {
-                lay.container_rules.set(prepared.any_container_rule);
+                lay.container_rules.set(walk);
                 lay.container_sizes.borrow().clone()
             })
             .unwrap_or_default();
         let _container_queries = container_query::DocumentScope::install(
             viewport,
-            prepared.any_container_rule,
+            walk,
             prepared.container_first_letter,
             measured_containers,
         );
@@ -16697,16 +16744,22 @@ impl layout_ctx::LayoutCtx {
                 // (`rustkit_layout::NO_RATIO_KEY_PREFIX`). `width=` / `height=` are
                 // presentational hints, as on `<img>`. It paints nothing yet.
                 if tag_lower == "video" || (tag_lower == "audio" && attributes.contains_key("controls")) {
-                    let hint = |name: &str| attributes.get(name).and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| *v >= 0.0);
+                    // HTML dimension values: `245px` is 245, `100%` a percentage.
+                    let hint = |name: &str| {
+                        attributes
+                            .get(name)
+                            .and_then(|v| html_dimension(v, false))
+                            .and_then(|v| rustkit_css::parse_length(&v))
+                    };
                     let mut style = style.clone();
                     if let Some(w) = hint("width") {
                         if matches!(style.width, rustkit_css::Length::Auto) && !style.size_declared[0] {
-                            style.width = rustkit_css::Length::Px(w);
+                            style.width = w;
                         }
                     }
                     if let Some(h) = hint("height") {
                         if matches!(style.height, rustkit_css::Length::Auto) && !style.size_declared[1] {
-                            style.height = rustkit_css::Length::Px(h);
+                            style.height = h;
                         }
                     }
                     // MEDIA-AVF M1.2: once a video's metadata is in, its box takes the
@@ -16934,7 +16987,7 @@ impl layout_ctx::LayoutCtx {
                     );
                     b.node_id = Some(node.id.raw());
                     if self.building_focus() == Some(node.id) {
-                        b.focused_caret = self.edit_value(node.id.raw()).map(|(_, c)| c);
+                        b.focused_caret = self.edit_caret(node.id.raw());
                         b.focused_selection = self.edit_selection(node.id.raw());
                     }
                     return b;
@@ -17041,7 +17094,7 @@ impl layout_ctx::LayoutCtx {
                     );
                     b.node_id = Some(node.id.raw());
                     if self.building_focus() == Some(node.id) {
-                        b.focused_caret = self.edit_value(node.id.raw()).map(|(_, c)| c);
+                        b.focused_caret = self.edit_caret(node.id.raw());
                         b.focused_selection = self.edit_selection(node.id.raw());
                     }
                     return b;
@@ -17111,7 +17164,7 @@ impl layout_ctx::LayoutCtx {
                     );
                     b.node_id = Some(node.id.raw());
                     if self.building_focus() == Some(node.id) {
-                        b.focused_caret = self.edit_value(node.id.raw()).map(|(_, c)| c);
+                        b.focused_caret = self.edit_caret(node.id.raw());
                         b.focused_selection = self.edit_selection(node.id.raw());
                     }
                     return b;
@@ -17187,7 +17240,7 @@ impl layout_ctx::LayoutCtx {
                 // focused text control, so the painter can draw the caret and
                 // focus ring without reaching back into engine state.
                 if self.building_focus() == Some(node.id) {
-                    layout_box.focused_caret = self.edit_value(node.id.raw()).map(|(_, c)| c);
+                    layout_box.focused_caret = self.edit_caret(node.id.raw());
                     layout_box.focused_selection = self.edit_selection(node.id.raw());
                 }
 
@@ -33253,6 +33306,33 @@ fn is_grid_ident(value: &str) -> bool {
         && !matches!(value, "auto" | "span" | "-")
 }
 
+/// A grid line `<integer>` written as `calc()` (`calc(10 - 3 + 1)`, with any
+/// `var()` already substituted), rounded to the nearest integer, halves up
+/// (css-values-4 §10.9).
+fn grid_calc_integer(value: &str) -> Option<i32> {
+    let n = rustkit_css::parse_calc_number(value)?;
+    Some((n + 0.5).floor().clamp(i32::MIN as f32, i32::MAX as f32) as i32)
+}
+
+/// `value` split at each `/` outside parentheses, so a `calc(22 / 2)` line
+/// stays whole.
+fn split_grid_slashes(value: &str) -> Vec<&str> {
+    let (mut parts, mut depth, mut start) = (Vec::new(), 0i32, 0);
+    for (i, b) in value.bytes().enumerate() {
+        match b {
+            b'(' => depth += 1,
+            b')' => depth -= 1,
+            b'/' if depth == 0 => {
+                parts.push(value[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(value[start..].trim());
+    parts
+}
+
 /// Parse a grid line value (e.g., "1", "span 2", "auto").
 fn parse_grid_line(value: &str) -> Option<rustkit_css::GridLine> {
     let value = value.trim();
@@ -33267,6 +33347,10 @@ fn parse_grid_line(value: &str) -> Option<rustkit_css::GridLine> {
         if let Ok(span) = span_str.parse::<u32>() {
             return Some(rustkit_css::GridLine::Span(span));
         }
+        // `span calc(...)`: a calc() integer is clamped to the span's range.
+        if let Some(span) = grid_calc_integer(span_str) {
+            return Some(rustkit_css::GridLine::Span(span.max(1) as u32));
+        }
         if is_grid_ident(span_str) {
             return Some(rustkit_css::GridLine::SpanName(span_str.to_string()));
         }
@@ -33274,6 +33358,9 @@ fn parse_grid_line(value: &str) -> Option<rustkit_css::GridLine> {
 
     // Try as a number
     if let Ok(num) = value.parse::<i32>() {
+        return Some(rustkit_css::GridLine::Number(num));
+    }
+    if let Some(num) = grid_calc_integer(value) {
         return Some(rustkit_css::GridLine::Number(num));
     }
 
@@ -33306,7 +33393,7 @@ fn parse_grid_area(
     rustkit_css::GridLine,
     rustkit_css::GridLine,
 )> {
-    let parts: Vec<&str> = value.split('/').map(str::trim).collect();
+    let parts = split_grid_slashes(value);
     if parts.len() > 4 || parts.iter().any(|p| p.is_empty()) {
         return None;
     }
@@ -33452,14 +33539,15 @@ fn parse_grid_line_shorthand(
     let value = value.trim();
 
     // Check for "start / end" format
-    if let Some(slash_pos) = value.find('/') {
-        let start_str = value[..slash_pos].trim();
-        let end_str = value[slash_pos + 1..].trim();
-
-        let start = parse_grid_line(start_str)?;
-        let end = parse_grid_line(end_str)?;
-
-        return Some((start, end));
+    match split_grid_slashes(value)[..] {
+        [start_str, end_str] => {
+            let start = parse_grid_line(start_str)?;
+            let end = parse_grid_line(end_str)?;
+            return Some((start, end));
+        }
+        [_] => {}
+        // More than one `/`: an invalid declaration changes nothing.
+        _ => return None,
     }
 
     // Single value: the end is auto, or the same name (`grid-column: nav`).
@@ -47870,6 +47958,15 @@ enum PreparedSelector {
 }
 
 impl PreparedSelector {
+    /// Some member has a `+` or `~` combinator (reads earlier siblings).
+    fn has_sibling_combinator(&self) -> bool {
+        match self {
+            PreparedSelector::Never => false,
+            PreparedSelector::List(members) => members.iter().any(|m| m.has_sibling_combinator()),
+            PreparedSelector::Complex { tokens, .. } => tokens.iter().any(|(_, c)| c == "+" || c == "~"),
+        }
+    }
+
     /// True when no member can match an element with this tag and these
     /// attributes, decided from each member's subject compound alone where
     /// that compound reads no context. False when unsure.
@@ -49455,13 +49552,14 @@ impl AncestorCompound {
     /// - read as false (under-match): where attributes are not carried, any
     ///   attribute selector other than `[class]`/`[id]` (the synthesized map
     ///   holds only those and the marks), and form state (`:checked`);
-    ///   `+`/`~` to the subject (no earlier siblings are carried, so the
-    ///   sibling walk finds none); `:nth-child(n)`/`:nth-last-child(n)` and
-    ///   the `-of-type` forms for any n other than 1;
-    /// - read as true: `:first-child`, `:last-child`, `:only-child`,
-    ///   `:nth-child(1)`, their `-of-type` forms and `:empty` (the stand-in
-    ///   is `SiblingContext::SOLE`: an only child with no children), and
-    ///   `:not([attr])` where attributes are not carried.
+    ///   `+`/`~` to the subject where the walk names no DOM element (its
+    ///   earlier siblings are read from the named one);
+    /// - decided from the named DOM element: its place among its siblings
+    ///   (`:first-child`, `:last-child`, `:only-child`, `:nth-*`, the
+    ///   `-of-type` forms) and `:empty`; where the walk names none, the
+    ///   stand-in is `SiblingContext::SOLE` (an only child with no
+    ///   children) and those read as for one;
+    /// - read as true: `:not([attr])` where attributes are not carried.
     /// Only a compound with such a member pays for this: the others return
     /// at the first check.
     fn complex_alternatives_hold(
@@ -49479,18 +49577,57 @@ impl AncestorCompound {
         // `matches_ancestor` does, from the carried map only; read by tag,
         // classes and id alone, `[data-theme="dark"]` matched every element.
         let carried = attributes;
-        let synthesized;
-        let attributes = match attributes {
-            Some(attributes) => attributes,
-            None => {
-                synthesized = key_attributes(classes, id);
-                &synthesized
+        // The complex members' subject reads `class` and `id` from the map.
+        // A carried map holds only the attributes some rule's ancestor
+        // compound reads (`ancestor_entry_attributes`), never the classes
+        // and id, which ride in the tuple: so the tuple's go in beside it.
+        // Taking the carried map alone made every member whose subject has
+        // a class or id fail: ebay's `:is(.home-item-carousel
+        // .carousel__container) .carousel__viewport`.
+        let mut synthesized = key_attributes(classes, id);
+        if let Some(carried) = attributes {
+            for (name, value) in carried.iter() {
+                if synthesized.get(name).is_none() {
+                    synthesized.insert(name.to_string(), value.to_string());
+                }
             }
+        }
+        let attributes = &synthesized;
+        // A member with `+` or `~` reads the element's earlier siblings: from
+        // the DOM element the walk names (`needs_node` holds for any compound
+        // with a complex member), in document order. Without one there are
+        // none, as before: `:is(.a + .b) .t` read false.
+        let node = RELATIONAL_NODE.with(|n| n.borrow().clone());
+        // The member's subject is the element in its real place among its
+        // siblings, as at the top level: `:first-child`, `:last-child`,
+        // `:nth-*`, `:only-child` and `:empty` read it from the DOM element
+        // the walk names. A stand-in only child with no children made
+        // `:is(.p .b:first-child) .t` match a `.b` second of three.
+        let place = match &node {
+            Some(node) => dom_sibling_context(node, tag, Engine::node_has_children(node)),
+            None => SiblingContext::SOLE,
+        };
+        let reads_siblings = self.any_of.iter().any(|alts| alts.complex.iter().any(|p| p.has_sibling_combinator()));
+        let siblings: Vec<SiblingKey> = match reads_siblings {
+            true => node
+                .clone()
+                .map(|node| {
+                    let mut out = Vec::new();
+                    let mut at = previous_element_sibling(&node);
+                    while let Some(prev) = at {
+                        out.extend(dom_sibling_key(&prev));
+                        at = previous_element_sibling(&prev);
+                    }
+                    out.reverse();
+                    out
+                })
+                .unwrap_or_default(),
+            false => Vec::new(),
         };
         self.any_of.iter().filter(|alts| alts.undecidable()).all(|alts| {
             alts.compounds.iter().any(|a| a.matches_carried(tag, classes, id, carried))
                 || alts.complex.iter().any(|p| {
-                    SelectorMatcher.selector_matches_prepared(p, tag, attributes, chain, &[], SiblingContext::SOLE)
+                    SelectorMatcher.selector_matches_prepared(p, tag, attributes, chain, &siblings, place)
                 })
         })
     }
@@ -50063,6 +50200,8 @@ pub(crate) struct PreparedSheets {
     sheets: Rc<Vec<Stylesheet>>,
     css_vars: Rc<HashMap<String, String>>,
     any_container_rule: bool,
+    /// CQ-UNITS: some declaration holds a container query length unit.
+    any_cq_unit: bool,
     container_first_letter: bool,
     /// The registered custom properties of these sheets (TRANS-F).
     registry: Option<Arc<rustkit_css::PropertyRegistry>>,

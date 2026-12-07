@@ -2392,9 +2392,23 @@ fn layout_grid_container_in(
                 // overflow. An auto height is the line extent, capped by a
                 // px `max-height`.
                 let area_height = child.dimensions.content.height;
+                // The children's percentage heights resolve against the item
+                // when it is definite, as in the block arm below (GR6): a
+                // height of its own, or stretched to its row. `None` sent
+                // them to the viewport (google's doodle block was 600, not 30).
+                let percent_base = (!matches!(child.style.height, Length::Auto)
+                    || stretches_to_its_row(child, &container_align_items))
+                .then_some(area_height);
+                // The item's first layout, at an auto height, marked its
+                // children's percentages `auto` (`mark_percent_height_bases`);
+                // against a definite base they resolve.
+                if percent_base.is_some() {
+                    let cb = child.dimensions.clone();
+                    child.mark_percent_height_bases(percent_base, &cb);
+                }
                 let mut margins = crate::MarginCollapseContext::new();
                 let mut floats = crate::FloatContext::new();
-                child.layout_block_children_with_collapse(&mut margins, &mut floats, None);
+                child.layout_block_children_with_collapse(&mut margins, &mut floats, percent_base);
                 let cap = match definite_len(child, &child.style.max_height) {
                     Some(max_h) if child.style.box_sizing == BoxSizing::BorderBox => {
                         let pb = child.dimensions.padding.top

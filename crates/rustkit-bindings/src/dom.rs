@@ -21,7 +21,7 @@
 //! (attributes, text) go through `Document::replace_node_data`, which keeps
 //! the NodeId, so wrappers and the identity cache are untouched by them.
 
-use crate::{inner_text, DomDirty, MutationKind, MutationLog, MutationRecord, ScriptMutations};
+use crate::{inner_text, DomDirty, Gap, MutationKind, MutationLog, MutationRecord, ScriptMutations};
 use rustkit_dom::{Document, Node, NodeId, NodeType, QuerySelector};
 use rustkit_js::{JsError, JsRuntime, JsValue};
 use std::cell::RefCell;
@@ -1787,6 +1787,7 @@ fn write_record(host: &DomHost, args: &[JsValue]) -> Option<MutationRecord> {
         attr,
         old,
         child: None,
+        gap: None,
     };
     match (string_arg(args, 1)?, &node.node_type) {
         ("setAttr" | "removeAttr", NodeType::Element { .. }) => {
@@ -1824,26 +1825,35 @@ fn mutate_records(host: &DomHost, args: &[JsValue]) -> Vec<MutationRecord> {
     let (Some(parent), Some(node)) = (host.node_at(args, 2), host.node_at(args, 3)) else {
         return Vec::new();
     };
-    let record = |parent: usize, child: usize| MutationRecord {
+    let record = |parent: usize, child: usize, gap: Option<Gap>| MutationRecord {
         node: parent,
         kind: MutationKind::ChildList,
         attr: None,
         old: None,
         child: Some(child),
+        gap,
+    };
+    // Where `node` sits now, as the place it leaves: the element before it.
+    let gap = || {
+        let mut at = node.previous_sibling();
+        while let Some(prev) = at.clone().filter(|p| !p.is_element()) {
+            at = prev.previous_sibling();
+        }
+        Some(Gap { after: at.map(|p| p.id.raw()) })
     };
     match string_arg(args, 1) {
         Some("insert") if matches!(node.node_type, NodeType::DocumentFragment) => node
             .children()
             .iter()
-            .map(|c| record(parent.id.raw(), c.id.raw()))
+            .map(|c| record(parent.id.raw(), c.id.raw(), None))
             .collect(),
         Some("insert") => node
             .parent()
-            .map(|old| record(old.id.raw(), node.id.raw()))
+            .map(|old| record(old.id.raw(), node.id.raw(), gap()))
             .into_iter()
-            .chain([record(parent.id.raw(), node.id.raw())])
+            .chain([record(parent.id.raw(), node.id.raw(), None)])
             .collect(),
-        Some("remove") => vec![record(parent.id.raw(), node.id.raw())],
+        Some("remove") => vec![record(parent.id.raw(), node.id.raw(), gap())],
         _ => Vec::new(),
     }
 }
@@ -2207,6 +2217,7 @@ fn control_record(node: usize, attr: Option<&str>) -> MutationRecord {
         attr: attr.map(str::to_string),
         old: None,
         child: None,
+        gap: None,
     }
 }
 
@@ -3218,6 +3229,7 @@ pub(crate) fn install(
                     attr: None,
                     old: None,
                     child: None,
+                    gap: None,
                 });
             }
             JsValue::Undefined
@@ -4162,8 +4174,23 @@ const WRAPPERS_JS: &str = r#"
     };
 
     function illegal() { throw new TypeError('Illegal constructor'); }
+    // The node interfaces script may construct (DOM §4.5, §4.7, §4.10,
+    // §4.14): their factories, filled in below with the document methods.
+    // Every other interface here throws. A subclass's instance gets its
+    // own prototype.
+    var MAKE = objCreate(null);
     function iface(name, parent) {
-        var ctor = function () { illegal(); };
+        var ctor = function () {
+            var make = MAKE[name];
+            if (!make) illegal();
+            if (!new.target) {
+                throw new TypeError("Failed to construct '" + name + "': Please use the 'new' operator, " +
+                    "this DOM object constructor cannot be called as a function.");
+            }
+            var made = make.apply(null, arguments);
+            if (new.target !== ctor) Object.setPrototypeOf(made, new.target.prototype);
+            return made;
+        };
         Object.defineProperty(ctor, 'name', { value: name });
         if (parent) Object.setPrototypeOf(ctor.prototype, parent.prototype);
         Object.defineProperty(ctor.prototype, Symbol.toStringTag, { value: name });
@@ -6726,6 +6753,18 @@ const WRAPPERS_JS: &str = r#"
             throw new DOMException("Failed to execute 'createDocumentFragment' on 'Document'.", r);
         }
         return wrapNew(r, 11, DocumentFragment.prototype);
+    };
+    // `new DocumentFragment()`, `new Text(data)` and `new Comment(data)` make
+    // nodes of the current document, as its factories do; cargurus.com's
+    // header (Radix UI Select) builds its portal in a `new DocumentFragment()`.
+    MAKE.DocumentFragment = function () { return Document.prototype.createDocumentFragment.call(g.document); };
+    MAKE.Text = function (data) { return Document.prototype.createTextNode.call(g.document, data === undefined ? '' : data); };
+    MAKE.Comment = function (data) { return Document.prototype.createComment.call(g.document, data === undefined ? '' : data); };
+    // `new Document()`: a new document with no children.
+    MAKE.Document = function () {
+        var d = new g.DOMParser().parseFromString('<html></html>', 'text/html');
+        while (d.firstChild) d.removeChild(d.firstChild);
+        return d;
     };
     // DOM Range (DOM §5) and createContextualFragment (DOM Parsing). A new
     // range is collapsed at the start of its document. createContextualFragment
@@ -9488,6 +9527,12 @@ mod tests {
             ]
         );
         assert_eq!(log.records[5].child, Some(outside));
+        // POSITIONAL-REMOVALS: what leaves a parent records its place; what joins one does not. `outside`
+        // was appended after `main`'s own element, which is the one before its gap.
+        assert!(log.records[5].gap.is_some(), "the old side of a move");
+        assert_eq!(log.records[6].gap, None, "the new side of a move");
+        assert!(log.records[7].gap.is_some_and(|g| g.after.is_some()), "a remove");
+        assert!(log.records[9..13].iter().all(|r| r.gap.is_none()), "inserts");
         assert!(b.take_mutation_log().is_empty(), "taking resets it");
         assert_eq!(b.take_dirty(), DomDirty::Style, "the bucket is unchanged by the log");
     }
