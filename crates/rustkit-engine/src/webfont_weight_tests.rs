@@ -17,6 +17,12 @@
 //!   arrived decided the weight (shopify's Noto Sans JP, a different face
 //!   per replay). Here the 500 file misses the subresource budget, as a
 //!   still-loading face at the capture.
+//! - the 500 file arriving at 6 s, sampled at 8 s (Chrome, per
+//!   `font-display`): `swap` and `auto` swap it in when it arrives (400 and
+//!   450 go from Times to the 500 face); `fallback` swaps it in at 2.5 s but
+//!   not at 6 s (its swap period is 3 s); `optional` never does. RustKit
+//!   dropped a face at the subresource budget for good, so a slow file left
+//!   the fallback family drawn after it arrived.
 
 use super::*;
 use std::io::{Read, Write};
@@ -32,9 +38,9 @@ const SPANS: &[(&str, f32, f32)] = &[
 
 const PAGE: &str = r#"<!doctype html><meta charset=utf-8>
 <style>
-@font-face{font-family:T;src:url(/t300.ttf);font-weight:300;font-display:swap}
-@font-face{font-family:T;src:url(/t500.ttf);font-weight:500;font-display:swap}
-@font-face{font-family:T;src:url(/t700.ttf);font-weight:700;font-display:swap}
+@font-face{font-family:T;src:url(/t300.ttf);font-weight:300;font-display:DISPLAY}
+@font-face{font-family:T;src:url(/t500.ttf);font-weight:500;font-display:DISPLAY}
+@font-face{font-family:T;src:url(/t700.ttf);font-weight:700;font-display:DISPLAY}
 body{margin:0;font-family:T,serif;font-size:24px}
 span{white-space:pre}
 </style>
@@ -45,13 +51,17 @@ span{white-space:pre}
 <div><span id=w700 style="font-weight:700">Hamburgefonstiv</span></div>
 "#;
 
-/// Serve the page and the three font files; `late_500_ms` delays the 500
-/// face's answer.
-fn serve(late_500_ms: u64) -> u16 {
+/// Serve the page (every face with `font-display: display`) and the three
+/// font files; `late_500_ms` delays the 500 face's answer. Also returns when
+/// the page was requested: the test's loads queue behind each other, so the
+/// clock the delays run on starts there.
+fn serve(late_500_ms: u64, display: &str) -> (u16, std::sync::Arc<std::sync::Mutex<Option<std::time::Instant>>>) {
+    let page_requested = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let requested = page_requested.clone();
     let fonts = "/System/Library/Fonts/Supplemental";
     let read = |name: &str| std::fs::read(format!("{fonts}/{name}")).expect("installed font");
     let routes: std::sync::Arc<Vec<(&'static str, &'static str, Vec<u8>, u64)>> = std::sync::Arc::new(vec![
-        ("/", "text/html", PAGE.as_bytes().to_vec(), 0),
+        ("/", "text/html", PAGE.replace("DISPLAY", display).into_bytes(), 0),
         ("/t300.ttf", "font/ttf", read("Courier New.ttf"), 0),
         ("/t500.ttf", "font/ttf", read("Georgia.ttf"), late_500_ms),
         ("/t700.ttf", "font/ttf", read("Arial Bold.ttf"), 0),
@@ -62,6 +72,7 @@ fn serve(late_500_ms: u64) -> u16 {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { continue };
             let routes = routes.clone();
+            let requested = requested.clone();
             std::thread::spawn(move || {
                 let mut request = Vec::new();
                 let mut buf = [0u8; 1024];
@@ -73,6 +84,9 @@ fn serve(late_500_ms: u64) -> u16 {
                 }
                 let request = String::from_utf8_lossy(&request).to_string();
                 let path = request.split_whitespace().nth(1).unwrap_or("/");
+                if path == "/" {
+                    requested.lock().unwrap().get_or_insert_with(std::time::Instant::now);
+                }
                 let Some((_, ctype, body, delay)) = routes.iter().find(|r| r.0 == path) else {
                     let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
                     return;
@@ -87,19 +101,35 @@ fn serve(late_500_ms: u64) -> u16 {
             });
         }
     });
-    port
+    (port, page_requested)
 }
 
 /// Load the page with the 500 file `late_500_ms` late under a 1.5 s
 /// subresource budget; each span's width.
 fn widths(late_500_ms: u64) -> Vec<f32> {
-    let port = serve(late_500_ms);
+    widths_at(late_500_ms, "swap", 0)
+}
+
+/// [`widths`] for faces with `font-display: display`, read once the page
+/// has turned its live loop (real time) until `sample_ms` after the page
+/// was requested (0: right after the load).
+fn widths_at(late_500_ms: u64, display: &str, sample_ms: u64) -> Vec<f32> {
+    let (port, page_requested) = serve(late_500_ms, display);
     let config = EngineConfig { subresource_budget_ms: 1_500, ..EngineConfig::default() };
     let mut engine = Engine::new(config).expect("engine");
     let view = engine.create_headless_view(Bounds::new(0, 0, 800, 400)).expect("view");
     let url = Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap();
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     rt.block_on(engine.load_url(view, url)).expect("load_url");
+    let started = page_requested.lock().unwrap().expect("the page was requested");
+    let sample = std::time::Duration::from_millis(sample_ms);
+    let mut turned = std::time::Instant::now();
+    while started.elapsed() < sample {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let elapsed = turned.elapsed().as_millis() as u64;
+        turned = std::time::Instant::now();
+        rt.block_on(engine.pump_live_real(view, elapsed));
+    }
     engine.render_view(view).expect("render");
     SPANS
         .iter()
@@ -131,4 +161,25 @@ fn a_web_font_weight_is_matched_over_the_declared_faces() {
 #[test]
 fn a_web_font_face_still_loading_draws_the_fallback_not_another_weight() {
     check("500 file late", &widths(4_000), |s| s.2);
+}
+
+#[test]
+fn a_swap_face_that_arrives_after_the_budget_is_swapped_in() {
+    check("swap, 500 file at 6 s, sampled at 8 s", &widths_at(6_000, "swap", 8_000), |s| s.1);
+}
+
+#[test]
+fn an_auto_face_that_arrives_after_the_budget_is_swapped_in() {
+    check("auto, 500 file at 6 s, sampled at 8 s", &widths_at(6_000, "auto", 8_000), |s| s.1);
+}
+
+#[test]
+fn a_fallback_face_is_swapped_in_only_inside_its_3_s_swap_period() {
+    check("fallback, 500 file at 2.5 s, sampled at 4 s", &widths_at(2_500, "fallback", 4_000), |s| s.1);
+    check("fallback, 500 file at 6 s, sampled at 8 s", &widths_at(6_000, "fallback", 8_000), |s| s.2);
+}
+
+#[test]
+fn an_optional_face_that_misses_the_budget_is_never_swapped_in() {
+    check("optional, 500 file at 6 s, sampled at 8 s", &widths_at(6_000, "optional", 8_000), |s| s.2);
 }
