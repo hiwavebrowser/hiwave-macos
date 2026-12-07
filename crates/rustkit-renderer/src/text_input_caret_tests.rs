@@ -294,12 +294,10 @@ fn the_shared_control_measure_is_the_painted_advance() {
         }
         // Only where the glyph key holds the size exactly (tenths): 13.333px
         // rasterizes at 13.3, 0.25% narrow of layout's measure, until
-        // GLYPHKEY-SIZE-TRUNCATION (#1752) lands and this gate can go. Not
-        // for Geeza Pro's Latin: the control draws it 44px wider than page
-        // text and Chrome (540.2 vs 496.2 at 17px; Chrome 148 496.188), a gap
-        // older than INPUT-PAIR-KERNING with its own row
-        // (TEXTINPUT-GEEZA-LATIN); drop this exemption when that lands.
-        if (size * 10.0f32).fract() == 0.0 && !family.contains("Geeza") {
+        // GLYPHKEY-SIZE-TRUNCATION (#1752) lands and this gate can go.
+        // Geeza Pro (no Latin letters or digits: Helvetica draws them, Geeza
+        // the spaces) is checked too: 496.174 in both, Chrome 148 496.188.
+        if (size * 10.0f32).fract() == 0.0 {
             let mut style = rustkit_css::ComputedStyle::new();
             style.font_family = family.to_string();
             style.font_weight = rustkit_css::FontWeight(weight);
