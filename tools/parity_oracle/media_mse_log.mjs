@@ -387,6 +387,29 @@ const CASES = {
     await sleep(100);
     return { log: r.log, state: r.state(), error: r.v.error && r.v.error.code, append_after_error: after };
   },
+  // abort() during an append, then the same segment again; abort() when idle.
+  abort: async (AV) => {
+    const r = new Rig();
+    await r.open();
+    r.add(AV);
+    await r.append(0, '/av/init.mp4');
+    const seg = await r.bytes('/av/seg1.m4s');
+    r.mark('appendBuffer(seg1); abort()');
+    r.sbs[0].appendBuffer(seg);
+    r.sbs[0].abort();
+    r.push(`sync:updating=${+r.sbs[0].updating}`);
+    await sleep(200);
+    const after_abort = r.state();
+    const after = await r.append(0, '/av/seg1.m4s');
+    r.mark('abort() idle');
+    let idle = null;
+    try { r.sbs[0].abort(); idle = 'ok'; } catch (e) { idle = e.name; }
+    r.sbs[0].appendWindowStart = 0.5;
+    r.sbs[0].abort();
+    const windowAfterAbort = r.sbs[0].appendWindowStart;
+    await sleep(100);
+    return { log: r.log, after_abort, after, idle, window_after_abort: windowAfterAbort };
+  },
   // Exceptions of addSourceBuffer and duration while open.
   exceptions: async () => {
     const r = new Rig();
@@ -417,7 +440,7 @@ const CASES = {
   },
 };
 
-const ARGS = { type: [TYPES], append: [AV], split: [V, A], gap: [AV], offset: [AV], remove: [AV], end: [AV], seek: [AV], switch: [V], error: [AV], close: [AV] };
+const ARGS = { abort: [AV], type: [TYPES], append: [AV], split: [V, A], gap: [AV], offset: [AV], remove: [AV], end: [AV], seek: [AV], switch: [V], error: [AV], close: [AV] };
 const out = {};
 for (const [name, fn] of Object.entries(CASES).filter(([n]) => !ONLY || n === ONLY)) {
   const page = await servedPage();
