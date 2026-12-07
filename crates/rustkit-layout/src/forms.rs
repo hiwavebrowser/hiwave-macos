@@ -224,6 +224,13 @@ pub fn calculate_selection_rects(
     selection_rects_by(&chars, start, end, origin_x, top, line_height, &width)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many advances `value_index_at` has read on this thread: the
+    /// TEXTINPUT-HITTEST-LINEAR work counter.
+    static ADVANCE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The caret index in `value` nearest to `dx` px from where line `line`
 /// (lines split at `\n`) starts, with `starts` and `advances` the drawn
 /// text's map and advances (`TextInputSpacing::display`, then the advance
@@ -245,7 +252,12 @@ pub fn value_index_at(value: &str, starts: &[usize], advances: &[f32], line: usi
     }
     let line_end = chars[line_start..].iter().position(|&c| c == '\n').map_or(chars.len(), |p| line_start + p);
     let drawn = |i: usize| starts.get(i).copied().unwrap_or(advances.len()).min(advances.len());
-    let x_of = |i: usize| advances[drawn(line_start)..drawn(i).max(drawn(line_start))].iter().sum::<f32>();
+    let x_of = |i: usize| {
+        let span = drawn(line_start)..drawn(i).max(drawn(line_start));
+        #[cfg(test)]
+        ADVANCE_READS.with(|n| n.set(n.get() + span.len()));
+        advances[span].iter().sum::<f32>()
+    };
     let mut best = (line_start, f32::INFINITY);
     let mut at = 0usize;
     for g in std::iter::once("").chain(value.graphemes(true)) {
@@ -638,9 +650,30 @@ fn lighten_color(color: &Color, factor: f32) -> Color {
 mod tests {
     use super::*;
 
-    /// TEXTINPUT-SPACING: the drawn text and where each value boundary
-    /// lands in it; a transform that changes the count moves every later
-    /// index.
+    /// TEXTINPUT-HITTEST-LINEAR: one hit test reads each advance of the
+    /// line a bounded number of times, whatever the line's length. It
+    /// re-summed the line from its start for every candidate boundary: on a
+    /// 20,000-character value one hit took ~0.97 s in a debug build, and a
+    /// drag runs one per mouse move. The answers stay the nearest boundary.
+    #[test]
+    fn a_hit_test_reads_each_advance_a_bounded_number_of_times() {
+        let n = 2000;
+        let value: String = "ab".repeat(n / 2);
+        let (_, starts) = TextInputSpacing::default().display(&value);
+        let advances = vec![7.0; n];
+        for (dx, want) in [(-5.0, 0), (3.4, 0), (3.6, 1), (7000.0, 1000), (7000.0 + 3.6, 1001), (1.0e9, n)] {
+            ADVANCE_READS.with(|r| r.set(0));
+            assert_eq!(value_index_at(&value, &starts, &advances, 0, dx), want, "dx {dx}");
+            let reads = ADVANCE_READS.with(|r| r.get());
+            assert!(reads <= 3 * n, "dx {dx}: {reads} advance reads for a {n}-character line");
+        }
+        // A second line is measured from its own start.
+        let two = format!("{value}\nxy");
+        let (_, starts) = TextInputSpacing::default().display(&two);
+        let advances = vec![7.0; n + 3];
+        assert_eq!(value_index_at(&two, &starts, &advances, 1, 7.4), n + 2);
+    }
+
     /// Prometheus's nits on #1739, against Chrome 148.0.7778.216 span
     /// widths: capitalize uppercases a word's first letter after leading
     /// punctuation and after a hyphen or a period ("(Hello", "Hello-World",
@@ -674,6 +707,9 @@ mod tests {
         assert_eq!(spaced("a\u{2764}\u{FE0F}b"), 30.0);
     }
 
+    /// TEXTINPUT-SPACING: the drawn text and where each value boundary
+    /// lands in it; a transform that changes the count moves every later
+    /// index.
     #[test]
     fn a_transform_maps_value_indices_to_drawn_ones() {
         use rustkit_css::TextTransform as T;
