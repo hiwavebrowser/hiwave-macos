@@ -292,25 +292,23 @@ fn the_shared_control_measure_is_the_painted_advance() {
         for (i, (p, s)) in pen.iter().zip(&shared).enumerate() {
             assert!((p - s).abs() <= size * 0.2, "{family} {size}px char {i}: pen {p}, shared {s}");
         }
-        // Only where the glyph key holds the size exactly (tenths): 13.333px
-        // rasterizes at 13.3, 0.25% narrow of layout's measure, until
-        // GLYPHKEY-SIZE-TRUNCATION (#1752) lands and this gate can go.
-        // Geeza Pro (no Latin letters or digits: Helvetica draws them, Geeza
-        // the spaces) is checked too: 496.174 in both, Chrome 148 496.188.
-        if (size * 10.0f32).fract() == 0.0 {
-            let mut style = rustkit_css::ComputedStyle::new();
-            style.font_family = family.to_string();
-            style.font_weight = rustkit_css::FontWeight(weight);
-            let page = rustkit_layout::shape_line_advances(text, &style, size).expect("page text advances");
-            assert_eq!(page.len(), shared.len(), "{family} {weight} {size}px");
-            let off: Vec<String> = text
-                .chars()
-                .zip(page.iter().zip(&shared))
-                .filter(|(_, (p, s))| (*p - *s).abs() > 0.05)
-                .map(|(c, (p, s))| format!("{c:?} page {p:.3} control {s:.3}"))
-                .collect();
-            assert!(off.is_empty(), "{family} {weight} {size}px: control advances off page text's:\n{}", off.join("\n"));
-        }
+        // Every size, 13.333px included: the glyph keys hold the exact size
+        // (GLYPHKEY-SIZE-TRUNCATION, #1752), so the control's advances are
+        // page text's there too. Geeza Pro (no Latin letters or digits:
+        // Helvetica draws them, Geeza the spaces) is checked too: 496.174 in
+        // both, Chrome 148 496.188.
+        let mut style = rustkit_css::ComputedStyle::new();
+        style.font_family = family.to_string();
+        style.font_weight = rustkit_css::FontWeight(weight);
+        let page = rustkit_layout::shape_line_advances(text, &style, size).expect("page text advances");
+        assert_eq!(page.len(), shared.len(), "{family} {weight} {size}px");
+        let off: Vec<String> = text
+            .chars()
+            .zip(page.iter().zip(&shared))
+            .filter(|(_, (p, s))| (*p - *s).abs() > 0.05)
+            .map(|(c, (p, s))| format!("{c:?} page {p:.3} control {s:.3}"))
+            .collect();
+        assert!(off.is_empty(), "{family} {weight} {size}px: control advances off page text's:\n{}", off.join("\n"));
     }
 }
 
@@ -349,6 +347,70 @@ fn the_placeholder_is_drawn_with_the_fields_spacing_and_transform() {
         }
     }
     assert!(wrong.is_empty(), "placeholder off Chrome:\n{}", wrong.join("\n"));
+}
+
+/// GLYPHKEY-SIZE-TRUNCATION (#1752) on the text-control paths CARET-ONE-RUN
+/// added: at rest a control's glyphs are keyed at the exact font size, in
+/// paint (`run_glyph`) and in the shared measure (`text_control_advances`).
+/// Keyed in tenths, the default control size 13.333px rasterizes at 13.3,
+/// 0.25% narrow: 381.39 for this line where Chrome for Testing 148 spans
+/// 382.3438 (the span width `glyph::tests` pins the atlas to).
+#[test]
+fn a_text_controls_glyphs_are_keyed_at_the_exact_size_at_rest() {
+    let Some(gpu) = gpu() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    let mut r = Renderer::new(gpu.device.clone(), gpu.queue.clone(), FORMAT).expect("renderer");
+    r.set_viewport_size(VIEW_W, VIEW_H);
+    const LINE: &str = "quick brown fox jumps over the lazy dog 0123456789 WiWi abcd";
+    let black = Color::new(0, 0, 0, 1.0);
+    let mut wrong = Vec::new();
+    for family in ["Arial", "Helvetica"] {
+        let painted: f32 = r.text_pen_advances(LINE, 0.0, black, 13.333, family, 400, 0).iter().sum();
+        let shared: f32 = text_control_advances(LINE, 0.0, black, 13.333, family, 400).iter().sum();
+        for (path, width) in [("paint", painted), ("shared measure", shared)] {
+            if (width - 382.3438).abs() > 0.1 {
+                wrong.push(format!("{family} 13.333px {path}: {width:.4}, Chrome 382.3438"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "text-control glyphs keyed off the exact size:\n{}", wrong.join("\n"));
+}
+
+/// #1752 R1 nit 3: a control whose font-size changes frame to frame. Paint
+/// follows the size history: the size that arrives while sizes change
+/// draws in tenths (13.333px at 13.3), keeps that key on the next frame,
+/// and is exact the frame after. The shared measure, which has no history,
+/// is exact on every frame (the known gap while a size animates: paint's
+/// tenths rasters sit at exact positions).
+#[test]
+fn a_control_whose_size_changes_paints_by_the_history_and_measures_exact() {
+    let Some(gpu) = gpu() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    const LINE: &str = "quick brown fox jumps over the lazy dog 0123456789 WiWi abcd";
+    let black = Color::new(0, 0, 0, 1.0);
+    let sum = |v: Vec<f32>| v.iter().sum::<f32>();
+    let mut rest = Renderer::new(gpu.device.clone(), gpu.queue.clone(), FORMAT).expect("renderer");
+    let exact = sum(rest.text_pen_advances(LINE, 0.0, black, 13.333, "Arial", 400, 0));
+    let tenths = sum(rest.text_pen_advances(LINE, 0.0, black, 13.3, "Arial", 400, 0));
+    assert!((exact - tenths).abs() > 0.5, "13.333 and 13.3 draw apart: {exact} vs {tenths}");
+
+    let mut r = Renderer::new(gpu.device.clone(), gpu.queue.clone(), FORMAT).expect("renderer");
+    let mut painted = Vec::new();
+    for size in [13.0f32, 13.2, 13.333, 13.333, 13.333] {
+        r.size_history.begin_frame();
+        painted.push(sum(r.text_pen_advances(LINE, 0.0, black, size, "Arial", 400, 0)));
+        let measured = sum(text_control_advances(LINE, 0.0, black, size, "Arial", 400));
+        let at_rest = sum(rest.text_pen_advances(LINE, 0.0, black, size, "Arial", 400, 0));
+        assert!((measured - at_rest).abs() < 0.001, "{size}px measures {measured}, exact {at_rest}");
+    }
+    let close = |a: f32, b: f32| (a - b).abs() < 0.001;
+    assert!(close(painted[2], tenths), "arriving while sizes change: {} want tenths {tenths}", painted[2]);
+    assert!(close(painted[3], tenths), "the next frame keeps its key: {} want {tenths}", painted[3]);
+    assert!(close(painted[4], exact), "settled: {} want exact {exact}", painted[4]);
 }
 
 /// INPUT-PAIR-KERNING: a text control's run is pair-kerned, as page text and
