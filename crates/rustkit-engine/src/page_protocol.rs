@@ -1439,9 +1439,12 @@ impl EndpointSide {
         // instant, where it was aimed, and whether it was exact.
         let tracing = crate::links_trace_on();
         let mut traced_due: Option<(std::time::Instant, std::time::Instant, bool)> = None;
+        // IDLE-TURNS, diagnostics only: why the loop is about to run the next live turn.
+        let mut wake_reason: &'static str = "start";
         loop {
             let mut cmds = self.drain_coalesced();
             if cmds.is_empty() {
+                crate::wgate::note_wake(wake_reason);
                 let woke = std::time::Instant::now();
                 let elapsed = clock.turn(woke);
                 // The real time the clock kept from this turn: the turn's timers count from real
@@ -1467,9 +1470,19 @@ impl EndpointSide {
                     let wait = exact.unwrap_or_else(|| content_turn_wait(turn.next_timer_ms));
                     let now = std::time::Instant::now();
                     let due = clock.deadline(now, wait);
+                    // What ends this wait when no command or wake comes first: the page's next
+                    // timer or frame, or the loop's 50 ms cap with no timer (`idle_cap`) or with
+                    // a later one (`cap`).
+                    // An exact wait is capped at 50 ms too.
+                    wake_reason = match turn.next_timer_ms {
+                        None => "idle_cap",
+                        Some(ms) if ms > 50 => "cap",
+                        Some(_) => "timer",
+                    };
                     if due <= now {
                         // Due already: the runtime's timers and sockets get
                         // their turn first, as a sleep would give them.
+                        wake_reason = "due";
                         tokio::task::yield_now().await;
                         continue;
                     }
@@ -1482,6 +1495,10 @@ impl EndpointSide {
                     // A command ends the wait (CH3.A9): the chrome's Cmd+T
                     // used to sit here until the chrome's next timer.
                     let slept = runtime_wait(now, leave, self.cmd_wake.as_deref()).await;
+                    if !slept {
+                        // A command or a live wake (a fetch, an image, a frame) ended the wait.
+                        wake_reason = "notified";
+                    }
                     if slept && precise {
                         let woke = std::time::Instant::now();
                         if leave > now {
@@ -1509,6 +1526,7 @@ impl EndpointSide {
             // serves the commands behind it at its safe points, and only in
             // order (LAT15).
             self.deferred.extend(cmds);
+            wake_reason = "after_cmd";
             while let Some(cmd) = self.deferred.pop_front() {
                 let close = matches!(cmd, PageCmd::Close);
                 self.apply_async(engine, cmd).await;
@@ -1537,6 +1555,8 @@ impl EndpointSide {
                 self.after_page_change(engine);
             }
             PageCmd::PumpLive { elapsed_ms, reply } => {
+                // A turn a caller asked for, not one the loop chose (IDLE-TURNS).
+                crate::wgate::note_wake("pump_cmd");
                 let turn = engine.pump_live_real(self.view, elapsed_ms).await;
                 let _ = reply.send(turn);
                 self.after_page_change(engine);

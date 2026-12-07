@@ -6435,6 +6435,7 @@ impl LayoutBox {
         let cb = self.abspos_containing_block();
         for child in &mut self.children {
             child.reanchor_absolute(&cb);
+            child.reanchor_absolute_in_inline(&cb);
         }
         // A flex container's out-of-flow children take their static
         // position as the sole flex item (Flexbox 1 §4.1). Step 13 placed
@@ -6456,6 +6457,24 @@ impl LayoutBox {
                 (content.height, content.width)
             };
             crate::flex::place_static_position_children(self, &cb, content, main, cross);
+        }
+    }
+
+    /// An abspos box inside a non-positioned inline (`<a><img style="position:
+    /// absolute; width: 100%">`) has the inline's block ancestor's containing
+    /// block, not the inline: re-anchor it against `cb` too. The inline's own
+    /// layout sized it against the inline's line (ebay Live's thumbnails were
+    /// 0 wide; Chrome 148 245x375). A positioned inline is the containing
+    /// block itself and is left alone.
+    fn reanchor_absolute_in_inline(&mut self, cb: &Dimensions) {
+        if !matches!(self.box_type, BoxType::Inline)
+            || self.style.position != rustkit_css::Position::Static
+        {
+            return;
+        }
+        for child in &mut self.children {
+            child.reanchor_absolute(cb);
+            child.reanchor_absolute_in_inline(cb);
         }
     }
 
@@ -15650,6 +15669,26 @@ impl DisplayList {
                 });
             }
         }
+    }
+}
+
+/// Per-character pair kerning for `text` in `font_family` (a CSS family list), as page text
+/// is kerned (`TextShaper::pair_kerning`); zeros where it is not measured (not macOS). Text
+/// controls add it to their per-character advances (INPUT-PAIR-KERNING).
+pub fn text_pair_kerning(text: &str, font_family: &str, font_size: f32, font_weight: u16) -> Vec<f32> {
+    #[cfg(target_os = "macos")]
+    {
+        TextShaper::new().pair_kerning(
+            text,
+            &FontFamilyChain::from_css_value(font_family),
+            rustkit_css::FontWeight(font_weight),
+            font_size,
+        )
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (font_family, font_size, font_weight);
+        vec![0.0; text.chars().count()]
     }
 }
 
