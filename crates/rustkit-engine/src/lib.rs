@@ -1839,6 +1839,10 @@ struct DocState {
     /// pointer restyle asked for it, so it may keep the laid-out tree
     /// (`Engine::repaint_restyled`).
     restyle_only: bool,
+    /// IDLE-RELAYOUT F1: paint-only animation frames out of view moved the
+    /// laid-out boxes but built no display list, so `display_list` paints an
+    /// older frame of them. The next render builds the list first.
+    animation_list_behind: bool,
     /// What the last full layout was built with: the chains and the view's
     /// size (`Engine::repaint_restyled`).
     laid_with: Option<LaidWith>,
@@ -4669,6 +4673,7 @@ impl Engine {
                 last_dirty: None,
                 pointer_restyle: false,
                 restyle_only: false,
+                animation_list_behind: false,
                 laid_with: None,
                 doc_selection: None,
                 scroll_offset: (0.0, 0.0),
@@ -4802,6 +4807,7 @@ impl Engine {
                 last_dirty: None,
                 pointer_restyle: false,
                 restyle_only: false,
+                animation_list_behind: false,
                 laid_with: None,
                 doc_selection: None,
                 scroll_offset: (0.0, 0.0),
@@ -4952,6 +4958,7 @@ impl Engine {
                 last_dirty: None,
                 pointer_restyle: false,
                 restyle_only: false,
+                animation_list_behind: false,
                 laid_with: None,
                 doc_selection: None,
                 scroll_offset: (0.0, 0.0),
@@ -8078,6 +8085,7 @@ impl Engine {
         let display_list = self.display_list_for(id, &laid);
         let view = self.views.get_mut(&id).ok_or(EngineError::ViewNotFound(id))?;
         view.display_list = Some(Arc::new(display_list));
+        view.animation_list_behind = false;
         // The images this list paints are the ones laid out, as for an animation frame.
         let planned = view.images_planned_for == view.frame_generation;
         view.frame_generation += 1;
@@ -13173,6 +13181,7 @@ impl Engine {
             publish_geometry(bindings, layout, root_element_id(view), view.lay.clone());
         }
         view.display_list = Some(Arc::new(display_list));
+        view.animation_list_behind = false;
         view.frame_generation += 1;
         view.max_scroll_offset = (0.0, max_scroll_y); // Update max scroll
         // Re-clamp: a relayout can shrink the document (or a navigation can
@@ -13563,6 +13572,7 @@ impl Engine {
             publish_geometry(bindings, layout, root_element_id(view), view.lay.clone());
         }
         view.display_list = Some(Arc::new(display_list));
+        view.animation_list_behind = false;
         view.frame_generation += 1;
         view.lay.script_walked.set(Some(walked));
         if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
@@ -13834,6 +13844,7 @@ impl Engine {
             publish_geometry(bindings, layout, root_element_id(view), view.lay.clone());
         }
         view.display_list = Some(Arc::new(display_list));
+        view.animation_list_behind = false;
         view.frame_generation += 1;
         if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
             bindings.set_forced_layout(self.forced_layout_for(id));
@@ -14482,6 +14493,7 @@ impl Engine {
             return miss("resized");
         }
         let started = std::time::Instant::now();
+        let mut out_of_view = false;
         let changes = match self.lctx.animation_frame(self.build_view(id)) {
             Ok(changes) => changes,
             Err(why) => return miss(&why),
@@ -14497,19 +14509,31 @@ impl Engine {
             let Some(mut laid) = view.layout.take() else {
                 return Ok(false);
             };
+            // IDLE-RELAYOUT F1: where the changed boxes painted last frame
+            // and where they paint now; out of view both times, nothing
+            // on screen changes.
+            let viewport = (view.scroll_offset.0, view.scroll_offset.1, size.0 as f32, size.1 as f32);
+            let was_out = frame_out_of_view(&laid, &by_node, viewport);
             apply_animation_frame(Rc::make_mut(&mut laid), &by_node);
             // A frame can move a box (a transform) with no layout.
             laid.forget_hit_overflow();
             apply_pseudo_frame(&view.lay, &changes);
-            let display_list = self.display_list_for(id, &laid);
-            let view = self.views.get_mut(&id).ok_or(EngineError::ViewNotFound(id))?;
-            view.layout = Some(laid);
-            view.display_list = Some(Arc::new(display_list));
-            // The images a frame paints are the ones laid out.
-            let planned = view.images_planned_for == view.frame_generation;
-            view.frame_generation += 1;
-            if planned {
-                view.images_planned_for = view.frame_generation;
+            out_of_view = was_out && frame_out_of_view(&laid, &by_node, viewport);
+            if out_of_view {
+                view.layout = Some(laid);
+                view.animation_list_behind = true;
+            } else {
+                let display_list = self.display_list_for(id, &laid);
+                let view = self.views.get_mut(&id).ok_or(EngineError::ViewNotFound(id))?;
+                view.layout = Some(laid);
+                view.display_list = Some(Arc::new(display_list));
+                view.animation_list_behind = false;
+                // The images a frame paints are the ones laid out.
+                let planned = view.images_planned_for == view.frame_generation;
+                view.frame_generation += 1;
+                if planned {
+                    view.images_planned_for = view.frame_generation;
+                }
             }
         }
         let view = self.views.get_mut(&id).ok_or(EngineError::ViewNotFound(id))?;
@@ -14532,7 +14556,7 @@ impl Engine {
         // The frame's own cost: restyle, patch, display list. The commit
         // below is the presenter's (on the window thread in the app).
         let took_ms = started.elapsed().as_secs_f64() * 1000.0;
-        if !changes.is_empty() {
+        if !changes.is_empty() && !out_of_view {
             self.render(id)?;
         }
         if let Some(view) = self.views.get_mut(&id) {
@@ -28016,7 +28040,33 @@ impl Engine {
     /// This renders the current display list to an offscreen texture and saves it.
     /// This is useful for deterministic testing and visual debugging.
     /// The output is a PPM file (simple portable format).
+    /// IDLE-RELAYOUT F1: animation frames out of view moved the laid-out
+    /// boxes and built no display list (`animation_list_behind`). Whatever
+    /// reads the list (a render, a capture, an export) builds it first;
+    /// `export_display_list_json` reads it through `&self`, so its callers
+    /// call this first.
+    pub fn catch_up_animation_list(&mut self, id: EngineViewId) {
+        if !self.views.get(&id).is_some_and(|view| view.animation_list_behind) {
+            return;
+        }
+        let Some(laid) = self.views.get(&id).and_then(|view| view.layout.clone()) else {
+            return;
+        };
+        let display_list = self.display_list_for(id, &laid);
+        if let Some(view) = self.views.get_mut(&id) {
+            view.display_list = Some(Arc::new(display_list));
+            view.animation_list_behind = false;
+            // The images a frame paints are the ones laid out.
+            let planned = view.images_planned_for == view.frame_generation;
+            view.frame_generation += 1;
+            if planned {
+                view.images_planned_for = view.frame_generation;
+            }
+        }
+    }
+
     pub fn capture_frame(&mut self, id: EngineViewId, path: &str) -> Result<(), EngineError> {
+        self.catch_up_animation_list(id);
         let view = self.views.get(&id).ok_or(EngineError::ViewNotFound(id))?;
         let viewhost_id = view.viewhost_id;
         let display_list = view.display_list.clone();
@@ -28680,6 +28730,7 @@ impl Engine {
         id: EngineViewId,
         output_path: &std::path::Path,
     ) -> Result<ScreenshotMetadata, EngineError> {
+        self.catch_up_animation_list(id);
         let view = self.views.get(&id).ok_or(EngineError::ViewNotFound(id))?;
         let display_list = view.display_list.as_deref();
         let viewhost_id = view.viewhost_id;
@@ -28721,6 +28772,10 @@ impl Engine {
         // Glyph rasterization resolves family names too; another view may
         // have laid out since this one did.
         self.install_web_fonts(id);
+
+        // IDLE-RELAYOUT F1: what is drawn now (a scroll, a resize) shows the
+        // boxes animation frames out of view moved.
+        self.catch_up_animation_list(id);
 
         // The page side's part of a frame: a commit, when its frame moved
         // since the presenter's newest one (a new display list or scroll
@@ -29217,6 +29272,7 @@ impl Engine {
         let display_list = self.display_list_for(id, &layout);
         if let Some(view) = self.views.get_mut(&id) {
             view.display_list = Some(Arc::new(display_list));
+        view.animation_list_behind = false;
             view.frame_generation += 1;
         }
     }
@@ -51833,6 +51889,128 @@ fn animation_repaint_enabled() -> bool {
 /// the `::before`/`::after` it was generated for (CH2.E16).
 fn animation_key_of(b: &LayoutBox) -> Option<usize> {
     b.node_id.or(b.pseudo_animation_key)
+}
+
+/// IDLE-RELAYOUT F1: ink past a box's border box that the bounds below do not
+/// measure (glyph overhang, outlines, small shadows), in px.
+const OUT_OF_VIEW_SLACK: f32 = 64.0;
+
+/// Whether every box an animation frame changes (`by_node`) paints wholly
+/// outside `viewport` (scroll x, scroll y, width, height), so the frame
+/// changes nothing on screen. A box inside an ancestor that clips its
+/// overflow is bounded by that ancestor's border box (railway's marquees).
+/// Conservative: a changed element with no box, a box under a transform or a
+/// fixed or sticky box (outside any clip), a positioned box under a clip, or
+/// a box whose subtree has a shadow or a filter, counts as in view.
+fn frame_out_of_view(
+    root: &LayoutBox,
+    by_node: &HashMap<usize, &layout_ctx::FrameChange>,
+    viewport: (f32, f32, f32, f32),
+) -> bool {
+    use rustkit_layout::Position;
+    let (vx, vy, vw, vh) = viewport;
+    let view = rustkit_layout::Rect::new(
+        vx - OUT_OF_VIEW_SLACK,
+        vy - OUT_OF_VIEW_SLACK,
+        vw + 2.0 * OUT_OF_VIEW_SLACK,
+        vh + 2.0 * OUT_OF_VIEW_SLACK,
+    );
+    // The subtree's border boxes, or `None` when something in it can paint
+    // past them or somewhere else.
+    fn subtree_bounds(b: &LayoutBox) -> Option<(f32, f32, f32, f32)> {
+        if matches!(b.position, Position::Fixed | Position::Sticky)
+            || !b.style.box_shadows.is_empty()
+            || !b.style.filter.is_empty()
+            || !b.style.backdrop_filter.is_empty()
+        {
+            return None;
+        }
+        let r = b.dimensions.border_box();
+        let mut out = (r.x, r.y, r.x + r.width, r.y + r.height);
+        for child in &b.children {
+            if !child.style.effective_transform().is_identity() {
+                return None;
+            }
+            let c = subtree_bounds(child)?;
+            out = (out.0.min(c.0), out.1.min(c.1), out.2.max(c.2), out.3.max(c.3));
+        }
+        Some(out)
+    }
+    // The bounds after the box's own transform (its corners mapped).
+    fn painted_bounds(b: &LayoutBox) -> Option<(f32, f32, f32, f32)> {
+        let bounds = subtree_bounds(b)?;
+        let transform = b.style.effective_transform();
+        if transform.is_identity() {
+            return Some(bounds);
+        }
+        let border = b.dimensions.border_box();
+        let m = transform.to_matrix(border.width, border.height);
+        let root_px = rustkit_css::root_font_px();
+        let ox = border.x + b.style.transform_origin.x.to_px(16.0, root_px, border.width);
+        let oy = border.y + b.style.transform_origin.y.to_px(16.0, root_px, border.height);
+        let corners = [(bounds.0, bounds.1), (bounds.2, bounds.1), (bounds.0, bounds.3), (bounds.2, bounds.3)];
+        let mut out = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for (x, y) in corners {
+            let (dx, dy) = (x - ox, y - oy);
+            let (tx, ty) = (ox + m[0] * dx + m[2] * dy + m[4], oy + m[1] * dx + m[3] * dy + m[5]);
+            if !tx.is_finite() || !ty.is_finite() {
+                return None;
+            }
+            out = (out.0.min(tx), out.1.min(ty), out.2.max(tx), out.3.max(ty));
+        }
+        Some(out)
+    }
+    // Every changed box. `unknown`: an ancestor moves it where its laid-out
+    // place does not say (a transform, fixed or sticky). `clip`: the border
+    // box of the nearest ancestor that clips its overflow, which bounds where
+    // anything in it paints however it is scrolled or transformed (unless it
+    // is positioned and may escape the clip).
+    fn walk(
+        b: &LayoutBox,
+        by_node: &HashMap<usize, &layout_ctx::FrameChange>,
+        unknown: bool,
+        clip: Option<(f32, f32, f32, f32)>,
+        view: &rustkit_layout::Rect,
+        found: &mut std::collections::HashSet<usize>,
+    ) -> bool {
+        let in_view = |(x0, y0, x1, y1): (f32, f32, f32, f32)| {
+            x1 > view.x && x0 < view.x + view.width && y1 > view.y && y0 < view.y + view.height
+        };
+        if let Some(key) = animation_key_of(b).filter(|key| by_node.contains_key(key)) {
+            found.insert(key);
+            let bounds = match clip {
+                Some(clip) => Some(clip),
+                None if unknown => None,
+                None => painted_bounds(b),
+            };
+            match bounds {
+                Some(bounds) if !in_view(bounds) => {}
+                _ => return false,
+            }
+        }
+        let transformed = !b.style.effective_transform().is_identity();
+        let clips = b.style.overflow_x.clips_content() || b.style.overflow_y.clips_content();
+        let (unknown, clip) = match clip {
+            // Under a clip, only a box that may escape it (positioned) loses the bound.
+            Some(_) => (unknown, clip),
+            None => (unknown || transformed || matches!(b.position, Position::Fixed | Position::Sticky), clip),
+        };
+        // This box's own clip, when its border box is where it paints.
+        let clip = match clip {
+            None if clips && !unknown => {
+                let r = b.dimensions.border_box();
+                Some((r.x, r.y, r.x + r.width, r.y + r.height))
+            }
+            clip => clip,
+        };
+        b.children.iter().all(|child| {
+            let escapes = clip.is_some() && matches!(child.position, Position::Absolute | Position::Fixed | Position::Sticky);
+            let (unknown, clip) = if escapes { (true, None) } else { (unknown, clip) };
+            walk(child, by_node, unknown, clip, view, found)
+        })
+    }
+    let mut found = std::collections::HashSet::new();
+    walk(root, by_node, false, None, &view, &mut found) && by_node.keys().all(|key| found.contains(key))
 }
 
 /// Whether a box is an element's own (not a text run, an anonymous box or

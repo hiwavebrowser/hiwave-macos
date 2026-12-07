@@ -698,6 +698,7 @@ impl PreSettle {
         }
         if let Some(ref path) = args.dump_display_list {
             pre.files.push((side(path), path.clone()));
+            engine.catch_up_animation_list(view_id);
             engine.export_display_list_json(view_id, &side(path)).ok()?;
         }
         Some(pre)
@@ -1480,6 +1481,7 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
 
     // Export display list if requested
     if let Some(ref path) = args.dump_display_list {
+        engine.catch_up_animation_list(view_id);
         match engine.export_display_list_json(view_id, path) {
             Ok(()) => result.display_list_path = Some(path.clone()),
             Err(e) => error!("Failed to export display list: {:?}", e),

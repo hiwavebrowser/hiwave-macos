@@ -26,7 +26,12 @@ fn load(page: &str) -> (Engine, EngineViewId, crate::script_net_tests::Server) {
     let server = serve_routes(vec![("/", "text/html", page.to_string())]);
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
     let view = engine
-        .create_headless_view(Bounds { x: 0, y: 0, width: 800, height: 600 })
+        .create_headless_view(Bounds {
+            x: 0,
+            y: 0,
+            width: 800,
+            height: 600,
+        })
         .expect("view");
     let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
     rt().block_on(engine.load_url(view, url)).expect("load_url");
@@ -38,7 +43,10 @@ fn frame(engine: &mut Engine, view: EngineViewId) {
 }
 
 fn painted_frames(engine: &Engine, view: EngineViewId) -> u32 {
-    engine.relayout_stats(view).expect("view").animation_frames_painted
+    engine
+        .relayout_stats(view)
+        .expect("view")
+        .animation_frames_painted
 }
 
 fn relayouts(engine: &Engine, view: EngineViewId) -> u32 {
@@ -51,7 +59,14 @@ fn lists(engine: &Engine, view: EngineViewId) -> u64 {
 }
 
 fn list(engine: &Engine, view: EngineViewId) -> String {
-    format!("{:?}", engine.views[&view].display_list.as_ref().expect("a display list").commands)
+    format!(
+        "{:?}",
+        engine.views[&view]
+            .display_list
+            .as_ref()
+            .expect("a display list")
+            .commands
+    )
 }
 
 /// What the view would commit now: its list as a render leaves it.
@@ -65,7 +80,8 @@ fn list_by_a_full_relayout(engine: &mut Engine, view: EngineViewId) -> String {
     list(engine, view)
 }
 
-const MARQUEE: &str = "@keyframes slide{from{transform:translateX(0)}to{transform:translateX(-400px)}}\
+const MARQUEE: &str =
+    "@keyframes slide{from{transform:translateX(0)}to{transform:translateX(-400px)}}\
      @keyframes tint{from{color:rgb(255,0,0)}to{color:rgb(0,0,255)}}";
 
 /// A marquee and a colour animation 5,000 px below a 600 px viewport:
@@ -78,13 +94,25 @@ fn an_animation_out_of_view_builds_no_display_list() {
          #c{{animation:tint 2s linear infinite}}</style>\
          <div style='height:5000px'>top</div><div id=m>logos</div><p id=c>tweets</p>"
     ));
-    let (frames0, relayouts0, lists0) = (painted_frames(&engine, view), relayouts(&engine, view), lists(&engine, view));
+    let (frames0, relayouts0, lists0) = (
+        painted_frames(&engine, view),
+        relayouts(&engine, view),
+        lists(&engine, view),
+    );
     for _ in 0..10 {
         frame(&mut engine, view);
     }
-    assert_eq!(painted_frames(&engine, view), frames0 + 10, "each frame is an animation frame");
+    assert_eq!(
+        painted_frames(&engine, view),
+        frames0 + 10,
+        "each frame is an animation frame"
+    );
     assert_eq!(relayouts(&engine, view), relayouts0, "no frame lays out");
-    assert_eq!(lists(&engine, view), lists0, "no frame out of view builds a display list");
+    assert_eq!(
+        lists(&engine, view),
+        lists0,
+        "no frame out of view builds a display list"
+    );
 }
 
 /// After frames out of view, a scroll to the marquee paints it where the
@@ -100,16 +128,31 @@ fn a_scroll_to_an_animation_out_of_view_paints_its_current_frame() {
     for _ in 0..10 {
         frame(&mut engine, view);
     }
-    assert!(engine.scroll_view(view, 0.0, -4800.0).unwrap(), "the page scrolls");
+    assert!(
+        engine.scroll_view(view, 0.0, -4800.0).unwrap(),
+        "the page scrolls"
+    );
     let painted = rendered_list(&mut engine, view);
-    assert_eq!(painted, list_by_a_full_relayout(&mut engine, view), "after the scroll");
+    assert_eq!(
+        painted,
+        list_by_a_full_relayout(&mut engine, view),
+        "after the scroll"
+    );
     // In view, each frame builds its list again.
     for i in 0..3 {
         let before = lists(&engine, view);
         frame(&mut engine, view);
-        assert_eq!(lists(&engine, view), before + 1, "frame {i} in view builds a list");
+        assert_eq!(
+            lists(&engine, view),
+            before + 1,
+            "frame {i} in view builds a list"
+        );
         let painted = list(&engine, view);
-        assert_eq!(painted, list_by_a_full_relayout(&mut engine, view), "frame {i} in view");
+        assert_eq!(
+            painted,
+            list_by_a_full_relayout(&mut engine, view),
+            "frame {i} in view"
+        );
     }
 }
 
@@ -142,7 +185,11 @@ fn a_transform_that_brings_a_box_into_view_paints_it() {
     for i in 0..24 {
         frame(&mut engine, view);
         let painted = rendered_list(&mut engine, view);
-        assert_eq!(painted, list_by_a_full_relayout(&mut engine, view), "frame {i}");
+        assert_eq!(
+            painted,
+            list_by_a_full_relayout(&mut engine, view),
+            "frame {i}"
+        );
     }
 }
 
@@ -155,6 +202,56 @@ fn an_animation_under_a_fixed_ancestor_is_painted() {
          #f{{position:fixed;top:0;left:0;width:800px}}\
          #m{{width:800px;height:40px;background:red;animation:slide 2s linear infinite}}</style>\
          <div style='height:5000px'></div><div id=f><div id=m></div></div>"
+    ));
+    let lists0 = lists(&engine, view);
+    for _ in 0..3 {
+        frame(&mut engine, view);
+    }
+    assert_eq!(lists(&engine, view), lists0 + 3);
+}
+
+/// railway's shape: the marquee's track slides inside a wrapper that clips
+/// its overflow, out of view. The wrapper bounds where it paints.
+#[test]
+fn a_marquee_inside_a_clipping_wrapper_out_of_view_builds_no_list() {
+    let (mut engine, view, _server) = load(&format!(
+        "<!doctype html><style>body{{margin:0}}{MARQUEE}\
+         .wrap{{overflow:hidden;width:800px}}\
+         .track{{display:flex;width:2400px;animation:slide 2s linear infinite}}\
+         .track div{{width:200px;height:40px;background:red}}</style>\
+         <div style='height:5000px'></div>\
+         <div class=wrap><div class=track><div></div><div></div><div></div></div></div>"
+    ));
+    let lists0 = lists(&engine, view);
+    for _ in 0..10 {
+        frame(&mut engine, view);
+    }
+    assert_eq!(
+        lists(&engine, view),
+        lists0,
+        "no frame out of view builds a display list"
+    );
+    assert!(
+        engine.scroll_view(view, 0.0, -4800.0).unwrap(),
+        "the page scrolls"
+    );
+    let painted = rendered_list(&mut engine, view);
+    assert_eq!(
+        painted,
+        list_by_a_full_relayout(&mut engine, view),
+        "after the scroll"
+    );
+}
+
+/// A positioned box under a clipping wrapper out of view may paint outside
+/// the wrapper (its containing block is above it): it is painted.
+#[test]
+fn a_positioned_box_that_escapes_a_clip_is_painted() {
+    let (mut engine, view, _server) = load(&format!(
+        "<!doctype html><style>body{{margin:0}}{MARQUEE}\
+         .wrap{{overflow:hidden;width:800px;height:40px}}\
+         #a{{position:absolute;top:0;left:0;width:100px;height:40px;background:red;animation:slide 2s linear infinite}}</style>\
+         <div style='height:5000px'></div><div class=wrap><div id=a></div></div>"
     ));
     let lists0 = lists(&engine, view);
     for _ in 0..3 {

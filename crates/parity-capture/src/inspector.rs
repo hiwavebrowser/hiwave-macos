@@ -83,6 +83,7 @@ pub fn render_inspector(
     let png = ppm_to_png(&ppm_path, &png_path);
     let _ = fs::remove_file(&ppm_path);
     png?;
+    engine.catch_up_animation_list(view);
     engine
         .export_display_list_json(view, &list_path)
         .map_err(|e| format!("display list: {e:?}"))?;

@@ -208,6 +208,7 @@ impl Server {
         let dir = self.scratch().map_err(|e| e.to_string())?;
         let out = dir.join("display_list.json");
         let s = self.session_mut()?;
+        s.engine.catch_up_animation_list(s.view_id);
         s.engine
             .export_display_list_json(s.view_id, out.to_str().unwrap())
             .map_err(|e| format!("display list export failed: {e:?}"))?;
