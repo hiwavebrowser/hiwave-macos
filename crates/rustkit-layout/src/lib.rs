@@ -11351,6 +11351,9 @@ pub enum DisplayCommand {
         /// control is focused with a non-collapsed selection: painted in
         /// [`SELECTION_COLOR`] behind the text (`forms::calculate_selection_rects`).
         selection: Option<(usize, usize)>,
+        /// The value's letter-spacing, word-spacing and text-transform; the
+        /// caret and selection indices stay in `value`'s characters.
+        spacing: crate::forms::TextInputSpacing,
     },
     /// Draw a list box (`<select>` with `size > 1` or `multiple`): one row
     /// per option inside the frame, the selected rows highlighted, rows past
@@ -15444,6 +15447,7 @@ impl DisplayList {
                     focused: layout_box.focused_caret.is_some(),
                     caret_position: layout_box.focused_caret,
                     selection: layout_box.focused_selection.filter(|_| layout_box.focused_caret.is_some()),
+                    spacing: text_input_spacing(&layout_box.style, font_size),
                 });
             }
             FormControlType::TextArea {
@@ -15475,6 +15479,7 @@ impl DisplayList {
                     focused: layout_box.focused_caret.is_some(),
                     caret_position: layout_box.focused_caret,
                     selection: layout_box.focused_selection.filter(|_| layout_box.focused_caret.is_some()),
+                    spacing: text_input_spacing(&layout_box.style, font_size),
                 });
             }
             FormControlType::Button { label, .. } => {
@@ -15641,6 +15646,7 @@ impl DisplayList {
                     focused: false,
                     caret_position: None,
                     selection: None,
+                    spacing: crate::forms::TextInputSpacing::default(),
                 });
             }
         }
@@ -15854,6 +15860,13 @@ fn shape_text_metrics(
             metrics
         }
     }
+}
+
+/// A text control's [`forms::TextInputSpacing`]: its style's spacing in px
+/// at `font_size`, and its `text-transform`.
+fn text_input_spacing(style: &rustkit_css::ComputedStyle, font_size: f32) -> crate::forms::TextInputSpacing {
+    let (letter_spacing, word_spacing) = style_spacing_px(style, font_size);
+    crate::forms::TextInputSpacing { letter_spacing, word_spacing, text_transform: style.text_transform }
 }
 
 /// `style`'s `letter-spacing` and `word-spacing` in px at `font_size`.
@@ -19565,6 +19578,43 @@ mod tests {
         assert_eq!(frame(Length::Px(0.0)), 0.0, "border-width: 0px");
         // Unset (Length::Zero) keeps the 1px UA stand-in.
         assert_eq!(frame(Length::Zero), 1.0, "UA default");
+    }
+
+    /// TEXTINPUT-SPACING: the control's command carries its letter-spacing
+    /// and word-spacing in px (em against its font size) and its
+    /// text-transform, for a text field and a textarea; the value stays as
+    /// typed.
+    #[test]
+    fn a_text_control_carries_its_spacing_and_transform() {
+        let spacing_of = |control: FormControlType| {
+            let mut field = n53_control(control);
+            field.style.letter_spacing = Length::Em(0.075);
+            field.style.word_spacing = Length::Px(8.0);
+            field.style.text_transform = rustkit_css::TextTransform::Uppercase;
+            field.dimensions.content = Rect::new(0.0, 0.0, 149.0, 19.0);
+            DisplayList::build(&field)
+                .commands
+                .iter()
+                .find_map(|c| match c {
+                    DisplayCommand::TextInput { value, spacing, .. } => Some((value.clone(), *spacing)),
+                    _ => None,
+                })
+                .expect("a TextInput command")
+        };
+        let want = crate::forms::TextInputSpacing {
+            letter_spacing: 0.075 * 13.333,
+            word_spacing: 8.0,
+            text_transform: rustkit_css::TextTransform::Uppercase,
+        };
+        let input = FormControlType::TextInput {
+            value: "straße".to_string(),
+            placeholder: String::new(),
+            input_type: "text".to_string(),
+            size: 20,
+        };
+        let area = FormControlType::TextArea { value: "straße".to_string(), placeholder: String::new(), rows: 2, cols: 20 };
+        assert_eq!(spacing_of(input), ("straße".to_string(), want));
+        assert_eq!(spacing_of(area), ("straße".to_string(), want));
     }
 
     #[test]

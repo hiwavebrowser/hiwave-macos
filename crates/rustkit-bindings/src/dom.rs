@@ -21,7 +21,7 @@
 //! (attributes, text) go through `Document::replace_node_data`, which keeps
 //! the NodeId, so wrappers and the identity cache are untouched by them.
 
-use crate::{inner_text, DomDirty, MutationKind, MutationLog, MutationRecord, ScriptMutations};
+use crate::{inner_text, DomDirty, Gap, MutationKind, MutationLog, MutationRecord, ScriptMutations};
 use rustkit_dom::{Document, Node, NodeId, NodeType, QuerySelector};
 use rustkit_js::{JsError, JsRuntime, JsValue};
 use std::cell::RefCell;
@@ -1787,6 +1787,7 @@ fn write_record(host: &DomHost, args: &[JsValue]) -> Option<MutationRecord> {
         attr,
         old,
         child: None,
+        gap: None,
     };
     match (string_arg(args, 1)?, &node.node_type) {
         ("setAttr" | "removeAttr", NodeType::Element { .. }) => {
@@ -1824,26 +1825,35 @@ fn mutate_records(host: &DomHost, args: &[JsValue]) -> Vec<MutationRecord> {
     let (Some(parent), Some(node)) = (host.node_at(args, 2), host.node_at(args, 3)) else {
         return Vec::new();
     };
-    let record = |parent: usize, child: usize| MutationRecord {
+    let record = |parent: usize, child: usize, gap: Option<Gap>| MutationRecord {
         node: parent,
         kind: MutationKind::ChildList,
         attr: None,
         old: None,
         child: Some(child),
+        gap,
+    };
+    // Where `node` sits now, as the place it leaves: the element before it.
+    let gap = || {
+        let mut at = node.previous_sibling();
+        while let Some(prev) = at.clone().filter(|p| !p.is_element()) {
+            at = prev.previous_sibling();
+        }
+        Some(Gap { after: at.map(|p| p.id.raw()) })
     };
     match string_arg(args, 1) {
         Some("insert") if matches!(node.node_type, NodeType::DocumentFragment) => node
             .children()
             .iter()
-            .map(|c| record(parent.id.raw(), c.id.raw()))
+            .map(|c| record(parent.id.raw(), c.id.raw(), None))
             .collect(),
         Some("insert") => node
             .parent()
-            .map(|old| record(old.id.raw(), node.id.raw()))
+            .map(|old| record(old.id.raw(), node.id.raw(), gap()))
             .into_iter()
-            .chain([record(parent.id.raw(), node.id.raw())])
+            .chain([record(parent.id.raw(), node.id.raw(), None)])
             .collect(),
-        Some("remove") => vec![record(parent.id.raw(), node.id.raw())],
+        Some("remove") => vec![record(parent.id.raw(), node.id.raw(), gap())],
         _ => Vec::new(),
     }
 }
@@ -2207,6 +2217,7 @@ fn control_record(node: usize, attr: Option<&str>) -> MutationRecord {
         attr: attr.map(str::to_string),
         old: None,
         child: None,
+        gap: None,
     }
 }
 
@@ -3218,6 +3229,7 @@ pub(crate) fn install(
                     attr: None,
                     old: None,
                     child: None,
+                    gap: None,
                 });
             }
             JsValue::Undefined
@@ -9515,6 +9527,12 @@ mod tests {
             ]
         );
         assert_eq!(log.records[5].child, Some(outside));
+        // POSITIONAL-REMOVALS: what leaves a parent records its place; what joins one does not. `outside`
+        // was appended after `main`'s own element, which is the one before its gap.
+        assert!(log.records[5].gap.is_some(), "the old side of a move");
+        assert_eq!(log.records[6].gap, None, "the new side of a move");
+        assert!(log.records[7].gap.is_some_and(|g| g.after.is_some()), "a remove");
+        assert!(log.records[9..13].iter().all(|r| r.gap.is_none()), "inserts");
         assert!(b.take_mutation_log().is_empty(), "taking resets it");
         assert_eq!(b.take_dirty(), DomDirty::Style, "the bucket is unchanged by the log");
     }

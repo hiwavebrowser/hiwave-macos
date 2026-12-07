@@ -880,6 +880,35 @@ impl GlyphCache {
         rasterizer.rasterize_with_face(key.codepoint, face)
     }
 
+    /// The advance the atlas files for `key` (CARET-ONE-RUN): the face
+    /// resolved as `resolve_face` resolves it and the advance of the raster
+    /// `raster_for` makes, with no atlas and no GPU, memoised per thread.
+    /// `None` where the atlas has no glyph either (the caller owes the same
+    /// fallback advance paint does).
+    #[cfg(target_os = "macos")]
+    pub(crate) fn raster_advance(key: &GlyphKey) -> Option<f32> {
+        thread_local! {
+            static MEMO: std::cell::RefCell<HashMap<GlyphKey, Option<f32>>> = std::cell::RefCell::new(HashMap::new());
+        }
+        if let Some(hit) = MEMO.with(|m| m.borrow().get(key).copied()) {
+            return hit;
+        }
+        let face = match key.face {
+            FaceKey::Recorded(face) => face,
+            FaceKey::Auto(variation) => Self::rasterizer_for(key).select_face(key.codepoint, variation),
+        };
+        let filed = GlyphKey { face: FaceKey::Recorded(face), ..key.clone() };
+        let advance = Self::raster_for(&filed, face).map(|raster| raster.advance());
+        MEMO.with(|m| {
+            let mut m = m.borrow_mut();
+            if m.len() > 8192 {
+                m.clear();
+            }
+            m.insert(key.clone(), advance);
+        });
+        advance
+    }
+
     /// The rasterizer for the key's own font (the primary face).
     #[cfg(target_os = "macos")]
     fn rasterizer_for(key: &GlyphKey) -> rustkit_text::macos::GlyphRasterizer {
