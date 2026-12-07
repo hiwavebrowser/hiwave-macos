@@ -37,6 +37,9 @@ pub mod fmp4;
 pub mod host;
 /// MediaSource's coded-frame state machine (MEDIA-AVF Milestone 2).
 pub mod mse;
+/// VideoToolbox decode of MediaSource's coded video frames (MEDIA-AVF Milestone 2, §4.2).
+#[cfg(target_os = "macos")]
+pub mod vt;
 /// Off macOS there is no AVFoundation: nothing plays, every probe fails.
 #[cfg(not(target_os = "macos"))]
 pub mod avf {

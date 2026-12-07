@@ -337,6 +337,14 @@ impl SourceBuffer {
     }
 
     /// The frames of the first track of a kind, in presentation order.
+    /// The video (or audio) track's codec and decoder configuration.
+    pub fn codec(&self, video: bool) -> Option<&Codec> {
+        self.tracks
+            .iter()
+            .find(|t| t.video == video)
+            .map(|t| &t.codec)
+    }
+
     pub fn frames(&self, video: bool) -> &[CodedFrame] {
         self.tracks
             .iter()
