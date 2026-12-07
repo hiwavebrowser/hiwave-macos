@@ -922,6 +922,8 @@ mod svg_gradient_fill_tests;
 #[cfg(test)]
 mod block_in_inline_tests;
 #[cfg(all(test, feature = "headless"))]
+mod block_percent_margin_collapse_tests;
+#[cfg(all(test, feature = "headless"))]
 mod block_replaced_margin_tests;
 #[cfg(all(test, feature = "headless"))]
 mod css_transitions_svg_paint_tests;
