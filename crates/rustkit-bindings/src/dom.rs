@@ -21,7 +21,7 @@
 //! (attributes, text) go through `Document::replace_node_data`, which keeps
 //! the NodeId, so wrappers and the identity cache are untouched by them.
 
-use crate::{inner_text, DomDirty, MutationKind, MutationLog, MutationRecord, ScriptMutations};
+use crate::{inner_text, DomDirty, Gap, MutationKind, MutationLog, MutationRecord, ScriptMutations};
 use rustkit_dom::{Document, Node, NodeId, NodeType, QuerySelector};
 use rustkit_js::{JsError, JsRuntime, JsValue};
 use std::cell::RefCell;
@@ -1787,6 +1787,7 @@ fn write_record(host: &DomHost, args: &[JsValue]) -> Option<MutationRecord> {
         attr,
         old,
         child: None,
+        gap: None,
     };
     match (string_arg(args, 1)?, &node.node_type) {
         ("setAttr" | "removeAttr", NodeType::Element { .. }) => {
@@ -1824,26 +1825,35 @@ fn mutate_records(host: &DomHost, args: &[JsValue]) -> Vec<MutationRecord> {
     let (Some(parent), Some(node)) = (host.node_at(args, 2), host.node_at(args, 3)) else {
         return Vec::new();
     };
-    let record = |parent: usize, child: usize| MutationRecord {
+    let record = |parent: usize, child: usize, gap: Option<Gap>| MutationRecord {
         node: parent,
         kind: MutationKind::ChildList,
         attr: None,
         old: None,
         child: Some(child),
+        gap,
+    };
+    // Where `node` sits now, as the place it leaves: the element before it.
+    let gap = || {
+        let mut at = node.previous_sibling();
+        while let Some(prev) = at.clone().filter(|p| !p.is_element()) {
+            at = prev.previous_sibling();
+        }
+        Some(Gap { after: at.map(|p| p.id.raw()) })
     };
     match string_arg(args, 1) {
         Some("insert") if matches!(node.node_type, NodeType::DocumentFragment) => node
             .children()
             .iter()
-            .map(|c| record(parent.id.raw(), c.id.raw()))
+            .map(|c| record(parent.id.raw(), c.id.raw(), None))
             .collect(),
         Some("insert") => node
             .parent()
-            .map(|old| record(old.id.raw(), node.id.raw()))
+            .map(|old| record(old.id.raw(), node.id.raw(), gap()))
             .into_iter()
-            .chain([record(parent.id.raw(), node.id.raw())])
+            .chain([record(parent.id.raw(), node.id.raw(), None)])
             .collect(),
-        Some("remove") => vec![record(parent.id.raw(), node.id.raw())],
+        Some("remove") => vec![record(parent.id.raw(), node.id.raw(), gap())],
         _ => Vec::new(),
     }
 }
@@ -2207,6 +2217,7 @@ fn control_record(node: usize, attr: Option<&str>) -> MutationRecord {
         attr: attr.map(str::to_string),
         old: None,
         child: None,
+        gap: None,
     }
 }
 
@@ -3218,6 +3229,7 @@ pub(crate) fn install(
                     attr: None,
                     old: None,
                     child: None,
+                    gap: None,
                 });
             }
             JsValue::Undefined
@@ -3968,7 +3980,10 @@ const WRAPPERS_JS: &str = r#"
     var EV_TARGET = SHARED.evTarget || (SHARED.evTarget = new WeakMap()),
         EV_CURRENT = SHARED.evCurrent || (SHARED.evCurrent = new WeakMap()),
         EV_PHASE = SHARED.evPhase || (SHARED.evPhase = new WeakMap()),
-        DISPATCHING = SHARED.dispatching || (SHARED.dispatching = new WeakSet());
+        DISPATCHING = SHARED.dispatching || (SHARED.dispatching = new WeakSet()),
+        // The path of a dispatch that crossed a shadow tree: each node's shadow-adjusted target,
+        // relatedTarget and closed-tree flags (DOM §2.9), what composedPath() and each listener read.
+        PINFO = SHARED.pinfo || (SHARED.pinfo = new WeakMap());
     __rk.isDispatching = function (e) { return setHas(DISPATCHING, e); };
     var mapGet = uncurry(WeakMap.prototype.get), mapSet = uncurry(WeakMap.prototype.set), mapHas = uncurry(WeakMap.prototype.has);
     __rk.keepCtor = function (name, C, parent, fields) {
@@ -4082,7 +4097,7 @@ const WRAPPERS_JS: &str = r#"
     // It inherits from nothing and owns every hook from the start, so a
     // hook nobody installed reads as its own `undefined`.
     var HOOKS = objCreate(null);
-    HOOKS.shadowParent = HOOKS.retarget = HOOKS.hostOf = HOOKS.mutation = HOOKS.scripts = undefined;
+    HOOKS.shadowEvent = HOOKS.shadowParent = HOOKS.retarget = HOOKS.hostOf = HOOKS.mutation = HOOKS.scripts = undefined;
     HOOKS.windowNamed = HOOKS.hasListener = HOOKS.loadSnapshot = HOOKS.loadReplay = HOOKS.nodeId = HOOKS.byTag = HOOKS.hasMatcher = HOOKS.frames = HOOKS.attrs = HOOKS.watched = undefined;
     HOOKS.promote = undefined;
     // On the host object, for the embedder's other scripts.
@@ -4159,8 +4174,23 @@ const WRAPPERS_JS: &str = r#"
     };
 
     function illegal() { throw new TypeError('Illegal constructor'); }
+    // The node interfaces script may construct (DOM §4.5, §4.7, §4.10,
+    // §4.14): their factories, filled in below with the document methods.
+    // Every other interface here throws. A subclass's instance gets its
+    // own prototype.
+    var MAKE = objCreate(null);
     function iface(name, parent) {
-        var ctor = function () { illegal(); };
+        var ctor = function () {
+            var make = MAKE[name];
+            if (!make) illegal();
+            if (!new.target) {
+                throw new TypeError("Failed to construct '" + name + "': Please use the 'new' operator, " +
+                    "this DOM object constructor cannot be called as a function.");
+            }
+            var made = make.apply(null, arguments);
+            if (new.target !== ctor) Object.setPrototypeOf(made, new.target.prototype);
+            return made;
+        };
         Object.defineProperty(ctor, 'name', { value: name });
         if (parent) Object.setPrototypeOf(ctor.prototype, parent.prototype);
         Object.defineProperty(ctor.prototype, Symbol.toStringTag, { value: name });
@@ -6724,6 +6754,18 @@ const WRAPPERS_JS: &str = r#"
         }
         return wrapNew(r, 11, DocumentFragment.prototype);
     };
+    // `new DocumentFragment()`, `new Text(data)` and `new Comment(data)` make
+    // nodes of the current document, as its factories do; cargurus.com's
+    // header (Radix UI Select) builds its portal in a `new DocumentFragment()`.
+    MAKE.DocumentFragment = function () { return Document.prototype.createDocumentFragment.call(g.document); };
+    MAKE.Text = function (data) { return Document.prototype.createTextNode.call(g.document, data === undefined ? '' : data); };
+    MAKE.Comment = function (data) { return Document.prototype.createComment.call(g.document, data === undefined ? '' : data); };
+    // `new Document()`: a new document with no children.
+    MAKE.Document = function () {
+        var d = new g.DOMParser().parseFromString('<html></html>', 'text/html');
+        while (d.firstChild) d.removeChild(d.firstChild);
+        return d;
+    };
     // DOM Range (DOM §5) and createContextualFragment (DOM Parsing). A new
     // range is collapsed at the start of its document. createContextualFragment
     // parses in the context of the start node (a body, when that node is the
@@ -8332,12 +8374,16 @@ const WRAPPERS_JS: &str = r#"
         Object.defineProperty(g.HTMLBodyElement.prototype, name, desc);
         Object.defineProperty(g.HTMLFrameSetElement.prototype, name, desc);
     });
-    function invoke(t, event, phase, capture) {
+    function invoke(t, event, phase, capture, at) {
         mapSet(EV_CURRENT, event, t);
         mapSet(EV_PHASE, event, phase);
         // A listener sees the target as its own tree sees it: a node inside a
         // shadow tree is the host to a listener outside.
-        if (HOOKS.retarget && event[ORIGIN]) mapSet(EV_TARGET, event, HOOKS.retarget(event[ORIGIN], t));
+        var pinfo = at === undefined ? undefined : mapGet(PINFO, event);
+        if (pinfo) {
+            mapSet(EV_TARGET, event, pinfo.tgt[at]);
+            if (pinfo.rt0) setRelated(event, pinfo.rt[at]);
+        } else if (HOOKS.retarget && event[ORIGIN]) mapSet(EV_TARGET, event, HOOKS.retarget(event[ORIGIN], t));
         var type = evType(event);
         var all = LISTENERS.get(t), list = all && all[type];
         // A replayed `load` (below) reaches only what its record holds.
@@ -8349,7 +8395,7 @@ const WRAPPERS_JS: &str = r#"
         if (legacy && mapHas(EVTYPE, event) && !(list && list.length) && typeof handlerOf(t, type) !== 'function' &&
             ((all && all[legacy] && all[legacy].length) || typeof handlerOf(t, legacy) === 'function')) {
             mapSet(EVTYPE, event, legacy);
-            try { invoke(t, event, phase, capture); } finally { mapSet(EVTYPE, event, type); }
+            try { invoke(t, event, phase, capture, at); } finally { mapSet(EVTYPE, event, type); }
             return;
         }
         if (list) {
@@ -8386,6 +8432,51 @@ const WRAPPERS_JS: &str = r#"
         var p = n.parentNode;
         // A composed event goes on from a shadow root to its host.
         return p || (HOOKS.shadowParent ? HOOKS.shadowParent(n, event) : null);
+    }
+    // The engine's own relatedTarget field is a plain own property: a listener sees the one its tree
+    // sees (DOM §2.9 sets it per node of the path).
+    function setRelated(event, v) {
+        if (hasOwn(event, 'relatedTarget')) { try { event.relatedTarget = v; } catch (_) {} }
+    }
+    // DOM §2.9 "dispatch": the event path through shadow trees, one entry per node, from the target
+    // out: `tgt` the target a listener there sees, `rt` its relatedTarget, `rootClosed` and
+    // `slotClosed` what composedPath() hides. A parent is a node's assigned slot, else its parent;
+    // a shadow root's is its host, unless the event is not composed and the root is the target's own.
+    // The walk stops at the relatedTarget's retargeting: an event between two nodes of one closed
+    // tree never reaches outside it, and an event at a host whose relatedTarget is inside it
+    // reaches no listener at all (an empty path).
+    function shadowPath(t, event) {
+        var SE = HOOKS.shadowEvent, nodes = [];
+        var rt0 = hasOwn(event, 'relatedTarget') ? event.relatedTarget : null;
+        if (rt0 !== null && rt0 !== g && rt0 !== doc && !(typeof rt0 === 'object' && rt0[SLOT])) rt0 = null;
+        var info = { tgt: [], rt: [], adj: [], rootClosed: [], slotClosed: [], shadowed: [], rt0: rt0 };
+        // The parent chain, in one host call; the Window after the document (not for `load`).
+        var chain = t === g || t === doc ? null : SE.path(t, !!event.composed);
+        if (!chain) return null;
+        var n = chain.nodes.length;
+        if (chain.nodes[n - 1] === doc && evType(event) !== 'load') {
+            chain.nodes.push(g); chain.flags.push(0); chain.ids.push(-1); chain.roots.push(-1);
+        }
+        var total = chain.nodes.length;
+        var related = rt0 ? HOOKS.retarget(rt0, t) : null;
+        if (t === related && t !== rt0) return { nodes: nodes, info: info };
+        function add(k, adj, rel, cur) {
+            nodes.push(chain.nodes[k]); info.tgt.push(cur); info.adj.push(adj); info.rt.push(rel);
+            info.shadowed.push((chain.flags[k] & 16) !== 0); info.rootClosed.push((chain.flags[k] & 2) !== 0); info.slotClosed.push((chain.flags[k] & 4) !== 0);
+        }
+        add(0, t, related, t);
+        var cur = t, troot = chain.roots[0], inside = true;
+        // Out of the target's own tree: the next node is the host of the tree's root.
+        if (total > 1 && (chain.flags[1] & 8) && chain.ids[0] === troot) inside = false;
+        for (var k = 1; k < total; k++) {
+            var parent = chain.nodes[k];
+            var rel = rt0 ? HOOKS.retarget(rt0, parent) : null;
+            if (parent === g || inside) add(k, null, rel, cur);
+            else if (parent === rel) break;
+            else { cur = parent; troot = chain.roots[k]; inside = true; add(k, parent, rel, cur); }
+            if (k + 1 < total && (chain.flags[k + 1] & 8) && chain.ids[k] === troot) inside = false;
+        }
+        return { nodes: nodes, info: info };
     }
     // What a `load` dispatched at `target` right now would call: its own
     // listeners and handler, and the capturing listeners above it (`load`
@@ -8453,19 +8544,25 @@ const WRAPPERS_JS: &str = r#"
         // Only the engine's own event, on its one dispatch, is trusted.
         stamp(event);
         if (setHas(UNDISPATCHED, event)) setDrop(UNDISPATCHED, event); else setDrop(TRUSTED, event);
-        var t = thisTarget(this), path = [], i;
-        for (var n = t; n; n = eventParent(n, event)) path.push(n);
+        var t = thisTarget(this), path = [], i, pinfo = null;
+        if (HOOKS.shadowEvent) {
+            var built = shadowPath(t, event);
+            if (built) { path = built.nodes; pinfo = built.info; mapSet(PINFO, event, pinfo); }
+        }
+        if (!pinfo) {
+            for (var n = t; n; n = eventParent(n, event)) path.push(n);
+        }
         mapSet(EV_TARGET, event, t);
         event[ORIGIN] = t;
         event[PATH] = path;
-        var activated = activationFor(t, event);
+        var activated = path.length ? activationFor(t, event) : null;
         setAdd(DISPATCHING, event);
         try {
-            for (i = path.length - 1; i > 0 && !event[STOP]; i--) invoke(path[i], event, 1, true);
-            if (!event[STOP]) invoke(t, event, 2, true);
-            if (!event[STOP]) invoke(t, event, 2, false);
+            for (i = path.length - 1; i > 0 && !event[STOP]; i--) invoke(path[i], event, 1, true, pinfo ? i : undefined);
+            if (path.length && !event[STOP]) invoke(t, event, 2, true, pinfo ? 0 : undefined);
+            if (path.length && !event[STOP]) invoke(t, event, 2, false, pinfo ? 0 : undefined);
             if (event.bubbles) {
-                for (i = 1; i < path.length && !event[STOP]; i++) invoke(path[i], event, 3, false);
+                for (i = 1; i < path.length && !event[STOP]; i++) invoke(path[i], event, 3, false, pinfo ? i : undefined);
             }
         } finally {
             setDrop(DISPATCHING, event);
@@ -8474,7 +8571,20 @@ const WRAPPERS_JS: &str = r#"
             mapSet(EV_PHASE, event, 0);
             // After dispatch the target is the outermost host (the node
             // itself when it is in the document), and there is no path.
-            mapSet(EV_TARGET, event, HOOKS.retarget ? HOOKS.retarget(t, g) : t);
+            if (pinfo) {
+                // The last node with a target of its own: if that target, or its relatedTarget, is in a
+                // shadow tree, both read null once the dispatch is over; an event no listener heard has
+                // no target.
+                var last = -1;
+                for (var j = pinfo.adj.length - 1; j >= 0 && last < 0; j--) if (pinfo.adj[j]) last = j;
+                var SEnd = HOOKS.shadowEvent;
+                if (last < 0) mapSet(EV_TARGET, event, null);
+                else if (pinfo.shadowed[last] || (pinfo.rt[last] && SEnd && SEnd.inShadow(pinfo.rt[last]))) {
+                    mapSet(EV_TARGET, event, null);
+                    if (pinfo.rt0) setRelated(event, null);
+                } else mapSet(EV_TARGET, event, pinfo.adj[last]);
+                mapSet(PINFO, event, null);
+            } else mapSet(EV_TARGET, event, HOOKS.retarget ? HOOKS.retarget(t, g) : t);
             event[ORIGIN] = null;
             event[PATH] = null;
         }
@@ -8595,7 +8705,35 @@ const WRAPPERS_JS: &str = r#"
         enumerable: true, configurable: true
     });
     // The nodes the event is going through, target first; empty outside dispatch.
-    Event.prototype.composedPath = function () { return this[PATH] ? this[PATH].slice() : []; };
+    // DOM §2.2 composedPath(): the path as the current listener may see it. A node inside a closed
+    // tree is hidden from a listener outside it (and a closed tree's slot, from the tree it slots into).
+    Event.prototype.composedPath = function () {
+        var path = this[PATH];
+        if (!path) return [];
+        var pi = mapGet(PINFO, this);
+        if (!pi) return path.slice();
+        var current = mapGet(EV_CURRENT, this);
+        if (!current || !path.length) return [];
+        var out = [current], level = 0, at = 0, idx;
+        for (idx = path.length - 1; idx >= 0; idx--) {
+            if (pi.rootClosed[idx]) level++;
+            if (path[idx] === current) { at = idx; break; }
+            if (pi.slotClosed[idx]) level--;
+        }
+        var now = level, max = level;
+        for (idx = at - 1; idx >= 0; idx--) {
+            if (pi.rootClosed[idx]) now++;
+            if (now <= max) out.unshift(path[idx]);
+            if (pi.slotClosed[idx]) { now--; if (now < max) max = now; }
+        }
+        now = level; max = level;
+        for (idx = at + 1; idx < path.length; idx++) {
+            if (pi.slotClosed[idx]) now++;
+            if (now <= max) out.push(path[idx]);
+            if (pi.rootClosed[idx]) { now--; if (now < max) max = now; }
+        }
+        return out;
+    };
     Event.prototype.stopPropagation = function () { this[STOP] = true; };
     // DOM §2.2: the legacy alias. Reading it is the stop-propagation flag;
     // setting it true is stopPropagation(), setting it false does nothing.
@@ -9389,6 +9527,12 @@ mod tests {
             ]
         );
         assert_eq!(log.records[5].child, Some(outside));
+        // POSITIONAL-REMOVALS: what leaves a parent records its place; what joins one does not. `outside`
+        // was appended after `main`'s own element, which is the one before its gap.
+        assert!(log.records[5].gap.is_some(), "the old side of a move");
+        assert_eq!(log.records[6].gap, None, "the new side of a move");
+        assert!(log.records[7].gap.is_some_and(|g| g.after.is_some()), "a remove");
+        assert!(log.records[9..13].iter().all(|r| r.gap.is_none()), "inserts");
         assert!(b.take_mutation_log().is_empty(), "taking resets it");
         assert_eq!(b.take_dirty(), DomDirty::Style, "the bucket is unchanged by the log");
     }
