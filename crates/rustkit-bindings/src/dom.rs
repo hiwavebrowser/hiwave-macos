@@ -373,6 +373,10 @@ pub(crate) struct DomHost {
     /// uses `:has()` (the engine's rule index), so an inline style write can change which rules
     /// match. `None` until the engine installs it: assumed yes (TREE-REUSE step (2)).
     pub(crate) style_attr_rules: Option<Rc<dyn Fn() -> bool>>,
+    /// UNUSED-SELECTOR-WRITES: whether some selector of the page's sheets (or an `attr()` in
+    /// their values) names an attribute or a class, as of the engine's last build. `None` until
+    /// the engine installs it: assumed yes.
+    pub(crate) selector_names: Option<Rc<dyn Fn(crate::SelectorName<'_>) -> bool>>,
     /// REBUILD-AUDIT-READS: whether the page's sheets have an `@container` rule (as of the last
     /// build, the style-only ones included). A style-only build answers container queries with
     /// the last layout's container sizes, so with one a read of style alone lays out as before.
@@ -2119,6 +2123,9 @@ fn write_reach(host: &DomHost, args: &[JsValue], dirty: &crate::DirtyMark) -> (R
         "setHTML" => "html",
         _ => "text",
     };
+    if matches!(op, "setAttr" | "removeAttr") && selector_only_write(host, &node, args, op) {
+        return (Reach::Unseen, cause);
+    }
     let Some(document) = args.first().and_then(|g| host.document_for(g)) else {
         return (Reach::Seen, cause);
     };
@@ -2138,6 +2145,45 @@ fn write_reach(host: &DomHost, args: &[JsValue], dirty: &crate::DirtyMark) -> (R
         }
         _ => (Reach::Seen, cause),
     }
+}
+
+/// UNUSED-SELECTOR-WRITES: an attribute write only a selector can see, to a name no selector of
+/// the page uses. Those names are the ones the engine's restyle model files as selector-only
+/// (`DirtySet::attribute`): `data-*` and `aria-*` attributes, and class tokens (the ones that
+/// change). No presentational hint, form state or box decision reads them, so a layout read
+/// after the write sees what it saw before and needs no build; the engine still lays the write
+/// out when script settles (`Reach::Unseen`). cnn's analytics tagger wrote `data-zjs-*`
+/// between `innerText` reads: 220 full builds in one load.
+///
+/// Not for: elements in a shadow tree or hosting one (their sheets and `:host()` rules), sheet
+/// owners (`<style>`, `<link>`), any other attribute (`id`, `title`, presentational and form
+/// attributes), or a page whose sheets the engine has not indexed yet.
+fn selector_only_write(host: &DomHost, node: &Rc<Node>, args: &[JsValue], op: &str) -> bool {
+    let Some(probe) = host.selector_names.as_ref() else {
+        return false;
+    };
+    if !node.is_element() || node.containing_shadow_root().is_some() || node.shadow_root().is_some() {
+        return false;
+    }
+    if node.tag_name().is_some_and(|tag| tag.eq_ignore_ascii_case("style") || tag.eq_ignore_ascii_case("link")) {
+        return false;
+    }
+    let Some(name) = string_arg(args, 3).map(str::to_ascii_lowercase) else {
+        return false;
+    };
+    if name == "class" {
+        if probe(crate::SelectorName::Attribute("class")) {
+            return false;
+        }
+        let new = (op == "setAttr").then(|| string_arg(args, 4).unwrap_or("").to_string());
+        let old = node.get_attribute("class");
+        let tokens = |v: Option<&str>| -> std::collections::HashSet<String> {
+            v.unwrap_or("").split_ascii_whitespace().map(str::to_string).collect()
+        };
+        let (before, after) = (tokens(old.as_deref()), tokens(new.as_deref()));
+        return before.symmetric_difference(&after).all(|class| !probe(crate::SelectorName::Class(class)));
+    }
+    (name.starts_with("data-") || name.starts_with("aria-")) && !probe(crate::SelectorName::Attribute(&name))
 }
 
 /// `write_reach` for a `mutate` op: an insert of a node from no document

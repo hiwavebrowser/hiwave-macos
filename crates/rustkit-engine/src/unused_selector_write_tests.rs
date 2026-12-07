@@ -95,10 +95,18 @@ fn a_has_selector_and_attr_content_still_see_the_write() {
         &mut engine,
         view,
         "var p=document.getElementById('p');var a=p.offsetHeight;document.getElementById('k').setAttribute('data-y','1');\
-         var b=p.offsetHeight;var c=document.getElementById('c');var w0=c.offsetWidth;c.setAttribute('data-label','WWWW');\
-         var w1=c.offsetWidth;[a,b,w0,w1>w0].join(',')",
+         [a,p.offsetHeight].join(',')",
     );
-    assert_eq!(got, "0,40,0,true");
+    assert_eq!(got, "0,40");
+    // `content: attr(data-label)` reads the attribute: the write is not selector-only. (RustKit
+    // does not draw `attr()` content yet, ATTR-CONTENT: Chrome's span widens, ours stays 0, so
+    // this checks the read is forced, not the width.)
+    let (n, _) = builds(
+        &mut engine,
+        view,
+        "var c=document.getElementById('c');c.offsetWidth;c.setAttribute('data-label','WWWW');c.offsetWidth",
+    );
+    assert!(n >= 1, "a write to an attribute an attr() reads forced no build");
 }
 
 #[test]
@@ -116,3 +124,4 @@ fn a_class_write_inside_a_shadow_tree_still_forces_the_read() {
     );
     assert_eq!(got, "0,30");
 }
+
