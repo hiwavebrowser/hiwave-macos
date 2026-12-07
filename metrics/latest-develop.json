@@ -1,13 +1,13 @@
 {
-  "timestamp": "2026-11-23T14:32:40.974715",
-  "commit": "786be54cb552301029f5a546fd56c503173a4a5d",
+  "timestamp": "2026-12-07T15:07:00.833004",
+  "commit": "9c0e21a22d681119ef1d1d79fb4d2ab0de6671b0",
   "branch": "develop",
   "total": 26,
   "passed": 26,
   "failed": 0,
   "not_measured": 0,
   "measured": 26,
-  "average_diff": 0.4051922479985835,
+  "average_diff": 0.3861577928703784,
   "worst_case": {
     "name": "article-typography",
     "diff": 3.49482421875
@@ -44,16 +44,6 @@
       "instrument_failure": null
     },
     {
-      "name": "shelf",
-      "diff": 0.5130208333333333,
-      "threshold": 15,
-      "passed": true,
-      "type": "builtins",
-      "error": null,
-      "not_measured": false,
-      "instrument_failure": null
-    },
-    {
       "name": "form-elements",
       "diff": 0.42208333333333337,
       "threshold": 12,
@@ -69,16 +59,6 @@
       "threshold": 15,
       "passed": true,
       "type": "builtins",
-      "error": null,
-      "not_measured": false,
-      "instrument_failure": null
-    },
-    {
-      "name": "css-selectors",
-      "diff": 0.2579166666666667,
-      "threshold": 15,
-      "passed": true,
-      "type": "websuite",
       "error": null,
       "not_measured": false,
       "instrument_failure": null
@@ -119,6 +99,16 @@
       "threshold": 15,
       "passed": true,
       "type": "micro",
+      "error": null,
+      "not_measured": false,
+      "instrument_failure": null
+    },
+    {
+      "name": "css-selectors",
+      "diff": 0.21875000000000003,
+      "threshold": 15,
+      "passed": true,
+      "type": "websuite",
       "error": null,
       "not_measured": false,
       "instrument_failure": null
@@ -189,6 +179,16 @@
       "threshold": 15,
       "passed": true,
       "type": "websuite",
+      "error": null,
+      "not_measured": false,
+      "instrument_failure": null
+    },
+    {
+      "name": "shelf",
+      "diff": 0.057291666666666664,
+      "threshold": 15,
+      "passed": true,
+      "type": "builtins",
       "error": null,
       "not_measured": false,
       "instrument_failure": null
