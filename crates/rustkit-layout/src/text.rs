@@ -3090,7 +3090,7 @@ impl TextShaper {
                     // wherever they land (they modify a neighbour).
                     GlyphFace::Ignorable => 0.0,
                     GlyphFace::Fallback { emoji } => {
-                        match Self::fallback_glyph_advance(c, emoji, &ct_font) {
+                        match Self::fallback_glyph_advance(c, emoji, &ct_font, weight.0, italic) {
                             Some((adv, asc, desc, lead)) => {
                                 used_fallback_extents = Some(match used_fallback_extents {
                                     Some((a, d, l)) => (a.max(asc), d.max(desc), l.max(lead)),
@@ -3258,8 +3258,11 @@ impl TextShaper {
         c: char,
         emoji: bool,
         primary: &core_text::font::CTFont,
+        weight: u16,
+        italic: bool,
     ) -> Option<(f32, f32, f32, f32)> {
-        let (font, glyph) = rustkit_text::macos::fallback_face_for_presentation(primary, c, emoji)?;
+        // At the run's weight (FALLBACK-WEIGHT-500), as paint resolves it.
+        let (font, glyph) = rustkit_text::macos::fallback_face_weighted(primary, c, emoji, weight, italic)?;
         Some((
             rustkit_text::macos::glyph_advance(&font, glyph),
             rustkit_text::macos::blink_ascent(&font),

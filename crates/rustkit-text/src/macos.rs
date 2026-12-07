@@ -919,20 +919,48 @@ pub fn fallback_face_for_presentation(
     ch: char,
     emoji: bool,
 ) -> Option<(CTFont, u16)> {
+    fallback_face_cached(primary, ch, emoji, None)
+}
+
+/// FALLBACK-WEIGHT-500: [`fallback_face_for_presentation`] for text whose
+/// CSS weight is `weight` (italic when `italic`). Chrome for Testing 148
+/// takes the cascade face's family and matches the requested weight in it
+/// (the nearest Core Text weight trait, `family_descriptor_font`), not the
+/// weight the primary resolved to: `500 24px sans-serif` Han is PingFang
+/// SC Medium although Helvetica has no 500 and resolves to Regular (whose
+/// cascade face is PingFang Regular); Georgia and Times 500 Han is Songti
+/// Bold, 800 Songti Black. Emoji faces and the system UI's own fallback
+/// faces (`.`-prefixed families) are not matched again.
+pub fn fallback_face_weighted(
+    primary: &CTFont,
+    ch: char,
+    emoji: bool,
+    weight: u16,
+    italic: bool,
+) -> Option<(CTFont, u16)> {
+    fallback_face_cached(primary, ch, emoji, Some((weight, italic)))
+}
+
+fn fallback_face_cached(
+    primary: &CTFont,
+    ch: char,
+    emoji: bool,
+    style: Option<(u16, bool)>,
+) -> Option<(CTFont, u16)> {
     use std::cell::RefCell;
     use std::collections::HashMap;
 
-    type Key = (String, u32, char, bool);
+    type Key = (String, u32, char, bool, Option<(u16, bool)>);
     thread_local! {
         static FOUND: RefCell<HashMap<Key, Option<(CTFont, u16)>>> = RefCell::new(HashMap::new());
     }
     const MAX_ENTRIES: usize = 4096;
 
-    let key = (postscript_name_or_empty(primary), (primary.pt_size() as f32).to_bits(), ch, emoji);
+    let key = (postscript_name_or_empty(primary), (primary.pt_size() as f32).to_bits(), ch, emoji, style);
     if let Some(hit) = FOUND.with(|m| m.borrow().get(&key).cloned()) {
         return hit;
     }
-    let found = fallback_face_uncached(primary, ch, emoji);
+    let found = fallback_face_uncached(primary, ch, emoji, style);
     FOUND.with(|m| {
         let mut m = m.borrow_mut();
         if m.len() >= MAX_ENTRIES {
@@ -943,7 +971,12 @@ pub fn fallback_face_for_presentation(
     found
 }
 
-fn fallback_face_uncached(primary: &CTFont, ch: char, emoji: bool) -> Option<(CTFont, u16)> {
+fn fallback_face_uncached(
+    primary: &CTFont,
+    ch: char,
+    emoji: bool,
+    style: Option<(u16, bool)>,
+) -> Option<(CTFont, u16)> {
     let size = primary.pt_size();
     let named = |families: &[&str]| -> Option<(CTFont, u16)> {
         families.iter().find_map(|name| {
@@ -964,11 +997,35 @@ fn fallback_face_uncached(primary: &CTFont, ch: char, emoji: bool) -> Option<(CT
     // under Helvetica is Apple Symbols, not Apple Color Emoji).
     let text_request = !emoji && has_emoji_presentation(ch);
     if let Some(font) = cascade_font(primary, ch, text_request) {
+        if let Some((weight, italic)) = style.filter(|_| !emoji) {
+            if let Some(hit) = weighted_in_family(&font, ch, weight, italic) {
+                return Some(hit);
+            }
+        }
         if let Some(glyph) = color_glyph_id(&font, ch) {
             return Some((font, glyph));
         }
     }
     named(GLYPH_FALLBACK_FAMILIES)
+}
+
+/// The face of `face`'s family nearest CSS `weight` (and `italic`), with
+/// its glyph for `ch`, as Chrome matches a fallback face: `None` for a
+/// system UI family, a family Core Text substitutes, or a face without the
+/// character (the cascade face then stands).
+fn weighted_in_family(face: &CTFont, ch: char, weight: u16, italic: bool) -> Option<(CTFont, u16)> {
+    let family = family_name_or_empty(face);
+    if family.is_empty() || family.starts_with('.') {
+        return None;
+    }
+    let matched = family_descriptor_font(&family, face.pt_size(), weight, italic);
+    if normalize_name(&family_name_or_empty(&matched)) != normalize_name(&family) {
+        return None;
+    }
+    let matched = canonical(matched);
+    let matched = with_optical_size(&matched).unwrap_or(matched);
+    let glyph = color_glyph_id(&matched, ch)?;
+    Some((matched, glyph))
 }
 
 /// Core Text's cascade face for `ch` under `primary`, at `primary`'s size;
@@ -1906,8 +1963,10 @@ impl GlyphRasterizer {
 
     /// Fallback rasterization for characters without glyphs
     fn rasterize_fallback(&self, ch: char) -> Option<(Vec<u8>, u32, u32, f32, f32, f32)> {
-        // The face layout shaped this character with (`fallback_face_for`).
-        if let Some((fallback_font, glyph)) = fallback_face_for(&self.font, ch) {
+        // The face layout shaped this character with, at this run's weight.
+        if let Some((fallback_font, glyph)) =
+            fallback_face_weighted(&self.font, ch, has_emoji_presentation(ch), self.font_weight, self.font_italic)
+        {
             if let Some(result) = self.rasterize_glyph_with_font(&fallback_font, glyph) {
                 return Some(result);
             }
@@ -2044,7 +2103,7 @@ impl GlyphRasterizer {
                 }
             }
             GlyphFace::Fallback { emoji } => {
-                let (font, glyph) = fallback_face_for_presentation(&self.font, ch, emoji)?;
+                let (font, glyph) = fallback_face_weighted(&self.font, ch, emoji, self.font_weight, self.font_italic)?;
                 if is_color_face(&font) {
                     self.rasterize_char_color_with_font(&font, ch).map(GlyphRaster::Color)
                 } else {
