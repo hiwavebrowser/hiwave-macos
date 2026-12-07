@@ -482,14 +482,14 @@ pub fn family_face(family: &str, size: f64, weight: u16, italic: bool) -> Option
 
     let face = lookup(weight)?;
     if weight <= 500 && is_bold(&face) {
-        return Some(lookup(400).filter(|f| !is_bold(f)).unwrap_or(face));
+        return Some(canonical(lookup(400).filter(|f| !is_bold(f)).unwrap_or(face)));
     }
     if weight >= 600 && !is_bold(&face) {
         if let Some(bold) = lookup(700).filter(is_bold) {
-            return Some(bold);
+            return Some(canonical(bold));
         }
     }
-    Some(face)
+    Some(canonical(face))
 }
 
 /// `CTFontCreateWithFontDescriptor` for `{ family, weight trait [, italic] }`.
@@ -1009,6 +1009,7 @@ fn cascade_font(primary: &CTFont, ch: char, text_request: bool) -> Option<CTFont
     if postscript_name_or_empty(&font) == "LastResort" {
         return None;
     }
+    let font = canonical(font);
     Some(with_optical_size(&font).unwrap_or(font))
 }
 
@@ -1110,10 +1111,98 @@ pub fn named_font(name: &str, size: f64) -> Option<CTFont> {
     let family = normalize_name(&font.family_name());
     let postscript = normalize_name(&font.postscript_name());
     if family == want || postscript == want || postscript.starts_with(&want) {
-        Some(font)
+        Some(canonical(font))
     } else {
         None
     }
+}
+
+/// `font`, or the same face built from its font file when that differs
+/// (`file_instance`). Every platform face made for text passes through
+/// here: `named_font`, `family_face`, `cascade_font`.
+pub fn canonical(font: CTFont) -> CTFont {
+    file_instance(&font).unwrap_or(font)
+}
+
+/// PINGFANG-VARIABLE-MASTER: a named instance of a variable font, built
+/// from its font file's own descriptors (`CTFontManagerCreateFontDescriptorsFromURL`)
+/// at the same size; `None` for a face with no variation axes, no file, a
+/// system UI face (`.`-prefixed: the system font APIs make those), or a
+/// file that does not list it.
+///
+/// `CTFontCreateWithName` and a family/trait descriptor give PingFang's
+/// named instances (`PingFangSC-Regular`, ...) the static faces' advances,
+/// 1em a Han character. The same faces from `PingFangUI.ttc` advance 0.32px
+/// more per character at 16px, which is what Chrome for Testing 148 lays
+/// out (it builds the face from the font's data); the ink is identical.
+/// Of the 46 named variable faces installed on macOS 27.2 only PingFang's
+/// 24 differ (`no_variable_face_but_pingfang_moves`).
+fn file_instance(font: &CTFont) -> Option<CTFont> {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    thread_local! {
+        static MADE: RefCell<HashMap<(String, u64), Option<CTFont>>> = RefCell::new(HashMap::new());
+    }
+    const MAX_ENTRIES: usize = 1024;
+    let name = postscript_name_or_empty(font);
+    if name.is_empty() || name.starts_with('.') {
+        return None;
+    }
+    let key = (name, font.pt_size().to_bits());
+    if let Some(hit) = MADE.with(|m| m.borrow().get(&key).cloned()) {
+        return hit;
+    }
+    let made = file_instance_uncached(font, &key.0);
+    MADE.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.len() >= MAX_ENTRIES {
+            m.clear();
+        }
+        m.insert(key, made.clone());
+    });
+    made
+}
+
+fn file_instance_uncached(font: &CTFont, name: &str) -> Option<CTFont> {
+    use core_foundation::array::{CFArray, CFArrayRef};
+    use core_foundation::base::{CFTypeRef, TCFType};
+    use core_foundation::url::{CFURL, CFURLRef};
+    use core_foundation::string::CFStringRef;
+    use core_text::font_descriptor::CTFontDescriptor;
+
+    #[link(name = "CoreText", kind = "framework")]
+    extern "C" {
+        static kCTFontURLAttribute: CFStringRef;
+        fn CTFontCopyAttribute(font: core_text::font::CTFontRef, attribute: CFStringRef) -> CFTypeRef;
+        fn CTFontManagerCreateFontDescriptorsFromURL(url: CFURLRef) -> CFArrayRef;
+    }
+    if font.get_variation_axes().is_none_or(|axes| axes.is_empty()) {
+        return None;
+    }
+    // SAFETY: `font` is live; the attribute key is Core Text's constant;
+    // the result follows the create rule and is null when the face has no
+    // file (a font made from data).
+    let url = unsafe {
+        let raw = CTFontCopyAttribute(font.as_concrete_TypeRef(), kCTFontURLAttribute);
+        if raw.is_null() {
+            return None;
+        }
+        CFURL::wrap_under_create_rule(raw as CFURLRef)
+    };
+    // SAFETY: `url` is a live CFURL; the result follows the create rule
+    // and is null when the file lists no faces.
+    let descriptors = unsafe {
+        let raw = CTFontManagerCreateFontDescriptorsFromURL(url.as_concrete_TypeRef());
+        if raw.is_null() {
+            return None;
+        }
+        CFArray::<CTFontDescriptor>::wrap_under_create_rule(raw)
+    };
+    let size = font.pt_size();
+    descriptors.iter().find_map(|desc| {
+        let made = font::new_from_descriptor(&desc, size);
+        (postscript_name_or_empty(&made) == name).then_some(made)
+    })
 }
 
 /// Create a CTFont with the specified family and size.
@@ -2223,6 +2312,50 @@ pub fn get_available_fonts() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// PINGFANG-VARIABLE-MASTER guard: of every installed named face with
+    /// variation axes, `canonical` (the face from its font file) changes
+    /// the advances of PingFang's only. A macOS that adds a variable face
+    /// whose named instance advances differently from its file fails here,
+    /// and is checked against Chrome before it moves layout.
+    #[test]
+    fn no_variable_face_but_pingfang_moves() {
+        use core_foundation::array::{CFArray, CFArrayRef};
+        use core_foundation::base::TCFType;
+        use core_foundation::string::CFString;
+        extern "C" {
+            fn CTFontManagerCopyAvailablePostScriptNames() -> CFArrayRef;
+        }
+        let names = unsafe { CFArray::<CFString>::wrap_under_create_rule(CTFontManagerCopyAvailablePostScriptNames()) };
+        let sample: Vec<u16> = "Hamburgefonstiv 0123456789 \u{4e2d}\u{6587}\u{7f51}\u{9875}".encode_utf16().collect();
+        // The advances of the sample's glyphs the face has (glyph 0 skipped).
+        let width = |f: &CTFont| -> f32 {
+            let mut glyphs = vec![0u16; sample.len()];
+            // SAFETY: both buffers hold `sample.len()` UTF-16 units / glyphs.
+            unsafe { f.get_glyphs_for_characters(sample.as_ptr(), glyphs.as_mut_ptr(), sample.len() as isize) };
+            glyphs.iter().filter(|g| **g != 0).map(|g| glyph_advance(f, *g)).sum()
+        };
+        let (mut variable, mut moved) = (0, Vec::new());
+        for name in names.iter() {
+            let name = name.to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            let Ok(by_name) = font::new_from_name(&name, 24.0) else { continue };
+            if by_name.get_variation_axes().is_none_or(|a| a.is_empty()) {
+                continue;
+            }
+            variable += 1;
+            let Some(from_file) = file_instance(&by_name) else { continue };
+            if (width(&by_name) - width(&from_file)).abs() > 0.01 {
+                moved.push(name);
+            }
+        }
+        assert!(variable > 0, "no variable faces found");
+        let others: Vec<&String> = moved.iter().filter(|n| !n.starts_with("PingFang")).collect();
+        assert!(others.is_empty(), "variable faces whose file instance advances differently: {others:?}");
+        assert!(moved.iter().any(|n| n == "PingFangSC-Regular"), "PingFangSC-Regular should move: {moved:?}");
+    }
     
     #[test]
     fn test_create_font() {
