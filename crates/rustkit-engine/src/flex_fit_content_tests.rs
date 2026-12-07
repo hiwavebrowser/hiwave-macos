@@ -158,3 +158,42 @@ fn wikipedia_title_bar_and_tabs_sit_as_in_chrome() {
          y1:15.1 y2:15.1"
     );
 }
+
+/// The other side of the same rule (WPT css-position/position-absolute-in-
+/// inline-006, 007b, 008a, 009, 011): a span that ends `XXXXX <abs> ` at the
+/// end of its block's last line keeps no trailing space, so it is as wide as
+/// `XXXXX`. Taking the whitespace after the absolute box for the space's
+/// neighbour kept one, and the span (and the absolute box sized from it) was
+/// a space too wide. Inside a line, `XXXXX <abs> ZZ` keeps one space. Chrome
+/// for Testing 148: each span the width of its control.
+#[test]
+fn a_space_before_an_absolute_box_at_a_line_end_is_not_kept() {
+    let html = "<!doctype html><body style='margin:0;font:16px Arial'>\
+         <div style='width:600px'>XX <span id=a>XXXXX </span>\n</div>\
+         <div style='width:600px'>XX <span id=b>XXXXX <i style='position:absolute'></i></span>\n</div>\
+         <div style='width:600px'>XX <span id=c>XXXXX <i style='position:absolute'></i> </span>\n</div>\
+         <div style='width:600px'>XX <span id=k>XXXXX</span></div>\
+         <div style='width:600px'>XX <span id=m>XXXXX <i style='position:absolute'></i> ZZ</span></div>\
+         <div style='width:600px'>XX <span id=k2>XXXXX ZZ</span></div>";
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let id = engine
+        .create_headless_view(Bounds::new(0, 0, 1280, 800))
+        .expect("headless view");
+    engine.load_html(id, html).expect("load_html");
+    let value = engine
+        .execute_script(
+            id,
+            "['a','b','c','k','m','k2'].map(function (i) { return i + ':' + \
+             document.getElementById(i).getBoundingClientRect().width.toFixed(1); }).join(' ')",
+        )
+        .expect("script");
+    let got = value
+        .strip_prefix("String(\"")
+        .and_then(|v| v.strip_suffix("\")"))
+        .unwrap_or(&value);
+    let w: std::collections::HashMap<&str, &str> =
+        got.split(' ').filter_map(|p| p.split_once(':')).collect();
+    let (k, k2) = (w["k"], w["k2"]);
+    let want = format!("a:{k} b:{k} c:{k} k:{k} m:{k2} k2:{k2}");
+    assert_eq!(got, want, "spans against their controls (Chrome 148: equal)");
+}
