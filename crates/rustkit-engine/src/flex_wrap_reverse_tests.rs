@@ -2,7 +2,8 @@
 //! container's lines run from the cross-end up (css-flexbox-1 §5.2): the
 //! first line sits at the bottom, `align-content` and `align-items`
 //! swap cross-start and cross-end. RustKit stacked them top-down like
-//! `wrap`.
+//! `wrap`. A column case and margin cases (physical margins, auto margins)
+//! are checked too.
 //!
 //! Expected values are getBoundingClientRect, relative to each container,
 //! in Chrome for Testing 148.0.7778.216 on this markup (2026-12-07).
@@ -19,7 +20,7 @@ fn eval(page: &str, script: &str) -> String {
     got.trim_start_matches("String(\"").trim_end_matches("\")").to_string()
 }
 
-const PAGE: &str = "<!doctype html><body style=\"margin:0\"><style>.f{display:flex;flex-wrap:wrap-reverse;width:30px;margin-bottom:10px} .f i{display:block;width:20px}</style><div class=f id=c1><i style=\"height:10px\"></i><i style=\"height:30px\"></i></div><div class=f id=c2 style=\"height:100px\"><i style=\"height:10px\"></i><i style=\"height:30px\"></i></div><div class=f id=c3 style=\"height:100px;align-content:center\"><i style=\"height:10px\"></i><i style=\"height:30px\"></i></div><div class=f id=c4 style=\"height:100px;align-content:space-between\"><i style=\"height:10px\"></i><i style=\"height:30px\"></i><i style=\"height:5px\"></i></div><div class=f id=c5 style=\"width:50px;align-items:flex-start\"><i style=\"height:10px\"></i><i style=\"height:30px\"></i><i style=\"height:5px\"></i></div><div class=f id=c6 style=\"width:50px;align-items:flex-end\"><i style=\"height:10px\"></i><i style=\"height:30px\"></i><i style=\"height:5px\"></i></div><div class=f id=c7 style=\"width:50px\"><i style=\"height:10px\"></i><i style=\"height:30px\"></i><i style=\"height:5px\"></i></div><div class=f id=c8 style=\"width:50px;flex-direction:row-reverse\"><i style=\"height:10px\"></i><i style=\"height:30px\"></i><i style=\"height:5px\"></i></div><div class=f id=c9 style=\"width:50px;height:100px;align-content:stretch\"><i style=\"height:10px\"></i><i style=\"height:30px\"></i><i style=\"height:5px\"></i></div>";
+const PAGE: &str = "<!doctype html><body style=\"margin:0\"><style>.f{display:flex;flex-wrap:wrap-reverse;width:30px;margin-bottom:10px} .f i{display:block;width:20px}</style><div class=f id=c1><i style=\"height:10px\"></i><i style=\"height:30px\"></i></div><div class=f id=c2 style=\"height:100px\"><i style=\"height:10px\"></i><i style=\"height:30px\"></i></div><div class=f id=c3 style=\"height:100px;align-content:center\"><i style=\"height:10px\"></i><i style=\"height:30px\"></i></div><div class=f id=c4 style=\"height:100px;align-content:space-between\"><i style=\"height:10px\"></i><i style=\"height:30px\"></i><i style=\"height:5px\"></i></div><div class=f id=c5 style=\"width:50px;align-items:flex-start\"><i style=\"height:10px\"></i><i style=\"height:30px\"></i><i style=\"height:5px\"></i></div><div class=f id=c6 style=\"width:50px;align-items:flex-end\"><i style=\"height:10px\"></i><i style=\"height:30px\"></i><i style=\"height:5px\"></i></div><div class=f id=c7 style=\"width:50px\"><i style=\"height:10px\"></i><i style=\"height:30px\"></i><i style=\"height:5px\"></i></div><div class=f id=c8 style=\"width:50px;flex-direction:row-reverse\"><i style=\"height:10px\"></i><i style=\"height:30px\"></i><i style=\"height:5px\"></i></div><div class=f id=c9 style=\"width:50px;height:100px;align-content:stretch\"><i style=\"height:10px\"></i><i style=\"height:30px\"></i><i style=\"height:5px\"></i></div><div class=f id=d1 style=\"flex-direction:column;height:30px;width:50px\"><i style=\"height:20px;width:10px\"></i><i style=\"height:20px;width:15px\"></i></div><div class=f id=d2 style=\"width:50px\"><i style=\"height:10px;margin:3px 0 7px\"></i><i style=\"height:30px\"></i><i style=\"height:5px;margin-top:4px\"></i></div><div class=f id=d3 style=\"width:50px;align-items:center\"><i style=\"height:10px;margin-top:auto\"></i><i style=\"height:30px\"></i><i style=\"height:5px;margin-bottom:auto\"></i></div>";
 
 #[test]
 fn wrap_reverse_lines_stack_from_the_cross_end_as_in_chrome() {
@@ -37,6 +38,9 @@ fn wrap_reverse_lines_stack_from_the_cross_end_as_in_chrome() {
         "c7 h35 0,25,10 20,5,30 0,0,5",
         "c8 h35 30,25,10 10,5,30 30,0,5",
         "c9 h100 0,90,10 20,70,30 0,32.5,5",
+        "d1 h30 40,0,20 12.5,0,20",
+        "d2 h39 0,22,10 20,9,30 0,4,5",
+        "d3 h35 0,25,10 20,5,30 0,0,5",
     ];
     let off: Vec<String> = got
         .split('|')

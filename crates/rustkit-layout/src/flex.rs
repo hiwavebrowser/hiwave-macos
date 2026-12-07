@@ -883,6 +883,7 @@ fn layout_flex_container_at_run(
         total_cross_size,
         cross_gap,
         style.align_content,
+        wrap == FlexWrap::WrapReverse,
     );
 
     // 8. Main axis alignment (justify-content) and positioning
@@ -899,7 +900,7 @@ fn layout_flex_container_at_run(
 
     // 9. Cross axis alignment (align-items, align-self)
     for line in &mut lines {
-        align_cross_axis(line, style.align_items);
+        align_cross_axis(line, style.align_items, wrap == FlexWrap::WrapReverse);
     }
 
     // 10. Apply final positions to layout boxes
@@ -1345,6 +1346,7 @@ fn layout_flex_container_at_run(
         total_cross_size,
         cross_gap,
         style.align_content,
+        wrap == FlexWrap::WrapReverse,
     );
     for line in &mut lines {
         // Re-stretch (css-flexbox-1 §9.4.11) against the line's FINAL cross
@@ -1427,7 +1429,7 @@ fn layout_flex_container_at_run(
                 }
             }
         }
-        align_cross_axis(line, style.align_items);
+        align_cross_axis(line, style.align_items, wrap == FlexWrap::WrapReverse);
         for item in &mut line.items {
             if item.cross_margin_auto != (false, false) {
                 let m = &mut item.layout_box.dimensions.margin;
@@ -3027,6 +3029,7 @@ fn distribute_lines(
     _total_cross: f32,
     cross_gap: f32,
     align_content: AlignContent,
+    reverse_cross: bool,
 ) {
     if lines.is_empty() {
         return;
@@ -3072,6 +3075,17 @@ fn distribute_lines(
     for line in lines.iter_mut() {
         line.cross_position = cross_pos;
         cross_pos += line.cross_size + spacing;
+    }
+    // `wrap-reverse` swaps cross-start and cross-end (css-flexbox-1 §5.2):
+    // the first line sits at the cross-end and `align-content` packs from
+    // there, so the placement above is mirrored in the container (Chrome
+    // 148: two lines of a 40px row container at 30 and 0, not 0 and 10).
+    // Overflowing lines then leave through the cross-start side's opposite,
+    // as there.
+    if reverse_cross {
+        for line in lines.iter_mut() {
+            line.cross_position = container_cross - line.cross_position - line.cross_size;
+        }
     }
 }
 
@@ -3225,62 +3239,78 @@ fn distribute_main_axis(
 }
 
 /// Align items on cross axis within line.
-fn align_cross_axis(line: &mut FlexLine, align_items: AlignItems) {
+fn align_cross_axis(line: &mut FlexLine, align_items: AlignItems, reverse_cross: bool) {
     for item in &mut line.items {
-        let align = if item.align_self == AlignSelf::Auto {
-            align_items
-        } else {
-            match item.align_self {
-                AlignSelf::Auto => align_items,
-                AlignSelf::FlexStart => AlignItems::FlexStart,
-                AlignSelf::FlexEnd => AlignItems::FlexEnd,
-                AlignSelf::Center => AlignItems::Center,
-                AlignSelf::Baseline => AlignItems::Baseline,
-                AlignSelf::Stretch => AlignItems::Stretch,
-            }
-        };
-
-        // §8.1/§9.6.13: an auto cross margin takes the free space, and
-        // `align-self` then has none to work with. Run twice per layout
-        // (before and after the items are flowed), so start from 0.
-        let (auto_start, auto_end) = item.cross_margin_auto;
-        if auto_start || auto_end {
-            if auto_start {
-                item.cross_margin_start = 0.0;
-            }
-            if auto_end {
-                item.cross_margin_end = 0.0;
-            }
-            let outer = item.cross_size + item.cross_margin_start + item.cross_margin_end;
-            let free = (line.cross_size - outer).max(0.0);
-            let share = if auto_start && auto_end { free / 2.0 } else { free };
-            if auto_start {
-                item.cross_margin_start = share;
-            }
-            if auto_end {
-                item.cross_margin_end = share;
-            }
-            item.cross_position = item.cross_margin_start;
-            continue;
+        // Under `wrap-reverse` cross-start is the far edge: align with the
+        // margins taken in flex-relative order (the bottom margin is the
+        // start one in a row), then mirror the offset in the line.
+        if reverse_cross {
+            std::mem::swap(&mut item.cross_margin_start, &mut item.cross_margin_end);
+            item.cross_margin_auto = (item.cross_margin_auto.1, item.cross_margin_auto.0);
         }
-
-        // Negative free space is kept: `flex-end` and `center` are unsafe
-        // unless the author writes `safe` (CSS Box Alignment 3 §4.4), so an
-        // item taller than its line overflows above it (end) or on both
-        // sides (center). Clamping at 0 pinned it to the start: a 40px item
-        // centred in a 20px row sat at 0, Chromium -10 (CH2.B9). `safe` is
-        // not parsed (`safe center` falls back to `stretch`).
-        let outer_cross = item.cross_size + item.cross_margin_start + item.cross_margin_end;
-        let free_space = line.cross_size - outer_cross;
-
-        item.cross_position = match align {
-            AlignItems::FlexStart => item.cross_margin_start,
-            AlignItems::FlexEnd => free_space + item.cross_margin_start,
-            AlignItems::Center => free_space / 2.0 + item.cross_margin_start,
-            AlignItems::Baseline => item.cross_margin_start, // Simplified
-            AlignItems::Stretch => item.cross_margin_start,
-        };
+        align_item_in_line(item, line.cross_size, align_items);
+        if reverse_cross {
+            std::mem::swap(&mut item.cross_margin_start, &mut item.cross_margin_end);
+            item.cross_margin_auto = (item.cross_margin_auto.1, item.cross_margin_auto.0);
+            item.cross_position = line.cross_size - item.cross_position - item.cross_size;
+        }
     }
+}
+
+fn align_item_in_line(item: &mut FlexItem, line_cross_size: f32, align_items: AlignItems) {
+    let align = if item.align_self == AlignSelf::Auto {
+        align_items
+    } else {
+        match item.align_self {
+            AlignSelf::Auto => align_items,
+            AlignSelf::FlexStart => AlignItems::FlexStart,
+            AlignSelf::FlexEnd => AlignItems::FlexEnd,
+            AlignSelf::Center => AlignItems::Center,
+            AlignSelf::Baseline => AlignItems::Baseline,
+            AlignSelf::Stretch => AlignItems::Stretch,
+        }
+    };
+
+    // §8.1/§9.6.13: an auto cross margin takes the free space, and
+    // `align-self` then has none to work with. Run twice per layout
+    // (before and after the items are flowed), so start from 0.
+    let (auto_start, auto_end) = item.cross_margin_auto;
+    if auto_start || auto_end {
+        if auto_start {
+            item.cross_margin_start = 0.0;
+        }
+        if auto_end {
+            item.cross_margin_end = 0.0;
+        }
+        let outer = item.cross_size + item.cross_margin_start + item.cross_margin_end;
+        let free = (line_cross_size - outer).max(0.0);
+        let share = if auto_start && auto_end { free / 2.0 } else { free };
+        if auto_start {
+            item.cross_margin_start = share;
+        }
+        if auto_end {
+            item.cross_margin_end = share;
+        }
+        item.cross_position = item.cross_margin_start;
+        return;
+    }
+
+    // Negative free space is kept: `flex-end` and `center` are unsafe
+    // unless the author writes `safe` (CSS Box Alignment 3 §4.4), so an
+    // item taller than its line overflows above it (end) or on both
+    // sides (center). Clamping at 0 pinned it to the start: a 40px item
+    // centred in a 20px row sat at 0, Chromium -10 (CH2.B9). `safe` is
+    // not parsed (`safe center` falls back to `stretch`).
+    let outer_cross = item.cross_size + item.cross_margin_start + item.cross_margin_end;
+    let free_space = line_cross_size - outer_cross;
+
+    item.cross_position = match align {
+        AlignItems::FlexStart => item.cross_margin_start,
+        AlignItems::FlexEnd => free_space + item.cross_margin_start,
+        AlignItems::Center => free_space / 2.0 + item.cross_margin_start,
+        AlignItems::Baseline => item.cross_margin_start, // Simplified
+        AlignItems::Stretch => item.cross_margin_start,
+    };
 }
 
 /// Apply computed positions to layout boxes.
