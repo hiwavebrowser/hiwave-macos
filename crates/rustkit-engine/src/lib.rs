@@ -547,6 +547,8 @@ mod inline_size_ignored_tests;
 #[cfg(test)]
 mod aspect_ratio_width_tests;
 #[cfg(all(test, feature = "headless"))]
+mod attr_content_tests;
+#[cfg(all(test, feature = "headless"))]
 mod attr_write_style_tests;
 #[cfg(all(test, feature = "headless"))]
 mod pseudo_custom_props_var_tests;

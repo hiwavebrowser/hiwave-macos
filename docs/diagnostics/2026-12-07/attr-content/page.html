@@ -1,0 +1,24 @@
+<!doctype html><html><head><style>
+body{margin:0;font:16px/20px monospace}
+div{height:20px}
+#a::after{content:attr(data-label)}
+#b::before{content:"(" attr(title) ")"}
+#c::before{content:"(" attr(data-missing) ")"}
+#d::after{content:attr(data-x, "fb")}
+#e::after{content:attr(DATA-LABEL)}
+#f::after{content:attr(data-label)}
+#g::after{content:attr(data-q)}
+#h::after{content:attr(data-label) " / alt"}
+</style></head><body>
+<div id="a" data-label="Hello"></div>
+<div id="b" title="T i">x</div>
+<div id="c"></div>
+<div id="d"></div>
+<div id="e" data-label="Up"></div>
+<div id="f" data-label="old"></div>
+<div id="g" data-q='say "hi" \o/'></div>
+<div id="h" data-label="L"></div>
+<script>
+requestAnimationFrame(()=>{ document.getElementById('f').setAttribute('data-label','new!'); });
+</script>
+</body></html>

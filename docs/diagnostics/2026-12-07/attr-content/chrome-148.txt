@@ -1,0 +1,14 @@
+ATTR-CONTENT: Chrome for Testing 148.0.7778.216, headless, 400x200 at 1x.
+page.html through chrome_attr.mjs (copy into tools/parity_oracle; args: page.html out.png).
+getComputedStyle(div, '::before' / '::after').content after the rAF write:
+
+  a  ::after  content:attr(data-label), data-label="Hello"          "Hello"
+  b  ::before content:"(" attr(title) ")", title="T i"               "(T i)"
+  c  ::before content:"(" attr(data-missing) ")", no attribute       "()"
+  d  ::after  content:attr(data-x, "fb"), no attribute               "fb"
+  e  ::after  content:attr(DATA-LABEL), data-label="Up"              "Up"   (HTML attribute names are case-insensitive)
+  f  ::after  content:attr(data-label), "old" then setAttribute "new!" in a rAF   "new!"
+  g  ::after  content:attr(data-q), data-q='say "hi" \o/'            say "hi" \o/ (as written)
+  h  ::after  content:attr(data-label) " / alt", data-label="L"      "L / alt"
+
+Ink extents (x, monospace 16px): a 0-47, b 3-57, c 3-16, d 1-18, e 1-18, f 1-35, g 1-114, h 1-65.
