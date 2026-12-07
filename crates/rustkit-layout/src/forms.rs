@@ -135,44 +135,38 @@ impl TextInputSpacing {
     /// The characters drawn for `value`, and for each character boundary
     /// of `value` (`0..=n`) the index of the drawn character at it: the
     /// transform can change the count (uppercase `ß` draws `SS`), and the
-    /// caret and selection are indices into `value`. Character by
-    /// character; `capitalize` uppercases the first letter of each word,
-    /// a word starting at any grapheme cluster that does not follow a word
-    /// character (a letter, a digit, `_`, or an apostrophe after one): as
-    /// Chrome 148 does, "(hello" -> "(Hello", "x.y" -> "X.Y", "don't" ->
-    /// "Don't", "1imi" stays.
+    /// caret and selection are indices into `value`. The same transform
+    /// as page text (`apply_text_transform`), character by character:
+    /// `capitalize` titlecases each word's first letter
+    /// (`text::capitalized_chars`), `lowercase` gives a final sigma ς.
     pub fn display(&self, value: &str) -> (String, Vec<usize>) {
         use rustkit_css::TextTransform as T;
-        use unicode_segmentation::UnicodeSegmentation;
-        let word = |c: char| c.is_alphanumeric() || c == '_';
-        // The first character of each grapheme cluster, by char index.
-        let mut heads = vec![false; value.chars().count()];
-        let mut at = 0usize;
-        for g in value.graphemes(true) {
-            heads[at] = true;
-            at += g.chars().count();
-        }
+        let capitalized = match self.text_transform {
+            T::Capitalize => crate::text::capitalized_chars(value),
+            _ => Vec::new(),
+        };
+        // The whole value lowercased, for the final sigma (ς): it depends
+        // on the neighbours, so one character alone can't give it. Every
+        // other character lowercases to what it does alone, so the
+        // character's piece is the same count of characters from here.
+        let lowered: Vec<char> = match self.text_transform {
+            T::Lowercase => value.to_lowercase().chars().collect(),
+            _ => Vec::new(),
+        };
         let mut shown = String::with_capacity(value.len());
         let mut starts = Vec::with_capacity(value.len() + 1);
         let mut drawn = 0usize;
-        // The heads of the two clusters before this one.
-        let (mut prev, mut prev2): (Option<char>, Option<char>) = (None, None);
         for (i, c) in value.chars().enumerate() {
             starts.push(drawn);
             let before = shown.len();
-            let in_word = match prev {
-                Some('\'' | '\u{2019}') => prev2.is_some_and(word),
-                Some(p) => word(p),
-                None => false,
-            };
             match self.text_transform {
                 T::Uppercase => shown.extend(c.to_uppercase()),
-                T::Lowercase => shown.extend(c.to_lowercase()),
-                T::Capitalize if heads[i] && !in_word && c.is_alphabetic() => shown.extend(c.to_uppercase()),
+                T::Lowercase => {
+                    let n = c.to_lowercase().count();
+                    shown.extend(&lowered[drawn..drawn + n]);
+                }
+                T::Capitalize if capitalized[i] => shown.push(crate::text::titlecase(c)),
                 _ => shown.push(c),
-            }
-            if heads[i] {
-                (prev2, prev) = (prev, Some(c));
             }
             drawn += shown[before..].chars().count();
         }

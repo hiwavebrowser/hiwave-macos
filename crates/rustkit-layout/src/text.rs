@@ -941,22 +941,70 @@ pub fn apply_text_transform(text: &str, transform: TextTransform) -> String {
     match transform {
         TextTransform::None => text.to_string(),
         TextTransform::Uppercase => text.to_uppercase(),
+        // `str::to_lowercase` gives a word-final capital sigma its final
+        // form (ς), as Chrome does; per character it would not.
         TextTransform::Lowercase => text.to_lowercase(),
-        TextTransform::Capitalize => {
-            let mut result = String::with_capacity(text.len());
-            let mut capitalize_next = true;
-            for c in text.chars() {
-                if c.is_whitespace() {
-                    capitalize_next = true;
-                    result.push(c);
-                } else if capitalize_next {
-                    result.extend(c.to_uppercase());
-                    capitalize_next = false;
-                } else {
-                    result.push(c);
-                }
+        TextTransform::Capitalize => text
+            .chars()
+            .zip(capitalized_chars(text))
+            .map(|(c, start)| if start { titlecase(c) } else { c })
+            .collect(),
+    }
+}
+
+/// For each character of `text`, whether `capitalize` titlecases it:
+/// the first character of a grapheme cluster that is a letter and does
+/// not follow a word character (a letter, a digit, `_`, or an apostrophe
+/// after one). As Chrome 148 does: "(hello" -> "(Hello", "x.y" -> "X.Y",
+/// "foo-bar" -> "Foo-Bar", "don't" -> "Don't", "1imi" and "_ab" stay.
+pub fn capitalized_chars(text: &str) -> Vec<bool> {
+    use unicode_segmentation::UnicodeSegmentation;
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut heads = vec![false; text.chars().count()];
+    let mut at = 0usize;
+    for g in text.graphemes(true) {
+        heads[at] = true;
+        at += g.chars().count();
+    }
+    // The heads of the two clusters before this one.
+    let (mut prev, mut prev2): (Option<char>, Option<char>) = (None, None);
+    text.chars()
+        .enumerate()
+        .map(|(i, c)| {
+            let in_word = match prev {
+                Some('\'' | '\u{2019}') => prev2.is_some_and(word),
+                Some(p) => word(p),
+                None => false,
+            };
+            if heads[i] {
+                (prev2, prev) = (prev, Some(c));
             }
-            result
+            heads[i] && !in_word && c.is_alphabetic()
+        })
+        .collect()
+}
+
+/// The simple titlecase mapping of `c` (UnicodeData), what `capitalize`
+/// draws: one character for one. Mostly the uppercase letter, except a
+/// digraph's titlecase form (ǆ -> ǅ), a Greek letter with ypogegrammeni's
+/// prosgegrammeni form (ᾳ -> ᾼ), Georgian Mkhedruli unchanged, and a
+/// letter whose uppercase is several letters unchanged (ß, ﬁ, ŉ).
+pub fn titlecase(c: char) -> char {
+    let shift = |d: u32| char::from_u32(c as u32 + d).unwrap_or(c);
+    match c as u32 {
+        0x01C4..=0x01C6 => '\u{01C5}',
+        0x01C7..=0x01C9 => '\u{01C8}',
+        0x01CA..=0x01CC => '\u{01CB}',
+        0x01F1..=0x01F3 => '\u{01F2}',
+        0x10D0..=0x10FA | 0x10FD..=0x10FF => c,
+        0x1F80..=0x1F87 | 0x1F90..=0x1F97 | 0x1FA0..=0x1FA7 => shift(8),
+        0x1FB3 | 0x1FC3 | 0x1FF3 => shift(9),
+        _ => {
+            let mut up = c.to_uppercase();
+            match (up.next(), up.next()) {
+                (Some(u), None) => u,
+                _ => c,
+            }
         }
     }
 }
