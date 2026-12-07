@@ -462,8 +462,6 @@ mod layout_ctx;
 mod svg_prepass;
 #[cfg(test)]
 mod script_net_tests;
-#[cfg(all(test, feature = "headless"))]
-mod column_item_clamp_abspos_tests;
 #[cfg(test)]
 mod script_net_t7_tests;
 #[cfg(test)]
@@ -1075,6 +1073,8 @@ mod vector_clip_tests;
 mod form_control_decoration_tests;
 #[cfg(all(test, feature = "headless"))]
 mod color_space_syntax_tests;
+#[cfg(all(test, feature = "headless"))]
+mod column_item_clamp_abspos_tests;
 #[cfg(all(test, feature = "headless"))]
 mod polygon_transform_tests;
 #[cfg(all(test, feature = "headless"))]
