@@ -4097,7 +4097,7 @@ const WRAPPERS_JS: &str = r#"
     // It inherits from nothing and owns every hook from the start, so a
     // hook nobody installed reads as its own `undefined`.
     var HOOKS = objCreate(null);
-    HOOKS.shadowEvent = HOOKS.shadowParent = HOOKS.retarget = HOOKS.hostOf = HOOKS.mutation = HOOKS.scripts = undefined;
+    HOOKS.shadowEvent = HOOKS.shadowParent = HOOKS.retarget = HOOKS.hostOf = HOOKS.mutation = HOOKS.slots = HOOKS.scripts = undefined;
     HOOKS.windowNamed = HOOKS.hasListener = HOOKS.loadSnapshot = HOOKS.loadReplay = HOOKS.nodeId = HOOKS.byTag = HOOKS.hasMatcher = HOOKS.frames = HOOKS.attrs = HOOKS.watched = undefined;
     HOOKS.promote = undefined;
     // On the host object, for the embedder's other scripts.
@@ -4529,9 +4529,22 @@ const WRAPPERS_JS: &str = r#"
     }
     // Writes to a node's own data. A string answer is the DOMException to
     // throw; an old-document wrapper names no node (-1) and throws NotFoundError.
+    // Whether a data write can move a slot assignment, by the name's first letter (`slot`, `name`)
+    // or the op (one that replaces children); only those ask `HOOKS.slots`.
+    function slotWrite(o, op, a) {
+        if (op === 'setAttr' || op === 'removeAttr') {
+            var c = a[0];
+            if (c !== 's' && c !== 'n' && c !== 'S' && c !== 'N') return null;
+        } else if (op !== 'setText' && op !== 'setHTML' && op !== 'setInnerText') {
+            return null;
+        }
+        return HOOKS.slots.data(o, op, a);
+    }
     function setData(o, op, a, b, method) {
         var s = slotOf(o);
         var m = HOOKS.mutation && HOOKS.mutation.data(o, op, a);
+        // slotchange (web_shadow.js `slotHook`): a `slot` or `name` attribute, or children replaced.
+        var sl = HOOKS.slots && slotWrite(o, op, a);
         // Custom-element reaction: `HOOKS.attrs` answers a closure for a watched attribute (`HOOKS.watched`: the names some definition observes).
         var ar = HOOKS.attrs && (op === 'setAttr' || op === 'removeAttr') && HOOKS.attrs(o, op, a);
         // The steps that follow an attribute write act on three kinds of name only: `on<type>` (handlers),
@@ -4550,6 +4563,7 @@ const WRAPPERS_JS: &str = r#"
             throw new DOMException("Failed to execute '" + method + "'.", r);
         }
         if (m) m();
+        if (sl) sl();
         if (acts) {
             if (changed) attributeChanged(o, a);
             if (HOOKS.scripts) HOOKS.scripts.changed(o, op, a);
@@ -4621,12 +4635,15 @@ const WRAPPERS_JS: &str = r#"
         var c = child == null ? null : here(nodeArg(child, method));
         var isCharData = n.t === 3 || n.t === 8;
         var m = HOOKS.mutation && HOOKS.mutation.tree(op, parent, node, child);
+        // slotchange (web_shadow.js `slotHook`): the slots this write can move, read again after it.
+        var sl = HOOKS.slots && HOOKS.slots.tree(op, parent, node);
         var inserted = op === 'insert' && HOOKS.scripts && HOOKS.scripts.inserting(node, parent);
         // A fragment's frames are read before it empties (web_frames.js `before`).
         var inside = op === 'insert' && n.t === 11 && HOOKS.frames ? HOOKS.frames.before(node) : null;
         var err = N.mutate(gen, op, p.gen === gen ? p.id : -1, n.gen === gen ? n.id : -1, c, !!replacing);
         if (err) throw new DOMException("Failed to execute '" + method + "' on 'Node'.", err);
         if (m) m();
+        if (sl) sl();
         if (inserted) inserted();
         if (!isCharData && HOOKS.frames) HOOKS.frames.tree(op, node, parent, inside, n.t);
         return node;
@@ -4894,10 +4911,12 @@ const WRAPPERS_JS: &str = r#"
         var s = el != null ? el[SLOT] : undefined;
         if (!s) throw new TypeError('Illegal invocation');
         var m = HOOKS.mutation && HOOKS.mutation.data(el, 'setAttr', name);
+        var sl = HOOKS.slots && slotWrite(el, 'setAttr', name);
         var ar = HOOKS.attrs && HOOKS.watched[name] === true && HOOKS.attrs(el, 'setAttr', name, true);
         var r = N.write(gen, 'setAttr', s.gen === gen ? s.id : -1, name, text);
         if (typeof r === 'string') throw new DOMException("Failed to execute 'setAttribute'.", r);
         if (m) m();
+        if (sl) sl();
         if (ar) ar();
     }
     // setAttribute and removeAttribute for a name that none of the steps after a write act on (below): the
@@ -4905,10 +4924,12 @@ const WRAPPERS_JS: &str = r#"
     function putAttr(el, op, name, text, method) {
         var s = slotOf(el);
         var m = HOOKS.mutation && HOOKS.mutation.data(el, op, name);
+        var sl = HOOKS.slots && slotWrite(el, op, name);
         var ar = HOOKS.attrs && HOOKS.attrs(el, op, name);
         var r = N.write(gen, op, s.gen === gen ? s.id : -1, name, text);
         if (typeof r === 'string') throw new DOMException("Failed to execute '" + method + "'.", r);
         if (m) m();
+        if (sl) sl();
         if (ar) ar();
     }
     [['id', 'id'], ['className', 'class']].forEach(function (p) {

@@ -19,6 +19,11 @@ use std::rc::Rc;
 ///   in `open 0 named`, or null for any other node.
 /// - "assigned": the slot's assigned nodes, as an id list.
 /// - "slot": the slot the node is assigned to, or null.
+/// - "slots": the `<slot>` elements at or under the node in its own tree, in tree order, not
+///   entering nested shadow trees: an id list (`slotchange`: the slots a write may have moved, in
+///   one host call rather than a script walk).
+/// - "treeRoot": the shadow root whose tree holds the node (the node itself when it is one), or
+///   null when that tree is not a shadow tree (the document's, a detached one).
 /// - "any": has any node of this document a shadow root?
 /// - "retarget": DOM §2.7 "retarget" of node `id` against the node whose id is `a` (-1 for none): the
 ///   node itself, or the host of the shadow root it is in, repeated while that root does not include
@@ -95,6 +100,18 @@ pub(super) fn install(
                 },
                 Some("assigned") => id_list(node.assigned_nodes()),
                 Some("slot") => node_id(node.assigned_slot()),
+                Some("slots") => {
+                    let mut slots = Vec::new();
+                    let mut stack = vec![node.clone()];
+                    while let Some(n) = stack.pop() {
+                        if n.is_slot() {
+                            slots.push(n.clone());
+                        }
+                        stack.extend(n.children().into_iter().rev());
+                    }
+                    id_list(slots)
+                }
+                Some("treeRoot") => node_id(node.containing_shadow_root()),
                 Some("any") => JsValue::Boolean(document.has_shadow_roots()),
                 Some("retarget") => {
                     let against = host.node_at(args, 3);
