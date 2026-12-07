@@ -42,6 +42,21 @@ class Verdicts(unittest.TestCase):
         for line in ("R2-STAMP: PASS @ a0208361", "Thanks, the R1 was right", "**Re: R1 HOLD (dictionary-mode holder).**"):
             self.assertFalse(review.VERDICT.match(review.first_line(line)), line)
 
+    def test_a_review_whose_first_line_is_a_bare_verdict_at_a_sha_is_read(self):
+        # Prometheus's GitHub reviews open with the verdict alone ("CLEAR WITH NITS @ bb9c5e16c",
+        # "delta CLEAR @ ddeee938e"); batches 173 and 174 needed allow_no_r1 because these were not read.
+        for body in ("CLEAR WITH NITS @ a0208361c\n\nR1 on the draft.", "CLEAR @ a0208361\n\nDelta R1 since x.",
+                     "delta CLEAR @ `a0208361`", "**HOLD** @ a0208361 - see below"):
+            got = review.verdicts({"reviews": [rev(body, HEAD)]})
+            self.assertEqual(len(got), 1, body)
+        self.assertTrue(review.r1_ok({"reviews": [rev("CLEAR WITH NITS @ a0208361c\n\nbody", HEAD)]}, HEAD, anc)[0])
+        self.assertFalse(review.r1_ok({"reviews": [rev("HOLD @ a0208361\n\nbody", HEAD)]}, HEAD, anc)[0])
+        # Bare verdicts count only in reviews, and only with "@ <sha>": a PR comment or a sentence does not.
+        for doc in ({"comments": [comment("CLEAR @ a0208361")]},
+                    {"reviews": [rev("Clear enough to me, but wait for R1", HEAD)]},
+                    {"reviews": [rev("CLEAR", HEAD)]}):
+            self.assertEqual(review.verdicts(doc), [], doc)
+
     def test_an_r1_clear_on_the_head_or_an_ancestor_passes(self):
         self.assertTrue(review.r1_ok({"comments": [comment("**Atlas R1: CLEAR** @ `a0208361`")]}, HEAD, anc)[0])
         self.assertTrue(review.r1_ok({"reviews": [rev("lgtm", HEAD, state="APPROVED")]}, HEAD, anc)[0])

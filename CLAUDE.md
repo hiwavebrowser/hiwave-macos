@@ -215,9 +215,10 @@ A batch merges the cleared PRs with `--no-ff`, compiling after each merge
 5. the parity campaign (`scripts/parity_test.py` cases vs Chrome)
 6. the chrome board, both arms (develop and candidate)
 7. the 19-site A/B (develop vs candidate; movers are rerun with arms swapped)
-8. the WPT Tier-1 reftests (`scripts/wpt_tier1.py`)
-9. the real-site board
-10. two full real-window runs (`tools/real_window/driver.py`)
+8. the animation leg (`scripts/gate/anim.py`: `fixtures/anim_gate/` with `--animations`, both arms)
+9. the WPT Tier-1 reftests (`scripts/wpt_tier1.py`)
+10. the real-site board
+11. two full real-window runs (`tools/real_window/driver.py`)
 
 Rules of the gate:
 

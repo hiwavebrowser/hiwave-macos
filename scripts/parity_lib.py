@@ -35,7 +35,7 @@ def cargo_target_dir() -> Path:
     """Where cargo puts build output: CARGO_TARGET_DIR when it is set, else `target/` in the repo.
 
     CI's self-hosted runner sets CARGO_TARGET_DIR to a directory outside the
-    workspace (parity.yml, "Batch-PR runner routing"), so a path built from
+    workspace (parity.yml, "PR runner routing"), so a path built from
     REPO_ROOT / "target" would miss the binary cargo just built. A relative
     value is taken from the repo root, where the build runs.
     """

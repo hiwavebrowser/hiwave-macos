@@ -18,7 +18,7 @@ RUN = subprocess.run  # replaced in tests
 
 
 def seat_name(seat: str) -> str:
-    """`legion5-6bc8ef.talos` -> `talos` (the exchange addresses seats by name)."""
+    """`lane-0a1b2c.talos` -> `talos` (the exchange addresses seats by name)."""
     return seat.rsplit(".", 1)[-1]
 
 

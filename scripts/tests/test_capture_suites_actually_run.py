@@ -14,9 +14,9 @@ This guard holds the `capture-suites` lane (F2c) to:
 2. It does not pass `--no-run`.
 3. It is BLOCKING: no `continue-on-error`.
 4. It runs on macos-15 (same CoreText / headless surface as F2/F2b). Since
-   2026-12-02 `runs-on` may be the batch-PR routing expression: its fallback
+   2026-12-02 `runs-on` may be the PR routing expression: its fallback
    must be macos-15 and its self-hosted branch (macOS arm64, same surface)
-   must be behind the four conditions batch_runner_routing.py names.
+   must be behind the conditions batch_runner_routing.py names.
 5. It publishes receipts to `$GITHUB_STEP_SUMMARY`.
 6. It is not conditioned away on pull requests.
 
@@ -86,8 +86,8 @@ def test_the_lane_is_blocking():
 
 
 def test_the_lane_runs_on_macos15():
-    # A plain label is compared as it is; the batch-PR routing expression is
-    # checked (four conditions, self-hosted labels) and its fallback compared.
+    # A plain label is compared as it is; the PR routing expression is
+    # checked (three conditions, self-hosted labels) and its fallback compared.
     assert github_hosted_runner(_lane()["runs-on"], "capture-suites") == "macos-15", (
         "capture-suites must run on macos-15"
     )

@@ -1,6 +1,6 @@
 //! INLINE-CACHE (JS speed track S0-3), HIWAVE PATCH (ic-mono): a property read site that has seen
 //! one shape answers a hit on that shape with one address compare, not its entry list. The list
-//! walk upgraded a weak shape per entry and cloned the matched one: on legion5 a cache hit cost ~365
+//! walk upgraded a weak shape per entry and cloned the matched one: on a Linux lane machine a cache hit cost ~365
 //! instructions, ~57 of them in `InlineCache::get` (callgrind, 2026-11-30). The count that shows it
 //! is the vm-stats list-lookup counter, switched on for this process (one test in this file: the
 //! counters are per process).

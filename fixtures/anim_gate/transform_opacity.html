@@ -1,0 +1,16 @@
+<!doctype html>
+<!-- ANIM-BLIND-GATES fixture: transform and opacity animations, which move no box. Synthetic. -->
+<html><head><style>
+@keyframes spin { from { transform: rotate(0deg) } to { transform: rotate(360deg) } }
+@keyframes slide { 0% { transform: translateX(0) scale(1) } 50% { transform: translateX(400px) scale(1.5) } 100% { transform: translateX(0) scale(1) } }
+@keyframes fade { 0% { opacity: 1 } 50% { opacity: 0.2 } 100% { opacity: 1 } }
+body { margin: 40px; font: 20px sans-serif; }
+.box { width: 120px; height: 120px; margin: 30px; display: inline-block; }
+.spin { background: #c0392b; animation: spin 3s linear infinite; }
+.slide { background: #27ae60; animation: slide 3s ease-in-out infinite; }
+.fade { background: #2980b9; animation: fade 3s linear infinite; }
+.both { background: #8e44ad; animation: spin 3s linear infinite, fade 3s linear infinite; }
+</style></head><body>
+<p>Transform and opacity: the boxes move and fade, nothing around them reflows.</p>
+<div class="box spin"></div><div class="box slide"></div><div class="box fade"></div><div class="box both"></div>
+</body></html>

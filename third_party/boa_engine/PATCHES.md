@@ -33,6 +33,7 @@ on a stale index or a `## Patch` section here.
 - [eval-function-locals](patches/eval-function-locals.md): a function in eval code keeps its own locals in registers (`eval-function-locals`)
 - [eval-order](patches/eval-order.md): a left operand is read before the right one can assign (`eval-order`)
 - [eval-var-per-call](patches/eval-var-per-call.md): a var declared by one call's direct eval belongs to that call (`eval-var-per-call`)
+- [func-env-alloc](patches/func-env-alloc.md): a function environment holds its eval-added lists only when a direct eval added a slot (`func-env-alloc`)
 - [global-lexical-scope-across-scripts](patches/global-lexical-scope-across-scripts.md): global lexical scope across scripts
 - [ic-add-transition](patches/ic-add-transition.md): a property add is cached behind a prototype-chain guard (`chain-guard`, `ic-add-transition`)
 - [ic-exotic-get](patches/ic-exotic-get.md): a name-read cache hit only where it is what [[Get]] would do (`ic-exotic-get`)
@@ -59,6 +60,7 @@ on a stale index or a `## Patch` section here.
 - [regex-exec-result](patches/regex-exec-result.md): an exec result is built from a cached shape (`regex-exec-result`)
 - [regex-input-copy](patches/regex-input-copy.md): native string loops cost what the string is long, and the turn budget stops them (`regex-input-copy`, `string-search`, `native-loop-interrupt`)
 - [regex-literal-cache](patches/regex-literal-cache.md): a regex literal compiles once per code block (`regex-literal-cache`)
+- [regex-match-fast](patches/regex-match-fast.md): a global match runs the matcher in one loop; a substring reuses the kept input copy (`regex-match-fast`, `regex-input-slice`)
 - [regex-sticky](patches/regex-sticky.md): a sticky regex tries one position (`regex-sticky`)
 - [regexp-legacy-statics](patches/regexp-legacy-statics.md): the legacy RegExp statics (`regexp-legacy-statics`)
 - [scope-name-index](patches/scope-name-index.md): name lookups in a scope and in declaration instantiation are not scans (`scope-name-index`)

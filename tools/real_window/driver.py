@@ -62,10 +62,9 @@ WEBKIT_CHROME = {"HIWAVE_RUSTKIT_CHROME": "0"}
 # them so a batch reader can tell them apart. Drop an entry when its gap lands
 # (a pass of a labelled assertion says so in its detail).
 KNOWN_GAPS = {
-    # hwdrive find is an Accessibility lookup; the RustKit chrome has no AX
-    # tree until A8 (T39, Trace #243). a4_settings covers the flow meanwhile.
-    ("b11_settings_save", "the sidebar shows a Settings item"):
-        ("A8", "the RustKit chrome exposes no Accessibility tree"),
+    # (check, assertion): (gap, why). Empty: b11's Settings lookup, the one
+    # entry, passes since A8 gave the RustKit chrome an Accessibility tree
+    # (#1678, 2/2 real-window passes).
 }
 
 
@@ -3097,6 +3096,56 @@ class Driver:
                     said_saved == written and said_saved,
                     "page said saved: %s, file written: %s" % (said_saved, written))
 
+    def a8_settings_keyboard(self):
+        """CH3.A8: the keyboard alone reaches the sidebar's Settings: after Cmd+L, Tab and Shift-Tab move the chrome's focus and Accessibility's focused element follows it; Space on Settings opens the settings window."""
+        c = "a8_settings_keyboard"
+        if not self.open_page(c, "e9_final.html"):
+            return
+        if not (self.can_input and self.pre.get("accessibility")):
+            return self.not_run(c, "Tab to Settings, Space", self.why_not("Accessibility"))
+        pid = self.app.proc.pid
+
+        def focused():
+            code, got = self.hw("focused", pid)
+            return got if code == 0 else {}
+
+        def name(el):
+            return "%s %s" % (el.get("role", "?"), el.get("title", ""))
+
+        # The first question starts the chrome's tree; it arrives a turn later.
+        focused()
+        time.sleep(0.5)
+        self.hw("key", pid, 37, "cmd")
+        time.sleep(0.5)
+        start = focused()
+        self.expect(c, "after Cmd+L the focused element is a text field", start.get("role") == "AXTextField",
+                    json.dumps(start))
+        seen = []
+        for _ in range(60):
+            self.hw("key", pid, 48)
+            time.sleep(0.25)
+            now = focused()
+            seen.append(name(now))
+            if now.get("role") == "AXButton" and now.get("title") == "Settings":
+                break
+        if not self.expect(c, "Tab reaches the sidebar's Settings, the focused element following",
+                           bool(seen) and seen[-1] == "AXButton Settings", " > ".join(seen[-8:])):
+            return
+        self.hw("key", pid, 48, "shift")
+        time.sleep(0.25)
+        back = focused()
+        self.expect(c, "Shift-Tab moves the focus back off Settings",
+                    bool(back) and name(back) != "AXButton Settings" and len(seen) > 1 and name(back) == seen[-2],
+                    "%s (expected %s)" % (name(back), seen[-2] if len(seen) > 1 else "?"))
+        self.hw("key", pid, 48)
+        time.sleep(0.25)
+        again = focused()
+        self.expect(c, "Tab comes back to Settings", name(again) == "AXButton Settings", name(again))
+        log_from = len(self.app.log_text())
+        self.hw("key", pid, 49)
+        self.expect(c, "Space on Settings opens the settings window",
+                    bool(self.app.wait_log(r"Opening settings window", 5, log_from)))
+
     # ── CH3.A3c: the alpha route (a transparent chrome surface) ─────────────
 
     # A rounded popup with a wide shadow over the page column, 6 s after boot.
@@ -3609,7 +3658,7 @@ class Driver:
               "e4_contextmenu_prevented", "e4_dblclick_selects_word", "e4_drag", "e4_cursor_hand", "e4_tooltip",
               "e4_chrome_tab", "e19_icon_hover", "e22_focus_ring",
               "a4_shelf", "a4_inspector", "a4_settings", "a4_private",
-              "b11_settings_save",
+              "b11_settings_save", "a8_settings_keyboard",
               "e3_dead_key", "e3_dead_key_no_field", "e3_paste", "e3_cut_copy", "e3_undo", "e3_cmd_key_to_page", "e3_chrome_paste_url",
               "m1_cmd_w_repeat", "m1_cmd_w_after_clicks", "m1d_tab_shortcuts",
               "m1d_page_keeps_cmd_digits", "m1d_cmd_l_while_loading", "m1e_page_keeps_cmd_l", "m1f_escape_stops_with_sidebar",

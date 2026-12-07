@@ -77,7 +77,15 @@ def warn_check(ctx, tag: str, logs: list[str], baseline: str, want: int) -> bool
     if r.returncode:
         for l in r.stdout.splitlines()[1:20]:
             ctx.note("  " + l[:200])
-    return r.returncode == 0 and n == want
+    return warn_count_ok(r.returncode, n, want)
+
+
+def warn_count_ok(rc: int, n: int, want: int) -> bool:
+    """Gate 0 passes when warnings.py check finds no new key (rc 0) and the key count is at most `want`.
+    The count may fall (a member fixes a warning; batch 179's #1678 removed an unused import, 42 -> 41)
+    but never rise: a new key already fails the check, so `<=` cannot let one through. One batch-level
+    `gate0_warnings` covers the base and every member, so `==` failed a batch whose member removed a warning."""
+    return rc == 0 and n <= want
 
 
 def gate0(ctx, tag: str) -> bool:
@@ -590,6 +598,25 @@ def stage_ab(ctx) -> bool:
     return ok
 
 
+# ------------------------------------------------------------------ animation leg (ANIM-BLIND-GATES)
+
+def stage_anim(ctx) -> bool:
+    """fixtures/anim_gate/ with --animations in both arms (anim.py): the only stage where a CSS animation runs.
+    RED only for a candidate capture that fails where develop's ran; more animation relayouts or a different
+    final frame is a NOTE-JUDGE; milliseconds are reported, never judged."""
+    import anim
+    A, B = ctx.store.bank(ctx.batch.previous) / "parity-capture", ctx.dir / "bins/parity-capture"
+    ctx.wait_load("anim")
+    ok = True
+    for verdict, line in anim.run_leg(A, B, ctx.dir / "anim", check=ctx.check_cancel, note=ctx.note):
+        if verdict == "red":
+            ctx.log("RED anim " + line)
+            ok = False
+        elif verdict == "judge":
+            ctx.log("NOTE-JUDGE anim " + line + ": bisect with bins/pc-after<pr>; an animation change needs its PR to say so")
+    return ok
+
+
 # ------------------------------------------------------------------ WPT Tier-1
 
 def stage_wpt(ctx) -> bool:
@@ -831,7 +858,7 @@ def stage_realwindow(ctx) -> bool:
 def stages(batch) -> list[tuple[str, str, object]]:
     """[(name, tier, fn)] in order; the batch runs those of its tier and below, minus `stages_skip`."""
     out = [("merge", "light", stage_merge), ("members", "light", stage_members)]
-    rest = [("board", "full", stage_board), ("ab", "full", stage_ab), ("wpt", "full", stage_wpt), ("test262", "full", stage_test262)]
+    rest = [("board", "full", stage_board), ("ab", "full", stage_ab), ("anim", "full", stage_anim), ("wpt", "full", stage_wpt), ("test262", "full", stage_test262)]
     if batch.linux_seat:  # LINUX-HEADLESS-OFFLOAD: the Linux verdict + the Mac-only tests replace headless + r1
         import linux
         # The engine stage goes after everything that does not need the verdict, so those stages overlap the

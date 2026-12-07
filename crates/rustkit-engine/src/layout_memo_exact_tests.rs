@@ -1,6 +1,6 @@
 //! MEMO-BIT-EXACT: what the layout memo restores is a fresh layout, to within f32 rounding: every
 //! number of the layout within 8 ulps of a fresh layout's, and every pixel of the frame within one
-//! level per channel (on legion5, card-grid's few-ulp differences move anti-aliasing coverage by
+//! level per channel (on a Linux lane machine, card-grid's few-ulp differences move anti-aliasing coverage by
 //! one level on 782 pixels, rows 512-522 and others; two memo-off captures are byte-identical, so
 //! the capture itself is deterministic).
 //!

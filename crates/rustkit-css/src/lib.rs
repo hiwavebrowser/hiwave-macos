@@ -433,6 +433,108 @@ pub fn set_root_font_px(px: f32) -> f32 {
     ROOT_FONT_PX.with(|r| r.replace(px))
 }
 
+// CQ-UNITS: container query length units (css-contain-3 §8.1). A `cq*` unit
+// is a percentage of the element's query container's content box on one
+// axis: the nearest ancestor with size containment on that axis (`cqw` /
+// `cqi`: `container-type: inline-size` or `size`; `cqh` / `cqb`: `size`
+// only), and the small viewport where there is none. Chrome resolves them
+// to px at computed-value time, from the container's laid-out size. So does
+// the engine: while it cascades a document it installs a resolver here that
+// answers from its `@container` walk (the container sizes of the view's
+// last layout, laid out again while they move), and `parse_length` turns
+// the unit into px. Outside such a build (no resolver) a `cq*` unit has no
+// container to ask and reads as the viewport unit of its axis, exactly the
+// spec's fallback. Horizontal writing modes only: `cqi` is `cqw`, `cqb` is
+// `cqh`.
+
+/// The physical axis a container query length unit measures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CqAxis {
+    /// `cqw`, `cqi`.
+    Width,
+    /// `cqh`, `cqb`.
+    Height,
+}
+
+/// The size of the element-being-styled's query container on an axis, or
+/// the small viewport's when it has none; `None` when no build is styling
+/// (the caller falls back to the viewport unit).
+pub type CqResolver = fn(CqAxis) -> Option<f32>;
+
+thread_local! {
+    static CQ_RESOLVER: std::cell::Cell<Option<CqResolver>> = const { std::cell::Cell::new(None) };
+    static CQ_UNRESOLVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Install (or remove, with `None`) the container query unit resolver on
+/// this thread. Returns the previous one.
+pub fn set_cq_resolver(resolver: Option<CqResolver>) -> Option<CqResolver> {
+    CQ_RESOLVER.with(|r| r.replace(resolver))
+}
+
+/// Whether a `cq*` unit was parsed with no resolver installed since the
+/// last call (which clears it): a build that saw one without the walk
+/// running styles again with it.
+pub fn take_cq_unresolved() -> bool {
+    CQ_UNRESOLVED.with(|f| f.replace(false))
+}
+
+/// Whether a declaration value holds a container query length unit (a
+/// number directly followed by `cqw`, `cqh`, `cqi`, `cqb`, `cqmin` or
+/// `cqmax`). A cheap scan for the build to decide whether to run the walk.
+pub fn value_has_cq_unit(value: &str) -> bool {
+    let b = value.as_bytes();
+    let mut i = 0;
+    while let Some(at) = value[i..].find("cq") {
+        let p = i + at;
+        let after = &b[p + 2..];
+        let digit_before = p > 0 && (b[p - 1].is_ascii_digit() || b[p - 1] == b'.');
+        let unit = matches!(after.first(), Some(b'w' | b'h' | b'i' | b'b'))
+            || after.starts_with(b"min")
+            || after.starts_with(b"max");
+        if digit_before && unit {
+            return true;
+        }
+        i = p + 2;
+    }
+    false
+}
+
+/// `num` of a container query unit as a calc sum: px against the
+/// resolver's container size, or the viewport unit of the axis with no
+/// resolver. `None` for any other unit.
+fn cq_unit_sum(num: f32, unit: &str) -> Option<CalcSum> {
+    let axes: &[CqAxis] = match unit {
+        "cqw" | "cqi" => &[CqAxis::Width],
+        "cqh" | "cqb" => &[CqAxis::Height],
+        "cqmin" | "cqmax" => &[CqAxis::Width, CqAxis::Height],
+        _ => return None,
+    };
+    let mut sum = CalcSum::default();
+    let resolver = CQ_RESOLVER.with(std::cell::Cell::get);
+    let sizes: Option<Vec<f32>> = resolver.and_then(|r| axes.iter().map(|&a| r(a)).collect());
+    match sizes {
+        Some(sizes) => {
+            let size = match unit {
+                "cqmin" => sizes[0].min(sizes[1]),
+                "cqmax" => sizes[0].max(sizes[1]),
+                _ => sizes[0],
+            };
+            sum.px = num / 100.0 * size;
+        }
+        None => {
+            CQ_UNRESOLVED.with(|f| f.set(true));
+            match unit {
+                "cqw" | "cqi" => sum.vw = num,
+                "cqh" | "cqb" => sum.vh = num,
+                "cqmin" => sum.vmin = num,
+                _ => sum.vmax = num,
+            }
+        }
+    }
+    Some(sum)
+}
+
 /// A CSS length value.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum Length {
@@ -622,7 +724,9 @@ impl Length {
                     viewport_width,
                     viewport_height,
                 );
-                pref.clamp(min_val, max_val)
+                // css-values-4 §10.1: max(MIN, min(VAL, MAX)), so MIN wins
+                // over a smaller MAX. `f32::clamp` panics there.
+                pref.min(max_val).max(min_val)
             }
             Length::Calc(sum) => {
                 sum.px
@@ -2974,6 +3078,8 @@ impl CustomProperties {
 
     /// Every property in effect, flattened.
     pub fn to_map(&self) -> std::collections::HashMap<String, String> {
+        #[cfg(test)]
+        TO_MAP_MERGES.with(|n| n.set(n.get() + 1));
         let mut chain = vec![self];
         while let Some(p) = chain.last().and_then(|l| l.parent.as_deref()) {
             chain.push(p);
@@ -2995,9 +3101,43 @@ impl CustomProperties {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// `CustomProperties::to_map` calls on this thread (CUSTOM-PROPS-EQ: an
+    /// equality that merges whole chains is what the tests catch).
+    pub(crate) static TO_MAP_MERGES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 impl PartialEq for CustomProperties {
+    /// Equal when the properties in effect are (the merged views agree).
+    /// CUSTOM-PROPS-EQ: a walk down both chains first, without allocating.
+    /// Layer after layer with equal own entries down to one shared layer (an
+    /// `Arc`, usually the root's) or to both chains' ends means the merged
+    /// views are equal. Anything else (own entries that differ, chains of
+    /// different length) decides nothing, since an own layer can override or
+    /// mask exactly what differs below it, or another layering can hold the
+    /// same values: both whole chains are merged and compared, as before.
+    /// Two builds of one page make chains of the same shape, so an unchanged
+    /// style no longer merges its whole chain twice.
     fn eq(&self, other: &Self) -> bool {
-        std::ptr::eq(self, other) || self.to_map() == other.to_map()
+        let (mut a, mut b) = (self, other);
+        loop {
+            if std::ptr::eq(a, b) {
+                return true;
+            }
+            if a.own != b.own {
+                break;
+            }
+            match (a.parent.as_deref(), b.parent.as_deref()) {
+                (None, None) => return true,
+                (Some(pa), Some(pb)) => {
+                    a = pa;
+                    b = pb;
+                }
+                _ => break,
+            }
+        }
+        self.to_map() == other.to_map()
     }
 }
 
@@ -3906,6 +4046,11 @@ pub struct Stylesheet {
     pub layer_statements: Vec<LayerStatement>,
     /// What each `@keyframes` of the sheet says about `opacity`.
     pub keyframes: Vec<rustkit_cssparser::KeyframesAst>,
+    /// The text a fetched `<link>` sheet was parsed from, kept when the
+    /// document's script may read its rules (a same-origin sheet): the
+    /// CSSOM builds the link's `cssRules` from it. `None` for every other
+    /// sheet.
+    pub cssom_text: Option<std::sync::Arc<str>>,
 }
 
 impl ComputedStyle {
@@ -4016,6 +4161,7 @@ impl Stylesheet {
             rules,
             layer_statements,
             keyframes: ast.keyframes,
+            cssom_text: None,
         })
     }
 
@@ -4044,6 +4190,8 @@ pub use color_fn::is_unreadable_color_function;
 #[cfg(test)]
 mod color_syntax_tests;
 #[cfg(test)]
+mod custom_properties_eq_tests;
+#[cfg(test)]
 mod unreadable_color_tests;
 #[cfg(test)]
 mod opacity_parse_tests;
@@ -4053,6 +4201,8 @@ mod monospace_size_unit_tests;
 mod clip_parse_tests;
 #[cfg(test)]
 mod outline_parse_tests;
+#[cfg(test)]
+mod cq_unit_parse_tests;
 pub mod content;
 pub mod scrollbar;
 pub use scrollbar::{parse_scrollbar_color, parse_scrollbar_width, ScrollbarPart, WebkitScrollbar};
@@ -4392,57 +4542,44 @@ pub fn parse_length(value: &str) -> Option<Length> {
         return None;
     }
 
-    // Handle min(), max(), clamp() CSS math functions
-    if value.starts_with("min(") && value.ends_with(')') {
-        let inner = &value[4..value.len() - 1];
-        let args = split_css_function_args(inner);
-        if args.len() >= 2 {
-            let a = parse_length(args[0])?;
-            let b = parse_length(args[1])?;
-            return Some(Length::Min(Box::new((a, b))));
-        }
-        return None;
+    // min(), max(), clamp() and calc(). Each argument of min(), max() and
+    // clamp() is a calc-sum (css-values-4 §10.1), so bare arithmetic needs no
+    // calc() around it: Tailwind's minified `clamp(10rem,60vh - 10rem,40vh)`.
+    if let Some(inner) = function_body(value, "min") {
+        return parse_min_max(inner, true);
+    }
+    if let Some(inner) = function_body(value, "max") {
+        return parse_min_max(inner, false);
+    }
+    if let Some(inner) = function_body(value, "clamp") {
+        let args = math_function_args(inner)?;
+        let [min, preferred, max] = <[&str; 3]>::try_from(args).ok()?;
+        return bounded_math(Length::Clamp(Box::new((
+            parse_math_arg(min)?,
+            parse_math_arg(preferred)?,
+            parse_math_arg(max)?,
+        ))));
     }
 
-    if value.starts_with("max(") && value.ends_with(')') {
-        let inner = &value[4..value.len() - 1];
-        let args = split_css_function_args(inner);
-        if args.len() >= 2 {
-            let a = parse_length(args[0])?;
-            let b = parse_length(args[1])?;
-            return Some(Length::Max(Box::new((a, b))));
-        }
-        return None;
-    }
-
-    if value.starts_with("clamp(") && value.ends_with(')') {
-        let inner = &value[6..value.len() - 1];
-        let args = split_css_function_args(inner);
-        if args.len() >= 3 {
-            let min = parse_length(args[0])?;
-            let preferred = parse_length(args[1])?;
-            let max = parse_length(args[2])?;
-            return Some(Length::Clamp(Box::new((min, preferred, max))));
-        }
-        return None;
-    }
-
-    if value.starts_with("calc(") && value.ends_with(')') {
-        let inner = value[5..value.len() - 1].trim();
-        // A single value wrapped in `calc()` is still that value, and stayed
-        // on its own `Length` variant before this parser existed. Kept first
-        // so the collapse in `CalcSum::into_length` is never the only thing
-        // holding that up.
-        if let Some(len) = parse_length(inner) {
-            return Some(len);
-        }
-        return parse_calc_sum(inner).map(CalcSum::into_length);
+    if let Some(inner) = function_body(value, "calc") {
+        // One pass over the body, math functions among its terms included
+        // (`calc(min(100px, 50%) + 10px)`). A single value collapses to its
+        // own `Length` variant (`CalcSum::into_length`), as it always has.
+        // Each nested function is read once: trying one reading and then
+        // another at every level made an invalid nested value take time
+        // exponential in its depth.
+        return parse_math_sum(inner);
     }
 
     // css-values-4 §6.1.2: the small / large / dynamic viewport units. The
     // suffix arms below would read `100dvh` as `vh` with a number of "100d",
     // fail, and drop the whole declaration (x.com's `min-height: 100dvh`).
     if let Some((num, unit)) = split_number_and_unit(value) {
+        // CQ-UNITS: before the suffix arms, which would read `20cqmin` as
+        // `vmin`-less garbage and `cqw` as nothing.
+        if let Some(sum) = cq_unit_sum(num, unit) {
+            return Some(sum.into_length());
+        }
         let base = viewport_unit_alias(unit);
         if base != unit {
             return Some(match base {
@@ -4587,6 +4724,24 @@ pub fn parse_opacity(value: &str) -> Option<f32> {
     Some(opacity.clamp(0.0, 1.0))
 }
 
+/// A `calc()` whose terms are all plain numbers (`calc(10 - 3 + 1)`), as its
+/// number. `None` for anything else, including a unit or a percentage. Callers
+/// that need an `<integer>` round the result (css-values-4 §10.9).
+pub fn parse_calc_number(value: &str) -> Option<f32> {
+    let value = value.trim().to_ascii_lowercase();
+    let inner = value.strip_prefix("calc(")?.strip_suffix(')')?;
+    let inner = inner.replace(['\t', '\n', '\r', '\u{c}'], " ");
+    // `parse_calc_sum` files a bare number under `px`: no unit may reach it.
+    let bare = inner.replace("calc", "");
+    if !bare.chars().all(|c| c.is_ascii_digit() || " .+-*/()e".contains(c))
+        || nesting_depth(&value) > MATH_MAX_NESTING
+    {
+        return None;
+    }
+    let sum = parse_calc_sum(&hold_at_float_max(&inner))?;
+    sum.px.is_finite().then_some(sum.px)
+}
+
 /// Rewrites each number past `f32`'s range as `f32::MAX`, where Chromium holds it
 /// (`calc(1e40 * 1e-40)` is 0.034), because the calc parser refuses an infinity
 /// for every property.
@@ -4702,30 +4857,10 @@ fn parse_calc_sum(input: &str) -> Option<CalcSum> {
     if s.is_empty() {
         return None;
     }
-    let bytes = s.as_bytes();
-
     // Split on top-level ' + ' / ' - ': the first product, then each sign and the product after
     // it, folded left to right (((p0 ± p1) ± p2) ...). A loop, not a recursion per term: a sum is
     // as long as its author makes it (Chrome 148 parses 100000 terms).
-    let mut depth = 0i32;
-    let mut cuts: Vec<(usize, f32)> = Vec::new();
-    for i in 0..bytes.len() {
-        match bytes[i] {
-            b'(' => depth += 1,
-            b')' => depth -= 1,
-            b'+' | b'-' if depth == 0 => {
-                let prev = bytes.get(i.wrapping_sub(1)).copied();
-                let next = bytes.get(i + 1).copied();
-                let spaced = matches!(prev, Some(b' ') | Some(b'\t'))
-                    && matches!(next, Some(b' ') | Some(b'\t'));
-                if !spaced || i == 0 {
-                    continue;
-                }
-                cuts.push((i, if bytes[i] == b'+' { 1.0 } else { -1.0 }));
-            }
-            _ => {}
-        }
-    }
+    let cuts = calc_sum_cuts(s);
     let first_end = cuts.first().map_or(s.len(), |&(i, _)| i);
     let mut sum = parse_calc_product(&s[..first_end])?;
     for (k, &(i, sign)) in cuts.iter().enumerate() {
@@ -4735,8 +4870,256 @@ fn parse_calc_sum(input: &str) -> Option<CalcSum> {
     Some(sum)
 }
 
+/// The inside of `name(...)` when `value` is that one function call whole:
+/// the parenthesis after `name` closes at the last character. `None` for
+/// `min(1px, 2px) + max(3px, 4px)`, which starts and ends like one call.
+fn function_body<'a>(value: &'a str, name: &str) -> Option<&'a str> {
+    let rest = value.strip_prefix(name)?.strip_prefix('(')?;
+    let inner = rest.strip_suffix(')')?;
+    let mut depth = 0i32;
+    for b in inner.bytes() {
+        match b {
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth < 0 {
+                    return None;
+                }
+            }
+            _ => {}
+        }
+    }
+    (depth == 0).then_some(inner)
+}
+
+/// The comma-separated arguments of a math function; `None` when one is
+/// empty (`min(10px,)`, `min(,10px)`).
+fn math_function_args(inner: &str) -> Option<Vec<&str>> {
+    if inner.trim().is_empty() || inner.trim_end().ends_with(',') {
+        return None;
+    }
+    let args = split_css_function_args(inner);
+    args.iter().all(|a| !a.is_empty()).then_some(args)
+}
+
+/// How many arguments one `min()` or `max()` takes; past it the declaration
+/// is refused. Far above anything authored (Tailwind and friends write two
+/// or three), and it keeps the balanced tree below at depth 10.
+const MATH_MAX_ARGS: usize = 1000;
+
+/// `min()` (`is_min`) or `max()` of one or more calc-sum arguments, folded
+/// into a balanced tree of pairs (depth log2 of the argument count).
+fn parse_min_max(inner: &str, is_min: bool) -> Option<Length> {
+    let args = math_function_args(inner)?;
+    if args.len() > MATH_MAX_ARGS {
+        return None;
+    }
+    let mut level = args
+        .into_iter()
+        .map(parse_math_arg)
+        .collect::<Option<Vec<_>>>()?;
+    while level.len() > 1 {
+        let mut next = Vec::with_capacity(level.len().div_ceil(2));
+        let mut items = level.into_iter();
+        while let Some(a) = items.next() {
+            next.push(match items.next() {
+                Some(b) if is_min => Length::Min(Box::new((a, b))),
+                Some(b) => Length::Max(Box::new((a, b))),
+                None => a,
+            });
+        }
+        level = next;
+    }
+    bounded_math(level.pop()?)
+}
+
+/// How deep a tree of min()/max()/clamp() nodes may be. Resolving one and
+/// dropping it recurse once per level, so this bounds both. Chrome's
+/// nesting limit (100 levels of parentheses, `MATH_MAX_NESTING`) is the
+/// deepest a page writes by hand; the rest is headroom for the balanced
+/// min()/max() folds and the distribution in [`math_add`].
+const MATH_MAX_TREE_DEPTH: usize = 128;
+
+/// Tree depth of a math value, a plain value being 1. Its children were
+/// each bounded when built, so this recursion is too.
+fn math_depth(l: &Length) -> usize {
+    match l {
+        Length::Min(p) | Length::Max(p) => 1 + math_depth(&p.0).max(math_depth(&p.1)),
+        Length::Clamp(t) => 1 + math_depth(&t.0).max(math_depth(&t.1)).max(math_depth(&t.2)),
+        _ => 1,
+    }
+}
+
+/// `l` when its tree is within [`MATH_MAX_TREE_DEPTH`] and
+/// [`MATH_MAX_NODES`]; `None` (the declaration refused) past either.
+fn bounded_math(l: Length) -> Option<Length> {
+    (math_depth(&l) <= MATH_MAX_TREE_DEPTH && math_nodes(&l) <= MATH_MAX_NODES).then_some(l)
+}
+
+/// One argument of `min()`, `max()` or `clamp()`: a calc-sum, written as a
+/// plain value or as bare arithmetic. Read in one pass (see the `calc()`
+/// branch of [`parse_length`]).
+fn parse_math_arg(arg: &str) -> Option<Length> {
+    parse_math_sum(arg)
+}
+
+/// How many nodes a math tree may hold. A nested function distributed over a
+/// sum (`min(a, b) + c` is `min(a + c, b + c)`) copies each later term into
+/// every branch, so k two-argument function terms make 2^k leaves; this
+/// takes eleven (and a full 1000-argument min()), and refuses the value
+/// past it rather than build it.
+const MATH_MAX_NODES: usize = 4096;
+
+fn math_nodes(l: &Length) -> usize {
+    match l {
+        Length::Min(p) | Length::Max(p) => 1 + math_nodes(&p.0) + math_nodes(&p.1),
+        Length::Clamp(t) => 1 + math_nodes(&t.0) + math_nodes(&t.1) + math_nodes(&t.2),
+        _ => 1,
+    }
+}
+
+/// `a + sign * b` over calc-sums and the comparison functions. A sum of two
+/// sums is a sum; a function distributes the other operand into each of its
+/// arguments, since adding a constant commutes with min, max and clamp.
+fn math_add(a: Length, b: Length, sign: f32) -> Option<Length> {
+    if let (Some(x), Some(y)) = (a.to_calc_sum(), b.to_calc_sum()) {
+        return Some(x.add(y, sign).into_length());
+    }
+    let out = match a {
+        Length::Min(p) => {
+            let (x, y) = *p;
+            Length::Min(Box::new((math_add(x, b.clone(), sign)?, math_add(y, b, sign)?)))
+        }
+        Length::Max(p) => {
+            let (x, y) = *p;
+            Length::Max(Box::new((math_add(x, b.clone(), sign)?, math_add(y, b, sign)?)))
+        }
+        Length::Clamp(t) => {
+            let (lo, v, hi) = *t;
+            Length::Clamp(Box::new((
+                math_add(lo, b.clone(), sign)?,
+                math_add(v, b.clone(), sign)?,
+                math_add(hi, b, sign)?,
+            )))
+        }
+        a if a.to_calc_sum().is_some() => {
+            // `a` is a sum and `b` a function: a + sign*b, with sign*b
+            // distributed first so the subtraction flips min and max.
+            let b = math_scale(b, sign)?;
+            return math_add(b, a, 1.0);
+        }
+        _ => return None,
+    };
+    bounded_math(out)
+}
+
+/// `k * a`. A negative factor turns min into max and back:
+/// `-min(x, y)` is `max(-x, -y)`, and `k * clamp(lo, v, hi)` with `k < 0`
+/// is `min(k*lo, max(k*v, k*hi))`.
+fn math_scale(a: Length, k: f32) -> Option<Length> {
+    if let Some(sum) = a.to_calc_sum() {
+        return Some(sum.scaled(k).into_length());
+    }
+    let is_min = matches!(a, Length::Min(_));
+    Some(match a {
+        Length::Min(p) | Length::Max(p) => {
+            let (x, y) = *p;
+            let pair = Box::new((math_scale(x, k)?, math_scale(y, k)?));
+            if is_min == (k >= 0.0) { Length::Min(pair) } else { Length::Max(pair) }
+        }
+        Length::Clamp(t) => {
+            let (lo, v, hi) = *t;
+            let (lo, v, hi) = (math_scale(lo, k)?, math_scale(v, k)?, math_scale(hi, k)?);
+            if k >= 0.0 {
+                Length::Clamp(Box::new((lo, v, hi)))
+            } else {
+                return bounded_math(Length::Min(Box::new((lo, Length::Max(Box::new((v, hi)))))));
+            }
+        }
+        _ => return None,
+    })
+}
+
+/// A calc-sum whose terms may be math functions, as a `Length`: the calc
+/// grammar of [`parse_calc_sum`] with `min()`, `max()`, `clamp()` and
+/// `calc()` allowed wherever a value is, the functions distributed over the
+/// sum (see [`math_add`]).
+fn parse_math_sum(input: &str) -> Option<Length> {
+    let s = input.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let cuts = calc_sum_cuts(s);
+    let first_end = cuts.first().map_or(s.len(), |&(i, _)| i);
+    let mut sum = parse_math_product(&s[..first_end])?;
+    for (k, &(i, sign)) in cuts.iter().enumerate() {
+        let end = cuts.get(k + 1).map_or(s.len(), |&(j, _)| j);
+        sum = math_add(sum, parse_math_product(&s[i + 1..end])?, sign)?;
+    }
+    Some(sum)
+}
+
+fn parse_math_product(input: &str) -> Option<Length> {
+    let (unit, scales) = split_calc_product(input)?;
+    let mut product = parse_math_unit(unit)?;
+    for k in scales.into_iter().rev() {
+        product = math_scale(product, k)?;
+    }
+    Some(product)
+}
+
+fn parse_math_unit(input: &str) -> Option<Length> {
+    let s = input.trim();
+    if let Some(inner) = s.strip_prefix('(') {
+        return parse_math_sum(inner.strip_suffix(')')?);
+    }
+    if ["min(", "max(", "clamp(", "calc("].iter().any(|f| s.starts_with(f)) {
+        return parse_length(s);
+    }
+    parse_calc_unit(s).map(CalcSum::into_length)
+}
+
+/// The top-level ` + ` / ` - ` of a calc sum: each operator's byte index
+/// and sign. `+` and `-` need whitespace on both sides (css-values-3 §8.1).
+fn calc_sum_cuts(s: &str) -> Vec<(usize, f32)> {
+    let bytes = s.as_bytes();
+    let mut depth = 0i32;
+    let mut cuts: Vec<(usize, f32)> = Vec::new();
+    for i in 0..bytes.len() {
+        match bytes[i] {
+            b'(' => depth += 1,
+            b')' => depth -= 1,
+            b'+' | b'-' if depth == 0 => {
+                let prev = bytes.get(i.wrapping_sub(1)).copied();
+                let next = bytes.get(i + 1).copied();
+                // css-syntax-3 whitespace: space, tab, newline (CR and FF
+                // preprocess to newline).
+                let ws = |b: Option<u8>| matches!(b, Some(b' ' | b'\t' | b'\n' | b'\r' | 0x0c));
+                let spaced = ws(prev) && ws(next);
+                if !spaced || i == 0 {
+                    continue;
+                }
+                cuts.push((i, if bytes[i] == b'+' { 1.0 } else { -1.0 }));
+            }
+            _ => {}
+        }
+    }
+    cuts
+}
+
 /// One `product` of the calc grammar: a unit scaled by plain numbers.
 fn parse_calc_product(input: &str) -> Option<CalcSum> {
+    let (unit, scales) = split_calc_product(input)?;
+    let mut product = parse_calc_unit(unit)?;
+    for k in scales.into_iter().rev() {
+        product = product.scaled(k);
+    }
+    Some(product)
+}
+
+/// A calc `product` split into its one non-number operand and the plain
+/// numbers that scale it, innermost scale last.
+fn split_calc_product(input: &str) -> Option<(&str, Vec<f32>)> {
     let s = input.trim();
     if s.is_empty() {
         return None;
@@ -4788,11 +5171,7 @@ fn parse_calc_product(input: &str) -> Option<CalcSum> {
     if s.is_empty() {
         return None;
     }
-    let mut product = parse_calc_unit(s)?;
-    for k in scales.into_iter().rev() {
-        product = product.scaled(k);
-    }
-    Some(product)
+    Some((s, scales))
 }
 
 /// One `unit`: a parenthesised sum, or a single length/percentage/number.
@@ -4816,7 +5195,7 @@ fn parse_calc_unit(input: &str) -> Option<CalcSum> {
         "vh" => sum.vh = num,
         "vmin" => sum.vmin = num,
         "vmax" => sum.vmax = num,
-        _ => return None,
+        unit => return cq_unit_sum(num, unit),
     }
     Some(sum)
 }
@@ -4827,6 +5206,108 @@ fn parse_plain_number(input: &str) -> Option<f32> {
     let s = input.trim();
     match split_number_and_unit(s) {
         Some((num, "")) => Some(num),
+        // A number-valued sub-expression: `(5 - 1)` in ebay's
+        // `calc((100cqw - (var(--n) - 1) * var(--gap)) / var(--n))` once
+        // its variables are in (css-values-4 §10.7: a product may scale by
+        // any calc expression that resolves to a <number>).
+        _ => parse_number_expression(s),
+    }
+}
+
+/// A calc expression of plain numbers only (`(5 - 1)`, `calc(2 * 3)`),
+/// evaluated; `None` when any term has a unit or the grammar fails. One
+/// left-to-right pass (recursive descent), so a long or deeply nested
+/// expression costs its length, never a retry per level.
+fn parse_number_expression(input: &str) -> Option<f32> {
+    let s = input.trim();
+    // Only digits, signs, operators, parentheses, `e` exponents and the
+    // word `calc` can make a number: anything else fails at once.
+    let stripped = s.replace("calc(", "(");
+    if !stripped
+        .bytes()
+        .all(|b| b.is_ascii_digit() || b" .+-*/()eE\t\n\r".contains(&b))
+    {
+        return None;
+    }
+    let mut tokens: Vec<NumTok> = Vec::new();
+    let b = stripped.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        let operand_next = matches!(tokens.last(), None | Some(NumTok::Op(_)) | Some(NumTok::Open));
+        if c.is_ascii_whitespace() {
+            i += 1;
+        } else if c == b'(' {
+            tokens.push(NumTok::Open);
+            i += 1;
+        } else if c == b')' {
+            tokens.push(NumTok::Close);
+            i += 1;
+        } else if c.is_ascii_digit() || c == b'.' || (operand_next && (c == b'-' || c == b'+')) {
+            let start = i;
+            i += 1;
+            while i < b.len()
+                && (b[i].is_ascii_digit()
+                    || b[i] == b'.'
+                    || matches!(b[i], b'e' | b'E')
+                    || (matches!(b[i], b'-' | b'+') && matches!(b[i - 1], b'e' | b'E')))
+            {
+                i += 1;
+            }
+            tokens.push(NumTok::Num(stripped[start..i].parse::<f32>().ok()?));
+        } else {
+            tokens.push(NumTok::Op(c));
+            i += 1;
+        }
+    }
+    let mut at = 0;
+    let value = num_sum(&tokens, &mut at)?;
+    (at == tokens.len() && value.is_finite()).then_some(value)
+}
+
+#[derive(Clone, Copy)]
+enum NumTok {
+    Num(f32),
+    Op(u8),
+    Open,
+    Close,
+}
+
+fn num_sum(t: &[NumTok], at: &mut usize) -> Option<f32> {
+    let mut v = num_product(t, at)?;
+    while let Some(NumTok::Op(op @ (b'+' | b'-'))) = t.get(*at).copied() {
+        *at += 1;
+        let r = num_product(t, at)?;
+        v = if op == b'+' { v + r } else { v - r };
+    }
+    Some(v)
+}
+
+fn num_product(t: &[NumTok], at: &mut usize) -> Option<f32> {
+    let mut v = num_unit(t, at)?;
+    while let Some(NumTok::Op(op @ (b'*' | b'/'))) = t.get(*at).copied() {
+        *at += 1;
+        let r = num_unit(t, at)?;
+        if op == b'/' && r == 0.0 {
+            return None;
+        }
+        v = if op == b'*' { v * r } else { v / r };
+    }
+    Some(v)
+}
+
+fn num_unit(t: &[NumTok], at: &mut usize) -> Option<f32> {
+    match t.get(*at).copied()? {
+        NumTok::Num(n) => {
+            *at += 1;
+            Some(n)
+        }
+        NumTok::Open => {
+            *at += 1;
+            let v = num_sum(t, at)?;
+            matches!(t.get(*at), Some(NumTok::Close)).then(|| *at += 1)?;
+            Some(v)
+        }
         _ => None,
     }
 }
@@ -5474,6 +5955,91 @@ mod tests {
         }
     }
 
+    /// perplexity's spacer height parses whole: the layout bug (content height
+    /// for `height: clamp(...)`) is not a parse failure.
+    #[test]
+    fn clamp_of_rem_calc_over_vh_and_vh_parses() {
+        let Some(Length::Clamp(triple)) = parse_length("clamp(10rem, calc(60vh - 10rem), 40vh)")
+        else {
+            panic!("expected Length::Clamp");
+        };
+        assert_eq!(triple.0, Length::Rem(10.0));
+        let Length::Calc(sum) = &triple.1 else {
+            panic!("expected a calc() preferred value, got {:?}", triple.1);
+        };
+        assert_eq!((sum.vh, sum.rem, sum.px, sum.percent), (60.0, -10.0, 0.0, 0.0));
+        assert_eq!(triple.2, Length::Vh(40.0));
+    }
+
+    /// css-values-4 §10.1: each argument of min()/max()/clamp() is a
+    /// calc-sum, so bare arithmetic needs no calc() around it. Tailwind's
+    /// minified `md:h-[clamp(10rem,60vh-10rem,40vh)]` emits exactly this.
+    #[test]
+    fn math_function_arguments_are_calc_sums() {
+        let Some(Length::Clamp(triple)) = parse_length("clamp(10rem,60vh - 10rem,40vh)") else {
+            panic!("bare arithmetic in clamp() must parse");
+        };
+        assert_eq!(triple.0, Length::Rem(10.0));
+        assert_eq!(triple.1.to_calc_sum().map(|s| (s.vh, s.rem)), Some((60.0, -10.0)));
+        assert_eq!(triple.2, Length::Vh(40.0));
+
+        // to_px_with_viewport(font, root, container, vw, vh)
+        let px = |v: &str, container: f32| {
+            parse_length(v)
+                .unwrap_or_else(|| panic!("{v:?} must parse"))
+                .to_px_with_viewport(10.0, 16.0, container, 1280.0, 800.0)
+        };
+        assert_eq!(px("clamp(10rem,60vh - 10rem,40vh)", 0.0), 320.0);
+        assert_eq!(px("min(100px, 50% + 10px)", 100.0), 60.0);
+        assert_eq!(px("max(2 * 10px, 1em)", 0.0), 20.0);
+        assert_eq!(px("max(10px, (5px + 5px) * 3)", 0.0), 30.0);
+        // Nested math functions inside calc() and inside each other.
+        assert_eq!(px("calc(min(100px, 50%) + 10px)", 1000.0), 110.0);
+        assert_eq!(px("calc(min(100px, 50%) + 10px)", 100.0), 60.0);
+        assert_eq!(px("calc(2 * clamp(10px, 5vw, 30px) - 5px)", 0.0), 55.0);
+        assert_eq!(px("calc(-1 * clamp(10px, 20px, 30px))", 0.0), -20.0);
+        assert_eq!(px("calc(-1 * clamp(10px, 5px, 30px))", 0.0), -10.0);
+        assert_eq!(px("min(max(10px, 5vw - 50px), 100px)", 0.0), 14.0);
+        // Any number of arguments to min()/max(), one included.
+        assert_eq!(px("min(30px, 10px, 20px)", 0.0), 10.0);
+        assert_eq!(px("max(30px, 10px, 20px + 15px)", 0.0), 35.0);
+        assert_eq!(px("min(5px)", 0.0), 5.0);
+
+        // Still invalid: `-` needs whitespace on both sides, empty and extra
+        // arguments, a unit times a unit.
+        for bad in [
+            "clamp(10rem,60vh -10rem,40vh)",
+            "clamp(10rem,60vh-10rem,40vh)",
+            "min(10px,)",
+            "clamp(1px, 2px)",
+            "clamp(1px, 2px, 3px, 4px)",
+            "min(10px * 2px, 5px)",
+            "calc(min(10px, 5px) * 2px)",
+        ] {
+            assert_eq!(parse_length(bad), None, "{bad:?}");
+        }
+    }
+
+    /// css-syntax-3 whitespace around `+` / `-` is a space, a tab or a newline.
+    #[test]
+    fn sum_operators_take_any_whitespace() {
+        let px = |v: &str| {
+            parse_length(v)
+                .unwrap_or_else(|| panic!("{v:?} must parse"))
+                .to_px_with_viewport(16.0, 16.0, 0.0, 1280.0, 800.0)
+        };
+        assert_eq!(px("clamp(10rem,60vh\n-\n10rem,40vh)"), 320.0);
+        assert_eq!(px("calc(10px\t+\r\n5px)"), 15.0);
+    }
+
+    /// css-values-4 §10.1: clamp(MIN, VAL, MAX) is max(MIN, min(VAL, MAX)),
+    /// so MIN wins over a smaller MAX. `f32::clamp` panics there.
+    #[test]
+    fn clamp_with_min_above_max_resolves_to_min() {
+        let l = parse_length("clamp(10rem, 20vh, 5vh)").expect("parses");
+        assert_eq!(l.to_px_with_viewport(16.0, 16.0, 0.0, 1280.0, 800.0), 160.0);
+    }
+
     fn calc_of(value: &str) -> CalcSum {
         match parse_length(value) {
             Some(Length::Calc(sum)) => *sum,
@@ -5565,6 +6131,16 @@ mod tests {
         assert_eq!(parse_length("calc(100% - )"), None);
         assert_eq!(parse_length("calc(100% - 10foo)"), None);
         assert_eq!(parse_length("calc()"), None);
+    }
+
+    #[test]
+    fn a_unitless_calc_is_a_number() {
+        assert_eq!(parse_calc_number("calc(10 - 3 + 1)"), Some(8.0));
+        assert_eq!(parse_calc_number("calc(22 / 2)"), Some(11.0));
+        assert_eq!(parse_calc_number("calc((2 + 1) * 4)"), Some(12.0));
+        assert_eq!(parse_calc_number("calc(8px)"), None);
+        assert_eq!(parse_calc_number("calc(50%)"), None);
+        assert_eq!(parse_calc_number("8"), None);
     }
 
     #[test]

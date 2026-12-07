@@ -74,32 +74,64 @@ pub fn release_kept_input() {
     drop(kept);
 }
 
+/// The UCS-2 code units of a Latin-1 regexp input: all of `units`, or the range of a kept copy that a
+/// substring of the kept string covers (see `latin1_as_ucs2`).
+struct Ucs2Input {
+    units: Rc<[u16]>,
+    start: usize,
+    len: usize,
+}
+
+impl std::ops::Deref for Ucs2Input {
+    type Target = [u16];
+    fn deref(&self) -> &[u16] {
+        &self.units[self.start..self.start + self.len]
+    }
+}
+
+impl From<Rc<[u16]>> for Ucs2Input {
+    fn from(units: Rc<[u16]>) -> Self {
+        let len = units.len();
+        Self { units, start: 0, len }
+    }
+}
+
 /// The UCS-2 code units of `input`, a Latin-1 string (see `LATIN1_INPUT`).
-fn latin1_as_ucs2(input: &JsString) -> Rc<[u16]> {
+///
+/// HIWAVE PATCH (regex-input-slice): a substring shares its parent's storage, so when `input`'s
+/// Latin-1 bytes lie inside the kept string's, its units are that range of the kept copy (the kept
+/// string holds the storage alive, and Latin-1 to UCS-2 is one unit per byte). A tokenizer that
+/// matches `text.substring(i)` for each token copied the rest of the text per token (JetStream's
+/// WSL lexer, JETSTREAM-WSL-HANG).
+fn latin1_as_ucs2(input: &JsString) -> Ucs2Input {
     const KEEP_FROM: usize = 256;
     const KEEP_UP_TO: usize = 1 << 24;
-    let same_storage = |a: &JsString, b: &JsString| match (a.as_str().variant(), b.as_str().variant()) {
-        (JsStrVariant::Latin1(x), JsStrVariant::Latin1(y)) => x.as_ptr() == y.as_ptr() && x.len() == y.len(),
-        _ => false,
+    // Where `inner`'s Latin-1 bytes start inside `outer`'s, if they lie inside them.
+    let offset_in = |outer: &JsString, inner: &JsString| match (outer.as_str().variant(), inner.as_str().variant()) {
+        (JsStrVariant::Latin1(x), JsStrVariant::Latin1(y)) => {
+            let (xs, ys) = (x.as_ptr() as usize, y.as_ptr() as usize);
+            (ys >= xs && ys + y.len() <= xs + x.len()).then(|| ys - xs)
+        }
+        _ => None,
     };
     if input.len() < KEEP_FROM {
-        return input.to_vec().into();
+        return Rc::<[u16]>::from(input.to_vec()).into();
     }
     if input.len() > KEEP_UP_TO {
         // A different string: what was kept goes, as it would if this one were kept.
         release_kept_input();
-        return input.to_vec().into();
+        return Rc::<[u16]>::from(input.to_vec()).into();
     }
     LATIN1_INPUT.with(|cell| {
         let mut kept = cell.borrow_mut();
         if let Some((string, units)) = kept.as_ref()
-            && same_storage(string, input)
+            && let Some(start) = offset_in(string, input)
         {
-            return units.clone();
+            return Ucs2Input { units: units.clone(), start, len: input.len() };
         }
         let units: Rc<[u16]> = input.to_vec().into();
         *kept = Some((input.clone(), units.clone()));
-        units
+        units.into()
     })
 }
 
@@ -1520,6 +1552,14 @@ impl RegExp {
         // 3. Let S be ? ToString(string).
         let arg_str = args.get_or_undefined(0).to_string(context)?;
 
+        // HIWAVE PATCH (regex-match-fast): a global match on an unmodified RegExp (see
+        // `unmodified_for_match`) runs the matcher in one loop; the steps below run otherwise.
+        if rx.downcast_ref::<RegExp>().is_some_and(|r| r.original_flags.contains(b'g'))
+            && Self::unmodified_for_match(&rx)
+        {
+            return Self::fast_global_match(&rx, &arg_str, context);
+        }
+
         // 4. Let flags be ? ToString(? Get(rx, "flags")).
         let flags = rx.get(js_string!("flags"), context)?.to_string(context)?;
 
@@ -1588,6 +1628,123 @@ impl RegExp {
                 return Ok(a.into());
             }
         }
+    }
+
+    /// HIWAVE PATCH (regex-match-fast): whether `@@match`'s global loop on `rx` can observe
+    /// nothing but its result: `rx` is a RegExp whose one own property is a writable `lastIndex`,
+    /// and its prototype owns the original `exec` and the original `flags` getter and flag getters
+    /// (`flags` reads those). Then `Get(rx, "flags")` and each step's `RegExpExec` run only
+    /// built-ins, every intermediate `lastIndex` is overwritten before anything can read it, and
+    /// the loop ends with `lastIndex` 0, as `fast_global_match` leaves it. Checked once per call.
+    fn unmodified_for_match(rx: &JsObject) -> bool {
+        use crate::native_function::{NativeFunctionObject, NativeFunctionPointer};
+        let is_builtin = |v: Option<&JsValue>, f: NativeFunctionPointer| {
+            v.and_then(JsValue::as_object)
+                .is_some_and(|o| o.downcast_ref::<NativeFunctionObject>().is_some_and(|n| n.f.is_fn_ptr(f)))
+        };
+        if !rx.is::<RegExp>() {
+            return false;
+        }
+        let object = rx.borrow();
+        let properties = object.properties();
+        if properties.shape.keys().len() != 1 {
+            return false;
+        }
+        if !properties
+            .get(&js_string!("lastIndex").into())
+            .is_some_and(|d| d.writable() == Some(true))
+        {
+            return false;
+        }
+        let Some(prototype) = object.prototype() else {
+            return false;
+        };
+        let prototype = prototype.borrow();
+        let own = |key: JsString| prototype.properties().get(&key.into());
+        let getters: [(JsString, NativeFunctionPointer); 9] = [
+            (js_string!("flags"), Self::get_flags),
+            (js_string!("hasIndices"), Self::get_has_indices),
+            (js_string!("global"), Self::get_global),
+            (js_string!("ignoreCase"), Self::get_ignore_case),
+            (js_string!("multiline"), Self::get_multiline),
+            (js_string!("dotAll"), Self::get_dot_all),
+            (js_string!("unicode"), Self::get_unicode),
+            (js_string!("unicodeSets"), Self::get_unicode_sets),
+            (js_string!("sticky"), Self::get_sticky),
+        ];
+        is_builtin(own(js_string!("exec")).as_ref().and_then(|d| d.value()), Self::exec)
+            && getters
+                .into_iter()
+                .all(|(key, f)| is_builtin(own(key).as_ref().and_then(|d| d.get()), f))
+    }
+
+    /// HIWAVE PATCH (regex-match-fast): `@@match` steps 6.a-e for an unmodified global RegExp
+    /// (`unmodified_for_match`), with `RegExpBuiltinExec`'s matching inlined: one UCS-2 copy of a
+    /// Latin-1 input for the whole loop, no result object per match. The matches, the final
+    /// `lastIndex` (0) and the legacy statics (the last match) are what the spec loop leaves. The
+    /// interrupt word is read each step, as each step's `exec` call would.
+    fn fast_global_match(rx: &JsObject, input: &JsString, context: &mut Context) -> JsResult<JsValue> {
+        let data = rx.downcast_ref::<RegExp>().expect("checked by unmodified_for_match").clone();
+        let flags = &data.original_flags;
+        let full_unicode = flags.contains(b'u') || flags.contains(b'v');
+        let sticky = flags.contains(b'y');
+        let matcher = &data.matcher;
+        let length = input.len();
+        let latin1 = matches!(input.as_str().variant(), JsStrVariant::Latin1(_)).then(|| latin1_as_ucs2(input));
+        let mut last_index = 0usize;
+        let mut found: Vec<JsValue> = Vec::new();
+        let mut last: Option<regress::Match> = None;
+        loop {
+            context.check_interrupt()?;
+            // RegExpBuiltinExec 13.a: past the end is a failure.
+            if last_index > length {
+                break;
+            }
+            let r = match (&latin1, input.as_str().variant()) {
+                (Some(units), _) => {
+                    if sticky {
+                        matcher.find_at_ucs2(units, last_index)
+                    } else {
+                        matcher.find_from_ucs2(units, last_index).next()
+                    }
+                }
+                (None, JsStrVariant::Utf16(units)) if full_unicode => {
+                    if sticky {
+                        matcher.find_at_utf16(units, last_index)
+                    } else {
+                        matcher.find_from_utf16(units, last_index).next()
+                    }
+                }
+                (None, JsStrVariant::Utf16(units)) => {
+                    if sticky {
+                        matcher.find_at_ucs2(units, last_index)
+                    } else {
+                        matcher.find_from_ucs2(units, last_index).next()
+                    }
+                }
+                (None, JsStrVariant::Latin1(_)) => unreachable!("a Latin-1 input has its UCS-2 copy"),
+            };
+            let Some(m) = r else { break };
+            if sticky && m.start() != last_index {
+                break;
+            }
+            let (start, end) = (m.start(), m.end());
+            found.push(input.get_expect(start..end).into());
+            // @@match 6.e.iii.3: an empty match advances lastIndex past it.
+            last_index = if start == end {
+                advance_string_index(input, end as u64, full_unicode) as usize
+            } else {
+                end
+            };
+            last = Some(m);
+        }
+        // The spec loop's last RegExpBuiltinExec failed and set lastIndex to 0.
+        rx.set(js_string!("lastIndex"), 0, true, context)?;
+        let Some(m) = last else {
+            return Ok(JsValue::null());
+        };
+        legacy_statics::record(input, m.start()..m.end(), &m.captures, context);
+        Ok(Array::create_array_from_list(found, context).into())
     }
 
     /// `RegExp.prototype.toString()`

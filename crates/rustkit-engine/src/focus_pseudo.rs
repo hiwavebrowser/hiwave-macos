@@ -170,7 +170,7 @@ impl Engine {
     /// `inert` ancestor (or itself), or, for a form control, a disabled
     /// `<fieldset>` it is in outside that fieldset's first `<legend>`
     /// (HTML §4.10.18.2; Chromium 143 skips both in the Tab order).
-    fn focus_blocked(node: &Rc<Node>) -> bool {
+    pub(crate) fn focus_blocked(node: &Rc<Node>) -> bool {
         let control = matches!(
             &node.node_type,
             NodeType::Element { tag_name, .. }
@@ -299,7 +299,7 @@ impl Engine {
     /// Focus `target` (raw NodeId) as the user does: a control or an
     /// editing host takes the keys, the page's focus follows (its
     /// listeners run), and the view is restyled when a rule reads it.
-    fn move_focus(&mut self, id: EngineViewId, target: Option<usize>) {
+    pub(crate) fn move_focus(&mut self, id: EngineViewId, target: Option<usize>) {
         let control = target.and_then(|raw| {
             let node = self.node(id, raw)?;
             Self::form_control(&node).or_else(|| Self::editing_host_of(&node).filter(|(host, _)| *host == raw))

@@ -654,6 +654,19 @@ pub(crate) struct ViewLayout {
     /// build replaces the map; a restyle keeps the entries it does not
     /// walk.
     pub(crate) boxless_styles: RefCell<HashMap<usize, BoxlessStyle>>,
+    /// YAHOO-Y1: whether script wants the hidden subtrees (under
+    /// `display: none`, `<head>`) styled, and whether the last build styled
+    /// them. Shared with the bindings (`DomBindings::set_hidden_styles`).
+    pub(crate) hidden_styles: std::rc::Rc<rustkit_bindings::HiddenStyles>,
+    /// Reads answered from a hidden subtree's style since the last build:
+    /// the page reads them, so the next build styles them again.
+    pub(crate) hidden_style_reads: std::cell::Cell<u32>,
+    /// RO-TICK-FORCED-LAYOUT: builds in a row that walked the hidden
+    /// subtrees with no read of them since the one before. A page that
+    /// reads them on some turns and not others (a ResizeObserver poll that
+    /// waits a frame) keeps the walk for a grace of builds instead of
+    /// forcing one on the next read.
+    pub(crate) hidden_quiet_builds: std::cell::Cell<u32>,
     /// The cascaded `::before`/`::after` styles of this view's elements, by
     /// raw NodeId and pseudo name, for `getComputedStyle(el, pseudo)`. Kept
     /// like `boxless_styles`.
@@ -692,8 +705,14 @@ pub(crate) struct ViewLayout {
     /// `lay_out_document` lays out again while they move. Cleared with the
     /// document.
     pub(crate) container_sizes: RefCell<crate::container_query::MeasuredContainers>,
-    /// Whether the last build's sheets had any `@container` rule.
+    /// Whether the last build's sheets had any `@container` rule, or the
+    /// document a container query length unit (`cq*`): the walk runs and
+    /// container sizes are measured.
     pub(crate) container_rules: Cell<bool>,
+    /// CQ-UNITS: a build of this document parsed a `cq*` unit without the
+    /// walk (one in an inline style, which the sheet scan does not see);
+    /// its builds run the walk from then on. Cleared with the document.
+    pub(crate) cq_units_seen: Cell<bool>,
     /// The extra build-and-layout passes container sizes have cost this
     /// view, and the layouts that hit the pass cap still moving (#1070 R1).
     /// What the last walk left: the size containers `container_sizes`
@@ -949,6 +968,9 @@ pub(crate) struct BoxlessStyle {
     /// Whether the element's custom-property set is its own rather than
     /// its parent's (`Arc`), so the read publishes the set with it.
     pub(crate) own_vars: bool,
+    /// Styled by `note_hidden_subtree_styles` (under a box-less ancestor):
+    /// a read of it counts toward `ViewLayout::hidden_style_reads`.
+    pub(crate) hidden: bool,
 }
 
 #[cfg(test)]
