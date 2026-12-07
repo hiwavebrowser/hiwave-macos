@@ -1006,7 +1006,80 @@ fn cascade_font(primary: &CTFont, ch: char, text_request: bool) -> Option<CTFont
         }
         CTFont::wrap_under_create_rule(raw)
     };
-    (postscript_name_or_empty(&font) != "LastResort").then_some(font)
+    if postscript_name_or_empty(&font) == "LastResort" {
+        return None;
+    }
+    Some(with_optical_size(&font).unwrap_or(font))
+}
+
+/// The OpenType `opsz` axis tag, as Core Text keys a variation dictionary.
+const OPSZ_AXIS_TAG: i64 = 0x6F70_737A;
+
+/// `font` with its `opsz` axis at its size, clamped to the axis, and its
+/// other axes where they were; `None` when it has no `opsz` axis.
+///
+/// KANA-FALLBACK-ADVANCE: Blink's `font-optical-sizing: auto` sets a face's
+/// `opsz` to the font size. Core Text's cascade face for kana under the
+/// system font (`.CJKSymbolsFallbackSC`, axis 19..20) comes back at its
+/// default 20, where `か` advances 15.1849 at 16px; Chrome for Testing 148
+/// reports the face as `..._opsz130000` (19.0) and advances it 15.7141.
+fn with_optical_size(font: &CTFont) -> Option<CTFont> {
+    use core_foundation::base::{CFType, TCFType};
+    use core_foundation::dictionary::CFDictionary;
+    use core_foundation::number::CFNumber;
+    use core_foundation::string::{CFString, CFStringRef};
+    use core_text::font_descriptor;
+
+    #[link(name = "CoreText", kind = "framework")]
+    extern "C" {
+        static kCTFontVariationAxisIdentifierKey: CFStringRef;
+        static kCTFontVariationAxisMinimumValueKey: CFStringRef;
+        static kCTFontVariationAxisMaximumValueKey: CFStringRef;
+        fn CTFontCopyVariation(font: core_text::font::CTFontRef) -> core_foundation::dictionary::CFDictionaryRef;
+    }
+    let key = |k: CFStringRef| unsafe { CFString::wrap_under_get_rule(k) };
+    let (id_key, min_key, max_key) = unsafe {
+        (
+            key(kCTFontVariationAxisIdentifierKey),
+            key(kCTFontVariationAxisMinimumValueKey),
+            key(kCTFontVariationAxisMaximumValueKey),
+        )
+    };
+    let axes = font.get_variation_axes()?;
+    let (min, max) = axes.iter().find_map(|axis| {
+        let num = |k: &CFString| axis.find(k).and_then(|v| v.downcast::<CFNumber>());
+        if num(&id_key)?.to_i64()? != OPSZ_AXIS_TAG {
+            return None;
+        }
+        Some((num(&min_key)?.to_f64()?, num(&max_key)?.to_f64()?))
+    })?;
+    let size = font.pt_size();
+    let opsz = size.clamp(min, max);
+    // The axes already set (a weight), kept: a variation dictionary names
+    // every axis it moves and the others go to their defaults.
+    let mut pairs: Vec<(CFNumber, CFType)> = Vec::new();
+    // SAFETY: `font` is live; the result follows the create rule and is
+    // null when the face has no variation.
+    let current = unsafe {
+        let raw = CTFontCopyVariation(font.as_concrete_TypeRef());
+        (!raw.is_null()).then(|| CFDictionary::<CFNumber, CFNumber>::wrap_under_create_rule(raw as _))
+    };
+    if let Some(current) = current {
+        let (keys, values) = current.get_keys_and_values();
+        for (k, v) in keys.into_iter().zip(values) {
+            // SAFETY: a variation dictionary maps CFNumber tags to CFNumber values.
+            let (k, v) = unsafe { (CFNumber::wrap_under_get_rule(k as _), CFNumber::wrap_under_get_rule(v as _)) };
+            if k.to_i64() != Some(OPSZ_AXIS_TAG) {
+                pairs.push((k, v.as_CFType()));
+            }
+        }
+    }
+    pairs.push((CFNumber::from(OPSZ_AXIS_TAG), CFNumber::from(opsz).as_CFType()));
+    let variation: CFDictionary<CFNumber, CFType> = CFDictionary::from_CFType_pairs(&pairs);
+    let var_key = unsafe { CFString::wrap_under_get_rule(font_descriptor::kCTFontVariationAttribute) };
+    let attrs: CFDictionary<CFString, CFType> = CFDictionary::from_CFType_pairs(&[(var_key, variation.as_CFType())]);
+    let desc = font.copy_descriptor().create_copy_with_attributes(attrs.into_untyped()).ok()?;
+    Some(font::new_from_descriptor(&desc, size))
 }
 
 /// A face's PostScript name, or the empty string when it has none (see
