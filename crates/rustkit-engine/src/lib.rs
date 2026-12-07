@@ -17734,12 +17734,30 @@ impl layout_ctx::LayoutCtx {
                 // trailing space unless the next sibling is inline-level.
                 // Text boxes reduced to nothing (inter-block whitespace)
                 // are removed entirely.
+                // An absolutely positioned box is not on the line (css-text
+                // §4.1.1): the neighbours that decide are the nearest in-flow
+                // siblings on each side, and a space after one that already
+                // ends in a collapsible space collapses into it. wikipedia's
+                // language button (`<input abs> <label inline-flex>` in a
+                // shrink-to-fit float) kept the space after its absolute
+                // checkbox, so the label wrapped to a second line.
                 let n = layout_box.children.len();
+                // A text box already stripped to nothing is not a neighbour
+                // either (the retain below removes it).
+                let out_of_flow = |b: &LayoutBox| {
+                    matches!(b.style.position, rustkit_css::Position::Absolute | rustkit_css::Position::Fixed)
+                        || matches!(&b.box_type, BoxType::Text(t) if t.is_empty())
+                };
                 for i in 0..n {
-                    let prev_inline =
-                        i > 0 && Engine::is_inline_level_box(&layout_box.children[i - 1]);
-                    let next_inline =
-                        i + 1 < n && Engine::is_inline_level_box(&layout_box.children[i + 1]);
+                    let prev = (0..i).rev().find(|&j| !out_of_flow(&layout_box.children[j]));
+                    let next = (i + 1..n).find(|&j| !out_of_flow(&layout_box.children[j]));
+                    let across_oof = prev.is_some_and(|j| j + 1 < i);
+                    let prev_inline = prev.is_some_and(|j| {
+                        let p = &layout_box.children[j];
+                        Engine::is_inline_level_box(p)
+                            && !(across_oof && matches!(&p.box_type, BoxType::Text(t) if t.ends_with(' ')))
+                    });
+                    let next_inline = next.is_some_and(|j| Engine::is_inline_level_box(&layout_box.children[j]));
                     // Phase 2 only applies to COLLAPSIBLE spaces. Under
                     // pre/pre-wrap/break-spaces every space is preserved
                     // and renders (css-text §4.1.1): " XX" in a pre-wrap
