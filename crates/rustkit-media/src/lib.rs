@@ -35,6 +35,8 @@ pub mod avf_host;
 pub mod fmp4;
 /// The contract between the engine and the main-thread `MediaHost` (MEDIA-AVF §3.2).
 pub mod host;
+/// MediaSource's coded-frame state machine (MEDIA-AVF Milestone 2).
+pub mod mse;
 /// Off macOS there is no AVFoundation: nothing plays, every probe fails.
 #[cfg(not(target_os = "macos"))]
 pub mod avf {
