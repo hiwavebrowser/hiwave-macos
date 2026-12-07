@@ -24,6 +24,8 @@ import { getDeterministicLaunchOptions, getPinnedExecutablePath } from './determ
 const PIN = '148.0.7778.216';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const RECEIPT = join(ROOT, 'docs/diagnostics/2026-12-07/media_mse_cft148.json');
+// MSE_ONLY=<case> reruns one case and merges it into the existing receipt.
+const ONLY = process.env.MSE_ONLY;
 const FIXTURES = join(ROOT, 'fixtures/media/mse');
 const FILES = {};
 for (const dir of readdirSync(FIXTURES)) {
@@ -301,8 +303,11 @@ const CASES = {
     await sleep(100);
     return { log: r.log, after_end_of_stream: ended, final: r.state(), ended: r.v.ended, append_after_ended: appendAfter };
   },
-  // M-seek: paused into buffered time (frame pixel), then into unbuffered time that
-  // only an append completes.
+  // M-seek: paused into buffered time (frame pixel); then past the buffered end.
+  // With duration Infinity, seekable is [0, highest buffered end], so Chrome clamps
+  // that seek to 2.0201 and it completes only when seg3 brings a frame there (seg4
+  // alone, 10 s, does not). With the duration set, the seek lands in unbuffered time
+  // and the append of seg4 completes it.
   seek: async (AV) => {
     const r = new Rig();
     await r.open();
@@ -315,14 +320,35 @@ const CASES = {
     await r.until('seeked', 2000);
     await sleep(100);
     const pixel = r.centre();
-    r.mark('currentTime=3.55');
+    r.mark('currentTime=3.55 (duration Infinity)');
     r.v.currentTime = 3.55;
     await sleep(500);
-    const waiting = { seeking: r.v.seeking, rs: r.v.readyState, t: r.v.currentTime };
+    const clamped = { seeking: r.v.seeking, rs: r.v.readyState, t: +r.v.currentTime.toFixed(4) };
     await r.append(0, '/av/seg4.m4s');
-    await r.until('seeked', 2000);
+    const seeked_on_seg4 = await r.until('seeked', 10000);
+    await r.append(0, '/av/seg3.m4s');
+    const seeked_on_seg3 = await r.until('seeked', 10000);
     await sleep(100);
-    return { log: r.log, pixel_at_155: pixel, unbuffered: waiting, pixel_at_355: r.centre(), final: r.state() };
+    const after_seg3 = { seeking: r.v.seeking, t: +r.v.currentTime.toFixed(4), pixel: r.centre() };
+
+    const q = new Rig();
+    await q.open();
+    q.add(AV);
+    await q.append(0, '/av/init.mp4');
+    await q.append(0, '/av/seg1.m4s');
+    await q.append(0, '/av/seg2.m4s');
+    q.ms.duration = 4;
+    q.mark('duration=4; currentTime=3.55');
+    q.v.currentTime = 3.55;
+    await sleep(500);
+    const unbuffered = { seeking: q.v.seeking, rs: q.v.readyState, t: +q.v.currentTime.toFixed(4) };
+    await q.append(0, '/av/seg4.m4s');
+    const seeked = await q.until('seeked', 10000);
+    await sleep(100);
+    return {
+      log: r.log, pixel_at_155: pixel, clamped, seeked_on_seg4, seeked_on_seg3, after_seg3, final: r.state(),
+      set_duration: { log: q.log, unbuffered, seeked, t: +q.v.currentTime.toFixed(4), pixel_at_355: q.centre(), final: q.state() },
+    };
   },
   // M-switch: video only, 64x48 then a 128x96 init segment and its segments.
   switch: async (V) => {
@@ -393,7 +419,7 @@ const CASES = {
 
 const ARGS = { type: [TYPES], append: [AV], split: [V, A], gap: [AV], offset: [AV], remove: [AV], end: [AV], seek: [AV], switch: [V], error: [AV], close: [AV] };
 const out = {};
-for (const [name, fn] of Object.entries(CASES)) {
+for (const [name, fn] of Object.entries(CASES).filter(([n]) => !ONLY || n === ONLY)) {
   const page = await servedPage();
   const args = (ARGS[name] || []).map((a) => JSON.stringify(a)).join(', ');
   out[name] = await page.evaluate(`(${fn.toString()})(${args})`);
@@ -402,5 +428,6 @@ for (const [name, fn] of Object.entries(CASES)) {
 await browser.close();
 console.log(JSON.stringify(out, null, 1));
 mkdirSync(dirname(RECEIPT), { recursive: true });
-writeFileSync(RECEIPT, JSON.stringify({ chrome: PIN, fixtures: 'fixtures/media/mse', cases: out }, null, 2) + '\n');
+const cases = ONLY ? { ...JSON.parse(readFileSync(RECEIPT, 'utf8')).cases, ...out } : out;
+writeFileSync(RECEIPT, JSON.stringify({ chrome: PIN, fixtures: 'fixtures/media/mse', cases }, null, 2) + '\n');
 console.log('receipt ' + RECEIPT);

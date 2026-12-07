@@ -825,7 +825,7 @@
         "v:loadeddata:rs4:ns2:p1:s0:e0",
         "v:canplay:rs4:ns2:p1:s0:e0",
         "v:canplaythrough:rs4:ns2:p1:s0:e0",
-        "<currentTime=3.55>",
+        "<currentTime=3.55 (duration Infinity)>",
         "v:seeking:rs1:ns2:p1:s1:e0",
         "v:progress:rs1:ns2:p1:s1:e0",
         "<sb0.append /av/seg4.m4s>",
@@ -833,26 +833,127 @@
         "sb0:updatestart:u1:[[0,2.0201]]",
         "sb0:update:u0:[[0,2.0201],[3.0186,4.0171]]",
         "sb0:updateend:u0:[[0,2.0201],[3.0186,4.0171]]",
-        "v:progress:rs1:ns2:p1:s1:e0"
+        "v:progress:rs1:ns2:p1:s1:e0",
+        "<sb0.append /av/seg3.m4s>",
+        "sync:updating=1",
+        "sb0:updatestart:u1:[[0,2.0201],[3.0186,4.0171]]",
+        "sb0:update:u0:[[0,4.0171]]",
+        "sb0:updateend:u0:[[0,4.0171]]",
+        "v:timeupdate:rs4:ns2:p1:s0:e0",
+        "v:seeked:rs4:ns2:p1:s0:e0",
+        "v:canplay:rs4:ns2:p1:s0:e0",
+        "v:canplaythrough:rs4:ns2:p1:s0:e0",
+        "v:progress:rs4:ns2:p1:s0:e0"
       ],
       "pixel_at_155": [
         255,
         0,
         254
       ],
-      "unbuffered": {
+      "clamped": {
         "seeking": true,
         "rs": 1,
-        "t": 2.020135
+        "t": 2.0201
       },
-      "pixel_at_355": [
-        128,
-        0,
-        255
-      ],
+      "seeked_on_seg4": false,
+      "seeked_on_seg3": true,
+      "after_seg3": {
+        "seeking": false,
+        "t": 2.0201,
+        "pixel": [
+          128,
+          0,
+          255
+        ]
+      },
       "final": {
         "sb": [
           [
+            [
+              0,
+              4.0171
+            ]
+          ]
+        ],
+        "v": [
+          [
+            0,
+            4.0171
+          ]
+        ],
+        "ms_duration": "Infinity",
+        "v_duration": "Infinity",
+        "rs": 4,
+        "w": 64,
+        "h": 48,
+        "ms_state": "open"
+      },
+      "set_duration": {
+        "log": [
+          "<src=objectURL>",
+          "v:loadstart:rs0:ns2:p1:s0:e0",
+          "ms:sourceopen:open:dNaN",
+          "list:addsourcebuffer:1",
+          "<sb0.append /av/init.mp4>",
+          "sync:updating=1",
+          "sb0:updatestart:u1:[]",
+          "sb0:update:u0:[]",
+          "sb0:updateend:u0:[]",
+          "v:durationchange:rs1:ns2:p1:s0:e0",
+          "v:resize:rs1:ns2:p1:s0:e0",
+          "v:loadedmetadata:rs1:ns2:p1:s0:e0",
+          "<sb0.append /av/seg1.m4s>",
+          "sync:updating=1",
+          "sb0:updatestart:u1:[]",
+          "sb0:update:u0:[[0,1.0217]]",
+          "sb0:updateend:u0:[[0,1.0217]]",
+          "<sb0.append /av/seg2.m4s>",
+          "sync:updating=1",
+          "sb0:updatestart:u1:[[0,1.0217]]",
+          "sb0:update:u0:[[0,2.0201]]",
+          "sb0:updateend:u0:[[0,2.0201]]",
+          "<duration=4; currentTime=3.55>",
+          "v:durationchange:rs1:ns2:p1:s1:e0",
+          "v:seeking:rs1:ns2:p1:s1:e0",
+          "v:progress:rs1:ns2:p1:s1:e0",
+          "<sb0.append /av/seg4.m4s>",
+          "sync:updating=1",
+          "sb0:updatestart:u1:[[0,2.0201]]",
+          "sb0:update:u0:[[0,2.0201],[3.0186,4.0171]]",
+          "sb0:updateend:u0:[[0,2.0201],[3.0186,4.0171]]",
+          "v:durationchange:rs1:ns2:p1:s1:e0",
+          "v:timeupdate:rs4:ns2:p1:s0:e0",
+          "v:seeked:rs4:ns2:p1:s0:e0",
+          "v:loadeddata:rs4:ns2:p1:s0:e0",
+          "v:canplay:rs4:ns2:p1:s0:e0",
+          "v:canplaythrough:rs4:ns2:p1:s0:e0"
+        ],
+        "unbuffered": {
+          "seeking": true,
+          "rs": 1,
+          "t": 3.55
+        },
+        "seeked": true,
+        "t": 3.55,
+        "pixel_at_355": [
+          255,
+          0,
+          254
+        ],
+        "final": {
+          "sb": [
+            [
+              [
+                0,
+                2.0201
+              ],
+              [
+                3.0186,
+                4.0171
+              ]
+            ]
+          ],
+          "v": [
             [
               0,
               2.0201
@@ -861,24 +962,14 @@
               3.0186,
               4.0171
             ]
-          ]
-        ],
-        "v": [
-          [
-            0,
-            2.0201
           ],
-          [
-            3.0186,
-            4.0171
-          ]
-        ],
-        "ms_duration": "Infinity",
-        "v_duration": "Infinity",
-        "rs": 1,
-        "w": 64,
-        "h": 48,
-        "ms_state": "open"
+          "ms_duration": 4.0483,
+          "v_duration": 4.0483,
+          "rs": 4,
+          "w": 64,
+          "h": 48,
+          "ms_state": "open"
+        }
       }
     },
     "switch": {
