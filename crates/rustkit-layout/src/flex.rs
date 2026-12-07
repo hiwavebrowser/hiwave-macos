@@ -3528,7 +3528,16 @@ fn content_border_height_impl(b: &LayoutBox, ignore_own_height: bool) -> f32 {
             d.content.height
         }
     };
-    (content.max(0.0) + pb).max(min)
+    // The box's own `max-height` caps what its content needs: a
+    // `max-height: 0; overflow: hidden` block (netflix's collapsed FAQ
+    // answers) is 0 tall around its hidden lines, so a column item holding
+    // it measured 54 here where Chrome 148 has 0. A percentage or calc()
+    // needs a base this measure does not have and is left uncapped.
+    let max = match b.style.max_height {
+        Length::Auto | Length::FitContent | Length::Percent(_) | Length::Calc(_) => f32::INFINITY,
+        ref l => spec_height_to_border_box(b, b.length_to_px(l, 0.0)),
+    };
+    (content.max(0.0) + pb).min(max).max(min)
 }
 
 /// css-flexbox-1 §9.2.3 B / css-sizing-4 §5.1: an item whose flex base size
