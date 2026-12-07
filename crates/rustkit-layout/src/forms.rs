@@ -252,25 +252,37 @@ pub fn value_index_at(value: &str, starts: &[usize], advances: &[f32], line: usi
     }
     let line_end = chars[line_start..].iter().position(|&c| c == '\n').map_or(chars.len(), |p| line_start + p);
     let drawn = |i: usize| starts.get(i).copied().unwrap_or(advances.len()).min(advances.len());
-    let x_of = |i: usize| {
-        let span = drawn(line_start)..drawn(i).max(drawn(line_start));
-        #[cfg(test)]
-        ADVANCE_READS.with(|n| n.set(n.get() + span.len()));
-        advances[span].iter().sum::<f32>()
-    };
-    let mut best = (line_start, f32::INFINITY);
+    // The line's drawn advances, summed once: `x[k]` is the x of drawn
+    // character `first + k` from the line's start.
+    let (first, last) = (drawn(line_start), drawn(line_end).max(drawn(line_start)));
+    #[cfg(test)]
+    ADVANCE_READS.with(|n| n.set(n.get() + (last - first)));
+    let mut x = Vec::with_capacity(last - first + 1);
+    x.push(0.0f32);
+    for advance in &advances[first..last] {
+        x.push(x[x.len() - 1] + advance);
+    }
+    // The line's grapheme boundaries and their x, in order.
+    let mut boundaries: Vec<(usize, f32)> = Vec::new();
     let mut at = 0usize;
     for g in std::iter::once("").chain(value.graphemes(true)) {
         at += g.chars().count();
-        if at < line_start || at > line_end {
-            continue;
+        if at > line_end {
+            break;
         }
-        let distance = (x_of(at) - dx).abs();
-        if distance < best.1 {
-            best = (at, distance);
+        if at >= line_start {
+            boundaries.push((at, x[drawn(at).max(first) - first]));
         }
     }
-    best.0
+    // The first boundary at or past `dx`, and the one before it: the
+    // nearer wins, the earlier on a tie.
+    let k = boundaries.partition_point(|&(_, bx)| bx < dx);
+    match (k.checked_sub(1).and_then(|k| boundaries.get(k)), boundaries.get(k)) {
+        (Some(&(before, bx)), Some(&(after, ax))) => if dx - bx <= ax - dx { before } else { after },
+        (Some(&(before, _)), None) => before,
+        (None, Some(&(after, _))) => after,
+        (None, None) => line_start,
+    }
 }
 
 /// `calculate_selection_rects` over the advance each character of `text`
