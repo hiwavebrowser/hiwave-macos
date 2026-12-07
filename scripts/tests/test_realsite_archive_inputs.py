@@ -408,5 +408,30 @@ class ReplayTest(unittest.TestCase):
             self.assertTrue((out / "replay.json").exists())
 
 
+
+class DefaultServerTest(unittest.TestCase):
+    """The replay defaults to THIS checkout's server. It used to default to a frozen copy outside the
+    repo (handtest-runs/replay-tools-727) that predates the 256-connection backlog: a page that opens
+    a dozen connections at once (shopify's five Noto Sans JP faces with its other fonts) had all but
+    one font reset, a different one each run, and replayed nondeterministically."""
+
+    def test_the_default_server_is_this_checkouts(self):
+        self.assertEqual(Path(realsite_har.DEFAULT_SERVER).resolve(), (REPO / "tools/replay/server.py").resolve())
+
+    def test_the_default_server_takes_a_burst_of_connections(self):
+        # A burst only overflows a short backlog when the connects outrun accept(), which a test
+        # cannot force; the listen backlog the server asks for is what decides it.
+        import importlib.util
+        path = Path(realsite_har.DEFAULT_SERVER)
+        sys.path.insert(0, str(path.parent))  # its sibling modules (concat)
+        try:
+            spec = importlib.util.spec_from_file_location("default_replay_server", path)
+            server = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(server)
+        finally:
+            sys.path.remove(str(path.parent))
+        self.assertGreaterEqual(server.ReplayServer.request_queue_size, 64)
+
+
 if __name__ == "__main__":
     unittest.main()
