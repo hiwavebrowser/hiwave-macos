@@ -24406,8 +24406,10 @@ impl Engine {
         let calls = bindings.take_media_calls();
         let activated = bindings.media_activated();
         let generation = view.frame_generation;
+        let clock = self.media_backend.clone();
+        let view = self.views.get_mut(&id).expect("checked");
+        view.media.set_clock(clock);
         if !calls.is_empty() {
-            let view = self.views.get_mut(&id).expect("checked");
             view.media.apply_calls(calls, activated);
         }
         let Some(view) = self.views.get(&id) else { return none };

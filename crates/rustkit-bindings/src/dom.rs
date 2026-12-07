@@ -4305,7 +4305,14 @@ const WRAPPERS_JS: &str = r#"
             if (!isFinite(v)) throw new TypeError("Failed to set the '" + name + "' property on 'HTMLMediaElement': The provided double value is non-finite.");
             return v;
         }
-        media.load = function load() { var s = slotOf(this); __rk.mediaCall(s.gen, s.id, 'load'); };
+        media.load = function load() {
+            var s = slotOf(this);
+            __rk.mediaCall(s.gen, s.id, 'load');
+            // The load algorithm sets playbackRate back to defaultPlaybackRate at once
+            // (Chrome 148, rate_limits); a new `src` does it at the load's `emptied`.
+            var l = mediaLocal.get(this);
+            if (l) l.rate = l.defaultRate;
+        };
         media.canPlayType = function canPlayType(type) {
             if (arguments.length < 1) throw new TypeError("Failed to execute 'canPlayType' on 'HTMLMediaElement': 1 argument required, but only 0 present.");
             return __rk.mediaCall(0, 0, 'canPlayType', String(type));
@@ -4339,7 +4346,10 @@ const WRAPPERS_JS: &str = r#"
         getter(media, 'currentTime', function () { return mval(this, 't') || 0; }, function (v) {
             v = finite(v, 'currentTime');
             var st = mstate(this);
-            if (mcall(this, 'seek', v) !== 'ok' || st.rs === 0) return;
+            if (mcall(this, 'seek', v) !== 'ok') return;
+            // Before metadata it is the default playback start position (Chrome 148:
+            // the getter reads it, and the element seeks there once metadata is in).
+            if (st.rs === 0) { mover(this, { t: Math.max(0, v) }); return; }
             var end = st.duration === null ? v : Math.min(v, st.duration);
             mover(this, { t: Math.max(0, end), seeking: true, ended: false });
         });
@@ -4367,6 +4377,10 @@ const WRAPPERS_JS: &str = r#"
         });
         getter(media, 'playbackRate', function () { return mediaLocalOf(this).rate; }, function (v) {
             v = finite(v, 'playbackRate');
+            // Chrome 148: 0, or [0.0625, 16]; else NotSupportedError, the rate unchanged.
+            if (v !== 0 && (v < 0.0625 || v > 16)) {
+                throw new g.DOMException("Failed to set the 'playbackRate' property on 'HTMLMediaElement': The provided playback rate (" + v + ") is not in the supported playback range.", 'NotSupportedError');
+            }
             var l = mediaLocalOf(this);
             if (l.rate === v) return;
             l.rate = v;
@@ -4375,9 +4389,12 @@ const WRAPPERS_JS: &str = r#"
         });
         getter(media, 'defaultPlaybackRate', function () { return mediaLocalOf(this).defaultRate; }, function (v) {
             v = finite(v, 'defaultPlaybackRate');
+            // Chrome 148: a value playbackRate would refuse is ignored, with no error.
+            if (v !== 0 && (v < 0.0625 || v > 16)) return;
             var l = mediaLocalOf(this);
             if (l.defaultRate === v) return;
             l.defaultRate = v;
+            mcall(this, 'defaultRate', v);
             mcall(this, 'event', 'ratechange');
         });
         ['autoplay', 'loop', 'controls'].forEach(function (name) {
@@ -7815,8 +7832,8 @@ const WRAPPERS_JS: &str = r#"
     // element only, so a handler reads the state as of its own event.
     // M1.4: what a playback call changed at once (`over`), the volume, muted and rate
     // script set, and the play() promises waiting (HTML §4.8.11.8): resolved when
-    // `playing` fires, rejected when `pause` (AbortError) or a source failure
-    // (NotSupportedError) does.
+    // `playing` fires, rejected when `pause` or a new load's `emptied` (AbortError) or a
+    // source failure (NotSupportedError) does.
     var MEDIA_INITIAL = { rs: 0, ns: 0, duration: null, src: '', error: null, w: 0, h: 0, buffered: [], seekable: [], paused: true, seeking: false, ended: false, t: 0, seq: 0 };
     var mediaStates = new WeakMap();
     var mediaLocal = new WeakMap();
@@ -7838,12 +7855,20 @@ const WRAPPERS_JS: &str = r#"
             if (l && l.over && st.seq >= l.seq) l.over = null;
         }
         if (!type) return;
+        // A new load (HTML §4.8.11.5): playbackRate is back to defaultPlaybackRate (the
+        // engine fires `ratechange` when that changed it).
+        var reset = mediaLocal.get(target);
+        if (type === 'emptied' && reset) reset.rate = reset.defaultRate;
         var ev = make('Event', type);
         trust(ev);
         dispatchTo(target, ev);
         var local = mediaLocal.get(target);
         if (!local || !local.pending.length) return;
-        if (type === 'playing') {
+        if (type === 'emptied') {
+            local.pending.splice(0).forEach(function (x) {
+                x[1](new g.DOMException('The play() request was interrupted by a new load request.', 'AbortError'));
+            });
+        } else if (type === 'playing') {
             local.pending.splice(0).forEach(function (x) { x[0](); });
         } else if (type === 'pause') {
             local.pending.splice(0).forEach(function (x) {

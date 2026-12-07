@@ -781,7 +781,10 @@ fn removal_aborts_a_pending_play() {
 
 /// (3) A playing element taken out pauses (`timeupdate`, `pause`) and keeps its
 /// position; put back, it reads paused and plays on from there to the end, and its
-/// getters follow the engine again (no stale override).
+/// getters follow the engine again (#1766 R1: its `seq` restarted, so overrides stuck).
+/// One difference from Chrome, kept on purpose: RustKit frees a removed element's
+/// player, bytes and fetches (M1, media_host_tests / media_fetch_tests), so put back it
+/// loads again and seeks to its old position; those load events are left out.
 #[test]
 fn a_removed_and_reinserted_element_reads_its_state() {
     let mut page = Page::open(true);
@@ -795,6 +798,8 @@ fn a_removed_and_reinserted_element_reads_its_state() {
     page.settle();
     page.run("window.removed = { paused: v.paused, t: +v.currentTime.toFixed(1) };");
     page.run("log.mark('append'); document.body.appendChild(v);");
+    page.run("window.early = { paused: v.paused, t: +v.currentTime.toFixed(1) };");
+    page.until("v.readyState === 4 && !v.seeking");
     page.settle();
     page.run("window.back = { paused: v.paused, t: +v.currentTime.toFixed(1) };");
     page.run("log.play()");
@@ -803,8 +808,18 @@ fn a_removed_and_reinserted_element_reads_its_state() {
     page.host().end();
     page.settle();
     assert_eq!(page.json("removed"), chrome("reinsert", "removed"));
+    assert_eq!(page.json("early"), chrome("reinsert", "back"));
     assert_eq!(page.json("back"), chrome("reinsert", "back"));
-    assert_eq!(page.events(), chrome_events("reinsert"));
+    let mut ours = page.events();
+    let append = ours.iter().position(|e| e == "<append>").unwrap();
+    let play = append + ours[append..].iter().position(|e| e == "<play()>").unwrap();
+    let reload: Vec<String> = ours.drain(append + 1..play).collect();
+    assert!(
+        reload.first().is_some_and(|e| e.starts_with("loadstart")),
+        "{reload:?}"
+    );
+    assert!(reload.iter().any(|e| e.starts_with("seeked")), "{reload:?}");
+    assert_eq!(ours, chrome_events("reinsert"));
     assert_eq!(page.promises(), chrome_promises("reinsert"));
     assert_eq!(
         page.json("({ paused: v.paused, ended: v.ended, t: +v.currentTime.toFixed(2) })"),

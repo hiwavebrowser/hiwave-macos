@@ -34,6 +34,8 @@ pub enum MediaCall {
     Seek(f64),
     /// `playbackRate = r`.
     Rate(f64),
+    /// `defaultPlaybackRate = r`: what the load algorithm sets `playbackRate` back to.
+    DefaultRate(f64),
     /// The output volume: `volume`, or 0 when muted; and `muted`.
     Volume(f64, bool),
     /// Fire `volumechange` or `ratechange` at the engine's next turn (after the
@@ -78,7 +80,7 @@ pub(crate) fn install(
                     }
                     JsValue::Undefined
                 }
-                "play" | "pause" | "seek" | "rate" | "volume" | "event" => {
+                "play" | "pause" | "seek" | "rate" | "defaultRate" | "volume" | "event" => {
                     let Some(node) = DomHost::node_of(&h, args) else {
                         return JsValue::Undefined;
                     };
@@ -102,6 +104,7 @@ pub(crate) fn install(
                         "pause" => MediaCall::Pause,
                         "seek" => MediaCall::Seek(num(3)),
                         "rate" => MediaCall::Rate(num(3)),
+                        "defaultRate" => MediaCall::DefaultRate(num(3)),
                         "volume" => MediaCall::Volume(num(3), flag(4)),
                         _ => match args.get(3) {
                             Some(JsValue::String(e)) if e.as_str() == "volumechange" => {
