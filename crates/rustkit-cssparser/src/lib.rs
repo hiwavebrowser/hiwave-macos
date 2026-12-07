@@ -1577,6 +1577,66 @@ mod tests {
         );
         assert_eq!(supports_condition("display: grid"), None);
     }
+
+    /// `@supports` checks container-type, container-name and the container shorthand
+    /// with the grammar the engine applies them by (CSS-SUPPORTS-CONTAINER). Expected
+    /// answers are Chrome for Testing 148's `CSS.supports(prop, value)`, except
+    /// `scroll-state`, which Chrome accepts and the engine does not implement.
+    #[test]
+    fn supports_checks_container_values() {
+        let cases: &[(&str, &str, bool)] = &[
+            ("container-type", "size", true),
+            ("container-type", "inline-size", true),
+            ("container-type", "normal", true),
+            ("container-type", "SIZE", true),
+            ("container-type", "block-size", false),
+            ("container-type", "size inline-size", false),
+            ("container-type", "none", false),
+            ("container-type", "scroll-state", false),
+            ("container-type", "inherit", true),
+            ("container-name", "foo", true),
+            ("container-name", "foo bar", true),
+            ("container-name", "none", true),
+            ("container-name", "none foo", false),
+            ("container-name", "and", false),
+            ("container-name", "default", false),
+            ("container-name", "1x", false),
+            ("container-name", "\"foo\"", false),
+            ("container-name", "-foo", true),
+            ("container-name", "--foo", true),
+            ("container-name", "NONE", true),
+            ("container-name", "foo, bar", false),
+            ("container", "foo", true),
+            ("container", "foo / size", true),
+            ("container", "none / inline-size", true),
+            ("container", "foo bar / normal", true),
+            ("container", "/ size", false),
+            ("container", "foo / bad", false),
+            ("container", "foo/size", true),
+            ("container", "size", true),
+            ("container", "none", true),
+            ("container", "foo / size / x", false),
+        ];
+        let mut wrong = Vec::new();
+        for (prop, value, chrome) in cases {
+            let got = supports_condition(&format!("({prop}: {value})"));
+            if got != Some(*chrome) {
+                wrong.push(format!("({prop}: {value}) -> {got:?} (Chrome {chrome})"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        // And through a stylesheet, as a page branches on it.
+        let css = "@supports (container-type: size) { .yes { color: green } }
+                   @supports (container-type: block-size) { .no { color: red } }
+                   @supports not (container: / size) { .not { color: green } }";
+        let selectors: Vec<String> = parse_stylesheet(css)
+            .expect("parse")
+            .rules
+            .into_iter()
+            .map(|r| r.selector)
+            .collect();
+        assert_eq!(selectors, [".yes", ".not"]);
+    }
     #[test]
     fn layer_blocks_name_their_rules_and_statements_declare_the_order() {
         let css = r#"
