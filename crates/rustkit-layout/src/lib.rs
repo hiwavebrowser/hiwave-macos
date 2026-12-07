@@ -6241,6 +6241,32 @@ impl LayoutBox {
             }
             self.calculate_block_height(Some(containing_block.content.height));
         }
+        // CSS 2.1 §10.3.7: a percentage width (and min/max-width) resolves
+        // against the containing block's width, its PADDING box. The flow
+        // pass resolved it against the stand-in (the parent's content box,
+        // or a non-positioned parent's): a `width: 100%` outline in a
+        // padded field was 32px short, a mega-menu panel took its `li`'s
+        // width, a `max-width: calc(100% - 32px)` label clipped
+        // (ABSPOS-PERCENT-WIDTH-BASE). Resolved again here; when the width
+        // moves the children are laid out again at it, as for the ratio
+        // case. Opposite insets with `width: auto` are sized by
+        // `apply_position_offsets_absolute` instead.
+        let mut auto_height_rewidth = false;
+        if matches!(self.box_type, BoxType::Block | BoxType::AnonymousBlock)
+            && !ratio_rewidth
+            && [&self.style.width, &self.style.min_width, &self.style.max_width]
+                .iter()
+                .any(|l| crate::flex::has_percentage(l))
+        {
+            let before = self.dimensions.content.width;
+            self.calculate_block_width_based(containing_block, Some(containing_block.content.height));
+            if (self.dimensions.content.width - before).abs() > 0.01 {
+                ratio_rewidth = true;
+                auto_height_rewidth = matches!(self.style.height, Length::Auto)
+                    && self.inset_definite_content_height(containing_block).is_none()
+                    && self.style.aspect_ratio.is_none();
+            }
+        }
         // A replaced box is sized by `layout_image_in`, not by
         // `calculate_block_height`, and on the flow path that ran with no
         // definite percent base (the stand-in's height is the parent's
@@ -6334,10 +6360,18 @@ impl LayoutBox {
             if self.children_laid_at.is_none_or(|(laid_width, base)| {
                 (laid_width - width).abs() > 0.01 || (base - height).abs() > 0.01
             }) {
-                self.mark_percent_height_bases(Some(height), containing_block);
-                self.layout_block_children(Some(height));
-                self.dimensions.content.height = height;
-                self.children_laid_at = Some((width, height));
+                if auto_height_rewidth {
+                    // An auto height follows its content at the new width.
+                    self.mark_percent_height_bases(None, containing_block);
+                    self.layout_block_children(None);
+                    self.calculate_block_height(Some(containing_block.content.height));
+                    self.children_laid_at = None;
+                } else {
+                    self.mark_percent_height_bases(Some(height), containing_block);
+                    self.layout_block_children(Some(height));
+                    self.dimensions.content.height = height;
+                    self.children_laid_at = Some((width, height));
+                }
                 relaid = true;
             }
         }
