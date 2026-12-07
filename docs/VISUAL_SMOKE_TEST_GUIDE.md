@@ -288,7 +288,9 @@ Capture performance metrics:
   --perf-output /tmp/perf.json
 ```
 
-Check against budgets:
+Check against budgets (history: `scripts/perf_check.py` and its January 2026
+baseline and budgets are not current and nothing runs them; speed is judged by
+`tools/stress/`, see its README):
 ```bash
 python3 scripts/perf_check.py /tmp/perf.json
 ```
