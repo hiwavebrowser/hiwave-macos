@@ -27,6 +27,8 @@ div { box-sizing: border-box }
 #s6 { grid-row: 1 / 3; grid-column: 1; display: grid; grid-template-rows: subgrid; grid-template-columns: subgrid }
 #g7 { display: grid; grid-template-rows: repeat(3, minmax(0, auto)); grid-auto-flow: column; grid-auto-columns: 200px; column-gap: 10px; margin-top: 10px; font: 16px/20px sans-serif }
 .c7 { grid-row: span 3; display: grid; grid-template-rows: subgrid }
+.pg { display: grid; grid-template-columns: 50px 50px; grid-auto-rows: 10px; margin-top: 10px }
+.pg > div { height: 5px }
 </style></head><body>
 <div id="g1">
  <div class="card" id="cA"><div id="k1" style="height:30px"></div><div id="k2" style="height:10px"></div><div id="k3" style="height:5px"></div></div>
@@ -54,6 +56,10 @@ div { box-sizing: border-box }
  <div class="c7"><div id="k26"><div style="display:inline-block;vertical-align:top;width:50px;height:100px"></div></div><div id="k27" style="display:flex"><span>a</span><span>b</span><span>c</span><span>d</span></div><div id="k28">x</div></div>
  <div class="c7"><div id="k29" style="height:20px"></div><div id="k30">one</div><div id="k31">two</div></div>
 </div>
+<div class="pg"><div id="k32" style="grid-row:3"></div><div id="k33" style="grid-column:1"></div><div id="k34"></div></div>
+<div class="pg" style="grid-auto-flow:row dense"><div id="k35" style="grid-row:3"></div><div id="k36" style="grid-column:1"></div><div id="k37"></div></div>
+<div class="pg"><div id="k38" style="grid-row:2"></div><div id="k39"></div><div id="k40" style="grid-column:2"></div></div>
+<div class="pg"><div id="k41"></div><div id="k42" style="grid-row:1"></div><div id="k43" style="grid-column:1"></div></div>
 </body></html>"#;
 
 /// The border boxes of `#k{from}`..`#k{to}` as `k<n> x,y,w,h`.
@@ -165,6 +171,34 @@ fn subgrid_rows_follow_the_items_real_heights() {
             "k29 210,517,200,20",
             "k30 210,617,200,20",
             "k31 210,637,200,20",
+        ]
+    );
+}
+
+/// css-grid-1 §8.5: items locked to a row (`grid-row` only, row flow) are
+/// placed in step 1, before the auto-placement cursor walks, and do not
+/// move it. Sparse: a `grid-row: 3` item leaves a later `grid-column: 1`
+/// item and an auto item in row 1 (k32-k34); dense the same (k35-k37);
+/// a definite-column item after an auto one stays in its row (k38-k40);
+/// and a row-locked item takes column 1 ahead of an earlier auto item,
+/// which moves the cursor past column 1 (k41-k43).
+#[test]
+fn row_locked_items_are_placed_before_the_cursor_walk() {
+    assert_eq!(
+        boxes(32, 43),
+        [
+            "k32 0,687,50,5",
+            "k33 0,667,50,5",
+            "k34 50,667,50,5",
+            "k35 0,727,50,5",
+            "k36 0,707,50,5",
+            "k37 50,707,50,5",
+            "k38 0,757,50,5",
+            "k39 0,747,50,5",
+            "k40 50,747,50,5",
+            "k41 50,777,50,5",
+            "k42 0,777,50,5",
+            "k43 0,787,50,5",
         ]
     );
 }
