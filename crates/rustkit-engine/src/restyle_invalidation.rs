@@ -317,6 +317,14 @@ impl InvalidationIndex {
                                 // earlier sibling, not an ancestor.
                                 let beside = member.chars().next().filter(|c| matches!(c, '+' | '~'));
                                 let member = member.trim_start_matches(['>', '+', '~']).trim();
+                                // `:has(+ a + b)`: a write to `b` is two or more
+                                // siblings after the subject, so any earlier
+                                // sibling can be it.
+                                let goes_on = SelectorMatcher
+                                    .tokenize_selector(member)
+                                    .iter()
+                                    .any(|(_, combinator)| matches!(combinator.trim(), "+" | "~"));
+                                let beside = if goes_on { beside.map(|_| '~') } else { beside };
                                 self.has_tokens = carrier.is_some().then(Vec::new);
                                 self.note_complex(member, Some(IN_HAS), false);
                                 if let (Some((compound, at)), Some(tokens)) = (&carrier, self.has_tokens.take()) {
