@@ -322,6 +322,8 @@ pub use text_input::{TextInputCaret, TextInputState};
 mod selection_tests;
 #[cfg(all(test, feature = "headless"))]
 mod box_splice_style_tests;
+#[cfg(all(test, feature = "headless"))]
+mod broken_image_alt_fallback_tests;
 #[cfg(test)]
 mod button_background_tests;
 #[cfg(test)]
