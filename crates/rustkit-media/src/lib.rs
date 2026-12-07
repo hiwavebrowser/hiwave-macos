@@ -63,6 +63,7 @@ pub mod avf {
         pub fn held(&self) -> usize {
             0
         }
+        pub fn evict_to(&self, _limit: u64) {}
         pub fn total(&self) -> Option<u64> {
             None
         }
