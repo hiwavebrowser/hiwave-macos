@@ -4045,7 +4045,10 @@ fn min_content_width_impl(layout_box: &LayoutBox, use_own_width: bool) -> f32 {
             sum += estimate_min_content_width(child) + horizontal_margins(&child.style);
             item_count += 1;
         }
-        return sum + main_gap * item_count.saturating_sub(1) as f32 + padding_border;
+        // Floored at the container's own `min-width`, as the max-content
+        // arm is (wikipedia's page-tools button, `min-width: 32px`).
+        let content = sum + main_gap * item_count.saturating_sub(1) as f32 + padding_border;
+        return content.max(length_min_width_border_box(layout_box).unwrap_or(0.0));
     }
 
     // Content-derived width. Under white-space that forbids wrapping,
