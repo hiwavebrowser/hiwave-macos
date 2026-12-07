@@ -895,6 +895,8 @@ mod scroll_after_yielded_load_tests;
 mod feed_reveal_trigger_tests;
 #[cfg(all(test, feature = "headless"))]
 mod web_animations_tests;
+#[cfg(all(test, target_os = "macos", feature = "headless"))]
+mod webfont_weight_tests;
 #[cfg(all(test, feature = "headless"))]
 mod css_transitions_tests;
 #[cfg(all(test, feature = "headless"))]
