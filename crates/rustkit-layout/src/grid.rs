@@ -466,12 +466,15 @@ impl<'a> GridItem<'a> {
             return min_width + margins;
         }
 
-        // Check for explicit width
+        // Check for explicit width. A percentage is a share of the item's
+        // grid AREA, which is what the columns are being sized to find: for
+        // the contribution it behaves as `auto` (css-grid-1 §11.5,
+        // css-sizing-3 §5.2.1), and so does a percentage `min-width` below.
+        // Resolved against the grid container, a `width: 100%` item made its
+        // `3fr` column the whole grid and its neighbour 0 (shopify's
+        // mega-menu list: 1100 wide, Chromium 148 764).
         match &style.width {
             Length::Px(w) => return *w + margins,
-            Length::Percent(p) if container_width > 0.0 => {
-                return container_width * p / 100.0 + margins;
-            }
             l if is_font_or_viewport_relative(l) => {
                 return self.layout_box.length_to_px(l, container_width) + margins;
             }
@@ -481,7 +484,6 @@ impl<'a> GridItem<'a> {
         // Check for min-width
         let min_width = match &style.min_width {
             Length::Px(w) => *w,
-            Length::Percent(p) if container_width > 0.0 => container_width * p / 100.0,
             l if is_font_or_viewport_relative(l) => self.layout_box.length_to_px(l, container_width),
             _ => 0.0,
         };
