@@ -21199,6 +21199,11 @@ impl layout_ctx::LayoutCtx {
             }
             "clip-path" | "-webkit-clip-path" => {
                 let value = value.trim();
+                // An invalid value is dropped: the declaration before it
+                // stands (CLIP-PATH-PARSE-STRICT).
+                if !rustkit_css::clip_path_is_valid(value) {
+                    return;
+                }
                 style.clip_path = if value.eq_ignore_ascii_case("none") {
                     String::new()
                 } else {

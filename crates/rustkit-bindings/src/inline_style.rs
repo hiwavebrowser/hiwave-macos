@@ -183,6 +183,15 @@ pub(crate) const MAX_DECLARATIONS: usize = 100_000;
 /// `parseDecls`: the declarations of a style attribute's text, the last of each name kept (moved to the
 /// end, as the JS filter-and-push does), with any declaration whose value holds a bad url left out.
 /// Linear in the text: each name's last position is looked up, not searched for (#1264 R1).
+/// The properties whose values the style object checks as a style sheet does; an invalid value is
+/// not kept (a later invalid declaration leaves the earlier one). Every other value is kept as text.
+fn value_is_valid(name: &str, value: &str) -> bool {
+    match name {
+        "clip-path" | "-webkit-clip-path" => rustkit_css::clip_path_is_valid(value),
+        _ => true,
+    }
+}
+
 pub(crate) fn parse_decls(text: &str) -> Vec<Decl> {
     let mut all: Vec<Decl> = Vec::new();
     for piece in split_decls(text).into_iter().take(MAX_DECLARATIONS) {
@@ -202,7 +211,7 @@ pub(crate) fn parse_decls(text: &str) -> Vec<Decl> {
             }
             None => (value.into_iter().collect(), false),
         };
-        if name.is_empty() || value.is_empty() || has_bad_url(&value) {
+        if name.is_empty() || value.is_empty() || has_bad_url(&value) || !value_is_valid(&name, &value) {
             continue;
         }
         all.push(Decl { name, value, important });
@@ -302,7 +311,7 @@ pub(crate) fn set_property(decls: &[Decl], name: &str, value: &str, priority: &s
     if value.is_empty() {
         return remove_property(decls, &name).1;
     }
-    if has_bad_url(value) {
+    if has_bad_url(value) || !value_is_valid(&name, value) {
         return None;
     }
     let important = priority.to_lowercase() == "important";

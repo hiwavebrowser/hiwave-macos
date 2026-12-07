@@ -6648,3 +6648,310 @@ mod windows_shadow_pins {
         assert!(!s.is_visible());
     }
 }
+
+/// Whether `value` is a valid `clip-path` (CSS Masking 1 §5.1, with the
+/// basic shapes of CSS Shapes 1 and the `xywh()`/`rect()`/`path()`/`shape()`
+/// forms Chrome 148 takes): `none`, a `url()`, a geometry box, or a basic
+/// shape with at most one geometry box before or after it. The value is
+/// only checked, not parsed; a declaration whose value fails is dropped, in
+/// a style sheet and in an element's `style` alike (Chrome: `inset()`,
+/// `circle(-5px)`, `polygon()`, `auto` and two shapes are all invalid).
+pub fn clip_path_is_valid(value: &str) -> bool {
+    let lower = value.trim().to_ascii_lowercase();
+    // CSS-wide keywords, and a value that still holds a var(): checked
+    // once substituted, not here.
+    if matches!(lower.as_str(), "inherit" | "initial" | "unset" | "revert" | "revert-layer")
+        || lower.contains("var(")
+        || lower.contains("env(")
+        || lower.contains("attr(")
+    {
+        return true;
+    }
+    let tokens = match clip_tokens(value.trim()) {
+        Some(t) if !t.is_empty() => t,
+        _ => return false,
+    };
+    let lower = |t: &ClipToken| match t {
+        ClipToken::Word(w) => Some(w.to_ascii_lowercase()),
+        ClipToken::Func(..) => None,
+    };
+    if tokens.len() == 1 {
+        if let Some(w) = lower(&tokens[0]) {
+            return w == "none" || is_geometry_box(&w);
+        }
+    }
+    let mut shape = 0;
+    let mut boxes = 0;
+    for t in &tokens {
+        match t {
+            ClipToken::Word(w) if is_geometry_box(&w.to_ascii_lowercase()) => boxes += 1,
+            ClipToken::Func(name, args) => {
+                let name = name.to_ascii_lowercase();
+                if name == "url" {
+                    if tokens.len() != 1 {
+                        return false;
+                    }
+                    return true;
+                }
+                if !basic_shape_is_valid(&name, args) {
+                    return false;
+                }
+                shape += 1;
+            }
+            ClipToken::Word(_) => return false,
+        }
+    }
+    shape == 1 && boxes <= 1
+}
+
+fn is_geometry_box(w: &str) -> bool {
+    matches!(
+        w,
+        "border-box" | "padding-box" | "content-box" | "margin-box" | "fill-box" | "stroke-box" | "view-box"
+    )
+}
+
+enum ClipToken {
+    Word(String),
+    /// A function: its name and its raw argument text.
+    Func(String, String),
+}
+
+/// Split at top-level whitespace into words and `name(...)` functions; a
+/// quoted string inside a function is kept whole. None when the parentheses
+/// or quotes do not close.
+fn clip_tokens(s: &str) -> Option<Vec<ClipToken>> {
+    let chars: Vec<char> = s.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i].is_whitespace() {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < chars.len() && !chars[i].is_whitespace() && chars[i] != '(' {
+            i += 1;
+        }
+        let name: String = chars[start..i].iter().collect();
+        if i < chars.len() && chars[i] == '(' {
+            let (args, end) = balanced(&chars, i)?;
+            out.push(ClipToken::Func(name, args));
+            i = end;
+        } else {
+            out.push(ClipToken::Word(name));
+        }
+    }
+    Some(out)
+}
+
+/// From the `(` at `open`: the text inside the matching `)` and the index after it.
+fn balanced(chars: &[char], open: usize) -> Option<(String, usize)> {
+    let mut depth = 0;
+    let mut quote: Option<char> = None;
+    let mut i = open;
+    while i < chars.len() {
+        let c = chars[i];
+        match quote {
+            Some(q) => {
+                if c == '\\' {
+                    i += 1;
+                } else if c == q {
+                    quote = None;
+                }
+            }
+            None => match c {
+                '"' | '\'' => quote = Some(c),
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some((chars[open + 1..i].iter().collect(), i + 1));
+                    }
+                }
+                _ => {}
+            },
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Split argument text at top-level commas, then each part at top-level whitespace.
+fn clip_args(args: &str) -> Option<Vec<Vec<String>>> {
+    let chars: Vec<char> = args.chars().collect();
+    let mut parts = vec![Vec::new()];
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c.is_whitespace() {
+            i += 1;
+            continue;
+        }
+        if c == ',' {
+            parts.push(Vec::new());
+            i += 1;
+            continue;
+        }
+        let start = i;
+        if c == '"' || c == '\'' {
+            i += 1;
+            while i < chars.len() && chars[i] != c {
+                if chars[i] == '\\' {
+                    i += 1;
+                }
+                i += 1;
+            }
+            if i >= chars.len() {
+                return None;
+            }
+            i += 1;
+        } else {
+            while i < chars.len() && !chars[i].is_whitespace() && chars[i] != ',' {
+                if chars[i] == '(' {
+                    let (_, end) = balanced(&chars, i)?;
+                    i = end;
+                } else {
+                    i += 1;
+                }
+            }
+        }
+        parts.last_mut()?.push(chars[start..i].iter().collect());
+    }
+    Some(parts)
+}
+
+/// A `<length-percentage>`: a number with a length unit or `%`, a unitless
+/// 0, or a math function. `nonneg` refuses a negative number.
+fn is_length_percentage(t: &str, nonneg: bool) -> bool {
+    let t = t.to_ascii_lowercase();
+    if ["calc(", "min(", "max(", "clamp("].iter().any(|f| t.starts_with(f)) && t.ends_with(')') {
+        return true;
+    }
+    // sign, digits, fraction, exponent (only when a digit follows the `e`:
+    // `em` and `ex` are units).
+    let b = t.as_bytes();
+    let mut k = 0;
+    if k < b.len() && (b[k] == b'+' || b[k] == b'-') {
+        k += 1;
+    }
+    while k < b.len() && (b[k].is_ascii_digit() || b[k] == b'.') {
+        k += 1;
+    }
+    if k + 1 < b.len() && b[k] == b'e' {
+        let mut e = k + 1;
+        if e < b.len() && (b[e] == b'+' || b[e] == b'-') {
+            e += 1;
+        }
+        if e < b.len() && b[e].is_ascii_digit() {
+            k = e;
+            while k < b.len() && b[k].is_ascii_digit() {
+                k += 1;
+            }
+        }
+    }
+    let (num, unit) = t.split_at(k);
+    let Ok(n) = num.parse::<f64>() else { return false };
+    if nonneg && n < 0.0 {
+        return false;
+    }
+    if unit.is_empty() {
+        return n == 0.0;
+    }
+    matches!(
+        unit,
+        "%" | "px" | "em" | "rem" | "ex" | "ch" | "cap" | "ic" | "lh" | "rlh" | "vw" | "vh" | "vmin" | "vmax"
+            | "vi" | "vb" | "svw" | "svh" | "lvw" | "lvh" | "dvw" | "dvh" | "cm" | "mm" | "q" | "in" | "pt" | "pc"
+            | "cqw" | "cqh" | "cqi" | "cqb" | "cqmin" | "cqmax"
+    )
+}
+
+/// `<position>`: one to four keywords or lengths.
+fn is_position(words: &[String]) -> bool {
+    (1..=4).contains(&words.len())
+        && words.iter().all(|w| {
+            matches!(w.to_ascii_lowercase().as_str(), "left" | "right" | "top" | "bottom" | "center")
+                || is_length_percentage(w, false)
+        })
+}
+
+/// `[round <border-radius>]?` at the end of `words`, after `n` lengths.
+fn lengths_then_round(words: &[String], min: usize, max: usize, auto_ok: bool) -> bool {
+    let round = words.iter().position(|w| w.eq_ignore_ascii_case("round"));
+    let (lengths, radius) = match round {
+        Some(r) => (&words[..r], Some(&words[r + 1..])),
+        None => (words, None),
+    };
+    if lengths.len() < min || lengths.len() > max {
+        return false;
+    }
+    if !lengths
+        .iter()
+        .all(|w| is_length_percentage(w, false) || (auto_ok && w.eq_ignore_ascii_case("auto")))
+    {
+        return false;
+    }
+    match radius {
+        None => true,
+        Some(r) => {
+            let slash = r.iter().position(|w| w == "/");
+            let ok = |side: &[String]| (1..=4).contains(&side.len()) && side.iter().all(|w| is_length_percentage(w, true));
+            match slash {
+                Some(s) => ok(&r[..s]) && ok(&r[s + 1..]),
+                None => ok(r),
+            }
+        }
+    }
+}
+
+fn basic_shape_is_valid(name: &str, args: &str) -> bool {
+    let Some(parts) = clip_args(args) else { return false };
+    let single = |parts: &Vec<Vec<String>>| (parts.len() == 1).then(|| parts[0].clone());
+    match name {
+        "inset" | "xywh" | "rect" => {
+            let Some(words) = single(&parts) else { return false };
+            match name {
+                "inset" => lengths_then_round(&words, 1, 4, false),
+                "xywh" => lengths_then_round(&words, 4, 4, false),
+                _ => lengths_then_round(&words, 4, 4, true),
+            }
+        }
+        "circle" | "ellipse" => {
+            let Some(words) = single(&parts) else { return false };
+            let at = words.iter().position(|w| w.eq_ignore_ascii_case("at"));
+            let (radii, position) = match at {
+                Some(a) => (&words[..a], Some(&words[a + 1..])),
+                None => (&words[..], None),
+            };
+            let radius_ok = |w: &String| {
+                matches!(w.to_ascii_lowercase().as_str(), "closest-side" | "farthest-side") || is_length_percentage(w, true)
+            };
+            let count_ok = if name == "circle" { radii.len() <= 1 } else { radii.is_empty() || radii.len() == 2 };
+            count_ok && radii.iter().all(radius_ok) && position.is_none_or(is_position)
+        }
+        "polygon" => {
+            let mut points = &parts[..];
+            if let Some(first) = parts.first() {
+                if first.len() == 1 && matches!(first[0].to_ascii_lowercase().as_str(), "nonzero" | "evenodd") {
+                    points = &parts[1..];
+                }
+            }
+            !points.is_empty() && points.iter().all(|p| p.len() == 2 && p.iter().all(|w| is_length_percentage(w, false)))
+        }
+        "path" => {
+            let mut rest = &parts[..];
+            if parts.len() == 2 && parts[0].len() == 1 && matches!(parts[0][0].to_ascii_lowercase().as_str(), "nonzero" | "evenodd") {
+                rest = &parts[1..];
+            }
+            if rest.len() != 1 || rest[0].len() != 1 {
+                return false;
+            }
+            let s = &rest[0][0];
+            let quoted = s.len() >= 2 && (s.starts_with('"') && s.ends_with('"') || s.starts_with('\'') && s.ends_with('\''));
+            // Path data starts with a moveto.
+            quoted && s[1..s.len() - 1].trim_start().starts_with(['M', 'm'])
+        }
+        "shape" => parts.first().is_some_and(|p| p.first().is_some_and(|w| w.eq_ignore_ascii_case("from"))) && parts.len() >= 2,
+        _ => false,
+    }
+}
