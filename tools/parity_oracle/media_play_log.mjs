@@ -27,6 +27,8 @@ import { getDeterministicLaunchOptions, getPinnedExecutablePath } from './determ
 const PIN = '148.0.7778.216';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const RECEIPT = join(ROOT, 'docs/diagnostics/2026-12-07/media_play_cft148.json');
+// PLAY_ONLY=a,b reruns those cases and merges them into the existing receipt.
+const ONLY = process.env.PLAY_ONLY ? process.env.PLAY_ONLY.split(',') : null;
 const FIXTURE = readFileSync(join(ROOT, 'fixtures/media/color-steps.mp4'));
 
 const launch = getDeterministicLaunchOptions();
@@ -285,6 +287,146 @@ const CASES = {
     v.pause();
     return { delta: Math.round((b - a) * 100) / 100 };
   },
+  // ---- R1 follow-ups (#1766, review 6231363398).
+  // (1) playbackRate / defaultPlaybackRate limits, and the load algorithm's rate reset.
+  rate_limits: async () => {
+    const v = video({ preload: 'auto' });
+    const log = rec(v);
+    v.src = '/color-steps.mp4';
+    document.body.appendChild(v);
+    await until(v, 'canplaythrough', 5000);
+    const tries = {};
+    for (const prop of ['playbackRate', 'defaultPlaybackRate']) {
+      for (const val of [-1, 0, 0.05, 0.0625, 16, 17, 3]) {
+        let r;
+        try { v[prop] = val; r = 'ok'; } catch (e) { r = e.name; }
+        tries[prop + '=' + val] = r + ':' + v[prop];
+      }
+    }
+    v.defaultPlaybackRate = 1.5;
+    v.playbackRate = 2;
+    log.mark('load()');
+    v.load();
+    const afterLoad = { rate: v.playbackRate, defaultRate: v.defaultPlaybackRate };
+    await until(v, 'canplaythrough', 5000);
+    await sleep(100);
+    return { ...log, tries, after_load: afterLoad, final: { rate: v.playbackRate, defaultRate: v.defaultPlaybackRate } };
+  },
+  // (2) A pending play() and a new load: src changed before data.
+  pending_play_new_src: async () => {
+    const v = video({ preload: 'none', muted: true });
+    const log = rec(v);
+    v.src = '/color-steps.mp4';
+    document.body.appendChild(v);
+    log.play();
+    log.mark('src=again');
+    v.src = '/color-steps.mp4?2';
+    await sleep(800);
+    v.pause();
+    await sleep(100);
+    return log;
+  },
+  // (2) A pending play() and load().
+  pending_play_load: async () => {
+    const v = video({ preload: 'none', muted: true });
+    const log = rec(v);
+    v.src = '/color-steps.mp4';
+    document.body.appendChild(v);
+    log.play();
+    log.mark('load()');
+    v.load();
+    await sleep(800);
+    v.pause();
+    await sleep(100);
+    return log;
+  },
+  // (2) A pending play() and removal from the document.
+  pending_play_removed: async () => {
+    const v = video({ preload: 'none', muted: true });
+    const log = rec(v);
+    v.src = '/color-steps.mp4';
+    document.body.appendChild(v);
+    log.play();
+    log.mark('remove()');
+    v.remove();
+    await sleep(800);
+    return { ...log, paused: v.paused };
+  },
+  // (3) A playing element removed, then put back: its state reads.
+  reinsert: async () => {
+    const v = video({ preload: 'auto', muted: true });
+    const log = rec(v);
+    v.src = '/color-steps.mp4';
+    document.body.appendChild(v);
+    await until(v, 'canplaythrough', 5000);
+    await log.play();
+    await sleep(300);
+    log.mark('remove()');
+    v.remove();
+    await sleep(300);
+    const removed = { paused: v.paused, t: +v.currentTime.toFixed(1) };
+    log.mark('append');
+    document.body.appendChild(v);
+    await sleep(300);
+    const back = { paused: v.paused, t: +v.currentTime.toFixed(1) };
+    await log.play();
+    await until(v, 'ended', 4000);
+    await sleep(100);
+    return { ...log, removed, back, final: { paused: v.paused, ended: v.ended, t: +v.currentTime.toFixed(2) } };
+  },
+  // (4) currentTime set before metadata: kept and used as the start position.
+  time_before_metadata: async () => {
+    const v = video({ preload: 'none' });
+    const log = rec(v);
+    v.src = '/color-steps.mp4';
+    document.body.appendChild(v);
+    await sleep(200);
+    log.mark('currentTime=1.25');
+    v.currentTime = 1.25;
+    const read = { t: v.currentTime, rs: v.readyState, seeking: v.seeking };
+    log.mark('preload=auto');
+    v.preload = 'auto';
+    await until(v, 'canplaythrough', 5000);
+    await sleep(200);
+    return { ...log, read, final: { t: v.currentTime, seeking: v.seeking } };
+  },
+  // (5) Unmuting a muted, playing element with no user activation.
+  unmute_while_playing: async () => {
+    const v = video({ preload: 'auto', muted: true });
+    const log = rec(v);
+    v.src = '/color-steps.mp4';
+    document.body.appendChild(v);
+    await until(v, 'canplaythrough', 5000);
+    await log.play();
+    await sleep(200);
+    log.mark('muted=false');
+    v.muted = false;
+    await sleep(300);
+    const r = { ...log, paused: v.paused, muted: v.muted };
+    v.pause();
+    return r;
+  },
+  // (6) timeupdate spacing in wall time at rate 2 and 0.5.
+  timeupdate_clock: async () => {
+    const out = {};
+    for (const rate of [2, 0.5]) {
+      const v = video({ preload: 'auto', muted: true });
+      v.src = '/color-steps.mp4';
+      document.body.appendChild(v);
+      await until(v, 'canplaythrough', 5000);
+      v.playbackRate = rate;
+      const stamps = [];
+      v.addEventListener('timeupdate', () => stamps.push(performance.now()));
+      await v.play();
+      await sleep(900);
+      v.pause();
+      const gaps = stamps.slice(1).map((t, i) => t - stamps[i]).filter((g) => g > 50);
+      gaps.sort((a, b) => a - b);
+      out['rate' + rate] = { count: stamps.length, median_gap_ms: Math.round(gaps[gaps.length >> 1] || 0) };
+      v.remove();
+    }
+    return out;
+  },
 };
 
 // With user activation: play() unmuted inside a real click's handler.
@@ -312,12 +454,12 @@ async function activatedCase() {
 }
 
 const out = {};
-for (const [name, fn] of Object.entries(CASES)) {
+for (const [name, fn] of Object.entries(CASES).filter(([n]) => !ONLY || ONLY.includes(n))) {
   const page = await servedPage();
   out[name] = await page.evaluate(`(${fn.toString()})()`);
   await page.close();
 }
-out.play_unmuted_after_click = await activatedCase();
+if (!ONLY || ONLY.includes('play_unmuted_after_click')) out.play_unmuted_after_click = await activatedCase();
 
 console.log(JSON.stringify(out, null, 1));
 await browser.close();
@@ -329,8 +471,8 @@ writeFileSync(
       chrome: PIN,
       fixture: 'fixtures/media/color-steps.mp4',
       autoplay_policy: 'document-user-activation-required',
-      autoplay_enforced: !(out.autoplay_unmuted.paused === false),
-      cases: out,
+      autoplay_enforced: ONLY ? JSON.parse(readFileSync(RECEIPT, 'utf8')).autoplay_enforced : !(out.autoplay_unmuted.paused === false),
+      cases: ONLY ? { ...JSON.parse(readFileSync(RECEIPT, 'utf8')).cases, ...out } : out,
     },
     null,
     2,

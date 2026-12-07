@@ -18,6 +18,9 @@
 //! - `pause_pending_play`: Chrome reads each event's state when it dispatches it, after
 //!   the `pause()` call and part of the load, so its states run ahead of the order;
 //!   the order and the promise are pinned, not the states.
+//! - #1766 R1 follow-ups (the cases after `time_advances` in the receipt): where a test
+//!   runs a script in two turns that Chrome ran in one task, it compares from the
+//!   case's first mark on, and says what else it leaves out.
 //!
 //! Run by the headless engine suite (`cargo test -p rustkit-engine --lib --features
 //! headless media_play_tests`).
@@ -42,6 +45,9 @@ struct FakePlayer {
 
 #[derive(Default)]
 struct PlayState {
+    /// The host's wall clock (`MediaBackend::now`): moves with the media time in
+    /// [`PlayHost::at`] and [`PlayHost::end`] (rate 1), on its own in [`PlayHost::step`].
+    wall: f64,
     commands: Vec<String>,
     players: HashMap<PlayerId, FakePlayer>,
     outbox: HashMap<PlayerId, Vec<Snapshot>>,
@@ -77,12 +83,26 @@ impl PlayHost {
         state.outbox.entry(id).or_default().push(snapshot);
     }
 
-    /// The (only) player's clock reads `time`.
+    /// The (only) player's clock reads `time`; the wall clock moves as far.
     fn at(&self, time: f64) {
         let mut state = self.state.lock().unwrap();
         let ids: Vec<PlayerId> = state.players.keys().copied().collect();
+        if let Some(first) = ids.first() {
+            state.wall += (time - state.players[first].time).abs();
+        }
         for id in ids {
             state.players.get_mut(&id).unwrap().time = time;
+            Self::push(&mut state, id);
+        }
+    }
+
+    /// The media time moves `media` seconds while the wall clock moves `wall`.
+    fn step(&self, media: f64, wall: f64) {
+        let mut state = self.state.lock().unwrap();
+        state.wall += wall;
+        let ids: Vec<PlayerId> = state.players.keys().copied().collect();
+        for id in ids {
+            state.players.get_mut(&id).unwrap().time += media;
             Self::push(&mut state, id);
         }
     }
@@ -91,6 +111,9 @@ impl PlayHost {
     fn end(&self) {
         let mut state = self.state.lock().unwrap();
         let ids: Vec<PlayerId> = state.players.keys().copied().collect();
+        if let Some(first) = ids.first() {
+            state.wall += (2.0 - state.players[first].time).max(0.0);
+        }
         for id in ids {
             let p = state.players.get_mut(&id).unwrap();
             p.time = 2.0;
@@ -137,6 +160,10 @@ impl MediaBackend for PlayHost {
             _ => {}
         }
         Self::push(&mut state, id);
+    }
+
+    fn now(&self) -> Option<f64> {
+        Some(self.state.lock().unwrap().wall)
     }
 
     fn drain(&self, player: PlayerId) -> Vec<Snapshot> {
@@ -633,4 +660,258 @@ fn without_a_host_play_rejects() {
     page.settle();
     assert_eq!(page.promises(), vec!["NotSupportedError".to_string()]);
     assert_eq!(page.read("v.paused"), "true");
+}
+
+// ---- #1766 R1 follow-ups (review 6231363398), each against its receipt case.
+
+/// (1) `playbackRate` outside 0 or [0.0625, 16] throws NotSupportedError and keeps its
+/// value; `defaultPlaybackRate` ignores such values. `load()` drops the queued
+/// `ratechange`s and sets `playbackRate` back to `defaultPlaybackRate`: `abort`,
+/// `emptied`, `timeupdate`, `ratechange`, then the new load.
+#[test]
+fn playback_rate_limits_and_the_load_reset_are_chromes() {
+    let mut page = Page::open(true);
+    page.video("{preload:'auto'}");
+    page.until("v.readyState === 4");
+    page.settle();
+    page.run(
+        "window.tries = {};\
+         ['playbackRate', 'defaultPlaybackRate'].forEach(function (prop) {\
+           [-1, 0, 0.05, 0.0625, 16, 17, 3].forEach(function (val) {\
+             var r; try { v[prop] = val; r = 'ok'; } catch (e) { r = e.name; }\
+             tries[prop + '=' + val] = r + ':' + v[prop];\
+           });\
+         });\
+         v.defaultPlaybackRate = 1.5; v.playbackRate = 2;\
+         log.mark('load()'); v.load();\
+         window.afterLoad = { rate: v.playbackRate, defaultRate: v.defaultPlaybackRate };",
+    );
+    assert_eq!(page.json("tries"), chrome("rate_limits", "tries"));
+    page.until("v.readyState === 4");
+    page.settle();
+    assert_eq!(page.events(), chrome_events("rate_limits"));
+    assert_eq!(page.json("afterLoad"), chrome("rate_limits", "after_load"));
+    assert_eq!(page.read("v.playbackRate"), "1.5");
+    assert!(
+        page.host().commands().contains(&"rate 1.5".to_string()),
+        "{:?}",
+        page.host().commands()
+    );
+}
+
+/// The events from the case's first mark on.
+fn from_mark(events: &[String]) -> Vec<String> {
+    let at = events
+        .iter()
+        .position(|e| e.starts_with('<'))
+        .expect("a mark");
+    events[at..].to_vec()
+}
+
+/// (2) A pending play() rejects with AbortError when a new `src` starts a new load;
+/// the queued `play` / `waiting` go with the old load. (RustKit's first load ran a
+/// turn earlier, so the comparison starts at the play() mark.)
+#[test]
+fn a_new_src_aborts_a_pending_play() {
+    let mut page = Page::open(true);
+    page.video("{preload:'none', muted:true}");
+    page.until("log.events.length >= 2");
+    page.run("log.play(); log.mark('src=again'); v.src = '/color-steps.mp4#2';");
+    page.settle();
+    assert_eq!(
+        from_mark(&page.events()),
+        chrome_events("pending_play_new_src")
+    );
+    assert_eq!(page.promises(), chrome_promises("pending_play_new_src"));
+}
+
+/// (2) A pending play() rejects with AbortError on `load()`. Compared up to the new
+/// `loadstart`: after it Chrome loads the `preload=none` resource anyway, RustKit
+/// waits (a new load forgets that play() asked for data).
+#[test]
+fn load_aborts_a_pending_play() {
+    let mut page = Page::open(true);
+    page.video("{preload:'none', muted:true}");
+    page.until("log.events.length >= 2");
+    page.run("log.play(); log.mark('load()'); v.load();");
+    page.settle();
+    let upto = |events: Vec<String>| {
+        let end = events
+            .iter()
+            .position(|e| e.starts_with("loadstart"))
+            .expect("loadstart");
+        kinds(&events[..=end])
+    };
+    assert_eq!(
+        upto(from_mark(&page.events())),
+        upto(chrome_events("pending_play_load"))
+    );
+    assert_eq!(page.promises(), chrome_promises("pending_play_load"));
+}
+
+/// (2) A pending play() rejects with AbortError when the element leaves the document:
+/// removal runs the pause steps (`timeupdate`, `pause`). Chrome also fires the
+/// deferred `loadstart` and loads on; those are left out.
+#[test]
+fn removal_aborts_a_pending_play() {
+    let mut page = Page::open(true);
+    page.video("{preload:'none', muted:true}");
+    page.until("log.events.length >= 2");
+    page.run("log.play(); log.mark('remove()'); v.remove();");
+    page.settle();
+    let playback = |events: Vec<String>| -> Vec<String> {
+        kinds(&from_mark(&events))
+            .into_iter()
+            .filter(|k| {
+                k.starts_with('<')
+                    || ["play", "waiting", "timeupdate", "pause"].contains(&k.as_str())
+            })
+            .collect()
+    };
+    assert_eq!(
+        playback(page.events()),
+        playback(chrome_events("pending_play_removed"))
+    );
+    assert_eq!(page.promises(), chrome_promises("pending_play_removed"));
+    assert_eq!(
+        page.read("v.paused"),
+        chrome("pending_play_removed", "paused").to_string()
+    );
+}
+
+/// (3) A playing element taken out pauses (`timeupdate`, `pause`) and keeps its
+/// position; put back, it reads paused and plays on from there to the end, and its
+/// getters follow the engine again (no stale override).
+#[test]
+fn a_removed_and_reinserted_element_reads_its_state() {
+    let mut page = Page::open(true);
+    page.video("{preload:'auto', muted:true}");
+    page.until("v.readyState === 4");
+    page.settle();
+    page.run("log.play()");
+    page.settle();
+    page.at(0.3);
+    page.run("log.mark('remove()'); v.remove();");
+    page.settle();
+    page.run("window.removed = { paused: v.paused, t: +v.currentTime.toFixed(1) };");
+    page.run("log.mark('append'); document.body.appendChild(v);");
+    page.settle();
+    page.run("window.back = { paused: v.paused, t: +v.currentTime.toFixed(1) };");
+    page.run("log.play()");
+    page.settle();
+    page.at(1.0);
+    page.host().end();
+    page.settle();
+    assert_eq!(page.json("removed"), chrome("reinsert", "removed"));
+    assert_eq!(page.json("back"), chrome("reinsert", "back"));
+    assert_eq!(page.events(), chrome_events("reinsert"));
+    assert_eq!(page.promises(), chrome_promises("reinsert"));
+    assert_eq!(
+        page.json("({ paused: v.paused, ended: v.ended, t: +v.currentTime.toFixed(2) })"),
+        chrome("reinsert", "final")
+    );
+}
+
+/// (4) `currentTime` set before metadata is the default playback start position: the
+/// getter reads it at once, and once metadata is in, the element seeks there
+/// (`seeking` already true at `durationchange`) before `loadeddata`. Turning
+/// `preload` from none to auto loads on, with no new `loadstart`.
+#[test]
+fn current_time_before_metadata_is_the_start_position() {
+    let mut page = Page::open(true);
+    page.video("{preload:'none'}");
+    page.until("log.events.length >= 2");
+    page.run(
+        "log.mark('currentTime=1.25'); v.currentTime = 1.25;\
+         window.early = { t: v.currentTime, rs: v.readyState, seeking: v.seeking };\
+         log.mark('preload=auto'); v.preload = 'auto';",
+    );
+    assert_eq!(page.json("early"), chrome("time_before_metadata", "read"));
+    page.until("v.readyState === 4");
+    page.settle();
+    assert_eq!(page.events(), chrome_events("time_before_metadata"));
+    assert_eq!(
+        page.json("({ t: v.currentTime, seeking: v.seeking })"),
+        chrome("time_before_metadata", "final")
+    );
+    assert!(
+        page.host().commands().contains(&"seek 1.25".to_string()),
+        "{:?}",
+        page.host().commands()
+    );
+}
+
+/// (5) The autoplay policy (desktop Chrome's: headless Chrome 148 does not enforce it,
+/// so the receipt keeps playing): unmuting a muted, playing element with no user
+/// activation fires `volumechange`, then pauses it (`timeupdate`, `pause`); `muted`
+/// reads false. After an activation it plays on, as the receipt does.
+#[test]
+fn unmuting_without_activation_pauses() {
+    let mut page = Page::open(true);
+    page.video("{preload:'auto', muted:true}");
+    page.until("v.readyState === 4");
+    page.settle();
+    page.run("log.play()");
+    page.settle();
+    page.run("log.mark('muted=false'); v.muted = false;");
+    page.settle();
+    let chrome_log = chrome_events("unmute_while_playing");
+    let mark = chrome_log
+        .iter()
+        .position(|e| e == "<muted=false>")
+        .unwrap();
+    let mut want = chrome_log[..=mark + 1].to_vec();
+    assert!(want[mark + 1].starts_with("volumechange:rs4:ns1:p0"));
+    want.push("timeupdate:rs4:ns1:p1:s0:e0".into());
+    want.push("pause:rs4:ns1:p1:s0:e0".into());
+    assert_eq!(page.events(), want);
+    assert_eq!(page.read("v.paused"), "true");
+    assert_eq!(page.read("v.muted"), "false");
+    assert!(
+        page.host().commands().contains(&"pause".to_string()),
+        "{:?}",
+        page.host().commands()
+    );
+
+    let mut page = Page::open(true);
+    page.video("{preload:'auto', muted:true}");
+    page.until("v.readyState === 4");
+    page.settle();
+    page.run("log.play()");
+    page.settle();
+    page.engine.views[&page.view]
+        .bindings
+        .as_ref()
+        .unwrap()
+        .notify_user_activation();
+    page.run("v.muted = false;");
+    page.settle();
+    assert_eq!(
+        page.read("v.paused"),
+        chrome("unmute_while_playing", "paused").to_string()
+    );
+}
+
+/// (6) `timeupdate` comes every ~250 ms of wall time whatever the rate (Chrome 148:
+/// 3 in 900 ms at both 2x and 0.5x), not every 250 ms of media time.
+#[test]
+fn timeupdate_follows_the_wall_clock() {
+    for (rate, key) in [(2.0, "rate2"), (0.5, "rate0.5")] {
+        let mut page = Page::open(true);
+        page.video("{preload:'auto', muted:true}");
+        page.until("v.readyState === 4");
+        page.settle();
+        page.run(&format!(
+            "v.playbackRate = {rate}; window.tu = 0; v.addEventListener('timeupdate', function () {{ tu++; }}); v.play();"
+        ));
+        page.settle();
+        for _ in 0..18 {
+            page.host().step(0.05 * rate, 0.05);
+            page.settle();
+        }
+        let chrome_count = receipt()["cases"]["timeupdate_clock"][key]["count"]
+            .as_u64()
+            .unwrap();
+        assert_eq!(page.read("tu"), chrome_count.to_string(), "rate {rate}");
+    }
 }

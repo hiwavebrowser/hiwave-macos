@@ -552,6 +552,345 @@
         "resolved"
       ],
       "paused": false
+    },
+    "rate_limits": {
+      "events": [
+        "loadstart:rs0:ns2:p1:s0:e0",
+        "progress:rs0:ns1:p1:s0:e0",
+        "suspend:rs0:ns1:p1:s0:e0",
+        "durationchange:rs1:ns1:p1:s0:e0",
+        "resize:rs1:ns1:p1:s0:e0",
+        "loadedmetadata:rs1:ns1:p1:s0:e0",
+        "loadeddata:rs4:ns1:p1:s0:e0",
+        "canplay:rs4:ns1:p1:s0:e0",
+        "canplaythrough:rs4:ns1:p1:s0:e0",
+        "<load()>",
+        "abort:rs0:ns3:p1:s0:e0",
+        "emptied:rs0:ns3:p1:s0:e0",
+        "timeupdate:rs0:ns3:p1:s0:e0",
+        "ratechange:rs0:ns3:p1:s0:e0",
+        "loadstart:rs0:ns2:p1:s0:e0",
+        "progress:rs0:ns1:p1:s0:e0",
+        "suspend:rs0:ns1:p1:s0:e0",
+        "durationchange:rs1:ns1:p1:s0:e0",
+        "resize:rs1:ns1:p1:s0:e0",
+        "loadedmetadata:rs1:ns1:p1:s0:e0",
+        "loadeddata:rs4:ns1:p1:s0:e0",
+        "canplay:rs4:ns1:p1:s0:e0",
+        "canplaythrough:rs4:ns1:p1:s0:e0"
+      ],
+      "times": [
+        "loadstart@0.00",
+        "progress@0.00",
+        "suspend@0.00",
+        "durationchange@0.00",
+        "resize@0.00",
+        "loadedmetadata@0.00",
+        "loadeddata@0.00",
+        "canplay@0.00",
+        "canplaythrough@0.00",
+        "<load()>",
+        "abort@0.00",
+        "emptied@0.00",
+        "timeupdate@0.00",
+        "ratechange@0.00",
+        "loadstart@0.00",
+        "progress@0.00",
+        "suspend@0.00",
+        "durationchange@0.00",
+        "resize@0.00",
+        "loadedmetadata@0.00",
+        "loadeddata@0.00",
+        "canplay@0.00",
+        "canplaythrough@0.00"
+      ],
+      "promises": [],
+      "tries": {
+        "playbackRate=-1": "NotSupportedError:1",
+        "playbackRate=0": "ok:0",
+        "playbackRate=0.05": "NotSupportedError:0",
+        "playbackRate=0.0625": "ok:0.0625",
+        "playbackRate=16": "ok:16",
+        "playbackRate=17": "NotSupportedError:16",
+        "playbackRate=3": "ok:3",
+        "defaultPlaybackRate=-1": "ok:1",
+        "defaultPlaybackRate=0": "ok:0",
+        "defaultPlaybackRate=0.05": "ok:0",
+        "defaultPlaybackRate=0.0625": "ok:0.0625",
+        "defaultPlaybackRate=16": "ok:16",
+        "defaultPlaybackRate=17": "ok:16",
+        "defaultPlaybackRate=3": "ok:3"
+      },
+      "after_load": {
+        "rate": 1.5,
+        "defaultRate": 1.5
+      },
+      "final": {
+        "rate": 1.5,
+        "defaultRate": 1.5
+      }
+    },
+    "pending_play_new_src": {
+      "events": [
+        "<play()>",
+        "<src=again>",
+        "emptied:rs0:ns3:p1:s0:e0",
+        "timeupdate:rs0:ns3:p1:s0:e0",
+        "loadstart:rs0:ns1:p1:s0:e0",
+        "suspend:rs0:ns1:p1:s0:e0"
+      ],
+      "times": [
+        "<play()>",
+        "<src=again>",
+        "emptied@0.00",
+        "timeupdate@0.00",
+        "loadstart@0.00",
+        "suspend@0.00"
+      ],
+      "promises": [
+        "AbortError"
+      ]
+    },
+    "pending_play_load": {
+      "events": [
+        "<play()>",
+        "<load()>",
+        "emptied:rs0:ns3:p1:s0:e0",
+        "timeupdate:rs0:ns3:p1:s0:e0",
+        "loadstart:rs0:ns2:p1:s0:e0",
+        "progress:rs0:ns1:p1:s0:e0",
+        "suspend:rs0:ns1:p1:s0:e0",
+        "durationchange:rs4:ns1:p1:s0:e0",
+        "resize:rs4:ns1:p1:s0:e0",
+        "loadedmetadata:rs4:ns1:p1:s0:e0",
+        "loadeddata:rs4:ns1:p1:s0:e0",
+        "canplay:rs4:ns1:p1:s0:e0",
+        "canplaythrough:rs4:ns1:p1:s0:e0"
+      ],
+      "times": [
+        "<play()>",
+        "<load()>",
+        "emptied@0.00",
+        "timeupdate@0.00",
+        "loadstart@0.00",
+        "progress@0.00",
+        "suspend@0.00",
+        "durationchange@0.00",
+        "resize@0.00",
+        "loadedmetadata@0.00",
+        "loadeddata@0.00",
+        "canplay@0.00",
+        "canplaythrough@0.00"
+      ],
+      "promises": [
+        "AbortError"
+      ]
+    },
+    "pending_play_removed": {
+      "events": [
+        "<play()>",
+        "<remove()>",
+        "play:rs0:ns2:p0:s0:e0",
+        "waiting:rs0:ns2:p0:s0:e0",
+        "loadstart:rs0:ns2:p1:s0:e0",
+        "timeupdate:rs0:ns2:p1:s0:e0",
+        "pause:rs0:ns2:p1:s0:e0",
+        "progress:rs0:ns1:p1:s0:e0",
+        "suspend:rs0:ns1:p1:s0:e0",
+        "durationchange:rs4:ns1:p1:s0:e0",
+        "resize:rs4:ns1:p1:s0:e0",
+        "loadedmetadata:rs4:ns1:p1:s0:e0",
+        "loadeddata:rs4:ns1:p1:s0:e0",
+        "canplay:rs4:ns1:p1:s0:e0",
+        "canplaythrough:rs4:ns1:p1:s0:e0"
+      ],
+      "times": [
+        "<play()>",
+        "<remove()>",
+        "play@0.00",
+        "waiting@0.00",
+        "loadstart@0.00",
+        "timeupdate@0.00",
+        "pause@0.00",
+        "progress@0.00",
+        "suspend@0.00",
+        "durationchange@0.00",
+        "resize@0.00",
+        "loadedmetadata@0.00",
+        "loadeddata@0.00",
+        "canplay@0.00",
+        "canplaythrough@0.00"
+      ],
+      "promises": [
+        "AbortError"
+      ],
+      "paused": true
+    },
+    "reinsert": {
+      "events": [
+        "loadstart:rs0:ns2:p1:s0:e0",
+        "progress:rs0:ns1:p1:s0:e0",
+        "suspend:rs0:ns1:p1:s0:e0",
+        "durationchange:rs1:ns1:p1:s0:e0",
+        "resize:rs1:ns1:p1:s0:e0",
+        "loadedmetadata:rs1:ns1:p1:s0:e0",
+        "loadeddata:rs4:ns1:p1:s0:e0",
+        "canplay:rs4:ns1:p1:s0:e0",
+        "canplaythrough:rs4:ns1:p1:s0:e0",
+        "<play()>",
+        "play:rs4:ns1:p0:s0:e0",
+        "playing:rs4:ns1:p0:s0:e0",
+        "timeupdate:rs4:ns1:p0:s0:e0",
+        "<remove()>",
+        "timeupdate:rs4:ns1:p1:s0:e0",
+        "pause:rs4:ns1:p1:s0:e0",
+        "<append>",
+        "<play()>",
+        "play:rs4:ns1:p0:s0:e0",
+        "playing:rs4:ns1:p0:s0:e0",
+        "timeupdate+:rs4:ns1:p1:s0:e1",
+        "pause:rs4:ns1:p1:s0:e1",
+        "ended:rs4:ns1:p1:s0:e1"
+      ],
+      "times": [
+        "loadstart@0.00",
+        "progress@0.00",
+        "suspend@0.00",
+        "durationchange@0.00",
+        "resize@0.00",
+        "loadedmetadata@0.00",
+        "loadeddata@0.00",
+        "canplay@0.00",
+        "canplaythrough@0.00",
+        "<play()>",
+        "play@0.00",
+        "playing@0.00",
+        "timeupdate@0.21",
+        "<remove()>",
+        "timeupdate@0.26",
+        "pause@0.26",
+        "<append>",
+        "<play()>",
+        "play@0.30",
+        "playing@0.30",
+        "timeupdate@0.53",
+        "pause@2.00",
+        "ended@2.00"
+      ],
+      "promises": [
+        "resolved",
+        "resolved"
+      ],
+      "removed": {
+        "paused": true,
+        "t": 0.3
+      },
+      "back": {
+        "paused": true,
+        "t": 0.3
+      },
+      "final": {
+        "paused": true,
+        "ended": true,
+        "t": 2
+      }
+    },
+    "time_before_metadata": {
+      "events": [
+        "loadstart:rs0:ns1:p1:s0:e0",
+        "suspend:rs0:ns1:p1:s0:e0",
+        "<currentTime=1.25>",
+        "<preload=auto>",
+        "progress:rs0:ns1:p1:s0:e0",
+        "suspend:rs0:ns1:p1:s0:e0",
+        "durationchange:rs1:ns1:p1:s1:e0",
+        "resize:rs1:ns1:p1:s1:e0",
+        "loadedmetadata:rs1:ns1:p1:s1:e0",
+        "seeking:rs1:ns1:p1:s1:e0",
+        "timeupdate:rs4:ns1:p1:s0:e0",
+        "seeked:rs4:ns1:p1:s0:e0",
+        "loadeddata:rs4:ns1:p1:s0:e0",
+        "canplay:rs4:ns1:p1:s0:e0",
+        "canplaythrough:rs4:ns1:p1:s0:e0"
+      ],
+      "times": [
+        "loadstart@0.00",
+        "suspend@0.00",
+        "<currentTime=1.25>",
+        "<preload=auto>",
+        "progress@1.25",
+        "suspend@1.25",
+        "durationchange@1.25",
+        "resize@1.25",
+        "loadedmetadata@1.25",
+        "seeking@1.25",
+        "timeupdate@1.25",
+        "seeked@1.25",
+        "loadeddata@1.25",
+        "canplay@1.25",
+        "canplaythrough@1.25"
+      ],
+      "promises": [],
+      "read": {
+        "t": 1.25,
+        "rs": 0,
+        "seeking": false
+      },
+      "final": {
+        "t": 1.25,
+        "seeking": false
+      }
+    },
+    "unmute_while_playing": {
+      "events": [
+        "loadstart:rs0:ns2:p1:s0:e0",
+        "progress:rs0:ns1:p1:s0:e0",
+        "suspend:rs0:ns1:p1:s0:e0",
+        "durationchange:rs1:ns1:p1:s0:e0",
+        "resize:rs1:ns1:p1:s0:e0",
+        "loadedmetadata:rs1:ns1:p1:s0:e0",
+        "loadeddata:rs4:ns1:p1:s0:e0",
+        "canplay:rs4:ns1:p1:s0:e0",
+        "canplaythrough:rs4:ns1:p1:s0:e0",
+        "<play()>",
+        "play:rs4:ns1:p0:s0:e0",
+        "playing:rs4:ns1:p0:s0:e0",
+        "<muted=false>",
+        "volumechange:rs4:ns1:p0:s0:e0",
+        "timeupdate:rs4:ns1:p0:s0:e0"
+      ],
+      "times": [
+        "loadstart@0.00",
+        "progress@0.00",
+        "suspend@0.00",
+        "durationchange@0.00",
+        "resize@0.00",
+        "loadedmetadata@0.00",
+        "loadeddata@0.00",
+        "canplay@0.00",
+        "canplaythrough@0.00",
+        "<play()>",
+        "play@0.00",
+        "playing@0.00",
+        "<muted=false>",
+        "volumechange@0.16",
+        "timeupdate@0.24"
+      ],
+      "promises": [
+        "resolved"
+      ],
+      "paused": false,
+      "muted": false
+    },
+    "timeupdate_clock": {
+      "rate2": {
+        "count": 3,
+        "median_gap_ms": 266
+      },
+      "rate0.5": {
+        "count": 3,
+        "median_gap_ms": 266
+      }
     }
   }
 }

@@ -119,6 +119,12 @@ pub trait MediaBackend: Send + Sync {
     fn send(&self, command: Command);
     /// The snapshots `player` sent since the last drain, oldest first.
     fn drain(&self, player: PlayerId) -> Vec<Snapshot>;
+    /// Wall-clock seconds on the host's clock, for `timeupdate`'s cadence (every 250 ms
+    /// of wall time, as in Chrome 148). `None`: the engine's own monotonic clock. A
+    /// scripted test host returns its virtual clock.
+    fn now(&self) -> Option<f64> {
+        None
+    }
 }
 
 /// A decoded frame: `width` x `height` RGBA rows, not premultiplied (video is opaque).
