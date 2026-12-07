@@ -17,7 +17,7 @@ use windows::Win32::Graphics::DirectWrite::*;
 pub struct GlyphKey {
     pub codepoint: char,
     pub font_family: String,
-    pub font_size: u32, // `size_key(px)`; `size_px` reads it back
+    pub font_size: SizeKey, // `size_key(px)`; `size_px` reads it back
     pub font_weight: u16,
     pub font_style: u8, // 0 = normal, 1 = italic
     /// Horizontal subpixel phase, `0..SUBPIXEL_QUANTIZE`.
@@ -205,7 +205,7 @@ pub struct RunGlyphKey {
     /// `rustkit_layout::FaceIdentity::id`.
     pub face: u64,
     pub glyph_id: u16,
-    pub font_size: u32, // `size_key(px)`, as `GlyphKey`
+    pub font_size: SizeKey, // `size_key(px)`, as `GlyphKey`
     /// As `GlyphKey::subpixel_phase`.
     pub subpixel_phase: u8,
     /// As [`GlyphKey::coverage`].
@@ -337,9 +337,16 @@ pub fn apply_mask_preblend(bitmap: &mut [u8], coverage: u8) {
 /// same keys as with tenths; a font-size animation makes a key per frame,
 /// as Skia makes a strike per size, and the atlas bounds the memory (it
 /// starts over when full).
-pub fn size_key(px: f32) -> u32 {
-    (px * 1000.0).round() as u32
+pub fn size_key(px: f32) -> SizeKey {
+    SizeKey((px * 1000.0).round() as u32)
 }
+
+/// A glyph key's font size, thousandths of a px (`size_key`). Its field is
+/// private: a size reaches a key only through `size_key` or `SizeHistory`,
+/// so a key site writing a raw `(px * 10.0) as u32` does not compile (two
+/// such sites drew text controls at a thousandth of their size, #1752).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SizeKey(u32);
 
 /// Which glyph-key size each text draw of a frame takes (GLYPHKEY-SIZE-
 /// TRUNCATION follow-up). `size_key` holds a size to a thousandth of a px,
@@ -360,8 +367,8 @@ pub fn size_key(px: f32) -> u32 {
 pub struct SizeHistory {
     /// Sizes (f32 bits) drawn in the previous frame and in this one, with
     /// the glyph-key size each took.
-    prev: std::collections::HashMap<u32, u32>,
-    cur: std::collections::HashMap<u32, u32>,
+    prev: std::collections::HashMap<u32, SizeKey>,
+    cur: std::collections::HashMap<u32, SizeKey>,
     /// Whether the previous frame drew a size the one before it had not.
     prev_changed: bool,
     cur_changed: bool,
@@ -376,7 +383,7 @@ impl SizeHistory {
 
     /// The glyph-key size (`size_key` units) for text drawn at `px` in this
     /// frame: exact, or tenths for a size new to a frame while sizes change.
-    pub fn key(&mut self, px: f32) -> u32 {
+    pub fn key(&mut self, px: f32) -> SizeKey {
         let bits = px.to_bits();
         if let Some(&key) = self.cur.get(&bits) {
             return key;
@@ -402,8 +409,8 @@ impl SizeHistory {
 }
 
 /// The px size a glyph key's `font_size` (`size_key`) rasterizes at.
-pub fn size_px(key: u32) -> f32 {
-    key as f32 / 1000.0
+pub fn size_px(key: SizeKey) -> f32 {
+    key.0 as f32 / 1000.0
 }
 
 impl RunGlyphKey {
@@ -1175,7 +1182,7 @@ impl GlyphCache {
             }
             eprintln!(
                 "PAINT0 atlas cp={:?} fs={} w={} h={} bearing_x={} bearing_y={} advance={} hash={:016x}",
-                key.codepoint, key.font_size, glyph_width, glyph_height, bearing_x, bearing_y, advance, hash
+                key.codepoint, size_px(key.font_size), glyph_width, glyph_height, bearing_x, bearing_y, advance, hash
             );
         }
 
