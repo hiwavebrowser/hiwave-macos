@@ -654,6 +654,8 @@ mod outline_apply_tests;
 mod computed_read_unit_tests;
 #[cfg(test)]
 mod redirect_url_tests;
+#[cfg(all(test, target_os = "macos", feature = "headless"))]
+mod late_sheet_fontface_tests;
 #[cfg(test)]
 mod late_sheet_slot_tests;
 #[cfg(all(test, feature = "headless"))]
