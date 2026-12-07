@@ -37,11 +37,19 @@ pub struct CodedFrame {
 /// What an append changed.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Appended {
-    /// An initialization segment was read: its `mehd` duration (None: unknown) and the
-    /// video size, when it has video.
-    pub init: Option<(Option<f64>, Option<(u16, u16)>)>,
+    /// An initialization segment was read.
+    pub init: Option<InitInfo>,
     /// Coded frames added.
     pub frames: usize,
+}
+
+/// What an initialization segment tells the element.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct InitInfo {
+    /// The `mehd` duration; None when the stream does not say.
+    pub duration: Option<f64>,
+    /// The video size, when it has video.
+    pub video: Option<(u16, u16)>,
 }
 
 /// One SourceBuffer's bytes, tracks and frames.
@@ -58,9 +66,19 @@ pub struct SourceBuffer {
 struct TrackBuffer {
     video: bool,
     codec: Codec,
+    /// The current init segment's id, timescale and first edit for this track.
+    id: u32,
+    timescale: u32,
+    edit_start: i64,
+    /// Until a random access point arrives (at the start and after a dropped frame),
+    /// video frames that depend on others are dropped.
+    need_sync: bool,
     ranges: Vec<Span>,
     frames: Vec<CodedFrame>,
 }
+
+/// Ranges this close are one range: rounding of frame times, not a gap.
+const JOIN: f64 = 1e-3;
 
 impl SourceBuffer {
     pub fn new() -> Self {
@@ -71,25 +89,237 @@ impl SourceBuffer {
     }
 
     /// Appends bytes: parses every complete box, keeps the rest for the next append.
+    /// An error drops the unparsed bytes (the spec's reset parser state); what was
+    /// buffered before stays.
     pub fn append(&mut self, bytes: &[u8]) -> Result<Appended, fmp4::Error> {
-        let _ = bytes;
-        Err(fmp4::Error::Truncated)
+        let mut pending = std::mem::take(&mut self.pending);
+        pending.extend_from_slice(bytes);
+        match self.parse(&pending) {
+            Ok((out, used)) => {
+                pending.drain(..used);
+                self.pending = pending;
+                Ok(out)
+            }
+            Err(e) => Err(e),
+        }
     }
 
-    /// The remove algorithm over `[start, end)`.
+    fn parse(&mut self, buf: &[u8]) -> Result<(Appended, usize), fmp4::Error> {
+        let (boxes, _) = fmp4::split_boxes(buf)?;
+        let mut out = Appended::default();
+        let mut used = 0;
+        let mut i = 0;
+        while i < boxes.len() {
+            let b = &boxes[i];
+            match &b.kind {
+                b"moov" => {
+                    let init = fmp4::parse_init(buf, b.range.clone())?;
+                    let size = init.tracks.iter().find_map(|t| match t.kind {
+                        TrackKind::Video { width, height } => Some((width, height)),
+                        _ => None,
+                    });
+                    out.init = Some(InitInfo {
+                        duration: init.duration,
+                        video: size,
+                    });
+                    self.take_init(init)?;
+                }
+                b"moof" => {
+                    // Its mdat follows; wait for it.
+                    let Some(mdat) = boxes.get(i + 1) else { break };
+                    let init = self.init.as_ref().ok_or(fmp4::Error::Malformed(
+                        "media segment before an init segment",
+                    ))?;
+                    let frames =
+                        fmp4::parse_fragment(&buf[..mdat.range.end], b.range.clone(), init)?;
+                    out.frames += self.add_group(buf, frames);
+                    i += 1;
+                }
+                // ftyp, styp, sidx, emsg, free: nothing to keep.
+                _ => {}
+            }
+            used = boxes[i].range.end;
+            i += 1;
+        }
+        Ok((out, used))
+    }
+
+    /// A new initialization segment: the first one makes the track buffers, a later
+    /// one (a quality switch) must have the same tracks of each kind and takes over
+    /// their ids, timescales and codecs.
+    fn take_init(&mut self, init: fmp4::Init) -> Result<(), fmp4::Error> {
+        let media: Vec<&fmp4::Track> = init
+            .tracks
+            .iter()
+            .filter(|t| t.kind != TrackKind::Other)
+            .collect();
+        if media.is_empty() {
+            return Err(fmp4::Error::Malformed(
+                "init segment without audio or video",
+            ));
+        }
+        if self.tracks.is_empty() {
+            self.tracks = media
+                .iter()
+                .map(|t| TrackBuffer {
+                    video: matches!(t.kind, TrackKind::Video { .. }),
+                    codec: t.codec.clone(),
+                    id: t.id,
+                    timescale: t.timescale,
+                    edit_start: t.edit_start,
+                    need_sync: true,
+                    ranges: Vec::new(),
+                    frames: Vec::new(),
+                })
+                .collect();
+        } else {
+            let kinds = |video: bool| {
+                media
+                    .iter()
+                    .filter(move |t| matches!(t.kind, TrackKind::Video { .. }) == video)
+            };
+            for video in [true, false] {
+                let held = self.tracks.iter().filter(|t| t.video == video).count();
+                if kinds(video).count() != held {
+                    return Err(fmp4::Error::Malformed("init segment changes the tracks"));
+                }
+                for (buffer, t) in self
+                    .tracks
+                    .iter_mut()
+                    .filter(|t| t.video == video)
+                    .zip(kinds(video))
+                {
+                    (buffer.id, buffer.timescale, buffer.edit_start) =
+                        (t.id, t.timescale, t.edit_start);
+                    buffer.codec = t.codec.clone();
+                }
+            }
+        }
+        self.init = Some(init);
+        Ok(())
+    }
+
+    /// One media segment's frames: a coded frame group.
+    fn add_group(&mut self, buf: &[u8], frames: Vec<fmp4::Frame>) -> usize {
+        let window = self.append_window.clone();
+        let mut kept: Vec<(usize, CodedFrame)> = Vec::new();
+        for f in frames {
+            let Some(at) = self.tracks.iter().position(|t| t.id == f.track) else {
+                continue;
+            };
+            let t = &mut self.tracks[at];
+            let scale = t.timescale as f64;
+            let mut pts = (f.pts - t.edit_start) as f64 / scale + self.timestamp_offset;
+            let dts = (f.dts - t.edit_start) as f64 / scale + self.timestamp_offset;
+            let mut duration = f.duration as f64 / scale;
+            let end = pts + duration;
+            if end <= window.start || pts >= window.end || (t.video && pts < window.start) {
+                t.need_sync = true;
+                continue;
+            }
+            if pts < window.start {
+                // An audio frame across the window start plays from it.
+                duration = end - window.start;
+                pts = window.start;
+            }
+            if t.need_sync && !f.sync {
+                continue;
+            }
+            t.need_sync = false;
+            kept.push((
+                at,
+                CodedFrame {
+                    pts,
+                    dts,
+                    duration,
+                    sync: f.sync,
+                    data: buf[f.data].to_vec(),
+                },
+            ));
+        }
+        let Some(group_start) = kept.iter().map(|(_, f)| f.pts).reduce(f64::min) else {
+            return 0;
+        };
+        let count = kept.len();
+        for (at, t) in self.tracks.iter_mut().enumerate() {
+            let mine: Vec<CodedFrame> = kept
+                .iter()
+                .filter(|(i, _)| *i == at)
+                .map(|(_, f)| f.clone())
+                .collect();
+            let (Some(first), Some(last)) = (mine.first(), mine.last()) else {
+                continue;
+            };
+            let (from, to) = (first.pts, last.pts + last.duration);
+            // New frames replace the ones they overlap.
+            t.frames.retain(|f| f.pts < from || f.pts >= to);
+            add_span(&mut t.ranges, (group_start.min(from), to));
+            t.frames.extend(mine);
+            t.frames.sort_by(|a, b| a.pts.total_cmp(&b.pts));
+        }
+        count
+    }
+
+    /// The remove algorithm over `[start, end)`: each track drops the frames that start
+    /// in it (video also those after, up to the next random access point). The ranges
+    /// lose the span from the end of the last frame kept before `start` to the first
+    /// frame kept after.
     pub fn remove(&mut self, start: f64, end: f64) {
-        let _ = (start, end);
+        for t in &mut self.tracks {
+            let mut cut_to = end;
+            let mut dropping = false;
+            let video = t.video;
+            let mut removal_end = f64::INFINITY;
+            t.frames.retain(|f| {
+                if f.pts < start {
+                    return true;
+                }
+                if f.pts < cut_to {
+                    dropping = true;
+                    return false;
+                }
+                if video && dropping && !f.sync && removal_end.is_infinite() {
+                    cut_to = f.pts + f.duration;
+                    return false;
+                }
+                if removal_end.is_infinite() {
+                    removal_end = f.pts;
+                }
+                true
+            });
+            let kept_end = t
+                .frames
+                .iter()
+                .filter(|f| f.pts < start)
+                .map(|f| f.pts + f.duration)
+                .fold(start, f64::max);
+            // Without a frame after, the cut runs to the end of the range it is in.
+            let cut_end = t
+                .ranges
+                .iter()
+                .find(|r| r.0 <= kept_end + JOIN && kept_end < r.1)
+                .map_or(removal_end, |r| removal_end.min(r.1));
+            subtract_span(&mut t.ranges, (kept_end, cut_end));
+            if video {
+                t.need_sync = true;
+            }
+        }
     }
 
     /// `buffered`; `ended` is whether the MediaSource is ended.
     pub fn buffered(&self, ended: bool) -> Vec<Span> {
-        let _ = ended;
-        Vec::new()
+        intersect_all(
+            self.tracks.iter().map(|t| t.ranges.clone()).collect(),
+            ended.then(|| self.highest_end()),
+        )
     }
 
     /// The highest end time of any frame held.
     pub fn highest_end(&self) -> f64 {
-        0.0
+        self.tracks
+            .iter()
+            .filter_map(|t| t.ranges.last().map(|r| r.1))
+            .fold(0.0, f64::max)
     }
 
     /// Whether an initialization segment has been read.
@@ -106,10 +336,82 @@ impl SourceBuffer {
     }
 }
 
-/// A MediaSource's `buffered`: the intersection of its buffers' ranges.
+/// A MediaSource's `buffered`: the intersection of its buffers' ranges. Once ended,
+/// each last range runs to the highest end time of any buffer.
 pub fn buffered(buffers: &[&SourceBuffer], ended: bool) -> Vec<Span> {
-    let _ = (buffers, ended);
-    Vec::new()
+    let highest = buffers.iter().map(|b| b.highest_end()).fold(0.0, f64::max);
+    let lists = buffers
+        .iter()
+        .flat_map(|b| b.tracks.iter().map(|t| t.ranges.clone()))
+        .collect();
+    intersect_all(lists, ended.then_some(highest))
+}
+
+fn intersect_all(mut lists: Vec<Vec<Span>>, extend_to: Option<f64>) -> Vec<Span> {
+    if let Some(h) = extend_to {
+        for l in &mut lists {
+            if let Some(last) = l.last_mut() {
+                last.1 = last.1.max(h);
+            }
+        }
+    }
+    let mut lists = lists.into_iter();
+    let Some(mut out) = lists.next() else {
+        return Vec::new();
+    };
+    for l in lists {
+        let mut next = Vec::new();
+        let (mut i, mut j) = (0, 0);
+        while i < out.len() && j < l.len() {
+            let (a, b) = (out[i], l[j]);
+            let (s, e) = (a.0.max(b.0), a.1.min(b.1));
+            if s < e {
+                next.push((s, e));
+            }
+            if a.1 < b.1 {
+                i += 1;
+            } else {
+                j += 1;
+            }
+        }
+        out = next;
+    }
+    out
+}
+
+/// Adds a span to sorted, disjoint ranges, joining what touches it.
+fn add_span(ranges: &mut Vec<Span>, (mut s, mut e): Span) {
+    let mut out = Vec::with_capacity(ranges.len() + 1);
+    for &(a, b) in ranges.iter() {
+        if b + JOIN < s || e + JOIN < a {
+            out.push((a, b));
+        } else {
+            (s, e) = (s.min(a), e.max(b));
+        }
+    }
+    out.push((s, e));
+    out.sort_by(|x, y| x.0.total_cmp(&y.0));
+    *ranges = out;
+}
+
+fn subtract_span(ranges: &mut Vec<Span>, (s, e): Span) {
+    if s >= e {
+        return;
+    }
+    let mut out = Vec::with_capacity(ranges.len() + 1);
+    for &(a, b) in ranges.iter() {
+        if b <= s || a >= e {
+            out.push((a, b));
+            continue;
+        }
+        if a < s {
+            out.push((a, s));
+        }
+        if b > e {
+            out.push((e, b));
+        }
+    }
+    *ranges = out;
 }
 
 #[cfg(test)]
@@ -168,7 +470,10 @@ mod tests {
         assert_eq!(
             a,
             Appended {
-                init: Some((None, Some((64, 48)))),
+                init: Some(InitInfo {
+                    duration: None,
+                    video: Some((64, 48))
+                }),
                 frames: 0
             }
         );
@@ -281,7 +586,13 @@ mod tests {
             spans(&chrome(&["switch", "steps", "small", "sb", "0"]))
         );
         let a = sb.append(&fixture("v128/init.mp4")).unwrap();
-        assert_eq!(a.init, Some((None, Some((128, 96)))));
+        assert_eq!(
+            a.init,
+            Some(InitInfo {
+                duration: None,
+                video: Some((128, 96))
+            })
+        );
         sb.append(&fixture("v128/seg3.m4s")).unwrap();
         sb.append(&fixture("v128/seg4.m4s")).unwrap();
         assert_eq!(
@@ -300,6 +611,40 @@ mod tests {
         }
         assert!(sb.append(&bad).is_err());
         assert_eq!(chrome(&["error", "error"]).as_u64(), Some(3));
+    }
+
+    /// Every fixture frame is a sync frame, so this builds a GOP by hand: frames that
+    /// depend on a removed frame go with it, up to the next random access point.
+    #[test]
+    fn remove_takes_dependent_video_frames_to_the_next_keyframe() {
+        let frame = |pts: f64, sync: bool| CodedFrame {
+            pts,
+            dts: pts,
+            duration: 1.0,
+            sync,
+            data: vec![],
+        };
+        let mut sb = SourceBuffer::new();
+        sb.tracks.push(TrackBuffer {
+            video: true,
+            codec: Codec::Avc(vec![]),
+            id: 1,
+            timescale: 1,
+            edit_start: 0,
+            need_sync: false,
+            ranges: vec![(0.0, 5.0)],
+            frames: vec![
+                frame(0.0, true),
+                frame(1.0, false),
+                frame(2.0, false),
+                frame(3.0, true),
+                frame(4.0, false),
+            ],
+        });
+        sb.remove(0.5, 1.5);
+        assert_eq!(sb.buffered(false), vec![(0.0, 1.0), (3.0, 5.0)]);
+        let left: Vec<f64> = sb.frames(true).iter().map(|f| f.pts).collect();
+        assert_eq!(left, [0.0, 3.0, 4.0]);
     }
 
     #[test]
