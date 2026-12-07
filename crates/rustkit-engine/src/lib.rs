@@ -1168,6 +1168,8 @@ mod abspos_inline_line_tests;
 #[cfg(test)]
 mod grid_in_flex_tests;
 #[cfg(all(test, feature = "headless"))]
+mod rotated_clip_tests;
+#[cfg(all(test, feature = "headless"))]
 mod grid_auto_repeat_percent_tests;
 #[cfg(all(test, feature = "headless"))]
 mod grid_item_flex_percent_tests;
