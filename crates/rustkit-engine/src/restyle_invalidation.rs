@@ -322,15 +322,37 @@ impl InvalidationIndex {
         }
     }
 
-    /// Where the pseudo-classes an attribute write can flip are read: the
-    /// union over every pseudo-class outside [`NOT_ATTRIBUTE_STATE`] and
-    /// the structural ones.
-    fn attribute_state_flags(&self) -> u8 {
+    /// Where the pseudo-classes an attribute write can flip are read: the union over every pseudo-class
+    /// outside [`NOT_ATTRIBUTE_STATE`] and the structural ones. `only` names the attribute written (lowercased):
+    /// then only the pseudo-classes it can flip count ([`state_reads`]); `None` is every one (a form value).
+    fn attribute_state_flags(&self, only: Option<&str>) -> u8 {
         self.pseudos
             .iter()
             .filter(|(name, _)| !NOT_ATTRIBUTE_STATE.contains(&name.as_str()) && !STRUCTURAL.contains(&name.as_str()))
+            .filter(|(name, _)| only.map_or(true, |attr| state_reads(name, attr)))
             .fold(0, |acc, (_, flags)| acc | flags)
     }
+}
+
+/// Whether writing attribute `attr` (lowercased) can flip pseudo-class `name`. A pseudo-class this does not
+/// know reads every attribute (a wider set, never a missed one).
+fn state_reads(name: &str, attr: &str) -> bool {
+    let reads: &[&str] = match name {
+        "disabled" | "enabled" => &["disabled"],
+        "checked" => &["checked", "selected", "type", "name"],
+        "default" => &["checked", "selected", "type", "form"],
+        "indeterminate" => &["type", "value", "name", "checked"],
+        "required" | "optional" => &["required", "type"],
+        "read-only" | "read-write" => &["readonly", "disabled", "contenteditable", "type"],
+        "placeholder-shown" => &["placeholder", "value", "type"],
+        "open" | "modal" => &["open"],
+        "popover-open" => &["popover", "open"],
+        "link" | "any-link" | "visited" => &["href"],
+        "lang" => &["lang", "xml:lang"],
+        "dir" => &["dir"],
+        _ => return true,
+    };
+    reads.contains(&attr)
 }
 
 /// `compound` with every pseudo-class and pseudo-element (and its
@@ -622,7 +644,7 @@ impl DirtySet {
                         _ => STYLE | BOX | LAYOUT,
                     };
                     set.mark(&node, bits);
-                    set.apply(index, &node, index.attribute_state_flags());
+                    set.apply(index, &node, index.attribute_state_flags(None));
                     // An option's selectedness is drawn by its select (the
                     // label a drop-down shows, the rows a list box marks):
                     // the select's box is built again.
@@ -679,7 +701,7 @@ impl DirtySet {
                 // A presentational hint, a UA rule (`[hidden]`, `<details
                 // open>`) or a state pseudo-class can read any other name.
                 self.mark(node, STYLE | BOX);
-                self.apply(index, node, index.attribute_state_flags());
+                self.apply(index, node, index.attribute_state_flags(Some(name.as_str())));
                 if matches!(name.as_str(), "lang" | "dir") {
                     self.mark(node, SUBTREE_STYLE);
                 }
