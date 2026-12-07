@@ -3545,6 +3545,7 @@ impl Renderer {
                 padding,
                 kind,
                 selection,
+                spacing,
             } => {
                 self.draw_text_input(
                     *rect,
@@ -3563,6 +3564,7 @@ impl Renderer {
                     *padding,
                     *kind,
                     *selection,
+                    *spacing,
                 );
             }
 
@@ -6096,6 +6098,7 @@ impl Renderer {
         padding: [f32; 4],
         kind: rustkit_layout::TextControlKind,
         selection: Option<(usize, usize)>,
+        spacing: rustkit_layout::forms::TextInputSpacing,
     ) {
         let menu_list = kind == rustkit_layout::TextControlKind::MenuList;
 
@@ -6133,10 +6136,18 @@ impl Renderer {
             text_x
         };
 
+        // TEXTINPUT-SPACING: what is drawn is the value transformed
+        // (`text-transform`), and `drawn` maps a character index of the
+        // value (the caret, the selection) to one of the drawn text.
+        let (shown, starts, advances) = if value.is_empty() {
+            (String::new(), vec![0], Vec::new())
+        } else {
+            text_control_run(value, spacing, text_x, text_color, font_size, font_family, font_weight)
+        };
         let (display_text, display_color) = if value.is_empty() {
             (placeholder, placeholder_color)
         } else {
-            (value, text_color)
+            (shown.as_str(), text_color)
         };
 
         if menu_list {
@@ -6150,19 +6161,15 @@ impl Renderer {
         // per-character fallback) while the glyphs are drawn per character
         // in the run's weight and face, and the caret drifted from the last
         // letter with every character typed.
-        let advances = if value.is_empty() {
-            Vec::new()
-        } else {
-            text_control_advances(value, text_x, text_color, font_size, font_family, font_weight)
-        };
+        let drawn = |i: usize| starts.get(i).copied().unwrap_or(advances.len());
 
         // The selected part of the value, behind the text, measured as the
         // caret is so the highlight ends at it.
         if let (true, Some((start, end))) = (focused && !value.is_empty(), selection) {
             let rects = rustkit_layout::forms::selection_rects_from_advances(
-                value,
-                start,
-                end,
+                &shown,
+                drawn(start),
+                drawn(end),
                 text_x,
                 text_top,
                 ascent + descent,
@@ -6202,7 +6209,7 @@ impl Renderer {
         // state's byte offset).
         if focused {
             if let Some(pos) = caret_position {
-                let caret_x = text_x + advances.iter().take(pos).sum::<f32>();
+                let caret_x = text_x + advances.iter().take(drawn(pos)).sum::<f32>();
                 self.draw_caret(caret_x, text_top, ascent + descent, text_color);
             }
         }
@@ -8520,6 +8527,29 @@ pub fn text_control_advances(
             })
             .collect()
     }
+}
+
+/// A text control's text as drawn (TEXTINPUT-SPACING): the value
+/// transformed (`TextInputSpacing::display`), the map from each value
+/// character boundary to a drawn index, and the advance each drawn character
+/// is painted at (`text_control_advances` plus letter- and word-spacing).
+/// Paint draws exactly this, and the engine's click and drag hit test maps a
+/// point back to the value with the same run (`forms::value_index_at`), so
+/// the two cannot drift.
+#[allow(clippy::too_many_arguments)]
+pub fn text_control_run(
+    value: &str,
+    spacing: rustkit_layout::forms::TextInputSpacing,
+    text_x: f32,
+    color: Color,
+    font_size: f32,
+    font_family: &str,
+    font_weight: u16,
+) -> (String, Vec<usize>, Vec<f32>) {
+    let (shown, starts) = spacing.display(value);
+    let mut advances = text_control_advances(&shown, text_x, color, font_size, font_family, font_weight);
+    spacing.space(&shown, &mut advances);
+    (shown, starts, advances)
 }
 
 pub fn mask_texture_key(url: &str) -> String {

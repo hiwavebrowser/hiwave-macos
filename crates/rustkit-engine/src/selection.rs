@@ -294,10 +294,10 @@ impl Engine {
     }
 
     /// The character of the focused text control's value nearest to a
-    /// VIEWPORT point: lines at `\n`, characters at the advances the
-    /// control's display command is painted with
-    /// (`rustkit_renderer::text_control_advances`, CARET-ONE-RUN), from the
-    /// x its text is painted at. Without a painted command (no display list
+    /// VIEWPORT point: lines at `\n`, the point mapped onto the text as the
+    /// control's display command draws it, spacing and transform included
+    /// (`rustkit_renderer::text_control_run`, CARET-ONE-RUN and
+    /// TEXTINPUT-SPACING), and back to the value's characters. Without a painted command (no display list
     /// yet), each character measured alone in the control's font from the
     /// start of its content box.
     fn control_char_at(&self, id: EngineViewId, raw: usize, viewport_x: f32, viewport_y: f32) -> Option<usize> {
@@ -365,21 +365,22 @@ impl Engine {
         let frame = control.dimensions.border_box();
         let command = view.display_list.as_ref()?.commands.iter().find_map(|c| match c {
             rustkit_layout::DisplayCommand::TextInput {
-                rect, value: drawn, font_size, text_color, border_width, font_family, font_weight, padding, kind, ..
+                rect, value: drawn, font_size, text_color, border_width, font_family, font_weight, padding, kind, spacing, ..
             } if *kind != rustkit_layout::TextControlKind::MenuList
                 && (rect.x - frame.x).abs() < 0.5
                 && (rect.y - frame.y).abs() < 0.5 =>
             {
-                Some((*rect, drawn, *font_size, *text_color, *border_width, font_family, *font_weight, *padding))
+                Some((*rect, drawn, *font_size, *text_color, *border_width, font_family, *font_weight, *padding, *spacing))
             }
             _ => None,
         })?;
-        let (rect, drawn, font_size, color, border_width, family, weight, padding) = command;
+        let (rect, drawn, font_size, color, border_width, family, weight, padding, spacing) = command;
         if drawn.chars().count() != value.chars().count() {
             return None;
         }
         let text_x = rustkit_renderer::text_control_origin_x(rect, border_width, padding);
-        let advances = rustkit_renderer::text_control_advances(drawn, text_x, color, font_size, family, weight);
+        let (_, starts, advances) =
+            rustkit_renderer::text_control_run(drawn, spacing, text_x, color, font_size, family, weight);
         let (x, y) = (viewport_x + view.scroll_offset.0, viewport_y + view.scroll_offset.1);
         let lines = drawn.split('\n').count();
         let line = if lines > 1 {
@@ -388,7 +389,7 @@ impl Engine {
         } else {
             0
         };
-        Some(rustkit_layout::forms::char_index_at(drawn, &advances, line, x - text_x))
+        Some(rustkit_layout::forms::value_index_at(drawn, &starts, &advances, line, x - text_x))
     }
 
     /// The focused text control, and how many selections script has set,

@@ -70,6 +70,7 @@ fn field(value: &str, family: &str, weight: u16, size: f32, caret: usize) -> Dis
         padding: [1.0, 2.0, 1.0, 2.0],
         kind: rustkit_layout::TextControlKind::Text,
         selection: None,
+        spacing: Default::default(),
     }
 }
 
@@ -182,6 +183,80 @@ fn the_selection_ends_at_the_painted_end_of_the_selected_text() {
         "highlight {x0}..{x1}, painted {:?}",
         pen
     );
+}
+
+/// TEXTINPUT-SPACING: a field's value is drawn with its letter-spacing,
+/// word-spacing and text-transform, and the caret and selection stay on the
+/// glyphs drawn. Chrome 148.0.7778.216 (span widths, 16px Arial, the field's
+/// text drawn as a span is), with trailing letter-spacing counted (n x ls):
+const SPACED: &str = "quick brown fox jump";
+
+fn spaced(value: &str, ls: f32, ws: f32, tt: rustkit_css::TextTransform, caret: usize) -> DisplayCommand {
+    let mut cmd = field(value, "Arial", 400, 16.0, caret);
+    if let DisplayCommand::TextInput { spacing, .. } = &mut cmd {
+        *spacing = rustkit_layout::forms::TextInputSpacing { letter_spacing: ls, word_spacing: ws, text_transform: tt };
+    }
+    cmd
+}
+
+#[test]
+fn the_value_is_drawn_with_its_spacing_and_transform_and_the_caret_follows() {
+    let Some(gpu) = gpu() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    let mut r = Renderer::new(gpu.device.clone(), gpu.queue.clone(), FORMAT).expect("renderer");
+    r.set_viewport_size(VIEW_W, VIEW_H);
+    use rustkit_css::TextTransform as T;
+    let mut wrong = Vec::new();
+    // (label, value, letter-spacing, word-spacing, transform, Chrome width)
+    let cases: [(&str, &str, f32, f32, T, f32); 11] = [
+        ("base", SPACED, 0.0, 0.0, T::None, 150.297),
+        ("letter-spacing 1px", SPACED, 1.0, 0.0, T::None, 170.297),
+        ("word-spacing 8px", SPACED, 0.0, 8.0, T::None, 174.297),
+        ("uppercase", SPACED, 0.0, 0.0, T::Uppercase, 201.781),
+        ("lowercase", "QUICK BROWN FOX JUMP", 0.0, 0.0, T::Lowercase, 150.297),
+        ("capitalize", "Quick bROWN 1imi foX", 0.0, 0.0, T::Capitalize, 174.250),
+        ("ls 1 + ws 8 + uppercase", SPACED, 1.0, 8.0, T::Uppercase, 245.781),
+        ("letter-spacing 0.17px (yahoo)", SPACED, 0.17, 0.0, T::None, 153.703),
+        ("letter-spacing 0.216px (apple)", SPACED, 0.216, 0.0, T::None, 154.609),
+        ("uppercase ß -> SS", "straße straße", 0.0, 0.0, T::Uppercase, 153.828),
+        ("uppercase ß + letter-spacing 1px", "straße straße", 1.0, 0.0, T::Uppercase, 168.828),
+    ];
+    for (label, value, ls, ws, tt, chrome) in cases {
+        let n = value.chars().count();
+        r.process_command(&spaced(value, ls, ws, tt, 0));
+        let x0 = *r.caret_probe.last().expect("a caret");
+        r.process_command(&spaced(value, ls, ws, tt, n));
+        let caret = *r.caret_probe.last().expect("a caret");
+        let pen = *r.pen_probe.last().expect("a pen");
+        let (painted, gap) = (pen - x0, caret - pen);
+        if (painted - chrome).abs() > 0.5 || gap.abs() > 0.5 {
+            wrong.push(format!("{label}: painted {painted:.3} vs Chrome {chrome:.3} ({:+.3}), caret gap {gap:+.3}", painted - chrome));
+        }
+    }
+
+    // Mid-text through the transform: after "straß" (5 characters of the
+    // value) the caret is after "STRASS" (6 drawn), 64.016 px in Chrome; a
+    // selection of those 5 characters spans the same 6 glyphs.
+    r.process_command(&spaced("straße straße", 0.0, 0.0, T::Uppercase, 0));
+    let x0 = *r.caret_probe.last().expect("a caret");
+    r.process_command(&spaced("straße straße", 0.0, 0.0, T::Uppercase, 5));
+    let caret = *r.caret_probe.last().expect("a caret") - x0;
+    if (caret - 64.016).abs() > 0.5 || (r.pen_probe[5] - x0 - caret).abs() > 0.5 {
+        wrong.push(format!("caret after straß: {caret:.3} vs Chrome 64.016, glyph end {:.3}", r.pen_probe[5] - x0));
+    }
+    let mut cmd = spaced("straße straße", 0.0, 0.0, T::Uppercase, 5);
+    if let DisplayCommand::TextInput { selection, .. } = &mut cmd {
+        *selection = Some((0, 5));
+    }
+    r.selection_probe.clear();
+    r.process_command(&cmd);
+    let width: f32 = r.selection_probe.iter().map(|rect| rect.width).sum();
+    if (width - 64.016).abs() > 0.5 {
+        wrong.push(format!("selection of straß: {width:.3} vs Chrome 64.016"));
+    }
+    assert!(wrong.is_empty(), "spacing/transform off Chrome:\n{}", wrong.join("\n"));
 }
 
 /// The shared measure the engine's click-to-caret uses
