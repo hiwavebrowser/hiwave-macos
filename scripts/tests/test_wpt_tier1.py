@@ -972,7 +972,9 @@ class Manifest(unittest.TestCase):
             self.skipTest("third_party/wpt not synced")
         manifest = json.loads((REPO / "trench/wpt/MANIFEST.json").read_text())
         for entry in manifest["entries"]:
-            for rel in (entry["path"], entry["ref"]):
+            for rel in (entry["path"], entry.get("ref")):
+                if rel is None:
+                    continue
                 page = wpt_tier1.WPT_ROOT / rel
                 if page.exists():
                     self.assertEqual(wpt_tier1.missing_resources(page, wpt_tier1.WPT_ROOT), [], rel)
@@ -1116,6 +1118,97 @@ class Importer(unittest.TestCase):
             wpt_import.support_of(["css/a/t.html", "css/a/t-ref.html"], self.root),
             ["css/a/i.png", "css/a/s.css"],
         )
+
+
+class Testharness(unittest.TestCase):
+    """A testharness page is scored by its subtests, and the gate reads its move by diff_pct."""
+
+    def row(self, status, results):
+        return {"status": status, "subtests": [{"name": f"s{i}", "status": r} for i, r in enumerate(results)]}
+
+    def test_every_subtest_passing_is_a_pass(self):
+        got = wpt_tier1.score_testharness(self.row("OK", ["PASS", "PASS"]), {"passed": 2, "total": 2})
+        self.assertEqual((got["status"], got["diff_pct"], got["subtests_passed"], got["subtests_total"]),
+                         ("PASS", 0.0, 2, 2))
+        self.assertEqual((got["chrome_subtests_passed"], got["chrome_subtests_total"]), (2, 2))
+
+    def test_any_failing_subtest_is_a_fail_with_the_failing_share(self):
+        got = wpt_tier1.score_testharness(self.row("OK", ["PASS", "FAIL", "FAIL", "PASS"]))
+        self.assertEqual((got["status"], got["diff_pct"]), ("FAIL", 50.0))
+
+    def test_a_harness_error_counts_chromes_subtests(self):
+        got = wpt_tier1.score_testharness(self.row("ERROR", []), {"passed": 7, "total": 8})
+        self.assertEqual((got["status"], got["subtests_total"], got["diff_pct"]), ("ERROR", 8, 100.0))
+        self.assertIn("ERROR", got["reason"])
+
+    def test_no_subtests_is_not_a_pass(self):
+        got = wpt_tier1.score_testharness(self.row("OK", []))
+        self.assertEqual((got["status"], got["reason"]), ("ERROR", "no subtests reported"))
+
+    def test_fewer_failing_subtests_is_a_move_toward(self):
+        base = {"cases": [dict(id="t", status="FAIL", diff_pct=50.0)]}
+        head = {"cases": [dict(id="t", status="FAIL", diff_pct=25.0)]}
+        sys.path.insert(0, str(REPO / "scripts/gate"))
+        import parse
+        g = parse.wpt_gate(base, head)
+        self.assertEqual((len(g["toward"]), len(g["away"])), (1, 0))
+        self.assertEqual(len(parse.wpt_gate(head, base)["away"]), 1)
+
+    def test_areas_sum_subtests_and_reftest_areas_do_not_grow_fields(self):
+        cases = [
+            dict(id="a", area="h", kind="testharness", status="FAIL", subtests_passed=1, subtests_total=4,
+                 chrome_subtests_passed=4, chrome_subtests_total=4),
+            dict(id="b", area="h", kind="testharness", status="PASS", subtests_passed=2, subtests_total=2,
+                 chrome_subtests_passed=2, chrome_subtests_total=2),
+            dict(id="c", area="r", kind="reftest", status="PASS"),
+        ]
+        areas = wpt_tier1.per_area(cases)
+        self.assertEqual((areas["h"]["subtests_passed"], areas["h"]["subtests_total"]), (3, 6))
+        self.assertEqual(areas["h"]["chrome_subtests_passed"], 6)
+        self.assertNotIn("subtests_total", areas["r"])
+
+    def test_testharness_cases_stay_out_of_the_pixel_rechecks(self):
+        cases = [dict(id="t", kind="testharness", status="FAIL", diff_pct=0.05, campaign_diff_pct=None)]
+        oracle = mock.Mock(side_effect=AssertionError("Chromium asked about a testharness page"))
+        wpt_tier1.recheck_small_fails(cases, [], {"width": 800, "height": 600}, oracle=oracle)
+        self.assertEqual(wpt_tier1.campaign_counts(cases)["not_measured"], 0)
+
+    def test_the_manifest_carries_chromes_counts_for_every_testharness_page(self):
+        manifest = json.loads((REPO / "trench/wpt/MANIFEST.json").read_text())
+        pages = [e for e in manifest["entries"] if e["kind"] == "testharness"]
+        self.assertTrue(pages)
+        self.assertEqual([e["id"] for e in pages if "chrome" not in e], [])
+        self.assertEqual({e["area"] for e in pages}, {"css-container-queries", "css-grid-subgrid"})
+
+
+class ImporterTestharness(unittest.TestCase):
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.addCleanup(self.td.cleanup)
+        self.root = pathlib.Path(self.td.name)
+
+    def write(self, rel, text=""):
+        target = self.root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+
+    def test_a_testharness_page_is_one_that_loads_the_harness_and_is_not_a_reftest(self):
+        self.write("css/a/th.html", '<script src="/resources/testharness.js"></script>')
+        self.write("css/a/ref.html", '<link rel="match" href="r.html"><script src="/resources/testharness.js"></script>')
+        self.write("css/a/plain.html", "<p>x</p>")
+        self.assertTrue(wpt_import.is_testharness(self.root / "css/a/th.html"))
+        self.assertFalse(wpt_import.is_testharness(self.root / "css/a/ref.html"))
+        self.assertFalse(wpt_import.is_testharness(self.root / "css/a/plain.html"))
+
+    def test_a_harness_area_takes_its_pages_with_chromes_counts(self):
+        self.write("resources/testharness.js")
+        self.write("css/a/th.html", '<script src="/resources/testharness.js"></script>')
+        self.write("css/a/gone.html", '<script src="/resources/testharness.js"></script><script src="nope.js"></script>')
+        area = {"dir": "css/a", "row": "X", "cap": 10, "include": ".", "harness": True}
+        with mock.patch.dict(wpt_import.AREAS, {"a": area}, clear=True):
+            entries = wpt_import.area_entries(self.root, {"css/a/th.html": {"passed": 3, "total": 4}})
+        self.assertEqual(entries, [{"id": "a/th", "path": "css/a/th.html", "kind": "testharness", "tier": "2",
+                                    "area": "a", "maps_to": "X", "chrome": {"passed": 3, "total": 4}}])
 
 
 if __name__ == "__main__":

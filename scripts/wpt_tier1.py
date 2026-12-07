@@ -52,6 +52,14 @@ W0b of WPT Phase 0.5. The contract (docs/WPT_W0B_IMPLEMENT_PIN_2026-07-29.md):
   unimplemented, and that is an engine gap, not a harness one — but it is
   tagged `blocked_by` so a digest can name one capability instead of counting
   N unrelated text bugs.
+- A testharness page (kind "testharness") is scored by its own assertions, not
+  pixels: it loads over http from a server on the WPT root (as wptserve serves
+  it) through `parity-capture --wpt`, and the row counts its subtests. PASS is
+  every subtest passing; FAIL is any failing; a harness ERROR, TIMEOUT or CRASH
+  is ERROR. `diff_pct` is the share of subtests not passing (a harness error
+  counts the larger of its own and Chrome's subtest totals), so the gate reads a
+  move toward or away the same way as for a reftest. Chrome 148's counts at the
+  pin are on the manifest entry (`chrome`) and are carried onto the row.
 - The oracle must be able to go red. Every run starts by rendering a
   deliberately mismatched fixture pair (trench/wpt/negative-control/); if the
   harness cannot fail THAT, the run aborts and publishes nothing.
@@ -78,6 +86,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from parity_lib import THRESHOLDS  # noqa: E402
+import wpt_testharness  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MANIFEST_PATH = REPO_ROOT / "trench" / "wpt" / "MANIFEST.json"
@@ -110,6 +119,7 @@ STATUSES = ("PASS", "FAIL", "UNPROVEN", "SKIP", "ERROR")
 
 # A FAIL under this is checked against Chromium before it goes to a C row.
 SMALL_FAIL_PCT = 0.1
+TESTHARNESS_TIMEOUT_S = 30
 CHROMIUM_TIMEOUT_S = 600
 
 _TRANSFORMS_OFF = (
@@ -132,6 +142,10 @@ AREA_PROBES = {
         "white-space: normal !important; text-align: start !important; text-indent: 0 !important; "
         "letter-spacing: normal !important; word-spacing: normal !important; text-transform: none !important"
     ),
+    # No element is a query container, so no @container rule applies and cq units fall back.
+    "css-container-queries": "container-type: normal !important; container-name: none !important",
+    # A subgridded axis has no template of its own; with none the items fall into implicit tracks.
+    "css-grid-subgrid": "grid-template-rows: none !important; grid-template-columns: none !important",
 }
 
 SCRIPT_CLASS_RE = re.compile(r"""classList\b|\bclassName\b|setAttribute\(\s*["']class["']""")
@@ -533,7 +547,7 @@ def campaign_diff(test_ppm: Path, ref_ppm: Path):
 def campaign_counts(cases):
     """Scored cases against the campaign threshold; an unmeasured one is neither."""
     limit = THRESHOLDS["default"]
-    scored = [c for c in cases if c["status"] in ("PASS", "FAIL", "UNPROVEN")]
+    scored = [c for c in cases if c["status"] in ("PASS", "FAIL", "UNPROVEN") and c.get("kind") != "testharness"]
     measured = [c["campaign_diff_pct"] for c in scored if c["campaign_diff_pct"] is not None]
     return {
         "within": sum(1 for d in measured if d <= limit),
@@ -558,10 +572,69 @@ def pass_rate(counts):
 
 
 def per_area(cases):
+    """Status counts per area; an area with testharness pages also sums their
+    subtests, ours and Chrome's."""
     areas = {}
     for c in cases:
         areas.setdefault(c["area"], []).append(c)
-    return {name: count_statuses(areas[name]) for name in sorted(areas)}
+    out = {}
+    for name in sorted(areas):
+        row = count_statuses(areas[name])
+        harness = [c for c in areas[name] if c.get("kind") == "testharness"]
+        if harness:
+            for key in ("subtests_passed", "subtests_total", "chrome_subtests_passed", "chrome_subtests_total"):
+                row[key] = sum(c.get(key) or 0 for c in harness)
+        out[name] = row
+    return out
+
+
+_HARNESS_SERVER = None
+_HARNESS_LOCK = threading.Lock()
+
+
+def harness_port() -> int:
+    """The port of this run's http server on the WPT root (started once; a daemon
+    thread, so it ends with the run). It serves testharness.js with the runner's
+    report appended, as scripts/wpt_testharness.py does."""
+    global _HARNESS_SERVER
+    with _HARNESS_LOCK:
+        if _HARNESS_SERVER is None:
+            import functools
+            from http.server import ThreadingHTTPServer
+            handler = functools.partial(wpt_testharness.Handler, directory=str(WPT_ROOT))
+            _HARNESS_SERVER = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+            threading.Thread(target=_HARNESS_SERVER.serve_forever, daemon=True).start()
+        return _HARNESS_SERVER.server_port
+
+
+def score_testharness(row, chrome=None):
+    """A testharness result row ({"status", "subtests"}) as a case update."""
+    subtests = row.get("subtests") or []
+    passed = sum(1 for t in subtests if t.get("status") == "PASS")
+    total = len(subtests)
+    harness = row.get("status")
+    update = {"subtests_passed": passed, "subtests_total": total,
+              "chrome_subtests_passed": (chrome or {}).get("passed"),
+              "chrome_subtests_total": (chrome or {}).get("total")}
+    if harness != "OK" or total == 0:
+        total = max(total, (chrome or {}).get("total") or 0, 1)
+        update.update(status="ERROR", subtests_total=total,
+                      reason=f"harness {harness}" if harness != "OK" else "no subtests reported",
+                      diff_pct=round(100.0 * (total - passed) / total, 4))
+        return update
+    update.update(status="PASS" if passed == total else "FAIL", reason=None,
+                  diff_pct=round(100.0 * (total - passed) / total, 4))
+    return update
+
+
+def run_testharness(entry, case):
+    """One testharness page through parity-capture --wpt; updates the case."""
+    url = f"http://127.0.0.1:{harness_port()}/{entry['path']}"
+    command = [str(CAPTURE_BIN), "--wpt", "--url", url, "--timeout-ms", str(TESTHARNESS_TIMEOUT_S * 1000)]
+    row = wpt_testharness.run_page(command, entry["path"], TESTHARNESS_TIMEOUT_S + 2)
+    case.update(score_testharness(row, entry.get("chrome")),
+                campaign_not_measured="testharness page: scored by its assertions, no frame")
+    return case
 
 
 def oracle_record():
@@ -732,6 +805,7 @@ def run_case(entry, viewport):
     case = {
         "id": entry["id"],
         "area": entry.get("area") or "seed",
+        "kind": entry.get("kind"),
         "status": None,
         "reason": None,
         "diff_pct": None,
@@ -747,6 +821,11 @@ def run_case(entry, viewport):
     test_file = WPT_ROOT / entry["path"]
     ref_file = WPT_ROOT / entry["ref"] if entry.get("ref") else None
 
+    if entry.get("kind") == "testharness":
+        if not test_file.exists():
+            case.update(status="ERROR", reason="test file absent after --check passed (instrument)")
+            return case
+        return run_testharness(entry, case)
     if entry.get("kind") != "reftest":
         case.update(status="SKIP", reason=f"kind={entry.get('kind')} not run in W0b")
         return case
@@ -851,6 +930,7 @@ def recheck_small_fails(cases, entries, viewport, oracle=chromium_pair_diffs):
     small = [
         c for c in cases
         if c["status"] == "FAIL" and c["diff_pct"] is not None and c["diff_pct"] < SMALL_FAIL_PCT
+        and c.get("kind") != "testharness"
     ]
     if not small:
         return
@@ -1107,6 +1187,10 @@ def main():
     print(f"  {'area':28s} {'pass':>5s} {'fail':>5s} {'unprv':>5s} {'skip':>5s} {'error':>5s}")
     for name, row in areas.items():
         print(f"  {name:28s} {row['PASS']:5d} {row['FAIL']:5d} {row['UNPROVEN']:5d} {row['SKIP']:5d} {row['ERROR']:5d}")
+    for name, row in areas.items():
+        if "subtests_total" in row:
+            print(f"  {name}: testharness subtests {row['subtests_passed']}/{row['subtests_total']}"
+                  f" (Chrome 148 at the pin {row['chrome_subtests_passed']}/{row['chrome_subtests_total']})")
     held = last_run["campaign_rule_counts"]
     print(f"  campaign rule, reported only: {held['within']} within "
           f"{THRESHOLDS['default']}%, {held['over']} over, {held['not_measured']} not measured")

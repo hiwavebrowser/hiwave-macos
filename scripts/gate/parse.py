@@ -87,10 +87,12 @@ def ab_rows(text: str) -> list[dict]:
 
 # ---- WPT last-run.json, base -> head
 
-def wpt_gate(base: dict, head: dict, tol: float = 0.0005, accepted=()) -> dict:
+def wpt_gate(base: dict, head: dict, tol: float = 0.0005, accepted=(), manifest_added=()) -> dict:
     """WPT base vs head. `accepted` (config.AcceptedMove) lists moves away an owner accepted for this batch: an away
     whose case, from and to all match one (within `tol`) goes to "accepted" (with the link as a sixth field) and
-    does not count as bad. A lost PASS is never accepted."""
+    does not count as bad. A lost PASS is never accepted. `manifest_added` are ids the batch's own
+    trench/wpt/MANIFEST.json adds over its base: those new cases are listed under "added" and are not a changed
+    case set; any other new or missing case still is."""
     a = {c["id"]: c for c in base["cases"]}
     b = {c["id"]: c for c in head["cases"]}
     out = {"cases": len(b), "missing": sorted(set(a) - set(b)), "new": sorted(set(b) - set(a)), "toward": [], "away": [],
@@ -107,5 +109,8 @@ def wpt_gate(base: dict, head: dict, tol: float = 0.0005, accepted=()) -> dict:
             out["accepted"].append((k, sa, sb, da, db, m.link))
             continue
         (out["away"] if worse else out["toward"]).append((k, sa, sb, da, db))
+    added = set(manifest_added)
+    out["added"] = [k for k in out["new"] if k in added]
+    out["new"] = [k for k in out["new"] if k not in added]
     out["bad"] = len(out["away"]) + (1 if out["missing"] or out["new"] else 0)
     return out

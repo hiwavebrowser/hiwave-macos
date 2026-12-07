@@ -230,6 +230,30 @@ class Readers(unittest.TestCase):
         head["cases"].append({"id": "d", "status": "PASS"})
         self.assertEqual(parse.wpt_gate(base, head)["new"], ["d"])
 
+    def test_wpt_cases_the_batchs_manifest_adds_are_not_a_changed_case_set(self):
+        base = {"cases": [{"id": "a", "status": "PASS", "diff_pct": 0.0}]}
+        head = {"cases": [{"id": "a", "status": "PASS", "diff_pct": 0.0}, {"id": "cq/x", "status": "FAIL", "diff_pct": 50.0},
+                          {"id": "stray", "status": "PASS", "diff_pct": 0.0}]}
+        g = parse.wpt_gate(base, head, manifest_added={"cq/x"})
+        self.assertEqual((g["added"], g["new"], g["bad"]), (["cq/x"], ["stray"], 1))
+        g = parse.wpt_gate(base, {"cases": head["cases"][:2]}, manifest_added={"cq/x"})
+        self.assertEqual((g["added"], g["new"], g["bad"]), (["cq/x"], [], 0))
+
+    def test_manifest_added_ids_reads_the_base_commits_manifest(self):
+        with tempfile.TemporaryDirectory() as td:
+            wt = Path(td)
+            run = lambda *a: subprocess.run(["git", "-C", td, *a], check=True, capture_output=True)
+            run("init", "-q")
+            (wt / "trench/wpt").mkdir(parents=True)
+            m = wt / "trench/wpt/MANIFEST.json"
+            m.write_text(json.dumps({"entries": [{"id": "a"}]}))
+            run("add", "trench/wpt/MANIFEST.json")
+            run("-c", "user.name=t", "-c", "user.email=t@x", "commit", "-q", "-m", "base")
+            base = subprocess.run(["git", "-C", td, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+            m.write_text(json.dumps({"entries": [{"id": "a"}, {"id": "b"}]}))
+            self.assertEqual(stages.manifest_added_ids(wt, base), {"b"})
+            self.assertEqual(stages.manifest_added_ids(wt, "no-such-ref"), set())
+
     # accepted_moves (batch 170: #1611's accepted 007b move had to be hand-marked; the config now carries it)
     WPT_BASE = {"cases": [{"id": "x/007b", "status": "FAIL", "diff_pct": 5.5687}, {"id": "y", "status": "FAIL", "diff_pct": 3.6996},
                           {"id": "z", "status": "FAIL", "diff_pct": 1.0}]}

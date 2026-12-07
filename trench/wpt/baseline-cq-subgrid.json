@@ -1,0 +1,2357 @@
+{
+ "_comment": "Baseline of the css-container-queries and css-grid-subgrid areas at develop 7ceb5c824 (2026-12-07), run by scripts/wpt_tier1.py's run_cases at the manifest pin with a debug build of parity-capture from that commit (frames match a parity build; only speed differs). The gate banks its own wpt.json from the first batch that carries these areas; this file is the starting point the board shows the gap from. Chrome counts: Chrome for Testing 148.0.7778.216 via scripts/wpt_chrome.py on the same pages.",
+ "develop_sha": "7ceb5c82444a89468d70daae273764c221c21469",
+ "wpt_pin": "a6f29b0bedaf3f1edba7b6739127fe8e713bfcb3",
+ "areas": {
+  "css-container-queries": {
+   "PASS": 8,
+   "FAIL": 27,
+   "UNPROVEN": 6,
+   "SKIP": 0,
+   "ERROR": 133,
+   "subtests_passed": 13,
+   "subtests_total": 1149,
+   "chrome_subtests_passed": 1105,
+   "chrome_subtests_total": 1149
+  },
+  "css-grid-subgrid": {
+   "PASS": 8,
+   "FAIL": 62,
+   "UNPROVEN": 10,
+   "SKIP": 0,
+   "ERROR": 3,
+   "subtests_passed": 43,
+   "subtests_total": 208,
+   "chrome_subtests_passed": 194,
+   "chrome_subtests_total": 208
+  }
+ },
+ "cases": [
+  {
+   "id": "css-conditional/container-queries/animation-container-size",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/animation-container-type-dynamic",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/animation-nested-animation",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/animation-nested-transition",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/aspect-ratio-feature-evaluation",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 2,
+   "chrome_subtests_total": 2,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/at-container-parsing",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 117,
+   "chrome_subtests_passed": 113,
+   "chrome_subtests_total": 117,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/at-container-serialization",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 19,
+   "chrome_subtests_passed": 18,
+   "chrome_subtests_total": 19,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/at-container-style-parsing",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 41,
+   "chrome_subtests_passed": 41,
+   "chrome_subtests_total": 41,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/at-container-style-serialization",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 17,
+   "chrome_subtests_passed": 16,
+   "chrome_subtests_total": 17,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/auto-scrollbars",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 2,
+   "chrome_subtests_total": 2,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/backdrop-invalidation",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/calc-evaluation",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/canvas-as-container-005",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 2,
+   "chrome_subtests_total": 2,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/canvas-as-container-006",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 2,
+   "chrome_subtests_total": 2,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/change-display-in-container",
+   "kind": "reftest",
+   "status": "PASS",
+   "diff_pct": 0.0
+  },
+  {
+   "id": "css-conditional/container-queries/column-spanner-in-container",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 3,
+   "chrome_subtests_passed": 3,
+   "chrome_subtests_total": 3,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/comma-separated-invalidation",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 3,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 3,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/comma-separated-skip-invalid",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 2,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/conditional-container-status",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-computed",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 14,
+   "chrome_subtests_passed": 14,
+   "chrome_subtests_total": 14,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-for-shadow-dom",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 21,
+   "chrome_subtests_passed": 21,
+   "chrome_subtests_total": 21,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-ident-function",
+   "kind": "testharness",
+   "status": "FAIL",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 4,
+   "chrome_subtests_passed": 0,
+   "chrome_subtests_total": 4
+  },
+  {
+   "id": "css-conditional/container-queries/container-inheritance",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 4,
+   "chrome_subtests_passed": 4,
+   "chrome_subtests_total": 4,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-inner-at-rules",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 6,
+   "chrome_subtests_passed": 6,
+   "chrome_subtests_total": 6,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-inside-multicol-with-table",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 2,
+   "chrome_subtests_total": 2,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-longhand-animation-type",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 3,
+   "chrome_subtests_passed": 3,
+   "chrome_subtests_total": 3,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-name-computed",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 10,
+   "chrome_subtests_passed": 10,
+   "chrome_subtests_total": 10,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-name-invalidation",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 2,
+   "chrome_subtests_total": 2,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-name-parsing",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 29,
+   "chrome_subtests_passed": 29,
+   "chrome_subtests_total": 29,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-name-tree-scoped",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 4,
+   "chrome_subtests_passed": 4,
+   "chrome_subtests_total": 4,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-nested",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 14,
+   "chrome_subtests_passed": 14,
+   "chrome_subtests_total": 14,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-parsing",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 48,
+   "chrome_subtests_passed": 48,
+   "chrome_subtests_total": 48,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-rule-cssom",
+   "kind": "testharness",
+   "status": "FAIL",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 8,
+   "chrome_subtests_passed": 3,
+   "chrome_subtests_total": 8
+  },
+  {
+   "id": "css-conditional/container-queries/container-selection",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 21,
+   "chrome_subtests_passed": 21,
+   "chrome_subtests_total": 21,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-selection-unknown-features",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 3,
+   "chrome_subtests_passed": 3,
+   "chrome_subtests_total": 3,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-size-invalidation",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 2,
+   "chrome_subtests_total": 2,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-size-invalidation-after-load",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-size-nested-invalidation",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-size-rem-change",
+   "kind": "testharness",
+   "status": "PASS",
+   "diff_pct": 0.0,
+   "subtests_passed": 2,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 2,
+   "chrome_subtests_total": 2
+  },
+  {
+   "id": "css-conditional/container-queries/container-size-shadow-invalidation",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 2,
+   "chrome_subtests_total": 2,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-type-computed",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 5,
+   "chrome_subtests_passed": 5,
+   "chrome_subtests_total": 5,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-type-containment",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 4,
+   "chrome_subtests_passed": 4,
+   "chrome_subtests_total": 4,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-type-invalidation",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-type-layout-invalidation",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-type-parsing",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 30,
+   "chrome_subtests_passed": 30,
+   "chrome_subtests_total": 30,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-units-animation",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 24,
+   "chrome_subtests_passed": 24,
+   "chrome_subtests_total": 24,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-units-auto",
+   "kind": "testharness",
+   "status": "FAIL",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1
+  },
+  {
+   "id": "css-conditional/container-queries/container-units-basic",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 2,
+   "chrome_subtests_total": 2,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-units-computational-independence",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 6,
+   "chrome_subtests_passed": 6,
+   "chrome_subtests_total": 6,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-units-content-box",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 2,
+   "chrome_subtests_total": 2,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-units-gradient",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 8.3333
+  },
+  {
+   "id": "css-conditional/container-queries/container-units-in-at-container",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 18,
+   "chrome_subtests_passed": 18,
+   "chrome_subtests_total": 18,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-units-in-at-container-dynamic",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-units-in-at-container-fallback",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-units-ineligible-container",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 9,
+   "chrome_subtests_passed": 9,
+   "chrome_subtests_total": 9,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-units-invalidation",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 5,
+   "chrome_subtests_passed": 5,
+   "chrome_subtests_total": 5,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-units-media-queries",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 8,
+   "chrome_subtests_passed": 8,
+   "chrome_subtests_total": 8,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-units-rule-cache",
+   "kind": "reftest",
+   "status": "PASS",
+   "diff_pct": 0.0
+  },
+  {
+   "id": "css-conditional/container-queries/container-units-selection",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 2,
+   "chrome_subtests_total": 2,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-units-selection-pseudo",
+   "kind": "reftest",
+   "status": "UNPROVEN",
+   "diff_pct": 0.0,
+   "reason": "still matches under the css-container-queries probe (container-type: normal !important; container-name: none !important)"
+  },
+  {
+   "id": "css-conditional/container-queries/container-units-shadow",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 2,
+   "chrome_subtests_total": 2,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-units-sharing-via-rule-node",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 24.6333
+  },
+  {
+   "id": "css-conditional/container-queries/container-units-small-viewport-fallback",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-units-svglength",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 7,
+   "chrome_subtests_passed": 7,
+   "chrome_subtests_total": 7,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/container-units-typed-om",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 24,
+   "chrome_subtests_passed": 24,
+   "chrome_subtests_total": 24,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/counters-flex-circular",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 4,
+   "chrome_subtests_passed": 4,
+   "chrome_subtests_total": 4,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/counters-in-container",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 0.0325
+  },
+  {
+   "id": "css-conditional/container-queries/counters-in-container-dynamic",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 0.0325
+  },
+  {
+   "id": "css-conditional/container-queries/custom-property-style-queries",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 78,
+   "chrome_subtests_passed": 78,
+   "chrome_subtests_total": 78,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/custom-property-style-query-change",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 6,
+   "chrome_subtests_passed": 6,
+   "chrome_subtests_total": 6,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/custom-property-style-query-multiline-var",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 5,
+   "chrome_subtests_passed": 5,
+   "chrome_subtests_total": 5,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/deep-nested-inline-size-containers",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/dialog-backdrop-create",
+   "kind": "reftest",
+   "status": "ERROR",
+   "reason": "test: capture exit 1: Inline script failed: inline#1 Threw(\"TypeError: not a callable function (inline#1:2:19)\\n    at <main> (inline#1:2:19)\")"
+  },
+  {
+   "id": "css-conditional/container-queries/dialog-backdrop-remove",
+   "kind": "reftest",
+   "status": "ERROR",
+   "reason": "test: capture exit 1: Inline script failed: inline#1 Threw(\"TypeError: not a callable function (inline#1:2:19)\\n    at <main> (inline#1:2:19)\")"
+  },
+  {
+   "id": "css-conditional/container-queries/display-contents",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 3,
+   "chrome_subtests_passed": 3,
+   "chrome_subtests_total": 3,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/display-contents-dynamic-style-queries",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 2,
+   "chrome_subtests_total": 2,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/display-contents-style-query-descendant-restyle",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 2,
+   "chrome_subtests_total": 2,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/display-in-container",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 0.3854
+  },
+  {
+   "id": "css-conditional/container-queries/display-none",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 19,
+   "chrome_subtests_passed": 19,
+   "chrome_subtests_total": 19,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/fieldset-legend-change",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 0.4723
+  },
+  {
+   "id": "css-conditional/container-queries/font-relative-calc-dynamic",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/font-relative-units",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 12,
+   "chrome_subtests_passed": 12,
+   "chrome_subtests_total": 12,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/font-relative-units-dynamic",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 12,
+   "chrome_subtests_passed": 12,
+   "chrome_subtests_total": 12,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/fragmented-container-001",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/get-animations",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/grid-container",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/grid-item-container",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/iframe-in-container-invalidation",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/iframe-invalidation",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/ineligible-containment",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 2,
+   "chrome_subtests_total": 2,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/inheritance-from-container",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 4,
+   "chrome_subtests_passed": 4,
+   "chrome_subtests_total": 4,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/inline-size-and-min-width",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/inline-size-bfc-floats",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 7.7367
+  },
+  {
+   "id": "css-conditional/container-queries/inline-size-containment",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/inline-size-containment-vertical-rl",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/inner-first-line-non-matching",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 0.2071
+  },
+  {
+   "id": "css-conditional/container-queries/layout-dependent-focus",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/multicol-container-001",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/multiple-conditions-001",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 2.175
+  },
+  {
+   "id": "css-conditional/container-queries/multiple-size-containers-comma-separated-queries",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 0,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/multiple-style-containers-comma-separated-queries",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 0,
+   "chrome_subtests_total": 2,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/nested-query-containers",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 32,
+   "chrome_subtests_passed": 32,
+   "chrome_subtests_total": 32,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/nested-size-style-container-invalidation",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 2,
+   "chrome_subtests_total": 2,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/nested-style-size-container",
+   "kind": "testharness",
+   "status": "FAIL",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 0,
+   "chrome_subtests_total": 1
+  },
+  {
+   "id": "css-conditional/container-queries/never-match-container",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 2,
+   "chrome_subtests_total": 2,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/no-layout-containment-baseline",
+   "kind": "reftest",
+   "status": "UNPROVEN",
+   "diff_pct": 0.0,
+   "reason": "still matches under the css-container-queries probe (container-type: normal !important; container-name: none !important)"
+  },
+  {
+   "id": "css-conditional/container-queries/no-layout-containment-scroll",
+   "kind": "testharness",
+   "status": "PASS",
+   "diff_pct": 0.0,
+   "subtests_passed": 1,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1
+  },
+  {
+   "id": "css-conditional/container-queries/orthogonal-wm-container-query",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 2,
+   "chrome_subtests_total": 2,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/percentage-padding-orthogonal",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 6,
+   "chrome_subtests_passed": 6,
+   "chrome_subtests_total": 6,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/pseudo-elements-001",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 2,
+   "chrome_subtests_total": 2,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/pseudo-elements-002",
+   "kind": "reftest",
+   "status": "PASS",
+   "diff_pct": 0.0
+  },
+  {
+   "id": "css-conditional/container-queries/pseudo-elements-002b",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 1.0979
+  },
+  {
+   "id": "css-conditional/container-queries/pseudo-elements-003",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 8,
+   "chrome_subtests_passed": 8,
+   "chrome_subtests_total": 8,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/pseudo-elements-004",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 12,
+   "chrome_subtests_passed": 12,
+   "chrome_subtests_total": 12,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/pseudo-elements-005",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 3,
+   "chrome_subtests_passed": 3,
+   "chrome_subtests_total": 3,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/pseudo-elements-006",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 8,
+   "chrome_subtests_passed": 8,
+   "chrome_subtests_total": 8,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/pseudo-elements-007",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 12,
+   "chrome_subtests_passed": 12,
+   "chrome_subtests_total": 12,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/pseudo-elements-008",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 9,
+   "chrome_subtests_passed": 9,
+   "chrome_subtests_total": 9,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/pseudo-elements-009",
+   "kind": "reftest",
+   "status": "ERROR",
+   "reason": "test: capture exit 1: Inline script failed: inline#1 Threw(\"TypeError: cannot convert 'null' or 'undefined' to object (inline#1:5:7)\\n    at <main> (inline#1:5:7)\")"
+  },
+  {
+   "id": "css-conditional/container-queries/pseudo-elements-011",
+   "kind": "reftest",
+   "status": "ERROR",
+   "reason": "test: capture exit 1: Inline script failed: inline#1 Threw(\"TypeError: cannot convert 'null' or 'undefined' to object (inline#1:4:7)\\n    at <main> (inline#1:4:7)\")"
+  },
+  {
+   "id": "css-conditional/container-queries/pseudo-elements-013",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 3,
+   "chrome_subtests_passed": 3,
+   "chrome_subtests_total": 3,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/query-container-name",
+   "kind": "testharness",
+   "status": "FAIL",
+   "diff_pct": 80.0,
+   "subtests_passed": 1,
+   "subtests_total": 5,
+   "chrome_subtests_passed": 5,
+   "chrome_subtests_total": 5
+  },
+  {
+   "id": "css-conditional/container-queries/query-container-name-dynamic",
+   "kind": "testharness",
+   "status": "FAIL",
+   "diff_pct": 66.6667,
+   "subtests_passed": 1,
+   "subtests_total": 3,
+   "chrome_subtests_passed": 3,
+   "chrome_subtests_total": 3
+  },
+  {
+   "id": "css-conditional/container-queries/query-content-box",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 6,
+   "chrome_subtests_passed": 2,
+   "chrome_subtests_total": 6,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/query-evaluation",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 38,
+   "chrome_subtests_passed": 38,
+   "chrome_subtests_total": 38,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/query-evaluation-style",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 91,
+   "chrome_subtests_passed": 91,
+   "chrome_subtests_total": 91,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/query-style-color",
+   "kind": "reftest",
+   "status": "UNPROVEN",
+   "diff_pct": 0.0,
+   "reason": "still matches under the css-container-queries probe (container-type: normal !important; container-name: none !important); Chromium 143.0.7499.4's own test and reference differ by 124373 px under the same staging, so this page is not evidence either way"
+  },
+  {
+   "id": "css-conditional/container-queries/reattach-container-with-dirty-child",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 2,
+   "chrome_subtests_total": 2,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/registered-color-style-queries",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 2,
+   "chrome_subtests_total": 2,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/scrollbar-container-units-block",
+   "kind": "reftest",
+   "status": "PASS",
+   "diff_pct": 0.0
+  },
+  {
+   "id": "css-conditional/container-queries/scrollbar-container-units-inline",
+   "kind": "reftest",
+   "status": "PASS",
+   "diff_pct": 0.0
+  },
+  {
+   "id": "css-conditional/container-queries/sibling-layout-dependency",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 4,
+   "chrome_subtests_passed": 4,
+   "chrome_subtests_total": 4,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/size-container-auto-height",
+   "kind": "testharness",
+   "status": "PASS",
+   "diff_pct": 0.0,
+   "subtests_passed": 1,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1
+  },
+  {
+   "id": "css-conditional/container-queries/size-container-no-principal-box",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 6,
+   "chrome_subtests_passed": 6,
+   "chrome_subtests_total": 6,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/size-container-with-quotes",
+   "kind": "reftest",
+   "status": "UNPROVEN",
+   "diff_pct": 0.0,
+   "reason": "still matches with all its style removed"
+  },
+  {
+   "id": "css-conditional/container-queries/size-container-writing-mode-change",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 2,
+   "chrome_subtests_total": 2,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/size-feature-evaluation",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 56,
+   "chrome_subtests_passed": 56,
+   "chrome_subtests_total": 56,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/size-query-with-var",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 11,
+   "chrome_subtests_passed": 6,
+   "chrome_subtests_total": 11,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/style-change-in-container",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/style-container-for-shadow-dom",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 12,
+   "chrome_subtests_passed": 12,
+   "chrome_subtests_total": 12,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/style-container-invalidation-inheritance",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 2,
+   "chrome_subtests_total": 2,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/style-negation-with-container-name",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 2.8933
+  },
+  {
+   "id": "css-conditional/container-queries/style-not-sharing-float",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/style-query-attr-change-svg",
+   "kind": "testharness",
+   "status": "FAIL",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 3,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 3
+  },
+  {
+   "id": "css-conditional/container-queries/style-query-change-with-ancestor-zoom",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 3,
+   "chrome_subtests_passed": 3,
+   "chrome_subtests_total": 3,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/style-query-container-name-change",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/style-query-custom-attr-change",
+   "kind": "testharness",
+   "status": "FAIL",
+   "diff_pct": 50.0,
+   "subtests_passed": 1,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 2
+  },
+  {
+   "id": "css-conditional/container-queries/style-query-custom-attr-change-named-container",
+   "kind": "testharness",
+   "status": "FAIL",
+   "diff_pct": 50.0,
+   "subtests_passed": 1,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 2
+  },
+  {
+   "id": "css-conditional/container-queries/style-query-document-element",
+   "kind": "testharness",
+   "status": "FAIL",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1
+  },
+  {
+   "id": "css-conditional/container-queries/style-query-no-cycle",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 0,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/style-query-registered-custom-em-change",
+   "kind": "testharness",
+   "status": "FAIL",
+   "diff_pct": 50.0,
+   "subtests_passed": 1,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 2
+  },
+  {
+   "id": "css-conditional/container-queries/style-query-registered-custom-rem-change",
+   "kind": "testharness",
+   "status": "FAIL",
+   "diff_pct": 50.0,
+   "subtests_passed": 1,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 2,
+   "chrome_subtests_total": 2
+  },
+  {
+   "id": "css-conditional/container-queries/style-query-registered-custom-removed-initial",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 2,
+   "chrome_subtests_total": 2,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/style-query-unset-on-root",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/style-query-with-container-name-custom-change",
+   "kind": "testharness",
+   "status": "FAIL",
+   "diff_pct": 33.3333,
+   "subtests_passed": 2,
+   "subtests_total": 3,
+   "chrome_subtests_passed": 3,
+   "chrome_subtests_total": 3
+  },
+  {
+   "id": "css-conditional/container-queries/style-query-with-unknown-width",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/style-range-dynamic",
+   "kind": "testharness",
+   "status": "FAIL",
+   "diff_pct": 85.7143,
+   "subtests_passed": 1,
+   "subtests_total": 7,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 7
+  },
+  {
+   "id": "css-conditional/container-queries/svg-foreignobject-child-container",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/svg-foreignobject-no-size-container",
+   "kind": "reftest",
+   "status": "UNPROVEN",
+   "diff_pct": 0.0,
+   "reason": "still matches with all its style removed"
+  },
+  {
+   "id": "css-conditional/container-queries/svg-g-no-size-container",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 0.069
+  },
+  {
+   "id": "css-conditional/container-queries/svg-root-size-container",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 2,
+   "chrome_subtests_total": 2,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/table-inside-container-changing-display",
+   "kind": "reftest",
+   "status": "UNPROVEN",
+   "diff_pct": 0.0,
+   "reason": "still matches with all its style removed"
+  },
+  {
+   "id": "css-conditional/container-queries/top-layer-dialog",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 4,
+   "chrome_subtests_passed": 4,
+   "chrome_subtests_total": 4,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/top-layer-dialog-backdrop",
+   "kind": "reftest",
+   "status": "ERROR",
+   "reason": "test: capture exit 1: Inline script failed: inline#1 Threw(\"TypeError: not a callable function (inline#1:2:19)\\n    at <main> (inline#1:2:19)\")"
+  },
+  {
+   "id": "css-conditional/container-queries/top-layer-dialog-container",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 2,
+   "chrome_subtests_total": 2,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/top-layer-nested-dialog",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 3,
+   "chrome_subtests_passed": 3,
+   "chrome_subtests_total": 3,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/transition-scrollbars",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/transition-style-change-event",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/transition-style-change-event-002",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/unsupported-axis",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 16,
+   "chrome_subtests_passed": 16,
+   "chrome_subtests_total": 16,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/var-evaluation",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 0,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/viewport-units",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 2,
+   "chrome_subtests_total": 2,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/viewport-units-dynamic",
+   "kind": "testharness",
+   "status": "ERROR",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1,
+   "reason": "harness ERROR"
+  },
+  {
+   "id": "css-conditional/container-queries/whitespace-update-after-removal",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 0.1196
+  },
+  {
+   "id": "css-grid/subgrid/abs-pos-001",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 88.9344
+  },
+  {
+   "id": "css-grid/subgrid/abs-pos-002",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 91.0544
+  },
+  {
+   "id": "css-grid/subgrid/align-self-baseline-with-subgrid-mbp",
+   "kind": "testharness",
+   "status": "FAIL",
+   "diff_pct": 50.0,
+   "subtests_passed": 1,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 2,
+   "chrome_subtests_total": 2
+  },
+  {
+   "id": "css-grid/subgrid/alignment-in-subgridded-axes-001",
+   "kind": "testharness",
+   "status": "FAIL",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 16,
+   "chrome_subtests_passed": 16,
+   "chrome_subtests_total": 16
+  },
+  {
+   "id": "css-grid/subgrid/alignment-in-subgridded-axes-002",
+   "kind": "reftest",
+   "status": "PASS",
+   "diff_pct": 0.0
+  },
+  {
+   "id": "css-grid/subgrid/auto-track-sizing-001",
+   "kind": "reftest",
+   "status": "PASS",
+   "diff_pct": 0.0
+  },
+  {
+   "id": "css-grid/subgrid/auto-track-sizing-002",
+   "kind": "reftest",
+   "status": "PASS",
+   "diff_pct": 0.0
+  },
+  {
+   "id": "css-grid/subgrid/baseline-001",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 0.9633
+  },
+  {
+   "id": "css-grid/subgrid/grid-gap-001",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 16.486
+  },
+  {
+   "id": "css-grid/subgrid/grid-gap-002",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 1.3771
+  },
+  {
+   "id": "css-grid/subgrid/grid-gap-003",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 16.4233
+  },
+  {
+   "id": "css-grid/subgrid/grid-gap-004",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 0.2708
+  },
+  {
+   "id": "css-grid/subgrid/grid-gap-005",
+   "kind": "reftest",
+   "status": "UNPROVEN",
+   "diff_pct": 0.0,
+   "reason": "still matches under the css-grid-subgrid probe (grid-template-rows: none !important; grid-template-columns: none !important)"
+  },
+  {
+   "id": "css-grid/subgrid/grid-gap-006",
+   "kind": "reftest",
+   "status": "UNPROVEN",
+   "diff_pct": 0.0,
+   "reason": "still matches under the css-grid-subgrid probe (grid-template-rows: none !important; grid-template-columns: none !important)"
+  },
+  {
+   "id": "css-grid/subgrid/grid-gap-007",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 7.5583
+  },
+  {
+   "id": "css-grid/subgrid/grid-gap-008",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 4.224
+  },
+  {
+   "id": "css-grid/subgrid/grid-gap-009",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 3.4373
+  },
+  {
+   "id": "css-grid/subgrid/grid-gap-010",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 2.0833
+  },
+  {
+   "id": "css-grid/subgrid/grid-gap-011",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 5.2083
+  },
+  {
+   "id": "css-grid/subgrid/grid-gap-012",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 4.1667
+  },
+  {
+   "id": "css-grid/subgrid/grid-gap-larger-001",
+   "kind": "reftest",
+   "status": "PASS",
+   "diff_pct": 0.0
+  },
+  {
+   "id": "css-grid/subgrid/grid-gap-larger-002",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 0.3788
+  },
+  {
+   "id": "css-grid/subgrid/grid-gap-normal-001",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 12.6106
+  },
+  {
+   "id": "css-grid/subgrid/grid-gap-smaller-001",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 22.2229
+  },
+  {
+   "id": "css-grid/subgrid/grid-template-computed-invalid-subgrid",
+   "kind": "testharness",
+   "status": "FAIL",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 14,
+   "chrome_subtests_passed": 0,
+   "chrome_subtests_total": 14
+  },
+  {
+   "id": "css-grid/subgrid/grid-template-computed-nogrid",
+   "kind": "testharness",
+   "status": "FAIL",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 50,
+   "chrome_subtests_passed": 50,
+   "chrome_subtests_total": 50
+  },
+  {
+   "id": "css-grid/subgrid/grid-template-invalid",
+   "kind": "testharness",
+   "status": "FAIL",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 22,
+   "chrome_subtests_passed": 22,
+   "chrome_subtests_total": 22
+  },
+  {
+   "id": "css-grid/subgrid/grid-template-valid",
+   "kind": "testharness",
+   "status": "PASS",
+   "diff_pct": 0.0,
+   "subtests_passed": 38,
+   "subtests_total": 38,
+   "chrome_subtests_passed": 38,
+   "chrome_subtests_total": 38
+  },
+  {
+   "id": "css-grid/subgrid/independent-formatting-context",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 3.9583
+  },
+  {
+   "id": "css-grid/subgrid/independent-formatting-context-fieldset",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 2.0833
+  },
+  {
+   "id": "css-grid/subgrid/item-percentage-height-001",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 1.8125
+  },
+  {
+   "id": "css-grid/subgrid/line-names-001",
+   "kind": "reftest",
+   "status": "ERROR",
+   "reason": "zero-ink frame (ref) \u2014 render refusal, not a match"
+  },
+  {
+   "id": "css-grid/subgrid/line-names-002",
+   "kind": "reftest",
+   "status": "ERROR",
+   "reason": "zero-ink frame (test+ref) \u2014 render refusal, not a match"
+  },
+  {
+   "id": "css-grid/subgrid/line-names-003",
+   "kind": "reftest",
+   "status": "ERROR",
+   "reason": "zero-ink frame (test+ref) \u2014 render refusal, not a match"
+  },
+  {
+   "id": "css-grid/subgrid/line-names-004",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 8.871
+  },
+  {
+   "id": "css-grid/subgrid/line-names-005",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 3.9146
+  },
+  {
+   "id": "css-grid/subgrid/line-names-006",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 0.0638
+  },
+  {
+   "id": "css-grid/subgrid/line-names-007",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 20.6277
+  },
+  {
+   "id": "css-grid/subgrid/line-names-008",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 3.9567
+  },
+  {
+   "id": "css-grid/subgrid/line-names-009",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 0.0131
+  },
+  {
+   "id": "css-grid/subgrid/line-names-010",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 0.0544
+  },
+  {
+   "id": "css-grid/subgrid/line-names-011",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 0.0069
+  },
+  {
+   "id": "css-grid/subgrid/line-names-012",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 3.4975
+  },
+  {
+   "id": "css-grid/subgrid/orthogonal-writing-mode-001",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 3.2906
+  },
+  {
+   "id": "css-grid/subgrid/orthogonal-writing-mode-002",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 32.6746
+  },
+  {
+   "id": "css-grid/subgrid/orthogonal-writing-mode-003",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 35.304
+  },
+  {
+   "id": "css-grid/subgrid/orthogonal-writing-mode-004",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 51.4073
+  },
+  {
+   "id": "css-grid/subgrid/orthogonal-writing-mode-005",
+   "kind": "reftest",
+   "status": "UNPROVEN",
+   "diff_pct": 0.0,
+   "reason": "still matches under the css-grid-subgrid probe (grid-template-rows: none !important; grid-template-columns: none !important)"
+  },
+  {
+   "id": "css-grid/subgrid/orthogonal-writing-mode-006",
+   "kind": "reftest",
+   "status": "UNPROVEN",
+   "diff_pct": 0.0,
+   "reason": "still matches under the css-grid-subgrid probe (grid-template-rows: none !important; grid-template-columns: none !important)"
+  },
+  {
+   "id": "css-grid/subgrid/parent-repeat-auto-fit-001",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 9.1954
+  },
+  {
+   "id": "css-grid/subgrid/parent-repeat-auto-fit-002",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 13.2898
+  },
+  {
+   "id": "css-grid/subgrid/placement-implicit-001",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 0.43
+  },
+  {
+   "id": "css-grid/subgrid/placement-invalidation-001",
+   "kind": "testharness",
+   "status": "FAIL",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1
+  },
+  {
+   "id": "css-grid/subgrid/repeat-auto-fill-001",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 19.8171
+  },
+  {
+   "id": "css-grid/subgrid/repeat-auto-fill-002",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 4.0525
+  },
+  {
+   "id": "css-grid/subgrid/repeat-auto-fill-003",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 2.7467
+  },
+  {
+   "id": "css-grid/subgrid/repeat-auto-fill-004",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 4.0542
+  },
+  {
+   "id": "css-grid/subgrid/repeat-auto-fill-005",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 0.0625
+  },
+  {
+   "id": "css-grid/subgrid/repeat-auto-fill-006",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 15.3333
+  },
+  {
+   "id": "css-grid/subgrid/repeat-auto-fill-007",
+   "kind": "reftest",
+   "status": "UNPROVEN",
+   "diff_pct": 0.0,
+   "reason": "still matches under the css-grid-subgrid probe (grid-template-rows: none !important; grid-template-columns: none !important)"
+  },
+  {
+   "id": "css-grid/subgrid/repeat-auto-fill-008",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 12.1535
+  },
+  {
+   "id": "css-grid/subgrid/scrollbar-gutter-001",
+   "kind": "reftest",
+   "status": "UNPROVEN",
+   "diff_pct": 0.0,
+   "reason": "still matches under the css-grid-subgrid probe (grid-template-rows: none !important; grid-template-columns: none !important)"
+  },
+  {
+   "id": "css-grid/subgrid/scrollbar-gutter-002",
+   "kind": "reftest",
+   "status": "UNPROVEN",
+   "diff_pct": 0.0,
+   "reason": "still matches under the css-grid-subgrid probe (grid-template-rows: none !important; grid-template-columns: none !important)"
+  },
+  {
+   "id": "css-grid/subgrid/sibling-nested-subgrids-overflow-hidden-contribution",
+   "kind": "testharness",
+   "status": "PASS",
+   "diff_pct": 0.0,
+   "subtests_passed": 1,
+   "subtests_total": 1,
+   "chrome_subtests_passed": 1,
+   "chrome_subtests_total": 1
+  },
+  {
+   "id": "css-grid/subgrid/sticky-subgrid-item",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 34.4583
+  },
+  {
+   "id": "css-grid/subgrid/subgrid-baseline-001",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 0.9092
+  },
+  {
+   "id": "css-grid/subgrid/subgrid-baseline-002",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 5.4748
+  },
+  {
+   "id": "css-grid/subgrid/subgrid-baseline-003",
+   "kind": "reftest",
+   "status": "UNPROVEN",
+   "diff_pct": 0.0,
+   "reason": "still matches under the css-grid-subgrid probe (grid-template-rows: none !important; grid-template-columns: none !important)"
+  },
+  {
+   "id": "css-grid/subgrid/subgrid-baseline-004",
+   "kind": "reftest",
+   "status": "PASS",
+   "diff_pct": 0.0
+  },
+  {
+   "id": "css-grid/subgrid/subgrid-baseline-005",
+   "kind": "testharness",
+   "status": "FAIL",
+   "diff_pct": 91.6667,
+   "subtests_passed": 1,
+   "subtests_total": 12,
+   "chrome_subtests_passed": 12,
+   "chrome_subtests_total": 12
+  },
+  {
+   "id": "css-grid/subgrid/subgrid-baseline-006",
+   "kind": "testharness",
+   "status": "FAIL",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 12,
+   "chrome_subtests_passed": 12,
+   "chrome_subtests_total": 12
+  },
+  {
+   "id": "css-grid/subgrid/subgrid-baseline-007",
+   "kind": "testharness",
+   "status": "FAIL",
+   "diff_pct": 83.3333,
+   "subtests_passed": 2,
+   "subtests_total": 12,
+   "chrome_subtests_passed": 12,
+   "chrome_subtests_total": 12
+  },
+  {
+   "id": "css-grid/subgrid/subgrid-baseline-008",
+   "kind": "testharness",
+   "status": "FAIL",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 12,
+   "chrome_subtests_passed": 12,
+   "chrome_subtests_total": 12
+  },
+  {
+   "id": "css-grid/subgrid/subgrid-baseline-009",
+   "kind": "testharness",
+   "status": "FAIL",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 12,
+   "chrome_subtests_passed": 12,
+   "chrome_subtests_total": 12
+  },
+  {
+   "id": "css-grid/subgrid/subgrid-baseline-010",
+   "kind": "testharness",
+   "status": "FAIL",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 2,
+   "chrome_subtests_total": 2
+  },
+  {
+   "id": "css-grid/subgrid/subgrid-baseline-011",
+   "kind": "testharness",
+   "status": "FAIL",
+   "diff_pct": 100.0,
+   "subtests_passed": 0,
+   "subtests_total": 2,
+   "chrome_subtests_passed": 2,
+   "chrome_subtests_total": 2
+  },
+  {
+   "id": "css-grid/subgrid/subgrid-button",
+   "kind": "reftest",
+   "status": "UNPROVEN",
+   "diff_pct": 0.0,
+   "reason": "still matches under the css-grid-subgrid probe (grid-template-rows: none !important; grid-template-columns: none !important)"
+  },
+  {
+   "id": "css-grid/subgrid/subgrid-item-block-size-001",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 14.0217
+  },
+  {
+   "id": "css-grid/subgrid/subgrid-scroller-auto-height-padding",
+   "kind": "reftest",
+   "status": "PASS",
+   "diff_pct": 0.0
+  },
+  {
+   "id": "css-grid/subgrid/subgrid-stretch",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 21.5175
+  },
+  {
+   "id": "css-grid/subgrid/writing-directions-001",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 0.5363
+  },
+  {
+   "id": "css-grid/subgrid/writing-directions-002",
+   "kind": "reftest",
+   "status": "UNPROVEN",
+   "diff_pct": 0.0,
+   "reason": "still matches under the css-grid-subgrid probe (grid-template-rows: none !important; grid-template-columns: none !important)"
+  },
+  {
+   "id": "css-grid/subgrid/writing-directions-003",
+   "kind": "reftest",
+   "status": "FAIL",
+   "diff_pct": 0.5219
+  }
+ ]
+}

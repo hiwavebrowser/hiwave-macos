@@ -619,6 +619,20 @@ def stage_anim(ctx) -> bool:
 
 # ------------------------------------------------------------------ WPT Tier-1
 
+def manifest_added_ids(wt, base) -> set:
+    """Ids trench/wpt/MANIFEST.json in the batch tree lists that the base commit's does not (a PR that adds WPT
+    cases). Empty when either side cannot be read, so the case-set check stays strict."""
+    try:
+        head = json.loads((Path(wt) / "trench/wpt/MANIFEST.json").read_text())
+        shown = subprocess.run(["git", "-C", str(wt), "show", f"{base}:trench/wpt/MANIFEST.json"], capture_output=True, text=True)
+        if shown.returncode:
+            return set()
+        before = json.loads(shown.stdout)
+    except (OSError, ValueError):
+        return set()
+    return {e["id"] for e in head["entries"]} - {e["id"] for e in before["entries"]}
+
+
 def stage_wpt(ctx) -> bool:
     tgt = ctx.dir / "wpt-target"
     (tgt / "parity").mkdir(parents=True, exist_ok=True)
@@ -634,9 +648,11 @@ def stage_wpt(ctx) -> bool:
     if rc or not (ctx.dir / "wpt.json").exists():
         ctx.log("RED wpt: runner rc %d" % rc)
         return False
+    added = manifest_added_ids(ctx.wt, ctx.batch.base)
     g = parse.wpt_gate(json.loads((ctx.store.bank(ctx.batch.previous) / "wpt.json").read_text()), json.loads((ctx.dir / "wpt.json").read_text()),
-                       accepted=ctx.batch.accepted_moves)
-    ctx.note("wpt: cases %d; toward %d; away / PASS lost %d; missing %d new %d%s" % (g["cases"], len(g["toward"]), len(g["away"]), len(g["missing"]), len(g["new"]),
+                       accepted=ctx.batch.accepted_moves, manifest_added=added)
+    ctx.note("wpt: cases %d; toward %d; away / PASS lost %d; missing %d new %d%s%s" % (g["cases"], len(g["toward"]), len(g["away"]), len(g["missing"]), len(g["new"]),
+             "; added by the manifest %d" % len(g["added"]) if g["added"] else "",
              "; accepted %d" % len(g["accepted"]) if ctx.batch.accepted_moves else ""))
     return wpt_judge(ctx, g)
 

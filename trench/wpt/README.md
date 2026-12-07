@@ -66,6 +66,33 @@ A run removes its `.__staged` copies when it ends, and any an interrupted run le
 | `scripts/wpt_sync.sh` | Materialises *only* the manifest paths into `third_party/wpt/` (gitignored). The manifest drives the checkout, never the reverse. |
 | `scripts/wpt_tier1.py` | The runner. Aborts if the negative control does not go red. |
 | `last-run.json` | Written by the runner (gitignored): counts, `areas`, per-case rows, `develop_sha`, `oracle`, `unproven_passes`. |
+| `baseline-cq-subgrid.json` | The container-query and subgrid areas at develop 7ceb5c824, per case, with Chrome 148's subtest counts. |
+
+## Testharness pages (container queries, subgrid)
+
+Two areas take their whole WPT folder: `css-container-queries` (`css/css-conditional/container-queries`, row CQ)
+and `css-grid-subgrid` (`css/css-grid/subgrid`, row SUBGRID). Besides their reftests they hold `testharness`
+entries: pages that report through `testharness.js` instead of comparing frames.
+
+- The runner serves the WPT root over http (`/resources/testharness.js` with `scripts/wpt_report.js` appended,
+  as `scripts/wpt_testharness.py` does) and loads each page with `parity-capture --wpt`.
+- A page is PASS when every subtest passes, FAIL when any fails, and ERROR on a harness ERROR, TIMEOUT or CRASH.
+  `diff_pct` is the share of subtests not passing, so the gate reads a move toward or away as for a reftest.
+- Each entry carries `chrome`: Chrome for Testing 148's subtest counts on the same page at the pin
+  (`scripts/wpt_import.py --chrome <jsonl from scripts/wpt_chrome.py>`). The area table prints ours beside
+  Chrome's.
+- The gate's WPT stage treats cases the batch's own manifest adds as added, not as a changed case set
+  (`parse.wpt_gate(..., manifest_added=...)`).
+
+Baseline at develop 7ceb5c824 (debug build of parity-capture; subtests ours / Chrome 148):
+
+| Area | Reftests | Testharness pages | Subtests |
+|---|---|---|---|
+| css-container-queries | 29: 5 PASS, 13 FAIL, 6 UNPROVEN, 5 ERROR | 145: 3 PASS, 14 FAIL, 128 ERROR | 13/1149 vs 1105/1149 |
+| css-grid-subgrid | 68: 6 PASS, 49 FAIL, 10 UNPROVEN, 3 ERROR | 15: 2 PASS, 13 FAIL | 43/208 vs 194/208 |
+
+128 of the container-query ERRORs are one gap: `CSS.supports("container-type:size")` answers false, and the
+pages stop at their precondition (fix/css-supports-container).
 
 ## The honesty note that gates this whole lane
 

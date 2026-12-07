@@ -9,7 +9,13 @@ An area takes the reftests the runner can score, sorted by path, evenly spread
 down to its cap so a selection is not just the 001s. The same tree gives the
 same entries, and the seed (entries with no `area`) is never touched.
 
-    python3 scripts/wpt_import.py <wpt tree>
+    python3 scripts/wpt_import.py <wpt tree> [--chrome <jsonl>]
+
+An area with `harness: True` also takes every testharness page (one that loads
+/resources/testharness.js and is not a reftest), as kind "testharness". With
+--chrome (rows from scripts/wpt_chrome.py on the same tree), each of those
+carries Chrome's subtest counts at the pin as `chrome`; without it, entries
+already in the manifest keep theirs.
 """
 
 import json
@@ -58,6 +64,15 @@ AREAS = {
         "dir": "css/css-text", "row": "C6", "cap": 40,
         "include": r"^(white-space|text-align|text-indent|letter-spacing|word-spacing|text-transform)/",
     },
+    # Pete's ask of 12-06 (CQ-UNITS, SUBGRID): the whole folders, reftests and testharness pages.
+    "css-container-queries": {
+        "dir": "css/css-conditional/container-queries", "row": "CQ", "cap": 1000,
+        "include": r"^[^/]+$", "harness": True,
+    },
+    "css-grid-subgrid": {
+        "dir": "css/css-grid/subgrid", "row": "SUBGRID", "cap": 1000,
+        "include": r"^[^/]+$", "harness": True,
+    },
 }
 
 NOT_A_TEST = re.compile(r"(^|/)(reference|references|support|resources)/|-ref\b|-notref\b|\.tentative\.|\.__")
@@ -95,6 +110,17 @@ def usable_ref(page: Path, root: Path):
     return ref.relative_to(root.resolve()).as_posix()
 
 
+def is_testharness(page: Path) -> bool:
+    """A page that reports through testharness.js and is not a reftest."""
+    src = page.read_text(errors="replace")
+    tags = wpt_tier1.page_tags(src).tags
+    if any(tag == "link" and (wpt_tier1._rel_has(attrs, "match") or wpt_tier1._rel_has(attrs, "mismatch"))
+           for tag, attrs in tags):
+        return False
+    return any(tag == "script" and (attrs.get("src") or "").split("?")[0] == "/resources/testharness.js"
+               for tag, attrs in tags)
+
+
 def spread(items, cap):
     """Up to `cap` items, evenly spaced, the first one always in."""
     if len(items) <= cap:
@@ -112,9 +138,11 @@ def support_of(pages, root: Path):
     return sorted(found - set(pages))
 
 
-def area_entries(root: Path):
+def area_entries(root: Path, chrome=None, known=None):
     root = root.resolve()
     entries = []
+    chrome = chrome or {}
+    known = known or {}
     for name, area in AREAS.items():
         usable = []
         for rel in candidates(root, area):
@@ -133,21 +161,53 @@ def area_entries(root: Path):
                 "area": name,
                 "maps_to": area["row"],
             })
+        if not area.get("harness"):
+            continue
+        pages = [rel for rel in candidates(root, area)
+                 if is_testharness(root / rel) and not wpt_tier1.missing_resources(root / rel, root)]
+        print(f"{name}: {len(pages)} testharness pages")
+        for rel in pages:
+            entry_id = rel.removeprefix("css/").removesuffix(".html")
+            entry = {
+                "id": entry_id,
+                "path": rel,
+                "kind": "testharness",
+                "tier": "2",
+                "area": name,
+                "maps_to": area["row"],
+            }
+            counts = chrome.get(rel) or (known.get(entry_id) or {}).get("chrome")
+            if counts:
+                entry["chrome"] = counts
+            entries.append(entry)
     return entries
+
+
+def chrome_counts(jsonl: Path):
+    """{page: {"passed", "total"}} from wpt_chrome.py rows."""
+    out = {}
+    for line in jsonl.read_text(encoding="utf-8").splitlines():
+        row = json.loads(line)
+        subtests = row.get("subtests") or []
+        out[row["test"]] = {"passed": sum(1 for t in subtests if t.get("status") == "PASS"),
+                            "total": len(subtests), "harness": row.get("status")}
+    return out
 
 
 def main():
     root = Path(sys.argv[1])
+    chrome = chrome_counts(Path(sys.argv[sys.argv.index("--chrome") + 1])) if "--chrome" in sys.argv else {}
     manifest = json.loads(wpt_tier1.MANIFEST_PATH.read_text())
+    known = {e["id"]: e for e in manifest["entries"]}
     seed = [e for e in manifest["entries"] if not e.get("area")]
     seed_ids = {e["id"] for e in seed}
     seen = set()
     added = []
-    for entry in area_entries(root):
+    for entry in area_entries(root, chrome, known):
         if entry["id"] not in seed_ids and entry["id"] not in seen:
             seen.add(entry["id"])
             added.append(entry)
-    pages = [p for e in seed + added for p in (e["path"], e["ref"])]
+    pages = [p for e in seed + added for p in (e["path"], e.get("ref")) if p]
     paths = set(manifest["support_paths"]["paths"]) | set(support_of(pages, root))
     manifest["support_paths"]["paths"] = sorted(paths - set(pages))
     manifest["entries"] = seed + added
