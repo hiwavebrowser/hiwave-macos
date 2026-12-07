@@ -14125,27 +14125,13 @@ impl Engine {
         }
     }
 
-    /// CSS 2.1 §9.2.1.1: an inline whose only in-flow boxes are block-level
-    /// is broken around them. It generates no line box and no strut, and
-    /// its border box is the union of those blocks (a culled inline).
-    /// `<x-el><div style="height:9px"></div></x-el>` is that case: the
-    /// host's computed display stays `inline`, but dropping the host as an
-    /// empty inline also dropped the block, so the host and the block both
-    /// measured 0×0 and whatever followed slid up. Lay the host out as a
-    /// block box — computed `display` is unchanged — so the blocks get a
-    /// block container and the host's border box is their union.
-    ///
-    /// An inline that already has line content or its own box (padding,
-    /// border, background, a width) is left as an inline. Those already
-    /// produce a box; reboxing them would change boxes that match.
-    /// The summary a `<details>` with no `<summary>` child shows (HTML
-    /// §15.3.9): a block list item reading "Details", styled as a child of
-    /// the details. It has no element, so script cannot reach it.
-    fn default_details_summary(details: &ComputedStyle) -> LayoutBox {
-        // `ComputedStyle::inherit_from` takes its non-inherited fields from
-        // `Default` (a zero `width`, not `auto`), so start from the initial
-        // style and copy the inherited ones over it, as text boxes do.
-        let from = ComputedStyle::inherit_from(details);
+    /// The style of a box the engine makes inside `parent` with no element
+    /// of its own: the initial style with the inherited properties copied
+    /// over. `ComputedStyle::inherit_from` takes its non-inherited fields
+    /// from `Default` (a zero `width`, not `auto`), so it starts from the
+    /// initial style instead, as text boxes do.
+    fn anonymous_child_style(parent: &ComputedStyle) -> ComputedStyle {
+        let from = ComputedStyle::inherit_from(parent);
         let mut style = ComputedStyle::new();
         style.color = from.color;
         style.copy_font_size_from(&from);
@@ -14168,6 +14154,133 @@ impl Engine {
         style.visibility = from.visibility;
         style.pointer_events = from.pointer_events;
         style.cursor = from.cursor;
+        style
+    }
+
+    /// BROKEN-IMAGE-ALT-FALLBACK: the box of an `<img>` with no image (it
+    /// names none, or its load failed), as Chrome 148 lays it out by HTML's
+    /// rendering rules for images (§15.4.1). `None`: block-level with no
+    /// `src`, no `alt` and not both sizes, it stays an empty replaced box.
+    ///
+    /// Otherwise it is a NON-replaced box of its own display:
+    /// - no alt text and a size on each axis (CSS or attribute): a box of
+    ///   those sizes, holding the icon in its frame (20 x 20);
+    /// - alt text: a 16 x 16 icon floated left, then the text;
+    /// - no `alt` attribute and a `src`: the 16 x 16 icon;
+    /// - `alt=""`, or no `src` and no `alt`: nothing.
+    ///
+    /// Inline, it is an inline-block, as Chrome's fallback content is (even
+    /// an empty one is an atomic inline on the baseline); unless it is sized,
+    /// its width and height do not apply, as on a non-replaced inline.
+    /// Sized or block-level (a block, an inline-block, a flex or grid item, a
+    /// float, an abspos box) its sizes apply as to any block, with the
+    /// `width`/`height` attributes' ratio as `aspect-ratio: auto w / h`. Its
+    /// min-content contribution is then its width: `max-width: 100%` does
+    /// not compress it as it does a replaced box, which is how a broken
+    /// image in an auto grid column widens the column (shopify's carousel).
+    fn broken_image_box(
+        style: &ComputedStyle,
+        attributes: &rustkit_dom::AttrMap,
+        src: &str,
+        names_nothing: bool,
+        width_attr: Option<f32>,
+        height_attr: Option<f32>,
+    ) -> Option<LayoutBox> {
+        use rustkit_css::{Display, Float, Length};
+        let alt = attributes.get("alt").map(|a| a.as_str());
+        let has_text = alt.is_some_and(|a| !a.is_empty());
+        let inline = style.display == Display::Inline;
+        // A size on each axis, from CSS or from the attribute: an author
+        // `height: auto` does not take the `height` attribute's away here
+        // (Chrome 148: `<img width=600 height=300 style="height:auto">` with
+        // no image is 600 x 300).
+        let both_sizes = (!matches!(style.width, Length::Auto) || width_attr.is_some())
+            && (!matches!(style.height, Length::Auto) || height_attr.is_some());
+        // No alt text and both sizes: a box of those sizes, as the replaced
+        // box it stands in for would be.
+        let sized = !has_text && both_sizes;
+        if !has_text && !sized && names_nothing && alt.is_none() && !inline {
+            return None;
+        }
+        let mut st = style.clone();
+        if inline {
+            if !sized {
+                st.width = Length::Auto;
+                st.height = Length::Auto;
+                st.min_width = Length::Auto;
+                st.min_height = Length::Auto;
+                st.max_width = Length::Auto;
+                st.max_height = Length::Auto;
+                st.size_declared = [false, false];
+            }
+            st.display = Display::InlineBlock;
+        }
+        // A sized box clips its icon, as Chrome's fallback frame does, and so
+        // sits on the baseline by its bottom edge (`<img width=10 height=10>`
+        // with no image is 10 x 10 at y 4 on a 14px baseline).
+        if sized {
+            st.overflow_x = rustkit_css::Overflow::Hidden;
+            st.overflow_y = rustkit_css::Overflow::Hidden;
+        }
+        if (sized || !inline) && st.aspect_ratio.is_none() {
+            if let (Some(w), Some(h)) = (width_attr, height_attr) {
+                if w > 0.0 && h > 0.0 {
+                    st.aspect_ratio = Some(w / h);
+                    st.aspect_ratio_auto = true;
+                }
+            }
+        }
+        let mut b = LayoutBox::new(BoxType::Block, st.clone());
+        // The icon: 16 x 16, floated left of alt text; in a sized box it sits
+        // in a 1px border and 1px padding (20 x 20); with no alt attribute
+        // and a `src` it is the content. It paints the failed URL, as the
+        // replaced box did: the broken image.
+        let icon_side = match (sized, has_text, alt.is_none() && !names_nothing) {
+            (true, _, _) => Some(20.0),
+            (false, true, _) | (false, false, true) => Some(16.0),
+            _ => None,
+        };
+        if let Some(side) = icon_side {
+            let mut icon = Self::anonymous_child_style(&st);
+            icon.display = Display::Block;
+            icon.width = Length::Px(side);
+            icon.height = Length::Px(side);
+            if has_text {
+                icon.float = Float::Left;
+            }
+            let icon_type = match names_nothing {
+                true => BoxType::Block,
+                false => BoxType::Image { url: src.to_string(), natural_width: side, natural_height: side },
+            };
+            let mut icon_box = LayoutBox::new(icon_type, icon);
+            let positioning = Self::positioning_of(&icon_box.style);
+            Self::apply_positioning(&mut icon_box, positioning);
+            b.children.push(icon_box);
+        }
+        if let Some(text) = alt.filter(|a| !a.is_empty()) {
+            b.children.push(LayoutBox::new(BoxType::Text(text.to_string()), Self::anonymous_child_style(&st)));
+        }
+        Some(b)
+    }
+
+    /// CSS 2.1 §9.2.1.1: an inline whose only in-flow boxes are block-level
+    /// is broken around them. It generates no line box and no strut, and
+    /// its border box is the union of those blocks (a culled inline).
+    /// `<x-el><div style="height:9px"></div></x-el>` is that case: the
+    /// host's computed display stays `inline`, but dropping the host as an
+    /// empty inline also dropped the block, so the host and the block both
+    /// measured 0×0 and whatever followed slid up. Lay the host out as a
+    /// block box — computed `display` is unchanged — so the blocks get a
+    /// block container and the host's border box is their union.
+    ///
+    /// An inline that already has line content or its own box (padding,
+    /// border, background, a width) is left as an inline. Those already
+    /// produce a box; reboxing them would change boxes that match.
+    /// The summary a `<details>` with no `<summary>` child shows (HTML
+    /// §15.3.9): a block list item reading "Details", styled as a child of
+    /// the details. It has no element, so script cannot reach it.
+    fn default_details_summary(details: &ComputedStyle) -> LayoutBox {
+        let mut style = Self::anonymous_child_style(details);
         style.display = rustkit_css::Display::Block;
         style.display_modifier = rustkit_css::DisplayModifier::ListItem;
         let mut summary = LayoutBox::new(BoxType::Block, style.clone());
@@ -15984,9 +16097,46 @@ impl layout_ctx::LayoutCtx {
             }
             Some((memo.tree.take()?, std::mem::take(&mut memo.tree_images)))
         })?;
+        // BROKEN-IMAGE-ALT-FALLBACK: an `<img>` whose image has failed since
+        // is no longer a replaced box (it lays out its alt text), which a
+        // size refresh cannot give it: build again.
+        if self.tree_shows_failed_image(&tree, &images) {
+            info!("Tree reuse refused: an image in it has failed");
+            return None;
+        }
         let boxes = self.refresh_image_sizes(&mut tree, &images);
         info!(boxes, images = images.len(), "Tree reuse");
         Some(tree)
+    }
+
+    /// Whether an `<img>` element's box in `tree` (one with recorded size
+    /// hints, `images`) paints, or waits for, an image whose load has
+    /// failed. A broken image's icon is no element's box.
+    fn tree_shows_failed_image(&self, tree: &LayoutBox, images: &HashMap<usize, (Option<f32>, Option<f32>)>) -> bool {
+        self.with_building_lay(|lay| {
+            let failed = lay.failed_images.borrow();
+            if failed.urls.is_empty() {
+                return false;
+            }
+            let shown = lay.shown_images.borrow();
+            fn walk(
+                b: &LayoutBox,
+                failed: &std::collections::HashSet<String>,
+                shown: &HashMap<usize, layout_ctx::ImgSource>,
+                images: &HashMap<usize, (Option<f32>, Option<f32>)>,
+            ) -> bool {
+                let element = b.identity.as_ref().is_some_and(|i| images.contains_key(&i.element_id));
+                if let (BoxType::Image { url, .. }, true) = (&b.box_type, element) {
+                    let wanted = b.node_id.and_then(|n| shown.get(&n)).map(|e| e.wanted.as_str());
+                    if failed.contains(url) || wanted.is_some_and(|w| failed.contains(w)) {
+                        return true;
+                    }
+                }
+                b.children.iter().any(|c| walk(c, failed, shown, images))
+            }
+            walk(tree, &failed.urls, &shown, images)
+        })
+        .unwrap_or(false)
     }
 }
 
@@ -16618,6 +16768,10 @@ impl layout_ctx::LayoutCtx {
                     let pick = Engine::pick_image_source(node, attributes, &env);
                     let density = pick.as_ref().map_or(1.0, |p| p.density);
                     let src = pick.map(|p| p.url).unwrap_or_default();
+                    // No `src` (nor a `srcset` candidate), or an empty one:
+                    // the element names no image, so it is broken from the
+                    // start. Read before resolving: "" resolves to the page.
+                    let names_nothing = src.trim().is_empty();
 
                     // Parse explicit dimensions from attributes
                     let explicit_width: Option<f32> =
@@ -16660,8 +16814,36 @@ impl layout_ctx::LayoutCtx {
                     let (src, density) = self
                         .with_building_lay(|lay| self.img_src_to_paint(lay, node.id.raw(), &src, density))
                         .unwrap_or((src, density));
-                    let (natural_width, natural_height) =
-                        self.img_natural_size(&src, explicit_width, explicit_height, density);
+                    // BROKEN-IMAGE-ALT-FALLBACK: an image that names nothing
+                    // or whose load has settled as failed is not a replaced
+                    // box unless it has no alt text and both sizes.
+                    let broken = names_nothing
+                        || self
+                            .with_building_lay(|lay| lay.failed_images.borrow().urls.contains(&src))
+                            .unwrap_or(false);
+                    if broken {
+                        if let Some(mut b) =
+                            Engine::broken_image_box(&style, attributes, &src, names_nothing, explicit_width, explicit_height)
+                        {
+                            let positioning = Engine::positioning_of(&b.style);
+                            Engine::apply_positioning(&mut b, positioning);
+                            Engine::attach_identity(&mut b, selector_path, attributes, &tag_lower, element_ids);
+                            b.node_id = Some(node.id.raw());
+                            return b;
+                        }
+                    }
+                    // No image and no alt: nothing to show, a 0 x 0 replaced
+                    // box at the sizes it is given (Chrome 148: `<img>` is
+                    // 0 x 0, `<img width=200 height=100>` 200 x 100). Keyed
+                    // with no ratio so an axis left `auto` is 0, not 300.
+                    let shows_nothing = broken && names_nothing && !attributes.contains_key("alt");
+                    let (src, (natural_width, natural_height)) = match shows_nothing {
+                        true => (format!("{}img:{}", rustkit_layout::NO_RATIO_KEY_PREFIX, node.id.raw()), (0.0, 0.0)),
+                        false => {
+                            let size = self.img_natural_size(&src, explicit_width, explicit_height, density);
+                            (src, size)
+                        }
+                    };
 
                     let mut b = LayoutBox::new(
                         BoxType::Image {
@@ -16696,7 +16878,11 @@ impl layout_ctx::LayoutCtx {
                         &tag_lower,
                         element_ids,
                     );
-                    note_snapshot_image(&b, explicit_width, explicit_height);
+                    // Its size comes from no image, so a reused tree has
+                    // nothing to resolve again.
+                    if !shows_nothing {
+                        note_snapshot_image(&b, explicit_width, explicit_height);
+                    }
                     // A click on the image targets the image.
                     b.node_id = Some(node.id.raw());
                     return b;
@@ -24740,7 +24926,8 @@ impl Engine {
     }
 
     /// The last part: keep what a fetch brought. Returns how many images
-    /// the pass loaded.
+    /// the pass loaded, and how many failed that an `<img>` in the document
+    /// shows: both change the layout.
     fn keep_fetched_images(&mut self, id: EngineViewId, fetched: FetchedImages) -> usize {
         if fetched.loaded + fetched.offscreen > 0 || !fetched.svgs.is_empty() {
             // Their elements hear `load` (E54).
@@ -24765,14 +24952,28 @@ impl Engine {
                 loaded.due = true;
             }
         }
+        // BROKEN-IMAGE-ALT-FALLBACK: a failed image an `<img>` in the
+        // document asks for changes its box (a broken image is laid out by
+        // its alt text, not as a replaced box), so it counts as an arrival
+        // that lays the page out again. A failed background does not.
+        let mut failed_shown = 0;
         if !fetched.failed.is_empty() {
             if let Some(view) = self.views.get(&id) {
+                if let Some(document) = view.document.as_ref() {
+                    let env = image_env_of(&self.config, self.view_viewport(id));
+                    let wanted: std::collections::HashSet<String> =
+                        Self::img_elements(document.as_ref(), view.url.as_ref(), &env)
+                            .into_iter()
+                            .map(|(_, _, url)| url.to_string())
+                            .collect();
+                    failed_shown = fetched.failed.iter().filter(|url| wanted.contains(*url)).count();
+                }
                 let mut failed = view.lay.failed_images.borrow_mut();
                 failed.urls.extend(fetched.failed);
                 failed.due = true;
             }
         }
-        fetched.loaded
+        fetched.loaded + failed_shown
     }
 
     /// The `<img>` elements script gave a `src` outside the document

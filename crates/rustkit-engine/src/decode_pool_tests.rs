@@ -105,10 +105,13 @@ fn a_raster_image_that_fails_to_decode_is_left_out_as_before() {
         .expect("a bad image does not fail the load");
     assert!(!engine.is_image_cached(&Url::parse(&format!("{base}/bad.png")).unwrap()));
     assert_eq!(engine.image_manager().decode_stats().pooled, 1);
+    // BROKEN-IMAGE-ALT-FALLBACK: the failure itself is a reason to lay out
+    // again, once: a broken image is laid out as its fallback, not as the
+    // replaced box it was while it loaded.
     assert_eq!(
         image_relayouts(&engine, view),
-        0,
-        "nothing arrived, nothing to lay out"
+        1,
+        "a failed image lays the page out once, as its broken-image box"
     );
 }
 
