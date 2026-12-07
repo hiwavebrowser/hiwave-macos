@@ -5465,6 +5465,40 @@ pub fn parse_container(value: &str) -> Option<(Vec<String>, ContainerType)> {
     Some((parse_container_name(name)?, kind))
 }
 
+impl ContainerType {
+    /// The keyword, as CSS spells it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ContainerType::Normal => "normal",
+            ContainerType::InlineSize => "inline-size",
+            ContainerType::Size => "size",
+        }
+    }
+}
+
+/// A `container`, `container-type` or `container-name` declaration's value as an element's
+/// `style` keeps it (CQ-PROPS-CSSOM): the canonical spelling Chrome reads back, or `None`
+/// when the value is invalid and the declaration is not kept. `FOO/size` is `FOO / size`,
+/// `foo / normal` is `foo`, `none / normal` is `none`, `SIZE` is `size`; a CSS-wide keyword
+/// stays. Any other property: `None`.
+pub fn container_declaration_text(property: &str, value: &str) -> Option<String> {
+    let v = value.trim();
+    let wide = v.to_ascii_lowercase();
+    if matches!(wide.as_str(), "initial" | "inherit" | "unset" | "revert" | "revert-layer") {
+        return Some(wide);
+    }
+    let names = |n: Vec<String>| if n.is_empty() { "none".to_string() } else { n.join(" ") };
+    match property {
+        "container-type" => parse_container_type(v).map(|t| t.as_str().to_string()),
+        "container-name" => parse_container_name(v).map(names),
+        "container" => parse_container(v).map(|(n, t)| match t {
+            ContainerType::Normal => names(n),
+            t => format!("{} / {}", names(n), t.as_str()),
+        }),
+        _ => None,
+    }
+}
+
 /// `-webkit-line-clamp: none | <integer [1,∞]>`. `Some(None)` is `none`;
 /// `None` is an invalid value (the declaration is dropped).
 pub fn parse_webkit_line_clamp(value: &str) -> Option<Option<u32>> {

@@ -5918,6 +5918,9 @@ const WRAPPERS_JS: &str = r#"
                     }
                 }
                 if (!v) continue;
+                // A CSS-wide keyword is never a computed value: the engine's row (or the
+                // initial value) answers (`container: initial` reads `none`, CQ-PROPS-CSSOM).
+                if (/^(initial|inherit|unset|revert|revert-layer)$/i.test(v)) continue;
                 // An animated property (Web Animations' layer, a CSS
                 // animation or transition) reads the engine's row: the
                 // animation is above the inline text in the cascade.
@@ -6062,7 +6065,19 @@ const WRAPPERS_JS: &str = r#"
                 var n = p.indexOf('--') === 0 ? p : kebab(p).replace(/^webkit-/, '-webkit-');
                 return p === 'cssFloat' ? (mapOf('style')['float'] || '') : read(n);
             },
-            set: function (t, p) { if (typeof p === 'string' && !(p in t)) ro(); return false; }
+            set: function (t, p) { if (typeof p === 'string' && !(p in t)) ro(); return false; },
+            // `'containerType' in getComputedStyle(el)`: a property the engine knows is there, by
+            // its CSS name or its camel-cased one, as in Chrome (CQ-PROPS-CSSOM; WPT's
+            // test_computed_value asks it first).
+            has: function (t, p) {
+                if (typeof p !== 'string' || p in t) return Reflect.has(t, p);
+                if (/^(0|[1-9][0-9]*)$/.test(p)) return +p < names().length;
+                if (p === 'cssFloat') return true;
+                var n = /[A-Z]/.test(p) ? kebab(p).replace(/^webkit-/, '-webkit-') : p;
+                if (n.indexOf('--') === 0 || /[A-Z]/.test(n)) return false;
+                if (hasOwn(COMPUTED_INITIAL, n) || hasOwn(COMPUTED_SHORTHANDS, n) || hasOwn(WEBKIT_ALIASES, n)) return true;
+                return !!(g.CSS && typeof g.CSS.supports === 'function' && g.CSS.supports(n, 'initial'));
+            }
         });
     }
     g.getComputedStyle = function getComputedStyle(el, pseudo) {

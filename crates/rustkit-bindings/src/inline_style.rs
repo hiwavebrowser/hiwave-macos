@@ -183,6 +183,17 @@ pub(crate) const MAX_DECLARATIONS: usize = 100_000;
 /// `parseDecls`: the declarations of a style attribute's text, the last of each name kept (moved to the
 /// end, as the JS filter-and-push does), with any declaration whose value holds a bad url left out.
 /// Linear in the text: each name's last position is looked up, not searched for (#1264 R1).
+/// A value as the style object keeps it: the container properties are checked and spelled as Chrome
+/// reads them back (`None`: invalid, the declaration is not kept); every other value is kept as text.
+fn kept_value<'a>(name: &str, value: &'a str) -> Option<std::borrow::Cow<'a, str>> {
+    match name {
+        "container" | "container-type" | "container-name" => {
+            rustkit_css::container_declaration_text(name, value).map(std::borrow::Cow::Owned)
+        }
+        _ => Some(std::borrow::Cow::Borrowed(value)),
+    }
+}
+
 pub(crate) fn parse_decls(text: &str) -> Vec<Decl> {
     let mut all: Vec<Decl> = Vec::new();
     for piece in split_decls(text).into_iter().take(MAX_DECLARATIONS) {
@@ -205,6 +216,12 @@ pub(crate) fn parse_decls(text: &str) -> Vec<Decl> {
         if name.is_empty() || value.is_empty() || has_bad_url(&value) {
             continue;
         }
+        let respelled = match kept_value(&name, &value) {
+            None => continue,
+            Some(std::borrow::Cow::Owned(v)) => Some(v),
+            Some(std::borrow::Cow::Borrowed(_)) => None,
+        };
+        let value = respelled.unwrap_or(value);
         all.push(Decl { name, value, important });
     }
     // Where each name is last: the declarations kept, in the order of their last occurrence.
@@ -305,6 +322,8 @@ pub(crate) fn set_property(decls: &[Decl], name: &str, value: &str, priority: &s
     if has_bad_url(value) {
         return None;
     }
+    let kept = kept_value(&name, value)?;
+    let value: &str = &kept;
     let important = priority.to_lowercase() == "important";
     if decls.iter().any(|d| d.name == name && d.value == value && d.important == important) {
         return None;

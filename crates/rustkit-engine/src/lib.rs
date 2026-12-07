@@ -20023,6 +20023,12 @@ impl Engine {
         match property {
             "color" => style.color = parent.color,
             "opacity" => style.opacity = parent.opacity,
+            "container-type" => style.container_type = parent.container_type,
+            "container-name" => style.container_name = parent.container_name.clone(),
+            "container" => {
+                style.container_type = parent.container_type;
+                style.container_name = parent.container_name.clone();
+            }
             "font-family" => style.font_family = parent.font_family.clone(),
             "font-size" => {
                 style.copy_font_size_from(parent);
@@ -20265,6 +20271,14 @@ impl layout_ctx::LayoutCtx {
             "revert" | "revert-layer" => {
                 if let Some((sides, parts)) = border_property_parts(property) {
                     revert_border(style, sides, parts, value == "revert-layer");
+                    return;
+                }
+                // The container properties have no UA value: `revert` is their initial
+                // value, and `revert-layer` keeps what the cascade had (CQ-PROPS-CSSOM).
+                if matches!(property, "container" | "container-type" | "container-name") {
+                    if value == "revert" {
+                        self.apply_initial_value(style, property);
+                    }
                     return;
                 }
             }
@@ -21878,6 +21892,12 @@ impl layout_ctx::LayoutCtx {
     fn apply_initial_value(&self, style: &mut ComputedStyle, property: &str) {
         match property {
             "color" => style.color = rustkit_css::Color::BLACK,
+            "container-type" => style.container_type = rustkit_css::ContainerType::Normal,
+            "container-name" => style.container_name.clear(),
+            "container" => {
+                style.container_type = rustkit_css::ContainerType::Normal;
+                style.container_name.clear();
+            }
             "background-color" => style.background_color = rustkit_css::Color::TRANSPARENT,
             "transform" => style.transform = rustkit_css::TransformList::none(),
             // `initial` / `unset`: no shadow (an earlier declaration's list
