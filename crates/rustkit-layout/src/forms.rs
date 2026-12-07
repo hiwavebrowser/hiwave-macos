@@ -137,30 +137,88 @@ pub fn calculate_selection_rects(
     line_height: f32,
     measure: &dyn Fn(&str) -> f32,
 ) -> Vec<Rect> {
-    let total = text.chars().count();
+    let chars: Vec<char> = text.chars().collect();
+    let width = |a: usize, b: usize| measure(&chars[a..b].iter().collect::<String>());
+    selection_rects_by(&chars, start, end, origin_x, top, line_height, &width)
+}
+
+/// The character boundary of `text` nearest to `dx` px from where line
+/// `line` (lines split at `\n`) starts, with `advances` the advance each
+/// character of `text` is drawn at: a click or drag point mapped to a caret
+/// index (CARET-ONE-RUN: the advances the control is painted with, so the
+/// caret lands between the glyphs under the pointer). A point past the end
+/// of the line is its end.
+pub fn char_index_at(text: &str, advances: &[f32], line: usize, dx: f32) -> usize {
+    let chars: Vec<char> = text.chars().collect();
+    let mut start = 0usize;
+    for (index, piece) in chars.split(|&c| c == '\n').enumerate() {
+        if index == line {
+            let mut left = 0.0;
+            for i in start..start + piece.len() {
+                let advance = advances.get(i).copied().unwrap_or(0.0);
+                if dx < left + advance / 2.0 {
+                    return i;
+                }
+                left += advance;
+            }
+            return start + piece.len();
+        }
+        start += piece.len() + 1;
+    }
+    chars.len()
+}
+
+/// `calculate_selection_rects` over the advance each character of `text`
+/// was painted at (CARET-ONE-RUN: a text control's selection is placed on
+/// the advances its value is drawn with, so the highlight ends where the
+/// glyphs do). A missing advance counts as zero.
+pub fn selection_rects_from_advances(
+    text: &str,
+    start: usize,
+    end: usize,
+    origin_x: f32,
+    top: f32,
+    line_height: f32,
+    advances: &[f32],
+) -> Vec<Rect> {
+    let chars: Vec<char> = text.chars().collect();
+    let width = |a: usize, b: usize| advances.iter().take(b).skip(a).sum::<f32>();
+    selection_rects_by(&chars, start, end, origin_x, top, line_height, &width)
+}
+
+/// The selection rects of characters `[start, end)`, one per line, with
+/// `width(a, b)` the width of characters `[a, b)` of one line.
+fn selection_rects_by(
+    chars: &[char],
+    start: usize,
+    end: usize,
+    origin_x: f32,
+    top: f32,
+    line_height: f32,
+    width: &dyn Fn(usize, usize) -> f32,
+) -> Vec<Rect> {
+    let total = chars.len();
     let (start, end) = (start.min(total), end.min(total));
     if start >= end {
         return Vec::new();
     }
     let mut rects = Vec::new();
     let mut line_start = 0usize;
-    for (index, line) in text.split('\n').enumerate() {
-        let len = line.chars().count();
+    for (index, line) in chars.split(|&c| c == '\n').enumerate() {
+        let len = line.len();
         let line_end = line_start + len;
         // The selection covers part of this line, or runs through its
         // newline (an empty line inside a selection still shows a sliver).
         if start <= line_end && end > line_start {
             let from = start.saturating_sub(line_start).min(len);
             let to = end.saturating_sub(line_start).min(len);
-            let before: String = line.chars().take(from).collect();
-            let picked: String = line.chars().skip(from).take(to - from).collect();
-            let x = origin_x + measure(&before);
-            let mut width = measure(&picked);
-            if end > line_end && width == 0.0 {
-                width = (line_height / 4.0).max(1.0);
+            let x = origin_x + width(line_start, line_start + from);
+            let mut w = width(line_start + from, line_start + to);
+            if end > line_end && w == 0.0 {
+                w = (line_height / 4.0).max(1.0);
             }
-            if width > 0.0 {
-                rects.push(Rect::new(x, top + index as f32 * line_height, width, line_height));
+            if w > 0.0 {
+                rects.push(Rect::new(x, top + index as f32 * line_height, w, line_height));
             }
         }
         line_start = line_end + 1;

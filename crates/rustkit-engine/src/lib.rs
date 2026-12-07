@@ -9409,6 +9409,15 @@ impl layout_ctx::LayoutCtx {
     ///
     /// Layout reads through this so an edited field renders its typed text
     /// while the DOM attribute stays untouched.
+    /// The caret of a control's live edit state as the painter takes it: a
+    /// CHARACTER index into the value, as `edit_selection` gives the
+    /// selection (the edit state counts UTF-8 bytes; after `é` the painter
+    /// put the caret a character too far right). CARET-ONE-RUN.
+    fn edit_caret(&self, node_raw: usize) -> Option<usize> {
+        self.edit_value(node_raw)
+            .map(|(value, caret)| selection::char_of_byte(&value, caret))
+    }
+
     pub fn edit_value(&self, node_raw: usize) -> Option<(String, usize)> {
         // Resolves against the view currently being laid out; outside a
         // build there is no unambiguous answer, so it declines rather than
@@ -16972,7 +16981,7 @@ impl layout_ctx::LayoutCtx {
                     );
                     b.node_id = Some(node.id.raw());
                     if self.building_focus() == Some(node.id) {
-                        b.focused_caret = self.edit_value(node.id.raw()).map(|(_, c)| c);
+                        b.focused_caret = self.edit_caret(node.id.raw());
                         b.focused_selection = self.edit_selection(node.id.raw());
                     }
                     return b;
@@ -17079,7 +17088,7 @@ impl layout_ctx::LayoutCtx {
                     );
                     b.node_id = Some(node.id.raw());
                     if self.building_focus() == Some(node.id) {
-                        b.focused_caret = self.edit_value(node.id.raw()).map(|(_, c)| c);
+                        b.focused_caret = self.edit_caret(node.id.raw());
                         b.focused_selection = self.edit_selection(node.id.raw());
                     }
                     return b;
@@ -17149,7 +17158,7 @@ impl layout_ctx::LayoutCtx {
                     );
                     b.node_id = Some(node.id.raw());
                     if self.building_focus() == Some(node.id) {
-                        b.focused_caret = self.edit_value(node.id.raw()).map(|(_, c)| c);
+                        b.focused_caret = self.edit_caret(node.id.raw());
                         b.focused_selection = self.edit_selection(node.id.raw());
                     }
                     return b;
@@ -17225,7 +17234,7 @@ impl layout_ctx::LayoutCtx {
                 // focused text control, so the painter can draw the caret and
                 // focus ring without reaching back into engine state.
                 if self.building_focus() == Some(node.id) {
-                    layout_box.focused_caret = self.edit_value(node.id.raw()).map(|(_, c)| c);
+                    layout_box.focused_caret = self.edit_caret(node.id.raw());
                     layout_box.focused_selection = self.edit_selection(node.id.raw());
                 }
 
