@@ -457,7 +457,7 @@ fn a_sheet_only_a_full_restyle_covers_stays_full() {
     for css in [
         "*{margin:0}",
         ":root{--c:red}",
-        ".a:is(.b,.c){color:red}",
+        ":is(.b,.c){color:red}",
         "@font-face{font-family:x;src:url(x.woff)}",
         "@keyframes k{from{opacity:0}to{opacity:1}}",
         "@layer base{.item{color:red}}",

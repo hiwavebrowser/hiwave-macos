@@ -575,6 +575,9 @@ impl DirtySet {
         let Some(index) = index else {
             return Self::full("no_index");
         };
+        if let Some(set) = Self::sheet_swap(log, document) {
+            return set;
+        }
         let mut set = DirtySet::default();
         let mut siblings_done = HashSet::new();
         for record in &log.records {
@@ -646,6 +649,58 @@ impl DirtySet {
             set.nodes.clear();
         }
         set
+    }
+
+    /// SHEET-SWAP-FULL: a flush whose every write adds or removes a `<style>` restyles the elements the
+    /// sheet's rules can match: the subject compound of each selector (tag, classes, id and attributes),
+    /// as a class write on such an element would. `None` for anything else: a text edit (the old rules are
+    /// not known), a `<link>`, a sheet the index cannot read (a subject that names nothing, an at-rule
+    /// other than `@media`, `@container` and `@supports`, cascade layers, keyframes), or any other write in
+    /// the flush (the rule index was built without this sheet's selectors).
+    fn sheet_swap(log: &MutationLog, document: &Document) -> Option<DirtySet> {
+        if document.has_shadow_roots() {
+            return None;
+        }
+        // The `<style>` elements put under (or taken out of) a parent, and the writes to their own children
+        // (a script sets the text of the sheet it is about to attach).
+        let (mut styles, mut own) = (Vec::new(), HashSet::new());
+        for record in &log.records {
+            if !matches!(record.kind, MutationKind::ChildList) {
+                return None;
+            }
+            let parent = document.get_node(NodeId::new(record.node))?;
+            if is_sheet_owner(&parent) {
+                own.insert(parent.id.raw());
+                continue;
+            }
+            if !is_connected(document, &parent) {
+                continue;
+            }
+            let child = document.get_node(NodeId::new(record.child?))?;
+            if !child.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("style")) {
+                return None;
+            }
+            styles.push(child);
+        }
+        // A write to the children of a `<style>` that was not itself added or removed here is a text edit.
+        if own.iter().any(|id| !styles.iter().any(|s| s.id.raw() == *id)) {
+            return None;
+        }
+        if styles.is_empty() {
+            return None;
+        }
+        let (mut subjects, mut custom) = (Vec::new(), false);
+        for style in &styles {
+            custom |= sheet_subjects(&style.text_content(), &mut subjects)?;
+        }
+        let bits = if custom { STYLE | SUBTREE_STYLE } else { STYLE };
+        let mut set = DirtySet::default();
+        document.traverse(|node| {
+            if node.is_element() && subjects.iter().any(|s| s.matches(node)) {
+                set.mark(node, bits);
+            }
+        });
+        Some(set)
     }
 
     fn attribute(&mut self, index: &InvalidationIndex, node: &Rc<Node>, name: &str, old: Option<&str>) {
@@ -740,6 +795,40 @@ impl DirtySet {
         }
         self.apply_empty(index, parent);
     }
+}
+
+/// The subject compounds of `text`'s rules, filed in `subjects`; whether a rule sets a custom property (its
+/// descendants may read it). `None` for a sheet only a full restyle covers (see [`DirtySet::sheet_swap`]).
+fn sheet_subjects(text: &str, subjects: &mut Vec<Carrier>) -> Option<bool> {
+    let read_at_rules = ["media", "container", "supports", "charset"];
+    for (at, _) in text.match_indices('@') {
+        let name: String = text[at + 1..].chars().take_while(|c| c.is_ascii_alphabetic() || *c == '-').collect();
+        if !read_at_rules.contains(&name.to_ascii_lowercase().as_str()) {
+            return None;
+        }
+    }
+    let sheet = rustkit_css::Stylesheet::parse(text).ok()?;
+    if !sheet.keyframes.is_empty() || !sheet.layer_statements.is_empty() {
+        return None;
+    }
+    let mut custom = false;
+    for rule in &sheet.rules {
+        if rule.layer.is_some() {
+            return None;
+        }
+        custom |= rule.declarations.iter().any(|d| d.property.starts_with("--"));
+        for member in SelectorMatcher::split_top_level_commas(&rule.selector) {
+            let member = member.trim();
+            let tokens = SelectorMatcher.tokenize_selector(member);
+            let subject = tokens.last().filter(|(_, combinator)| combinator.is_empty())?;
+            let plain = plain_compound(&subject.0);
+            if plain.is_empty() || plain == "*" || member.contains('&') {
+                return None;
+            }
+            push_carrier(subjects, &subject.0);
+        }
+    }
+    Some(custom)
 }
 
 /// A `<style>` or `<link>`: a write to it changes the sheets themselves.
