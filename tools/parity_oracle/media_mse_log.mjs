@@ -1,0 +1,406 @@
+// MEDIA-AVF Milestone 2 (docs/design/MEDIA_AVF.md §4, pins §5.2): MediaSource and
+// SourceBuffer in the pinned Chrome, on the fragmented-MP4 fixtures of
+// tools/media_fixtures/make_mse_fixtures.swift (fixtures/media/mse/: av = 64x48 H.264 +
+// AAC muxed, v64 / v128 = video only at two sizes, a = audio only; init.mp4 then 1 s
+// segments seg1.m4s ..).
+//
+// Each case runs on a fresh page and records, in one ordered log, every event of the
+// MediaSource (`ms:`), its SourceBuffers (`sb0:`, `sb1:`), its SourceBufferLists
+// (`list:`) and the <video> (`v:`), each with the state at the event; and the values
+// the case reads after each step (`buffered`, durations, readyStates, sizes,
+// exceptions). Runs of `v:timeupdate` collapse into one `v:timeupdate+`.
+//
+// M-type also records navigator.mediaCapabilities.decodingInfo for the MSE and file
+// types YouTube asks about.
+//
+// Writes docs/diagnostics/2026-12-07/media_mse_cft148.json.
+//   PARITY_CHROME_PATH=<pinned Chrome for Testing> node tools/parity_oracle/media_mse_log.mjs
+import { chromium } from 'playwright';
+import { readFileSync, writeFileSync, mkdirSync, readdirSync } from 'fs';
+import { dirname, join } from 'path';
+import { fileURLToPath } from 'url';
+import { getDeterministicLaunchOptions, getPinnedExecutablePath } from './deterministic.mjs';
+
+const PIN = '148.0.7778.216';
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
+const RECEIPT = join(ROOT, 'docs/diagnostics/2026-12-07/media_mse_cft148.json');
+const FIXTURES = join(ROOT, 'fixtures/media/mse');
+const FILES = {};
+for (const dir of readdirSync(FIXTURES)) {
+  for (const f of readdirSync(join(FIXTURES, dir))) FILES[`/${dir}/${f}`] = readFileSync(join(FIXTURES, dir, f));
+}
+
+const browser = await chromium.launch({
+  ...getDeterministicLaunchOptions(),
+  headless: true,
+  executablePath: getPinnedExecutablePath({ required: true }),
+});
+if (browser.version() !== PIN) throw new Error(`expected ${PIN}, got ${browser.version()}`);
+
+async function servedPage() {
+  const page = await browser.newPage({ viewport: { width: 200, height: 200 } });
+  await page.route('http://media.test/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' });
+    const body = FILES[path];
+    if (!body) return route.fulfill({ status: 404, body: '' });
+    return route.fulfill({ contentType: 'application/octet-stream', body });
+  });
+  await page.goto('http://media.test/');
+  await page.evaluate(() => {
+    const MS_EVENTS = ['sourceopen', 'sourceended', 'sourceclose'];
+    const SB_EVENTS = ['updatestart', 'update', 'updateend', 'error', 'abort'];
+    const V_EVENTS = ['loadstart', 'progress', 'suspend', 'abort', 'error', 'emptied', 'stalled',
+      'loadedmetadata', 'loadeddata', 'canplay', 'canplaythrough', 'playing', 'waiting',
+      'seeking', 'seeked', 'ended', 'durationchange', 'timeupdate', 'play', 'pause', 'resize'];
+    window.ranges = (r) => { const out = []; for (let i = 0; i < r.length; i++) out.push([+r.start(i).toFixed(4), +r.end(i).toFixed(4)]); return out; };
+    window.dur = (d) => (Number.isFinite(d) ? +d.toFixed(4) : String(d));
+    window.Rig = class {
+      constructor() {
+        this.log = [];
+        this.v = document.createElement('video');
+        this.v.muted = true;
+        this.ms = new MediaSource();
+        this.sbs = [];
+        for (const e of MS_EVENTS) this.ms.addEventListener(e, () => this.push(`ms:${e}:${this.ms.readyState}:d${dur(this.ms.duration)}`));
+        for (const e of ['addsourcebuffer', 'removesourcebuffer']) this.ms.sourceBuffers.addEventListener(e, () => this.push(`list:${e}:${this.ms.sourceBuffers.length}`));
+        for (const e of V_EVENTS) {
+          this.v.addEventListener(e, () => {
+            const v = this.v;
+            const s = `v:${e}:rs${v.readyState}:ns${v.networkState}:p${+v.paused}:s${+v.seeking}:e${+v.ended}`;
+            const last = this.log[this.log.length - 1];
+            if (e === 'timeupdate' && last && last.startsWith('v:timeupdate')) this.log[this.log.length - 1] = 'v:timeupdate+' + s.slice('v:timeupdate'.length);
+            else this.push(s);
+          });
+        }
+      }
+      push(s) { this.log.push(s); }
+      mark(m) { this.log.push('<' + m + '>'); }
+      async open() {
+        this.url = URL.createObjectURL(this.ms);
+        this.mark('src=objectURL');
+        this.v.src = this.url;
+        document.body.appendChild(this.v);
+        await new Promise((r) => this.ms.addEventListener('sourceopen', r, { once: true }));
+      }
+      add(type) {
+        const sb = this.ms.addSourceBuffer(type);
+        const i = this.sbs.length;
+        this.sbs.push(sb);
+        for (const e of SB_EVENTS) sb.addEventListener(e, () => this.push(`sb${i}:${e}:u${+sb.updating}:${JSON.stringify(ranges(sb.buffered))}`));
+        return sb;
+      }
+      async bytes(path) { return new Uint8Array(await (await fetch(path)).arrayBuffer()); }
+      async append(i, path, label) {
+        const data = typeof path === 'string' ? await this.bytes(path) : path;
+        const sb = this.sbs[i];
+        this.mark(`sb${i}.append ${label || path}`);
+        sb.appendBuffer(data);
+        this.push(`sync:updating=${+sb.updating}`);
+        await new Promise((r) => sb.addEventListener('updateend', r, { once: true }));
+        return this.state();
+      }
+      state() {
+        return {
+          sb: this.sbs.map((sb) => ranges(sb.buffered)),
+          v: ranges(this.v.buffered),
+          ms_duration: dur(this.ms.duration),
+          v_duration: dur(this.v.duration),
+          rs: this.v.readyState,
+          w: this.v.videoWidth,
+          h: this.v.videoHeight,
+          ms_state: this.ms.readyState,
+        };
+      }
+      until(type, ms) {
+        return new Promise((r) => {
+          this.v.addEventListener(type, () => r(true), { once: true });
+          setTimeout(() => r(false), ms);
+        });
+      }
+      centre() {
+        const c = document.createElement('canvas');
+        c.width = this.v.videoWidth; c.height = this.v.videoHeight;
+        const ctx = c.getContext('2d');
+        ctx.drawImage(this.v, 0, 0);
+        return Array.from(ctx.getImageData(c.width >> 1, c.height >> 1, 1, 1).data).slice(0, 3);
+      }
+    };
+    window.sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  });
+  return page;
+}
+
+const AV = 'video/mp4; codecs="avc1.42E01E, mp4a.40.2"';
+const V = 'video/mp4; codecs="avc1.42E01E"';
+const A = 'audio/mp4; codecs="mp4a.40.2"';
+
+const TYPES = [
+  'video/mp4', 'audio/mp4',
+  'video/mp4; codecs="avc1.42E01E"', 'video/mp4; codecs="avc1.42E01E, mp4a.40.2"',
+  'video/mp4; codecs="avc1.4d401f"', 'video/mp4; codecs="avc1.64002a"', 'video/mp4; codecs="avc1.640028"',
+  'video/mp4; codecs="hvc1.1.6.L93.B0"', 'video/mp4; codecs="hev1.1.6.L93.B0"',
+  'video/mp4; codecs="av01.0.04M.08"', 'video/mp4; codecs="av01.0.08M.08"',
+  'video/mp4; codecs="vp09.00.51.08"',
+  'audio/mp4; codecs="mp4a.40.2"', 'audio/mp4; codecs="mp4a.40.5"', 'audio/mp4; codecs="opus"', 'audio/mp4; codecs="ec-3"',
+  'video/webm', 'video/webm; codecs="vp9"', 'video/webm; codecs="vp09.00.51.08.01.01.01.01.00"', 'video/webm; codecs="vp8"',
+  'video/webm; codecs="av01.0.05M.08"', 'audio/webm; codecs="opus"', 'audio/webm; codecs="vorbis"',
+  'video/mp4; codecs="avc1.42E01E"; width=1920; height=1080; framerate=30',
+  'video/mp4; codecs="avc1.42E01E"; width=99999; height=99999',
+  'video/mp4; codecs="avc1.4d401f"; width=3840; height=2160; framerate=60',
+  'audio/mp4; codecs="mp4a.40.2"; channels=2', 'audio/mp4; codecs="mp4a.40.2"; channels=99',
+  'application/vnd.apple.mpegurl', 'audio/mpeg', 'video/x-unknown', '', 'video/mp4; codecs="bogus"',
+];
+
+const CASES = {
+  // M-type: isTypeSupported, canPlayType, and mediaCapabilities.decodingInfo.
+  type: async (TYPES) => {
+    const v = document.createElement('video');
+    const out = {};
+    for (const t of TYPES) out[t] = { isTypeSupported: MediaSource.isTypeSupported(t), canPlayType: v.canPlayType(t) };
+    const configs = [
+      ['media-source', 'video', 'video/mp4; codecs="avc1.4d401f"', 1920, 1080, 30],
+      ['media-source', 'video', 'video/mp4; codecs="avc1.640028"', 1920, 1080, 60],
+      ['media-source', 'video', 'video/webm; codecs="vp09.00.51.08"', 3840, 2160, 60],
+      ['media-source', 'video', 'video/mp4; codecs="av01.0.08M.08"', 1920, 1080, 30],
+      ['media-source', 'video', 'video/mp4; codecs="bogus"', 640, 360, 30],
+      ['media-source', 'audio', 'audio/mp4; codecs="mp4a.40.2"'],
+      ['media-source', 'audio', 'audio/webm; codecs="opus"'],
+      ['file', 'video', 'video/mp4; codecs="avc1.42E01E"', 640, 360, 30],
+    ];
+    const caps = [];
+    for (const [type, kind, contentType, width, height, framerate] of configs) {
+      const config = { type };
+      if (kind === 'video') config.video = { contentType, width, height, bitrate: 2000000, framerate };
+      else config.audio = { contentType, channels: '2', bitrate: 128000, samplerate: 44100 };
+      try {
+        const r = await navigator.mediaCapabilities.decodingInfo(config);
+        caps.push({ type, contentType, supported: r.supported, smooth: r.smooth, powerEfficient: r.powerEfficient });
+      } catch (e) { caps.push({ type, contentType, thrown: e.name }); }
+    }
+    let missing = null;
+    try { await navigator.mediaCapabilities.decodingInfo({ type: 'media-source' }); } catch (e) { missing = e.name; }
+    return {
+      types: out, decodingInfo: caps, decodingInfo_no_stream: missing,
+      interfaces: ['MediaSource', 'SourceBuffer', 'SourceBufferList', 'ManagedMediaSource', 'MediaCapabilities', 'WebKitMediaSource', 'TimeRanges']
+        .map((n) => [n, typeof window[n]]),
+      mediaCapabilities: typeof navigator.mediaCapabilities,
+      canConstructInDedicatedWorker: MediaSource.canConstructInDedicatedWorker,
+    };
+  },
+  // M-open: before and after attaching.
+  open: async () => {
+    const r = new Rig();
+    const before = { readyState: r.ms.readyState, duration: dur(r.ms.duration), sourceBuffers: r.ms.sourceBuffers.length };
+    let closedAdd = null;
+    try { r.ms.addSourceBuffer('video/mp4; codecs="avc1.42E01E"'); } catch (e) { closedAdd = e.name; }
+    await r.open();
+    await sleep(100);
+    return {
+      before, closedAdd, log: r.log, url_prefix: r.url.slice(0, 5), url_is_page_origin: r.url.startsWith('blob:http://media.test/'),
+      src_is_url: r.v.src === r.url, after: r.state(), activeSourceBuffers: r.ms.activeSourceBuffers.length,
+      currentSrc_is_url: r.v.currentSrc === r.url,
+    };
+  },
+  // M-append: one muxed buffer, init then segments 1 and 2; the updating flag at once.
+  append: async (AV) => {
+    const r = new Rig();
+    await r.open();
+    r.add(AV);
+    const steps = {};
+    steps.init = await r.append(0, '/av/init.mp4');
+    steps.seg1 = await r.append(0, '/av/seg1.m4s');
+    steps.seg2 = await r.append(0, '/av/seg2.m4s');
+    await sleep(200);
+    let busy = null;
+    r.sbs[0].appendBuffer(await r.bytes('/av/seg3.m4s'));
+    try { r.sbs[0].appendBuffer(new Uint8Array(4)); } catch (e) { busy = e.name; }
+    await new Promise((res) => r.sbs[0].addEventListener('updateend', res, { once: true }));
+    steps.seg3 = r.state();
+    return { log: r.log, steps, append_while_updating: busy, mode: r.sbs[0].mode };
+  },
+  // Two buffers, YouTube's split: v.buffered is their intersection.
+  split: async (V, A) => {
+    const r = new Rig();
+    await r.open();
+    r.add(V);
+    r.add(A);
+    const steps = {};
+    steps.v_init = await r.append(0, '/v64/init.mp4');
+    steps.a_init = await r.append(1, '/a/init.mp4');
+    steps.v1 = await r.append(0, '/v64/seg1.m4s');
+    steps.v2 = await r.append(0, '/v64/seg2.m4s');
+    steps.a1 = await r.append(1, '/a/seg1.m4s');
+    await sleep(200);
+    return { log: r.log, steps, active: r.ms.activeSourceBuffers.length };
+  },
+  // M-gap: segments 1 and 3 only; playback stalls at the gap.
+  gap: async (AV) => {
+    const r = new Rig();
+    await r.open();
+    r.add(AV);
+    await r.append(0, '/av/init.mp4');
+    await r.append(0, '/av/seg1.m4s');
+    const s = await r.append(0, '/av/seg3.m4s');
+    r.mark('play()');
+    const p = r.v.play().then(() => 'resolved', (e) => e.name);
+    await r.until('waiting', 4000);
+    await sleep(300);
+    const at = +r.v.currentTime.toFixed(2);
+    r.v.pause();
+    await sleep(100);
+    return { log: r.log, state: s, promise: await p, stalled_at: at, rs_at_stall: r.v.readyState };
+  },
+  // M-offset: timestampOffset = 10 before segment 1.
+  offset: async (AV) => {
+    const r = new Rig();
+    await r.open();
+    r.add(AV);
+    await r.append(0, '/av/init.mp4');
+    r.sbs[0].timestampOffset = 10;
+    const s = await r.append(0, '/av/seg1.m4s');
+    return { log: r.log, state: s, timestampOffset: r.sbs[0].timestampOffset };
+  },
+  // M-remove: remove(0.5, 1.5) from segments 1 to 3.
+  remove: async (AV) => {
+    const r = new Rig();
+    await r.open();
+    r.add(AV);
+    await r.append(0, '/av/init.mp4');
+    await r.append(0, '/av/seg1.m4s');
+    await r.append(0, '/av/seg2.m4s');
+    await r.append(0, '/av/seg3.m4s');
+    r.mark('remove(0.5,1.5)');
+    r.sbs[0].remove(0.5, 1.5);
+    r.push(`sync:updating=${+r.sbs[0].updating}`);
+    await new Promise((res) => r.sbs[0].addEventListener('updateend', res, { once: true }));
+    let bad = null;
+    try { r.sbs[0].remove(2, 1); } catch (e) { bad = e.name; }
+    return { log: r.log, state: r.state(), remove_end_before_start: bad };
+  },
+  // M-end: everything, endOfStream(), then play to the end.
+  end: async (AV) => {
+    const r = new Rig();
+    await r.open();
+    r.add(AV);
+    await r.append(0, '/av/init.mp4');
+    for (const n of [1, 2, 3, 4, 5]) await r.append(0, `/av/seg${n}.m4s`);
+    r.mark('endOfStream()');
+    r.ms.endOfStream();
+    await sleep(100);
+    const ended = r.state();
+    let appendAfter = null;
+    r.mark('currentTime=3.5');
+    r.v.currentTime = 3.5;
+    await r.until('seeked', 2000);
+    r.mark('play()');
+    r.v.play();
+    await r.until('ended', 4000);
+    await sleep(200);
+    try { r.sbs[0].appendBuffer(new Uint8Array(4)); appendAfter = 'ok:' + r.ms.readyState; } catch (e) { appendAfter = e.name; }
+    await sleep(100);
+    return { log: r.log, after_end_of_stream: ended, final: r.state(), ended: r.v.ended, append_after_ended: appendAfter };
+  },
+  // M-seek: paused into buffered time (frame pixel), then into unbuffered time that
+  // only an append completes.
+  seek: async (AV) => {
+    const r = new Rig();
+    await r.open();
+    r.add(AV);
+    await r.append(0, '/av/init.mp4');
+    await r.append(0, '/av/seg1.m4s');
+    await r.append(0, '/av/seg2.m4s');
+    r.mark('currentTime=1.55');
+    r.v.currentTime = 1.55;
+    await r.until('seeked', 2000);
+    await sleep(100);
+    const pixel = r.centre();
+    r.mark('currentTime=3.55');
+    r.v.currentTime = 3.55;
+    await sleep(500);
+    const waiting = { seeking: r.v.seeking, rs: r.v.readyState, t: r.v.currentTime };
+    await r.append(0, '/av/seg4.m4s');
+    await r.until('seeked', 2000);
+    await sleep(100);
+    return { log: r.log, pixel_at_155: pixel, unbuffered: waiting, pixel_at_355: r.centre(), final: r.state() };
+  },
+  // M-switch: video only, 64x48 then a 128x96 init segment and its segments.
+  switch: async (V) => {
+    const r = new Rig();
+    await r.open();
+    r.add(V);
+    const steps = {};
+    await r.append(0, '/v64/init.mp4');
+    await r.append(0, '/v64/seg1.m4s');
+    steps.small = await r.append(0, '/v64/seg2.m4s');
+    await r.append(0, '/v128/init.mp4', 'v128 init');
+    await r.append(0, '/v128/seg3.m4s', 'v128 seg3');
+    steps.big = await r.append(0, '/v128/seg4.m4s', 'v128 seg4');
+    r.ms.endOfStream();
+    r.mark('currentTime=1.5; play()');
+    r.v.currentTime = 1.5;
+    await r.until('seeked', 2000);
+    r.v.play();
+    await r.until('ended', 5000);
+    await sleep(100);
+    return { log: r.log, steps, final: r.state() };
+  },
+  // M-error: a corrupt media segment.
+  error: async (AV) => {
+    const r = new Rig();
+    await r.open();
+    r.add(AV);
+    await r.append(0, '/av/init.mp4');
+    const seg = await r.bytes('/av/seg1.m4s');
+    const bad = seg.slice();
+    for (let i = 8; i < 64; i++) bad[i] = 0xff;
+    await r.append(0, bad, 'corrupt seg1');
+    await sleep(200);
+    let after = null;
+    try { r.sbs[0].appendBuffer(seg); after = 'ok'; } catch (e) { after = e.name; }
+    await sleep(100);
+    return { log: r.log, state: r.state(), error: r.v.error && r.v.error.code, append_after_error: after };
+  },
+  // Exceptions of addSourceBuffer and duration while open.
+  exceptions: async () => {
+    const r = new Rig();
+    await r.open();
+    const out = {};
+    for (const [label, t] of [['empty', ''], ['webm_vp9', 'video/webm; codecs="vp9"'], ['bogus', 'video/mp4; codecs="bogus"'], ['no_codecs', 'video/mp4']]) {
+      try { r.ms.addSourceBuffer(t); out[label] = 'ok'; } catch (e) { out[label] = e.name; }
+    }
+    try { r.ms.duration = -1; out.duration_negative = 'ok'; } catch (e) { out.duration_negative = e.name; }
+    r.ms.duration = 7;
+    out.duration_set = dur(r.ms.duration);
+    out.v_duration = dur(r.v.duration);
+    await sleep(100);
+    out.log = r.log;
+    return out;
+  },
+  // Detaching: src removed, the MediaSource closes.
+  close: async (AV) => {
+    const r = new Rig();
+    await r.open();
+    r.add(AV);
+    await r.append(0, '/av/init.mp4');
+    r.mark('removeAttribute(src); load()');
+    r.v.removeAttribute('src');
+    r.v.load();
+    await sleep(200);
+    return { log: r.log, ms_state: r.ms.readyState, sourceBuffers: r.ms.sourceBuffers.length };
+  },
+};
+
+const ARGS = { type: [TYPES], append: [AV], split: [V, A], gap: [AV], offset: [AV], remove: [AV], end: [AV], seek: [AV], switch: [V], error: [AV], close: [AV] };
+const out = {};
+for (const [name, fn] of Object.entries(CASES)) {
+  const page = await servedPage();
+  const args = (ARGS[name] || []).map((a) => JSON.stringify(a)).join(', ');
+  out[name] = await page.evaluate(`(${fn.toString()})(${args})`);
+  await page.close();
+}
+await browser.close();
+console.log(JSON.stringify(out, null, 1));
+mkdirSync(dirname(RECEIPT), { recursive: true });
+writeFileSync(RECEIPT, JSON.stringify({ chrome: PIN, fixtures: 'fixtures/media/mse', cases: out }, null, 2) + '\n');
+console.log('receipt ' + RECEIPT);
