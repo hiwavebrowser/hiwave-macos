@@ -6892,7 +6892,8 @@ impl Renderer {
             subpixel_phase: phase,
             codepoint: ch,
             font_family: font_family.to_string(),
-            font_size: (font_size * 10.0) as u32,
+            // Exact, or tenths while sizes change (`glyph::SizeHistory`).
+            font_size: self.size_history.key(font_size),
             font_weight,
             font_style,
             web_face,
@@ -8507,7 +8508,10 @@ pub fn text_control_advances(
                 subpixel_phase: phase,
                 codepoint: ch,
                 font_family: font_family.to_string(),
-                font_size: (font_size * 10.0) as u32,
+                // The exact size: a control at rest is drawn at it
+                // (`run_glyph`); no history here, so a control whose size
+                // is animating measures exact while it paints in tenths.
+                font_size: crate::glyph::size_key(font_size),
                 font_weight,
                 font_style: 0,
                 web_face,
