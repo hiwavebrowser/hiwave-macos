@@ -462,6 +462,8 @@ mod layout_ctx;
 mod svg_prepass;
 #[cfg(test)]
 mod script_net_tests;
+#[cfg(all(test, feature = "headless"))]
+mod clip_path_parse_strict_tests;
 #[cfg(test)]
 mod script_net_t7_tests;
 #[cfg(test)]
