@@ -909,7 +909,18 @@ def preflight(ctx, prune_older_than_s: float = 6 * 3600) -> list[str]:
             if merged and git(ctx, "rev-parse", "HEAD^{tree}", check=False) != plan[-1][1]:
                 probs.append("resume past merge: HEAD tree is not the dry run's candidate tree %s" % plan[-1][1][:8])
             ctx.note("dry run clean: %s" % " / ".join("#%d %s%s" % (p, t[:8], "" if d == "clean" else " (%s)" % d) for p, t, d in plan))
-    if not ctx.offline:
+    if ctx.offline:
+        # --offline skips the GitHub API (live head, labels, reviews), not git: the merge stage still fetches
+        # pull/N/head and stops unless it is the batch file's head. Catch a head that moved after the cut here,
+        # before base gate 0 and the base capture build (batch 188 try 1, 2026-12-07).
+        for m in b.members:
+            r = subprocess.run(["git", "-C", str(ctx.wt), "ls-remote", "origin", "refs/pull/%d/head" % m.pr],
+                               capture_output=True, text=True)
+            live = (r.stdout.split() or [""])[0]
+            if r.returncode == 0 and live and live != m.head:
+                probs.append("#%d pull/%d/head is %s, not the batch file's %s (--offline does not skip this: "
+                             "the merge stage fetches the live head)" % (m.pr, m.pr, live[:8], m.short))
+    else:
         for m in b.members:
             try:
                 live = gh_pr(m.pr)
