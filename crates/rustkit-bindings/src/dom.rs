@@ -5716,6 +5716,11 @@ const WRAPPERS_JS: &str = r#"
      'place-items place-self text-decoration transition').split(' ').forEach(function (n) {
         COMPUTED_SHORTHANDS[n] = true;
     });
+    // Names getComputedStyle reads back (from other rows) whose own declarations the engine
+    // does not apply: `'flexFlow' in getComputedStyle(el)` is false while that is so. Measured
+    // 12-07 (a sheet value, then the computed value against an unstyled element); keep in step
+    // with apply_style_property.
+    var COMPUTED_NOT_APPLIED = { 'background-position-x': 1, 'background-position-y': 1, 'flex-flow': 1 };
     // `-webkit-` names Chromium answers as the unprefixed property.
     var WEBKIT_ALIASES = {};
     ('transform transform-origin transition transition-property transition-duration ' +
@@ -6066,16 +6071,18 @@ const WRAPPERS_JS: &str = r#"
                 return p === 'cssFloat' ? (mapOf('style')['float'] || '') : read(n);
             },
             set: function (t, p) { if (typeof p === 'string' && !(p in t)) ro(); return false; },
-            // `'containerType' in getComputedStyle(el)`: a property the engine knows is there, by
-            // its CSS name or its camel-cased one, as in Chrome (CQ-PROPS-CSSOM; WPT's
-            // test_computed_value asks it first).
+            // `'containerType' in getComputedStyle(el)`: true for a property a declaration of
+            // which the engine applies, by its CSS name or its camel-cased one, as Chrome answers
+            // for the properties it supports (CQ-PROPS-CSSOM; WPT's test_computed_value asks it
+            // first). Pages feature-detect with this, so a name the engine reads back but does
+            // not apply stays false (COMPUTED_NOT_APPLIED, the `-webkit-` read aliases).
             has: function (t, p) {
                 if (typeof p !== 'string' || p in t) return Reflect.has(t, p);
                 if (/^(0|[1-9][0-9]*)$/.test(p)) return +p < names().length;
                 if (p === 'cssFloat') return true;
                 var n = /[A-Z]/.test(p) ? kebab(p).replace(/^webkit-/, '-webkit-') : p;
-                if (n.indexOf('--') === 0 || /[A-Z]/.test(n)) return false;
-                if (hasOwn(COMPUTED_INITIAL, n) || hasOwn(COMPUTED_SHORTHANDS, n) || hasOwn(WEBKIT_ALIASES, n)) return true;
+                if (n.indexOf('--') === 0 || /[A-Z]/.test(n) || hasOwn(COMPUTED_NOT_APPLIED, n)) return false;
+                if (hasOwn(COMPUTED_INITIAL, n) || hasOwn(COMPUTED_SHORTHANDS, n)) return true;
                 return !!(g.CSS && typeof g.CSS.supports === 'function' && g.CSS.supports(n, 'initial'));
             }
         });

@@ -182,3 +182,25 @@ fn container_properties_parse_serialize_and_compute_as_chrome() {
     let wrong = differences(CHROME, &run(PROBE));
     assert!(wrong.is_empty(), "{} lines differ:\n{}", wrong.len(), wrong.join("\n"));
 }
+
+/// `name in getComputedStyle(el)` is true exactly for properties whose declarations the engine
+/// applies. Chrome for Testing 148 answers true for every name below except `foo`, `--x` and
+/// `fooBar`; the `false` rows here are properties RustKit reads back but does not apply (measured
+/// 12-07: a sheet value left the computed value as on an unstyled element), so a page that
+/// feature-detects with `in` keeps its fallback for them.
+#[test]
+fn in_computed_style_is_true_only_for_applied_properties() {
+    let probe = "String(['container', 'containerType', 'container-name', 'color', 'display', 'gridTemplateColumns', \
+                 'marginInlineStart', 'cssFloat', 'webkitMaskImage', 'webkitLineClamp', 'maskImage', 'aspectRatio', \
+                 'webkitTransform', 'webkitFlexGrow', 'webkitBoxShadow', 'webkitAnimation', 'flexFlow', \
+                 'backgroundPositionX', 'background-position-y', 'foo', '--x', 'fooBar'] \
+                 .map(function (n) { return n + '=' + (n in getComputedStyle(document.body)); }).join(' '))";
+    let got = run(probe).join("\n");
+    assert_eq!(
+        got,
+        "container=true containerType=true container-name=true color=true display=true gridTemplateColumns=true \
+         marginInlineStart=true cssFloat=true webkitMaskImage=true webkitLineClamp=true maskImage=true aspectRatio=true \
+         webkitTransform=false webkitFlexGrow=false webkitBoxShadow=false webkitAnimation=false flexFlow=false \
+         backgroundPositionX=false background-position-y=false foo=false --x=false fooBar=false"
+    );
+}
