@@ -300,6 +300,66 @@ fn rule_selector_text_discards_comments_without_rewriting_strings() {
                r#"[title="two  spaces /* literal */"] .child"#);
 }
 
+/// CSS.supports knows the container properties the engine applies (container-type,
+/// container-name, the container shorthand), with Chrome for Testing 148's answers. WPT's
+/// container-queries tests gate on `CSS.supports("container-type:size")`; while it answered
+/// false, 130 of 148 testharness files stopped at their precondition. One known difference:
+/// Chrome accepts `scroll-state`, which the engine does not implement, so we answer false.
+#[test]
+fn css_supports_knows_the_container_properties() {
+    let b = bound();
+    let cases: &[(&str, &str, bool)] = &[
+        ("container-type", "size", true),
+        ("container-type", "inline-size", true),
+        ("container-type", "normal", true),
+        ("container-type", "SIZE", true),
+        ("container-type", "block-size", false),
+        ("container-type", "size inline-size", false),
+        ("container-type", "none", false),
+        ("container-type", "inherit", true),
+        ("container-name", "foo", true),
+        ("container-name", "foo bar", true),
+        ("container-name", "none", true),
+        ("container-name", "none foo", false),
+        ("container-name", "and", false),
+        ("container-name", "default", false),
+        ("container-name", "1x", false),
+        ("container-name", "\"foo\"", false),
+        ("container-name", "-foo", true),
+        ("container-name", "--foo", true),
+        ("container-name", "NONE", true),
+        ("container-name", "foo, bar", false),
+        ("container", "foo", true),
+        ("container", "foo / size", true),
+        ("container", "none / inline-size", true),
+        ("container", "foo bar / normal", true),
+        ("container", "/ size", false),
+        ("container", "foo / bad", false),
+        ("container", "foo/size", true),
+        ("container", "size", true),
+        ("container", "none", true),
+        ("container", "foo / size / x", false),
+    ];
+    let mut wrong = Vec::new();
+    for (prop, value, chrome) in cases {
+        let got = ev(&b, &format!("String(CSS.supports({prop:?}, {value:?}))"));
+        if got != chrome.to_string() {
+            wrong.push(format!("{prop}: {value} -> {got} (Chrome {chrome})"));
+        }
+    }
+    for (cond, chrome) in [
+        ("container-type:size", true),
+        ("(container: a / size) and (display: grid)", true),
+        ("container-type: scroll-state", false),
+    ] {
+        let got = ev(&b, &format!("String(CSS.supports({cond:?}))"));
+        if got != chrome.to_string() {
+            wrong.push(format!("supports({cond}) -> {got} (want {chrome})"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// CSS.supports answers a boolean however deep its parentheses go: true for a supported
 /// declaration 10 levels deep (as Chrome for Testing 148, which answers true to 10000 levels;
 /// `docs/diagnostics/2026-12-02/css_nesting_depth/cft148_more.txt`), and never an exception.
