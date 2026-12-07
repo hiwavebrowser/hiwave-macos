@@ -1672,15 +1672,24 @@ fn subgrid_style_edges(item: &LayoutBox, horizontal: bool) -> (f32, f32) {
     let border = |w: &Length, st: &rustkit_css::BorderStyle| {
         if matches!(st, rustkit_css::BorderStyle::None) { 0.0 } else { px(w) }
     };
+    // The scrollbar gutter sits inside the end border, as `lent_edges`
+    // reads it from the placed box.
+    let (gutter_v, gutter_h) = item.scrollbar_reserve();
     if horizontal {
         (
             px(&s.margin_left) + border(&s.border_left_width, &s.border_left_style) + px(&s.padding_left),
-            px(&s.margin_right) + border(&s.border_right_width, &s.border_right_style) + px(&s.padding_right),
+            px(&s.margin_right)
+                + border(&s.border_right_width, &s.border_right_style)
+                + gutter_v
+                + px(&s.padding_right),
         )
     } else {
         (
             px(&s.margin_top) + border(&s.border_top_width, &s.border_top_style) + px(&s.padding_top),
-            px(&s.margin_bottom) + border(&s.border_bottom_width, &s.border_bottom_style) + px(&s.padding_bottom),
+            px(&s.margin_bottom)
+                + border(&s.border_bottom_width, &s.border_bottom_style)
+                + gutter_h
+                + px(&s.padding_bottom),
         )
     }
 }
@@ -2692,6 +2701,14 @@ fn layout_grid_pass(
         height_for_contributions,
         &mut row_contributions,
     );
+    // Per row, what the subgrids' single-row items were estimated at, to
+    // tell at the end whether their measured heights change anything.
+    let mut subgrid_row_estimates: Vec<f32> = vec![0.0; grid.rows.len()];
+    for &(row, span, c) in &row_contributions[own_count..] {
+        if span == 1 && row < subgrid_row_estimates.len() {
+            subgrid_row_estimates[row] = subgrid_row_estimates[row].max(c);
+        }
+    }
     // Second pass: the subgrids' single-row items measured their real
     // heights (`row_floors`), which replace their estimates; those can be
     // far over (one line per text node) as well as under.
@@ -4291,10 +4308,17 @@ fn layout_grid_pass(
             .collect();
         return GridPassReport { row_needs, rerun_floors: None };
     }
-    let off = subgrid_rows
-        .iter()
-        .zip(subgrid_row_needs.iter().zip(&grid.rows))
-        .any(|(&covered, (need, track))| covered && (need - track.size).abs() > 0.5 && !track_is_fixed(track));
+    // Another pass changes something only where a row is short of what
+    // the subgrids' items need, or where their estimate was over and set
+    // the row; a row that another item made taller stays as it is.
+    let off = (0..grid.rows.len()).any(|i| {
+        let track = &grid.rows[i];
+        let need = subgrid_row_needs[i];
+        let estimate = subgrid_row_estimates[i];
+        subgrid_rows[i]
+            && !track_is_fixed(track)
+            && (need > track.size + 0.5 || (estimate > need + 0.5 && estimate >= track.size - 0.5))
+    });
     GridPassReport {
         row_needs: Vec::new(),
         rerun_floors: (off && row_floors.is_empty()).then_some(subgrid_row_needs),
