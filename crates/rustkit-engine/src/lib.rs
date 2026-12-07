@@ -1160,6 +1160,8 @@ mod border_shorthand_no_style_tests;
 #[cfg(all(test, feature = "headless"))]
 mod float_percent_height_tests;
 #[cfg(all(test, feature = "headless"))]
+mod abspos_static_block_cb_tests;
+#[cfg(all(test, feature = "headless"))]
 mod abspos_static_margin_tests;
 #[cfg(all(test, feature = "headless"))]
 mod abspos_static_rest_tests;
