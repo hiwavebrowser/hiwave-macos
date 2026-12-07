@@ -284,3 +284,34 @@ fn the_shared_control_measure_is_the_painted_advance() {
         assert_eq!(painted, shared, "{family} {weight} {size}px");
     }
 }
+
+/// INPUT-PAIR-KERNING: a text control's run is pair-kerned, as page text and
+/// Chrome's inputs are. Chrome for Testing 148.0.7778.216 draws an input's
+/// value with the ink of the kerned span (Arial "AVATAR Wolf To." ink
+/// 0..119 in both; with `font-kerning: none` 0..126), so the run's width
+/// is the kerned span's `getBoundingClientRect().width`. The run summed
+/// per-character raster advances with no kerning: 60 kerning-heavy
+/// characters were 30 px wider than Chrome's (and bestbuy's footer input
+/// +11.7 px, ZeuzGb 12-07).
+#[test]
+#[cfg(target_os = "macos")]
+fn the_text_control_run_is_pair_kerned_as_in_chrome() {
+    // 60 characters of kerning pairs and no ligature candidates (Chrome
+    // draws them with ligatures off at the same width).
+    const LONG: &str = "AVA To Wa Ty Yo We Av Ta Pa Yu LT AWAY Tokyo LTAV yo. AVATAR";
+    let mut wrong = Vec::new();
+    for (family, text, chrome) in [
+        ("Arial", "AVATAR Wolf To.", 120.922),
+        ("Arial", LONG, 484.109),
+        ("Helvetica", "AVATAR Wolf To.", 120.969),
+        ("Helvetica", LONG, 484.344),
+        ("Times New Roman", "AVATAR Wolf To.", 119.156),
+        ("Times New Roman", LONG, 465.234),
+    ] {
+        let ours: f32 = text_control_advances(text, 0.0, Color::BLACK, 16.0, family, 400).iter().sum();
+        if (ours - chrome).abs() > 0.5 {
+            wrong.push(format!("{family} {:?}: {ours:.3}, Chrome {chrome:.3}", &text[..6]));
+        }
+    }
+    assert!(wrong.is_empty(), "text control runs off Chrome's kerned width:\n{}", wrong.join("\n"));
+}
