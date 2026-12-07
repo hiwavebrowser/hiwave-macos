@@ -14159,21 +14159,20 @@ impl Engine {
 
     /// BROKEN-IMAGE-ALT-FALLBACK: the box of an `<img>` with no image (it
     /// names none, or its load failed), as Chrome 148 lays it out by HTML's
-    /// rendering rules for images (§15.4.1). `None`: block-level with no
-    /// `src`, no `alt` and not both sizes, it stays an empty replaced box.
+    /// rendering rules for images (§15.4.1). `None`: it stays a replaced
+    /// box: with no alt text and a size on each axis (CSS or attribute),
+    /// at those sizes; block-level with no `src` and no `alt`, empty.
     ///
     /// Otherwise it is a NON-replaced box of its own display:
-    /// - no alt text and a size on each axis (CSS or attribute): a box of
-    ///   those sizes, holding the icon in its frame (20 x 20);
     /// - alt text: a 16 x 16 icon floated left, then the text;
     /// - no `alt` attribute and a `src`: the 16 x 16 icon;
     /// - `alt=""`, or no `src` and no `alt`: nothing.
     ///
     /// Inline, it is an inline-block, as Chrome's fallback content is (even
-    /// an empty one is an atomic inline on the baseline); unless it is sized,
-    /// its width and height do not apply, as on a non-replaced inline.
-    /// Sized or block-level (a block, an inline-block, a flex or grid item, a
-    /// float, an abspos box) its sizes apply as to any block, with the
+    /// an empty one is an atomic inline on the baseline), whose width and
+    /// height do not apply, as on a non-replaced inline. Block-level (a
+    /// block, an inline-block, a flex or grid item, a float, an abspos box)
+    /// its sizes apply as to any block, with the
     /// `width`/`height` attributes' ratio as `aspect-ratio: auto w / h`. Its
     /// min-content contribution is then its width: `max-width: 100%` does
     /// not compress it as it does a replaced box, which is how a broken
@@ -14196,33 +14195,24 @@ impl Engine {
         // no image is 600 x 300).
         let both_sizes = (!matches!(style.width, Length::Auto) || width_attr.is_some())
             && (!matches!(style.height, Length::Auto) || height_attr.is_some());
-        // No alt text and both sizes: a box of those sizes, as the replaced
-        // box it stands in for would be.
-        let sized = !has_text && both_sizes;
-        if !has_text && !sized && names_nothing && alt.is_none() && !inline {
+        // No alt text and both sizes: Chrome treats it as the replaced box it
+        // stands in for, at those sizes. It stays one here, as before: its
+        // size then comes from the replaced-box rules (a flex item's ratio,
+        // a percentage height) the block rules do not all have yet.
+        if !has_text && (both_sizes || (names_nothing && alt.is_none() && !inline)) {
             return None;
         }
         let mut st = style.clone();
         if inline {
-            if !sized {
-                st.width = Length::Auto;
-                st.height = Length::Auto;
-                st.min_width = Length::Auto;
-                st.min_height = Length::Auto;
-                st.max_width = Length::Auto;
-                st.max_height = Length::Auto;
-                st.size_declared = [false, false];
-            }
+            st.width = Length::Auto;
+            st.height = Length::Auto;
+            st.min_width = Length::Auto;
+            st.min_height = Length::Auto;
+            st.max_width = Length::Auto;
+            st.max_height = Length::Auto;
+            st.size_declared = [false, false];
             st.display = Display::InlineBlock;
-        }
-        // A sized box clips its icon, as Chrome's fallback frame does, and so
-        // sits on the baseline by its bottom edge (`<img width=10 height=10>`
-        // with no image is 10 x 10 at y 4 on a 14px baseline).
-        if sized {
-            st.overflow_x = rustkit_css::Overflow::Hidden;
-            st.overflow_y = rustkit_css::Overflow::Hidden;
-        }
-        if (sized || !inline) && st.aspect_ratio.is_none() {
+        } else if st.aspect_ratio.is_none() {
             if let (Some(w), Some(h)) = (width_attr, height_attr) {
                 if w > 0.0 && h > 0.0 {
                     st.aspect_ratio = Some(w / h);
@@ -14231,16 +14221,11 @@ impl Engine {
             }
         }
         let mut b = LayoutBox::new(BoxType::Block, st.clone());
-        // The icon: 16 x 16, floated left of alt text; in a sized box it sits
-        // in a 1px border and 1px padding (20 x 20); with no alt attribute
+        // The icon: 16 x 16, floated left of alt text; with no alt attribute
         // and a `src` it is the content. It paints the failed URL, as the
         // replaced box did: the broken image.
-        let icon_side = match (sized, has_text, alt.is_none() && !names_nothing) {
-            (true, _, _) => Some(20.0),
-            (false, true, _) | (false, false, true) => Some(16.0),
-            _ => None,
-        };
-        if let Some(side) = icon_side {
+        if has_text || (alt.is_none() && !names_nothing) {
+            let side = 16.0;
             let mut icon = Self::anonymous_child_style(&st);
             icon.display = Display::Block;
             icon.width = Length::Px(side);
@@ -16836,7 +16821,11 @@ impl layout_ctx::LayoutCtx {
                     // box at the sizes it is given (Chrome 148: `<img>` is
                     // 0 x 0, `<img width=200 height=100>` 200 x 100). Keyed
                     // with no ratio so an axis left `auto` is 0, not 300.
-                    let shows_nothing = broken && names_nothing && !attributes.contains_key("alt");
+                    let shows_nothing = broken
+                        && names_nothing
+                        && !attributes.contains_key("alt")
+                        && explicit_width.is_none()
+                        && explicit_height.is_none();
                     let (src, (natural_width, natural_height)) = match shows_nothing {
                         true => (format!("{}img:{}", rustkit_layout::NO_RATIO_KEY_PREFIX, node.id.raw()), (0.0, 0.0)),
                         false => {

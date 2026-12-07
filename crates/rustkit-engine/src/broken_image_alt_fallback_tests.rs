@@ -13,8 +13,8 @@
 //!   item, a float) with its width, height and the `width`/`height`
 //!   attributes' ratio applying as to any block, so `max-width: 100%` does
 //!   not make it compressible: its min-content contribution is its width;
-//! - with no alt text and both a width and a height it is a replaced box of
-//!   that size;
+//! - with no alt text and a size on each axis (CSS or the attribute) it is
+//!   a box of those sizes, which the engine keeps as the replaced box;
 //! - with no `alt` attribute (and a `src`) and not both sizes it holds the
 //!   16 x 16 icon;
 //! - with `alt=""`, or with neither `src` nor `alt`, it holds nothing.
@@ -155,12 +155,18 @@ const GAPS: &[&str] = &[
     // `aspect-ratio` on a block inside a grid item is not applied: the
     // width is right (600), the height is its content's.
     "grid-blk-404-alt-wh-maxw",
-    "grid-blk-404-noalt-wh-maxw",
     "empty-blk-alt-wh-maxw-grid",
     // A flex item's automatic minimum size has no transferred size
     // suggestion through `aspect-ratio`: a 600x300 ratio-2 item shrinks to
     // 292 (Chrome keeps 600).
     "flex-404-alt-wh-item",
+    // With no alt text and both sizes the engine keeps the replaced box (a
+    // flex item's ratio and percentage heights are right there, and not yet
+    // on a block), so `max-width: 100%` compresses it to 0 at min-content
+    // as it does a loaded image. Chrome's stand-in is not compressible.
+    "mc-404-noalt-wh-maxw",
+    "mc-blk-404-noalt-wh-maxw",
+    "grid-blk-404-noalt-wh-maxw",
 ];
 
 const READ: &str = "Array.prototype.map.call(document.querySelectorAll('.c'), function (c) {\
