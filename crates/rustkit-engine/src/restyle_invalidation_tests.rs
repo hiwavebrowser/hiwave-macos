@@ -450,10 +450,10 @@ fn an_insert_under_a_parent_the_rule_can_match_still_restyles_its_siblings() {
     for id in ["j1", "j2"] {
         assert_eq!(set.bits(ids[id]) & STYLE, STYLE, "{id}: {set:?}");
     }
+    // A removal in the middle: `~` reads what comes before, so only #i3, after the gap, can change.
     let (set, ids) = check(SPACE_X, "var x = document.getElementById('i2'); x.parentNode.removeChild(x);");
-    for id in ["i1", "i3"] {
-        assert_eq!(set.bits(ids[id]) & STYLE, STYLE, "{id}: {set:?}");
-    }
+    assert_eq!(set.bits(ids["i3"]) & STYLE, STYLE, "{set:?}");
+    assert_eq!(set.bits(ids["i1"]) & (STYLE | SUBTREE_STYLE), 0, "#i1 is before the gap: {set:?}");
 }
 
 /// A rule with no child-combinator parent keeps reading every sibling, however bare its target: `:first-child`
@@ -520,19 +520,71 @@ fn an_insert_in_the_middle_restyles_both_directions() {
     }
 }
 
-/// A removal, a move and a replaced child list carry no old place in the log: every sibling stays.
+/// POSITIONAL-REMOVALS: a removal (or the old side of a move) carries the element before the gap it left, so
+/// it marks the same sides an insert at that place would: start-counting rules for the siblings after the gap,
+/// end-counting ones for the siblings before it.
+/// Runs in: `cargo test -p rustkit-engine --lib --features headless restyle_invalidation_tests`.
 #[test]
-fn a_remove_or_a_move_still_restyles_every_sibling_that_can_match() {
-    let (set, ids) = check(DIRECTION, "var x = document.getElementById('i4'); x.parentNode.removeChild(x);");
-    for id in ["i1", "i2", "i3"] {
+fn a_removal_at_the_end_leaves_the_siblings_a_start_counting_rule_reads_alone() {
+    let (set, ids) = check(FROM_START_ONLY, "var x = document.getElementById('i2'); x.parentNode.removeChild(x);");
+    assert_eq!(set.bits(ids["i1"]) & (STYLE | SUBTREE_STYLE), 0, "#i1 is before the gap: {set:?}");
+    // The yahoo shape: a node appended under <html> and taken away again.
+    let (set, ids) = check(
+        FROM_START_ONLY,
+        "var f = document.createElement('iframe'); var h = document.documentElement; h.appendChild(f); h.removeChild(f);",
+    );
+    assert_eq!(set.full, None, "{set:?}");
+    assert_eq!(set.bits(ids["bd"]) & (STYLE | SUBTREE_STYLE), 0, "<body> is before the gap: {set:?}");
+}
+
+#[test]
+fn a_removal_marks_each_side_by_what_its_rules_read() {
+    // The front: everything is after the gap.
+    let (set, ids) = check(DIRECTION, "var x = document.getElementById('i1'); x.parentNode.removeChild(x);");
+    for id in ["i2", "i3", "i4"] {
+        assert_eq!(set.bits(ids[id]) & STYLE, STYLE, "{id} follows the gap: {set:?}");
+    }
+    // The middle: #i2 (`.e:last-child`, end-counting) is before it, #i4 (bare `:first-child`) after; #i1 is
+    // before the gap and only start-counting rules name it.
+    let (set, ids) = check(DIRECTION, "var x = document.getElementById('i3'); x.parentNode.removeChild(x);");
+    for id in ["i2", "i4"] {
         assert_eq!(set.bits(ids[id]) & STYLE, STYLE, "{id}: {set:?}");
     }
+    assert_eq!(set.bits(ids["i1"]) & (STYLE | SUBTREE_STYLE), 0, "#i1: {set:?}");
+}
+
+/// A move is a removal at the old place and an insert at the new one, both under the same parent.
+#[test]
+fn a_move_marks_the_old_and_the_new_place() {
     let (set, ids) = check(
         DIRECTION,
         "var w = document.getElementById('w'); w.insertBefore(document.getElementById('i4'), w.firstChild);",
     );
     for id in ["i1", "i2", "i3", "i4"] {
         assert_eq!(set.bits(ids[id]) & STYLE, STYLE, "{id}: {set:?}");
+    }
+    let (_set, _ids) = check(DIRECTION, "var w = document.getElementById('w'); w.appendChild(document.getElementById('i1'));");
+}
+
+/// The element before the gap left too, in the same batch: its place is unknown, so every sibling stays.
+#[test]
+fn a_removal_next_to_another_removal_restyles_every_sibling_that_can_match() {
+    let (set, ids) = check(
+        DIRECTION,
+        "var w = document.getElementById('w'); w.removeChild(document.getElementById('i3'));          w.removeChild(document.getElementById('i2'));",
+    );
+    for id in ["i1", "i4"] {
+        assert_eq!(set.bits(ids[id]) & STYLE, STYLE, "{id}: {set:?}");
+    }
+}
+
+/// A text node counts for no structural pseudo-class: removing one moves no element.
+#[test]
+fn a_text_removal_moves_no_element() {
+    let page = DIRECTION.replace("<i id=i1>1</i>", "t<i id=i1>1</i>");
+    let (set, ids) = check(&page, "var w = document.getElementById('w'); w.removeChild(w.firstChild);");
+    for id in ["i1", "i2", "i3", "i4"] {
+        assert_eq!(set.bits(ids[id]) & (STYLE | SUBTREE_STYLE), 0, "{id}: {set:?}");
     }
 }
 
