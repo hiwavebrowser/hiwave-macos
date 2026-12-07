@@ -1392,6 +1392,10 @@ pub enum FlexBasis {
     Length(f32),
     /// Percentage of container.
     Percent(f32),
+    /// A length the parser cannot fold to px: a `calc()` mixing units, or
+    /// `em`/a viewport unit (needs the item's font size or the viewport).
+    /// Resolved at layout like any `Length::Calc`.
+    Calc(CalcSum),
 }
 
 // ==================== Grid Types ====================
