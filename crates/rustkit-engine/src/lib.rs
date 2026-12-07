@@ -519,6 +519,8 @@ mod script_stream_tests;
 #[cfg(all(test, feature = "headless"))]
 mod error_page_script_tests;
 #[cfg(all(test, feature = "headless"))]
+mod xhtml_cdata_style_tests;
+#[cfg(all(test, feature = "headless"))]
 mod resource_url_log_tests;
 #[cfg(all(test, feature = "headless"))]
 mod font_face_src_tests;
