@@ -17750,7 +17750,19 @@ impl layout_ctx::LayoutCtx {
                 };
                 for i in 0..n {
                     let prev = (0..i).rev().find(|&j| !out_of_flow(&layout_box.children[j]));
-                    let next = (i + 1..n).find(|&j| !out_of_flow(&layout_box.children[j]));
+                    // Past an out-of-flow box, a whitespace-only text is
+                    // no neighbour either: it collapses into this run's
+                    // trailing space (its own is stripped below, `prev_inline`),
+                    // so what follows it decides whether that space survives.
+                    // `XXXXX <abs> </span>` at a line end keeps no space, as
+                    // in Chrome 148 (WPT position-absolute-in-inline-006);
+                    // taking the whitespace for the neighbour kept one, and
+                    // the span's last fragment was a space too wide.
+                    let blank = |b: &LayoutBox| matches!(&b.box_type, BoxType::Text(t) if t.trim_matches(' ').is_empty());
+                    let next = (i + 1..n).find(|&j| {
+                        let c = &layout_box.children[j];
+                        !out_of_flow(c) && !(blank(c) && (i + 1..j).any(|k| !matches!(&layout_box.children[k].box_type, BoxType::Text(_))))
+                    });
                     let across_oof = prev.is_some_and(|j| j + 1 < i);
                     let prev_inline = prev.is_some_and(|j| {
                         let p = &layout_box.children[j];
