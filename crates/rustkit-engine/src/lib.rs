@@ -837,6 +837,8 @@ mod display_inherit_apply_tests;
 mod border_medium_apply_tests;
 #[cfg(test)]
 mod appearance_apply_tests;
+#[cfg(all(test, target_os = "macos", feature = "headless"))]
+mod pingfang_variable_master_tests;
 #[cfg(test)]
 mod pointer_reads_has_tests;
 #[cfg(test)]
