@@ -49465,12 +49465,13 @@ impl AncestorCompound {
     ///   attribute selector other than `[class]`/`[id]` (the synthesized map
     ///   holds only those and the marks), and form state (`:checked`);
     ///   `+`/`~` to the subject where the walk names no DOM element (its
-    ///   earlier siblings are read from the named one); `:nth-child(n)`/`:nth-last-child(n)` and
-    ///   the `-of-type` forms for any n other than 1;
-    /// - read as true: `:first-child`, `:last-child`, `:only-child`,
-    ///   `:nth-child(1)`, their `-of-type` forms and `:empty` (the stand-in
-    ///   is `SiblingContext::SOLE`: an only child with no children), and
-    ///   `:not([attr])` where attributes are not carried.
+    ///   earlier siblings are read from the named one);
+    /// - decided from the named DOM element: its place among its siblings
+    ///   (`:first-child`, `:last-child`, `:only-child`, `:nth-*`, the
+    ///   `-of-type` forms) and `:empty`; where the walk names none, the
+    ///   stand-in is `SiblingContext::SOLE` (an only child with no
+    ///   children) and those read as for one;
+    /// - read as true: `:not([attr])` where attributes are not carried.
     /// Only a compound with such a member pays for this: the others return
     /// at the first check.
     fn complex_alternatives_hold(
@@ -49508,10 +49509,20 @@ impl AncestorCompound {
         // the DOM element the walk names (`needs_node` holds for any compound
         // with a complex member), in document order. Without one there are
         // none, as before: `:is(.a + .b) .t` read false.
+        let node = RELATIONAL_NODE.with(|n| n.borrow().clone());
+        // The member's subject is the element in its real place among its
+        // siblings, as at the top level: `:first-child`, `:last-child`,
+        // `:nth-*`, `:only-child` and `:empty` read it from the DOM element
+        // the walk names. A stand-in only child with no children made
+        // `:is(.p .b:first-child) .t` match a `.b` second of three.
+        let place = match &node {
+            Some(node) => dom_sibling_context(node, tag, Engine::node_has_children(node)),
+            None => SiblingContext::SOLE,
+        };
         let reads_siblings = self.any_of.iter().any(|alts| alts.complex.iter().any(|p| p.has_sibling_combinator()));
         let siblings: Vec<SiblingKey> = match reads_siblings {
-            true => RELATIONAL_NODE
-                .with(|n| n.borrow().clone())
+            true => node
+                .clone()
                 .map(|node| {
                     let mut out = Vec::new();
                     let mut at = previous_element_sibling(&node);
@@ -49528,7 +49539,7 @@ impl AncestorCompound {
         self.any_of.iter().filter(|alts| alts.undecidable()).all(|alts| {
             alts.compounds.iter().any(|a| a.matches_carried(tag, classes, id, carried))
                 || alts.complex.iter().any(|p| {
-                    SelectorMatcher.selector_matches_prepared(p, tag, attributes, chain, &siblings, SiblingContext::SOLE)
+                    SelectorMatcher.selector_matches_prepared(p, tag, attributes, chain, &siblings, place)
                 })
         })
     }
