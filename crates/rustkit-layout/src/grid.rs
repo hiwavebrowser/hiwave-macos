@@ -2677,6 +2677,26 @@ fn layout_grid_container_in(
                     // (340,90), its gradient hero still at (60,647) from the
                     // block pre-pass — painted below the fold). Same disease
                     // flex had; same cure (translate_subtree).
+                    // An empty block whose margins collapse through it
+                    // (CSS 2.1 §8.3.1), as block flow treats it: it takes no
+                    // flow space, and all its margins, its children's
+                    // included, stay pending to collapse with the next
+                    // sibling's or the item's end. Banking only its bottom
+                    // after its top was spent made wikipedia's empty
+                    // `#siteNotice { margin: 24px 0 }` item 48 tall (Chrome
+                    // 148: 24), and an empty wrapper lost its children's
+                    // margins (0).
+                    let through_margins = (matches!(
+                        grandchild.box_type,
+                        crate::BoxType::Block | crate::BoxType::AnonymousBlock
+                    ) && grandchild.dimensions.content.height <= 0.0
+                        && grandchild.collapses_through(grid_item_width, crate::FloatSides::default()))
+                    .then(|| {
+                        let mut margins = Vec::new();
+                        grandchild.through_margins(grid_item_width, &mut margins);
+                        margins
+                    });
+
                     let old_x = grandchild.dimensions.content.x;
                     let old_y = grandchild.dimensions.content.y;
                     grandchild.dimensions.content.x = grid_item_x + margin_left + border_left + padding_left;
@@ -2853,6 +2873,12 @@ fn layout_grid_container_in(
                     // bottom and bank margin_bottom in the collapse context,
                     // where the next sibling's margin_top will max against it
                     // instead of stacking on top of it.
+                    if let Some(margins) = through_margins {
+                        for m in margins {
+                            seam_margins.add_margin(m);
+                        }
+                        continue;
+                    }
                     current_y = grandchild.dimensions.content.y + grandchild.dimensions.content.height
                         + grandchild.dimensions.padding.bottom + grandchild.dimensions.border_with_gutter().bottom;
                     seam_margins.reset();

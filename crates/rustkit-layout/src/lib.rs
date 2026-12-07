@@ -113,6 +113,8 @@ mod sizing_equivalence_tests;
 mod table_layout_tests;
 
 #[cfg(test)]
+mod grid_item_collapse_tests;
+#[cfg(test)]
 mod own_context_collapse_tests;
 
 #[cfg(test)]
