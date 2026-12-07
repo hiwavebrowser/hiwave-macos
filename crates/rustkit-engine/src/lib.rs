@@ -859,6 +859,8 @@ mod abspos_percent_height_image_tests;
 mod accessibility_tests;
 #[cfg(test)]
 mod flex_abspos_static_position_tests;
+#[cfg(all(test, feature = "headless"))]
+mod offscreen_animation_frame_tests;
 #[cfg(test)]
 mod offset_parent_tests;
 #[cfg(test)]
