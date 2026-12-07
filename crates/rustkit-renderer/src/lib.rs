@@ -8491,6 +8491,9 @@ pub fn text_control_advances(
     {
         let coverage = crate::glyph::coverage_for([color.r, color.g, color.b], false);
         let web_face = GlyphKey::web_face_for(font_family, font_weight, 0);
+        // Pair kerning, as page text is kerned and Chrome kerns an input's
+        // value (INPUT-PAIR-KERNING): the raster advances are nominal.
+        let kerning = rustkit_layout::text_pair_kerning(text, font_family, font_size, font_weight);
         let mut cursor_x = text_x;
         let mut advances = Vec::with_capacity(chars.len());
         for (i, &ch) in chars.iter().enumerate() {
@@ -8510,6 +8513,7 @@ pub fn text_control_advances(
             let advance = crate::glyph::GlyphCache::raster_advance(&key).unwrap_or(
                 if rustkit_text::is_default_ignorable(ch) { 0.0 } else { font_size * 0.6 },
             );
+            let advance = advance + kerning.get(i).copied().unwrap_or(0.0);
             cursor_x += advance;
             advances.push(advance);
         }

@@ -279,9 +279,40 @@ fn the_shared_control_measure_is_the_painted_advance() {
         (mixed, "Helvetica Neue", 400, 14.0),
         (mixed, "system-ui", 400, 16.0),
     ] {
-        let painted = r.text_pen_advances(text, 12.0, black, size, family, weight, 0);
+        // Each character's advance is the pen's glyph advance plus at most a
+        // pair-kerning delta (INPUT-PAIR-KERNING), and is page text's advance
+        // for that character: layout's shaper, which kerns only glyphs the
+        // primary face draws. Checked against layout per character, not
+        // against `text_pair_kerning` and not on the run's total (deltas of
+        // both signs cancel), so a delta on a fallback glyph (the first
+        // face's .notdef against the fallback's advance, #1750 HOLD) shows.
+        let pen = r.text_pen_advances(text, 12.0, black, size, family, weight, 0);
         let shared = text_control_advances(text, 12.0, black, size, family, weight);
-        assert_eq!(painted, shared, "{family} {weight} {size}px");
+        assert_eq!(pen.len(), shared.len(), "{family} {weight} {size}px");
+        for (i, (p, s)) in pen.iter().zip(&shared).enumerate() {
+            assert!((p - s).abs() <= size * 0.2, "{family} {size}px char {i}: pen {p}, shared {s}");
+        }
+        // Only where the glyph key holds the size exactly (tenths): 13.333px
+        // rasterizes at 13.3, 0.25% narrow of layout's measure, until
+        // GLYPHKEY-SIZE-TRUNCATION (#1752) lands and this gate can go. Not
+        // for Geeza Pro's Latin: the control draws it 44px wider than page
+        // text and Chrome (540.2 vs 496.2 at 17px; Chrome 148 496.188), a gap
+        // older than INPUT-PAIR-KERNING with its own row
+        // (TEXTINPUT-GEEZA-LATIN); drop this exemption when that lands.
+        if (size * 10.0f32).fract() == 0.0 && !family.contains("Geeza") {
+            let mut style = rustkit_css::ComputedStyle::new();
+            style.font_family = family.to_string();
+            style.font_weight = rustkit_css::FontWeight(weight);
+            let page = rustkit_layout::shape_line_advances(text, &style, size).expect("page text advances");
+            assert_eq!(page.len(), shared.len(), "{family} {weight} {size}px");
+            let off: Vec<String> = text
+                .chars()
+                .zip(page.iter().zip(&shared))
+                .filter(|(_, (p, s))| (*p - *s).abs() > 0.05)
+                .map(|(c, (p, s))| format!("{c:?} page {p:.3} control {s:.3}"))
+                .collect();
+            assert!(off.is_empty(), "{family} {weight} {size}px: control advances off page text's:\n{}", off.join("\n"));
+        }
     }
 }
 
@@ -320,4 +351,35 @@ fn the_placeholder_is_drawn_with_the_fields_spacing_and_transform() {
         }
     }
     assert!(wrong.is_empty(), "placeholder off Chrome:\n{}", wrong.join("\n"));
+}
+
+/// INPUT-PAIR-KERNING: a text control's run is pair-kerned, as page text and
+/// Chrome's inputs are. Chrome for Testing 148.0.7778.216 draws an input's
+/// value with the ink of the kerned span (Arial "AVATAR Wolf To." ink
+/// 0..119 in both; with `font-kerning: none` 0..126), so the run's width
+/// is the kerned span's `getBoundingClientRect().width`. The run summed
+/// per-character raster advances with no kerning: 60 kerning-heavy
+/// characters were 30 px wider than Chrome's (and bestbuy's footer input
+/// +11.7 px, ZeuzGb 12-07).
+#[test]
+#[cfg(target_os = "macos")]
+fn the_text_control_run_is_pair_kerned_as_in_chrome() {
+    // 60 characters of kerning pairs and no ligature candidates (Chrome
+    // draws them with ligatures off at the same width).
+    const LONG: &str = "AVA To Wa Ty Yo We Av Ta Pa Yu LT AWAY Tokyo LTAV yo. AVATAR";
+    let mut wrong = Vec::new();
+    for (family, size, text, chrome) in [
+        ("Arial", 16.0, "AVATAR Wolf To.", 120.922),
+        ("Arial", 16.0, LONG, 484.109),
+        ("Helvetica", 16.0, "AVATAR Wolf To.", 120.969),
+        ("Helvetica", 16.0, LONG, 484.344),
+        ("Times New Roman", 16.0, "AVATAR Wolf To.", 119.156),
+        ("Times New Roman", 16.0, LONG, 465.234),
+    ] {
+        let ours: f32 = text_control_advances(text, 0.0, Color::BLACK, size, family, 400).iter().sum();
+        if (ours - chrome).abs() > 0.5 {
+            wrong.push(format!("{family} {size}px {:?}: {ours:.3}, Chrome {chrome:.3}", text.chars().take(6).collect::<String>()));
+        }
+    }
+    assert!(wrong.is_empty(), "text control runs off Chrome's kerned width:\n{}", wrong.join("\n"));
 }
