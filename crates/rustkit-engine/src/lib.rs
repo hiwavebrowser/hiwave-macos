@@ -1898,6 +1898,11 @@ struct DocState {
     /// is swapped in on a live turn when it lands, as its `font-display`
     /// allows ([`LateFont`]).
     live_fonts: Vec<script_net::LiveFuture<LateFont>>,
+    /// The sheets [`Engine::start_late_web_fonts`] last looked through for
+    /// `@font-face` rules: the link sheets, then each `<style>`'s.
+    font_sheets_scanned: Option<(Rc<Vec<Stylesheet>>, Vec<Rc<Stylesheet>>)>,
+    /// The `frame_generation` the live loop last looked for those rules at.
+    fonts_scanned_for: Option<u64>,
     /// The document's `<link rel=stylesheet>` elements in document order,
     /// each with its resolved URL: the load's, then as the live loop
     /// finds them. `external_stylesheets` is the sheet of each link whose
@@ -2285,6 +2290,8 @@ impl ViewState {
         self.lay.media_sizes.borrow_mut().clear();
         self.live_sheets.clear();
         self.live_fonts.clear();
+        self.font_sheets_scanned = None;
+        self.fonts_scanned_for = None;
         self.sheet_links.clear();
         self.external_sheet_owners = Rc::default();
         self.fetched_sheets.clear();
@@ -4691,6 +4698,8 @@ impl Engine {
                 live_media: Vec::new(),
                 live_sheets: Vec::new(),
                 live_fonts: Vec::new(),
+                font_sheets_scanned: None,
+                fonts_scanned_for: None,
                 sheet_links: Vec::new(),
                 external_sheet_owners: Rc::default(),
                 fetched_sheets: std::collections::HashMap::new(),
@@ -4825,6 +4834,8 @@ impl Engine {
                 live_media: Vec::new(),
                 live_sheets: Vec::new(),
                 live_fonts: Vec::new(),
+                font_sheets_scanned: None,
+                fonts_scanned_for: None,
                 sheet_links: Vec::new(),
                 external_sheet_owners: Rc::default(),
                 fetched_sheets: std::collections::HashMap::new(),
@@ -4976,6 +4987,8 @@ impl Engine {
                 live_media: Vec::new(),
                 live_sheets: Vec::new(),
                 live_fonts: Vec::new(),
+                font_sheets_scanned: None,
+                fonts_scanned_for: None,
                 sheet_links: Vec::new(),
                 external_sheet_owners: Rc::default(),
                 fetched_sheets: std::collections::HashMap::new(),
@@ -8838,6 +8851,15 @@ impl Engine {
             if let Err(e) = self.present_video_frame(id) {
                 debug!(?id, error = %e, "video frame present failed");
             }
+        }
+        // After every new display list (a layout this turn or since the last
+        // one, the load's included), as images are looked for.
+        if self
+            .views
+            .get(&id)
+            .is_some_and(|v| v.fonts_scanned_for != Some(v.frame_generation))
+        {
+            self.start_late_web_fonts(id);
         }
         if let Some(view) = self.views.get(&id) {
             out.in_flight +=
@@ -25544,45 +25566,9 @@ impl Engine {
         let inspector = &inspector;
         let fetches = targets.into_iter().enumerate().map(|(index, (key, family, url, display))| async move {
             info!(%family, url = %url_for_log(&url), "Loading web font");
-            // Owned, so the fetch can outlive this phase (below).
-            let (loader, inspector) = (loader.clone(), inspector.clone());
             let request = referrer.get_for(url.clone(), RequestDestination::Font);
             let log_url = url.clone();
-            let load = async move {
-                let guard = inspector
-                    .as_ref()
-                    .and_then(|i| i.begin_request(&url, "GET", ResourceType::Font, Some("css")))
-                    .map(|g| g.over_budget_at(deadline, "subresource budget spent"));
-                match loader.fetch(request).await {
-                    Ok(response) if response.ok() => {
-                        let received = guard.map(|g| g.received(&response));
-                        match response.bytes().await {
-                            Ok(bytes) => {
-                                if let Some(received) = received {
-                                    received.read(bytes.len());
-                                }
-                                Ok(bytes.to_vec())
-                            }
-                            Err(e) => {
-                                if let Some(received) = received {
-                                    received.fail(FailureStage::Connect, "body cut off");
-                                }
-                                Err(format!("Failed to read web font body: {e:?}"))
-                            }
-                        }
-                    }
-                    Ok(response) => {
-                        if let Some(guard) = guard {
-                            guard.received(&response).unread();
-                        }
-                        Err(format!("Failed to fetch web font: status {}", response.status))
-                    }
-                    Err(e) => {
-                        inspector::fail_net(guard, &e);
-                        Err(format!("Failed to fetch web font: {e:?}"))
-                    }
-                }
-            };
+            let load = Self::web_font_fetch(loader.clone(), inspector.clone(), request, url, deadline);
             // Not dropped at the budget: a face its `font-display` can still
             // swap in keeps fetching on the live loop.
             let mut load: script_net::LiveFuture<Result<Vec<u8>, String>> = Box::pin(load);
@@ -25629,6 +25615,129 @@ impl Engine {
             }
         }
         (loaded, still_out)
+    }
+
+    /// One `@font-face` file's fetch, owned so it can outlive the phase that
+    /// started it (a face over the budget lands on a live turn).
+    fn web_font_fetch(
+        loader: Arc<ResourceLoader>,
+        inspector: Option<Arc<Inspector>>,
+        request: Request,
+        url: Url,
+        deadline: tokio::time::Instant,
+    ) -> impl std::future::Future<Output = Result<Vec<u8>, String>> + 'static {
+        async move {
+            let guard = inspector
+                .as_ref()
+                .and_then(|i| i.begin_request(&url, "GET", ResourceType::Font, Some("css")))
+                .map(|g| g.over_budget_at(deadline, "subresource budget spent"));
+            match loader.fetch(request).await {
+                Ok(response) if response.ok() => {
+                    let received = guard.map(|g| g.received(&response));
+                    match response.bytes().await {
+                        Ok(bytes) => {
+                            if let Some(received) = received {
+                                received.read(bytes.len());
+                            }
+                            Ok(bytes.to_vec())
+                        }
+                        Err(e) => {
+                            if let Some(received) = received {
+                                received.fail(FailureStage::Connect, "body cut off");
+                            }
+                            Err(format!("Failed to read web font body: {e:?}"))
+                        }
+                    }
+                }
+                Ok(response) => {
+                    if let Some(guard) = guard {
+                        guard.received(&response).unread();
+                    }
+                    Err(format!("Failed to fetch web font: status {}", response.status))
+                }
+                Err(e) => {
+                    inspector::fail_net(guard, &e);
+                    Err(format!("Failed to fetch web font: {e:?}"))
+                }
+            }
+        }
+    }
+
+    /// LATE-SHEET-FONTFACE-FETCH: faces the document declares after the
+    /// load's font phase (a sheet over the budget, a link or `<style>` a
+    /// script inserted). Each face with no file yet is marked failed (its
+    /// runs draw the next family, and no second fetch starts) and fetched on
+    /// the live loop, swapped in as its `font-display` allows
+    /// ([`LateFont`]), timed from now. Called by a live turn after each new display list. The sheets
+    /// scanned last are kept, so a turn whose sheets are the same ones (by
+    /// identity: `<style>` sheets are cached by text) does no more than list
+    /// them.
+    fn start_late_web_fonts(&mut self, id: EngineViewId) {
+        let Some(view) = self.views.get_mut(&id) else {
+            return;
+        };
+        view.fonts_scanned_for = Some(view.frame_generation);
+        let Some(document) = view.document.clone() else {
+            return;
+        };
+        let external = view.external_stylesheets.clone();
+        let Some(view) = self.views.get(&id) else {
+            return;
+        };
+        let inline = self.inline_sheets(&document, Some(id));
+        let same = view.font_sheets_scanned.as_ref().is_some_and(|(ext, inl)| {
+            Rc::ptr_eq(ext, &external) && inl.len() == inline.len() && inl.iter().zip(&inline).all(|(a, b)| Rc::ptr_eq(a, b))
+        });
+        if same {
+            return;
+        }
+        let rules: Vec<_> = inline
+            .iter()
+            .flat_map(|sheet| sheet.font_face_rules())
+            .chain(external.iter().flat_map(|sheet| sheet.font_face_rules()))
+            .collect();
+        if let Some(view) = self.views.get_mut(&id) {
+            view.font_sheets_scanned = Some((external, inline));
+        }
+        let base = self.views.get(&id).and_then(|v| v.url.clone());
+        if self.load_local_web_fonts_from(base.as_ref(), &rules) > 0 {
+            if let Err(e) = self.relayout_for(id, RelayoutCause::FontLoaded) {
+                debug!(?id, error = %e, "relayout after late local web fonts failed");
+            }
+        }
+        // A document with no URL (`load_html`) has no subresource loads.
+        if base.is_none() {
+            return;
+        }
+        let partition = Self::font_partition(base.as_ref());
+        let started = std::time::Instant::now();
+        let deadline = self.subresource_deadline();
+        let referrer = self.subresource_referrer(id);
+        let inspector = self.views.get(&id).map(|v| v.inspector.clone());
+        let mut fetches = Vec::new();
+        for rule in rules {
+            let key = rustkit_layout::FontCacheKey::new(partition.clone(), &Self::layout_font_face(&rule));
+            if self.lctx.font_loader.is_loaded_key(&key) || self.lctx.font_loader.is_failed(&key) {
+                continue;
+            }
+            let FontSource::Remote(url) = resolve_font_source(base.as_ref(), &rule.src) else {
+                continue;
+            };
+            self.lctx.font_loader.mark_failed(key.clone());
+            let Some(swap_until) = LateFont::swap_until(rule.display, started) else {
+                continue;
+            };
+            info!(family = %rule.family, url = %url_for_log(&url), "Loading web font declared after the load");
+            let request = referrer.get_for(url.clone(), RequestDestination::Font);
+            let load = Self::web_font_fetch(self.loader.clone(), inspector.clone(), request, url, deadline);
+            fetches.push(Box::pin(async move {
+                let outcome = load.await;
+                LateFont { key, outcome, arrived: std::time::Instant::now(), swap_until }
+            }) as script_net::LiveFuture<LateFont>);
+        }
+        if let Some(view) = self.views.get_mut(&id) {
+            view.live_fonts.extend(fetches);
+        }
     }
 
 }
