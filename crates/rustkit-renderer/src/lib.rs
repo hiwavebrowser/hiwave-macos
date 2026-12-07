@@ -1006,6 +1006,13 @@ impl Renderer {
         };
     }
 
+    /// CAPTURE-EXACT-GLYPHS: the next frame draws every glyph at its exact
+    /// size (`glyph::SizeHistory::reset`). A capture calls this before it
+    /// renders; live frames after it start their history over.
+    pub fn draw_next_frame_exact(&mut self) {
+        self.size_history.reset();
+    }
+
     /// Set the viewport size.
     /// Render `commands` to an offscreen target and save it as PNG plus a
     /// JSON sidecar. The native-win32 shell's screenshot harness and
@@ -1021,6 +1028,7 @@ impl Renderer {
 
         let (texture, view) =
             screenshot::create_offscreen_target(&self.device, width, height, capture_format);
+        self.draw_next_frame_exact();
         self.execute(commands, &view)?;
 
         let readback = screenshot::GpuReadbackBuffer::new(&self.device, width, height);

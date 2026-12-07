@@ -375,6 +375,13 @@ pub struct SizeHistory {
 }
 
 impl SizeHistory {
+    /// CAPTURE-EXACT-GLYPHS: forget the frames drawn so far, so the next
+    /// one is a first frame and draws every size exact. A parity capture
+    /// is compared with Chrome, whatever the live frames before it did.
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
     /// A frame starts: this frame's sizes become the previous frame's.
     pub fn begin_frame(&mut self) {
         self.prev_changed = std::mem::take(&mut self.cur_changed);
