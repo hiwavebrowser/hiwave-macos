@@ -329,14 +329,21 @@ pub fn apply_mask_preblend(bitmap: &mut [u8], coverage: u8) {
 }
 
 /// A font size in px as a glyph key holds it (`GlyphKey::font_size`,
-/// `RunGlyphKey::font_size`): fixed point, tenths of a px.
+/// `RunGlyphKey::font_size`): fixed point, thousandths of a px, rounded
+/// (GLYPHKEY-SIZE-TRUNCATION). Tenths truncated 13.333px, the default text
+/// control size, to 13.3, so every glyph drew 0.25% narrow. Thousandths are
+/// as exact as the f32 for any real size, and a size computed two ways
+/// (13.333333 and 13.333334) is still one key. A resting page makes the
+/// same keys as with tenths; a font-size animation makes a key per frame,
+/// as Skia makes a strike per size, and the atlas bounds the memory (it
+/// starts over when full).
 pub fn size_key(px: f32) -> u32 {
-    (px * 10.0) as u32
+    (px * 1000.0).round() as u32
 }
 
 /// The px size a glyph key's `font_size` (`size_key`) rasterizes at.
 pub fn size_px(key: u32) -> f32 {
-    key as f32 / 10.0
+    key as f32 / 1000.0
 }
 
 impl RunGlyphKey {
