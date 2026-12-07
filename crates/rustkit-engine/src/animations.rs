@@ -89,6 +89,9 @@ pub(crate) enum AnimValue {
     Grid(GridTemplate),
     /// TRANS-F: a registered custom property's typed computed value.
     Custom(TypedValue),
+    /// A custom property's value that does not interpolate (unregistered,
+    /// or not of its registered syntax): discrete, flipped at 50%.
+    Raw(String),
 }
 
 /// One `filter` function as a transition reads it (filter-effects-1 §8):
@@ -126,12 +129,13 @@ impl PartialEq for AnimValue {
             (Filter(a, _), Filter(b, _)) => a == b,
             (Grid(a), Grid(b)) => a == b,
             (Custom(a), Custom(b)) => a == b,
+            (Raw(a), Raw(b)) => a == b,
             // Every variant by name: a new one is a compile error here
             // until its equality is decided.
             (
                 Number(_) | Length(_) | Color(_) | CurrentColor(_) | Transform(_) | Individual(_)
                 | LineHeight(_) | Radius(_) | BackgroundSizes(_) | Visibility(_) | Shadows(_)
-                | Filter(..) | Grid(_) | Custom(_),
+                | Filter(..) | Grid(_) | Custom(_) | Raw(_),
                 _,
             ) => false,
         }
@@ -296,7 +300,18 @@ const PROPS: &[Prop] = &[
     inset_prop!("right", right),
     inset_prop!("bottom", bottom),
     inset_prop!("left", left),
-    len_prop!("font-size", font_size),
+    // An animated size is a length: no keyword, absolute, so descendants
+    // inherit it instead of re-reading `medium` from the keyword table
+    // (KEYFRAMES-FONT-SIZE-EM).
+    Prop {
+        name: "font-size",
+        get: |s| AnimValue::Length(s.font_size.clone()),
+        set: |s, v| {
+            if let AnimValue::Length(l) = v {
+                s.set_font_size_length(l.clone());
+            }
+        },
+    },
     Prop {
         name: "line-height",
         get: |s| AnimValue::LineHeight(s.line_height),
@@ -1264,6 +1279,9 @@ pub(crate) struct Animations {
     /// The registered values the last overlay set, by element: the build
     /// cascades the element again with them (`take_custom_overlay`).
     custom_overlay: HashMap<usize, HashMap<String, String>>,
+    /// KEYFRAMES-FONT-SIZE-EM: the custom properties this element's CSS
+    /// animations set, for `transitions_overlay` to layer under its own.
+    anim_custom: HashMap<String, String>,
 }
 
 /// TRANS-F: a transition's `prop` at or past this is a registered custom
@@ -1337,6 +1355,39 @@ impl Animations {
     /// (`var()`) is known only to a cascade, so a frame takes a build.
     pub(crate) fn custom_running(&self) -> bool {
         self.transitions.iter().any(|t| t.prop >= CUSTOM_BASE)
+            || self
+                .css
+                .iter()
+                .any(|a| !a.cancelled && a.frames.iter().any(|f| f.values.iter().any(|(i, _)| *i >= CUSTOM_BASE)))
+    }
+
+    /// A keyframe's custom property values, under their `prop` indices:
+    /// typed where registered with a syntax that reads it, else discrete.
+    fn custom_frame_values(&mut self, frames: &mut [Frame]) {
+        for frame in frames.iter_mut() {
+            for (name, text) in std::mem::take(&mut frame.custom) {
+                let value = self
+                    .registry
+                    .as_ref()
+                    .and_then(|r| r.get(&name))
+                    .and_then(|reg| reg.syntax.compute(&text, &Default::default()))
+                    .map_or_else(|| AnimValue::Raw(text.trim().to_string()), AnimValue::Custom);
+                let i = self.custom_index(&name);
+                frame.values.retain(|(j, _)| *j != i);
+                frame.values.push((i, value));
+            }
+        }
+    }
+
+    /// The value of custom property `name` in `style`, as a keyframe
+    /// reads it.
+    fn custom_value(&self, name: &str, style: &ComputedStyle) -> AnimValue {
+        let text = style.custom_properties.get(name).unwrap_or_default();
+        self.registry
+            .as_ref()
+            .and_then(|r| r.get(name))
+            .and_then(|reg| reg.syntax.compute(&text, &Default::default()))
+            .map_or_else(|| AnimValue::Raw(text.trim().to_string()), AnimValue::Custom)
     }
 
     /// The registered values `node`'s overlay set in this build, if any.
@@ -1794,7 +1845,7 @@ impl Animations {
     /// Overlay the running transitions of this element.
     fn transitions_overlay(&mut self, node: usize, style: &mut ComputedStyle) {
         let now = self.clock_ms;
-        let mut custom: HashMap<String, String> = HashMap::new();
+        let mut custom: HashMap<String, String> = std::mem::take(&mut self.anim_custom);
         let mut i = 0;
         while i < self.transitions.len() {
             if self.transitions[i].node != node {
@@ -1977,6 +2028,9 @@ pub(crate) struct Frame {
     pub(crate) offset: f32,
     pub(crate) values: Vec<(usize, AnimValue)>,
     pub(crate) timing: Option<TimingFunction>,
+    /// The custom properties (`--*`) the keyframe sets, as written; the
+    /// animation moves them to `values` when it starts.
+    pub(crate) custom: Vec<(String, String)>,
 }
 
 /// The indices of the animatable properties `name` sets: its own, or the
@@ -2289,9 +2343,10 @@ impl Animations {
                 None => {
                     // No `@keyframes` of that name: no animation (Chrome
                     // lists none and fires nothing).
-                    let Some(frames) = resolve(name, style) else {
+                    let Some(mut frames) = resolve(name, style) else {
                         continue;
                     };
+                    self.custom_frame_values(&mut frames);
                     let id = self.next_id();
                     self.css.push(CssAnimation {
                         id,
@@ -2345,6 +2400,17 @@ impl Animations {
             }
         }
         let mut events = Vec::new();
+        let mut custom: Vec<(usize, AnimValue)> = Vec::new();
+        let underlying_custom: HashMap<usize, AnimValue> = self
+            .css
+            .iter()
+            .filter(|a| a.node == node && !a.cancelled)
+            .flat_map(|a| a.props())
+            .filter_map(|i| {
+                let name = self.custom_names.get(i.checked_sub(CUSTOM_BASE)?)?;
+                Some((i, self.custom_value(name, style)))
+            })
+            .collect();
         for a in self
             .css
             .iter_mut()
@@ -2363,6 +2429,12 @@ impl Animations {
                     events.push((a.clone(), "animationiteration", elapsed));
                 }
                 for prop in a.props() {
+                    if let Some(underlying) = underlying_custom.get(&prop) {
+                        let value = a.value_of(prop, p, underlying);
+                        custom.retain(|(i, _)| *i != prop);
+                        custom.push((prop, value));
+                        continue;
+                    }
                     let underlying = (PROPS[prop].get)(style);
                     let value = a.value_of(prop, p, &underlying);
                     (PROPS[prop].set)(style, &value);
@@ -2377,6 +2449,21 @@ impl Animations {
         for (a, kind, elapsed) in events {
             self.push_animation_event(&a, kind, elapsed);
         }
+        // Custom properties: layered with the transitions' (which win) in
+        // `transitions_overlay`, so descendants inherit them and the
+        // element's own `var()` is cascaded again (KEYFRAMES-FONT-SIZE-EM).
+        self.anim_custom = custom
+            .into_iter()
+            .filter_map(|(i, value)| {
+                let name = self.custom_names.get(i - CUSTOM_BASE)?.clone();
+                let text = match value {
+                    AnimValue::Custom(v) => v.to_css(),
+                    AnimValue::Raw(v) => v,
+                    _ => return None,
+                };
+                Some((name, text))
+            })
+            .collect();
         // Paint reads the animated opacity (layout's `group_opacity` takes
         // the settled frame for a box that names an animation).
         if items.iter().any(named) {
@@ -2646,7 +2733,7 @@ impl Animations {
         for a in self.css.iter().filter(|a| !a.cancelled && split_key(a.node).1.is_none()) {
             let props = out.entry(a.node).or_default();
             for prop in a.props() {
-                props.push(PROPS[prop].name.to_string());
+                props.push(self.prop_label(prop).to_string());
             }
         }
         out

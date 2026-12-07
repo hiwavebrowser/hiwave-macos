@@ -247,7 +247,12 @@ impl LayoutCtx {
                     let mut probe = base.clone();
                     let mut timing = None;
                     let mut props = Vec::new();
+                    let mut custom = Vec::new();
                     for declaration in &block.declarations {
+                        if declaration.property.starts_with("--") {
+                            custom.push((declaration.property.clone(), declaration.value.clone()));
+                            continue;
+                        }
                         let property = declaration.property.to_ascii_lowercase();
                         if property == "animation-timing-function" {
                             timing = Some(crate::parse_timing_function(&declaration.value));
@@ -267,6 +272,7 @@ impl LayoutCtx {
                             offset,
                             values: values.clone(),
                             timing: timing.clone(),
+                            custom: custom.clone(),
                         });
                     }
                 }
