@@ -16574,11 +16574,26 @@ impl layout_ctx::LayoutCtx {
                     let density = pick.as_ref().map_or(1.0, |p| p.density);
                     let src = pick.map(|p| p.url).unwrap_or_default();
 
-                    // Parse explicit dimensions from attributes
-                    let explicit_width: Option<f32> =
-                        attributes.get("width").and_then(|w| w.parse().ok());
-                    let explicit_height: Option<f32> =
-                        attributes.get("height").and_then(|h| h.parse().ok());
+                    // Parse explicit dimensions from attributes: HTML
+                    // dimension values, so `245px` is 245, `7xyz` 7, `50%` a
+                    // percentage and `+20` nothing (IMG-ATTR-UNITS). Only a
+                    // plain number was read, as `f32::parse` reads it.
+                    let hint = |name: &str| {
+                        attributes
+                            .get(name)
+                            .and_then(|v| html_dimension(v, false))
+                            .and_then(|v| rustkit_css::parse_length(&v))
+                    };
+                    let (width_hint, height_hint) = (hint("width"), hint("height"));
+                    // The px ones also stand in for a natural size the
+                    // image does not have yet; a percentage cannot.
+                    let px = |l: &Option<rustkit_css::Length>| match l {
+                        Some(rustkit_css::Length::Px(v)) => Some(*v),
+                        Some(rustkit_css::Length::Zero) => Some(0.0),
+                        _ => None,
+                    };
+                    let explicit_width: Option<f32> = px(&width_hint);
+                    let explicit_height: Option<f32> = px(&height_hint);
 
                     // width=/height= attributes are presentational hints: they set
                     // the used size like CSS width/height (lowest priority), they do
@@ -16589,14 +16604,14 @@ impl layout_ctx::LayoutCtx {
                     // 500x250 for a 2:1 image in a 500px box), not 100. An
                     // `auto` nobody declared is the absence of a size and
                     // takes the hint.
-                    if let Some(w) = explicit_width {
+                    if let Some(w) = width_hint {
                         if matches!(style.width, rustkit_css::Length::Auto) && !style.size_declared[0] {
-                            style.width = rustkit_css::Length::Px(w);
+                            style.width = w;
                         }
                     }
-                    if let Some(h) = explicit_height {
+                    if let Some(h) = height_hint {
                         if matches!(style.height, rustkit_css::Length::Auto) && !style.size_declared[1] {
-                            style.height = rustkit_css::Length::Px(h);
+                            style.height = h;
                         }
                     }
 
