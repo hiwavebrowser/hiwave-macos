@@ -1167,6 +1167,8 @@ mod abspos_static_rest_tests;
 mod abspos_inline_line_tests;
 #[cfg(test)]
 mod grid_in_flex_tests;
+#[cfg(test)]
+mod clear_beside_float_tests;
 #[cfg(all(test, feature = "headless"))]
 mod grid_auto_repeat_percent_tests;
 #[cfg(all(test, feature = "headless"))]
