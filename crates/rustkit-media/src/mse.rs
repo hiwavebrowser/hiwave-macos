@@ -613,6 +613,21 @@ mod tests {
         assert_eq!(chrome(&["error", "error"]).as_u64(), Some(3));
     }
 
+    /// abort() (the reset parser state): half a segment's bytes are dropped, so the
+    /// whole segment appended next buffers as Chrome's `abort` case does.
+    #[test]
+    fn reset_parser_drops_a_partial_segment() {
+        let mut sb = fed("av", &[]);
+        let seg = fixture("av/seg1.m4s");
+        sb.append(&seg[..seg.len() / 2]).unwrap();
+        sb.reset_parser();
+        sb.append(&seg).unwrap();
+        assert_eq!(
+            round(sb.buffered(false)),
+            spans(&chrome(&["abort", "after", "sb", "0"]))
+        );
+    }
+
     /// Every fixture frame is a sync frame, so this builds a GOP by hand: frames that
     /// depend on a removed frame go with it, up to the next random access point.
     #[test]

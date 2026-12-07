@@ -242,3 +242,205 @@ fn decoding_info_answers_from_the_same_table() {
     ];
     assert_eq!(ev(&b, "got.join('\\n')"), want.join("\n"));
 }
+
+// ---- SourceBuffer appends, removes and abort over rustkit_media::mse, on a MediaSource
+// the engine opened (`__rk.mseOpen`, what the element attach calls). The logs are the
+// oracle's Rig lines with the element's (`v:`) and the step marks (`<…>`) left out.
+
+/// A fixture's bytes (`fixtures/media/mse`).
+fn fixture(path: &str) -> Vec<u8> {
+    std::fs::read(format!(
+        "{}/../../fixtures/media/mse/{path}",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap()
+}
+
+fn host(b: &DomBindings, script: &str) {
+    b.runtime.borrow_mut().evaluate_with_host(script).unwrap();
+}
+
+/// Puts `bytes` in the page as `__bytes[name]`, a Uint8Array.
+fn give(b: &DomBindings, name: &str, bytes: Vec<u8>) {
+    const KEY: u64 = 0x5e_9e47;
+    b.runtime.borrow_mut().stash_bytes(KEY, bytes);
+    host(b, &format!("(globalThis.__bytes = globalThis.__bytes || {{}})['{name}'] = new Uint8Array(__rk.takeBytes({KEY}));"));
+}
+
+/// The oracle's Rig without the element: an open MediaSource with every event logged.
+fn rig(types: &[&str]) -> DomBindings {
+    let b = bindings();
+    b.evaluate(
+        "var log = [];
+         function ranges(r) { var o = []; for (var i = 0; i < r.length; i++) o.push([+r.start(i).toFixed(4), +r.end(i).toFixed(4)]); return o; }
+         function dur(d) { return Number.isFinite(d) ? +d.toFixed(4) : String(d); }
+         var ms = new MediaSource(), sbs = [];
+         ['sourceopen', 'sourceended', 'sourceclose'].forEach(function (e) {
+             ms.addEventListener(e, function () { log.push('ms:' + e + ':' + ms.readyState + ':d' + dur(ms.duration)); });
+         });
+         ['addsourcebuffer', 'removesourcebuffer'].forEach(function (e) {
+             ms.sourceBuffers.addEventListener(e, function () { log.push('list:' + e + ':' + ms.sourceBuffers.length); });
+         });
+         function add(type) {
+             var sb = ms.addSourceBuffer(type), i = sbs.length;
+             sbs.push(sb);
+             ['updatestart', 'update', 'updateend', 'error', 'abort'].forEach(function (e) {
+                 sb.addEventListener(e, function () { log.push('sb' + i + ':' + e + ':u' + (+sb.updating) + ':' + JSON.stringify(ranges(sb.buffered))); });
+             });
+         }
+         function append(i, name) { sbs[i].appendBuffer(__bytes[name]); log.push('sync:updating=' + (+sbs[i].updating)); }",
+    )
+    .unwrap();
+    host(&b, "__rk.mseOpen(ms);");
+    b.run_timers(0, 1_000).unwrap();
+    for t in types {
+        b.evaluate(&format!("add('{t}')")).unwrap();
+    }
+    b.run_timers(0, 1_000).unwrap();
+    b
+}
+
+const AV: &str = "video/mp4; codecs=\"avc1.42C00A, mp4a.40.2\"";
+
+/// Appends the fixture `path` to buffer `i` and runs the tasks it queued.
+fn append(b: &DomBindings, i: usize, path: &str) {
+    give(b, path, fixture(path));
+    b.evaluate(&format!("append({i}, '{path}')")).unwrap();
+    b.run_timers(0, 1_000).unwrap();
+}
+
+fn log(b: &DomBindings) -> Vec<String> {
+    serde_json::from_str(&ev(b, "JSON.stringify(log)")).unwrap()
+}
+
+/// Chrome's log for `case` without the element's lines and the step marks.
+fn chrome_log(log: &Value) -> Vec<String> {
+    log.as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l.as_str().unwrap().to_string())
+        .filter(|l| !l.starts_with("v:") && !l.starts_with('<'))
+        .collect()
+}
+
+#[test]
+fn appends_fire_chromes_events_and_buffered_grows_by_segment() {
+    let b = rig(&[AV]);
+    for p in ["av/init.mp4", "av/seg1.m4s", "av/seg2.m4s", "av/seg3.m4s"] {
+        append(&b, 0, p);
+    }
+    assert_eq!(log(&b), chrome_log(&chrome(&["append", "log"])));
+    assert_eq!(
+        ev(&b, "sbs[0].mode"),
+        chrome(&["append", "mode"]).as_str().unwrap()
+    );
+    // After the init segment, the stream's duration (no mehd: Infinity).
+    assert_eq!(ev(&b, "String(ms.duration)"), "Infinity");
+}
+
+#[test]
+fn appending_while_updating_throws_invalid_state() {
+    let b = rig(&[AV]);
+    give(&b, "i", fixture("av/init.mp4"));
+    assert_eq!(
+        err(
+            &b,
+            "sbs[0].appendBuffer(__bytes.i); sbs[0].appendBuffer(__bytes.i)"
+        ),
+        chrome(&["append", "append_while_updating"])
+            .as_str()
+            .unwrap()
+    );
+}
+
+#[test]
+fn two_buffers_each_buffer_their_own_track() {
+    let b = rig(&[
+        "video/mp4; codecs=\"avc1.42C00A\"",
+        "audio/mp4; codecs=\"mp4a.40.2\"",
+    ]);
+    append(&b, 0, "v64/init.mp4");
+    append(&b, 1, "a/init.mp4");
+    append(&b, 0, "v64/seg1.m4s");
+    append(&b, 0, "v64/seg2.m4s");
+    append(&b, 1, "a/seg1.m4s");
+    assert_eq!(log(&b), chrome_log(&chrome(&["split", "log"])));
+}
+
+#[test]
+fn a_skipped_segment_leaves_a_gap() {
+    let b = rig(&[AV]);
+    for p in ["av/init.mp4", "av/seg1.m4s", "av/seg3.m4s"] {
+        append(&b, 0, p);
+    }
+    assert_eq!(log(&b), chrome_log(&chrome(&["gap", "log"])));
+}
+
+#[test]
+fn timestamp_offset_moves_the_segment() {
+    let b = rig(&[AV]);
+    append(&b, 0, "av/init.mp4");
+    b.evaluate("sbs[0].timestampOffset = 10").unwrap();
+    append(&b, 0, "av/seg1.m4s");
+    assert_eq!(log(&b), chrome_log(&chrome(&["offset", "log"])));
+    assert_eq!(
+        ev(&b, "sbs[0].timestampOffset"),
+        chrome(&["offset", "timestampOffset"]).to_string()
+    );
+}
+
+#[test]
+fn remove_snaps_to_frames_and_keyframes() {
+    let b = rig(&[AV]);
+    for p in ["av/init.mp4", "av/seg1.m4s", "av/seg2.m4s", "av/seg3.m4s"] {
+        append(&b, 0, p);
+    }
+    b.evaluate("sbs[0].remove(0.5, 1.5); log.push('sync:updating=' + (+sbs[0].updating));")
+        .unwrap();
+    b.run_timers(0, 1_000).unwrap();
+    assert_eq!(log(&b), chrome_log(&chrome(&["remove", "log"])));
+    assert_eq!(
+        err(&b, "sbs[0].remove(2, 1)"),
+        chrome(&["remove", "remove_end_before_start"])
+            .as_str()
+            .unwrap()
+    );
+}
+
+#[test]
+fn a_corrupt_segment_errors_and_ends_the_stream() {
+    let b = rig(&[AV]);
+    append(&b, 0, "av/init.mp4");
+    // The oracle's corruption: bytes 8..64 of segment 1 set to 0xff.
+    let mut bad = fixture("av/seg1.m4s");
+    bad[8..64].fill(0xff);
+    give(&b, "bad", bad);
+    b.evaluate("append(0, 'bad')").unwrap();
+    b.run_timers(0, 1_000).unwrap();
+    assert_eq!(log(&b), chrome_log(&chrome(&["error", "log"])));
+    assert_eq!(ev(&b, "ms.readyState"), "ended");
+    assert_eq!(
+        err(&b, "sbs[0].appendBuffer(__bytes.bad)"),
+        chrome(&["error", "append_after_error"]).as_str().unwrap()
+    );
+}
+
+#[test]
+fn abort_cancels_the_append_and_resets_the_window() {
+    let b = rig(&[AV]);
+    append(&b, 0, "av/init.mp4");
+    give(&b, "s1", fixture("av/seg1.m4s"));
+    b.evaluate("sbs[0].appendBuffer(__bytes.s1); sbs[0].abort(); log.push('sync:updating=' + (+sbs[0].updating));")
+        .unwrap();
+    b.run_timers(0, 1_000).unwrap();
+    assert_eq!(ev(&b, "JSON.stringify(ranges(sbs[0].buffered))"), "[]");
+    append(&b, 0, "av/seg1.m4s");
+    assert_eq!(log(&b), chrome_log(&chrome(&["abort", "log"])));
+    assert_eq!(err(&b, "sbs[0].abort()"), "no throw");
+    b.evaluate("sbs[0].appendWindowStart = 0.5; sbs[0].abort();")
+        .unwrap();
+    assert_eq!(
+        ev(&b, "sbs[0].appendWindowStart"),
+        chrome(&["abort", "window_after_abort"]).to_string()
+    );
+}
