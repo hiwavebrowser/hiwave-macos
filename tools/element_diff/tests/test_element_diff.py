@@ -440,13 +440,18 @@ def test_broken_image_from_har_and_summary_counts():
         # over 4px: body, section.a, img, div.b, div.c, div.d; flagged among
         # them: body, section.a, img, div.b.
         "flagged_over_threshold": 4,
+        # div.c and div.d only moved up with the 40px-short section (div.b's
+        # bottom edge): displaced.
+        "displaced": 2,
+        "displaced_over_threshold": 2,
+        "other_over_threshold": 0,
     }
     assert result["summary"]["over_threshold"] == 6
     by_path = {e["path"]: e for e in result["elements"]}
     assert by_path["body > div.b"].get("broken_image") is True
     assert "broken_image" not in by_path["body > div.c"]
     text = ed.format_summary(result["summary"])
-    assert "broken images: 1; flagged 5 matched, 4 of 6 over 4px" in text
+    assert "broken images: 1; over 4px: 6 = flagged 4 + displaced 2 + other 0" in text
     assert "[broken-image]" in text
 
 
@@ -481,3 +486,77 @@ def test_cli_reads_gzipped_har(tmp_path):
                   "--har", str(tmp_path / "s.har.gz"), "--out", str(out)])
     assert rc == 0
     assert json.loads(out.read_text())["summary"]["broken_image"]["flagged_over_threshold"] == 4
+
+
+def section_above_list_page(item_error=None):
+    """body > [section.s > img (broken), ul > li x3, footer]: the section is
+    100px short on our side, so the list and the footer sit 100px higher.
+    ``item_error`` gives the second item an error of its own."""
+    chrome = chrome_doc(
+        chrome_el("body", 0, 0, 400, 600, parent=None),
+        chrome_el("body > section.s", 0, 0, 400, 300, parent=0),
+        chrome_el("body > section.s > img", 0, 0, 400, 300, parent=1, src="https://a.test/hero.webp", broken=True),
+        chrome_el("body > ul", 0, 300, 400, 150, parent=0),
+        chrome_el("body > ul > li:nth-of-type(1)", 0, 300, 400, 50, parent=3),
+        chrome_el("body > ul > li:nth-of-type(2)", 0, 350, 400, 50, parent=3),
+        chrome_el("body > ul > li:nth-of-type(3)", 0, 400, 400, 50, parent=3),
+        chrome_el("body > footer", 0, 450, 400, 150, parent=0),
+    )
+    w2 = 400 if item_error is None else 400 + item_error
+    ours = ours_doc(
+        box("body", 0, 0, 400, 500, children=[
+            box("body > section.s", 0, 0, 400, 200, children=[
+                box("body > section.s > img", 0, 0, 400, 200, tag="img"),
+            ]),
+            box("body > ul", 0, 200, 400, 150, children=[
+                box("body > ul > li:nth-of-type(1)", 0, 200, 400, 50),
+                box("body > ul > li:nth-of-type(2)", 0, 250, w2, 50),
+                box("body > ul > li:nth-of-type(3)", 0, 300, 400, 50),
+            ]),
+            # The footer moved with the section AND is 30px too tall.
+            box("body > footer", 0, 350, 400, 180),
+        ])
+    )
+    return ours, chrome
+
+
+def test_list_below_a_short_section_is_displaced_not_a_mover():
+    ours, chrome = section_above_list_page()
+    result = ed.compare(ours, chrome)
+    b = result["summary"]["broken_image"]
+    by_path = {e["path"]: e for e in result["elements"]}
+    # The section holds the broken image; ul is its next sibling: flagged.
+    for p in ("body", "body > section.s", "body > section.s > img", "body > ul"):
+        assert by_path[p].get("broken_image") is True, p
+    # The items are not flagged (ul's children are no image's neighbours) but
+    # moved by exactly the section's bottom-edge delta (-100): displaced.
+    for n in (1, 2, 3):
+        e = by_path[f"body > ul > li:nth-of-type({n})"]
+        assert "broken_image" not in e and e.get("displaced") is True, n
+    # The footer moved the same way but is also 30px too tall: a real mover.
+    assert "displaced" not in by_path["body > footer"]
+    assert result["summary"]["over_threshold"] == 8
+    assert (b["flagged_over_threshold"], b["displaced_over_threshold"], b["other_over_threshold"]) == (4, 3, 1)
+    text = ed.format_summary(result["summary"])
+    assert "over 4px: 8 = flagged 4 + displaced 3 + other 1 (only other counts as a real mover)" in text
+
+
+def test_a_displaced_element_with_an_error_of_its_own_is_a_mover():
+    ours, chrome = section_above_list_page(item_error=20)
+    result = ed.compare(ours, chrome)
+    by_path = {e["path"]: e for e in result["elements"]}
+    assert "displaced" not in by_path["body > ul > li:nth-of-type(2)"]
+    assert by_path["body > ul > li:nth-of-type(3)"].get("displaced") is True
+    assert result["summary"]["broken_image"]["other_over_threshold"] == 2
+
+
+def test_a_shift_the_short_block_does_not_explain_is_a_mover():
+    ours, chrome = section_above_list_page()
+    # Item 3 sits 10px further up than the section's delta explains.
+    for b in ours["root"]["children"][0]["children"][1]["children"]:
+        if b["selector"].endswith("(3)"):
+            b["border_box"]["y"] -= 10
+    result = ed.compare(ours, chrome)
+    by_path = {e["path"]: e for e in result["elements"]}
+    assert "displaced" not in by_path["body > ul > li:nth-of-type(3)"]
+    assert by_path["body > ul > li:nth-of-type(1)"].get("displaced") is True

@@ -384,6 +384,77 @@ def broken_image_flags(
     return flagged, len(broken)
 
 
+DISPLACED_PX = 2.0
+
+
+def displaced_by_broken_image(
+    chrome: List[Dict[str, Any]],
+    flagged: set,
+    records: Dict[int, Dict[str, Any]],
+    threshold: float = DEFAULT_THRESHOLD_PX,
+) -> set:
+    """Chrome indices of unflagged elements that only moved with a broken image.
+
+    A broken image changes the height of the block holding it, and everything
+    after that block moves by the change. Such an element is "displaced": its
+    y-delta is within DISPLACED_PX of the bottom-edge delta of the nearest
+    flagged block above it, and its other deltas are within ``threshold`` (an
+    element that is also the wrong width or height is wrong on its own).
+
+    The block is found from the last flagged element before the element in
+    document order that is not one of its ancestors (``body`` and the
+    element's own wrappers hold the image too), widened to the outermost
+    flagged ancestor that still is not one: the section, not the image's
+    last sibling inside it. ``records`` maps Chrome index to element record
+    (matched elements only); the bottom-edge delta is that block's
+    ``(ours.y + ours.h) - (chrome.y + chrome.h)``.
+    """
+    parent = {c["index"]: c.get("parent") for c in chrome}
+
+    def ancestors(i: int) -> set:
+        out, p = set(), parent.get(i)
+        while p is not None and p not in out:
+            out.add(p)
+            p = parent.get(p)
+        return out
+
+    def bottom_delta(r: Dict[str, Any]) -> float:
+        return (r["ours"]["y"] + r["ours"]["h"]) - (r["chrome"]["y"] + r["chrome"]["h"])
+
+    displaced: set = set()
+    seen_flagged: List[int] = []  # flagged indices so far, in document order
+    for i in sorted(c["index"] for c in chrome):
+        if i in flagged:
+            seen_flagged.append(i)
+            continue
+        rec = records.get(i)
+        if rec is None or not seen_flagged:
+            continue
+        above = ancestors(i)
+        block = next((f for f in reversed(seen_flagged) if f not in above), None)
+        if block is None:
+            continue
+        # Widen to the outermost flagged block that is not an ancestor, and
+        # keep the outermost of those that was matched.
+        best = block if block in records else None
+        p = parent.get(block)
+        while p is not None and p in flagged and p not in above:
+            if p in records:
+                best = p
+            p = parent.get(p)
+        if best is None:
+            continue
+        shift = bottom_delta(records[best])
+        if abs(shift) <= DISPLACED_PX:
+            continue
+        if abs(rec["dy"] - shift) > DISPLACED_PX:
+            continue
+        if max(abs(rec["dx"]), abs(rec["dw"]), abs(rec["dh"])) > threshold:
+            continue
+        displaced.add(i)
+    return displaced
+
+
 # ---------------------------------------------------------------------------
 # Scoring
 # ---------------------------------------------------------------------------
@@ -461,11 +532,15 @@ def compare(
     has_data = har_urls_with_data(har_doc) if har_doc is not None else None
     flagged, broken_count = broken_image_flags(chrome, has_data)
     elements = []
+    records: Dict[int, Dict[str, Any]] = {}
     for k, o, c in pairs:
         rec = element_record(k, o, c)
         if c["index"] in flagged:
             rec["broken_image"] = True
+        records[c["index"]] = rec
         elements.append(rec)
+    for i in displaced_by_broken_image(chrome, flagged, records, threshold):
+        records[i]["displaced"] = True
     within = [e for e in elements if e["max_error"] <= tolerance]
     over = [e for e in elements if e["max_error"] > threshold]
     first = over[0] if over else None  # elements are in Chrome document order
@@ -485,6 +560,8 @@ def compare(
         b = {k: e[k] for k in ("path", "tag", "class", "dx", "dy", "dw", "dh", "max_error", "area_error")}
         if e.get("broken_image"):
             b["broken_image"] = True
+        if e.get("displaced"):
+            b["displaced"] = True
         return b
 
     by_key: Dict[str, int] = {}
@@ -519,6 +596,13 @@ def compare(
             "images": broken_count,
             "flagged": sum(1 for e in elements if e.get("broken_image")),
             "flagged_over_threshold": sum(1 for e in over if e.get("broken_image")),
+            "displaced": sum(1 for e in elements if e.get("displaced")),
+            "displaced_over_threshold": sum(1 for e in over if e.get("displaced")),
+            # The movers neither a broken image nor its knock-on explains:
+            # the only ones that count as real.
+            "other_over_threshold": sum(
+                1 for e in over if not e.get("broken_image") and not e.get("displaced")
+            ),
         },
         "text_backend": ours_doc.get("text_backend"),
         "text_metrics_font_derived": ours_doc.get("text_metrics_font_derived"),
@@ -649,8 +733,9 @@ def format_summary(s: Dict[str, Any]) -> str:
         lines.append(
             f"broken images: {b['images']}"
             + ("" if b["har"] else " (capture only, no --har)")
-            + f"; flagged {b['flagged']} matched, "
-            f"{b['flagged_over_threshold']} of {s['over_threshold']} over {s['threshold_px']:g}px"
+            + f"; over {s['threshold_px']:g}px: {s['over_threshold']} = "
+            f"flagged {b['flagged_over_threshold']} + displaced {b['displaced_over_threshold']} "
+            f"+ other {b['other_over_threshold']} (only other counts as a real mover)"
         )
     elif b.get("har"):
         lines.append("broken images: capture has no img src/broken fields (re-capture with element_rects.mjs)")
@@ -660,6 +745,7 @@ def format_summary(s: Dict[str, Any]) -> str:
             lines.append(
                 f"  {e['area_error']:>10.0f}px²  max {e['max_error']:>7.2f}  {e['path']}"
                 + ("  [broken-image]" if e.get("broken_image") else "")
+                + ("  [displaced]" if e.get("displaced") else "")
             )
     if s.get("warning"):
         lines.append("WARNING: " + s["warning"])

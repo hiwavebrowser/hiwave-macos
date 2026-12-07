@@ -152,11 +152,22 @@ when the capture says so, or with `--har` when its URL has no body in the HAR
 gets `"broken_image": true` when its own subtree, or the subtree of its
 nearest previous or next sibling, holds a broken image.
 
-`summary.broken_image`: `images` (broken images), `flagged` (matched elements
-flagged), `flagged_over_threshold` (how many of the `over_threshold` movers
-are flagged), `har`, and `capture_has_image_fields` (false for a capture made
-before these fields: re-capture rather than read 0 as "none"). Flagged rows
-in the worst list end in `[broken-image]`.
+A broken image also moves everything after the block that holds it. An
+unflagged element is `"displaced": true` when its `dy` is within 2px of the
+bottom-edge delta (ours minus Chrome) of the nearest flagged block above it
+and its other deltas are within the threshold (a displaced element that is
+also the wrong size is wrong on its own). That block is the last flagged
+element before it in document order that is not its ancestor, widened to the
+outermost flagged ancestor that still is not one (the section, not the image
+inside it).
+
+`summary.broken_image`: `images` (broken images), `flagged` and `displaced`
+(matched elements), and the `over_threshold` movers split three ways:
+`flagged_over_threshold`, `displaced_over_threshold` and
+`other_over_threshold`. Only `other` counts as a real mover. Also `har`, and
+`capture_has_image_fields` (false for a capture made before these fields:
+re-capture rather than read 0 as "none"). Rows in the worst list end in
+`[broken-image]` or `[displaced]`.
 
 ## Overlay
 
