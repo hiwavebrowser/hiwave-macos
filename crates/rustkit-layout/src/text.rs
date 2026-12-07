@@ -3168,6 +3168,57 @@ impl TextShaper {
         }
     }
 
+    /// Per-character pair kerning for `text` in the first face of `font_chain` that resolves
+    /// (as `shape` picks it): the `kerning_deltas` page text is shaped with, summed over each
+    /// character's UTF-16 units. Text controls add it to their per-character raster advances
+    /// (INPUT-PAIR-KERNING): Chrome kerns an input's value as it kerns page text.
+    #[cfg(target_os = "macos")]
+    pub fn pair_kerning(&self, text: &str, font_chain: &FontFamilyChain, weight: FontWeight, size: f32) -> Vec<f32> {
+        extern "C" {
+            fn CTFontGetGlyphsForCharacters(
+                font: core_text::font::CTFontRef,
+                characters: *const u16,
+                glyphs: *mut u16,
+                count: isize,
+            ) -> bool;
+            fn CTFontGetAdvancesForGlyphs(
+                font: core_text::font::CTFontRef,
+                orientation: u32,
+                glyphs: *const u16,
+                advances: *mut CGSize,
+                count: isize,
+            ) -> f64;
+        }
+        let chars: Vec<char> = text.chars().collect();
+        if chars.len() < 2 || size <= 0.0 {
+            return vec![0.0; chars.len()];
+        }
+        let Some(ct_font) = font_chain
+            .all_families()
+            .find_map(|family| Self::create_ct_font_with_traits(family, size, weight.0, false).ok())
+        else {
+            return vec![0.0; chars.len()];
+        };
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let mut glyphs = vec![0u16; units.len()];
+        let mut nominal = vec![CGSize::new(0.0, 0.0); units.len()];
+        unsafe {
+            CTFontGetGlyphsForCharacters(ct_font.as_concrete_TypeRef(), units.as_ptr(), glyphs.as_mut_ptr(), units.len() as isize);
+            CTFontGetAdvancesForGlyphs(ct_font.as_concrete_TypeRef(), 0, glyphs.as_ptr(), nominal.as_mut_ptr(), units.len() as isize);
+        }
+        let deltas = Self::kerning_deltas(&ct_font, text, &nominal, size);
+        let mut unit = 0;
+        chars
+            .iter()
+            .map(|c| {
+                let n = c.len_utf16();
+                let d = deltas[unit..unit + n].iter().sum();
+                unit += n;
+                d
+            })
+            .collect()
+    }
+
     /// Per-UTF-16-unit kerning adjustments for `text` in `font`.
     ///
     /// `CTFontGetAdvancesForGlyphs` returns each glyph's nominal advance, so

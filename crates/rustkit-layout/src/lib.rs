@@ -15653,6 +15653,26 @@ impl DisplayList {
     }
 }
 
+/// Per-character pair kerning for `text` in `font_family` (a CSS family list), as page text
+/// is kerned (`TextShaper::pair_kerning`); zeros where it is not measured (not macOS). Text
+/// controls add it to their per-character advances (INPUT-PAIR-KERNING).
+pub fn text_pair_kerning(text: &str, font_family: &str, font_size: f32, font_weight: u16) -> Vec<f32> {
+    #[cfg(target_os = "macos")]
+    {
+        TextShaper::new().pair_kerning(
+            text,
+            &FontFamilyChain::from_css_value(font_family),
+            rustkit_css::FontWeight(font_weight),
+            font_size,
+        )
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (font_family, font_size, font_weight);
+        vec![0.0; text.chars().count()]
+    }
+}
+
 /// Measure text using the text shaper.
 ///
 /// This provides accurate text measurement using DirectWrite on Windows.

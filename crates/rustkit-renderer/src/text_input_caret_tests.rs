@@ -279,7 +279,15 @@ fn the_shared_control_measure_is_the_painted_advance() {
         (mixed, "Helvetica Neue", 400, 14.0),
         (mixed, "system-ui", 400, 16.0),
     ] {
-        let painted = r.text_pen_advances(text, 12.0, black, size, family, weight, 0);
+        // The pen's glyph advances plus the pair kerning page text is
+        // shaped with (INPUT-PAIR-KERNING): paint draws the control at these.
+        let kerning = rustkit_layout::text_pair_kerning(text, family, size, weight);
+        let painted: Vec<f32> = r
+            .text_pen_advances(text, 12.0, black, size, family, weight, 0)
+            .iter()
+            .zip(kerning)
+            .map(|(advance, kern)| advance + kern)
+            .collect();
         let shared = text_control_advances(text, 12.0, black, size, family, weight);
         assert_eq!(painted, shared, "{family} {weight} {size}px");
     }
