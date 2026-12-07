@@ -88,6 +88,9 @@ impl MediaSource {
         s.chunks.insert(start, bytes);
     }
 
+    /// Playback (step 4, red): keep at most `limit` bytes. Not done yet.
+    pub fn evict_to(&self, _limit: u64) {}
+
     /// The fetch failed (refused, blocked, not found): every waiting request fails.
     pub fn fail(&self) {
         self.state.lock().unwrap().failed = true;
@@ -635,5 +638,30 @@ mod tests {
             }
         }
         panic!("the probe never settled");
+    }
+
+    /// M1.4: a playing element keeps a window. Eviction drops the chunks read longest
+    /// ago, never the header chunk, until the limit holds; a dropped span read again is
+    /// a want again.
+    #[test]
+    fn eviction_keeps_what_was_read_last() {
+        let source = MediaSource::new();
+        let chunk = |n: u8| Bytes::from(vec![n; 100]);
+        for i in 0..5u64 {
+            source.add(i * 100, chunk(i as u8));
+        }
+        // Read 100 and 400 again: 200 and 300 were touched longest ago.
+        assert!(source.read(100, 10).is_some());
+        assert!(source.read(400, 10).is_some());
+        source.evict_to(300);
+        assert_eq!(source.held(), 300);
+        assert!(source.read(0, 1).is_some(), "the header stays");
+        assert!(source.read(100, 1).is_some());
+        assert!(source.read(400, 1).is_some());
+        assert!(source.read(200, 1).is_none());
+        assert!(source.read(300, 1).is_none());
+        // Below the limit nothing goes.
+        source.evict_to(1000);
+        assert_eq!(source.held(), 300);
     }
 }

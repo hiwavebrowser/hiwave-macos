@@ -1,0 +1,636 @@
+//! MEDIA-AVF Milestone 1 step 4 (`docs/design/MEDIA_AVF.md` §3.5, §5.1 P-events,
+//! P-seek, P-autoplay): play, pause, seek, loop, volume and rate on the engine's side,
+//! against a scripted host.
+//!
+//! Pinned against Chrome for Testing 148.0.7778.216
+//! (`tools/parity_oracle/media_play_log.mjs`, receipt
+//! `docs/diagnostics/2026-12-07/media_play_cft148.json`): each case loads
+//! `color-steps.mp4` (2 s) the way the oracle's case does and records every media
+//! event with the state at it (`type:rs:ns:p<paused>:s<seeking>:e<ended>`, runs of
+//! `timeupdate` collapsed into one `timeupdate+`), with the same recorder. The host is
+//! a [`PlayHost`] whose clock the test moves, so the event order is exact.
+//!
+//! Where RustKit differs from the receipt, the test says so:
+//! - the autoplay policy is desktop Chrome's (`document-user-activation-required`);
+//!   headless Chrome 148 does not enforce it (`autoplay_enforced: false` in the
+//!   receipt), so an unmuted `play()` with no activation is pinned to the policy:
+//!   `NotAllowedError`, no events;
+//! - `pause_pending_play`: Chrome reads each event's state when it dispatches it, after
+//!   the `pause()` call and part of the load, so its states run ahead of the order;
+//!   the order and the promise are pinned, not the states.
+//!
+//! Run by the headless engine suite (`cargo test -p rustkit-engine --lib --features
+//! headless media_play_tests`).
+
+use super::*;
+use crate::media_fetch_tests::serve_media;
+use rustkit_media::host::{Command, ItemStatus, MediaBackend, PlayerId, Snapshot};
+use std::sync::Mutex;
+
+const RECEIPT: &str = include_str!("../../../docs/diagnostics/2026-12-07/media_play_cft148.json");
+const COLOR_STEPS: &[u8] = include_bytes!("../../../fixtures/media/color-steps.mp4");
+
+/// One player as the scripted host keeps it.
+#[derive(Clone, Default)]
+struct FakePlayer {
+    answered: u64,
+    playing: bool,
+    time: f64,
+    seeks: u64,
+    ended: bool,
+}
+
+#[derive(Default)]
+struct PlayState {
+    commands: Vec<String>,
+    players: HashMap<PlayerId, FakePlayer>,
+    outbox: HashMap<PlayerId, Vec<Snapshot>>,
+}
+
+/// A host whose players play when told and whose clock the test moves
+/// ([`PlayHost::at`]); seeks complete at once, ends when the test says
+/// ([`PlayHost::end`]).
+#[derive(Default)]
+struct PlayHost {
+    state: Mutex<PlayState>,
+}
+
+impl PlayHost {
+    fn snapshot(id: PlayerId, p: &FakePlayer) -> Snapshot {
+        Snapshot {
+            player: id,
+            answered: p.answered,
+            status: ItemStatus::Ready,
+            current_time: p.time,
+            duration: Some(2.0),
+            paused: !p.playing || p.ended,
+            ended: p.ended,
+            waiting: false,
+            seeks: p.seeks,
+            natural_size: Some((64.0, 48.0)),
+            loaded: vec![(0.0, 2.0)],
+        }
+    }
+
+    fn push(state: &mut PlayState, id: PlayerId) {
+        let snapshot = Self::snapshot(id, &state.players[&id]);
+        state.outbox.entry(id).or_default().push(snapshot);
+    }
+
+    /// The (only) player's clock reads `time`.
+    fn at(&self, time: f64) {
+        let mut state = self.state.lock().unwrap();
+        let ids: Vec<PlayerId> = state.players.keys().copied().collect();
+        for id in ids {
+            state.players.get_mut(&id).unwrap().time = time;
+            Self::push(&mut state, id);
+        }
+    }
+
+    /// The player reached the end and stopped there.
+    fn end(&self) {
+        let mut state = self.state.lock().unwrap();
+        let ids: Vec<PlayerId> = state.players.keys().copied().collect();
+        for id in ids {
+            let p = state.players.get_mut(&id).unwrap();
+            p.time = 2.0;
+            p.ended = true;
+            Self::push(&mut state, id);
+        }
+    }
+
+    fn commands(&self) -> Vec<String> {
+        self.state.lock().unwrap().commands.clone()
+    }
+}
+
+impl MediaBackend for PlayHost {
+    fn send(&self, command: Command) {
+        let id = command.player();
+        let mut state = self.state.lock().unwrap();
+        let name = match &command {
+            Command::Create { .. } => "create".to_string(),
+            Command::Load { .. } => "load".to_string(),
+            Command::Destroy { .. } => "destroy".to_string(),
+            Command::Play { .. } => "play".to_string(),
+            Command::Pause { .. } => "pause".to_string(),
+            Command::Seek { time, .. } => format!("seek {time}"),
+            Command::Rate { rate, .. } => format!("rate {rate}"),
+            Command::Volume { volume, .. } => format!("volume {volume}"),
+        };
+        state.commands.push(name);
+        if let Command::Destroy { .. } = command {
+            state.players.remove(&id);
+            state.outbox.remove(&id);
+            return;
+        }
+        let p = state.players.entry(id).or_default();
+        p.answered += 1;
+        match command {
+            Command::Play { .. } => p.playing = true,
+            Command::Pause { .. } => p.playing = false,
+            Command::Seek { time, .. } => {
+                p.time = time;
+                p.seeks += 1;
+                p.ended = false;
+            }
+            _ => {}
+        }
+        Self::push(&mut state, id);
+    }
+
+    fn drain(&self, player: PlayerId) -> Vec<Snapshot> {
+        self.state
+            .lock()
+            .unwrap()
+            .outbox
+            .remove(&player)
+            .unwrap_or_default()
+    }
+}
+
+/// The oracle's recorder (`media_play_log.mjs`), word for word in what it logs.
+const RECORDER: &str = r#"
+window.rec = function (v) {
+  var EVENTS = ['loadstart', 'progress', 'suspend', 'abort', 'error', 'emptied', 'stalled',
+    'loadedmetadata', 'loadeddata', 'canplay', 'canplaythrough', 'playing', 'waiting',
+    'seeking', 'seeked', 'ended', 'durationchange', 'timeupdate', 'play', 'pause',
+    'ratechange', 'resize', 'volumechange'];
+  var log = { events: [], times: [], promises: [] };
+  EVENTS.forEach(function (e) {
+    v.addEventListener(e, function () {
+      var s = e + ':rs' + v.readyState + ':ns' + v.networkState + ':p' + (+v.paused) + ':s' + (+v.seeking) + ':e' + (+v.ended);
+      var last = log.events[log.events.length - 1];
+      if (e === 'timeupdate' && last && last.indexOf('timeupdate') === 0) {
+        log.events[log.events.length - 1] = 'timeupdate+' + s.slice('timeupdate'.length);
+      } else {
+        log.events.push(s);
+        log.times.push(e + '@' + v.currentTime.toFixed(2));
+      }
+    });
+  });
+  log.play = function () {
+    var i = log.promises.length;
+    log.promises.push('pending');
+    log.events.push('<play()>');
+    log.times.push('<play()>');
+    v.play().then(function () { log.promises[i] = 'resolved'; }, function (e) { log.promises[i] = e.name; });
+  };
+  log.mark = function (m) { log.events.push('<' + m + '>'); log.times.push('<' + m + '>'); };
+  return log;
+};
+window.video = function (attrs) {
+  var v = document.createElement('video');
+  Object.keys(attrs || {}).forEach(function (k) {
+    if (k === 'muted') v.muted = attrs[k]; else v.setAttribute(k, attrs[k]);
+  });
+  return v;
+};
+"#;
+
+fn rt() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+struct Page {
+    engine: Engine,
+    view: EngineViewId,
+    rt: tokio::runtime::Runtime,
+    host: Option<Arc<PlayHost>>,
+    _server: crate::media_fetch_tests::MediaServer,
+}
+
+impl Page {
+    fn open(host: bool) -> Page {
+        let html = format!("<!doctype html><body><script>{RECORDER}</script></body>");
+        let server = serve_media(vec![
+            ("/", "text/html", html.into_bytes()),
+            ("/color-steps.mp4", "video/mp4", COLOR_STEPS.to_vec()),
+        ]);
+        let host = host.then(|| Arc::new(PlayHost::default()));
+        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        engine.set_media_backend(host.clone().map(|h| h as Arc<dyn MediaBackend>));
+        let view = engine
+            .create_headless_view(Bounds {
+                x: 0,
+                y: 0,
+                width: 200,
+                height: 200,
+            })
+            .expect("view");
+        let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
+        let rt = rt();
+        rt.block_on(engine.load_url(view, url)).expect("load_url");
+        Page {
+            engine,
+            view,
+            rt,
+            host,
+            _server: server,
+        }
+    }
+
+    fn host(&self) -> &PlayHost {
+        self.host.as_ref().expect("a host")
+    }
+
+    fn run(&mut self, script: &str) {
+        self.engine
+            .execute_script(self.view, script)
+            .expect("script");
+    }
+
+    fn read(&mut self, expr: &str) -> String {
+        let value = self
+            .engine
+            .execute_script(self.view, &format!("String({expr})"))
+            .unwrap();
+        value
+            .strip_prefix("String(\"")
+            .and_then(|v| v.strip_suffix("\")"))
+            .unwrap_or(&value)
+            .replace("\\\"", "\"")
+    }
+
+    fn json(&mut self, expr: &str) -> serde_json::Value {
+        serde_json::from_str(&self.read(&format!("JSON.stringify({expr})"))).expect("json")
+    }
+
+    fn pump(&mut self) {
+        self.rt.block_on(self.engine.pump_live(self.view, 16));
+    }
+
+    /// Pump a few turns: what the last call or host answer queued is fired.
+    fn settle(&mut self) {
+        for _ in 0..4 {
+            self.pump();
+        }
+    }
+
+    /// Pump until `expr` reads "true", for up to 5 s.
+    fn until(&mut self, expr: &str) {
+        let started = std::time::Instant::now();
+        while started.elapsed() < std::time::Duration::from_secs(5) {
+            self.pump();
+            if self.read(expr) == "true" {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("never: {expr}");
+    }
+
+    /// The host's clock reads `time`, and the engine has seen it.
+    fn at(&mut self, time: f64) {
+        self.host().at(time);
+        self.settle();
+    }
+
+    /// A `<video>` made as the oracle makes it (`attrs` as JSON), recorded as `log`,
+    /// loading the fixture, in the document.
+    fn video(&mut self, attrs: &str) {
+        self.run(&format!(
+            "window.v = video({attrs}); window.log = rec(v); v.src = '/color-steps.mp4'; document.body.appendChild(v);"
+        ));
+    }
+
+    fn events(&mut self) -> Vec<String> {
+        serde_json::from_value(self.json("log.events")).unwrap()
+    }
+
+    fn promises(&mut self) -> Vec<String> {
+        serde_json::from_value(self.json("log.promises")).unwrap()
+    }
+}
+
+fn receipt() -> serde_json::Value {
+    let receipt: serde_json::Value = serde_json::from_str(RECEIPT).unwrap();
+    assert_eq!(receipt["chrome"], "148.0.7778.216");
+    receipt
+}
+
+fn chrome(case: &str, key: &str) -> serde_json::Value {
+    receipt()["cases"][case][key].clone()
+}
+
+fn chrome_events(case: &str) -> Vec<String> {
+    serde_json::from_value(chrome(case, "events")).unwrap()
+}
+
+fn chrome_promises(case: &str) -> Vec<String> {
+    serde_json::from_value(chrome(case, "promises")).unwrap()
+}
+
+/// The event names alone.
+fn kinds(events: &[String]) -> Vec<String> {
+    events
+        .iter()
+        .map(|e| e.split(':').next().unwrap().to_string())
+        .collect()
+}
+
+/// P-events: play after `canplaythrough`, to the end: `play`, `playing`, `timeupdate`s,
+/// then `timeupdate`, `pause`, `ended` at the end, with the promise resolved.
+#[test]
+fn play_to_the_end_fires_chromes_events() {
+    let mut page = Page::open(true);
+    page.video("{preload:'auto', muted:true}");
+    page.until("v.readyState === 4");
+    page.run("log.play()");
+    page.settle();
+    assert_eq!(page.read("v.paused"), "false");
+    page.at(0.3);
+    page.at(1.0);
+    page.host().end();
+    page.settle();
+    assert_eq!(page.events(), chrome_events("play_to_end"));
+    assert_eq!(page.promises(), chrome_promises("play_to_end"));
+    assert_eq!(page.read("v.paused"), "true");
+    assert_eq!(page.read("v.ended"), "true");
+    assert_eq!(page.read("v.currentTime"), "2");
+    assert!(
+        page.host().commands().contains(&"play".to_string()),
+        "{:?}",
+        page.host().commands()
+    );
+}
+
+/// pause() reads paused at once, fires `timeupdate` then `pause`, and holds the time;
+/// play() again resumes from it.
+#[test]
+fn pause_and_resume_fire_chromes_events() {
+    let mut page = Page::open(true);
+    page.video("{preload:'auto', muted:true}");
+    page.until("v.readyState === 4");
+    page.run("log.play()");
+    page.settle();
+    page.at(0.3);
+    page.run("log.mark('pause()'); v.pause(); window.sync = {paused: v.paused, t: v.currentTime};");
+    assert_eq!(page.read("sync.paused"), "true");
+    page.settle();
+    page.at(0.46);
+    assert_eq!(page.read("v.currentTime"), "0.3", "paused, the time holds");
+    page.run("log.play()");
+    page.settle();
+    page.at(0.8);
+    page.host().end();
+    page.settle();
+    assert_eq!(page.events(), chrome_events("pause_resume"));
+    assert_eq!(page.promises(), chrome_promises("pause_resume"));
+    assert!(page.host().commands().contains(&"pause".to_string()));
+}
+
+/// play() on a `preload=none` element that waits: the load runs (no second
+/// `loadstart`), `waiting` until the data is there, then `playing` before
+/// `canplaythrough`.
+#[test]
+fn play_before_data_waits_then_plays() {
+    let mut page = Page::open(true);
+    page.video("{preload:'none', muted:true}");
+    page.until("log.events.length >= 2");
+    page.run("log.play()");
+    page.until("v.readyState === 4");
+    page.settle();
+    page.at(0.3);
+    page.run("v.pause()");
+    page.settle();
+    assert_eq!(page.events(), chrome_events("play_before_data"));
+    assert_eq!(page.promises(), chrome_promises("play_before_data"));
+}
+
+/// P-seek: paused, `currentTime = 0.55` reads 0.55 and seeking at once; `seeking` at
+/// HAVE_METADATA, then `timeupdate`, `seeked`, `canplay`, `canplaythrough`; the host is
+/// asked to seek to 0.55.
+#[test]
+fn a_paused_seek_fires_chromes_events() {
+    let mut page = Page::open(true);
+    page.video("{preload:'auto', muted:true}");
+    page.until("v.readyState === 4");
+    page.settle();
+    page.run("log.mark('currentTime=0.55'); v.currentTime = 0.55; window.sync = {seeking: v.seeking, t: v.currentTime};");
+    assert_eq!(page.json("sync"), chrome("seek_paused", "sync"));
+    page.settle();
+    assert_eq!(page.events(), chrome_events("seek_paused"));
+    assert_eq!(page.read("v.currentTime"), "0.55");
+    assert!(
+        page.host().commands().contains(&"seek 0.55".to_string()),
+        "{:?}",
+        page.host().commands()
+    );
+}
+
+/// A seek while playing adds `waiting` after `seeking`, and `playing` after `canplay`.
+#[test]
+fn a_seek_while_playing_fires_chromes_events() {
+    let mut page = Page::open(true);
+    page.video("{preload:'auto', muted:true}");
+    page.until("v.readyState === 4");
+    page.run("log.play()");
+    page.settle();
+    page.at(0.3);
+    page.run("log.mark('currentTime=1.5'); v.currentTime = 1.5;");
+    page.settle();
+    page.at(1.8);
+    page.host().end();
+    page.settle();
+    assert_eq!(page.events(), chrome_events("seek_playing"));
+    assert_eq!(page.promises(), chrome_promises("seek_playing"));
+}
+
+/// `loop`: the end is a seek to 0 and playing goes on (no `pause`, no `ended`).
+#[test]
+fn loop_seeks_to_the_start_and_plays_on() {
+    let mut page = Page::open(true);
+    page.video("{preload:'auto', muted:true, loop:''}");
+    page.until("v.readyState === 4");
+    page.run("log.play()");
+    page.settle();
+    page.at(0.3);
+    page.at(1.0);
+    page.host().end();
+    page.settle();
+    page.at(0.3);
+    page.at(0.6);
+    page.run("log.mark('pause()'); v.pause();");
+    page.settle();
+    assert_eq!(page.events(), chrome_events("loop"));
+    assert_eq!(page.read("v.ended"), "false");
+    let commands = page.host().commands();
+    let seek = commands
+        .iter()
+        .rposition(|c| c == "seek 0")
+        .expect("a seek to 0");
+    assert!(
+        commands[seek..].contains(&"play".to_string()),
+        "plays on after the loop: {commands:?}"
+    );
+}
+
+/// volume, muted and the rates: one event per change, after the script; a repeated
+/// value fires nothing; an out-of-range volume throws IndexSizeError. The host gets the
+/// output volume (0 when muted) and the rate.
+#[test]
+fn volume_and_rate_fire_chromes_events() {
+    let mut page = Page::open(true);
+    page.video("{preload:'auto'}");
+    page.until("v.readyState === 4");
+    page.settle();
+    page.run(
+        "log.mark('volume=0.5'); v.volume = 0.5; log.mark('volume=0.5 again'); v.volume = 0.5;\
+         log.mark('muted=true'); v.muted = true; log.mark('playbackRate=2'); v.playbackRate = 2;\
+         log.mark('defaultPlaybackRate=1.5'); v.defaultPlaybackRate = 1.5;\
+         window.thrown = null; try { v.volume = 2; } catch (e) { thrown = e.name; }",
+    );
+    page.settle();
+    assert_eq!(page.events(), chrome_events("volume_rate"));
+    assert_eq!(
+        page.read("v.volume"),
+        chrome("volume_rate", "volume").to_string()
+    );
+    assert_eq!(
+        page.read("v.muted"),
+        chrome("volume_rate", "muted").to_string()
+    );
+    assert_eq!(
+        page.read("v.playbackRate"),
+        chrome("volume_rate", "rate").to_string()
+    );
+    assert_eq!(
+        page.read("v.defaultPlaybackRate"),
+        chrome("volume_rate", "defaultRate").to_string()
+    );
+    assert_eq!(
+        page.read("thrown"),
+        chrome("volume_rate", "volume2").as_str().unwrap()
+    );
+    let commands = page.host().commands();
+    assert!(commands.contains(&"volume 0.5".to_string()), "{commands:?}");
+    assert!(commands.contains(&"volume 0".to_string()), "{commands:?}");
+    assert!(commands.contains(&"rate 2".to_string()), "{commands:?}");
+}
+
+/// P-autoplay: `autoplay` on a muted element plays once the data is there, after
+/// `canplaythrough`.
+#[test]
+fn muted_autoplay_plays() {
+    let mut page = Page::open(true);
+    page.video("{preload:'auto', muted:true, autoplay:''}");
+    page.until("v.readyState === 4");
+    page.settle();
+    page.at(0.3);
+    page.at(0.6);
+    assert_eq!(page.events(), chrome_events("autoplay_muted"));
+    assert_eq!(page.read("v.paused"), "false");
+}
+
+/// The autoplay policy (desktop Chrome's; headless Chrome 148 does not enforce it):
+/// unmuted `play()` with no user activation rejects with NotAllowedError and fires
+/// nothing; after an activation it plays as Chrome does.
+#[test]
+fn unmuted_play_needs_a_user_activation() {
+    let mut page = Page::open(true);
+    page.video("{preload:'auto'}");
+    page.until("v.readyState === 4");
+    page.settle();
+    page.run("log.play()");
+    page.settle();
+    assert_eq!(page.promises(), vec!["NotAllowedError".to_string()]);
+    assert_eq!(page.read("v.paused"), "true");
+    let before = chrome_events("play_unmuted_no_activation");
+    assert_eq!(
+        page.events(),
+        [&before[..9], &["<play()>".to_string()]].concat()
+    );
+
+    let mut page = Page::open(true);
+    page.video("{preload:'auto'}");
+    page.until("v.readyState === 4");
+    page.settle();
+    page.engine.views[&page.view]
+        .bindings
+        .as_ref()
+        .unwrap()
+        .notify_user_activation();
+    page.run("log.play()");
+    page.settle();
+    page.at(0.02);
+    page.at(0.3);
+    let mut ours = page.events();
+    let chrome_after = chrome_events("play_unmuted_after_click");
+    ours.truncate(chrome_after.len());
+    assert_eq!(ours, chrome_after);
+    assert_eq!(page.promises(), chrome_promises("play_unmuted_after_click"));
+}
+
+/// play() on a source that fails: `play` and `waiting` come before `loadstart`, the
+/// `error` reads as playing, then `timeupdate` and `pause`; the promise rejects with
+/// NotSupportedError.
+#[test]
+fn play_on_a_missing_source_rejects() {
+    let mut page = Page::open(true);
+    page.run(
+        "window.v = video({preload:'auto', muted:true}); window.log = rec(v); v.src = '/missing.mp4';\
+         document.body.appendChild(v); log.play();",
+    );
+    page.until("v.networkState === 3");
+    page.settle();
+    assert_eq!(page.events(), chrome_events("play_404"));
+    assert_eq!(page.promises(), chrome_promises("play_404"));
+    assert_eq!(
+        page.read("v.error.code"),
+        chrome("play_404", "error").to_string()
+    );
+}
+
+/// pause() right after play(), before any data: the promise is aborted (AbortError)
+/// and the load still runs to the end (play() asked for the data).
+#[test]
+fn pause_aborts_a_pending_play() {
+    let mut page = Page::open(true);
+    page.video("{preload:'none', muted:true}");
+    page.run("log.play(); log.mark('pause()'); v.pause();");
+    page.until("v.readyState === 4");
+    page.settle();
+    assert_eq!(
+        kinds(&page.events()),
+        kinds(&chrome_events("pause_pending_play"))
+    );
+    assert_eq!(page.promises(), chrome_promises("pause_pending_play"));
+}
+
+/// currentTime moves between events while playing (no `timeupdate` needed to read it).
+#[test]
+fn current_time_moves_between_events() {
+    let mut page = Page::open(true);
+    page.video("{preload:'auto', muted:true}");
+    page.until("v.readyState === 4");
+    page.run("v.play()");
+    page.settle();
+    page.at(0.1);
+    let a: f64 = page.read("v.currentTime").parse().unwrap();
+    page.at(0.2 + a);
+    let b: f64 = page.read("v.currentTime").parse().unwrap();
+    let chrome = chrome("time_advances", "delta").as_f64().unwrap();
+    assert!(
+        ((b - a) - chrome).abs() < 1e-9,
+        "moved {} (Chrome 148: {chrome})",
+        b - a
+    );
+}
+
+/// With no player host (the default until `media-avf` is on), play() rejects as before
+/// step 4 and nothing fires.
+#[test]
+fn without_a_host_play_rejects() {
+    let mut page = Page::open(false);
+    page.video("{preload:'auto', muted:true}");
+    page.until("v.readyState === 4");
+    page.settle();
+    page.run("log.play()");
+    page.settle();
+    assert_eq!(page.promises(), vec!["NotSupportedError".to_string()]);
+    assert_eq!(page.read("v.paused"), "true");
+}

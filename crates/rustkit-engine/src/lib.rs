@@ -936,6 +936,8 @@ mod media_fetch_tests;
 #[cfg(all(test, feature = "headless"))]
 mod media_host_tests;
 #[cfg(all(test, feature = "headless"))]
+mod media_play_tests;
+#[cfg(all(test, feature = "headless"))]
 mod replaced_float_avoid_tests;
 #[cfg(all(test, feature = "headless"))]
 mod form_control_float_avoid_tests;

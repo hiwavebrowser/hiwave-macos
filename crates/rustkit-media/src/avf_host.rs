@@ -176,6 +176,12 @@ fn run(command: Command, outbox: &Outbox, mtm: MainThreadMarker) {
             outbox.lock().unwrap().remove(&id);
             return;
         }
+        // Step 4 (red): not run yet.
+        Command::Play { .. }
+        | Command::Pause { .. }
+        | Command::Seek { .. }
+        | Command::Rate { .. }
+        | Command::Volume { .. } => {}
     }
     PLAYERS.with(|p| {
         if let Some(host) = p.borrow_mut().get_mut(&id) {

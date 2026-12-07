@@ -29,7 +29,7 @@ pub fn next_player_id() -> PlayerId {
 }
 
 /// What the engine asks of the host (§3.2). Step 3 has `Create`, `Load` and `Destroy`;
-/// step 4 adds play, pause, seek, rate and volume.
+/// step 4 adds `Play`, `Pause`, `Seek`, `Rate` and `Volume`.
 pub enum Command {
     /// Make a player with no item yet, and its video output, attached to `frames`.
     Create {
@@ -44,6 +44,17 @@ pub enum Command {
     },
     /// Drop the player, its item and its output. Not answered.
     Destroy { player: PlayerId },
+    /// Play at the player's rate (`AVPlayer.rate`, from [`Command::Rate`]).
+    Play { player: PlayerId },
+    /// Pause.
+    Pause { player: PlayerId },
+    /// Seek to `time` seconds with zero tolerance (§3.5). The snapshot's `seeks` counts
+    /// it once the seek completed.
+    Seek { player: PlayerId, time: f64 },
+    /// The rate playing runs at (`playbackRate`).
+    Rate { player: PlayerId, rate: f64 },
+    /// The output volume, 0 to 1 (0 when muted).
+    Volume { player: PlayerId, volume: f64 },
 }
 
 impl Command {
@@ -51,7 +62,12 @@ impl Command {
         match self {
             Command::Create { player, .. }
             | Command::Load { player, .. }
-            | Command::Destroy { player } => *player,
+            | Command::Destroy { player }
+            | Command::Play { player }
+            | Command::Pause { player }
+            | Command::Seek { player, .. }
+            | Command::Rate { player, .. }
+            | Command::Volume { player, .. } => *player,
         }
     }
 }
@@ -84,8 +100,13 @@ pub struct Snapshot {
     pub duration: Option<f64>,
     /// `timeControlStatus == Paused`.
     pub paused: bool,
-    /// The item played to its end (`AVPlayerItemDidPlayToEndTimeNotification`, step 4).
+    /// The item played to its end: stopped at its duration.
     pub ended: bool,
+    /// The player waits for data to go on playing (`timeControlStatus ==
+    /// WaitingToPlayAtSpecifiedRate`).
+    pub waiting: bool,
+    /// How many of the player's seeks completed.
+    pub seeks: u64,
     /// `presentationSize`, once the item has one.
     pub natural_size: Option<(f64, f64)>,
     /// `loadedTimeRanges`, in seconds.
