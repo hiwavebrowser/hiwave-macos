@@ -358,3 +358,37 @@ fn script_selection_mid_composition_leaves_the_composition_open() {
         assert_eq!(value(&mut engine, id, "i"), "abX", "{act}");
     }
 }
+
+/// The UA placeholder colour is Chrome's `#757575` (rgb 117, 117, 117) in
+/// every text control, whatever the control's own `color` (Chrome for
+/// Testing 148.0.7778.216, `getComputedStyle(e, '::placeholder').color`
+/// for an input, a textarea, `type=search` and `type=email`, and for an
+/// input with `color: blue`). RustKit drew it in rgb(160, 160, 160).
+#[test]
+fn the_placeholder_is_drawn_in_chromes_default_grey() {
+    let mut engine = Engine::new_page(EngineConfig::default(), None, Arc::new(AtomicU64::new(0))).expect("engine");
+    let id = engine.create_page_view(Bounds::new(0, 0, 800, 600)).expect("page view");
+    engine
+        .load_html(
+            id,
+            "<html><body><input placeholder=a><textarea placeholder=b></textarea>\
+             <input type=search placeholder=c><input type=email placeholder=d>\
+             <input style='color:blue' placeholder=e></body></html>",
+        )
+        .expect("load_html");
+    engine.render_view(id).expect("frame");
+    let got: Vec<String> = engine.views[&id]
+        .display_list
+        .as_ref()
+        .expect("a frame")
+        .commands
+        .iter()
+        .filter_map(|c| match c {
+            rustkit_layout::DisplayCommand::TextInput { placeholder, placeholder_color: p, .. } if !placeholder.is_empty() => {
+                Some(format!("{placeholder}:{},{},{},{}", p.r, p.g, p.b, p.a))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(got, ["a:117,117,117,1", "b:117,117,117,1", "c:117,117,117,1", "d:117,117,117,1", "e:117,117,117,1"]);
+}
