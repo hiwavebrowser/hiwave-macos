@@ -29,8 +29,8 @@ Replay (bisecting a lost point offline, no live load):
   python3 scripts/realsite_har.py replay --har RUN/SITE/rustkit.har.gz \\
       --capture-bin BIN --out DIR [--url URL] [--server tools/replay/server.py]
 
-starts the loopback HAR replay server on the archived HAR (the handtest one,
-~/Repos/.worktrees/handtest-runs/replay-tools-727/tools/replay/server.py, or REALSITE_REPLAY_SERVER)
+starts the loopback HAR replay server on the archived HAR (this checkout's tools/replay/server.py,
+or REALSITE_REPLAY_SERVER)
 and runs BIN with the board's arguments and `--replay-proxy`, writing DIR/rustkit.ppm,
 DIR/rustkit-display-list.json, DIR/misses.txt and DIR/replay.json. Run it once per candidate
 binary and compare the frames (or `node tools/parity_oracle/realsite.mjs diff` against the
@@ -71,9 +71,10 @@ REQUEST_HEADER_PREFIXES = ("sec-fetch-",)
 def request_header_kept(name):
     name = str(name).lower()
     return name in REQUEST_HEADERS or name.startswith(REQUEST_HEADER_PREFIXES)
-DEFAULT_SERVER = (
-    Path.home() / "Repos/.worktrees/handtest-runs/replay-tools-727/tools/replay/server.py"
-)
+# This checkout's own replay server. The frozen copy the replay used to default to
+# (handtest-runs/replay-tools-727) predates its 256-connection listen backlog and reset a page's
+# font burst, a different survivor each run (shopify's Noto Sans JP).
+DEFAULT_SERVER = Path(__file__).resolve().parent.parent / "tools" / "replay" / "server.py"
 
 
 def archive_enabled():
