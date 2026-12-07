@@ -1965,20 +1965,28 @@ fn create_flex_item<'a>(
     let flex_basis_value = layout_box.style.flex_basis;
     let align_self = layout_box.style.align_self;
 
-    // Get margins
+    // Get margins. A percentage margin is a share of the containing block's
+    // INLINE size on all four sides (css-flexbox-1 §4.2, CSS 2.1 §8.3): the
+    // container's width, which is its main size in a row and its cross size
+    // in a column. Against the height, a row item's `margin-top: 10%` in a
+    // 600x100 container was 10% of the cross size (Chromium 148: 60).
+    let inline_size = match main_axis {
+        Axis::Horizontal => container_main,
+        Axis::Vertical => container_cross,
+    };
     let (main_margin_start, main_margin_end, cross_margin_start, cross_margin_end) = match main_axis
     {
         Axis::Horizontal => (
-            resolve_length(layout_box, &layout_box.style.margin_left, container_main),
-            resolve_length(layout_box, &layout_box.style.margin_right, container_main),
-            resolve_length(layout_box, &layout_box.style.margin_top, container_cross),
-            resolve_length(layout_box, &layout_box.style.margin_bottom, container_cross),
+            resolve_length(layout_box, &layout_box.style.margin_left, inline_size),
+            resolve_length(layout_box, &layout_box.style.margin_right, inline_size),
+            resolve_length(layout_box, &layout_box.style.margin_top, inline_size),
+            resolve_length(layout_box, &layout_box.style.margin_bottom, inline_size),
         ),
         Axis::Vertical => (
-            resolve_length(layout_box, &layout_box.style.margin_top, container_main),
-            resolve_length(layout_box, &layout_box.style.margin_bottom, container_main),
-            resolve_length(layout_box, &layout_box.style.margin_left, container_cross),
-            resolve_length(layout_box, &layout_box.style.margin_right, container_cross),
+            resolve_length(layout_box, &layout_box.style.margin_top, inline_size),
+            resolve_length(layout_box, &layout_box.style.margin_bottom, inline_size),
+            resolve_length(layout_box, &layout_box.style.margin_left, inline_size),
+            resolve_length(layout_box, &layout_box.style.margin_right, inline_size),
         ),
     };
 
