@@ -536,6 +536,8 @@ pub struct Renderer {
     image_runs: Vec<(String, u32)>,
     /// Blurred box shadow meshes by shape (`shadow_mesh`).
     shadow_meshes: shadow_blur::MeshCache,
+    /// The glyph-key size each text draw takes (`glyph::SizeHistory`).
+    size_history: crate::glyph::SizeHistory,
 
     // GPU gradient queues for batched rendering
     gradient_queue: Vec<QueuedLinearGradient>,
@@ -909,6 +911,7 @@ impl Renderer {
             image_indices: Vec::with_capacity(512),
             image_runs: Vec::with_capacity(64),
             shadow_meshes: shadow_blur::MeshCache::default(),
+            size_history: crate::glyph::SizeHistory::default(),
             gradient_queue: Vec::with_capacity(64),
             radial_gradient_queue: Vec::with_capacity(16),
             conic_gradient_queue: Vec::with_capacity(16),
@@ -1478,6 +1481,8 @@ impl Renderer {
         self.last_list = (commands.as_ptr() as usize, commands.len());
         // A frame: the shadow meshes' build budget starts over.
         self.shadow_meshes.begin_frame();
+        // And the sizes text was drawn at move back a frame.
+        self.size_history.begin_frame();
         #[cfg(test)]
         {
             self.glyph_grid.scan_only = self.reference;
@@ -6472,6 +6477,8 @@ impl Renderer {
         let mut cursor_x = x;
         let atlas_size = self.glyph_cache.atlas_size() as f32;
         let web_face = GlyphKey::web_face_for(font_family, font_weight, font_style);
+        // Exact, or tenths while sizes change (`glyph::SizeHistory`).
+        let size = self.size_history.key(font_size);
         // Glyph entries are baseline-relative (ADVANCE CONTRACT): layout's
         // ascent when shipped, one per-run fallback otherwise.
         let baseline = y
@@ -6501,7 +6508,7 @@ impl Renderer {
                 subpixel_phase: phase,
                 codepoint: ch,
                 font_family: font_family.to_string(),
-                font_size: crate::glyph::size_key(font_size),
+                font_size: size,
                 font_weight,
                 font_style,
                 web_face,
@@ -6713,10 +6720,11 @@ impl Renderer {
     ) -> bool {
         // The glyph-mask law for the run's colour (`glyph::coverage_for`).
         let coverage = crate::glyph::coverage_for([color.r, color.g, color.b], undilated);
+        let size = self.size_history.key(run.font_size);
         let key_for = |glyph_id: u16, phase: u8| RunGlyphKey {
             face: run.face.id,
             glyph_id,
-            font_size: crate::glyph::size_key(run.font_size),
+            font_size: size,
             subpixel_phase: phase,
             coverage,
         };
@@ -6868,6 +6876,8 @@ impl Renderer {
         // Get atlas size before the loop to avoid borrow issues
         let atlas_size = self.glyph_cache.atlas_size() as f32;
         let web_face = GlyphKey::web_face_for(font_family, font_weight, font_style);
+        // Exact, or tenths while sizes change (`glyph::SizeHistory`).
+        let size = self.size_history.key(font_size);
 
         let chars: Vec<char> = text.chars().collect();
         // FACE CONTRACT: layout's record of the face each character was
@@ -6891,7 +6901,7 @@ impl Renderer {
                 subpixel_phase: phase,
                 codepoint: ch,
                 font_family: font_family.to_string(),
-                font_size: crate::glyph::size_key(font_size),
+                font_size: size,
                 font_weight,
                 font_style,
                 web_face,

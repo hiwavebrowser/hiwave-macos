@@ -341,6 +341,66 @@ pub fn size_key(px: f32) -> u32 {
     (px * 1000.0).round() as u32
 }
 
+/// Which glyph-key size each text draw of a frame takes (GLYPHKEY-SIZE-
+/// TRUNCATION follow-up). `size_key` holds a size to a thousandth of a px,
+/// so a size that changes every frame (a font-size animation, transition
+/// or script) made new glyphs every frame: on a 2,000-word page whose
+/// size grew each frame, +3.8 ms a frame (median, paired against tenths),
+/// and the atlas filled and the frame was recorded again. While sizes are
+/// changing, a size new this frame is held in tenths, as before: the
+/// glyphs of the last frame's sizes keep hitting. A size drawn in the
+/// previous frame keeps the key it had there while sizes are still
+/// changing (a script animation can draw one size on two frames: it must
+/// not turn exact in the middle), and is exact once a frame passes with no
+/// change. So a page at rest, a first frame and a single capture draw
+/// exactly, and an animation's final size is exact on the second frame
+/// after it settles. Sizes, not elements: text whose size is not changing
+/// keeps its exact key beside an animating element.
+#[derive(Default)]
+pub struct SizeHistory {
+    /// Sizes (f32 bits) drawn in the previous frame and in this one, with
+    /// the glyph-key size each took.
+    prev: std::collections::HashMap<u32, u32>,
+    cur: std::collections::HashMap<u32, u32>,
+    /// Whether the previous frame drew a size the one before it had not.
+    prev_changed: bool,
+    cur_changed: bool,
+}
+
+impl SizeHistory {
+    /// A frame starts: this frame's sizes become the previous frame's.
+    pub fn begin_frame(&mut self) {
+        self.prev_changed = std::mem::take(&mut self.cur_changed);
+        self.prev = std::mem::take(&mut self.cur);
+    }
+
+    /// The glyph-key size (`size_key` units) for text drawn at `px` in this
+    /// frame: exact, or tenths for a size new to a frame while sizes change.
+    pub fn key(&mut self, px: f32) -> u32 {
+        let bits = px.to_bits();
+        if let Some(&key) = self.cur.get(&bits) {
+            return key;
+        }
+        let key = match self.prev.get(&bits) {
+            // Drawn last frame: its key holds while sizes change.
+            Some(&last) if self.prev_changed => last,
+            Some(_) => size_key(px),
+            None => {
+                if !self.prev.is_empty() {
+                    self.cur_changed = true;
+                }
+                if self.prev_changed {
+                    size_key((px * 10.0).trunc() / 10.0)
+                } else {
+                    size_key(px)
+                }
+            }
+        };
+        self.cur.insert(bits, key);
+        key
+    }
+}
+
 /// The px size a glyph key's `font_size` (`size_key`) rasterizes at.
 pub fn size_px(key: u32) -> f32 {
     key as f32 / 1000.0
@@ -1773,6 +1833,37 @@ mod tests {
             coverage: 0,
             face: FaceKey::default(),
         }
+    }
+
+    /// A size at rest is exact from the first frame; sizes that change
+    /// frame after frame are held in tenths from the second changing frame,
+    /// and a size that settles is exact again on the frame after.
+    #[test]
+    fn a_changing_size_is_held_in_tenths_and_a_resting_one_is_exact() {
+        let mut h = SizeHistory::default();
+        h.begin_frame();
+        assert_eq!(h.key(13.333), size_key(13.333), "a first frame draws exactly");
+        h.begin_frame();
+        assert_eq!(h.key(13.333), size_key(13.333), "at rest");
+        // An animation: a new size each frame, beside the resting text.
+        h.begin_frame();
+        assert_eq!(h.key(16.05), size_key(16.05), "one change is not yet churn");
+        assert_eq!(h.key(13.333), size_key(13.333));
+        h.begin_frame();
+        assert_eq!(h.key(16.17), size_key(16.1), "changing: tenths");
+        assert_eq!(h.key(13.333), size_key(13.333), "the resting text stays exact");
+        h.begin_frame();
+        assert_eq!(h.key(24.0), size_key(24.0), "24 is exact in tenths too");
+        // A size drawn on two frames in a row while sizes still change
+        // keeps its tenths key: no exact glyphs in mid-animation.
+        h.begin_frame();
+        assert_eq!(h.key(23.777), size_key(23.7), "the last changing frame");
+        h.begin_frame();
+        assert_eq!(h.key(23.777), size_key(23.7), "repeated while changing");
+        // Settled: exact once a frame passes with no new size.
+        h.begin_frame();
+        assert_eq!(h.key(23.777), size_key(23.777), "settled: exact");
+        assert_eq!(h.key(13.333), size_key(13.333));
     }
 
     /// GLYPHKEY-SIZE-TRUNCATION: a key holds its font size closely enough
