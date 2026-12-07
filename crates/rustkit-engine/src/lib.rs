@@ -30474,9 +30474,7 @@ fn parse_linear_gradient(value: &str, repeating: bool) -> Option<rustkit_css::Gr
     // Parse color stops
     let mut stops = Vec::new();
     for part in &parts[stops_start..] {
-        if let Some(stop) = parse_color_stop(part) {
-            stops.push(stop);
-        }
+        stops.extend(parse_color_stops(part, false));
     }
 
     if stops.is_empty() {
@@ -30621,9 +30619,7 @@ fn parse_radial_gradient(value: &str, repeating: bool) -> Option<rustkit_css::Gr
     // Parse color stops
     let mut stops = Vec::new();
     for part in &parts[stops_start..] {
-        if let Some(stop) = parse_color_stop(part) {
-            stops.push(stop);
-        }
+        stops.extend(parse_color_stops(part, false));
     }
 
     if stops.is_empty() {
@@ -30717,9 +30713,7 @@ fn parse_conic_gradient(value: &str, repeating: bool) -> Option<rustkit_css::Gra
     // Parse color stops
     let mut stops = Vec::new();
     for part in &parts[stops_start..] {
-        if let Some(stop) = parse_color_stop(part) {
-            stops.push(stop);
-        }
+        stops.extend(parse_color_stops(part, true));
     }
 
     if stops.is_empty() {
@@ -30752,6 +30746,86 @@ fn parse_gradient_direction(value: &str) -> Option<rustkit_css::GradientDirectio
 }
 
 /// Parse a color stop (color with optional position).
+/// One `<color-stop>` list entry, as the stops it stands for. A color with
+/// two positions (`#c4c4c400 70% 100%`) is CSS Images 4's shorthand for two
+/// stops of that color (§3.4.3); until it was read, the whole entry was
+/// dropped and a two-stop gradient painted as one flat color. `angular`
+/// takes the positions of a conic gradient's `<angular-color-stop>` (`deg`,
+/// `turn`, `rad`, `grad`) as fractions of a turn.
+fn parse_color_stops(value: &str, angular: bool) -> Vec<rustkit_css::ColorStop> {
+    let value = value.trim();
+    let position = |token: &str| -> Option<rustkit_css::StopPosition> {
+        use rustkit_css::StopPosition;
+        let num = |suffix: &str| token.strip_suffix(suffix).and_then(|n| n.parse::<f32>().ok());
+        if let Some(p) = num("%") {
+            return Some(StopPosition::Percent(p / 100.0));
+        }
+        if angular {
+            if let Some(d) = num("deg") {
+                return Some(StopPosition::Percent(d / 360.0));
+            }
+            if let Some(g) = num("grad") {
+                return Some(StopPosition::Percent(g / 400.0));
+            }
+            if let Some(r) = num("rad") {
+                return Some(StopPosition::Percent(r / std::f32::consts::TAU));
+            }
+            if let Some(t) = num("turn") {
+                return Some(StopPosition::Percent(t));
+            }
+        } else if let Some(px) = num("px") {
+            return Some(StopPosition::Pixels(px));
+        }
+        // A bare number: `0` (any unit), and what the one-position reader
+        // has always taken as a percentage.
+        token.parse::<f32>().ok().map(|n| StopPosition::Percent(n / 100.0))
+    };
+    // Top-level spaces: a color like `rgb(0 0 0 / 50%)` holds its own.
+    let mut depth = 0;
+    let mut spaces = Vec::new();
+    for (i, ch) in value.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            c if c.is_whitespace() && depth == 0 => spaces.push(i),
+            _ => {}
+        }
+    }
+    // Up to two trailing positions, last first.
+    let mut positions = Vec::new();
+    let mut color_end = value.len();
+    for &sp in spaces.iter().rev() {
+        if positions.len() == 2 {
+            break;
+        }
+        let token = value[sp..color_end].trim();
+        if token.is_empty() {
+            color_end = sp;
+            continue;
+        }
+        match position(token) {
+            Some(p) => {
+                positions.push(p);
+                color_end = sp;
+            }
+            None => break,
+        }
+    }
+    let Some(color) = parse_color(value[..color_end].trim()) else {
+        return Vec::new();
+    };
+    match positions.as_slice() {
+        [] => vec![rustkit_css::ColorStop { color, position: None }],
+        [p] => vec![rustkit_css::ColorStop { color, position: Some(*p) }],
+        [second, first] => vec![
+            rustkit_css::ColorStop { color, position: Some(*first) },
+            rustkit_css::ColorStop { color, position: Some(*second) },
+        ],
+        _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
 fn parse_color_stop(value: &str) -> Option<rustkit_css::ColorStop> {
     let value = value.trim();
 
