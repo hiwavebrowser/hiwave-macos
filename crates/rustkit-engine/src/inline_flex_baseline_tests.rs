@@ -97,3 +97,29 @@ fn an_inline_flex_contributes_at_least_its_min_width() {
         .collect();
     assert!(wrong.is_empty(), "widths off Chrome:\n{}", wrong.join("\n"));
 }
+
+/// Part 2b: the same floor on the min-content contribution, which a flex
+/// item's automatic minimum size reads. On wikipedia the page-tools nav
+/// then shrank to 28.9 in its row where Chrome keeps it at 32. Chrome 148
+/// widths: a shrinking nav holding the button stops at 32.
+#[test]
+fn an_inline_flex_min_content_is_at_least_its_min_width() {
+    let got = widths(
+        "<body style=\"margin:0;font:14px sans-serif\">\
+         <div style=\"display:flex;width:50px\"><div style=\"width:40px;flex-shrink:0;height:5px\"></div>\
+         <nav id=n3><div><label style=\"display:inline-flex;min-width:32px;min-height:32px;padding:0;\
+         border:1px solid transparent;box-sizing:border-box\"><span style=\"display:block;width:20px;height:20px\"></span>\
+         </label></div></nav></div>\
+         <div style=\"display:flex;width:300px\"><div style=\"width:280px;height:5px;min-width:0\"></div>\
+         <nav id=n4><div><label style=\"display:inline-flex;min-width:32px\">x</label></div></nav></div>",
+        &["n3", "n4"],
+    );
+    let chrome = [32.0, 32.0];
+    let wrong: Vec<String> = ["n3", "n4"]
+        .iter()
+        .zip(got.iter().zip(chrome))
+        .filter(|(_, (g, c))| (*g - c).abs() > 0.5)
+        .map(|(id, (g, c))| format!("{id}: {g:.2}, Chrome {c}"))
+        .collect();
+    assert!(wrong.is_empty(), "widths off Chrome:\n{}", wrong.join("\n"));
+}
