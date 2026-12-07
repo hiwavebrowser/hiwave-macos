@@ -462,8 +462,6 @@ mod layout_ctx;
 mod svg_prepass;
 #[cfg(test)]
 mod script_net_tests;
-#[cfg(all(test, feature = "headless"))]
-mod clip_path_parse_strict_tests;
 #[cfg(test)]
 mod script_net_t7_tests;
 #[cfg(test)]
@@ -1257,6 +1255,8 @@ mod feed_fill_paint_tests;
 mod backdrop_filter_tests;
 #[cfg(all(test, feature = "headless"))]
 mod box_shadow_blur_tests;
+#[cfg(all(test, feature = "headless"))]
+mod clip_path_parse_strict_tests;
 #[cfg(all(test, feature = "headless"))]
 mod clip_path_shape_tests;
 #[cfg(all(test, feature = "headless"))]
