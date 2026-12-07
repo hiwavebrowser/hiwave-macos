@@ -1180,6 +1180,8 @@ mod grid_item_viewport_height_tests;
 #[cfg(all(test, feature = "headless"))]
 mod grid_item_percent_block_tests;
 #[cfg(all(test, feature = "headless"))]
+mod grid_item_percent_padding_tests;
+#[cfg(all(test, feature = "headless"))]
 mod grid_percent_height_cyclic_tests;
 #[cfg(test)]
 mod grid_percent_height_indefinite_tests;
