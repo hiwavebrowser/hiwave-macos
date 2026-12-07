@@ -10,12 +10,16 @@ use crate::mse::CodedFrame;
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2_core_foundation::{CFDictionary, CFRetained, CFString};
+use objc2_core_foundation::{CFDictionary, CFMutableDictionary, CFRetained, CFString};
 use objc2_core_media::{
-    kCMBlockBufferAssureMemoryNowFlag, CMBlockBuffer, CMFormatDescription, CMSampleBuffer,
-    CMSampleTimingInfo, CMTime, CMVideoFormatDescriptionCreateFromH264ParameterSets,
+    kCMBlockBufferAssureMemoryNowFlag, kCMVideoCodecType_H264, CMBlockBuffer, CMFormatDescription,
+    CMSampleBuffer, CMSampleTimingInfo, CMTime, CMVideoFormatDescriptionCreate,
+    CMVideoFormatDescriptionCreateFromH264ParameterSets, CMVideoFormatDescriptionGetDimensions,
 };
 use objc2_core_video::{
+    kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2,
+    kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2,
+    kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2,
     kCVPixelBufferPixelFormatTypeKey, kCVPixelFormatType_32BGRA, CVImageBuffer,
     CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow, CVPixelBufferGetHeight,
     CVPixelBufferGetPixelFormatType, CVPixelBufferGetWidth, CVPixelBufferLockBaseAddress,
@@ -96,7 +100,7 @@ impl VideoDecoder {
                 status,
             ))?;
         // SAFETY: a Create call's result is ours to release.
-        let format = unsafe { CFRetained::from_raw(format) };
+        let format = with_default_colour(unsafe { CFRetained::from_raw(format) })?;
         let attributes = bgra_attributes();
         // SAFETY: NSDictionary and CFDictionary are toll-free bridged.
         let attributes = unsafe { &*(&*attributes as *const _ as *const CFDictionary) };
@@ -229,6 +233,60 @@ impl Drop for VideoDecoder {
     fn drop(&mut self) {
         // SAFETY: the session is ours; invalidate before the last release, as VideoToolbox asks.
         unsafe { self.session.invalidate() };
+    }
+}
+
+/// `format`, or when the stream does not say its YCbCr matrix (no VUI colour description;
+/// CoreMedia reads it from the SPS), a copy saying BT.709. VideoToolbox would otherwise
+/// convert a small picture with BT.601, and Chrome 148 takes an unsaid colour space as
+/// BT.709: the receipt's magenta frame reads (255, 0, 254), where BT.601 gives red 233
+/// for 255 (`docs/diagnostics/2026-12-07/media_mse_cft148.json`, `seek.pixel_at_155`).
+fn with_default_colour(
+    format: CFRetained<CMFormatDescription>,
+) -> Result<CFRetained<CMFormatDescription>, VtError> {
+    // SAFETY: the statics are CoreVideo's constant strings; the dictionary is ours, and the
+    // values set in it are CFStrings it retains.
+    unsafe {
+        if format.extension(kCVImageBufferYCbCrMatrixKey).is_some() {
+            return Ok(format);
+        }
+        let extensions = format.extensions();
+        let dict = CFMutableDictionary::new_copy(None, 0, extensions.as_deref())
+            .ok_or(VtError::Os("CFDictionaryCreateMutableCopy", 0))?;
+        for (key, value) in [
+            (
+                kCVImageBufferYCbCrMatrixKey,
+                kCVImageBufferYCbCrMatrix_ITU_R_709_2,
+            ),
+            (
+                kCVImageBufferColorPrimariesKey,
+                kCVImageBufferColorPrimaries_ITU_R_709_2,
+            ),
+            (
+                kCVImageBufferTransferFunctionKey,
+                kCVImageBufferTransferFunction_ITU_R_709_2,
+            ),
+        ] {
+            CFMutableDictionary::set_value(
+                Some(&dict),
+                key as *const CFString as *const c_void,
+                value as *const CFString as *const c_void,
+            );
+        }
+        let size = CMVideoFormatDescriptionGetDimensions(&format);
+        let mut out: *const CMFormatDescription = ptr::null();
+        let status = CMVideoFormatDescriptionCreate(
+            None,
+            kCMVideoCodecType_H264,
+            size.width,
+            size.height,
+            Some(&dict),
+            NonNull::from(&mut out),
+        );
+        let out = NonNull::new(out as *mut CMFormatDescription)
+            .filter(|_| status == 0)
+            .ok_or(VtError::Os("CMVideoFormatDescriptionCreate", status))?;
+        Ok(CFRetained::from_raw(out))
     }
 }
 
