@@ -78,6 +78,9 @@ rustkit-net = { workspace = true, optional = true }
 hiwave-shield-intercept = { workspace = true, optional = true }
 wgpu = { version = "24", optional = true }
 tokio = { version = "1.42", features = ["rt", "time"], optional = true }
+# NAMED-FAMILY-MATCH: ask AppKit's font manager on the main queue. Already in
+# the tree (objc2-app-kit, rustkit-media); no new crate.
+dispatch2 = "0.3"
 
 # Enable headless mode for integration tests
 [target.'cfg(target_os = "macos")'.dev-dependencies.rustkit-engine]

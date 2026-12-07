@@ -2587,6 +2587,7 @@ version = "0.1.0"
 dependencies = [
  "cocoa 0.25.0",
  "dirs",
+ "dispatch2",
  "hiwave-analytics",
  "hiwave-core",
  "hiwave-shell",
@@ -5704,6 +5705,9 @@ dependencies = [
  "core-text",
  "foreign-types-shared 0.3.1",
  "freetype-rs",
+ "objc2 0.6.3",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
  "thiserror 1.0.69",
  "tracing-subscriber",
  "unicode-bidi",

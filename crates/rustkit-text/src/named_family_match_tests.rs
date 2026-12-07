@@ -11,7 +11,9 @@
 //! 4, so 400 is W4), and `900 'Helvetica Neue'` is Bold, not the condensed
 //! Black.
 
-use super::family_face;
+use super::{appkit_family_weights, family_face, provided_members, AppKitMember};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 /// `(family, CSS weight, italic, Chrome's face)`.
 const CHROME: &[(&str, u16, bool, &str)] = &[
@@ -336,4 +338,34 @@ fn a_named_family_resolves_to_chromes_face() {
         }
     }
     assert!(wrong.is_empty(), "{} of {} named-family faces differ from Chrome:\n{}", wrong.len(), CHROME.len(), wrong.join("\n"));
+}
+
+static ASKED_FOR: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static CALLS: AtomicUsize = AtomicUsize::new(0);
+
+/// A provider answering from the table, as the app's main-thread query
+/// does: only an exact AppKit family name has members.
+fn table_provider(family: &str) -> Option<Vec<AppKitMember>> {
+    CALLS.fetch_add(1, Ordering::SeqCst);
+    ASKED_FOR.lock().unwrap().push(family.to_string());
+    let exact = ["PingFang SC", "Hiragino Sans"].contains(&family);
+    exact.then(|| appkit_family_weights().unwrap().members(family).unwrap().to_vec())
+}
+
+#[test]
+fn the_app_provider_is_asked_once_per_family_and_under_core_texts_name() {
+    let asked = Mutex::new(None);
+    let first = provided_members(table_provider, "pingfang sc", &asked).expect("members");
+    assert!(first.iter().any(|m| m.postscript_name == "PingFangSC-Thin"));
+    // `pingfang sc` is not AppKit's name; Core Text's `PingFang SC` is.
+    assert_eq!(*ASKED_FOR.lock().unwrap(), ["pingfang sc", "PingFang SC"]);
+    let calls = CALLS.load(Ordering::SeqCst);
+    let again = provided_members(table_provider, "PingFang SC", &asked).expect("members");
+    assert_eq!(CALLS.load(Ordering::SeqCst), calls, "asked again for a known family");
+    assert_eq!(first, again);
+    // A family AppKit lacks is remembered as absent too.
+    assert!(provided_members(table_provider, "No Such Family", &asked).is_none());
+    let calls = CALLS.load(Ordering::SeqCst);
+    assert!(provided_members(table_provider, "No Such Family", &asked).is_none());
+    assert_eq!(CALLS.load(Ordering::SeqCst), calls);
 }

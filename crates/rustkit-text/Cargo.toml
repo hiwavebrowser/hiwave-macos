@@ -29,6 +29,12 @@ core-text = "20.1"
 core-graphics = "0.23"
 core-foundation = "0.9"
 foreign-types-shared = "0.3"
+# NAMED-FAMILY-MATCH: AppKit's members of a font family and their AppKit
+# weights (NSFontManager), the input Chrome matches a named family over.
+# Already in the tree (wry, rustkit-media); no new crate.
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSArray", "NSEnumerator", "NSValue"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSFontManager"] }
 
 # Linux: the web-font registry opens the faces it installs as FreeType memory faces (webfonts.rs).
 [target.'cfg(target_os = "linux")'.dependencies]

@@ -3148,6 +3148,17 @@ const _: () = assert!(
     "the flight recorder is compiled into a release hiwave-app: build it on its own (-p hiwave-app)"
 );
 
+/// NAMED-FAMILY-MATCH provider: AppKit's font manager is main-thread only,
+/// so a content-thread caller hops to the main queue (`run_on_main` calls
+/// straight through on the main thread). The window thread never waits on
+/// the content thread, so the hop cannot deadlock; rustkit-text memoises
+/// the answer per family and holds no lock across this call.
+#[cfg(all(target_os = "macos", feature = "rustkit"))]
+fn appkit_family_members_on_main(family: &str) -> Option<Vec<rustkit_text::macos::AppKitMember>> {
+    let family = family.to_owned();
+    dispatch2::run_on_main(move |mtm| rustkit_text::macos::appkit_family_members(mtm, &family))
+}
+
 fn main() {
     #[cfg(target_os = "macos")]
     default_content_thread_on();
@@ -3164,6 +3175,11 @@ fn main() {
     tracing::subscriber::set_global_default(subscriber).expect("Failed to set subscriber");
 
     info!("Starting HiWave...");
+    // NAMED-FAMILY-MATCH: a named family's AppKit members, asked once per
+    // family on the main thread (the whole table costs ~90 ms at startup;
+    // one family ~0.5 ms). Installed before the first page resolves a font.
+    #[cfg(all(target_os = "macos", feature = "rustkit"))]
+    rustkit_text::macos::set_appkit_family_provider(appkit_family_members_on_main);
     #[cfg(target_os = "macos")]
     info!(
         "Main thread stack: {} MiB",

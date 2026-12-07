@@ -467,12 +467,256 @@ fn normalize_name(s: &str) -> String {
 ///
 /// A substitute (Core Text answers Helvetica for a family it lacks) is
 /// rejected by family name, as `named_font` does, so a chain walk goes on.
+/// NAMED-FAMILY-MATCH: one member of an AppKit font family, as
+/// `NSFontManager availableMembersOfFontFamily:` lists it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AppKitMember {
+    pub postscript_name: String,
+    /// AppKit's weight, 0..=15 (5 is regular, 9 bold).
+    pub weight: i32,
+    /// `NSFontTraitMask` bits.
+    pub traits: u32,
+}
+
+/// AppKit's members of every installed family, keyed by `normalize_name`
+/// of the family name, in AppKit's order. Built once on the main thread
+/// ([`build_appkit_family_weights`]) and installed with
+/// [`set_appkit_family_weights`]; `family_face` reads it from any thread.
+#[derive(Clone, Debug, Default)]
+pub struct AppKitFamilyWeights {
+    families: std::collections::HashMap<String, std::sync::Arc<[AppKitMember]>>,
+}
+
+impl AppKitFamilyWeights {
+    pub fn family_count(&self) -> usize {
+        self.families.len()
+    }
+
+    fn members(&self, family: &str) -> Option<std::sync::Arc<[AppKitMember]>> {
+        self.families.get(&normalize_name(family)).cloned()
+    }
+}
+
+/// The main-thread token [`build_appkit_family_weights`] takes:
+/// `MainThreadMarker::new()` is `Some` only on the main thread.
+pub use objc2::MainThreadMarker;
+
+static APPKIT_FAMILY_WEIGHTS: std::sync::OnceLock<AppKitFamilyWeights> = std::sync::OnceLock::new();
+
+/// Install the AppKit family table, once per process, before the first
+/// page resolves a font (the app and parity-capture do it in `main`).
+/// `false` when a table is already installed. Until one is, `family_face`
+/// matches as it did before NAMED-FAMILY-MATCH (Core Text's nearest
+/// weight trait), so a caller that never installs one changes nothing.
+pub fn set_appkit_family_weights(table: AppKitFamilyWeights) -> bool {
+    APPKIT_FAMILY_WEIGHTS.set(table).is_ok()
+}
+
+/// Walk `NSFontManager`'s families and their members (about 90 ms cold:
+/// parity-capture pays it in `main`; the app asks per family instead,
+/// [`set_appkit_family_provider`]). AppKit's font manager is a main-thread
+/// class, hence the marker; the table it returns is plain data for any
+/// thread.
+pub fn build_appkit_family_weights(mtm: MainThreadMarker) -> AppKitFamilyWeights {
+    use objc2_app_kit::NSFontManager;
+
+    let manager = NSFontManager::sharedFontManager(mtm);
+    let mut families = std::collections::HashMap::new();
+    for family in manager.availableFontFamilies().iter() {
+        let list = members_of(&manager, &family);
+        if !list.is_empty() {
+            families.entry(normalize_name(&family.to_string())).or_insert_with(|| list.into());
+        }
+    }
+    AppKitFamilyWeights { families }
+}
+
+/// AppKit's members of one family, by its exact name (about 0.5 ms), on
+/// the main thread: the per-family query the app's provider runs.
+/// `None` when AppKit has no family of that name.
+pub fn appkit_family_members(mtm: MainThreadMarker, family: &str) -> Option<Vec<AppKitMember>> {
+    use objc2_app_kit::NSFontManager;
+    use objc2_foundation::NSString;
+
+    let manager = NSFontManager::sharedFontManager(mtm);
+    let list = members_of(&manager, &NSString::from_str(family));
+    (!list.is_empty()).then_some(list)
+}
+
+fn members_of(manager: &objc2_app_kit::NSFontManager, family: &objc2_foundation::NSString) -> Vec<AppKitMember> {
+    use objc2_foundation::{NSNumber, NSString};
+
+    let Some(members) = manager.availableMembersOfFontFamily(family) else {
+        return Vec::new();
+    };
+    let mut list = Vec::new();
+    for member in members.iter() {
+        // [PostScript name, style name, AppKit weight, traits].
+        if member.count() < 4 {
+            continue;
+        }
+        let name = member.objectAtIndex(0).downcast::<NSString>().ok();
+        let weight = member.objectAtIndex(2).downcast::<NSNumber>().ok();
+        let traits = member.objectAtIndex(3).downcast::<NSNumber>().ok();
+        if let (Some(name), Some(weight), Some(traits)) = (name, weight, traits) {
+            list.push(AppKitMember {
+                postscript_name: name.to_string(),
+                weight: weight.intValue(),
+                traits: traits.unsignedIntValue(),
+            });
+        }
+    }
+    list
+}
+
+/// A per-family source of AppKit members for a process that cannot pay
+/// the whole table up front: the app installs one that runs
+/// [`appkit_family_members`] on the main thread. Each family is asked
+/// once per process (memoised here, the lock never held across the call).
+pub type AppKitFamilyProvider = fn(&str) -> Option<Vec<AppKitMember>>;
+
+static APPKIT_FAMILY_PROVIDER: std::sync::OnceLock<AppKitFamilyProvider> = std::sync::OnceLock::new();
+
+/// Install the per-family provider, once per process, before the first
+/// page resolves a font. An installed table ([`set_appkit_family_weights`])
+/// takes precedence. `false` when a provider is already installed.
+pub fn set_appkit_family_provider(provider: AppKitFamilyProvider) -> bool {
+    APPKIT_FAMILY_PROVIDER.set(provider).is_ok()
+}
+
+/// AppKit's members of `family`: from the table when one is installed,
+/// else from the provider (once per family), else `None` (Core Text
+/// matching, as before NAMED-FAMILY-MATCH). A name AppKit does not know as
+/// written (`pingfang sc`) is asked again under the family name Core Text
+/// resolves it to.
+fn appkit_members(family: &str) -> Option<std::sync::Arc<[AppKitMember]>> {
+    static ASKED: std::sync::Mutex<Option<AskedFamilies>> = std::sync::Mutex::new(None);
+
+    if let Some(table) = appkit_family_weights() {
+        return table.members(family);
+    }
+    provided_members(*APPKIT_FAMILY_PROVIDER.get()?, family, &ASKED)
+}
+
+type AskedFamilies = std::collections::HashMap<String, Option<std::sync::Arc<[AppKitMember]>>>;
+
+/// [`appkit_members`] through `provider`, memoised in `asked`.
+fn provided_members(
+    provider: AppKitFamilyProvider,
+    family: &str,
+    asked: &std::sync::Mutex<Option<AskedFamilies>>,
+) -> Option<std::sync::Arc<[AppKitMember]>> {
+    let key = normalize_name(family);
+    let lock = || asked.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(hit) = lock().get_or_insert_with(Default::default).get(&key).cloned() {
+        return hit;
+    }
+    // No lock across the provider: it may wait on the main thread, which
+    // may be resolving a font itself.
+    let mut found = provider(family);
+    if found.is_none() {
+        let resolved = family_descriptor_font(family, 12.0, 400, false).family_name();
+        if normalize_name(&resolved) == key && resolved != family {
+            found = provider(&resolved);
+        }
+    }
+    let found: Option<std::sync::Arc<[AppKitMember]>> = found.filter(|l| !l.is_empty()).map(Into::into);
+    lock().get_or_insert_with(Default::default).entry(key).or_insert(found).clone()
+}
+
+fn appkit_family_weights() -> Option<&'static AppKitFamilyWeights> {
+    #[cfg(test)]
+    {
+        // SAFETY: tests only. libtest runs tests off the main thread, where
+        // AppKit does not promise NSFontManager works; this builds the
+        // table once (OnceLock), read-only, and a detached-thread probe
+        // returned the same members and weights as the main thread. The
+        // shipped binaries build it on the main thread instead.
+        Some(APPKIT_FAMILY_WEIGHTS.get_or_init(|| {
+            build_appkit_family_weights(unsafe { MainThreadMarker::new_unchecked() })
+        }))
+    }
+    #[cfg(not(test))]
+    {
+        APPKIT_FAMILY_WEIGHTS.get()
+    }
+}
+
+/// CSS font matching (css-fonts-4 §5.2) over a family's AppKit members, as
+/// Chrome for Testing 148 matches a named family: width first (a
+/// condensed, compressed, narrow or expanded face only when the family has
+/// no normal-width one), then style (italic when asked and the family has
+/// one, else upright), then weight over the members' AppKit weights mapped
+/// to CSS. Equal weights go to the member AppKit lists first: PingFang SC
+/// Thin and Light are both AppKit 3 (CSS 200), so 300 walks down to Thin.
+fn appkit_css_match(members: &[AppKitMember], weight: u16, italic: bool) -> Option<&AppKitMember> {
+    const ITALIC: u32 = 0x1;
+    const WIDTH: u32 = 0x10 | 0x20 | 0x40 | 0x200; // narrow, expanded, condensed, compressed
+    fn css(m: &AppKitMember) -> f32 {
+        match m.weight {
+            i32::MIN..=2 => 100.0,
+            3 => 200.0,
+            4 => 300.0,
+            5 => 400.0,
+            6 => 500.0,
+            7 => 550.0,
+            8 => 600.0,
+            9 => 700.0,
+            10 => 800.0,
+            11 => 850.0,
+            12 => 900.0,
+            _ => 950.0,
+        }
+    }
+    fn pick<'a>(all: Vec<&'a AppKitMember>, keep: impl Fn(&AppKitMember) -> bool) -> Vec<&'a AppKitMember> {
+        let kept: Vec<_> = all.iter().copied().filter(|m| keep(m)).collect();
+        if kept.is_empty() {
+            all
+        } else {
+            kept
+        }
+    }
+    // `min_by` keeps the first of equal keys: AppKit's order breaks ties.
+    fn nearest(c: Vec<&AppKitMember>, down: bool) -> Option<&AppKitMember> {
+        c.into_iter().min_by(|a, b| {
+            let (ka, kb) = if down { (-css(a), -css(b)) } else { (css(a), css(b)) };
+            ka.partial_cmp(&kb).unwrap_or(std::cmp::Ordering::Equal)
+        })
+    }
+    let all: Vec<&AppKitMember> = members.iter().collect();
+    let all = pick(all, |m| m.traits & WIDTH == 0);
+    let all = pick(all, |m| (m.traits & ITALIC != 0) == italic);
+    let want = weight as f32;
+    if let Some(exact) = all.iter().copied().find(|m| css(m) == want) {
+        return Some(exact);
+    }
+    let below = || all.iter().copied().filter(|m| css(m) < want).collect::<Vec<_>>();
+    let above = || all.iter().copied().filter(|m| css(m) > want).collect::<Vec<_>>();
+    if (400.0..=500.0).contains(&want) {
+        let up_to_500 = all.iter().copied().filter(|m| css(m) > want && css(m) <= 500.0).collect();
+        return nearest(up_to_500, false).or_else(|| nearest(below(), true)).or_else(|| nearest(above(), false));
+    }
+    if want < 400.0 {
+        return nearest(below(), true).or_else(|| nearest(above(), false));
+    }
+    nearest(above(), false).or_else(|| nearest(below(), true))
+}
+
 pub fn family_face(family: &str, size: f64, weight: u16, italic: bool) -> Option<CTFont> {
     use core_text::font_descriptor::kCTFontBoldTrait;
 
     let wanted = normalize_name(family);
     if wanted.is_empty() {
         return None;
+    }
+    // NAMED-FAMILY-MATCH: Chrome's match over AppKit's members, when the
+    // table is installed and knows the family.
+    if let Some(members) = appkit_members(family) {
+        if let Some(member) = appkit_css_match(&members, weight, italic) {
+            if let Ok(face) = font::new_from_name(&member.postscript_name, size) {
+                return Some(canonical(face));
+            }
+        }
     }
     let lookup = |css_weight: u16| -> Option<CTFont> {
         let f = family_descriptor_font(family, size, css_weight, italic);

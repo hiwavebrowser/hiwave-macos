@@ -362,6 +362,21 @@ mod content_thread;
 /// built-in that recurses in Rust throws a `RangeError` (see `rustkit_js`). Call it first thing
 /// on a thread whose stack size is known.
 pub use rustkit_js::set_thread_native_stack_budget;
+
+/// NAMED-FAMILY-MATCH: build AppKit's font-family table on the main thread
+/// and install it, so a named family resolves to the face Chrome draws.
+/// Call it once in `main`, before the first page loads. Off the main thread,
+/// or when a table is already installed, it does nothing and returns `None`;
+/// fonts then resolve as before. Returns (families, time taken).
+#[cfg(target_os = "macos")]
+pub fn install_appkit_font_table() -> Option<(usize, std::time::Duration)> {
+    use rustkit_layout::rustkit_text::macos::{build_appkit_family_weights, set_appkit_family_weights, MainThreadMarker};
+    let mtm = MainThreadMarker::new()?;
+    let started = std::time::Instant::now();
+    let table = build_appkit_family_weights(mtm);
+    let families = table.family_count();
+    set_appkit_family_weights(table).then(|| (families, started.elapsed()))
+}
 /// FLIGHT-RECORDER: the event recorder, for hosts to switch on and drain (`rustkit_flight::drain`).
 pub use rustkit_flight;
 

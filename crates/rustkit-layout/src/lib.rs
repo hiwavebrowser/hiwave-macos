@@ -143,6 +143,9 @@ pub use margin_collapse::{
 /// installs per view). Re-exported so the engine reaches it through the
 /// crate that owns the loader rather than depending on rustkit-text directly.
 pub use rustkit_text::webfonts;
+/// The text crate, for callers above layout (the engine installs the
+/// AppKit font table through it, NAMED-FAMILY-MATCH).
+pub use rustkit_text;
 pub use scroll::{
     calculate_scroll_into_view, handle_wheel_event, is_scroll_container, render_scrollbars,
     ScrollAlignment, ScrollMomentum, ScrollState, Scrollbar, ScrollbarOrientation, StickyOffsets,

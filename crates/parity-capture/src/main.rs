@@ -947,7 +947,21 @@ const HOST_ROWS_EVERY: u64 = 5;
 static FRAME_STAGES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn main() {
+    // NAMED-FAMILY-MATCH: AppKit's font families, built on the main thread
+    // before any page resolves a font (as the app does).
+    // PARITY_NO_APPKIT_FONT_TABLE=1 leaves it out (the pre-NAMED-FAMILY-MATCH
+    // matching), to bisect a mover to the font table.
+    #[cfg(target_os = "macos")]
+    let font_table = if std::env::var_os("PARITY_NO_APPKIT_FONT_TABLE").is_some() {
+        None
+    } else {
+        rustkit_engine::install_appkit_font_table()
+    };
     let args = Args::parse();
+    #[cfg(target_os = "macos")]
+    if std::env::var_os("PARITY_FONT_TABLE_TIMING").is_some() {
+        eprintln!("appkit font table: {font_table:?}");
+    }
     FRAME_STAGES.store(args.frame_stages, std::sync::atomic::Ordering::Relaxed);
     if let Some(budget) = args.live_turn_budget_ms {
         eprintln!(
