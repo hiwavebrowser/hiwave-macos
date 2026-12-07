@@ -527,6 +527,9 @@ fn layout_flex_container_at_run(
     let style_min_inner_main =
         min_inner_main_size(container).max(percent_min_inner_main.unwrap_or(0.0));
     let style_max_inner_main = max_inner_main_size(container);
+    // A row's cross axis is the height, so the same min/max-height reads are
+    // its line's clamp in §9.4.8 rule 3 (step 5 and step 11b).
+    let row_cross_clamp = (min_inner_main_size(container), max_inner_main_size(container));
 
     let style = &container.style;
 
@@ -861,9 +864,16 @@ fn layout_flex_container_at_run(
     // definite cross size, the line's cross size IS the container's inner
     // cross size. Items align within that, never within a taller
     // content-derived line (oversized content overflows instead).
+    // Rule 3: with no definite cross size, a single line's content-derived
+    // cross size is clamped by the container's min/max cross size, so items
+    // align within a `min-height`. github's header bar (`height: 100%` of an
+    // auto-height header, `min-height: 68px`, `align-items: center`) centred
+    // its logo and menu in a 36px line at the bar's top, 16px above Chrome.
     if wrap == FlexWrap::NoWrap {
         if let (Some(cross), Some(line)) = (definite_inner_cross, lines.first_mut()) {
             line.cross_size = cross;
+        } else if let (Axis::Vertical, Some(line)) = (cross_axis, lines.first_mut()) {
+            line.cross_size = line.cross_size.min(row_cross_clamp.1).max(row_cross_clamp.0);
         }
     }
 
@@ -1324,6 +1334,9 @@ fn layout_flex_container_at_run(
         if wrap == FlexWrap::NoWrap {
             if let Some(cross) = definite_inner_cross {
                 line.cross_size = cross;
+            } else if cross_axis == Axis::Vertical {
+                // Rule 3 again (see step 5).
+                line.cross_size = line.cross_size.min(row_cross_clamp.1).max(row_cross_clamp.0);
             }
         }
     }
