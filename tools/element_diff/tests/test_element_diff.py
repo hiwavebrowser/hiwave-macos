@@ -351,3 +351,133 @@ def test_overlay_without_frame_uses_viewport(tmp_path):
     drawn = ed.draw_overlay(result, str(out), None, (400, 300), only_worst=None)
     assert drawn == 2
     assert Image.open(out).size == (400, 300)
+
+
+# --- broken images ----------------------------------------------------------
+
+
+def har(*entries):
+    return {"log": {"entries": list(entries)}}
+
+
+def har_entry(url, status=200, text=None, skipped=False, location=None):
+    content = {"mimeType": "image/webp", "size": 10}
+    if text is not None:
+        content["text"] = text
+    if skipped:
+        content["_skipped"] = "media"
+    headers = [{"name": "Location", "value": location}] if location else []
+    return {
+        "request": {"method": "GET", "url": url},
+        "response": {"status": status, "headers": headers, "content": content},
+    }
+
+
+def test_har_data_predicate():
+    has_data = ed.har_urls_with_data(
+        har(
+            har_entry("https://a.test/kept.png", text="AAAA"),
+            har_entry("https://a.test/skipped.webp", skipped=True),
+            har_entry("https://a.test/empty.png"),
+            har_entry("https://a.test/hop", status=302, location="/kept.png"),
+            har_entry("https://a.test/hop2", status=301, location="https://a.test/skipped.webp"),
+            har_entry("https://a.test/loop", status=302, location="/loop"),
+        )
+    )
+    assert has_data("https://a.test/kept.png")
+    assert has_data("https://a.test/kept.png#frag")
+    assert not has_data("https://a.test/skipped.webp")
+    assert not has_data("https://a.test/empty.png")
+    assert not has_data("https://a.test/not-recorded.png")
+    assert has_data("https://a.test/hop")
+    assert not has_data("https://a.test/hop2")
+    assert not has_data("https://a.test/loop")
+
+
+def broken_page(img_extra):
+    """body > [section.a > (p, img), div.b, div.c > div.d]; the img may be broken."""
+    chrome = chrome_doc(
+        chrome_el("body", 0, 0, 400, 300, parent=None),
+        chrome_el("body > section.a", 0, 0, 400, 100, parent=0),
+        chrome_el("body > section.a > p", 0, 0, 200, 20, parent=1),
+        chrome_el("body > section.a > img", 0, 20, 300, 80, parent=1, **img_extra),
+        chrome_el("body > div.b", 0, 100, 400, 50, parent=0),
+        chrome_el("body > div.c", 0, 150, 400, 50, parent=0),
+        chrome_el("body > div.c > div.d", 0, 150, 400, 50, parent=5),
+    )
+    ours = ours_doc(
+        box("body", 0, 0, 400, 260, children=[
+            box("body > section.a", 0, 0, 400, 60, children=[
+                box("body > section.a > p", 0, 0, 200, 20),
+                box("body > section.a > img", 0, 20, 100, 40, tag="img"),
+            ]),
+            box("body > div.b", 0, 60, 400, 50),
+            box("body > div.c", 0, 110, 400, 50, children=[box("body > div.c > div.d", 0, 110, 400, 50)]),
+        ])
+    )
+    return ours, chrome
+
+
+def test_broken_image_flags_subtree_ancestors_and_nearest_siblings():
+    _, chrome = broken_page({"src": "https://a.test/x.webp", "broken": True})
+    flagged, count = ed.broken_image_flags(ed.load_chrome(chrome))
+    assert count == 1
+    # img, its previous sibling p, section.a (holds it), section.a's next
+    # sibling div.b, and body. div.c is two siblings away; div.d is inside it.
+    assert flagged == {0, 1, 2, 3, 4}
+
+
+def test_broken_image_from_har_and_summary_counts():
+    ours, chrome = broken_page({"src": "https://a.test/x.webp", "broken": False})
+    h = har(har_entry("https://a.test/x.webp", skipped=True))
+    result = ed.compare(ours, chrome, har_doc=h)
+    b = result["summary"]["broken_image"]
+    assert b == {
+        "capture_has_image_fields": True,
+        "har": True,
+        "images": 1,
+        "flagged": 5,
+        # over 4px: body, section.a, img, div.b, div.c, div.d; flagged among
+        # them: body, section.a, img, div.b.
+        "flagged_over_threshold": 4,
+    }
+    assert result["summary"]["over_threshold"] == 6
+    by_path = {e["path"]: e for e in result["elements"]}
+    assert by_path["body > div.b"].get("broken_image") is True
+    assert "broken_image" not in by_path["body > div.c"]
+    text = ed.format_summary(result["summary"])
+    assert "broken images: 1; flagged 5 matched, 4 of 6 over 4px" in text
+    assert "[broken-image]" in text
+
+
+def test_image_with_data_is_not_flagged():
+    ours, chrome = broken_page({"src": "https://a.test/x.webp", "broken": False})
+    h = har(har_entry("https://a.test/x.webp", text="AAAA"))
+    b = ed.compare(ours, chrome, har_doc=h)["summary"]["broken_image"]
+    assert b["images"] == 0 and b["flagged"] == 0
+
+
+def test_old_capture_without_image_fields_says_so():
+    ours, chrome = broken_page({})
+    for el in chrome["elements"]:
+        el.pop("parent")
+    result = ed.compare(ours, chrome, har_doc=har())
+    b = result["summary"]["broken_image"]
+    assert b["capture_has_image_fields"] is False and b["images"] == 0
+    assert "capture has no img src/broken fields" in ed.format_summary(result["summary"])
+
+
+def test_cli_reads_gzipped_har(tmp_path):
+    import gzip
+
+    ours, chrome = broken_page({"src": "https://a.test/x.webp", "broken": False})
+    (tmp_path / "o.json").write_text(json.dumps(ours))
+    (tmp_path / "c.json").write_text(json.dumps(chrome))
+    (tmp_path / "s.har.gz").write_bytes(
+        gzip.compress(json.dumps(har(har_entry("https://a.test/x.webp", skipped=True))).encode())
+    )
+    out = tmp_path / "d.json"
+    rc = ed.main([str(tmp_path / "o.json"), str(tmp_path / "c.json"),
+                  "--har", str(tmp_path / "s.har.gz"), "--out", str(out)])
+    assert rc == 0
+    assert json.loads(out.read_text())["summary"]["broken_image"]["flagged_over_threshold"] == 4

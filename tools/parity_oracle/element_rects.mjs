@@ -19,7 +19,11 @@
  *     so it matches the real-site board's Chrome screenshot.
  *
  * Each element carries the baseline fields (selector, tag, rect, client,
- * scroll) plus `id` and `className`. Prints one JSON object on stdout.
+ * scroll) plus `id`, `className` and `parent` (the index in `elements` of its
+ * nearest listed ancestor, or null). An <img> also carries `src` (the URL
+ * Chrome fetched) and `broken` (loaded with no decodable data), so
+ * element_diff.py can flag elements laid out around a broken image. Prints one
+ * JSON object on stdout.
  */
 
 import { chromium } from 'playwright';
@@ -43,6 +47,7 @@ function collectRects([fnSrc, skipped]) {
   // eslint-disable-next-line no-new-func
   const getSelector = new Function(`${fnSrc}; return getSelector;`)();
   const out = [];
+  const indexOf = new Map();
   for (const el of document.querySelectorAll('*')) {
     const rect = el.getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) continue;
@@ -50,11 +55,21 @@ function collectRects([fnSrc, skipped]) {
     if (skipped.includes(tag)) continue;
     // SVG elements expose className as an SVGAnimatedString.
     const cls = typeof el.className === 'string' ? el.className : el.getAttribute('class');
+    let parent = null;
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      if (indexOf.has(p)) { parent = indexOf.get(p); break; }
+    }
+    indexOf.set(el, out.length);
+    const image = el instanceof HTMLImageElement
+      ? { src: el.currentSrc || el.src || null, broken: el.complete && el.naturalWidth === 0 }
+      : {};
     out.push({
       selector: getSelector(el),
       tag,
       id: el.id || null,
       className: cls || null,
+      parent,
+      ...image,
       rect: {
         x: rect.x, y: rect.y, width: rect.width, height: rect.height,
         top: rect.top, right: rect.right, bottom: rect.bottom, left: rect.left,

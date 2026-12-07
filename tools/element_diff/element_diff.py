@@ -33,19 +33,33 @@ A key that occurs more than once on either side is never used to pair: the
 elements are listed under ``ambiguous`` instead. First-matching a duplicate is
 how a wrong pairing reads as a geometry defect.
 
+BROKEN IMAGES
+-------------
+A replay HAR records no image bodies unless it was made with ``keep_images``,
+so Chrome draws those images broken: an inline box with the alt text, sized by
+its width/height attributes, that does not shrink. Layout around it is then
+Chrome's broken-image layout, not the page's. With ``--har`` (and a capture
+from element_rects.mjs, which records each image's ``src``, ``broken`` and
+every element's ``parent``) an element is flagged ``broken_image`` when its own
+subtree, or the subtree of its nearest previous or next sibling, holds an
+image that is broken in the capture or whose URL has no body in the HAR. The
+summary counts the flagged movers, so a diff can be read with them set aside.
+
 Usage:
     python3 tools/element_diff/element_diff.py OURS.json CHROME.json \
         [--frame frame.png] [--overlay overlay.png] [--out diff.json] \
-        [--tolerance 2] [--threshold 4] [--only-worst N]
+        [--tolerance 2] [--threshold 4] [--only-worst N] [--har site.har[.gz]]
 """
 
 import argparse
+import gzip
 import json
 import math
 import re
 import sys
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
+from urllib.parse import urljoin
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
@@ -196,6 +210,10 @@ def load_chrome(doc: Dict[str, Any]) -> List[Dict[str, Any]]:
         out.append(
             {
                 "selector": selector,
+                "index": i,
+                "parent": el.get("parent"),
+                "src": el.get("src"),
+                "broken": el.get("broken"),
                 "tag": el.get("tag") or parsed["tag"],
                 "id": el.get("id") or parsed["id"],
                 "class": cls if isinstance(cls, str) and cls.strip() else parsed["class"],
@@ -276,6 +294,97 @@ def match(
 
 
 # ---------------------------------------------------------------------------
+# Broken images
+# ---------------------------------------------------------------------------
+
+
+def _url_key(url: str) -> str:
+    return url.split("#", 1)[0]
+
+
+def har_urls_with_data(har_doc: Dict[str, Any]) -> Callable[[str], bool]:
+    """A predicate: does this URL get a body when the HAR is replayed?
+
+    A URL has data when its entry (after following any recorded redirect
+    hops) carries a non-empty body. It has none when the body was left out
+    (``content._skipped``, the recorder's mark for image/video/audio), when the
+    entry has no ``text``, or when the URL is not in the HAR at all (the replay
+    server answers a miss with an error).
+    """
+    entries: Dict[str, Dict[str, Any]] = {}
+    for e in (har_doc.get("log") or {}).get("entries") or []:
+        url = (e.get("request") or {}).get("url")
+        if url and (e.get("request") or {}).get("method", "GET") == "GET":
+            entries.setdefault(_url_key(url), e)
+
+    def has_data(url: str) -> bool:
+        seen = set()
+        key = _url_key(url)
+        while key not in seen:
+            seen.add(key)
+            e = entries.get(key)
+            if e is None:
+                return False
+            resp = e.get("response") or {}
+            if 300 <= int(resp.get("status") or 0) < 400:
+                loc = next(
+                    (h.get("value") for h in resp.get("headers") or []
+                     if str(h.get("name", "")).lower() == "location"),
+                    None,
+                ) or resp.get("redirectURL")
+                if not loc:
+                    return False
+                key = _url_key(urljoin(key, loc))
+                continue
+            content = resp.get("content") or {}
+            return not content.get("_skipped") and bool(content.get("text"))
+        return False
+
+    return has_data
+
+
+def broken_image_flags(
+    chrome: List[Dict[str, Any]], has_data: Optional[Callable[[str], bool]] = None
+) -> Tuple[set, int]:
+    """(indices of flagged Chrome elements, number of broken images).
+
+    An image is broken when the capture says so (``broken``) or when its
+    ``src`` has no data in the HAR. An element is flagged when its own subtree
+    or the subtree of its nearest previous or next sibling holds a broken
+    image: the image itself, every ancestor, and each of their two
+    neighbouring siblings. Tree and siblings come from the capture's
+    ``parent`` index; a capture without it flags the images alone.
+    """
+    by_index = {c["index"]: c for c in chrome}
+    children: Dict[Optional[int], List[int]] = {}
+    for c in chrome:  # document order, so each list is in sibling order
+        children.setdefault(c.get("parent"), []).append(c["index"])
+    position = {i: (p, n) for p, kids in children.items() for n, i in enumerate(kids)}
+
+    def is_broken(c: Dict[str, Any]) -> bool:
+        if c.get("tag") != "img":
+            return False
+        if c.get("broken"):
+            return True
+        return bool(has_data and c.get("src") and not has_data(c["src"]))
+
+    broken = [c["index"] for c in chrome if is_broken(c)]
+    flagged: set = set()
+    for i in broken:
+        node: Optional[int] = i
+        while node is not None and node in by_index:
+            flagged.add(node)
+            parent, n = position[node]
+            kids = children[parent]
+            if n > 0:
+                flagged.add(kids[n - 1])
+            if n + 1 < len(kids):
+                flagged.add(kids[n + 1])
+            node = parent
+    return flagged, len(broken)
+
+
+# ---------------------------------------------------------------------------
 # Scoring
 # ---------------------------------------------------------------------------
 
@@ -343,12 +452,20 @@ def compare(
     tolerance: float = DEFAULT_TOLERANCE_PX,
     threshold: float = DEFAULT_THRESHOLD_PX,
     worst: int = WORST_COUNT,
+    har_doc: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     ours, ours_skipped = load_ours(ours_doc)
     chrome = load_chrome(chrome_doc)
     pairs, chrome_only, ours_only, ambiguous = match(ours, chrome)
 
-    elements = [element_record(k, o, c) for k, o, c in pairs]
+    has_data = har_urls_with_data(har_doc) if har_doc is not None else None
+    flagged, broken_count = broken_image_flags(chrome, has_data)
+    elements = []
+    for k, o, c in pairs:
+        rec = element_record(k, o, c)
+        if c["index"] in flagged:
+            rec["broken_image"] = True
+        elements.append(rec)
     within = [e for e in elements if e["max_error"] <= tolerance]
     over = [e for e in elements if e["max_error"] > threshold]
     first = over[0] if over else None  # elements are in Chrome document order
@@ -365,7 +482,10 @@ def compare(
     )
 
     def brief(e):
-        return {k: e[k] for k in ("path", "tag", "class", "dx", "dy", "dw", "dh", "max_error", "area_error")}
+        b = {k: e[k] for k in ("path", "tag", "class", "dx", "dy", "dw", "dh", "max_error", "area_error")}
+        if e.get("broken_image"):
+            b["broken_image"] = True
+        return b
 
     by_key: Dict[str, int] = {}
     for k, _, _ in pairs:
@@ -388,6 +508,18 @@ def compare(
         "first_over_threshold": brief(first) if first else None,
         "first_over_threshold_non_ancestor": brief(leaf) if leaf else None,
         "worst": [brief(e) for e in ranked[:worst]],
+        "broken_image": {
+            # Whether the capture can place images at all (src or broken
+            # recorded): an old capture reads as 0 broken, not as "none".
+            "capture_has_image_fields": any(
+                c.get("tag") == "img" and (c.get("src") is not None or c.get("broken") is not None)
+                for c in chrome
+            ),
+            "har": har_doc is not None,
+            "images": broken_count,
+            "flagged": sum(1 for e in elements if e.get("broken_image")),
+            "flagged_over_threshold": sum(1 for e in over if e.get("broken_image")),
+        },
         "text_backend": ours_doc.get("text_backend"),
         "text_metrics_font_derived": ours_doc.get("text_metrics_font_derived"),
     }
@@ -512,11 +644,22 @@ def format_summary(s: Dict[str, Any]) -> str:
             f"first over {s['threshold_px']:g}px with a clean subtree: {g['path']} "
             f"dx {g['dx']:+g} dy {g['dy']:+g} dw {g['dw']:+g} dh {g['dh']:+g}"
         )
+    b = s.get("broken_image") or {}
+    if b.get("capture_has_image_fields"):
+        lines.append(
+            f"broken images: {b['images']}"
+            + ("" if b["har"] else " (capture only, no --har)")
+            + f"; flagged {b['flagged']} matched, "
+            f"{b['flagged_over_threshold']} of {s['over_threshold']} over {s['threshold_px']:g}px"
+        )
+    elif b.get("har"):
+        lines.append("broken images: capture has no img src/broken fields (re-capture with element_rects.mjs)")
     if s["worst"]:
         lines.append("worst by mismatched area:")
         for e in s["worst"]:
             lines.append(
                 f"  {e['area_error']:>10.0f}px²  max {e['max_error']:>7.2f}  {e['path']}"
+                + ("  [broken-image]" if e.get("broken_image") else "")
             )
     if s.get("warning"):
         lines.append("WARNING: " + s["warning"])
@@ -537,11 +680,17 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--only-worst", type=int, metavar="N",
                     help="overlay: draw only the N worst over-threshold elements")
     ap.add_argument("--no-green", action="store_true", help="overlay: skip within-tolerance boxes")
+    ap.add_argument("--har", help="the HAR both sides replayed (.har or .har.gz): flag elements "
+                    "around images with no body in it")
     args = ap.parse_args(argv)
 
     ours_doc = json.loads(Path(args.ours).read_text())
     chrome_doc = json.loads(Path(args.chrome).read_text())
-    result = compare(ours_doc, chrome_doc, args.tolerance, args.threshold)
+    har_doc = None
+    if args.har:
+        raw = Path(args.har).read_bytes()
+        har_doc = json.loads(gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw)
+    result = compare(ours_doc, chrome_doc, args.tolerance, args.threshold, har_doc=har_doc)
 
     if args.overlay:
         vp = ours_doc.get("viewport") or chrome_doc.get("viewport") or {}

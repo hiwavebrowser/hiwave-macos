@@ -76,6 +76,7 @@ exactly. URLs use `realsite.mjs`'s context: `load`, then the given settle
 | `--threshold PX` | 4 | an element with any delta above this is "wrong": ranked, drawn, and eligible as first divergence |
 | `--only-worst N` | all | overlay draws only the N worst wrong elements |
 | `--no-green` | off | overlay skips the green within-tolerance boxes |
+| `--har PATH` | none | the HAR both sides replayed (`.har` or `.har.gz`); flags elements around images with no body in it (see below) |
 
 ## How elements are matched
 
@@ -135,6 +136,27 @@ banner above a 1px error on an icon, and a big shift of anything above both.
 
 `unmatched.chrome_only` / `unmatched.ours_only` list elements with no partner.
 A Chrome-only element we did not lay out at all is often the actual bug.
+
+## Broken images
+
+A site HAR keeps no image bodies unless it was recorded with `keep_images`, so
+on replay Chrome draws those images broken: an inline box with the alt text,
+sized by the width/height attributes, that will not shrink. A grid or flex
+row around one is then sized by Chrome's broken-image box, and the diff
+against it can say little about the page.
+
+`element_rects.mjs` records each element's `parent` (index of its nearest
+listed ancestor) and, for an `<img>`, `src` and `broken`. An image is broken
+when the capture says so, or with `--har` when its URL has no body in the HAR
+(body skipped, empty, or not recorded; redirect hops are followed). An element
+gets `"broken_image": true` when its own subtree, or the subtree of its
+nearest previous or next sibling, holds a broken image.
+
+`summary.broken_image`: `images` (broken images), `flagged` (matched elements
+flagged), `flagged_over_threshold` (how many of the `over_threshold` movers
+are flagged), `har`, and `capture_has_image_fields` (false for a capture made
+before these fields: re-capture rather than read 0 as "none"). Flagged rows
+in the worst list end in `[broken-image]`.
 
 ## Overlay
 
