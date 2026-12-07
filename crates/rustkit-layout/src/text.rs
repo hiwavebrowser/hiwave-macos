@@ -4545,6 +4545,10 @@ pub struct FontLoader {
     /// Faces whose source could not be fetched or read. Remembered so a
     /// relayout does not retry (and re-log) the same dead URL every frame.
     failed: RwLock<std::collections::HashSet<FontCacheKey>>,
+    /// Every face a document declared, loaded or not (WEBFONT-WEIGHT-FIRST-
+    /// LOADED): matching runs over all of them, so a run whose face is
+    /// still loading or failed draws the next family, not another weight.
+    declared: RwLock<std::collections::HashSet<FontCacheKey>>,
     /// Queued loads, each carrying the partition it was requested in.
     pending: RwLock<Vec<(FontCacheKey, FontFaceRule)>>,
 }
@@ -4564,6 +4568,7 @@ impl FontLoader {
         Self {
             loaded: RwLock::new(HashMap::new()),
             failed: RwLock::new(std::collections::HashSet::new()),
+            declared: RwLock::new(std::collections::HashSet::new()),
             pending: RwLock::new(Vec::new()),
         }
     }
@@ -4607,6 +4612,12 @@ impl FontLoader {
         self.loaded.write().unwrap().insert(key, entry);
     }
 
+    /// Record that a document declares this face, before its file is
+    /// fetched: until it loads it takes part in matching with no file.
+    pub fn declare(&self, key: FontCacheKey) {
+        self.declared.write().unwrap().insert(key);
+    }
+
     /// Record that this face's source is dead, so relayouts stop retrying it.
     pub fn mark_failed(&self, key: FontCacheKey) {
         self.failed.write().unwrap().insert(key);
@@ -4627,10 +4638,19 @@ impl FontLoader {
     /// out a view of that site, and it is the only way faces leave here.
     pub fn faces_for(&self, partition: &TopLevelSite) -> Vec<rustkit_text::webfonts::WebFontFace> {
         let loaded = self.loaded.read().unwrap();
-        let mut faces: Vec<(&FontCacheKey, &LoadedFont)> = loaded
+        let declared = self.declared.read().unwrap();
+        let failed = self.failed.read().unwrap();
+        // Loaded faces with their bytes; declared or failed ones without.
+        let mut faces: Vec<(&FontCacheKey, Option<&LoadedFont>)> = loaded
             .iter()
             .filter(|(k, _)| k.partition == *partition)
+            .map(|(k, f)| (k, Some(f)))
             .collect();
+        for key in declared.iter().chain(failed.iter()) {
+            if key.partition == *partition && !loaded.contains_key(key) && !faces.iter().any(|(k, _)| *k == key) {
+                faces.push((key, None));
+            }
+        }
         // HashMap order is arbitrary; a stable order keeps the installed set
         // (and its identity tag) the same across relayouts.
         faces.sort_by(|(a, _), (b, _)| {
@@ -4639,11 +4659,14 @@ impl FontLoader {
         });
         faces
             .into_iter()
-            .map(|(_, f)| rustkit_text::webfonts::WebFontFace {
-                family: f.family.clone(),
-                weight: f.weight,
-                italic: f.italic,
-                data: f.data.clone(),
+            .map(|(key, face)| match face {
+                Some(f) => rustkit_text::webfonts::WebFontFace {
+                    family: f.family.clone(),
+                    weight: f.weight,
+                    italic: f.italic,
+                    data: f.data.clone(),
+                },
+                None => rustkit_text::webfonts::WebFontFace::declared(&key.family, key.weight, key.style != "Normal"),
             })
             .collect()
     }

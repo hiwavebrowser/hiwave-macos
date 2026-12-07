@@ -287,7 +287,23 @@ pub struct WebFontFace {
     /// CSS weight (100..900).
     pub weight: u16,
     pub italic: bool,
+    /// The face's file. EMPTY for a face the document declares whose file
+    /// has not arrived (or failed): it still takes part in matching, so a
+    /// run whose best face is that one draws the next family, as Chrome
+    /// draws the fallback until the file loads, never another weight of
+    /// the family (WEBFONT-WEIGHT-FIRST-LOADED).
     pub data: Arc<Vec<u8>>,
+}
+
+impl WebFontFace {
+    /// A declared face whose file is not here (still loading, or failed).
+    pub fn declared(family: &str, weight: u16, italic: bool) -> Self {
+        Self { family: family.to_string(), weight, italic, data: Arc::new(Vec::new()) }
+    }
+
+    pub fn is_loaded(&self) -> bool {
+        !self.data.is_empty()
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -743,6 +759,8 @@ mod imp {
     }
 
     /// The face `face_id` names for a CSS family LIST: the same family, the same selection.
+    // The public `lookup_list` matches over the declared faces and asks `lookup` per family.
+    #[allow(dead_code)]
     pub fn lookup_list(family_list: &str, weight: u16, italic: bool) -> Option<IDWriteFontFace> {
         with_slot(|active| {
             first_registered(active, family_list).and_then(|faces| select(faces, weight, italic)).map(|f| f.face.clone())
@@ -923,7 +941,94 @@ mod imp {
     }
 }
 
-pub use imp::{face_id, is_installed, lookup_descriptor};
+pub use imp::is_installed;
+
+thread_local! {
+    /// Every face this thread's set declares, loaded or not, by family
+    /// (lower-cased, as the platform registries key them): `(weight,
+    /// italic, loaded)`. Matching runs over these; the platform registry
+    /// is asked only for the exact face that wins.
+    static DECLARED: std::cell::RefCell<std::collections::HashMap<String, Vec<(u16, bool, bool)>>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+fn family_key(family: &str) -> String {
+    family.trim().to_ascii_lowercase()
+}
+
+/// css-fonts-4 §5.2 font matching over a family's declared faces, for the
+/// two axes the loader records: style first (the requested one when the
+/// family has it, else the other), then weight (an exact match; for
+/// 400..=500 heavier faces up to 500, then lighter, then heavier; below
+/// 400 lighter first; above 500 heavier first). Ties go to the first
+/// declared. `None` when the family declares nothing.
+pub fn css_match(faces: &[(u16, bool)], weight: u16, italic: bool) -> Option<(u16, bool)> {
+    let styled: Vec<(u16, bool)> = if faces.iter().any(|f| f.1 == italic) {
+        faces.iter().copied().filter(|f| f.1 == italic).collect()
+    } else {
+        faces.to_vec()
+    };
+    if let Some(exact) = styled.iter().find(|f| f.0 == weight) {
+        return Some(*exact);
+    }
+    let lighter = || styled.iter().filter(|f| f.0 < weight).max_by_key(|f| f.0).copied();
+    let heavier = || styled.iter().filter(|f| f.0 > weight).min_by_key(|f| f.0).copied();
+    if (400..=500).contains(&weight) {
+        let up_to_500 = styled.iter().filter(|f| f.0 > weight && f.0 <= 500).min_by_key(|f| f.0).copied();
+        return up_to_500.or_else(lighter).or_else(heavier);
+    }
+    if weight < 400 {
+        lighter().or_else(heavier)
+    } else {
+        heavier().or_else(lighter)
+    }
+}
+
+/// What a family resolves to in this thread's set: `None` when the set
+/// does not declare it (the platform registry, or the system, answers),
+/// `Some(None)` when the face that matches has no file here (the run draws
+/// the next family), `Some(Some(face))` for the face to ask the registry
+/// for.
+fn resolve(family: &str, weight: u16, italic: bool) -> Option<Option<(u16, bool)>> {
+    DECLARED.with(|declared| {
+        let declared = declared.borrow();
+        let faces = declared.get(&family_key(family))?;
+        let descriptors: Vec<(u16, bool)> = faces.iter().map(|f| (f.0, f.1)).collect();
+        let target = css_match(&descriptors, weight, italic)?;
+        let loaded = faces.iter().any(|f| (f.0, f.1) == target && f.2);
+        Some(loaded.then_some(target))
+    })
+}
+
+/// The registry's answer for exactly `target`, or nothing: a declared face
+/// the platform rejected must not let it hand back a neighbour.
+fn exact(family: &str, target: (u16, bool)) -> bool {
+    imp::lookup_descriptor(family, target.0, target.1) == Some(target)
+}
+
+/// The `(weight, italic)` descriptors of the face [`lookup`] returns.
+pub fn lookup_descriptor(family: &str, weight: u16, italic: bool) -> Option<(u16, bool)> {
+    match resolve(family, weight, italic) {
+        None => imp::lookup_descriptor(family, weight, italic),
+        Some(target) => target.filter(|t| exact(family, *t)),
+    }
+}
+
+/// Identity of the registered face a CSS family LIST resolves to for this
+/// style: the first family in the list whose matching face is here, or 0.
+/// Anything that caches per-family output (glyph bitmaps) keys on this.
+pub fn face_id(family_list: &str, weight: u16, italic: bool) -> u64 {
+    for family in family_list.split(',') {
+        let family = family.trim().trim_matches('"').trim_matches('\'');
+        match resolve(family, weight, italic) {
+            None => continue,
+            Some(None) => continue,
+            Some(Some(target)) if exact(family, target) => return imp::face_id(family, target.0, target.1),
+            Some(Some(_)) => continue,
+        }
+    }
+    0
+}
 
 /// A thread's installed face set as it was handed over (tag and faces), so
 /// that a frame built on one thread can be drawn on another with the same
@@ -959,7 +1064,15 @@ thread_local! {
 /// against that number, never silently kept as a name with no glyphs.
 /// Installing the set already installed (same non-empty `tag`) is a no-op.
 pub fn install(tag: &str, faces: &[WebFontFace]) -> usize {
-    let accepted = imp::install(tag, faces);
+    let loaded: Vec<WebFontFace> = faces.iter().filter(|f| f.is_loaded()).cloned().collect();
+    let accepted = imp::install(tag, &loaded);
+    DECLARED.with(|declared| {
+        let mut declared = declared.borrow_mut();
+        declared.clear();
+        for face in faces {
+            declared.entry(family_key(&face.family)).or_default().push((face.weight, face.italic, face.is_loaded()));
+        }
+    });
     CURRENT.with(|current| {
         let mut current = current.borrow_mut();
         let same = current.0.as_ref().is_some_and(|set| !tag.is_empty() && set.0 == tag);
@@ -973,6 +1086,7 @@ pub fn install(tag: &str, faces: &[WebFontFace]) -> usize {
 /// Drop this thread's set. After this no family resolves through the registry.
 pub fn clear() {
     imp::clear();
+    DECLARED.with(|declared| declared.borrow_mut().clear());
     CURRENT.with(|current| *current.borrow_mut() = FaceSet::default());
 }
 
@@ -995,12 +1109,46 @@ pub fn install_set(set: &FaceSet) -> usize {
     }
 }
 
-#[cfg(any(target_os = "macos", windows))]
-pub use imp::lookup;
-#[cfg(target_os = "linux")]
-pub use imp::lookup_data;
+/// `get` for the face this thread's set resolves `family`'s style to (see
+/// [`css_match`]); `None` when the matching face has no file here.
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+fn resolved<T>(family: &str, weight: u16, italic: bool, get: impl Fn(&str, u16, bool) -> Option<T>) -> Option<T> {
+    match resolve(family, weight, italic) {
+        None => get(family, weight, italic),
+        Some(target) => target.filter(|t| exact(family, *t)).and_then(|t| get(family, t.0, t.1)),
+    }
+}
+
+/// The face of `family` this thread's set resolves the style to.
+#[cfg(target_os = "macos")]
+pub fn lookup(family: &str, weight: u16, italic: bool) -> Option<core_graphics::font::CGFont> {
+    resolved(family, weight, italic, imp::lookup)
+}
 #[cfg(windows)]
-pub use imp::lookup_list;
+pub fn lookup(
+    family: &str,
+    weight: u16,
+    italic: bool,
+) -> Option<windows::Win32::Graphics::DirectWrite::IDWriteFontFace> {
+    resolved(family, weight, italic, imp::lookup)
+}
+#[cfg(target_os = "linux")]
+pub fn lookup_data(family: &str, weight: u16, italic: bool) -> Option<Arc<Vec<u8>>> {
+    resolved(family, weight, italic, imp::lookup_data)
+}
+/// The first family of a CSS list whose matching face is here.
+#[cfg(windows)]
+pub fn lookup_list(
+    family_list: &str,
+    weight: u16,
+    italic: bool,
+) -> Option<windows::Win32::Graphics::DirectWrite::IDWriteFontFace> {
+    family_list.split(',').find_map(|family| {
+        let family = family.trim().trim_matches('"').trim_matches('\'');
+        resolve(family, weight, italic)?;
+        lookup(family, weight, italic)
+    })
+}
 
 #[cfg(test)]
 mod container_tests {
@@ -1122,6 +1270,51 @@ mod container_tests {
             "six bytes"
         );
         assert_eq!(read(&[0x81]), None, "ends mid-number");
+    }
+}
+
+/// WEBFONT-WEIGHT-FIRST-LOADED on every platform: matching runs over the
+/// declared faces (css-fonts-4 §5.2), and a face without its file makes the
+/// family resolve to nothing rather than to another weight.
+#[cfg(all(test, any(target_os = "macos", windows, target_os = "linux")))]
+mod declared_match_tests {
+    use super::*;
+
+    const AHEM: &[u8] = include_bytes!("../tests/fixtures/Ahem.ttf");
+
+    fn file(weight: u16) -> WebFontFace {
+        WebFontFace { family: "T".into(), weight, italic: false, data: Arc::new(AHEM.to_vec()) }
+    }
+
+    #[test]
+    fn css_matching_over_the_declared_weights() {
+        let faces = [(300, false), (500, false), (700, false)];
+        let pick = |w| css_match(&faces, w, false).map(|f| f.0);
+        // 400..=500 look up to 500 first; below 400 down first; above 500 up first.
+        assert_eq!([pick(300), pick(400), pick(450), pick(600), pick(700), pick(900), pick(100)],
+                   [Some(300), Some(500), Some(500), Some(700), Some(700), Some(700), Some(300)]);
+        // Style before weight: italic asked, italic face of any weight first.
+        assert_eq!(css_match(&[(400, false), (700, true)], 400, true), Some((700, true)));
+        assert_eq!(css_match(&[(400, false)], 400, true), Some((400, false)));
+    }
+
+    #[test]
+    fn a_face_without_its_file_resolves_to_nothing_not_another_weight() {
+        #[cfg(target_os = "linux")]
+        let _guard = slot_test_guard();
+        install("declared-match", &[file(300), WebFontFace::declared("T", 500, false), file(700)]);
+        assert_eq!(lookup_descriptor("T", 300, false), Some((300, false)));
+        assert_eq!(lookup_descriptor("T", 400, false), None, "500 is the match and has no file");
+        assert_eq!(lookup_descriptor("T", 450, false), None);
+        assert_eq!(lookup_descriptor("T", 600, false), Some((700, false)));
+        assert_eq!(face_id("T, serif", 400, false), 0, "the list goes on past T");
+        assert_ne!(face_id("T, serif", 600, false), 0);
+        // The file arrives: the same request now draws it.
+        let mut five = file(500);
+        five.family = "T".into();
+        install("declared-match-2", &[file(300), five, file(700)]);
+        assert_eq!(lookup_descriptor("T", 400, false), Some((500, false)));
+        clear();
     }
 }
 

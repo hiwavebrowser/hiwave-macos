@@ -25414,6 +25414,8 @@ impl Engine {
         for rule in rules {
             let face = Self::layout_font_face(rule);
             let key = rustkit_layout::FontCacheKey::new(partition.clone(), &face);
+            // Declared before it loads: matching sees it either way.
+            self.lctx.font_loader.declare(key.clone());
             if self.lctx.font_loader.is_loaded_key(&key) || self.lctx.font_loader.is_failed(&key) {
                 continue;
             }
@@ -25466,6 +25468,7 @@ impl Engine {
         for rule in rules {
             let face = Self::layout_font_face(&rule);
             let key = rustkit_layout::FontCacheKey::new(partition.clone(), &face);
+            self.lctx.font_loader.declare(key.clone());
             if self.lctx.font_loader.is_loaded_key(&key) || self.lctx.font_loader.is_failed(&key) {
                 continue;
             }
@@ -25559,13 +25562,15 @@ impl layout_ctx::LayoutCtx {
     fn install_web_fonts_for(&self, partition: &rustkit_layout::TopLevelSite) {
         let faces = self.font_loader.faces_for(partition);
         // The tag names the installed set; the loader only ever grows a
-        // partition, so partition + count identifies it exactly.
-        let tag = format!("{}#{}", partition.as_str(), faces.len());
+        // partition (declared faces, then their files), so partition +
+        // declared count + loaded count identifies it exactly.
+        let with_files = faces.iter().filter(|f| f.is_loaded()).count();
+        let tag = format!("{}#{}#{}", partition.as_str(), faces.len(), with_files);
         let accepted = rustkit_layout::webfonts::install(&tag, &faces);
-        if accepted < faces.len() {
+        if accepted < with_files {
             debug!(
                 partition = partition.as_str(),
-                rejected = faces.len() - accepted,
+                rejected = with_files - accepted,
                 "web font face(s) rejected by the platform (unsupported container or bad data)"
             );
         }
@@ -47543,9 +47548,12 @@ document.currentScript.remove();
             engine.lctx.font_loader.is_failed(&key),
             "timeout must mark the face failed so relayout stops retrying it"
         );
+        // The face stays declared (WEBFONT-WEIGHT-FIRST-LOADED: a run that
+        // matches it draws the next family), but with no file.
+        let faces = engine.lctx.font_loader.faces_for(&partition);
         assert!(
-            engine.lctx.font_loader.faces_for(&partition).is_empty(),
-            "no face bytes may be installed after a budget timeout"
+            faces.len() == 1 && !faces[0].is_loaded(),
+            "no face bytes may be installed after a budget timeout: {faces:?}"
         );
     }
 
