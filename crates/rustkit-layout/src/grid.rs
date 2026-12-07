@@ -2752,9 +2752,26 @@ fn layout_grid_container_in(
                             grandchild.length_to_px(l, grid_item_height).max(0.0)
                         }
                         rustkit_css::Length::Px(h) => *h,
+                        // For auto height, the height its children gave it.
+                        // An `aspect-ratio` gives it from the width just set
+                        // instead: the height the box came in with is from
+                        // its first pass, at another width (a 2/1 block in a
+                        // 200px column was 640 tall at 1280 wide; Chrome
+                        // 100). Content taller than the ratio still wins
+                        // (`min-height: auto`, css-sizing-4 §5.2).
                         rustkit_css::Length::Auto => {
-                            // For auto height, use the existing computed height from children
-                            grandchild.dimensions.content.height
+                            let d = &grandchild.dimensions;
+                            let ratio_height = crate::aspect_ratio_content_height(
+                                &grandchild.style,
+                                d.content.width,
+                                d.padding.left + d.padding.right + d.border.left + d.border_with_gutter().right,
+                                d.padding.top + d.padding.bottom + d.border.top + d.border_with_gutter().bottom,
+                            );
+                            match ratio_height {
+                                Some(h) if grandchild.children.is_empty() => h,
+                                Some(h) => h.max(d.content.height),
+                                None => d.content.height,
+                            }
                         }
                         _ => grandchild.dimensions.content.height
                     };
