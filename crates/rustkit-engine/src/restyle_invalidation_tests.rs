@@ -410,6 +410,193 @@ fn an_unplaceable_positional_rule_still_restyles_every_sibling() {
     assert_eq!(set.bits(ids["u1"]) & STYLE, STYLE, "{set:?}");
 }
 
+/// POSITIONAL-PARENT: a positional rule whose left side is a child combinator (`.sx > a ~ a`, Tailwind's
+/// `space-x-N`/`divide-y`) reads position only among the children of a parent that carries `.sx`. Its
+/// target (`:not([hidden])` once pseudo-classes are dropped) names nothing, so it matched every sibling
+/// of every insert, `<body>` of an append under `<html>` included (yahoo: 87 such rules).
+/// Runs in: `cargo test -p rustkit-engine --lib --features headless restyle_invalidation_tests`.
+const SPACE_X: &str = "<!DOCTYPE html><html><head><style>    .sx > :not([hidden]) ~ :not([hidden]){margin-left:8px} .dv > :not([hidden]) + :not([hidden]){border-top:1px solid red}    </style></head><body id=bd><div id=out>o</div><div class=sx id=sx><i id=i1>1</i><i id=i2>2</i><i id=i3>3</i></div>    <div class=dv id=dv><i id=j1>1</i><i id=j2>2</i></div></body></html>";
+
+#[test]
+fn an_insert_under_a_parent_the_rule_cannot_match_leaves_its_siblings_alone() {
+    // Appended under <html>: <body> and <head> are its siblings, and html is no `.sx`.
+    let (set, ids) = check(
+        SPACE_X,
+        "document.documentElement.appendChild(document.createElement('iframe'));",
+    );
+    assert_eq!(set.full, None, "{set:?}");
+    for id in ["bd", "out", "sx", "dv", "i1", "i2", "i3"] {
+        assert_eq!(set.bits(ids[id]) & (STYLE | SUBTREE_STYLE), 0, "{id}: {set:?}");
+    }
+    // Appended under <body>: its children are not `.sx`/`.dv` children either.
+    let (set, ids) = check(SPACE_X, "document.body.appendChild(document.createElement('iframe'));");
+    for id in ["out", "sx", "dv"] {
+        assert_eq!(set.bits(ids[id]) & (STYLE | SUBTREE_STYLE), 0, "{id}: {set:?}");
+    }
+}
+
+#[test]
+fn an_insert_under_a_parent_the_rule_can_match_still_restyles_its_siblings() {
+    // An insert at the front: the `~` rule reads what comes before each sibling, so all three change.
+    let (set, ids) = check(
+        SPACE_X,
+        "var s = document.getElementById('sx'); s.insertBefore(document.createElement('i'), s.firstChild);",
+    );
+    for id in ["i1", "i2", "i3"] {
+        assert_eq!(set.bits(ids[id]) & STYLE, STYLE, "{id}: {set:?}");
+    }
+    assert_eq!(set.bits(ids["dv"]) & (STYLE | SUBTREE_STYLE), 0, "the other parent's rule is not this one: {set:?}");
+    let (set, ids) = check(SPACE_X, "var d = document.getElementById('dv'); d.insertBefore(document.createElement('i'), d.firstChild);");
+    for id in ["j1", "j2"] {
+        assert_eq!(set.bits(ids[id]) & STYLE, STYLE, "{id}: {set:?}");
+    }
+    // A removal in the middle: `~` reads what comes before, so only #i3, after the gap, can change.
+    let (set, ids) = check(SPACE_X, "var x = document.getElementById('i2'); x.parentNode.removeChild(x);");
+    assert_eq!(set.bits(ids["i3"]) & STYLE, STYLE, "{set:?}");
+    assert_eq!(set.bits(ids["i1"]) & (STYLE | SUBTREE_STYLE), 0, "#i1 is before the gap: {set:?}");
+}
+
+/// A rule with no child-combinator parent keeps reading every sibling, however bare its target: `:first-child`
+/// alone names no class, and an insert in front of the first child changes who it matches.
+#[test]
+fn a_bare_positional_target_without_a_parent_still_restyles_every_sibling() {
+    let page = "<!DOCTYPE html><html><head><style>:first-child{color:red} .a ~ :not(.z){color:blue}</style></head>        <body><div id=w><i id=i1>i</i><u id=u1>u</u></div></body></html>";
+    let (set, ids) = check(page, "var w = document.getElementById('w'); w.insertBefore(document.createElement('s'), w.firstChild);");
+    assert_eq!(set.bits(ids["i1"]) & STYLE, STYLE, "{set:?}");
+    assert_eq!(set.bits(ids["u1"]) & STYLE, STYLE, "{set:?}");
+}
+
+/// POSITIONAL-DIRECTION: an insert reaches only the siblings its direction can change. A rule that counts
+/// from the start (`:first-child`, `:nth-child`, `+`, `~`) is read again only by the siblings after the new
+/// node; one that counts from the end (`:last-child`, `:nth-last-child`) only by the siblings before it. An
+/// append has none after it: yahoo appends ad iframes after `<body>` under `<html>`, and a bare
+/// `:first-child` rule used to restyle `<body>` each time.
+/// Runs in: `cargo test -p rustkit-engine --lib --features headless restyle_invalidation_tests`.
+const DIRECTION: &str = "<!DOCTYPE html><html><head><style>:first-child{color:red} .e:last-child{color:blue}    .m:nth-last-child(2){color:green} .f:first-child + .g{color:teal}    </style></head><body id=bd><div id=w><i id=i1>1</i><i id=i2 class=e>2</i><i id=i3 class=m>3</i><i id=i4 class=e>4</i></div></body></html>";
+
+/// A start-counting rule alone: an append touches no existing sibling.
+const FROM_START_ONLY: &str = "<!DOCTYPE html><html><head><style>:first-child{color:red} .a ~ .b{color:blue}    </style></head><body id=bd><div id=w><i id=i1 class=a>1</i><i id=i2 class=b>2</i></div></body></html>";
+
+#[test]
+fn an_append_leaves_the_siblings_a_start_counting_rule_reads_alone() {
+    let (set, ids) = check(
+        FROM_START_ONLY,
+        "document.documentElement.appendChild(document.createElement('iframe'));",
+    );
+    assert_eq!(set.full, None, "{set:?}");
+    assert_eq!(set.bits(ids["bd"]) & (STYLE | SUBTREE_STYLE), 0, "<body> is before the new node: {set:?}");
+    let (set, ids) = check(FROM_START_ONLY, "document.getElementById('w').appendChild(document.createElement('i'));");
+    for id in ["i1", "i2"] {
+        assert_eq!(set.bits(ids[id]) & (STYLE | SUBTREE_STYLE), 0, "{id} precedes the append: {set:?}");
+    }
+}
+
+#[test]
+fn an_append_still_restyles_the_siblings_an_end_counting_rule_reads() {
+    let (set, ids) = check(DIRECTION, "document.getElementById('w').appendChild(document.createElement('i'));");
+    // `.e:last-child` was on #i4; `.m:nth-last-child(2)` now counts one more from #i3.
+    for id in ["i4", "i3"] {
+        assert_eq!(set.bits(ids[id]) & STYLE, STYLE, "{id}: {set:?}");
+    }
+}
+
+#[test]
+fn an_insert_in_the_middle_restyles_both_directions() {
+    let (set, ids) = check(
+        DIRECTION,
+        "var w = document.getElementById('w'); w.insertBefore(document.createElement('i'), document.getElementById('i3'));",
+    );
+    // After the new node: the start-counting rules. Before it: the end-counting ones, for what matches them.
+    for id in ["i3", "i4"] {
+        assert_eq!(set.bits(ids[id]) & STYLE, STYLE, "{id} follows the new node: {set:?}");
+    }
+    assert_eq!(set.bits(ids["i2"]) & STYLE, STYLE, "#i2 is before it and `.e:last-child` is end-counting: {set:?}");
+    let (set, ids) = check(
+        DIRECTION,
+        "var w = document.getElementById('w'); w.insertBefore(document.createElement('i'), w.firstChild);",
+    );
+    for id in ["i1", "i2", "i3", "i4"] {
+        assert_eq!(set.bits(ids[id]) & STYLE, STYLE, "{id} follows a prepend: {set:?}");
+    }
+}
+
+/// POSITIONAL-REMOVALS: a removal (or the old side of a move) carries the element before the gap it left, so
+/// it marks the same sides an insert at that place would: start-counting rules for the siblings after the gap,
+/// end-counting ones for the siblings before it.
+/// Runs in: `cargo test -p rustkit-engine --lib --features headless restyle_invalidation_tests`.
+#[test]
+fn a_removal_at_the_end_leaves_the_siblings_a_start_counting_rule_reads_alone() {
+    let (set, ids) = check(FROM_START_ONLY, "var x = document.getElementById('i2'); x.parentNode.removeChild(x);");
+    assert_eq!(set.bits(ids["i1"]) & (STYLE | SUBTREE_STYLE), 0, "#i1 is before the gap: {set:?}");
+    // The yahoo shape: a node appended under <html> and taken away again.
+    let (set, ids) = check(
+        FROM_START_ONLY,
+        "var f = document.createElement('iframe'); var h = document.documentElement; h.appendChild(f); h.removeChild(f);",
+    );
+    assert_eq!(set.full, None, "{set:?}");
+    assert_eq!(set.bits(ids["bd"]) & (STYLE | SUBTREE_STYLE), 0, "<body> is before the gap: {set:?}");
+}
+
+#[test]
+fn a_removal_marks_each_side_by_what_its_rules_read() {
+    // The front: everything is after the gap.
+    let (set, ids) = check(DIRECTION, "var x = document.getElementById('i1'); x.parentNode.removeChild(x);");
+    for id in ["i2", "i3", "i4"] {
+        assert_eq!(set.bits(ids[id]) & STYLE, STYLE, "{id} follows the gap: {set:?}");
+    }
+    // The middle: #i2 (`.e:last-child`, end-counting) is before it, #i4 (bare `:first-child`) after; #i1 is
+    // before the gap and only start-counting rules name it.
+    let (set, ids) = check(DIRECTION, "var x = document.getElementById('i3'); x.parentNode.removeChild(x);");
+    for id in ["i2", "i4"] {
+        assert_eq!(set.bits(ids[id]) & STYLE, STYLE, "{id}: {set:?}");
+    }
+    assert_eq!(set.bits(ids["i1"]) & (STYLE | SUBTREE_STYLE), 0, "#i1: {set:?}");
+}
+
+/// A move is a removal at the old place and an insert at the new one, both under the same parent.
+#[test]
+fn a_move_marks_the_old_and_the_new_place() {
+    let (set, ids) = check(
+        DIRECTION,
+        "var w = document.getElementById('w'); w.insertBefore(document.getElementById('i4'), w.firstChild);",
+    );
+    for id in ["i1", "i2", "i3", "i4"] {
+        assert_eq!(set.bits(ids[id]) & STYLE, STYLE, "{id}: {set:?}");
+    }
+    let (_set, _ids) = check(DIRECTION, "var w = document.getElementById('w'); w.appendChild(document.getElementById('i1'));");
+}
+
+/// The element before the gap left too, in the same batch: its place is unknown, so every sibling stays.
+#[test]
+fn a_removal_next_to_another_removal_restyles_every_sibling_that_can_match() {
+    let (set, ids) = check(
+        DIRECTION,
+        "var w = document.getElementById('w'); w.removeChild(document.getElementById('i3'));          w.removeChild(document.getElementById('i2'));",
+    );
+    for id in ["i1", "i4"] {
+        assert_eq!(set.bits(ids[id]) & STYLE, STYLE, "{id}: {set:?}");
+    }
+}
+
+/// A text node counts for no structural pseudo-class: removing one moves no element.
+#[test]
+fn a_text_removal_moves_no_element() {
+    let page = DIRECTION.replace("<i id=i1>1</i>", "t<i id=i1>1</i>");
+    let (set, ids) = check(&page, "var w = document.getElementById('w'); w.removeChild(w.firstChild);");
+    for id in ["i1", "i2", "i3", "i4"] {
+        assert_eq!(set.bits(ids[id]) & (STYLE | SUBTREE_STYLE), 0, "{id}: {set:?}");
+    }
+}
+
+/// A text node counts for no structural pseudo-class: appending one moves no element.
+#[test]
+fn a_text_append_moves_no_element() {
+    let (set, ids) = check(DIRECTION, "document.getElementById('w').appendChild(document.createTextNode('t'));");
+    for id in ["i1", "i2", "i3", "i4"] {
+        assert_eq!(set.bits(ids[id]) & (STYLE | SUBTREE_STYLE), 0, "{id}: {set:?}");
+    }
+}
+
 /// STATE-FLAGS-HAS-LEAK: an attribute write reads a state pseudo-class's places only if the attribute can
 /// flip that state. `:disabled` sits inside a `:has()` here, so every write used to restyle `<body>` (the
 /// `:has()` subject): a `tabindex`, `title` or `href` write on a button changes no state any rule reads.
