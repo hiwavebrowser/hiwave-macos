@@ -104,10 +104,11 @@ fn pixels(path: &str, points: &[(u32, u32)]) -> (String, Engine, EngineViewId) {
 fn an_xhtml_page_reads_cdata_and_comments_in_style_and_script_as_xml() {
     let (got, mut engine, view) = pixels("/t1.xht", &[(50, 50), (170, 50), (290, 50), (410, 50), (530, 50)]);
     assert_eq!(got, "50,50:0,128,0 170,50:255,255,255 290,50:0,0,255 410,50:0,255,0 530,50:128,0,128");
-    // Chrome: "|81" (no title; the sheet's text without the markers).
+    // No title (the script line inside a comment did not run), and the
+    // sheet's text is the section's, without the markers (Chrome).
     assert_eq!(
-        text(&mut engine, view, "document.title + '|' + document.querySelector('style').textContent.length"),
-        "|81"
+        text(&mut engine, view, "document.title + '|' + JSON.stringify(document.querySelector('style').textContent)"),
+        r#"String("|\"\\nbody { margin: 0 }\\n#a { background-color: green; height: 100px; width: 100px; }\\n\"")"#
     );
 }
 
@@ -117,4 +118,30 @@ fn the_wpt_green_square_reference_has_its_square() {
     assert_eq!(got, "50,100:0,128,0 8,50:0,128,0 107,149:0,128,0 108,150:255,255,255 7,100:255,255,255");
     let (got, ..) = pixels("/ref.html", &[(50, 100)]);
     assert_eq!(got, "50,100:255,255,255");
+}
+
+/// Not XHTML-specific, found on the way: the whitespace between `<head>`
+/// and a `<style>`, `<script>`, `<title>` or `<meta>` stayed in the tree
+/// builder's buffer and went into the next element that took text, so the
+/// sheet's text was "\nx". Chrome 148 keeps it as the head's own text.
+#[test]
+fn whitespace_before_a_head_child_is_the_heads() {
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine
+        .create_headless_view(Bounds { x: 0, y: 0, width: 800, height: 600 })
+        .expect("view");
+    engine
+        .load_html(
+            view,
+            "<html><head>\n<meta charset=\"utf-8\">\n<style>x</style>\n<title>t</title>\n<script>1</script></head><body></body></html>",
+        )
+        .unwrap();
+    assert_eq!(
+        text(
+            &mut engine,
+            view,
+            "JSON.stringify([document.querySelector('style').textContent, document.querySelector('script').text, document.querySelector('title').textContent, Array.from(document.head.childNodes).map(n => n.nodeName).join(',')])"
+        ),
+        r##"String("[\"x\",\"1\",\"t\",\"#text,META,#text,STYLE,#text,TITLE,#text,SCRIPT\"]")"##
+    );
 }
