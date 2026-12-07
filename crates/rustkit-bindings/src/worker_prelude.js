@@ -68,6 +68,60 @@
         }
         get code() { return CODES[this.name] || 0; }
     }
+    // EventTarget, WorkerGlobalScope and DedicatedWorkerGlobalScope, with
+    // the scope an instance of each. testharness.js picks its environment
+    // by `self instanceof DedicatedWorkerGlobalScope`; without the classes
+    // a harness in a worker took the shell environment, which never posts
+    // its results, and every *.any.worker.html page timed out. The scope's
+    // own event methods stay below; these are for `new EventTarget()`.
+    var targetListeners = new WeakMap();
+    class EventTarget {
+        addEventListener(type, cb) {
+            if (typeof cb !== 'function' && !(cb && typeof cb.handleEvent === 'function')) return;
+            var map = targetListeners.get(this);
+            if (!map) { map = Object.create(null); targetListeners.set(this, map); }
+            var list = map[type] || (map[type] = []);
+            if (list.indexOf(cb) < 0) list.push(cb);
+        }
+        removeEventListener(type, cb) {
+            var map = targetListeners.get(this), list = map && map[type];
+            if (!list) return;
+            var i = list.indexOf(cb);
+            if (i >= 0) list.splice(i, 1);
+        }
+        dispatchEvent(ev) {
+            var map = targetListeners.get(this), list = ((map && map[ev.type]) || []).slice();
+            ev.target = this;
+            ev.currentTarget = this;
+            for (var i = 0; i < list.length; i++) {
+                try {
+                    if (typeof list[i] === 'function') list[i].call(this, ev);
+                    else list[i].handleEvent(ev);
+                } catch (e) { reportError(e, true); }
+                if (ev.__stop) break;
+            }
+            return !ev.defaultPrevented;
+        }
+    }
+    function illegal() { throw new TypeError('Illegal constructor'); }
+    function WorkerGlobalScope() { illegal(); }
+    WorkerGlobalScope.prototype = Object.create(EventTarget.prototype, {
+        constructor: { value: WorkerGlobalScope, writable: true, configurable: true }
+    });
+    Object.setPrototypeOf(WorkerGlobalScope, EventTarget);
+    function DedicatedWorkerGlobalScope() { illegal(); }
+    DedicatedWorkerGlobalScope.prototype = Object.create(WorkerGlobalScope.prototype, {
+        constructor: { value: DedicatedWorkerGlobalScope, writable: true, configurable: true }
+    });
+    Object.setPrototypeOf(DedicatedWorkerGlobalScope, WorkerGlobalScope);
+    [[WorkerGlobalScope, 'WorkerGlobalScope'], [DedicatedWorkerGlobalScope, 'DedicatedWorkerGlobalScope']].forEach(function (c) {
+        Object.defineProperty(c[0].prototype, Symbol.toStringTag, { value: c[1], configurable: true });
+    });
+    Object.setPrototypeOf(g, DedicatedWorkerGlobalScope.prototype);
+    hide('EventTarget', EventTarget);
+    hide('WorkerGlobalScope', WorkerGlobalScope);
+    hide('DedicatedWorkerGlobalScope', DedicatedWorkerGlobalScope);
+
     hide('Event', Event);
     hide('ErrorEvent', ErrorEvent);
     hide('DOMException', DOMException);
