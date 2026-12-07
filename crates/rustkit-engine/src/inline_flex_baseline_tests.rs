@@ -54,3 +54,46 @@ fn an_inline_flex_without_item_baselines_sits_on_its_first_items_bottom() {
         .collect();
     assert!(wrong.is_empty(), "line heights off Chrome:\n{}", wrong.join("\n"));
 }
+
+fn widths(html: &str, ids: &[&str]) -> Vec<f64> {
+    let mut engine =
+        Engine::new_page(EngineConfig::default(), None, Arc::new(AtomicU64::new(0))).expect("engine");
+    let view = engine.create_page_view(Bounds::new(0, 0, 600, 400)).expect("page view");
+    engine.load_html(view, html).expect("load");
+    ids.iter()
+        .map(|id| {
+            let v = engine
+                .execute_script(view, &format!("document.getElementById('{id}').getBoundingClientRect().width"))
+                .unwrap();
+            v.trim_start_matches("Number(")
+                .trim_end_matches(')')
+                .parse()
+                .unwrap_or_else(|_| panic!("{id}: {v}"))
+        })
+        .collect()
+}
+
+/// WIKI-PAGE-TOOLS-DROPDOWN, part 2: an inline-flex box's max-content
+/// contribution is floored at its own `min-width`. The page-tools button's
+/// `min-width: 32px` was dropped when its shrink-to-fit nav was sized, so
+/// the nav and dropdown were 2 px wide and the 32 px button hung out of
+/// them. Chrome 148 widths.
+#[test]
+fn an_inline_flex_contributes_at_least_its_min_width() {
+    let got = widths(
+        "<body style=\"margin:0;font:14px sans-serif\">\
+         <div style=\"display:flex\"><nav id=n1><div style=\"position:relative\">\
+         <label style=\"display:inline-flex;min-width:32px;min-height:32px;padding:0;border:1px solid transparent;\
+         box-sizing:border-box\"><span style=\"display:block;width:20px;height:20px\"></span></label></div></nav></div>\
+         <div style=\"display:flex\"><nav id=n2><div><label style=\"display:inline-flex;min-width:32px\">x</label></div></nav></div>",
+        &["n1", "n2"],
+    );
+    let chrome = [32.0, 32.0];
+    let wrong: Vec<String> = ["n1", "n2"]
+        .iter()
+        .zip(got.iter().zip(chrome))
+        .filter(|(_, (g, c))| (*g - c).abs() > 0.5)
+        .map(|(id, (g, c))| format!("{id}: {g:.2}, Chrome {c}"))
+        .collect();
+    assert!(wrong.is_empty(), "widths off Chrome:\n{}", wrong.join("\n"));
+}
