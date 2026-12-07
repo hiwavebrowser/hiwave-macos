@@ -887,9 +887,11 @@ fn a_slotted_element_whose_style_attribute_a_shadow_sheet_reads_restyles_in_full
     assert_eq!(took, 0, "the shadow sheet reads the attribute written");
 }
 
-/// A slotted element's paint write, no sheet reading `style`: the short path.
+/// A slotted element's paint write, no sheet reading `style`: still the full path (the restyle
+/// build does not reach a slotted element through its slot), and it paints what the full
+/// rebuild does.
 #[test]
-fn a_paint_write_on_a_slotted_element_takes_the_short_path() {
+fn a_paint_write_on_a_slotted_element_paints_as_the_full_rebuild() {
     let page = "<!doctype html><style>body{margin:0}</style>\
          <x-s><p id=s>slotted</p></x-s>\
          <script>customElements.define('x-s', class extends HTMLElement { constructor() { super(); \
@@ -897,5 +899,5 @@ fn a_paint_write_on_a_slotted_element_takes_the_short_path() {
          var s = document.getElementById('s'), n = 0; \
          requestAnimationFrame(function f() { n++; s.style.color = 'rgb(' + (n * 20 % 256) + ',0,0)'; requestAnimationFrame(f); });</script>";
     let took = cross_check(page, 8, "");
-    assert!(took >= 5, "the slotted element's writes took the short path {took} times of 8 (last miss {:?})", last_restyle_miss_for_test());
+    assert_eq!(took, 0, "a slotted element is not reached by the restyle build");
 }

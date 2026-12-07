@@ -646,7 +646,7 @@ impl DirtySet {
             let Some(node) = document.get_node(NodeId::new(record.node)) else {
                 continue;
             };
-            if in_shadow_scope(document, &node) {
+            if in_shadow_scope(document, &node) && !style_write_unread_in_shadow(&node, record.kind) {
                 set.set_full("shadow");
                 break;
             }
@@ -893,6 +893,23 @@ fn is_connected(document: &Document, node: &Rc<Node>) -> bool {
             Some(parent) => at = parent,
             None => return false,
         }
+    }
+}
+
+/// IDLE-RELAYOUT F2: an inline `style` write on a light-DOM shadow host (not itself slotted) whose
+/// shadow sheets do not read the `style` attribute (`:host([style])`, and `:host-context` in the
+/// trees nested in it). The write changes the host's declarations and nothing else, as in the
+/// document (the index covers the document's sheets), so it takes the same path as there; the
+/// restyle build reaches the host and builds its shadow tree under it. A slotted element is left
+/// to the full path: that build does not reach it through its slot.
+fn style_write_unread_in_shadow(node: &Rc<Node>, kind: MutationKind) -> bool {
+    if kind != MutationKind::Style || node.containing_shadow_root().is_some() || node.is_slot() {
+        return false;
+    }
+    let slotted = node.parent().is_some_and(|parent| parent.shadow_root().is_some() || parent.is_slot());
+    match node.shadow_root() {
+        Some(root) if !slotted => !crate::shadow_tree::tree_reads_style_attribute(&root),
+        _ => false,
     }
 }
 

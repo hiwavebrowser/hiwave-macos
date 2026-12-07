@@ -423,6 +423,46 @@ fn root_stamp(root: &Rc<Node>, viewport: Option<(f32, f32)>, javascript_enabled:
     }
 }
 
+/// IDLE-RELAYOUT F2: whether a sheet of the shadow tree at `root`, or of a shadow tree nested
+/// in it, can read an element's `style` attribute (an attribute selector naming `style`, as in
+/// `:host([style])`, `::slotted([style*=x])` or `:host-context([style])`). Text, not parsed
+/// selectors: a mention anywhere counts, so it errs toward yes.
+pub(crate) fn tree_reads_style_attribute(root: &Rc<Node>) -> bool {
+    fn nested(node: &Rc<Node>) -> bool {
+        node.children().iter().any(|child| {
+            child.shadow_root().is_some_and(|inner| tree_reads_style_attribute(&inner)) || nested(child)
+        })
+    }
+    // Every sheet, `<noscript>` ones included (more text can only say yes more often).
+    style_texts(root, false).iter().any(|text| text_reads_style_attribute(text)) || nested(root)
+}
+
+/// Whether CSS `text` has an attribute selector on `style` (`[style`, `[ style`, `[*|style`, any
+/// case).
+pub(crate) fn text_reads_style_attribute(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while let Some(at) = bytes[i..].iter().position(|&b| b == b'[') {
+        let mut j = i + at + 1;
+        while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+            j += 1;
+        }
+        // A namespace prefix: `*|style`, `ns|style`, `|style`.
+        if let Some(bar) = bytes[j..].iter().take(64).position(|&b| b == b'|') {
+            if bytes[j..j + bar].iter().all(|&b| b == b'*' || b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+                j += bar + 1;
+            }
+        }
+        let name = &bytes[j..bytes.len().min(j + 5)];
+        let after = bytes.get(j + 5).copied().unwrap_or(b']');
+        if name.eq_ignore_ascii_case(b"style") && !(after.is_ascii_alphanumeric() || after == b'-' || after == b'_') {
+            return true;
+        }
+        i = i + at + 1;
+    }
+    false
+}
+
 /// The text of every `<style>` in the tree under `root`, in tree order;
 /// nested shadow trees are their own and are not entered.
 fn style_texts(root: &Rc<Node>, javascript_enabled: bool) -> Vec<String> {
