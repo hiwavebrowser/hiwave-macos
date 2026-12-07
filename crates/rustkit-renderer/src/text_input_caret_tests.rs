@@ -350,3 +350,38 @@ fn a_text_controls_glyphs_are_keyed_at_the_exact_size_at_rest() {
     }
     assert!(wrong.is_empty(), "text-control glyphs keyed off the exact size:\n{}", wrong.join("\n"));
 }
+
+/// #1752 R1 nit 3: a control whose font-size changes frame to frame. Paint
+/// follows the size history: the size that arrives while sizes change
+/// draws in tenths (13.333px at 13.3), keeps that key on the next frame,
+/// and is exact the frame after. The shared measure, which has no history,
+/// is exact on every frame (the known gap while a size animates: paint's
+/// tenths rasters sit at exact positions).
+#[test]
+fn a_control_whose_size_changes_paints_by_the_history_and_measures_exact() {
+    let Some(gpu) = gpu() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    const LINE: &str = "quick brown fox jumps over the lazy dog 0123456789 WiWi abcd";
+    let black = Color::new(0, 0, 0, 1.0);
+    let sum = |v: Vec<f32>| v.iter().sum::<f32>();
+    let mut rest = Renderer::new(gpu.device.clone(), gpu.queue.clone(), FORMAT).expect("renderer");
+    let exact = sum(rest.text_pen_advances(LINE, 0.0, black, 13.333, "Arial", 400, 0));
+    let tenths = sum(rest.text_pen_advances(LINE, 0.0, black, 13.3, "Arial", 400, 0));
+    assert!((exact - tenths).abs() > 0.5, "13.333 and 13.3 draw apart: {exact} vs {tenths}");
+
+    let mut r = Renderer::new(gpu.device.clone(), gpu.queue.clone(), FORMAT).expect("renderer");
+    let mut painted = Vec::new();
+    for size in [13.0f32, 13.2, 13.333, 13.333, 13.333] {
+        r.size_history.begin_frame();
+        painted.push(sum(r.text_pen_advances(LINE, 0.0, black, size, "Arial", 400, 0)));
+        let measured = sum(text_control_advances(LINE, 0.0, black, size, "Arial", 400));
+        let at_rest = sum(rest.text_pen_advances(LINE, 0.0, black, size, "Arial", 400, 0));
+        assert!((measured - at_rest).abs() < 0.001, "{size}px measures {measured}, exact {at_rest}");
+    }
+    let close = |a: f32, b: f32| (a - b).abs() < 0.001;
+    assert!(close(painted[2], tenths), "arriving while sizes change: {} want tenths {tenths}", painted[2]);
+    assert!(close(painted[3], tenths), "the next frame keeps its key: {} want {tenths}", painted[3]);
+    assert!(close(painted[4], exact), "settled: {} want exact {exact}", painted[4]);
+}
