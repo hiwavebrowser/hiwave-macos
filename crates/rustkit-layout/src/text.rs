@@ -3210,9 +3210,26 @@ impl TextShaper {
         let mut unit = 0;
         chars
             .iter()
-            .map(|c| {
+            .enumerate()
+            .map(|(i, &c)| {
                 let n = c.len_utf16();
-                let d = deltas[unit..unit + n].iter().sum();
+                // Only a character the first face draws is kerned, as page
+                // text gates it (`GlyphFace::Primary if primary_has_glyph` in
+                // `shape`): for one it lacks, the delta is measured against
+                // its .notdef and is not kerning (#1750 HOLD: system-ui CJK
+                // +0.19 / -0.50 px a character). The same `select_face`
+                // decides, so FE0F/FE0E and ignorables match too.
+                let primary_has_glyph = glyphs[unit] != 0;
+                let primary = primary_has_glyph
+                    && (c.is_whitespace()
+                        || c.is_control()
+                        || rustkit_text::macos::select_face(
+                            &ct_font,
+                            c,
+                            rustkit_text::Variation::after(chars.get(i + 1).copied()),
+                            true,
+                        ) == rustkit_text::GlyphFace::Primary);
+                let d = if primary { deltas[unit..unit + n].iter().sum() } else { 0.0 };
                 unit += n;
                 d
             })
