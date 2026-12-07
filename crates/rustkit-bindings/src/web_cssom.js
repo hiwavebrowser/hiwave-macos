@@ -640,7 +640,25 @@
             return kind === 'max' ? v === 'none' : v === 'auto';
         };
     }
+    // Mirror rustkit-css parse_container_type / parse_container_name / parse_container.
+    // `scroll-state` is not implemented, so it answers false (Chrome 148: true).
+    function containerTypeOk(v) { return /^(normal|size|inline-size)$/.test(v.trim()); }
+    var CONTAINER_RESERVED = /^(none|and|or|not|initial|inherit|unset|default)$/;
+    function containerNameOk(v) {
+        var names = v.trim().split(/\s+/);
+        if (names.length === 1 && names[0] === 'none') return true;
+        return names.length > 0 && names.every(function (n) {
+            return /^-?([a-z_-]|[^\x00-\x7f])([a-z0-9_-]|[^\x00-\x7f])*$/.test(n) && !CONTAINER_RESERVED.test(n);
+        });
+    }
+    function containerOk(v) {
+        var i = v.indexOf('/');
+        if (i < 0) return containerNameOk(v);
+        return containerNameOk(v.slice(0, i)) && containerTypeOk(v.slice(i + 1));
+    }
+    ['container', 'container-name', 'container-type'].forEach(function (p) { PROPS[p] = true; });
     var VALUES = Object.setPrototypeOf({
+        container: containerOk, 'container-name': containerNameOk, 'container-type': containerTypeOk,
         'inline-size': sizeOk(''), 'block-size': sizeOk(''),
         'min-inline-size': sizeOk('min'), 'min-block-size': sizeOk('min'),
         'max-inline-size': sizeOk('max'), 'max-block-size': sizeOk('max'),
