@@ -1768,6 +1768,37 @@ mod tests {
         }
     }
 
+    /// GLYPHKEY-SIZE-TRUNCATION: a key holds its font size closely enough
+    /// to rasterize at it. Tenths truncated 13.333px (the default text
+    /// control size) to 13.3: every glyph 0.25% narrow, and a 60-character
+    /// line of raster advances 0.95px short of Chrome's. Chrome for Testing
+    /// 148.0.7778.216, `font-kerning: none` (the raster advances are
+    /// unkerned): 382.3438 in Arial and in Helvetica at 13.333px.
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn a_glyph_key_rasterizes_at_its_exact_font_size() {
+        const LINE: &str = "quick brown fox jumps over the lazy dog 0123456789 WiWi abcd";
+        let mut wrong = Vec::new();
+        for (family, size, chrome) in [("Arial", 13.333f32, 382.3438f32), ("Helvetica", 13.333, 382.3438)] {
+            let width: f32 = LINE
+                .chars()
+                .map(|ch| {
+                    let key = GlyphKey {
+                        codepoint: ch,
+                        font_family: family.to_string(),
+                        font_size: size_key(size),
+                        ..key_at(0)
+                    };
+                    GlyphCache::raster_for(&key, rustkit_text::GlyphFace::Primary).map_or(0.0, |r| r.advance())
+                })
+                .sum();
+            if (width - chrome).abs() > 0.1 {
+                wrong.push(format!("{family} {size}px: {width:.4}, Chrome {chrome:.4}"));
+            }
+        }
+        assert!(wrong.is_empty(), "raster advances off Chrome's:\n{}", wrong.join("\n"));
+    }
+
     #[test]
     #[cfg(target_os = "macos")]
     fn a_web_font_that_arrives_later_does_not_reuse_the_fallbacks_glyphs() {
