@@ -4818,7 +4818,27 @@ impl LayoutBox {
                 }
             }
         }
-        None
+        self.synthesized_flex_baseline_y()
+    }
+
+    /// A flex container none of whose items has a baseline: css-flexbox-1
+    /// §8.5 synthesizes one from the first in-flow item's border box, its
+    /// bottom edge (Chrome 148: an inline-flex holding an empty 20px icon
+    /// block sits on the icon's bottom, so a 32px button with a 1px border
+    /// and the icon centred builds a 34px line at 14px, not 37). None for
+    /// any other box, or a flex container without items, which keep the
+    /// bottom-edge baseline.
+    fn synthesized_flex_baseline_y(&self) -> Option<f32> {
+        if !self.style.display.is_flex() {
+            return None;
+        }
+        let item = self.children.iter().find(|c| {
+            !matches!(c.position, Position::Absolute | Position::Fixed)
+                && c.style.display != rustkit_css::Display::None
+                && !matches!(&c.box_type, BoxType::Text(t) if t.trim().is_empty())
+        })?;
+        let border = item.dimensions.border_box();
+        Some(border.y + border.height)
     }
 
     /// A drop-down select's padding + border per side (top, right, bottom, left), from its style:
