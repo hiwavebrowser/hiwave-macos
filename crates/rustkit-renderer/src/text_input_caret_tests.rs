@@ -284,3 +284,40 @@ fn the_shared_control_measure_is_the_painted_advance() {
         assert_eq!(painted, shared, "{family} {weight} {size}px");
     }
 }
+
+/// TEXTINPUT-PLACEHOLDER-SPACING: an empty field's placeholder is drawn
+/// with the field's letter-spacing, word-spacing and text-transform, as
+/// Chrome 148.0.7778.216 draws it (headless element screenshots: the
+/// placeholder's ink spans exactly what the same text in a span with the
+/// same style does, for each case here). Widths are the span widths
+/// measured for TEXTINPUT-SPACING; the placeholder was drawn bare.
+#[test]
+fn the_placeholder_is_drawn_with_the_fields_spacing_and_transform() {
+    let Some(gpu) = gpu() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    let mut r = Renderer::new(gpu.device.clone(), gpu.queue.clone(), FORMAT).expect("renderer");
+    r.set_viewport_size(VIEW_W, VIEW_H);
+    use rustkit_css::TextTransform as T;
+    let mut wrong = Vec::new();
+    for (label, ls, ws, tt, chrome) in [
+        ("base", 0.0, 0.0, T::None, 150.297),
+        ("letter-spacing 1px", 1.0, 0.0, T::None, 170.297),
+        ("word-spacing 8px", 0.0, 8.0, T::None, 174.297),
+        ("uppercase", 0.0, 0.0, T::Uppercase, 201.781),
+        ("ls 1 + ws 8 + uppercase", 1.0, 8.0, T::Uppercase, 245.781),
+    ] {
+        let mut cmd = spaced("", ls, ws, tt, 0);
+        if let DisplayCommand::TextInput { placeholder, .. } = &mut cmd {
+            *placeholder = SPACED.to_string();
+        }
+        r.process_command(&cmd);
+        let x0 = *r.caret_probe.last().expect("a caret");
+        let painted = *r.pen_probe.last().expect("a pen") - x0;
+        if (painted - chrome).abs() > 0.5 {
+            wrong.push(format!("{label}: placeholder painted {painted:.3} vs Chrome {chrome:.3}"));
+        }
+    }
+    assert!(wrong.is_empty(), "placeholder off Chrome:\n{}", wrong.join("\n"));
+}
