@@ -17,7 +17,7 @@ use windows::Win32::Graphics::DirectWrite::*;
 pub struct GlyphKey {
     pub codepoint: char,
     pub font_family: String,
-    pub font_size: u32, // Fixed-point (size * 10)
+    pub font_size: u32, // `size_key(px)`; `size_px` reads it back
     pub font_weight: u16,
     pub font_style: u8, // 0 = normal, 1 = italic
     /// Horizontal subpixel phase, `0..SUBPIXEL_QUANTIZE`.
@@ -168,7 +168,7 @@ mod windows_paint_tests {
             cluster: None,
             codepoint: '\u{2699}',
             font_family: WINDOWS_TEXT_SYMBOL_FAMILY.to_string(),
-            font_size: 140,
+            font_size: size_key(14.0),
             font_weight: 400,
             font_style: 0,
             subpixel_phase: 0,
@@ -205,7 +205,7 @@ pub struct RunGlyphKey {
     /// `rustkit_layout::FaceIdentity::id`.
     pub face: u64,
     pub glyph_id: u16,
-    pub font_size: u32, // Fixed-point (size * 10), as `GlyphKey`
+    pub font_size: u32, // `size_key(px)`, as `GlyphKey`
     /// As `GlyphKey::subpixel_phase`.
     pub subpixel_phase: u8,
     /// As [`GlyphKey::coverage`].
@@ -328,10 +328,21 @@ pub fn apply_mask_preblend(bitmap: &mut [u8], coverage: u8) {
     }
 }
 
+/// A font size in px as a glyph key holds it (`GlyphKey::font_size`,
+/// `RunGlyphKey::font_size`): fixed point, tenths of a px.
+pub fn size_key(px: f32) -> u32 {
+    (px * 10.0) as u32
+}
+
+/// The px size a glyph key's `font_size` (`size_key`) rasterizes at.
+pub fn size_px(key: u32) -> f32 {
+    key as f32 / 10.0
+}
+
 impl RunGlyphKey {
     /// The size this key's bitmap is rasterized at.
     pub fn raster_size(&self) -> f32 {
-        self.font_size as f32 / 10.0
+        size_px(self.font_size)
     }
 }
 
@@ -812,7 +823,7 @@ impl GlyphCache {
         };
         rustkit_text::macos::GlyphRasterizer::with_style(
             family,
-            key.font_size as f32 / 10.0,
+            size_px(key.font_size),
             key.font_weight,
             key.font_style == 1,
         )
@@ -837,7 +848,7 @@ impl GlyphCache {
         }
 
         #[cfg(windows)]
-        let raster = rasterize_glyph_directwrite_color(key, key.font_size as f32 / 10.0);
+        let raster = rasterize_glyph_directwrite_color(key, size_px(key.font_size));
         #[cfg(not(any(target_os = "macos", windows)))]
         let raster: Option<(Vec<u8>, u32, u32, f32, f32, f32)> = None;
 
@@ -959,7 +970,7 @@ impl GlyphCache {
         queue: &wgpu::Queue,
         key: &GlyphKey,
     ) -> Option<GlyphEntry> {
-        let font_size = key.font_size as f32 / 10.0;
+        let font_size = size_px(key.font_size);
 
         #[cfg(windows)]
         let raster_result = {
@@ -1444,7 +1455,7 @@ pub(crate) fn rasterize_char_for_test(
         cluster: None,
         codepoint: c,
         font_family: family.to_string(),
-        font_size: (size * 10.0) as u32,
+        font_size: size_key(size),
         font_weight: weight,
         font_style: 0,
         subpixel_phase: 0,
@@ -1747,7 +1758,7 @@ mod tests {
             cluster: None,
             codepoint: 'a',
             font_family: "Helvetica".to_string(),
-            font_size: 160,
+            font_size: size_key(16.0),
             font_weight: 400,
             font_style: 0,
             subpixel_phase: phase,
@@ -1899,7 +1910,7 @@ mod tests {
             subpixel_phase: 0,
             codepoint: 'A',
             font_family: "Arial".to_string(),
-            font_size: 160,
+            font_size: size_key(16.0),
             font_weight: 400,
             font_style: 0,
             web_face: 0,
@@ -1912,7 +1923,7 @@ mod tests {
             subpixel_phase: 0,
             codepoint: 'A',
             font_family: "Arial".to_string(),
-            font_size: 160,
+            font_size: size_key(16.0),
             font_weight: 400,
             font_style: 0,
             web_face: 0,
@@ -1930,7 +1941,7 @@ mod tests {
             subpixel_phase: 0,
             codepoint: 'A',
             font_family: "Arial".to_string(),
-            font_size: 160,
+            font_size: size_key(16.0),
             font_weight: 400,
             font_style: 0,
             web_face: 0,
@@ -1943,7 +1954,7 @@ mod tests {
             subpixel_phase: 0,
             codepoint: 'B',
             font_family: "Arial".to_string(),
-            font_size: 160,
+            font_size: size_key(16.0),
             font_weight: 400,
             font_style: 0,
             web_face: 0,

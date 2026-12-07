@@ -6501,7 +6501,7 @@ impl Renderer {
                 subpixel_phase: phase,
                 codepoint: ch,
                 font_family: font_family.to_string(),
-                font_size: (font_size * 10.0) as u32,
+                font_size: crate::glyph::size_key(font_size),
                 font_weight,
                 font_style,
                 web_face,
@@ -6716,7 +6716,7 @@ impl Renderer {
         let key_for = |glyph_id: u16, phase: u8| RunGlyphKey {
             face: run.face.id,
             glyph_id,
-            font_size: (run.font_size * 10.0) as u32,
+            font_size: crate::glyph::size_key(run.font_size),
             subpixel_phase: phase,
             coverage,
         };
@@ -6891,7 +6891,7 @@ impl Renderer {
                 subpixel_phase: phase,
                 codepoint: ch,
                 font_family: font_family.to_string(),
-                font_size: (font_size * 10.0) as u32,
+                font_size: crate::glyph::size_key(font_size),
                 font_weight,
                 font_style,
                 web_face,
@@ -11212,7 +11212,7 @@ mod shaped_run_paint_tests {
         RunGlyphKey {
             face: run.face.id,
             glyph_id,
-            font_size: (run.font_size * 10.0) as u32,
+            font_size: crate::glyph::size_key(run.font_size),
             subpixel_phase: 0,
             coverage: 0,
         }
@@ -11241,7 +11241,7 @@ mod shaped_run_paint_tests {
             // The character path, at the size its key quantizes to.
             let old = rustkit_text::macos::GlyphRasterizer::with_style(
                 GEORGIA_LIST,
-                (size * 10.0) as u32 as f32 / 10.0,
+                crate::glyph::size_px(crate::glyph::size_key(size)),
                 weight,
                 false,
             );
@@ -11314,7 +11314,7 @@ mod shaped_run_measured_face_tests {
         let key = RunGlyphKey {
             face: run.face.id,
             glyph_id: run.glyphs[0].glyph_id,
-            font_size: 140,
+            font_size: crate::glyph::size_key(14.0),
             subpixel_phase: 0,
             coverage: 0,
         };
@@ -11345,7 +11345,7 @@ mod shaped_run_windows_paint_tests {
         RunGlyphKey {
             face: run.face.id,
             glyph_id,
-            font_size: (run.font_size * 10.0) as u32,
+            font_size: crate::glyph::size_key(run.font_size),
             subpixel_phase: 0,
             coverage: 0,
         }
