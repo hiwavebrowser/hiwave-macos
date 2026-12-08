@@ -959,3 +959,62 @@ fn a_write_inside_a_shadow_tree_whose_sheet_reads_style_restyles_in_full() {
          requestAnimationFrame(function f() { n++; b.style.backgroundColor = n % 2 ? 'red' : 'blue'; requestAnimationFrame(f); });</script>";
     assert_eq!(cross_check(page, 8, ""), 0);
 }
+
+/// IDLE-RELAYOUT F3 (youtube): components are built off the document every tick (a constructor
+/// attaches a shadow root before the element is inserted), and `customElements.define` runs for
+/// names no rule asks `:defined` of. Each marked the page without a log record, so the frame's
+/// paint write beside them took the full build (`full=unlogged_mark`).
+fn f3_page(each_frame: &str) -> String {
+    page(
+        200,
+        &format!("{BACKGROUND} if (k == 0) {{ {each_frame} }}"),
+    )
+}
+
+#[test]
+fn a_shadow_root_attached_off_the_document_keeps_the_short_path() {
+    let took = cross_check(
+        &f3_page("var c = document.createElement('div'); c.attachShadow({mode: 'open'}).innerHTML = '<b>x</b>';"),
+        8,
+        "",
+    );
+    assert!(took >= 5, "short path {took} times of 8 (last miss {:?})", last_restyle_miss_for_test());
+}
+
+#[test]
+fn a_definition_no_rule_asks_defined_of_keeps_the_short_path() {
+    let took = cross_check(&f3_page("customElements.define('x-n' + n, class extends HTMLElement {});"), 8, "");
+    assert!(took >= 5, "short path {took} times of 8 (last miss {:?})", last_restyle_miss_for_test());
+}
+
+/// A `:not(:defined)` rule hides the element until its name is defined: the definition restyles
+/// the page, painting as the full rebuild.
+#[test]
+fn a_definition_a_defined_rule_reads_paints_as_the_full_rebuild() {
+    let page = "<!doctype html><style>body{margin:0} x-late{display:block;width:60px;height:20px;background:#0a0} \
+         x-late:not(:defined){display:none}</style><x-late></x-late><div id=t style='width:10px;height:10px;background:#00f'></div>\
+         <script>var n = 0; requestAnimationFrame(function f() { n++; document.getElementById('t').style.backgroundColor = 'rgb(0,0,' + (n * 30 % 256) + ')'; \
+         if (n == 3) customElements.define('x-late', class extends HTMLElement {}); requestAnimationFrame(f); });</script>";
+    cross_check(page, 8, "");
+}
+
+/// The same with the `:defined` rule in a shadow tree's sheet.
+#[test]
+fn a_definition_a_shadow_sheet_reads_paints_as_the_full_rebuild() {
+    let page = "<!doctype html><style>body{margin:0}</style><x-host></x-host><div id=t style='width:10px;height:10px;background:#00f'></div>\
+         <script>var h = document.querySelector('x-host').attachShadow({mode: 'open'}); \
+         h.innerHTML = '<style>x-late{display:block;width:60px;height:20px;background:#0a0} x-late:not(:defined){display:none}</style><x-late></x-late>'; \
+         var n = 0; requestAnimationFrame(function f() { n++; document.getElementById('t').style.backgroundColor = 'rgb(0,0,' + (n * 30 % 256) + ')'; \
+         if (n == 3) customElements.define('x-late', class extends HTMLElement {}); requestAnimationFrame(f); });</script>";
+    cross_check(page, 8, "");
+}
+
+/// A component built off the document and then inserted shows its shadow tree.
+#[test]
+fn a_component_built_off_the_document_then_inserted_paints_as_the_full_rebuild() {
+    let page = "<!doctype html><style>body{margin:0}</style><div id=t style='width:10px;height:10px;background:#00f'></div>\
+         <script>var n = 0, c; requestAnimationFrame(function f() { n++; document.getElementById('t').style.backgroundColor = 'rgb(0,0,' + (n * 30 % 256) + ')'; \
+         if (n == 2) { c = document.createElement('div'); c.attachShadow({mode: 'open'}).innerHTML = '<i style=\"display:block;width:50px;height:9px;background:#a00\"></i>'; } \
+         if (n == 4) document.body.appendChild(c); requestAnimationFrame(f); });</script>";
+    cross_check(page, 8, "");
+}
