@@ -275,41 +275,8 @@ impl SourceBuffer {
     /// frame kept after.
     pub fn remove(&mut self, start: f64, end: f64) {
         for t in &mut self.tracks {
-            let mut cut_to = end;
-            let mut dropping = false;
-            let video = t.video;
-            let mut removal_end = f64::INFINITY;
-            t.frames.retain(|f| {
-                if f.pts < start {
-                    return true;
-                }
-                if f.pts < cut_to {
-                    dropping = true;
-                    return false;
-                }
-                if video && dropping && !f.sync && removal_end.is_infinite() {
-                    cut_to = f.pts + f.duration;
-                    return false;
-                }
-                if removal_end.is_infinite() {
-                    removal_end = f.pts;
-                }
-                true
-            });
-            let kept_end = t
-                .frames
-                .iter()
-                .filter(|f| f.pts < start)
-                .map(|f| f.pts + f.duration)
-                .fold(start, f64::max);
-            // Without a frame after, the cut runs to the end of the range it is in.
-            let cut_end = t
-                .ranges
-                .iter()
-                .find(|r| r.0 <= kept_end + JOIN && kept_end < r.1)
-                .map_or(removal_end, |r| removal_end.min(r.1));
-            subtract_span(&mut t.ranges, (kept_end, cut_end));
-            if video {
+            remove_frames(t, start, end);
+            if t.video {
                 t.need_sync = true;
             }
         }
@@ -339,8 +306,58 @@ impl SourceBuffer {
     /// The frames of the first track of a kind, in presentation order.
     /// Coded frame eviction (MSE §3.5.13) before an append of `new_bytes` bytes, with the
     /// element at `now`: false when there is no room (QuotaExceededError).
-    pub fn evict(&mut self, _now: f64, _new_bytes: usize) -> bool {
-        false
+    ///
+    /// Each stream is charged its share of `new_bytes` (by its share of what the buffer
+    /// holds). A stream over its limit drops whole GOPs from its front that end by `now`,
+    /// as few as make room; frames at or after the playback position stay.
+    pub fn evict(&mut self, now: f64, new_bytes: usize) -> bool {
+        let held: Vec<usize> = self.tracks.iter().map(memory).collect();
+        let total: usize = held.iter().sum();
+        let count = self.tracks.len().max(1);
+        let mut room = true;
+        for (t, held) in self.tracks.iter_mut().zip(held) {
+            let share = if total > 0 {
+                (new_bytes as f64 * held as f64 / total as f64) as usize
+            } else {
+                new_bytes / count
+            };
+            let limit = if t.video { VIDEO_LIMIT } else { AUDIO_LIMIT };
+            if held + share <= limit {
+                continue;
+            }
+            let need = held + share - limit;
+            // GOP starts in presentation order, then how far to cut.
+            let mut order: Vec<&CodedFrame> = t.frames.iter().collect();
+            order.sort_by(|a, b| a.pts.total_cmp(&b.pts));
+            let mut freed = 0;
+            let mut cut = None;
+            let mut i = 0;
+            while i < order.len() && freed < need {
+                let mut j = i + 1;
+                while j < order.len() && !order[j].sync {
+                    j += 1;
+                }
+                let end = order
+                    .get(j)
+                    .map_or(order[j - 1].pts + order[j - 1].duration, |f| f.pts);
+                if end > now {
+                    break;
+                }
+                freed += order[i..j]
+                    .iter()
+                    .map(|f| f.data.len() + FRAME_OVERHEAD)
+                    .sum::<usize>();
+                cut = Some(order.get(j).map_or(f64::INFINITY, |f| f.pts));
+                i = j;
+            }
+            if let Some(cut) = cut {
+                remove_frames(t, f64::NEG_INFINITY, cut);
+            }
+            if freed < need {
+                room = false;
+            }
+        }
+        room
     }
 
     /// The bytes this buffer holds: its coded frames and the unparsed rest of the
@@ -427,6 +444,57 @@ fn add_span(ranges: &mut Vec<Span>, (mut s, mut e): Span) {
     out.push((s, e));
     out.sort_by(|x, y| x.0.total_cmp(&y.0));
     *ranges = out;
+}
+
+/// Drops `t`'s frames starting in `[start, end)` (and, for video, the frames after them up
+/// to the next random access point), and cuts its ranges to match.
+fn remove_frames(t: &mut TrackBuffer, start: f64, end: f64) {
+    let mut cut_to = end;
+    let mut dropping = false;
+    let video = t.video;
+    let mut removal_end = f64::INFINITY;
+    t.frames.retain(|f| {
+        if f.pts < start {
+            return true;
+        }
+        if f.pts < cut_to {
+            dropping = true;
+            return false;
+        }
+        if video && dropping && !f.sync && removal_end.is_infinite() {
+            cut_to = f.pts + f.duration;
+            return false;
+        }
+        if removal_end.is_infinite() {
+            removal_end = f.pts;
+        }
+        true
+    });
+    let kept_end = t
+        .frames
+        .iter()
+        .filter(|f| f.pts < start)
+        .map(|f| f.pts + f.duration)
+        .fold(start, f64::max);
+    // Without a frame after, the cut runs to the end of the range it is in.
+    let cut_end = t
+        .ranges
+        .iter()
+        .find(|r| r.0 <= kept_end + JOIN && kept_end < r.1)
+        .map_or(removal_end, |r| removal_end.min(r.1));
+    subtract_span(&mut t.ranges, (kept_end, cut_end));
+}
+
+/// Chrome 148's SourceBuffer memory limits per stream: a stream holds at most this many
+/// bytes, counted as each frame's bytes plus [`FRAME_OVERHEAD`] (receipt case `quota`).
+pub const AUDIO_LIMIT: usize = 12 << 20;
+pub const VIDEO_LIMIT: usize = 150 << 20;
+/// What Chrome counts for a frame beyond its bytes. Fitted: the one value that gives
+/// both the receipt's 1425 appends before QuotaExceededError and its 15-frame eviction.
+pub const FRAME_OVERHEAD: usize = 111;
+
+fn memory(t: &TrackBuffer) -> usize {
+    t.frames.iter().map(|f| f.data.len() + FRAME_OVERHEAD).sum()
 }
 
 fn subtract_span(ranges: &mut Vec<Span>, (s, e): Span) {
