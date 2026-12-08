@@ -368,6 +368,9 @@ fn asc_channels(asc: &[u8]) -> Option<u16> {
 
 /// The DecoderSpecificInfo of an `esds`: ES_Descriptor (3) > DecoderConfigDescriptor
 /// (4) > DecoderSpecificInfo (5).
+/// The longest AudioSpecificConfig taken (AAC's are 2 to 7 bytes).
+pub const MAX_ASC: usize = 64;
+
 fn audio_specific_config(buf: &[u8], esds: &BoxRef) -> Result<Vec<u8>, Error> {
     let mut r = full_box(buf, esds)?;
     for want in [3u8, 4, 5] {
@@ -398,6 +401,11 @@ fn audio_specific_config(buf: &[u8], esds: &BoxRef) -> Result<Vec<u8>, Error> {
                         }
                     }
                     4 => r.skip(13)?,
+                    // An AudioSpecificConfig is a few bytes; a long one cannot be
+                    // written into the descriptor a decoder is given (1-byte lengths).
+                    _ if len > MAX_ASC => {
+                        return Err(Error::Malformed("AudioSpecificConfig too long"))
+                    }
                     _ => return Ok(r.bytes(len)?.to_vec()),
                 }
                 break;
@@ -408,11 +416,37 @@ fn audio_specific_config(buf: &[u8], esds: &BoxRef) -> Result<Vec<u8>, Error> {
     Err(Error::Malformed("esds without an AudioSpecificConfig"))
 }
 
+/// The payload of the box `b` (after its header: 8 bytes, or 16 with a 64-bit size).
+pub fn payload(buf: &[u8], b: &BoxRef) -> Result<Range<usize>, Error> {
+    let mut r = Reader::new(buf, b.range.clone());
+    let size = r.u32()?;
+    r.kind()?;
+    if size == 1 {
+        r.u64()?;
+    }
+    Ok(r.at..b.range.end)
+}
+
 /// Reads the `moof` at `buf[moof]` into coded frames. Sample bytes are looked up in
-/// `buf`, which holds the moof and the `mdat` after it.
-pub fn parse_fragment(buf: &[u8], moof: Range<usize>, init: &Init) -> Result<Vec<Frame>, Error> {
+/// `buf`, which holds the moof and its `mdat`. Every sample lies in the mdat's payload
+/// and no two share a byte, so a fragment's frames never hold more than its mdat (a
+/// page could otherwise point every `trun` at the same bytes); media times that do not
+/// fit an i64 are an error.
+pub fn parse_fragment(
+    buf: &[u8],
+    moof: Range<usize>,
+    mdat: &BoxRef,
+    init: &Init,
+) -> Result<Vec<Frame>, Error> {
+    if &mdat.kind != b"mdat" {
+        return Err(Error::Malformed("moof without its mdat"));
+    }
+    let data = payload(buf, mdat)?;
+    // Sample bytes taken so far: at most the payload (each sample is at least a byte,
+    // so the frame count is bounded too).
+    let mut taken = 0usize;
     let moof_start = moof.start;
-    let mut frames = Vec::new();
+    let mut frames: Vec<Frame> = Vec::new();
     // Without an explicit base, a traf's data starts where the previous traf's ended.
     let mut next_base = moof_start;
     for traf in children(buf, moof)?
@@ -459,11 +493,12 @@ pub fn parse_fragment(buf: &[u8], moof: Range<usize>, init: &Init) -> Result<Vec
         let mut dts = match parts.iter().find(|b| &b.kind == b"tfdt") {
             Some(b) => {
                 let mut r = full_box(buf, b)?;
-                (if r.version == 1 {
+                let t = if r.version == 1 {
                     r.u64()?
                 } else {
                     r.u32()? as u64
-                }) as i64
+                };
+                i64::try_from(t).map_err(|_| OVERFLOW)?
             }
             None => 0,
         };
@@ -501,22 +536,38 @@ pub fn parse_fragment(buf: &[u8], moof: Range<usize>, init: &Init) -> Result<Vec
                     .checked_add(s as usize)
                     .filter(|&e| e <= buf.len())
                     .ok_or(Error::Truncated)?;
+                if cursor < data.start || end > data.end {
+                    return Err(Error::Malformed("sample data outside the mdat"));
+                }
+                taken += s as usize;
+                if taken > data.len() {
+                    return Err(Error::Malformed("sample data overlaps"));
+                }
                 frames.push(Frame {
                     track: id,
                     dts,
-                    pts: dts + cto,
+                    pts: dts.checked_add(cto).ok_or(OVERFLOW)?,
                     duration: d,
                     sync: audio || f & 0x1_0000 == 0,
                     data: cursor..end,
                 });
                 cursor = end;
-                dts += d as i64;
+                dts = dts.checked_add(d as i64).ok_or(OVERFLOW)?;
             }
         }
         next_base = cursor;
     }
+    // No byte in two samples.
+    let mut spans: Vec<Range<usize>> = frames.iter().map(|f| f.data.clone()).collect();
+    spans.sort_by_key(|r| r.start);
+    if spans.windows(2).any(|w| w[1].start < w[0].end) {
+        return Err(Error::Malformed("sample data overlaps"));
+    }
     Ok(frames)
 }
+
+/// A media time that does not fit an i64.
+const OVERFLOW: Error = Error::Malformed("media time overflow");
 
 /// The child boxes of the box at `buf[parent]` (its header skipped).
 fn children(buf: &[u8], parent: Range<usize>) -> Result<Vec<BoxRef>, Error> {
@@ -634,7 +685,7 @@ mod tests {
         assert_eq!(used, bytes.len());
         let kinds: Vec<&[u8; 4]> = boxes.iter().map(|b| &b.kind).collect();
         assert_eq!(kinds, [b"moof", b"mdat"]);
-        parse_fragment(bytes, boxes[0].range.clone(), init).unwrap()
+        parse_fragment(bytes, boxes[0].range.clone(), &boxes[1], init).unwrap()
     }
 
     #[test]
@@ -841,12 +892,12 @@ mod tests {
         let Ok((boxes, _)) = split_boxes(bytes) else {
             return;
         };
-        for b in &boxes {
+        for (n, b) in boxes.iter().enumerate() {
             if &b.kind == b"moov" {
                 let _ = parse_init(bytes, b.range.clone());
             }
-            if &b.kind == b"moof" {
-                if let Ok(frames) = parse_fragment(bytes, b.range.clone(), i) {
+            if let (b"moof", Some(mdat)) = (&b.kind, boxes.get(n + 1)) {
+                if let Ok(frames) = parse_fragment(bytes, b.range.clone(), mdat, i) {
                     for f in frames {
                         assert!(f.data.start <= f.data.end && f.data.end <= bytes.len());
                     }

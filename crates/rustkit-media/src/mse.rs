@@ -146,8 +146,8 @@ impl SourceBuffer {
                         "media segment before an init segment",
                     ))?;
                     let frames =
-                        fmp4::parse_fragment(&buf[..mdat.range.end], b.range.clone(), init)?;
-                    out.frames += self.add_group(buf, frames);
+                        fmp4::parse_fragment(&buf[..mdat.range.end], b.range.clone(), mdat, init)?;
+                    out.frames += self.add_group(buf, frames)?;
                     i += 1;
                 }
                 // ftyp, styp, sidx, emsg, free: nothing to keep.
@@ -214,9 +214,20 @@ impl SourceBuffer {
         Ok(())
     }
 
-    /// One media segment's frames: a coded frame group.
-    fn add_group(&mut self, buf: &[u8], frames: Vec<fmp4::Frame>) -> usize {
+    /// One media segment's frames: a coded frame group. A time before the track's
+    /// edit that does not fit an i64 is an error, and nothing of the group is kept.
+    fn add_group(&mut self, buf: &[u8], frames: Vec<fmp4::Frame>) -> Result<usize, fmp4::Error> {
         let window = self.append_window.clone();
+        let edited = |t: i64, start: i64| {
+            t.checked_sub(start)
+                .ok_or(fmp4::Error::Malformed("media time overflow"))
+        };
+        for f in &frames {
+            if let Some(t) = self.tracks.iter().find(|t| t.id == f.track) {
+                edited(f.pts, t.edit_start)?;
+                edited(f.dts, t.edit_start)?;
+            }
+        }
         if self.sequence {
             // Sequence mode: the group goes where the last one ended (or where script
             // put timestampOffset), placed by its earliest frame.
@@ -224,7 +235,7 @@ impl SourceBuffer {
                 .iter()
                 .filter_map(|f| {
                     let t = self.tracks.iter().find(|t| t.id == f.track)?;
-                    Some((f.pts - t.edit_start) as f64 / t.timescale as f64)
+                    Some(edited(f.pts, t.edit_start).ok()? as f64 / t.timescale as f64)
                 })
                 .reduce(f64::min);
             if let Some(earliest) = earliest {
@@ -239,8 +250,8 @@ impl SourceBuffer {
             };
             let t = &mut self.tracks[at];
             let scale = t.timescale as f64;
-            let mut pts = (f.pts - t.edit_start) as f64 / scale + self.timestamp_offset;
-            let dts = (f.dts - t.edit_start) as f64 / scale + self.timestamp_offset;
+            let mut pts = edited(f.pts, t.edit_start)? as f64 / scale + self.timestamp_offset;
+            let dts = edited(f.dts, t.edit_start)? as f64 / scale + self.timestamp_offset;
             let mut duration = f.duration as f64 / scale;
             let end = pts + duration;
             if end <= window.start || pts >= window.end || (t.video && pts < window.start) {
@@ -268,7 +279,7 @@ impl SourceBuffer {
             ));
         }
         let Some(group_start) = kept.iter().map(|(_, f)| f.pts).reduce(f64::min) else {
-            return 0;
+            return Ok(0);
         };
         let count = kept.len();
         self.group_end = kept
@@ -290,13 +301,14 @@ impl SourceBuffer {
                 .iter()
                 .map(|f| f.pts + f.duration)
                 .fold(f64::NEG_INFINITY, f64::max);
-            // New frames replace the ones they overlap.
-            t.frames.retain(|f| f.pts < from || f.pts >= to);
+            // New frames replace the ones they overlap, and the old frames that depended
+            // on those go up to the next sync frame (MSE §3.5.8 step 14).
+            remove_frames(t, from, to);
             add_span(&mut t.ranges, (group_start.min(from), to));
             t.frames.extend(mine);
             t.frames.sort_by(|a, b| a.pts.total_cmp(&b.pts));
         }
-        count
+        Ok(count)
     }
 
     /// The remove algorithm over `[start, end)`: each track drops the frames that start
@@ -337,10 +349,13 @@ impl SourceBuffer {
     /// Coded frame eviction (MSE §3.5.13) before an append of `new_bytes` bytes, with the
     /// element at `now`: false when there is no room (QuotaExceededError).
     ///
-    /// Each stream is charged its share of `new_bytes` (by its share of what the buffer
-    /// holds). A stream over its limit drops whole GOPs from its front that end by `now`,
+    /// Each stream is charged its share of `new_bytes` and the bytes still unparsed (by
+    /// its share of what the buffer holds). A stream over its limit drops whole GOPs from its front that end by `now`,
     /// as few as make room; frames at or after the playback position stay.
     pub fn evict(&mut self, now: f64, new_bytes: usize) -> bool {
+        // The unparsed rest of earlier appends (a box still arriving) is charged too:
+        // a header claiming gigabytes cannot grow it without limit.
+        let new_bytes = new_bytes.saturating_add(self.pending.len());
         let held: Vec<usize> = self.tracks.iter().map(memory).collect();
         let total: usize = held.iter().sum();
         let count = self.tracks.len().max(1);
@@ -1000,10 +1015,53 @@ mod tests {
                 })
                 .collect()
         };
-        sb.add_group(&[0], group(0));
-        sb.add_group(&[0], group(4));
+        sb.add_group(&[0], group(0)).unwrap();
+        sb.add_group(&[0], group(4)).unwrap();
         let r = round(sb.buffered(false));
         assert_eq!(r, vec![(0.0, 0.2667)], "{r:?}");
+    }
+
+    /// MSE §3.5.8 step 14: a new group overlapping the middle of an old GOP removes the
+    /// frames it overlaps and the old frames that depended on them, up to the next sync
+    /// frame (a quality switch mid-GOP: those frames would decode against the wrong
+    /// references). Review N8 on cf0f66293.
+    #[test]
+    fn an_overlap_mid_gop_drops_the_old_frames_that_depended_on_it() {
+        let mut sb = SourceBuffer::new();
+        sb.tracks.push(TrackBuffer {
+            video: true,
+            codec: Codec::Avc(vec![]),
+            id: 1,
+            timescale: 10,
+            edit_start: 0,
+            need_sync: false,
+            ranges: vec![],
+            frames: vec![],
+        });
+        let frame = |t: i64, sync: bool| fmp4::Frame {
+            track: 1,
+            dts: t,
+            pts: t,
+            duration: 1,
+            sync,
+            data: 0..1,
+        };
+        // Old: I0 P1 P2 P3 P4 I5 P6. New: I2 (one frame at 0.2 s).
+        let old: Vec<_> = (0..7).map(|t| frame(t, t == 0 || t == 5)).collect();
+        sb.add_group(&[0], old).unwrap();
+        sb.add_group(&[0], vec![frame(2, true)]).unwrap();
+        let held: Vec<f64> = sb
+            .frames(true)
+            .iter()
+            .map(|f| (f.pts * 10.0).round())
+            .collect();
+        assert_eq!(
+            held,
+            vec![0.0, 1.0, 2.0, 5.0, 6.0],
+            "P3 and P4 went with P2"
+        );
+        let r = round(sb.buffered(false));
+        assert_eq!(r, vec![(0.0, 0.3), (0.5, 0.7)], "{r:?}");
     }
 
     /// The fixture's frame 0 is shown at 0 s, and frame 15 (10 fps, every frame a sync
