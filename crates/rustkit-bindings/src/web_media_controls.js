@@ -11,9 +11,17 @@
 // `pseudo` name, so a test compares it with Chrome's part of that name. Sizes and positions
 // are Chrome's; the icons are drawn here, not Chrome's.
 //
-// Not yet: the fullscreen and overflow (⋮) buttons do nothing; there is no overflow menu,
-// no loading spinner, no big play button over the video, no keyboard focus ring and no
-// auto-hide while playing.
+// States (docs/diagnostics/2026-12-07/media_controls_states_cft148.json, from
+// tools/parity_oracle/media_controls_states_log.mjs): the loading spinner while the metadata
+// loads (and, not measured, while playing stalls); the bar hidden while playing with the
+// pointer away from the element (Chrome 148 keeps it while the pointer is over, still or
+// not: no idle timer); the volume slider opening on the volume control's hover or focus;
+// Tab through the buttons in Chrome's order with its focus ring; Space on the focused
+// video toggles play. Chrome 148 shows no big centre play button, so there is none.
+//
+// Not yet: the fullscreen and overflow (⋮) buttons do nothing (no overflow menu); the
+// spinner is a still arc, not Chrome's animation; arrow keys do not seek or change the
+// volume.
 (function (g) {
     var document = g.document;
     if (!document || !__rk.uaShadow) return;
@@ -49,13 +57,15 @@
         return h > 0 ? h + ':' + (m < 10 ? '0' : '') + m + ':' + ss : m + ':' + ss;
     }
 
-    function part(parent, pseudo, css, label) {
+    function part(parent, pseudo, css, label, role) {
         var el = document.createElement('div');
         el.setAttribute('pseudo', pseudo);
         el.setAttribute('style', css);
         if (label) {
-            el.setAttribute('role', 'button');
+            // A button or slider: in the Tab order, as Chrome's inputs are.
+            el.setAttribute('role', role || 'button');
             el.setAttribute('aria-label', label);
+            el.setAttribute('tabindex', '0');
         }
         parent.appendChild(el);
         return el;
@@ -80,6 +90,14 @@
                 'flex:1 1 auto;display:flex;flex-direction:column;justify-content:flex-end;min-height:0;' +
                 'background-image:linear-gradient(rgba(0,0,0,0),rgba(0,0,0,0.6));background-repeat:no-repeat;' +
                 'background-position:bottom;background-size:100% 112px;');
+            c.panel = panel;
+            // Chrome's spinner frame: 72x72, centred over the element less its 24 px
+            // scrubber (the auto margins centre it above the 72 px bar; 24 px down).
+            c.spinner = part(panel, '-internal-media-controls-loading-panel-spinner-frame',
+                'flex:none;align-self:center;width:72px;height:72px;margin:auto 0;position:relative;top:24px;' +
+                'display:none;background-repeat:no-repeat;background-position:center;background-size:72px;' +
+                'background-image:' + svg('<path d="M12 2.5A9.5 9.5 0 1 1 2.5 12" fill="none" stroke="#fff" ' +
+                'stroke-width="1.5" stroke-linecap="round"/>', 'none') + ';');
             c.row = part(panel, '-internal-media-controls-button-panel',
                 'flex:none;display:flex;height:48px;padding-left:16px;align-items:stretch;');
         } else {
@@ -99,20 +117,31 @@
         if (video) {
             part(c.row, '-internal-media-controls-button-spacer', 'flex:1 1 0;min-width:0;');
         }
-        c.timeline = document.createElement('div');
-        c.timeline.setAttribute('pseudo', '-webkit-media-controls-timeline');
-        c.timeline.setAttribute('role', 'slider');
-        c.timeline.setAttribute('aria-label', (video ? 'video' : 'audio') + ' time scrubber');
-        c.timeline.setAttribute('style', video
+        c.timeline = part(c.row, '-webkit-media-controls-timeline', video
             ? 'flex:none;height:24px;' + scrub
-            : 'flex:1 1 0;min-width:32px;height:32px;' + scrub);
+            : 'flex:1 1 0;min-width:32px;height:32px;' + scrub, (video ? 'video' : 'audio') + ' time scrubber', 'slider');
+        c.row.removeChild(c.timeline);
         c.track = part(c.timeline, '-internal-track',
             'height:4px;border-radius:2px;background-color:' + (video ? 'rgba(255,255,255,0.3)' : 'rgba(0,0,0,0.2)') + ';');
         c.played = part(c.track, '-internal-track-segment-highlight-before',
             'width:0;height:4px;border-radius:2px;background-color:' + (video ? '#fff' : 'rgb(95,99,104)') + ';');
         c.volume = part(c.row, '-webkit-media-controls-volume-control-container',
-            'flex:none;display:flex;height:' + size + 'px;');
-        c.mute = part(c.volume, '-webkit-media-controls-mute-button', button, 'mute');
+            'flex:none;display:flex;height:' + size + 'px;position:relative;');
+        // The volume slider (video): closed, 0 wide but in the Tab order; open (the
+        // container's hover or focus), 52 wide after 16 px, a dark pill behind it and mute
+        // (Chrome 148: the container 116 wide, growing to the left).
+        if (video) {
+            c.hoverBackground = part(c.volume, '-webkit-media-controls-volume-control-hover-background',
+                'display:none;position:absolute;left:0;top:6px;width:112px;height:36px;border-radius:18px;' +
+                'background-color:rgb(32,33,36);opacity:0.71;');
+            c.slider = part(c.volume, '-webkit-media-controls-volume-slider',
+                'flex:none;width:0;height:48px;overflow:hidden;opacity:0;position:relative;cursor:pointer;', 'volume', 'slider');
+            c.sliderTrack = part(c.slider, '-internal-volume-track',
+                'margin-top:22px;height:4px;border-radius:2px;background-color:rgba(255,255,255,0.3);');
+            c.sliderFill = part(c.sliderTrack, '-internal-volume-track-fill',
+                'height:4px;border-radius:2px;background-color:#fff;width:100%;');
+        }
+        c.mute = part(c.volume, '-webkit-media-controls-mute-button', button + 'position:relative;', 'mute');
         if (video) {
             c.fullscreen = part(c.row, '-webkit-media-controls-fullscreen-button', button +
                 'background-image:' + svg(ICONS.fullscreen, ink) + ';', 'enter full screen');
@@ -132,12 +161,108 @@
             }
         });
         c.mute.addEventListener('click', function () { media.muted = !media.muted; });
+        if (c.slider) {
+            c.slider.addEventListener('click', function (e) {
+                var r = c.sliderTrack.getBoundingClientRect();
+                if (r.width > 0) media.volume = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+            });
+        }
         c.timeline.addEventListener('click', function (e) {
             var d = media.duration;
             var r = c.track.getBoundingClientRect();
             if (!isFinite(d) || !(r.width > 0)) return;
             media.currentTime = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * d;
         });
+
+        // The volume slider opens while the pointer is over its container or the focus is
+        // on the slider or mute.
+        var volumeHovered = false, volumeFocused = false;
+        function volumeOpen() {
+            if (!c.slider) return;
+            var open = volumeHovered || volumeFocused;
+            c.slider.style.width = open ? '52px' : '0';
+            c.slider.style.marginLeft = open ? '16px' : '0';
+            c.slider.style.opacity = open ? '1' : '0';
+            c.hoverBackground.style.display = open ? 'block' : 'none';
+        }
+        if (c.slider) {
+            c.volume.addEventListener('mouseover', function () { volumeHovered = true; volumeOpen(); });
+            c.volume.addEventListener('mouseout', function (e) {
+                if (e.relatedTarget && c.volume.contains(e.relatedTarget)) return;
+                volumeHovered = false;
+                volumeOpen();
+            });
+        }
+
+        // Keyboard focus draws Chrome's ring (outline auto, rgb(0, 95, 204)); a press
+        // focuses with none.
+        var pressed = false;
+        c.root.addEventListener('mousedown', function () { pressed = true; });
+        [c.play, c.slider, c.mute, c.fullscreen, c.overflow, c.timeline].forEach(function (el) {
+            if (!el) return;
+            el.addEventListener('focus', function () {
+                if (!pressed) {
+                    el.style.outlineStyle = 'auto';
+                    el.style.outlineWidth = '1px';
+                    el.style.outlineColor = 'rgb(0,95,204)';
+                }
+                pressed = false;
+                if (el === c.slider || el === c.mute) { volumeFocused = true; volumeOpen(); }
+                focusWithin = true;
+            });
+            el.addEventListener('blur', function () {
+                el.style.outlineStyle = '';
+                el.style.outlineWidth = '';
+                el.style.outlineColor = '';
+                if (el === c.slider || el === c.mute) { volumeFocused = false; volumeOpen(); }
+                focusWithin = false;
+                visibility();
+            });
+            // Space and Enter press a focused button.
+            el.addEventListener('keydown', function (e) {
+                if ((e.key === ' ' || e.key === 'Enter') && el.getAttribute('role') === 'button') {
+                    e.preventDefault();
+                    el.click();
+                }
+            });
+        });
+        // Space on the focused media element itself toggles play (Chrome 148; 'k' does not).
+        media.addEventListener('keydown', function (e) {
+            if (e.defaultPrevented || e.key !== ' ' || e.ctrlKey || e.altKey || e.metaKey) return;
+            if (__rk.focusedElement && __rk.focusedElement() !== media) return;
+            e.preventDefault();
+            c.play.click();
+        });
+
+        // While playing, the bar hides when the pointer is not over the element (Chrome 148:
+        // the fade starts ~0.25 s in, opacity over 1 s, then display: none) and comes back
+        // when it is, or when play stops.
+        var hovered = false, focusWithin = false, hideTimer = 0, goneTimer = 0, hidden = false;
+        media.addEventListener('mouseover', function () { hovered = true; visibility(); });
+        media.addEventListener('mouseout', function (e) {
+            if (e.relatedTarget === media) return;
+            hovered = false;
+            visibility();
+        });
+        function visibility() {
+            if (!c.panel) return;
+            var hide = !media.paused && !hovered && !focusWithin;
+            if (hide === hidden) return;
+            hidden = hide;
+            clearTimeout(hideTimer);
+            clearTimeout(goneTimer);
+            if (hide) {
+                hideTimer = setTimeout(function () {
+                    c.panel.style.transition = 'opacity 1s';
+                    c.panel.style.opacity = '0';
+                    goneTimer = setTimeout(function () { c.panel.style.display = 'none'; }, 1000);
+                }, 250);
+            } else {
+                c.panel.style.display = '';
+                c.panel.style.transition = 'opacity 0.25s';
+                c.panel.style.opacity = '1';
+            }
+        }
 
         function show(el, on) { el.style.display = on ? '' : 'none'; }
         function update() {
@@ -165,9 +290,16 @@
             if (c.fullscreen) c.fullscreen.style.opacity = dim;
             c.overflow.style.opacity = video ? dim : '1';
             if (video) c.root.style.backgroundColor = has ? '' : 'rgb(51,51,51)';
+            // The spinner: loading the metadata, or (not measured) playing without data.
+            if (c.spinner) {
+                var loading = (media.networkState === 2 && media.readyState === 0) || (!media.paused && media.readyState > 0 && media.readyState < 3);
+                show(c.spinner, loading);
+            }
+            if (c.slider) c.sliderFill.style.width = Math.round(100 * (media.muted ? 0 : media.volume)) + '%';
+            visibility();
         }
         ['loadstart', 'loadedmetadata', 'durationchange', 'timeupdate', 'play', 'pause', 'playing',
-            'seeked', 'ended', 'emptied', 'volumechange', 'error'].forEach(function (type) {
+            'seeked', 'ended', 'emptied', 'volumechange', 'error', 'waiting', 'canplay'].forEach(function (type) {
             media.addEventListener(type, update);
         });
         if (typeof g.ResizeObserver === 'function') new g.ResizeObserver(update).observe(media);
