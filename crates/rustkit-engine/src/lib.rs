@@ -809,12 +809,16 @@ mod style_string_brace_tests;
 mod canvas_context_tests;
 #[cfg(test)]
 mod canvas_pixels_tests;
+#[cfg(all(test, target_os = "macos", feature = "headless"))]
+mod capture_exact_glyphs_tests;
 #[cfg(test)]
 mod canvas_gpu_screen_tests;
 #[cfg(test)]
 mod flex_percent_cross_tests;
 #[cfg(test)]
 mod flex_cross_size_tests;
+#[cfg(test)]
+mod flex_fit_content_tests;
 #[cfg(test)]
 mod empty_declaration_tests;
 #[cfg(test)]
@@ -935,6 +939,8 @@ mod media_load_tests;
 mod media_fetch_tests;
 #[cfg(all(test, feature = "headless"))]
 mod media_host_tests;
+#[cfg(all(test, feature = "headless"))]
+mod media_play_tests;
 #[cfg(all(test, feature = "headless"))]
 mod replaced_float_avoid_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -7729,6 +7735,7 @@ impl Engine {
             };
             child.set_canvas_text_measurer(Some(canvas_paint::text_measurer()));
             child.set_media_can_play(Some(Box::new(media::can_play_type)));
+            child.set_media_playback(self.media_backend.is_some());
             // The images its canvases draw: what the frame's own image loads
             // put in the engine's image store, as for a top-level page.
             child.set_canvas_image_loader(Some(canvas_paint::image_loader(self.lctx.image_manager.clone(), self.lctx.canvas_svgs.clone())));
@@ -11735,6 +11742,7 @@ impl Engine {
             }));
             bindings.set_canvas_text_measurer(Some(canvas_paint::text_measurer()));
             bindings.set_media_can_play(Some(Box::new(media::can_play_type)));
+            bindings.set_media_playback(self.media_backend.is_some());
             bindings.set_canvas_image_loader(Some(canvas_paint::image_loader(self.lctx.image_manager.clone(), self.lctx.canvas_svgs.clone())));
             if self.config.nested_contexts {
                 if let Err(e) = bindings.enable_frames() {
@@ -12257,6 +12265,7 @@ impl Engine {
             }));
             bindings.set_canvas_text_measurer(Some(canvas_paint::text_measurer()));
             bindings.set_media_can_play(Some(Box::new(media::can_play_type)));
+            bindings.set_media_playback(self.media_backend.is_some());
             bindings.set_canvas_image_loader(Some(canvas_paint::image_loader(self.lctx.image_manager.clone(), self.lctx.canvas_svgs.clone())));
             if self.config.nested_contexts {
                 if let Err(e) = bindings.enable_frames() {
@@ -17785,12 +17794,42 @@ impl layout_ctx::LayoutCtx {
                 // trailing space unless the next sibling is inline-level.
                 // Text boxes reduced to nothing (inter-block whitespace)
                 // are removed entirely.
+                // An absolutely positioned box is not on the line (css-text
+                // §4.1.1): the neighbours that decide are the nearest in-flow
+                // siblings on each side, and a space after one that already
+                // ends in a collapsible space collapses into it. wikipedia's
+                // language button (`<input abs> <label inline-flex>` in a
+                // shrink-to-fit float) kept the space after its absolute
+                // checkbox, so the label wrapped to a second line.
                 let n = layout_box.children.len();
+                // A text box already stripped to nothing is not a neighbour
+                // either (the retain below removes it).
+                let out_of_flow = |b: &LayoutBox| {
+                    matches!(b.style.position, rustkit_css::Position::Absolute | rustkit_css::Position::Fixed)
+                        || matches!(&b.box_type, BoxType::Text(t) if t.is_empty())
+                };
                 for i in 0..n {
-                    let prev_inline =
-                        i > 0 && Engine::is_inline_level_box(&layout_box.children[i - 1]);
-                    let next_inline =
-                        i + 1 < n && Engine::is_inline_level_box(&layout_box.children[i + 1]);
+                    let prev = (0..i).rev().find(|&j| !out_of_flow(&layout_box.children[j]));
+                    // Past an out-of-flow box, a whitespace-only text is
+                    // no neighbour either: it collapses into this run's
+                    // trailing space (its own is stripped below, `prev_inline`),
+                    // so what follows it decides whether that space survives.
+                    // `XXXXX <abs> </span>` at a line end keeps no space, as
+                    // in Chrome 148 (WPT position-absolute-in-inline-006);
+                    // taking the whitespace for the neighbour kept one, and
+                    // the span's last fragment was a space too wide.
+                    let blank = |b: &LayoutBox| matches!(&b.box_type, BoxType::Text(t) if t.trim_matches(' ').is_empty());
+                    let next = (i + 1..n).find(|&j| {
+                        let c = &layout_box.children[j];
+                        !out_of_flow(c) && !(blank(c) && (i + 1..j).any(|k| !matches!(&layout_box.children[k].box_type, BoxType::Text(_))))
+                    });
+                    let across_oof = prev.is_some_and(|j| j + 1 < i);
+                    let prev_inline = prev.is_some_and(|j| {
+                        let p = &layout_box.children[j];
+                        Engine::is_inline_level_box(p)
+                            && !(across_oof && matches!(&p.box_type, BoxType::Text(t) if t.ends_with(' ')))
+                    });
+                    let next_inline = next.is_some_and(|j| Engine::is_inline_level_box(&layout_box.children[j]));
                     // Phase 2 only applies to COLLAPSIBLE spaces. Under
                     // pre/pre-wrap/break-spaces every space is preserved
                     // and renders (css-text §4.1.1): " XX" in a pre-wrap
@@ -24396,7 +24435,18 @@ impl Engine {
             return none;
         };
         let reload = bindings.take_media_loads();
+        // M1.4: script's play / pause / seek / volume / rate calls run first: a play()
+        // made before the element's load starts fires `play` before `loadstart`.
+        let calls = bindings.take_media_calls();
+        let activated = bindings.media_activated();
         let generation = view.frame_generation;
+        let clock = self.media_backend.clone();
+        let view = self.views.get_mut(&id).expect("checked");
+        view.media.set_clock(clock);
+        if !calls.is_empty() {
+            view.media.apply_calls(calls, activated);
+        }
+        let Some(view) = self.views.get(&id) else { return none };
         if !reload.is_empty() || view.media.synced_for != Some(generation) {
             // `sync` resolves URLs through the engine: the elements are taken out and put back.
             let mut media = std::mem::take(&mut self.views.get_mut(&id).expect("checked").media);
@@ -24456,11 +24506,19 @@ impl Engine {
         if tick.resized {
             *view.lay.media_sizes.borrow_mut() = view.media.video_sizes();
         }
+        // A playing element's position moved with no event: pushed so its getters read
+        // it (taken before the events, which carry their own state).
+        let quiet = view.media.take_quiet_states();
         let events = view.media.take_events();
         if let Some(bindings) = view.bindings.as_ref() {
             for event in &events {
                 if let Err(e) = bindings.fire_media_event(event.node, Some(event.kind), Some(&event.state)) {
                     debug!(?id, error = %e, kind = event.kind, "media event failed");
+                }
+            }
+            for (node, state) in quiet {
+                if let Err(e) = bindings.fire_media_event(node, None, Some(&state)) {
+                    debug!(?id, error = %e, "media state failed");
                 }
             }
             if !events.is_empty() {
