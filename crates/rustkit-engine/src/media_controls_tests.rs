@@ -334,6 +334,60 @@ fn the_controls_are_closed_and_drive_the_public_api() {
     );
 }
 
+/// The controls are built and wired with the DOM functions of install time (#1771 R1 nit
+/// 3): a page that wraps the prototypes' methods (zone.js, analytics shims) neither sees
+/// nor intercepts the user agent's calls, while the controls are built, on a click on
+/// play, on the volume control's hover, and on Space on the focused element. Chrome 148:
+/// the same wrappers log nothing while its controls are built (headless, `--dump-dom`
+/// after 500 ms: `LOG[]`); its controls are not script at all.
+/// The body is left out: the window's `onload` lookup reads the body's attribute through
+/// `getAttribute` (an engine-wide matter, not the controls').
+#[test]
+fn a_page_that_wraps_dom_methods_never_sees_the_controls_calls() {
+    let (mut engine, view) = load(&page(
+        "<script>\
+         var log = [];\
+         function wrap(C, name) {\
+             var orig = C.prototype[name];\
+             C.prototype[name] = function () {\
+                 if (this !== document.body) log.push(name);\
+                 return orig.apply(this, arguments);\
+             };\
+         }\
+         wrap(Document, 'createElement'); wrap(EventTarget, 'addEventListener'); wrap(HTMLElement, 'click');\
+         wrap(Element, 'setAttribute'); wrap(Node, 'appendChild'); wrap(Node, 'insertBefore');\
+         wrap(Node, 'removeChild'); wrap(Element, 'getBoundingClientRect'); wrap(Node, 'contains');\
+         wrap(Element, 'getAttribute');\
+         </script><video id=m controls></video>",
+    ));
+    assert_eq!(
+        script(&mut engine, view, "String(log.join())"),
+        "String(\"\")",
+        "while the controls are built"
+    );
+    // The play button of the 300x150 bar: (0, 78) 48x48; the volume control after it.
+    engine.click_at_point(view, 24.0, 102.0);
+    engine.mouse_move_at_point(view, 72.0, 102.0);
+    engine.mouse_move_at_point(view, 200.0, 20.0);
+    engine.handle_text_key(view, 0x20, " ", false, false, false);
+    engine.handle_key_up(view, 0x20, " ", false, false, false);
+    script(
+        &mut engine,
+        view,
+        "document.getElementById('m').dispatchEvent(new Event('timeupdate'))",
+    );
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(engine.pump_live(view, 16));
+    assert_eq!(
+        script(&mut engine, view, "String(log.join())"),
+        "String(\"\")",
+        "after a click, a hover and Space"
+    );
+}
+
 /// The bar paints: the empty video's dark backdrop, the audio panel and its scrubber
 /// track, at the colours of Chrome's PNGs (`media_controls_video-empty.png`,
 /// `media_controls_audio-empty.png`).
