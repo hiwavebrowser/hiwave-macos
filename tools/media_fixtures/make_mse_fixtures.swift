@@ -1,0 +1,169 @@
+// Writes the fragmented-MP4 fixtures MSE (MEDIA-AVF Milestone 2, docs/design/MEDIA_AVF.md
+// §4 and §5.2) tests and pins use, with AVAssetWriter's CMAF segment output: the OS's
+// own encoders and muxer, no third-party tool.
+//
+// Every rendition is 4 s long, cut into 1 s segments (seg1.m4s .. seg4.m4s, segment n
+// covering [n-1, n) s) after an initialization segment (init.mp4). Video is 10 fps, every
+// frame a sync frame, frame n a solid colour from COLOURS (index n % 10), as in
+// color-steps.mp4, so one pixel names the frame. Audio is AAC-LC, 44.1 kHz mono, a
+// 440 Hz sine at -12 dBFS.
+//
+//   fixtures/media/mse/av/      64x48 H.264 + AAC in one stream (one SourceBuffer; Apple
+//                               HLS fMP4 profile, CMAF allows one track)
+//   fixtures/media/mse/v64/     64x48 H.264, video only
+//   fixtures/media/mse/v128/    128x96 H.264, video only (the quality switch)
+//   fixtures/media/mse/a/       AAC, audio only (YouTube's split: one buffer each)
+//
+// usage: swift tools/media_fixtures/make_mse_fixtures.swift fixtures/media/mse
+// The files are committed; rerun only to change them (bytes differ run to run, the
+// decoded frames, sizes and segment times do not).
+import AVFoundation
+import CoreMedia
+import CoreVideo
+import Foundation
+import UniformTypeIdentifiers
+
+let COLOURS: [(UInt8, UInt8, UInt8)] = [
+    (255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0), (0, 255, 255),
+    (255, 0, 255), (255, 255, 255), (0, 0, 0), (255, 128, 0), (128, 0, 255),
+]
+let SECONDS = 4
+let FPS: Int32 = 10
+
+func pixelBuffer(_ w: Int, _ h: Int, _ c: (UInt8, UInt8, UInt8)) -> CVPixelBuffer {
+    var pb: CVPixelBuffer?
+    let attrs = [kCVPixelBufferCGImageCompatibilityKey: true, kCVPixelBufferCGBitmapContextCompatibilityKey: true] as CFDictionary
+    CVPixelBufferCreate(kCFAllocatorDefault, w, h, kCVPixelFormatType_32BGRA, attrs, &pb)
+    let buf = pb!
+    CVPixelBufferLockBaseAddress(buf, [])
+    let base = CVPixelBufferGetBaseAddress(buf)!.assumingMemoryBound(to: UInt8.self)
+    let stride = CVPixelBufferGetBytesPerRow(buf)
+    for y in 0..<h {
+        for x in 0..<w {
+            let p = base + y * stride + x * 4
+            p[0] = c.2; p[1] = c.1; p[2] = c.0; p[3] = 255
+        }
+    }
+    CVPixelBufferUnlockBaseAddress(buf, [])
+    return buf
+}
+
+func audioSample(start: Int, count: Int, rate: Double) -> CMSampleBuffer {
+    var asbd = AudioStreamBasicDescription(
+        mSampleRate: rate, mFormatID: kAudioFormatLinearPCM,
+        mFormatFlags: kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked,
+        mBytesPerPacket: 2, mFramesPerPacket: 1, mBytesPerFrame: 2, mChannelsPerFrame: 1,
+        mBitsPerChannel: 16, mReserved: 0)
+    var format: CMAudioFormatDescription?
+    CMAudioFormatDescriptionCreate(allocator: kCFAllocatorDefault, asbd: &asbd, layoutSize: 0, layout: nil,
+                                   magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &format)
+    var samples = [Int16](repeating: 0, count: count)
+    for i in 0..<count {
+        let t = Double(start + i) / rate
+        samples[i] = Int16(sin(2 * Double.pi * 440 * t) * 0.25 * 32767)
+    }
+    var block: CMBlockBuffer?
+    let bytes = count * 2
+    CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: bytes,
+                                       blockAllocator: kCFAllocatorDefault, customBlockSource: nil, offsetToData: 0,
+                                       dataLength: bytes, flags: 0, blockBufferOut: &block)
+    samples.withUnsafeBytes { raw in
+        _ = CMBlockBufferReplaceDataBytes(with: raw.baseAddress!, blockBuffer: block!, offsetIntoDestination: 0, dataLength: bytes)
+    }
+    var sample: CMSampleBuffer?
+    CMAudioSampleBufferCreateReadyWithPacketDescriptions(
+        allocator: kCFAllocatorDefault, dataBuffer: block!, formatDescription: format!, sampleCount: count,
+        presentationTimeStamp: CMTime(value: CMTimeValue(start), timescale: CMTimeScale(rate)),
+        packetDescriptions: nil, sampleBufferOut: &sample)
+    return sample!
+}
+
+/// Collects the writer's segments: the initialization segment, then each media segment.
+final class Segments: NSObject, AVAssetWriterDelegate {
+    var initSegment: Data?
+    var media: [Data] = []
+    func assetWriter(_ writer: AVAssetWriter, didOutputSegmentData segmentData: Data,
+                     segmentType: AVAssetSegmentType, segmentReport: AVAssetSegmentReport?) {
+        switch segmentType {
+        case .initialization: initSegment = segmentData
+        case .separable: media.append(segmentData)
+        @unknown default: fatalError("unknown segment type")
+        }
+    }
+}
+
+func write(_ dir: URL, video size: (Int, Int)?, audio: Bool) {
+    let writer = AVAssetWriter(contentType: UTType(AVFileType.mp4.rawValue)!)
+    // CMAF allows one track; the muxed rendition uses Apple's HLS fMP4 profile (the
+    // same moof/mdat boxes, both tracks in each fragment).
+    writer.outputFileTypeProfile = (size != nil && audio) ? .mpeg4AppleHLS : .mpeg4CMAFCompliant
+    writer.preferredOutputSegmentInterval = CMTime(value: 1, timescale: 1)
+    writer.initialSegmentStartTime = .zero
+    let segments = Segments()
+    writer.delegate = segments
+    var videoInput: AVAssetWriterInput?
+    var adaptor: AVAssetWriterInputPixelBufferAdaptor?
+    if let (w, h) = size {
+        let v = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: w, AVVideoHeightKey: h,
+            AVVideoCompressionPropertiesKey: [AVVideoProfileLevelKey: AVVideoProfileLevelH264BaselineAutoLevel,
+                                              AVVideoMaxKeyFrameIntervalKey: 1],
+        ])
+        v.expectsMediaDataInRealTime = false
+        adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: v, sourcePixelBufferAttributes: nil)
+        writer.add(v)
+        videoInput = v
+    }
+    var audioInput: AVAssetWriterInput?
+    if audio {
+        let a = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+            AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44100, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 64000,
+        ])
+        a.expectsMediaDataInRealTime = false
+        writer.add(a)
+        audioInput = a
+    }
+    writer.startWriting()
+    writer.startSession(atSourceTime: .zero)
+    let frames = SECONDS * Int(FPS)
+    let rate = 44100.0, chunk = 4410
+    let total = SECONDS * 44100
+    var n = 0, at = 0
+    var videoDone = videoInput == nil, audioDone = audioInput == nil
+    while !videoDone || !audioDone {
+        var progressed = false
+        if let v = videoInput, !videoDone && v.isReadyForMoreMediaData {
+            let (w, h) = size!
+            adaptor!.append(pixelBuffer(w, h, COLOURS[n % COLOURS.count]), withPresentationTime: CMTime(value: CMTimeValue(n), timescale: FPS))
+            n += 1
+            progressed = true
+            if n == frames { v.markAsFinished(); videoDone = true }
+        }
+        if let a = audioInput, !audioDone && a.isReadyForMoreMediaData {
+            a.append(audioSample(start: at, count: min(chunk, total - at), rate: rate))
+            at += chunk
+            progressed = true
+            if at >= total { a.markAsFinished(); audioDone = true }
+        }
+        if !progressed { usleep(1000) }
+    }
+    writer.endSession(atSourceTime: CMTime(value: CMTimeValue(SECONDS), timescale: 1))
+    let done = DispatchSemaphore(value: 0)
+    writer.finishWriting { done.signal() }
+    done.wait()
+    if writer.status != .completed {
+        fatalError("\(dir.lastPathComponent): \(String(describing: writer.error))")
+    }
+    try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    try! segments.initSegment!.write(to: dir.appendingPathComponent("init.mp4"))
+    for (i, data) in segments.media.enumerated() {
+        try! data.write(to: dir.appendingPathComponent("seg\(i + 1).m4s"))
+    }
+    print("wrote \(dir.path): init + \(segments.media.count) segments")
+}
+
+let out = URL(fileURLWithPath: CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "fixtures/media/mse")
+write(out.appendingPathComponent("av"), video: (64, 48), audio: true)
+write(out.appendingPathComponent("v64"), video: (64, 48), audio: false)
+write(out.appendingPathComponent("v128"), video: (128, 96), audio: false)
+write(out.appendingPathComponent("a"), video: nil, audio: true)
