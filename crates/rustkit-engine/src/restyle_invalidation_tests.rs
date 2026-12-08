@@ -892,3 +892,53 @@ fn a_timer_toggling_one_node_under_a_has_rule_dirties_its_card() {
         assert!(colour(&mut engine).contains(want), "tick {tick}: {}", colour(&mut engine));
     }
 }
+
+// #1784 R1 (HOLD): two missed restyles.
+// (1) F4: a sibling argument that goes on along the siblings (`:has(+ p + .x)`,
+// `:has(+ p ~ .x)`) reaches more than one element back, so the `+`-only walk is not enough.
+#[test]
+fn a_sibling_has_with_more_than_one_sibling_step_restyles_subjects_further_back() {
+    for rule in [".t:has(+ p + .hot)", ".t:has(+ p ~ .hot)", ".t:has(~ p + .hot)", ".t:has(+ p + p ~ .hot)"] {
+        let page = format!(
+            "<!DOCTYPE html><html><head><style>{rule}{{color:red}}</style></head><body>\
+             <div class=t id=t>t</div><p id=pa>a</p><p id=pb>b</p><p id=pc>c</p></body></html>"
+        );
+        for script in [
+            "document.getElementById('pb').classList.add('hot');",
+            "document.getElementById('pc').classList.add('hot');",
+            "var p = document.createElement('p'); p.className = 'hot'; document.getElementById('pc').after(p);",
+        ] {
+            let (set, _) = check(&page, script);
+            assert!(set.full.is_none(), "{rule} `{script}`: {set:?}");
+        }
+    }
+}
+
+// (2) HAS-ARGUMENT-FILTER: the token filter matched the element as it is after the flush, so
+// taking away two tokens of one argument compound in one flush walked no subject.
+#[test]
+fn a_has_argument_match_lost_to_several_token_writes_in_one_flush_restyles_the_subject() {
+    let classes = "<!DOCTYPE html><html><head><style>.card:has(.x.y){color:red} .card:has(#a.x){color:blue}</style></head><body>\
+        <div class=card id=s1><p id=p1 class='x y'>p</p></div><div class=card id=s2><p id=a class=x>q</p></div></body></html>";
+    for script in [
+        "document.getElementById('p1').className = '';",
+        "var p = document.getElementById('p1'); p.classList.remove('x'); p.classList.remove('y');",
+        "var p = document.getElementById('p1'); p.className = 'x'; p.className = '';",
+        "var p = document.getElementById('a'); p.id = ''; p.className = '';",
+    ] {
+        let (set, ids) = check(classes, script);
+        assert!(set.full.is_none(), "`{script}`: {set:?}");
+        assert!(set.bits(ids["s1"]) & STYLE != 0 || set.bits(ids["s2"]) & STYLE != 0, "`{script}`: {set:?}");
+    }
+    let attributes = "<!DOCTYPE html><html><head><style>.card:has([role=dialog][aria-modal]){color:red}</style></head><body>\
+        <div class=card id=s1><p id=p1 role=dialog aria-modal=true>p</p></div></body></html>";
+    for script in [
+        "var p = document.getElementById('p1'); p.removeAttribute('role'); p.removeAttribute('aria-modal');",
+        "var p = document.getElementById('p1'); p.setAttribute('role', 'note'); p.removeAttribute('aria-modal');",
+        "var p = document.getElementById('p1'); p.removeAttribute('aria-modal'); p.style.color = 'blue';",
+    ] {
+        let (set, ids) = check(attributes, script);
+        assert!(set.full.is_none(), "`{script}`: {set:?}");
+        assert_eq!(set.bits(ids["s1"]) & STYLE, STYLE, "`{script}`: {set:?}");
+    }
+}
