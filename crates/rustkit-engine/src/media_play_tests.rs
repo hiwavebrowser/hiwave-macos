@@ -930,3 +930,132 @@ fn timeupdate_follows_the_wall_clock() {
         assert_eq!(page.read("tu"), chrome_count.to_string(), "rate {rate}");
     }
 }
+
+/// #1766 R1 (2), the blocker: the `muted` content attribute seeds `muted` only when the
+/// parser makes the element (HTML §4.8.11.10; Chrome 148, `muted_attr_script`: set by
+/// script it leaves `muted` false, before and after its removal). The R1 script, in one
+/// task: set the attribute by script, insert, play(), remove it. Under desktop Chrome's
+/// policy, with no activation, play() is refused and the host never hears Play (headless
+/// Chrome does not enforce the policy, so only `muted` is Chrome's here).
+#[test]
+fn the_muted_attribute_set_by_script_does_not_allow_autoplay() {
+    let mut page = Page::open(true);
+    page.run(
+        "window.v = document.createElement('video'); v.preload = 'auto'; window.log = rec(v);\
+         v.setAttribute('muted', ''); window.m1 = v.muted; v.src = '/color-steps.mp4';\
+         document.body.appendChild(v); log.play(); v.removeAttribute('muted'); window.m2 = v.muted;",
+    );
+    page.until("v.readyState === 4");
+    page.settle();
+    page.at(0.3);
+    assert_eq!(
+        page.read("[m1, m2]"),
+        format!(
+            "{},{}",
+            chrome("muted_attr_script", "mutedAfterSet"),
+            chrome("muted_attr_script", "mutedAfterRemove")
+        )
+    );
+    assert_eq!(page.promises(), vec!["NotAllowedError".to_string()]);
+    assert_eq!(page.read("[v.paused, v.muted]"), "true,false");
+    let commands = page.host().commands();
+    assert!(!commands.iter().any(|c| c == "play"), "{commands:?}");
+}
+
+/// A parsed `<video muted>` stays muted when the attribute goes, playing (Chrome 148,
+/// `muted_attr_parsed`); its output stays silent; a clone of a muted-attribute element is
+/// muted, and `defaultMuted = false` leaves `muted` alone.
+#[test]
+fn removing_the_muted_attribute_while_playing_keeps_it_muted() {
+    let mut page = Page::open(true);
+    page.run(
+        "var box = document.createElement('div');\
+         box.innerHTML = '<video muted preload=auto src=\"/color-steps.mp4\"></video>';\
+         window.v = box.firstChild; window.log = rec(v); window.parsed = v.muted;\
+         document.body.appendChild(box);",
+    );
+    page.until("v.readyState === 4");
+    page.settle();
+    page.run("log.play()");
+    page.settle();
+    page.at(0.2);
+    page.run("v.removeAttribute('muted')");
+    page.settle();
+    page.at(0.5);
+    let after = chrome("muted_attr_parsed", "afterRemove");
+    assert_eq!(
+        page.read("parsed"),
+        chrome("muted_attr_parsed", "parsed").to_string()
+    );
+    assert_eq!(
+        page.read("[v.muted, v.paused]"),
+        format!("{},{}", after["muted"], after["paused"])
+    );
+    let commands = page.host().commands();
+    let volumes: Vec<&String> = commands
+        .iter()
+        .filter(|c| c.starts_with("volume"))
+        .collect();
+    assert!(volumes.iter().all(|c| *c == "volume 0"), "{commands:?}");
+    page.run(
+        "v.setAttribute('muted', ''); window.clone = v.cloneNode(true); v.defaultMuted = false;",
+    );
+    assert_eq!(
+        page.read("[clone.muted, v.muted]"),
+        format!(
+            "{},{}",
+            chrome("muted_attr_parsed", "cloneMuted"),
+            chrome("muted_attr_parsed", "afterDefaultMutedFalse")
+        )
+    );
+}
+
+/// #1766 R1 (2) nit: unmuting a playing element with no activation pauses it, and the
+/// host hears Pause before the audible volume, so no command leaves it audible.
+#[test]
+fn an_unmute_the_policy_refuses_pauses_before_the_volume() {
+    let mut page = Page::open(true);
+    page.video("{preload:'auto', muted:true}");
+    page.until("v.readyState === 4");
+    page.settle();
+    page.run("log.play()");
+    page.settle();
+    page.at(0.2);
+    let before = page.host().commands().len();
+    page.run("v.muted = false; v.volume = 0.7;");
+    page.settle();
+    let commands = page.host().commands()[before..].to_vec();
+    let pause = commands.iter().position(|c| c == "pause");
+    let audible = commands
+        .iter()
+        .position(|c| c.starts_with("volume") && c != "volume 0");
+    assert!(pause.is_some(), "{commands:?}");
+    if let Some(audible) = audible {
+        assert!(pause.unwrap() < audible, "{commands:?}");
+    }
+    assert_eq!(page.read("v.paused"), "true");
+}
+
+/// #1766 R1 (2) nit: play() on a muted element never inserted loads and plays it, with
+/// Chrome 148's events (`detached_play`), not an AbortError.
+#[test]
+fn a_never_inserted_element_plays() {
+    let mut page = Page::open(true);
+    page.run(
+        "window.v = video({preload:'auto', muted:true}); window.log = rec(v);\
+         v.src = '/color-steps.mp4'; log.play();",
+    );
+    page.until("v.readyState === 4");
+    page.settle();
+    page.at(0.3);
+    let chrome_log = chrome_events("detached_play");
+    let mut ours = page.events();
+    ours.truncate(chrome_log.len());
+    assert_eq!(kinds(&ours), kinds(&chrome_log));
+    assert_eq!(page.promises(), chrome_promises("detached_play"));
+    assert_eq!(
+        page.read("v.paused"),
+        chrome("detached_play", "paused").to_string()
+    );
+    assert!(page.host().commands().iter().any(|c| c == "play"));
+}

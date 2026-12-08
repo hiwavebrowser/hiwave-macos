@@ -427,6 +427,60 @@ const CASES = {
     }
     return out;
   },
+  // #1766 R1 (2): the `muted` content attribute only seeds `muted` when the parser makes
+  // the element (HTML §4.8.11.10, "default muted"). The R1 bypass script, in one task:
+  // set the attribute by script, insert, play(), remove the attribute.
+  muted_attr_script: async () => {
+    const v = document.createElement('video');
+    v.preload = 'auto';
+    const log = rec(v);
+    v.setAttribute('muted', '');
+    const mutedAfterSet = v.muted;
+    v.src = '/color-steps.mp4';
+    document.body.appendChild(v);
+    log.play();
+    v.removeAttribute('muted');
+    const mutedAfterRemove = v.muted;
+    await sleep(800);
+    const r = { ...log, mutedAfterSet, mutedAfterRemove, paused: v.paused, muted: v.muted, defaultMuted: v.defaultMuted };
+    v.pause();
+    return r;
+  },
+  // A parsed `<video muted>` (innerHTML), playing, then the attribute removed: still muted;
+  // its clone; defaultMuted = false.
+  muted_attr_parsed: async () => {
+    const box = document.createElement('div');
+    box.innerHTML = '<video muted preload=auto src="/color-steps.mp4"></video>';
+    const v = box.firstChild;
+    const log = rec(v);
+    const parsed = v.muted;
+    document.body.appendChild(box);
+    await until(v, 'canplaythrough', 5000);
+    await log.play();
+    await sleep(200);
+    log.mark('removeAttribute(muted)');
+    v.removeAttribute('muted');
+    await sleep(300);
+    const afterRemove = { muted: v.muted, paused: v.paused };
+    v.setAttribute('muted', '');
+    const clone = v.cloneNode(true);
+    const r = { ...log, parsed, afterRemove, cloneMuted: clone.muted, cloneDefaultMuted: clone.defaultMuted };
+    v.defaultMuted = false;
+    r.afterDefaultMutedFalse = v.muted;
+    v.pause();
+    return r;
+  },
+  // (nit) play() on a muted element never inserted: does it load and play?
+  detached_play: async () => {
+    const v = video({ preload: 'auto', muted: true });
+    const log = rec(v);
+    v.src = '/color-steps.mp4';
+    log.play();
+    await sleep(1200);
+    const r = { ...log, paused: v.paused, currentTime: +v.currentTime.toFixed(2), rs: v.readyState };
+    v.pause();
+    return r;
+  },
 };
 
 // With user activation: play() unmuted inside a real click's handler.
