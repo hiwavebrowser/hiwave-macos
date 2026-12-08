@@ -12792,6 +12792,11 @@ impl Engine {
             })
         });
         let mut would = format!("dirty_nodes={} would_path={}", dirty.nodes.len(), dirty.would_path());
+        // RETAINED-STYLES-SPLICE: what the kept-boxes splice did, in `boxes` modes.
+        if retained_styles_mode().keeps_boxes() {
+            let outcome = SPLICE_OUTCOME.with(|o| std::mem::take(&mut *o.borrow_mut()));
+            would.push_str(&format!(" splice={}", if outcome.is_empty() { "-" } else { outcome.as_str() }));
+        }
         if let Some(reason) = dirty.full {
             would.push_str(&format!(" full_reason={reason}"));
         }
@@ -14790,6 +14795,7 @@ impl layout_ctx::LayoutCtx {
         let miss = |why: &str| {
             debug!(why, "Kept box tree: a full build");
             LAST_SPLICE_MISS.with(|last| *last.borrow_mut() = why.to_string());
+            SPLICE_OUTCOME.with(|o| *o.borrow_mut() = format!("miss:{}", why.replace(' ', "_")));
             None
         };
         let Some(mut tree) = lay.script_unlaid.borrow_mut().take() else {
@@ -14967,6 +14973,7 @@ impl layout_ctx::LayoutCtx {
         // Cluster B: the kept boxes' identity selectors under a class, id or child-list write.
         refresh_identities(&mut tree, document, &lay.splice_identity.borrow());
         number_in_document_order(&mut tree);
+        SPLICE_OUTCOME.with(|o| *o.borrow_mut() = "hit".to_string());
         #[cfg(test)]
         SPLICES.with(|c| c.set(c.get() + 1));
         Some(tree)
@@ -52546,6 +52553,9 @@ thread_local! {
     static RESTYLE_BUILD: std::cell::RefCell<Option<RestyleBuild>> = const { std::cell::RefCell::new(None) };
     /// Why the last relayout that could splice into the kept box tree built in full (PR 3).
     static LAST_SPLICE_MISS: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    /// The relayout line's `splice=` (RETAINED-STYLES-SPLICE): `hit`, `miss:<why>`, or `-` when the
+    /// relayout had no splice roots. Set by `spliced_build`, read and reset by `relayout`.
+    static SPLICE_OUTCOME: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     /// The child nodes the last pointer restyle's two builds went into.
     static LAST_RESTYLE_WALKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Milliseconds of the last pointer restyle without layout: the two
