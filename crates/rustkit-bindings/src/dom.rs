@@ -9714,6 +9714,34 @@ mod tests {
         assert!(b.take_mutation_log().is_empty());
     }
 
+    /// Inserting an empty DocumentFragment inserts nothing (DOM §4.2.3 insert: with no nodes,
+    /// it returns), so it is no write: no dirty mark and no log record. It used to mark the page
+    /// with no record behind the mark (`unlogged`), which made the frame's dirty set full
+    /// (`unlogged_mark`): youtube's templates do this many times during load and when idle.
+    /// The same fragment, once it holds a child, inserts and records as before.
+    #[test]
+    fn inserting_an_empty_fragment_is_no_write() {
+        let (b, doc) = bound(PAGE);
+        b.take_dirty();
+        b.take_mutation_log();
+        b.evaluate(
+            "var f = document.createDocumentFragment(); \
+             document.head.appendChild(f); \
+             document.body.insertBefore(f, document.body.firstChild); \
+             document.getElementById('main').append(f);",
+        )
+        .unwrap();
+        assert!(!b.dirty_unlogged(), "no mark without a record");
+        assert_eq!(b.take_dirty(), DomDirty::Clean, "nothing was inserted");
+        assert!(b.take_mutation_log().is_empty());
+        b.evaluate("f.appendChild(document.createElement('i')); document.body.appendChild(f);").unwrap();
+        let body = doc.body().unwrap().id.raw();
+        let log = b.take_mutation_log();
+        assert!(log.records.iter().any(|r| r.node == body && r.kind == MutationKind::ChildList));
+        assert!(!b.dirty_unlogged());
+        assert_eq!(b.take_dirty(), DomDirty::Style);
+    }
+
     /// Exact `LABEL_PART_MAX` (48) keeps the id; one more character adds `…`.
     #[test]
     fn label_part_boundary_keeps_exactly_forty_eight_chars() {
