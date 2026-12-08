@@ -2187,6 +2187,8 @@ fn dispatch_view_input(
     inspector_for_events: &dyn ChromeUi,
     click_proxy: &tao::event_loop::EventLoopProxy<UserEvent>,
 ) {
+    // Any input to any view counts as activity for focus mode's idle clock.
+    crate::state::note_user_input();
     match kind {
         rustkit_viewhost::InputKind::Pointer(click) => {
             // The page hears the click before the browser
@@ -5178,12 +5180,7 @@ fn main() {
                             } else if state.focus_mode.page_loaded_at.is_none() {
                                 "no page loaded"
                             } else {
-                                let elapsed = state.focus_mode.page_loaded_at.unwrap().elapsed().as_secs();
-                                if elapsed < state.focus_mode_config.activation_delay_secs as u64 {
-                                    "waiting for delay"
-                                } else {
-                                    "ready"
-                                }
+                                if result { "ready" } else { "waiting for idle" }
                             };
                             (result, reason)
                         };

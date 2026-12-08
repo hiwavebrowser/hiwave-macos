@@ -225,7 +225,7 @@ pub use dom::{
 };
 pub mod events;
 pub use rustkit_canvas as canvas;
-pub use web_media::MediaCanPlay;
+pub use web_media::{MediaCall, MediaCanPlay};
 pub use web_canvas::{CanvasImageLoader, CanvasSnapshot, CanvasSource, CanvasTextExtent, CanvasTextMeasurer};
 
 pub use events::{
@@ -572,17 +572,17 @@ delete globalThis.__rustkit_app_read;
 /// never told its focus) reads the host object's own property.
 /// `host_object_tests` checks the list against the scripts.
 pub(crate) const HOST_SLOTS: &[&str] = &[
-    "FocusEvent", "adoptTo", "advanceTimers", "advanceTimersFramed", "animatedStyle", "animationNow", "animationRound", "becomeFrame", "builtins",
+    "FocusEvent", "adoptTo", "advanceTimers", "advanceTimersFramed", "animatedStyle", "animationNow", "animationRound", "becomeFrame", "buildMediaControls", "builtins",
     "canvasCall", "canvasSlot", "compose", "cookieAccess",
     "decodeWait", "dispatchTo", "domDirty", "domHooks", "domReset", "dragStore", "dropEventProto", "dropTimers", "editKey",
     "finishComposing", "fire", "fireAnimation", "fireDrag", "fireError", "fireInput", "fireKey", "fireMouse", "fireOn",
-    "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "followLink", "fragmentNavigation", "framePending", "frameRounds", "hasCtor", "historyReset",
+    "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "focusedElement", "followLink", "fragmentNavigation", "framePending", "frameRounds", "hasCtor", "historyReset",
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
     "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
-    "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaEvent", "net", "newTextEvent", "nextTimer",
+    "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaEvent", "net", "newTextEvent", "nextTimer",
     "now", "observersTick", "pendingFrameRound", "perfNow", "pickOption", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
-    "setDocState", "setSheetDisabled", "sheetGeneration", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timelineNow", "treeTurn", "trust", "turnFrameAt", "userEdit",
+    "setDocState", "setSheetDisabled", "shadowHost", "sheetGeneration", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timelineNow", "treeTurn", "trust", "turnFrameAt", "uaShadow", "userEdit",
     "userScrolled", "userScrolledElement", "viewFocused", "wakeSoon", "wheelBlocks",
     // Installed only in an app page loaded for its reads (`new_internal_page`).
     "appRead",
@@ -1893,6 +1893,16 @@ pub struct MutationRecord {
     /// under `node`. `None` means all of `node`'s children were replaced
     /// (`innerHTML`, `textContent`, `innerText` on an element).
     pub child: Option<usize>,
+    /// [`MutationKind::ChildList`], a node that left `node` (a remove, or the old side of a move): where
+    /// it was. `None` for an insert and for every other kind.
+    pub gap: Option<Gap>,
+}
+
+/// The place a node left: the element before it among its siblings, `None` if it was the first element.
+/// Text and comment siblings do not count (no structural pseudo-class or sibling combinator reads them).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Gap {
+    pub after: Option<usize>,
 }
 
 /// The most records a [`MutationLog`] keeps between takes.
@@ -2559,6 +2569,9 @@ impl DomBindings {
         // HTMLMediaElement's engine side: load() and canPlayType() (web_media.rs, MEDIA-AVF).
         let media = web_media::SharedMedia::default();
         web_media::install(&mut *runtime, &media, &dom_host)?;
+        // `<video controls>` / `<audio controls>`: the controls' user-agent shadow tree,
+        // built when the engine asks (web_media_controls.js, MEDIA-AVF M1 step 5).
+        runtime.evaluate_with_host(include_str!("web_media_controls.js"))?;
         // IntersectionObserver and ResizeObserver that report, over the geometry and
         // scroll state (web_observers_live.js); replace the inert stubs.
         runtime.evaluate_with_host(include_str!("web_observers_live.js"))?;
@@ -2650,6 +2663,23 @@ impl DomBindings {
         std::mem::take(&mut self.media.borrow_mut().loads)
     }
 
+    /// MEDIA-AVF M1.4: the playback calls script made since the last call, in order.
+    pub fn take_media_calls(&self) -> Vec<(usize, MediaCall)> {
+        std::mem::take(&mut self.media.borrow_mut().calls)
+    }
+
+    /// MEDIA-AVF M1.4: whether media can play (the engine has a player host). Without
+    /// it `play()` rejects, as before step 4.
+    pub fn set_media_playback(&self, on: bool) {
+        self.media.borrow_mut().playback = on;
+    }
+
+    /// MEDIA-AVF M1.4: whether the document has had a user activation (the autoplay
+    /// policy's sticky activation).
+    pub fn media_activated(&self) -> bool {
+        self.media.borrow().activated
+    }
+
     /// MEDIA-AVF: what answers `canPlayType` (the engine's AVFoundation check).
     pub fn set_media_can_play(&self, can_play: Option<MediaCanPlay>) {
         self.media.borrow_mut().can_play = can_play;
@@ -2664,6 +2694,16 @@ impl DomBindings {
         self.runtime
             .borrow_mut()
             .evaluate_host_turn(&format!("return __rk.mediaEvent({node}, __a[0] || null, __a[1] || null);"), &[event, state])?;
+        Ok(())
+    }
+
+    /// Build the controls of media element `node` (`<video controls>`, `<audio
+    /// controls>`): a closed user-agent shadow root (web_media_controls.js). Does nothing
+    /// when the element already has a shadow root.
+    pub fn build_media_controls(&self, node: usize) -> Result<(), BindingError> {
+        self.runtime
+            .borrow_mut()
+            .evaluate_host_turn(&format!("return __rk.mediaControls({node});"), &[])?;
         Ok(())
     }
 
@@ -2856,6 +2896,8 @@ impl DomBindings {
     /// [`Self::fire_mouse_event`] call it for the events that activate.
     pub fn notify_user_activation(&self) {
         self.edit.activate();
+        // Sticky: media may play with sound from now on (M1.4's autoplay policy).
+        self.media.borrow_mut().activated = true;
     }
 
     /// Whether the page has transient user activation.
