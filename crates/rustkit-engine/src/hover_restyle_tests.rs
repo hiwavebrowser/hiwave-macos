@@ -362,6 +362,39 @@ fn a_hover_rule_with_a_sibling_combinator_takes_the_short_path() {
     assert_eq!(painted(&engine, view), at_rest, "off the cards");
 }
 
+/// HOVER-FULL-REBUILD: a hover that changes `scrollbar-color` from one
+/// pair of colours to another is paint (the bar keeps its thickness); on
+/// the hand-test's ebay tab 20 such hovers took a full relayout each
+/// (290 ms on average).
+#[test]
+fn a_hover_that_recolours_a_scrollbar_takes_the_short_path() {
+    let (mut engine, view) = cards(
+        ".card{overflow-y:scroll;scrollbar-color:#888 #eee}\
+         .card:hover{scrollbar-color:#333 #ddd}",
+    );
+    let at_rest = painted(&engine, view);
+    hover(&mut engine, view, card(2));
+    assert_eq!(skipped(&engine, view), 1, "a scrollbar's colours are paint: {}", last_miss());
+    let hovered = painted(&engine, view);
+    assert_ne!(hovered.0, at_rest.0);
+    assert_same(&hovered, &painted_by_a_full_relayout(&mut engine, view), "the recoloured bar");
+    hover(&mut engine, view, NOWHERE);
+    assert_eq!(painted(&engine, view), at_rest, "off the cards");
+}
+
+/// From `auto` to a pair of colours under `scrollbar-width: auto` the bar
+/// changes thickness (the `::-webkit-scrollbar` look gives way to the
+/// classic one): a layout.
+#[test]
+fn a_hover_that_gives_a_scrollbar_colours_lays_out() {
+    let (mut engine, view) = cards(
+        ".card{overflow-y:scroll}.card::-webkit-scrollbar{width:4px}\
+         .card:hover{scrollbar-color:#333 #ddd}",
+    );
+    hover(&mut engine, view, card(2));
+    assert_eq!(skipped(&engine, view), 0, "the bar's thickness changed");
+}
+
 /// A field in a 40px row and, under it, a box whose hover rule changes
 /// paint only; `extra_css` adds each test's `:active` or `:focus` rules.
 fn field_page(extra_css: &str) -> (Engine, EngineViewId) {
