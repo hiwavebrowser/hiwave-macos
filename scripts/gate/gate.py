@@ -5,7 +5,8 @@
     gate.py preflight  <config> [--offline]      every input, the checkout, the PR heads, the dry-run merge,
                                                  a deps/*.o + stale incremental prune, the disk floor.
                                                  --offline skips the GitHub API checks (labels, reviews), not the
-                                                 heads: pull/N/head must still be the batch file's head
+                                                 heads: pull/N/head must still be the batch file's head (or, for
+                                                 a member with `gated_head = true`, a later head it leads to)
     gate.py run        <config> [--offline] [--from STAGE] [--dry] [--lanes]
                                                  preflight, then the stages in order; stops on the first red.
                                                  Rerunning resumes after the last green stage of this run dir.

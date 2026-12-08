@@ -453,6 +453,46 @@ class OfflinePullHeads(unittest.TestCase):
         self.assertEqual(stages.pull_head_problems(members, {1: SHA_A, 2: SHA_B}.get), [])
         self.assertEqual(stages.pull_head_problems(members, lambda pr: ""), [])
 
+    def test_gated_head_accepts_a_later_head_its_file_head_leads_to(self):
+        # #1773 (batch 196) and #1754 (batch 197): a seat pushed R1 nits after the cut. With `gated_head = true` the
+        # file's head is gated when the live pull head is a descendant of it; a head that does not lead from it, or
+        # a member without the option, still stops.
+        a, b, c = SHA_A, SHA_B, "c" * 40
+        later = {(a, b)}   # a is an ancestor of b; c is unrelated
+        ancestor = lambda x, y: x == y or (x, y) in later
+        m = config.Member(1, a)
+        m.gated_head = True
+        self.assertEqual(stages.pull_head_problems([m], {1: b}.get, ancestor), [])
+        self.assertEqual(len(stages.pull_head_problems([m], {1: c}.get, ancestor)), 1)
+        plain = config.Member(1, a)
+        self.assertEqual(len(stages.pull_head_problems([plain], {1: b}.get, ancestor)), 1)
+        self.assertTrue(stages.head_accepted(m, a, ancestor))
+        self.assertFalse(stages.head_accepted(m, "", ancestor))
+
+    def test_gated_head_is_read_from_the_config_and_is_off_by_default(self):
+        text = ('number = 9\nbase = "%s"\nbase_tree = "%s"\nworktree = "/nonexistent/wt"\n'
+                '[[member]]\npr = 1\nhead = "%s"\ngated_head = true\n'
+                '[[member]]\npr = 2\nhead = "%s"\n') % (SHA_A, SHA_B, SHA_A, SHA_B)
+        ms = config.parse(text).members
+        self.assertIs(ms[0].gated_head, True)
+        self.assertIs(ms[1].gated_head, False)
+
+    def test_is_ancestor_reads_the_checkout(self):
+        with tempfile.TemporaryDirectory() as d:
+            wt = Path(d)
+            git(wt, "init", "-q", "-b", "main")
+            git(wt, "config", "user.email", "t@example.invalid")
+            git(wt, "config", "user.name", "t")
+            (wt / "f.txt").write_text("1\n")
+            git(wt, "add", "f.txt")
+            git(wt, "commit", "-q", "-m", "one")
+            one = git(wt, "rev-parse", "HEAD")
+            (wt / "f.txt").write_text("2\n")
+            git(wt, "commit", "-q", "-am", "two")
+            two = git(wt, "rev-parse", "HEAD")
+            self.assertTrue(stages.is_ancestor(wt, one, two))
+            self.assertFalse(stages.is_ancestor(wt, two, one))
+
     def test_the_pull_head_is_read_from_origin_with_ls_remote(self):
         with tempfile.TemporaryDirectory() as d:
             origin, wt = Path(d) / "origin", Path(d) / "wt"
