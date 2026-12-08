@@ -3481,7 +3481,14 @@ pub(crate) fn install(
             let host = h.borrow();
             let records = mutate_records(&host, args);
             let (reach, cause) = mutate_reach(&host, args, &d);
+            // DOM §4.2.3 insert: a fragment with no children inserts nothing. It is still checked
+            // (a fragment into a text node throws), but it is no write: no mark, no record.
+            let empty_fragment = string_arg(args, 1) == Some("insert")
+                && host
+                    .node_at(args, 3)
+                    .is_some_and(|node| matches!(node.node_type, NodeType::DocumentFragment) && node.first_child().is_none());
             match mutate(&host, args) {
+                Ok(()) if empty_fragment => JsValue::Null,
                 Ok(()) => {
                     let logged = if records.is_empty() { crate::Logged::No } else { crate::Logged::Yes };
                     let mut log = l.borrow_mut();
