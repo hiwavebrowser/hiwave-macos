@@ -1,0 +1,270 @@
+//! MSE element attach (MEDIA-AVF M2): a MediaSource reaches a `<video>` through an object
+//! URL, opens, and the element's state follows its SourceBuffers: `loadstart`, then
+//! `sourceopen`; the init segment brings the metadata (`durationchange`, `resize`,
+//! `loadedmetadata`); buffered data the readyState; a new load detaches it
+//! (`removesourcebuffer`, `sourceclose`). `srcObject` takes no MediaSource; a revoked URL,
+//! or the URL of a MediaSource already attached, fails the load.
+//!
+//! Oracle: Chrome for Testing 148.0.7778.216 through
+//! `tools/parity_oracle/media_mse_log.mjs`, receipt
+//! `docs/diagnostics/2026-12-07/media_mse_cft148.json`. The page runs the oracle's own
+//! recorder (`tools/parity_oracle/media_mse_rig.js`) on the same fixtures
+//! (`fixtures/media/mse/av`), and the case scripts below are the oracle's. `v:progress`
+//! lines are left out of both logs: Chrome fires `progress` on a ~350 ms timer, so whether
+//! one lands between two appends is timing (a rerun of `append` gained one).
+//!
+//! Run by the headless engine suite (`cargo test -p rustkit-engine --lib --features
+//! headless media_mse_attach_tests`).
+
+use super::*;
+use crate::media_fetch_tests::serve_media;
+
+const RECEIPT: &str = include_str!("../../../docs/diagnostics/2026-12-07/media_mse_cft148.json");
+const RIG: &str = include_str!("../../../tools/parity_oracle/media_mse_rig.js");
+const AV: &str = "video/mp4; codecs=\"avc1.42E01E, mp4a.40.2\"";
+
+fn fixture(name: &str) -> Vec<u8> {
+    std::fs::read(format!(
+        "{}/../../fixtures/media/mse/av/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .expect("fixture")
+}
+
+struct Page {
+    engine: Engine,
+    view: EngineViewId,
+    rt: tokio::runtime::Runtime,
+    _server: crate::media_fetch_tests::MediaServer,
+}
+
+impl Page {
+    fn open() -> Page {
+        let mut routes: Vec<(&'static str, &'static str, Vec<u8>)> =
+            vec![("/", "text/html", b"<!doctype html><body></body>".to_vec())];
+        for name in [
+            "init.mp4", "seg1.m4s", "seg2.m4s", "seg3.m4s", "seg4.m4s", "seg5.m4s",
+        ] {
+            let path: &'static str = Box::leak(format!("/av/{name}").into_boxed_str());
+            routes.push((path, "application/octet-stream", fixture(name)));
+        }
+        let server = serve_media(routes);
+        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        let view = engine
+            .create_headless_view(Bounds {
+                x: 0,
+                y: 0,
+                width: 200,
+                height: 200,
+            })
+            .expect("view");
+        let url = url::Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(engine.load_url(view, url)).expect("load_url");
+        engine.execute_script(view, RIG).expect("rig");
+        Page {
+            engine,
+            view,
+            rt,
+            _server: server,
+        }
+    }
+
+    fn read(&mut self, expr: &str) -> String {
+        let value = self
+            .engine
+            .execute_script(self.view, &format!("String({expr})"))
+            .unwrap();
+        value
+            .strip_prefix("String(\"")
+            .and_then(|v| v.strip_suffix("\")"))
+            .unwrap_or(&value)
+            .replace("\\\"", "\"")
+            .replace("\\\\", "\\")
+    }
+
+    /// Run an oracle case (an async function body taking `AV`) to its result, pumping the
+    /// live loop for up to 10 s.
+    fn case(&mut self, body: &str) -> serde_json::Value {
+        let script = format!(
+            "window.__out = undefined; (async (AV) => {{ {body} }})({AV:?}).then(\
+             (r) => {{ window.__out = JSON.stringify(r); }}, \
+             (e) => {{ window.__out = JSON.stringify({{ failed: String(e) }}); }}); 0"
+        );
+        self.engine
+            .execute_script(self.view, &script)
+            .expect("case");
+        let started = std::time::Instant::now();
+        while started.elapsed() < std::time::Duration::from_secs(10) {
+            self.rt.block_on(self.engine.pump_live(self.view, 16));
+            if self.read("window.__out !== undefined") == "true" {
+                let out = self.read("window.__out");
+                return serde_json::from_str(&out).expect("case result");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!(
+            "the case never finished; log so far: {}",
+            self.read("JSON.stringify(window.__rig ? __rig.log : null)")
+        );
+    }
+}
+
+fn chrome(case: &str) -> serde_json::Value {
+    let receipt: serde_json::Value = serde_json::from_str(RECEIPT).unwrap();
+    assert_eq!(receipt["chrome"], "148.0.7778.216");
+    receipt["cases"][case].clone()
+}
+
+/// A log without its `v:progress` lines (timing; see the module doc).
+fn log(value: &serde_json::Value) -> Vec<String> {
+    serde_json::from_value::<Vec<String>>(value.clone())
+        .expect("log")
+        .into_iter()
+        .filter(|l| !l.starts_with("v:progress"))
+        .collect()
+}
+
+/// M-open: `loadstart`, then `sourceopen`; src and currentSrc are the object URL.
+#[test]
+fn attaching_opens_the_media_source() {
+    let mut page = Page::open();
+    let ours = page.case(
+        "const r = new Rig(); window.__rig = r;
+         const before = { readyState: r.ms.readyState, duration: dur(r.ms.duration), sourceBuffers: r.ms.sourceBuffers.length };
+         let closedAdd = null;
+         try { r.ms.addSourceBuffer('video/mp4; codecs=\"avc1.42E01E\"'); } catch (e) { closedAdd = e.name; }
+         await r.open();
+         await sleep(100);
+         return { before, closedAdd, log: r.log, url_prefix: r.url.slice(0, 5),
+           src_is_url: r.v.src === r.url, after: r.state(), activeSourceBuffers: r.ms.activeSourceBuffers.length,
+           currentSrc_is_url: r.v.currentSrc === r.url };",
+    );
+    let want = chrome("open");
+    assert_eq!(log(&ours["log"]), log(&want["log"]));
+    for key in [
+        "before",
+        "closedAdd",
+        "url_prefix",
+        "src_is_url",
+        "after",
+        "activeSourceBuffers",
+        "currentSrc_is_url",
+    ] {
+        assert_eq!(ours[key], want[key], "{key}");
+    }
+}
+
+/// M-append: the init segment brings the metadata (rs 1, the 64x48 size, an Infinity
+/// duration), buffered data HAVE_ENOUGH_DATA with `loadeddata`, `canplay`,
+/// `canplaythrough`; the element's buffered is the SourceBuffer's.
+#[test]
+fn appends_bring_the_metadata_then_the_data() {
+    let mut page = Page::open();
+    let ours = page.case(
+        "const r = new Rig(); window.__rig = r;
+         await r.open();
+         r.add(AV);
+         const steps = {};
+         steps.init = await r.append(0, '/av/init.mp4');
+         steps.seg1 = await r.append(0, '/av/seg1.m4s');
+         steps.seg2 = await r.append(0, '/av/seg2.m4s');
+         steps.seg3 = await r.append(0, '/av/seg3.m4s');
+         await sleep(100);
+         return { log: r.log, steps };",
+    );
+    let want = chrome("append");
+    assert_eq!(log(&ours["log"]), log(&want["log"]));
+    for step in ["init", "seg1", "seg2", "seg3"] {
+        assert_eq!(ours["steps"][step], want["steps"][step], "{step}");
+    }
+}
+
+/// M-close: `load()` with no source detaches it: `abort`, `removesourcebuffer`,
+/// `sourceclose`, `emptied`, `timeupdate`.
+#[test]
+fn a_new_load_detaches_and_closes_it() {
+    let mut page = Page::open();
+    let ours = page.case(
+        "const r = new Rig(); window.__rig = r;
+         await r.open();
+         r.add(AV);
+         await r.append(0, '/av/init.mp4');
+         r.mark('removeAttribute(src); load()');
+         r.v.removeAttribute('src');
+         r.v.load();
+         await sleep(200);
+         return { log: r.log, ms_state: r.ms.readyState, sourceBuffers: r.ms.sourceBuffers.length };",
+    );
+    let want = chrome("close");
+    assert_eq!(log(&ours["log"]), log(&want["log"]));
+    assert_eq!(ours["ms_state"], want["ms_state"]);
+    assert_eq!(ours["sourceBuffers"], want["sourceBuffers"]);
+}
+
+/// M-attach: `srcObject = mediaSource` throws Chrome's TypeError and attaches nothing.
+#[test]
+fn src_object_takes_no_media_source() {
+    let mut page = Page::open();
+    let ours = page.case(
+        "const wait = (t, type, ms) => new Promise((r) => { t.addEventListener(type, () => r(true), { once: true }); setTimeout(() => r(false), ms); });
+         const v = document.createElement('video'); v.muted = true; document.body.appendChild(v);
+         const ms = new MediaSource();
+         let out;
+         try { v.srcObject = ms; out = { thrown: null }; } catch (e) { out = { thrown: e.name, message: e.message }; }
+         const opened = await wait(ms, 'sourceopen', 500);
+         Object.assign(out, { opened, same: v.srcObject === ms, srcObject_null: v.srcObject === null, ns: v.networkState,
+           err: v.error ? v.error.code : null, ms_state: ms.readyState });
+         return out;",
+    );
+    assert_eq!(ours, chrome("src_object")["src_object"]);
+}
+
+/// M-attach: a URL revoked before the load is no MediaSource's: `loadstart`, `error` 4.
+#[test]
+fn a_revoked_url_fails_the_load() {
+    let mut page = Page::open();
+    let ours = page.case(
+        "const wait = (t, type, ms) => new Promise((r) => { t.addEventListener(type, () => r(true), { once: true }); setTimeout(() => r(false), ms); });
+         const v = document.createElement('video'); v.muted = true; document.body.appendChild(v);
+         const ms = new MediaSource();
+         const url = URL.createObjectURL(ms);
+         URL.revokeObjectURL(url);
+         const log = [];
+         for (const e of ['loadstart', 'error', 'emptied', 'abort']) v.addEventListener(e, () => log.push(e));
+         v.src = url;
+         const opened = await wait(ms, 'sourceopen', 500);
+         return { opened, log, err: v.error ? v.error.code : null, ns: v.networkState, ms_state: ms.readyState };",
+    );
+    assert_eq!(ours, chrome("src_object")["revoked_before"]);
+}
+
+/// M-attach: a second element given an attached MediaSource's URL fails (`error` 4); the
+/// first keeps it, and revoking the URL afterwards changes nothing.
+#[test]
+fn an_attached_media_source_refuses_a_second_element() {
+    let mut page = Page::open();
+    let ours = page.case(
+        "const wait = (t, type, ms) => new Promise((r) => { t.addEventListener(type, () => r(true), { once: true }); setTimeout(() => r(false), ms); });
+         const a = document.createElement('video'); a.muted = true; document.body.appendChild(a);
+         const b = document.createElement('video'); b.muted = true; document.body.appendChild(b);
+         const ms = new MediaSource();
+         const url = URL.createObjectURL(ms);
+         a.src = url;
+         await wait(ms, 'sourceopen', 1000);
+         const log = [];
+         for (const e of ['loadstart', 'error', 'emptied', 'abort']) b.addEventListener(e, () => log.push(e));
+         b.src = url;
+         await sleep(500);
+         const second = { log, err: b.error ? b.error.code : null, ns: b.networkState, a_err: a.error ? a.error.code : null, ms_state: ms.readyState };
+         URL.revokeObjectURL(url);
+         await sleep(100);
+         return { second, after: { ms_state: ms.readyState, a_src_is_url: a.src === url, a_err: a.error ? a.error.code : null } };",
+    );
+    let want = chrome("src_object");
+    assert_eq!(ours["second"], want["second_element"]);
+    assert_eq!(ours["after"], want["revoked_after"]);
+}
