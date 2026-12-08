@@ -944,6 +944,16 @@ mod media_fetch_tests;
 #[cfg(all(test, feature = "headless"))]
 mod media_host_tests;
 #[cfg(all(test, feature = "headless"))]
+mod media_mse_attach_tests;
+#[cfg(all(test, feature = "headless"))]
+mod media_mse_audio_tests;
+#[cfg(all(test, feature = "headless"))]
+mod media_mse_decode_error_tests;
+#[cfg(all(test, feature = "headless"))]
+mod media_mse_frame_tests;
+#[cfg(all(test, feature = "headless"))]
+mod media_mse_play_tests;
+#[cfg(all(test, feature = "headless"))]
 mod media_play_tests;
 #[cfg(all(test, feature = "headless"))]
 mod replaced_float_avoid_tests;
@@ -8441,6 +8451,19 @@ impl Engine {
         // Whose script spent the budget: a timer's, or a response handler's
         // below.
         let spent_by_timers = timer_stopped;
+        // MSE-M2: what the timers' appends did to an attached MediaSource reaches its
+        // element now, before this turn's network answers run more script (Chrome 148
+        // fires the metadata events right after the init segment's `updateend`, before
+        // the next append: media_mse_cft148 append).
+        if Self::poll_mse(&mut view.doc.media, bindings) {
+            *view.doc.lay.media_sizes.borrow_mut() = view.doc.media.video_sizes();
+        }
+        // The frame the new data shows decodes before its readiness events fire: one
+        // that does not decode takes them back (Chrome 148 decode_error).
+        Self::show_mse(&mut view.doc.media, bindings);
+        if Self::fire_media_events(&mut view.doc.media, bindings, id) > 0 {
+            inspector_glue::drain_errors(bindings, &view.inspector, "media");
+        }
         if let Some(policy) = policy {
             // Start what the page has asked for since the last turn. No turn
             // waits for an answer: this thread is the window's.
@@ -24463,6 +24486,59 @@ impl Engine {
     /// the players' snapshots and pull the videos' frames (`MediaElements::tick_host`).
     /// Returns whether a video's size came in (its box is laid out again) and whether a
     /// video has a new frame (presented with no build).
+    /// MSE-M2: each element attached to a MediaSource takes its state (web_mse.js
+    /// `__rk.mseStatus`). Returns whether a video's size came.
+    fn poll_mse(media: &mut media::MediaElements, bindings: &DomBindings) -> bool {
+        let mut resized = false;
+        for (node, source, now) in media.mse_attached() {
+            // A `load()` script called is ahead of what the MediaSource has still to tell
+            // the element (Chrome 148, media_mse_cft148 close: no metadata before `abort`).
+            if bindings.media_load_pending(node) {
+                continue;
+            }
+            let status = bindings.mse_status(source, now).ok().flatten();
+            resized |= media.mse_status(node, status.as_deref());
+        }
+        resized
+    }
+
+    /// MSE-M2: each attached video shows the frame at its position (decoded, posted for
+    /// the next present: [`media::MediaElements::take_mse_posted`]); a MediaSource whose
+    /// video failed to decode is told, so it takes no more appends.
+    fn show_mse(media: &mut media::MediaElements, bindings: &DomBindings) {
+        media.show_mse_frames(|source, t, f| {
+            bindings.with_mse_video(source, t, |codec, run, pts| f(codec, run, pts));
+        });
+        for source in media.take_mse_decode_errors() {
+            if let Err(e) = bindings.mse_decode_error(source) {
+                debug!(source, error = %e, "MSE decode error not told");
+            }
+        }
+    }
+
+    /// Fire the media events that queued, each with its element's state as of it; a
+    /// [`media::MSE_DETACH`] runs its MediaSource's detach in that place instead.
+    fn fire_media_events(media: &mut media::MediaElements, bindings: &DomBindings, id: EngineViewId) -> usize {
+        let events = media.take_events();
+        let mut detaches = media.take_detaches();
+        for event in &events {
+            if event.kind == media::MSE_DETACH {
+                if let Some(source) = detaches.pop_front() {
+                    if let Err(e) = bindings.mse_detach(source) {
+                        debug!(?id, error = %e, "MediaSource detach failed");
+                    }
+                }
+                continue;
+            }
+            // MEDIA trace (RUST_LOG=media_trace=debug): every element event with its state.
+            debug!(target: "media_trace", node = event.node, kind = event.kind, state = %event.state, "media event");
+            if let Err(e) = bindings.fire_media_event(event.node, Some(event.kind), Some(&event.state)) {
+                debug!(?id, error = %e, kind = event.kind, "media event failed");
+            }
+        }
+        events.len()
+    }
+
     async fn settle_media(&mut self, id: EngineViewId) -> media::HostTick {
         let none = media::HostTick::default();
         let Some(view) = self.views.get(&id) else { return none };
@@ -24485,7 +24561,22 @@ impl Engine {
         if !reload.is_empty() || view.media.synced_for != Some(generation) {
             // `sync` resolves URLs through the engine: the elements are taken out and put back.
             let mut media = std::mem::take(&mut self.views.get_mut(&id).expect("checked").media);
-            media.sync(&document, &reload, &|raw| self.resolve_resource_url_in(id, raw), &media::can_play_type);
+            // MSE-M2: a blob: URL may name a MediaSource (the bindings keep them).
+            let attach = |url: &str| {
+                let bindings = self.views.get(&id).and_then(|v| v.bindings.as_ref());
+                match bindings.map(|b| b.mse_attach(url)) {
+                    Some(Ok(Some(Some(source)))) => media::MseAttach::Attached(source),
+                    Some(Ok(Some(None))) => media::MseAttach::Refused,
+                    _ => media::MseAttach::NotMse,
+                }
+            };
+            media.sync(
+                &document,
+                &reload,
+                &|raw| self.resolve_resource_url_in(id, raw),
+                &media::can_play_type,
+                &attach,
+            );
             media.synced_for = Some(generation);
             let view = self.views.get_mut(&id).expect("checked");
             view.media = media;
@@ -24554,25 +24645,30 @@ impl Engine {
         }
         let mut tick = view.media.tick_host();
         tick.resized |= view.media.poll(backend.as_ref());
+        if let Some(bindings) = view.doc.bindings.as_ref() {
+            tick.resized |= Self::poll_mse(&mut view.doc.media, bindings);
+            view.doc.media.play_mse(|| bindings.clock_now_ms() / 1000.0);
+            view.doc.media.feed_mse_audio(|id, from, to, f| {
+                bindings.with_mse_audio(id, from, to, |codec, frames| f(codec, frames));
+            });
+            Self::show_mse(&mut view.doc.media, bindings);
+        }
+        tick.resized |= view.media.take_mse_resized();
+        tick.new_frames |= view.media.take_mse_posted();
         if tick.resized {
             *view.lay.media_sizes.borrow_mut() = view.media.video_sizes();
         }
         // A playing element's position moved with no event: pushed so its getters read
         // it (taken before the events, which carry their own state).
         let quiet = view.media.take_quiet_states();
-        let events = view.media.take_events();
-        if let Some(bindings) = view.bindings.as_ref() {
-            for event in &events {
-                if let Err(e) = bindings.fire_media_event(event.node, Some(event.kind), Some(&event.state)) {
-                    debug!(?id, error = %e, kind = event.kind, "media event failed");
-                }
-            }
+        if let Some(bindings) = view.doc.bindings.as_ref() {
+            let fired = Self::fire_media_events(&mut view.doc.media, bindings, id);
             for (node, state) in quiet {
                 if let Err(e) = bindings.fire_media_event(node, None, Some(&state)) {
                     debug!(?id, error = %e, "media state failed");
                 }
             }
-            if !events.is_empty() {
+            if fired > 0 {
                 inspector_glue::drain_errors(bindings, &view.inspector, "media");
             }
         }
