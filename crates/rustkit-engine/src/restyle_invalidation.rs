@@ -115,6 +115,9 @@ pub(crate) struct InvalidationIndex {
     /// under it, restyles the earlier siblings of it and of its ancestors
     /// that one can match.
     pub(crate) has_sibling_subjects: Vec<(String, u8)>,
+    /// F4: some such argument starts with `~`, so a subject can be any
+    /// earlier sibling; with `+` only, it is the element sibling just before.
+    pub(crate) has_later_sibling: bool,
     /// The compounds that carry `:empty` (tag, classes, id and attributes only), parsed once: a child-list change
     /// restyles the parent for the `:empty` rules only if the parent matches one (EMPTY-MATCH).
     pub(crate) empty_targets: Vec<Carrier>,
@@ -273,7 +276,17 @@ impl InvalidationIndex {
             });
             if compound.to_ascii_lowercase().contains(":has(") {
                 match forced.is_none() && at != ANYWHERE {
-                    true => self.has_subjects.push((plain_compound(compound), at)),
+                    true => {
+                        // F4: by its arguments, the subject reads what is under it, what comes after it,
+                        // or both.
+                        let (below, after) = has_argument_kinds(compound);
+                        if below {
+                            self.has_subjects.push((plain_compound(compound), at));
+                        }
+                        if after {
+                            self.has_sibling_subjects.push((plain_compound(compound), at));
+                        }
+                    }
                     false => self.has_anywhere = true,
                 }
             }
@@ -355,14 +368,13 @@ impl InvalidationIndex {
                             for member in SelectorMatcher::split_top_level_commas(&argument.unwrap_or_default()) {
                                 let member = member.trim();
                                 // `:has(+ .x)` / `:has(~ .x)`: the subject is an
-                                // earlier sibling, not an ancestor.
+                                // earlier sibling of the element, or of one of its
+                                // ancestors (`:has(+ .a .x)`), not an ancestor (F4).
                                 let place = match member.starts_with(['+', '~']) {
-                                    true => {
-                                        self.has_anywhere = true;
-                                        ANYWHERE
-                                    }
+                                    true => IN_SIBLING_HAS,
                                     false => IN_HAS,
                                 };
+                                self.has_later_sibling |= member.starts_with('~');
                                 let member = member.trim_start_matches(['>', '+', '~']).trim();
                                 self.note_complex(member, Some(place), false);
                             }
@@ -407,6 +419,41 @@ impl InvalidationIndex {
 /// `compound` with every pseudo-class and pseudo-element (and its
 /// argument) dropped: the tag, classes, id and attribute selectors, which
 /// an element must carry for the compound to match it.
+/// F4: whether the `:has()` arguments of `compound` read what is under the
+/// subject (a member with no leading combinator, or `>`) and what comes after
+/// it (a member that starts with `+` or `~`).
+fn has_argument_kinds(compound: &str) -> (bool, bool) {
+    let lower = compound.to_ascii_lowercase();
+    let (mut below, mut after) = (false, false);
+    let mut rest = lower.as_str();
+    while let Some(at) = rest.find(":has(") {
+        let open = at + ":has(".len();
+        let mut depth = 1;
+        let mut end = rest.len();
+        for (i, c) in rest[open..].char_indices() {
+            match c {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = open + i;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        for member in SelectorMatcher::split_top_level_commas(&rest[open..end]) {
+            match member.trim().starts_with(['+', '~']) {
+                true => after = true,
+                false => below = true,
+            }
+        }
+        rest = &rest[(end + 1).min(rest.len())..];
+    }
+    (below, after)
+}
+
 fn plain_compound(compound: &str) -> String {
     let chars: Vec<char> = compound.chars().collect();
     let mut out = String::new();
@@ -588,6 +635,9 @@ impl DirtySet {
         }
         if flags & IN_HAS != 0 {
             self.has_subjects_from(index, node.parent());
+        }
+        if flags & IN_SIBLING_HAS != 0 {
+            self.has_sibling_subjects_from(index, Some(node.clone()), false);
         }
         if flags & SUBJECT != 0 {
             self.mark(node, STYLE);
@@ -773,6 +823,56 @@ impl DirtySet {
         }
     }
 
+    /// F4: the `:has(+ ...)`/`:has(~ ...)` subjects before `from` (and `from`
+    /// itself when `inclusive`) and before each of its ancestors, restyled as
+    /// their places say: a change at `from` or under it can change whether the
+    /// argument matches after them. Root and body are the full path (`mark`).
+    fn has_sibling_subjects_from(&mut self, index: &InvalidationIndex, from: Option<Rc<Node>>, inclusive: bool) {
+        if index.has_sibling_subjects.is_empty() {
+            return;
+        }
+        if index.has_anywhere {
+            self.set_full("has");
+            return;
+        }
+        let subjects: Vec<(super::AncestorCompound, u8)> = index
+            .has_sibling_subjects
+            .iter()
+            .map(|(compound, at)| (super::AncestorCompound::parse(compound), *at))
+            .collect();
+        let mut at = from;
+        let mut first = inclusive;
+        while let Some(node) = at {
+            let mut before = match std::mem::take(&mut first) {
+                true => Some(node.clone()),
+                false => node.previous_sibling(),
+            };
+            let mut elements = 0;
+            while let Some(sibling) = before {
+                if self.full.is_some() {
+                    return;
+                }
+                // `+` only: the element sibling just before (or `from` itself) is the one subject.
+                if sibling.is_element() {
+                    if elements == 1 && !index.has_later_sibling {
+                        break;
+                    }
+                    elements += 1;
+                }
+                if let rustkit_dom::NodeType::Element { tag_name, attributes, .. } = &sibling.node_type {
+                    let classes = super::element_classes(attributes);
+                    for (compound, place) in &subjects {
+                        if compound.matches_carried(tag_name, &classes, attributes.get("id"), Some(attributes)) {
+                            self.apply(index, &sibling, *place);
+                        }
+                    }
+                }
+                before = sibling.previous_sibling();
+            }
+            at = node.parent();
+        }
+    }
+
     fn child_list(
         &mut self,
         index: &InvalidationIndex,
@@ -787,6 +887,23 @@ impl DirtySet {
             self.has_subjects_from(index, Some(parent.clone()));
         }
         let child = child.and_then(|c| document.get_node(NodeId::new(c)));
+        // F4: the `:has(+ ...)`/`:has(~ ...)` subjects before the change. An inserted child is in
+        // place: the siblings before it, and before the parent and its ancestors (an argument that
+        // goes down from a sibling). A removed one left a gap after an element (or at the start):
+        // that element and those before it.
+        if index.has && !index.has_sibling_subjects.is_empty() {
+            match (&child, gap) {
+                (Some(c), _) if c.parent().is_some_and(|p| Rc::ptr_eq(&p, parent)) => {
+                    self.has_sibling_subjects_from(index, Some(c.clone()), false);
+                }
+                (_, Some(Gap { after: Some(after) })) => {
+                    let after = document.get_node(NodeId::new(after));
+                    self.has_sibling_subjects_from(index, after, true);
+                }
+                _ => {}
+            }
+            self.has_sibling_subjects_from(index, Some(parent.clone()), false);
+        }
         let replaced = child.is_none();
         let subtree = match &child {
             Some(c) => vec![c.clone()],

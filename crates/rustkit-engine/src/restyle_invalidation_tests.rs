@@ -74,16 +74,18 @@ fn index_reads_into_functional_pseudo_classes() {
     assert!(ix.has);
     assert_eq!(ix.has_subjects, vec![(".i".to_string(), SUBJECT)]);
     assert!(!ix.has_anywhere);
-    let ix = index(&[".a:has(+ .b)", ".c:has(~ .d .e)"]);
-    assert_eq!(flags(&ix.classes, "b"), IN_SIBLING_HAS, "F4: a sibling-relative argument reaches earlier siblings");
-    assert_eq!(flags(&ix.classes, "e"), IN_SIBLING_HAS);
-    assert!(!ix.has_anywhere);
-    assert_eq!(ix.has_sibling_subjects, vec![(".a".to_string(), SUBJECT), (".c".to_string(), SUBJECT)]);
     assert_eq!(flags(&ix.classes, "k") & ANYWHERE, ANYWHERE);
     assert_eq!(flags(&ix.classes, "l") & ANYWHERE, ANYWHERE);
     assert_eq!(flags(&ix.classes, "n") & ANYWHERE, ANYWHERE);
     assert_eq!(flags(&ix.classes, "m"), SUBJECT);
     assert_eq!(flags(&ix.pseudos, "checked"), SIBLING | POSITIONAL);
+    let ix = index(&[".a:has(+ .b)", ".c:has(~ .d .e)"]);
+    assert_eq!(flags(&ix.classes, "b"), IN_SIBLING_HAS, "F4: a sibling-relative argument reaches earlier siblings");
+    assert_eq!(flags(&ix.classes, "e"), IN_SIBLING_HAS);
+    assert!(!ix.has_anywhere);
+    assert_eq!(ix.has_sibling_subjects, vec![(".a".to_string(), SUBJECT), (".c".to_string(), SUBJECT)]);
+    assert!(ix.has_later_sibling, "`~` reads every later sibling");
+    assert!(!index(&[".a:has(+ .b)"]).has_later_sibling, "`+` reads the next one only");
 }
 
 #[test]
