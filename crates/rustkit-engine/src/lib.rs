@@ -14805,7 +14805,16 @@ impl layout_ctx::LayoutCtx {
         if self.image_generation() != lay.script_unlaid_images.get() {
             return miss("an image arrived since the kept tree was built");
         }
-        let plan = match restyle_plan(document, written) {
+        // RETAINED-STYLES-SPLICE cluster A: a written element an ancestor's one box draws is built
+        // as that ancestor.
+        let mut drawn_by: Vec<usize> = Vec::with_capacity(written.len());
+        for raw in written {
+            let raw = drawing_ancestor(document, *raw).unwrap_or(*raw);
+            if !drawn_by.contains(&raw) {
+                drawn_by.push(raw);
+            }
+        }
+        let plan = match restyle_plan(document, &drawn_by) {
             Ok(plan) => plan,
             Err(why) => return miss(why),
         };
@@ -52728,6 +52737,26 @@ struct RestylePlan {
     roots: Vec<usize>,
     path: std::collections::HashSet<usize>,
     pending: HashMap<usize, usize>,
+}
+
+/// RETAINED-STYLES-SPLICE cluster A: the ancestor whose one box draws the element `raw`, when one
+/// does: the outermost `<svg>` above it (an inline SVG is one image box, keyed by the markup of its
+/// whole subtree, `<foreignObject>` content included), else the `<select>` above an `<option>` or
+/// `<optgroup>` (the select draws their labels). `None`: the element's own box, if any, is it.
+fn drawing_ancestor(document: &Document, raw: usize) -> Option<usize> {
+    let node = document.get_node(rustkit_dom::NodeId::new(raw))?;
+    let mut svg = None;
+    let mut select = None;
+    let mut at = node.parent();
+    while let Some(p) = at {
+        match p.tag_name().map(|t| t.to_ascii_lowercase()).as_deref() {
+            Some("svg") => svg = Some(p.id.raw()),
+            Some("select") if select.is_none() => select = Some(p.id.raw()),
+            _ => {}
+        }
+        at = p.parent();
+    }
+    svg.or(select)
 }
 
 fn restyle_plan(document: &Document, written: &[usize]) -> Result<RestylePlan, &'static str> {
