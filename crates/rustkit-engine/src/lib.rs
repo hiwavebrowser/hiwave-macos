@@ -13795,8 +13795,8 @@ impl Engine {
             let (Some(was), Some(is)) = (was.get(root), is.get(root)) else {
                 return miss("a changed element was not reached");
             };
-            if let Some(why) = restyle_needs_layout(was, is) {
-                return miss(&why);
+            if pointer_restyle_needs_layout(was, is) {
+                return miss(&restyle_needs_layout(was, is).unwrap_or_else(|| "style".to_string()));
             }
         }
 
@@ -13823,6 +13823,7 @@ impl Engine {
         for root in &boxed {
             if let Some(laid) = box_of_node_mut(Rc::make_mut(&mut laid), *root) {
                 copy_changed_paint(laid, &was[root], &is[root]);
+                copy_transform_and_opacity(laid, &is[root]);
             }
         }
         let patched = started.elapsed();
@@ -53149,6 +53150,34 @@ fn script_paint_only(kept: &ComputedStyle, fresh: &ComputedStyle) -> bool {
     masked.transform_origin = kept.transform_origin.clone();
     masked.opacity = kept.opacity;
     kept.differs_only_in_paint(&masked)
+}
+
+/// HOVER-FULL-REBUILD: whether a pointer restyle changed more than paint, where a transform that
+/// stays a transform (LPF2) and any opacity are paint. Opacity is read by no layout step: the
+/// stacking context one below 1 makes is the painter's (`child_forms_stacking_context`, built
+/// again from the patched boxes after `forget_hit_overflow`), and it is no containing block.
+fn pointer_restyle_needs_layout(kept: &LayoutBox, fresh: &LayoutBox) -> bool {
+    if !built_alike(kept, fresh) || kept.children.len() != fresh.children.len() {
+        return true;
+    }
+    let (k, f) = (&kept.style, &fresh.style);
+    let paint = if k.transform == f.transform && k.transform_origin == f.transform_origin && k.opacity == f.opacity {
+        k.differs_only_in_paint(f)
+    } else {
+        let mut masked = f.clone();
+        masked.opacity = k.opacity;
+        if k.transform.ops.is_empty() == f.transform.ops.is_empty() {
+            masked.transform = k.transform.clone();
+            masked.transform_origin = k.transform_origin.clone();
+        }
+        k.differs_only_in_paint(&masked)
+    };
+    !paint
+        || kept
+            .children
+            .iter()
+            .zip(&fresh.children)
+            .any(|(kept, fresh)| pointer_restyle_needs_layout(kept, fresh))
 }
 
 /// Why a box's style needs layout, for the miss line: [`restyle_needs_layout`] on copies of the two
