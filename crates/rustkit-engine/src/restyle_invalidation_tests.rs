@@ -798,3 +798,151 @@ fn a_timer_toggling_one_node_under_a_has_rule_dirties_its_card() {
         assert!(colour(&mut engine).contains(want), "tick {tick}: {}", colour(&mut engine));
     }
 }
+
+// SHADOW-SCOPED-DIRTYSET (microsoft: 118 of 121 forced builds went full=shadow; 74% of written
+// and 97% of inserted elements are inside Lit shadow trees). A write inside a shadow tree is
+// placed by that tree's own rules, and the host side (`:host(...)`, `::slotted(...)`) is asked
+// for a write on a host or on an element slotted into one. Slot assignment and parts stay full.
+
+/// The tree's nodes, shadow trees included (a host's shadow tree after its children).
+fn shadow_including(node: &Rc<Node>, out: &mut Vec<Rc<Node>>) {
+    out.push(node.clone());
+    for child in node.children() {
+        shadow_including(&child, out);
+    }
+    if let Some(root) = node.shadow_root() {
+        shadow_including(&root, out);
+    }
+}
+
+/// The flat tree's parent: a slotted node's slot, a shadow tree's top node's host.
+fn flat_parent_of(node: &Rc<Node>) -> Option<Rc<Node>> {
+    let parent = node.parent()?;
+    if parent.shadow_root().is_some() {
+        return node.assigned_slot();
+    }
+    if parent.is_shadow_root() {
+        return parent.shadow_host();
+    }
+    Some(parent)
+}
+
+/// [`check`] for shadow trees: every element whose style changed, shadow trees included, is
+/// covered by the set (marked, under a marked SUBTREE_STYLE ancestor through hosts, or under a
+/// changed parent the set covers, in the flat tree).
+fn check_shadow(page: &str, script: &str) -> (DirtySet, ById) {
+    let (mut engine, view) = load(page);
+    let before = styles(&engine, view);
+    engine.execute_script(view, script).expect("script");
+    let set = engine.views[&view].last_dirty.clone().expect("the relayout logged a set");
+    let after = styles(&engine, view);
+    let document = engine.views[&view].document.clone().expect("document");
+    let mut all = Vec::new();
+    shadow_including(document.root(), &mut all);
+    let differs = |n: &Rc<Node>| {
+        let raw = n.id.raw();
+        match (before.get(&raw), after.get(&raw)) {
+            (Some(a), Some(b)) => !same_computed_style(a, b),
+            (None, None) => false,
+            _ => flat_parent_of(n).is_some_and(|p| before.contains_key(&p.id.raw()) && after.contains_key(&p.id.raw())),
+        }
+    };
+    let changed: Vec<Rc<Node>> = all.iter().filter(|n| n.is_element() && differs(n)).cloned().collect();
+    fn under(set: &DirtySet, node: &Rc<Node>) -> bool {
+        let mut at = node.parent().or_else(|| node.shadow_host());
+        while let Some(p) = at {
+            if set.bits(p.id.raw()) & SUBTREE_STYLE != 0 {
+                return true;
+            }
+            at = p.parent().or_else(|| p.shadow_host());
+        }
+        false
+    }
+    fn covered(set: &DirtySet, node: &Rc<Node>, changed: &[Rc<Node>]) -> bool {
+        set.full.is_some()
+            || set.bits(node.id.raw()) & STYLE != 0
+            || under(set, node)
+            || flat_parent_of(node).is_some_and(|p| changed.iter().any(|c| Rc::ptr_eq(c, &p)) && covered(set, &p, changed))
+    }
+    let missed: Vec<String> = changed
+        .iter()
+        .filter(|n| !covered(&set, n, &changed))
+        .map(|n| format!("{}#{}", n.tag_name().unwrap_or("?"), n.get_attribute("id").unwrap_or("")))
+        .collect();
+    assert!(missed.is_empty(), "`{script}` restyled {missed:?} outside {set:?}");
+    let mut ids = ById::new();
+    for n in &all {
+        if let Some(id) = n.get_attribute("id") {
+            ids.entry(id.to_string()).or_insert(n.id.raw());
+        }
+    }
+    (set, ids)
+}
+
+const SHADOW_PAGE: &str = "<!DOCTYPE html><html><head><style>body{margin:0} x-card{display:block}</style></head><body>\
+    <div id=wrap><x-card id=card class=plain><span id=sl slot=t>slotted</span><b id=lb>light</b></x-card><p id=after>after</p></div>\
+    <script>var root = document.getElementById('card').attachShadow({mode: 'open'}); root.innerHTML = '<style>\
+    :host{display:block} :host(.big) .t{font-size:30px} .t{color:blue} .t.on{color:red} .row + .row{margin-top:3px} \
+    ::slotted(.hot){color:green} .bx:empty{height:5px} .pad{padding:2px}</style>\
+    <div class=t id=t><slot name=t id=slot></slot></div><div class=row id=r1>1</div><div class=row id=r2>2</div>\
+    <div class=bx id=bx></div><p id=plain>p</p><slot id=rest></slot>';\
+    function $(id) { return document.getElementById('card').shadowRoot.getElementById(id); }</script></body></html>";
+
+fn not_full(set: &DirtySet, what: &str) {
+    assert!(set.full.is_none(), "{what}: {set:?}");
+}
+
+#[test]
+fn a_class_write_inside_a_shadow_tree_restyles_by_the_trees_rules() {
+    let (set, ids) = check_shadow(SHADOW_PAGE, "$('t').classList.add('on');");
+    not_full(&set, "a class the tree's sheet names");
+    assert_eq!(set.bits(ids["t"]) & STYLE, STYLE);
+    let (set, _) = check_shadow(SHADOW_PAGE, "$('plain').classList.add('unused');");
+    not_full(&set, "a class no rule names");
+    assert_eq!(style_bits(&set), 0, "{set:?}");
+    let (set, _) = check_shadow(SHADOW_PAGE, "$('plain').classList.add('pad');");
+    not_full(&set, "pad");
+}
+
+#[test]
+fn inserts_text_and_style_inside_a_shadow_tree_are_placed() {
+    let (set, _) = check_shadow(SHADOW_PAGE, "var d = document.createElement('div'); d.className = 'row'; $('r2').before(d);");
+    not_full(&set, "an insert between the rows");
+    let (set, _) = check_shadow(SHADOW_PAGE, "$('bx').textContent = 'x';");
+    not_full(&set, "text into an :empty box");
+    let (set, _) = check_shadow(SHADOW_PAGE, "$('plain').style.color = 'red';");
+    not_full(&set, "an inline style");
+    let (set, _) = check_shadow(SHADOW_PAGE, "$('r1').firstChild.data = 'one';");
+    not_full(&set, "a text write");
+}
+
+#[test]
+fn a_class_write_on_a_host_restyles_through_its_host_rules() {
+    let (set, ids) = check_shadow(SHADOW_PAGE, "document.getElementById('card').classList.add('big');");
+    not_full(&set, ":host(.big)");
+    assert_eq!(set.bits(ids["card"]) & SUBTREE_STYLE, SUBTREE_STYLE);
+    let (set, _) = check_shadow(SHADOW_PAGE, "document.getElementById('card').classList.add('unread');");
+    not_full(&set, "a class neither side reads");
+}
+
+#[test]
+fn a_class_write_on_a_slotted_element_restyles_through_slotted_rules() {
+    let (set, ids) = check_shadow(SHADOW_PAGE, "document.getElementById('sl').classList.add('hot');");
+    not_full(&set, "::slotted(.hot)");
+    assert_eq!(set.bits(ids["sl"]) & STYLE, STYLE);
+}
+
+/// Slot assignment, slots and parts stay on the full path.
+#[test]
+fn slot_assignment_and_parts_stay_full() {
+    for script in [
+        "document.getElementById('sl').setAttribute('slot', 'other');",
+        "document.getElementById('card').appendChild(document.createElement('i'));",
+        "$('slot').setAttribute('name', 'u');",
+        "$('t').appendChild(document.createElement('slot'));",
+        "$('plain').setAttribute('part', 'p');",
+    ] {
+        let (set, _) = check_shadow(SHADOW_PAGE, script);
+        assert_eq!(set.full, Some("shadow"), "{script}");
+    }
+}
