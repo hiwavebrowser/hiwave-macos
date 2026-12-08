@@ -12,3 +12,16 @@ getComputedStyle(div, '::before' / '::after').content after the rAF write:
   h  ::after  content:attr(data-label) " / alt", data-label="L"      "L / alt"
 
 Ink extents (x, monospace 16px): a 0-47, b 3-57, c 3-16, d 1-18, e 1-18, f 1-35, g 1-114, h 1-65.
+
+Design (fix commit):
+- Where it is replaced: in the pseudo cascade (pseudo_element_style), after
+  var() resolution, a `content` value's top-level attr() becomes a CSS string
+  (rustkit_css::content::substitute_attr), and content_string reads it as
+  before. The value is the attribute's, else the fallback after the comma,
+  else "". The name is looked up as written, then lowercased.
+- Script writes: the invalidation index notes every name a `content` attr()
+  reads as a SUBJECT attribute, so a data-* write to it restyles the element
+  on the incremental path. The full path already restyled it; the headless
+  test passes either way, and the index unit test pins the note.
+- Not done: attr() outside `content` (CSS Values 5 typed attr() in other
+  properties).

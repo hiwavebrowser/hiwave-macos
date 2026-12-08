@@ -40,6 +40,18 @@ fn index_places_tokens_by_combinator() {
     assert_eq!(flags(&ix.classes, "absent"), 0);
 }
 
+/// ATTR-CONTENT: an attribute a `content: attr()` reads is a subject
+/// attribute, so a `data-*` write to it restyles the element (such writes
+/// otherwise restyle only for a selector that names them).
+#[test]
+fn index_notes_the_attributes_content_attr_reads() {
+    let mut ix = index(&[".x::after"]);
+    ix.note_content_attrs(r#""(" attr(data-label) ")" attr( Title , "fb")"#);
+    assert_eq!(flags(&ix.attributes, "data-label"), SUBJECT);
+    assert_eq!(flags(&ix.attributes, "title"), SUBJECT);
+    assert_eq!(flags(&ix.attributes, "data-other"), 0);
+}
+
 #[test]
 fn index_marks_structural_rules_positional() {
     let ix = index(&["li.row:nth-child(odd)", ".p:empty", ".q"]);

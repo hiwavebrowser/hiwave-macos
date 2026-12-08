@@ -18431,6 +18431,19 @@ impl layout_ctx::LayoutCtx {
                     // element's does its parent's: `:before, :after
                     // { box-sizing: inherit }` is half of the common reset.
                     match self.resolve_css_variables_or_invalid(value_str, &*vars) {
+                        // ATTR-CONTENT: `attr()` reads the originating
+                        // element's attribute; HTML names are matched
+                        // without case, as Chrome does (`attr(DATA-X)`).
+                        Some(resolved) if declaration.property == "content" && resolved.contains("attr(") => {
+                            let attr = |name: &str| {
+                                attributes
+                                    .get(name)
+                                    .or_else(|| attributes.get(&name.to_ascii_lowercase()))
+                                    .map(|v| v.to_string())
+                            };
+                            let resolved = rustkit_css::content::substitute_attr(&resolved, &attr).unwrap_or(resolved);
+                            self.apply_cascaded(&mut pseudo_style, parent, &declaration.property, &resolved)
+                        }
                         Some(resolved) => self.apply_cascaded(
                             &mut pseudo_style,
                             parent,
@@ -25853,6 +25866,15 @@ impl layout_ctx::LayoutCtx {
                 ix.reads.focus_within.note(rule.selector.trim(), ":focus-within", FOCUS_WITHIN_MARK);
                 ix.reads.focus_visible.note(rule.selector.trim(), ":focus-visible", FOCUS_VISIBLE_MARK);
                 ix.reads.invalidation.note_selector(rule.selector.trim());
+                // ATTR-CONTENT: a write to an attribute a `content: attr()`
+                // reads restyles the element, as if a selector named it.
+                for declaration in &rule.declarations {
+                    if let (true, rustkit_css::PropertyValue::Specified(value)) =
+                        (declaration.property == "content", &declaration.value)
+                    {
+                        ix.reads.invalidation.note_content_attrs(value);
+                    }
+                }
                 let positional = ix.reads.note(&prepared);
                 ix.reads.positional.push(positional);
                 ix.prepared.push(prepared);

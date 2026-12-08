@@ -200,6 +200,25 @@ fn push_carrier(list: &mut Vec<Carrier>, compound: &str) {
 
 impl InvalidationIndex {
     /// Record one rule's selector (a list).
+    /// ATTR-CONTENT: the attributes a `content` value's `attr()`s read,
+    /// noted as subject attributes: writing one restyles the element whose
+    /// pseudo shows it. (`data-*` writes otherwise restyle only for a
+    /// selector that names them.)
+    pub(crate) fn note_content_attrs(&mut self, value: &str) {
+        let mut rest = value;
+        while let Some(at) = rest.find("attr(") {
+            rest = &rest[at + "attr(".len()..];
+            let name: String = rest
+                .trim_start()
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':'))
+                .collect();
+            if !name.is_empty() {
+                *self.attributes.entry(name.to_ascii_lowercase()).or_default() |= SUBJECT;
+            }
+        }
+    }
+
     pub(crate) fn note_selector(&mut self, selector: &str) {
         for member in SelectorMatcher::split_top_level_commas(selector) {
             self.note_complex(member.trim(), None, false);

@@ -9,8 +9,10 @@
 /// The string for a `content` value: its quoted strings, escapes resolved,
 /// joined in order. `None` when the value holds no string.
 ///
-/// Components that are not strings (`attr()`, `counter()`, `url()`,
-/// `open-quote`) generate nothing here; that is a limit, not the standard.
+/// Components that are not strings (`counter()`, `url()`, `open-quote`)
+/// generate nothing here; that is a limit, not the standard. `attr()` is
+/// replaced by a string before this (`substitute_attr`), where the element
+/// is known.
 /// Whatever follows a top-level `/` is alternative text for assistive
 /// technology and is not rendered.
 pub fn content_string(value: &str) -> Option<String> {
@@ -31,6 +33,117 @@ pub fn content_string(value: &str) -> Option<String> {
             _ => {}
         }
     }
+    out
+}
+
+/// ATTR-CONTENT: `value` with each top-level `attr()` replaced by a string
+/// holding the attribute `attr` gives for its name: the value, else the
+/// fallback after the comma, else the empty string (Chrome 148:
+/// `"(" attr(missing) ")"` is `"()"`). `None` when the value holds no
+/// `attr()`, so the common case allocates nothing. A type or unit after the
+/// name (`attr(data-n type(<length>))`) is read as the name alone: in
+/// `content` the result is text either way.
+pub fn substitute_attr(value: &str, attr: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    if !value.contains("attr(") {
+        return None;
+    }
+    let mut out = String::with_capacity(value.len());
+    let mut chars = value.char_indices().peekable();
+    let mut found = false;
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '"' | '\'' => {
+                // Copy a string through unchanged, escapes and all.
+                out.push(c);
+                while let Some((_, d)) = chars.next() {
+                    out.push(d);
+                    if d == '\\' {
+                        if let Some((_, e)) = chars.next() {
+                            out.push(e);
+                        }
+                    } else if d == c {
+                        break;
+                    }
+                }
+            }
+            'a' if value[i..].starts_with("attr(")
+                && !value[..i].ends_with(|p: char| p.is_ascii_alphanumeric() || p == '-' || p == '_') =>
+            {
+                let args_start = i + "attr(".len();
+                let Some(close) = closing_paren(&value[args_start..]) else {
+                    out.push_str(&value[i..]);
+                    break;
+                };
+                let args = &value[args_start..args_start + close];
+                let (name_part, fallback) = match args.split_once(',') {
+                    Some((name, fallback)) => (name, Some(fallback.trim())),
+                    None => (args, None),
+                };
+                let name = name_part.split_whitespace().next().unwrap_or("");
+                let text = match attr(name) {
+                    Some(v) => quoted(&v),
+                    None => match fallback {
+                        Some(f) if !f.is_empty() => f.to_string(),
+                        _ => "\"\"".to_string(),
+                    },
+                };
+                out.push_str(&text);
+                found = true;
+                // Skip past the closing parenthesis.
+                let end = args_start + close + 1;
+                while chars.peek().is_some_and(|(j, _)| *j < end) {
+                    chars.next();
+                }
+            }
+            _ => out.push(c),
+        }
+    }
+    found.then_some(out)
+}
+
+/// Where the `)` closing a function whose arguments start `args` sits,
+/// strings and nested parentheses skipped.
+fn closing_paren(args: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (i, c) in args.char_indices() {
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '"' | '\'' => quote = Some(c),
+            '(' => depth += 1,
+            ')' if depth == 0 => return Some(i),
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// `text` as a CSS string token: `"` and `\` escaped, a newline as `\a `.
+fn quoted(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' | '\\' => {
+                out.push('\\');
+                out.push(c);
+            }
+            '\n' => out.push_str("\\a "),
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
     out
 }
 
@@ -131,6 +244,25 @@ mod tests {
         );
         assert_eq!(content_string(r#""""#).as_deref(), Some(""));
         assert_eq!(content_string("''").as_deref(), Some(""));
+    }
+
+    #[test]
+    fn attr_is_replaced_by_the_attribute_as_a_string() {
+        use super::substitute_attr;
+        let attrs = |name: &str| match name {
+            "data-label" => Some("Hello".to_string()),
+            "data-q" => Some(r#"say "hi" \o/"#.to_string()),
+            _ => None,
+        };
+        let text = |v: &str| content_string(&substitute_attr(v, &attrs).expect("has attr()"));
+        assert_eq!(text("attr(data-label)").as_deref(), Some("Hello"));
+        assert_eq!(text(r#""(" attr(data-missing) ")""#).as_deref(), Some("()"));
+        assert_eq!(text(r#"attr(data-x, "fb")"#).as_deref(), Some("fb"));
+        assert_eq!(text("attr(data-q)").as_deref(), Some(r#"say "hi" \o/"#));
+        assert_eq!(text(r#"attr(data-label) " / alt""#).as_deref(), Some("L / alt".replace('L', "Hello").as_str()));
+        assert_eq!(text("attr(data-label type(<length>))").as_deref(), Some("Hello"));
+        assert_eq!(substitute_attr(r#""attr(data-label)""#, &attrs), None, "inside a string it is text");
+        assert_eq!(substitute_attr(r#""x""#, &attrs), None);
     }
 
     #[test]
