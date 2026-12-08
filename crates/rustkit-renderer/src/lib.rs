@@ -70,6 +70,8 @@ mod layer_cost_tests;
 mod clip_mask_cache_tests;
 #[cfg(all(test, target_os = "macos"))]
 mod face_cache_tests;
+#[cfg(all(test, target_os = "macos"))]
+mod text_input_caret_tests;
 pub use frame_stats::FrameStats;
 mod glyph;
 mod pipeline;
@@ -536,6 +538,8 @@ pub struct Renderer {
     image_runs: Vec<(String, u32)>,
     /// Blurred box shadow meshes by shape (`shadow_mesh`).
     shadow_meshes: shadow_blur::MeshCache,
+    /// The glyph-key size each text draw takes (`glyph::SizeHistory`).
+    size_history: crate::glyph::SizeHistory,
 
     // GPU gradient queues for batched rendering
     gradient_queue: Vec<QueuedLinearGradient>,
@@ -581,6 +585,16 @@ pub struct Renderer {
     /// reference the one-submit frame is compared against.
     #[cfg(test)]
     immediate_submits: bool,
+    /// Tests: the x of every caret drawn, in order.
+    #[cfg(test)]
+    caret_probe: Vec<f32>,
+    /// Tests: the pen after each character of the last run
+    /// `draw_text_with_metrics` drew (the painted end of that prefix).
+    #[cfg(test)]
+    pen_probe: Vec<f32>,
+    /// Tests: the selection rects every text control drew.
+    #[cfg(test)]
+    selection_probe: Vec<Rect>,
     /// `set_measure`: time the overlap check and count off-screen quads.
     measure: bool,
     /// The batched glyph quads, by screen cell, for the overlap check.
@@ -909,6 +923,7 @@ impl Renderer {
             image_indices: Vec::with_capacity(512),
             image_runs: Vec::with_capacity(64),
             shadow_meshes: shadow_blur::MeshCache::default(),
+            size_history: crate::glyph::SizeHistory::default(),
             gradient_queue: Vec::with_capacity(64),
             radial_gradient_queue: Vec::with_capacity(16),
             conic_gradient_queue: Vec::with_capacity(16),
@@ -927,6 +942,12 @@ impl Renderer {
             arena: std::sync::Mutex::new(DrawArena::default()),
             #[cfg(test)]
             immediate_submits: false,
+            #[cfg(test)]
+            caret_probe: Vec::new(),
+            #[cfg(test)]
+            pen_probe: Vec::new(),
+            #[cfg(test)]
+            selection_probe: Vec::new(),
             measure: false,
             glyph_grid: Default::default(),
             max_buffer_bytes,
@@ -985,6 +1006,13 @@ impl Renderer {
         };
     }
 
+    /// CAPTURE-EXACT-GLYPHS: the next frame draws every glyph at its exact
+    /// size (`glyph::SizeHistory::reset`). A capture calls this before it
+    /// renders; live frames after it start their history over.
+    pub fn draw_next_frame_exact(&mut self) {
+        self.size_history.reset();
+    }
+
     /// Set the viewport size.
     /// Render `commands` to an offscreen target and save it as PNG plus a
     /// JSON sidecar. The native-win32 shell's screenshot harness and
@@ -1000,6 +1028,7 @@ impl Renderer {
 
         let (texture, view) =
             screenshot::create_offscreen_target(&self.device, width, height, capture_format);
+        self.draw_next_frame_exact();
         self.execute(commands, &view)?;
 
         let readback = screenshot::GpuReadbackBuffer::new(&self.device, width, height);
@@ -1478,6 +1507,8 @@ impl Renderer {
         self.last_list = (commands.as_ptr() as usize, commands.len());
         // A frame: the shadow meshes' build budget starts over.
         self.shadow_meshes.begin_frame();
+        // And the sizes text was drawn at move back a frame.
+        self.size_history.begin_frame();
         #[cfg(test)]
         {
             self.glyph_grid.scan_only = self.reference;
@@ -3527,6 +3558,7 @@ impl Renderer {
                 padding,
                 kind,
                 selection,
+                spacing,
             } => {
                 self.draw_text_input(
                     *rect,
@@ -3545,6 +3577,7 @@ impl Renderer {
                     *padding,
                     *kind,
                     *selection,
+                    *spacing,
                 );
             }
 
@@ -6082,6 +6115,7 @@ impl Renderer {
         padding: [f32; 4],
         kind: rustkit_layout::TextControlKind,
         selection: Option<(usize, usize)>,
+        spacing: rustkit_layout::forms::TextInputSpacing,
     ) {
         let menu_list = kind == rustkit_layout::TextControlKind::MenuList;
 
@@ -6119,30 +6153,53 @@ impl Renderer {
             text_x
         };
 
-        let (display_text, display_color) = if value.is_empty() {
-            (placeholder, placeholder_color)
+        // TEXTINPUT-SPACING: what is drawn is the value transformed
+        // (`text-transform`), and `drawn` maps a character index of the
+        // value (the caret, the selection) to one of the drawn text.
+        let (shown, starts, advances) = if value.is_empty() {
+            (String::new(), vec![0], Vec::new())
         } else {
-            (value, text_color)
+            text_control_run(value, spacing, text_x, text_color, font_size, font_family, font_weight)
+        };
+        // TEXTINPUT-PLACEHOLDER-SPACING: an empty field's placeholder is
+        // drawn as its value would be, with the field's spacing and
+        // transform (Chrome 148).
+        let placeholder_run = (value.is_empty() && !placeholder.is_empty()).then(|| {
+            text_control_run(placeholder, spacing, text_x, placeholder_color, font_size, font_family, font_weight)
+        });
+        let (display_text, display_color, display_advances) = match &placeholder_run {
+            Some((drawn, _, placeholder_advances)) => (drawn.as_str(), placeholder_color, placeholder_advances.as_slice()),
+            None => (shown.as_str(), text_color, advances.as_slice()),
         };
 
         if menu_list {
             self.draw_menu_list_arrow(rect, text_color);
         }
 
+        // CARET-ONE-RUN: the value is painted at these advances, and the
+        // caret and the selection are placed on their prefix sums, so all
+        // three agree. They used to come from `measure_run_width`: one font
+        // for the whole value (the first family that exists, weight 400, no
+        // per-character fallback) while the glyphs are drawn per character
+        // in the run's weight and face, and the caret drifted from the last
+        // letter with every character typed.
+        let drawn = |i: usize| starts.get(i).copied().unwrap_or(advances.len());
+
         // The selected part of the value, behind the text, measured as the
         // caret is so the highlight ends at it.
         if let (true, Some((start, end))) = (focused && !value.is_empty(), selection) {
-            let measure = |t: &str| Self::measure_run_width(t, font_family, font_size);
-            let rects = rustkit_layout::forms::calculate_selection_rects(
-                value,
-                start,
-                end,
+            let rects = rustkit_layout::forms::selection_rects_from_advances(
+                &shown,
+                drawn(start),
+                drawn(end),
                 text_x,
                 text_top,
                 ascent + descent,
-                &measure,
+                &advances,
             );
             for r in rects {
+                #[cfg(test)]
+                self.selection_probe.push(r);
                 self.draw_solid_rect(r, rustkit_layout::SELECTION_COLOR);
             }
         }
@@ -6157,7 +6214,7 @@ impl Renderer {
                 font_family,
                 font_weight,
                 0,
-                None,
+                Some(display_advances),
                 Some(ascent),
                 None,
                 false,
@@ -6168,12 +6225,13 @@ impl Renderer {
         // `:focus-visible { outline: auto }`, which an author `outline:
         // none` turns off (CH2.E22).
 
-        // Draw caret if focused and position is set: after the measured
-        // width of the value's first `pos` chars, spanning the text line.
+        // Draw caret if focused and position is set: after the painted
+        // advances of the value's first `pos` characters, spanning the text
+        // line. `pos` is a character index (the engine converts the edit
+        // state's byte offset).
         if focused {
             if let Some(pos) = caret_position {
-                let prefix: String = value.chars().take(pos).collect();
-                let caret_x = text_x + Self::measure_run_width(&prefix, font_family, font_size);
+                let caret_x = text_x + advances.iter().take(drawn(pos)).sum::<f32>();
                 self.draw_caret(caret_x, text_top, ascent + descent, text_color);
             }
         }
@@ -6374,6 +6432,8 @@ impl Renderer {
     
     /// Draw a text caret (cursor).
     fn draw_caret(&mut self, x: f32, y: f32, height: f32, color: Color) {
+        #[cfg(test)]
+        self.caret_probe.push(x);
         self.draw_solid_rect(
             Rect::new(x, y, 2.0, height),
             color,
@@ -6476,6 +6536,8 @@ impl Renderer {
         let mut cursor_x = x;
         let atlas_size = self.glyph_cache.atlas_size() as f32;
         let web_face = GlyphKey::web_face_for(font_family, font_weight, font_style);
+        // Exact, or tenths while sizes change (`glyph::SizeHistory`).
+        let size = self.size_history.key(font_size);
         // Glyph entries are baseline-relative (ADVANCE CONTRACT): layout's
         // ascent when shipped, one per-run fallback otherwise.
         let baseline = y
@@ -6505,7 +6567,7 @@ impl Renderer {
                 subpixel_phase: phase,
                 codepoint: ch,
                 font_family: font_family.to_string(),
-                font_size: (font_size * 10.0) as u32,
+                font_size: size,
                 font_weight,
                 font_style,
                 web_face,
@@ -6692,7 +6754,7 @@ impl Renderer {
         let inner_top = rect.y + border_width + padding[0];
         let inner_h = (rect.height - 2.0 * border_width - padding[0] - padding[2]).max(0.0);
         let text_top = inner_top + (inner_h - (ascent + descent)) / 2.0;
-        let text_x = rect.x + border_width + padding[3];
+        let text_x = text_control_origin_x(rect, border_width, padding);
         (text_x, text_top, ascent, descent)
     }
 
@@ -6717,10 +6779,11 @@ impl Renderer {
     ) -> bool {
         // The glyph-mask law for the run's colour (`glyph::coverage_for`).
         let coverage = crate::glyph::coverage_for([color.r, color.g, color.b], undilated);
+        let size = self.size_history.key(run.font_size);
         let key_for = |glyph_id: u16, phase: u8| RunGlyphKey {
             face: run.face.id,
             glyph_id,
-            font_size: (run.font_size * 10.0) as u32,
+            font_size: size,
             subpixel_phase: phase,
             coverage,
         };
@@ -6807,6 +6870,139 @@ impl Renderer {
         true
     }
 
+    /// The glyph `draw_text_with_metrics` draws for `chars[char_idx]` with
+    /// its pen at `cursor_x` (the key includes the pen's quarter phase): the
+    /// atlas entry and whether it is colour artwork, or `None` when nothing
+    /// is drawn. Shared with `text_pen_advances`, so a caret measured from
+    /// it lands where the glyphs end.
+    #[allow(clippy::too_many_arguments)]
+    fn run_glyph(
+        &mut self,
+        chars: &[char],
+        char_idx: usize,
+        faces: Option<&[rustkit_text::GlyphFace]>,
+        cursor_x: f32,
+        font_size: f32,
+        font_family: &str,
+        font_weight: u16,
+        font_style: u8,
+        web_face: u64,
+        coverage: u8,
+    ) -> Option<(crate::glyph::GlyphEntry, bool)> {
+        let ch = chars[char_idx];
+        let next = chars.get(char_idx + 1).copied();
+        let face = match faces {
+            Some(faces) => FaceKey::Recorded(faces[char_idx]),
+            None => FaceKey::Auto(rustkit_text::Variation::after(next)),
+        };
+        // TX3: the quarter phase of the pen (`glyph::skia_glyph_origin`).
+        let (_, phase) = crate::glyph::skia_glyph_origin(cursor_x);
+        let key = GlyphKey {
+            // EM1: an emoji sequence layout folded into this character.
+            cluster: Self::emoji_cluster_at(chars, faces, char_idx),
+            // The quarter phase Skia rounds this glyph to (TX3).
+            subpixel_phase: phase,
+            codepoint: ch,
+            font_family: font_family.to_string(),
+            // Exact, or tenths while sizes change (`glyph::SizeHistory`).
+            font_size: self.size_history.key(font_size),
+            font_weight,
+            font_style,
+            web_face,
+            face,
+            coverage,
+        };
+
+        // The glyph, and whether it is colour artwork (the RGBA atlas +
+        // blit pipeline, untinted) or a coverage mask (the grayscale
+        // atlas the text pipeline tints). On macOS the face in the key
+        // decides the path (`get_or_rasterize_faced`): a colour face's
+        // glyph is colour, any other a mask, whatever the character.
+        #[cfg(target_os = "macos")]
+        let drawn = self.glyph_cache.get_or_rasterize_faced(&self.queue, &key);
+        #[cfg(windows)]
+        let drawn = match crate::glyph::windows_paint(ch, face) {
+            // A text-presentation symbol, or a character the run's face
+            // lacks: the coverage mask from the text face layout measured
+            // it in (Segoe UI Symbol, Cambria Math, ...), as Chrome draws
+            // it, not Segoe UI Emoji's colour artwork.
+            crate::glyph::WindowsPaint::TextFallback => {
+                let symbol = GlyphKey {
+                    font_family: crate::glyph::windows_text_fallback_family(ch, font_family),
+                    font_weight: 400,
+                    font_style: 0,
+                    web_face: 0,
+                    ..key.clone()
+                };
+                self.glyph_cache
+                    .get_or_rasterize(&self.device, &self.queue, &symbol)
+                    .map(|entry| (entry, false))
+            }
+            paint => {
+                let colour = if paint == crate::glyph::WindowsPaint::Colour {
+                    self.glyph_cache
+                        .get_or_rasterize_color(&self.device, &self.queue, &key)
+                        .map(|entry| (entry, true))
+                } else {
+                    None
+                };
+                colour.or_else(|| {
+                    self.glyph_cache
+                        .get_or_rasterize(&self.device, &self.queue, &key)
+                        .map(|entry| (entry, false))
+                })
+            }
+        };
+        #[cfg(not(any(target_os = "macos", windows)))]
+        let drawn = {
+            let _ = &face;
+            self.glyph_cache
+                .get_or_rasterize(&self.device, &self.queue, &key)
+                .map(|entry| (entry, false))
+        };
+        drawn
+    }
+
+    /// The pen advance `draw_text_with_metrics` gives each character of
+    /// `text` drawn from `x` in `color` with no layout advances or faces:
+    /// the same glyph per character (`run_glyph`), the same fallback when
+    /// none is drawn. CARET-ONE-RUN: a text control paints its value at
+    /// these advances and places its caret and selection on their prefix
+    /// sums, so the three cannot disagree.
+    /// Paint's text controls draw at `text_control_advances`, which a test
+    /// pins equal to these.
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    fn text_pen_advances(
+        &mut self,
+        text: &str,
+        x: f32,
+        color: Color,
+        font_size: f32,
+        font_family: &str,
+        font_weight: u16,
+        font_style: u8,
+    ) -> Vec<f32> {
+        let coverage = crate::glyph::coverage_for([color.r, color.g, color.b], false);
+        let web_face = GlyphKey::web_face_for(font_family, font_weight, font_style);
+        let chars: Vec<char> = text.chars().collect();
+        let mut cursor_x = x;
+        let mut advances = Vec::with_capacity(chars.len());
+        for (char_idx, &ch) in chars.iter().enumerate() {
+            let advance = match self.run_glyph(
+                &chars, char_idx, None, cursor_x, font_size, font_family, font_weight, font_style, web_face,
+                coverage,
+            ) {
+                Some((entry, _)) => entry.advance,
+                None if rustkit_text::is_default_ignorable(ch) => 0.0,
+                None => font_size * 0.6,
+            };
+            cursor_x += advance;
+            advances.push(advance);
+        }
+        advances
+    }
+
     /// Draw text honoring the ADVANCE CONTRACT: when layout ships per-char
     /// advances and an ascent, glyphs are placed at layout's advances and
     /// the baseline sits at y + layout_ascent — the renderer's own advance
@@ -6829,6 +7025,8 @@ impl Renderer {
         undilated: bool,
     ) {
         let mut cursor_x = x;
+        #[cfg(test)]
+        self.pen_probe.clear();
         // The glyph-mask law for this colour, once per command
         // (`glyph::coverage_for` costs three `powf`).
         let coverage = crate::glyph::coverage_for([color.r, color.g, color.b], undilated);
@@ -6872,7 +7070,6 @@ impl Renderer {
         // Get atlas size before the loop to avoid borrow issues
         let atlas_size = self.glyph_cache.atlas_size() as f32;
         let web_face = GlyphKey::web_face_for(font_family, font_weight, font_style);
-
         let chars: Vec<char> = text.chars().collect();
         // FACE CONTRACT: layout's record of the face each character was
         // measured in, when the command carries one for this text. Paint
@@ -6881,79 +7078,16 @@ impl Renderer {
         // its own font, from the selector after the character.
         let faces = layout_faces.filter(|faces| faces.len() == chars.len());
         for (char_idx, &ch) in chars.iter().enumerate() {
-            let next = chars.get(char_idx + 1).copied();
-            let face = match faces {
-                Some(faces) => FaceKey::Recorded(faces[char_idx]),
-                None => FaceKey::Auto(rustkit_text::Variation::after(next)),
-            };
             // TX3: whole-pixel origin and quarter phase (`glyph::skia_glyph_origin`).
-            let (origin_x, phase) = crate::glyph::skia_glyph_origin(cursor_x);
-            let key = GlyphKey {
-                // EM1: an emoji sequence layout folded into this character.
-                cluster: Self::emoji_cluster_at(&chars, faces, char_idx),
-                // The quarter phase Skia rounds this glyph to (TX3).
-                subpixel_phase: phase,
-                codepoint: ch,
-                font_family: font_family.to_string(),
-                font_size: (font_size * 10.0) as u32,
-                font_weight,
-                font_style,
-                web_face,
-                face,
-                coverage,
-            };
+            let (origin_x, _) = crate::glyph::skia_glyph_origin(cursor_x);
             // ADVANCE CONTRACT: layout's advance wins when present so
             // painted ink tracks measured width 1:1; the atlas advance is
             // the fallback for legacy callers.
             let layout_advance = layout_advances.and_then(|a| a.get(char_idx).copied());
-
-            // The glyph, and whether it is colour artwork (the RGBA atlas +
-            // blit pipeline, untinted) or a coverage mask (the grayscale
-            // atlas the text pipeline tints). On macOS the face in the key
-            // decides the path (`get_or_rasterize_faced`): a colour face's
-            // glyph is colour, any other a mask, whatever the character.
-            #[cfg(target_os = "macos")]
-            let drawn = self.glyph_cache.get_or_rasterize_faced(&self.queue, &key);
-            #[cfg(windows)]
-            let drawn = match crate::glyph::windows_paint(ch, face) {
-                // A text-presentation symbol, or a character the run's face
-                // lacks: the coverage mask from the text face layout measured
-                // it in (Segoe UI Symbol, Cambria Math, ...), as Chrome draws
-                // it, not Segoe UI Emoji's colour artwork.
-                crate::glyph::WindowsPaint::TextFallback => {
-                    let symbol = GlyphKey {
-                        font_family: crate::glyph::windows_text_fallback_family(ch, font_family),
-                        font_weight: 400,
-                        font_style: 0,
-                        web_face: 0,
-                        ..key.clone()
-                    };
-                    self.glyph_cache
-                        .get_or_rasterize(&self.device, &self.queue, &symbol)
-                        .map(|entry| (entry, false))
-                }
-                paint => {
-                    let colour = if paint == crate::glyph::WindowsPaint::Colour {
-                        self.glyph_cache
-                            .get_or_rasterize_color(&self.device, &self.queue, &key)
-                            .map(|entry| (entry, true))
-                    } else {
-                        None
-                    };
-                    colour.or_else(|| {
-                        self.glyph_cache
-                            .get_or_rasterize(&self.device, &self.queue, &key)
-                            .map(|entry| (entry, false))
-                    })
-                }
-            };
-            #[cfg(not(any(target_os = "macos", windows)))]
-            let drawn = {
-                let _ = &face;
-                self.glyph_cache
-                    .get_or_rasterize(&self.device, &self.queue, &key)
-                    .map(|entry| (entry, false))
-            };
+            let drawn = self.run_glyph(
+                &chars, char_idx, faces, cursor_x, font_size, font_family, font_weight, font_style, web_face,
+                coverage,
+            );
 
             let Some((entry, colour)) = drawn else {
                 // Nothing to draw (a selector, or a character no face has):
@@ -6964,6 +7098,8 @@ impl Renderer {
                 } else {
                     font_size * 0.6
                 });
+                #[cfg(test)]
+                self.pen_probe.push(cursor_x);
                 continue;
             };
 
@@ -6975,6 +7111,8 @@ impl Renderer {
             // The advance is owed whether or not the glyph survives the
             // clip — a clipped-away glyph still occupies its run.
             cursor_x += layout_advance.unwrap_or(entry.advance);
+            #[cfg(test)]
+            self.pen_probe.push(cursor_x);
 
             if colour {
                 for ([[x0, y0], [x1, y1], [x2, y2], [x3, y3]], tex, coverage) in self
@@ -8342,6 +8480,110 @@ fn invert_matrix_2d(m: [f32; 6]) -> Option<[f32; 6]> {
 /// The texture-cache key a mask image is stored under: the same image
 /// used as a mask and as an ordinary image needs two textures, the mask
 /// one white.
+/// Where a text control's text starts: the left edge of its border box,
+/// inside its border and left padding (`form_text_seat`). CARET-ONE-RUN:
+/// the engine's click-to-caret starts from the same x paint does.
+pub fn text_control_origin_x(rect: Rect, border_width: f32, padding: [f32; 4]) -> f32 {
+    rect.x + border_width + padding[3]
+}
+
+/// CARET-ONE-RUN: the pen advance of each character of a text control's
+/// text drawn from `text_x`, as paint draws it: per character, the glyph
+/// key `run_glyph` builds (face chosen per character, pen phase, colour
+/// coverage) and the advance the glyph atlas files for it
+/// (`GlyphCache::raster_advance`, no GPU), or for a character nothing
+/// draws the advance paint owes. The value is painted at these advances,
+/// its caret and selection sit on their sums, and the engine maps a click
+/// or drag back to a character with the same numbers, so none of them can
+/// drift from the glyphs. Elsewhere than macOS, layout's per-character
+/// measure.
+#[allow(clippy::too_many_arguments)]
+pub fn text_control_advances(
+    text: &str,
+    text_x: f32,
+    color: Color,
+    font_size: f32,
+    font_family: &str,
+    font_weight: u16,
+) -> Vec<f32> {
+    let chars: Vec<char> = text.chars().collect();
+    #[cfg(target_os = "macos")]
+    {
+        let coverage = crate::glyph::coverage_for([color.r, color.g, color.b], false);
+        let web_face = GlyphKey::web_face_for(font_family, font_weight, 0);
+        // Pair kerning, as page text is kerned and Chrome kerns an input's
+        // value (INPUT-PAIR-KERNING): the raster advances are nominal.
+        let kerning = rustkit_layout::text_pair_kerning(text, font_family, font_size, font_weight);
+        let mut cursor_x = text_x;
+        let mut advances = Vec::with_capacity(chars.len());
+        for (i, &ch) in chars.iter().enumerate() {
+            let (_, phase) = crate::glyph::skia_glyph_origin(cursor_x);
+            let key = GlyphKey {
+                cluster: None,
+                subpixel_phase: phase,
+                codepoint: ch,
+                font_family: font_family.to_string(),
+                // The exact size: a control at rest is drawn at it
+                // (`run_glyph`); no history here, so a control whose size
+                // is animating measures exact while it paints in tenths.
+                font_size: crate::glyph::size_key(font_size),
+                font_weight,
+                font_style: 0,
+                web_face,
+                face: FaceKey::Auto(rustkit_text::Variation::after(chars.get(i + 1).copied())),
+                coverage,
+            };
+            let advance = crate::glyph::GlyphCache::raster_advance(&key).unwrap_or(
+                if rustkit_text::is_default_ignorable(ch) { 0.0 } else { font_size * 0.6 },
+            );
+            let advance = advance + kerning.get(i).copied().unwrap_or(0.0);
+            cursor_x += advance;
+            advances.push(advance);
+        }
+        advances
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (text_x, color);
+        chars
+            .iter()
+            .map(|c| {
+                rustkit_layout::measure_text_advanced(
+                    &c.to_string(),
+                    font_family,
+                    font_size,
+                    rustkit_css::FontWeight(font_weight),
+                    rustkit_css::FontStyle::Normal,
+                )
+                .width
+            })
+            .collect()
+    }
+}
+
+/// A text control's text as drawn (TEXTINPUT-SPACING): the value
+/// transformed (`TextInputSpacing::display`), the map from each value
+/// character boundary to a drawn index, and the advance each drawn character
+/// is painted at (`text_control_advances` plus letter- and word-spacing).
+/// Paint draws exactly this, and the engine's click and drag hit test maps a
+/// point back to the value with the same run (`forms::value_index_at`), so
+/// the two cannot drift.
+#[allow(clippy::too_many_arguments)]
+pub fn text_control_run(
+    value: &str,
+    spacing: rustkit_layout::forms::TextInputSpacing,
+    text_x: f32,
+    color: Color,
+    font_size: f32,
+    font_family: &str,
+    font_weight: u16,
+) -> (String, Vec<usize>, Vec<f32>) {
+    let (shown, starts) = spacing.display(value);
+    let mut advances = text_control_advances(&shown, text_x, color, font_size, font_family, font_weight);
+    spacing.space(&shown, &mut advances);
+    (shown, starts, advances)
+}
+
 pub fn mask_texture_key(url: &str) -> String {
     format!("mask-alpha:{url}")
 }
@@ -11216,7 +11458,7 @@ mod shaped_run_paint_tests {
         RunGlyphKey {
             face: run.face.id,
             glyph_id,
-            font_size: (run.font_size * 10.0) as u32,
+            font_size: crate::glyph::size_key(run.font_size),
             subpixel_phase: 0,
             coverage: 0,
         }
@@ -11245,7 +11487,7 @@ mod shaped_run_paint_tests {
             // The character path, at the size its key quantizes to.
             let old = rustkit_text::macos::GlyphRasterizer::with_style(
                 GEORGIA_LIST,
-                (size * 10.0) as u32 as f32 / 10.0,
+                crate::glyph::size_px(crate::glyph::size_key(size)),
                 weight,
                 false,
             );
@@ -11318,7 +11560,7 @@ mod shaped_run_measured_face_tests {
         let key = RunGlyphKey {
             face: run.face.id,
             glyph_id: run.glyphs[0].glyph_id,
-            font_size: 140,
+            font_size: crate::glyph::size_key(14.0),
             subpixel_phase: 0,
             coverage: 0,
         };
@@ -11349,7 +11591,7 @@ mod shaped_run_windows_paint_tests {
         RunGlyphKey {
             face: run.face.id,
             glyph_id,
-            font_size: (run.font_size * 10.0) as u32,
+            font_size: crate::glyph::size_key(run.font_size),
             subpixel_phase: 0,
             coverage: 0,
         }

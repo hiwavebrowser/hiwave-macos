@@ -705,8 +705,14 @@ pub(crate) struct ViewLayout {
     /// `lay_out_document` lays out again while they move. Cleared with the
     /// document.
     pub(crate) container_sizes: RefCell<crate::container_query::MeasuredContainers>,
-    /// Whether the last build's sheets had any `@container` rule.
+    /// Whether the last build's sheets had any `@container` rule, or the
+    /// document a container query length unit (`cq*`): the walk runs and
+    /// container sizes are measured.
     pub(crate) container_rules: Cell<bool>,
+    /// CQ-UNITS: a build of this document parsed a `cq*` unit without the
+    /// walk (one in an inline style, which the sheet scan does not see);
+    /// its builds run the walk from then on. Cleared with the document.
+    pub(crate) cq_units_seen: Cell<bool>,
     /// The extra build-and-layout passes container sizes have cost this
     /// view, and the layouts that hit the pass cap still moving (#1070 R1).
     /// What the last walk left: the size containers `container_sizes`
