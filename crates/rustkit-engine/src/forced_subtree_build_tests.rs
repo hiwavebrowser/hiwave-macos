@@ -77,7 +77,7 @@ fn forced_splices_match_a_full_build_under_boxes_verify() {
 /// A page of 300 boxes with one `#m` to write: what the forced builds of one task walk when it
 /// runs `script`.
 fn walked_in_one_task(script: &str) -> u64 {
-    let mut body = String::from("<!doctype html><body style=margin:0><div id=m style=width:10px></div>");
+    let mut body = String::from("<!doctype html><body style=margin:0><div id=m style=width:10px></div><div id=h><i>light</i></div>");
     for i in 0..300 {
         body.push_str(&format!("<div class=r>{i}</div>"));
     }
@@ -116,4 +116,42 @@ fn a_forced_read_after_a_write_burst_splices() {
 fn a_forced_read_after_an_unlogged_mark_splices_from_the_next_one() {
     let walked = walked_after("var d = document.createElement('div'); document.body.appendChild(d); d.attachShadow({mode: 'open'});");
     assert!(walked <= MOST_WALKED, "the forced read after the unlogged mark's walked {walked} elements");
+}
+
+/// A Lit component connecting (microsoft: 30 of 101 forced builds): `attachShadow` on a host in
+/// the document, its tree's `adoptedStyleSheets`, its content appended, then a geometry read.
+const CONNECT: &str = "var h = document.getElementById('h'); var r = h.attachShadow({mode: 'open'}); \
+    var s = new CSSStyleSheet(); s.replaceSync(':host{display:block;width:120px} p{margin:0;height:9px}'); \
+    r.adoptedStyleSheets = [s]; var p = document.createElement('p'); p.textContent = 'x'; r.appendChild(p);";
+
+/// #2950: `attachShadow` and a shadow root's `adoptedStyleSheets` marked the page dirty with no log
+/// record, so the forced read after them built the page. They are logged as a `Tree` record on the
+/// host: the host's flat subtree styles and builds again, nothing else.
+#[test]
+fn a_forced_read_after_a_component_connects_splices() {
+    let before = "m.style.width = '20px'; m.offsetWidth;";
+    let walked = walked_in_one_task(&format!("{before} {CONNECT} window.__w = h.offsetWidth;"))
+        .wrapping_sub(walked_in_one_task(before));
+    assert!(walked <= MOST_WALKED, "the forced read after the component connected walked {walked} elements");
+}
+
+/// The same under `boxes-verify`: the splice is the full build, and the read is Chrome's.
+#[test]
+fn a_component_connecting_splices_like_a_full_build() {
+    set_retained_styles_for_test(Some(RetainedStyles::BoxesVerify));
+    let mismatches = splice_mismatches_for_test();
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 200 }).expect("view");
+    engine
+        .load_html(view, "<!doctype html><body style=margin:0><div id=m>m</div><div id=h><i>light</i></div><div>after</div>")
+        .expect("load_html");
+    engine
+        .execute_script(view, &format!("var m = document.getElementById('m'); m.style.width = '20px'; m.offsetWidth; {CONNECT} \
+            window.__w = h.offsetWidth + ',' + h.offsetHeight + ',' + h.nextElementSibling.offsetTop;"))
+        .unwrap();
+    let _ = engine.relayout(view);
+    let mismatches = splice_mismatches_for_test() - mismatches;
+    set_retained_styles_for_test(None);
+    assert_eq!(read(&mut engine, view, "window.__w"), "120,9,27", "Chrome 148");
+    assert_eq!(mismatches, 0);
 }
