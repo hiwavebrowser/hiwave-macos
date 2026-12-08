@@ -173,29 +173,41 @@ const MSE_AUDIO_AHEAD: f64 = 2.0;
 #[cfg(target_os = "macos")]
 const MSE_PICTURES_KEPT: usize = 16;
 
+/// The stream does not decode: `MEDIA_ERR_DECODE`.
+#[derive(Debug)]
+struct Undecodable;
+
 /// The picture `run` (from a sync frame through the shown frame, in decode order)
 /// shows at `pts`, decoded with `decoder` (made, or remade for a new configuration).
+/// `Ok(None)`: nothing to show (no run, no picture at `pts`); `Err`: the configuration
+/// or a frame does not decode.
 #[cfg(target_os = "macos")]
 fn decode_shown(
     decoder: &mut Option<MseDecoder>,
     codec: &Codec,
     run: &[&CodedFrame],
     pts: f64,
-) -> Option<RgbaFrame> {
+) -> Result<Option<RgbaFrame>, Undecodable> {
     let Codec::Avc(avcc) = codec else {
-        return None;
+        return Ok(None);
     };
-    let sync_dts = run.first()?.dts;
+    let Some(sync_dts) = run.first().map(|f| f.dts) else {
+        return Ok(None);
+    };
     if decoder.as_ref().is_none_or(|d| d.config != *avcc) {
+        *decoder = None;
+        let vt = rustkit_media::vt::VideoDecoder::h264(avcc).map_err(|_| Undecodable)?;
         *decoder = Some(MseDecoder {
             config: avcc.clone(),
-            vt: rustkit_media::vt::VideoDecoder::h264(avcc).ok()?,
+            vt,
             sync_dts,
             fed: 0,
             pictures: Vec::new(),
         });
     }
-    let d = decoder.as_mut()?;
+    let Some(d) = decoder.as_mut() else {
+        return Ok(None);
+    };
     if d.sync_dts != sync_dts {
         d.sync_dts = sync_dts;
         d.fed = 0;
@@ -213,24 +225,26 @@ fn decode_shown(
         match out {
             Ok(pictures) => d.pictures.extend(pictures),
             Err(_) => {
-                // The session may be unusable after an error: a new one next time.
                 *decoder = None;
-                return None;
+                return Err(Undecodable);
             }
         }
     }
-    let at = d
+    let Some(at) = d
         .pictures
         .iter()
         .position(|(t, _)| near(*t))
-        .or_else(|| (!d.pictures.is_empty()).then(|| d.pictures.len() - 1))?;
+        .or_else(|| (!d.pictures.is_empty()).then(|| d.pictures.len() - 1))
+    else {
+        return Ok(None);
+    };
     let picture = d.pictures[at].1.clone();
     // What is behind the shown frame is not shown again going forward.
     d.pictures.retain(|(t, _)| *t > pts + 1e-3);
     if d.pictures.len() > MSE_PICTURES_KEPT {
         d.pictures.drain(..d.pictures.len() - MSE_PICTURES_KEPT);
     }
-    Some(picture)
+    Ok(Some(picture))
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -239,8 +253,8 @@ fn decode_shown(
     _: &Codec,
     _: &[&CodedFrame],
     _: f64,
-) -> Option<RgbaFrame> {
-    None
+) -> Result<Option<RgbaFrame>, Undecodable> {
+    Ok(None)
 }
 
 /// `MEDIA_ERR_DECODE`.
@@ -485,6 +499,8 @@ enum Stage {
         key: String,
         /// The presentation time of the frame shown, once one is.
         shown: Option<f64>,
+        /// A decoded frame was posted (the stream has decoded once).
+        presented: bool,
         /// The video decoder, once a frame was decoded.
         decoder: Option<MseDecoder>,
         /// The audio output, once it played (only with a media host).
@@ -715,6 +731,12 @@ pub(crate) struct MediaElements {
     /// An attached MediaSource's init segment sized a video since the engine last took
     /// it ([`MediaElements::take_mse_resized`]): its box is laid out again.
     mse_resized: bool,
+    /// MediaSources whose video failed to decode since the last
+    /// [`MediaElements::take_mse_decode_errors`]: their element's error is not null.
+    mse_decode_errors: Vec<u32>,
+    /// A MediaSource's video posted a frame since the last
+    /// [`MediaElements::take_mse_posted`]: the view is presented again.
+    mse_posted: bool,
 }
 
 /// A ranged fetch to start: `url`'s bytes [start, end) for `node`'s run `serial`.
@@ -848,7 +870,9 @@ impl MediaElements {
             // HAVE_ENOUGH_DATA stays (Chrome 148 play_through: rs 4 once ended).
             let at_end = ended && buffered.last().is_some_and(|r| (t - r.1).abs() < 1e-3);
             let covered = at_end || buffered.iter().any(|&(s, end)| s <= t + 1e-6 && t < end);
-            if e.state.seeking {
+            if e.state.error.is_some() {
+                // After a decode error the readiness stays where it was.
+            } else if e.state.seeking {
                 // The seek completes once data at its target is buffered (Chrome 148
                 // seek: seg4 alone does not complete a seek to 2.0201, seg3 does).
                 if covered {
@@ -919,8 +943,11 @@ impl MediaElements {
             return;
         }
         for e in self.elements.values_mut() {
-            let moving =
-                !e.state.paused && !e.state.seeking && !e.play.stalled && e.state.ready_state >= 3;
+            let moving = !e.state.paused
+                && !e.state.seeking
+                && !e.play.stalled
+                && e.state.ready_state >= 3
+                && e.state.error.is_none();
             let t = e.state.current_time;
             let seeks = e.play.seeks_sent;
             let rate = e.play.rate.filter(|r| r.is_finite()).unwrap_or(1.0) as f32;
@@ -1023,47 +1050,110 @@ impl MediaElements {
         std::mem::take(&mut self.mse_resized)
     }
 
+    /// An attached video's frame did not decode (HTML §4.8.11.5, "the media data is
+    /// corrupted"): `MEDIA_ERR_DECODE`, NETWORK_IDLE, `error`. Its MediaSource stays
+    /// open (Chrome 148 decode_error) but takes no more appends
+    /// ([`MediaElements::take_mse_decode_errors`]), and the position no longer moves.
+    /// A stream that never decoded a frame never had HAVE_CURRENT_DATA: the readiness
+    /// this turn's status brought is taken back (Chrome reads HAVE_METADATA, with no
+    /// `loadeddata` or `canplay`, its first frame not decoded).
+    fn mse_decode_error(&mut self, node: usize) {
+        let Some(e) = self.elements.get_mut(&node) else {
+            return;
+        };
+        let Stage::Mse {
+            id,
+            presented,
+            data,
+            clock,
+            ..
+        } = &mut e.stage
+        else {
+            return;
+        };
+        let never_decoded = !*presented;
+        if never_decoded {
+            *data = false;
+            e.state.ready_state = e.state.ready_state.min(1);
+        }
+        *clock = None;
+        e.state.error = Some(DECODE);
+        e.state.network_state = 1;
+        self.mse_decode_errors.push(*id);
+        if never_decoded {
+            self.events.retain(|ev| {
+                ev.node != node
+                    || !matches!(
+                        ev.kind,
+                        "loadeddata" | "canplay" | "canplaythrough" | "playing"
+                    )
+            });
+        }
+        self.queue(node, "error");
+    }
+
+    /// Whether a MediaSource's video posted a frame since the last call.
+    pub(crate) fn take_mse_posted(&mut self) -> bool {
+        std::mem::take(&mut self.mse_posted)
+    }
+
+    /// The MediaSources whose element took a decode error since the last call: each is
+    /// told (web_mse.js), so `appendBuffer` throws InvalidStateError.
+    pub(crate) fn take_mse_decode_errors(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.mse_decode_errors)
+    }
+
     /// MSE-M2 frames: each attached video with data at its playback position
     /// (HAVE_CURRENT_DATA) shows the frame there: `with_video` runs its argument over
     /// the MediaSource's coded frames for it (codec, the run to decode,
     /// [`rustkit_media::mse::SourceBuffer::video_run`], and the shown frame's time),
     /// decoded here and posted under the element's video key when it is a frame not
-    /// shown yet. Returns whether one was posted.
+    /// shown yet ([`MediaElements::take_mse_posted`]). A frame that does not decode is a
+    /// decode error ([`MediaElements::mse_decode_error`]).
     pub(crate) fn show_mse_frames(
         &mut self,
         with_video: impl Fn(u32, f64, &mut dyn FnMut(&Codec, &[&CodedFrame], f64)),
-    ) -> bool {
+    ) {
         let mut posted = false;
+        let mut failed = Vec::new();
         for (node, e) in self.elements.iter_mut() {
             let Stage::Mse {
                 id,
                 key,
                 shown,
+                presented,
                 decoder,
                 ..
             } = &mut e.stage
             else {
                 continue;
             };
-            if !e.video || e.state.ready_state < 2 {
+            if !e.video || e.state.ready_state < 2 || e.state.error.is_some() {
                 continue;
             }
             with_video(*id, e.state.current_time, &mut |codec, run, pts| {
                 if *shown == Some(pts) {
                     return;
                 }
-                // A frame that does not decode is not tried again at the same time.
                 *shown = Some(pts);
                 match decode_shown(decoder, codec, run, pts) {
-                    Some(picture) => {
+                    Ok(Some(picture)) => {
                         post_frame(key, picture);
+                        *presented = true;
                         posted = true;
                     }
-                    None => tracing::debug!(node = *node, pts, "MSE frame did not decode"),
+                    Ok(None) => {}
+                    Err(Undecodable) => {
+                        tracing::debug!(target: "media_trace", node = *node, pts, "MSE frame did not decode");
+                        failed.push(*node);
+                    }
                 }
             });
         }
-        posted
+        self.mse_posted |= posted;
+        for node in failed {
+            self.mse_decode_error(node);
+        }
     }
 
     /// MSE-M2 playback: each attached element that plays moves its position on the
@@ -1086,8 +1176,11 @@ impl MediaElements {
             .collect();
         for node in nodes {
             let e = self.elements.get_mut(&node).expect("listed");
-            let moving =
-                !e.state.paused && !e.state.seeking && !e.play.stalled && e.state.ready_state >= 3;
+            let moving = !e.state.paused
+                && !e.state.seeking
+                && !e.play.stalled
+                && e.state.ready_state >= 3
+                && e.state.error.is_none();
             let Stage::Mse {
                 clock,
                 source_ended,
@@ -1477,6 +1570,7 @@ impl MediaElements {
                             decoder: None,
                             audio: None,
                             audio_failed: false,
+                            presented: false,
                             source_ended: false,
                             clock: None,
                         };

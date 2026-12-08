@@ -8448,6 +8448,9 @@ impl Engine {
         if Self::poll_mse(&mut view.doc.media, bindings) {
             *view.doc.lay.media_sizes.borrow_mut() = view.doc.media.video_sizes();
         }
+        // The frame the new data shows decodes before its readiness events fire: one
+        // that does not decode takes them back (Chrome 148 decode_error).
+        Self::show_mse(&mut view.doc.media, bindings);
         if Self::fire_media_events(&mut view.doc.media, bindings, id) > 0 {
             inspector_glue::drain_errors(bindings, &view.inspector, "media");
         }
@@ -24464,6 +24467,20 @@ impl Engine {
         resized
     }
 
+    /// MSE-M2: each attached video shows the frame at its position (decoded, posted for
+    /// the next present: [`media::MediaElements::take_mse_posted`]); a MediaSource whose
+    /// video failed to decode is told, so it takes no more appends.
+    fn show_mse(media: &mut media::MediaElements, bindings: &DomBindings) {
+        media.show_mse_frames(|source, t, f| {
+            bindings.with_mse_video(source, t, |codec, run, pts| f(codec, run, pts));
+        });
+        for source in media.take_mse_decode_errors() {
+            if let Err(e) = bindings.mse_decode_error(source) {
+                debug!(source, error = %e, "MSE decode error not told");
+            }
+        }
+    }
+
     /// Fire the media events that queued, each with its element's state as of it; a
     /// [`media::MSE_DETACH`] runs its MediaSource's detach in that place instead.
     fn fire_media_events(media: &mut media::MediaElements, bindings: &DomBindings, id: EngineViewId) -> usize {
@@ -24583,11 +24600,10 @@ impl Engine {
             view.doc.media.feed_mse_audio(|id, from, to, f| {
                 bindings.with_mse_audio(id, from, to, |codec, frames| f(codec, frames));
             });
-            tick.new_frames |= view.doc.media.show_mse_frames(|id, t, f| {
-                bindings.with_mse_video(id, t, |codec, run, pts| f(codec, run, pts));
-            });
+            Self::show_mse(&mut view.doc.media, bindings);
         }
         tick.resized |= view.media.take_mse_resized();
+        tick.new_frames |= view.media.take_mse_posted();
         if tick.resized {
             *view.lay.media_sizes.borrow_mut() = view.media.video_sizes();
         }

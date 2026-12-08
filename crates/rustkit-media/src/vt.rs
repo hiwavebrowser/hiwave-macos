@@ -27,7 +27,7 @@ use objc2_core_video::{
 };
 use objc2_foundation::{NSDictionary, NSNumber, NSString};
 use objc2_video_toolbox::{VTDecodeFrameFlags, VTDecodeInfoFlags, VTDecompressionSession};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};
 use std::rc::Rc;
@@ -126,18 +126,27 @@ impl VideoDecoder {
     }
 
     /// Decodes `frame` (length-prefixed NAL units, as MP4 stores them) and returns the
-    /// pictures it produced, with their presentation times in seconds.
+    /// pictures it produced, with their presentation times in seconds. Data that does
+    /// not decode (the call or a picture fails) is an error.
     pub fn decode(&mut self, frame: &CodedFrame) -> Result<Vec<(f64, RgbaFrame)>, VtError> {
         let sample = self.sample(frame)?;
         let out: Rc<RefCell<Vec<(f64, RgbaFrame)>>> = Rc::default();
         let sink = out.clone();
+        // A picture that did not decode (bad data: kVTVideoDecoderBadDataErr) reports
+        // its status here, not from the call.
+        let failed: Rc<Cell<i32>> = Rc::default();
+        let failure = failed.clone();
         let handler = RcBlock::new(
             move |status: i32,
                   _info: VTDecodeInfoFlags,
                   image: *mut CVImageBuffer,
                   pts: CMTime,
                   _duration: CMTime| {
-                if status != 0 || image.is_null() {
+                if status != 0 {
+                    failure.set(status);
+                    return;
+                }
+                if image.is_null() {
                     return;
                 }
                 // SAFETY: VideoToolbox hands a valid image buffer for the handler's duration.
@@ -162,6 +171,9 @@ impl VideoDecoder {
         }
         // SAFETY: plain call on a live session.
         unsafe { self.session.wait_for_asynchronous_frames() };
+        if failed.get() != 0 {
+            return Err(VtError::Os("VTDecompressionOutputHandler", failed.get()));
+        }
         let frames = std::mem::take(&mut *out.borrow_mut());
         Ok(frames)
     }

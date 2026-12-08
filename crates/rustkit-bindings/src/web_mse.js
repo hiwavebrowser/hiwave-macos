@@ -479,6 +479,11 @@
         var m = STATE.get(ms);
         return m.init ? JSON.parse(call(0, 0, 'mseBuffered', m.id, -1, m.readyState === 'ended') || '[]') : [];
     };
+    // The attached element took a decode error: appends throw from here on.
+    __rk.mseErrored = function (id) {
+        var ms = ATTACHED.get(id);
+        if (ms) STATE.get(ms).errored = true;
+    };
     // What the attached element reads, as JSON: the MediaSource's readyState and duration
     // ("Infinity" or null for NaN), whether an init segment came, the video size, and the
     // buffered ranges (MSE §2.4.4 HTMLMediaElement.buffered). `now`: the element's
