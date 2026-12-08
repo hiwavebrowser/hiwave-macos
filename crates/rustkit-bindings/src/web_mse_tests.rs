@@ -504,3 +504,32 @@ fn collected_media_sources_free_their_coded_frames() {
     b.evaluate("0").unwrap();
     assert_eq!(b.media.borrow().mse_held(), (0, 0));
 }
+
+/// Chrome 148's quota (receipt case `quota`, paused at 0): the append after 1425 throws
+/// QuotaExceededError synchronously and leaves the buffer as it was.
+#[test]
+fn a_full_buffer_throws_quota_exceeded() {
+    let b = rig(&[AV]);
+    append(&b, 0, "av/init.mp4");
+    for n in 1..=4 {
+        give(&b, &format!("s{n}"), fixture(&format!("av/seg{n}.m4s")));
+    }
+    b.evaluate("var __n = 0, __thrown = null;").unwrap();
+    let q = chrome(&["quota", "full"]);
+    while ev(&b, "String(__thrown)") == "null" {
+        b.evaluate(
+            "try { sbs[0].appendBuffer(__bytes['s' + (__n % 4 + 1)]); __n++; } catch (e) { __thrown = e.name; }
+             if (!__thrown && __n % 4 === 0) sbs[0].addEventListener('updateend', function () { sbs[0].timestampOffset += 4; }, { once: true });",
+        )
+        .unwrap();
+        b.run_timers(0, 1_000).unwrap();
+        assert!(ev(&b, "__n") != "5000", "never full");
+    }
+    assert_eq!(ev(&b, "__thrown"), q["thrown"].as_str().unwrap());
+    assert_eq!(ev(&b, "__n"), q["appends"].to_string());
+    assert_eq!(ev(&b, "sbs[0].updating"), "false");
+    assert_eq!(
+        ev(&b, "JSON.stringify(ranges(sbs[0].buffered))"),
+        q["buffered"].to_string()
+    );
+}
