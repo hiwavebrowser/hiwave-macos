@@ -30,7 +30,7 @@ Replay (bisecting a lost point offline, no live load):
       --capture-bin BIN --out DIR [--url URL] [--server tools/replay/server.py]
 
 starts the loopback HAR replay server on the archived HAR (the handtest one,
-~/Repos/.worktrees/handtest-runs/replay-tools-727/tools/replay/server.py, or REALSITE_REPLAY_SERVER)
+this checkout's tools/replay/server.py, or REALSITE_REPLAY_SERVER)
 and runs BIN with the board's arguments and `--replay-proxy`, writing DIR/rustkit.ppm,
 DIR/rustkit-display-list.json, DIR/misses.txt and DIR/replay.json. Run it once per candidate
 binary and compare the frames (or `node tools/parity_oracle/realsite.mjs diff` against the
@@ -71,9 +71,8 @@ REQUEST_HEADER_PREFIXES = ("sec-fetch-",)
 def request_header_kept(name):
     name = str(name).lower()
     return name in REQUEST_HEADERS or name.startswith(REQUEST_HEADER_PREFIXES)
-DEFAULT_SERVER = (
-    Path.home() / "Repos/.worktrees/handtest-runs/replay-tools-727/tools/replay/server.py"
-)
+# This checkout's own replay server; an out-of-tree copy refused request bursts (no request queue).
+DEFAULT_SERVER = Path(__file__).resolve().parent.parent / "tools/replay/server.py"
 
 
 def archive_enabled():
@@ -188,6 +187,30 @@ def main_document(har):
     return (entries[i].get("request") or {}).get("url"), text
 
 
+def _no_document(har, out):
+    """The replay result when a HAR has no 2xx HTML answer: "blocked" with the recorded status and
+    title when the top-level HTML answer was an error page (a bot wall such as Cloudflare's 403),
+    else "error". Written to OUT/replay.json either way."""
+    res = {"status": "error", "error": "no HTML document in the HAR to start from"}
+    for e in (har.get("log") or {}).get("entries") or []:
+        resp = e.get("response") or {}
+        status = resp.get("status") or 0
+        if status >= 400 and "html" in _mime(e).lower():
+            text = (resp.get("content") or {}).get("text") or ""
+            if (resp.get("content") or {}).get("encoding") == "base64":
+                text = base64.b64decode(text).decode("utf-8", errors="replace")
+            m = re.search(r"<title[^>]*>(.*?)</title>", text, re.I | re.S)
+            title = m.group(1).strip() if m else ""
+            res = {"status": "blocked", "recorded_status": status, "recorded_title": title,
+                   "url": (e.get("request") or {}).get("url"),
+                   "error": "the site answered the recording with HTTP %d (%s): nothing to replay; "
+                            "re-record it" % (status, title or "no title")}
+            break
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "replay.json").write_text(json.dumps(res, indent=1), encoding="utf-8")
+    return res
+
+
 def archive_inputs(site_dir, side, raw_har, cap_bytes, keep_images=None):
     """Slim and gzip `raw_har` into SITE/<side>.har.gz, write SITE/<side>-document.html, remove the
     raw file whatever happens; returns what was kept (or `{"error": ...}`)."""
@@ -242,7 +265,7 @@ def replay_site(har_gz, url, capture_bin, out_dir, server=None, width=1280, heig
         if not url:
             doc = main_document(json.loads(text))
             if not doc:
-                return {"status": "error", "error": "no HTML document in the HAR to start from"}
+                return _no_document(json.loads(text), out)
             url = doc[0]
         misses = out / "misses.txt"
         server_log = open(out / "server.log", "w")
@@ -294,7 +317,7 @@ def main():
                                     "(redirect hops do not go through the replay proxy)")
     r.add_argument("--capture-bin", required=True)
     r.add_argument("--out", required=True)
-    r.add_argument("--server", help="tools/replay/server.py (default: REALSITE_REPLAY_SERVER or handtest's)")
+    r.add_argument("--server", help="tools/replay/server.py (default: REALSITE_REPLAY_SERVER or this checkout's)")
     r.add_argument("--width", type=int, default=1280)
     r.add_argument("--height", type=int, default=800)
     r.add_argument("--timeout-ms", type=int, default=30000)
