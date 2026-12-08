@@ -353,6 +353,48 @@ const CASES = {
     await sleep(100);
     return { log: r.log, state: r.state(), error: r.v.error && r.v.error.code, append_after_error: after };
   },
+  // Page-built fragments of tiny samples (R1 H3 on feat/mse-bindings): one trun of
+  // `count` samples of `size` bytes over an mdat of count*size zero bytes, on the
+  // video-only and audio-only fixtures. Whether the append is accepted, and buffered.
+  tiny_samples: async () => {
+    const be = (n) => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+    const bx = (kind, body) => [...be(body.length + 8), ...[...kind].map((c) => c.charCodeAt(0)), ...body];
+    const full = (kind, v, flags, body) => bx(kind, [v, (flags >>> 16) & 255, (flags >>> 8) & 255, flags & 255, ...body]);
+    const segment = (count, size, dur) => {
+      const build = (off) => {
+        const tfhd = full('tfhd', 0, 0x20000 | 0x8 | 0x10, [...be(1), ...be(dur), ...be(size)]);
+        const tfdt = full('tfdt', 1, 0, [0, 0, 0, 0, 0, 0, 0, 0]);
+        const trun = full('trun', 0, 0x1, [...be(count), ...be(off)]);
+        return bx('moof', [...full('mfhd', 0, 0, be(1)), ...bx('traf', [...tfhd, ...tfdt, ...trun])]);
+      };
+      const moofLen = build(0).length;
+      const out = new Uint8Array(moofLen + 8 + count * size);
+      out.set(build(moofLen + 8));
+      out.set(be(count * size + 8), moofLen);
+      out.set([109, 100, 97, 116], moofLen + 4);
+      return out;
+    };
+    const run = async (dir, type, count, size, dur) => {
+      const r = new Rig();
+      await r.open();
+      r.add(type);
+      await r.append(0, `/${dir}/init.mp4`);
+      const st = await r.append(0, segment(count, size, dur), `${count} x ${size} B`);
+      await sleep(100);
+      const events = r.log.filter((l) => l.startsWith('sb0:') || l.startsWith('ms:source')).slice(-4);
+      return { events, buffered: st.sb[0], ms_state: r.ms.readyState };
+    };
+    const V = 'video/mp4; codecs="avc1.42E01E"';
+    const A = 'audio/mp4; codecs="mp4a.40.2"';
+    return {
+      // H.264 samples are length-prefixed NAL units: 1 byte is shorter than a length.
+      video_1B: await run('v64', V, 64, 1, 1000),
+      video_4B: await run('v64', V, 64, 4, 1000),
+      video_5B: await run('v64', V, 64, 5, 1000),
+      audio_1B: await run('a', A, 64, 1, 1024),
+      audio_1B_many: await run('a', A, 100000, 1, 1024),
+    };
+  },
   // Setting the duration below the highest buffered presentation time (MSE §2.4.6
   // duration change): what each value does, and the duration after.
   duration_below: async (AV) => {

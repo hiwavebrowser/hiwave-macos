@@ -1853,6 +1853,68 @@
           "duration": 2.5
         }
       ]
+    },
+    "tiny_samples": {
+      "video_1B": {
+        "events": [
+          "sb0:updatestart:u1:[]",
+          "sb0:error:u0:[]",
+          "sb0:updateend:u0:[]",
+          "ms:sourceended:ended:dInfinity"
+        ],
+        "buffered": [],
+        "ms_state": "ended"
+      },
+      "video_4B": {
+        "events": [
+          "sb0:updatestart:u1:[]",
+          "sb0:error:u0:[]",
+          "sb0:updateend:u0:[]",
+          "ms:sourceended:ended:dInfinity"
+        ],
+        "buffered": [],
+        "ms_state": "ended"
+      },
+      "video_5B": {
+        "events": [
+          "sb0:updatestart:u1:[]",
+          "sb0:error:u0:[]",
+          "sb0:updateend:u0:[]",
+          "ms:sourceended:ended:dInfinity"
+        ],
+        "buffered": [],
+        "ms_state": "ended"
+      },
+      "audio_1B": {
+        "events": [
+          "sb0:updateend:u0:[]",
+          "sb0:updatestart:u1:[]",
+          "sb0:update:u0:[[0,1.4382]]",
+          "sb0:updateend:u0:[[0,1.4382]]"
+        ],
+        "buffered": [
+          [
+            0,
+            1.4382
+          ]
+        ],
+        "ms_state": "open"
+      },
+      "audio_1B_many": {
+        "events": [
+          "sb0:updateend:u0:[]",
+          "sb0:updatestart:u1:[]",
+          "sb0:update:u0:[[0,2321.9476]]",
+          "sb0:updateend:u0:[[0,2321.9476]]"
+        ],
+        "buffered": [
+          [
+            0,
+            2321.9476
+          ]
+        ],
+        "ms_state": "open"
+      }
     }
   }
 }

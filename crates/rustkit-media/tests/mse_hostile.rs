@@ -130,3 +130,98 @@ fn a_moof_followed_by_a_moof_is_an_append_error() {
     bad.extend_from_slice(&seg);
     assert!(sb.append(&bad).is_err());
 }
+
+/// What a buffer holds in memory: its bytes (frames' and unparsed) and a frame record
+/// per coded frame.
+fn memory_held(sb: &SourceBuffer) -> usize {
+    let frames = sb.frames(true).len() + sb.frames(false).len();
+    sb.held_bytes() + frames * std::mem::size_of::<rustkit_media::mse::CodedFrame>()
+}
+
+fn fed(dir: &str) -> (SourceBuffer, u32) {
+    let init = fixture(dir, "init.mp4");
+    let mut sb = SourceBuffer::new();
+    sb.append(&init).expect("init");
+    (sb, track_id(&init))
+}
+
+/// One trun of `count` samples of `size` zero bytes each, `duration` apart.
+fn tiny(id: u32, count: u32, size: u32, duration: u32) -> Vec<u8> {
+    segment(Segment {
+        track: id,
+        duration,
+        size,
+        truns: 1,
+        count,
+        payload: (count * size) as usize,
+        ..Segment::default()
+    })
+}
+
+const RECEIPT: &str = include_str!("../../../docs/diagnostics/2026-12-07/media_mse_cft148.json");
+
+fn chrome(case: &str) -> serde_json::Value {
+    let v: serde_json::Value = serde_json::from_str(RECEIPT).unwrap();
+    assert_eq!(v["chrome"], "148.0.7778.216");
+    v["cases"]["tiny_samples"][case].clone()
+}
+
+/// R1 H3 (delta at 0c859b1a5): a trun of one-byte samples made a frame record per
+/// input byte (1 MiB in, ~274 MB held). H.264 samples are length-prefixed NAL units,
+/// and Chrome 148 refuses one shorter than its length (tiny_samples video_1B, and
+/// video_5B: a zero length): the append errors, nothing is held.
+#[test]
+fn a_mib_of_one_byte_video_samples_holds_at_most_twice_its_size() {
+    assert!(chrome("video_1B")["buffered"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    let (mut sb, id) = fed("v64");
+    let seg = tiny(id, 1 << 20, 1, 1000);
+    let result = sb.append(&seg);
+    assert!(result.is_err(), "Chrome refuses it: {result:?}");
+    assert!(
+        memory_held(&sb) <= 2 * seg.len(),
+        "{} bytes held from a {}-byte append",
+        memory_held(&sb),
+        seg.len()
+    );
+}
+
+#[test]
+fn zero_length_nal_units_are_refused() {
+    assert!(chrome("video_5B")["buffered"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    let (mut sb, id) = fed("v64");
+    assert!(sb.append(&tiny(id, 64, 5, 1000)).is_err());
+}
+
+/// AAC samples are not length-prefixed: Chrome 148 takes 100,000 one-byte samples
+/// (tiny_samples audio_1B_many, buffered to 2321.9476 s). Each frame is charged its
+/// bytes and its record against the stream's quota as it is parsed, so a MiB of them
+/// (a frame record each, past the 12 MiB audio quota) is refused before it is held.
+#[test]
+fn a_mib_of_one_byte_audio_samples_is_refused_before_it_is_held() {
+    let (mut sb, id) = fed("a");
+    let seg = tiny(id, 1 << 20, 1, 1024);
+    let _ = sb.append(&seg);
+    assert!(
+        memory_held(&sb) <= 2 * seg.len(),
+        "{} bytes held from a {}-byte append",
+        memory_held(&sb),
+        seg.len()
+    );
+}
+
+#[test]
+fn a_hundred_thousand_one_byte_audio_samples_buffer_as_in_chrome() {
+    let want = chrome("audio_1B_many");
+    let (mut sb, id) = fed("a");
+    sb.append(&tiny(id, 100_000, 1, 1024))
+        .expect("Chrome takes it");
+    let end = sb.buffered(false).last().map(|r| r.1).unwrap_or(0.0);
+    let want_end = want["buffered"][0][1].as_f64().unwrap();
+    assert!((end - want_end).abs() < 1e-3, "{end} vs Chrome {want_end}");
+}
