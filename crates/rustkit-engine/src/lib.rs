@@ -52727,6 +52727,20 @@ struct RestylePlan {
     pending: HashMap<usize, usize>,
 }
 
+/// `node`'s parent in the flat tree, the tree a build walks (`Node::flat_children`): a host's
+/// child's is the slot it is assigned to (none when it is not assigned: it has no box), a shadow
+/// tree's top-level node's is the host, anything else's its parent.
+fn flat_parent(node: &Rc<rustkit_dom::Node>) -> Option<Rc<rustkit_dom::Node>> {
+    let parent = node.parent()?;
+    if parent.shadow_root().is_some() {
+        return node.assigned_slot();
+    }
+    if parent.is_shadow_root() {
+        return parent.shadow_host();
+    }
+    Some(parent)
+}
+
 fn restyle_plan(document: &Document, written: &[usize]) -> Result<RestylePlan, &'static str> {
     let body = document.body().map(|body| body.id.raw());
     let mut above: HashMap<usize, Vec<usize>> = HashMap::new();
@@ -52734,11 +52748,13 @@ fn restyle_plan(document: &Document, written: &[usize]) -> Result<RestylePlan, &
         let Some(node) = document.get_node(rustkit_dom::NodeId::new(*raw)) else {
             return Err("a written element left the document");
         };
+        // The chain the build walks down: the flat tree's (STYLE-PAINT-CHECK). A host's shadow
+        // tree is built under the host, and a host's child under the slot it is assigned to.
         let mut chain = Vec::new();
-        let mut parent = node.parent();
+        let mut parent = flat_parent(&node);
         while let Some(p) = parent {
             chain.push(p.id.raw());
-            parent = p.parent();
+            parent = flat_parent(&p);
         }
         above.insert(*raw, chain);
     }

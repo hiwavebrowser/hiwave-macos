@@ -937,18 +937,18 @@ pub(crate) fn style_test_passes(test: &str, value: Option<&str>) -> bool {
     }
 }
 
-/// IDLE-RELAYOUT F2: an inline `style` write on a light-DOM shadow host (not itself slotted) whose
-/// shadow sheets do not read the `style` attribute (`:host([style])`, and `:host-context` in the
-/// trees nested in it). The write changes the host's declarations and nothing else, as in the
-/// document (the index covers the document's sheets), so it takes the same path as there; the
-/// restyle build reaches the host and builds its shadow tree under it. A slotted element is left
-/// to the full path: that build does not reach it through its slot.
+/// IDLE-RELAYOUT F2, STYLE-PAINT-CHECK: an inline `style` write on a light-DOM element in a
+/// shadow scope (a host, or an element slotted into one) when no shadow sheet that can see the
+/// element reads the `style` attribute (`:host([style])`, `::slotted([style])`, `:host-context` in
+/// the trees nested under it). A write inside a shadow tree stays on the full path (the dirty set
+/// does not place nodes there). The write changes the element's
+/// declarations and nothing else, as in the document (the index covers the document's sheets),
+/// so it takes the same path as there. The restyle build walks the flat tree to it
+/// (`restyle_plan`).
 fn style_write_unread_in_shadow(node: &Rc<Node>, kind: MutationKind) -> bool {
-    if kind != MutationKind::Style || node.containing_shadow_root().is_some() || node.is_slot() {
-        return false;
-    }
-    let slotted = node.parent().is_some_and(|parent| parent.shadow_root().is_some() || parent.is_slot());
-    node.shadow_root().is_some() && !slotted && !crate::shadow_tree::shadow_sheets_read_style_attribute(node)
+    kind == MutationKind::Style
+        && node.containing_shadow_root().is_none()
+        && !crate::shadow_tree::shadow_sheets_read_style_attribute(node)
 }
 
 /// In a shadow tree, a shadow host, or slotted into one: shadow sheets and
