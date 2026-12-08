@@ -2744,6 +2744,7 @@ impl DomBindings {
     /// `MutationLog`), which are reset. Taken with `take_dirty`; a
     /// `mark_dirty` from the embedder records nothing here.
     pub fn take_mutation_log(&self) -> MutationLog {
+        self.dom_host.borrow_mut().forced_log_cursor = 0;
         self.mutation_log.take()
     }
 

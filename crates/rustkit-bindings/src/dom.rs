@@ -244,6 +244,11 @@ pub struct ControlWrites {
     /// (a constant `width` beside a `transform`) made every read of every
     /// frame build the whole tree.
     pub layer_only: bool,
+    /// FORCED-SUBTREE-BUILD: the script writes since the last forced build in this task, or since
+    /// the log was last taken (`None` when the bindings keep no log). `full` when the log overflowed
+    /// or a mark with no record behind it is pending (`DirtyMark::unlogged`): no dirty set is
+    /// trusted from it then.
+    pub log_since: Option<MutationLog>,
     /// REBUILD-AUDIT-READS: the read needs computed style alone. The engine styles the DOM
     /// (the build) without the layout pass, and the result carries only `computed_lines`; its
     /// geometry, hit tester and text rects are not a layout's and are not used.
@@ -354,6 +359,12 @@ pub(crate) struct DomHost {
     pub(crate) forced_layout: Option<ForcedLayout>,
     /// LAT22 probe: the element of the geometry read in progress.
     pub(crate) forced_read_node: Option<usize>,
+    /// FORCED-SUBTREE-BUILD: the page's `MutationLog` (shared with `DomBindings`), and how many of
+    /// its records the last forced build saw. A forced build is handed the records after the
+    /// cursor (`ControlWrites::log_since`): the writes since the tree it may splice into was built.
+    /// Taking the log (`DomBindings::take_mutation_log`) puts the cursor back to 0.
+    pub(crate) mutation_log: Option<Rc<RefCell<MutationLog>>>,
+    pub(crate) forced_log_cursor: usize,
     /// Forced layouts since the engine last took the count
     /// (`DomBindings::take_forced_layouts`).
     pub(crate) forced_layouts: u64,
@@ -790,6 +801,16 @@ impl DomHost {
                 // A read for hidden styles wants a build, not a frame over the published boxes.
                 layer_only: dirty.only_layer_written_since_layout() && cause != "hidden_style",
                 style_only: false,
+                log_since: h.mutation_log.as_ref().map(|log| {
+                    let log = log.borrow();
+                    match log.full || dirty.unlogged() {
+                        true => MutationLog { records: Vec::new(), full: true },
+                        false => MutationLog {
+                            records: log.records[h.forced_log_cursor.min(log.records.len())..].to_vec(),
+                            full: false,
+                        },
+                    }
+                }),
                 probe: ForcedReadProbe {
                     read,
                     cause,
@@ -828,6 +849,10 @@ impl DomHost {
         s.y = s.y.min(s.max_y.max(0.0));
         h.scroll = (s.x, s.y);
         h.forced_in_task += 1;
+        if !laid.framed {
+            // FORCED-SUBTREE-BUILD: the next forced build splices into this one's tree.
+            h.forced_log_cursor = h.mutation_log.as_ref().map_or(0, |log| log.borrow().records.len());
+        }
         if laid.framed {
             // LAT19: a frame over the published boxes, not a layout.
             h.forced_report.framed += 1;
@@ -910,6 +935,7 @@ impl DomHost {
                 checked: std::mem::take(&mut h.checked_writes),
                 layer_only: false,
                 style_only: true,
+                log_since: None,
                 probe: ForcedReadProbe {
                     read,
                     cause,
@@ -2746,6 +2772,7 @@ pub(crate) fn install(
     mutations: &Rc<RefCell<ScriptMutations>>,
     log: &Rc<RefCell<MutationLog>>,
 ) -> Result<(), JsError> {
+    host.borrow_mut().mutation_log = Some(log.clone());
     // `__rustkit_dom_resolve(base, relative)`: the absolute URL `relative`
     // names against `base`, or null when either does not parse. Backs the
     // URL-reflecting attributes (`script.src`).

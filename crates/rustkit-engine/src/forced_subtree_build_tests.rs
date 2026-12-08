@@ -51,3 +51,25 @@ fn reads_after_shadow_tree_inserts_build_the_written_subtrees() {
     assert_eq!(forced, 2, "each insert's first read lays out");
     assert!(walked <= MOST_WALKED, "the two forced builds walked {walked} elements");
 }
+
+/// The gate's arm: under `boxes-verify` each forced splice is compared with a full build beside it,
+/// and the two forced builds of each case did splice.
+#[test]
+fn forced_splices_match_a_full_build_under_boxes_verify() {
+    for (name, page, root) in [
+        ("light", include_str!("../../../docs/diagnostics/2026-12-07/forced-subtree-build/page-light.html"), "document"),
+        ("shadow", include_str!("../../../docs/diagnostics/2026-12-07/forced-subtree-build/page-shadow.html"), "document.getElementById('host').shadowRoot"),
+    ] {
+        set_retained_styles_for_test(Some(RetainedStyles::BoxesVerify));
+        let (mismatches, spliced) = (splice_mismatches_for_test(), splices_for_test().0);
+        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 200 }).expect("view");
+        engine.load_html(view, page).expect("load_html");
+        engine.execute_script(view, &format!("var ROOT = {root};\n{SCRIPT}")).unwrap();
+        let values = read(&mut engine, view, "window.__w");
+        set_retained_styles_for_test(None);
+        assert_eq!(values, "80,90,110,2100", "{name}: Chrome 148");
+        assert_eq!(splice_mismatches_for_test() - mismatches, 0, "{name}: a forced splice differs from a full build");
+        assert!(splices_for_test().0 - spliced >= 2, "{name}: the forced builds did not splice (last miss {:?})", splices_for_test().1);
+    }
+}
