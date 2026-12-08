@@ -43,6 +43,13 @@ class FrameIsBlank(unittest.TestCase):
         self.assertTrue(realsite_board.frame_is_blank(0.0100, CHATGPT_CHROME))
         self.assertTrue(realsite_board.frame_is_blank(0.0199, 0.05))
 
+    def test_a_blank_oracle_is_no_reference(self):
+        # #1774 R1 nit 2: Chrome's frame at 0 % let a fully blank RustKit frame pass (0 < 0.5 * 0
+        # is false). Chrome's own frame must clear the same floor before it can relax it.
+        self.assertTrue(realsite_board.frame_is_blank(0.0, 0.0))
+        self.assertTrue(realsite_board.frame_is_blank(0.0100, 0.0150))
+        self.assertTrue(scorer_v2.frame_is_blank(0.0, 0.0))
+
     def test_at_or_over_the_floor_is_never_blank(self):
         self.assertFalse(realsite_board.frame_is_blank(0.02, 0.50))
         self.assertFalse(realsite_board.frame_is_blank(0.30, None))
@@ -113,6 +120,13 @@ class Site(unittest.TestCase):
         self.assertEqual(r["loads"]["why"], "blank frame (1.00% non-background; Chrome 3.29%)")
 
 
+    def test_a_blank_rustkit_frame_against_a_blank_chrome_frame_is_oracle_blank(self):
+        r = score(0.0, 0.0)
+        self.assertFalse(r["loads"]["pass"], r["loads"])
+        self.assertEqual(r["loads"]["why"],
+                         "oracle-blank: blank frame (0.00% non-background; Chrome 0.00% is under the floor too)")
+
+
 class ScorerV2(unittest.TestCase):
 
     def record(self):
@@ -133,6 +147,13 @@ class ScorerV2(unittest.TestCase):
         cat, _, _ = scorer_v2.classify_frame("chatgpt", self.record(), self.features(0.0176),
                                              {"color_count": 900, "non_bg_fraction": 0.0329})
         self.assertNotEqual(cat, "BLANK_SHELL")
+
+    def test_a_blank_frame_against_a_blank_chrome_frame_is_a_blank_shell(self):
+        rec = self.record()
+        rec["readable"]["rustkit_words"] = 0
+        cat, _, _ = scorer_v2.classify_frame("chatgpt", rec, self.features(0.0),
+                                             {"color_count": 1, "non_bg_fraction": 0.0})
+        self.assertEqual(cat, "BLANK_SHELL")
 
     def test_under_half_of_chrome_is_still_a_blank_shell(self):
         cat, _, _ = scorer_v2.classify_frame("chatgpt", self.record(), self.features(0.0100),
