@@ -26,6 +26,9 @@
 //!            └── VideoDecoder (TODO)
 //! ```
 
+/// AAC output under the media clock for MediaSource (MEDIA-AVF Milestone 2, §4.2).
+#[cfg(target_os = "macos")]
+pub mod audio_sync;
 #[cfg(target_os = "macos")]
 pub mod avf;
 /// The main-thread `MediaHost` on AVFoundation (MEDIA-AVF step 3), behind `media-avf`.

@@ -44,7 +44,7 @@ pub enum VtError {
 /// The microsecond timescale sample times are given to VideoToolbox in.
 const TIMESCALE: i32 = 1_000_000;
 
-fn cm_time(seconds: f64) -> CMTime {
+pub(crate) fn cm_time(seconds: f64) -> CMTime {
     // SAFETY: a plain constructor.
     unsafe { CMTime::new((seconds * TIMESCALE as f64).round() as i64, TIMESCALE) }
 }
@@ -168,39 +168,7 @@ impl VideoDecoder {
 
     fn sample(&self, frame: &CodedFrame) -> Result<CFRetained<CMSampleBuffer>, VtError> {
         let len = frame.data.len();
-        let mut block: *mut CMBlockBuffer = ptr::null_mut();
-        // SAFETY: CoreMedia allocates `len` bytes itself (null memory block, assure now);
-        // the out-pointer is a local.
-        let status = unsafe {
-            CMBlockBuffer::create_with_memory_block(
-                None,
-                ptr::null_mut(),
-                len,
-                None,
-                ptr::null(),
-                0,
-                len,
-                kCMBlockBufferAssureMemoryNowFlag,
-                NonNull::from(&mut block),
-            )
-        };
-        let block = NonNull::new(block)
-            .filter(|_| status == 0 && len > 0)
-            .ok_or(VtError::Os("CMBlockBufferCreateWithMemoryBlock", status))?;
-        // SAFETY: as above.
-        let block = unsafe { CFRetained::from_raw(block) };
-        // SAFETY: the block holds `len` bytes; the source is `len` bytes long.
-        let status = unsafe {
-            CMBlockBuffer::replace_data_bytes(
-                NonNull::new_unchecked(frame.data.as_ptr() as *mut c_void),
-                &block,
-                0,
-                len,
-            )
-        };
-        if status != 0 {
-            return Err(VtError::Os("CMBlockBufferReplaceDataBytes", status));
-        }
+        let block = block_buffer(&frame.data)?;
         let timing = CMSampleTimingInfo {
             duration: cm_time(frame.duration),
             presentationTimeStamp: cm_time(frame.pts),
@@ -227,6 +195,45 @@ impl VideoDecoder {
         // SAFETY: as above.
         Ok(unsafe { CFRetained::from_raw(sample) })
     }
+}
+
+/// A CoreMedia block buffer holding a copy of `data` (not empty).
+pub(crate) fn block_buffer(data: &[u8]) -> Result<CFRetained<CMBlockBuffer>, VtError> {
+    let len = data.len();
+    let mut block: *mut CMBlockBuffer = ptr::null_mut();
+    // SAFETY: CoreMedia allocates `len` bytes itself (null memory block, assure now); the
+    // out-pointer is a local.
+    let status = unsafe {
+        CMBlockBuffer::create_with_memory_block(
+            None,
+            ptr::null_mut(),
+            len,
+            None,
+            ptr::null(),
+            0,
+            len,
+            kCMBlockBufferAssureMemoryNowFlag,
+            NonNull::from(&mut block),
+        )
+    };
+    let block = NonNull::new(block)
+        .filter(|_| status == 0 && len > 0)
+        .ok_or(VtError::Os("CMBlockBufferCreateWithMemoryBlock", status))?;
+    // SAFETY: a Create call's result is ours to release.
+    let block = unsafe { CFRetained::from_raw(block) };
+    // SAFETY: the block holds `len` bytes; the source is `len` bytes long.
+    let status = unsafe {
+        CMBlockBuffer::replace_data_bytes(
+            NonNull::new_unchecked(data.as_ptr() as *mut c_void),
+            &block,
+            0,
+            len,
+        )
+    };
+    if status != 0 {
+        return Err(VtError::Os("CMBlockBufferReplaceDataBytes", status));
+    }
+    Ok(block)
 }
 
 impl Drop for VideoDecoder {
