@@ -219,6 +219,7 @@ fn a_forced_read_after_writes_the_set_places_nowhere_lays_out_nothing() {
 fn a_forced_read_after_an_empty_set_answers_as_a_full_build() {
     set_retained_styles_for_test(Some(RetainedStyles::BoxesVerify));
     let mismatches = splice_mismatches_for_test();
+    let verified = answers_verified_for_test();
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
     let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 200 }).expect("view");
     engine
@@ -236,4 +237,7 @@ fn a_forced_read_after_an_empty_set_answers_as_a_full_build() {
     // A full build's values (m 20 px wide, one 18 px line; n 30 px tall, so the next block at 48).
     assert_eq!(read(&mut engine, view, "window.__w"), "20,20,48,30,20");
     assert_eq!(mismatches, 0);
+    // The reads after the unread class writes would have been answered from the last forced
+    // layout: boxes-verify laid them out fresh and compared.
+    assert!(answers_verified_for_test() > verified, "no read was checked against a fresh layout");
 }

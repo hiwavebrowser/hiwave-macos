@@ -29559,6 +29559,15 @@ impl Engine {
                         let now = forced_reuse::Stamp::take(&lctx, &lay, &document, &building.for_build(), bounds);
                         (kept && forced.stamp.same_but_dom(&now)).then(|| forced.tree.clone())
                     });
+                    // Under boxes-verify the read is laid out fresh as well, and what it would have
+                    // answered from the last layout is compared with that (below).
+                    let laid = match retained_styles_mode() == RetainedStyles::BoxesVerify {
+                        true => {
+                            *lay.answered_unverified.borrow_mut() = laid;
+                            None
+                        }
+                        false => laid,
+                    };
                     if let Some(built) = laid {
                         drop(keep_tree);
                         drop(memo_aside);
@@ -29623,6 +29632,33 @@ impl Engine {
             let content_height = scrollable_bottom(&built, lay.html_clips.get());
             let max_scroll = (0.0, (content_height - bounds.1 as f32).max(0.0));
             let built = Rc::new(built);
+            // FORCED-EMPTY-SET under boxes-verify: what the read would have answered from the last
+            // forced layout, against this fresh layout: the geometry and computed-style text the
+            // bindings read, and the scroll extent. Counted with the splice differences.
+            if let Some(answered) = lay.answered_unverified.borrow_mut().take() {
+                #[cfg(test)]
+                ANSWERS_VERIFIED.with(|c| c.set(c.get() + 1));
+                let root_element = document.document_element().map(|e| e.id.raw());
+                let extent = |t: &LayoutBox| scrollable_bottom(t, lay.html_clips.get());
+                let difference = if geometry_only(&answered, root_element) != geometry_only(&built, root_element) {
+                    Some("geometry")
+                } else if extent(&answered) != extent(&built) {
+                    Some("scroll extent")
+                } else {
+                    None
+                };
+                info!(same = difference.is_none(), "Kept box tree: a read the last forced layout would answer, checked against a fresh layout");
+                if let Some(difference) = difference {
+                    let total = SPLICE_DIFFERENCES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                    tracing::error!(
+                        difference,
+                        total,
+                        "Kept box tree: a read answered from the last forced layout differs from a fresh layout"
+                    );
+                    #[cfg(test)]
+                    SPLICE_MISMATCHES.with(|c| c.set(c.get() + 1));
+                }
+            }
             // FORCED-EMPTY-SET: this layout, for a later read in the task whose writes since the set
             // places nowhere, while the tree this build kept is still the kept one.
             *lay.forced_laid.borrow_mut() = (keeping && lay.script_unlaid.borrow().is_some()).then(|| {
@@ -52435,6 +52471,9 @@ thread_local! {
     static SPLICES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Splices a `boxes-verify` build found different from the full build beside them, for tests.
     static SPLICE_MISMATCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// FORCED-EMPTY-SET: reads boxes-verify laid out fresh instead of answering from the last
+    /// forced layout, and compared (tests).
+    static ANSWERS_VERIFIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static RETAINED_STYLES_TEST: std::cell::Cell<Option<RetainedStyles>> = const { std::cell::Cell::new(None) };
 }
 
@@ -52446,6 +52485,12 @@ static SPLICE_DIFFERENCES: std::sync::atomic::AtomicUsize = std::sync::atomic::A
 /// as an error, `Kept box tree: the splice differs from a full build`, with the running `total`.
 pub fn splice_differences() -> usize {
     SPLICE_DIFFERENCES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// FORCED-EMPTY-SET: reads on this thread that boxes-verify compared with a fresh layout (tests).
+#[cfg(test)]
+pub(crate) fn answers_verified_for_test() -> usize {
+    ANSWERS_VERIFIED.with(std::cell::Cell::get)
 }
 
 /// Splices `boxes-verify` builds on this thread found different from a full build so far (tests).

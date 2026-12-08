@@ -806,6 +806,9 @@ pub(crate) struct ViewLayout {
     /// writes since the set places nowhere answers from it while the kept tree is still that one
     /// and the stamp but for the DOM's write count is the same.
     pub(crate) forced_laid: RefCell<Option<(crate::forced_reuse::ForcedTree, u64)>>,
+    /// FORCED-EMPTY-SET under boxes-verify: the last forced layout a read would have been answered
+    /// from, held while the read is laid out fresh to compare with.
+    pub(crate) answered_unverified: RefCell<Option<Rc<rustkit_layout::LayoutBox>>>,
     /// Relayouts that painted a forced layout's tree (tests read it).
     pub(crate) forced_reuses: Cell<u32>,
     /// After a script write that changed more than paint, the relayouts the short path sits out
