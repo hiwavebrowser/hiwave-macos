@@ -16,7 +16,7 @@
 //! never correctness: anything the index cannot place is `ANYWHERE`.
 
 use super::SelectorMatcher;
-use rustkit_bindings::{Gap, MutationKind, MutationLog};
+use rustkit_bindings::{Gap, MutationKind, MutationLog, MutationRecord};
 use rustkit_css::css_ident;
 use rustkit_dom::{Document, Node, NodeId};
 use std::collections::{HashMap, HashSet};
@@ -637,12 +637,34 @@ impl DirtySet {
         let Some(index) = index else {
             return Self::full("no_index");
         };
-        if let Some(set) = Self::sheet_swap(log, document) {
-            return set;
-        }
         let mut set = DirtySet::default();
+        if let Some(flush) = SheetFlush::read(log, document) {
+            document.traverse(|node| {
+                if node.is_element() && flush.subjects.iter().any(|s| s.matches(node)) {
+                    set.mark(node, flush.bits);
+                }
+            });
+            set.records(&flush.rest, document, index);
+            // The rest of the flush is also read against the new sheets' selectors: the index was built
+            // without them (a removed sheet's rules are still in it).
+            if !flush.rest.is_empty() {
+                set.records(&flush.rest, document, &flush.added);
+            }
+        } else {
+            let all: Vec<&MutationRecord> = log.records.iter().collect();
+            set.records(&all, document, index);
+        }
+        if set.full.is_some() {
+            set.nodes.clear();
+        }
+        set
+    }
+
+    /// The set for `records`, placed by `index`, added to this one.
+    fn records(&mut self, records: &[&MutationRecord], document: &Document, index: &InvalidationIndex) {
+        let set = self;
         let mut placed: HashMap<usize, Placed> = HashMap::new();
-        for record in &log.records {
+        for record in records {
             if set.full.is_some() {
                 break;
             }
@@ -710,62 +732,6 @@ impl DirtySet {
         for placed in placed.values() {
             set.siblings(index, placed);
         }
-        if set.full.is_some() {
-            set.nodes.clear();
-        }
-        set
-    }
-
-    /// SHEET-SWAP-FULL: a flush whose every write adds or removes a `<style>` restyles the elements the
-    /// sheet's rules can match: the subject compound of each selector (tag, classes, id and attributes),
-    /// as a class write on such an element would. `None` for anything else: a text edit (the old rules are
-    /// not known), a `<link>`, a sheet the index cannot read (a subject that names nothing, an at-rule
-    /// other than `@media`, `@container` and `@supports`, cascade layers, keyframes), or any other write in
-    /// the flush (the rule index was built without this sheet's selectors).
-    fn sheet_swap(log: &MutationLog, document: &Document) -> Option<DirtySet> {
-        if document.has_shadow_roots() {
-            return None;
-        }
-        // The `<style>` elements put under (or taken out of) a parent, and the writes to their own children
-        // (a script sets the text of the sheet it is about to attach).
-        let (mut styles, mut own) = (Vec::new(), HashSet::new());
-        for record in &log.records {
-            if !matches!(record.kind, MutationKind::ChildList) {
-                return None;
-            }
-            let parent = document.get_node(NodeId::new(record.node))?;
-            if is_sheet_owner(&parent) {
-                own.insert(parent.id.raw());
-                continue;
-            }
-            if !is_connected(document, &parent) {
-                continue;
-            }
-            let child = document.get_node(NodeId::new(record.child?))?;
-            if !child.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("style")) {
-                return None;
-            }
-            styles.push(child);
-        }
-        // A write to the children of a `<style>` that was not itself added or removed here is a text edit.
-        if own.iter().any(|id| !styles.iter().any(|s| s.id.raw() == *id)) {
-            return None;
-        }
-        if styles.is_empty() {
-            return None;
-        }
-        let (mut subjects, mut custom) = (Vec::new(), false);
-        for style in &styles {
-            custom |= sheet_subjects(&style.text_content(), &mut subjects)?;
-        }
-        let bits = if custom { STYLE | SUBTREE_STYLE } else { STYLE };
-        let mut set = DirtySet::default();
-        document.traverse(|node| {
-            if node.is_element() && subjects.iter().any(|s| s.matches(node)) {
-                set.mark(node, bits);
-            }
-        });
-        Some(set)
     }
 
     fn attribute(&mut self, index: &InvalidationIndex, node: &Rc<Node>, name: &str, old: Option<&str>) {
@@ -929,9 +895,82 @@ impl Placed {
     }
 }
 
-/// The subject compounds of `text`'s rules, filed in `subjects`; whether a rule sets a custom property (its
-/// descendants may read it). `None` for a sheet only a full restyle covers (see [`DirtySet::sheet_swap`]).
-fn sheet_subjects(text: &str, subjects: &mut Vec<Carrier>) -> Option<bool> {
+/// SHEET-SWAP-FULL: a flush that adds or removes `<style>` elements restyles the elements the sheets' rules
+/// can match: the subject compound of each selector (tag, classes, id and attributes), as a class write on
+/// such an element would. The flush's other writes (SHEET-SWAP-MIXED, the usual case on a real page) are
+/// placed as they would be alone, against the index and against the added sheets' own selectors (the index
+/// was built without them). Anything the scoping cannot read is no flush here, and the writes take the
+/// full path as a sheet write does: a text edit to a `<style>` that was not added or removed (the old
+/// rules are not known), a `<link>`, a subject that names nothing, an at-rule other than `@media`,
+/// `@container` and `@supports`, cascade layers, keyframes, or a document with shadow roots.
+struct SheetFlush<'a> {
+    /// The subject compounds of the added and removed sheets.
+    subjects: Vec<Carrier>,
+    /// Bits for the elements `subjects` match.
+    bits: u8,
+    /// The writes that are not the sheets' own.
+    rest: Vec<&'a MutationRecord>,
+    /// The added and removed sheets' selectors.
+    added: InvalidationIndex,
+}
+
+impl<'a> SheetFlush<'a> {
+    fn read(log: &'a MutationLog, document: &Document) -> Option<Self> {
+        if document.has_shadow_roots() {
+            return None;
+        }
+        // The `<style>` elements put under (or taken out of) a connected parent, and the writes to their own
+        // children (a script sets the text of the sheet it is about to attach).
+        let (mut styles, mut rest) = (Vec::new(), Vec::new());
+        let mut sheet_records = HashSet::new();
+        for (at, record) in log.records.iter().enumerate() {
+            if !matches!(record.kind, MutationKind::ChildList) {
+                continue;
+            }
+            let parent = document.get_node(NodeId::new(record.node))?;
+            if is_sheet_owner(&parent) || !is_connected(document, &parent) {
+                continue;
+            }
+            let Some(child) = record.child.and_then(|c| document.get_node(NodeId::new(c))) else {
+                continue;
+            };
+            if child.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("style")) {
+                styles.push(child);
+                sheet_records.insert(at);
+            }
+        }
+        if styles.is_empty() {
+            return None;
+        }
+        for (at, record) in log.records.iter().enumerate() {
+            if sheet_records.contains(&at) {
+                continue;
+            }
+            let parent = document.get_node(NodeId::new(record.node))?;
+            // A write to the children of a `<style>` that was not itself added or removed here is a text
+            // edit; one that was is part of its sheet.
+            if matches!(record.kind, MutationKind::ChildList) && is_sheet_owner(&parent) {
+                if !styles.iter().any(|s| s.id == parent.id) {
+                    return None;
+                }
+                continue;
+            }
+            rest.push(record);
+        }
+        let (mut subjects, mut custom) = (Vec::new(), false);
+        let mut added = InvalidationIndex::default();
+        for style in &styles {
+            custom |= sheet_subjects(&style.text_content(), &mut subjects, Some(&mut added))?;
+        }
+        let bits = if custom { STYLE | SUBTREE_STYLE } else { STYLE };
+        Some(Self { subjects, bits, rest, added })
+    }
+}
+
+/// The subject compounds of `text`'s rules, filed in `subjects`, and its selectors in `index`; whether a rule
+/// sets a custom property (its descendants may read it). `None` for a sheet only a full restyle covers (see
+/// [`SheetFlush`]).
+fn sheet_subjects(text: &str, subjects: &mut Vec<Carrier>, mut index: Option<&mut InvalidationIndex>) -> Option<bool> {
     let read_at_rules = ["media", "container", "supports", "charset"];
     for (at, _) in text.match_indices('@') {
         let name: String = text[at + 1..].chars().take_while(|c| c.is_ascii_alphabetic() || *c == '-').collect();
@@ -949,6 +988,9 @@ fn sheet_subjects(text: &str, subjects: &mut Vec<Carrier>) -> Option<bool> {
             return None;
         }
         custom |= rule.declarations.iter().any(|d| d.property.starts_with("--"));
+        if let Some(index) = index.as_deref_mut() {
+            index.note_selector(rule.selector.trim());
+        }
         for member in SelectorMatcher::split_top_level_commas(&rule.selector) {
             let member = member.trim();
             let tokens = SelectorMatcher.tokenize_selector(member);
