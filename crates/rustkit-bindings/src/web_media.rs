@@ -7,6 +7,8 @@
 //!   requests with [`crate::DomBindings::take_media_loads`].
 //! - `canPlayType`: answered by the engine's [`MediaCanPlay`] (AVFoundation's), `""`
 //!   without one.
+//! - `defaultMuted`: whether the element was made with a `muted` attribute (its `muted`
+//!   starts true; rustkit-dom `Document::default_muted`).
 //! - M1.4: `play` (answers `"ok"`, `"blocked"` by the autoplay policy, or `"none"` when
 //!   the engine has no player host), `pause`, `seek`, `rate`, `volume` and `event`
 //!   (`volumechange` / `ratechange`, fired at the engine's turn): queued in
@@ -28,7 +30,9 @@ pub type MediaCanPlay = Box<dyn Fn(&str) -> &'static str>;
 /// A playback call script made on a media element (M1.4).
 #[derive(Clone, Debug, PartialEq)]
 pub enum MediaCall {
-    Play,
+    /// `play()`, with whether the element is muted as script reads it: the engine
+    /// holds the autoplay policy too (#1766 R1).
+    Play(bool),
     Pause,
     /// `currentTime = t`.
     Seek(f64),
@@ -99,7 +103,7 @@ pub(crate) fn install(
                             if !flag(3) && !store.activated {
                                 return JsValue::String("blocked".into());
                             }
-                            MediaCall::Play
+                            MediaCall::Play(flag(3))
                         }
                         "pause" => MediaCall::Pause,
                         "seek" => MediaCall::Seek(num(3)),
@@ -119,6 +123,9 @@ pub(crate) fn install(
                     store.calls.push((node, call));
                     JsValue::String("ok".into())
                 }
+                "defaultMuted" => JsValue::Boolean(
+                    DomHost::node_of(&h, args).is_some_and(|node| h.borrow().default_muted(node)),
+                ),
                 "canPlayType" => {
                     let mime = match args.get(3) {
                         Some(JsValue::String(t)) => t.as_str(),

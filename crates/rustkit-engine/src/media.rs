@@ -351,6 +351,10 @@ pub(crate) struct MediaElement {
     pub(crate) state: MediaState,
     /// M1.4: what playback needs beyond the getters' state.
     play: Playback,
+    /// It has been in the document. One that never was (script made it and called
+    /// `play()` or `load()`) loads and plays detached, as in Chrome 148 (`detached_play`);
+    /// one that leaves the document pauses (HTML §4.8.11.8).
+    connected: bool,
 }
 
 /// An element's playback bookkeeping (M1.4).
@@ -397,6 +401,7 @@ impl MediaElement {
             stage: Stage::Idle,
             state: MediaState::initial(),
             play: Playback::default(),
+            connected: false,
         }
     }
 
@@ -700,17 +705,32 @@ impl MediaElements {
         can_play: &dyn Fn(&str) -> &'static str,
     ) {
         let mut alive = std::collections::HashSet::new();
-        for node in media_elements(document) {
+        let connected = media_elements(document);
+        let in_tree: std::collections::HashSet<usize> =
+            connected.iter().map(|n| n.id.raw()).collect();
+        // Elements script played or loaded that were never inserted: still made (their
+        // node is in the document's table), so they load and play detached.
+        let detached: Vec<Rc<Node>> = self
+            .elements
+            .iter()
+            .filter(|(raw, e)| !e.connected && !in_tree.contains(raw))
+            .filter_map(|(raw, _)| document.get_node(rustkit_dom::NodeId::new(*raw)))
+            .filter(|n| is_tag(n, "video") || is_tag(n, "audio"))
+            .collect();
+        for node in connected.into_iter().chain(detached) {
             let raw = node.id.raw();
             alive.insert(raw);
             let video = is_tag(&node, "video");
             let selected = Self::select(&node, resolve, can_play);
             let entry = self.element(raw, video);
             entry.video = video;
+            entry.connected |= in_tree.contains(&raw);
             entry.play.autoplay = node.get_attribute("autoplay").is_some();
             entry.play.looping = node.get_attribute("loop").is_some();
-            if entry.play.muted.is_none() && node.get_attribute("muted").is_some() {
-                entry.play.muted = Some(true);
+            // `muted` starts as the element was made (HTML §4.8.11.10): the attribute the
+            // parser or a clone gave it, never one script set or removed later (#1766 R1).
+            if entry.play.muted.is_none() {
+                entry.play.muted = Some(document.default_muted(node.id));
             }
             let same_url = entry.selected.as_ref().map(|s| &s.0) == selected.as_ref().map(|s| &s.0);
             if same_url && entry.serial != 0 && entry.selected != selected && !reload.contains(&raw)
@@ -865,6 +885,7 @@ impl MediaElements {
                 },
             );
         }
+        self.enforce_autoplay();
         if self.departed.len() > DEPARTED_KEEP {
             let mut order: Vec<(u64, usize)> =
                 self.departed.iter().map(|(n, d)| (d.order, *n)).collect();
@@ -1014,7 +1035,7 @@ impl MediaElements {
                             e.play.volume.unwrap_or(1.0)
                         };
                         player.send(Command::Volume { player: id, volume });
-                        if !e.state.paused {
+                        if !e.state.paused && (e.muted() || self.activated) {
                             player.send(Command::Play { player: id });
                         }
                         e.stage = Stage::Playing {
@@ -1181,7 +1202,17 @@ impl MediaElements {
             let e = self.element(node, false);
             e.state.seq += 1;
             match call {
-                MediaCall::Play => self.play(node),
+                MediaCall::Play(muted) => {
+                    e.play.muted.get_or_insert(muted);
+                    if e.muted() || self.activated {
+                        self.play(node);
+                    } else {
+                        // Script's check let it through but the engine's state says it
+                        // would be audible with no activation: it runs as a play() the
+                        // policy then pauses, so a pending promise is rejected.
+                        self.refuse_play(node);
+                    }
+                }
                 MediaCall::Pause => self.pause(node),
                 MediaCall::Seek(t) => self.seek(node, t),
                 MediaCall::Rate(rate) => {
@@ -1197,6 +1228,13 @@ impl MediaElements {
                         e.play.volume = Some(volume);
                     }
                     let volume = if muted { 0.0 } else { volume };
+                    // An unmute the policy refuses: the player pauses before it hears
+                    // the volume, so it is never audible (#1766 R1 nit). The pause steps
+                    // (events) follow the `volumechange`.
+                    let refused = !muted && !e.state.paused && !self.activated;
+                    if refused {
+                        self.send(node, |player| Command::Pause { player });
+                    }
                     self.send(node, |player| Command::Volume { player, volume });
                 }
                 MediaCall::Event(kind) => {
@@ -1214,6 +1252,40 @@ impl MediaElements {
                 e.play.dirty = true;
             }
         }
+        self.enforce_autoplay();
+    }
+
+    /// The autoplay policy, held by the engine (desktop Chrome's: muted, or a sticky
+    /// user activation): any element playing audibly without either is paused. Runs
+    /// after script's calls and after each sync, so no path (a muted attribute, a
+    /// volume, a load) leaves one audible (#1766 R1).
+    fn enforce_autoplay(&mut self) {
+        if self.activated {
+            return;
+        }
+        let audible: Vec<usize> = self
+            .elements
+            .iter()
+            .filter(|(_, e)| !e.state.paused && !e.muted())
+            .map(|(n, _)| *n)
+            .collect();
+        for node in audible {
+            self.pause(node);
+        }
+    }
+
+    /// A play() the policy refuses in the engine: `play`, then the pause steps
+    /// (`timeupdate`, `pause`), with no Play to the host.
+    fn refuse_play(&mut self, node: usize) {
+        let Some(e) = self.elements.get_mut(&node) else {
+            return;
+        };
+        if !e.state.paused {
+            return;
+        }
+        e.state.paused = false;
+        self.queue(node, "play");
+        self.pause(node);
     }
 
     /// `node`'s player, if it has one: send it `command`.

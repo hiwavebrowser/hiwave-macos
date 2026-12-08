@@ -1186,6 +1186,12 @@ impl DomHost {
         Some((node.get_attribute("src").map(str::to_string), node.get_attribute("srcset").map(str::to_string)))
     }
 
+    /// Whether the bound document's media element `node` was made with a `muted`
+    /// attribute (rustkit-dom `Document::default_muted`): its `muted` starts true.
+    pub(crate) fn default_muted(&self, node: usize) -> bool {
+        self.document.as_ref().is_some_and(|d| d.default_muted(NodeId::new(node)))
+    }
+
     /// The `sandbox` attribute of the bound document's node `node`, as it
     /// is now (`None`: no such attribute, or no such node).
     pub(crate) fn frame_sandbox(&self, node: usize) -> Option<String> {
@@ -4293,9 +4299,14 @@ const WRAPPERS_JS: &str = r#"
             l.over = l.over || {};
             for (var k in values) l.over[k] = values[k];
         }
+        // `muted` starts as the element was made: with a `muted` attribute from the parser
+        // or a clone, true (HTML §4.8.11.10). The attribute is never read again: set or
+        // removed by script it changes nothing (Chrome 148, muted_attr_script /
+        // muted_attr_parsed), and the engine reads the same default.
         function mmuted(el) {
             var l = mediaLocalOf(el);
-            return l.muted === null ? el.hasAttribute('muted') : l.muted;
+            if (l.muted === null) l.muted = __rk.mediaCall(slotOf(el).gen, slotOf(el).id, 'defaultMuted') === true;
+            return l.muted;
         }
         function getter(proto, name, read, write) {
             Object.defineProperty(proto, name, { get: read, set: write, enumerable: true, configurable: true });

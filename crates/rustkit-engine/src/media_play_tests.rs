@@ -1051,7 +1051,15 @@ fn a_never_inserted_element_plays() {
     let chrome_log = chrome_events("detached_play");
     let mut ours = page.events();
     ours.truncate(chrome_log.len());
-    assert_eq!(kinds(&ours), kinds(&chrome_log));
+    // A run of `timeupdate`s is one entry, `timeupdate+` once there are more (their
+    // count is the clock's).
+    let kind = |e: &[String]| -> Vec<String> {
+        kinds(e)
+            .into_iter()
+            .map(|k| k.trim_end_matches('+').to_string())
+            .collect()
+    };
+    assert_eq!(kind(&ours), kind(&chrome_log));
     assert_eq!(page.promises(), chrome_promises("detached_play"));
     assert_eq!(
         page.read("v.paused"),
