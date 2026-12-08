@@ -127,6 +127,8 @@ pub(crate) struct TreeStyle {
     /// The rule index of `sheets` (LAT22), built by the first build that
     /// meets the tree and kept with it.
     index: std::cell::OnceCell<Rc<crate::RuleIndex>>,
+    /// SHADOW-SCOPED-DIRTYSET: the host side's tokens, indexed once (`reach_index`).
+    reach: std::cell::OnceCell<Rc<crate::restyle_invalidation::InvalidationIndex>>,
 }
 
 /// What names a shadow root's sheets without reading their text: each
@@ -150,6 +152,44 @@ struct RootStamp {
 pub(crate) struct ViewTreeStyles {
     by_root: HashMap<usize, (RootStamp, Rc<TreeStyle>)>,
     by_text: HashMap<String, Rc<TreeStyle>>,
+}
+
+impl TreeStyle {
+    /// SHADOW-SCOPED-DIRTYSET: an index of what the host-side rules read: `:host(x)` targets and
+    /// `:host-context(x)` arguments, the `:host(x)` arguments of rules for the tree's elements
+    /// (`host_args`), and `::slotted(x)` arguments and slot compounds.
+    fn reach_index(&self) -> Rc<crate::restyle_invalidation::InvalidationIndex> {
+        self.reach
+            .get_or_init(|| {
+                let mut ix = crate::restyle_invalidation::InvalidationIndex::default();
+                let mut note = |compound: &str| {
+                    if !compound.is_empty() && compound != "*" {
+                        ix.note_selector(compound);
+                    }
+                };
+                for rule in self.host_rules.iter().chain(&self.slotted_rules) {
+                    note(&rule.target);
+                    if let Some(arg) = &rule.arg {
+                        note(arg);
+                    }
+                }
+                for (arg, _) in &self.host_args {
+                    note(arg);
+                }
+                Rc::new(ix)
+            })
+            .clone()
+    }
+}
+
+impl crate::restyle_invalidation::TreeIndexes for ViewTreeStyles {
+    fn inner(&self, root: &Rc<Node>) -> Option<Rc<crate::RuleIndex>> {
+        self.by_root.get(&root.id.raw())?.1.index.get().cloned()
+    }
+
+    fn reach(&self, root: &Rc<Node>) -> Option<Rc<crate::restyle_invalidation::InvalidationIndex>> {
+        Some(self.by_root.get(&root.id.raw())?.1.reach_index())
+    }
 }
 
 impl ViewTreeStyles {
@@ -255,6 +295,7 @@ impl BuildScope {
                 host_args: Vec::new(),
                 host_in_chain: false,
                 index: std::cell::OnceCell::new(),
+                reach: std::cell::OnceCell::new(),
             })],
             viewport,
             javascript_enabled,
@@ -546,6 +587,7 @@ fn parse_tree_style(texts: &[String], viewport: Option<(f32, f32)>) -> TreeStyle
         host_args: Vec::new(),
         host_in_chain: false,
         index: std::cell::OnceCell::new(),
+        reach: std::cell::OnceCell::new(),
     };
     for sheet in &mut sheets {
         let rules = std::mem::take(&mut sheet.rules);

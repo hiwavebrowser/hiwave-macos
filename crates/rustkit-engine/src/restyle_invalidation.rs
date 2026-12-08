@@ -656,7 +656,14 @@ impl DirtySet {
     /// The set for one flush's writes (the note's §2 table). `index` is the
     /// rule index the view was last built with; without one, or past the
     /// log's cap, only a full restyle covers the writes.
-    pub(crate) fn compute(log: &MutationLog, document: &Document, index: Option<&InvalidationIndex>) -> Self {
+    /// SHADOW-SCOPED-DIRTYSET: with `trees`, the shadow trees' indexes the last build kept, a
+    /// write in a shadow scope is placed by its tree's rules; without them it is full.
+    pub(crate) fn compute_in_trees(
+        log: &MutationLog,
+        document: &Document,
+        index: Option<&InvalidationIndex>,
+        trees: Option<&dyn TreeIndexes>,
+    ) -> Self {
         if log.full {
             return Self::full("log_overflow");
         }
@@ -677,10 +684,19 @@ impl DirtySet {
             if !is_connected(document, &node) {
                 continue;
             }
-            if in_shadow_scope(document, &node) && !style_write_unread_in_shadow(&node, record.kind) {
-                set.set_full("shadow");
-                break;
-            }
+            // SHADOW-SCOPED-DIRTYSET: in a shadow scope, the tree's own rules place the write,
+            // and the host side's rules are asked for a write on a host or a slotted element.
+            let inner = match in_shadow_scope(document, &node) {
+                false => None,
+                true => match trees.ok_or("shadow").and_then(|trees| set.shadow_scope(trees, document, &node, record)) {
+                    Ok(inner) => inner,
+                    Err(why) => {
+                        set.set_full(why);
+                        break;
+                    }
+                },
+            };
+            let index: &InvalidationIndex = inner.as_ref().map_or(index, |ix| &ix.reads.invalidation);
             match record.kind {
                 MutationKind::Style => {
                     if is_sheet_owner(&node) {
@@ -942,18 +958,100 @@ pub(crate) fn style_test_passes(test: &str, value: Option<&str>) -> bool {
     }
 }
 
-/// IDLE-RELAYOUT F2, STYLE-PAINT-CHECK: an inline `style` write on a light-DOM element in a
-/// shadow scope (a host, or an element slotted into one) when no shadow sheet that can see the
-/// element reads the `style` attribute (`:host([style])`, `::slotted([style])`, `:host-context` in
-/// the trees nested under it). A write inside a shadow tree stays on the full path (the dirty set
-/// does not place nodes there). The write changes the element's
-/// declarations and nothing else, as in the document (the index covers the document's sheets),
-/// so it takes the same path as there. The restyle build walks the flat tree to it
-/// (`restyle_plan`).
-fn style_write_unread_in_shadow(node: &Rc<Node>, kind: MutationKind) -> bool {
-    kind == MutationKind::Style
-        && node.containing_shadow_root().is_none()
-        && !crate::shadow_tree::shadow_sheets_read_style_attribute(node)
+/// SHADOW-SCOPED-DIRTYSET: the indexes of the shadow trees the last build met, by root.
+pub(crate) trait TreeIndexes {
+    /// The rule index of the tree's own sheets (the rules for its elements).
+    fn inner(&self, root: &Rc<Node>) -> Option<Rc<crate::RuleIndex>>;
+    /// The tokens the tree's host-side rules read: `:host(x)` and `:host-context(x)` arguments
+    /// (on the host), `::slotted(x)` arguments (on slotted elements) and the slots they name.
+    fn reach(&self, root: &Rc<Node>) -> Option<Rc<InvalidationIndex>>;
+}
+
+/// Whether `ix` reads what an attribute write of `name` (from `old`) on `node` changed: the
+/// name, the classes or ids that came or went, or a state pseudo-class any other name can feed.
+fn reads_write(ix: &InvalidationIndex, node: &Rc<Node>, name: &str, old: Option<&str>) -> u8 {
+    let read = |map: &HashMap<String, u8>, key: &str| map.get(key).copied().unwrap_or(0);
+    let name = name.to_ascii_lowercase();
+    let mut flags = read(&ix.attributes, &name);
+    match name.as_str() {
+        "class" => {
+            let split = |v: Option<&str>| -> HashSet<String> { v.unwrap_or("").split_ascii_whitespace().map(str::to_string).collect() };
+            let (before, after) = (split(old), split(node.get_attribute("class")));
+            for class in before.symmetric_difference(&after) {
+                flags |= read(&ix.classes, class);
+            }
+        }
+        "id" => {
+            for id in [old, node.get_attribute("id")].into_iter().flatten() {
+                flags |= read(&ix.ids, id);
+            }
+        }
+        _ if name.starts_with("data-") || name.starts_with("aria-") => {}
+        _ => flags |= ix.attribute_state_flags(),
+    }
+    flags
+}
+
+impl DirtySet {
+    /// SHADOW-SCOPED-DIRTYSET: where a record in a shadow scope is placed. Marks what the host
+    /// side's rules reach (a host's own tree, the tree a node is slotted into) and returns the
+    /// index of the tree the node is in (`None`: the document's). `Err` names the full path:
+    /// slot assignment, slots, parts, `:has()` in a tree, or a tree the last build did not keep.
+    fn shadow_scope(
+        &mut self,
+        trees: &dyn TreeIndexes,
+        document: &Document,
+        node: &Rc<Node>,
+        record: &rustkit_bindings::MutationRecord,
+    ) -> Result<Option<Rc<crate::RuleIndex>>, &'static str> {
+        const FULL: &str = "shadow";
+        let attr = record.attr.as_deref().map(str::to_ascii_lowercase);
+        if node.is_slot() || matches!(attr.as_deref(), Some("slot" | "part" | "exportparts")) {
+            return Err(FULL);
+        }
+        let host = |n: &Rc<Node>| n.shadow_root().is_some();
+        match record.kind {
+            // A host's light children are its slottables: assignment changes.
+            MutationKind::ChildList if host(node) => return Err(FULL),
+            // What came or went may hold a slot (assignment), and all children replaced is unknown.
+            MutationKind::ChildList => {
+                let child = record.child.and_then(|c| document.get_node(NodeId::new(c))).ok_or(FULL)?;
+                let mut stack = vec![child];
+                while let Some(n) = stack.pop() {
+                    if n.is_slot() {
+                        return Err(FULL);
+                    }
+                    stack.extend(n.children().iter().cloned());
+                }
+            }
+            // A host's slotted text: drawn under the slot, not the host.
+            MutationKind::Text if node.parent().is_some_and(|p| host(&p)) => return Err(FULL),
+            MutationKind::Style if crate::shadow_tree::shadow_sheets_read_style_attribute(node) => return Err(FULL),
+            _ => {}
+        }
+        // The host side: a host's own tree (`:host(x)`), the tree it is slotted into (`::slotted(x)`).
+        if let (MutationKind::Attribute | MutationKind::FormValue, Some(name)) = (record.kind, attr.as_deref()) {
+            let reached = [node.shadow_root(), node.parent().and_then(|p| p.shadow_root())];
+            for root in reached.into_iter().flatten() {
+                let reach = trees.reach(&root).ok_or(FULL)?;
+                let flags = reads_write(&reach, node, name, record.old.as_deref());
+                if flags & ANYWHERE != 0 || reach.has {
+                    return Err(FULL);
+                }
+                if flags != 0 {
+                    self.mark(node, STYLE | SUBTREE_STYLE);
+                }
+            }
+        }
+        let Some(root) = node.containing_shadow_root() else {
+            return Ok(None);
+        };
+        let inner = trees.inner(&root).ok_or(FULL)?;
+        if inner.reads.invalidation.has {
+            return Err(FULL);
+        }
+        Ok(Some(inner))
+    }
 }
 
 /// In a shadow tree, a shadow host, or slotted into one: shadow sheets and

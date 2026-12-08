@@ -858,15 +858,31 @@ fn check_shadow(page: &str, script: &str) -> (DirtySet, ById) {
         }
         false
     }
-    fn covered(set: &DirtySet, node: &Rc<Node>, changed: &[Rc<Node>]) -> bool {
-        set.full.is_some()
-            || set.bits(node.id.raw()) & STYLE != 0
-            || under(set, node)
-            || flat_parent_of(node).is_some_and(|p| changed.iter().any(|c| Rc::ptr_eq(c, &p)) && covered(set, &p, changed))
+    // A changed flat ancestor the set covers carries the change down; one with no box (a slot,
+    // `display: contents`) has no style in the maps, so the walk passes over it.
+    fn covered(set: &DirtySet, node: &Rc<Node>, changed: &[Rc<Node>], boxed: &dyn Fn(&Rc<Node>) -> bool) -> bool {
+        if set.full.is_some() || set.bits(node.id.raw()) & STYLE != 0 || under(set, node) {
+            return true;
+        }
+        let mut up = flat_parent_of(node);
+        while let Some(p) = up {
+            if changed.iter().any(|c| Rc::ptr_eq(c, &p)) {
+                return covered(set, &p, changed, boxed);
+            }
+            if boxed(&p) {
+                return false;
+            }
+            if set.bits(p.id.raw()) & STYLE != 0 {
+                return true;
+            }
+            up = flat_parent_of(&p);
+        }
+        false
     }
+    let boxed = |n: &Rc<Node>| before.contains_key(&n.id.raw()) || after.contains_key(&n.id.raw());
     let missed: Vec<String> = changed
         .iter()
-        .filter(|n| !covered(&set, n, &changed))
+        .filter(|n| !covered(&set, n, &changed, &boxed))
         .map(|n| format!("{}#{}", n.tag_name().unwrap_or("?"), n.get_attribute("id").unwrap_or("")))
         .collect();
     assert!(missed.is_empty(), "`{script}` restyled {missed:?} outside {set:?}");
@@ -908,7 +924,7 @@ fn a_class_write_inside_a_shadow_tree_restyles_by_the_trees_rules() {
 fn inserts_text_and_style_inside_a_shadow_tree_are_placed() {
     let (set, _) = check_shadow(SHADOW_PAGE, "var d = document.createElement('div'); d.className = 'row'; $('r2').before(d);");
     not_full(&set, "an insert between the rows");
-    let (set, _) = check_shadow(SHADOW_PAGE, "$('bx').textContent = 'x';");
+    let (set, _) = check_shadow(SHADOW_PAGE, "$('bx').appendChild(document.createTextNode('x'));");
     not_full(&set, "text into an :empty box");
     let (set, _) = check_shadow(SHADOW_PAGE, "$('plain').style.color = 'red';");
     not_full(&set, "an inline style");
@@ -941,6 +957,8 @@ fn slot_assignment_and_parts_stay_full() {
         "$('slot').setAttribute('name', 'u');",
         "$('t').appendChild(document.createElement('slot'));",
         "$('plain').setAttribute('part', 'p');",
+        // All children replaced: what left is unknown (it may have held a slot).
+        "$('bx').textContent = 'x';",
     ] {
         let (set, _) = check_shadow(SHADOW_PAGE, script);
         assert_eq!(set.full, Some("shadow"), "{script}");

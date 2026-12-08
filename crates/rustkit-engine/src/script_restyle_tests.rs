@@ -936,16 +936,17 @@ fn a_write_on_a_host_under_a_slotted_ancestor_takes_the_short_path() {
     assert!(took >= 8, "short path {took} times of 12 (last miss {:?})", last_restyle_miss_for_test());
 }
 
-/// A write inside a shadow tree, no sheet reading `style`: still the full path (the dirty set does
-/// not place nodes inside shadow trees), painting as the full rebuild.
+/// A write inside a shadow tree, no sheet reading `style`: the short path, as in the document
+/// (SHADOW-SCOPED-DIRTYSET places it by the tree's own rules), painting as the full rebuild.
 #[test]
-fn a_paint_write_inside_a_shadow_tree_paints_as_the_full_rebuild() {
+fn a_paint_write_inside_a_shadow_tree_takes_the_short_path() {
     let page = "<!doctype html><style>body{margin:0}</style><x-i></x-i>\
          <script>customElements.define('x-i', class extends HTMLElement { constructor() { super(); \
          this.attachShadow({mode: 'open'}).innerHTML = '<style>.b{width:50px;height:20px}</style><div class=b></div>'; } }); \
          var b = document.querySelector('x-i').shadowRoot.querySelector('.b'), n = 0; \
          requestAnimationFrame(function f() { n++; b.style.backgroundColor = 'rgb(0,' + (n * 20 % 256) + ',0)'; requestAnimationFrame(f); });</script>";
-    assert_eq!(cross_check(page, 8, ""), 0);
+    let took = cross_check(page, 8, "");
+    assert!(took >= 5, "short path {took} times of 8 (last miss {:?})", last_restyle_miss_for_test());
 }
 
 /// A write inside a shadow tree whose own sheet reads `[style]`: in full, painting as the full
