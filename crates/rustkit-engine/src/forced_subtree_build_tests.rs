@@ -158,3 +158,55 @@ fn a_component_connecting_splices_like_a_full_build() {
     assert!(spliced >= 2, "the forced reads spliced ({spliced})");
     assert_eq!(mismatches, 0);
 }
+
+// FORCED-EMPTY-SET (#2968): a forced read whose writes since the kept tree the dirty set places
+// nowhere (a class no rule reads, a write inside a tree no build met) changes nothing laid out.
+// With no roots, the splice's path was empty and its walk built every child of body: a full
+// build (microsoft: 22 of 100 forced builds, about 6 ms each), then a layout of the whole tree.
+
+/// What the forced read after `m`'s width write and read, then `then`, is charged in one task.
+fn charged_after_first_read(then: &str) -> u64 {
+    let first = "m.style.width = '20px'; m.offsetWidth;";
+    walked_in_one_task(&format!("{first} {then}")).wrapping_sub(walked_in_one_task(first))
+}
+
+/// An empty set styles no element: the splice takes the kept tree as it is (it was charged the
+/// whole page, 300 boxes and more).
+#[test]
+fn a_forced_read_after_writes_the_set_places_nowhere_styles_nothing() {
+    let charged = charged_after_first_read("m.classList.add('unread'); window.__w = m.offsetWidth;");
+    assert!(charged <= 50, "the forced read after an unread class write was charged {charged}");
+}
+
+/// And lays out nothing: nothing it reads has changed since the last forced layout, so it answers
+/// from that layout (charged 0: no element styled, no box laid out).
+#[test]
+fn a_forced_read_after_writes_the_set_places_nowhere_lays_out_nothing() {
+    let charged = charged_after_first_read("m.classList.add('unread'); m.setAttribute('data-x', '1'); window.__w = m.offsetWidth;");
+    assert_eq!(charged, 0, "the forced read after writes no rule reads was charged {charged}");
+}
+
+/// What such a read answers is what a full build answers, and a write the set does place after
+/// it is laid out (under boxes-verify: no splice differs).
+#[test]
+fn a_forced_read_after_an_empty_set_answers_as_a_full_build() {
+    set_retained_styles_for_test(Some(RetainedStyles::BoxesVerify));
+    let mismatches = splice_mismatches_for_test();
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 200 }).expect("view");
+    engine
+        .load_html(view, "<!doctype html><body style=margin:0><div id=m>m</div><div id=n>n</div><div>after</div>")
+        .expect("load_html");
+    engine
+        .execute_script(view, "var m = document.getElementById('m'), n = document.getElementById('n'); \
+            m.style.width = '20px'; var a = m.offsetWidth; m.classList.add('unread'); var b = m.offsetWidth; \
+            n.style.height = '30px'; var c = n.nextElementSibling.offsetTop; m.classList.add('also'); \
+            window.__w = [a, b, c, n.offsetHeight, m.offsetWidth].join(',');")
+        .unwrap();
+    let _ = engine.relayout(view);
+    let mismatches = splice_mismatches_for_test() - mismatches;
+    set_retained_styles_for_test(None);
+    // A full build's values (m 20 px wide, one 18 px line; n 30 px tall, so the next block at 48).
+    assert_eq!(read(&mut engine, view, "window.__w"), "20,20,48,30,20");
+    assert_eq!(mismatches, 0);
+}
