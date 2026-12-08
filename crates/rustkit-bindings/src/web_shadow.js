@@ -59,6 +59,9 @@
     // realm's Window (`g`) is recognised: a dispatch that reaches another realm's Window through
     // this realm's code (nested contexts) takes the old route, with the same result and the walk.
     function hostOf(n) { return n && n !== g && n.nodeType === 11 ? S.node('host', n) : null; }
+    // The focus code (dom/node_apis.js, installed before this file) crosses
+    // shadow roots through it.
+    __rk.shadowHost = hostOf;
 
     // ---- the tree
     function rootNode(n) { while (n !== g && n.parentNode) n = n.parentNode; return n; }
@@ -155,7 +158,20 @@
     getter(P, 'slotAssignment', function () { return rec(this, 'slotAssignment').slotAssignment; });
     getter(P, 'clonable', function () { rec(this, 'clonable'); return false; });
     getter(P, 'serializable', function () { rec(this, 'serializable'); return false; });
-    getter(P, 'activeElement', function () { rec(this, 'activeElement'); return null; });
+    // The focused element retargeted against this root (HTML §6.6.4): the
+    // focused element or the host of the shadow tree it is in, whichever
+    // is in this tree; null when the focus is not in it.
+    getter(P, 'activeElement', function () {
+        rec(this, 'activeElement');
+        var el = __rk.focusedElement();
+        while (el) {
+            var top = el;
+            while (top.parentNode) top = top.parentNode;
+            if (top === this) return el;
+            el = hostOf(top);
+        }
+        return null;
+    });
     var sheets = new WeakMap();
     getter(P, 'adoptedStyleSheets', function () {
         rec(this, 'adoptedStyleSheets');
