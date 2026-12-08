@@ -690,12 +690,8 @@ fn writes_the_index_cannot_place_are_full() {
     assert_eq!(set.full, Some("anywhere"));
     let (set, _) = check(PAGE, "document.body.classList.add('on');");
     assert_eq!(set.full, Some("root_or_body"));
-    let (set, _) = check(
-        PAGE,
-        "var s = document.createElement('style'); s.textContent = '.item{color:blue}'; \
-         document.head.appendChild(s);",
-    );
-    assert_eq!(set.full, Some("sheet"));
+    // An added `<style>` is scoped (`an_added_sheet_restyles_only_the_elements_its_rules_can_match`); an edit
+    // to a sheet's text is not: the old rules are unknown.
     let (set, _) = check(PAGE, "document.querySelector('style').firstChild.data += '#other{color:red}';");
     assert_eq!(set.full, Some("sheet"));
 }
