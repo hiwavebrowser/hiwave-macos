@@ -932,6 +932,8 @@ mod css_transitions_svg_paint_tests;
 #[cfg(all(test, feature = "headless"))]
 mod media_box_tests;
 #[cfg(all(test, feature = "headless"))]
+mod media_controls_tests;
+#[cfg(all(test, feature = "headless"))]
 mod media_load_tests;
 #[cfg(all(test, feature = "headless"))]
 mod media_fetch_tests;

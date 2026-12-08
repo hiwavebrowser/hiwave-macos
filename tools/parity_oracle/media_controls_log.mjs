@@ -24,6 +24,9 @@ const STYLES = ['display', 'visibility', 'opacity', 'background-color', 'color',
 // [label, markup of #m, wait for metadata]
 const CASES = [
   ['video-empty', '<video id=m controls></video>', false],
+  ['video-empty-480', '<video id=m controls width=480 height=360></video>', false],
+  ['video-empty-150', '<video id=m controls width=150 height=112></video>', false],
+  ['audio-empty-500', '<audio id=m controls style="width:500px"></audio>', false],
   ['video-300', '<video id=m controls src="/color-steps.mp4" style="width:300px;height:150px"></video>', true],
   ['video-natural', '<video id=m controls src="/color-steps.mp4"></video>', true],
   ['video-480', '<video id=m controls src="/color-steps.mp4" width=480></video>', true],
