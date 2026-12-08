@@ -8,12 +8,18 @@ use crate::mse::CodedFrame;
 use crate::vt::{block_buffer, cm_time, VtError};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
+use objc2_audio_toolbox::{
+    kAudioConverterDecompressionMagicCookie, AudioConverterDispose,
+    AudioConverterFillComplexBuffer, AudioConverterNew, AudioConverterRef,
+    AudioConverterSetProperty,
+};
 use objc2_av_foundation::{
     AVQueuedSampleBufferRendering, AVQueuedSampleBufferRenderingStatus,
     AVSampleBufferAudioRenderer, AVSampleBufferRenderSynchronizer,
 };
 use objc2_core_audio_types::{
-    kAudioFormatMPEG4AAC, AudioStreamBasicDescription, AudioStreamPacketDescription,
+    kAudioFormatFlagIsFloat, kAudioFormatFlagIsPacked, kAudioFormatLinearPCM, kAudioFormatMPEG4AAC,
+    AudioBuffer, AudioBufferList, AudioStreamBasicDescription, AudioStreamPacketDescription,
 };
 use objc2_core_foundation::CFRetained;
 use objc2_core_media::{
@@ -68,6 +74,148 @@ fn esds_cookie(asc: &[u8]) -> Vec<u8> {
     es
 }
 
+/// The AAC stream format `asc` describes (1024 samples a packet).
+fn aac_asbd(asc: &[u8]) -> Result<AudioStreamBasicDescription, VtError> {
+    let (rate, channels) = asc_format(asc).ok_or(VtError::BadConfig)?;
+    Ok(AudioStreamBasicDescription {
+        mSampleRate: f64::from(rate),
+        mFormatID: kAudioFormatMPEG4AAC,
+        mFormatFlags: 0,
+        mBytesPerPacket: 0,
+        mFramesPerPacket: 1024,
+        mBytesPerFrame: 0,
+        mChannelsPerFrame: channels,
+        mBitsPerChannel: 0,
+        mReserved: 0,
+    })
+}
+
+/// The AAC packets an input callback hands AudioConverter, one a call.
+struct Packets<'a> {
+    packets: &'a [&'a [u8]],
+    next: usize,
+    desc: AudioStreamPacketDescription,
+}
+
+unsafe extern "C-unwind" fn next_packet(
+    _converter: AudioConverterRef,
+    count: NonNull<u32>,
+    data: NonNull<AudioBufferList>,
+    descs: *mut *mut AudioStreamPacketDescription,
+    user: *mut c_void,
+) -> i32 {
+    // SAFETY: `user` is the `Packets` decode_aac passed, alive for the fill call; the
+    // other pointers are AudioConverter's own for this call.
+    unsafe {
+        let feed = &mut *(user as *mut Packets<'_>);
+        let Some(packet) = feed.packets.get(feed.next) else {
+            *count.as_ptr() = 0;
+            return 0;
+        };
+        feed.next += 1;
+        let list = &mut *data.as_ptr();
+        list.mNumberBuffers = 1;
+        list.mBuffers[0].mData = packet.as_ptr() as *mut c_void;
+        list.mBuffers[0].mDataByteSize = packet.len() as u32;
+        feed.desc = AudioStreamPacketDescription {
+            mStartOffset: 0,
+            mVariableFramesInPacket: 0,
+            mDataByteSize: packet.len() as u32,
+        };
+        if !descs.is_null() {
+            *descs = &mut feed.desc;
+        }
+        *count.as_ptr() = 1;
+        0
+    }
+}
+
+/// Decodes AAC `packets` of the stream `asc` describes to interleaved 32-bit float PCM
+/// through AudioConverter, with the format and magic cookie [`AacOutput`] gives the
+/// renderer: what the renderer is handed decodes, and to what.
+pub fn decode_aac(asc: &[u8], packets: &[&[u8]]) -> Result<Vec<f32>, VtError> {
+    let source = aac_asbd(asc)?;
+    let channels = source.mChannelsPerFrame;
+    let pcm = AudioStreamBasicDescription {
+        mSampleRate: source.mSampleRate,
+        mFormatID: kAudioFormatLinearPCM,
+        mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
+        mBytesPerPacket: 4 * channels,
+        mFramesPerPacket: 1,
+        mBytesPerFrame: 4 * channels,
+        mChannelsPerFrame: channels,
+        mBitsPerChannel: 32,
+        mReserved: 0,
+    };
+    let mut converter: AudioConverterRef = ptr::null_mut();
+    // SAFETY: both descriptions are locals; the out-pointer is a local.
+    let status = unsafe {
+        AudioConverterNew(
+            NonNull::from(&source),
+            NonNull::from(&pcm),
+            NonNull::from(&mut converter),
+        )
+    };
+    if status != 0 || converter.is_null() {
+        return Err(VtError::Os("AudioConverterNew", status));
+    }
+    let cookie = esds_cookie(asc);
+    let mut feed = Packets {
+        packets,
+        next: 0,
+        desc: AudioStreamPacketDescription {
+            mStartOffset: 0,
+            mVariableFramesInPacket: 0,
+            mDataByteSize: 0,
+        },
+    };
+    let mut out = Vec::new();
+    let mut chunk = vec![0f32; 4096 * channels as usize];
+    // SAFETY: the converter is ours until disposed below; the cookie, feed and chunk are
+    // locals alive for every call that sees them.
+    let result = unsafe {
+        let status = AudioConverterSetProperty(
+            converter,
+            kAudioConverterDecompressionMagicCookie,
+            cookie.len() as u32,
+            NonNull::new_unchecked(cookie.as_ptr() as *mut c_void),
+        );
+        if status != 0 {
+            Err(VtError::Os("AudioConverterSetProperty", status))
+        } else {
+            loop {
+                let mut frames = 4096u32;
+                let mut list = AudioBufferList {
+                    mNumberBuffers: 1,
+                    mBuffers: [AudioBuffer {
+                        mNumberChannels: channels,
+                        mDataByteSize: (chunk.len() * 4) as u32,
+                        mData: chunk.as_mut_ptr() as *mut c_void,
+                    }],
+                };
+                let status = AudioConverterFillComplexBuffer(
+                    converter,
+                    Some(next_packet),
+                    &mut feed as *mut Packets<'_> as *mut c_void,
+                    NonNull::from(&mut frames),
+                    NonNull::from(&mut list),
+                    ptr::null_mut(),
+                );
+                if status != 0 {
+                    break Err(VtError::Os("AudioConverterFillComplexBuffer", status));
+                }
+                if frames == 0 {
+                    break Ok(());
+                }
+                out.extend_from_slice(&chunk[..(frames * channels) as usize]);
+            }
+        }
+    };
+    // SAFETY: made above, not used after.
+    unsafe { AudioConverterDispose(converter) };
+    result.map(|()| out)
+}
+
 /// One AAC stream's renderer and the synchronizer that clocks it.
 pub struct AacOutput {
     format: CFRetained<CMFormatDescription>,
@@ -78,18 +226,7 @@ pub struct AacOutput {
 impl AacOutput {
     /// An output for the AAC stream `asc` (the AudioSpecificConfig) describes, paused at 0.
     pub fn new(asc: &[u8]) -> Result<AacOutput, VtError> {
-        let (rate, channels) = asc_format(asc).ok_or(VtError::BadConfig)?;
-        let asbd = AudioStreamBasicDescription {
-            mSampleRate: f64::from(rate),
-            mFormatID: kAudioFormatMPEG4AAC,
-            mFormatFlags: 0,
-            mBytesPerPacket: 0,
-            mFramesPerPacket: 1024,
-            mBytesPerFrame: 0,
-            mChannelsPerFrame: channels,
-            mBitsPerChannel: 0,
-            mReserved: 0,
-        };
+        let asbd = aac_asbd(asc)?;
         let cookie = esds_cookie(asc);
         let mut format: *const CMFormatDescription = ptr::null();
         // SAFETY: the description and cookie are locals alive for the call.
@@ -285,6 +422,51 @@ mod tests {
             &asc[..]
         );
         assert!(AacOutput::new(&[0x12]).is_err());
+    }
+
+    /// The bytes the renderer is given decode to the fixture's tone: a 440 Hz sine at
+    /// -12 dBFS (make_mse_fixtures.swift), counted by upward zero crossings (within 2%)
+    /// and RMS level.
+    #[test]
+    fn the_track_decodes_to_the_440_hz_tone() {
+        let sb = audio();
+        let Some(Codec::Aac(asc)) = sb.codec(false) else {
+            panic!("no AAC track")
+        };
+        let packets: Vec<&[u8]> = sb.frames(false).iter().map(|f| &f.data[..]).collect();
+        let pcm = decode_aac(asc, &packets).unwrap();
+        let seconds = pcm.len() as f64 / 44100.0;
+        assert!(seconds > 3.9, "decoded {seconds} s");
+        // Skip the decoder's first frame (priming) and the last.
+        let body = &pcm[2048..pcm.len() - 2048];
+        let ups = body
+            .windows(2)
+            .filter(|w| w[0] < 0.0 && w[1] >= 0.0)
+            .count() as f64;
+        let hz = ups / (body.len() as f64 / 44100.0);
+        assert!((hz - 440.0).abs() <= 440.0 * 0.02, "{hz} Hz");
+        let rms =
+            (body.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>() / body.len() as f64).sqrt();
+        let want = 10f64.powf(-12.0 / 20.0) / 2f64.sqrt();
+        assert!(
+            (rms - want).abs() <= want * 0.1,
+            "rms {rms}, a -12 dBFS sine {want}"
+        );
+    }
+
+    #[test]
+    fn junk_packets_do_not_decode() {
+        let sb = audio();
+        let Some(Codec::Aac(asc)) = sb.codec(false) else {
+            panic!("no AAC track")
+        };
+        let junk: Vec<Vec<u8>> = sb
+            .frames(false)
+            .iter()
+            .map(|f| vec![0xa5; f.data.len()])
+            .collect();
+        let packets: Vec<&[u8]> = junk.iter().map(|j| &j[..]).collect();
+        assert!(decode_aac(asc, &packets).is_err());
     }
 
     #[test]

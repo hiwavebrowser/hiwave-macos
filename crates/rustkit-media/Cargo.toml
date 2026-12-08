@@ -43,6 +43,8 @@ objc2-core-video = { version = "0.3.2", default-features = false, features = ["s
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }
 # Milestone 2 (MSE, §4.2): AudioStreamBasicDescription for AAC's format description, which
 # AVSampleBufferAudioRenderer decodes.
+# AudioConverter decodes AAC to PCM, where tests prove what the renderer is given decodes.
+objc2-audio-toolbox = { version = "0.3.2", default-features = false, features = ["std", "AudioConverter", "objc2-core-audio-types"] }
 objc2-core-audio-types = { version = "0.3.2", default-features = false, features = ["std", "CoreAudioBaseTypes"] }
 # Milestone 2 (MSE, §4.2): VideoToolbox decodes the coded frames MediaSource holds.
 objc2-video-toolbox = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2", "objc2-core-media", "objc2-core-video", "VTBase", "VTDecompressionProperties", "VTDecompressionSession", "VTErrors"] }

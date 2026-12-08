@@ -489,8 +489,10 @@ fn remove_frames(t: &mut TrackBuffer, start: f64, end: f64) {
 /// bytes, counted as each frame's bytes plus [`FRAME_OVERHEAD`] (receipt case `quota`).
 pub const AUDIO_LIMIT: usize = 12 << 20;
 pub const VIDEO_LIMIT: usize = 150 << 20;
-/// What Chrome counts for a frame beyond its bytes. Fitted: the one value that gives
-/// both the receipt's 1425 appends before QuotaExceededError and its 15-frame eviction.
+/// What Chrome counts for a frame beyond its bytes. Fitted to Chrome 148, not from the
+/// MSE spec (which leaves quota to the browser): the one value that gives both the
+/// receipt's 1425 appends before QuotaExceededError and its 15-frame eviction. The two
+/// limits are Chrome's too, not the spec's.
 pub const FRAME_OVERHEAD: usize = 111;
 
 fn memory(t: &TrackBuffer) -> usize {
