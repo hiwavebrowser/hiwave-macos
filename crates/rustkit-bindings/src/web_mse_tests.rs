@@ -423,6 +423,35 @@ fn a_corrupt_segment_errors_and_ends_the_stream() {
     );
 }
 
+/// MSE §2.4.6 duration change: a duration below the highest buffered presentation
+/// timestamp throws InvalidStateError and keeps the old one (Chrome 148 case
+/// duration_below: the av fixture's two segments end at 2.0201, the last audio frame
+/// starts just under 2.0).
+#[test]
+fn a_duration_below_the_buffered_frames_throws() {
+    let b = rig(&[AV]);
+    for p in ["av/init.mp4", "av/seg1.m4s", "av/seg2.m4s"] {
+        append(&b, 0, p);
+    }
+    let want = chrome(&["duration_below", "tries"]);
+    for t in want.as_array().unwrap() {
+        let set = t["set"].as_f64().unwrap();
+        let got = err(&b, &format!("ms.duration = {set}"));
+        let expected = match t["got"].as_str().unwrap() {
+            "ok" => "no throw",
+            name => name,
+        };
+        assert_eq!(got, expected, "duration = {set}");
+        let duration = ev(&b, "String(+ms.duration.toFixed(4))");
+        // The receipt's JSON writes the init segment's Infinity as null.
+        let want_duration = match &t["duration"] {
+            Value::Null => "Infinity".to_string(),
+            v => v.to_string(),
+        };
+        assert_eq!(duration, want_duration, "duration after {set}");
+    }
+}
+
 #[test]
 fn abort_cancels_the_append_and_resets_the_window() {
     let b = rig(&[AV]);

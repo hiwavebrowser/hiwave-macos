@@ -353,6 +353,24 @@ const CASES = {
     await sleep(100);
     return { log: r.log, state: r.state(), error: r.v.error && r.v.error.code, append_after_error: after };
   },
+  // Setting the duration below the highest buffered presentation time (MSE §2.4.6
+  // duration change): what each value does, and the duration after.
+  duration_below: async (AV) => {
+    const r = new Rig();
+    await r.open();
+    r.add(AV);
+    await r.append(0, '/av/init.mp4');
+    await r.append(0, '/av/seg1.m4s');
+    await r.append(0, '/av/seg2.m4s');
+    const tries = [];
+    for (const d of [1.0, 1.9, 1.95, 2.0, 2.5, 1.97]) {
+      let got;
+      try { r.ms.duration = d; got = 'ok'; } catch (e) { got = e.name; }
+      tries.push({ set: d, got, duration: +r.ms.duration.toFixed(4) });
+    }
+    await sleep(100);
+    return { buffered: r.state().sb, tries };
+  },
   // M-decode-error: a segment whose boxes and NAL lengths are intact but whose slice
   // data is junk parses (the append succeeds) and fails in the decoder once played.
   decode_error: async (V) => {
@@ -611,7 +629,7 @@ const CASES = {
   },
 };
 
-const ARGS = { decode_error: [V], play_through: [AV], play_starve: [AV], play_pause_frame: [AV], play_seek: [AV], sequence: [AV], change_type: [V], quota: [AV], abort: [AV], type: [TYPES], append: [AV], split: [V, A], gap: [AV], offset: [AV], remove: [AV], end: [AV], seek: [AV], switch: [V], error: [AV], close: [AV] };
+const ARGS = { duration_below: [AV], decode_error: [V], play_through: [AV], play_starve: [AV], play_pause_frame: [AV], play_seek: [AV], sequence: [AV], change_type: [V], quota: [AV], abort: [AV], type: [TYPES], append: [AV], split: [V, A], gap: [AV], offset: [AV], remove: [AV], end: [AV], seek: [AV], switch: [V], error: [AV], close: [AV] };
 const out = {};
 for (const [name, fn] of Object.entries(CASES).filter(([n]) => !ONLY || n === ONLY)) {
   const page = await servedPage();

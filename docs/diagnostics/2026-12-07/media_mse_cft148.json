@@ -1811,6 +1811,48 @@
       "paused": false,
       "t": 0,
       "append_after_error": "InvalidStateError"
+    },
+    "duration_below": {
+      "buffered": [
+        [
+          [
+            0,
+            2.0201
+          ]
+        ]
+      ],
+      "tries": [
+        {
+          "set": 1,
+          "got": "InvalidStateError",
+          "duration": null
+        },
+        {
+          "set": 1.9,
+          "got": "InvalidStateError",
+          "duration": null
+        },
+        {
+          "set": 1.95,
+          "got": "InvalidStateError",
+          "duration": null
+        },
+        {
+          "set": 2,
+          "got": "ok",
+          "duration": 2
+        },
+        {
+          "set": 2.5,
+          "got": "ok",
+          "duration": 2.5
+        },
+        {
+          "set": 1.97,
+          "got": "InvalidStateError",
+          "duration": 2.5
+        }
+      ]
     }
   }
 }
