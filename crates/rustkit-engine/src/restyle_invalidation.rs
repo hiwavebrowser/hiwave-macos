@@ -95,8 +95,9 @@ pub(crate) struct HasArguments {
 pub(crate) enum HasWrite<'a> {
     /// Unknown: every subject is walked.
     Any,
-    /// Token `key` (`.class`, `#id`, `[attribute`) written at the element.
-    Token(&'a str, &'a Rc<Node>),
+    /// Token `key` (`.class`, `#id`, `[attribute`) written at the element, with every token the
+    /// flush wrote there (`DirtySet::written_tokens`).
+    Token(&'a str, &'a Rc<Node>, &'a HashSet<String>),
     /// A child came or went (`None`: every child was replaced).
     ChildList(Option<&'a Rc<Node>>),
 }
@@ -440,7 +441,10 @@ impl InvalidationIndex {
                                     true => IN_SIBLING_HAS,
                                     false => IN_HAS,
                                 };
-                                self.has_later_sibling |= member.starts_with('~');
+                                // `+` alone reaches the one element before; `~`, or a sibling step after the
+                                // first (`:has(+ p + .x)`), reaches any earlier one (#1784 R1).
+                                self.has_later_sibling |= member.starts_with('~')
+                                    || (member.starts_with('+') && has_sibling_step(&member[1..]));
                                 let member = member.trim_start_matches(['>', '+', '~']).trim();
                                 self.note_complex(member, Some(place), false);
                             }
@@ -562,6 +566,31 @@ fn strip_token(plain: &str, key: &str) -> String {
 /// F4: whether the `:has()` arguments of `compound` read what is under the
 /// subject (a member with no leading combinator, or `>`) and what comes after
 /// it (a member that starts with `+` or `~`).
+/// Whether `selector` has a `+` or `~` combinator at its top level (not in brackets, parentheses
+/// or strings).
+fn has_sibling_step(selector: &str) -> bool {
+    let mut depth = 0i32;
+    let mut quote = None;
+    let mut escaped = false;
+    for c in selector.chars() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match (quote, c) {
+            (_, '\\') => escaped = true,
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => quote = Some(c),
+            (None, '(' | '[') => depth += 1,
+            (None, ')' | ']') => depth -= 1,
+            (None, '+' | '~') if depth == 0 => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
 fn has_argument_kinds(compound: &str) -> (bool, bool) {
     let lower = compound.to_ascii_lowercase();
     let (mut below, mut after) = (false, false);
@@ -844,6 +873,8 @@ impl DirtySet {
         };
         let mut set = DirtySet::default();
         let mut placed: HashMap<usize, Placed> = HashMap::new();
+        let written = Self::written_tokens(log);
+        let none = HashSet::new();
         for record in &log.records {
             if set.full.is_some() {
                 break;
@@ -865,11 +896,11 @@ impl DirtySet {
                     }
                     set.mark(&node, STYLE | PAINT);
                     let flags = index.attributes.get("style").copied().unwrap_or(0);
-                    set.apply_token(index, &node, "[style", flags);
+                    set.apply_token(index, &node, "[style", flags, written.get(&record.node).unwrap_or(&none));
                 }
                 MutationKind::Attribute => {
                     let name = record.attr.as_deref().unwrap_or("");
-                    set.attribute(index, &node, name, record.old.as_deref());
+                    set.attribute(index, &node, name, record.old.as_deref(), written.get(&record.node).unwrap_or(&none));
                 }
                 MutationKind::Text => {
                     let Some(parent) = node.parent().filter(|p| p.is_element()) else {
@@ -921,15 +952,16 @@ impl DirtySet {
 
     /// HAS-ARGUMENT-FILTER: per `has_subjects` entry, whether `write` can change what its
     /// arguments match. A token write: the token is in an argument and the element matches a
-    /// compound it sits in, but for the token (the rest of the element is as it was, or another
-    /// record of the flush changed it and walks for itself). A child-list write: what came or went
+    /// compound it sits in, but for every token the flush wrote at the element (the rest are as
+    /// they were at the start of the flush; a written one may have been lost, #1784 R1). A
+    /// child-list write: what came or went
     /// holds an element an argument compound matches, or an argument reads position or `:empty`.
     fn subjects_seeing(index: &InvalidationIndex, write: &HasWrite) -> Vec<bool> {
         let all = vec![true; index.has_subjects.len()];
         let arguments = |i: usize| index.has_subject_arguments.get(i).filter(|a| !a.compounds.is_empty());
         match write {
             HasWrite::Any | HasWrite::ChildList(None) => all,
-            HasWrite::Token(key, node) => {
+            HasWrite::Token(key, node, written) => {
                 let rustkit_dom::NodeType::Element { tag_name, attributes, .. } = &node.node_type else {
                     return all;
                 };
@@ -939,7 +971,11 @@ impl DirtySet {
                         None => true,
                         Some(arguments) => arguments.tokens.get(*key).is_some_and(|compounds| {
                             compounds.iter().any(|c| {
-                                super::AncestorCompound::parse(c).matches_carried(
+                                // Tokens the flush wrote at the element are not asked: it may have had
+                                // them at the start of the flush and lost them since (#1784 R1). The
+                                // rest are as they were.
+                                let c = written.iter().fold(c.clone(), |c, token| strip_token(&c, token));
+                                super::AncestorCompound::parse(&c).matches_carried(
                                     tag_name,
                                     &classes,
                                     attributes.get("id"),
@@ -992,14 +1028,51 @@ impl DirtySet {
 
     /// [`Self::apply`] for a write of token `key` at `node`: the `:has()` subjects walked are
     /// the ones whose arguments can see it (HAS-ARGUMENT-FILTER).
-    fn apply_token(&mut self, index: &InvalidationIndex, node: &Rc<Node>, key: &str, flags: u8) {
+    fn apply_token(
+        &mut self,
+        index: &InvalidationIndex,
+        node: &Rc<Node>,
+        key: &str,
+        flags: u8,
+        written: &HashSet<String>,
+    ) {
         self.apply(index, node, flags & !IN_HAS);
         if flags & IN_HAS != 0 {
-            self.has_subjects_from(index, node.parent(), &HasWrite::Token(key, node));
+            self.has_subjects_from(index, node.parent(), &HasWrite::Token(key, node, written));
         }
     }
 
-    fn attribute(&mut self, index: &InvalidationIndex, node: &Rc<Node>, name: &str, old: Option<&str>) {
+    /// HAS-ARGUMENT-FILTER: per element, the tokens the flush's attribute and style records wrote
+    /// there (`[name`, and the classes and ids that came or went), for the token filter.
+    fn written_tokens(log: &MutationLog) -> HashMap<usize, HashSet<String>> {
+        let mut out: HashMap<usize, HashSet<String>> = HashMap::new();
+        for record in &log.records {
+            let name = match record.kind {
+                MutationKind::Style => "style".to_string(),
+                MutationKind::Attribute => record.attr.as_deref().unwrap_or("").to_ascii_lowercase(),
+                _ => continue,
+            };
+            let tokens = out.entry(record.node).or_default();
+            match name.as_str() {
+                // Every class and id the element had before a write: what came or went is among them
+                // or among those it has now (the filter strips all of them, so a superset is safe).
+                "class" => tokens.extend(record.old.as_deref().unwrap_or("").split_ascii_whitespace().map(|c| format!(".{c}"))),
+                "id" => tokens.extend(record.old.iter().map(|id| format!("#{id}"))),
+                _ => {}
+            }
+            tokens.insert(format!("[{name}"));
+        }
+        out
+    }
+
+    fn attribute(
+        &mut self,
+        index: &InvalidationIndex,
+        node: &Rc<Node>,
+        name: &str,
+        old: Option<&str>,
+        written: &HashSet<String>,
+    ) {
         if is_sheet_owner(node) {
             self.set_full("sheet");
             return;
@@ -1007,7 +1080,7 @@ impl DirtySet {
         let read = |map: &HashMap<String, u8>, key: &str| map.get(key).copied().unwrap_or(0);
         // The index holds names lowercased; an SVG attribute keeps its case.
         let name = name.to_ascii_lowercase();
-        self.apply_token(index, node, &format!("[{name}"), read(&index.attributes, &name));
+        self.apply_token(index, node, &format!("[{name}"), read(&index.attributes, &name), written);
         match name.as_str() {
             "class" => {
                 let split = |v: Option<&str>| -> HashSet<String> {
@@ -1015,12 +1088,12 @@ impl DirtySet {
                 };
                 let (before, after) = (split(old), split(node.get_attribute("class")));
                 for class in before.symmetric_difference(&after) {
-                    self.apply_token(index, node, &format!(".{class}"), read(&index.classes, class));
+                    self.apply_token(index, node, &format!(".{class}"), read(&index.classes, class), written);
                 }
             }
             "id" => {
                 for id in [old, node.get_attribute("id")].into_iter().flatten() {
-                    self.apply_token(index, node, &format!("#{id}"), read(&index.ids, id));
+                    self.apply_token(index, node, &format!("#{id}"), read(&index.ids, id), written);
                 }
             }
             // No pseudo-class, presentational hint or box decision reads
