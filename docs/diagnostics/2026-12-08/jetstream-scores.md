@@ -1,4 +1,4 @@
-﻿# JetStream does not score: the nightly is killed by its own wall limit (JETSTREAM-CRYPTO-TIMEOUT, step 1)
+# JetStream does not score: the nightly is killed by its own wall limit (JETSTREAM-CRYPTO-TIMEOUT, step 1)
 
 Owner: ATHENA. Date: 2026-12-08. Base: develop 99efe9193 (batch 196).
 
