@@ -1052,3 +1052,53 @@ fn an_option_text_write_matches_a_full_build() {
         None,
     );
 }
+
+/// RETAINED-STYLES-SPLICE cluster B (D2 boxes-verify: list-marker-symbol-bidi, text-transform-
+/// tailoring-003, walmart, shopify): a box's identity selector (the geometry oracle's join key) is
+/// its element's path of tag, class and `:nth-of-type` segments. A class no rule reads restyles
+/// nothing, so the splice keeps the element and its subtree, and their selectors name the old class.
+#[test]
+fn a_class_no_rule_reads_renames_the_kept_subtree_like_a_full_build() {
+    assert_same_as_a_full_build(
+        "unread class on an ancestor",
+        &page(
+            "#u .h{height:10px}",
+            "<div id=u><div class=w><div class=h></div></div><div class=h id=b></div></div>",
+            "document.querySelector('.w').classList.toggle('zz'); \
+             document.getElementById('b').style.width = (n % 50 + 10) + 'px';",
+        ),
+        Some(true),
+    );
+}
+
+/// Cluster B: an id no rule reads (an element with an id reports `#id`).
+#[test]
+fn an_id_no_rule_reads_renames_the_kept_box_like_a_full_build() {
+    assert_same_as_a_full_build(
+        "unread id",
+        &page(
+            "#u .h{height:10px}",
+            "<div id=u><div class=h></div><div class=h id=b></div></div>",
+            "var e = document.querySelector('#u > .h'); if (n % 2) e.id = 'named'; else e.removeAttribute('id'); \
+             document.getElementById('b').style.width = (n % 50 + 10) + 'px';",
+        ),
+        Some(true),
+    );
+}
+
+/// Cluster B: an element inserted before same-tag siblings renumbers their `:nth-of-type`
+/// segments, and every selector under them.
+#[test]
+fn an_insert_renumbers_the_later_siblings_selectors_like_a_full_build() {
+    assert_same_as_a_full_build(
+        "insert before same-tag siblings",
+        &page(
+            "#u div{height:10px}",
+            "<div id=u><div><p></p></div><div><p></p></div></div><div id=b></div>",
+            "var u = document.getElementById('u'); \
+             if (n % 2) u.insertBefore(document.createElement('div'), u.firstChild); else u.removeChild(u.firstChild); \
+             document.getElementById('b').style.width = (n % 50 + 10) + 'px';",
+        ),
+        None,
+    );
+}
