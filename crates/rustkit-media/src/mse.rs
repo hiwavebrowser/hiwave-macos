@@ -955,6 +955,44 @@ mod tests {
         assert_eq!(pts(sb.video_run(6.5)), Some((vec![3.0, 6.0], 6.0)));
     }
 
+    /// MSE §3.5.8: each coded frame's presentation interval is added to the track's ranges,
+    /// so a group whose frames are reordered (B-frames: the last frame in decode order is
+    /// not the last shown) is buffered to its latest frame end, and the next group follows
+    /// with no gap. YouTube's H.264 (12-08 /watch replay) had a one-frame gap at every
+    /// segment boundary, where the player waited and then seeked over it.
+    #[test]
+    fn a_reordered_group_is_buffered_to_its_latest_frame_end() {
+        let mut sb = SourceBuffer::new();
+        sb.tracks.push(TrackBuffer {
+            video: true,
+            codec: Codec::Avc(vec![]),
+            id: 1,
+            timescale: 30,
+            edit_start: 0,
+            need_sync: false,
+            ranges: vec![],
+            frames: vec![],
+        });
+        // Two groups of I P B B (decode order), 30 fps: shown I0 B1 B2 P3, then I4 B5 B6 P7.
+        let group = |base: i64| -> Vec<fmp4::Frame> {
+            [(0, 0, true), (1, 3, false), (2, 1, false), (3, 2, false)]
+                .iter()
+                .map(|&(d, p, sync)| fmp4::Frame {
+                    track: 1,
+                    dts: base + d,
+                    pts: base + p,
+                    duration: 1,
+                    sync,
+                    data: 0..1,
+                })
+                .collect()
+        };
+        sb.add_group(&[0], group(0));
+        sb.add_group(&[0], group(4));
+        let r = round(sb.buffered(false));
+        assert_eq!(r, vec![(0.0, 0.2667)], "{r:?}");
+    }
+
     /// The fixture's frame 0 is shown at 0 s, and frame 15 (10 fps, every frame a sync
     /// frame) at 1.55 s, from itself alone.
     #[test]
