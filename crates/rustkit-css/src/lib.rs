@@ -2987,12 +2987,46 @@ impl Outline {
 /// cascade). A lookup walks the chain, first layer that names the property
 /// wins; past `MAX_DEPTH` layers the small layers on top are collapsed into
 /// one, so lookups stay bounded (`MAX_LAYERS` at most).
-#[derive(Clone, Default)]
+///
+/// A layer never changes once built (a change makes a new layer over the
+/// old one), so it also keeps what `var()` resolved to against it, by name
+/// (VAR-LAYER-CACHE): the elements sharing it substitute each variable once.
+#[derive(Default)]
 pub struct CustomProperties {
     /// `None` hides an inherited value (`initial`, or a reference cycle).
     own: std::collections::HashMap<String, Option<String>>,
     parent: Option<std::sync::Arc<CustomProperties>>,
     depth: u32,
+    /// What each variable resolved to against this layer (the layers under
+    /// it included). Filled by the resolver, never by this type; not part of
+    /// the layer's value (`PartialEq`, `Debug`, `Clone` ignore it).
+    resolved: std::sync::Mutex<std::collections::HashMap<String, ResolvedVar>>,
+}
+
+/// A variable resolved against one [`CustomProperties`] layer, as a `var()`
+/// with nothing on the resolver's stack meets it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResolvedVar {
+    /// The substituted value; `None` when the variable is unset or invalid at
+    /// computed-value time (the use site's fallback applies, per use).
+    pub value: Option<String>,
+    /// The expansion budget its substitution spent: a use with no more than
+    /// this left resolves the long way, where the budget runs out.
+    pub charged: usize,
+    /// The substitution refused a reference in a cycle.
+    pub cycle: bool,
+}
+
+impl Clone for CustomProperties {
+    /// The same properties; a copy starts with no resolved values of its own.
+    fn clone(&self) -> Self {
+        Self {
+            own: self.own.clone(),
+            parent: self.parent.clone(),
+            depth: self.depth,
+            resolved: Default::default(),
+        }
+    }
 }
 
 impl CustomProperties {
@@ -3009,6 +3043,7 @@ impl CustomProperties {
             own: map.into_iter().map(|(k, v)| (k, Some(v))).collect(),
             parent: None,
             depth: 0,
+            resolved: Default::default(),
         }
     }
 
@@ -3022,6 +3057,7 @@ impl CustomProperties {
                 own,
                 parent: Some(parent.clone()),
                 depth: parent.depth + 1,
+                resolved: Default::default(),
             };
         }
         // Collapse the small layers on top into one and keep sharing from the
@@ -3055,6 +3091,7 @@ impl CustomProperties {
             own: merged,
             depth: base.depth + 1,
             parent: Some(base),
+            resolved: Default::default(),
         }
     }
 
@@ -3070,6 +3107,18 @@ impl CustomProperties {
             }
             layer = layer.parent.as_deref()?;
         }
+    }
+
+    /// `f` on what `name` resolved to against this layer, if that is kept.
+    pub fn with_resolved<R>(&self, name: &str, f: impl FnOnce(&ResolvedVar) -> R) -> Option<R> {
+        let kept = self.resolved.lock().unwrap_or_else(|e| e.into_inner());
+        kept.get(name).map(f)
+    }
+
+    /// Keep what `name` resolved to against this layer.
+    pub fn keep_resolved(&self, name: &str, resolved: ResolvedVar) {
+        let mut kept = self.resolved.lock().unwrap_or_else(|e| e.into_inner());
+        kept.insert(name.to_string(), resolved);
     }
 
     pub fn contains_key(&self, name: &str) -> bool {

@@ -56500,6 +56500,11 @@ pub(crate) fn var_substitutions_for_test() -> u64 {
 /// Where `var()` looks a custom property up: `(name as stored, value)`.
 trait VarSource {
     fn var(&self, name: &str) -> Option<(&str, &str)>;
+    /// The layer this source is, when it is one whole layer: where a resolved variable is kept
+    /// (VAR-LAYER-CACHE).
+    fn layer(&self) -> Option<&CustomProperties> {
+        None
+    }
 }
 
 impl VarSource for HashMap<String, String> {
@@ -56511,6 +56516,9 @@ impl VarSource for HashMap<String, String> {
 impl VarSource for CustomProperties {
     fn var(&self, name: &str) -> Option<(&str, &str)> {
         self.get_key_value(name)
+    }
+    fn layer(&self) -> Option<&CustomProperties> {
+        Some(self)
     }
 }
 
@@ -56580,10 +56588,18 @@ fn substitute_css_vars<'a: 'v, 'v>(
         /// The value asked for.
         Top,
         /// A variable's own value (the variable is on `stack` meanwhile): if it is invalid, the
-        /// reference takes `fallback`.
-        Value { fallback: Option<&'v str> },
+        /// reference takes `fallback`. `keep`: a reference in the value asked for, resolved
+        /// against one layer, whose result the layer keeps.
+        Value { fallback: Option<&'v str>, keep: Option<Keep<'v>> },
         /// A reference's fallback: its invalid flag is the referring text's.
         Fallback,
+    }
+    /// A top-level reference being resolved for its layer to keep (VAR-LAYER-CACHE): its
+    /// variable's name, the budget left and whether a cycle was seen when it started.
+    struct Keep<'v> {
+        name: &'v str,
+        budget: usize,
+        cycle: bool,
     }
     /// One text being substituted: what is left of it, what it has produced, whether it is
     /// invalid (a reference in it with no value and no fallback), and what it is for.
@@ -56689,8 +56705,22 @@ fn substitute_css_vars<'a: 'v, 'v>(
                     }
                     return done.out;
                 }
-                Role::Value { fallback } => {
+                Role::Value { fallback, keep } => {
                     stack.pop();
+                    // Nothing on the stack and the budget never ran out (it only falls): the same
+                    // reference resolves to this again with more budget left than it spent.
+                    if let (Some(keep), Some(layer)) = (keep, layers.first().and_then(|l| l.layer())) {
+                        if *budget > 0 && !keep.cycle {
+                            layer.keep_resolved(
+                                keep.name,
+                                rustkit_css::ResolvedVar {
+                                    value: (!done.invalid).then(|| done.out.clone()),
+                                    charged: keep.budget - *budget,
+                                    cycle: *cycle,
+                                },
+                            );
+                        }
+                    }
                     if done.invalid {
                         // A variable whose own value is invalid counts as unset.
                         fall_back(&mut frames, fallback);
@@ -56726,19 +56756,51 @@ fn substitute_css_vars<'a: 'v, 'v>(
             None => (content.trim(), None),
         };
         top.rest = &after[end + 1..];
+        // VAR-LAYER-CACHE: a reference in the value asked for, against one layer, resolves the
+        // same on every element sharing the layer (nothing is on the stack, and the layer never
+        // changes). Its fallback is the use site's, so it is never kept: an unset or invalid
+        // variable is kept as invalid and each use falls back on its own.
+        let layer = match layers {
+            [only] if frames.len() == 1 && stack.is_empty() => only.layer(),
+            _ => None,
+        };
+        if let Some(layer) = layer {
+            let kept = layer.with_resolved(name, |r| {
+                // With no more budget left than it spent, the long way runs out of budget in it.
+                if r.charged >= *budget {
+                    return false;
+                }
+                *budget -= r.charged;
+                *cycle |= r.cycle;
+                match &r.value {
+                    Some(v) => splice(frames.last_mut().expect("the value's own frame"), v),
+                    None => fall_back(&mut frames, fallback),
+                }
+                true
+            });
+            if kept == Some(true) {
+                continue;
+            }
+        }
         match layers.iter().find_map(|l| l.var(name)) {
             Some((key, raw)) if !stack.contains(&key) => {
                 #[cfg(test)]
                 VAR_SUBSTITUTIONS.with(|c| c.set(c.get() + 1));
                 stack.push(key);
                 let raw_source = source(&mut sources, raw);
-                frames.push(nested(frames.len(), raw, Role::Value { fallback }, raw_source));
+                let keep = layer.map(|_| Keep { name, budget: *budget, cycle: *cycle });
+                frames.push(nested(frames.len(), raw, Role::Value { fallback, keep }, raw_source));
             }
             Some(_) => {
                 *cycle = true;
                 fall_back(&mut frames, fallback);
             }
-            None => fall_back(&mut frames, fallback),
+            None => {
+                if let Some(layer) = layer {
+                    layer.keep_resolved(name, rustkit_css::ResolvedVar { value: None, charged: 0, cycle: false });
+                }
+                fall_back(&mut frames, fallback)
+            }
         }
     }
 }
