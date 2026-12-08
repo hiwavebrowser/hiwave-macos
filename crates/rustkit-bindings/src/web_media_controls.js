@@ -26,6 +26,45 @@
     var document = g.document;
     if (!document || !__rk.uaShadow) return;
 
+    // The DOM functions of install time (#1771 R1 nit 3). The controls are built at
+    // settle_media, after the page's scripts, so a page that wraps a prototype's method
+    // (zone.js, analytics shims) would otherwise see the user agent's tree through the
+    // calls and could intercept them. Each is called through Reflect.apply as it was here.
+    var apply = Reflect.apply, gopd = Object.getOwnPropertyDescriptor;
+    var D = {
+        createElement: g.Document.prototype.createElement,
+        setAttribute: g.Element.prototype.setAttribute,
+        getAttribute: g.Element.prototype.getAttribute,
+        rect: g.Element.prototype.getBoundingClientRect,
+        style: gopd(g.Element.prototype, 'style').get,
+        appendChild: g.Node.prototype.appendChild,
+        insertBefore: g.Node.prototype.insertBefore,
+        removeChild: g.Node.prototype.removeChild,
+        contains: g.Node.prototype.contains,
+        text: gopd(g.Node.prototype, 'textContent').set,
+        listen: g.EventTarget.prototype.addEventListener,
+        click: g.HTMLElement.prototype.click,
+        setProperty: g.CSSStyleDeclaration.prototype.setProperty,
+        preventDefault: g.Event.prototype.preventDefault,
+        setTimeout: g.setTimeout,
+        clearTimeout: g.clearTimeout,
+        ResizeObserver: g.ResizeObserver,
+        observe: g.ResizeObserver && g.ResizeObserver.prototype.observe,
+        encode: g.encodeURIComponent
+    };
+    function attr(el, name, v) { apply(D.setAttribute, el, [name, v]); }
+    function attrOf(el, name) { return apply(D.getAttribute, el, [name]); }
+    function rectOf(el) { return apply(D.rect, el, []); }
+    function on(el, type, fn) { apply(D.listen, el, [type, fn]); }
+    function press(el) { apply(D.click, el, []); }
+    function within(a, b) { return apply(D.contains, a, [b]); }
+    function setText(el, v) { apply(D.text, el, [v]); }
+    function stop(e) { apply(D.preventDefault, e, []); }
+    // `name` is the CSS property's own (hyphenated) name.
+    function css(el, name, v) { apply(D.setProperty, apply(D.style, el, []), [name, v]); }
+    function later(fn, ms) { return apply(D.setTimeout, g, [fn, ms]); }
+    function cancel(t) { apply(D.clearTimeout, g, [t]); }
+
     // Chrome 148's narrow-width rule: which parts it keeps as the element narrows, from a
     // 1 px sweep of the element's width (the receipt's `sweep`). Fitted to Chrome 148, not
     // from a spec: a part shows once the element is at least this wide. The overflow
@@ -36,7 +75,7 @@
     var AUDIO_MIN = { play: 100, mute: 143, time: 175, remaining: 211 };
 
     function svg(body, fill) {
-        return 'url("data:image/svg+xml,' + encodeURIComponent(
+        return 'url("data:image/svg+xml,' + D.encode(
             '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="' + fill + '">' + body + '</svg>') + '")';
     }
     var ICONS = {
@@ -57,17 +96,17 @@
         return h > 0 ? h + ':' + (m < 10 ? '0' : '') + m + ':' + ss : m + ':' + ss;
     }
 
-    function part(parent, pseudo, css, label, role) {
-        var el = document.createElement('div');
-        el.setAttribute('pseudo', pseudo);
-        el.setAttribute('style', css);
+    function part(parent, pseudo, cssText, label, role) {
+        var el = apply(D.createElement, document, ['div']);
+        attr(el, 'pseudo', pseudo);
+        attr(el, 'style', cssText);
         if (label) {
             // A button or slider: in the Tab order, as Chrome's inputs are.
-            el.setAttribute('role', role || 'button');
-            el.setAttribute('aria-label', label);
-            el.setAttribute('tabindex', '0');
+            attr(el, 'role', role || 'button');
+            attr(el, 'aria-label', label);
+            attr(el, 'tabindex', '0');
         }
-        parent.appendChild(el);
+        apply(D.appendChild, parent, [el]);
         return el;
     }
 
@@ -120,7 +159,7 @@
         c.timeline = part(c.row, '-webkit-media-controls-timeline', video
             ? 'flex:none;height:24px;' + scrub
             : 'flex:1 1 0;min-width:32px;height:32px;' + scrub, (video ? 'video' : 'audio') + ' time scrubber', 'slider');
-        c.row.removeChild(c.timeline);
+        apply(D.removeChild, c.row, [c.timeline]);
         c.track = part(c.timeline, '-internal-track',
             'height:4px;border-radius:2px;background-color:' + (video ? 'rgba(255,255,255,0.3)' : 'rgba(0,0,0,0.2)') + ';');
         c.played = part(c.track, '-internal-track-segment-highlight-before',
@@ -145,14 +184,14 @@
         if (video) {
             c.fullscreen = part(c.row, '-webkit-media-controls-fullscreen-button', button +
                 'background-image:' + svg(ICONS.fullscreen, ink) + ';', 'enter full screen');
-            panel.appendChild(c.timeline);
+            apply(D.appendChild, panel, [c.timeline]);
         } else {
-            c.row.insertBefore(c.timeline, c.volume);
+            apply(D.insertBefore, c.row, [c.timeline, c.volume]);
         }
         c.overflow = part(c.row, '-internal-media-controls-overflow-button', button +
             'background-image:' + svg(ICONS.overflow, ink) + ';', 'show more media controls');
 
-        c.play.addEventListener('click', function () {
+        on(c.play, 'click', function () {
             if (media.paused) {
                 var p = media.play();
                 if (p && typeof p.catch === 'function') p.catch(function () {});
@@ -160,16 +199,16 @@
                 media.pause();
             }
         });
-        c.mute.addEventListener('click', function () { media.muted = !media.muted; });
+        on(c.mute, 'click', function () { media.muted = !media.muted; });
         if (c.slider) {
-            c.slider.addEventListener('click', function (e) {
-                var r = c.sliderTrack.getBoundingClientRect();
+            on(c.slider, 'click', function (e) {
+                var r = rectOf(c.sliderTrack);
                 if (r.width > 0) media.volume = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
             });
         }
-        c.timeline.addEventListener('click', function (e) {
+        on(c.timeline, 'click', function (e) {
             var d = media.duration;
-            var r = c.track.getBoundingClientRect();
+            var r = rectOf(c.track);
             if (!isFinite(d) || !(r.width > 0)) return;
             media.currentTime = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * d;
         });
@@ -180,15 +219,15 @@
         function volumeOpen() {
             if (!c.slider) return;
             var open = volumeHovered || volumeFocused;
-            c.slider.style.width = open ? '52px' : '0';
-            c.slider.style.marginLeft = open ? '16px' : '0';
-            c.slider.style.opacity = open ? '1' : '0';
-            c.hoverBackground.style.display = open ? 'block' : 'none';
+            css(c.slider, 'width', open ? '52px' : '0');
+            css(c.slider, 'margin-left', open ? '16px' : '0');
+            css(c.slider, 'opacity', open ? '1' : '0');
+            css(c.hoverBackground, 'display', open ? 'block' : 'none');
         }
         if (c.slider) {
-            c.volume.addEventListener('mouseover', function () { volumeHovered = true; volumeOpen(); });
-            c.volume.addEventListener('mouseout', function (e) {
-                if (e.relatedTarget && c.volume.contains(e.relatedTarget)) return;
+            on(c.volume, 'mouseover', function () { volumeHovered = true; volumeOpen(); });
+            on(c.volume, 'mouseout', function (e) {
+                if (e.relatedTarget && within(c.volume, e.relatedTarget)) return;
                 volumeHovered = false;
                 volumeOpen();
             });
@@ -197,49 +236,49 @@
         // Keyboard focus draws Chrome's ring (outline auto, rgb(0, 95, 204)); a press
         // focuses with none.
         var pressed = false;
-        c.root.addEventListener('mousedown', function () { pressed = true; });
+        on(c.root, 'mousedown', function () { pressed = true; });
         [c.play, c.slider, c.mute, c.fullscreen, c.overflow, c.timeline].forEach(function (el) {
             if (!el) return;
-            el.addEventListener('focus', function () {
+            on(el, 'focus', function () {
                 if (!pressed) {
-                    el.style.outlineStyle = 'auto';
-                    el.style.outlineWidth = '1px';
-                    el.style.outlineColor = 'rgb(0,95,204)';
+                    css(el, 'outline-style', 'auto');
+                    css(el, 'outline-width', '1px');
+                    css(el, 'outline-color', 'rgb(0,95,204)');
                 }
                 pressed = false;
                 if (el === c.slider || el === c.mute) { volumeFocused = true; volumeOpen(); }
                 focusWithin = true;
             });
-            el.addEventListener('blur', function () {
-                el.style.outlineStyle = '';
-                el.style.outlineWidth = '';
-                el.style.outlineColor = '';
+            on(el, 'blur', function () {
+                css(el, 'outline-style', '');
+                css(el, 'outline-width', '');
+                css(el, 'outline-color', '');
                 if (el === c.slider || el === c.mute) { volumeFocused = false; volumeOpen(); }
                 focusWithin = false;
                 visibility();
             });
             // Space and Enter press a focused button.
-            el.addEventListener('keydown', function (e) {
-                if ((e.key === ' ' || e.key === 'Enter') && el.getAttribute('role') === 'button') {
-                    e.preventDefault();
-                    el.click();
+            on(el, 'keydown', function (e) {
+                if ((e.key === ' ' || e.key === 'Enter') && attrOf(el, 'role') === 'button') {
+                    stop(e);
+                    press(el);
                 }
             });
         });
         // Space on the focused media element itself toggles play (Chrome 148; 'k' does not).
-        media.addEventListener('keydown', function (e) {
+        on(media, 'keydown', function (e) {
             if (e.defaultPrevented || e.key !== ' ' || e.ctrlKey || e.altKey || e.metaKey) return;
             if (__rk.focusedElement && __rk.focusedElement() !== media) return;
-            e.preventDefault();
-            c.play.click();
+            stop(e);
+            press(c.play);
         });
 
         // While playing, the bar hides when the pointer is not over the element (Chrome 148:
         // the fade starts ~0.25 s in, opacity over 1 s, then display: none) and comes back
         // when it is, or when play stops.
         var hovered = false, focusWithin = false, hideTimer = 0, goneTimer = 0, hidden = false;
-        media.addEventListener('mouseover', function () { hovered = true; visibility(); });
-        media.addEventListener('mouseout', function (e) {
+        on(media, 'mouseover', function () { hovered = true; visibility(); });
+        on(media, 'mouseout', function (e) {
             if (e.relatedTarget === media) return;
             hovered = false;
             visibility();
@@ -249,26 +288,26 @@
             var hide = !media.paused && !hovered && !focusWithin;
             if (hide === hidden) return;
             hidden = hide;
-            clearTimeout(hideTimer);
-            clearTimeout(goneTimer);
+            cancel(hideTimer);
+            cancel(goneTimer);
             if (hide) {
-                hideTimer = setTimeout(function () {
-                    c.panel.style.transition = 'opacity 1s';
-                    c.panel.style.opacity = '0';
-                    goneTimer = setTimeout(function () { c.panel.style.display = 'none'; }, 1000);
+                hideTimer = later(function () {
+                    css(c.panel, 'transition', 'opacity 1s');
+                    css(c.panel, 'opacity', '0');
+                    goneTimer = later(function () { css(c.panel, 'display', 'none'); }, 1000);
                 }, 250);
             } else {
-                c.panel.style.display = '';
-                c.panel.style.transition = 'opacity 0.25s';
-                c.panel.style.opacity = '1';
+                css(c.panel, 'display', '');
+                css(c.panel, 'transition', 'opacity 0.25s');
+                css(c.panel, 'opacity', '1');
             }
         }
 
         // `as`: the display a shown part takes when it is not a block (the volume
         // container is a flex row).
-        function show(el, on, as) { el.style.display = on ? (as || '') : 'none'; }
+        function show(el, visible, as) { css(el, 'display', visible ? (as || '') : 'none'); }
         function update() {
-            var w = media.getBoundingClientRect().width;
+            var w = rectOf(media).width;
             var min = video ? VIDEO_MIN : AUDIO_MIN;
             var d = media.duration, known = isFinite(d) && d > 0;
             var has = media.readyState > 0;
@@ -278,33 +317,33 @@
             show(c.time, w >= min.time);
             // A video without a duration shows no remaining time; audio shows "/ 0:00".
             show(c.remaining, w >= min.remaining && (known || !video));
-            c.time.textContent = clock(media.currentTime);
-            c.remaining.textContent = '/ ' + clock(known ? d : 0);
-            c.played.style.width = (known ? Math.min(100, 100 * media.currentTime / d) : 0) + '%';
-            c.play.style.backgroundImage = svg(media.paused ? ICONS.play : ICONS.pause, ink);
-            c.play.setAttribute('aria-label', media.paused ? 'play' : 'pause');
-            c.mute.style.backgroundImage = svg(media.muted ? ICONS.muted : ICONS.mute, ink);
-            c.mute.setAttribute('aria-label', media.muted ? 'unmute' : 'mute');
+            setText(c.time, clock(media.currentTime));
+            setText(c.remaining, '/ ' + clock(known ? d : 0));
+            css(c.played, 'width', (known ? Math.min(100, 100 * media.currentTime / d) : 0) + '%');
+            css(c.play, 'background-image', svg(media.paused ? ICONS.play : ICONS.pause, ink));
+            attr(c.play, 'aria-label', media.paused ? 'play' : 'pause');
+            css(c.mute, 'background-image', svg(media.muted ? ICONS.muted : ICONS.mute, ink));
+            attr(c.mute, 'aria-label', media.muted ? 'unmute' : 'mute');
             // Chrome dims what cannot act yet; its empty video's backdrop is dark grey.
             var dim = has ? '1' : '0.3';
-            c.play.style.opacity = dim;
-            c.mute.style.opacity = dim;
-            if (c.fullscreen) c.fullscreen.style.opacity = dim;
-            c.overflow.style.opacity = video ? dim : '1';
-            if (video) c.root.style.backgroundColor = has ? '' : 'rgb(51,51,51)';
+            css(c.play, 'opacity', dim);
+            css(c.mute, 'opacity', dim);
+            if (c.fullscreen) css(c.fullscreen, 'opacity', dim);
+            css(c.overflow, 'opacity', video ? dim : '1');
+            if (video) css(c.root, 'background-color', has ? '' : 'rgb(51,51,51)');
             // The spinner: loading the metadata, or (not measured) playing without data.
             if (c.spinner) {
                 var loading = (media.networkState === 2 && media.readyState === 0) || (!media.paused && media.readyState > 0 && media.readyState < 3);
                 show(c.spinner, loading);
             }
-            if (c.slider) c.sliderFill.style.width = Math.round(100 * (media.muted ? 0 : media.volume)) + '%';
+            if (c.slider) css(c.sliderFill, 'width', Math.round(100 * (media.muted ? 0 : media.volume)) + '%');
             visibility();
         }
         ['loadstart', 'loadedmetadata', 'durationchange', 'timeupdate', 'play', 'pause', 'playing',
             'seeked', 'ended', 'emptied', 'volumechange', 'error', 'waiting', 'canplay'].forEach(function (type) {
-            media.addEventListener(type, update);
+            on(media, type, update);
         });
-        if (typeof g.ResizeObserver === 'function') new g.ResizeObserver(update).observe(media);
+        if (typeof D.ResizeObserver === 'function') apply(D.observe, new D.ResizeObserver(update), [media]);
         update();
     }
 

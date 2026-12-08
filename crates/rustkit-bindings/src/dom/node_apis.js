@@ -315,18 +315,23 @@
             el = host;
         }
     }
+    // The attribute reads of install time (#1771 R1 nit 3): the focus steps run on the
+    // user agent's shadow parts too, which a page's wrapper of these must not see.
+    var apply = Reflect.apply, getAttr = Element.prototype.getAttribute, hasAttr = Element.prototype.hasAttribute;
+    function rawAttr(el, name) { return apply(getAttr, el, [name]); }
+    function rawHas(el, name) { return apply(hasAttr, el, [name]); }
     // HTML §6.6.2 "focusable area", for the cases a page reaches by script.
     function isFocusable(el) {
         if (!inDocument(el)) return false;
         var tag = el.localName;
-        if (/^(input|select|textarea|button)$/.test(tag) && el.hasAttribute('disabled')) return false;
-        if (tag === 'input') return (el.getAttribute('type') || '').toLowerCase() !== 'hidden';
+        if (/^(input|select|textarea|button)$/.test(tag) && rawHas(el, 'disabled')) return false;
+        if (tag === 'input') return (rawAttr(el, 'type') || '').toLowerCase() !== 'hidden';
         if (/^(select|textarea|button|iframe|summary)$/.test(tag)) return true;
-        if ((tag === 'a' || tag === 'area') && el.hasAttribute('href')) return true;
-        if ((tag === 'video' || tag === 'audio') && el.hasAttribute('controls')) return true;
-        var editable = el.getAttribute('contenteditable');
+        if ((tag === 'a' || tag === 'area') && rawHas(el, 'href')) return true;
+        if ((tag === 'video' || tag === 'audio') && rawHas(el, 'controls')) return true;
+        var editable = rawAttr(el, 'contenteditable');
         if (editable !== null && /^(|true|plaintext-only)$/i.test(editable)) return true;
-        return el.hasAttribute('tabindex') && !isNaN(parseInt(el.getAttribute('tabindex'), 10));
+        return rawHas(el, 'tabindex') && !isNaN(parseInt(rawAttr(el, 'tabindex'), 10));
     }
     function current() { return focused && inDocument(focused) ? focused : null; }
     var EventCtor = g.Event, dispatchNow = g.EventTarget.prototype.dispatchEvent;

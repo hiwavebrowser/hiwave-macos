@@ -8380,8 +8380,13 @@ const WRAPPERS_JS: &str = r#"
             return null;
         }
     }
+    // Read from the node store, as getAttribute reads it, not through the page-visible
+    // method: a page that wraps Element.prototype.getAttribute would otherwise be called
+    // with every node an event passes, user-agent shadow parts included (#1771 R1 nit 3).
+    // Every caller passes an element with a slot.
     function inlineHandler(t, type) {
-        var src = t.getAttribute('on' + type);
+        var s = t[SLOT];
+        var src = N.attr(s.gen, s.id, 'on' + type);
         return src === null ? null : inlineFrom(t, type, src);
     }
     // The handler `src` is as `t`'s `on<type>` attribute, compiled once.
