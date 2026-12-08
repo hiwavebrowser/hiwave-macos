@@ -387,6 +387,44 @@ const CASES = {
     await sleep(100);
     return { log: r.log, state: r.state(), error: r.v.error && r.v.error.code, append_after_error: after };
   },
+  // Quota: segments 1 to 4 again and again (timestampOffset +4 s a round), paused at 0,
+  // until appendBuffer throws; then a seek forward and one more round.
+  quota: async (AV) => {
+    const r = new Rig();
+    await r.open();
+    r.add(AV);
+    await r.append(0, '/av/init.mp4');
+    const segs = [];
+    for (let n = 1; n <= 4; n++) segs.push(await r.bytes(`/av/seg${n}.m4s`));
+    const sb = r.sbs[0];
+    const once = () => new Promise((res) => sb.addEventListener('updateend', res, { once: true }));
+    const fill = async (limit) => {
+      let bytes = 0, appends = 0, thrown = null, firstEvicted = null;
+      for (let round = 0; round < limit && !thrown; round++) {
+        for (const seg of segs) {
+          try { sb.appendBuffer(seg); } catch (e) { thrown = e.name; break; }
+          bytes += seg.length;
+          appends++;
+          await once();
+          if (firstEvicted === null && sb.buffered.length && sb.buffered.start(0) > 0.5) {
+            firstEvicted = { appends, bytes, buffered: ranges(sb.buffered) };
+          }
+        }
+        if (!thrown) sb.timestampOffset += 4;
+      }
+      return { thrown, bytes, appends, first_evicted: firstEvicted, buffered: ranges(sb.buffered), offset: sb.timestampOffset };
+    };
+    const full = await fill(5000);
+    const end = sb.buffered.end(sb.buffered.length - 1);
+    const seekTo = Math.floor(end / 2);
+    r.v.currentTime = seekTo;
+    await sleep(500);
+    let after = null;
+    try { sb.appendBuffer(segs[0]); await once(); after = 'ok'; } catch (e) { after = e.name; }
+    const afterSeek = { seek_to: seekTo, t: r.v.currentTime, append: after, buffered: ranges(sb.buffered), rs: r.v.readyState };
+    const more = await fill(5000);
+    return { full, after_seek: afterSeek, more, v_buffered: ranges(r.v.buffered) };
+  },
   // abort() during an append, then the same segment again; abort() when idle.
   abort: async (AV) => {
     const r = new Rig();
@@ -440,7 +478,7 @@ const CASES = {
   },
 };
 
-const ARGS = { abort: [AV], type: [TYPES], append: [AV], split: [V, A], gap: [AV], offset: [AV], remove: [AV], end: [AV], seek: [AV], switch: [V], error: [AV], close: [AV] };
+const ARGS = { quota: [AV], abort: [AV], type: [TYPES], append: [AV], split: [V, A], gap: [AV], offset: [AV], remove: [AV], end: [AV], seek: [AV], switch: [V], error: [AV], close: [AV] };
 const out = {};
 for (const [name, fn] of Object.entries(CASES).filter(([n]) => !ONLY || n === ONLY)) {
   const page = await servedPage();

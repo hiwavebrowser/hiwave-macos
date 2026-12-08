@@ -337,6 +337,12 @@ impl SourceBuffer {
     }
 
     /// The frames of the first track of a kind, in presentation order.
+    /// Coded frame eviction (MSE §3.5.13) before an append of `new_bytes` bytes, with the
+    /// element at `now`: false when there is no room (QuotaExceededError).
+    pub fn evict(&mut self, _now: f64, _new_bytes: usize) -> bool {
+        false
+    }
+
     /// The bytes this buffer holds: its coded frames and the unparsed rest of the
     /// last append.
     pub fn held_bytes(&self) -> usize {
@@ -640,6 +646,57 @@ mod tests {
         }
         assert!(sb.append(&bad).is_err());
         assert_eq!(chrome(&["error", "error"]).as_u64(), Some(3));
+    }
+
+    /// The oracle's `quota` case: av segments 1 to 4 round after round (timestampOffset
+    /// +4 s a round), each append preceded by coded frame eviction at the playback
+    /// position, until eviction cannot make room.
+    fn fill(sb: &mut SourceBuffer, segs: &[Vec<u8>], now: f64, from: usize, limit: usize) -> usize {
+        let mut appends = 0;
+        for i in from.. {
+            if appends == limit {
+                break;
+            }
+            let seg = &segs[i % 4];
+            if !sb.evict(now, seg.len()) {
+                break;
+            }
+            sb.append(seg).unwrap();
+            appends += 1;
+            if i % 4 == 3 {
+                sb.timestamp_offset += 4.0;
+            }
+        }
+        appends
+    }
+
+    /// Chrome 148's quota (receipt case `quota`): paused at 0 nothing can go, and the
+    /// append after 1425 throws; seeked to 712 s, eviction frees the front of the audio
+    /// (15 frames, to 0.3483) for the next append, and filling again stops 713 appends
+    /// later with everything before 712 gone.
+    #[test]
+    fn quota_and_eviction_as_chrome() {
+        let q = chrome(&["quota"]);
+        let segs: Vec<Vec<u8>> = (1..=4)
+            .map(|n| fixture(&format!("av/seg{n}.m4s")))
+            .collect();
+        let mut sb = fed("av", &[]);
+        let full = fill(&mut sb, &segs, 0.0, 0, usize::MAX);
+        assert_eq!(full as u64, q["full"]["appends"].as_u64().unwrap());
+        assert_eq!(round(sb.buffered(false)), spans(&q["full"]["buffered"]));
+        assert_eq!(sb.timestamp_offset, q["full"]["offset"].as_f64().unwrap());
+        // Seeked to 712: segment 1 again at the same offset.
+        let seek = q["after_seek"]["seek_to"].as_f64().unwrap();
+        assert!(sb.evict(seek, segs[0].len()));
+        sb.append(&segs[0]).unwrap();
+        assert_eq!(
+            round(sb.buffered(false)),
+            spans(&q["after_seek"]["buffered"])
+        );
+        let more = fill(&mut sb, &segs, seek, 0, usize::MAX);
+        assert_eq!(more as u64, q["more"]["appends"].as_u64().unwrap());
+        assert_eq!(round(sb.buffered(false)), spans(&q["more"]["buffered"]));
+        assert_eq!(sb.timestamp_offset, q["more"]["offset"].as_f64().unwrap());
     }
 
     /// abort() (the reset parser state): half a segment's bytes are dropped, so the

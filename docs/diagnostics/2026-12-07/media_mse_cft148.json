@@ -1238,6 +1238,61 @@
       },
       "idle": "ok",
       "window_after_abort": 0
+    },
+    "quota": {
+      "full": {
+        "thrown": "QuotaExceededError",
+        "bytes": 8270592,
+        "appends": 1425,
+        "first_evicted": null,
+        "buffered": [
+          [
+            0,
+            1425.0217
+          ]
+        ],
+        "offset": 1424
+      },
+      "after_seek": {
+        "seek_to": 712,
+        "t": 712,
+        "append": "ok",
+        "buffered": [
+          [
+            0.3483,
+            1425.0217
+          ]
+        ],
+        "rs": 4
+      },
+      "more": {
+        "thrown": "QuotaExceededError",
+        "bytes": 4138144,
+        "appends": 713,
+        "first_evicted": {
+          "appends": 3,
+          "bytes": 17367,
+          "buffered": [
+            [
+              1.37,
+              1427.0186
+            ]
+          ]
+        },
+        "buffered": [
+          [
+            712,
+            2137.0217
+          ]
+        ],
+        "offset": 2136
+      },
+      "v_buffered": [
+        [
+          712,
+          2137.0217
+        ]
+      ]
     }
   }
 }
