@@ -225,7 +225,7 @@ pub use dom::{
 };
 pub mod events;
 pub use rustkit_canvas as canvas;
-pub use web_media::MediaCanPlay;
+pub use web_media::{MediaCall, MediaCanPlay};
 pub use web_canvas::{CanvasImageLoader, CanvasSnapshot, CanvasSource, CanvasTextExtent, CanvasTextMeasurer};
 
 pub use events::{
@@ -1893,6 +1893,16 @@ pub struct MutationRecord {
     /// under `node`. `None` means all of `node`'s children were replaced
     /// (`innerHTML`, `textContent`, `innerText` on an element).
     pub child: Option<usize>,
+    /// [`MutationKind::ChildList`], a node that left `node` (a remove, or the old side of a move): where
+    /// it was. `None` for an insert and for every other kind.
+    pub gap: Option<Gap>,
+}
+
+/// The place a node left: the element before it among its siblings, `None` if it was the first element.
+/// Text and comment siblings do not count (no structural pseudo-class or sibling combinator reads them).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Gap {
+    pub after: Option<usize>,
 }
 
 /// The most records a [`MutationLog`] keeps between takes.
@@ -2650,6 +2660,23 @@ impl DomBindings {
         std::mem::take(&mut self.media.borrow_mut().loads)
     }
 
+    /// MEDIA-AVF M1.4: the playback calls script made since the last call, in order.
+    pub fn take_media_calls(&self) -> Vec<(usize, MediaCall)> {
+        std::mem::take(&mut self.media.borrow_mut().calls)
+    }
+
+    /// MEDIA-AVF M1.4: whether media can play (the engine has a player host). Without
+    /// it `play()` rejects, as before step 4.
+    pub fn set_media_playback(&self, on: bool) {
+        self.media.borrow_mut().playback = on;
+    }
+
+    /// MEDIA-AVF M1.4: whether the document has had a user activation (the autoplay
+    /// policy's sticky activation).
+    pub fn media_activated(&self) -> bool {
+        self.media.borrow().activated
+    }
+
     /// MEDIA-AVF: what answers `canPlayType` (the engine's AVFoundation check).
     pub fn set_media_can_play(&self, can_play: Option<MediaCanPlay>) {
         self.media.borrow_mut().can_play = can_play;
@@ -2856,6 +2883,8 @@ impl DomBindings {
     /// [`Self::fire_mouse_event`] call it for the events that activate.
     pub fn notify_user_activation(&self) {
         self.edit.activate();
+        // Sticky: media may play with sound from now on (M1.4's autoplay policy).
+        self.media.borrow_mut().activated = true;
     }
 
     /// Whether the page has transient user activation.
