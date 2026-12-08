@@ -213,7 +213,20 @@ fn mse_call(store: &mut MediaStore, op: &str, args: &[JsValue]) -> JsValue {
                 return JsValue::Null;
             };
             sb.append_window = start..end;
-            match sb.append(&bytes) {
+            let result = sb.append(&bytes);
+            // MEDIA trace (RUST_LOG=media_trace=debug): what each append brought.
+            tracing::debug!(
+                target: "media_trace",
+                source = num(args, 3).unwrap_or(-1.0),
+                buffer = num(args, 4).unwrap_or(-1.0),
+                bytes = bytes.len(),
+                ok = result.is_ok(),
+                init = result.as_ref().is_ok_and(|d| d.init.is_some()),
+                frames = result.as_ref().map_or(0, |d| d.frames),
+                buffered = ?sb.buffered(false),
+                "mse append"
+            );
+            match result {
                 Ok(done) => {
                     let duration = done.init.and_then(|i| i.duration).filter(|d| d.is_finite());
                     // The video size an init segment gives (the element's `resize`).
@@ -365,12 +378,12 @@ pub(crate) fn install(
                         _ => "",
                     };
                     let store = s.borrow();
-                    JsValue::Boolean(
-                        store
-                            .can_play
-                            .as_ref()
-                            .is_some_and(|f| mse_type_supported(mime, f)),
-                    )
+                    let yes = store
+                        .can_play
+                        .as_ref()
+                        .is_some_and(|f| mse_type_supported(mime, f));
+                    tracing::debug!(target: "media_trace", mime, yes, "isTypeSupported");
+                    JsValue::Boolean(yes)
                 }
                 op if op.starts_with("mse") => mse_call(&mut s.borrow_mut(), op, args),
                 _ => JsValue::Undefined,

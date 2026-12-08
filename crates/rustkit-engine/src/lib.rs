@@ -24474,6 +24474,8 @@ impl Engine {
                 }
                 continue;
             }
+            // MEDIA trace (RUST_LOG=media_trace=debug): every element event with its state.
+            debug!(target: "media_trace", node = event.node, kind = event.kind, state = %event.state, "media event");
             if let Err(e) = bindings.fire_media_event(event.node, Some(event.kind), Some(&event.state)) {
                 debug!(?id, error = %e, kind = event.kind, "media event failed");
             }
