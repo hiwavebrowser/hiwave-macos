@@ -264,14 +264,16 @@
             }
         }
 
-        function show(el, on) { el.style.display = on ? '' : 'none'; }
+        // `as`: the display a shown part takes when it is not a block (the volume
+        // container is a flex row).
+        function show(el, on, as) { el.style.display = on ? (as || '') : 'none'; }
         function update() {
             var w = media.getBoundingClientRect().width;
             var min = video ? VIDEO_MIN : AUDIO_MIN;
             var d = media.duration, known = isFinite(d) && d > 0;
             var has = media.readyState > 0;
             show(c.play, w >= min.play);
-            show(c.volume, w >= min.mute);
+            show(c.volume, w >= min.mute, 'flex');
             if (c.fullscreen) show(c.fullscreen, w >= min.fullscreen);
             show(c.time, w >= min.time);
             // A video without a duration shows no remaining time; audio shows "/ 0:00".
