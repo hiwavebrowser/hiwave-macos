@@ -330,6 +330,10 @@
             if (state(st.buffers).items.some(function (sb) { return state(sb).updating; })) {
                 throw dom("Failed to set the 'duration' property on 'MediaSource': The 'updating' attribute is true on one or more of this MediaSource's SourceBuffers.", 'InvalidStateError');
             }
+            // MSE §2.4.6 duration change: not below a buffered frame's start.
+            if (v < call(0, 0, 'mseHighestPts', st.id)) {
+                throw dom("Failed to set the 'duration' property on 'MediaSource': Setting duration below highest presentation timestamp of any buffered coded frames is disallowed. Instead, first do asynchronous remove(newDuration, oldDuration) on all sourceBuffers, where newDuration < oldDuration.", 'InvalidStateError');
+            }
             st.duration = v;
         }
         addSourceBuffer(type) {

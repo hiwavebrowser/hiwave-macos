@@ -340,6 +340,16 @@ impl SourceBuffer {
             .fold(0.0, f64::max)
     }
 
+    /// The highest presentation timestamp of any coded frame held (0 with none): the
+    /// floor of a new duration (MSE §2.4.6 duration change).
+    pub fn highest_pts(&self) -> f64 {
+        self.tracks
+            .iter()
+            .flat_map(|t| &t.frames)
+            .map(|f| f.pts)
+            .fold(0.0, f64::max)
+    }
+
     /// Whether an initialization segment has been read.
     pub fn has_init(&self) -> bool {
         self.init.is_some()

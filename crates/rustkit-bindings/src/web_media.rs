@@ -291,6 +291,18 @@ fn mse_call(store: &mut MediaStore, op: &str, args: &[JsValue]) -> JsValue {
         // `(id, index, ended)`: one buffer's ranges; index -1 for the MediaSource's
         // (the intersection of its buffers'), which also answers the highest end as the
         // last element's end when `ended`.
+        // `(id)`: the highest presentation timestamp held across its buffers.
+        "mseHighestPts" => {
+            let Some(list) = num(args, 3).and_then(|id| store.sources.get(&(id as u32))) else {
+                return JsValue::Number(0.0);
+            };
+            JsValue::Number(
+                list.iter()
+                    .flatten()
+                    .map(|sb| sb.highest_pts())
+                    .fold(0.0, f64::max),
+            )
+        }
         "mseBuffered" => {
             let ended = matches!(args.get(5), Some(JsValue::Boolean(true)));
             let Some(id) = num(args, 3) else {
