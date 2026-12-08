@@ -581,7 +581,7 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "followLink", "fragmentNavigation", "framePending", "frameRounds", "hasCtor", "historyReset",
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
     "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
-    "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaEvent", "mseOpen", "net", "newTextEvent", "nextTimer",
+    "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaEvent", "mseAttach", "mseDetach", "mseOpen", "mseRanges", "mseStatus", "net", "newTextEvent", "nextTimer",
     "now", "observersTick", "pendingFrameRound", "perfNow", "pickOption", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
     "setDocState", "setSheetDisabled", "sheetGeneration", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timeRanges", "timelineNow", "treeTurn", "trust", "turnFrameAt", "userEdit",
@@ -2662,6 +2662,12 @@ impl DomBindings {
         std::mem::take(&mut self.media.borrow_mut().loads)
     }
 
+    /// Whether script called `load()` on media element `node` since the engine last took
+    /// the loads: that load aborts what the old resource had still to tell the element.
+    pub fn media_load_pending(&self, node: usize) -> bool {
+        self.media.borrow().loads.contains(&node)
+    }
+
     /// MEDIA-AVF M1.4: the playback calls script made since the last call, in order.
     pub fn take_media_calls(&self) -> Vec<(usize, MediaCall)> {
         std::mem::take(&mut self.media.borrow_mut().calls)
@@ -2694,6 +2700,48 @@ impl DomBindings {
             .borrow_mut()
             .evaluate_host_turn(&format!("return __rk.mediaEvent({node}, __a[0] || null, __a[1] || null);"), &[event, state])?;
         Ok(())
+    }
+
+    /// MSE §2.4.1: a media element's load of `url` asks whether it names a MediaSource
+    /// (an object URL `URL.createObjectURL` made for one, not revoked). `None`: it does
+    /// not (the load fetches it); `Some(None)`: it does, but that MediaSource is attached
+    /// elsewhere (the load fails); `Some(Some(id))`: attached and opened, `id` naming it
+    /// for [`Self::mse_status`] and [`Self::mse_detach`] (web_mse.js).
+    pub fn mse_attach(&self, url: &str) -> Result<Option<Option<u32>>, BindingError> {
+        let value = self
+            .runtime
+            .borrow_mut()
+            .evaluate_host_turn("return __rk.mseAttach ? __rk.mseAttach(__a[0]) : -1;", &[url])?;
+        Ok(match value {
+            JsValue::Number(n) if n == -1.0 => None,
+            JsValue::Number(n) if n >= 0.0 => Some(Some(n as u32)),
+            JsValue::Number(_) => Some(None),
+            _ => None,
+        })
+    }
+
+    /// MSE §2.4.2: the element detaches MediaSource `id` (its load runs again): the
+    /// MediaSource closes and fires its events now, inside the element's event sequence.
+    pub fn mse_detach(&self, id: u32) -> Result<(), BindingError> {
+        self.runtime
+            .borrow_mut()
+            .evaluate_host_turn(&format!("return __rk.mseDetach({id});"), &[])?;
+        Ok(())
+    }
+
+    /// The attached MediaSource `id` as its element reads it (JSON from web_mse.js:
+    /// `state`, `duration`, `init`, `video`, `buffered`), telling it the element's
+    /// playback position `now`. `None` once it is detached.
+    pub fn mse_status(&self, id: u32, now: f64) -> Result<Option<String>, BindingError> {
+        let now = if now.is_finite() { now } else { 0.0 };
+        let value = self
+            .runtime
+            .borrow_mut()
+            .evaluate_host_turn(&format!("return __rk.mseStatus({id}, {now});"), &[])?;
+        Ok(match value {
+            JsValue::String(s) => Some(s),
+            _ => None,
+        })
     }
 
     /// The text shaper `measureText` and canvas text use (the engine's).

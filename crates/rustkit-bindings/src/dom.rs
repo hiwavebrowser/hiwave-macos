@@ -4443,6 +4443,19 @@ const WRAPPERS_JS: &str = r#"
         getter(media, 'networkState', function () { return mstate(this).ns; });
         getter(media, 'duration', function () { var d = mstate(this).duration; return d === null ? NaN : d; });
         getter(media, 'currentSrc', function () { return mstate(this).src; });
+        // srcObject (HTML §4.8.11.2): Chrome 148's MediaProvider is MediaStream or
+        // MediaSourceHandle, neither of which RustKit makes, so only null is taken; a
+        // MediaSource attaches by object URL (media_mse_cft148 src_object).
+        var srcObjects = new WeakMap();
+        getter(media, 'srcObject', function () {
+            var v = srcObjects.get(this);
+            return v === undefined ? null : v;
+        }, function (v) {
+            if (v !== null && v !== undefined && !(typeof g.MediaStream === 'function' && v instanceof g.MediaStream)) {
+                throw new TypeError("Failed to set the 'srcObject' property on 'HTMLMediaElement': The provided value is not of type '(MediaSourceHandle or MediaStream)'.");
+            }
+            srcObjects.set(this, v === undefined ? null : v);
+        });
         getter(media, 'error', function () {
             var st = mstate(this);
             if (st.error === null) return null;
@@ -4473,7 +4486,13 @@ const WRAPPERS_JS: &str = r#"
         TimeRanges.prototype.end = function end(i) { return rangeAt(this, i, true); };
         // SourceBuffer.buffered (web_mse.js) answers the same interface.
         __rk.timeRanges = ranges;
-        getter(media, 'buffered', function () { return ranges(mstate(this).buffered); });
+        // An element attached to a MediaSource reads its buffered ranges live (MSE §2.4.4,
+        // as Chrome 148 does at an append's updateend); any other, the engine's state.
+        getter(media, 'buffered', function () {
+            var st = mstate(this);
+            var live = st.mse !== undefined && st.mse !== null && __rk.mseRanges ? __rk.mseRanges(st.mse) : null;
+            return ranges(live || st.buffered);
+        });
         getter(media, 'seekable', function () { return ranges(mstate(this).seekable); });
         var video = made.HTMLVideoElement.prototype;
         getter(video, 'videoWidth', function () { return mstate(this).w; });
@@ -7863,6 +7882,8 @@ const WRAPPERS_JS: &str = r#"
         if (!target) return;
         if (state) {
             var st = JSON.parse(state);
+            // JSON has no Infinity: an MSE stream of unknown length sends it as a string.
+            if (st.duration === 'Infinity') st.duration = Infinity;
             mediaStates.set(target, st);
             var l = mediaLocal.get(target);
             if (l && l.over && st.seq >= l.seq) l.over = null;

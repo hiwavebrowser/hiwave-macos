@@ -203,7 +203,10 @@
                     var got = JSON.parse(out);
                     st.offset = got.offset;
                     if (got.init) {
-                        // MSE §3.5.7 initialization segment received.
+                        // MSE §3.5.7 initialization segment received. The attached element
+                        // reads it (and the video size) through __rk.mseStatus.
+                        m.init = true;
+                        if (got.video) m.video = got.video;
                         if (m.duration !== m.duration) m.duration = got.duration === null ? Infinity : got.duration;
                         if (!st.active) {
                             st.active = true;
@@ -407,6 +410,91 @@
         st.readyState = 'open';
         fireLater(ms, 'sourceopen');
         return true;
+    };
+
+    // ---- The element attach (MSE §2.4.1 attaching to a media element). An object URL
+    // made for a MediaSource names it until revoked (the URL holds it, as in Chrome);
+    // the engine's load of a blob: URL asks here first. Attached MediaSources are held by
+    // id while their element keeps them.
+    var URLS = new Map(), ATTACHED = new Map();
+    var makeObjectURL = URL.createObjectURL, revokeURL = URL.revokeObjectURL;
+    URL.createObjectURL = function createObjectURL(object) {
+        var url = makeObjectURL.apply(this, arguments);
+        if (object !== null && typeof object === 'object' && STATE.has(object) && object instanceof MediaSource) {
+            URLS.set(String(url), object);
+        }
+        return url;
+    };
+    URL.revokeObjectURL = function revokeObjectURL(url) {
+        URLS.delete(String(url).split('#')[0]);
+        return revokeURL.apply(this, arguments);
+    };
+    // -1: no MediaSource's URL (the load fetches it as any URL); -2: that MediaSource is
+    // not closed (attached elsewhere): the load fails; else its id, opened.
+    __rk.mseAttach = function (url) {
+        var ms = URLS.get(String(url).split('#')[0]);
+        if (!ms) return -1;
+        var m = STATE.get(ms);
+        if (m.readyState !== 'closed') return -2;
+        ATTACHED.set(m.id, ms);
+        __rk.mseOpen(ms);
+        return m.id;
+    };
+    // MSE §2.4.2 detaching from a media element, run inside the element's load (between
+    // its `abort` and `emptied`, as Chrome 148 orders them): closed, duration NaN, every
+    // SourceBuffer removed, then sourceclose.
+    __rk.mseDetach = function (id) {
+        var ms = ATTACHED.get(id);
+        if (!ms) return;
+        ATTACHED.delete(id);
+        var m = STATE.get(ms);
+        m.readyState = 'closed';
+        m.duration = NaN;
+        m.init = false;
+        m.video = null;
+        var active = state(m.active).items;
+        while (active.length) {
+            active.pop();
+            fire(m.active, 'removesourcebuffer');
+        }
+        var items = state(m.buffers).items;
+        while (items.length) {
+            var sb = items.pop(), b = state(sb);
+            if (b.updating) {
+                b.run++;
+                b.updating = false;
+                b.removing = false;
+            }
+            b.removed = true;
+            call(0, 0, 'mseDrop', m.id, b.index);
+            fire(m.buffers, 'removesourcebuffer');
+        }
+        fire(ms, 'sourceclose');
+    };
+    // The attached MediaSource's buffered ranges, for its element's `buffered` getter
+    // (dom.rs); null once it is detached.
+    __rk.mseRanges = function (id) {
+        var ms = ATTACHED.get(id);
+        if (!ms) return null;
+        var m = STATE.get(ms);
+        return m.init ? JSON.parse(call(0, 0, 'mseBuffered', m.id, -1, m.readyState === 'ended') || '[]') : [];
+    };
+    // What the attached element reads, as JSON: the MediaSource's readyState and duration
+    // ("Infinity" or null for NaN), whether an init segment came, the video size, and the
+    // buffered ranges (MSE §2.4.4 HTMLMediaElement.buffered). `now`: the element's
+    // playback position, where coded frame eviction keeps data.
+    __rk.mseStatus = function (id, now) {
+        var ms = ATTACHED.get(id);
+        if (!ms) return null;
+        var m = STATE.get(ms);
+        if (typeof now === 'number' && now === now) m.now = now;
+        var ended = m.readyState === 'ended';
+        var list = m.init ? JSON.parse(call(0, 0, 'mseBuffered', m.id, -1, ended) || '[]') : [];
+        var d = m.duration;
+        return JSON.stringify({
+            state: m.readyState, duration: d === Infinity ? 'Infinity' : (d === d ? d : null),
+            init: !!m.init, video: m.video || null, buffered: list
+        });
     };
 
     // ---- navigator.mediaCapabilities (Media Capabilities §3), decodingInfo answered

@@ -243,6 +243,8 @@ pub(crate) struct MediaState {
     /// How many of the element's script calls the engine has run (the getters drop
     /// their overrides once the state has seen every call, dom.rs `mval`).
     pub(crate) seq: u64,
+    /// MSE-M2: the MediaSource the element is attached to (its buffered is read live).
+    pub(crate) mse: Option<u32>,
 }
 
 impl MediaState {
@@ -262,6 +264,7 @@ impl MediaState {
             ended: false,
             current_time: 0.0,
             seq: 0,
+            mse: None,
         }
     }
 
@@ -269,7 +272,11 @@ impl MediaState {
         serde_json::json!({
             "rs": self.ready_state,
             "ns": self.network_state,
-            "duration": self.duration,
+            // JSON has no Infinity (an MSE stream of unknown length): sent as a string.
+            "duration": match self.duration {
+                Some(d) if d.is_infinite() => serde_json::json!("Infinity"),
+                d => serde_json::json!(d),
+            },
             "src": self.current_src,
             "error": self.error,
             "w": self.width,
@@ -281,6 +288,7 @@ impl MediaState {
             "ended": self.ended,
             "t": self.current_time,
             "seq": self.seq,
+            "mse": self.mse,
         })
         .to_string()
     }
@@ -326,7 +334,33 @@ enum Stage {
     /// Metadata in with no player (no backend), or an error: nothing more until the
     /// resource changes.
     Done,
+    /// MSE-M2: attached to the MediaSource `id` (web_mse.js); the element's state follows
+    /// its SourceBuffers ([`MediaElements::mse_status`]).
+    Mse {
+        id: u32,
+        /// The first init segment came (`loadedmetadata` fired).
+        metadata: bool,
+        /// HAVE_CURRENT_DATA or more was reached (`loadeddata` fired).
+        data: bool,
+        /// The last status changed something: one more turn to see what follows.
+        changed: bool,
+    },
 }
+
+/// What the bindings say a load's URL is (MSE §2.4.1): no MediaSource's object URL
+/// (fetched as any URL), that of a MediaSource attached elsewhere (the load fails), or a
+/// MediaSource now attached and open.
+pub(crate) enum MseAttach {
+    NotMse,
+    Refused,
+    Attached(u32),
+}
+
+/// The event kind that stands, in the element's event sequence, for detaching its
+/// MediaSource (MSE §2.4.2): the engine runs the detach there instead of firing an
+/// event, so `removesourcebuffer` and `sourceclose` fall between `abort` and `emptied`
+/// as in Chrome 148 (media_mse_cft148 close).
+pub(crate) const MSE_DETACH: &str = "rustkit-mse-detach";
 
 impl Stage {
     /// The resource's bytes and URL while they are fetched.
@@ -523,6 +557,8 @@ pub(crate) struct MediaElements {
     /// Elements that left the document, for when they come back (#1766 R1: their
     /// `seq` must not restart, or script's overrides never clear).
     departed: HashMap<usize, Departed>,
+    /// The MediaSources to detach, in the order their [`MSE_DETACH`] events were queued.
+    detaches: std::collections::VecDeque<u32>,
 }
 
 /// A ranged fetch to start: `url`'s bytes [start, end) for `node`'s run `serial`.
@@ -532,6 +568,14 @@ pub(crate) struct MediaFetch {
     pub(crate) url: url::Url,
     pub(crate) start: u64,
     pub(crate) end: u64,
+}
+
+/// Two durations alike (NaN, unknown, is like itself).
+fn same_duration(a: Option<f64>, b: Option<f64>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => a == b || (a.is_nan() && b.is_nan()),
+        (a, b) => a.is_none() && b.is_none(),
+    }
 }
 
 fn is_tag(node: &Node, tag: &str) -> bool {
@@ -560,6 +604,114 @@ impl MediaElements {
         std::mem::take(&mut self.events)
     }
 
+    /// The MediaSources to detach, one per [`MSE_DETACH`] event taken.
+    pub(crate) fn take_detaches(&mut self) -> std::collections::VecDeque<u32> {
+        std::mem::take(&mut self.detaches)
+    }
+
+    /// The elements attached to a MediaSource: (node, its id, the playback position).
+    pub(crate) fn mse_attached(&self) -> Vec<(usize, u32, f64)> {
+        self.elements
+            .iter()
+            .filter_map(|(n, e)| match e.stage {
+                Stage::Mse { id, .. } => Some((*n, id, e.state.current_time)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The attached MediaSource's state (`status`, web_mse.js `__rk.mseStatus`), taken
+    /// into the element (HTML §4.8.11.5 and MSE §2.4.4): the first init segment brings
+    /// the metadata (HAVE_METADATA, the duration, the video size: `durationchange`,
+    /// `resize`, `loadedmetadata`); a later duration fires `durationchange`; buffered is
+    /// the MediaSource's; data at the playback position is HAVE_ENOUGH_DATA (`loadeddata`
+    /// the first time, `canplay`, `canplaythrough`), none drops it to HAVE_METADATA.
+    /// Returns whether the video's size came (its box is laid out again).
+    pub(crate) fn mse_status(&mut self, node: usize, status: Option<&str>) -> bool {
+        let Some(status) = status.and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+        else {
+            return false;
+        };
+        let duration = match &status["duration"] {
+            serde_json::Value::String(s) if s == "Infinity" => Some(f64::INFINITY),
+            v => v.as_f64(),
+        };
+        let buffered: Vec<(f64, f64)> = status["buffered"]
+            .as_array()
+            .map(|list| {
+                list.iter()
+                    .filter_map(|r| Some((r.get(0)?.as_f64()?, r.get(1)?.as_f64()?)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let size = status["video"]
+            .as_array()
+            .and_then(|v| Some((v.first()?.as_u64()? as u32, v.get(1)?.as_u64()? as u32)));
+        let init = status["init"].as_bool().unwrap_or(false);
+        let Some(e) = self.elements.get_mut(&node) else {
+            return false;
+        };
+        let video = e.video;
+        let Stage::Mse {
+            metadata,
+            data,
+            changed,
+            ..
+        } = &mut e.stage
+        else {
+            return false;
+        };
+        let before = (e.state.clone(), *metadata, *data);
+        let mut kinds: Vec<(&'static str, MediaState)> = Vec::new();
+        let mut resized = false;
+        if init && !*metadata {
+            *metadata = true;
+            e.state.ready_state = 1;
+            e.state.duration = duration;
+            kinds.push(("durationchange", e.state.clone()));
+            if let (true, Some((w, h))) = (video, size) {
+                e.state.width = w;
+                e.state.height = h;
+                resized = true;
+                kinds.push(("resize", e.state.clone()));
+            }
+            e.state.buffered = buffered.clone();
+            kinds.push(("loadedmetadata", e.state.clone()));
+        } else if *metadata && !same_duration(e.state.duration, duration) {
+            e.state.duration = duration;
+            kinds.push(("durationchange", e.state.clone()));
+        }
+        if *metadata {
+            e.state.buffered = buffered.clone();
+            if !e.state.seeking {
+                let t = e.state.current_time;
+                let covered = buffered.iter().any(|&(s, end)| s <= t + 1e-6 && t < end);
+                if covered && e.state.ready_state < 4 {
+                    e.state.ready_state = 4;
+                    if !std::mem::replace(data, true) {
+                        kinds.push(("loadeddata", e.state.clone()));
+                    }
+                    kinds.push(("canplay", e.state.clone()));
+                    kinds.push(("canplaythrough", e.state.clone()));
+                } else if !covered && e.state.ready_state > 1 {
+                    e.state.ready_state = 1;
+                }
+            }
+        }
+        *changed = before != (e.state.clone(), *metadata, *data);
+        if *changed && kinds.is_empty() {
+            e.play.dirty = true;
+        }
+        for (kind, state) in kinds {
+            self.events.push(MediaEvent {
+                node,
+                kind,
+                state: state.json(),
+            });
+        }
+        resized
+    }
+
     /// Whether the live loop has to keep turning for the media: a load is under way,
     /// or events wait.
     pub(crate) fn busy(&self) -> bool {
@@ -569,6 +721,7 @@ impl MediaElements {
                 Stage::Playing { player, .. } => {
                     player.busy() || !e.state.paused || e.play.seek.is_some()
                 }
+                Stage::Mse { changed, .. } => *changed,
                 _ => false,
             })
     }
@@ -703,6 +856,7 @@ impl MediaElements {
         reload: &[usize],
         resolve: &dyn Fn(&str) -> Option<url::Url>,
         can_play: &dyn Fn(&str) -> &'static str,
+        attach: &dyn Fn(&str) -> MseAttach,
     ) {
         let mut alive = std::collections::HashSet::new();
         let connected = media_elements(document);
@@ -778,6 +932,15 @@ impl MediaElements {
             }
             let entry = self.elements.get_mut(&raw).expect("there");
             let had_data = entry.state.ready_state > 0;
+            // NETWORK_EMPTY: the element never had a resource (put in the document with no
+            // source): the new load fires no `abort`, `emptied` or `timeupdate` (HTML
+            // §4.8.11.5 load step 7; Chrome 148, media_mse_cft148 src_object
+            // second_element).
+            let was_empty = entry.state.network_state == 0;
+            let old_source = match entry.stage {
+                Stage::Mse { id, .. } => Some(id),
+                _ => None,
+            };
             entry.serial += 1;
             entry.selected = selected.clone();
             entry.stage = Stage::Idle;
@@ -815,14 +978,22 @@ impl MediaElements {
                 // resource had data, `emptied`, `timeupdate`, `ratechange` when the rate
                 // was reset, at NETWORK_NO_SOURCE and paused; a pending play() is
                 // rejected at `emptied` (dom.rs). Then the new load's events.
-                entry.state.network_state = 3;
-                if had_data {
-                    self.queue(raw, "abort");
-                }
-                self.queue(raw, "emptied");
-                self.queue(raw, "timeupdate");
-                if rate_changed {
-                    self.queue(raw, "ratechange");
+                if !was_empty {
+                    entry.state.network_state = 3;
+                    // An attached MediaSource is a load under way, which aborts even with
+                    // no data yet (Chrome 148, media_mse_cft148 close: `abort` at rs 0).
+                    if had_data || old_source.is_some() {
+                        self.queue(raw, "abort");
+                    }
+                    if let Some(source) = old_source {
+                        self.detaches.push_back(source);
+                        self.queue(raw, MSE_DETACH);
+                    }
+                    self.queue(raw, "emptied");
+                    self.queue(raw, "timeupdate");
+                    if rate_changed {
+                        self.queue(raw, "ratechange");
+                    }
                 }
             }
             let entry = self.elements.get_mut(&raw).expect("there");
@@ -841,6 +1012,27 @@ impl MediaElements {
                 continue;
             }
             entry.state.network_state = 2;
+            if url.starts_with("blob:") {
+                match attach(&url) {
+                    MseAttach::Attached(id) => {
+                        entry.state.mse = Some(id);
+                        entry.stage = Stage::Mse {
+                            id,
+                            metadata: false,
+                            data: false,
+                            changed: true,
+                        };
+                        self.queue(raw, "loadstart");
+                        continue;
+                    }
+                    MseAttach::Refused => {
+                        self.queue(raw, "loadstart");
+                        self.fail(raw, SRC_NOT_SUPPORTED);
+                        continue;
+                    }
+                    MseAttach::NotMse => {}
+                }
+            }
             match url::Url::parse(&url) {
                 Ok(url) => {
                     let source = rustkit_media::avf::MediaSource::new();

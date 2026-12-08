@@ -197,11 +197,14 @@ fn mse_call(store: &mut MediaStore, op: &str, args: &[JsValue]) -> JsValue {
             match sb.append(&bytes) {
                 Ok(done) => {
                     let duration = done.init.and_then(|i| i.duration).filter(|d| d.is_finite());
+                    // The video size an init segment gives (the element's `resize`).
+                    let video = done.init.and_then(|i| i.video);
                     JsValue::String(format!(
-                        "{{\"init\":{},\"duration\":{},\"offset\":{}}}",
+                        "{{\"init\":{},\"duration\":{},\"offset\":{},\"video\":{}}}",
                         done.init.is_some(),
                         duration.map_or("null".into(), |d| d.to_string()),
-                        sb.timestamp_offset
+                        sb.timestamp_offset,
+                        video.map_or("null".into(), |(w, h)| format!("[{w},{h}]"))
                     ))
                 }
                 Err(_) => {
