@@ -996,3 +996,34 @@ fn a_paint_only_miss_cooldown_keeps_the_box_tree() {
         built_the_page.join("\n")
     );
 }
+
+/// #2945 case (1): a geometry write, a forced read, then a paint-only write in the same frame. The
+/// frame's log is relative to the published tree, so the width written before the forced read
+/// still reaches the frame's build.
+#[test]
+fn a_paint_write_after_a_forced_read_keeps_the_width_written_before_it() {
+    assert_same_as_a_full_cascade(
+        "width, read, colour",
+        &page(
+            "#e{height:20px;background:#08f}",
+            "<div id=e></div>",
+            "var e = document.getElementById('e'); e.style.width = (100 + n * 7) + 'px'; e.offsetWidth; \
+             e.style.color = n % 2 ? 'red' : 'blue';",
+        ),
+    );
+}
+
+/// #2945 case (2): `style` A (published), B, a forced read, then C. A rule on `[style*=A]` must be
+/// tested against A to C, not B to C.
+#[test]
+fn an_attribute_rule_is_tested_against_the_published_value_across_a_forced_read() {
+    assert_same_as_a_full_cascade(
+        "style A, B, read, C",
+        &page(
+            "#e{height:20px;background:#08f} #e[style*=\"30px\"]{background:#f00}",
+            "<div id=e style=\"width: 30px\"></div>",
+            "var e = document.getElementById('e'); e.style.width = '40px'; e.offsetWidth; \
+             e.style.width = n % 2 ? '30px' : '50px';",
+        ),
+    );
+}

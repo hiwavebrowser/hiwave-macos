@@ -73,3 +73,47 @@ fn forced_splices_match_a_full_build_under_boxes_verify() {
         assert!(splices_for_test().0 - spliced >= 2, "{name}: the forced builds did not splice (last miss {:?})", splices_for_test().1);
     }
 }
+
+/// A page of 300 boxes with one `#m` to write: what the forced builds of one task walk when it
+/// runs `script`.
+fn walked_in_one_task(script: &str) -> u64 {
+    let mut body = String::from("<!doctype html><body style=margin:0><div id=m style=width:10px></div>");
+    for i in 0..300 {
+        body.push_str(&format!("<div class=r>{i}</div>"));
+    }
+    set_retained_styles_for_test(Some(RetainedStyles::Boxes));
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 200 }).expect("view");
+    engine.load_html(view, &body).expect("load_html");
+    let walked = forced_layout_elements();
+    engine.execute_script(view, &format!("var m = document.getElementById('m'); {script}")).unwrap();
+    let walked = forced_layout_elements().wrapping_sub(walked);
+    set_retained_styles_for_test(None);
+    walked
+}
+
+/// What a small insert and read walks in the same task after `first` and its own forced read:
+/// the difference between the task with and without them.
+fn walked_after(first: &str) -> u64 {
+    let read = format!("{first} m.offsetWidth;");
+    let both = format!("{read} var p = document.createElement('p'); p.textContent = 'x'; m.appendChild(p); window.__w = m.offsetHeight;");
+    walked_in_one_task(&both).wrapping_sub(walked_in_one_task(&read))
+}
+
+/// #2945: a burst past `MUTATION_LOG_CAP` made the log full until the frame took it, so every
+/// forced read after it built the page (microsoft: 66 of 101). The forced suffix starts again at
+/// each forced build that kept its tree.
+#[test]
+fn a_forced_read_after_a_write_burst_splices() {
+    let cap = rustkit_bindings::MUTATION_LOG_CAP + 100;
+    let walked = walked_after(&format!("for (var i = 0; i < {cap}; i++) m.style.width = (10 + i % 50) + 'px';"));
+    assert!(walked <= MOST_WALKED, "the forced read after the burst walked {walked} elements");
+}
+
+/// #2945: a mark with no log record (`attachShadow`) made every forced read until the frame build
+/// in full. Only the forced build that follows it does now.
+#[test]
+fn a_forced_read_after_an_unlogged_mark_splices_from_the_next_one() {
+    let walked = walked_after("var d = document.createElement('div'); document.body.appendChild(d); d.attachShadow({mode: 'open'});");
+    assert!(walked <= MOST_WALKED, "the forced read after the unlogged mark's walked {walked} elements");
+}
