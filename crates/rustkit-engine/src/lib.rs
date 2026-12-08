@@ -1212,6 +1212,8 @@ mod table_engine_tests;
 #[cfg(all(test, feature = "headless"))]
 mod ws_beside_block_replaced_tests;
 #[cfg(all(test, feature = "headless"))]
+mod shadow_focus_nav_tests;
+#[cfg(all(test, feature = "headless"))]
 mod shadow_tree_tests;
 #[cfg(all(test, feature = "headless"))]
 mod skip_identical_render_tests;
