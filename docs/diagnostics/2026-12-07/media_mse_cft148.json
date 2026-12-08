@@ -1477,6 +1477,45 @@
       },
       "w": 64,
       "h": 48
+    },
+    "src_object": {
+      "MediaSourceHandle": "function",
+      "handle_in_proto": false,
+      "src_object": {
+        "thrown": "TypeError",
+        "message": "Failed to set the 'srcObject' property on 'HTMLMediaElement': The provided value is not of type '(MediaSourceHandle or MediaStream)'.",
+        "opened": false,
+        "same": false,
+        "srcObject_null": true,
+        "ns": 0,
+        "err": null,
+        "ms_state": "closed"
+      },
+      "revoked_before": {
+        "opened": false,
+        "log": [
+          "loadstart",
+          "error"
+        ],
+        "err": 4,
+        "ns": 3,
+        "ms_state": "closed"
+      },
+      "second_element": {
+        "log": [
+          "loadstart",
+          "error"
+        ],
+        "err": 4,
+        "ns": 3,
+        "a_err": null,
+        "ms_state": "open"
+      },
+      "revoked_after": {
+        "ms_state": "open",
+        "a_src_is_url": true,
+        "a_err": null
+      }
     }
   }
 }

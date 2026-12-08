@@ -190,6 +190,50 @@ const CASES = {
       canConstructInDedicatedWorker: MediaSource.canConstructInDedicatedWorker,
     };
   },
+  // M-attach: the ways a MediaSource reaches an element. srcObject (Chrome's MediaProvider
+  // takes MediaStream or MediaSourceHandle, not a MediaSource); an object URL revoked before
+  // the load; a second element given the URL of an attached MediaSource; the MediaSource's
+  // object URL revoked once attached (src keeps working).
+  src_object: async () => {
+    const out = { MediaSourceHandle: typeof window.MediaSourceHandle, handle_in_proto: 'handle' in MediaSource.prototype };
+    const wait = (target, type, ms) => new Promise((r) => { target.addEventListener(type, () => r(true), { once: true }); setTimeout(() => r(false), ms); });
+    const errOf = (v) => (v.error ? v.error.code : null);
+    {
+      const v = document.createElement('video'); v.muted = true; document.body.appendChild(v);
+      const ms = new MediaSource();
+      try { v.srcObject = ms; out.src_object = { thrown: null }; } catch (e) { out.src_object = { thrown: e.name, message: e.message }; }
+      const opened = await wait(ms, 'sourceopen', 500);
+      Object.assign(out.src_object, { opened, same: v.srcObject === ms, srcObject_null: v.srcObject === null, ns: v.networkState, err: errOf(v), ms_state: ms.readyState });
+    }
+    {
+      const v = document.createElement('video'); v.muted = true; document.body.appendChild(v);
+      const ms = new MediaSource();
+      const url = URL.createObjectURL(ms);
+      URL.revokeObjectURL(url);
+      const log = [];
+      for (const e of ['loadstart', 'error', 'emptied', 'abort']) v.addEventListener(e, () => log.push(e));
+      v.src = url;
+      const opened = await wait(ms, 'sourceopen', 500);
+      out.revoked_before = { opened, log, err: errOf(v), ns: v.networkState, ms_state: ms.readyState };
+    }
+    {
+      const a = document.createElement('video'); a.muted = true; document.body.appendChild(a);
+      const b = document.createElement('video'); b.muted = true; document.body.appendChild(b);
+      const ms = new MediaSource();
+      const url = URL.createObjectURL(ms);
+      a.src = url;
+      await wait(ms, 'sourceopen', 1000);
+      const log = [];
+      for (const e of ['loadstart', 'error', 'emptied', 'abort']) b.addEventListener(e, () => log.push(e));
+      b.src = url;
+      await sleep(500);
+      out.second_element = { log, err: errOf(b), ns: b.networkState, a_err: errOf(a), ms_state: ms.readyState };
+      URL.revokeObjectURL(url);
+      await sleep(100);
+      out.revoked_after = { ms_state: ms.readyState, a_src_is_url: a.src === url, a_err: errOf(a) };
+    }
+    return out;
+  },
   // M-open: before and after attaching.
   open: async () => {
     const r = new Rig();
