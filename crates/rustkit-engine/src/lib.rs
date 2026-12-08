@@ -996,6 +996,8 @@ mod pseudo_animation_tests;
 #[cfg(all(test, feature = "headless"))]
 mod chrome_bridge_tests;
 #[cfg(all(test, feature = "headless"))]
+mod var_layer_cache_tests;
+#[cfg(all(test, feature = "headless"))]
 mod waapi_layer_tests;
 #[cfg(test)]
 mod wasm_engine_tests;
@@ -56482,6 +56484,19 @@ fn matching_close_paren(s: &str) -> Option<usize> {
     None
 }
 
+#[cfg(test)]
+thread_local! {
+    /// VAR-LAYER-CACHE: variables `var()` substituted on this thread (a value walked for a
+    /// reference), for tests.
+    static VAR_SUBSTITUTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// VAR-LAYER-CACHE: the substitutions `var()` has made on this thread.
+#[cfg(test)]
+pub(crate) fn var_substitutions_for_test() -> u64 {
+    VAR_SUBSTITUTIONS.with(|c| c.get())
+}
+
 /// Where `var()` looks a custom property up: `(name as stored, value)`.
 trait VarSource {
     fn var(&self, name: &str) -> Option<(&str, &str)>;
@@ -56713,6 +56728,8 @@ fn substitute_css_vars<'a: 'v, 'v>(
         top.rest = &after[end + 1..];
         match layers.iter().find_map(|l| l.var(name)) {
             Some((key, raw)) if !stack.contains(&key) => {
+                #[cfg(test)]
+                VAR_SUBSTITUTIONS.with(|c| c.set(c.get() + 1));
                 stack.push(key);
                 let raw_source = source(&mut sources, raw);
                 frames.push(nested(frames.len(), raw, Role::Value { fallback }, raw_source));
