@@ -178,6 +178,33 @@ fn a_forced_read_after_writes_the_set_places_nowhere_styles_nothing() {
     assert!(charged <= 50, "the forced read after an unread class write was charged {charged}");
 }
 
+/// The same when something the last forced layout read has changed (an element scrolled), so the
+/// read is laid out again: the splice takes the kept tree with no walk, and only the layout is
+/// charged (1/8 per box).
+#[test]
+fn a_forced_read_after_an_element_scroll_and_writes_placed_nowhere_lays_out_only() {
+    let mut body = String::from("<!doctype html><body style=margin:0><div id=m style=width:10px></div>\
+        <div id=sc style='height:20px;overflow:auto'><div style=height:200px></div></div>");
+    for i in 0..300 {
+        body.push_str(&format!("<div class=r>{i}</div>"));
+    }
+    let charged = |script: &str| {
+        set_retained_styles_for_test(Some(RetainedStyles::Boxes));
+        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 200 }).expect("view");
+        engine.load_html(view, &body).expect("load_html");
+        let walked = forced_layout_elements();
+        engine.execute_script(view, &format!("var m = document.getElementById('m'), sc = document.getElementById('sc'); {script}")).unwrap();
+        let walked = forced_layout_elements().wrapping_sub(walked);
+        set_retained_styles_for_test(None);
+        walked
+    };
+    let first = "m.style.width = '20px'; m.offsetWidth;";
+    let charged = charged(&format!("{first} sc.scrollTop = 30; m.classList.add('unread'); window.__w = m.offsetWidth;"))
+        .wrapping_sub(charged(first));
+    assert!(charged > 0 && charged <= 50, "the forced read after a scroll and an unread class write was charged {charged}");
+}
+
 /// And lays out nothing: nothing it reads has changed since the last forced layout, so it answers
 /// from that layout (charged 0: no element styled, no box laid out).
 #[test]

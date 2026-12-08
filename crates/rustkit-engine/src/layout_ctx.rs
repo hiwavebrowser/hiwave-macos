@@ -798,6 +798,14 @@ pub(crate) struct ViewLayout {
     /// that build read (`forced_reuse::Stamp`). The next relayout takes it, and paints it instead
     /// of building when nothing it read has changed (`Engine::relayout_uncounted`).
     pub(crate) forced_tree: RefCell<Option<crate::forced_reuse::ForcedTree>>,
+    /// FORCED-EMPTY-SET: counts every tree kept in `script_unlaid`, so a laid-out tree can name
+    /// the kept tree it was laid out from.
+    pub(crate) script_unlaid_serial: Cell<u64>,
+    /// FORCED-EMPTY-SET: in `boxes` mode, the last forced layout's laid-out tree, what that build
+    /// read (its stamp), and the `script_unlaid_serial` of the tree it kept. A forced read whose
+    /// writes since the set places nowhere answers from it while the kept tree is still that one
+    /// and the stamp but for the DOM's write count is the same.
+    pub(crate) forced_laid: RefCell<Option<(crate::forced_reuse::ForcedTree, u64)>>,
     /// Relayouts that painted a forced layout's tree (tests read it).
     pub(crate) forced_reuses: Cell<u32>,
     /// After a script write that changed more than paint, the relayouts the short path sits out

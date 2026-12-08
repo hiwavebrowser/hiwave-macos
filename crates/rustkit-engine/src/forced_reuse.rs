@@ -243,6 +243,14 @@ impl Stamp {
         }
     }
 
+    /// FORCED-EMPTY-SET: whether a build at `now` reads what this one read, but for the DOM,
+    /// whose writes since a dirty set has placed (nowhere, for the caller).
+    pub(crate) fn same_but_dom(&self, now: &Stamp) -> bool {
+        let mut now = now.clone();
+        now.dom = self.dom;
+        self.unsettled.is_none() && self.first_difference(&now) == "hit"
+    }
+
     /// This stamp, for a build that stopped unsettled for `why` (a `miss:` outcome).
     pub(crate) fn unsettled(mut self, why: Option<&'static str>) -> Stamp {
         self.unsettled = why;
