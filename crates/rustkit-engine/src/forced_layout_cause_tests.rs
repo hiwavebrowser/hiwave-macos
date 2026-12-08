@@ -35,7 +35,7 @@ fn relayouts(engine: &Engine, view: EngineViewId) -> u32 {
     engine.relayout_stats(view).unwrap().relayouts
 }
 
-const PAGE: &str = "<html><head><style>body{margin:0} .x{width:77px}</style></head><body>\
+const PAGE: &str = "<html><head><style>body{margin:0} .x{width:77px} .k2{outline-color:inherit}</style></head><body>\
     <div id=a class='k' data-n=1 style='width:100px;height:20px'>text<!--c--></div>\
     <div id=h style='display:none'><p id=p>old</p></div></body></html>";
 

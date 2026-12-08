@@ -378,6 +378,25 @@ impl InvalidationIndex {
         }
     }
 
+    /// UNUSED-SELECTOR-WRITES: an `attr(name)` in a declaration value reads the element's own
+    /// attribute (`content: attr(data-label)` on its `::before`/`::after`), so `name` is filed
+    /// as a subject attribute, as a selector naming it would be.
+    pub(crate) fn note_attr_functions(&mut self, value: &str) {
+        let lower = value.to_ascii_lowercase();
+        let mut from = 0;
+        while let Some(at) = lower[from..].find("attr(") {
+            let start = from + at + "attr(".len();
+            let rest = lower[start..].trim_start();
+            let name: String =
+                rest.chars().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '|' | ':' | '\\')).collect();
+            let name = name.rsplit('|').next().unwrap_or("");
+            if !name.is_empty() {
+                *self.attributes.entry(css_ident(name).to_ascii_lowercase()).or_default() |= SUBJECT;
+            }
+            from = start;
+        }
+    }
+
     fn note_selector_anywhere(&mut self, list: &str) {
         for member in SelectorMatcher::split_top_level_commas(list) {
             self.note_complex(member.trim(), Some(ANYWHERE), false);

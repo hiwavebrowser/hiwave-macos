@@ -1792,6 +1792,14 @@ impl ForcedLayoutReport {
     }
 }
 
+/// A name a selector may use, for `DomBindings::set_selector_names_probe`. Attribute names are
+/// lowercased; class names are as written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectorName<'a> {
+    Attribute(&'a str),
+    Class(&'a str),
+}
+
 /// Which kind of script DOM write dirtied the page. Diagnostics only: the
 /// engine logs it as the cause of the relayout that follows, and nothing
 /// decides on it.
@@ -3559,6 +3567,14 @@ impl DomBindings {
     /// step (2)). Without a probe the answer is yes.
     pub fn set_style_attr_rules_probe(&self, probe: Option<std::rc::Rc<dyn Fn() -> bool>>) {
         self.dom_host.borrow_mut().style_attr_rules = probe;
+    }
+
+    /// UNUSED-SELECTOR-WRITES: whether some selector of the page's sheets names an attribute or a
+    /// class (an `attr()` in a value counts for an attribute), asked when script writes a `data-*`
+    /// or `aria-*` attribute or a class: a name no selector uses changes nothing a layout read
+    /// sees, so the read after it lays nothing out. Without a probe the answer is yes.
+    pub fn set_selector_names_probe(&self, probe: Option<std::rc::Rc<dyn Fn(SelectorName<'_>) -> bool>>) {
+        self.dom_host.borrow_mut().selector_names = probe;
     }
 
     /// REBUILD-AUDIT-READS: whether the page's sheets have an `@container` rule, asked before a

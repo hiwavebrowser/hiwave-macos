@@ -1166,6 +1166,8 @@ mod grid_item_min_max_tests;
 #[cfg(all(test, feature = "headless"))]
 mod unitless_zero_tests;
 #[cfg(all(test, feature = "headless"))]
+mod unused_selector_write_tests;
+#[cfg(all(test, feature = "headless"))]
 mod border_medium_tests;
 #[cfg(all(test, feature = "headless"))]
 mod border_shorthand_no_style_tests;
@@ -25909,6 +25911,11 @@ impl layout_ctx::LayoutCtx {
                 ix.reads.focus_within.note(rule.selector.trim(), ":focus-within", FOCUS_WITHIN_MARK);
                 ix.reads.focus_visible.note(rule.selector.trim(), ":focus-visible", FOCUS_VISIBLE_MARK);
                 ix.reads.invalidation.note_selector(rule.selector.trim());
+                for declaration in &rule.declarations {
+                    if let rustkit_css::PropertyValue::Specified(value) = &declaration.value {
+                        ix.reads.invalidation.note_attr_functions(value);
+                    }
+                }
                 let positional = ix.reads.note(&prepared);
                 ix.reads.positional.push(positional);
                 ix.prepared.push(prepared);
@@ -33968,6 +33975,31 @@ fn publish_geometry(
                     index.as_ref().map(|ix| {
                         let rules = &ix.reads.invalidation;
                         rules.has || rules.attributes.contains_key("style")
+                    })
+                })
+                .unwrap_or(true)
+        })
+    })));
+    // UNUSED-SELECTOR-WRITES: whether a selector of the sheets (or an `attr()` in a value) names
+    // an attribute or a class. The same live index, which a build that sees a changed sheet
+    // rebuilds; a sheet change is itself a write a read lays out for. Unknown counts as yes.
+    let reads = Rc::downgrade(&lay);
+    bindings.set_selector_names_probe(Some(Rc::new(move |name| {
+        reads.upgrade().is_none_or(|lay| {
+            lay.rule_reads
+                .try_borrow()
+                .ok()
+                .and_then(|index| {
+                    index.as_ref().map(|ix| {
+                        let rules = &ix.reads.invalidation;
+                        match name {
+                            rustkit_bindings::SelectorName::Attribute(attr) => rules.attributes.contains_key(attr),
+                            // A quirks-mode page matches classes without case: any case counts.
+                            rustkit_bindings::SelectorName::Class(class) => {
+                                rules.classes.contains_key(class)
+                                    || rules.classes.keys().any(|k| k.eq_ignore_ascii_case(class))
+                            }
+                        }
                     })
                 })
                 .unwrap_or(true)
