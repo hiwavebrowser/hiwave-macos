@@ -617,6 +617,31 @@ fn an_attribute_that_flips_no_state_leaves_the_has_subjects_alone() {
     }
 }
 
+/// Each state pseudo-class `state_reads` lists is still reached by the attribute it reads (a row gone too
+/// narrow would leave the `:has()` subject stale). Runs in the same filter as the tests above.
+#[test]
+fn every_attribute_a_state_pseudo_class_reads_reaches_its_has_subject() {
+    for (pseudo, attr) in [
+        ("disabled", "disabled"),
+        ("enabled", "disabled"),
+        ("checked", "checked"),
+        ("required", "required"),
+        ("optional", "required"),
+        ("read-only", "readonly"),
+        ("read-write", "contenteditable"),
+        ("placeholder-shown", "placeholder"),
+        ("link", "href"),
+        ("any-link", "href"),
+        ("lang(en)", "lang"),
+        ("dir(rtl)", "dir"),
+    ] {
+        let page = STATE_HAS.replace(":disabled", &format!(":{pseudo}"));
+        let script = format!("document.getElementById('in1').setAttribute('{attr}', 'x');");
+        let (set, _) = check(&page, &script);
+        assert_eq!(set.full, Some("root_or_body"), ":{pseudo} reads `{attr}`: {set:?}");
+    }
+}
+
 #[test]
 fn an_attribute_that_flips_a_state_still_restyles_the_has_subjects() {
     // Restyling <body> (the `:has()` subject) makes the whole set full.
