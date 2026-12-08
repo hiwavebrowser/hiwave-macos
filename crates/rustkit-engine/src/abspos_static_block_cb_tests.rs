@@ -10,6 +10,10 @@
 //! 800x600 view, `getBoundingClientRect` of `#o` (x, y, width, height),
 //! rounded. A transformed box is a containing block (css-transforms-1 §3):
 //! `transformed-parent` keeps the parent, `transformed-cb` is the outer box.
+//! So does every other box that holds fixed boxes (#1765 R1): `will-change` naming a transform
+//! or filter property, `contain: paint | layout | strict | content`, the `translate` / `rotate` /
+//! `scale` properties, `perspective`, `transform-style: preserve-3d`. `contain: size` and
+//! `will-change: opacity` are not, and keep the outer box.
 
 use super::*;
 
@@ -22,6 +26,19 @@ const CASES: &[(&str, &str, &str)] = &[
     ("transformed-parent", r#"<!doctype html><body style='margin:0'><div style='position:relative;width:360px;height:100px;margin:10px'><div style='transform:translateX(0);margin-left:12px;width:82px;height:56px'><div id=o style='position:absolute;top:4px;left:16px;width:50px;height:5px'></div></div></div></body>"#, "38,14,50,5"),
     ("static-pos", r#"<!doctype html><body style='margin:0'><div style='position:relative;width:360px;height:100px;margin:10px'><div style='margin-left:12px;width:82px;height:56px'><div style='height:9px'></div><div id=o style='position:absolute;width:50px;height:5px'></div></div></div></body>"#, "22,19,50,5"),
     ("transformed-cb", r#"<!doctype html><body style='margin:0'><div style='transform:translateX(0);width:360px;height:100px;margin:10px'><div style='margin-left:12px;width:82px;height:56px'><div id=o style='position:absolute;top:4px;left:16px;width:50px;height:5px'></div></div></div></body>"#, "26,14,50,5"),
+    ("will-change:transform-parent", r#"<!doctype html><body style='margin:0'><div style='position:relative;width:360px;height:100px;margin:10px'><div style='will-change:transform;margin-left:12px;width:82px;height:56px'><div id=o style='position:absolute;top:4px;left:16px;width:50px;height:5px'></div></div></div></body>"#, "38,14,50,5"),
+    ("contain:paint-parent", r#"<!doctype html><body style='margin:0'><div style='position:relative;width:360px;height:100px;margin:10px'><div style='contain:paint;margin-left:12px;width:82px;height:56px'><div id=o style='position:absolute;top:4px;left:16px;width:50px;height:5px'></div></div></div></body>"#, "38,14,50,5"),
+    ("contain:layout-parent", r#"<!doctype html><body style='margin:0'><div style='position:relative;width:360px;height:100px;margin:10px'><div style='contain:layout;margin-left:12px;width:82px;height:56px'><div id=o style='position:absolute;top:4px;left:16px;width:50px;height:5px'></div></div></div></body>"#, "38,14,50,5"),
+    ("contain:strict-parent", r#"<!doctype html><body style='margin:0'><div style='position:relative;width:360px;height:100px;margin:10px'><div style='contain:strict;margin-left:12px;width:82px;height:56px'><div id=o style='position:absolute;top:4px;left:16px;width:50px;height:5px'></div></div></div></body>"#, "38,14,50,5"),
+    ("contain:content-parent", r#"<!doctype html><body style='margin:0'><div style='position:relative;width:360px;height:100px;margin:10px'><div style='contain:content;margin-left:12px;width:82px;height:56px'><div id=o style='position:absolute;top:4px;left:16px;width:50px;height:5px'></div></div></div></body>"#, "38,14,50,5"),
+    ("translate:0px-parent", r#"<!doctype html><body style='margin:0'><div style='position:relative;width:360px;height:100px;margin:10px'><div style='translate:0px;margin-left:12px;width:82px;height:56px'><div id=o style='position:absolute;top:4px;left:16px;width:50px;height:5px'></div></div></div></body>"#, "38,14,50,5"),
+    ("rotate:0deg-parent", r#"<!doctype html><body style='margin:0'><div style='position:relative;width:360px;height:100px;margin:10px'><div style='rotate:0deg;margin-left:12px;width:82px;height:56px'><div id=o style='position:absolute;top:4px;left:16px;width:50px;height:5px'></div></div></div></body>"#, "38,14,50,5"),
+    ("scale:1-parent", r#"<!doctype html><body style='margin:0'><div style='position:relative;width:360px;height:100px;margin:10px'><div style='scale:1;margin-left:12px;width:82px;height:56px'><div id=o style='position:absolute;top:4px;left:16px;width:50px;height:5px'></div></div></div></body>"#, "38,14,50,5"),
+    ("perspective:100px-parent", r#"<!doctype html><body style='margin:0'><div style='position:relative;width:360px;height:100px;margin:10px'><div style='perspective:100px;margin-left:12px;width:82px;height:56px'><div id=o style='position:absolute;top:4px;left:16px;width:50px;height:5px'></div></div></div></body>"#, "38,14,50,5"),
+    ("transform-style:preserve-3d-parent", r#"<!doctype html><body style='margin:0'><div style='position:relative;width:360px;height:100px;margin:10px'><div style='transform-style:preserve-3d;margin-left:12px;width:82px;height:56px'><div id=o style='position:absolute;top:4px;left:16px;width:50px;height:5px'></div></div></div></body>"#, "38,14,50,5"),
+    ("will-change:filter-parent", r#"<!doctype html><body style='margin:0'><div style='position:relative;width:360px;height:100px;margin:10px'><div style='will-change:filter;margin-left:12px;width:82px;height:56px'><div id=o style='position:absolute;top:4px;left:16px;width:50px;height:5px'></div></div></div></body>"#, "38,14,50,5"),
+    ("contain:size-parent", r#"<!doctype html><body style='margin:0'><div style='position:relative;width:360px;height:100px;margin:10px'><div style='contain:size;margin-left:12px;width:82px;height:56px'><div id=o style='position:absolute;top:4px;left:16px;width:50px;height:5px'></div></div></div></body>"#, "26,14,50,5"),
+    ("will-change:opacity-parent", r#"<!doctype html><body style='margin:0'><div style='position:relative;width:360px;height:100px;margin:10px'><div style='will-change:opacity;margin-left:12px;width:82px;height:56px'><div id=o style='position:absolute;top:4px;left:16px;width:50px;height:5px'></div></div></div></body>"#, "26,14,50,5"),
 ];
 
 #[test]
