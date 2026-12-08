@@ -9,7 +9,8 @@
 //!   without one.
 //! - `mseType`: `MediaSource.isTypeSupported` (web_mse.js), yes only to what RustKit
 //!   demuxes and decodes ([`mse_type_supported`]).
-//! - `mseNew`, `mseAdd`, `mseDrop`, `mseAppend`, `mseRemove`, `mseReset`, `mseBuffered`:
+//! - `mseNew`, `mseAdd`, `mseDrop`, `mseEvict`, `mseAppend`, `mseRemove`, `mseReset`,
+//!   `mseBuffered`:
 //!   a MediaSource's SourceBuffers ([`rustkit_media::mse::SourceBuffer`]) for web_mse.js.
 //!   A MediaSource's buffers live while script holds the native handle
 //!   `__rustkit_mse_handle(id)` made for it ([`SourceGuard`]).
@@ -37,6 +38,7 @@ pub(crate) struct MediaStore {
 
 impl MediaStore {
     /// The bytes every live MediaSource's buffers hold, and how many MediaSources there are.
+    #[cfg(test)]
     pub(crate) fn mse_held(&self) -> (usize, usize) {
         let bytes = self
             .sources
@@ -152,6 +154,15 @@ fn mse_call(store: &mut MediaStore, op: &str, args: &[JsValue]) -> JsValue {
                     sb.reset_parser();
                     JsValue::Null
                 }
+            }
+        }
+        // `(id, index, now, bytes)`: coded frame eviction before an append of `bytes`
+        // bytes with the element at `now`; false when there is no room.
+        "mseEvict" => {
+            let (now, bytes) = (num(args, 5).unwrap_or(0.0), num(args, 6).unwrap_or(0.0));
+            match store.buffer(args) {
+                Some(sb) => JsValue::Boolean(sb.evict(now, bytes as usize)),
+                None => JsValue::Boolean(true),
             }
         }
         // `(id, index, start, end)`.

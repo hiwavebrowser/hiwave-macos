@@ -175,6 +175,12 @@
             var m = STATE.get(st.ms);
             if (m.errored) throw sbError('appendBuffer', 'The HTMLMediaElement.error attribute is not null.', 'InvalidStateError');
             reopen(st.ms);
+            // MSE §3.5.13 coded frame eviction, at the attached element's playback
+            // position (0 until the attach supplies one).
+            var size = data.byteLength;
+            if (!call(0, 0, 'mseEvict', m.id, st.index, m.now || 0, size)) {
+                throw sbError('appendBuffer', 'The SourceBuffer is full, and cannot free space to append additional buffers.', 'QuotaExceededError');
+            }
             var bytes = binary(data);
             st.updating = true;
             var run = ++st.run;
