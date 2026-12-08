@@ -1196,6 +1196,8 @@ mod grid_percent_height_cyclic_tests;
 #[cfg(test)]
 mod grid_percent_height_indefinite_tests;
 #[cfg(test)]
+mod grid_percent_width_contribution_tests;
+#[cfg(test)]
 mod grid_span_calc_tests;
 #[cfg(all(test, feature = "headless"))]
 mod image_sizing_matrix_tests;
