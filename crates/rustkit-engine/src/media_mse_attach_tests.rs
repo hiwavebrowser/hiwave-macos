@@ -31,7 +31,7 @@ fn fixture(name: &str) -> Vec<u8> {
     .expect("fixture")
 }
 
-struct Page {
+pub(crate) struct Page {
     engine: Engine,
     view: EngineViewId,
     rt: tokio::runtime::Runtime,
@@ -39,7 +39,7 @@ struct Page {
 }
 
 impl Page {
-    fn open() -> Page {
+    pub(crate) fn open() -> Page {
         let mut routes: Vec<(&'static str, &'static str, Vec<u8>)> =
             vec![("/", "text/html", b"<!doctype html><body></body>".to_vec())];
         for name in [
@@ -73,7 +73,7 @@ impl Page {
         }
     }
 
-    fn read(&mut self, expr: &str) -> String {
+    pub(crate) fn read(&mut self, expr: &str) -> String {
         let value = self
             .engine
             .execute_script(self.view, &format!("String({expr})"))
@@ -88,7 +88,12 @@ impl Page {
 
     /// Run an oracle case (an async function body taking `AV`) to its result, pumping the
     /// live loop for up to 10 s.
-    fn case(&mut self, body: &str) -> serde_json::Value {
+    pub(crate) fn case(&mut self, body: &str) -> serde_json::Value {
+        self.case_within(body, 10)
+    }
+
+    /// [`Page::case`], pumping for up to `secs`.
+    pub(crate) fn case_within(&mut self, body: &str, secs: u64) -> serde_json::Value {
         let script = format!(
             "window.__out = undefined; (async (AV) => {{ {body} }})({AV:?}).then(\
              (r) => {{ window.__out = JSON.stringify(r); }}, \
@@ -98,7 +103,7 @@ impl Page {
             .execute_script(self.view, &script)
             .expect("case");
         let started = std::time::Instant::now();
-        while started.elapsed() < std::time::Duration::from_secs(10) {
+        while started.elapsed() < std::time::Duration::from_secs(secs) {
             self.rt.block_on(self.engine.pump_live(self.view, 16));
             if self.read("window.__out !== undefined") == "true" {
                 let out = self.read("window.__out");
@@ -113,7 +118,36 @@ impl Page {
     }
 }
 
-fn chrome(case: &str) -> serde_json::Value {
+impl Page {
+    /// The pixel at (x, y) of the view's frame, presented now.
+    pub(crate) fn pixel(&mut self, x: usize, y: usize) -> [u8; 3] {
+        let path = std::env::temp_dir().join(format!(
+            "rustkit-mse-attach-{}-{:?}.ppm",
+            std::process::id(),
+            std::thread::current().id(),
+        ));
+        self.engine
+            .capture_frame(self.view, path.to_str().unwrap())
+            .expect("capture");
+        let ppm = std::fs::read(&path).expect("frame");
+        let _ = std::fs::remove_file(&path);
+        let mut fields = Vec::new();
+        let mut pos = 0;
+        while fields.len() < 4 {
+            let start = pos;
+            while !ppm[pos].is_ascii_whitespace() {
+                pos += 1;
+            }
+            fields.push(std::str::from_utf8(&ppm[start..pos]).unwrap().to_string());
+            pos += 1;
+        }
+        let width: usize = fields[1].parse().unwrap();
+        let at = pos + (y * width + x) * 3;
+        [ppm[at], ppm[at + 1], ppm[at + 2]]
+    }
+}
+
+pub(crate) fn chrome(case: &str) -> serde_json::Value {
     let receipt: serde_json::Value = serde_json::from_str(RECEIPT).unwrap();
     assert_eq!(receipt["chrome"], "148.0.7778.216");
     receipt["cases"][case].clone()

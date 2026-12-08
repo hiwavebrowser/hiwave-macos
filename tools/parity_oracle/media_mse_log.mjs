@@ -481,6 +481,78 @@ const CASES = {
     out.log = r.log;
     return out;
   },
+  // Playback over the MediaSource clock (muted): play through to endOfStream's end.
+  play_through: async (AV) => {
+    const r = new Rig();
+    await r.open();
+    r.add(AV);
+    await r.append(0, '/av/init.mp4');
+    for (const s of ['seg1', 'seg2', 'seg3', 'seg4']) await r.append(0, `/av/${s}.m4s`);
+    r.mark('endOfStream()');
+    r.ms.endOfStream();
+    await sleep(100);
+    r.mark('play()');
+    const t0 = performance.now();
+    await r.v.play();
+    const ended = await r.until('ended', 8000);
+    const took = +((performance.now() - t0) / 1000).toFixed(1);
+    await sleep(100);
+    return { log: r.log, ended, took_s: took, t: +r.v.currentTime.toFixed(4), paused: r.v.paused, final: r.state() };
+  },
+  // Playing past the buffered end waits; the next segment plays on; pause.
+  play_starve: async (AV) => {
+    const r = new Rig();
+    await r.open();
+    r.add(AV);
+    await r.append(0, '/av/init.mp4');
+    await r.append(0, '/av/seg1.m4s');
+    r.mark('play()');
+    await r.v.play();
+    const waited = await r.until('waiting', 4000);
+    const at_waiting = { t: +r.v.currentTime.toFixed(4), rs: r.v.readyState, paused: r.v.paused };
+    await sleep(300);
+    const still = +r.v.currentTime.toFixed(4);
+    await r.append(0, '/av/seg2.m4s');
+    const resumed = await r.until('playing', 3000);
+    await sleep(300);
+    r.mark('pause()');
+    r.v.pause();
+    await sleep(100);
+    return { log: r.log, waited, at_waiting, still, resumed, paused_t_above: r.v.currentTime > 1.1 };
+  },
+  // Play, pause after ~0.6 s: the frame shown is the one at currentTime.
+  play_pause_frame: async (AV) => {
+    const r = new Rig();
+    await r.open();
+    r.add(AV);
+    await r.append(0, '/av/init.mp4');
+    await r.append(0, '/av/seg1.m4s');
+    await r.append(0, '/av/seg2.m4s');
+    r.mark('play()');
+    await r.v.play();
+    await sleep(600);
+    r.mark('pause()');
+    r.v.pause();
+    await sleep(200);
+    return { log: r.log, t: +r.v.currentTime.toFixed(4), pixel: r.centre() };
+  },
+  // A seek while playing: seeking, waiting, then seeked and playing on to the end.
+  play_seek: async (AV) => {
+    const r = new Rig();
+    await r.open();
+    r.add(AV);
+    await r.append(0, '/av/init.mp4');
+    for (const s of ['seg1', 'seg2', 'seg3', 'seg4']) await r.append(0, `/av/${s}.m4s`);
+    r.ms.endOfStream();
+    await r.v.play();
+    await sleep(300);
+    r.mark('currentTime=3.5');
+    r.v.currentTime = 3.5;
+    const seeked = await r.until('seeked', 3000);
+    const ended = await r.until('ended', 3000);
+    await sleep(100);
+    return { log: r.log, seeked, ended, t: +r.v.currentTime.toFixed(4) };
+  },
   // Detaching: src removed, the MediaSource closes.
   close: async (AV) => {
     const r = new Rig();
@@ -495,7 +567,7 @@ const CASES = {
   },
 };
 
-const ARGS = { sequence: [AV], change_type: [V], quota: [AV], abort: [AV], type: [TYPES], append: [AV], split: [V, A], gap: [AV], offset: [AV], remove: [AV], end: [AV], seek: [AV], switch: [V], error: [AV], close: [AV] };
+const ARGS = { play_through: [AV], play_starve: [AV], play_pause_frame: [AV], play_seek: [AV], sequence: [AV], change_type: [V], quota: [AV], abort: [AV], type: [TYPES], append: [AV], split: [V, A], gap: [AV], offset: [AV], remove: [AV], end: [AV], seek: [AV], switch: [V], error: [AV], close: [AV] };
 const out = {};
 for (const [name, fn] of Object.entries(CASES).filter(([n]) => !ONLY || n === ONLY)) {
   const page = await servedPage();
