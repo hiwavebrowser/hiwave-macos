@@ -4840,7 +4840,63 @@ impl LayoutBox {
                 }
             }
         }
-        None
+        self.synthesized_flex_baseline_y()
+    }
+
+    /// A flex container none of whose items has a baseline: css-flexbox-1
+    /// §8.5 synthesizes one from the startmost item's border box, its
+    /// bottom edge (Chrome 148: an inline-flex holding an empty 20px icon
+    /// block sits on the icon's bottom, so a 32px button with a 1px border
+    /// and the icon centred builds a 34px line at 14px, not 37). The
+    /// startmost item is the first in order-modified document order on the
+    /// first line, the last when the main axis is reversed (`row-reverse`,
+    /// `column-reverse`), on the last line when the cross axis is
+    /// (`wrap-reverse`), as Chrome 148 picks them. Lines are read from the
+    /// laid-out geometry: in order, an item that starts before the previous
+    /// one ends along the main axis opens a new line. None for any other
+    /// box, or a flex container without items, which keep the bottom-edge
+    /// baseline.
+    fn synthesized_flex_baseline_y(&self) -> Option<f32> {
+        if !self.style.display.is_flex() {
+            return None;
+        }
+        let mut items: Vec<&LayoutBox> = self
+            .children
+            .iter()
+            .filter(|c| {
+                !matches!(c.position, Position::Absolute | Position::Fixed)
+                    && c.style.display != rustkit_css::Display::None
+                    && !matches!(&c.box_type, BoxType::Text(t) if t.trim().is_empty())
+            })
+            .collect();
+        items.sort_by_key(|c| c.style.order);
+        let row = self.style.flex_direction.is_row();
+        let main_reversed = self.style.flex_direction.is_reverse();
+        let span = |c: &LayoutBox| {
+            let b = c.dimensions.border_box();
+            if row { (b.x, b.x + b.width) } else { (b.y, b.y + b.height) }
+        };
+        let mut lines: Vec<Vec<&LayoutBox>> = Vec::new();
+        let mut prev: Option<(f32, f32)> = None;
+        for item in items {
+            let (start, end) = span(item);
+            let new_line = prev.is_none_or(|(p_start, p_end)| {
+                if main_reversed { end > p_start + 0.01 } else { start + 0.01 < p_end }
+            });
+            if new_line {
+                lines.push(Vec::new());
+            }
+            lines.last_mut().expect("a line was opened").push(item);
+            prev = Some((start, end));
+        }
+        let line = if self.style.flex_wrap == rustkit_css::FlexWrap::WrapReverse {
+            lines.last()?
+        } else {
+            lines.first()?
+        };
+        let item = if main_reversed { line.last()? } else { line.first()? };
+        let border = item.dimensions.border_box();
+        Some(border.y + border.height)
     }
 
     /// A drop-down select's padding + border per side (top, right, bottom, left), from its style:

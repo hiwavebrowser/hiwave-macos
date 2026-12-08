@@ -585,6 +585,8 @@ mod emoji_presentation_fallback_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
 mod inline_content_area_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
+mod inline_flex_baseline_tests;
+#[cfg(all(test, feature = "headless", target_os = "macos"))]
 mod float_in_items_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
 mod cleared_float_width_tests;

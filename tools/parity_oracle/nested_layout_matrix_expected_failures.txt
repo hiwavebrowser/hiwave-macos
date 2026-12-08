@@ -42,33 +42,8 @@ margin-auto--flex-col--grid                  grid-item-of-flex-laid-out-as-block
 gap--flex-row--grid                          grid-item-of-flex-laid-out-as-block
 
 # inline-block-baseline-of-flex-or-grid-content: 27
-core--inline-block--flex-row--w-auto--h-auto         inline-block-baseline-of-flex-or-grid-content
-core--inline-block--flex-row--w-200px--h-auto        inline-block-baseline-of-flex-or-grid-content
-core--inline-block--flex-row--w-min-content--h-auto  inline-block-baseline-of-flex-or-grid-content
-core--inline-block--flex-row--w-auto--h-50pct        inline-block-baseline-of-flex-or-grid-content
-core--inline-block--flex-row--w-200px--h-50pct       inline-block-baseline-of-flex-or-grid-content
-core--inline-block--flex-row--w-max-content--h-50pct inline-block-baseline-of-flex-or-grid-content
-core--inline-block--flex-row--w-auto--h-120px        inline-block-baseline-of-flex-or-grid-content
-core--inline-block--flex-row--w-200px--h-120px       inline-block-baseline-of-flex-or-grid-content
-core--inline-block--flex-col--w-auto--h-auto         inline-block-baseline-of-flex-or-grid-content
-core--inline-block--flex-col--w-50pct--h-auto        inline-block-baseline-of-flex-or-grid-content
-core--inline-block--flex-col--w-200px--h-auto        inline-block-baseline-of-flex-or-grid-content
-core--inline-block--flex-col--w-min-content--h-auto  inline-block-baseline-of-flex-or-grid-content
-core--inline-block--flex-col--w-auto--h-50pct        inline-block-baseline-of-flex-or-grid-content
-core--inline-block--flex-col--w-50pct--h-50pct       inline-block-baseline-of-flex-or-grid-content
-core--inline-block--flex-col--w-200px--h-50pct       inline-block-baseline-of-flex-or-grid-content
-core--inline-block--flex-col--w-max-content--h-50pct inline-block-baseline-of-flex-or-grid-content
-core--inline-block--flex-col--w-auto--h-120px        inline-block-baseline-of-flex-or-grid-content
-core--inline-block--flex-col--w-50pct--h-120px       inline-block-baseline-of-flex-or-grid-content
-core--inline-block--flex-col--w-200px--h-120px       inline-block-baseline-of-flex-or-grid-content
 core--inline-block--grid--w-200px--h-auto            inline-block-baseline-of-flex-or-grid-content
 core--inline-block--grid--w-200px--h-120px           inline-block-baseline-of-flex-or-grid-content
-flex-wrap--inline-block--auto-width                  inline-block-baseline-of-flex-or-grid-content
-shrink-to-fit-flex--inline-block--grow               inline-block-baseline-of-flex-or-grid-content
-shrink-to-fit-flex--inline-block--wrap               inline-block-baseline-of-flex-or-grid-content
-shrink-to-fit-flex--inline-block--column             inline-block-baseline-of-flex-or-grid-content
-core--inline-block--flex-row--w-fit-content--h-120px inline-block-baseline-of-flex-or-grid-content
-core--inline-block--flex-col--w-fit-content--h-120px inline-block-baseline-of-flex-or-grid-content
 
 # grid-max-content-width-no-grid-arm: 9
 core--inline-block--grid--w-auto--h-auto         grid-max-content-width-no-grid-arm
@@ -82,9 +57,6 @@ core--inline-block--grid--w-50pct--h-120px       grid-max-content-width-no-grid-
 core--inline-block--grid--w-fit-content--h-120px grid-max-content-width-no-grid-arm
 
 # flex-item-min-width-is-its-own-width: 20
-core--inline-block--flex-row--w-50pct--h-auto  flex-item-min-width-is-its-own-width
-core--inline-block--flex-row--w-50pct--h-50pct flex-item-min-width-is-its-own-width
-core--inline-block--flex-row--w-50pct--h-120px flex-item-min-width-is-its-own-width
 
 # table-cell-percent-height: 16
 core--table-cell--block--w-auto--h-50pct               table-cell-percent-height
