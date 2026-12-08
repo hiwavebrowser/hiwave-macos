@@ -37,9 +37,19 @@ written and 97% of inserted elements are in shadow trees.
 
 ## The change
 
-1. **A log cursor.** The bindings keep the record count at the last forced build (reset when the
-   log is taken). `ControlWrites` carries the records since the cursor (cloned, at most
-   `MUTATION_LOG_CAP`); an overflowed log carries `full`.
+1. **Two cursors (#2945, agreed with atlas-impl2).** The `MutationLog` keeps the frame's view
+   (records since the last take, `full` past `MUTATION_LOG_CAP`) and a forced suffix (records
+   since the last forced build that kept its tree, with its own `full` past the same cap).
+   `ControlWrites` carries the suffix (`MutationLog::forced_since`). Every consumer of the published
+   tree (`dirty_set`, LPF1, `layer_only`, the title check, the paint check) reads only the frame's
+   view, which a forced build never changes: dropping records there would judge later writes
+   against boxes that never showed the dropped ones, and compare `[attr*=..]` rules against the
+   value at the forced read instead of the published one. Eviction: while the frame's view is not
+   full the log keeps everything from the frame cursor (the suffix is inside it); once it is full
+   the frame needs no records and only the suffix is kept, so after a load burst each forced read
+   splices again (microsoft: 66 of 101 forced builds had no roots because of the sticky
+   overflow). Unlogged marks: the dirty mark counts them (`unlogged_epoch`), and the suffix is
+   full when the count moved since the last forced build, not until the frame takes the log.
 2. **The base tree.** `script_unlaid` when it was built from the DOM the cursor marks: the previous
    forced build's tree in this task (`script_unlaid_unpublished`), or the published build's kept
    tree when no forced build ran since. Anything else (no kept tree, the guards above) builds in full,
@@ -74,6 +84,11 @@ The splice and the memo run only in `RUSTKIT_RETAINED_STYLES=boxes`, which is of
 - With the fix: the same cases under `boxes-verify` with 0 splice differences
   (`splice_mismatches_for_test`); a sibling-combinator insert (`.a + p`, in the red already); an
   insert while a transition runs (full build, counted); an image arriving between two forced reads
-  (full build); the log overflowing between them (full build).
+  (full build).
+- Two cursors (#2945): a forced read after a burst past the cap, and one after an unlogged mark
+  (`attachShadow`), splice on the next small write (red before the second cursor: both build the
+  page). Guards for the frame's view, written per atlas-impl2's cases: a width write, a forced
+  read and a paint write in one frame; `style` A, B, a forced read, then C under a `[style*=A]`
+  rule. Both compare every arm with a full cascade.
 - Board: microsoft at 5 s, forced elements and over-budget scripts, both arms, `boxes-verify` arm
   for differences.
