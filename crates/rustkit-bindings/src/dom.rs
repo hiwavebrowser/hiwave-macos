@@ -7891,6 +7891,12 @@ const WRAPPERS_JS: &str = r#"
             });
         }
     };
+    // MEDIA-AVF M1 step 5: the engine asks for a `controls` media element's controls
+    // (web_media_controls.js builds them).
+    __rk.mediaControls = function (id) {
+        var target = typeof id === 'number' ? wrap(id) : null;
+        if (target && __rk.buildMediaControls) __rk.buildMediaControls(target);
+    };
     __rk.imageLoaded = function (id, width, height, url) {
         var target = typeof id === 'number' ? wrap(id) : null;
         if (!target) return;
@@ -8133,7 +8139,9 @@ const WRAPPERS_JS: &str = r#"
     // (the event is trusted) nor replace it. The key arrives as an
     // argument, never in script source (`DomBindings::fire_key_event`).
     __rk.fireKey = function (id, type, init) {
-            var target = typeof id === 'number' ? wrap(id) : g.document.activeElement;
+            // The focused element itself, inside a shadow tree too (not
+            // `document.activeElement`, its host there).
+            var target = typeof id === 'number' ? wrap(id) : (__rk.focusedElement() || g.document.activeElement);
             if (!target) return true;
             init = bare(init);
             init.bubbles = true;
