@@ -10,9 +10,10 @@
 //! impossible sizes, and plain random bytes. Field-aware cases then set the
 //! fragments' sample counts, data offsets, sample sizes, durations, composition
 //! offsets and decode times to edge values, repeat truns over the same mdat bytes,
-//! and build segments with random fields (`hostile::segment`). Every case is appended
+//! build segments with random fields (`hostile::segment`), and cross sample counts
+//! (1 to 2^20) with sample sizes (1 to 300 bytes) on video and audio. Every case is appended
 //! to a `SourceBuffer` (errors are fine; panics are not, nor holding more bytes than
-//! were appended); on macOS the video frames it
+//! were appended, nor more memory with frame records than the quota); on macOS the video frames it
 //! accepted then go through VideoToolbox (`vt::VideoDecoder`, a new session after an
 //! error, as the engine does) and some of its audio into the AAC output
 //! (`audio_sync::AacOutput`, never started).
@@ -25,7 +26,7 @@
 mod hostile;
 
 use rustkit_media::fmp4::Codec;
-use rustkit_media::mse::SourceBuffer;
+use rustkit_media::mse::{CodedFrame, SourceBuffer, AUDIO_LIMIT, OVERRUN, VIDEO_LIMIT};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -428,6 +429,34 @@ fn semantic_cases(rng: &mut Rng) -> Vec<Case> {
             }
         }
     }
+    // Sample counts against sample sizes (R1 H3: a record per byte), on video and
+    // audio: one trun of `count` samples of `size` bytes, as one append.
+    for dir in ["v64", "a"] {
+        let init = fixture(dir, "init.mp4");
+        let id = hostile::track_id(&init);
+        for count in [1u32, 2, 7, 1000, 65_536, 300_000, 1 << 20] {
+            for size in [1u32, 2, 5, 17, 300] {
+                let payload = count as usize * size as usize;
+                if payload > 8 << 20 {
+                    continue;
+                }
+                let seg = hostile::segment(hostile::Segment {
+                    track: id,
+                    duration: 1024,
+                    size,
+                    truns: 1,
+                    count,
+                    payload,
+                    ..hostile::Segment::default()
+                });
+                out.push(Case {
+                    name: format!("{dir} {count} samples of {size} B"),
+                    appends: vec![init.clone(), seg],
+                    audio: false,
+                });
+            }
+        }
+    }
     // Page-built segments with random fields over the v64 init.
     let init = fixture("v64", "init.mp4");
     let id = hostile::track_id(&init);
@@ -530,6 +559,12 @@ fn junk_and_truncated_segments_never_panic_or_hang() {
                     "held {} bytes of {appended} appended",
                     sb.held_bytes()
                 );
+                // And never more in memory than the quota (frame records included):
+                // the streams' limits, each with one append's overrun.
+                let frames = sb.frames(true).len() + sb.frames(false).len();
+                let memory = sb.held_bytes() + frames * std::mem::size_of::<CodedFrame>();
+                let bound = VIDEO_LIMIT + AUDIO_LIMIT + 2 * OVERRUN;
+                assert!(memory <= bound, "{memory} bytes in memory");
                 // What an element reads of it, too.
                 let _ = sb.buffered(false);
                 let _ = sb.buffered(true);
