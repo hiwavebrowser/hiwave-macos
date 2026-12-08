@@ -653,11 +653,37 @@ fn a_sheet_only_a_full_restyle_covers_stays_full() {
         let (set, _) = check(PAGE, &add_sheet(css));
         assert_eq!(set.full, Some("sheet"), "`{css}`: {set:?}");
     }
-    // Another write in the flush: the index lacks the new sheet's selectors (here `.late`).
-    let (set, _) = check(
-        PAGE,
-        &format!("{} document.getElementById('other').classList.add('late');", add_sheet(".late{color:red}")),
-    );
+    // A write to a `<style>` that was not added or removed: its old rules are not known.
+    let (set, _) = check(PAGE, "document.querySelector('style').setAttribute('media', 'print');");
+    assert_eq!(set.full, Some("sheet"), "{set:?}");
+}
+
+/// SHEET-SWAP-MIXED: an added sheet beside other writes (the usual flush of a real page) restyles what the
+/// sheet's rules can match and what the other writes reach, read against the index and against the new
+/// sheet's own selectors (the index was built without them: `.late` is in no sheet of the page).
+/// Runs in: `cargo test -p rustkit-engine --lib --features headless restyle_invalidation_tests`.
+#[test]
+fn an_added_sheet_beside_other_writes_is_not_full() {
+    let script = format!("{} document.getElementById('other').classList.add('late');", add_sheet(".late{color:red}"));
+    let (set, ids) = check(PAGE, &script);
+    assert_eq!(set.full, None, "{set:?}");
+    assert_eq!(set.bits(ids["other"]) & STYLE, STYLE, "#other became .late: {set:?}");
+    assert_eq!(set.bits(ids["list"]) & (STYLE | SUBTREE_STYLE), 0, "{set:?}");
+    // The new sheet reads an ancestor: the write is a `.late` on #wrap, the rule's subject is a `p` below it.
+    let script = format!("{} document.getElementById('wrap').classList.add('late');", add_sheet(".late p{color:red}"));
+    let (set, ids) = check(PAGE, &script);
+    assert_eq!(set.full, None, "{set:?}");
+    assert_eq!(set.bits(ids["p1"]) & STYLE, STYLE, "every `p` can match `.late p`: {set:?}");
+    // A removed sheet beside a write.
+    let page = PAGE.replace("</head>", "<style id=ex>.item{color:blue}</style></head>");
+    let script = "var s = document.getElementById('ex'); s.parentNode.removeChild(s); \
+                  document.getElementById('other').classList.add('on');";
+    let (set, ids) = check(&page, script);
+    assert_eq!(set.full, None, "{set:?}");
+    assert_eq!(set.bits(ids["s2"]) & STYLE, STYLE, "{set:?}");
+    // A sheet the scoping cannot read, beside a write, stays full.
+    let script = format!("{} document.getElementById('other').classList.add('late');", add_sheet("*{margin:0}"));
+    let (set, _) = check(PAGE, &script);
     assert_eq!(set.full, Some("sheet"), "{set:?}");
 }
 
