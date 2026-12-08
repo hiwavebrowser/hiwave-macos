@@ -36,6 +36,15 @@ const CASES = [
   ['audio', '<audio id=m controls src="/color-steps.mp4"></audio>', true],
   ['audio-500', '<audio id=m controls src="/color-steps.mp4" style="width:500px"></audio>', true],
 ];
+// The narrow-width rule: which parts Chrome keeps as the element narrows. Only each kept
+// part's pseudo and box are recorded (`sweep` in the receipt).
+const SWEEP = [];
+const fine = (lo, hi) => Array.from({ length: hi - lo }, (_, i) => lo + 1 + i);
+for (const w of [...fine(120, 129), ...fine(160, 169), ...fine(190, 199), ...fine(240, 249)]) SWEEP.push([`video-empty-w${w}`, `<video id=m controls style="width:${w}px;height:150px"></video>`, false]);
+for (const w of [...fine(80, 99), ...fine(140, 159), ...fine(160, 179), ...fine(200, 219)]) SWEEP.push([`audio-empty-w${w}`, `<audio id=m controls style="width:${w}px"></audio>`, false]);
+for (const w of [...fine(280, 284), ...Array.from({ length: 12 }, (_, i) => 245 + 5 * i)]) SWEEP.push([`video-src-w${w}`, `<video id=m controls src="/color-steps.mp4" style="width:${w}px;height:150px"></video>`, true]);
+for (let w = 40; w <= 300; w += 10) SWEEP.push([`video-empty-w${w}`, `<video id=m controls style="width:${w}px;height:150px"></video>`, false]);
+for (let w = 60; w <= 300; w += 20) SWEEP.push([`audio-empty-w${w}`, `<audio id=m controls style="width:${w}px"></audio>`, false]);
 
 const browser = await chromium.launch({
   ...getDeterministicLaunchOptions(),
@@ -46,7 +55,9 @@ if (browser.version() !== PIN) throw new Error(`expected ${PIN}, got ${browser.v
 mkdirSync(OUT, { recursive: true });
 
 const cases = {};
-for (const [label, markup, wait] of CASES) {
+const sweep = {};
+for (const [label, markup, wait] of [...CASES, ...SWEEP]) {
+  const swept = label.includes('-w');
   const page = await browser.newPage({ viewport: { width: 800, height: 600 }, deviceScaleFactor: 1 });
   await page.route('http://media.test/**', async (route) => {
     const url = new URL(route.request().url());
@@ -125,11 +136,17 @@ for (const [label, markup, wait] of CASES) {
   for (const sr of m.shadowRoots || []) {
     for (const c of sr.children || []) await walk(c, 0, '');
   }
+  if (swept) {
+    sweep[label] = { markup, kept: parts.filter((p) => p.pseudo && p.style.opacity !== '0' && p.box[2] > 0)
+      .map((p) => [p.pseudo, p.box]) };
+    await page.close();
+    continue;
+  }
   await page.screenshot({ path: join(OUT, `media_controls_${label}.png`), clip: { x: 0, y: 0, width: Math.max(1, Math.ceil(element.w)), height: Math.max(1, Math.ceil(element.h)) } });
   cases[label] = { markup, element, parts };
   await page.close();
 }
 await browser.close();
 const receipt = join(OUT, 'media_controls_cft148.json');
-writeFileSync(receipt, JSON.stringify({ chrome: PIN, generated_by: 'tools/parity_oracle/media_controls_log.mjs', cases }, null, 1) + '\n');
+writeFileSync(receipt, JSON.stringify({ chrome: PIN, generated_by: 'tools/parity_oracle/media_controls_log.mjs', cases, sweep }, null, 1) + '\n');
 console.log('receipt', receipt);
