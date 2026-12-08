@@ -471,3 +471,36 @@ fn end_of_stream_runs_buffered_to_the_highest_end_and_an_append_reopens() {
     b.run_timers(0, 1_000).unwrap();
     assert_eq!(log(&b), chrome_log(&chrome(&["end", "log"])));
 }
+
+/// A MediaSource script lets go of takes its coded frames with it: the store frees a
+/// MediaSource's buffers when its native handle is collected (50 MediaSources, each
+/// holding segment 1's frames).
+#[test]
+fn collected_media_sources_free_their_coded_frames() {
+    let b = bindings();
+    give(&b, "init", fixture("av/init.mp4"));
+    give(&b, "seg", fixture("av/seg1.m4s"));
+    host(&b, "globalThis.__made = []; for (var i = 0; i < 50; i++) { var m = new MediaSource(); __rk.mseOpen(m); __made.push(m); }");
+    b.run_timers(0, 10_000).unwrap();
+    b.evaluate(&format!("var __sbs = __made.map(function (m) {{ return m.addSourceBuffer('{}'); }}); __sbs.forEach(function (sb) {{ sb.appendBuffer(__bytes.init); }});", AV)).unwrap();
+    b.run_timers(0, 10_000).unwrap();
+    b.evaluate("__sbs.forEach(function (sb) { sb.appendBuffer(__bytes.seg); });")
+        .unwrap();
+    b.run_timers(0, 10_000).unwrap();
+    assert_eq!(
+        ev(
+            &b,
+            "__sbs.map(function (sb) { return sb.buffered.length; }).join('')"
+        ),
+        "1".repeat(50)
+    );
+    let (bytes, live) = b.media.borrow().mse_held();
+    assert_eq!(live, 50);
+    assert!(bytes > 50 * 1_000, "segment 1's frames held: {bytes}");
+
+    b.evaluate("__made = null; __sbs = null;").unwrap();
+    rustkit_js::gc_collect_live_bytes();
+    // Collected handles are released at the runtime's next entry.
+    b.evaluate("0").unwrap();
+    assert_eq!(b.media.borrow().mse_held(), (0, 0));
+}

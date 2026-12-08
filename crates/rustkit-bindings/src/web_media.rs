@@ -36,6 +36,18 @@ pub(crate) struct MediaStore {
 }
 
 impl MediaStore {
+    /// The bytes every live MediaSource's buffers hold, and how many MediaSources there are.
+    pub(crate) fn mse_held(&self) -> (usize, usize) {
+        let bytes = self
+            .sources
+            .values()
+            .flatten()
+            .flatten()
+            .map(mse::SourceBuffer::held_bytes)
+            .sum();
+        (bytes, self.sources.len())
+    }
+
     fn buffer(&mut self, args: &[JsValue]) -> Option<&mut mse::SourceBuffer> {
         let id = num(args, 3)? as u32;
         let i = num(args, 4)? as usize;

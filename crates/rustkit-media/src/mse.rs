@@ -337,6 +337,18 @@ impl SourceBuffer {
     }
 
     /// The frames of the first track of a kind, in presentation order.
+    /// The bytes this buffer holds: its coded frames and the unparsed rest of the
+    /// last append.
+    pub fn held_bytes(&self) -> usize {
+        self.pending.len()
+            + self
+                .tracks
+                .iter()
+                .flat_map(|t| &t.frames)
+                .map(|f| f.data.len())
+                .sum::<usize>()
+    }
+
     /// The video (or audio) track's codec and decoder configuration.
     pub fn codec(&self, video: bool) -> Option<&Codec> {
         self.tracks
