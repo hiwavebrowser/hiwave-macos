@@ -36,7 +36,7 @@ pub use attr_map::AttrMap;
 pub use shadow::{is_valid_custom_element_name, ShadowRootInit, ShadowRootMode};
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicPtr, Ordering};
 use thiserror::Error;
@@ -663,6 +663,10 @@ pub struct Document {
     /// call that makes a node answers its id, and the wrapper that takes a handle on it comes
     /// after the call returns; until the turn's end nothing else may be holding it.
     nursery: RefCell<Vec<Rc<Node>>>,
+    /// The media elements made with a `muted` attribute (HTML §4.8.11.10: the attribute
+    /// seeds the element's `muted` when the element is created, by the parser or a clone,
+    /// and never again). A `muted` attribute script sets later does not mute (Chrome 148).
+    default_muted: RefCell<HashSet<NodeId>>,
     /// DOM-NODE-TABLE: the nodes script's wrappers hold, by id, with how many handles hold each.
     /// A handle names its node by id, not by `Rc`, because `replace_node_data` swaps the `Node`
     /// behind an id (an attribute or text write); the pin follows the swap.
@@ -814,6 +818,7 @@ impl DocumentSink {
 
         let node = Node::new(id, node_type);
         self.doc.table_insert(&node);
+        self.doc.note_default_muted(&node);
         node
     }
 }
@@ -997,6 +1002,7 @@ impl Document {
             nodes: RefCell::new(nodes),
             nodes_since_prune: Cell::new(0),
             nursery: RefCell::new(Vec::new()),
+            default_muted: RefCell::new(HashSet::new()),
             pinned: RefCell::new(HashMap::new()),
             busy: RefCell::new(Vec::new()),
             elements_by_id: RefCell::new(HashMap::new()),
@@ -1206,6 +1212,29 @@ impl Document {
         }
     }
 
+    /// A `<video>` or `<audio>` made with a `muted` attribute is muted by default.
+    fn note_default_muted(&self, node: &Rc<Node>) {
+        if let NodeType::Element {
+            tag_name,
+            attributes,
+            ..
+        } = &node.node_type
+        {
+            if attributes.contains_key("muted")
+                && (tag_name.eq_ignore_ascii_case("video")
+                    || tag_name.eq_ignore_ascii_case("audio"))
+            {
+                self.default_muted.borrow_mut().insert(node.id);
+            }
+        }
+    }
+
+    /// Whether media element `id` was made with a `muted` attribute: its `muted` starts
+    /// true (HTML §4.8.11.10). The attribute is not read again.
+    pub fn default_muted(&self, id: NodeId) -> bool {
+        self.default_muted.borrow().contains(&id)
+    }
+
     /// DOM-NODE-TABLE: put `node` in the node table (weakly), and every so often drop the
     /// entries of freed nodes (amortised: after as many inserts as the table has entries).
     fn table_insert(&self, node: &Rc<Node>) {
@@ -1357,6 +1386,7 @@ impl Document {
         self.next_id.set(id.raw() + 1);
         let node = Node::new(id, node_type);
         self.table_insert(&node);
+        self.note_default_muted(&node);
         // DOM-NODE-TABLE: made detached; held in the nursery until the bindings' next sweep,
         // which looks at the ones still without a parent (`take_nursery`).
         self.nursery.borrow_mut().push(node.clone());
