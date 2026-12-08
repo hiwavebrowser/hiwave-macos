@@ -809,6 +809,8 @@ mod style_string_brace_tests;
 mod canvas_context_tests;
 #[cfg(test)]
 mod canvas_pixels_tests;
+#[cfg(all(test, target_os = "macos", feature = "headless"))]
+mod capture_exact_glyphs_tests;
 #[cfg(test)]
 mod canvas_gpu_screen_tests;
 #[cfg(test)]
@@ -939,6 +941,8 @@ mod media_load_tests;
 mod media_fetch_tests;
 #[cfg(all(test, feature = "headless"))]
 mod media_host_tests;
+#[cfg(all(test, feature = "headless"))]
+mod media_play_tests;
 #[cfg(all(test, feature = "headless"))]
 mod replaced_float_avoid_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -7735,6 +7739,7 @@ impl Engine {
             };
             child.set_canvas_text_measurer(Some(canvas_paint::text_measurer()));
             child.set_media_can_play(Some(Box::new(media::can_play_type)));
+            child.set_media_playback(self.media_backend.is_some());
             // The images its canvases draw: what the frame's own image loads
             // put in the engine's image store, as for a top-level page.
             child.set_canvas_image_loader(Some(canvas_paint::image_loader(self.lctx.image_manager.clone(), self.lctx.canvas_svgs.clone())));
@@ -11741,6 +11746,7 @@ impl Engine {
             }));
             bindings.set_canvas_text_measurer(Some(canvas_paint::text_measurer()));
             bindings.set_media_can_play(Some(Box::new(media::can_play_type)));
+            bindings.set_media_playback(self.media_backend.is_some());
             bindings.set_canvas_image_loader(Some(canvas_paint::image_loader(self.lctx.image_manager.clone(), self.lctx.canvas_svgs.clone())));
             if self.config.nested_contexts {
                 if let Err(e) = bindings.enable_frames() {
@@ -12263,6 +12269,7 @@ impl Engine {
             }));
             bindings.set_canvas_text_measurer(Some(canvas_paint::text_measurer()));
             bindings.set_media_can_play(Some(Box::new(media::can_play_type)));
+            bindings.set_media_playback(self.media_backend.is_some());
             bindings.set_canvas_image_loader(Some(canvas_paint::image_loader(self.lctx.image_manager.clone(), self.lctx.canvas_svgs.clone())));
             if self.config.nested_contexts {
                 if let Err(e) = bindings.enable_frames() {
@@ -24457,7 +24464,18 @@ impl Engine {
             return none;
         };
         let reload = bindings.take_media_loads();
+        // M1.4: script's play / pause / seek / volume / rate calls run first: a play()
+        // made before the element's load starts fires `play` before `loadstart`.
+        let calls = bindings.take_media_calls();
+        let activated = bindings.media_activated();
         let generation = view.frame_generation;
+        let clock = self.media_backend.clone();
+        let view = self.views.get_mut(&id).expect("checked");
+        view.media.set_clock(clock);
+        if !calls.is_empty() {
+            view.media.apply_calls(calls, activated);
+        }
+        let Some(view) = self.views.get(&id) else { return none };
         if !reload.is_empty() || view.media.synced_for != Some(generation) {
             // `sync` resolves URLs through the engine: the elements are taken out and put back.
             let mut media = std::mem::take(&mut self.views.get_mut(&id).expect("checked").media);
@@ -24533,11 +24551,19 @@ impl Engine {
         if tick.resized {
             *view.lay.media_sizes.borrow_mut() = view.media.video_sizes();
         }
+        // A playing element's position moved with no event: pushed so its getters read
+        // it (taken before the events, which carry their own state).
+        let quiet = view.media.take_quiet_states();
         let events = view.media.take_events();
         if let Some(bindings) = view.bindings.as_ref() {
             for event in &events {
                 if let Err(e) = bindings.fire_media_event(event.node, Some(event.kind), Some(&event.state)) {
                     debug!(?id, error = %e, kind = event.kind, "media event failed");
+                }
+            }
+            for (node, state) in quiet {
+                if let Err(e) = bindings.fire_media_event(node, None, Some(&state)) {
+                    debug!(?id, error = %e, "media state failed");
                 }
             }
             if !events.is_empty() {
