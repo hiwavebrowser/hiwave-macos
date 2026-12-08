@@ -19544,6 +19544,18 @@ impl layout_ctx::LayoutCtx {
                             attributes.get("type").map(|t| t.to_ascii_lowercase()).unwrap_or_default(),
                         ));
                     }
+                    // The other attributes the UA defaults above read, present or not: an
+                    // `<a href>`'s `cursor: pointer` and a focus-visible link's outline offset,
+                    // `<audio controls>`, `[popover]` (fixed and inset; `ua_hidden` alone matches
+                    // a `[hidden]` look-alike) and `<dialog open>` (#2944: a skip link with no
+                    // `href` shared an `href="#"` one's pointer).
+                    let ua_attrs: String = ["href", "controls", "popover", "open", FOCUS_VISIBLE_MARK]
+                        .iter()
+                        .map(|name| if attributes.contains_key(*name) { '1' } else { '0' })
+                        .collect();
+                    if ua_attrs.contains('1') {
+                        h.push(("ua-attributes", ua_attrs));
+                    }
                     h
                 },
                 ua_hidden: style.display == rustkit_css::Display::None,
