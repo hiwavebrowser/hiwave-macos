@@ -21,7 +21,7 @@
 //! (attributes, text) go through `Document::replace_node_data`, which keeps
 //! the NodeId, so wrappers and the identity cache are untouched by them.
 
-use crate::{inner_text, DomDirty, MutationKind, MutationLog, MutationRecord, ScriptMutations};
+use crate::{inner_text, DomDirty, Gap, MutationKind, MutationLog, MutationRecord, ScriptMutations};
 use rustkit_dom::{Document, Node, NodeId, NodeType, QuerySelector};
 use rustkit_js::{JsError, JsRuntime, JsValue};
 use std::cell::RefCell;
@@ -1186,6 +1186,12 @@ impl DomHost {
         Some((node.get_attribute("src").map(str::to_string), node.get_attribute("srcset").map(str::to_string)))
     }
 
+    /// Whether the bound document's media element `node` was made with a `muted`
+    /// attribute (rustkit-dom `Document::default_muted`): its `muted` starts true.
+    pub(crate) fn default_muted(&self, node: usize) -> bool {
+        self.document.as_ref().is_some_and(|d| d.default_muted(NodeId::new(node)))
+    }
+
     /// The `sandbox` attribute of the bound document's node `node`, as it
     /// is now (`None`: no such attribute, or no such node).
     pub(crate) fn frame_sandbox(&self, node: usize) -> Option<String> {
@@ -1787,6 +1793,7 @@ fn write_record(host: &DomHost, args: &[JsValue]) -> Option<MutationRecord> {
         attr,
         old,
         child: None,
+        gap: None,
     };
     match (string_arg(args, 1)?, &node.node_type) {
         ("setAttr" | "removeAttr", NodeType::Element { .. }) => {
@@ -1824,26 +1831,35 @@ fn mutate_records(host: &DomHost, args: &[JsValue]) -> Vec<MutationRecord> {
     let (Some(parent), Some(node)) = (host.node_at(args, 2), host.node_at(args, 3)) else {
         return Vec::new();
     };
-    let record = |parent: usize, child: usize| MutationRecord {
+    let record = |parent: usize, child: usize, gap: Option<Gap>| MutationRecord {
         node: parent,
         kind: MutationKind::ChildList,
         attr: None,
         old: None,
         child: Some(child),
+        gap,
+    };
+    // Where `node` sits now, as the place it leaves: the element before it.
+    let gap = || {
+        let mut at = node.previous_sibling();
+        while let Some(prev) = at.clone().filter(|p| !p.is_element()) {
+            at = prev.previous_sibling();
+        }
+        Some(Gap { after: at.map(|p| p.id.raw()) })
     };
     match string_arg(args, 1) {
         Some("insert") if matches!(node.node_type, NodeType::DocumentFragment) => node
             .children()
             .iter()
-            .map(|c| record(parent.id.raw(), c.id.raw()))
+            .map(|c| record(parent.id.raw(), c.id.raw(), None))
             .collect(),
         Some("insert") => node
             .parent()
-            .map(|old| record(old.id.raw(), node.id.raw()))
+            .map(|old| record(old.id.raw(), node.id.raw(), gap()))
             .into_iter()
-            .chain([record(parent.id.raw(), node.id.raw())])
+            .chain([record(parent.id.raw(), node.id.raw(), None)])
             .collect(),
-        Some("remove") => vec![record(parent.id.raw(), node.id.raw())],
+        Some("remove") => vec![record(parent.id.raw(), node.id.raw(), gap())],
         _ => Vec::new(),
     }
 }
@@ -2207,6 +2223,7 @@ fn control_record(node: usize, attr: Option<&str>) -> MutationRecord {
         attr: attr.map(str::to_string),
         old: None,
         child: None,
+        gap: None,
     }
 }
 
@@ -3218,6 +3235,7 @@ pub(crate) fn install(
                     attr: None,
                     old: None,
                     child: None,
+                    gap: None,
                 });
             }
             JsValue::Undefined
@@ -4252,8 +4270,12 @@ const WRAPPERS_JS: &str = r#"
         __rk.canvasSlot = function (el) { var s = slotOf(el); return [s.gen, s.id]; };
         // MEDIA-AVF M1.2: the media element's state is the engine's, pushed with each
         // event (`__rk.mediaEvent` below) and read here; `load()` and `canPlayType()`
-        // ask the engine (`__rk.mediaCall`, web_media.rs). Playing, pausing and seeking
-        // come in later steps: `play()` still rejects and `pause()` does nothing.
+        // ask the engine (`__rk.mediaCall`, web_media.rs). M1.4: `play()`, `pause()`, a
+        // `currentTime` write, `volume`, `muted` and `playbackRate` are calls the engine
+        // runs at its next turn (where their events fire, as in Chrome 148,
+        // docs/diagnostics/2026-12-07/media_play_cft148.json). What a call changes at
+        // once (`paused`, `seeking`, `currentTime`) reads from the element's overrides
+        // until the engine's state has seen the call (`seq`).
         var media = HTMLMediaElement.prototype;
         ['HAVE_NOTHING', 'HAVE_METADATA', 'HAVE_CURRENT_DATA', 'HAVE_FUTURE_DATA', 'HAVE_ENOUGH_DATA'].forEach(function (k, i) {
             HTMLMediaElement[k] = media[k] = i;
@@ -4262,18 +4284,135 @@ const WRAPPERS_JS: &str = r#"
             HTMLMediaElement[k] = media[k] = i;
         });
         function mstate(el) { slotOf(el); return mediaStates.get(el) || MEDIA_INITIAL; }
+        function mval(el, k) {
+            var l = mediaLocal.get(el);
+            if (l && l.over && k in l.over) return l.over[k];
+            return mstate(el)[k];
+        }
+        function mcall(el, op, a, b) {
+            var s = slotOf(el), r = __rk.mediaCall(s.gen, s.id, op, a, b);
+            if (r === 'ok') mediaLocalOf(el).seq++;
+            return r;
+        }
+        function mover(el, values) {
+            var l = mediaLocalOf(el);
+            l.over = l.over || {};
+            for (var k in values) l.over[k] = values[k];
+        }
+        // `muted` starts as the element was made: with a `muted` attribute from the parser
+        // or a clone, true (HTML §4.8.11.10). The attribute is never read again: set or
+        // removed by script it changes nothing (Chrome 148, muted_attr_script /
+        // muted_attr_parsed), and the engine reads the same default.
+        function mmuted(el) {
+            var l = mediaLocalOf(el);
+            if (l.muted === null) l.muted = __rk.mediaCall(slotOf(el).gen, slotOf(el).id, 'defaultMuted') === true;
+            return l.muted;
+        }
         function getter(proto, name, read, write) {
             Object.defineProperty(proto, name, { get: read, set: write, enumerable: true, configurable: true });
         }
-        media.load = function load() { var s = slotOf(this); __rk.mediaCall(s.gen, s.id, 'load'); };
-        media.pause = function pause() {};
+        function finite(v, name) {
+            v = Number(v);
+            if (!isFinite(v)) throw new TypeError("Failed to set the '" + name + "' property on 'HTMLMediaElement': The provided double value is non-finite.");
+            return v;
+        }
+        media.load = function load() {
+            var s = slotOf(this);
+            __rk.mediaCall(s.gen, s.id, 'load');
+            // The load algorithm sets playbackRate back to defaultPlaybackRate at once
+            // (Chrome 148, rate_limits); a new `src` does it at the load's `emptied`.
+            var l = mediaLocal.get(this);
+            if (l) l.rate = l.defaultRate;
+        };
         media.canPlayType = function canPlayType(type) {
             if (arguments.length < 1) throw new TypeError("Failed to execute 'canPlayType' on 'HTMLMediaElement': 1 argument required, but only 0 present.");
             return __rk.mediaCall(0, 0, 'canPlayType', String(type));
         };
         media.play = function play() {
-            return Promise.reject(new g.DOMException('The element has no supported sources.', 'NotSupportedError'));
+            var el = this, l = mediaLocalOf(el);
+            if (mstate(el).error === 4) {
+                return Promise.reject(new g.DOMException('The element has no supported sources.', 'NotSupportedError'));
+            }
+            var wasPaused = mval(el, 'paused');
+            var r = mcall(el, 'play', mmuted(el));
+            if (r === 'none') return Promise.reject(new g.DOMException('The element has no supported sources.', 'NotSupportedError'));
+            if (r === 'blocked') {
+                return Promise.reject(new g.DOMException("play() failed because the user didn't interact with the document first.", 'NotAllowedError'));
+            }
+            var p = new Promise(function (resolve, reject) { l.pending.push([resolve, reject]); });
+            if (!wasPaused && mval(el, 'rs') >= 3) {
+                // Already playing: the promise resolves (HTML §4.8.11.8, play() step 7).
+                var now = l.pending.splice(0);
+                Promise.resolve().then(function () { now.forEach(function (x) { x[0](); }); });
+            }
+            mover(el, { paused: false, ended: false });
+            return p;
         };
+        media.pause = function pause() {
+            if (mcall(this, 'pause') === 'ok') mover(this, { paused: true });
+        };
+        getter(media, 'paused', function () { return mval(this, 'paused') !== false; });
+        getter(media, 'ended', function () { return !!mval(this, 'ended'); });
+        getter(media, 'seeking', function () { return !!mval(this, 'seeking'); });
+        getter(media, 'currentTime', function () { return mval(this, 't') || 0; }, function (v) {
+            v = finite(v, 'currentTime');
+            var st = mstate(this);
+            if (mcall(this, 'seek', v) !== 'ok') return;
+            // Before metadata it is the default playback start position (Chrome 148:
+            // the getter reads it, and the element seeks there once metadata is in).
+            if (st.rs === 0) { mover(this, { t: Math.max(0, v) }); return; }
+            var end = st.duration === null ? v : Math.min(v, st.duration);
+            mover(this, { t: Math.max(0, end), seeking: true, ended: false });
+        });
+        getter(media, 'volume', function () { return mediaLocalOf(this).volume; }, function (v) {
+            v = finite(v, 'volume');
+            if (v < 0 || v > 1) {
+                throw new g.DOMException("Failed to set the 'volume' property on 'HTMLMediaElement': The volume provided (" + v + ") is outside the range [0, 1].", 'IndexSizeError');
+            }
+            var l = mediaLocalOf(this);
+            if (l.volume === v) return;
+            l.volume = v;
+            mcall(this, 'volume', mmuted(this) ? 0 : v, mmuted(this));
+            mcall(this, 'event', 'volumechange');
+        });
+        getter(media, 'muted', function () { return mmuted(this); }, function (v) {
+            v = !!v;
+            var l = mediaLocalOf(this);
+            if (mmuted(this) === v) { l.muted = v; return; }
+            l.muted = v;
+            mcall(this, 'volume', v ? 0 : l.volume, v);
+            mcall(this, 'event', 'volumechange');
+        });
+        getter(media, 'defaultMuted', function () { return this.hasAttribute('muted'); }, function (v) {
+            if (v) this.setAttribute('muted', ''); else this.removeAttribute('muted');
+        });
+        getter(media, 'playbackRate', function () { return mediaLocalOf(this).rate; }, function (v) {
+            v = finite(v, 'playbackRate');
+            // Chrome 148: 0, or [0.0625, 16]; else NotSupportedError, the rate unchanged.
+            if (v !== 0 && (v < 0.0625 || v > 16)) {
+                throw new g.DOMException("Failed to set the 'playbackRate' property on 'HTMLMediaElement': The provided playback rate (" + v + ") is not in the supported playback range.", 'NotSupportedError');
+            }
+            var l = mediaLocalOf(this);
+            if (l.rate === v) return;
+            l.rate = v;
+            mcall(this, 'rate', v);
+            mcall(this, 'event', 'ratechange');
+        });
+        getter(media, 'defaultPlaybackRate', function () { return mediaLocalOf(this).defaultRate; }, function (v) {
+            v = finite(v, 'defaultPlaybackRate');
+            // Chrome 148: a value playbackRate would refuse is ignored, with no error.
+            if (v !== 0 && (v < 0.0625 || v > 16)) return;
+            var l = mediaLocalOf(this);
+            if (l.defaultRate === v) return;
+            l.defaultRate = v;
+            mcall(this, 'defaultRate', v);
+            mcall(this, 'event', 'ratechange');
+        });
+        ['autoplay', 'loop', 'controls'].forEach(function (name) {
+            getter(media, name, function () { return this.hasAttribute(name); }, function (v) {
+                if (v) this.setAttribute(name, ''); else this.removeAttribute(name);
+            });
+        });
         getter(media, 'src', function () {
             var v = this.getAttribute('src');
             if (v === null) return '';
@@ -4304,10 +4443,6 @@ const WRAPPERS_JS: &str = r#"
         getter(media, 'networkState', function () { return mstate(this).ns; });
         getter(media, 'duration', function () { var d = mstate(this).duration; return d === null ? NaN : d; });
         getter(media, 'currentSrc', function () { return mstate(this).src; });
-        getter(media, 'paused', function () { return true; });
-        getter(media, 'ended', function () { return false; });
-        getter(media, 'seeking', function () { return false; });
-        getter(media, 'currentTime', function () { return 0; }, function () {});
         getter(media, 'error', function () {
             var st = mstate(this);
             if (st.error === null) return null;
@@ -7706,16 +7841,61 @@ const WRAPPERS_JS: &str = r#"
     // by the HTMLMediaElement getters. `__rk.mediaEvent(id, type, state)` sets it (when
     // `state` is given, as JSON) and then fires `type` (when given): trusted, at the
     // element only, so a handler reads the state as of its own event.
-    var MEDIA_INITIAL = { rs: 0, ns: 0, duration: null, src: '', error: null, w: 0, h: 0, buffered: [], seekable: [] };
+    // M1.4: what a playback call changed at once (`over`), the volume, muted and rate
+    // script set, and the play() promises waiting (HTML §4.8.11.8): resolved when
+    // `playing` fires, rejected when `pause` or a new load's `emptied` (AbortError) or a
+    // source failure (NotSupportedError) does.
+    var MEDIA_INITIAL = { rs: 0, ns: 0, duration: null, src: '', error: null, w: 0, h: 0, buffered: [], seekable: [], paused: true, seeking: false, ended: false, t: 0, seq: 0 };
     var mediaStates = new WeakMap();
+    var mediaLocal = new WeakMap();
+    function mediaLocalOf(el) {
+        var l = mediaLocal.get(el);
+        if (!l) {
+            l = { seq: 0, over: null, volume: 1, muted: null, rate: 1, defaultRate: 1, pending: [] };
+            mediaLocal.set(el, l);
+        }
+        return l;
+    }
     __rk.mediaEvent = function (id, type, state) {
         var target = typeof id === 'number' ? wrap(id) : null;
         if (!target) return;
-        if (state) mediaStates.set(target, JSON.parse(state));
+        if (state) {
+            var st = JSON.parse(state);
+            mediaStates.set(target, st);
+            var l = mediaLocal.get(target);
+            if (l && l.over && st.seq >= l.seq) l.over = null;
+        }
         if (!type) return;
+        // A new load (HTML §4.8.11.5): playbackRate is back to defaultPlaybackRate (the
+        // engine fires `ratechange` when that changed it).
+        var reset = mediaLocal.get(target);
+        if (type === 'emptied' && reset) reset.rate = reset.defaultRate;
         var ev = make('Event', type);
         trust(ev);
         dispatchTo(target, ev);
+        var local = mediaLocal.get(target);
+        if (!local || !local.pending.length) return;
+        if (type === 'emptied') {
+            local.pending.splice(0).forEach(function (x) {
+                x[1](new g.DOMException('The play() request was interrupted by a new load request.', 'AbortError'));
+            });
+        } else if (type === 'playing') {
+            local.pending.splice(0).forEach(function (x) { x[0](); });
+        } else if (type === 'pause') {
+            local.pending.splice(0).forEach(function (x) {
+                x[1](new g.DOMException('The play() request was interrupted by a call to pause().', 'AbortError'));
+            });
+        } else if (type === 'error' && mediaStates.get(target).error === 4) {
+            local.pending.splice(0).forEach(function (x) {
+                x[1](new g.DOMException('The element has no supported sources.', 'NotSupportedError'));
+            });
+        }
+    };
+    // MEDIA-AVF M1 step 5: the engine asks for a `controls` media element's controls
+    // (web_media_controls.js builds them).
+    __rk.mediaControls = function (id) {
+        var target = typeof id === 'number' ? wrap(id) : null;
+        if (target && __rk.buildMediaControls) __rk.buildMediaControls(target);
     };
     __rk.imageLoaded = function (id, width, height, url) {
         var target = typeof id === 'number' ? wrap(id) : null;
@@ -7959,7 +8139,9 @@ const WRAPPERS_JS: &str = r#"
     // (the event is trusted) nor replace it. The key arrives as an
     // argument, never in script source (`DomBindings::fire_key_event`).
     __rk.fireKey = function (id, type, init) {
-            var target = typeof id === 'number' ? wrap(id) : g.document.activeElement;
+            // The focused element itself, inside a shadow tree too (not
+            // `document.activeElement`, its host there).
+            var target = typeof id === 'number' ? wrap(id) : (__rk.focusedElement() || g.document.activeElement);
             if (!target) return true;
             init = bare(init);
             init.bubbles = true;
@@ -9515,6 +9697,12 @@ mod tests {
             ]
         );
         assert_eq!(log.records[5].child, Some(outside));
+        // POSITIONAL-REMOVALS: what leaves a parent records its place; what joins one does not. `outside`
+        // was appended after `main`'s own element, which is the one before its gap.
+        assert!(log.records[5].gap.is_some(), "the old side of a move");
+        assert_eq!(log.records[6].gap, None, "the new side of a move");
+        assert!(log.records[7].gap.is_some_and(|g| g.after.is_some()), "a remove");
+        assert!(log.records[9..13].iter().all(|r| r.gap.is_none()), "inserts");
         assert!(b.take_mutation_log().is_empty(), "taking resets it");
         assert_eq!(b.take_dirty(), DomDirty::Style, "the bucket is unchanged by the log");
     }
