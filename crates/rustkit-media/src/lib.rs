@@ -63,6 +63,7 @@ pub mod avf {
         pub fn held(&self) -> usize {
             0
         }
+        pub fn evict_to(&self, _limit: u64) {}
         pub fn total(&self) -> Option<u64> {
             None
         }
@@ -845,6 +846,18 @@ impl Default for MediaManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The engine (rustkit-engine/src/media.rs) calls these on every platform, so the
+    /// off-macOS `avf` stub must have each of them (#1766 R1: a missing `evict_to`
+    /// broke the engine's build off macOS). Compiles on both; runs off macOS too.
+    #[test]
+    fn the_avf_source_has_what_the_engine_calls_on_every_platform() {
+        let source = avf::MediaSource::new();
+        source.set_info(None, 0);
+        source.add(0, bytes::Bytes::new());
+        source.evict_to(0);
+        let _ = (source.take_wants(0), source.held(), source.total(), source.complete());
+    }
 
     #[test]
     fn test_media_element_creation() {
