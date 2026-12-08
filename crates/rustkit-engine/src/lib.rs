@@ -680,6 +680,8 @@ mod forced_layout_cause_tests;
 #[cfg(all(test, feature = "headless"))]
 mod forced_layout_reuse_tests;
 #[cfg(all(test, feature = "headless"))]
+mod forced_subtree_build_tests;
+#[cfg(all(test, feature = "headless"))]
 mod flex_item_paint_order_tests;
 #[cfg(all(test, feature = "headless"))]
 mod fixed_zindex_paint_order_tests;

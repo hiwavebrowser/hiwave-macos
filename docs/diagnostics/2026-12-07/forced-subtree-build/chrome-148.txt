@@ -1,0 +1,9 @@
+FORCED-SUBTREE-BUILD: Chrome for Testing 148.0.7778.216, headless, 400x200 at 1x.
+Each page loaded over http, then script.js evaluated with ROOT = document (page-light.html)
+or the host's shadow root (page-shadow.html).
+page-light.html  window.__w = "80,90,110,2100"
+page-shadow.html window.__w = "80,90,110,2100"
+(#box height after the first insert; the second p's offsetTop with `.a + p` margin; #box height;
+#last's offsetTop after the 200 rows.)
+RustKit develop 7a7b9db4d: the same values, two forced builds, 413 (light) and 415 (shadow)
+elements walked by them.
