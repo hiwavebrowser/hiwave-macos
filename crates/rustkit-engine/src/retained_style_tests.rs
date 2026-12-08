@@ -1102,3 +1102,40 @@ fn an_insert_renumbers_the_later_siblings_selectors_like_a_full_build() {
         None,
     );
 }
+
+/// Cluster D (yahoojp, instagram): an inline svg's paint moved with no write reaching it (there, an
+/// ancestor link in the focus chain with a `:focus` paint rule, between a forced build and the
+/// relayout that spliced into its tree). The kept svg box kept the key, and so the raster, of its
+/// old paint. Whatever moves the paint map, a kept svg box whose key is not its current styled
+/// markup's is built again: the test moves the focus chain itself, with nothing marked.
+#[test]
+fn a_kept_svg_whose_paint_moved_is_built_again() {
+    set_retained_styles_for_test(Some(RetainedStyles::BoxesVerify));
+    forced_reuse::set_mode_for_test(Some(forced_reuse::Mode::Off));
+    let p = page(
+        "a{display:block;width:100px;height:30px} a:focus svg path{fill:red} svg path{fill:green} #b{height:10px}",
+        "<a id=a href=#><svg width=24 height=24><path d='M0 0h24v24H0z'/></svg></a><div id=b></div>",
+        "document.getElementById('b').style.width = (n % 50 + 10) + 'px';",
+    );
+    let (mut engine, view, _server) = load(&p);
+    let (before, spliced) = (splice_mismatches_for_test(), splices_for_test().0);
+    for i in 0..8 {
+        if i == 3 {
+            let state = engine.views.get(&view).expect("view");
+            let document = state.document.clone().expect("document");
+            let mut chain = Vec::new();
+            let mut at = document.get_element_by_id("a");
+            while let Some(n) = at {
+                chain.push(n.id.raw());
+                at = n.parent();
+            }
+            *state.lay.focus_chain.borrow_mut() = chain;
+        }
+        frame(&mut engine, view);
+    }
+    let (mismatches, spliced) = (splice_mismatches_for_test() - before, splices_for_test().0 - spliced);
+    set_retained_styles_for_test(None);
+    forced_reuse::set_mode_for_test(None);
+    assert!(spliced >= 4, "the frames spliced ({spliced})");
+    assert_eq!(mismatches, 0, "a kept svg box kept its old paint");
+}
