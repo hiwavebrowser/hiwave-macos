@@ -408,5 +408,27 @@ class ReplayTest(unittest.TestCase):
             self.assertTrue((out / "replay.json").exists())
 
 
+    def test_a_recording_answered_by_a_bot_wall_replays_as_blocked_with_its_status_and_title(self):
+        # BOARD-REPLAY-3-FAIL: cars and chrono24 were recorded behind Cloudflare (top-level HTTP
+        # 403, "Just a moment..."); their replays said only "no HTML document" and the board
+        # printed NA. The replay names the block, so a board shows why and asks for a re-record.
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            with gzip.open(d / "rustkit.har.gz", "wt", encoding="utf-8") as f:
+                json.dump(har(
+                    entry("https://a.test/", status=307, mime="", location="https://a.test/"),
+                    entry("https://a.test/", status=403,
+                          text="<html><head><title>Just a moment...</title></head></html>"),
+                    entry("https://a.test/cdn-cgi/challenge.js", mime="application/javascript", text="x"),
+                ), f)
+            out = d / "replay"
+            res = realsite_har.replay_site(d / "rustkit.har.gz", None, "unused", out,
+                                           server=__file__, timeout_ms=5000)
+            self.assertEqual(res["status"], "blocked", res)
+            self.assertEqual(res["recorded_status"], 403)
+            self.assertEqual(res["recorded_title"], "Just a moment...")
+            self.assertIn("re-record", res["error"])
+            self.assertEqual(json.loads((out / "replay.json").read_text())["status"], "blocked")
+
 if __name__ == "__main__":
     unittest.main()
