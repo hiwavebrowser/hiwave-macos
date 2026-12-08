@@ -460,12 +460,13 @@ class OfflinePullHeads(unittest.TestCase):
         a, b, c = SHA_A, SHA_B, "c" * 40
         later = {(a, b)}   # a is an ancestor of b; c is unrelated
         ancestor = lambda x, y: x == y or (x, y) in later
+        for_pr = lambda pr: ancestor
         m = config.Member(1, a)
         m.gated_head = True
-        self.assertEqual(stages.pull_head_problems([m], {1: b}.get, ancestor), [])
-        self.assertEqual(len(stages.pull_head_problems([m], {1: c}.get, ancestor)), 1)
+        self.assertEqual(stages.pull_head_problems([m], {1: b}.get, for_pr), [])
+        self.assertEqual(len(stages.pull_head_problems([m], {1: c}.get, for_pr)), 1)
         plain = config.Member(1, a)
-        self.assertEqual(len(stages.pull_head_problems([plain], {1: b}.get, ancestor)), 1)
+        self.assertEqual(len(stages.pull_head_problems([plain], {1: b}.get, for_pr)), 1)
         self.assertTrue(stages.head_accepted(m, a, ancestor))
         self.assertFalse(stages.head_accepted(m, "", ancestor))
 
@@ -509,6 +510,101 @@ class OfflinePullHeads(unittest.TestCase):
             self.assertEqual(stages.pull_head(wt, 7), head)
             self.assertEqual(stages.pull_head(wt, 8), "")
 
+
+
+class GatedHeadMovedHead(unittest.TestCase):
+    # #1786 R1 (Prometheus 6237019771): the nits a seat pushes after the cut are not in the gate worktree yet. These
+    # run on real repos: origin's pull/7/head moves to a second commit the worktree has never fetched.
+    def repos(self, d):
+        origin, wt = Path(d) / "origin", Path(d) / "wt"
+        origin.mkdir()
+        git(origin, "init", "-q", "-b", "main")
+        git(origin, "config", "user.email", "t@example.invalid")
+        git(origin, "config", "user.name", "t")
+        (origin / "f.txt").write_text("base\n")
+        git(origin, "add", "f.txt")
+        git(origin, "commit", "-q", "-m", "base")
+        base = git(origin, "rev-parse", "HEAD")
+        git(origin, "checkout", "-q", "-b", "member")
+        (origin / "m.txt").write_text("reviewed\n")
+        git(origin, "add", "m.txt")
+        git(origin, "commit", "-q", "-m", "reviewed head")
+        reviewed = git(origin, "rev-parse", "HEAD")
+        git(origin, "update-ref", "refs/pull/7/head", reviewed)
+        subprocess.run(["git", "clone", "-q", str(origin), str(wt)], check=True, capture_output=True)
+        git(wt, "config", "user.email", "t@example.invalid")
+        git(wt, "config", "user.name", "t")
+        git(wt, "fetch", "-q", "origin", "pull/7/head")
+        git(wt, "checkout", "-q", "--detach", base)
+        (origin / "m.txt").write_text("reviewed\nnit\n")
+        git(origin, "commit", "-q", "-am", "nits after the cut")
+        later = git(origin, "rev-parse", "HEAD")
+        git(origin, "update-ref", "refs/pull/7/head", later)
+        return origin, wt, base, reviewed, later
+
+    def test_pr_ancestor_fetches_a_later_head_the_checkout_lacks(self):
+        with tempfile.TemporaryDirectory() as d:
+            _, wt, _, reviewed, later = self.repos(d)
+            self.assertFalse(stages.is_ancestor(wt, reviewed, later))   # not fetched: merge-base exits 128
+            self.assertTrue(stages.pr_ancestor(wt, 7)(reviewed, later))
+            m = config.Member(7, reviewed)
+            m.gated_head = True
+            self.assertEqual(stages.pull_head_problems([m], {7: later}.get, lambda pr: stages.pr_ancestor(wt, pr)), [])
+
+    def merge(self, d, gated, online=False):
+        import unittest.mock as mock
+        _, wt, base, reviewed, later = self.repos(d)
+        run = Path(d) / "run"
+        (run / "bins").mkdir(parents=True)
+        want = git(wt, "merge-tree", "--write-tree", base, reviewed)
+        (run / "plan.json").write_text(json.dumps({"trees": {"7": want}}))
+        m = config.Member(7, reviewed)
+        m.gated_head = gated
+        batch = types_ns(number=9, previous=8, renderer_warnings=0, base=base, base_tree=git(wt, "rev-parse", base + "^{tree}"), members=[m])
+        logs = []
+
+        class Ctx:
+            pass
+        ctx = Ctx()
+        ctx.batch, ctx.wt, ctx.dir, ctx.offline, ctx.dry = batch, wt, run, not online, True
+        ctx.store = types_ns(bank=lambda n: run)
+        ctx.log = ctx.note = logs.append
+        ctx.cargo = lambda *a, **k: 0
+
+        def pcbank(c, tag):
+            (run / "bins" / ("pc-" + tag)).write_bytes(b"bin")
+            return True
+        (run / "parity-capture").write_bytes(b"bin")
+        with mock.patch.object(stages, "gate0", lambda c, t: True), mock.patch.object(stages, "warn_check", lambda *a: True), \
+                mock.patch.object(stages, "pcbank", pcbank), mock.patch.object(stages, "test_builds", lambda *a: True), \
+                mock.patch.object(stages, "gh_pr", lambda pr: {"head": later, "labels": ["r1-clear"], "base": "develop"}):
+            ok = stages.stage_merge(ctx)
+        return ok, logs, wt, reviewed, later
+
+    def test_stage_merge_gates_the_files_head_when_the_pull_head_moved_on(self):
+        with tempfile.TemporaryDirectory() as d:
+            ok, logs, wt, reviewed, later = self.merge(d, gated=True)
+            self.assertTrue(ok, logs)
+            self.assertEqual(git(wt, "rev-parse", "HEAD^2"), reviewed)   # the file's head is merged, not the later one
+            self.assertTrue(any("gated_head: merging the file's head" in l and later[:8] in l for l in logs), logs)
+
+    def test_stage_merge_online_fetches_before_checking_the_live_head(self):
+        # the GitHub live head (gh_pr) names the later commit before the worktree has it (#1786 R1 nit 1)
+        with tempfile.TemporaryDirectory() as d:
+            ok, logs, wt, reviewed, later = self.merge(d, gated=True, online=True)
+            self.assertTrue(ok, logs)
+            self.assertEqual(git(wt, "rev-parse", "HEAD^2"), reviewed)
+
+    def test_stage_merge_still_stops_on_a_moved_head_without_the_option(self):
+        with tempfile.TemporaryDirectory() as d:
+            ok, logs, *_ = self.merge(d, gated=False)
+            self.assertFalse(ok)
+            self.assertTrue(any("STOP: fetched head of #7" in l for l in logs), logs)
+
+
+def types_ns(**k):
+    import types
+    return types.SimpleNamespace(**k)
 
 def git(cwd, *a):
     return subprocess.run(["git", "-C", str(cwd), *a], capture_output=True, text=True, check=True).stdout.strip()

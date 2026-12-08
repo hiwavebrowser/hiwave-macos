@@ -201,16 +201,17 @@ def stage_merge(ctx) -> bool:
     ctx.note("pc-afterbase vs bank batch%d parity-capture: %s" % (b.previous, "byte-identical" if same else "DIFFERENT (report-only: the base arm stays the banked one)"))
     prev = None
     for m in b.members:
+        # fetch first: a later head (gated_head) must be in the checkout before the ancestor check (#1786 R1)
+        subprocess.run(["git", "-C", str(ctx.wt), "fetch", "-q", "origin", "pull/%d/head" % m.pr], check=True)
+        fetched = git(ctx, "rev-parse", "FETCH_HEAD")
         if not ctx.offline:
             live = gh_pr(m.pr)
-            if not head_accepted(m, live["head"], lambda x, y: is_ancestor(ctx.wt, x, y)):
+            if not head_accepted(m, live["head"], pr_ancestor(ctx.wt, m.pr)):
                 ctx.log("STOP: #%d head moved: reviewed %s, live %s" % (m.pr, m.short, live["head"][:8]))
                 return False
             if not {"r1-clear", "r2-pass"} & set(live["labels"]) or "no-check" in live["labels"]:
                 ctx.log("STOP: #%d labels %s (needs r1-clear or r2-pass, never no-check)" % (m.pr, live["labels"]))
                 return False
-        subprocess.run(["git", "-C", str(ctx.wt), "fetch", "-q", "origin", "pull/%d/head" % m.pr], check=True)
-        fetched = git(ctx, "rev-parse", "FETCH_HEAD")
         if not head_accepted(m, fetched, lambda x, y: is_ancestor(ctx.wt, x, y)):
             ctx.log("STOP: fetched head of #%d is not %s" % (m.pr, m.short))
             return False
@@ -887,6 +888,19 @@ def is_ancestor(wt: Path, a: str, b: str) -> bool:
     return subprocess.run(["git", "-C", str(wt), "merge-base", "--is-ancestor", a, b], capture_output=True).returncode == 0
 
 
+def fetch_pull(wt: Path, pr: int) -> bool:
+    """git fetch origin pull/N/head into the checkout; True when it worked."""
+    return subprocess.run(["git", "-C", str(wt), "fetch", "-q", "origin", "pull/%d/head" % pr], capture_output=True).returncode == 0
+
+
+def pr_ancestor(wt: Path, pr: int):
+    """An `ancestor(a, b)` for member #pr that fetches pull/N/head when `b` is not in the checkout yet: a seat's nits
+    pushed after the worktree last fetched are exactly the later head `gated_head` is for (#1786 R1)."""
+    def ancestor(a: str, b: str) -> bool:
+        return is_ancestor(wt, a, b) or (fetch_pull(wt, pr) and is_ancestor(wt, a, b))
+    return ancestor
+
+
 def head_accepted(m, live: str, ancestor) -> bool:
     """The live pull head stands for the batch file's head: the same commit, or (a member with `gated_head = true`)
     a later head the file's head is an ancestor of. A seat pushed nits after the cut (#1773 in 196, #1754 in 197):
@@ -903,7 +917,7 @@ def pull_head(wt: Path, pr: int) -> str:
     return (r.stdout.split() or [""])[0] if r.returncode == 0 else ""
 
 
-def pull_head_problems(members, head_of, ancestor=lambda a, b: False) -> list[str]:
+def pull_head_problems(members, head_of, ancestor_for=lambda pr: (lambda a, b: False)) -> list[str]:
     """--offline skips the GitHub API (live head, labels, reviews), not git: the merge stage still fetches
     pull/N/head and stops unless it is the batch file's head. Preflight catches a head that moved after the
     cut, before base gate 0 and the base capture build (batch 188 try 1, 2026-12-07). `head_of(pr)` gives the
@@ -911,7 +925,7 @@ def pull_head_problems(members, head_of, ancestor=lambda a, b: False) -> list[st
     probs = []
     for m in members:
         live = head_of(m.pr)
-        if live and not head_accepted(m, live, ancestor):
+        if live and not head_accepted(m, live, ancestor_for(m.pr)):
             probs.append("#%d pull/%d/head is %s, not the batch file's %s (--offline does not skip this: "
                          "the merge stage fetches the live head)" % (m.pr, m.pr, live[:8], m.short))
     return probs
@@ -949,7 +963,7 @@ def preflight(ctx, prune_older_than_s: float = 6 * 3600) -> list[str]:
                 probs.append("resume past merge: HEAD tree is not the dry run's candidate tree %s" % plan[-1][1][:8])
             ctx.note("dry run clean: %s" % " / ".join("#%d %s%s" % (p, t[:8], "" if d == "clean" else " (%s)" % d) for p, t, d in plan))
     if ctx.offline:
-        probs += pull_head_problems(b.members, lambda pr: pull_head(ctx.wt, pr), lambda x, y: is_ancestor(ctx.wt, x, y))
+        probs += pull_head_problems(b.members, lambda pr: pull_head(ctx.wt, pr), lambda pr: pr_ancestor(ctx.wt, pr))
     else:
         for m in b.members:
             try:
@@ -957,7 +971,7 @@ def preflight(ctx, prune_older_than_s: float = 6 * 3600) -> list[str]:
             except RuntimeError as e:
                 probs.append(str(e))
                 continue
-            if not head_accepted(m, live["head"], lambda x, y: is_ancestor(ctx.wt, x, y)):
+            if not head_accepted(m, live["head"], pr_ancestor(ctx.wt, m.pr)):
                 probs.append("#%d live head %s is not the reviewed %s" % (m.pr, live["head"][:8], m.short))
             if live["base"] != "develop":
                 probs.append("#%d is based on %s, not develop" % (m.pr, live["base"]))
