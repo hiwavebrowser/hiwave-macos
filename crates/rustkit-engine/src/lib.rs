@@ -942,6 +942,8 @@ mod media_host_tests;
 #[cfg(all(test, feature = "headless"))]
 mod media_mse_attach_tests;
 #[cfg(all(test, feature = "headless"))]
+mod media_mse_audio_tests;
+#[cfg(all(test, feature = "headless"))]
 mod media_mse_frame_tests;
 #[cfg(all(test, feature = "headless"))]
 mod media_mse_play_tests;

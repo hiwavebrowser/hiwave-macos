@@ -855,6 +855,12 @@ impl MediaElements {
         resized
     }
 
+    /// The first attached element's audio output: its clock and whether it renders.
+    #[cfg(test)]
+    pub(crate) fn mse_audio(&self) -> Option<(f64, bool)> {
+        None
+    }
+
     /// Whether a MediaSource sized a video since the last call (the box is laid out
     /// again: the size may have come in a turn that only set the sizes).
     pub(crate) fn take_mse_resized(&mut self) -> bool {

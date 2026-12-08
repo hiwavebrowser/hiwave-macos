@@ -32,14 +32,21 @@ fn fixture(name: &str) -> Vec<u8> {
 }
 
 pub(crate) struct Page {
-    engine: Engine,
-    view: EngineViewId,
-    rt: tokio::runtime::Runtime,
+    pub(crate) engine: Engine,
+    pub(crate) view: EngineViewId,
+    pub(crate) rt: tokio::runtime::Runtime,
     _server: crate::media_fetch_tests::MediaServer,
 }
 
 impl Page {
     pub(crate) fn open() -> Page {
+        Page::open_with(None)
+    }
+
+    /// [`Page::open`] on an engine with media host `backend` (the app's case: audio out).
+    pub(crate) fn open_with(
+        backend: Option<std::sync::Arc<dyn rustkit_media::host::MediaBackend>>,
+    ) -> Page {
         let mut routes: Vec<(&'static str, &'static str, Vec<u8>)> =
             vec![("/", "text/html", b"<!doctype html><body></body>".to_vec())];
         for name in [
@@ -50,6 +57,7 @@ impl Page {
         }
         let server = serve_media(routes);
         let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        engine.set_media_backend(backend);
         let view = engine
             .create_headless_view(Bounds {
                 x: 0,
