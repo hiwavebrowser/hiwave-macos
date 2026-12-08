@@ -795,6 +795,40 @@ fn a_sibling_relative_has_restyles_the_earlier_siblings_it_can_match() {
     assert_eq!(set.bits(ids["s1"]), 0);
 }
 
+/// HAS-ARGUMENT-FILTER: a `:has()` whose subject compound is bare
+/// (youtube's `:has(>[role=dialog]:not([aria-hidden=true]) .x) [dialog]`)
+/// matches every ancestor, the body and the root included, so each write a
+/// `:has()` argument could read went the full path (`root_or_body`). As
+/// Blink does, a child-list write walks the subjects only when what came or
+/// went holds an element some argument compound can match, and a token
+/// write only when the element matches the argument compound the token sits
+/// in, but for the token itself.
+#[test]
+fn a_bare_has_subject_walks_only_for_writes_its_argument_can_see() {
+    let rule = ":has(> [role=dialog]:not([aria-hidden=true]) .hot) .title{color:red} :has(> .hot) .title{color:blue}";
+    let has = with_rule(rule);
+    // An element no argument compound matches comes and goes: no walk.
+    let plain = "var e = document.createElement('i'); e.id = 'plain'; document.getElementById('p1').appendChild(e);";
+    let (set, _) = check(&has, plain);
+    assert_eq!(set.full, None, "{set:?}");
+    let (set, _) = check_after(&has, plain, "document.getElementById('plain').remove();");
+    assert_eq!(set.full, None, "{set:?}");
+    // `aria-hidden` on an element without `role=dialog`: the argument cannot see it.
+    let (set, _) = check(&has, "document.getElementById('p1').setAttribute('aria-hidden', 'true');");
+    assert_eq!(set.full, None, "{set:?}");
+    // What the arguments can see still walks (and reaches the body: the full path).
+    let (set, _) = check(&has, ADD_HOT);
+    assert!(set.full.is_some(), "{set:?}");
+    let dialog = "var d = document.getElementById('p1'); d.setAttribute('role', 'dialog'); \
+                  var e = document.createElement('b'); e.className = 'hot'; d.appendChild(e);";
+    let (set, _) = check_after(&has, dialog, "document.getElementById('p1').setAttribute('aria-hidden', 'true');");
+    assert!(set.full.is_some(), "{set:?}");
+    // A position read inside an argument keeps every child-list write walking.
+    let positional = with_rule(":has(> .hot:first-child) .title{color:red}");
+    let (set, _) = check(&positional, plain);
+    assert!(set.full.is_some(), "{set:?}");
+}
+
 /// F4: list items before a section, as youtube's rich grid has them
 /// (`ytd-rich-item-renderer:has(+ ytd-rich-section-renderer)`): inserting a
 /// section restyles the item before it, not the hundred others.
