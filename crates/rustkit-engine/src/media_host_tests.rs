@@ -142,6 +142,20 @@ impl MediaBackend for FakeHost {
                 state.outbox.remove(&player);
                 None
             }
+            // Step 4's playback commands: answered as the real host answers them (this
+            // host does not play; media_play_tests.rs does).
+            Command::Play { .. }
+            | Command::Pause { .. }
+            | Command::Seek { .. }
+            | Command::Rate { .. }
+            | Command::Volume { .. } => Some(match self.on_load {
+                OnLoad::Ready => ready(player, (64.0, 48.0)),
+                _ => Snapshot {
+                    player,
+                    paused: true,
+                    ..Snapshot::default()
+                },
+            }),
         };
         if let Some(snapshot) = snapshot {
             let answered = state.answered.entry(player).or_default();

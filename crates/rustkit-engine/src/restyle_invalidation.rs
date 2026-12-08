@@ -16,7 +16,7 @@
 //! never correctness: anything the index cannot place is `ANYWHERE`.
 
 use super::SelectorMatcher;
-use rustkit_bindings::{MutationKind, MutationLog};
+use rustkit_bindings::{Gap, MutationKind, MutationLog};
 use rustkit_css::css_ident;
 use rustkit_dom::{Document, Node, NodeId};
 use std::collections::{HashMap, HashSet};
@@ -45,6 +45,12 @@ const SAME_ELEMENT_LISTS: [&str; 6] = ["not", "is", "where", "matches", "-webkit
 
 /// Pseudo-classes decided by an element's place among its siblings, or by
 /// its children.
+/// Which way a positional rule reads a sibling's place (POSITIONAL-DIRECTION): counting from the start
+/// (`:first-child`, `:nth-child`, `+`, `~`), so a node added before it can change it, or from the end
+/// (`:last-child`, `:nth-last-child`), so a node added after it can.
+const FROM_START: u8 = 1;
+const FROM_END: u8 = 2;
+
 const STRUCTURAL: [&str; 11] = [
     "nth-child",
     "nth-last-child",
@@ -79,6 +85,15 @@ pub(crate) struct InvalidationIndex {
     /// or a `+`/`~` combinator. An insert or a remove can then restyle the
     /// parent's other children.
     pub(crate) positional: bool,
+    /// The compounds (tag, classes, id and attribute selectors only, pseudo-classes dropped, parsed once) that a
+    /// positional rule reads position for: the compound that carries a structural pseudo-class, and
+    /// the one right of a `+` or `~`. An insert or remove restyles a sibling only if one matches it
+    /// (POSITIONAL-SCOPE), and, when the rule's left side is a child combinator (`.sx > a ~ a`), only
+    /// among the children of a parent that matches that compound (POSITIONAL-PARENT).
+    pub(crate) positional_targets: Vec<PositionalTarget>,
+    /// Some positional rule the index cannot place (inside `:has()`, or a complex `:is()` member):
+    /// every sibling may change.
+    pub(crate) positional_any: bool,
     /// Some rule uses `:has()`: a structure change can restyle ancestors.
     pub(crate) has: bool,
     /// The compounds that carry a `:has()`, as tag, classes, id and
@@ -91,6 +106,96 @@ pub(crate) struct InvalidationIndex {
     /// `~` (the subject is beside an ancestor), or it sits where the index
     /// places nothing. Every write `has` covers is then full.
     pub(crate) has_anywhere: bool,
+    /// The compounds that carry `:empty` (tag, classes, id and attributes only), parsed once: a child-list change
+    /// restyles the parent for the `:empty` rules only if the parent matches one (EMPTY-MATCH).
+    pub(crate) empty_targets: Vec<Carrier>,
+    /// Some `:empty` the index cannot place (inside a complex `:is()` member, `:has()`, or an unparsed
+    /// selector): every parent may change.
+    pub(crate) empty_any: bool,
+    /// How many complex selectors deep `note_complex` is: 0 for a rule's own members.
+    depth: u32,
+}
+
+/// A compound (tag, classes, id and attributes) parsed once, when the index is built, so a mutation
+/// matches it without parsing.
+pub(crate) struct Carrier {
+    text: String,
+    parsed: super::AncestorCompound,
+}
+
+impl std::fmt::Debug for Carrier {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+impl Carrier {
+    /// Whether `node` carries what the compound needs. Anything but an element does (conservative).
+    fn matches(&self, node: &Rc<Node>) -> bool {
+        match &node.node_type {
+            rustkit_dom::NodeType::Element { tag_name, attributes, .. } => {
+                let classes = super::element_classes(attributes);
+                self.parsed.matches_carried(tag_name, &classes, attributes.get("id"), Some(attributes))
+            }
+            _ => true,
+        }
+    }
+}
+
+/// A compound a positional rule reads position for, and the parent compound its left side requires (the
+/// `.sx` of `.sx > :not([hidden]) ~ :not([hidden])`), if it has one.
+#[derive(Debug)]
+pub(crate) struct PositionalTarget {
+    target: Carrier,
+    parent: Option<Carrier>,
+    /// `FROM_START`, `FROM_END` or both: which siblings of a new node can read it.
+    reads: u8,
+}
+
+impl PositionalTarget {
+    /// Whether an insert or remove under `parent` can change what a rule reads of `sibling`, when the change
+    /// is on the side(s) `moved` names.
+    fn matches(&self, parent: &Rc<Node>, sibling: &Rc<Node>, moved: u8) -> bool {
+        self.reads & moved != 0
+            && self.parent.as_ref().map_or(true, |p| p.matches(parent))
+            && self.target.matches(sibling)
+    }
+}
+
+/// Which way a compound reads position: by the structural pseudo-classes it names.
+fn compound_reads(compound: &str) -> u8 {
+    let lower = compound.to_ascii_lowercase();
+    let names = |list: &[&str]| list.iter().any(|name| lower.contains(&format!(":{name}")));
+    let both = names(&["only-child", "only-of-type"]);
+    let start = names(&["first-child", "nth-child", "first-of-type", "nth-of-type"]);
+    let end = names(&["last-child", "nth-last-child", "last-of-type", "nth-last-of-type"]);
+    (if start || both { FROM_START } else { 0 }) | (if end || both { FROM_END } else { 0 })
+}
+
+/// File a positional target (and its parent compound) in `list`, once.
+fn push_positional(list: &mut Vec<PositionalTarget>, compound: &str, parent: Option<&str>, reads: u8) {
+    let carrier = |c: &str| {
+        let text = plain_compound(c);
+        let parsed = super::AncestorCompound::parse(&text);
+        Carrier { text, parsed }
+    };
+    let (target, parent) = (carrier(compound), parent.map(carrier));
+    let same = |t: &PositionalTarget| {
+        t.target.text == target.text && t.parent.as_ref().map(|p| &p.text) == parent.as_ref().map(|p| &p.text)
+    };
+    match list.iter_mut().find(|t| same(t)) {
+        Some(known) => known.reads |= reads,
+        None => list.push(PositionalTarget { target, parent, reads }),
+    }
+}
+
+/// File the plain form of `compound` in `list`, once.
+fn push_carrier(list: &mut Vec<Carrier>, compound: &str) {
+    let text = plain_compound(compound);
+    if !list.iter().any(|c| c.text == text) {
+        let parsed = super::AncestorCompound::parse(&text);
+        list.push(Carrier { text, parsed });
+    }
 }
 
 impl InvalidationIndex {
@@ -112,14 +217,45 @@ impl InvalidationIndex {
         let well_formed = tokens.last().is_some_and(|(_, combinator)| combinator.is_empty());
         if !balanced || !well_formed || member.contains('&') {
             // Unparsed, or nesting the sheet parser left in: place nothing.
+            self.empty_any |= member.to_ascii_lowercase().contains(":empty");
+            self.depth += 1;
             self.note_compound(member, ANYWHERE, false);
+            self.depth -= 1;
             return;
         }
-        let positional = outer_positional
-            || tokens.iter().any(|(_, c)| c == "+" || c == "~")
+        let own_positional = tokens.iter().any(|(_, c)| c == "+" || c == "~")
             || STRUCTURAL.iter().any(|name| member.contains(&format!(":{name}")));
+        let positional = outer_positional || own_positional;
         self.positional |= positional;
-        for (compound, combinator) in &tokens {
+        let rule_level = self.depth == 0 && forced.is_none() && !outer_positional;
+        if !rule_level && member.to_ascii_lowercase().contains(":empty") {
+            // An `:empty` inside a `:has()` or a list member: not placed, so any parent may change.
+            self.empty_any = true;
+        }
+        if own_positional && !rule_level {
+            // A position read inside a `:has()` or a list member: not placed, so any sibling may change.
+            self.positional_any = true;
+        }
+        for (i, (compound, combinator)) in tokens.iter().enumerate() {
+            let lower = compound.to_ascii_lowercase();
+            if rule_level && lower.contains(":empty") {
+                push_carrier(&mut self.empty_targets, compound);
+            }
+            // `:empty` reads the element's own children, not its place among siblings.
+            if rule_level
+                && (STRUCTURAL.iter().any(|name| *name != "empty" && lower.contains(&format!(":{name}")))
+                    || (i > 0 && matches!(tokens[i - 1].1.as_str(), "+" | "~")))
+            {
+                // The first compound of the `+`/`~` chain the target ends: a `>` before it names the parent.
+                let beside = |j: usize| matches!(tokens[j - 1].1.as_str(), "+" | "~");
+                let first = (0..=i).rev().find(|&j| j == 0 || !beside(j)).unwrap_or(0);
+                let parent = (first > 0 && tokens[first - 1].1 == ">").then(|| tokens[first - 1].0.as_str());
+                // A `+`/`~` target counts from the start; so does each pseudo-class in the chain up to it
+                // (`.a:nth-last-child(2) + .b` also reads from the end).
+                let own = if i > first { FROM_START } else { 0 };
+                let reads = tokens[first..=i].iter().fold(own, |acc, (c, _)| acc | compound_reads(c));
+                push_positional(&mut self.positional_targets, compound, parent, reads);
+            }
             let at = forced.unwrap_or(match combinator.as_str() {
                 "" => SUBJECT,
                 " " | ">" => ANCESTOR,
@@ -132,7 +268,9 @@ impl InvalidationIndex {
                     false => self.has_anywhere = true,
                 }
             }
+            self.depth += 1;
             self.note_compound(compound, at, positional);
+            self.depth -= 1;
         }
     }
 
@@ -500,7 +638,7 @@ impl DirtySet {
             return Self::full("no_index");
         };
         let mut set = DirtySet::default();
-        let mut siblings_done = HashSet::new();
+        let mut placed: HashMap<usize, Placed> = HashMap::new();
         for record in &log.records {
             if set.full.is_some() {
                 break;
@@ -535,10 +673,10 @@ impl DirtySet {
                         set.set_full("sheet");
                     }
                     set.mark(&parent, LAYOUT);
-                    set.apply(index, &parent, index.pseudos.get("empty").copied().unwrap_or(0));
+                    set.apply_empty(index, &parent);
                 }
                 MutationKind::ChildList => {
-                    set.child_list(index, &node, record.child, &mut siblings_done, document);
+                    set.child_list(index, &node, (record.child, record.gap), &mut placed, document);
                 }
                 MutationKind::FormValue => {
                     let bits = match record.attr.as_deref() {
@@ -565,6 +703,9 @@ impl DirtySet {
                     }
                 }
             }
+        }
+        for placed in placed.values() {
+            set.siblings(index, placed);
         }
         if set.full.is_some() {
             set.nodes.clear();
@@ -611,12 +752,24 @@ impl DirtySet {
         }
     }
 
+    /// The `:empty` rules, if `parent` matches a compound that carries `:empty` (EMPTY-MATCH).
+    fn apply_empty(&mut self, index: &InvalidationIndex, parent: &Rc<Node>) {
+        let empty = index.pseudos.get("empty").copied().unwrap_or(0);
+        if empty == 0 {
+            return;
+        }
+        let named = index.empty_any || index.empty_targets.iter().any(|t| t.matches(parent));
+        if named {
+            self.apply(index, parent, empty);
+        }
+    }
+
     fn child_list(
         &mut self,
         index: &InvalidationIndex,
         parent: &Rc<Node>,
-        child: Option<usize>,
-        siblings_done: &mut HashSet<usize>,
+        (child, gap): (Option<usize>, Option<Gap>),
+        placed: &mut HashMap<usize, Placed>,
         document: &Document,
     ) {
         // The `:has()` subjects above the parent: an argument can match in
@@ -639,16 +792,85 @@ impl DirtySet {
             // Every child is new.
             self.mark(parent, SUBTREE_STYLE);
         } else if let Some(child) =
-            child.filter(|c| c.is_element() && c.parent().is_some_and(|p| Rc::ptr_eq(&p, parent)))
+            child.clone().filter(|c| c.is_element() && c.parent().is_some_and(|p| Rc::ptr_eq(&p, parent)))
         {
             self.mark(&child, STYLE | SUBTREE_STYLE);
         }
-        if index.positional && !replaced && siblings_done.insert(parent.id.raw()) {
-            for sibling in parent.children().iter().filter(|c| c.is_element()) {
+        // A text or comment node counts for no structural pseudo-class or sibling combinator.
+        if index.positional && !replaced && child.as_ref().map_or(true, |c| c.is_element()) {
+            let entry = placed.entry(parent.id.raw()).or_insert_with(|| Placed::new(parent));
+            match (&child, gap) {
+                // Left the parent: a remove, or the old side of a move.
+                (Some(c), Some(gap)) => {
+                    entry.gaps.push(gap.after);
+                    entry.gone.insert(c.id.raw());
+                }
+                // Put under the parent, once.
+                (Some(c), None)
+                    if c.parent().is_some_and(|p| Rc::ptr_eq(&p, parent))
+                        && !entry.added.iter().any(|a| Rc::ptr_eq(a, c)) =>
+                {
+                    entry.added.push(c.clone());
+                }
+                // Put under it and gone again by the end: its own gap record says where it left.
+                _ => {}
+            }
+        }
+        self.apply_empty(index, parent);
+    }
+
+    /// The parent's other element children, after a batch's inserts and removes under it: the ones
+    /// a positional rule can read from where the new nodes sit (POSITIONAL-DIRECTION). A sibling after the
+    /// first new node counts one more from the start; one before the last counts one more from the end.
+    fn siblings(&mut self, index: &InvalidationIndex, placed: &Placed) {
+        let elements: Vec<Rc<Node>> = placed.parent.children().into_iter().filter(|c| c.is_element()).collect();
+        let added: HashSet<usize> = placed.added.iter().map(|a| a.id.raw()).collect();
+        // Each change as a cut between element `i - 1` and `i`: a new node at `a` cuts at `a` (and `a + 1`,
+        // as the siblings after it are the ones past it); a gap after element `k` cuts at `k + 1`.
+        // `start`: the first sibling a start-counting rule can read; `end`: how many an end-counting one can.
+        let (mut start, mut end, mut anywhere) = (usize::MAX, 0, false);
+        for (i, element) in elements.iter().enumerate() {
+            if added.contains(&element.id.raw()) {
+                (start, end) = (start.min(i + 1), end.max(i));
+            }
+        }
+        for after in &placed.gaps {
+            // The element before the gap, still under the parent and still where it was.
+            let at = match after {
+                None => Some(0),
+                Some(id) if added.contains(id) || placed.gone.contains(id) => None,
+                Some(id) => elements.iter().position(|e| e.id.raw() == *id).map(|k| k + 1),
+            };
+            match at {
+                Some(cut) => (start, end) = (start.min(cut), end.max(cut)),
+                None => anywhere = true,
+            }
+        }
+        for (i, sibling) in elements.iter().enumerate() {
+            let moved = (if anywhere || i >= start { FROM_START } else { 0 })
+                | (if anywhere || i < end { FROM_END } else { 0 });
+            if moved != 0
+                && (index.positional_any
+                    || index.positional_targets.iter().any(|t| t.matches(&placed.parent, sibling, moved)))
+            {
                 self.mark(sibling, STYLE | SUBTREE_STYLE);
             }
         }
-        self.apply(index, parent, index.pseudos.get("empty").copied().unwrap_or(0));
+    }
+}
+
+/// What a batch's child-list writes did under one parent: the element children it put there (once each),
+/// where its removes left from (the element before each gap), and which children left.
+struct Placed {
+    parent: Rc<Node>,
+    added: Vec<Rc<Node>>,
+    gaps: Vec<Option<usize>>,
+    gone: HashSet<usize>,
+}
+
+impl Placed {
+    fn new(parent: &Rc<Node>) -> Self {
+        Self { parent: parent.clone(), added: Vec::new(), gaps: Vec::new(), gone: HashSet::new() }
     }
 }
 
