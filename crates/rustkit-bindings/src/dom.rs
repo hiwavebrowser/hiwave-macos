@@ -7729,6 +7729,12 @@ const WRAPPERS_JS: &str = r#"
         trust(ev);
         dispatchTo(target, ev);
     };
+    // MEDIA-AVF M1 step 5: the engine asks for a `controls` media element's controls
+    // (web_media_controls.js builds them).
+    __rk.mediaControls = function (id) {
+        var target = typeof id === 'number' ? wrap(id) : null;
+        if (target && __rk.buildMediaControls) __rk.buildMediaControls(target);
+    };
     __rk.imageLoaded = function (id, width, height, url) {
         var target = typeof id === 'number' ? wrap(id) : null;
         if (!target) return;

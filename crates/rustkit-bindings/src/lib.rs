@@ -572,17 +572,17 @@ delete globalThis.__rustkit_app_read;
 /// never told its focus) reads the host object's own property.
 /// `host_object_tests` checks the list against the scripts.
 pub(crate) const HOST_SLOTS: &[&str] = &[
-    "FocusEvent", "adoptTo", "advanceTimers", "advanceTimersFramed", "animatedStyle", "animationNow", "animationRound", "becomeFrame", "builtins",
+    "FocusEvent", "adoptTo", "advanceTimers", "advanceTimersFramed", "animatedStyle", "animationNow", "animationRound", "becomeFrame", "buildMediaControls", "builtins",
     "canvasCall", "canvasSlot", "compose", "cookieAccess",
     "decodeWait", "dispatchTo", "domDirty", "domHooks", "domReset", "dragStore", "dropEventProto", "dropTimers", "editKey",
     "finishComposing", "fire", "fireAnimation", "fireDrag", "fireError", "fireInput", "fireKey", "fireMouse", "fireOn",
     "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "followLink", "fragmentNavigation", "framePending", "frameRounds", "hasCtor", "historyReset",
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
     "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
-    "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaEvent", "net", "newTextEvent", "nextTimer",
+    "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaEvent", "net", "newTextEvent", "nextTimer",
     "now", "observersTick", "pendingFrameRound", "perfNow", "pickOption", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
-    "setDocState", "setSheetDisabled", "sheetGeneration", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timelineNow", "treeTurn", "trust", "turnFrameAt", "userEdit",
+    "setDocState", "setSheetDisabled", "sheetGeneration", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timelineNow", "treeTurn", "trust", "turnFrameAt", "uaShadow", "userEdit",
     "userScrolled", "userScrolledElement", "viewFocused", "wakeSoon", "wheelBlocks",
     // Installed only in an app page loaded for its reads (`new_internal_page`).
     "appRead",
@@ -2569,6 +2569,9 @@ impl DomBindings {
         // HTMLMediaElement's engine side: load() and canPlayType() (web_media.rs, MEDIA-AVF).
         let media = web_media::SharedMedia::default();
         web_media::install(&mut *runtime, &media, &dom_host)?;
+        // `<video controls>` / `<audio controls>`: the controls' user-agent shadow tree,
+        // built when the engine asks (web_media_controls.js, MEDIA-AVF M1 step 5).
+        runtime.evaluate_with_host(include_str!("web_media_controls.js"))?;
         // IntersectionObserver and ResizeObserver that report, over the geometry and
         // scroll state (web_observers_live.js); replace the inert stubs.
         runtime.evaluate_with_host(include_str!("web_observers_live.js"))?;
@@ -2674,6 +2677,16 @@ impl DomBindings {
         self.runtime
             .borrow_mut()
             .evaluate_host_turn(&format!("return __rk.mediaEvent({node}, __a[0] || null, __a[1] || null);"), &[event, state])?;
+        Ok(())
+    }
+
+    /// Build the controls of media element `node` (`<video controls>`, `<audio
+    /// controls>`): a closed user-agent shadow root (web_media_controls.js). Does nothing
+    /// when the element already has a shadow root.
+    pub fn build_media_controls(&self, node: usize) -> Result<(), BindingError> {
+        self.runtime
+            .borrow_mut()
+            .evaluate_host_turn(&format!("return __rk.mediaControls({node});"), &[])?;
         Ok(())
     }
 

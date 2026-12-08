@@ -130,6 +130,13 @@
         installHooks();
         return S.node('root', this);
     });
+    // A closed user-agent shadow root for `el` (a media element's controls,
+    // web_media_controls.js), which `attachShadow` would refuse. Null when it has one.
+    __rk.uaShadow = function (el) {
+        var root = S.node('uaAttach', el);
+        if (root) installHooks();
+        return root;
+    };
     getter(E, 'shadowRoot', function () {
         var r = S.node('root', this);
         return r && initOf(r).mode === 'open' ? r : null;

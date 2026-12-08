@@ -4329,6 +4329,26 @@ impl LayoutBox {
             + self.dimensions.padding.top;
         self.dimensions.content.width = width;
         self.dimensions.content.height = height;
+        self.layout_replaced_overlay();
+    }
+
+    /// A replaced box's only children are a media element's controls (MEDIA-AVF M1
+    /// step 5, a user-agent shadow tree): they are laid out as blocks in its content
+    /// box, which is final, and never size it. A later move of the box moves them
+    /// (`shift_subtree`).
+    pub(crate) fn layout_replaced_overlay(&mut self) {
+        if self.children.is_empty() {
+            return;
+        }
+        let content = self.dimensions.content;
+        // The controls fill the box: their root is as tall as the box's content,
+        // which is definite here whatever the element's own `height` says (an
+        // `<audio>`'s is `auto`).
+        for child in &mut self.children {
+            child.style.height = Length::Px(content.height);
+        }
+        self.layout_block_children(Some(content.height));
+        self.dimensions.content = content;
     }
 
     /// The content width of a replaced box whose `width` is `auto`, where no
@@ -5353,7 +5373,14 @@ impl LayoutBox {
             margin_context.add_margin(top);
         }
         let collapsed = margin_context.resolve();
-        self.dimensions.content.y += collapsed - top;
+        let dy = collapsed - top;
+        self.dimensions.content.y += dy;
+        // A media element's controls move with its box (`layout_replaced_overlay`).
+        if matches!(self.box_type, BoxType::Image { .. }) {
+            for child in &mut self.children {
+                Self::shift_subtree(child, 0.0, dy);
+            }
+        }
         margin_context.reset();
         margin_context.add_margin(self.dimensions.margin.bottom);
     }
