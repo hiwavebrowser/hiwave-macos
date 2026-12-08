@@ -434,6 +434,14 @@ impl SourceBuffer {
             .map_or(&[], |t| &t.frames)
     }
 
+    /// The audio track's coded frames starting in [from, to), in presentation order.
+    pub fn audio_frames(&self, from: f64, to: f64) -> Vec<&CodedFrame> {
+        self.frames(false)
+            .iter()
+            .filter(|f| f.pts >= from && f.pts < to)
+            .collect()
+    }
+
     /// What shows the video frame at `t`: the coded frames to decode, in decode order,
     /// from the last sync frame at or before it through it, and its presentation time.
     /// The frame shown is the last one starting at or before `t`; before the first frame

@@ -87,6 +87,25 @@ impl MediaStore {
         (bytes, self.sources.len())
     }
 
+    /// `f` over MediaSource `id`'s audio: its codec and the coded frames starting in
+    /// [from, to) ([`mse::SourceBuffer::audio_frames`]), from its first buffer with an
+    /// audio track.
+    pub(crate) fn with_mse_audio<R>(
+        &self,
+        id: u32,
+        from: f64,
+        to: f64,
+        f: impl FnOnce(&rustkit_media::fmp4::Codec, &[&mse::CodedFrame]) -> R,
+    ) -> Option<R> {
+        let buffer = self
+            .sources
+            .get(&id)?
+            .iter()
+            .flatten()
+            .find(|b| b.codec(false).is_some())?;
+        Some(f(buffer.codec(false)?, &buffer.audio_frames(from, to)))
+    }
+
     /// `f` over MediaSource `id`'s video at `t`: its codec, the coded frames to decode
     /// (decode order) and the shown frame's presentation time
     /// ([`mse::SourceBuffer::video_run`]), from its first buffer with a video track.

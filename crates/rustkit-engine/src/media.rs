@@ -135,6 +135,40 @@ struct MseDecoder {
 #[cfg(not(target_os = "macos"))]
 struct MseDecoder;
 
+/// An attached MediaSource's sound: its AAC through an `AVSampleBufferAudioRenderer`
+/// under a render synchronizer (`rustkit_media::audio_sync`), fed ahead of the position.
+#[cfg(target_os = "macos")]
+struct MseAudio {
+    out: rustkit_media::audio_sync::AacOutput,
+    /// The AudioSpecificConfig it was made for.
+    asc: Vec<u8>,
+    /// Frames are queued up to here (the end of the last one queued).
+    fed_to: f64,
+    /// The position at the last tick: a seek back is a flush.
+    last_t: f64,
+    /// The element's seek count when it was last fed: any seek since is a flush.
+    seeks: u64,
+    /// The synchronizer's rate is not 0.
+    running: bool,
+    /// The (muted, volume) last given to the renderer.
+    output: Option<(bool, f32)>,
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for MseAudio {
+    fn drop(&mut self) {
+        // No sound after the element lets go of its MediaSource.
+        self.out.set_rate(0.0);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+struct MseAudio;
+
+/// How far ahead of the position audio is queued, in seconds.
+#[cfg(target_os = "macos")]
+const MSE_AUDIO_AHEAD: f64 = 2.0;
+
 /// How many decoded pictures a [`MseDecoder`] keeps ahead of the one shown.
 #[cfg(target_os = "macos")]
 const MSE_PICTURES_KEPT: usize = 16;
@@ -453,6 +487,10 @@ enum Stage {
         shown: Option<f64>,
         /// The video decoder, once a frame was decoded.
         decoder: Option<MseDecoder>,
+        /// The audio output, once it played (only with a media host).
+        audio: Option<MseAudio>,
+        /// Making the audio output failed for this stream: not tried again.
+        audio_failed: bool,
         /// The MediaSource's readyState is "ended" (`endOfStream()`): playback ends at
         /// the duration.
         source_ended: bool,
@@ -856,9 +894,127 @@ impl MediaElements {
     }
 
     /// The first attached element's audio output: its clock and whether it renders.
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "macos"))]
     pub(crate) fn mse_audio(&self) -> Option<(f64, bool)> {
-        None
+        self.elements.values().find_map(|e| match &e.stage {
+            Stage::Mse { audio: Some(a), .. } => Some((a.out.time(), a.out.rendering())),
+            _ => None,
+        })
+    }
+
+    /// MSE-M2 sound: with a media host (the app; a capture or test with none plays no
+    /// sound), each attached element that plays queues its MediaSource's AAC up to
+    /// [`MSE_AUDIO_AHEAD`] past its position (`with_audio(id, from, to, f)` runs `f` over
+    /// the codec and the frames starting in [from, to)) and runs the output's clock at its
+    /// rate from its position: started on play, stopped (rate 0) while paused, seeking or
+    /// waiting, flushed and fed again from the target after a seek, and set to the
+    /// position again if it drifts more than 0.25 s from it. Muted and volume follow the
+    /// element.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn feed_mse_audio(
+        &mut self,
+        with_audio: impl Fn(u32, f64, f64, &mut dyn FnMut(&Codec, &[&CodedFrame])),
+    ) {
+        if self.clock.is_none() {
+            return;
+        }
+        for e in self.elements.values_mut() {
+            let moving =
+                !e.state.paused && !e.state.seeking && !e.play.stalled && e.state.ready_state >= 3;
+            let t = e.state.current_time;
+            let seeks = e.play.seeks_sent;
+            let rate = e.play.rate.filter(|r| r.is_finite()).unwrap_or(1.0) as f32;
+            let output = (
+                e.play.muted.unwrap_or(false),
+                e.play.volume.unwrap_or(1.0).clamp(0.0, 1.0) as f32,
+            );
+            let Stage::Mse {
+                id,
+                audio,
+                audio_failed,
+                ..
+            } = &mut e.stage
+            else {
+                continue;
+            };
+            if !moving {
+                if let Some(a) = audio.as_mut().filter(|a| a.running) {
+                    a.out.set_rate(0.0);
+                    a.running = false;
+                }
+                continue;
+            }
+            if *audio_failed {
+                continue;
+            }
+            // A seek, a jump back, or past what was queued: flushed, fed again from the
+            // position.
+            let jumped = audio
+                .as_ref()
+                .is_some_and(|a| a.seeks != seeks || t + 0.05 < a.last_t || t > a.fed_to + 0.05);
+            let from = match audio.as_ref() {
+                Some(a) if !jumped => a.fed_to,
+                // The frame that holds `t` (an AAC frame lasts about 23 ms).
+                _ => t - 0.05,
+            };
+            with_audio(*id, from, t + MSE_AUDIO_AHEAD, &mut |codec, frames| {
+                let Codec::Aac(asc) = codec else {
+                    return;
+                };
+                if audio.as_ref().is_none_or(|a| a.asc != *asc) {
+                    match rustkit_media::audio_sync::AacOutput::new(asc) {
+                        Ok(out) => {
+                            *audio = Some(MseAudio {
+                                out,
+                                asc: asc.clone(),
+                                fed_to: from,
+                                last_t: t,
+                                seeks,
+                                running: false,
+                                output: None,
+                            });
+                        }
+                        Err(_) => {
+                            *audio_failed = true;
+                            return;
+                        }
+                    }
+                }
+                let Some(a) = audio.as_mut() else {
+                    return;
+                };
+                if jumped {
+                    a.out.seek(t);
+                    a.fed_to = from;
+                    a.running = false;
+                }
+                let fed_to = a.fed_to;
+                for frame in frames.iter().filter(|f| f.pts >= fed_to - 1e-6) {
+                    if a.out.enqueue(frame).is_err() {
+                        break;
+                    }
+                    a.fed_to = frame.pts + frame.duration;
+                }
+                if a.output != Some(output) {
+                    a.out.set_muted(output.0);
+                    a.out.set_volume(output.1);
+                    a.output = Some(output);
+                }
+                if !a.running || (a.out.time() - t).abs() > 0.25 {
+                    a.out.set_rate_at(rate, t);
+                    a.running = true;
+                }
+                a.last_t = t;
+                a.seeks = seeks;
+            });
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub(crate) fn feed_mse_audio(
+        &mut self,
+        _: impl Fn(u32, f64, f64, &mut dyn FnMut(&Codec, &[&CodedFrame])),
+    ) {
     }
 
     /// Whether a MediaSource sized a video since the last call (the box is laid out
@@ -1319,6 +1475,8 @@ impl MediaElements {
                             key: mse_video_key(raw),
                             shown: None,
                             decoder: None,
+                            audio: None,
+                            audio_failed: false,
                             source_ended: false,
                             clock: None,
                         };

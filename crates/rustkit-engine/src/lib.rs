@@ -24578,6 +24578,9 @@ impl Engine {
         if let Some(bindings) = view.doc.bindings.as_ref() {
             tick.resized |= Self::poll_mse(&mut view.doc.media, bindings);
             view.doc.media.play_mse(|| bindings.clock_now_ms() / 1000.0);
+            view.doc.media.feed_mse_audio(|id, from, to, f| {
+                bindings.with_mse_audio(id, from, to, |codec, frames| f(codec, frames));
+            });
             tick.new_frames |= view.doc.media.show_mse_frames(|id, t, f| {
                 bindings.with_mse_video(id, t, |codec, run, pts| f(codec, run, pts));
             });

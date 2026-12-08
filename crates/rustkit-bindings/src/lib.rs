@@ -2662,6 +2662,19 @@ impl DomBindings {
         std::mem::take(&mut self.media.borrow_mut().loads)
     }
 
+    /// MSE-M2 audio: `f` over attached MediaSource `id`'s audio codec and its coded frames
+    /// starting in [from, to). `f` runs while the buffers are borrowed: it must not call
+    /// into script.
+    pub fn with_mse_audio<R>(
+        &self,
+        id: u32,
+        from: f64,
+        to: f64,
+        f: impl FnOnce(&rustkit_media::fmp4::Codec, &[&rustkit_media::mse::CodedFrame]) -> R,
+    ) -> Option<R> {
+        self.media.borrow().with_mse_audio(id, from, to, f)
+    }
+
     /// MSE-M2 frames: `f` over attached MediaSource `id`'s video at playback position
     /// `t` (its codec, the coded frames to decode in decode order, the shown frame's
     /// presentation time), or None when no buffered video covers `t`. `f` runs while the

@@ -267,6 +267,12 @@ impl AacOutput {
         unsafe { self.renderer.setMuted(muted) };
     }
 
+    /// The output volume, 0 to 1 (the element's `volume`).
+    pub fn set_volume(&self, volume: f32) {
+        // SAFETY: plain setter.
+        unsafe { self.renderer.setVolume(volume) };
+    }
+
     /// Queues one AAC frame (one packet of 1024 samples).
     pub fn enqueue(&self, frame: &CodedFrame) -> Result<(), VtError> {
         let block = block_buffer(&frame.data)?;
