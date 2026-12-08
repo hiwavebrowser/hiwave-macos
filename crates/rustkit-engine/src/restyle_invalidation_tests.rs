@@ -992,12 +992,15 @@ fn writes_in_a_shadow_tree_no_build_met_change_nothing_laid_out() {
         "document.getElementById('dl').classList.add('hot');",
         // A host slotted into a slot its panel's tree hides: its own tree, and the host.
         "$(tab, 'tt').classList.add('on');",
-        "document.getElementById('tab').setAttribute('icon', 'x');",
     ] {
         let (set, _) = check_shadow(UNMET_PAGE, script);
         assert!(set.full.is_none(), "`{script}`: {set:?}");
         assert_eq!(style_bits(&set), 0, "`{script}`: {set:?}");
     }
+    // A host in the document: the document's rules still place the write on it; its unmet tree's
+    // `:host([icon])` adds nothing.
+    let (set, _) = check_shadow(UNMET_PAGE, "document.getElementById('tab').setAttribute('icon', 'x');");
+    assert!(set.full.is_none(), "{set:?}");
 }
 
 /// What builds an unmet tree's host is placed as before, and the check holds across it.

@@ -152,6 +152,9 @@ struct RootStamp {
 pub(crate) struct ViewTreeStyles {
     by_root: HashMap<usize, (RootStamp, Rc<TreeStyle>)>,
     by_text: HashMap<String, Rc<TreeStyle>>,
+    /// SHADOW-UNMET-TREES: the bound dropped roots builds had met, so a root missing from
+    /// `by_root` may have been met (`unmet` answers no for every root until the document goes).
+    lost: bool,
 }
 
 impl TreeStyle {
@@ -190,12 +193,17 @@ impl crate::restyle_invalidation::TreeIndexes for ViewTreeStyles {
     fn reach(&self, root: &Rc<Node>) -> Option<Rc<crate::restyle_invalidation::InvalidationIndex>> {
         Some(self.by_root.get(&root.id.raw())?.1.reach_index())
     }
+
+    fn unmet(&self, root: &Rc<Node>) -> bool {
+        !self.lost && !self.by_root.contains_key(&root.id.raw())
+    }
 }
 
 impl ViewTreeStyles {
     pub(crate) fn clear(&mut self) {
         self.by_root.clear();
         self.by_text.clear();
+        self.lost = false;
     }
 }
 
@@ -408,6 +416,7 @@ fn tree_style(root: &Rc<Node>) -> Option<Rc<TreeStyle>> {
                 // Bounded: a page that keeps making new sheets starts over.
                 if view.by_text.len() > 256 || view.by_root.len() > 16384 {
                     view.clear();
+                    view.lost = true;
                 }
                 view.by_text.insert(format!("{viewport:?}\u{0}{key}"), tree.clone());
                 view.by_root.insert(root.id.raw(), (stamp, tree.clone()));
