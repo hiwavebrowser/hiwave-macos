@@ -19,10 +19,10 @@
 //! Chrome's readyState follows its media pipeline asynchronously: after appends it often
 //! still reads HAVE_METADATA when `play()` runs, so its `play()` fires `waiting` then
 //! `loadeddata`, `canplay`, `playing`, `canplaythrough`, where RustKit (HAVE_ENOUGH_DATA
-//! as soon as data covers the position) fires `play`, `playing`. Up to the first
-//! `playing` the logs are compared without those readiness events and without the
-//! readyState. `timeupdate` is timing (every ~250 ms of wall time) and is checked on its
-//! own: one comes before each `pause`.
+//! as soon as data covers the position) fires `play`, `playing`. Through the first
+//! `playing` (and a `canplaythrough` right after it) the logs are compared without those
+//! readiness events and without the readyState. `timeupdate` is timing (every ~250 ms)
+//! and is checked on its own: one comes before each `pause`.
 //!
 //! Run by the headless engine suite (`cargo test -p rustkit-engine --lib --features
 //! headless media_mse_play_tests`).
@@ -69,8 +69,9 @@ fn lines(value: &serde_json::Value) -> Vec<String> {
 }
 
 /// The log from `mark` on: events only (no `sync:` reads, no SourceBuffer events, no
-/// marks, no `progress` or `timeupdate`), and until the first `playing` without the
-/// readiness events or the readyState (see the module doc).
+/// marks, no `progress` or `timeupdate`), and through the first `playing` (and the
+/// `canplaythrough` right after it) without the readiness events or the readyState
+/// (see the module doc).
 fn played(value: &serde_json::Value, mark: &str) -> Vec<String> {
     let all = lines(value);
     let from = all
@@ -79,6 +80,7 @@ fn played(value: &serde_json::Value, mark: &str) -> Vec<String> {
         .unwrap_or_else(|| panic!("no <{mark}> in {all:#?}"));
     let mut out = Vec::new();
     let mut playing = false;
+    let mut just_playing = false;
     for l in &all[from + 1..] {
         if l.starts_with('<')
             || l.starts_with("sync:")
@@ -88,8 +90,11 @@ fn played(value: &serde_json::Value, mark: &str) -> Vec<String> {
         {
             continue;
         }
+        let kind = l.split(':').nth(1).unwrap_or("");
+        if std::mem::take(&mut just_playing) && kind == "canplaythrough" {
+            continue;
+        }
         if !playing {
-            let kind = l.split(':').nth(1).unwrap_or("");
             if matches!(
                 kind,
                 "waiting" | "loadeddata" | "canplay" | "canplaythrough"
@@ -97,6 +102,7 @@ fn played(value: &serde_json::Value, mark: &str) -> Vec<String> {
                 continue;
             }
             playing = kind == "playing";
+            just_playing = playing;
             let masked: Vec<&str> = l
                 .split(':')
                 .map(|f| if f.starts_with("rs") { "rs*" } else { f })
