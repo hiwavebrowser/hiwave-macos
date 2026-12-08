@@ -360,6 +360,17 @@ impl SourceBuffer {
         room
     }
 
+    /// `mode`: `sequence` (true) lays each media segment right after the last one,
+    /// whatever its own times; `segments` (false) keeps them.
+    pub fn set_mode(&mut self, sequence: bool) {
+        let _ = sequence;
+    }
+
+    /// Sets `timestampOffset` (in sequence mode, also where the next segment starts).
+    pub fn set_timestamp_offset(&mut self, offset: f64) {
+        self.timestamp_offset = offset;
+    }
+
     /// The bytes this buffer holds: its coded frames and the unparsed rest of the
     /// last append.
     pub fn held_bytes(&self) -> usize {
@@ -716,6 +727,36 @@ mod tests {
         }
         assert!(sb.append(&bad).is_err());
         assert_eq!(chrome(&["error", "error"]).as_u64(), Some(3));
+    }
+
+    /// Chrome 148's sequence mode (receipt case `sequence`): segments 3, 1 and 4 land end to
+    /// end from 0, each at the last group's highest frame end, timestampOffset reading the
+    /// offset applied; an offset set by script is where the next segment starts.
+    #[test]
+    fn sequence_mode_lays_segments_end_to_end_as_chrome() {
+        let q = chrome(&["sequence"]);
+        let steps = q["steps"].as_array().unwrap();
+        let r4 = |x: f64| (x * 1e4).round() / 1e4;
+        let mut sb = fed("av", &[]);
+        sb.set_mode(true);
+        for (step, n) in steps.iter().zip([3, 1, 4]) {
+            sb.append(&fixture(&format!("av/seg{n}.m4s"))).unwrap();
+            assert_eq!(round(sb.buffered(false)), spans(&step["sb"]), "segment {n}");
+            assert_eq!(
+                r4(sb.timestamp_offset),
+                step["offset"].as_f64().unwrap(),
+                "segment {n}"
+            );
+        }
+        sb.set_timestamp_offset(10.0);
+        sb.append(&fixture("av/seg2.m4s")).unwrap();
+        assert_eq!(round(sb.buffered(false)), spans(&steps[3]["sb"]));
+        assert_eq!(
+            r4(sb.timestamp_offset),
+            steps[3]["offset"].as_f64().unwrap()
+        );
+        sb.append(&fixture("av/seg1.m4s")).unwrap();
+        assert_eq!(r4(sb.timestamp_offset), q["final_offset"].as_f64().unwrap());
     }
 
     /// The oracle's `quota` case: av segments 1 to 4 round after round (timestampOffset

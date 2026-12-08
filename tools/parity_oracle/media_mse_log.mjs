@@ -387,6 +387,57 @@ const CASES = {
     await sleep(100);
     return { log: r.log, state: r.state(), error: r.v.error && r.v.error.code, append_after_error: after };
   },
+  // Sequence mode: segments 3 then 1 then 4 land back to back from 0; timestampOffset
+  // after each; the mode setter's checks; an offset set before the next append.
+  sequence: async (AV) => {
+    const r = new Rig();
+    await r.open();
+    const sb = r.add(AV);
+    const errs = {};
+    sb.mode = 'sequence';
+    errs.mode_after_set = sb.mode;
+    sb.mode = 'bogus';
+    errs.mode_after_bogus = sb.mode;
+    await r.append(0, '/av/init.mp4');
+    const steps = [];
+    for (const n of [3, 1, 4]) {
+      const st = await r.append(0, `/av/seg${n}.m4s`);
+      steps.push({ seg: n, sb: st.sb[0], offset: +sb.timestampOffset.toFixed(4) });
+    }
+    sb.timestampOffset = 10;
+    const st = await r.append(0, '/av/seg2.m4s');
+    steps.push({ seg: 2, at_offset: 10, sb: st.sb[0], offset: +sb.timestampOffset.toFixed(4) });
+    sb.appendBuffer(await r.bytes('/av/seg1.m4s'));
+    try { sb.mode = 'segments'; errs.mode_while_updating = 'ok'; } catch (e) { errs.mode_while_updating = e.name; }
+    await new Promise((res) => sb.addEventListener('updateend', res, { once: true }));
+    sb.mode = 'segments';
+    errs.mode_back = sb.mode;
+    return { log: r.log, steps, errs, final_offset: +sb.timestampOffset.toFixed(4) };
+  },
+  // changeType: its checks, then video-only 64x48 to 128x96 mid-stream.
+  change_type: async (V) => {
+    const r = new Rig();
+    await r.open();
+    const sb = r.add(V);
+    const errs = {};
+    const t = (f) => { try { f(); return 'ok'; } catch (e) { return e.name; } };
+    errs.empty = t(() => sb.changeType(''));
+    errs.bogus = t(() => sb.changeType('video/x-bogus'));
+    errs.no_args = t(() => sb.changeType());
+    await r.append(0, '/v64/init.mp4');
+    await r.append(0, '/v64/seg1.m4s');
+    sb.appendBuffer(await r.bytes('/v64/seg2.m4s'));
+    errs.while_updating = t(() => sb.changeType(V));
+    await new Promise((res) => sb.addEventListener('updateend', res, { once: true }));
+    errs.same = t(() => sb.changeType(V));
+    errs.mode_after = sb.mode;
+    errs.audio_type = t(() => sb.changeType('audio/mp4; codecs="mp4a.40.2"'));
+    sb.changeType(V);
+    await r.append(0, '/v128/init.mp4');
+    const st = await r.append(0, '/v128/seg3.m4s');
+    await sleep(300);
+    return { log: r.log, errs, state: st, w: r.v.videoWidth, h: r.v.videoHeight };
+  },
   // Quota: segments 1 to 4 again and again (timestampOffset +4 s a round), paused at 0,
   // until appendBuffer throws; then a seek forward and one more round.
   quota: async (AV) => {
@@ -478,7 +529,7 @@ const CASES = {
   },
 };
 
-const ARGS = { quota: [AV], abort: [AV], type: [TYPES], append: [AV], split: [V, A], gap: [AV], offset: [AV], remove: [AV], end: [AV], seek: [AV], switch: [V], error: [AV], close: [AV] };
+const ARGS = { sequence: [AV], change_type: [V], quota: [AV], abort: [AV], type: [TYPES], append: [AV], split: [V, A], gap: [AV], offset: [AV], remove: [AV], end: [AV], seek: [AV], switch: [V], error: [AV], close: [AV] };
 const out = {};
 for (const [name, fn] of Object.entries(CASES).filter(([n]) => !ONLY || n === ONLY)) {
   const page = await servedPage();

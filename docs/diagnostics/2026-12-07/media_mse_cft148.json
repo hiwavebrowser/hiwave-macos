@@ -1293,6 +1293,190 @@
           2137.0217
         ]
       ]
+    },
+    "sequence": {
+      "log": [
+        "<src=objectURL>",
+        "v:loadstart:rs0:ns2:p1:s0:e0",
+        "ms:sourceopen:open:dNaN",
+        "list:addsourcebuffer:1",
+        "<sb0.append /av/init.mp4>",
+        "sync:updating=1",
+        "sb0:updatestart:u1:[]",
+        "sb0:update:u0:[]",
+        "sb0:updateend:u0:[]",
+        "v:durationchange:rs1:ns2:p1:s0:e0",
+        "v:resize:rs1:ns2:p1:s0:e0",
+        "v:loadedmetadata:rs1:ns2:p1:s0:e0",
+        "<sb0.append /av/seg3.m4s>",
+        "sync:updating=1",
+        "sb0:updatestart:u1:[]",
+        "sb0:update:u0:[[0,0.9985]]",
+        "sb0:updateend:u0:[[0,0.9985]]",
+        "<sb0.append /av/seg1.m4s>",
+        "sync:updating=1",
+        "sb0:updatestart:u1:[[0,0.9985]]",
+        "sb0:update:u0:[[0,0.9985],[1.0282,2.0499]]",
+        "sb0:updateend:u0:[[0,0.9985],[1.0282,2.0499]]",
+        "<sb0.append /av/seg4.m4s>",
+        "sync:updating=1",
+        "sb0:updatestart:u1:[[0,0.9985],[1.0282,2.0499]]",
+        "sb0:update:u0:[[0,0.9985],[1.0282,2.0499],[2.0765,3.075]]",
+        "sb0:updateend:u0:[[0,0.9985],[1.0282,2.0499],[2.0765,3.075]]",
+        "<sb0.append /av/seg2.m4s>",
+        "sync:updating=1",
+        "sb0:updatestart:u1:[[0,0.9985],[1.0282,2.0499],[2.0765,3.075]]",
+        "sb0:update:u0:[[0,0.9985],[1.0282,2.0499],[2.0765,3.075],[10,10.9985]]",
+        "sb0:updateend:u0:[[0,0.9985],[1.0282,2.0499],[2.0765,3.075],[10,10.9985]]",
+        "sb0:updatestart:u1:[[0,0.9985],[1.0282,2.0499],[2.0765,3.075],[10,10.9985]]",
+        "sb0:update:u0:[[0,0.9985],[1.0282,2.0499],[2.0765,3.075],[10,10.9985],[11.0267,12.0483]]",
+        "sb0:updateend:u0:[[0,0.9985],[1.0282,2.0499],[2.0765,3.075],[10,10.9985],[11.0267,12.0483]]"
+      ],
+      "steps": [
+        {
+          "seg": 3,
+          "sb": [
+            [
+              0,
+              0.9985
+            ]
+          ],
+          "offset": -2.0201
+        },
+        {
+          "seg": 1,
+          "sb": [
+            [
+              0,
+              0.9985
+            ],
+            [
+              1.0282,
+              2.0499
+            ]
+          ],
+          "offset": 1.0282
+        },
+        {
+          "seg": 4,
+          "sb": [
+            [
+              0,
+              0.9985
+            ],
+            [
+              1.0282,
+              2.0499
+            ],
+            [
+              2.0765,
+              3.075
+            ]
+          ],
+          "offset": -0.9421
+        },
+        {
+          "seg": 2,
+          "at_offset": 10,
+          "sb": [
+            [
+              0,
+              0.9985
+            ],
+            [
+              1.0282,
+              2.0499
+            ],
+            [
+              2.0765,
+              3.075
+            ],
+            [
+              10,
+              10.9985
+            ]
+          ],
+          "offset": 8.9783
+        }
+      ],
+      "errs": {
+        "mode_after_set": "sequence",
+        "mode_after_bogus": "sequence",
+        "mode_while_updating": "InvalidStateError",
+        "mode_back": "segments"
+      },
+      "final_offset": 11.0267
+    },
+    "change_type": {
+      "log": [
+        "<src=objectURL>",
+        "v:loadstart:rs0:ns2:p1:s0:e0",
+        "ms:sourceopen:open:dNaN",
+        "list:addsourcebuffer:1",
+        "<sb0.append /v64/init.mp4>",
+        "sync:updating=1",
+        "sb0:updatestart:u1:[]",
+        "sb0:update:u0:[]",
+        "sb0:updateend:u0:[]",
+        "v:durationchange:rs1:ns2:p1:s0:e0",
+        "v:resize:rs1:ns2:p1:s0:e0",
+        "v:loadedmetadata:rs1:ns2:p1:s0:e0",
+        "<sb0.append /v64/seg1.m4s>",
+        "sync:updating=1",
+        "sb0:updatestart:u1:[]",
+        "sb0:update:u0:[[0,1]]",
+        "sb0:updateend:u0:[[0,1]]",
+        "sb0:updatestart:u1:[[0,1]]",
+        "sb0:update:u0:[[0,2]]",
+        "sb0:updateend:u0:[[0,2]]",
+        "<sb0.append /v128/init.mp4>",
+        "sync:updating=1",
+        "sb0:updatestart:u1:[[0,2]]",
+        "sb0:update:u0:[[0,2]]",
+        "sb0:updateend:u0:[[0,2]]",
+        "<sb0.append /v128/seg3.m4s>",
+        "sync:updating=1",
+        "sb0:updatestart:u1:[[0,2]]",
+        "sb0:update:u0:[[0,3]]",
+        "sb0:updateend:u0:[[0,3]]",
+        "v:loadeddata:rs4:ns2:p1:s0:e0",
+        "v:canplay:rs4:ns2:p1:s0:e0",
+        "v:canplaythrough:rs4:ns2:p1:s0:e0",
+        "v:progress:rs4:ns2:p1:s0:e0"
+      ],
+      "errs": {
+        "empty": "TypeError",
+        "bogus": "NotSupportedError",
+        "no_args": "TypeError",
+        "while_updating": "InvalidStateError",
+        "same": "ok",
+        "mode_after": "segments",
+        "audio_type": "ok"
+      },
+      "state": {
+        "sb": [
+          [
+            [
+              0,
+              3
+            ]
+          ]
+        ],
+        "v": [
+          [
+            0,
+            3
+          ]
+        ],
+        "ms_duration": "Infinity",
+        "v_duration": "Infinity",
+        "rs": 1,
+        "w": 64,
+        "h": 48,
+        "ms_state": "open"
+      },
+      "w": 64,
+      "h": 48
     }
   }
 }

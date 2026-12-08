@@ -533,3 +533,73 @@ fn a_full_buffer_throws_quota_exceeded() {
         q["buffered"].to_string()
     );
 }
+
+/// Chrome 148's sequence mode through the bindings (receipt case `sequence`): the log,
+/// timestampOffset after each append, and the mode setter's checks.
+#[test]
+fn sequence_mode_is_chromes() {
+    let b = rig(&[AV]);
+    let q = chrome(&["sequence"]);
+    b.evaluate("var errs = {}; sbs[0].mode = 'sequence'; errs.mode_after_set = sbs[0].mode; sbs[0].mode = 'bogus'; errs.mode_after_bogus = sbs[0].mode;")
+        .unwrap();
+    append(&b, 0, "av/init.mp4");
+    for n in [3, 1, 4] {
+        append(&b, 0, &format!("av/seg{n}.m4s"));
+    }
+    b.evaluate("sbs[0].timestampOffset = 10").unwrap();
+    append(&b, 0, "av/seg2.m4s");
+    give(&b, "s1", fixture("av/seg1.m4s"));
+    b.evaluate(
+        "sbs[0].appendBuffer(__bytes.s1);
+         try { sbs[0].mode = 'segments'; errs.mode_while_updating = 'ok'; } catch (e) { errs.mode_while_updating = e.name; }",
+    )
+    .unwrap();
+    b.run_timers(0, 1_000).unwrap();
+    b.evaluate("sbs[0].mode = 'segments'; errs.mode_back = sbs[0].mode;")
+        .unwrap();
+    assert_eq!(log(&b), chrome_log(&q["log"]));
+    let errs: Value = serde_json::from_str(&ev(&b, "JSON.stringify(errs)")).unwrap();
+    assert_eq!(errs, q["errs"]);
+    assert_eq!(
+        ev(&b, "+sbs[0].timestampOffset.toFixed(4)"),
+        q["final_offset"].to_string()
+    );
+}
+
+/// Chrome 148's changeType (receipt case `change_type`): its checks, then a 64x48 to
+/// 128x96 switch mid-stream buffering on.
+#[test]
+fn change_type_is_chromes() {
+    let v = "video/mp4; codecs=\"avc1.42C00A\"";
+    let b = rig(&[v]);
+    let q = chrome(&["change_type"]);
+    b.evaluate(&format!(
+        "var V = '{v}', errs = {{}};
+         function t(f) {{ try {{ f(); return 'ok'; }} catch (e) {{ return e.name; }} }}
+         errs.empty = t(function () {{ sbs[0].changeType(''); }});
+         errs.bogus = t(function () {{ sbs[0].changeType('video/x-bogus'); }});
+         errs.no_args = t(function () {{ sbs[0].changeType(); }});"
+    ))
+    .unwrap();
+    append(&b, 0, "v64/init.mp4");
+    append(&b, 0, "v64/seg1.m4s");
+    give(&b, "s2", fixture("v64/seg2.m4s"));
+    b.evaluate("sbs[0].appendBuffer(__bytes.s2); errs.while_updating = t(function () { sbs[0].changeType(V); });").unwrap();
+    b.run_timers(0, 1_000).unwrap();
+    b.evaluate(
+        "errs.same = t(function () { sbs[0].changeType(V); });
+         errs.mode_after = sbs[0].mode;
+         errs.audio_type = t(function () { sbs[0].changeType('audio/mp4; codecs=\"mp4a.40.2\"'); });
+         sbs[0].changeType(V);",
+    )
+    .unwrap();
+    append(&b, 0, "v128/init.mp4");
+    append(&b, 0, "v128/seg3.m4s");
+    assert_eq!(log(&b), chrome_log(&q["log"]));
+    let errs: Value = serde_json::from_str(&ev(&b, "JSON.stringify(errs)")).unwrap();
+    assert_eq!(errs, q["errs"]);
+    assert_eq!(
+        ev(&b, "JSON.stringify([ranges(sbs[0].buffered)])"),
+        q["state"]["sb"].to_string()
+    );
+}
