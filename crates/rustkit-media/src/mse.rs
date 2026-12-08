@@ -281,10 +281,15 @@ impl SourceBuffer {
                 .filter(|(i, _)| *i == at)
                 .map(|(_, f)| f.clone())
                 .collect();
-            let (Some(first), Some(last)) = (mine.first(), mine.last()) else {
+            // The group's presentation interval: with frames reordered (B-frames) the last
+            // in decode order is not the last shown (MSE §3.5.8 adds each frame's interval).
+            let Some(from) = mine.iter().map(|f| f.pts).reduce(f64::min) else {
                 continue;
             };
-            let (from, to) = (first.pts, last.pts + last.duration);
+            let to = mine
+                .iter()
+                .map(|f| f.pts + f.duration)
+                .fold(f64::NEG_INFINITY, f64::max);
             // New frames replace the ones they overlap.
             t.frames.retain(|f| f.pts < from || f.pts >= to);
             add_span(&mut t.ranges, (group_start.min(from), to));
