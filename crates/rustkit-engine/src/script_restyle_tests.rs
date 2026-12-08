@@ -887,11 +887,10 @@ fn a_slotted_element_whose_style_attribute_a_shadow_sheet_reads_restyles_in_full
     assert_eq!(took, 0, "the shadow sheet reads the attribute written");
 }
 
-/// A slotted element's paint write, no sheet reading `style`: still the full path (the restyle
-/// build does not reach a slotted element through its slot), and it paints what the full
-/// rebuild does.
+/// A slotted element's paint write, no sheet reading `style`: the short path; the build reaches
+/// it through its slot (the flat tree).
 #[test]
-fn a_paint_write_on_a_slotted_element_paints_as_the_full_rebuild() {
+fn a_paint_write_on_a_slotted_element_takes_the_short_path() {
     let page = "<!doctype html><style>body{margin:0}</style>\
          <x-s><p id=s>slotted</p></x-s>\
          <script>customElements.define('x-s', class extends HTMLElement { constructor() { super(); \
@@ -899,7 +898,7 @@ fn a_paint_write_on_a_slotted_element_paints_as_the_full_rebuild() {
          var s = document.getElementById('s'), n = 0; \
          requestAnimationFrame(function f() { n++; s.style.color = 'rgb(' + (n * 20 % 256) + ',0,0)'; requestAnimationFrame(f); });</script>";
     let took = cross_check(page, 8, "");
-    assert_eq!(took, 0, "a slotted element is not reached by the restyle build");
+    assert!(took >= 5, "the slotted element's writes took the short path {took} times of 8 (last miss {:?})", last_restyle_miss_for_test());
 }
 
 /// workspace.google.com's sheet has `.button[style*=--material-icon] ...`: every inline style
@@ -918,4 +917,45 @@ fn a_write_that_flips_a_document_style_attribute_rule_paints_as_the_full_rebuild
          <div id=a><i></i></div><script>var a = document.getElementById('a'), n = 0; \
          requestAnimationFrame(function f() { n++; a.style.color = n % 2 ? 'red' : 'blue'; requestAnimationFrame(f); });</script>";
     cross_check(page, 8, "");
+}
+
+/// workspace.google.com: the accordion host sits under a div slotted into another custom
+/// element's shadow tree (`gws-accordion-5050-container`). The restyle build walks the flat tree,
+/// so it reaches the host through that slot (it missed "a written element was not reached").
+#[test]
+fn a_write_on_a_host_under_a_slotted_ancestor_takes_the_short_path() {
+    let page = shadow_host_page("", "").replace(
+        "<x-acc><div slot=heading>Heading</div><p>body text</p></x-acc>",
+        "<x-outer><div class=col><x-acc><div slot=heading>Heading</div><p>body text</p></x-acc></div></x-outer>",
+    ).replace(
+        "var host = ",
+        "customElements.define('x-outer', class extends HTMLElement { constructor() { super(); \
+         this.attachShadow({mode: 'open'}).innerHTML = '<div class=frame><slot></slot></div>'; } }); var host = ",
+    );
+    let took = cross_check(&page, 12, "");
+    assert!(took >= 8, "short path {took} times of 12 (last miss {:?})", last_restyle_miss_for_test());
+}
+
+/// A write inside a shadow tree, no sheet reading `style`: still the full path (the dirty set does
+/// not place nodes inside shadow trees), painting as the full rebuild.
+#[test]
+fn a_paint_write_inside_a_shadow_tree_paints_as_the_full_rebuild() {
+    let page = "<!doctype html><style>body{margin:0}</style><x-i></x-i>\
+         <script>customElements.define('x-i', class extends HTMLElement { constructor() { super(); \
+         this.attachShadow({mode: 'open'}).innerHTML = '<style>.b{width:50px;height:20px}</style><div class=b></div>'; } }); \
+         var b = document.querySelector('x-i').shadowRoot.querySelector('.b'), n = 0; \
+         requestAnimationFrame(function f() { n++; b.style.backgroundColor = 'rgb(0,' + (n * 20 % 256) + ',0)'; requestAnimationFrame(f); });</script>";
+    assert_eq!(cross_check(page, 8, ""), 0);
+}
+
+/// A write inside a shadow tree whose own sheet reads `[style]`: in full, painting as the full
+/// rebuild.
+#[test]
+fn a_write_inside_a_shadow_tree_whose_sheet_reads_style_restyles_in_full() {
+    let page = "<!doctype html><style>body{margin:0}</style><x-i></x-i>\
+         <script>customElements.define('x-i', class extends HTMLElement { constructor() { super(); \
+         this.attachShadow({mode: 'open'}).innerHTML = '<style>.b{width:50px;height:20px} .b[style*=red]{width:90px}</style><div class=b></div>'; } }); \
+         var b = document.querySelector('x-i').shadowRoot.querySelector('.b'), n = 0; \
+         requestAnimationFrame(function f() { n++; b.style.backgroundColor = n % 2 ? 'red' : 'blue'; requestAnimationFrame(f); });</script>";
+    assert_eq!(cross_check(page, 8, ""), 0);
 }
