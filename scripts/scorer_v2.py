@@ -56,10 +56,13 @@ BLANK_CHROME_RATIO = 0.5  # same rule as realsite_board.frame_is_blank (docs/GAT
 
 
 def frame_is_blank(frac: float, chrome_frac: Optional[float] = None) -> bool:
-    """Blank: under BLANK_MIN_FRACTION and, when Chrome's fraction is known, under half of it."""
+    """Blank: under BLANK_MIN_FRACTION and, when Chrome's fraction is known and clears that floor
+    too (a blank Chrome frame is no reference: "oracle-blank"), under half of it."""
     if frac >= BLANK_MIN_FRACTION:
         return False
-    return chrome_frac is None or frac < BLANK_CHROME_RATIO * chrome_frac
+    if chrome_frac is None or chrome_frac < BLANK_MIN_FRACTION:
+        return True
+    return frac < BLANK_CHROME_RATIO * chrome_frac
 # READABLE / LOOKS RIGHT thresholds live in realsite_board.py only (docs/GATES.md);
 # scorer v2 never used its copies, so they are gone rather than left to drift.
 

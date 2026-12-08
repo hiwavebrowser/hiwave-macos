@@ -535,12 +535,20 @@ def capture_flags_missing(capture_bin, flags):
     return [f for f in flags if not re.search(r"(^|[\s,\[])" + re.escape(f) + r"([\s=,\]]|$)", text, re.M)]
 
 
+def oracle_is_blank(chrome_frac):
+    """Chrome's own frame is under the same floor: no reference to relax the floor against
+    (#1774 R1: a blank frame judged against a blank Chrome frame passed)."""
+    return chrome_frac is not None and chrome_frac < BLANK_MIN_FRACTION
+
+
 def frame_is_blank(frac, chrome_frac=None):
-    """Blank: under BLANK_MIN_FRACTION and, when Chrome's own fraction for the site is known,
-    under BLANK_CHROME_RATIO of it. docs/GATES.md "Real-site board LOADS"."""
+    """Blank: under BLANK_MIN_FRACTION and, when Chrome's own fraction for the site is known and
+    clears that floor, under BLANK_CHROME_RATIO of it. docs/GATES.md "Real-site board LOADS"."""
     if frac >= BLANK_MIN_FRACTION:
         return False
-    return chrome_frac is None or frac < BLANK_CHROME_RATIO * chrome_frac
+    if chrome_frac is None or oracle_is_blank(chrome_frac):
+        return True
+    return frac < BLANK_CHROME_RATIO * chrome_frac
 
 
 def oracle_fraction(oracle_png):
@@ -562,7 +570,9 @@ def rustkit_loads(rk, rk_err, rk_frame, chrome_frac=None):
     frac = non_background_fraction(rk_frame)
     if frame_is_blank(frac, chrome_frac):
         why = "blank frame (%.2f%% non-background" % (frac * 100)
-        if chrome_frac is not None:
+        if oracle_is_blank(chrome_frac):
+            why = "oracle-blank: %s; Chrome %.2f%% is under the floor too" % (why, chrome_frac * 100)
+        elif chrome_frac is not None:
             why += "; Chrome %.2f%%" % (chrome_frac * 100)
         return False, why + ")", frac
     return True, None, frac
