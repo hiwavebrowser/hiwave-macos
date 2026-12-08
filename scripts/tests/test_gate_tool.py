@@ -683,20 +683,21 @@ class Cli(unittest.TestCase):
         self.assertIn("realwindow", out.stdout)
 
 
+class ReplayServerDefault(unittest.TestCase):
+    # 12-07: the old default was an out-of-tree copy without request_queue_size,
+    # whose refused bursts showed up as fake run-to-run variance in mover replays.
+    def test_default_is_this_checkouts_own(self):
+        sys.path.insert(0, str(GATE.parent))
+        import realsite_har
+        import store
+        repo = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as d:
+            server = store.Store(Path(d)).replay_server
+        self.assertEqual(server, repo / "tools/replay/server.py")
+        self.assertIn("request_queue_size = 256", server.read_text())
+        self.assertEqual(realsite_har.DEFAULT_SERVER, repo / "tools/replay/server.py")
+
+
 if __name__ == "__main__":
     unittest.main()
 
-
-def test_replay_server_default_is_this_checkouts_own(tmp_path):
-    # 12-07: the old default was an out-of-tree copy without request_queue_size,
-    # whose refused bursts showed up as fake run-to-run variance in mover replays.
-    import importlib, pathlib, sys
-    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "gate"))
-    store = importlib.import_module("store")
-    s = store.Store(tmp_path)
-    repo = pathlib.Path(__file__).resolve().parents[2]
-    assert s.replay_server == repo / "tools/replay/server.py"
-    assert "request_queue_size = 256" in s.replay_server.read_text()
-    sys.path.insert(0, str(repo / "scripts"))
-    har = importlib.import_module("realsite_har")
-    assert har.DEFAULT_SERVER == repo / "tools/replay/server.py"

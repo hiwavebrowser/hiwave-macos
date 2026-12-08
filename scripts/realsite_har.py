@@ -293,7 +293,7 @@ def main():
                                     "(redirect hops do not go through the replay proxy)")
     r.add_argument("--capture-bin", required=True)
     r.add_argument("--out", required=True)
-    r.add_argument("--server", help="tools/replay/server.py (default: REALSITE_REPLAY_SERVER or handtest's)")
+    r.add_argument("--server", help="tools/replay/server.py (default: REALSITE_REPLAY_SERVER or this checkout's)")
     r.add_argument("--width", type=int, default=1280)
     r.add_argument("--height", type=int, default=800)
     r.add_argument("--timeout-ms", type=int, default=30000)
