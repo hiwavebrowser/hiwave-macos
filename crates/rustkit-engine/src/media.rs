@@ -116,28 +116,96 @@ pub(crate) fn frame_to_upload(key: &str, has_texture: bool) -> Option<Arc<RgbaFr
     Some(frame.clone())
 }
 
-/// The picture `frames` (a run from a sync frame, in decode order) show at `pts`:
-/// VideoToolbox's output for it, else the last one out.
+/// An attached MediaSource's video decoder, kept across frames: a run from the same
+/// sync frame decodes only its new frames, and a new run reuses the session while the
+/// stream's configuration stays the same.
 #[cfg(target_os = "macos")]
-fn decode_shown(codec: &Codec, frames: &[CodedFrame], pts: f64) -> Option<RgbaFrame> {
-    let Codec::Avc(avcc) = codec else {
-        return None;
-    };
-    let mut decoder = rustkit_media::vt::VideoDecoder::h264(avcc).ok()?;
-    let mut best: Option<(f64, RgbaFrame)> = None;
-    for frame in frames {
-        for (t, picture) in decoder.decode(frame).ok()? {
-            let near = (t - pts).abs() < 1e-3;
-            if near || best.as_ref().is_none_or(|(b, _)| (*b - pts).abs() >= 1e-3) {
-                best = Some((t, picture));
-            }
-        }
-    }
-    best.map(|(_, picture)| picture)
+struct MseDecoder {
+    config: Vec<u8>,
+    vt: rustkit_media::vt::VideoDecoder,
+    /// The decode time of the sync frame the frames fed so far start at.
+    sync_dts: f64,
+    /// How many frames of that run were fed.
+    fed: usize,
+    /// Pictures out and not shown yet (presentation time, picture): with frames
+    /// reordered, a picture comes out before the frames shown ahead of it.
+    pictures: Vec<(f64, RgbaFrame)>,
 }
 
 #[cfg(not(target_os = "macos"))]
-fn decode_shown(_: &Codec, _: &[CodedFrame], _: f64) -> Option<RgbaFrame> {
+struct MseDecoder;
+
+/// How many decoded pictures a [`MseDecoder`] keeps ahead of the one shown.
+#[cfg(target_os = "macos")]
+const MSE_PICTURES_KEPT: usize = 16;
+
+/// The picture `run` (from a sync frame through the shown frame, in decode order)
+/// shows at `pts`, decoded with `decoder` (made, or remade for a new configuration).
+#[cfg(target_os = "macos")]
+fn decode_shown(
+    decoder: &mut Option<MseDecoder>,
+    codec: &Codec,
+    run: &[&CodedFrame],
+    pts: f64,
+) -> Option<RgbaFrame> {
+    let Codec::Avc(avcc) = codec else {
+        return None;
+    };
+    let sync_dts = run.first()?.dts;
+    if decoder.as_ref().is_none_or(|d| d.config != *avcc) {
+        *decoder = Some(MseDecoder {
+            config: avcc.clone(),
+            vt: rustkit_media::vt::VideoDecoder::h264(avcc).ok()?,
+            sync_dts,
+            fed: 0,
+            pictures: Vec::new(),
+        });
+    }
+    let d = decoder.as_mut()?;
+    if d.sync_dts != sync_dts {
+        d.sync_dts = sync_dts;
+        d.fed = 0;
+        d.pictures.clear();
+    }
+    let near = |t: f64| (t - pts).abs() < 1e-3;
+    // Fed already (a seek back within the run): from its sync frame again.
+    if d.fed >= run.len() && !d.pictures.iter().any(|(t, _)| near(*t)) {
+        d.fed = 0;
+        d.pictures.clear();
+    }
+    for frame in &run[d.fed.min(run.len())..] {
+        let out = d.vt.decode(frame);
+        d.fed += 1;
+        match out {
+            Ok(pictures) => d.pictures.extend(pictures),
+            Err(_) => {
+                // The session may be unusable after an error: a new one next time.
+                *decoder = None;
+                return None;
+            }
+        }
+    }
+    let at = d
+        .pictures
+        .iter()
+        .position(|(t, _)| near(*t))
+        .or_else(|| (!d.pictures.is_empty()).then(|| d.pictures.len() - 1))?;
+    let picture = d.pictures[at].1.clone();
+    // What is behind the shown frame is not shown again going forward.
+    d.pictures.retain(|(t, _)| *t > pts + 1e-3);
+    if d.pictures.len() > MSE_PICTURES_KEPT {
+        d.pictures.drain(..d.pictures.len() - MSE_PICTURES_KEPT);
+    }
+    Some(picture)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn decode_shown(
+    _: &mut Option<MseDecoder>,
+    _: &Codec,
+    _: &[&CodedFrame],
+    _: f64,
+) -> Option<RgbaFrame> {
     None
 }
 
@@ -383,6 +451,14 @@ enum Stage {
         key: String,
         /// The presentation time of the frame shown, once one is.
         shown: Option<f64>,
+        /// The video decoder, once a frame was decoded.
+        decoder: Option<MseDecoder>,
+        /// The MediaSource's readyState is "ended" (`endOfStream()`): playback ends at
+        /// the duration.
+        source_ended: bool,
+        /// The wall-clock time ([`MediaElements::wall`]) the position was last moved at
+        /// while playing; None when it does not move (paused, seeking, waiting).
+        clock: Option<f64>,
     },
 }
 
@@ -690,6 +766,7 @@ impl MediaElements {
             .as_array()
             .and_then(|v| Some((v.first()?.as_u64()? as u32, v.get(1)?.as_u64()? as u32)));
         let init = status["init"].as_bool().unwrap_or(false);
+        let ended = status["state"].as_str() == Some("ended");
         let Some(e) = self.elements.get_mut(&node) else {
             return false;
         };
@@ -698,11 +775,13 @@ impl MediaElements {
             metadata,
             data,
             changed,
+            source_ended,
             ..
         } = &mut e.stage
         else {
             return false;
         };
+        *source_ended = ended;
         let before = (e.state.clone(), *metadata, *data);
         let mut kinds: Vec<(&'static str, MediaState)> = Vec::new();
         let mut resized = false;
@@ -723,21 +802,35 @@ impl MediaElements {
             e.state.duration = duration;
             kinds.push(("durationchange", e.state.clone()));
         }
+        let mut seek_done = false;
         if *metadata {
             e.state.buffered = buffered.clone();
-            if !e.state.seeking {
-                let t = e.state.current_time;
-                let covered = buffered.iter().any(|&(s, end)| s <= t + 1e-6 && t < end);
-                if covered && e.state.ready_state < 4 {
-                    e.state.ready_state = 4;
-                    if !std::mem::replace(data, true) {
-                        kinds.push(("loadeddata", e.state.clone()));
-                    }
-                    kinds.push(("canplay", e.state.clone()));
-                    kinds.push(("canplaythrough", e.state.clone()));
-                } else if !covered && e.state.ready_state > 1 {
-                    e.state.ready_state = 1;
+            let t = e.state.current_time;
+            // At the end of an ended MediaSource the last frame is all there is to have:
+            // HAVE_ENOUGH_DATA stays (Chrome 148 play_through: rs 4 once ended).
+            let at_end = ended && buffered.last().is_some_and(|r| (t - r.1).abs() < 1e-3);
+            let covered = at_end || buffered.iter().any(|&(s, end)| s <= t + 1e-6 && t < end);
+            if e.state.seeking {
+                // The seek completes once data at its target is buffered (Chrome 148
+                // seek: seg4 alone does not complete a seek to 2.0201, seg3 does).
+                if covered {
+                    seek_done = true;
+                    *data = true;
                 }
+            } else if covered && e.state.ready_state < 4 {
+                e.state.ready_state = 4;
+                if !std::mem::replace(data, true) {
+                    kinds.push(("loadeddata", e.state.clone()));
+                }
+                kinds.push(("canplay", e.state.clone()));
+                // Playing on (after `waiting`): Chrome 148 play_starve.
+                if !e.state.paused {
+                    kinds.push(("playing", e.state.clone()));
+                }
+                kinds.push(("canplaythrough", e.state.clone()));
+                e.play.stalled = false;
+            } else if !covered && e.state.ready_state > 1 && !e.play.stalled {
+                e.state.ready_state = 1;
             }
         }
         self.mse_resized |= resized;
@@ -752,6 +845,13 @@ impl MediaElements {
                 state: state.json(),
             });
         }
+        if seek_done {
+            if let Some(e) = self.elements.get_mut(&node) {
+                e.play.ready_before_seek = 4;
+                e.play.stalled = false;
+            }
+            self.seeked(node);
+        }
         resized
     }
 
@@ -762,39 +862,137 @@ impl MediaElements {
     }
 
     /// MSE-M2 frames: each attached video with data at its playback position
-    /// (HAVE_CURRENT_DATA) shows the frame there: `video_at` gives the MediaSource's
-    /// coded frames to decode for it ([`rustkit_media::mse::SourceBuffer::video_run`]),
+    /// (HAVE_CURRENT_DATA) shows the frame there: `with_video` runs its argument over
+    /// the MediaSource's coded frames for it (codec, the run to decode,
+    /// [`rustkit_media::mse::SourceBuffer::video_run`], and the shown frame's time),
     /// decoded here and posted under the element's video key when it is a frame not
     /// shown yet. Returns whether one was posted.
     pub(crate) fn show_mse_frames(
         &mut self,
-        video_at: impl Fn(u32, f64) -> Option<(Codec, Vec<CodedFrame>, f64)>,
+        with_video: impl Fn(u32, f64, &mut dyn FnMut(&Codec, &[&CodedFrame], f64)),
     ) -> bool {
         let mut posted = false;
         for (node, e) in self.elements.iter_mut() {
-            let Stage::Mse { id, key, shown, .. } = &mut e.stage else {
+            let Stage::Mse {
+                id,
+                key,
+                shown,
+                decoder,
+                ..
+            } = &mut e.stage
+            else {
                 continue;
             };
             if !e.video || e.state.ready_state < 2 {
                 continue;
             }
-            let Some((codec, frames, pts)) = video_at(*id, e.state.current_time) else {
-                continue;
-            };
-            if *shown == Some(pts) {
-                continue;
-            }
-            // A frame that does not decode is not tried again at the same time.
-            *shown = Some(pts);
-            match decode_shown(&codec, &frames, pts) {
-                Some(picture) => {
-                    post_frame(key, picture);
-                    posted = true;
+            with_video(*id, e.state.current_time, &mut |codec, run, pts| {
+                if *shown == Some(pts) {
+                    return;
                 }
-                None => tracing::debug!(node = *node, pts, "MSE frame did not decode"),
-            }
+                // A frame that does not decode is not tried again at the same time.
+                *shown = Some(pts);
+                match decode_shown(decoder, codec, run, pts) {
+                    Some(picture) => {
+                        post_frame(key, picture);
+                        posted = true;
+                    }
+                    None => tracing::debug!(node = *node, pts, "MSE frame did not decode"),
+                }
+            });
         }
         posted
+    }
+
+    /// MSE-M2 playback: each attached element that plays moves its position on the
+    /// page's clock (`page_now`, seconds: the clock its timers and `performance.now()`
+    /// read, real time in the app and virtual time in a capture's settle, so a page sees
+    /// the video keep time with it) at its rate, through the buffered range it is in:
+    /// where the range ends it waits (HAVE_CURRENT_DATA, `timeupdate`, `waiting`; Chrome
+    /// 148 play_starve), at the duration of an ended MediaSource it ends (`timeupdate`,
+    /// `pause`, `ended`; play_through), and in between `timeupdate` comes every 250 ms.
+    /// `page_now` is read only when an element plays.
+    pub(crate) fn play_mse(&mut self, page_now: impl FnOnce() -> f64) {
+        const EPS: f64 = 1e-6;
+        let mut page_now = Some(page_now);
+        let mut now_cached: Option<f64> = None;
+        let nodes: Vec<usize> = self
+            .elements
+            .iter()
+            .filter(|(_, e)| matches!(e.stage, Stage::Mse { .. }))
+            .map(|(n, _)| *n)
+            .collect();
+        for node in nodes {
+            let e = self.elements.get_mut(&node).expect("listed");
+            let moving =
+                !e.state.paused && !e.state.seeking && !e.play.stalled && e.state.ready_state >= 3;
+            let Stage::Mse {
+                clock,
+                source_ended,
+                ..
+            } = &mut e.stage
+            else {
+                continue;
+            };
+            if !moving {
+                *clock = None;
+                continue;
+            }
+            let now = *now_cached.get_or_insert_with(|| page_now.take().map_or(0.0, |f| f()));
+            let Some(at) = clock.replace(now) else {
+                // Started (or resumed) now: `timeupdate` counts from here.
+                e.play.last_update = now;
+                continue;
+            };
+            let source_ended = *source_ended;
+            let rate = e.play.rate.filter(|r| r.is_finite()).unwrap_or(1.0);
+            let t = e.state.current_time;
+            let next = (t + (now - at) * rate).max(0.0);
+            let range_end = e
+                .state
+                .buffered
+                .iter()
+                .find(|&&(s, end)| s <= t + EPS && t < end)
+                .map(|r| r.1);
+            let duration = e.state.duration.filter(|d| d.is_finite());
+            if let (true, Some(d)) = (source_ended, duration) {
+                if next >= d - EPS && range_end.is_none_or(|end| end >= d - 1e-3) {
+                    e.state.current_time = d;
+                    if e.play.looping {
+                        self.seek(node, 0.0);
+                        continue;
+                    }
+                    e.state.paused = true;
+                    e.state.ended = true;
+                    self.queue(node, "timeupdate");
+                    self.queue(node, "pause");
+                    self.queue(node, "ended");
+                    continue;
+                }
+            }
+            match range_end {
+                Some(end) if next < end => {
+                    e.state.current_time = next;
+                    e.play.dirty = true;
+                }
+                _ => {
+                    // The data runs out: the last frame stays, HAVE_CURRENT_DATA.
+                    if let Some(end) = range_end {
+                        e.state.current_time = end;
+                    }
+                    e.play.stalled = true;
+                    e.state.ready_state = 2;
+                    e.play.last_update = now;
+                    self.queue(node, "timeupdate");
+                    self.queue(node, "waiting");
+                    continue;
+                }
+            }
+            if now - e.play.last_update >= TIMEUPDATE_EVERY {
+                e.play.last_update = now;
+                self.queue(node, "timeupdate");
+            }
+        }
     }
 
     /// Whether the live loop has to keep turning for the media: a load is under way,
@@ -806,7 +1004,9 @@ impl MediaElements {
                 Stage::Playing { player, .. } => {
                     player.busy() || !e.state.paused || e.play.seek.is_some()
                 }
-                Stage::Mse { changed, .. } => *changed,
+                Stage::Mse { changed, .. } => {
+                    *changed || (!e.state.paused && !e.play.stalled && !e.state.seeking)
+                }
                 _ => false,
             })
     }
@@ -1112,6 +1312,9 @@ impl MediaElements {
                             changed: true,
                             key: mse_video_key(raw),
                             shown: None,
+                            decoder: None,
+                            source_ended: false,
+                            clock: None,
                         };
                         self.queue(raw, "loadstart");
                         continue;
@@ -1675,7 +1878,13 @@ impl MediaElements {
             e.play.dirty = true;
             return;
         }
-        let end = e.state.duration.unwrap_or(f64::INFINITY);
+        let mut end = e.state.duration.unwrap_or(f64::INFINITY);
+        let mse = matches!(e.stage, Stage::Mse { .. });
+        if mse && end.is_infinite() {
+            // MSE §2.4.4 seekable: with an infinite duration, [0, the highest buffered
+            // end] (Chrome 148 seek: 3.55 is clamped to 2.0201).
+            end = e.state.buffered.iter().map(|r| r.1).fold(0.0, f64::max);
+        }
         let time = time.clamp(0.0, end.max(0.0));
         if e.play.seek.is_none() {
             e.play.ready_before_seek = e.state.ready_state;
@@ -1694,6 +1903,16 @@ impl MediaElements {
         }
         if hosted {
             self.send(node, |player| Command::Seek { player, time });
+        } else if mse {
+            // Completed by the MediaSource's status once its target is buffered.
+            if let Some(MediaElement {
+                stage: Stage::Mse { changed, clock, .. },
+                ..
+            }) = self.elements.get_mut(&node)
+            {
+                *changed = true;
+                *clock = None;
+            }
         } else {
             // No player to seek (metadata only): the position is there at once.
             self.seeked(node);

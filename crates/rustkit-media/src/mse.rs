@@ -436,7 +436,7 @@ impl SourceBuffer {
     /// track: the fixture's video starts 48 ms after its audio), the range's first frame,
     /// as Chrome 148 shows frame 0 at 0 s (media_mse_frame_cft148 seg1). None when no
     /// buffered range holds `t`.
-    pub fn video_run(&self, t: f64) -> Option<(Vec<CodedFrame>, f64)> {
+    pub fn video_run(&self, t: f64) -> Option<(Vec<&CodedFrame>, f64)> {
         const EPS: f64 = 1e-6;
         let track = self.tracks.iter().find(|t| t.video)?;
         let frames = &track.frames;
@@ -451,10 +451,7 @@ impl SourceBuffer {
         order.sort_by(|a, b| a.dts.total_cmp(&b.dts));
         let at = order.iter().position(|f| std::ptr::eq(*f, shown))?;
         let start = order[..=at].iter().rposition(|f| f.sync)?;
-        Some((
-            order[start..=at].iter().map(|f| (*f).clone()).collect(),
-            shown.pts,
-        ))
+        Some((order[start..=at].to_vec(), shown.pts))
     }
 }
 
@@ -947,7 +944,7 @@ mod tests {
                 frame(6.0, 6.0, false),
             ],
         });
-        let pts = |run: Option<(Vec<CodedFrame>, f64)>| {
+        let pts = |run: Option<(Vec<&CodedFrame>, f64)>| {
             run.map(|(frames, shown)| (frames.iter().map(|f| f.pts).collect::<Vec<_>>(), shown))
         };
         assert_eq!(pts(sb.video_run(0.5)), Some((vec![0.0], 0.0)));

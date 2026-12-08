@@ -4334,7 +4334,9 @@ const WRAPPERS_JS: &str = r#"
                 return Promise.reject(new g.DOMException('The element has no supported sources.', 'NotSupportedError'));
             }
             var wasPaused = mval(el, 'paused');
-            var r = mcall(el, 'play', mmuted(el));
+            // An element attached to a MediaSource plays on the engine's clock, with no
+            // player host (MSE-M2).
+            var r = mcall(el, 'play', mmuted(el), mstate(el).mse != null);
             if (r === 'none') return Promise.reject(new g.DOMException('The element has no supported sources.', 'NotSupportedError'));
             if (r === 'blocked') {
                 return Promise.reject(new g.DOMException("play() failed because the user didn't interact with the document first.", 'NotAllowedError'));

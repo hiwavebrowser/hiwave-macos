@@ -87,14 +87,15 @@ impl MediaStore {
         (bytes, self.sources.len())
     }
 
-    /// MediaSource `id`'s video at `t`: its codec, the coded frames to decode (decode
-    /// order) and the shown frame's presentation time ([`mse::SourceBuffer::video_run`]),
-    /// from its first buffer with a video track.
-    pub(crate) fn mse_video(
+    /// `f` over MediaSource `id`'s video at `t`: its codec, the coded frames to decode
+    /// (decode order) and the shown frame's presentation time
+    /// ([`mse::SourceBuffer::video_run`]), from its first buffer with a video track.
+    pub(crate) fn with_mse_video<R>(
         &self,
         id: u32,
         t: f64,
-    ) -> Option<(rustkit_media::fmp4::Codec, Vec<mse::CodedFrame>, f64)> {
+        f: impl FnOnce(&rustkit_media::fmp4::Codec, &[&mse::CodedFrame], f64) -> R,
+    ) -> Option<R> {
         let buffer = self
             .sources
             .get(&id)?
@@ -102,7 +103,7 @@ impl MediaStore {
             .flatten()
             .find(|b| b.codec(true).is_some())?;
         let (frames, shown) = buffer.video_run(t)?;
-        Some((buffer.codec(true)?.clone(), frames, shown))
+        Some(f(buffer.codec(true)?, &frames, shown))
     }
 
     fn buffer(&mut self, args: &[JsValue]) -> Option<&mut mse::SourceBuffer> {
@@ -318,7 +319,9 @@ pub(crate) fn install(
                     let mut store = s.borrow_mut();
                     let call = match op {
                         "play" => {
-                            if !store.playback {
+                            // args[4]: attached to a MediaSource (played on the engine's
+                            // own clock, no player host needed).
+                            if !store.playback && !flag(4) {
                                 return JsValue::String("none".into());
                             }
                             // args[3]: the element is muted.
