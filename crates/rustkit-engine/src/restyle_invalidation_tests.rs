@@ -964,3 +964,52 @@ fn slot_assignment_and_parts_stay_full() {
         assert_eq!(set.full, Some("shadow"), "{script}");
     }
 }
+
+// SHADOW-UNMET-TREES (microsoft: 51 of 66 forced builds that went full=shadow wrote inside shadow
+// trees no build had met: Lit components in inactive tab panels, whose hosts were never styled).
+// A tree no build since the document's load has met belongs to a host that was never styled, so
+// nothing in it, or slotted through it, has a style or a box: a write there changes nothing laid
+// out until a write the set does place (on a styled ancestor) builds the host.
+
+const UNMET_PAGE: &str = "<!DOCTYPE html><html><head><style>body{margin:0} #hid{display:none} x-panel,x-item{display:block}</style></head><body>\
+    <div id=hid><x-item id=deep><i id=dl class=a>light</i></x-item></div>\
+    <x-panel id=panel><x-item id=tab><b id=tl>tab</b></x-item></x-panel><p id=after>after</p>\
+    <script>function attach(id, html) { var r = document.getElementById(id).attachShadow({mode: 'open'}); r.innerHTML = html; return r; }\
+    var deep = attach('deep', '<style>.t{color:blue} .t.on{color:red} :host(.big) .t{font-size:30px} ::slotted(.hot){color:green}</style><div class=t id=dt><slot></slot></div>');\
+    attach('panel', '<style>.off{display:none}</style><div class=off id=pv><slot></slot></div>');\
+    var tab = attach('tab', '<style>.t{color:blue} .t.on{color:red} :host([icon]) .t{color:green}</style><div class=t id=tt><slot></slot></div>');\
+    function $(r, id) { return r.getElementById(id); }</script></body></html>";
+
+#[test]
+fn writes_in_a_shadow_tree_no_build_met_change_nothing_laid_out() {
+    for script in [
+        // Inside a tree under a display: none ancestor.
+        "$(deep, 'dt').classList.add('on');",
+        "$(deep, 'dt').appendChild(document.createElement('span'));",
+        "$(deep, 'dt').style.color = 'red';",
+        // On its host, and on an element slotted into it (the host side's rules).
+        "document.getElementById('deep').classList.add('big');",
+        "document.getElementById('dl').classList.add('hot');",
+        // A host slotted into a slot its panel's tree hides: its own tree, and the host.
+        "$(tab, 'tt').classList.add('on');",
+        "document.getElementById('tab').setAttribute('icon', 'x');",
+    ] {
+        let (set, _) = check_shadow(UNMET_PAGE, script);
+        assert!(set.full.is_none(), "`{script}`: {set:?}");
+        assert_eq!(style_bits(&set), 0, "`{script}`: {set:?}");
+    }
+}
+
+/// What builds an unmet tree's host is placed as before, and the check holds across it.
+#[test]
+fn a_write_that_shows_an_unmet_tree_still_restyles_it() {
+    for script in [
+        "document.getElementById('hid').style.display = 'block';",
+        "document.getElementById('hid').id = 'shown';",
+        "document.getElementById('panel').shadowRoot.getElementById('pv').className = '';",
+        "document.body.appendChild(document.getElementById('deep'));",
+    ] {
+        let (set, _) = check_shadow(UNMET_PAGE, script);
+        assert!(set.full.is_some() || style_bits(&set) > 0, "`{script}`: {set:?}");
+    }
+}
