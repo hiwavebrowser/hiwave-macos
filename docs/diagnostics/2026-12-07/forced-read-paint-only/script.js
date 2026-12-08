@@ -1,0 +1,11 @@
+var e = document.getElementById('media'); var w = [];
+e.style.setProperty('--ds-media-card-promo-default-overlay-background', 'var(--ds-media-default-overlay-background, var(--ds-media-overlay-background, initial))');
+e.style.setProperty('--ds-media-card-promo-hover-overlay-background', 'var(--ds-media-hover-overlay-background, initial)');
+var rg = document.createRange(); rg.selectNodeContents(document.querySelector('[data-headline-text]'));
+w.push(Array.from(rg.getClientRects()).filter(function (r) { return r.height > 0; }).length);
+w.push(document.getElementById('h').getBoundingClientRect().height);
+e.style.setProperty('--ds-media-default-overlay-start-stop', '20%');
+e.style.setProperty('--ds-media-hover-overlay-start-stop', '40%');
+w.push(document.getElementById('h').getBoundingClientRect().top);
+w.push(getComputedStyle(e).getPropertyValue('--ds-media-default-overlay-start-stop').trim());
+window.__w = w.join();

@@ -1,0 +1,3 @@
+FORCED-READ-PAINT-ONLY: Chrome for Testing 148.0.7778.216, headless, 400x200 at 1x.
+page.html loaded with setContent, then script.js evaluated (card-promo _updateMediaOverlayStartStop cut to its writes and reads).
+window.__w = "2,40,40,20%" (headline rects with height, #h height, #h top after the start-stop writes, the written custom property).

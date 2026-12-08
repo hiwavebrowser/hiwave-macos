@@ -1,0 +1,8 @@
+<!doctype html><html><head><style>body{margin:0;font:16px/20px sans-serif} #h{width:300px;margin:0}</style></head><body>
+<card-x id="host"><ds-media id="media" slot="media"></ds-media><h3 id="h" slot="heading"><span data-headline-text>A headline long enough to wrap onto a second line here</span></h3></card-x>
+<script>
+var host = document.getElementById('host');
+host.attachShadow({mode: 'open'}).innerHTML = '<style>::slotted([slot=media]){display:block;position:relative;height:40px}</style><slot name="media"></slot><slot name="heading"></slot>';
+var media = document.getElementById('media');
+media.attachShadow({mode: 'open'}).innerHTML = '<style>.ov{position:absolute;inset:0;background-image:linear-gradient(to top, var(--ds-media-card-promo-default-overlay-background, black) var(--ds-media-default-overlay-start-stop, 0%), transparent)}</style><div class="ov"></div>';
+</script></body></html>
