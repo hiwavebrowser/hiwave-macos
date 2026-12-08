@@ -640,6 +640,8 @@ mod select_height_tests;
 mod input_height_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
 mod input_width_tests;
+#[cfg(test)]
+mod intrinsic_relative_width_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
 mod set5_input_content_width_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
