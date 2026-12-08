@@ -124,6 +124,7 @@
             if (v !== 'segments' && v !== 'sequence') return;
             reopen(st.ms);
             st.mode = v;
+            call(0, 0, 'mseMode', STATE.get(st.ms).id, st.index, v === 'sequence');
         }
         get timestampOffset() { return state(this).offset; }
         set timestampOffset(v) {
@@ -133,6 +134,7 @@
             settable(this, 'timestampOffset');
             reopen(st.ms);
             st.offset = v;
+            call(0, 0, 'mseOffset', STATE.get(st.ms).id, st.index, v);
         }
         get appendWindowStart() { return state(this).windowStart; }
         set appendWindowStart(v) {
@@ -188,7 +190,7 @@
                 fire(sb, 'updatestart');
                 task(function () {
                     if (st.run !== run || st.removed) return;
-                    var out = call(0, 0, 'mseAppend', m.id, st.index, st.offset, st.windowStart, st.windowEnd, bytes);
+                    var out = call(0, 0, 'mseAppend', m.id, st.index, st.windowStart, st.windowEnd, bytes);
                     if (out === null || out === undefined) {
                         // MSE §3.5.3 append error, then end of stream with "decode".
                         st.updating = false;
@@ -199,6 +201,7 @@
                         return;
                     }
                     var got = JSON.parse(out);
+                    st.offset = got.offset;
                     if (got.init) {
                         // MSE §3.5.7 initialization segment received.
                         if (m.duration !== m.duration) m.duration = got.duration === null ? Infinity : got.duration;
@@ -260,9 +263,21 @@
                 });
             });
         }
+        // MSE §3.2 changeType: the next initialization segment may be of `type`. Every
+        // supported type is taken (Chrome 148 takes audio on a video buffer too); the
+        // parser starts over and the mode stays (fMP4 carries its own timestamps).
         changeType(type) {
+            var st = state(this);
             needArgs(arguments.length, 1, 'SourceBuffer', 'changeType');
-            throw sbError('changeType', 'changeType is not supported.', 'NotSupportedError');
+            type = String(type);
+            if (type === '') throw sbError('changeType', 'The type provided is empty.');
+            if (st.removed) throw sbError('changeType', GONE, 'InvalidStateError');
+            if (st.updating) throw sbError('changeType', BUSY, 'InvalidStateError');
+            if (!supported(type)) {
+                throw sbError('changeType', "The type provided ('" + type + "') is not supported for SourceBuffer.", 'NotSupportedError');
+            }
+            reopen(st.ms);
+            call(0, 0, 'mseReset', STATE.get(st.ms).id, st.index);
         }
     }
     handlers(SourceBuffer.prototype, SB_EVENTS);

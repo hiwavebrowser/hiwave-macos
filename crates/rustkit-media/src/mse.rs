@@ -60,6 +60,12 @@ pub struct SourceBuffer {
     pending: Vec<u8>,
     init: Option<fmp4::Init>,
     tracks: Vec<TrackBuffer>,
+    /// `mode` is `sequence`.
+    sequence: bool,
+    /// The highest frame end of the last coded frame group (MSE's group end timestamp).
+    group_end: f64,
+    /// Where the next group starts in sequence mode, when script set it.
+    group_start: Option<f64>,
 }
 
 #[derive(Debug)]
@@ -211,6 +217,21 @@ impl SourceBuffer {
     /// One media segment's frames: a coded frame group.
     fn add_group(&mut self, buf: &[u8], frames: Vec<fmp4::Frame>) -> usize {
         let window = self.append_window.clone();
+        if self.sequence {
+            // Sequence mode: the group goes where the last one ended (or where script
+            // put timestampOffset), placed by its earliest frame.
+            let earliest = frames
+                .iter()
+                .filter_map(|f| {
+                    let t = self.tracks.iter().find(|t| t.id == f.track)?;
+                    Some((f.pts - t.edit_start) as f64 / t.timescale as f64)
+                })
+                .reduce(f64::min);
+            if let Some(earliest) = earliest {
+                let start = self.group_start.take().unwrap_or(self.group_end);
+                self.timestamp_offset = start - earliest;
+            }
+        }
         let mut kept: Vec<(usize, CodedFrame)> = Vec::new();
         for f in frames {
             let Some(at) = self.tracks.iter().position(|t| t.id == f.track) else {
@@ -250,6 +271,10 @@ impl SourceBuffer {
             return 0;
         };
         let count = kept.len();
+        self.group_end = kept
+            .iter()
+            .map(|(_, f)| f.pts + f.duration)
+            .fold(f64::NEG_INFINITY, f64::max);
         for (at, t) in self.tracks.iter_mut().enumerate() {
             let mine: Vec<CodedFrame> = kept
                 .iter()
@@ -363,12 +388,18 @@ impl SourceBuffer {
     /// `mode`: `sequence` (true) lays each media segment right after the last one,
     /// whatever its own times; `segments` (false) keeps them.
     pub fn set_mode(&mut self, sequence: bool) {
-        let _ = sequence;
+        self.sequence = sequence;
+        if sequence {
+            self.group_start = Some(self.group_end);
+        }
     }
 
     /// Sets `timestampOffset` (in sequence mode, also where the next segment starts).
     pub fn set_timestamp_offset(&mut self, offset: f64) {
         self.timestamp_offset = offset;
+        if self.sequence {
+            self.group_start = Some(offset);
+        }
     }
 
     /// The bytes this buffer holds: its coded frames and the unparsed rest of the

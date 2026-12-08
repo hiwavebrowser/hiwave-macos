@@ -9,8 +9,8 @@
 //!   without one.
 //! - `mseType`: `MediaSource.isTypeSupported` (web_mse.js), yes only to what RustKit
 //!   demuxes and decodes ([`mse_type_supported`]).
-//! - `mseNew`, `mseAdd`, `mseDrop`, `mseEvict`, `mseAppend`, `mseRemove`, `mseReset`,
-//!   `mseBuffered`:
+//! - `mseNew`, `mseAdd`, `mseDrop`, `mseEvict`, `mseOffset`, `mseMode`, `mseAppend`,
+//!   `mseRemove`, `mseReset`, `mseBuffered`:
 //!   a MediaSource's SourceBuffers ([`rustkit_media::mse::SourceBuffer`]) for web_mse.js.
 //!   A MediaSource's buffers live while script holds the native handle
 //!   `__rustkit_mse_handle(id)` made for it ([`SourceGuard`]).
@@ -123,31 +123,48 @@ fn mse_call(store: &mut MediaStore, op: &str, args: &[JsValue]) -> JsValue {
             }
             JsValue::Undefined
         }
-        // `(id, index, timestampOffset, windowStart, windowEnd, bytes)`, the bytes as a
-        // binary string (`__rk.binaryDecode`): `{"init": bool, "duration": n|null}` as
-        // JSON, or `null` when the bytes do not parse (the append error algorithm).
+        // `(id, index, offset)`: script set timestampOffset (in sequence mode, also
+        // where the next media segment starts).
+        "mseOffset" => {
+            let offset = num(args, 5).unwrap_or(0.0);
+            if let Some(sb) = store.buffer(args) {
+                sb.set_timestamp_offset(offset);
+            }
+            JsValue::Undefined
+        }
+        // `(id, index, sequence)`: script set `mode`.
+        "mseMode" => {
+            let sequence = matches!(args.get(5), Some(JsValue::Boolean(true)));
+            if let Some(sb) = store.buffer(args) {
+                sb.set_mode(sequence);
+            }
+            JsValue::Undefined
+        }
+        // `(id, index, windowStart, windowEnd, bytes)`, the bytes as a binary string
+        // (`__rk.binaryDecode`): `{"init": bool, "duration": n|null, "offset": n}` as
+        // JSON (the offset now, which sequence mode moves), or `null` when the bytes do
+        // not parse (the append error algorithm).
         "mseAppend" => {
-            let (offset, start, end) = (
+            let (start, end) = (
                 num(args, 5).unwrap_or(0.0),
-                num(args, 6).unwrap_or(0.0),
-                num(args, 7).unwrap_or(f64::INFINITY),
+                num(args, 6).unwrap_or(f64::INFINITY),
             );
-            let bytes: Vec<u8> = match args.get(8) {
+            let bytes: Vec<u8> = match args.get(7) {
                 Some(JsValue::String(s)) => s.chars().map(|c| c as u32 as u8).collect(),
                 _ => Vec::new(),
             };
             let Some(sb) = store.buffer(args) else {
                 return JsValue::Null;
             };
-            sb.timestamp_offset = offset;
             sb.append_window = start..end;
             match sb.append(&bytes) {
                 Ok(done) => {
                     let duration = done.init.and_then(|i| i.duration).filter(|d| d.is_finite());
                     JsValue::String(format!(
-                        "{{\"init\":{},\"duration\":{}}}",
+                        "{{\"init\":{},\"duration\":{},\"offset\":{}}}",
                         done.init.is_some(),
-                        duration.map_or("null".into(), |d| d.to_string())
+                        duration.map_or("null".into(), |d| d.to_string()),
+                        sb.timestamp_offset
                     ))
                 }
                 Err(_) => {
