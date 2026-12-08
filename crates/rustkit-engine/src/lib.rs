@@ -54291,6 +54291,19 @@ mod style_share_tests {
         assert_eq!(shared, full);
     }
 
+    /// Look-alikes that match the same rules but differ in an attribute the UA defaults read:
+    /// `a[href]` (`cursor: pointer`), `audio[controls]` (shown or not), `[popover]` (fixed, next
+    /// to a `[hidden]` one: both `display: none`). microsoft's carousel: a skip link with no `href`
+    /// shared the style of the `href="#"` one before it and got `cursor: pointer` (#2944).
+    /// Chrome 148: docs/diagnostics/2026-12-08/style-share-ua-attributes/.
+    #[test]
+    fn an_attribute_the_ua_defaults_read_is_in_the_share_key() {
+        let e = engine();
+        let page = include_str!("../../../docs/diagnostics/2026-12-08/style-share-ua-attributes/page.html");
+        let (_, (_, _, mismatches, _)) = paint_page(&e, page, StyleShareMode::Verify);
+        assert_eq!(mismatches, 0, "a shared style differs from the element's own");
+    }
+
     #[test]
     fn verify_mode_finds_no_difference_between_a_shared_and_a_fresh_style() {
         let e = engine();
