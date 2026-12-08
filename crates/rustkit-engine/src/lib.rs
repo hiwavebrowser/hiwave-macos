@@ -934,6 +934,8 @@ mod css_transitions_svg_paint_tests;
 #[cfg(all(test, feature = "headless"))]
 mod media_box_tests;
 #[cfg(all(test, feature = "headless"))]
+mod media_controls_tests;
+#[cfg(all(test, feature = "headless"))]
 mod media_load_tests;
 #[cfg(all(test, feature = "headless"))]
 mod media_fetch_tests;
@@ -1217,6 +1219,8 @@ mod zero_size_overflow_clip_tests;
 mod table_engine_tests;
 #[cfg(all(test, feature = "headless"))]
 mod ws_beside_block_replaced_tests;
+#[cfg(all(test, feature = "headless"))]
+mod shadow_focus_nav_tests;
 #[cfg(all(test, feature = "headless"))]
 mod shadow_tree_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -16800,6 +16804,31 @@ impl layout_ctx::LayoutCtx {
                     Engine::transfer_positioning(&mut b, &style);
                     Engine::attach_identity(&mut b, selector_path, attributes, &tag_lower, element_ids);
                     b.node_id = Some(node.id.raw());
+                    // MEDIA-AVF M1 step 5: the controls (a closed user-agent shadow tree,
+                    // web_media_controls.js, styled inline) are laid out inside the
+                    // replaced box while the element has `controls`.
+                    if attributes.contains_key("controls") {
+                        if let Some(root) = node.shadow_root() {
+                            for child in root.children() {
+                                if !matches!(child.node_type, NodeType::Element { .. }) {
+                                    continue;
+                                }
+                                let child_box = self.build_layout_from_parent_style_and_path(
+                                    &child,
+                                    &[],
+                                    css_vars,
+                                    &[],
+                                    Some(&style),
+                                    &[],
+                                    SiblingContext::SOLE,
+                                    selector_path,
+                                    element_ids,
+                                    false,
+                                );
+                                b.children.push(child_box);
+                            }
+                        }
+                    }
                     return b;
                 }
 
@@ -24462,6 +24491,22 @@ impl Engine {
             let mut live = std::mem::take(&mut view.live_media);
             live.retain(|(node, serial, _)| view.media.wants_fetch(*node, *serial));
             view.live_media = live;
+            // MEDIA-AVF M1 step 5: a media element with `controls` gets its controls, a
+            // user-agent shadow tree (web_media_controls.js), once. The box builder lays
+            // it out while the element has the attribute.
+            let wanting: Vec<usize> = ["video", "audio"]
+                .iter()
+                .flat_map(|tag| document.get_elements_by_tag_name(tag))
+                .filter(|n| n.get_attribute("controls").is_some() && n.shadow_root().is_none())
+                .map(|n| n.id.raw())
+                .collect();
+            if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
+                for node in wanting {
+                    if let Err(e) = bindings.build_media_controls(node) {
+                        debug!(?id, error = %e, "media controls build failed");
+                    }
+                }
+            }
         }
         // What the probes wait on, by range.
         let fetches = self.views.get_mut(&id).expect("checked").media.take_fetches();
