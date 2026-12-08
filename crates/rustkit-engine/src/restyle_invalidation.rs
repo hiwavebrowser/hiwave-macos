@@ -38,6 +38,10 @@ pub(crate) const POSITIONAL: u8 = 16;
 /// can change the `:has()` subjects above the element
 /// ([`InvalidationIndex::has_subjects`]).
 pub(crate) const IN_HAS: u8 = 32;
+/// F4: in a `:has()` argument that starts with `+` or `~`: a change to the
+/// token can change the `:has()` subjects before the element, or before one
+/// of its ancestors ([`InvalidationIndex::has_sibling_subjects`]).
+pub(crate) const IN_SIBLING_HAS: u8 = 64;
 
 /// Pseudo-classes whose selector argument is a compound list matched
 /// against the element itself.
@@ -106,6 +110,11 @@ pub(crate) struct InvalidationIndex {
     /// `~` (the subject is beside an ancestor), or it sits where the index
     /// places nothing. Every write `has` covers is then full.
     pub(crate) has_anywhere: bool,
+    /// F4: the compounds that carry a `:has()` whose argument starts with
+    /// `+` or `~` (as `has_subjects` keeps them): a write at an element, or
+    /// under it, restyles the earlier siblings of it and of its ancestors
+    /// that one can match.
+    pub(crate) has_sibling_subjects: Vec<(String, u8)>,
     /// The compounds that carry `:empty` (tag, classes, id and attributes only), parsed once: a child-list change
     /// restyles the parent for the `:empty` rules only if the parent matches one (EMPTY-MATCH).
     pub(crate) empty_targets: Vec<Carrier>,

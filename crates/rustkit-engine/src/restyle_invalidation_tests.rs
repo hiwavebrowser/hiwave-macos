@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::restyle_invalidation::{
-    DirtySet, InvalidationIndex, ANCESTOR, ANYWHERE, BOX, IN_HAS, LAYOUT, PAINT, POSITIONAL, SIBLING, STYLE,
+    DirtySet, InvalidationIndex, ANCESTOR, ANYWHERE, BOX, IN_HAS, IN_SIBLING_HAS, LAYOUT, PAINT, POSITIONAL, SIBLING, STYLE,
     SUBJECT, SUBTREE_STYLE,
 };
 
@@ -74,6 +74,11 @@ fn index_reads_into_functional_pseudo_classes() {
     assert!(ix.has);
     assert_eq!(ix.has_subjects, vec![(".i".to_string(), SUBJECT)]);
     assert!(!ix.has_anywhere);
+    let ix = index(&[".a:has(+ .b)", ".c:has(~ .d .e)"]);
+    assert_eq!(flags(&ix.classes, "b"), IN_SIBLING_HAS, "F4: a sibling-relative argument reaches earlier siblings");
+    assert_eq!(flags(&ix.classes, "e"), IN_SIBLING_HAS);
+    assert!(!ix.has_anywhere);
+    assert_eq!(ix.has_sibling_subjects, vec![(".a".to_string(), SUBJECT), (".c".to_string(), SUBJECT)]);
     assert_eq!(flags(&ix.classes, "k") & ANYWHERE, ANYWHERE);
     assert_eq!(flags(&ix.classes, "l") & ANYWHERE, ANYWHERE);
     assert_eq!(flags(&ix.classes, "n") & ANYWHERE, ANYWHERE);
@@ -620,10 +625,10 @@ fn inner_html_restyles_the_new_children() {
 
 #[test]
 fn writes_the_index_cannot_place_are_full() {
-    // A `:has()` whose subject is an earlier sibling (LAT6 scopes the rest).
-    let has = PAGE.replace(".on{color:red}", ".on{color:red} .title:has(+ .hot){color:red}");
+    // A `:has()` nested in a `:has()` argument (LAT6 and F4 scope the rest).
+    let has = PAGE.replace(".on{color:red}", ".on{color:red} .title:has(+ p:has(.hot)){color:red}");
     let (set, _) = check(&has, "document.getElementById('p1').classList.add('hot');");
-    assert_eq!(set.full, Some("anywhere"));
+    assert!(set.full.is_some(), "{set:?}");
     let (set, _) = check(PAGE, "document.body.classList.add('on');");
     assert_eq!(set.full, Some("root_or_body"));
     let (set, _) = check(
@@ -744,19 +749,72 @@ fn a_has_subject_left_of_a_combinator_restyles_its_subtree() {
     check_after(&has, ADD_HOT, "document.getElementById('hot').remove();");
 }
 
-/// A relative selector that starts with `+` or `~` names a subject beside
-/// the ancestors: still the full path.
+/// F4: a relative selector that starts with `+` or `~` names a subject before
+/// the written node, or before one of its ancestors (`:has(+ p .hot)`): the
+/// earlier siblings the compound carrying the `:has()` can match are
+/// restyled, not the page. Youtube's `:has(+ytd-rich-section-renderer)` made
+/// every write in its sheets' reach full (`has`).
 #[test]
-fn a_sibling_relative_has_stays_full() {
+fn a_sibling_relative_has_restyles_the_earlier_siblings_it_can_match() {
     let has = with_rule(".title:has(+ .hot){color:red}");
     let (set, _) = check(&has, "document.getElementById('p1').classList.add('hot');");
-    assert!(set.full.is_some(), "{set:?}");
-    let (set, _) = check(&has, ADD_HOT);
-    assert!(set.full.is_some(), "{set:?}");
-    // And a `:has()` rule like that makes the scoped ones full too.
+    assert_eq!(set.full, None, "{set:?}");
+    assert!(style_bits(&set) <= 2, "the title and the paragraph: {set:?}");
+    let (set, _) = check_after(
+        &has,
+        "document.getElementById('p1').classList.add('hot');",
+        "document.getElementById('p1').classList.remove('hot');",
+    );
+    assert_eq!(set.full, None, "{set:?}");
+    // A `.hot` inserted right after the title, and taken away again.
+    let insert = "var e = document.createElement('i'); e.className = 'hot'; e.id = 'hot'; \
+                  document.getElementById('s1').insertBefore(e, document.getElementById('p1'));";
+    let (set, _) = check(&has, insert);
+    assert_eq!(set.full, None, "{set:?}");
+    let (set, _) = check_after(&has, insert, "document.getElementById('hot').remove();");
+    assert_eq!(set.full, None, "{set:?}");
+    // The paragraph that was the `.hot` sibling leaves: the title loses the match.
+    let (set, _) = check_after(
+        &has,
+        "document.getElementById('p1').classList.add('hot');",
+        "document.getElementById('p1').remove();",
+    );
+    assert_eq!(set.full, None, "{set:?}");
+    // Deeper: the `.hot` is under the title's next sibling.
+    let (set, _) = check(&with_rule(".title:has(+ p .hot){color:red}"), ADD_HOT);
+    assert_eq!(set.full, None, "{set:?}");
+    // `~`: any later sibling.
+    let (set, _) = check(&with_rule(".title:has(~ .hot){color:red}"), "document.getElementById('p1').classList.add('hot');");
+    assert_eq!(set.full, None, "{set:?}");
+    // Off the rule's reach, nothing a `:has()` reads changed; the scoped ones stay scoped.
     let both = with_rule(".title:has(+ .hot){color:red} .card:has(.hot){color:red}");
-    let (set, _) = check(&both, "document.getElementById('other').classList.add('hot');");
-    assert!(set.full.is_some(), "{set:?}");
+    let (set, ids) = check(&both, "document.getElementById('other').classList.add('hot');");
+    assert_eq!(set.full, None, "{set:?}");
+    assert_eq!(set.bits(ids["s1"]), 0);
+}
+
+/// F4: list items before a section, as youtube's rich grid has them
+/// (`ytd-rich-item-renderer:has(+ ytd-rich-section-renderer)`): inserting a
+/// section restyles the item before it, not the hundred others.
+#[test]
+fn a_sibling_has_in_a_long_list_restyles_the_item_before_the_write() {
+    let mut html = String::from(
+        "<!DOCTYPE html><html><head><style>.it{padding:2px} .it:has(+ .sec){color:rgb(200, 0, 0)}</style></head>\
+         <body><div id=grid>",
+    );
+    for i in 0..100 {
+        html.push_str(&format!("<div class=it id=it{i}>item {i}</div>"));
+    }
+    html.push_str("</div></body></html>");
+    let insert = "var s = document.createElement('div'); s.className = 'sec'; s.id = 'sec'; \
+                  document.getElementById('grid').insertBefore(s, document.getElementById('it50'));";
+    let (set, ids) = check(&html, insert);
+    assert_eq!(set.full, None, "{set:?}");
+    assert_eq!(set.bits(ids["it49"]) & STYLE, STYLE, "the item before the section");
+    assert!(style_bits(&set) <= 4, "not the list: {set:?}");
+    let (set, ids) = check_after(&html, insert, "document.getElementById('sec').remove();");
+    assert_eq!(set.full, None, "{set:?}");
+    assert_eq!(set.bits(ids["it49"]) & STYLE, STYLE);
 }
 
 /// Walmart's shape: a 280 ms timer inserts and removes one badge on one of
