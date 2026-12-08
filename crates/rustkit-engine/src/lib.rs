@@ -1825,6 +1825,10 @@ struct DocState {
     /// (incremental-restyle PR 1: logged, not acted on). Taken by
     /// `relayout`, which keeps it in `last_dirty`.
     pending_dirty: Option<restyle_invalidation::DirtySet>,
+    /// RETAINED-STYLES-SPLICE cluster B: the elements whose class or id the flushed writes changed,
+    /// and the parents whose children changed: the identity selectors under them may have changed
+    /// with no restyle (`identity_roots`). Taken by `relayout` with `pending_dirty`.
+    pending_identity: Vec<usize>,
     /// TREE-REUSE (a): the per-element styles of this view's last build, kept for the next one
     /// while `RUSTKIT_RETAINED_STYLES` is on (`RetainedStylesScope`).
     retained_styles: Option<StyleMemo>,
@@ -2252,6 +2256,7 @@ impl ViewState {
         self.lay.focus_visible.set(false);
         self.lay.rule_reads.borrow_mut().take();
         self.pending_dirty = None;
+        self.pending_identity.clear();
         self.retained_styles = None;
         self.last_dirty = None;
         self.pointer_restyle = false;
@@ -4664,6 +4669,7 @@ impl Engine {
                 canvas_paints: HashMap::new(),
                 hovered_node: None,
                 pending_dirty: None,
+                pending_identity: Vec::new(),
                 retained_styles: None,
                 title_stale: false,
                 last_dirty: None,
@@ -4797,6 +4803,7 @@ impl Engine {
                 canvas_paints: HashMap::new(),
                 hovered_node: None,
                 pending_dirty: None,
+                pending_identity: Vec::new(),
                 retained_styles: None,
                 title_stale: false,
                 last_dirty: None,
@@ -4947,6 +4954,7 @@ impl Engine {
                 canvas_paints: HashMap::new(),
                 hovered_node: None,
                 pending_dirty: None,
+                pending_identity: Vec::new(),
                 retained_styles: None,
                 title_stale: false,
                 last_dirty: None,
@@ -12585,6 +12593,7 @@ impl Engine {
         // A pending pointer restyle is covered by this build, whoever asked.
         let mut pointer_restyle = None;
         let mut dirty = None;
+        let mut identity = Vec::new();
         let mut causes = match self.views.get_mut(&id) {
             Some(view) => {
                 view.restyle_only = restyle_repaint_enabled()
@@ -12592,6 +12601,7 @@ impl Engine {
                     && view.relayout_pending.is_empty();
                 pointer_restyle = view.pointer_restyle.then_some(view.restyle_only);
                 dirty = view.pending_dirty.take();
+                identity = std::mem::take(&mut view.pending_identity);
                 if view.pointer_restyle {
                     view.relayout_pending.note(RelayoutCause::HoverOrFocus);
                 }
@@ -12742,10 +12752,12 @@ impl Engine {
                 }
                 _ => None,
             };
+            *view.lay.splice_identity.borrow_mut() = std::mem::take(&mut identity);
         }
         let layout_skipped = self.relayout_uncounted(id);
         if let Some(view) = self.views.get(&id) {
             view.lay.splice_roots.borrow_mut().take();
+            view.lay.splice_identity.borrow_mut().clear();
         }
         self.leave_retained_styles(id, retained);
         let mut script_walked = None;
@@ -14952,6 +14964,8 @@ impl layout_ctx::LayoutCtx {
                 }
             }
         }
+        // Cluster B: the kept boxes' identity selectors under a class, id or child-list write.
+        refresh_identities(&mut tree, document, &lay.splice_identity.borrow());
         number_in_document_order(&mut tree);
         #[cfg(test)]
         SPLICES.with(|c| c.set(c.get() + 1));
@@ -29224,6 +29238,7 @@ impl Engine {
             } else {
                 view.dirty_set(&log)
             });
+            view.doc.pending_identity = identity_roots(&log);
         }
         if dirty == DomDirty::Clean {
             // A canvas that drew is listed again over the same boxes.
@@ -29636,6 +29651,7 @@ impl Engine {
                 } else {
                     view.dirty_set(&log)
                 });
+                view.pending_identity = identity_roots(&log);
             }
         }
         let canvas_painted = bindings.take_canvas_painted();
@@ -52737,6 +52753,115 @@ struct RestylePlan {
     roots: Vec<usize>,
     path: std::collections::HashSet<usize>,
     pending: HashMap<usize, usize>,
+}
+
+/// RETAINED-STYLES-SPLICE cluster B: the elements of `log` under which identity selectors may have
+/// changed with no restyle: those whose class or id was written (their own segment, or `#id`), and
+/// parents whose children changed (their children's `:nth-of-type` segments).
+fn identity_roots(log: &rustkit_bindings::MutationLog) -> Vec<usize> {
+    let mut roots = Vec::new();
+    for record in &log.records {
+        let root = match (record.kind, record.attr.as_deref()) {
+            (rustkit_bindings::MutationKind::Attribute, Some(name)) if name.eq_ignore_ascii_case("class") || name.eq_ignore_ascii_case("id") => {
+                record.node
+            }
+            (rustkit_bindings::MutationKind::ChildList, _) => record.node,
+            _ => continue,
+        };
+        if !roots.contains(&root) {
+            roots.push(root);
+        }
+    }
+    roots
+}
+
+/// Cluster B: set the identity selector of every box in `tree` whose element is at or under one of
+/// `roots`, as a full build spells it (`child_selector_segments`, `child_selector_path`,
+/// `reported_selector`, from `body` down). Elements outside `body` carry no identity.
+fn refresh_identities(tree: &mut LayoutBox, document: &Document, roots: &[usize]) {
+    if roots.is_empty() {
+        return;
+    }
+    let Some(body) = document.body() else {
+        return;
+    };
+    let mut selectors: HashMap<usize, String> = HashMap::new();
+    fn walk(node: &Rc<Node>, path: &str, foreign: bool, out: &mut HashMap<usize, String>) {
+        let mut children_foreign = foreign;
+        if let NodeType::Element { tag_name, attributes, .. } = &node.node_type {
+            out.insert(node.id.raw(), Engine::reported_selector(path, attributes));
+            children_foreign = foreign || Engine::enters_foreign_content(&tag_name.to_lowercase());
+        }
+        let children = node.children();
+        let segments = Engine::child_selector_segments(&children, children_foreign);
+        for (i, child) in children.iter().enumerate() {
+            let child_path = Engine::child_selector_path(path, segments.get(i).and_then(|s| s.as_deref()));
+            if !child_path.is_empty() {
+                walk(child, &child_path, children_foreign, out);
+            }
+        }
+    }
+    for root in roots {
+        let Some(node) = document.get_node(rustkit_dom::NodeId::new(*root)) else {
+            continue;
+        };
+        if selectors.contains_key(root) {
+            continue;
+        }
+        // The path from body down to the root, as the build spells it.
+        let mut chain = vec![node.clone()];
+        let mut at = node.parent();
+        let mut under_body = node.id == body.id;
+        while let Some(p) = at {
+            if p.id == body.id {
+                under_body = true;
+                break;
+            }
+            at = p.parent();
+            chain.push(p);
+        }
+        if !under_body {
+            continue;
+        }
+        // `foreign`: the children of `parent` are SVG or MathML content.
+        let (mut path, mut foreign, mut parent) = ("body".to_string(), false, body.clone());
+        let mut node_foreign = false;
+        if node.id != body.id {
+            for step in chain.iter().rev() {
+                let children = parent.children();
+                let segments = Engine::child_selector_segments(&children, foreign);
+                let Some(i) = children.iter().position(|c| c.id == step.id) else {
+                    path.clear();
+                    break;
+                };
+                path = Engine::child_selector_path(&path, segments.get(i).and_then(|s| s.as_deref()));
+                if path.is_empty() {
+                    break;
+                }
+                node_foreign = foreign;
+                let tag = step.tag_name().map(|t| t.to_ascii_lowercase()).unwrap_or_default();
+                foreign = foreign || Engine::enters_foreign_content(&tag);
+                parent = step.clone();
+            }
+        }
+        if path.is_empty() {
+            continue;
+        }
+        walk(&node, &path, node_foreign, &mut selectors);
+    }
+    fn set(b: &mut LayoutBox, selectors: &HashMap<usize, String>) {
+        if let (Some(identity), Some(raw)) = (b.identity.as_mut(), b.node_id) {
+            if let Some(selector) = selectors.get(&raw) {
+                if identity.selector != *selector {
+                    identity.selector = selector.clone();
+                }
+            }
+        }
+        for c in b.children.iter_mut() {
+            set(c, selectors);
+        }
+    }
+    set(tree, &selectors);
 }
 
 /// RETAINED-STYLES-SPLICE cluster A: the ancestor whose one box draws the element `raw`, when one
