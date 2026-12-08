@@ -22924,7 +22924,12 @@ impl layout_ctx::LayoutCtx {
             *self.svg_paint_styles.borrow_mut() = map;
             return;
         }
-        let map = self.svg_paint_styles_of(document, lay, external, owners, javascript_enabled, viewport, &state);
+        // HOVER-FULL-REBUILD: the map last kept for this document under
+        // the same DOM, sheets and viewport but another element state.
+        let previous = self.svg_prepass.borrow().paint_under_other_state(document.root(), &key);
+        let previous = previous.as_ref().map(|(was, map)| (was, &**map));
+        let map =
+            self.svg_paint_styles_of(document, lay, external, owners, javascript_enabled, viewport, &state, previous);
         // The rules read now decide whether the state is in the key.
         let key = svg_prepass::PaintKey {
             state: {
@@ -23048,6 +23053,7 @@ impl layout_ctx::LayoutCtx {
         javascript_enabled: bool,
         viewport: Option<(f32, f32)>,
         state: &SvgElementState,
+        previous: Option<(&SvgElementState, &HashMap<usize, SvgPaintStyle>)>,
     ) -> HashMap<usize, SvgPaintStyle> {
         // The same sheet list the cascade builds (#984 third HOLD): `<style>`
         // and `<link>` sheets in document order, each link under its media.
@@ -23076,12 +23082,34 @@ impl layout_ctx::LayoutCtx {
             return self.with_svg_attr_vars(document, &rules, &state.checked, HashMap::new());
         }
 
-        fn walk(node: &Rc<Node>, f: &mut impl FnMut(&Rc<Node>)) {
-            f(node);
+        fn walk(node: &Rc<Node>, under: bool, reached: &dyn Fn(usize) -> bool, f: &mut impl FnMut(&Rc<Node>, bool)) {
+            let under = under || reached(node.id.raw());
+            f(node, under);
             for child in node.children() {
-                walk(&child, f);
+                walk(&child, under, reached, f);
             }
         }
+        // HOVER-FULL-REBUILD: with the DOM, sheets and viewport as they were
+        // for `previous`, only the element state changed, and an element's
+        // paint can change only when one of its ancestors (or itself), or,
+        // for `+` and `~`, an earlier sibling of one, changed state: the
+        // others keep their style from `previous`. A rule with `:has` reads
+        // state below the element; then every element is computed again.
+        let reach: Option<(std::collections::HashSet<usize>, &HashMap<usize, SvgPaintStyle>)> =
+            previous.filter(|_| !rules.reads_below).map(|(was, map)| {
+                let mut reached = std::collections::HashSet::new();
+                for (raw, bits) in was.state_changes(state) {
+                    let Some(node) = document.get_node(NodeId::new(raw)) else { continue };
+                    reached.insert(raw);
+                    let mut next = node.next_sibling().filter(|_| bits & rules.sibling_state != 0);
+                    while let Some(sibling) = next {
+                        reached.insert(sibling.id.raw());
+                        next = sibling.next_sibling();
+                    }
+                }
+                (reached, map)
+            });
+        let reached = |raw: usize| reach.as_ref().is_none_or(|(reached, _)| reached.contains(&raw));
         let checked = &state.checked;
         let compute = |n: &Rc<Node>| -> Option<SvgPaintStyle> {
             #[cfg(test)]
@@ -23166,8 +23194,25 @@ impl layout_ctx::LayoutCtx {
         let mut prepass = self.svg_prepass.borrow_mut();
         let mut styles = HashMap::new();
         for svg_el in document.get_elements_by_tag_name("svg") {
-            walk(&svg_el, &mut |n| {
+            let mut above = svg_el.parent();
+            let mut under = false;
+            while let Some(node) = above.filter(|_| !under) {
+                under = reached(node.id.raw());
+                above = node.parent();
+            }
+            walk(&svg_el, under, &reached, &mut |n, under| {
                 if styles.contains_key(&n.id.raw()) || !n.is_element() {
+                    return;
+                }
+                if let (false, Some((_, map))) = (under, reach.as_ref()) {
+                    // Its `var()` attributes are substituted again below.
+                    let kept = map
+                        .get(&n.id.raw())
+                        .map(|style| SvgPaintStyle { attrs: Vec::new(), ..style.clone() })
+                        .filter(|style| *style != SvgPaintStyle::default());
+                    if let Some(style) = kept {
+                        styles.insert(n.id.raw(), style);
+                    }
                     return;
                 }
                 let style = match rules.local {
@@ -23443,6 +23488,30 @@ impl layout_ctx::LayoutCtx {
             };
             STATE.iter().any(|t| selector.contains(t))
         });
+        // HOVER-FULL-REBUILD: whether a paint rule can read the state of an
+        // element's descendants (`:has`), or of its earlier siblings.
+        let selectors = || {
+            paint.iter().map(|(_, source, index, ..)| match *source {
+                SheetRef::Inline(i) => inline[i].rules[*index].selector.as_str(),
+                SheetRef::External(i) => external[i].rules[*index].selector.as_str(),
+            })
+        };
+        let reads_below = selectors().any(|selector| selector.contains(":has"));
+        // By state (`SvgElementState::state_changes`' bits): a paint rule
+        // has the pseudo-class with a `+` or `~` after it, so a change of
+        // that state reaches the element's later siblings.
+        let sibling_state = selectors()
+            .flat_map(|selector| {
+                [(":hover", 1u8), (":active", 2), (":focus", 4 | 8 | 16), (":checked", 32)].into_iter().filter_map(
+                    move |(pseudo, bits)| {
+                        selector
+                            .match_indices(pseudo)
+                            .any(|(at, _)| selector[at..].contains(['+', '~']))
+                            .then_some(bits)
+                    },
+                )
+            })
+            .fold(0, |all, bits| all | bits);
         let rules = Rc::new(SvgPaintRules {
             inline,
             external: Rc::downgrade(external),
@@ -23454,6 +23523,8 @@ impl layout_ctx::LayoutCtx {
             local,
             reads_state,
             vars_read_state,
+            reads_below,
+            sibling_state,
         });
         let mut prepass = self.svg_prepass.borrow_mut();
         prepass.paint_rules = Some(rules.clone());
@@ -23519,6 +23590,12 @@ pub(crate) struct SvgPaintRules {
     /// map then follows it while some presentation attribute holds `var()`
     /// (`SvgPrepass::var_attrs`).
     pub(crate) vars_read_state: bool,
+    /// HOVER-FULL-REBUILD: a paint rule has `:has`, so it can read the
+    /// state of the element's descendants.
+    pub(crate) reads_below: bool,
+    /// The states (`SvgElementState::state_changes`' bits) a paint rule
+    /// reads of an earlier sibling: the pseudo-class with `+` or `~` after it.
+    pub(crate) sibling_state: u8,
 }
 
 impl SvgPaintRules {
@@ -48538,6 +48615,27 @@ pub(crate) struct SvgElementState {
 }
 
 impl SvgElementState {
+    /// HOVER-FULL-REBUILD: the elements whose marks or checkedness differ
+    /// between this state and `now`, each with the bits that changed (the
+    /// marks', and 32 for checkedness).
+    pub(crate) fn state_changes(&self, now: &SvgElementState) -> Vec<(usize, u8)> {
+        let bits = |s: &SvgElementState, raw: usize| {
+            s.mark_bits(raw) | u8::from(s.checked.get(&raw).copied().unwrap_or(false)) << 5
+        };
+        let mut out: Vec<usize> = [self, now]
+            .into_iter()
+            .flat_map(|s| {
+                s.hover.iter().chain(&s.active).chain(&s.focus_within).chain(&s.focus).chain(s.checked.keys()).copied()
+            })
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        out.into_iter()
+            .map(|raw| (raw, bits(self, raw) ^ bits(now, raw)))
+            .filter(|(_, changed)| *changed != 0)
+            .collect()
+    }
+
     /// The marks this state puts on element `raw`, as bits.
     pub(crate) fn mark_bits(&self, raw: usize) -> u8 {
         u8::from(self.hover.contains(&raw))

@@ -171,9 +171,15 @@ fn a_hover_recomputes_the_paint_of_the_icons_under_the_hovered_element_only() {
     let icons: String = (0..30)
         .map(|_| "<span><svg width=20 height=20><path d='M0 0H20V20H0Z'/></svg></span>")
         .collect();
-    let html = PAGE.replace("<button id=b2>", &format!("<div>{icons}</div><button id=b2>"));
+    // The body fills the view, so the pointer stays in it (and in the
+    // root) as on a real page: only #b1 gains and loses the hover.
+    let html = PAGE
+        .replace("body{margin:0}", "body{margin:0;height:300px}")
+        .replace("<button id=b2>", &format!("<div>{icons}</div><button id=b2>"));
     let (mut engine, view) = page(&html);
-    engine.relayout(view).expect("relayout");
+    // Into the page once: the root and the body take the hover.
+    crate::hover_restyle_tests::hover(&mut engine, view, ON_B1);
+    crate::hover_restyle_tests::hover(&mut engine, view, NOWHERE);
     let computes = || SVG_PAINT_COMPUTES.with(std::cell::Cell::get);
     let before = computes();
     crate::hover_restyle_tests::hover(&mut engine, view, ON_B1);
