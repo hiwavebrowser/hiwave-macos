@@ -1139,3 +1139,21 @@ fn a_kept_svg_whose_paint_moved_is_built_again() {
     assert!(spliced >= 4, "the frames spliced ({spliced})");
     assert_eq!(mismatches, 0, "a kept svg box kept its old paint");
 }
+
+/// Cluster E (chatgpt): a class write took `display: contents` off an element. Its kept box was
+/// a contents box with its children's boxes beside it in the parent; the splice put the new block
+/// (with the children inside) in its place and left the old children beside it: 3 children where
+/// a full build has 1.
+#[test]
+fn an_element_that_stops_being_display_contents_matches_a_full_build() {
+    assert_same_as_a_full_cascade(
+        "contents off",
+        &page(
+            ".c{display:contents} #w{height:10px} #p > div{min-height:5px}",
+            "<div id=w></div><div id=p><div id=r class=c><div>a</div><div>b</div></div></div>",
+            "if (n == 3) document.getElementById('r').classList.remove('c'); \
+             if (n == 6) document.getElementById('r').classList.add('c'); \
+             document.getElementById('w').style.width = (n % 50 + 10) + 'px';",
+        ),
+    );
+}
