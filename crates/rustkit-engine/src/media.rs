@@ -59,7 +59,9 @@
 
 use rustkit_bindings::MediaCall;
 use rustkit_dom::{Document, Node, NodeType};
+use rustkit_media::fmp4::Codec;
 use rustkit_media::host::{Command, ItemStatus, MediaBackend, PlayerId, RgbaFrame, VideoFrames};
+use rustkit_media::mse::CodedFrame;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -71,6 +73,14 @@ pub(crate) const VIDEO_KEY_PREFIX: &str = "rustkit-video:";
 /// `node`'s video key for its run `player`.
 pub(crate) fn video_key(node: usize, player: PlayerId) -> String {
     format!("{VIDEO_KEY_PREFIX}{node}@{player}")
+}
+
+/// A new video key for `node`'s attached MediaSource: its frames paint under it. Unique
+/// in the process (the frames are posted to one table for every view), as a player's.
+fn mse_video_key(node: usize) -> String {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("{VIDEO_KEY_PREFIX}{node}@mse{n}")
 }
 
 pub(crate) fn is_video_key(key: &str) -> bool {
@@ -104,6 +114,31 @@ pub(crate) fn frame_to_upload(key: &str, has_texture: bool) -> Option<Arc<RgbaFr
     }
     *fresh = false;
     Some(frame.clone())
+}
+
+/// The picture `frames` (a run from a sync frame, in decode order) show at `pts`:
+/// VideoToolbox's output for it, else the last one out.
+#[cfg(target_os = "macos")]
+fn decode_shown(codec: &Codec, frames: &[CodedFrame], pts: f64) -> Option<RgbaFrame> {
+    let Codec::Avc(avcc) = codec else {
+        return None;
+    };
+    let mut decoder = rustkit_media::vt::VideoDecoder::h264(avcc).ok()?;
+    let mut best: Option<(f64, RgbaFrame)> = None;
+    for frame in frames {
+        for (t, picture) in decoder.decode(frame).ok()? {
+            let near = (t - pts).abs() < 1e-3;
+            if near || best.as_ref().is_none_or(|(b, _)| (*b - pts).abs() >= 1e-3) {
+                best = Some((t, picture));
+            }
+        }
+    }
+    best.map(|(_, picture)| picture)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn decode_shown(_: &Codec, _: &[CodedFrame], _: f64) -> Option<RgbaFrame> {
+    None
 }
 
 /// `MEDIA_ERR_DECODE`.
@@ -344,6 +379,10 @@ enum Stage {
         data: bool,
         /// The last status changed something: one more turn to see what follows.
         changed: bool,
+        /// The display-list key its frames are posted under.
+        key: String,
+        /// The presentation time of the frame shown, once one is.
+        shown: Option<f64>,
     },
 }
 
@@ -559,6 +598,9 @@ pub(crate) struct MediaElements {
     departed: HashMap<usize, Departed>,
     /// The MediaSources to detach, in the order their [`MSE_DETACH`] events were queued.
     detaches: std::collections::VecDeque<u32>,
+    /// An attached MediaSource's init segment sized a video since the engine last took
+    /// it ([`MediaElements::take_mse_resized`]): its box is laid out again.
+    mse_resized: bool,
 }
 
 /// A ranged fetch to start: `url`'s bytes [start, end) for `node`'s run `serial`.
@@ -698,6 +740,7 @@ impl MediaElements {
                 }
             }
         }
+        self.mse_resized |= resized;
         *changed = before != (e.state.clone(), *metadata, *data);
         if *changed && kinds.is_empty() {
             e.play.dirty = true;
@@ -710,6 +753,48 @@ impl MediaElements {
             });
         }
         resized
+    }
+
+    /// Whether a MediaSource sized a video since the last call (the box is laid out
+    /// again: the size may have come in a turn that only set the sizes).
+    pub(crate) fn take_mse_resized(&mut self) -> bool {
+        std::mem::take(&mut self.mse_resized)
+    }
+
+    /// MSE-M2 frames: each attached video with data at its playback position
+    /// (HAVE_CURRENT_DATA) shows the frame there: `video_at` gives the MediaSource's
+    /// coded frames to decode for it ([`rustkit_media::mse::SourceBuffer::video_run`]),
+    /// decoded here and posted under the element's video key when it is a frame not
+    /// shown yet. Returns whether one was posted.
+    pub(crate) fn show_mse_frames(
+        &mut self,
+        video_at: impl Fn(u32, f64) -> Option<(Codec, Vec<CodedFrame>, f64)>,
+    ) -> bool {
+        let mut posted = false;
+        for (node, e) in self.elements.iter_mut() {
+            let Stage::Mse { id, key, shown, .. } = &mut e.stage else {
+                continue;
+            };
+            if !e.video || e.state.ready_state < 2 {
+                continue;
+            }
+            let Some((codec, frames, pts)) = video_at(*id, e.state.current_time) else {
+                continue;
+            };
+            if *shown == Some(pts) {
+                continue;
+            }
+            // A frame that does not decode is not tried again at the same time.
+            *shown = Some(pts);
+            match decode_shown(&codec, &frames, pts) {
+                Some(picture) => {
+                    post_frame(key, picture);
+                    posted = true;
+                }
+                None => tracing::debug!(node = *node, pts, "MSE frame did not decode"),
+            }
+        }
+        posted
     }
 
     /// Whether the live loop has to keep turning for the media: a load is under way,
@@ -790,6 +875,7 @@ impl MediaElements {
                         player: PlayerLink { key: Some(key), .. },
                         ..
                     } => key.clone(),
+                    Stage::Mse { key, .. } => key.clone(),
                     _ => format!("{VIDEO_KEY_PREFIX}{n}"),
                 };
                 (*n, (e.state.width, e.state.height, key))
@@ -937,8 +1023,11 @@ impl MediaElements {
             // §4.8.11.5 load step 7; Chrome 148, media_mse_cft148 src_object
             // second_element).
             let was_empty = entry.state.network_state == 0;
-            let old_source = match entry.stage {
-                Stage::Mse { id, .. } => Some(id),
+            let old_source = match &entry.stage {
+                Stage::Mse { id, key, .. } => {
+                    forget_frame(key);
+                    Some(*id)
+                }
                 _ => None,
             };
             entry.serial += 1;
@@ -1021,6 +1110,8 @@ impl MediaElements {
                             metadata: false,
                             data: false,
                             changed: true,
+                            key: mse_video_key(raw),
+                            shown: None,
                         };
                         self.queue(raw, "loadstart");
                         continue;
@@ -1063,6 +1154,9 @@ impl MediaElements {
         for node in gone {
             self.pause(node);
             let e = self.elements.remove(&node).expect("listed");
+            if let Stage::Mse { key, .. } = &e.stage {
+                forget_frame(key);
+            }
             self.departures += 1;
             self.departed.insert(
                 node,

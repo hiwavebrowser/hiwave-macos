@@ -2662,6 +2662,21 @@ impl DomBindings {
         std::mem::take(&mut self.media.borrow_mut().loads)
     }
 
+    /// MSE-M2 frames: attached MediaSource `id`'s video at playback position `t` (its
+    /// codec, the coded frames to decode in decode order, the shown frame's presentation
+    /// time), or None when no buffered video covers `t`.
+    pub fn mse_video(
+        &self,
+        id: u32,
+        t: f64,
+    ) -> Option<(
+        rustkit_media::fmp4::Codec,
+        Vec<rustkit_media::mse::CodedFrame>,
+        f64,
+    )> {
+        self.media.borrow().mse_video(id, t)
+    }
+
     /// Whether script called `load()` on media element `node` since the engine last took
     /// the loads: that load aborts what the old resource had still to tell the element.
     pub fn media_load_pending(&self, node: usize) -> bool {

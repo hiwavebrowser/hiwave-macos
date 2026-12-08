@@ -87,6 +87,24 @@ impl MediaStore {
         (bytes, self.sources.len())
     }
 
+    /// MediaSource `id`'s video at `t`: its codec, the coded frames to decode (decode
+    /// order) and the shown frame's presentation time ([`mse::SourceBuffer::video_run`]),
+    /// from its first buffer with a video track.
+    pub(crate) fn mse_video(
+        &self,
+        id: u32,
+        t: f64,
+    ) -> Option<(rustkit_media::fmp4::Codec, Vec<mse::CodedFrame>, f64)> {
+        let buffer = self
+            .sources
+            .get(&id)?
+            .iter()
+            .flatten()
+            .find(|b| b.codec(true).is_some())?;
+        let (frames, shown) = buffer.video_run(t)?;
+        Some((buffer.codec(true)?.clone(), frames, shown))
+    }
+
     fn buffer(&mut self, args: &[JsValue]) -> Option<&mut mse::SourceBuffer> {
         let id = num(args, 3)? as u32;
         let i = num(args, 4)? as usize;

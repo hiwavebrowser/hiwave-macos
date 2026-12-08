@@ -428,6 +428,34 @@ impl SourceBuffer {
             .find(|t| t.video == video)
             .map_or(&[], |t| &t.frames)
     }
+
+    /// What shows the video frame at `t`: the coded frames to decode, in decode order,
+    /// from the last sync frame at or before it through it, and its presentation time.
+    /// The frame shown is the last one starting at or before `t`; before the first frame
+    /// of a buffered range (a range starts with its media segment's earliest frame of any
+    /// track: the fixture's video starts 48 ms after its audio), the range's first frame,
+    /// as Chrome 148 shows frame 0 at 0 s (media_mse_frame_cft148 seg1). None when no
+    /// buffered range holds `t`.
+    pub fn video_run(&self, t: f64) -> Option<(Vec<CodedFrame>, f64)> {
+        const EPS: f64 = 1e-6;
+        let track = self.tracks.iter().find(|t| t.video)?;
+        let frames = &track.frames;
+        let range = track.ranges.iter().find(|&&(s, e)| s <= t + EPS && t < e)?;
+        // Sorted by presentation time.
+        let shown = frames
+            .iter()
+            .rev()
+            .find(|f| f.pts <= t + EPS && t < f.pts + f.duration.max(EPS) + EPS)
+            .or_else(|| frames.iter().find(|f| f.pts > t && f.pts < range.1))?;
+        let mut order: Vec<&CodedFrame> = frames.iter().collect();
+        order.sort_by(|a, b| a.dts.total_cmp(&b.dts));
+        let at = order.iter().position(|f| std::ptr::eq(*f, shown))?;
+        let start = order[..=at].iter().rposition(|f| f.sync)?;
+        Some((
+            order[start..=at].iter().map(|f| (*f).clone()).collect(),
+            shown.pts,
+        ))
+    }
 }
 
 /// A MediaSource's `buffered`: the intersection of its buffers' ranges. Once ended,
@@ -888,6 +916,59 @@ mod tests {
         assert_eq!(sb.buffered(false), vec![(0.0, 1.0), (3.0, 5.0)]);
         let left: Vec<f64> = sb.frames(true).iter().map(|f| f.pts).collect();
         assert_eq!(left, [0.0, 3.0, 4.0]);
+    }
+
+    /// The run to decode for a time: from the last sync frame in decode order through
+    /// the frame shown, none in a gap or before the first sync frame.
+    #[test]
+    fn the_video_run_starts_at_the_last_sync_frame() {
+        let mut sb = SourceBuffer::new();
+        let frame = |pts: f64, dts: f64, sync: bool| CodedFrame {
+            pts,
+            dts,
+            duration: 1.0,
+            sync,
+            data: vec![pts as u8],
+        };
+        sb.tracks.push(TrackBuffer {
+            video: true,
+            codec: Codec::Avc(vec![]),
+            id: 1,
+            timescale: 1,
+            edit_start: 0,
+            need_sync: false,
+            ranges: vec![(0.0, 4.0), (6.0, 7.0)],
+            // I0 B1 P2 (decode order I0 P2 B1), then I3, a gap, then P6 (from I3).
+            frames: vec![
+                frame(0.0, 0.0, true),
+                frame(1.0, 2.0, false),
+                frame(2.0, 1.0, false),
+                frame(3.0, 3.0, true),
+                frame(6.0, 6.0, false),
+            ],
+        });
+        let pts = |run: Option<(Vec<CodedFrame>, f64)>| {
+            run.map(|(frames, shown)| (frames.iter().map(|f| f.pts).collect::<Vec<_>>(), shown))
+        };
+        assert_eq!(pts(sb.video_run(0.5)), Some((vec![0.0], 0.0)));
+        assert_eq!(pts(sb.video_run(1.5)), Some((vec![0.0, 2.0, 1.0], 1.0)));
+        assert_eq!(pts(sb.video_run(2.0)), Some((vec![0.0, 2.0], 2.0)));
+        assert_eq!(pts(sb.video_run(3.2)), Some((vec![3.0], 3.0)));
+        assert_eq!(pts(sb.video_run(4.5)), None);
+        assert_eq!(pts(sb.video_run(6.5)), Some((vec![3.0, 6.0], 6.0)));
+    }
+
+    /// The fixture's frame 0 is shown at 0 s, and frame 15 (10 fps, every frame a sync
+    /// frame) at 1.55 s, from itself alone.
+    #[test]
+    fn the_fixtures_video_run_is_one_frame() {
+        let sb = fed("av", &[1, 2]);
+        // Frame 0 starts at 48 ms, the range at 0 (the audio's start).
+        let (_, first) = sb.video_run(0.0).expect("frame 0");
+        assert!((first - 0.0483).abs() < 0.001, "{first}");
+        let (frames, shown) = sb.video_run(1.55).expect("covered");
+        assert_eq!(frames.len(), 1);
+        assert!((shown - 1.5483).abs() < 0.001, "{shown}");
     }
 
     #[test]

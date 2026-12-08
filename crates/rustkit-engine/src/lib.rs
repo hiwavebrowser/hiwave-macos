@@ -24571,7 +24571,9 @@ impl Engine {
         tick.resized |= view.media.poll(backend.as_ref());
         if let Some(bindings) = view.doc.bindings.as_ref() {
             tick.resized |= Self::poll_mse(&mut view.doc.media, bindings);
+            tick.new_frames |= view.doc.media.show_mse_frames(|id, t| bindings.mse_video(id, t));
         }
+        tick.resized |= view.media.take_mse_resized();
         if tick.resized {
             *view.lay.media_sizes.borrow_mut() = view.media.video_sizes();
         }
