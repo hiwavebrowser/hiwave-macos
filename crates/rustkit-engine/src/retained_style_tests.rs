@@ -994,3 +994,61 @@ fn a_paint_only_miss_cooldown_keeps_the_box_tree() {
         built_the_page.join("\n")
     );
 }
+
+/// RETAINED-STYLES-SPLICE cluster A (D2 boxes-verify: the mask-image and clip-path WPT pages, x,
+/// bing): an element inside an inline `<svg>` has no box of its own; the `<svg>`'s one box draws it,
+/// keyed by the markup of the whole subtree. A splice that builds only the written element leaves
+/// that box as it was. WPT css-masking/clip-path/clip-path-transform-mutated-001.html's write.
+#[test]
+fn a_style_write_inside_an_inline_svg_matches_a_full_build() {
+    assert_same_as_a_full_build(
+        "clipPath transform",
+        &page(
+            "#target{width:100px;height:100px;background-color:green;clip-path:url(#clip)}",
+            r#"<div id="target"></div><svg><clipPath id="clip"><rect width="1" height="1"/></clipPath></svg>"#,
+            "document.getElementById('clip').style.transform = 'scale(' + (n % 7 + 1) * 10 + ')';",
+        ),
+        None,
+    );
+}
+
+/// Cluster A: an attribute of a shape.
+#[test]
+fn an_attribute_write_on_an_svg_shape_matches_a_full_build() {
+    assert_same_as_a_full_build(
+        "rect width",
+        &page(
+            "",
+            "<svg width=100 height=100><rect id=r width=10 height=10 fill=green /></svg>",
+            "document.getElementById('r').setAttribute('width', n % 9 * 10 + 10);",
+        ),
+        None,
+    );
+}
+
+/// Cluster A: a class written on HTML inside a `<foreignObject>` (WPT css-masking/mask-image/
+/// mask-clip-5.html's markup).
+#[test]
+fn a_class_write_inside_a_foreign_object_matches_a_full_build() {
+    assert_same_as_a_full_build(
+        "foreignObject content class",
+        &page(
+            "foreignObject.mask{mask-repeat:no-repeat;mask-image:url(nothere.svg)} \
+             foreignObject.mask > div.content{background-color:blue;width:100%;height:100%} .zz{color:red;width:33px}",
+            r#"<svg width="200" height="200"><foreignObject class="mask" x="50" y="50" width="150" height="150"><div class="content"></div></foreignObject></svg>"#,
+            "document.querySelector('.content').classList.toggle('zz');",
+        ),
+        None,
+    );
+}
+
+/// Cluster A, the same shape outside SVG: a `<select>` draws its options' labels, and an option has
+/// no box of its own.
+#[test]
+fn an_option_text_write_matches_a_full_build() {
+    assert_same_as_a_full_build(
+        "option label",
+        &page("", "<select><option id=o>a</option></select>", "document.getElementById('o').textContent = 'opt' + n;"),
+        None,
+    );
+}
