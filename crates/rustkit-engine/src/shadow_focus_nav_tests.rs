@@ -120,3 +120,67 @@ fn a_delegating_host_is_not_a_stop() {
 fn a_hidden_element_in_a_shadow_tree_is_skipped() {
     check("hidden_inside");
 }
+
+/// #1771 R1 nit 2: Tab from a light button through a `<video controls>` (its controls are
+/// a closed user-agent tree) and on out. A document listener sees the video, never a part
+/// of its controls, as the focus events' `target` and `relatedTarget` (DOM §2.9 retargets
+/// both per listener), and a move between two parts is not seen outside the tree at all.
+/// Spec-derived (no Chrome receipt: its parts are not script-visible either way); the
+/// script-made trees' Chrome 148 values are in the bindings' `focus_related_target_tests`.
+#[test]
+fn a_document_listener_never_sees_a_controls_part_as_related_target() {
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine
+        .create_headless_view(Bounds::new(0, 0, 600, 400))
+        .expect("view");
+    engine
+        .load_html(
+            view,
+            "<html><body><button id=L>L</button>\
+             <video id=v controls style='display:block;width:300px;height:150px'></video>\
+             <button id=L2>L2</button><script>\
+             var out = [];\
+             function n(x) { return x ? (x.id || x.localName || String(x)) : 'null'; }\
+             ['focus', 'blur', 'focusin', 'focusout'].forEach(function (t) {\
+                 document.addEventListener(t, function (e) { out.push(t + ' ' + n(e.target) + ' rel=' + n(e.relatedTarget)); }, true);\
+             });\
+             document.getElementById('L').focus(); out.length = 0;\
+             </script></body></html>",
+        )
+        .expect("load_html");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    for _ in 0..4 {
+        rt.block_on(engine.pump_live(view, 16));
+    }
+    let mut seen = Vec::new();
+    for _ in 0..12 {
+        engine.handle_text_key(view, 0x09, "", false, false, false);
+        engine.handle_key_up(view, 0x09, "", false, false, false);
+        seen.push(read(&mut engine, view, "out.splice(0).join(' | ')"));
+        if read(&mut engine, view, "n(document.activeElement)") == "L2" {
+            break;
+        }
+    }
+    // L -> the video, then the parts (unseen), then the video -> L2.
+    assert_eq!(
+        seen.first().map(String::as_str),
+        Some("blur L rel=v | focusout L rel=v | focus v rel=L | focusin v rel=L"),
+        "{seen:?}"
+    );
+    assert_eq!(
+        seen.last().map(String::as_str),
+        Some("blur v rel=L2 | focusout v rel=L2 | focus L2 rel=v | focusin L2 rel=v"),
+        "{seen:?}"
+    );
+    assert!(
+        seen.len() > 2,
+        "the Tab walk went through the controls' parts: {seen:?}"
+    );
+    assert!(
+        seen[1..seen.len() - 1].iter().all(|s| s.is_empty()),
+        "{seen:?}"
+    );
+}
