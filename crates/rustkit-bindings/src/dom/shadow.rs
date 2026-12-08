@@ -73,7 +73,10 @@ pub(super) fn install(
                             // before it is inserted) changes nothing laid
                             // out; its insert is logged when it comes.
                             if super::rendered_connected(&node, document) {
-                                d.mark(DomDirty::Style, "shadow", crate::Logged::No);
+                                // #2950: logged, so a dirty set restyles the host's flat subtree
+                                // instead of the page.
+                                let logged = super::log_tree(&host, &node);
+                                d.mark(DomDirty::Style, "shadow", logged);
                             }
                             node_id(Some(root))
                         }

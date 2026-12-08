@@ -1818,16 +1818,20 @@ pub enum MutationKind {
     Style,
     /// A form control's value or checkedness.
     FormValue,
+    /// The host's shadow tree was attached, or its tree's `adoptedStyleSheets` set (#2950): the
+    /// host and everything under it in the flat tree style and build again. `node` is the host.
+    Tree,
 }
 
 impl MutationKind {
     /// Every kind, in a fixed order (the order counts are kept and logged in).
-    pub const ALL: [MutationKind; 5] = [
+    pub const ALL: [MutationKind; 6] = [
         MutationKind::Attribute,
         MutationKind::ChildList,
         MutationKind::Text,
         MutationKind::Style,
         MutationKind::FormValue,
+        MutationKind::Tree,
     ];
 
     /// The snake_case name the relayout log uses.
@@ -1838,6 +1842,7 @@ impl MutationKind {
             MutationKind::Text => "text",
             MutationKind::Style => "style",
             MutationKind::FormValue => "form_value",
+            MutationKind::Tree => "tree",
         }
     }
 
@@ -1855,7 +1860,7 @@ pub struct ScriptMutations {
     /// The first dirtying write: its kind and its node as `tag#id` (`tag`
     /// alone without an id; empty for a non-element).
     pub first: Option<(MutationKind, String)>,
-    counts: [u32; 5],
+    counts: [u32; 6],
 }
 
 impl ScriptMutations {

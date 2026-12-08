@@ -142,6 +142,7 @@ fn a_component_connecting_splices_like_a_full_build() {
     let mismatches = splice_mismatches_for_test();
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
     let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 200 }).expect("view");
+    let splices = splices_for_test().0;
     engine
         .load_html(view, "<!doctype html><body style=margin:0><div id=m>m</div><div id=h><i>light</i></div><div>after</div>")
         .expect("load_html");
@@ -151,7 +152,9 @@ fn a_component_connecting_splices_like_a_full_build() {
         .unwrap();
     let _ = engine.relayout(view);
     let mismatches = splice_mismatches_for_test() - mismatches;
+    let spliced = splices_for_test().0 - splices;
     set_retained_styles_for_test(None);
     assert_eq!(read(&mut engine, view, "window.__w"), "120,9,27", "Chrome 148");
+    assert!(spliced >= 2, "the forced reads spliced ({spliced})");
     assert_eq!(mismatches, 0);
 }

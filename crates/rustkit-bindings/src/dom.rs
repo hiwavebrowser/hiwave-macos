@@ -2272,6 +2272,24 @@ fn mutate_reach(host: &DomHost, args: &[JsValue], dirty: &crate::DirtyMark) -> (
 /// `__rustkit_dom_write(gen, op, id, a, b)`: the write, its mutation record, its trace and its dirty
 /// mark. A string answer is the DOMException name to throw. The inline style's native write
 /// (`__rustkit_style_write`) takes this same path.
+/// Push a [`MutationKind::Tree`] record on `shadow_host` (#2950), when the page has a log.
+pub(super) fn log_tree(host: &DomHost, shadow_host: &Rc<Node>) -> crate::Logged {
+    match host.mutation_log.as_ref() {
+        Some(log) => {
+            log.borrow_mut().push(MutationRecord {
+                node: shadow_host.id.raw() as usize,
+                kind: MutationKind::Tree,
+                attr: None,
+                old: None,
+                child: None,
+                gap: None,
+            });
+            crate::Logged::Yes
+        }
+        None => crate::Logged::No,
+    }
+}
+
 fn dom_write(
     h: &SharedDomHost,
     d: &crate::DirtyMark,
@@ -3832,7 +3850,13 @@ pub(crate) fn install(
                 return JsValue::Null;
             };
             node.set_adopted_styles(texts);
-            d.mark(DomDirty::Style, "sheet", crate::Logged::No);
+            // #2950: a shadow root's sheets reach its host's flat subtree only (`:host`, the tree,
+            // `::slotted`): logged on the host. The document's reach the page: no record.
+            let logged = match node.shadow_host() {
+                Some(shadow_host) => log_tree(&host, &shadow_host),
+                None => crate::Logged::No,
+            };
+            d.mark(DomDirty::Style, "sheet", logged);
             JsValue::Null
         }),
     )?;
