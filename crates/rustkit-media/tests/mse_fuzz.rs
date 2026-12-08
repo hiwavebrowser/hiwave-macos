@@ -554,8 +554,11 @@ fn junk_and_truncated_segments_never_panic_or_hang() {
         match rx.recv_timeout(CASE_LIMIT) {
             Ok((done, Ok(got))) => {
                 pictures += got.pictures;
-                // Junk slice data is a decode error, never a picture.
-                if names[done].contains("junk slices") && got.errors == 0 {
+                // Junk slice data is a decode error, never a picture. (In the muxed
+                // av set the walk over the mdat crosses audio samples and breaks the
+                // NAL lengths: that is an append error, nothing reaches the decoder.)
+                let name = &names[done];
+                if name.contains("junk slices") && !name.starts_with("av ") && got.errors == 0 {
                     junk_decoded.push(names[done].clone());
                 }
             }

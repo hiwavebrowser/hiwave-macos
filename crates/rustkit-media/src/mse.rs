@@ -30,8 +30,9 @@ pub struct CodedFrame {
     pub dts: f64,
     pub duration: f64,
     pub sync: bool,
-    /// The frame's bytes.
-    pub data: Vec<u8>,
+    /// The frame's bytes (boxed: a frame record is 48 bytes, within
+    /// [`FRAME_OVERHEAD`] with its allocation).
+    pub data: Box<[u8]>,
 }
 
 /// What an append changed.
@@ -145,8 +146,25 @@ impl SourceBuffer {
                     let init = self.init.as_ref().ok_or(fmp4::Error::Malformed(
                         "media segment before an init segment",
                     ))?;
-                    let frames =
-                        fmp4::parse_fragment(&buf[..mdat.range.end], b.range.clone(), mdat, init)?;
+                    // Each frame is charged to its stream's quota as it is read, so a
+                    // fragment of tiny samples cannot outgrow it (eviction made room
+                    // for the append's bytes; [`OVERRUN`] covers its frame records).
+                    let mut budget = fmp4::Budget {
+                        rooms: self
+                            .tracks
+                            .iter()
+                            .map(|t| (t.id, (limit(t) + OVERRUN).saturating_sub(memory(t))))
+                            .collect(),
+                        other: AUDIO_LIMIT,
+                        per_frame: FRAME_OVERHEAD,
+                    };
+                    let frames = fmp4::parse_fragment(
+                        &buf[..mdat.range.end],
+                        b.range.clone(),
+                        mdat,
+                        init,
+                        &mut budget,
+                    )?;
                     out.frames += self.add_group(buf, frames)?;
                     i += 1;
                 }
@@ -243,7 +261,8 @@ impl SourceBuffer {
                 self.timestamp_offset = start - earliest;
             }
         }
-        let mut kept: Vec<(usize, CodedFrame)> = Vec::new();
+        // The group's frames by track, moved (not copied) into the track buffers.
+        let mut kept: Vec<Vec<CodedFrame>> = self.tracks.iter().map(|_| Vec::new()).collect();
         for f in frames {
             let Some(at) = self.tracks.iter().position(|t| t.id == f.track) else {
                 continue;
@@ -267,31 +286,23 @@ impl SourceBuffer {
                 continue;
             }
             t.need_sync = false;
-            kept.push((
-                at,
-                CodedFrame {
-                    pts,
-                    dts,
-                    duration,
-                    sync: f.sync,
-                    data: buf[f.data].to_vec(),
-                },
-            ));
+            kept[at].push(CodedFrame {
+                pts,
+                dts,
+                duration,
+                sync: f.sync,
+                data: buf[f.data].into(),
+            });
         }
-        let Some(group_start) = kept.iter().map(|(_, f)| f.pts).reduce(f64::min) else {
+        let all = || kept.iter().flatten();
+        let Some(group_start) = all().map(|f| f.pts).reduce(f64::min) else {
             return Ok(0);
         };
-        let count = kept.len();
-        self.group_end = kept
-            .iter()
-            .map(|(_, f)| f.pts + f.duration)
+        let count = all().count();
+        self.group_end = all()
+            .map(|f| f.pts + f.duration)
             .fold(f64::NEG_INFINITY, f64::max);
-        for (at, t) in self.tracks.iter_mut().enumerate() {
-            let mine: Vec<CodedFrame> = kept
-                .iter()
-                .filter(|(i, _)| *i == at)
-                .map(|(_, f)| f.clone())
-                .collect();
+        for (t, mine) in self.tracks.iter_mut().zip(kept) {
             // The group's presentation interval: with frames reordered (B-frames) the last
             // in decode order is not the last shown (MSE §3.5.8 adds each frame's interval).
             let Some(from) = mine.iter().map(|f| f.pts).reduce(f64::min) else {
@@ -376,7 +387,7 @@ impl SourceBuffer {
             } else {
                 new_bytes / count
             };
-            let limit = if t.video { VIDEO_LIMIT } else { AUDIO_LIMIT };
+            let limit = limit(t);
             if held + share <= limit {
                 continue;
             }
@@ -599,6 +610,20 @@ pub const VIDEO_LIMIT: usize = 150 << 20;
 /// receipt's 1425 appends before QuotaExceededError and its 15-frame eviction. The two
 /// limits are Chrome's too, not the spec's.
 pub const FRAME_OVERHEAD: usize = 111;
+
+/// How far past its quota one admitted append may take a stream. Eviction makes room
+/// for an append's bytes (as Chrome does); its frames also cost a record each
+/// ([`FRAME_OVERHEAD`]), which this covers for real streams, while a fragment of tiny
+/// samples (a record per byte) runs out of it and is refused as it is parsed.
+pub const OVERRUN: usize = 1 << 20;
+
+fn limit(t: &TrackBuffer) -> usize {
+    if t.video {
+        VIDEO_LIMIT
+    } else {
+        AUDIO_LIMIT
+    }
+}
 
 fn memory(t: &TrackBuffer) -> usize {
     t.frames.iter().map(|f| f.data.len() + FRAME_OVERHEAD).sum()
@@ -928,7 +953,7 @@ mod tests {
             dts: pts,
             duration: 1.0,
             sync,
-            data: vec![],
+            data: Box::default(),
         };
         let mut sb = SourceBuffer::new();
         sb.tracks.push(TrackBuffer {
@@ -963,7 +988,7 @@ mod tests {
             dts,
             duration: 1.0,
             sync,
-            data: vec![pts as u8],
+            data: vec![pts as u8].into(),
         };
         sb.tracks.push(TrackBuffer {
             video: true,

@@ -21,6 +21,59 @@ pub enum Error {
     Truncated,
     /// A box that must be there is missing, or a field holds a value no stream has.
     Malformed(&'static str),
+    /// The frames would hold more than the stream's quota has room for
+    /// ([`Budget`]): refused before they are made.
+    OverQuota,
+}
+
+/// What a fragment's frames may cost, charged as each sample is read (so a fragment
+/// of tiny samples is refused before its frames are made): each frame costs its bytes
+/// and `per_frame`, against its track's room (`rooms`, by track id; a track not
+/// listed charges `other`).
+#[derive(Debug, Clone)]
+pub struct Budget {
+    pub rooms: Vec<(u32, usize)>,
+    pub other: usize,
+    pub per_frame: usize,
+}
+
+impl Budget {
+    /// Room enough for anything (tests and tools that hold what they parse briefly).
+    pub fn unlimited() -> Budget {
+        Budget {
+            rooms: Vec::new(),
+            other: usize::MAX,
+            per_frame: 0,
+        }
+    }
+
+    fn charge(&mut self, track: u32, bytes: usize) -> Result<(), Error> {
+        let cost = bytes.saturating_add(self.per_frame);
+        let room = match self.rooms.iter_mut().find(|(id, _)| *id == track) {
+            Some((_, room)) => room,
+            None => &mut self.other,
+        };
+        *room = room.checked_sub(cost).ok_or(Error::OverQuota)?;
+        Ok(())
+    }
+}
+
+/// Whether `sample` is H.264 as MP4 stores it: NAL units, each after a big-endian
+/// length of `size` bytes, at least one byte long, filling the sample exactly
+/// (Chrome 148 refuses anything else at append: media_mse_cft148 tiny_samples).
+fn is_length_prefixed(sample: &[u8], size: usize) -> bool {
+    let mut at = 0;
+    while at < sample.len() {
+        let Some(head) = sample.get(at..at + size) else {
+            return false;
+        };
+        let len = head.iter().fold(0usize, |n, &b| (n << 8) | b as usize);
+        if len == 0 || len > sample.len() - at - size {
+            return false;
+        }
+        at += size + len;
+    }
+    !sample.is_empty()
 }
 
 /// A complete top-level box: its four-character type and its whole extent (header
@@ -431,12 +484,14 @@ pub fn payload(buf: &[u8], b: &BoxRef) -> Result<Range<usize>, Error> {
 /// `buf`, which holds the moof and its `mdat`. Every sample lies in the mdat's payload
 /// and no two share a byte, so a fragment's frames never hold more than its mdat (a
 /// page could otherwise point every `trun` at the same bytes); media times that do not
-/// fit an i64 are an error.
+/// fit an i64 are an error. Each frame is charged to `budget` before it is made, and
+/// an H.264 sample must be length-prefixed NAL units.
 pub fn parse_fragment(
     buf: &[u8],
     moof: Range<usize>,
     mdat: &BoxRef,
     init: &Init,
+    budget: &mut Budget,
 ) -> Result<Vec<Frame>, Error> {
     if &mdat.kind != b"mdat" {
         return Err(Error::Malformed("moof without its mdat"));
@@ -503,6 +558,11 @@ pub fn parse_fragment(
             None => 0,
         };
         let audio = matches!(track.kind, TrackKind::Audio { .. });
+        // avcC's lengthSizeMinusOne.
+        let nal_length = match &track.codec {
+            Codec::Avc(avcc) => avcc.get(4).map(|b| (b & 3) as usize + 1),
+            _ => None,
+        };
         let mut cursor = base;
         for trun in parts.iter().filter(|b| &b.kind == b"trun") {
             let mut r = full_box(buf, trun)?;
@@ -543,6 +603,12 @@ pub fn parse_fragment(
                 if taken > data.len() {
                     return Err(Error::Malformed("sample data overlaps"));
                 }
+                if let Some(size) = nal_length {
+                    if !is_length_prefixed(&buf[cursor..end], size) {
+                        return Err(Error::Malformed("H.264 sample is not NAL units"));
+                    }
+                }
+                budget.charge(id, s as usize)?;
                 frames.push(Frame {
                     track: id,
                     dts,
@@ -685,7 +751,14 @@ mod tests {
         assert_eq!(used, bytes.len());
         let kinds: Vec<&[u8; 4]> = boxes.iter().map(|b| &b.kind).collect();
         assert_eq!(kinds, [b"moof", b"mdat"]);
-        parse_fragment(bytes, boxes[0].range.clone(), &boxes[1], init).unwrap()
+        parse_fragment(
+            bytes,
+            boxes[0].range.clone(),
+            &boxes[1],
+            init,
+            &mut Budget::unlimited(),
+        )
+        .unwrap()
     }
 
     #[test]
@@ -897,7 +970,9 @@ mod tests {
                 let _ = parse_init(bytes, b.range.clone());
             }
             if let (b"moof", Some(mdat)) = (&b.kind, boxes.get(n + 1)) {
-                if let Ok(frames) = parse_fragment(bytes, b.range.clone(), mdat, i) {
+                if let Ok(frames) =
+                    parse_fragment(bytes, b.range.clone(), mdat, i, &mut Budget::unlimited())
+                {
                     for f in frames {
                         assert!(f.data.start <= f.data.end && f.data.end <= bytes.len());
                     }
