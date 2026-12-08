@@ -1752,6 +1752,65 @@
       "seeked": true,
       "ended": true,
       "t": 4.0483
+    },
+    "decode_error": {
+      "log": [
+        "<src=objectURL>",
+        "v:loadstart:rs0:ns2:p1:s0:e0",
+        "ms:sourceopen:open:dNaN",
+        "list:addsourcebuffer:1",
+        "<sb0.append /v64/init.mp4>",
+        "sync:updating=1",
+        "sb0:updatestart:u1:[]",
+        "sb0:update:u0:[]",
+        "sb0:updateend:u0:[]",
+        "v:durationchange:rs1:ns2:p1:s0:e0",
+        "v:resize:rs1:ns2:p1:s0:e0",
+        "v:loadedmetadata:rs1:ns2:p1:s0:e0",
+        "<sb0.append junk-slice seg1>",
+        "sync:updating=1",
+        "sb0:updatestart:u1:[]",
+        "sb0:update:u0:[[0,1]]",
+        "sb0:updateend:u0:[[0,1]]",
+        "v:error:rs1:ns1:p1:s0:e0",
+        "<play()>",
+        "v:play:rs1:ns1:p0:s0:e0",
+        "v:waiting:rs1:ns1:p0:s0:e0"
+      ],
+      "junked": 20,
+      "errored": true,
+      "at_error": {
+        "rs": 1,
+        "err": 3,
+        "ms_state": "open"
+      },
+      "play": "pending",
+      "state": {
+        "sb": [
+          [
+            [
+              0,
+              1
+            ]
+          ]
+        ],
+        "v": [
+          [
+            0,
+            1
+          ]
+        ],
+        "ms_duration": "Infinity",
+        "v_duration": "Infinity",
+        "rs": 1,
+        "w": 64,
+        "h": 48,
+        "ms_state": "open"
+      },
+      "error": 3,
+      "paused": false,
+      "t": 0,
+      "append_after_error": "InvalidStateError"
     }
   }
 }

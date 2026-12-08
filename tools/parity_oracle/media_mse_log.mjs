@@ -353,6 +353,50 @@ const CASES = {
     await sleep(100);
     return { log: r.log, state: r.state(), error: r.v.error && r.v.error.code, append_after_error: after };
   },
+  // M-decode-error: a segment whose boxes and NAL lengths are intact but whose slice
+  // data is junk parses (the append succeeds) and fails in the decoder once played.
+  decode_error: async (V) => {
+    const r = new Rig();
+    await r.open();
+    r.add(V);
+    await r.append(0, '/v64/init.mp4');
+    const seg = await r.bytes('/v64/seg1.m4s');
+    const bad = seg.slice();
+    const dv = new DataView(bad.buffer);
+    // Walk the top-level boxes to the mdat, then its length-prefixed NAL units: each
+    // keeps its length and header byte, the rest becomes 0xff.
+    let at = 0, junked = 0;
+    while (at + 8 <= bad.length) {
+      const size = dv.getUint32(at);
+      const type = String.fromCharCode(...bad.slice(at + 4, at + 8));
+      if (type === 'mdat') {
+        let n = at + 8;
+        while (n + 4 <= at + size) {
+          const len = dv.getUint32(n);
+          for (let i = n + 5; i < n + 4 + len && i < at + size; i++) bad[i] = 0xff;
+          junked++;
+          n += 4 + len;
+        }
+      }
+      if (size < 8) break;
+      at += size;
+    }
+    await r.append(0, bad, 'junk-slice seg1');
+    const errored = await r.until('error', 3000);
+    const at_error = { rs: r.v.readyState, err: r.v.error && r.v.error.code, ms_state: r.ms.readyState };
+    await sleep(200);
+    r.mark('play()');
+    // play() after a decode error may never settle: record what it did in 500 ms.
+    const play = await Promise.race([r.v.play().then(() => 'resolved', (e) => e.name), sleep(500).then(() => 'pending')]);
+    let after = null;
+    try { r.sbs[0].appendBuffer(await r.bytes('/v64/seg2.m4s')); after = 'ok'; } catch (e) { after = e.name; }
+    await sleep(100);
+    return {
+      log: r.log, junked, errored, at_error, play, state: r.state(),
+      error: r.v.error && r.v.error.code, paused: r.v.paused, t: +r.v.currentTime.toFixed(4),
+      append_after_error: after,
+    };
+  },
   // Sequence mode: segments 3 then 1 then 4 land back to back from 0; timestampOffset
   // after each; the mode setter's checks; an offset set before the next append.
   sequence: async (AV) => {
@@ -567,7 +611,7 @@ const CASES = {
   },
 };
 
-const ARGS = { play_through: [AV], play_starve: [AV], play_pause_frame: [AV], play_seek: [AV], sequence: [AV], change_type: [V], quota: [AV], abort: [AV], type: [TYPES], append: [AV], split: [V, A], gap: [AV], offset: [AV], remove: [AV], end: [AV], seek: [AV], switch: [V], error: [AV], close: [AV] };
+const ARGS = { decode_error: [V], play_through: [AV], play_starve: [AV], play_pause_frame: [AV], play_seek: [AV], sequence: [AV], change_type: [V], quota: [AV], abort: [AV], type: [TYPES], append: [AV], split: [V, A], gap: [AV], offset: [AV], remove: [AV], end: [AV], seek: [AV], switch: [V], error: [AV], close: [AV] };
 const out = {};
 for (const [name, fn] of Object.entries(CASES).filter(([n]) => !ONLY || n === ONLY)) {
   const page = await servedPage();

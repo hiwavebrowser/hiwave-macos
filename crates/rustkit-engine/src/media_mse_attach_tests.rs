@@ -24,8 +24,13 @@ const RIG: &str = include_str!("../../../tools/parity_oracle/media_mse_rig.js");
 const AV: &str = "video/mp4; codecs=\"avc1.42E01E, mp4a.40.2\"";
 
 fn fixture(name: &str) -> Vec<u8> {
+    fixture_in("av", name)
+}
+
+/// A file of fixture set `dir` (fixtures/media/mse/`dir`).
+fn fixture_in(dir: &str, name: &str) -> Vec<u8> {
     std::fs::read(format!(
-        "{}/../../fixtures/media/mse/av/{name}",
+        "{}/../../fixtures/media/mse/{dir}/{name}",
         env!("CARGO_MANIFEST_DIR")
     ))
     .expect("fixture")
@@ -54,6 +59,11 @@ impl Page {
         ] {
             let path: &'static str = Box::leak(format!("/av/{name}").into_boxed_str());
             routes.push((path, "application/octet-stream", fixture(name)));
+        }
+        // The video-only set (64x48), for the cases that corrupt its slices.
+        for name in ["init.mp4", "seg1.m4s", "seg2.m4s", "seg3.m4s", "seg4.m4s"] {
+            let path: &'static str = Box::leak(format!("/v64/{name}").into_boxed_str());
+            routes.push((path, "application/octet-stream", fixture_in("v64", name)));
         }
         let server = serve_media(routes);
         let mut engine = Engine::new(EngineConfig::default()).expect("engine");
