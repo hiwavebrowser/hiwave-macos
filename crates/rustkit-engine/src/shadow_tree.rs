@@ -437,6 +437,22 @@ pub(crate) fn tree_reads_style_attribute(root: &Rc<Node>) -> bool {
     style_texts(root, false).iter().any(|text| text_reads_style_attribute(text)) || nested(root)
 }
 
+/// STYLE-PAINT-CHECK: whether a shadow sheet that can see `node` may read its `style`
+/// attribute: the sheets of the tree it is in (and the trees nested there), of its own shadow
+/// tree (`:host([style])`), and of the tree it is slotted into (`::slotted([style])`).
+pub(crate) fn shadow_sheets_read_style_attribute(node: &Rc<Node>) -> bool {
+    let reads = |root: Option<Rc<Node>>| root.is_some_and(|root| tree_reads_style_attribute(&root));
+    reads(node.containing_shadow_root())
+        || reads(node.shadow_root())
+        || node.parent().is_some_and(|parent| reads(parent.shadow_root()))
+}
+
+/// The sheet texts of the shadow tree at `root` (its `<style>` elements, `<noscript>` ones
+/// included, then its adopted sheets).
+pub(crate) fn tree_style_texts(root: &Rc<Node>) -> Vec<String> {
+    style_texts(root, false)
+}
+
 /// Whether CSS `text` has an attribute selector on `style` (`[style`, `[ style`, `[*|style`, any
 /// case).
 pub(crate) fn text_reads_style_attribute(text: &str) -> bool {

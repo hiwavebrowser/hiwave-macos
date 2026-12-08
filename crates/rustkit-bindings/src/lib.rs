@@ -218,6 +218,7 @@ mod web_scroll;
 mod svg_geometry;
 mod web_url;
 
+pub use dom::{paint_property_reads, var_use_reads};
 pub use dom::{
     AnimatedStyles, BoxGeometry, ControlWrites, CssAnimationControl, ForcedReadProbe, CssAnimationInfo, ElementScrolls,
     ComputedLines, ForcedGeometry, ForcedLayout, GeometrySource, HitTester, TextRects, SelectorMatchFn, SharedAnimatedStyles,
@@ -1558,14 +1559,14 @@ pub(crate) enum Logged {
 
 /// A layer write of paint properties (`opacity`, `color`,
 /// `background-color`, the border colours): the computed style sees it.
-pub(crate) const LAYER_PAINT: u8 = 1;
+pub const LAYER_PAINT: u8 = 1;
 /// A layer write of `transform` (and `translate`/`rotate`/`scale`): the
 /// computed style, the transformed rects, hit testing and the scroll
 /// extents see it; offset and client boxes do not.
-pub(crate) const LAYER_TRANSFORM: u8 = 2;
+pub const LAYER_TRANSFORM: u8 = 2;
 /// An inline style write of `opacity` (TREE-REUSE step (2)): below 1 it makes a stacking
 /// context, which can reorder what paints above what, so a hit test sees it; no box moves.
-pub(crate) const LAYER_STACKING: u8 = 4;
+pub const LAYER_STACKING: u8 = 4;
 
 impl DirtyMark {
     /// A script write of kind `kind` that invalidated `bucket`.
@@ -1663,7 +1664,7 @@ impl DirtyMark {
         match read {
             "computed_style" => layer != 0,
             "hit_test" => layer & (LAYER_TRANSFORM | LAYER_STACKING) != 0,
-            "rect" | "scroll_size" | "element_scroll" | "scroll_chain" | "window_scroll" | "scroll_to" => {
+            "rect" | "text_rects" | "scroll_size" | "element_scroll" | "scroll_chain" | "window_scroll" | "scroll_to" => {
                 layer & LAYER_TRANSFORM != 0
             }
             _ => false,
@@ -1886,8 +1887,9 @@ pub struct MutationRecord {
     /// The attribute set or removed (lowercased on an HTML element);
     /// `checked` for a checkedness change.
     pub attr: Option<String>,
-    /// The value before the write, kept for `class` and `id` only (`None`
-    /// also when the attribute was absent).
+    /// The value before the write, kept for `class`, `id` and `style` only
+    /// (`None` also when the attribute was absent, and for an animation's
+    /// restyle record, which has no `attr`).
     pub old: Option<String>,
     /// [`MutationKind::ChildList`]: the node inserted, removed or moved
     /// under `node`. `None` means all of `node`'s children were replaced
@@ -3534,11 +3536,28 @@ impl DomBindings {
         self.dom_host.borrow_mut().has_rules = probe;
     }
 
-    /// Whether some rule of the page's sheets reads the `style` attribute or uses `:has()`,
-    /// asked when an inline style write changes only paint properties: with one, the write can
-    /// change which rules match, and a geometry read after it lays the page out (TREE-REUSE
-    /// step (2)). Without a probe the answer is yes.
-    pub fn set_style_attr_rules_probe(&self, probe: Option<std::rc::Rc<dyn Fn() -> bool>>) {
+    /// Whether an inline style write on the node from the old value to the new one (`None`:
+    /// absent) can change which rules match: a `style` attribute selector of a sheet that can see
+    /// the node (the document's, or a shadow tree's) passes on one side and not the other, or the
+    /// page uses `:has()`. Asked when the write changes only paint properties: with a yes, a
+    /// geometry read after it lays the page out (TREE-REUSE step (2), STYLE-PAINT-CHECK).
+    /// Without a probe the answer is yes.
+    /// STYLE-PAINT-CHECK: what the uses of a custom property that can see the node read, or
+    /// `None` when one may move a box (`DomHost::custom_property_uses`). Without a probe every
+    /// custom property write may move one.
+    #[allow(clippy::type_complexity)]
+    pub fn set_custom_property_uses_probe(
+        &self,
+        probe: Option<std::rc::Rc<dyn Fn(&std::rc::Rc<rustkit_dom::Node>, &str) -> Option<u8>>>,
+    ) {
+        self.dom_host.borrow_mut().custom_property_uses = probe;
+    }
+
+    #[allow(clippy::type_complexity)]
+    pub fn set_style_attr_rules_probe(
+        &self,
+        probe: Option<std::rc::Rc<dyn Fn(&std::rc::Rc<rustkit_dom::Node>, Option<&str>, Option<&str>) -> bool>>,
+    ) {
         self.dom_host.borrow_mut().style_attr_rules = probe;
     }
 

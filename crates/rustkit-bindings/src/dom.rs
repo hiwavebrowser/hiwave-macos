@@ -372,7 +372,13 @@ pub(crate) struct DomHost {
     /// Whether some rule of the page's sheets reads the `style` attribute (`[style*=..]`) or
     /// uses `:has()` (the engine's rule index), so an inline style write can change which rules
     /// match. `None` until the engine installs it: assumed yes (TREE-REUSE step (2)).
-    pub(crate) style_attr_rules: Option<Rc<dyn Fn() -> bool>>,
+    pub(crate) style_attr_rules: Option<Rc<dyn Fn(&Rc<Node>, Option<&str>, Option<&str>) -> bool>>,
+    /// STYLE-PAINT-CHECK: what the uses of a custom property that can see the node read
+    /// (`custom_property_reads`): the read bits when every use of `var(--name)` in a sheet or an
+    /// inline style that can reach the node or its subtree is in a paint property's value, `None`
+    /// when one may move a box. `None` until the engine installs it: assumed to move one.
+    #[allow(clippy::type_complexity)]
+    pub(crate) custom_property_uses: Option<Rc<dyn Fn(&Rc<Node>, &str) -> Option<u8>>>,
     /// REBUILD-AUDIT-READS: whether the page's sheets have an `@container` rule (as of the last
     /// build, the style-only ones included). A style-only build answers container queries with
     /// the last layout's container sizes, so with one a read of style alone lays out as before.
@@ -1802,7 +1808,7 @@ fn write_record(host: &DomHost, args: &[JsValue]) -> Option<MutationRecord> {
             } else {
                 name.to_string()
             };
-            let old = matches!(name.as_str(), "class" | "id")
+            let old = matches!(name.as_str(), "class" | "id" | "style")
                 .then(|| node.get_attribute(&name).map(str::to_string))
                 .flatten();
             let kind = match name.as_str() {
@@ -1971,7 +1977,64 @@ const PAINT_STYLE_PROPERTIES: &[(&str, u8)] = &[
     ("text-decoration-color", crate::LAYER_PAINT),
     ("caret-color", crate::LAYER_PAINT),
     ("opacity", crate::LAYER_PAINT | crate::LAYER_STACKING),
+    // STYLE-PAINT-CHECK: the background longhands draw inside the box they belong to
+    // (`background-attachment` is left out: `fixed` paints against the viewport). An image that
+    // must be fetched (`url(`) is not taken, in the written value or in a custom property's.
+    ("background-image", crate::LAYER_PAINT),
+    ("background-position", crate::LAYER_PAINT),
+    ("background-position-x", crate::LAYER_PAINT),
+    ("background-position-y", crate::LAYER_PAINT),
+    ("background-size", crate::LAYER_PAINT),
+    ("background-repeat", crate::LAYER_PAINT),
+    ("background-origin", crate::LAYER_PAINT),
+    ("background-clip", crate::LAYER_PAINT),
+    ("fill", crate::LAYER_PAINT),
+    ("stroke", crate::LAYER_PAINT),
+    ("stop-color", crate::LAYER_PAINT),
+    ("flood-color", crate::LAYER_PAINT),
+    ("lighting-color", crate::LAYER_PAINT),
 ];
+
+/// STYLE-PAINT-CHECK: the transform properties. A transform moves no box in the layout, but the
+/// rects, hit tests and scroll extents see it (`LAYER_TRANSFORM`); and one that comes or goes
+/// changes what the box establishes (a containing block for fixed and absolute descendants, a
+/// stacking context), so only a change between two transforms is taken.
+const TRANSFORM_STYLE_PROPERTIES: &[&str] = &["transform", "translate", "rotate", "scale", "transform-origin"];
+
+/// STYLE-PAINT-CHECK, the shared check: the read bits of a change of `property` from `old` to
+/// `new` (`None`: not declared) when it moves no box ([`crate::LAYER_PAINT`], with
+/// [`crate::LAYER_STACKING`] for `opacity` and [`crate::LAYER_TRANSFORM`] for a transform), or
+/// `None` when it may. A custom property is not answered here (its uses decide:
+/// `custom_property_uses`). The forced-read path and the engine's own uses of custom properties
+/// ask the same table.
+pub fn paint_property_reads(property: &str, old: Option<&str>, new: Option<&str>) -> Option<u8> {
+    let fetches = |v: Option<&str>| v.is_some_and(|v| v.to_ascii_lowercase().contains("url("));
+    if fetches(old) || fetches(new) {
+        return None;
+    }
+    if TRANSFORM_STYLE_PROPERTIES.contains(&property) {
+        let establishes = |v: Option<&str>| {
+            v.is_some_and(|v| {
+                let v = v.trim().to_ascii_lowercase();
+                !v.is_empty() && v != "none" && !v.contains("var(") && !v.contains("inherit") && !v.contains("unset")
+                    && !v.contains("initial") && !v.contains("revert")
+            })
+        };
+        return (property == "transform-origin" || (establishes(old) && establishes(new)))
+            .then_some(crate::LAYER_TRANSFORM | crate::LAYER_PAINT);
+    }
+    PAINT_STYLE_PROPERTIES.iter().find(|(p, _)| *p == property).map(|(_, bits)| *bits)
+}
+
+/// The read bits of a property that uses a custom property's value (`var(--x)` in its value):
+/// as [`paint_property_reads`], for a value that is a transform on both sides; `None` when it
+/// may move a box (a custom property's own declarations are not asked).
+pub fn var_use_reads(property: &str) -> Option<u8> {
+    match TRANSFORM_STYLE_PROPERTIES.contains(&property) {
+        true => Some(crate::LAYER_TRANSFORM | crate::LAYER_PAINT),
+        false => paint_property_reads(property, None, None),
+    }
+}
 
 /// An inline style's declarations as `name -> value` (names ASCII-lowercased, the last of a name
 /// wins), or `None` when the text holds anything a split on `;` and `:` could misread: a quote, an
@@ -2000,19 +2063,33 @@ fn plain_declarations(text: &str) -> Option<HashMap<String, String>> {
 /// (`PAINT_STYLE_PROPERTIES`); `None` when one may move a box, or when the page has a rule that
 /// reads the attribute or a `:has()` (`DomHost::style_attr_rules`), through which the write can
 /// change which rules match.
-fn paint_style_reads(host: &DomHost, old: Option<&str>, new: Option<&str>) -> Option<u8> {
-    if host.style_attr_rules.as_ref().is_none_or(|rules| rules()) {
+fn paint_style_reads(host: &DomHost, node: &Rc<Node>, old: Option<&str>, new: Option<&str>) -> Option<u8> {
+    if host.style_attr_rules.as_ref().is_none_or(|rules| rules(node, old, new)) {
         return None;
     }
     let old = plain_declarations(old.unwrap_or(""))?;
     let new = plain_declarations(new.unwrap_or(""))?;
     let mut reads = 0;
     for name in old.keys().chain(new.keys()) {
-        if old.get(name) == new.get(name) {
+        let (was, is) = (old.get(name).map(String::as_str), new.get(name).map(String::as_str));
+        if was == is {
             continue;
         }
-        let (_, bits) = PAINT_STYLE_PROPERTIES.iter().find(|(property, _)| property == name)?;
-        reads |= bits;
+        reads |= match name.starts_with("--") {
+            // STYLE-PAINT-CHECK: a custom property reads as its uses do. One that comes or goes
+            // can turn a `var()` without a fallback invalid, and a transform then `none`.
+            true => {
+                let probe = host.custom_property_uses.as_ref()?;
+                let uses = probe(node, name)?;
+                let fetches = |v: Option<&str>| v.is_some_and(|v| v.to_ascii_lowercase().contains("url("));
+                if fetches(was) || fetches(is) || (uses & crate::LAYER_TRANSFORM != 0 && (was.is_none() || is.is_none())) {
+                    return None;
+                }
+                // The computed style sees the value, used or not.
+                uses | crate::LAYER_PAINT
+            }
+            false => paint_property_reads(name, was, is)?,
+        };
     }
     (reads != 0).then_some(reads)
 }
@@ -2131,7 +2208,7 @@ fn write_reach(host: &DomHost, args: &[JsValue], dirty: &crate::DirtyMark) -> (R
         _ if cause == "style" && is_html_element(&node) => {
             let new = (op == "setAttr").then(|| string_arg(args, 4).unwrap_or(""));
             let old = node.get_attribute("style");
-            match paint_style_reads(host, old.as_deref(), new) {
+            match paint_style_reads(host, &node, old.as_deref(), new) {
                 Some(reads) => (Reach::Paint(reads), cause),
                 None => (Reach::Seen, cause),
             }

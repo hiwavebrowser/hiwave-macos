@@ -79,6 +79,14 @@ pub(crate) struct InvalidationIndex {
     pub(crate) ids: HashMap<String, u8>,
     /// Lowercased attribute names.
     pub(crate) attributes: HashMap<String, u8>,
+    /// STYLE-PAINT-CHECK: every attribute selector on `style`, its text inside the brackets
+    /// (`style*=--material-icon`). An inline style write changes which rules match only if one of
+    /// these passes on one side of it and not the other.
+    pub(crate) style_tests: Vec<String>,
+    /// Some `style` attribute selector these cannot test (a namespace prefix): any write may.
+    pub(crate) style_tests_unsure: bool,
+    /// STYLE-PAINT-CHECK: what each custom property's uses in these sheets read.
+    pub(crate) var_uses: crate::style_paint_check::VarUses,
     /// Lowercased pseudo-class names, without the colon.
     pub(crate) pseudos: HashMap<String, u8>,
     /// Some rule reads position among siblings: a structural pseudo-class
@@ -199,6 +207,14 @@ fn push_carrier(list: &mut Vec<Carrier>, compound: &str) {
 }
 
 impl InvalidationIndex {
+    /// STYLE-PAINT-CHECK: whether an inline style write from `old` to `new` (`None`: absent) can
+    /// change which of the index's rules match: a `style` attribute selector passes on one side
+    /// and not the other. A `:has()` is not asked here (its own paths place it).
+    pub(crate) fn style_write_rematches(&self, old: Option<&str>, new: Option<&str>) -> bool {
+        self.style_tests_unsure
+            || self.style_tests.iter().any(|test| style_test_passes(test, old) != style_test_passes(test, new))
+    }
+
     /// Record one rule's selector (a list).
     pub(crate) fn note_selector(&mut self, selector: &str) {
         for member in SelectorMatcher::split_top_level_commas(selector) {
@@ -300,7 +316,15 @@ impl InvalidationIndex {
                         inner.split(['=', '~', '^', '$', '*', ']']).next().unwrap_or("").trim().trim_end_matches('|');
                     let name = name.rsplit('|').next().unwrap_or(name);
                     if !name.is_empty() {
-                        *self.attributes.entry(css_ident(name).to_ascii_lowercase()).or_default() |= flags;
+                        let lower = css_ident(name).to_ascii_lowercase();
+                        if lower == "style" {
+                            if inner.contains('|') && SelectorMatcher::attr_selector_name(&inner).contains('|') {
+                                self.style_tests_unsure = true;
+                            } else {
+                                self.style_tests.push(inner.trim().to_string());
+                            }
+                        }
+                        *self.attributes.entry(lower).or_default() |= flags;
                     }
                     i = end + 1;
                 }
@@ -659,7 +683,12 @@ impl DirtySet {
                         set.set_full("sheet");
                     }
                     set.mark(&node, STYLE | PAINT);
-                    set.apply(index, &node, index.attributes.get("style").copied().unwrap_or(0));
+                    // STYLE-PAINT-CHECK: the `style` rules restyle only when the write can change
+                    // which of them match (an animation's record, no `attr`, has no old value).
+                    let new = node.get_attribute("style");
+                    if record.attr.is_none() || index.style_write_rematches(record.old.as_deref(), new.as_deref()) {
+                        set.apply(index, &node, index.attributes.get("style").copied().unwrap_or(0));
+                    }
                 }
                 MutationKind::Attribute => {
                     let name = record.attr.as_deref().unwrap_or("");
@@ -896,6 +925,18 @@ fn is_connected(document: &Document, node: &Rc<Node>) -> bool {
     }
 }
 
+/// Whether the attribute selector `test` (the text inside `[...]`) passes on a `style` attribute
+/// of `value` (`None`: absent).
+pub(crate) fn style_test_passes(test: &str, value: Option<&str>) -> bool {
+    let Some(value) = value else {
+        return false;
+    };
+    match SelectorMatcher::attr_selector_test(test) {
+        Some((op, wanted)) => SelectorMatcher::attr_test_passes(op, &wanted, value),
+        None => true,
+    }
+}
+
 /// IDLE-RELAYOUT F2: an inline `style` write on a light-DOM shadow host (not itself slotted) whose
 /// shadow sheets do not read the `style` attribute (`:host([style])`, and `:host-context` in the
 /// trees nested in it). The write changes the host's declarations and nothing else, as in the
@@ -907,10 +948,7 @@ fn style_write_unread_in_shadow(node: &Rc<Node>, kind: MutationKind) -> bool {
         return false;
     }
     let slotted = node.parent().is_some_and(|parent| parent.shadow_root().is_some() || parent.is_slot());
-    match node.shadow_root() {
-        Some(root) if !slotted => !crate::shadow_tree::tree_reads_style_attribute(&root),
-        _ => false,
-    }
+    node.shadow_root().is_some() && !slotted && !crate::shadow_tree::shadow_sheets_read_style_attribute(node)
 }
 
 /// In a shadow tree, a shadow host, or slotted into one: shadow sheets and

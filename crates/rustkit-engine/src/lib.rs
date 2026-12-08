@@ -334,6 +334,7 @@ mod select_popup_engine_tests;
 #[cfg(test)]
 mod select_popup_overlay_tests;
 mod restyle_invalidation;
+mod style_paint_check;
 mod incremental_layout;
 mod forced_reuse;
 #[cfg(test)]
@@ -25824,6 +25825,13 @@ impl layout_ctx::LayoutCtx {
             before: RuleBuckets::default(),
             after: RuleBuckets::default(),
         };
+        for sheet in stylesheets {
+            for frame in sheet.keyframes.iter().flat_map(|k| &k.frames) {
+                for declaration in &frame.declarations {
+                    ix.reads.invalidation.var_uses.note_declaration(&declaration.property, &declaration.value);
+                }
+            }
+        }
         for (s, sheet) in stylesheets.iter().enumerate() {
             for (r, rule) in sheet.rules.iter().enumerate() {
                 let g = ix.rules.len() as u32;
@@ -25851,6 +25859,15 @@ impl layout_ctx::LayoutCtx {
                 ix.reads.focus_within.note(rule.selector.trim(), ":focus-within", FOCUS_WITHIN_MARK);
                 ix.reads.focus_visible.note(rule.selector.trim(), ":focus-visible", FOCUS_VISIBLE_MARK);
                 ix.reads.invalidation.note_selector(rule.selector.trim());
+                // STYLE-PAINT-CHECK: what each custom property's uses read.
+                for declaration in &rule.declarations {
+                    if let rustkit_css::PropertyValue::Specified(value) = &declaration.value {
+                        ix.reads.invalidation.var_uses.note_declaration(&declaration.property, value);
+                    }
+                }
+                for prelude in &rule.container {
+                    ix.reads.invalidation.var_uses.note_prelude(prelude);
+                }
                 let positional = ix.reads.note(&prepared);
                 ix.reads.positional.push(positional);
                 ix.prepared.push(prepared);
@@ -33898,10 +33915,11 @@ fn publish_geometry(
                 .unwrap_or(true)
         })
     })));
-    // TREE-REUSE step (2): whether an inline style write can change which rules match (a rule
-    // on the `style` attribute, or a `:has()`). The same live index; unknown counts as yes.
+    // TREE-REUSE step (2), STYLE-PAINT-CHECK: whether an inline style write can change which
+    // rules match (a `style` attribute test that flips, in the document's sheets or a shadow
+    // tree's that sees the node, or a `:has()`). The same live index; unknown counts as yes.
     let reads = Rc::downgrade(&lay);
-    bindings.set_style_attr_rules_probe(Some(Rc::new(move || {
+    bindings.set_style_attr_rules_probe(Some(Rc::new(move |node, old, new| {
         reads.upgrade().is_none_or(|lay| {
             lay.rule_reads
                 .try_borrow()
@@ -33909,11 +33927,22 @@ fn publish_geometry(
                 .and_then(|index| {
                     index.as_ref().map(|ix| {
                         let rules = &ix.reads.invalidation;
-                        rules.has || rules.attributes.contains_key("style")
+                        rules.has
+                            || rules.style_write_rematches(old, new)
+                            || crate::shadow_tree::shadow_sheets_read_style_attribute(node)
                     })
                 })
                 .unwrap_or(true)
         })
+    })));
+    // STYLE-PAINT-CHECK: what a custom property write on a node reads, from the uses of the
+    // document's sheets (noted with the same index) and what can reach the node's subtree.
+    let reads = Rc::downgrade(&lay);
+    bindings.set_custom_property_uses_probe(Some(Rc::new(move |node, name| {
+        let lay = reads.upgrade()?;
+        let index = lay.rule_reads.try_borrow().ok()?;
+        let ix = index.as_ref()?;
+        style_paint_check::custom_property_reads(node, name, &ix.reads.invalidation.var_uses)
     })));
     // REBUILD-AUDIT-READS: whether the sheets of the last build, a style-only one included,
     // have an `@container` rule (a style read then lays out). Live; unknown counts as yes.
