@@ -87,6 +87,8 @@ pub(crate) struct InvalidationIndex {
     pub(crate) style_tests_unsure: bool,
     /// STYLE-PAINT-CHECK: what each custom property's uses in these sheets read.
     pub(crate) var_uses: crate::style_paint_check::VarUses,
+    /// IDLE-RELAYOUT F3: some rule names `:defined` (a text test: any mention counts).
+    pub(crate) defined: bool,
     /// Lowercased pseudo-class names, without the colon.
     pub(crate) pseudos: HashMap<String, u8>,
     /// Some rule reads position among siblings: a structural pseudo-class
@@ -670,12 +672,14 @@ impl DirtySet {
             let Some(node) = document.get_node(NodeId::new(record.node)) else {
                 continue;
             };
+            // IDLE-RELAYOUT F3: a write to a tree not in the rendered document (a component
+            // built before it is inserted, its shadow tree included) changes nothing laid out.
+            if !is_connected(document, &node) {
+                continue;
+            }
             if in_shadow_scope(document, &node) && !style_write_unread_in_shadow(&node, record.kind) {
                 set.set_full("shadow");
                 break;
-            }
-            if !is_connected(document, &node) {
-                continue;
             }
             match record.kind {
                 MutationKind::Style => {
@@ -918,7 +922,8 @@ fn is_connected(document: &Document, node: &Rc<Node>) -> bool {
         if Rc::ptr_eq(&at, document.root()) {
             return true;
         }
-        match at.parent() {
+        // A shadow tree is in the document through its host.
+        match at.parent().or_else(|| at.shadow_host()) {
             Some(parent) => at = parent,
             None => return false,
         }

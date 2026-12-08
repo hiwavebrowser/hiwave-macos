@@ -369,6 +369,10 @@ pub(crate) struct DomHost {
     /// rule index), so a write deep in a subtree can restyle an ancestor.
     /// `None` until the engine installs it: assumed yes.
     pub(crate) has_rules: Option<Rc<dyn Fn() -> bool>>,
+    /// IDLE-RELAYOUT F3: whether a sheet of the page (the document's, or a shadow tree's) uses
+    /// `:defined`, so `customElements.define` can change which rules match. `None` until the
+    /// engine installs it: assumed yes.
+    pub(crate) defined_rules: Option<Rc<dyn Fn(&Document) -> bool>>,
     /// Whether some rule of the page's sheets reads the `style` attribute (`[style*=..]`) or
     /// uses `:has()` (the engine's rule index), so an inline style write can change which rules
     /// match. `None` until the engine installs it: assumed yes (TREE-REUSE step (2)).
@@ -2106,7 +2110,7 @@ const UNSEEN_DENIED: &[&str] = &[
 ];
 
 /// In the document, a shadow tree's nodes through their host.
-fn rendered_connected(node: &Rc<Node>, document: &Document) -> bool {
+pub(super) fn rendered_connected(node: &Rc<Node>, document: &Document) -> bool {
     let root = document.root().id;
     let mut current = Some(node.clone());
     while let Some(n) = current {

@@ -453,6 +453,24 @@ pub(crate) fn tree_style_texts(root: &Rc<Node>) -> Vec<String> {
     style_texts(root, false)
 }
 
+/// IDLE-RELAYOUT F3: whether a sheet of any shadow tree in `document` mentions `:defined`.
+pub(crate) fn any_tree_names_defined(document: &rustkit_dom::Document) -> bool {
+    if !document.has_shadow_roots() {
+        return false;
+    }
+    let mut stack = vec![document.root().clone()];
+    while let Some(node) = stack.pop() {
+        if let Some(root) = node.shadow_root() {
+            if tree_style_texts(&root).iter().any(|text| text.contains(":defined")) {
+                return true;
+            }
+            stack.push(root);
+        }
+        stack.extend(node.children().iter().cloned());
+    }
+    false
+}
+
 /// Whether CSS `text` has an attribute selector on `style` (`[style`, `[ style`, `[*|style`, any
 /// case).
 pub(crate) fn text_reads_style_attribute(text: &str) -> bool {

@@ -3536,6 +3536,13 @@ impl DomBindings {
         self.dom_host.borrow_mut().has_rules = probe;
     }
 
+    /// IDLE-RELAYOUT F3: whether a sheet of the page uses `:defined` (`DomHost::defined_rules`),
+    /// asked by `customElements.define`. Without a probe the answer is yes.
+    #[allow(clippy::type_complexity)]
+    pub fn set_defined_rules_probe(&self, probe: Option<std::rc::Rc<dyn Fn(&rustkit_dom::Document) -> bool>>) {
+        self.dom_host.borrow_mut().defined_rules = probe;
+    }
+
     /// Whether an inline style write on the node from the old value to the new one (`None`:
     /// absent) can change which rules match: a `style` attribute selector of a sheet that can see
     /// the node (the document's, or a shadow tree's) passes on one side and not the other, or the

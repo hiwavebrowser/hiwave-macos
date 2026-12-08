@@ -25859,6 +25859,9 @@ impl layout_ctx::LayoutCtx {
                 ix.reads.focus_within.note(rule.selector.trim(), ":focus-within", FOCUS_WITHIN_MARK);
                 ix.reads.focus_visible.note(rule.selector.trim(), ":focus-visible", FOCUS_VISIBLE_MARK);
                 ix.reads.invalidation.note_selector(rule.selector.trim());
+                if rule.selector.contains(":defined") {
+                    ix.reads.invalidation.defined = true;
+                }
                 // STYLE-PAINT-CHECK: what each custom property's uses read.
                 for declaration in &rule.declarations {
                     if let rustkit_css::PropertyValue::Specified(value) = &declaration.value {
@@ -33934,6 +33937,16 @@ fn publish_geometry(
                 })
                 .unwrap_or(true)
         })
+    })));
+    // IDLE-RELAYOUT F3: whether `customElements.define` can change which rules match: a
+    // `:defined` in the document's sheets (the live index) or in a shadow tree's. Unknown is yes.
+    let reads = Rc::downgrade(&lay);
+    bindings.set_defined_rules_probe(Some(Rc::new(move |document| {
+        let Some(lay) = reads.upgrade() else {
+            return true;
+        };
+        let in_index = lay.rule_reads.try_borrow().ok().and_then(|index| index.as_ref().map(|ix| ix.reads.invalidation.defined));
+        in_index.is_none_or(|defined| defined) || shadow_tree::any_tree_names_defined(document)
     })));
     // STYLE-PAINT-CHECK: what a custom property write on a node reads, from the uses of the
     // document's sheets (noted with the same index) and what can reach the node's subtree.
