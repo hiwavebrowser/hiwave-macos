@@ -809,6 +809,8 @@ mod style_string_brace_tests;
 mod canvas_context_tests;
 #[cfg(test)]
 mod canvas_pixels_tests;
+#[cfg(all(test, target_os = "macos", feature = "headless"))]
+mod capture_exact_glyphs_tests;
 #[cfg(test)]
 mod canvas_gpu_screen_tests;
 #[cfg(test)]
