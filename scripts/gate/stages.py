@@ -878,6 +878,27 @@ def stages(batch) -> list[tuple[str, str, object]]:
     return [s for s in out if s[1] in tiers and s[0] not in batch.stages_skip]
 
 
+def pull_head(wt: Path, pr: int) -> str:
+    """The sha origin's pull/N/head names now (git ls-remote: no GitHub API), or "" when it cannot be read."""
+    r = subprocess.run(["git", "-C", str(wt), "ls-remote", "origin", "refs/pull/%d/head" % pr],
+                       capture_output=True, text=True)
+    return (r.stdout.split() or [""])[0] if r.returncode == 0 else ""
+
+
+def pull_head_problems(members, head_of) -> list[str]:
+    """--offline skips the GitHub API (live head, labels, reviews), not git: the merge stage still fetches
+    pull/N/head and stops unless it is the batch file's head. Preflight catches a head that moved after the
+    cut, before base gate 0 and the base capture build (batch 188 try 1, 2026-12-07). `head_of(pr)` gives the
+    live pull head ("" when unreadable: the merge stage's fetch reports that one)."""
+    probs = []
+    for m in members:
+        live = head_of(m.pr)
+        if live and live != m.head:
+            probs.append("#%d pull/%d/head is %s, not the batch file's %s (--offline does not skip this: "
+                         "the merge stage fetches the live head)" % (m.pr, m.pr, live[:8], m.short))
+    return probs
+
+
 def preflight(ctx, prune_older_than_s: float = 6 * 3600) -> list[str]:
     """Everything that must hold before launch; returns the problems (empty = go). Prunes the checkout's
     deps/*.o and stale incremental dirs first, then checks the disk floor."""
@@ -909,7 +930,9 @@ def preflight(ctx, prune_older_than_s: float = 6 * 3600) -> list[str]:
             if merged and git(ctx, "rev-parse", "HEAD^{tree}", check=False) != plan[-1][1]:
                 probs.append("resume past merge: HEAD tree is not the dry run's candidate tree %s" % plan[-1][1][:8])
             ctx.note("dry run clean: %s" % " / ".join("#%d %s%s" % (p, t[:8], "" if d == "clean" else " (%s)" % d) for p, t, d in plan))
-    if not ctx.offline:
+    if ctx.offline:
+        probs += pull_head_problems(b.members, lambda pr: pull_head(ctx.wt, pr))
+    else:
         for m in b.members:
             try:
                 live = gh_pr(m.pr)
