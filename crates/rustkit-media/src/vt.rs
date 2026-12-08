@@ -27,10 +27,10 @@ use objc2_core_video::{
 };
 use objc2_foundation::{NSDictionary, NSNumber, NSString};
 use objc2_video_toolbox::{VTDecodeFrameFlags, VTDecodeInfoFlags, VTDecompressionSession};
-use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};
-use std::rc::Rc;
+use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::{Arc, Mutex};
 
 /// Why a decoder could not be made or a frame not decoded.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,11 +130,13 @@ impl VideoDecoder {
     /// not decode (the call or a picture fails) is an error.
     pub fn decode(&mut self, frame: &CodedFrame) -> Result<Vec<(f64, RgbaFrame)>, VtError> {
         let sample = self.sample(frame)?;
-        let out: Rc<RefCell<Vec<(f64, RgbaFrame)>>> = Rc::default();
+        // Shared with the output handler through thread-safe cells: VideoToolbox runs it
+        // on this thread today (no asynchronous flag), but may release it on its own.
+        let out: Arc<Mutex<Vec<(f64, RgbaFrame)>>> = Arc::default();
         let sink = out.clone();
         // A picture that did not decode (bad data: kVTVideoDecoderBadDataErr) reports
         // its status here, not from the call.
-        let failed: Rc<Cell<i32>> = Rc::default();
+        let failed: Arc<AtomicI32> = Arc::default();
         let failure = failed.clone();
         let handler = RcBlock::new(
             move |status: i32,
@@ -143,7 +145,7 @@ impl VideoDecoder {
                   pts: CMTime,
                   _duration: CMTime| {
                 if status != 0 {
-                    failure.set(status);
+                    failure.store(status, Ordering::Relaxed);
                     return;
                 }
                 if image.is_null() {
@@ -151,7 +153,8 @@ impl VideoDecoder {
                 }
                 // SAFETY: VideoToolbox hands a valid image buffer for the handler's duration.
                 if let Some(picture) = unsafe { read_bgra(&*image) } {
-                    sink.borrow_mut()
+                    sink.lock()
+                        .unwrap_or_else(|e| e.into_inner())
                         .push((pts.value as f64 / f64::from(pts.timescale), picture));
                 }
             },
@@ -171,10 +174,11 @@ impl VideoDecoder {
         }
         // SAFETY: plain call on a live session.
         unsafe { self.session.wait_for_asynchronous_frames() };
-        if failed.get() != 0 {
-            return Err(VtError::Os("VTDecompressionOutputHandler", failed.get()));
+        let failure = failed.load(Ordering::Relaxed);
+        if failure != 0 {
+            return Err(VtError::Os("VTDecompressionOutputHandler", failure));
         }
-        let frames = std::mem::take(&mut *out.borrow_mut());
+        let frames = std::mem::take(&mut *out.lock().unwrap_or_else(|e| e.into_inner()));
         Ok(frames)
     }
 
@@ -212,6 +216,9 @@ impl VideoDecoder {
 /// A CoreMedia block buffer holding a copy of `data` (not empty).
 pub(crate) fn block_buffer(data: &[u8]) -> Result<CFRetained<CMBlockBuffer>, VtError> {
     let len = data.len();
+    if len == 0 {
+        return Err(VtError::Os("CMBlockBufferCreateWithMemoryBlock", 0));
+    }
     let mut block: *mut CMBlockBuffer = ptr::null_mut();
     // SAFETY: CoreMedia allocates `len` bytes itself (null memory block, assure now); the
     // out-pointer is a local.
@@ -228,11 +235,12 @@ pub(crate) fn block_buffer(data: &[u8]) -> Result<CFRetained<CMBlockBuffer>, VtE
             NonNull::from(&mut block),
         )
     };
-    let block = NonNull::new(block)
-        .filter(|_| status == 0 && len > 0)
+    // SAFETY: a Create call's result is ours to release (taken before the status is
+    // looked at, so a block made with a failing status is released too).
+    let block = NonNull::new(block).map(|b| unsafe { CFRetained::from_raw(b) });
+    let block = block
+        .filter(|_| status == 0)
         .ok_or(VtError::Os("CMBlockBufferCreateWithMemoryBlock", status))?;
-    // SAFETY: a Create call's result is ours to release.
-    let block = unsafe { CFRetained::from_raw(block) };
     // SAFETY: the block holds `len` bytes; the source is `len` bytes long.
     let status = unsafe {
         CMBlockBuffer::replace_data_bytes(

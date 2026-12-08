@@ -76,6 +76,10 @@ fn esds_cookie(asc: &[u8]) -> Vec<u8> {
 
 /// The AAC stream format `asc` describes (1024 samples a packet).
 fn aac_asbd(asc: &[u8]) -> Result<AudioStreamBasicDescription, VtError> {
+    if asc.len() > crate::fmp4::MAX_ASC {
+        // esds_cookie writes its length in one byte.
+        return Err(VtError::BadConfig);
+    }
     let (rate, channels) = asc_format(asc).ok_or(VtError::BadConfig)?;
     Ok(AudioStreamBasicDescription {
         mSampleRate: f64::from(rate),
@@ -428,6 +432,10 @@ mod tests {
             &asc[..]
         );
         assert!(AacOutput::new(&[0x12]).is_err());
+        // A config too long for the cookie's one-byte lengths is refused, not cut.
+        let mut long = asc.clone();
+        long.resize(300, 0);
+        assert!(AacOutput::new(&long).is_err());
     }
 
     /// The bytes the renderer is given decode to the fixture's tone: a 440 Hz sine at
