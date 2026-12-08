@@ -1543,6 +1543,9 @@ pub(crate) struct DirtyMark {
     /// adopted or disabled, a write or mutation the log does not record, Web Animations' layer, the
     /// embedder's `mark_dirty`). The engine then trusts no dirty set built from the log alone.
     unlogged: Cell<bool>,
+    /// How many unlogged marks there have been (never reset): the forced suffix of the
+    /// `MutationLog` compares it with the count at the last forced build (#2945).
+    unlogged_epoch: Cell<u64>,
     /// REBUILD-AUDIT-READS: a style-only build (`DomHost::force_style`) styled the DOM as it is
     /// now, since the last published layout: a read that needs style alone answers from it. Any
     /// write the computed style can see, and every published layout, clear it.
@@ -1575,7 +1578,7 @@ impl DirtyMark {
             self.beyond_animation_layer.set(true);
             self.other_since_layout.set(true);
             if logged == Logged::No {
-                self.unlogged.set(true);
+                self.note_unlogged();
             }
             self.bump(bucket, kind);
         }
@@ -1584,6 +1587,12 @@ impl DirtyMark {
     /// A mark with no `MutationLog` record behind it (see `unlogged`).
     pub(crate) fn note_unlogged(&self) {
         self.unlogged.set(true);
+        self.unlogged_epoch.set(self.unlogged_epoch.get() + 1);
+    }
+
+    /// How many unlogged marks there have been (see `unlogged_epoch`).
+    pub(crate) fn unlogged_epoch(&self) -> u64 {
+        self.unlogged_epoch.get()
     }
 
     /// Whether the pending bucket holds a mark with no log record (see `unlogged`).
@@ -1642,7 +1651,7 @@ impl DirtyMark {
             self.beyond_animation_layer.set(true);
             self.other_since_layout.set(true);
             if logged == Logged::No {
-                self.unlogged.set(true);
+                self.note_unlogged();
             }
             self.style_fresh.set(false);
             self.bucket.set(self.bucket.get().max(bucket));
@@ -1681,7 +1690,7 @@ impl DirtyMark {
     pub(crate) fn mark_unseen(&self, bucket: DomDirty, logged: Logged) {
         if bucket != DomDirty::Clean {
             if logged == Logged::No {
-                self.unlogged.set(true);
+                self.note_unlogged();
             }
             self.beyond_animation_layer.set(true);
             self.style_fresh.set(false);
@@ -1913,21 +1922,40 @@ pub const MUTATION_LOG_CAP: usize = 4096;
 /// The per-node script DOM writes since the last take, in write order.
 /// Past [`MUTATION_LOG_CAP`] records it gives up: `full` is set, the
 /// records are dropped, and the engine must treat the whole page as dirty.
+///
+/// FORCED-SUBTREE-BUILD (#2945, two cursors): the bindings' own log also keeps the writes since
+/// the last forced build that kept its tree, for the splice into that tree alone. The frame's
+/// view (what [`MutationLog::take_frame`] returns, `records` and `full`) is relative to the
+/// published tree and never changes with a forced build. Once the frame's view is full it needs no
+/// records, and only the forced suffix is kept: after a load burst each forced read can still
+/// splice. The suffix has the same cap.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MutationLog {
     pub records: Vec<MutationRecord>,
     pub full: bool,
+    /// Where the forced suffix starts in `records`.
+    forced_from: usize,
+    /// The forced suffix passed the cap since the last forced build.
+    forced_full: bool,
 }
 
 impl MutationLog {
-    /// Append one record, or overflow into `full`.
+    /// Append one record, or overflow into `full` (and, past the cap since the last forced build,
+    /// into the forced suffix's own `full`).
     pub fn push(&mut self, record: MutationRecord) {
-        if self.full {
+        if self.forced_full {
+            // The forced suffix gave up, so the frame's view has too (it starts no later).
             return;
         }
-        if self.records.len() >= MUTATION_LOG_CAP {
+        if !self.full && self.records.len() >= MUTATION_LOG_CAP {
             self.full = true;
+            self.records.drain(..self.forced_from);
+            self.forced_from = 0;
+        }
+        if self.full && self.records.len() - self.forced_from >= MUTATION_LOG_CAP {
+            self.forced_full = true;
             self.records = Vec::new();
+            self.forced_from = 0;
             return;
         }
         self.records.push(record);
@@ -1935,6 +1963,37 @@ impl MutationLog {
 
     pub fn is_empty(&self) -> bool {
         self.records.is_empty() && !self.full
+    }
+
+    /// The frame's view, which resets the log (forced suffix included: the frame's layout is
+    /// the next forced build's reference).
+    pub fn take_frame(&mut self) -> MutationLog {
+        let taken = std::mem::take(self);
+        MutationLog {
+            records: if taken.full { Vec::new() } else { taken.records },
+            full: taken.full,
+            ..MutationLog::default()
+        }
+    }
+
+    /// The writes since the last forced build that kept its tree (or since the last take), for
+    /// the splice into that tree; `full` when the suffix passed the cap or `unlogged` (a mark with
+    /// no record since then).
+    pub fn forced_since(&self, unlogged: bool) -> MutationLog {
+        if self.forced_full || unlogged {
+            return MutationLog { full: true, ..MutationLog::default() };
+        }
+        MutationLog { records: self.records[self.forced_from..].to_vec(), ..MutationLog::default() }
+    }
+
+    /// A forced build kept its tree: the forced suffix starts here. A full frame view needs no
+    /// records from before.
+    pub fn forced_built(&mut self) {
+        if self.full {
+            self.records.clear();
+        }
+        self.forced_from = self.records.len();
+        self.forced_full = false;
     }
 }
 
@@ -2744,8 +2803,8 @@ impl DomBindings {
     /// `MutationLog`), which are reset. Taken with `take_dirty`; a
     /// `mark_dirty` from the embedder records nothing here.
     pub fn take_mutation_log(&self) -> MutationLog {
-        self.dom_host.borrow_mut().forced_log_cursor = 0;
-        self.mutation_log.take()
+        self.dom_host.borrow_mut().forced_unlogged_epoch = self.dirty.unlogged_epoch();
+        self.mutation_log.borrow_mut().take_frame()
     }
 
     /// The `<input>`/`<textarea>` values script set since the last call, as
