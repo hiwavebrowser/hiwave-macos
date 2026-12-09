@@ -256,3 +256,50 @@ fn an_index_merged_from_parts_is_the_whole_index() {
         digest(&engine.lctx.build_rule_index(&reversed))
     );
 }
+
+/// Layer order and importance live outside the index (they are read from the
+/// sheets at match time), so a merged index must leave them as a whole build
+/// does when sheets change and move. From the #1793 R1 probe: sheet `a`
+/// declares `@layer x, y`, so `y` beats `x`; unlayered beats both; a later
+/// sheet wins an equal-specificity tie; `!important` in an earlier layer
+/// beats it in a later one and beats every normal declaration.
+#[test]
+fn layer_order_and_importance_across_sheets_follow_every_change() {
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine
+        .create_headless_view(Bounds { x: 0, y: 0, width: 800, height: 600 })
+        .expect("view");
+    engine
+        .load_html(
+            view,
+            "<html><head>\
+             <style id=a>body{margin:0} @layer x, y; @layer y {#t{width:20px}} #t{height:5px}</style>\
+             <style id=b>@layer x {#t{width:30px}} #t{height:6px}</style>\
+             </head><body><div id=t></div></body></html>",
+        )
+        .expect("load_html");
+    let ab = "var a = document.getElementById('a'), b = document.getElementById('b');";
+    let mut wrong = Vec::new();
+    let mut seen = vec![size(&mut engine, view)];
+    for (script, want) in [
+        ("document.head.insertBefore(b, a)", "20x5"),
+        ("b.sheet.insertRule('#t{width:44px}', 1)", "44x5"),
+        ("b.sheet.deleteRule(1)", "20x5"),
+        ("a.sheet.disabled = true", "30x6"),
+        ("a.sheet.disabled = false", "20x5"),
+        ("document.head.appendChild(b)", "20x6"),
+        ("b.sheet.insertRule('@layer x { #t { width: 3px !important } }', 0)", "3x6"),
+        ("a.sheet.insertRule('@layer y { #t { width: 4px !important } }', a.sheet.cssRules.length)", "3x6"),
+        ("a.sheet.insertRule('#t { width: 2px !important }', a.sheet.cssRules.length)", "3x6"),
+        ("b.sheet.deleteRule(0)", "4x6"),
+    ] {
+        engine.execute_script(view, &format!("{ab} {script}")).expect("script");
+        let got = size(&mut engine, view);
+        if got != want {
+            wrong.push(format!("{script}: #t {got} (want {want})"));
+        }
+        seen.push(got);
+    }
+    assert_eq!(seen[0], "20x6", "the page as loaded");
+    assert!(wrong.is_empty(), "{}\nall: {seen:?}", wrong.join("\n"));
+}
