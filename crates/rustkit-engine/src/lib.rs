@@ -13512,6 +13512,7 @@ impl Engine {
                     dropped: Default::default(),
                     refused: None,
                     walked: 0,
+                    reached: Default::default(),
                 })
             });
             self.build_layout_for_view(id, document, external_stylesheets);
@@ -13833,6 +13834,7 @@ impl Engine {
                     dropped: Default::default(),
                     refused: None,
                     walked: 0,
+                    reached: Default::default(),
                 })
             });
             self.build_layout_for_view(id, document, external_stylesheets);
@@ -14926,6 +14928,7 @@ impl layout_ctx::LayoutCtx {
                 dropped: Default::default(),
                 refused: None,
                 walked: 0,
+                reached: Default::default(),
             })
         });
         self.build_layout_from_document(document, external_stylesheets, javascript_enabled);
@@ -14934,6 +14937,11 @@ impl layout_ctx::LayoutCtx {
         };
         if let Some(why) = build.refused {
             return miss(why);
+        }
+        // Backstop for any other way the plan's path and the build's walk differ: a root with a
+        // kept box that the build never reached has no fresh box, and is not one whose box went.
+        if plan.roots.iter().any(|root| !build.reached.contains(root) && box_of_node(&tree, *root).is_some()) {
+            return miss("a root the build did not reach");
         }
         let mut found = build.found;
         // A root whose box its parent's build drops has no box in a full build: it splices as one
@@ -15004,7 +15012,7 @@ impl layout_ctx::LayoutCtx {
                     *kept = fresh;
                 }
                 (true, None) => {
-                    let Some(parent) = document.get_node(rustkit_dom::NodeId::new(*root)).and_then(|n| n.parent()) else {
+                    let Some(parent) = document.get_node(rustkit_dom::NodeId::new(*root)).and_then(|n| flat_parent(&n)) else {
                         return miss("no parent");
                     };
                     let Some(parent_box) = box_of_node_mut(&mut tree, parent.id.raw()) else {
@@ -15022,7 +15030,7 @@ impl layout_ctx::LayoutCtx {
                     let Some(node) = document.get_node(rustkit_dom::NodeId::new(*root)) else {
                         return miss("no node");
                     };
-                    let Some(parent) = node.parent() else {
+                    let Some(parent) = flat_parent(&node) else {
                         return miss("no parent");
                     };
                     if !block_level(&fresh) {
@@ -15032,7 +15040,7 @@ impl layout_ctx::LayoutCtx {
                         return miss("a list item came");
                     }
                     // After the box of the nearest earlier sibling that has one.
-                    let siblings = parent.children();
+                    let siblings = parent.flat_children();
                     let before: Vec<usize> = siblings
                         .iter()
                         .take_while(|c| c.id.raw() != *root)
@@ -52756,6 +52764,9 @@ struct RestyleBuild {
     refused: Option<&'static str>,
     /// The child nodes the build went into.
     walked: usize,
+    /// The roots the build reached (#1791 R1 finding 1: one it did not reach has no fresh box,
+    /// which the splice must not read as "the box went").
+    reached: std::collections::HashSet<usize>,
 }
 
 thread_local! {
@@ -52845,7 +52856,10 @@ fn restyle_child(parent: usize, child: usize) -> RestyleChild {
                 *left = left.saturating_sub(1);
             }
             match build.roots.contains(&child) {
-                true => RestyleChild::Root,
+                true => {
+                    build.reached.insert(child);
+                    RestyleChild::Root
+                }
                 false => RestyleChild::Walk,
             }
         } else if build.pending.get(&parent).is_some_and(|left| *left > 0)
@@ -53099,16 +53113,30 @@ fn drawing_ancestor(document: &Document, raw: usize) -> Option<usize> {
     let node = document.get_node(rustkit_dom::NodeId::new(raw))?;
     let mut svg = None;
     let mut select = None;
-    let mut at = node.parent();
+    let mut at = flat_parent(&node);
     while let Some(p) = at {
         match p.tag_name().map(|t| t.to_ascii_lowercase()).as_deref() {
             Some("svg") => svg = Some(p.id.raw()),
             Some("select") if select.is_none() => select = Some(p.id.raw()),
             _ => {}
         }
-        at = p.parent();
+        at = flat_parent(&p);
     }
     svg.or(select)
+}
+
+/// `node`'s parent in the flat tree (rustkit-dom `flat_children`), the tree the build walks: the
+/// slot it is assigned to, a shadow root's host for the shadow root's children, else its parent.
+/// `None` above the root, and for a host's child no slot takes (it is not drawn).
+fn flat_parent(node: &Rc<Node>) -> Option<Rc<Node>> {
+    let parent = node.parent()?;
+    if parent.is_shadow_root() {
+        return parent.shadow_host();
+    }
+    if parent.shadow_root().is_some() {
+        return node.assigned_slot();
+    }
+    Some(parent)
 }
 
 fn restyle_plan(document: &Document, written: &[usize]) -> Result<RestylePlan, &'static str> {
@@ -53118,11 +53146,14 @@ fn restyle_plan(document: &Document, written: &[usize]) -> Result<RestylePlan, &
         let Some(node) = document.get_node(rustkit_dom::NodeId::new(*raw)) else {
             return Err("a written element left the document");
         };
+        // Up the flat tree, the one the build walks down (#1791 R1 finding 1: a slotted subtree's
+        // DOM parents lead to the host, and the build goes from the host to its shadow root's
+        // slot, so a plan along them was never reached).
         let mut chain = Vec::new();
-        let mut parent = node.parent();
+        let mut parent = flat_parent(&node);
         while let Some(p) = parent {
             chain.push(p.id.raw());
-            parent = p.parent();
+            parent = flat_parent(&p);
         }
         above.insert(*raw, chain);
     }
