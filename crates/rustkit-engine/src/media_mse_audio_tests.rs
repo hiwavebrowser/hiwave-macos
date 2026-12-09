@@ -105,6 +105,13 @@ fn the_audio_clock_follows_play_pause_and_seek() {
     // The position waits for the output to start (up to 0.5 s, `MSE_AUDIO_START_WAIT`;
     // 0.44 s seen at load 34), then moves at 1x.
     assert!(t > 0.45, "played to {t}");
+    // Load-independent: the wait ended because the output's clock moved, not because the
+    // cap ran out (after which the output would be re-anchored, its sound jumping).
+    assert_eq!(
+        crate::media::AUDIO_START_ENDS.with(|e| e.get()),
+        (1, 0),
+        "(heard, capped) start waits"
+    );
     assert!((a - t).abs() < IN_STEP, "audio {a} vs position {t}");
 
     page.engine

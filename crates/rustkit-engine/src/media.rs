@@ -163,6 +163,9 @@ thread_local! {
     /// Tests: the MSE audio outputs' clocks never move (the feed does not start them), as
     /// an output with no device or no data does.
     pub(crate) static FROZEN_AUDIO_CLOCK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Tests: how the start waits ended, as (heard: the output's clock moved, capped:
+    /// `MSE_AUDIO_START_WAIT` ran out).
+    pub(crate) static AUDIO_START_ENDS: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((0, 0)) };
 }
 
 /// What an element's audio output says about its position this tick.
@@ -190,10 +193,14 @@ impl MseAudio {
         let now = self.out.time();
         if now.is_finite() && now > anchor + 1e-3 {
             self.starting = None;
+            #[cfg(all(test, feature = "headless"))]
+            AUDIO_START_ENDS.with(|e| e.set((e.get().0 + 1, e.get().1)));
             return AudioStart::Heard(now);
         }
         if since.elapsed() >= MSE_AUDIO_START_WAIT {
             self.starting = None;
+            #[cfg(all(test, feature = "headless"))]
+            AUDIO_START_ENDS.with(|e| e.set((e.get().0, e.get().1 + 1)));
             return AudioStart::Free;
         }
         AudioStart::Waiting
