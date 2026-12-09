@@ -84,3 +84,61 @@ fn unstretched_auto_tracks_grow_to_their_items_max_content() {
         assert_eq!(lefts_widths(css, &items), chrome, "{label}");
     }
 }
+
+/// #1805 R2/R1: a spanning item's max-content raises the growth limits of the auto columns it
+/// spans (css-grid-1 §12.5), so an unstretched column under a spanning header still grows to
+/// its own items' max-content and the header's. Same runs as above (60px blocks unless noted).
+/// Chrome 148.0.7778.216: grid_justify_content_auto_log.mjs.
+#[test]
+fn unstretched_auto_tracks_under_a_spanning_item_grow_to_max_content() {
+    let run = |w: u32, n: usize| vec![format!("<span style=\"display:inline-block;width:{w}px;height:5px\"></span>"); n].join(" ");
+    for (label, css, items, chrome) in [
+        (
+            "centered auto auto under a full-width header",
+            "font-size:0;grid-template-columns:auto auto;justify-content:center",
+            format!("<div style=\"grid-column:1/-1\">{}</div><div>{}</div><div>{}</div>", run(60, 2), run(60, 3), run(60, 3)),
+            "65:370 65:180 255:180",
+        ),
+        (
+            "one span-2 item, start",
+            "font-size:0;grid-template-columns:auto auto;justify-content:start",
+            format!("<div style=\"grid-column:span 2\">{}</div>", run(60, 6)),
+            "0:360",
+        ),
+        (
+            "span-2 beside single-span items, center, auto auto auto",
+            "font-size:0;grid-template-columns:auto auto auto;justify-content:center",
+            format!(
+                "<div style=\"grid-column:span 2\">{}</div><div>{}</div><div>{}</div><div>{}</div>",
+                run(60, 5),
+                run(60, 2),
+                run(60, 3),
+                run(60, 2)
+            ),
+            "30:310 350:120 30:180 220:120",
+        ),
+    ] {
+        assert_eq!(lefts_widths(css, &items), chrome, "{label}");
+    }
+}
+
+/// #1805 R1: a `justify-content` value the parser does not take is dropped (the default,
+/// `normal`, stays), so the auto columns still stretch; `safe`/`unsafe` prefix a position; `left`
+/// and `right` place as start and end. Chrome 148.0.7778.216: grid_justify_content_auto_log.mjs.
+#[test]
+fn an_unparsed_justify_content_keeps_the_stretch() {
+    for (value, chrome) in [
+        ("bogus", "0:100 110:240 360:140"),
+        ("revert", "0:100 110:240 360:140"),
+        ("safe center", "100:100 210:140 360:40"),
+        ("unsafe end", "200:100 310:140 460:40"),
+        ("left", "0:100 110:140 260:40"),
+        ("right", "200:100 310:140 460:40"),
+    ] {
+        assert_eq!(
+            lefts_widths(&format!("grid-template-columns:100px auto auto;justify-content:{value}"), ITEMS),
+            chrome,
+            "justify-content: {value}"
+        );
+    }
+}
