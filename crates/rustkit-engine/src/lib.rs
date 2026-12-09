@@ -1262,6 +1262,8 @@ mod work_counters_tests;
 #[cfg(all(test, feature = "headless"))]
 mod scroll_into_view_tests;
 #[cfg(all(test, feature = "headless"))]
+mod inert_sheet_tests;
+#[cfg(all(test, feature = "headless"))]
 mod inserted_link_tests;
 #[cfg(all(test, feature = "headless"))]
 mod link_sheet_cssom_tests;
