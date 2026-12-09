@@ -57,6 +57,26 @@ class Verdicts(unittest.TestCase):
                     {"reviews": [rev("CLEAR", HEAD)]}):
             self.assertEqual(review.verdicts(doc), [], doc)
 
+    def test_a_label_note_is_not_a_verdict(self):
+        # GATE-R1-PARSER-FALSE-VERDICT: the batch agent's note on #1795 (its first version, 12-09) was read as
+        # "R1 CLEAR @ d437f2df7": `r1-clear` is a label name, and the case-insensitive pattern took it for R1 + CLEAR.
+        note = ("r1-clear removed by the batch agent: the R1 it cited (6255297730) is at 9bf9365bd, and the head has "
+                "since moved to d437f2df7 (the post-202 commits). It goes back on once an R1 is CLEAR at the current "
+                "head. R2 6259527373 PASS @ d437f2df7 stands.\n\n\U0001f916 Generated with [Claude Code]"
+                "(https://claude.com/claude-code)\n\nhttps://claude.ai/code/session_0149Zm8chnQ6RYgDHgu3M4Qt")
+        head = "d437f2df7" + "0" * 31
+        self.assertEqual(review.verdicts({"comments": [comment(note)]}), [])
+        self.assertFalse(review.r1_ok({"comments": [comment(note)]}, head, lambda s, h: h.startswith(s))[0])
+        for line in ("r1-clear added @ a0208361", "R1-CLEAR @ a0208361", "label r2-pass @ a0208361",
+                     "the r1 was clear @ a0208361", "R1: clear @ a0208361"):
+            self.assertEqual(review.verdicts({"comments": [comment(line)], "reviews": [rev(line, HEAD)]}), [], line)
+
+    def test_a_comment_verdict_names_its_head_on_its_first_line(self):
+        # A PR comment is a verdict only in the anchored form: the verdict and `@ <sha>` on its first line.
+        self.assertEqual(review.verdicts({"comments": [comment("**Atlas R1: CLEAR**\n\nnotes @ a0208361")]}), [])
+        got = review.verdicts({"comments": [comment("**Atlas R1: CLEAR** @ `a0208361`\n\nsee 1fe52f8a")]})
+        self.assertEqual([(v, s) for _, v, s in got], [("CLEAR", "a0208361")])
+
     def test_an_r1_clear_on_the_head_or_an_ancestor_passes(self):
         self.assertTrue(review.r1_ok({"comments": [comment("**Atlas R1: CLEAR** @ `a0208361`")]}, HEAD, anc)[0])
         self.assertTrue(review.r1_ok({"reviews": [rev("lgtm", HEAD, state="APPROVED")]}, HEAD, anc)[0])
