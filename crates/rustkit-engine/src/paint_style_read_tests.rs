@@ -414,3 +414,27 @@ fn a_custom_property_that_makes_a_transform_come_builds() {
         }
     }
 }
+
+/// R2 (#1779): a sheet edit that keeps every selector but changes a declaration reuses the rule
+/// index (it is keyed on the selectors); what each custom property's uses read must follow the
+/// declarations. `.a{color:var(--x)}` becomes `.a{width:var(--x)}`; a later `--x` write moves a
+/// box, and the read lays out.
+#[test]
+fn a_declaration_edit_under_the_same_selectors_reclasses_a_custom_property_write() {
+    let page = "<html><head><style id=s>body{margin:0} .a{color:var(--x)}</style></head><body>\
+        <div class=a id=a style='--x:100px;height:10px'>text</div></body></html>";
+    for edit in [
+        "document.getElementById('s').textContent = 'body{margin:0} .a{width:var(--x)}';",
+        "document.getElementById('s').sheet.cssRules[1].style.setProperty('width', 'var(--x)');",
+    ] {
+        let (mut engine, view) = engine_with(page);
+        engine.execute_script(view, &format!("{edit} window.__w = document.getElementById('a').offsetWidth;")).unwrap();
+        assert_eq!(read(&mut engine, view, "window.__w"), "100", "{edit}: the edit applied");
+        let before = forced(&engine, view);
+        engine
+            .execute_script(view, "var a = document.getElementById('a'); a.style.setProperty('--x', '300px'); window.__w = a.offsetWidth;")
+            .unwrap();
+        let (w, n) = (read(&mut engine, view, "window.__w"), forced(&engine, view) - before);
+        assert_eq!((w.as_str(), n), ("300", 1), "{edit}: --x now feeds a width");
+    }
+}
