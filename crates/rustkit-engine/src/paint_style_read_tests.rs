@@ -388,33 +388,29 @@ fn a_custom_property_reaching_a_slotted_child_that_lays_out_with_it_builds() {
 
 /// R1 2 (#1779): a custom property that feeds `transform` going from `none` (or a value invalid
 /// for it, which computes as `none`) to a real transform makes the box a containing block for its
-/// fixed descendant: the read lays out and the fixed box moves under it.
+/// fixed descendant: the read lays out, and the fixed box sits and sizes under it. Chrome 148
+/// (`docs/diagnostics/2026-12-09/style_write_paint_check_cft148.json`): the rect's left is 50 and
+/// the `width: 100%` box is 100 wide (the box's width, not the viewport's 400).
 #[test]
 fn a_custom_property_that_makes_a_transform_come_builds() {
-    for (start, read) in [
-        ("none", "getBoundingClientRect().left"),
-        ("10px", "getBoundingClientRect().left"),
-        ("none", "offsetLeft"),
-        ("10px", "offsetLeft"),
-    ] {
-        let page = format!(
-            "<html><head><style>body{{margin:0}} #a{{margin-left:50px;width:100px;height:20px;transform:var(--t)}} \
-             #f{{position:fixed;left:0;top:0}}</style></head><body>\
-             <div id=a style='--t:{start}'><span id=f>f</span></div></body></html>"
-        );
-        let (w, n) = forced_after(
-            &page,
-            &format!(
-                "var a = document.getElementById('a'); a.style.setProperty('--t', 'translateX(0px)'); \
-                 window.__w = document.getElementById('f').{read};"
-            ),
-        );
-        // What a page loaded with the written value reads (a fresh build, no write).
-        let (want, _) = forced_after(
-            &page.replace(&format!("--t:{start}"), "--t:translateX(0px)"),
-            &format!("window.__w = document.getElementById('f').{read};"),
-        );
-        assert_eq!(want, "50", "the fixed child sits under the transformed box when loaded so");
-        assert_eq!((w.as_str(), n), (want.as_str(), 1), "--t from {start}, {read}: the fixed child's containing block changed");
+    for start in ["none", "10px"] {
+        for (read, chrome) in [("getBoundingClientRect().left", "50"), ("offsetWidth", "100")] {
+            let page = format!(
+                "<html><head><style>body{{margin:0}} #a{{margin-left:50px;width:100px;height:20px;transform:var(--t)}} \
+                 #f{{position:fixed;left:0;top:0;width:100%}}</style></head><body>\
+                 <div id=a style='--t:{start}'><span id=f>f</span></div></body></html>"
+            );
+            // Before the write Chrome 148 sizes the fixed box by the viewport (400); here it is
+            // already 100 (a separate gap: `transform: var(--t)` that computes `none` still makes
+            // a containing block), so this asserts the build, and the value after it.
+            let (w, n) = forced_after(
+                &page,
+                &format!(
+                    "var a = document.getElementById('a'); a.style.setProperty('--t', 'translateX(0px)'); \
+                     window.__w = document.getElementById('f').{read};"
+                ),
+            );
+            assert_eq!((w.as_str(), n), (chrome, 1), "--t from {start}, {read}: the fixed child's containing block changed");
+        }
     }
 }
