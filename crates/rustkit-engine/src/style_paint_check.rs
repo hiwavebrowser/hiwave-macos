@@ -18,7 +18,7 @@ use std::rc::Rc;
 const MOVES: u8 = 0x80;
 
 /// What the uses of each custom property read (see the module docs).
-#[derive(Default, Debug, Clone)]
+#[derive(Default, Debug, Clone, PartialEq)]
 pub(crate) struct VarUses {
     /// Lowercased name (`--x`) -> the union of the read bits of the properties whose values use
     /// `var(--x)`; [`MOVES`] when one may move a box.

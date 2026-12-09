@@ -25893,13 +25893,7 @@ impl layout_ctx::LayoutCtx {
             before: RuleBuckets::default(),
             after: RuleBuckets::default(),
         };
-        for sheet in stylesheets {
-            for frame in sheet.keyframes.iter().flat_map(|k| &k.frames) {
-                for declaration in &frame.declarations {
-                    ix.reads.invalidation.var_uses.note_declaration(&declaration.property, &declaration.value);
-                }
-            }
-        }
+        ix.reads.invalidation.var_uses = sheets_var_uses(stylesheets);
         for (s, sheet) in stylesheets.iter().enumerate() {
             for (r, rule) in sheet.rules.iter().enumerate() {
                 let g = ix.rules.len() as u32;
@@ -25929,15 +25923,6 @@ impl layout_ctx::LayoutCtx {
                 ix.reads.invalidation.note_selector(rule.selector.trim());
                 if rule.selector.contains(":defined") {
                     ix.reads.invalidation.defined = true;
-                }
-                // STYLE-PAINT-CHECK: what each custom property's uses read.
-                for declaration in &rule.declarations {
-                    if let rustkit_css::PropertyValue::Specified(value) = &declaration.value {
-                        ix.reads.invalidation.var_uses.note_declaration(&declaration.property, value);
-                    }
-                }
-                for prelude in &rule.container {
-                    ix.reads.invalidation.var_uses.note_prelude(prelude);
                 }
                 let positional = ix.reads.note(&prepared);
                 ix.reads.positional.push(positional);
@@ -26025,6 +26010,30 @@ impl layout_ctx::LayoutCtx {
 }
 
 
+/// STYLE-PAINT-CHECK: what each custom property's uses in `stylesheets` read: every rule's
+/// declarations, every `@keyframes` frame and every `@container` prelude.
+fn sheets_var_uses(stylesheets: &[Stylesheet]) -> crate::style_paint_check::VarUses {
+    let mut uses = crate::style_paint_check::VarUses::default();
+    for sheet in stylesheets {
+        for frame in sheet.keyframes.iter().flat_map(|k| &k.frames) {
+            for declaration in &frame.declarations {
+                uses.note_declaration(&declaration.property, &declaration.value);
+            }
+        }
+        for rule in &sheet.rules {
+            for declaration in &rule.declarations {
+                if let rustkit_css::PropertyValue::Specified(value) = &declaration.value {
+                    uses.note_declaration(&declaration.property, value);
+                }
+            }
+            for prelude in &rule.container {
+                uses.note_prelude(prelude);
+            }
+        }
+    }
+    uses
+}
+
 impl layout_ctx::LayoutCtx {
     /// `build_rule_index`, reused while the selectors don't change. A page
     /// load lays out 2-3 times over a freshly extracted copy of the same
@@ -26065,6 +26074,12 @@ impl layout_ctx::LayoutCtx {
                 return Some(last.index.clone());
             }
             if !same(&last.selectors) {
+                return None;
+            }
+            // STYLE-PAINT-CHECK: the index also holds what each custom property's uses read,
+            // which follows the declarations, keyframes and container preludes, not the
+            // selectors (#1779 R2): the same selectors over other declarations build again.
+            if sheets_var_uses(stylesheets) != last.index.reads.invalidation.var_uses {
                 return None;
             }
             rule_index_reuse_count(1);
