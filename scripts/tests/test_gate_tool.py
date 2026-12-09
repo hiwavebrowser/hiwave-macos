@@ -783,7 +783,11 @@ class MachineSettings(unittest.TestCase):
             ctx = runner.Ctx(cfg(), s, Path(d) / "run")
             ctx.wt = Path(d)
             ctx._waits = {"load": 0.0, "lock": 0.0, "hid": 0.0, "linux": 0.0}
-            ctx.cargo("envdump", "build", env={"PATH": "/stub:/usr/bin:/bin"})
+            # Ctx.sh waits for the load gate first: with this machine's real load at or over load_max, the test slept
+            # in 30 s steps (150 s on a busy seat). What is tested here is the env Ctx.cargo() passes, not the gate.
+            import unittest.mock as mock
+            with mock.patch.object(runner, "load1", lambda: 0.0):
+                ctx.cargo("envdump", "build", env={"PATH": "/stub:/usr/bin:/bin"})
             path, jobs = out.read_text().splitlines()
             self.assertEqual(jobs, "14")                                # Ctx.cargo() -> store.cargo_jobs
             self.assertEqual(ctx.load_max, 6.0)                         # no machine load_max: the old limit
