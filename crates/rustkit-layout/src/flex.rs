@@ -2105,6 +2105,18 @@ fn create_flex_item<'a>(
             get_intrinsic_main_size(layout_box, main_axis, definite_inner_cross) + main_pb
         }
         FlexBasis::Percent(pct) => spec_main_to_border_box(pct / 100.0 * container_main),
+        // A sum with a percentage of an indefinite main size is `content`,
+        // as a plain percentage is.
+        FlexBasis::Calc(sum) if sum.percent != 0.0 && !main_is_definite => {
+            main_size_from_content = content_sized_box;
+            content_basis = true;
+            get_intrinsic_main_size(layout_box, main_axis, definite_inner_cross) + main_pb
+        }
+        FlexBasis::Calc(sum) => spec_main_to_border_box(resolve_length(
+            layout_box,
+            &Length::Calc(Box::new(sum)),
+            container_main,
+        )),
     };
 
     // Get min/max constraints from CSS
