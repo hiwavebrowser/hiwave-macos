@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::restyle_invalidation::{
-    DirtySet, InvalidationIndex, ANCESTOR, ANYWHERE, BOX, IN_HAS, LAYOUT, PAINT, POSITIONAL, SIBLING, STYLE,
+    DirtySet, InvalidationIndex, ANCESTOR, ANYWHERE, BOX, IN_HAS, IN_SIBLING_HAS, LAYOUT, PAINT, POSITIONAL, SIBLING, STYLE,
     SUBJECT, SUBTREE_STYLE,
 };
 
@@ -79,6 +79,13 @@ fn index_reads_into_functional_pseudo_classes() {
     assert_eq!(flags(&ix.classes, "n") & ANYWHERE, ANYWHERE);
     assert_eq!(flags(&ix.classes, "m"), SUBJECT);
     assert_eq!(flags(&ix.pseudos, "checked"), SIBLING | POSITIONAL);
+    let ix = index(&[".a:has(+ .b)", ".c:has(~ .d .e)"]);
+    assert_eq!(flags(&ix.classes, "b"), IN_SIBLING_HAS, "F4: a sibling-relative argument reaches earlier siblings");
+    assert_eq!(flags(&ix.classes, "e"), IN_SIBLING_HAS);
+    assert!(!ix.has_anywhere);
+    assert_eq!(ix.has_sibling_subjects, vec![(".a".to_string(), SUBJECT), (".c".to_string(), SUBJECT)]);
+    assert!(ix.has_later_sibling, "`~` reads every later sibling");
+    assert!(!index(&[".a:has(+ .b)"]).has_later_sibling, "`+` reads the next one only");
 }
 
 #[test]
@@ -658,10 +665,10 @@ fn inner_html_restyles_the_new_children() {
 
 #[test]
 fn writes_the_index_cannot_place_are_full() {
-    // A `:has()` whose subject is an earlier sibling (LAT6 scopes the rest).
-    let has = PAGE.replace(".on{color:red}", ".on{color:red} .title:has(+ .hot){color:red}");
+    // A `:has()` nested in a `:has()` argument (LAT6 and F4 scope the rest).
+    let has = PAGE.replace(".on{color:red}", ".on{color:red} .title:has(+ p:has(.hot)){color:red}");
     let (set, _) = check(&has, "document.getElementById('p1').classList.add('hot');");
-    assert_eq!(set.full, Some("anywhere"));
+    assert!(set.full.is_some(), "{set:?}");
     let (set, _) = check(PAGE, "document.body.classList.add('on');");
     assert_eq!(set.full, Some("root_or_body"));
     let (set, _) = check(
@@ -782,19 +789,106 @@ fn a_has_subject_left_of_a_combinator_restyles_its_subtree() {
     check_after(&has, ADD_HOT, "document.getElementById('hot').remove();");
 }
 
-/// A relative selector that starts with `+` or `~` names a subject beside
-/// the ancestors: still the full path.
+/// F4: a relative selector that starts with `+` or `~` names a subject before
+/// the written node, or before one of its ancestors (`:has(+ p .hot)`): the
+/// earlier siblings the compound carrying the `:has()` can match are
+/// restyled, not the page. Youtube's `:has(+ytd-rich-section-renderer)` made
+/// every write in its sheets' reach full (`has`).
 #[test]
-fn a_sibling_relative_has_stays_full() {
+fn a_sibling_relative_has_restyles_the_earlier_siblings_it_can_match() {
     let has = with_rule(".title:has(+ .hot){color:red}");
     let (set, _) = check(&has, "document.getElementById('p1').classList.add('hot');");
-    assert!(set.full.is_some(), "{set:?}");
+    assert_eq!(set.full, None, "{set:?}");
+    assert!(style_bits(&set) <= 2, "the title and the paragraph: {set:?}");
+    let (set, _) = check_after(
+        &has,
+        "document.getElementById('p1').classList.add('hot');",
+        "document.getElementById('p1').classList.remove('hot');",
+    );
+    assert_eq!(set.full, None, "{set:?}");
+    // A `.hot` inserted right after the title, and taken away again.
+    let insert = "var e = document.createElement('i'); e.className = 'hot'; e.id = 'hot'; \
+                  document.getElementById('s1').insertBefore(e, document.getElementById('p1'));";
+    let (set, _) = check(&has, insert);
+    assert_eq!(set.full, None, "{set:?}");
+    let (set, _) = check_after(&has, insert, "document.getElementById('hot').remove();");
+    assert_eq!(set.full, None, "{set:?}");
+    // The paragraph that was the `.hot` sibling leaves: the title loses the match.
+    let (set, _) = check_after(
+        &has,
+        "document.getElementById('p1').classList.add('hot');",
+        "document.getElementById('p1').remove();",
+    );
+    assert_eq!(set.full, None, "{set:?}");
+    // Deeper: the `.hot` is under the title's next sibling.
+    let (set, _) = check(&with_rule(".title:has(+ p .hot){color:red}"), ADD_HOT);
+    assert_eq!(set.full, None, "{set:?}");
+    // `~`: any later sibling.
+    let (set, _) = check(&with_rule(".title:has(~ .hot){color:red}"), "document.getElementById('p1').classList.add('hot');");
+    assert_eq!(set.full, None, "{set:?}");
+    // Off the rule's reach, nothing a `:has()` reads changed; the scoped ones stay scoped.
+    let both = with_rule(".title:has(+ .hot){color:red} .card:has(.hot){color:red}");
+    let (set, ids) = check(&both, "document.getElementById('other').classList.add('hot');");
+    assert_eq!(set.full, None, "{set:?}");
+    assert_eq!(set.bits(ids["s1"]), 0);
+}
+
+/// HAS-ARGUMENT-FILTER: a `:has()` whose subject compound is bare
+/// (youtube's `:has(>[role=dialog]:not([aria-hidden=true]) .x) [dialog]`)
+/// matches every ancestor, the body and the root included, so each write a
+/// `:has()` argument could read went the full path (`root_or_body`). As
+/// Blink does, a child-list write walks the subjects only when what came or
+/// went holds an element some argument compound can match, and a token
+/// write only when the element matches the argument compound the token sits
+/// in, but for the token itself.
+#[test]
+fn a_bare_has_subject_walks_only_for_writes_its_argument_can_see() {
+    let rule = ":has(> [role=dialog]:not([aria-hidden=true]) .hot) .title{color:red} :has(> .hot) .title{color:blue}";
+    let has = with_rule(rule);
+    // An element no argument compound matches comes and goes: no walk.
+    let plain = "var e = document.createElement('i'); e.id = 'plain'; document.getElementById('p1').appendChild(e);";
+    let (set, _) = check(&has, plain);
+    assert_eq!(set.full, None, "{set:?}");
+    let (set, _) = check_after(&has, plain, "document.getElementById('plain').remove();");
+    assert_eq!(set.full, None, "{set:?}");
+    // `aria-hidden` on an element without `role=dialog`: the argument cannot see it.
+    let (set, _) = check(&has, "document.getElementById('p1').setAttribute('aria-hidden', 'true');");
+    assert_eq!(set.full, None, "{set:?}");
+    // What the arguments can see still walks (and reaches the body: the full path).
     let (set, _) = check(&has, ADD_HOT);
     assert!(set.full.is_some(), "{set:?}");
-    // And a `:has()` rule like that makes the scoped ones full too.
-    let both = with_rule(".title:has(+ .hot){color:red} .card:has(.hot){color:red}");
-    let (set, _) = check(&both, "document.getElementById('other').classList.add('hot');");
+    let dialog = "var d = document.getElementById('p1'); d.setAttribute('role', 'dialog'); \
+                  var e = document.createElement('b'); e.className = 'hot'; d.appendChild(e);";
+    let (set, _) = check_after(&has, dialog, "document.getElementById('p1').setAttribute('aria-hidden', 'true');");
     assert!(set.full.is_some(), "{set:?}");
+    // A position read inside an argument keeps every child-list write walking.
+    let positional = with_rule(":has(> .hot:first-child) .title{color:red}");
+    let (set, _) = check(&positional, plain);
+    assert!(set.full.is_some(), "{set:?}");
+}
+
+/// F4: list items before a section, as youtube's rich grid has them
+/// (`ytd-rich-item-renderer:has(+ ytd-rich-section-renderer)`): inserting a
+/// section restyles the item before it, not the hundred others.
+#[test]
+fn a_sibling_has_in_a_long_list_restyles_the_item_before_the_write() {
+    let mut html = String::from(
+        "<!DOCTYPE html><html><head><style>.it{padding:2px} .it:has(+ .sec){color:rgb(200, 0, 0)}</style></head>\
+         <body><div id=grid>",
+    );
+    for i in 0..100 {
+        html.push_str(&format!("<div class=it id=it{i}>item {i}</div>"));
+    }
+    html.push_str("</div></body></html>");
+    let insert = "var s = document.createElement('div'); s.className = 'sec'; s.id = 'sec'; \
+                  document.getElementById('grid').insertBefore(s, document.getElementById('it50'));";
+    let (set, ids) = check(&html, insert);
+    assert_eq!(set.full, None, "{set:?}");
+    assert_eq!(set.bits(ids["it49"]) & STYLE, STYLE, "the item before the section");
+    assert!(style_bits(&set) <= 4, "not the list: {set:?}");
+    let (set, ids) = check_after(&html, insert, "document.getElementById('sec').remove();");
+    assert_eq!(set.full, None, "{set:?}");
+    assert_eq!(set.bits(ids["it49"]) & STYLE, STYLE);
 }
 
 /// Walmart's shape: a 280 ms timer inserts and removes one badge on one of
@@ -834,5 +928,55 @@ fn a_timer_toggling_one_node_under_a_has_rule_dirties_its_card() {
         assert_eq!(set.bits(card) & STYLE, STYLE, "tick {tick}: the card is the subject");
         assert!(style_bits(&set) <= 2, "tick {tick}: the card and the badge, not the page: {set:?}");
         assert!(colour(&mut engine).contains(want), "tick {tick}: {}", colour(&mut engine));
+    }
+}
+
+// #1784 R1 (HOLD): two missed restyles.
+// (1) F4: a sibling argument that goes on along the siblings (`:has(+ p + .x)`,
+// `:has(+ p ~ .x)`) reaches more than one element back, so the `+`-only walk is not enough.
+#[test]
+fn a_sibling_has_with_more_than_one_sibling_step_restyles_subjects_further_back() {
+    for rule in [".t:has(+ p + .hot)", ".t:has(+ p ~ .hot)", ".t:has(~ p + .hot)", ".t:has(+ p + p ~ .hot)"] {
+        let page = format!(
+            "<!DOCTYPE html><html><head><style>{rule}{{color:red}}</style></head><body>\
+             <div class=t id=t>t</div><p id=pa>a</p><p id=pb>b</p><p id=pc>c</p></body></html>"
+        );
+        for script in [
+            "document.getElementById('pb').classList.add('hot');",
+            "document.getElementById('pc').classList.add('hot');",
+            "var p = document.createElement('p'); p.className = 'hot'; document.getElementById('pc').after(p);",
+        ] {
+            let (set, _) = check(&page, script);
+            assert!(set.full.is_none(), "{rule} `{script}`: {set:?}");
+        }
+    }
+}
+
+// (2) HAS-ARGUMENT-FILTER: the token filter matched the element as it is after the flush, so
+// taking away two tokens of one argument compound in one flush walked no subject.
+#[test]
+fn a_has_argument_match_lost_to_several_token_writes_in_one_flush_restyles_the_subject() {
+    let classes = "<!DOCTYPE html><html><head><style>.card:has(.x.y){color:red} .card:has(#a.x){color:blue}</style></head><body>\
+        <div class=card id=s1><p id=p1 class='x y'>p</p></div><div class=card id=s2><p id=a class=x>q</p></div></body></html>";
+    for script in [
+        "document.getElementById('p1').className = '';",
+        "var p = document.getElementById('p1'); p.classList.remove('x'); p.classList.remove('y');",
+        "var p = document.getElementById('p1'); p.className = 'x'; p.className = '';",
+        "var p = document.getElementById('a'); p.id = ''; p.className = '';",
+    ] {
+        let (set, ids) = check(classes, script);
+        assert!(set.full.is_none(), "`{script}`: {set:?}");
+        assert!(set.bits(ids["s1"]) & STYLE != 0 || set.bits(ids["s2"]) & STYLE != 0, "`{script}`: {set:?}");
+    }
+    let attributes = "<!DOCTYPE html><html><head><style>.card:has([role=dialog][aria-modal]){color:red}</style></head><body>\
+        <div class=card id=s1><p id=p1 role=dialog aria-modal=true>p</p></div></body></html>";
+    for script in [
+        "var p = document.getElementById('p1'); p.removeAttribute('role'); p.removeAttribute('aria-modal');",
+        "var p = document.getElementById('p1'); p.setAttribute('role', 'note'); p.removeAttribute('aria-modal');",
+        "var p = document.getElementById('p1'); p.removeAttribute('aria-modal'); p.style.color = 'blue';",
+    ] {
+        let (set, ids) = check(attributes, script);
+        assert!(set.full.is_none(), "`{script}`: {set:?}");
+        assert_eq!(set.bits(ids["s1"]) & STYLE, STYLE, "`{script}`: {set:?}");
     }
 }
