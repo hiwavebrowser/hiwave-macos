@@ -852,6 +852,8 @@ pub struct JsRuntime {
     /// for callers that write values into the body; dropped with the realm.
     #[cfg(feature = "boa")]
     host_fns: std::collections::HashMap<usize, std::collections::HashMap<Box<str>, boa_engine::JsObject>>,
+    /// How many host scripts `host_function` has compiled (a test's count).
+    host_compiles: u64,
     /// Bytes left for the embedder's scripts to take by key (`__rk.takeBytes`):
     /// a response body crosses into script as one buffer, not as text.
     #[cfg(feature = "boa")]
@@ -1011,6 +1013,7 @@ impl JsRuntime {
             realm_hosts: vec![None],
             #[cfg(feature = "boa")]
             host_fns: std::collections::HashMap::new(),
+            host_compiles: 0,
             #[cfg(feature = "boa")]
             byte_stash,
             #[cfg(feature = "boa")]
@@ -1702,6 +1705,14 @@ impl JsRuntime {
         self.call_with_host(source, args, true)
     }
 
+    /// How many of the embedder's own scripts (host turns, host bookkeeping)
+    /// this runtime has compiled: each is compiled once per realm while it
+    /// stays in the cache. For tests.
+    #[doc(hidden)]
+    pub fn host_script_compiles(&self) -> u64 {
+        self.host_compiles
+    }
+
     /// The function `wrapped` (a function expression of one of the
     /// embedder's own scripts) evaluates to in the realm entered: compiled
     /// the first time, then the same function (`host_fns`).
@@ -1710,6 +1721,7 @@ impl JsRuntime {
         if let Some(function) = self.host_fns.get(&self.current_realm.0).and_then(|fns| fns.get(wrapped.as_str())) {
             return Ok(function.clone());
         }
+        self.host_compiles += 1;
         let source = boa_engine::Source::from_bytes(wrapped.as_bytes());
         let value = match path {
             Some(path) => self.context.eval(source.with_path(path)),
