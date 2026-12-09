@@ -130,3 +130,39 @@ fn the_audio_clock_follows_play_pause_and_seek() {
         "after the seek: audio {a} vs position {t}"
     );
 }
+
+/// #1795 R2: an output whose clock never moves (no device, no data, a synchronizer that
+/// holds its rate) is waited for once, at most `MSE_AUDIO_START_WAIT` (0.5 s), and then
+/// the position moves on the page's clock at the element's rate. The drift check that
+/// re-anchors the output must not start the wait again (it did: the video moved 0.25 s
+/// in every 0.75 s, a third of its speed).
+#[test]
+fn a_stuck_audio_clock_does_not_slow_the_picture() {
+    crate::media::FROZEN_AUDIO_CLOCK.with(|f| f.set(true));
+    let mut page = Page::open_with(Some(Arc::new(NoPlayers)));
+    page.engine
+        .execute_script(
+            page.view,
+            "window.__ready = false; (async () => { const r = new Rig(); window.__rig = r; \
+             await r.open(); r.add('video/mp4; codecs=\"avc1.42E01E, mp4a.40.2\"'); \
+             for (const s of ['init.mp4', 'seg1.m4s', 'seg2.m4s', 'seg3.m4s', 'seg4.m4s']) \
+             await r.append(0, '/av/' + s); r.ms.endOfStream(); window.__ready = true; })(); 0",
+        )
+        .expect("case");
+    until(&mut page, "window.__ready");
+    page.engine
+        .execute_script(page.view, "__rig.v.play(); 0")
+        .expect("play");
+    // Past the one wait.
+    run(&mut page, 700);
+    let (from, at) = (position(&mut page), Instant::now());
+    run(&mut page, 1500);
+    let moved = position(&mut page) - from;
+    let real = at.elapsed().as_secs_f64();
+    let (clock, _) = audio(&page).expect("an audio output");
+    assert!(clock < 0.01, "the output's clock stayed put: {clock}");
+    assert!(
+        moved > 0.85 * real,
+        "the picture moved {moved:.3} s in {real:.3} s of play"
+    );
+}

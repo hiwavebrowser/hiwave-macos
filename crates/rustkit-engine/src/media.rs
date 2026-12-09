@@ -158,6 +158,13 @@ struct MseAudio {
     starting: Option<(f64, std::time::Instant)>,
 }
 
+#[cfg(all(test, feature = "headless"))]
+thread_local! {
+    /// Tests: the MSE audio outputs' clocks never move (the feed does not start them), as
+    /// an output with no device or no data does.
+    pub(crate) static FROZEN_AUDIO_CLOCK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// What an element's audio output says about its position this tick.
 enum AudioStart {
     /// Not starting: the position moves on the page's clock.
@@ -1093,7 +1100,13 @@ impl MediaElements {
                     a.output = Some(output);
                 }
                 if !a.running || (a.out.time() - t).abs() > 0.25 {
-                    a.out.set_rate_at(rate, t);
+                    #[cfg(all(test, feature = "headless"))]
+                    let frozen = FROZEN_AUDIO_CLOCK.with(|f| f.get());
+                    #[cfg(not(all(test, feature = "headless")))]
+                    let frozen = false;
+                    if !frozen {
+                        a.out.set_rate_at(rate, t);
+                    }
                     a.running = true;
                     a.starting = (rate > 0.0).then(|| (t, std::time::Instant::now()));
                 }
