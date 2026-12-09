@@ -83,7 +83,10 @@ fn a_new_tab_gives_its_address_bar_the_keyboard() {
 }
 
 /// The row's case: Cmd+T, type a URL with no click, Return: the chrome
-/// posts `navigate` with the typed URL.
+/// posts `navigate` with the typed URL. The keys go straight to the chrome's
+/// engine, so this proves the focus half; the keyboard half (the window's
+/// first responder, `take_keyboard`) is the counter in the test above and
+/// the real-window check `n1_cmd_t_typed_url`.
 #[test]
 fn a_url_typed_after_a_new_tab_is_navigated() {
     let app = app_with_the_page_focused();
@@ -91,4 +94,25 @@ fn a_url_typed_after_a_new_tab_is_navigated() {
     type_keys(&app, "example.com");
     press_return(&app);
     assert_eq!(posted_navigations(&app), ["example.com"], "Return posted the typed URL");
+}
+
+/// #1790 R1 (1): the command palette's New Tab (`execute_command` `new_tab`,
+/// from the chrome's or the shelf's palette) opens a tab as Cmd+T does: the
+/// app syncs the strip and runs the `UserEvent::NewTab` arm, so the new
+/// tab's address bar has the keyboard.
+#[test]
+fn the_palettes_new_tab_gives_its_address_bar_the_keyboard() {
+    let app = app_with_the_page_focused();
+    let response = crate::ipc::commands::handle_message(&app.state, IpcMessage::ExecuteCommand { id: "new_tab".to_string() });
+    let crate::ipc::IpcResponse::Success { data } = response else { panic!("{response:?}") };
+    let events = crate::command_action_events(data.get("result").expect("a result"));
+    let names: Vec<String> = events.iter().map(|e| format!("{e:?}")).collect();
+    assert_eq!(names, ["SyncTabs", "SyncWorkspaces", "NewTab"], "the palette's events");
+    crate::sync_tabs_to_chrome(&app.state, &app.chrome);
+    let content = RecordingContent::default();
+    crate::open_new_tab_page(&app.state, &content, &app.chrome);
+    app.end_turn();
+    assert_eq!(content.loads.borrow().as_slice(), ["html about"], "the start page loaded");
+    assert!(bar_focused(&app), "the new tab's address bar is focused");
+    assert!(app.chrome.keyboard_taken.get() >= 1, "the chrome was given the window's keyboard");
 }

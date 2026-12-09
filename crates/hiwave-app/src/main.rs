@@ -1212,6 +1212,29 @@ fn ipc_log_shape(body: &str, response: &ipc::IpcResponse) -> String {
 /// The chrome's `window.ipc` messages, as the WebKit chrome view hands
 /// them over. A function, not the handler closure, so the RustKit chrome
 /// view (CH3.A2) can feed it the same messages.
+/// What the app does for an `execute_command` answer's `result` (the
+/// command palette, from the chrome or the shelf): the events to send.
+fn command_action_events(result: &serde_json::Value) -> Vec<UserEvent> {
+    let Some(action) = result.get("action").and_then(|a| a.as_str()) else {
+        return Vec::new();
+    };
+    match action {
+        "navigate" => match result.get("url").and_then(|u| u.as_str()) {
+            Some(url) => vec![UserEvent::Navigate(url.to_string(), NavInitiator::Browser)],
+            None => vec![UserEvent::NewTab],
+        },
+        "reload" => vec![UserEvent::Reload],
+        "go_back" => vec![UserEvent::GoBack],
+        "go_forward" => vec![UserEvent::GoForward],
+        // Vault is now accessed via Settings
+        "open_vault" => vec![UserEvent::OpenSettings],
+        _ => {
+            info!("Unhandled action: {}", action);
+            Vec::new()
+        }
+    }
+}
+
 fn handle_chrome_ipc(
     body: &str,
     chrome_proxy: &tao::event_loop::EventLoopProxy<UserEvent>,
@@ -1284,44 +1307,13 @@ fn handle_chrome_ipc(
                     }
                 }
             }
-            IpcMessage::ExecuteCommand { ref id } => {
-                let _cmd_id = id.clone();
+            IpcMessage::ExecuteCommand { .. } => {
                 let response = ipc::commands::handle_message(&chrome_state, msg);
                 info!("Command execution response: {}", ipc_log_shape(body, &response));
-
                 if let ipc::IpcResponse::Success { data } = response {
                     if let Some(result) = data.get("result") {
-                        if let Some(action) = result.get("action").and_then(|a| a.as_str())
-                        {
-                            match action {
-                                "navigate" => {
-                                    if let Some(url) =
-                                        result.get("url").and_then(|u| u.as_str())
-                                    {
-                                        let _ = chrome_proxy.send_event(
-                                            UserEvent::Navigate(url.to_string(), NavInitiator::Browser),
-                                        );
-                                    } else {
-                                        let _ = chrome_proxy.send_event(UserEvent::NewTab);
-                                    }
-                                }
-                                "reload" => {
-                                    let _ = chrome_proxy.send_event(UserEvent::Reload);
-                                }
-                                "go_back" => {
-                                    let _ = chrome_proxy.send_event(UserEvent::GoBack);
-                                }
-                                "go_forward" => {
-                                    let _ = chrome_proxy.send_event(UserEvent::GoForward);
-                                }
-                                "open_vault" => {
-                                    // Vault is now accessed via Settings
-                                    let _ = chrome_proxy.send_event(UserEvent::OpenSettings);
-                                }
-                                _ => {
-                                    info!("Unhandled action: {}", action);
-                                }
-                            }
+                        for event in command_action_events(result) {
+                            let _ = chrome_proxy.send_event(event);
                         }
                     }
                 }
@@ -1655,48 +1647,15 @@ fn handle_shelf_ipc(
                         let _ = shelf_proxy.send_event(UserEvent::ShowCommands(json));
                     }
                 }
-                IpcMessage::ExecuteCommand { ref id } => {
-                    let _cmd_id = id.clone();
+                IpcMessage::ExecuteCommand { .. } => {
                     let response = ipc::commands::handle_message(shelf_state, msg);
                     info!("Command execution response: {}", ipc_log_shape(body, &response));
                     // Close shelf after executing command
                     let _ = shelf_proxy.send_event(UserEvent::CollapseShelf);
-
                     if let ipc::IpcResponse::Success { data } = response {
                         if let Some(result) = data.get("result") {
-                            if let Some(action) =
-                                result.get("action").and_then(|a| a.as_str())
-                            {
-                                match action {
-                                    "navigate" => {
-                                        if let Some(url) =
-                                            result.get("url").and_then(|u| u.as_str())
-                                        {
-                                            let _ = shelf_proxy.send_event(
-                                                UserEvent::Navigate(url.to_string(), NavInitiator::Browser),
-                                            );
-                                        } else {
-                                            let _ =
-                                                shelf_proxy.send_event(UserEvent::NewTab);
-                                        }
-                                    }
-                                    "reload" => {
-                                        let _ = shelf_proxy.send_event(UserEvent::Reload);
-                                    }
-                                    "go_back" => {
-                                        let _ = shelf_proxy.send_event(UserEvent::GoBack);
-                                    }
-                                    "go_forward" => {
-                                        let _ =
-                                            shelf_proxy.send_event(UserEvent::GoForward);
-                                    }
-                                    "open_vault" => {
-                                        // Vault is now accessed via Settings
-                                        let _ =
-                                            shelf_proxy.send_event(UserEvent::OpenSettings);
-                                    }
-                                    _ => {}
-                                }
+                            for event in command_action_events(result) {
+                                let _ = shelf_proxy.send_event(event);
                             }
                         }
                     }
