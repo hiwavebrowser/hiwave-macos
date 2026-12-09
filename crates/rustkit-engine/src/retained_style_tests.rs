@@ -1230,3 +1230,36 @@ fn a_write_to_a_slotted_element_matches_a_full_build() {
         );
     }
 }
+
+/// #1791 R1 finding 2: cluster B's identity refresh walked DOM children and parents, so a class
+/// or id write on an ancestor of a shadow host left the shadow tree's boxes with the old class in their
+/// selector, and gave the host's light children DOM paths where a full build spells slot paths.
+#[test]
+fn a_class_or_id_write_above_a_shadow_host_renames_its_flat_tree_like_a_full_build() {
+    assert_same_as_a_full_build(
+        "class above a host",
+        &page(
+            "#b{height:10px} .w{min-height:1px} .in{min-height:2px}",
+            "<div id=u><div class=w><x-c id=h><p class=q></p></x-c></div><div class=h id=b></div></div>\
+             <script>document.getElementById('h').attachShadow({mode:'open'}).innerHTML = \
+             '<div class=in><slot></slot></div>';</script>",
+            "if (n == 3) document.querySelector('.w').classList.add('zz'); \
+             if (n == 6) document.querySelector('.w').classList.remove('zz'); \
+             document.getElementById('b').style.width = (n % 50 + 10) + 'px';",
+        ),
+        None,
+    );
+    assert_same_as_a_full_build(
+        "id above a host",
+        &page(
+            "#b{height:10px} .w{min-height:1px} .in{min-height:2px}",
+            "<div id=u><div class=w><x-c id=h><p class=q></p></x-c></div><div class=h id=b></div></div>\
+             <script>document.getElementById('h').attachShadow({mode:'open'}).innerHTML = \
+             '<div class=in><slot></slot></div>';</script>",
+            "if (n == 3) document.querySelector('.w').id = 'zz'; \
+             if (n == 6) document.querySelector('.w').removeAttribute('id'); \
+             document.getElementById('b').style.width = (n % 50 + 10) + 'px';",
+        ),
+        None,
+    );
+}
