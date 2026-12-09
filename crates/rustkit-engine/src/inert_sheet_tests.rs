@@ -17,10 +17,21 @@ use crate::script_net_tests::{serve_routes, Server};
 type Runtime = tokio::runtime::Runtime;
 
 const PAGE: &str = "<!doctype html><html><head></head><body style=margin:0>\
-                    <div id=t style=height:10px></div></body></html>";
+                    <div id=t style=height:10px></div>\
+                    <span id=w style='font:20px/20px LateAhem, monospace'>xxxx</span></body></html>";
+
+const AHEM: &[u8] = include_bytes!("../../rustkit-text/tests/fixtures/Ahem.ttf");
 
 fn served() -> (Engine, EngineViewId, Server, Runtime) {
+    use base64::Engine as _;
+    // A face whose source is in the sheet loads at once: Ahem (every glyph
+    // a 1em square) for the family `#w` already names.
+    let data_face = format!(
+        "@font-face {{ font-family: LateAhem; src: url(data:font/ttf;base64,{}) format('truetype'); }}",
+        base64::engine::general_purpose::STANDARD.encode(AHEM)
+    );
     let server = serve_routes(vec![
+        ("/held-data-face.css", "text/css", data_face),
         ("/", "text/html", PAGE.to_string()),
         // `/held...` answers after 300 ms (script_net_tests): the link-list
         // relayout runs first, then the arrival's.
@@ -82,6 +93,11 @@ fn pump_until_loaded(rt: &Runtime, engine: &mut Engine, view: EngineViewId) -> S
 /// until the sheet's `load`. Returns the `stylesheet_loaded` relayouts the
 /// arrival ran, and `#t`'s width after it.
 fn arrival(href: &str) -> (u32, String) {
+    arrival_reading(href, "document.getElementById('t').offsetWidth")
+}
+
+/// As `arrival`, reading `expr` after it.
+fn arrival_reading(href: &str, expr: &str) -> (u32, String) {
     let (mut engine, view, _server, rt) = served();
     engine
         .execute_script(
@@ -96,7 +112,7 @@ fn arrival(href: &str) -> (u32, String) {
     let before = engine.relayout_stats(view).expect("stats").by_cause.get("stylesheet_loaded");
     assert_eq!(pump_until_loaded(&rt, &mut engine, view), "load", "{href} arrived");
     let after = engine.relayout_stats(view).expect("stats").by_cause.get("stylesheet_loaded");
-    let width = read(&mut engine, view, "document.getElementById('t').offsetWidth");
+    let width = read(&mut engine, view, expr);
     (after - before, width)
 }
 
@@ -118,4 +134,40 @@ fn a_late_sheet_that_can_style_an_element_restyles() {
     // layers of every sheet) are not looked into: they restyle.
     assert_eq!(arrival("/held-keyframes.css").0, 1);
     assert_eq!(arrival("/held-layer.css").0, 1);
+}
+
+/// Guard: a late sheet of font faces alone still lays the page out when one
+/// of its faces loaded (`fonts > 0`): here a `data:` Ahem face for the family
+/// `#w` names, so its four 20px glyphs become 80px wide. Without the
+/// relayout the text would keep its fallback face until another build.
+#[test]
+fn a_late_sheet_whose_web_font_loaded_restyles() {
+    let (_, fallback) = arrival_reading("/held-fonts.css", "document.getElementById('w').offsetWidth");
+    assert_ne!(fallback, "80", "the fallback face is not Ahem-wide");
+    assert_eq!(
+        arrival_reading("/held-data-face.css", "document.getElementById('w').offsetWidth"),
+        (1, "80".to_string())
+    );
+}
+
+/// Guard: a sheet skipped because its `@media` did not apply restyles once
+/// a resize makes it apply (the resize is a full build with every sheet).
+#[test]
+fn a_skipped_sheet_applies_after_a_resize_makes_its_media_match() {
+    let (mut engine, view, _server, rt) = served();
+    engine
+        .execute_script(
+            view,
+            "var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = '/held-unmatched.css'; \
+             l.onload = function () { window.__loaded = 'load'; }; document.head.appendChild(l);",
+        )
+        .expect("insert");
+    let before = engine.relayout_stats(view).expect("stats").by_cause.get("stylesheet_loaded");
+    assert_eq!(pump_until_loaded(&rt, &mut engine, view), "load");
+    let after = engine.relayout_stats(view).expect("stats").by_cause.get("stylesheet_loaded");
+    assert_eq!(after - before, 0, "skipped at 800 px");
+    assert_eq!(read(&mut engine, view, "document.getElementById('t').offsetWidth"), "800");
+    engine.set_view_bounds(view, Bounds { x: 0, y: 0, width: 90, height: 600 }).expect("resize");
+    engine.flush_pending_resize(view).expect("flush");
+    assert_eq!(read(&mut engine, view, "document.getElementById('t').offsetWidth"), "5");
 }
