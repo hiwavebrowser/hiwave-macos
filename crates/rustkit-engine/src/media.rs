@@ -1000,11 +1000,12 @@ impl MediaElements {
                 };
                 // An audio quality switch ahead (the feed reached frames coded with
                 // another configuration, `audio_run`): what is queued plays out first;
-                // the new output takes over when the position gets there.
-                if audio.as_ref().is_some_and(|a| a.asc != *asc && !jumped && from > t + 0.05) {
-                    return;
-                }
-                if audio.as_ref().is_none_or(|a| a.asc != *asc) {
+                // the new output takes over when the position gets there. Until then
+                // nothing is queued, but the old output still follows pause, play, the
+                // volume and the rate.
+                let hold =
+                    audio.as_ref().is_some_and(|a| a.asc != *asc && !jumped && from > t + 0.05);
+                if !hold && audio.as_ref().is_none_or(|a| a.asc != *asc) {
                     match rustkit_media::audio_sync::AacOutput::new(asc) {
                         Ok(out) => {
                             *audio = Some(MseAudio {
@@ -1032,6 +1033,7 @@ impl MediaElements {
                     a.running = false;
                 }
                 let fed_to = a.fed_to;
+                let frames = if hold { &[][..] } else { frames };
                 for frame in frames.iter().filter(|f| f.pts >= fed_to - 1e-6) {
                     if a.out.enqueue(frame).is_err() {
                         break;
