@@ -87,6 +87,10 @@ impl ContentWebViewOps for super::webview_rustkit::RustKitView {
     fn report_console_error(&self, message: &str) {
         super::webview_rustkit::RustKitView::report_console_error(self, message)
     }
+
+    fn take_keyboard(&self) {
+        self.grab_keyboard()
+    }
 }
 
 // Implement for Arc<RustKitView>
@@ -115,6 +119,10 @@ impl ContentWebViewOps for Arc<super::webview_rustkit::RustKitView> {
     fn report_console_error(&self, message: &str) {
         super::webview_rustkit::RustKitView::report_console_error(self, message)
     }
+
+    fn take_keyboard(&self) {
+        self.grab_keyboard()
+    }
 }
 
 // Implement for Arc<ContentWebView>
@@ -142,5 +150,9 @@ impl ContentWebViewOps for Arc<super::content_webview_enum::ContentWebView> {
 
     fn report_console_error(&self, message: &str) {
         (**self).report_console_error(message)
+    }
+
+    fn take_keyboard(&self) {
+        (**self).take_keyboard()
     }
 }

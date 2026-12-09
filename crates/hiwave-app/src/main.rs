@@ -739,6 +739,12 @@ fn chrome_html_with_bridge() -> String {
 const FOCUS_ADDRESS_BAR_JS: &str =
     "document.getElementById('urlInput').focus(); document.getElementById('urlInput').select();";
 
+/// What a tab switch to a page runs in the chrome: the address bar drops
+/// what was typed and lets go of the focus, and shows the page's URL (the
+/// state this turn sent, `updateUrl`, which a focused, edited bar skips).
+const RELEASE_ADDRESS_BAR_JS: &str = "(function () { var u = document.getElementById('urlInput'); \
+     urlInputEdited = false; if (document.activeElement === u) u.blur(); u.value = urlBarPageUrl; })();";
+
 /// Load one of the app's own documents (the chrome, a panel; built with
 /// [`html_with_bridge`]) into `view`, and make it an app-owned view first (CH3.A7): only
 /// these documents get `window.ipc` / `window.hiwaveChrome`. The content
@@ -2037,12 +2043,25 @@ fn open_new_tab_page(state: &Arc<Mutex<AppState>>, content: &impl ContentWebView
 }
 
 /// The tab a close or a switch selected (`UserEvent::ShowSelectedTab`):
-/// its page in the content view.
+/// its page in the content view, and the keyboard where Chrome puts it for
+/// that tab: a new tab page's address bar, else the page, with the bar
+/// showing the page's URL and not what was typed in another tab (#1790 R1).
 fn show_selected_tab(state: &Arc<Mutex<AppState>>, content: &impl ContentWebViewOps, chrome: &impl ChromeUi, id: u64) {
     // An intervening shortcut or close may already have selected another tab.
     let url = state.lock().ok().and_then(|mut s| s.take_selected_tab_url(id));
-    if let Some(url) = url {
-        navigate_content(url, NavInitiator::Browser, state, content, chrome);
+    let Some(url) = url else {
+        return;
+    };
+    let new_tab_page = url == NEW_TAB_URL;
+    if navigate_content(url, NavInitiator::Browser, state, content, chrome) != NavOutcome::Followed {
+        return;
+    }
+    if new_tab_page {
+        let _ = chrome.eval(FOCUS_ADDRESS_BAR_JS);
+        chrome.take_keyboard();
+    } else {
+        let _ = chrome.eval(RELEASE_ADDRESS_BAR_JS);
+        content.take_keyboard();
     }
 }
 
