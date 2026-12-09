@@ -77,8 +77,10 @@ struct TrackBuffer {
     video: bool,
     /// The current init segment's codec and decoder configuration.
     codec: Codec,
-    /// Every configuration this track's frames were coded with, the current one last.
+    /// Every distinct configuration this track's frames were coded with.
     configs: Vec<Codec>,
+    /// The current init segment's configuration: its index in `configs`.
+    config: u32,
     /// The current init segment's id, timescale and first edit for this track.
     id: u32,
     timescale: u32,
@@ -204,6 +206,7 @@ impl SourceBuffer {
                     video: matches!(t.kind, TrackKind::Video { .. }),
                     codec: t.codec.clone(),
                     configs: vec![t.codec.clone()],
+                    config: 0,
                     id: t.id,
                     timescale: t.timescale,
                     edit_start: t.edit_start,
@@ -231,9 +234,15 @@ impl SourceBuffer {
                 {
                     (buffer.id, buffer.timescale, buffer.edit_start) =
                         (t.id, t.timescale, t.edit_start);
-                    if buffer.configs.last() != Some(&t.codec) {
-                        buffer.configs.push(t.codec.clone());
-                    }
+                    // Back to an earlier rendition: its configuration again.
+                    let at = match buffer.configs.iter().position(|c| *c == t.codec) {
+                        Some(at) => at,
+                        None => {
+                            buffer.configs.push(t.codec.clone());
+                            buffer.configs.len() - 1
+                        }
+                    };
+                    buffer.config = at as u32;
                     buffer.codec = t.codec.clone();
                 }
             }
@@ -296,7 +305,7 @@ impl SourceBuffer {
                 continue;
             }
             t.need_sync = false;
-            let config = (t.configs.len() - 1) as u32;
+            let config = t.config;
             kept[at].push(CodedFrame {
                 pts,
                 dts,
@@ -1007,6 +1016,7 @@ mod tests {
             video: true,
             codec: Codec::Avc(vec![]),
             configs: vec![Codec::Avc(vec![])],
+            config: 0,
             id: 1,
             timescale: 1,
             edit_start: 0,
@@ -1043,6 +1053,7 @@ mod tests {
             video: true,
             codec: Codec::Avc(vec![]),
             configs: vec![Codec::Avc(vec![])],
+            config: 0,
             id: 1,
             timescale: 1,
             edit_start: 0,
@@ -1080,6 +1091,7 @@ mod tests {
             video: true,
             codec: Codec::Avc(vec![]),
             configs: vec![Codec::Avc(vec![])],
+            config: 0,
             id: 1,
             timescale: 30,
             edit_start: 0,
@@ -1118,6 +1130,7 @@ mod tests {
             video: true,
             codec: Codec::Avc(vec![]),
             configs: vec![Codec::Avc(vec![])],
+            config: 0,
             id: 1,
             timescale: 10,
             edit_start: 0,
