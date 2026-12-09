@@ -2010,6 +2010,40 @@ fn layout_grid_container_in(
             open = still_open;
         }
     }
+    // Unstretched (`justify-content` other than `normal`/`stretch`), an `auto` or `max-content`
+    // column still grows toward its items' max-content in maximize tracks (css-grid-1 §12.6):
+    // its growth limit is that max-content. An auto-width item contributes its min-content to
+    // the base size, and the growth limit stayed infinite, which maximize skips: only the
+    // stretch took the column past min-content, so without it the column wrapped every word
+    // (Chromium 148: a `place-content: center` card is its text's max-content, centered). A
+    // column under a spanning item keeps the infinite limit.
+    if style.justify_content != JustifyContent::Normal {
+        for (column, track) in grid.columns.iter_mut().enumerate() {
+            if !track.is_max_content
+                || track.is_flexible
+                || track.fit_content_limit.is_some()
+                || !(track.growth_limit == 0.0 || track.growth_limit == f32::INFINITY)
+            {
+                continue;
+            }
+            let covers = |item: &&GridItem| {
+                let start = (item.column_start - 1).max(0) as usize;
+                (start..start + item.column_span.max(1) as usize).contains(&column)
+            };
+            if items.iter().filter(covers).any(|item| item.column_span > 1) {
+                continue;
+            }
+            let max_content = items
+                .iter()
+                .filter(covers)
+                .map(|item| {
+                    (estimate_max_content_width(item.layout_box) + horizontal_margins(&item.layout_box.style))
+                        .max(item.get_width_contribution(container_width))
+                })
+                .fold(0.0f32, f32::max);
+            track.growth_limit = max_content.max(track.base_size);
+        }
+    }
     // Size tracks (handles percentages, intrinsic sizing, flexible tracks)
     // The space no column claims goes to the auto columns only under `justify-content: normal`
     // (or `stretch`), as for rows under `align-content`; any other value keeps them at their
