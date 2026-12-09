@@ -782,7 +782,7 @@ pub struct RealmId(usize);
 /// The most host-script bodies kept compiled for one realm (see
 /// `JsRuntime::host_fns`). The engine's fixed bodies are a few dozen; a body
 /// with a value written into it is compiled again for each value, and the
-/// cache starts over when it fills.
+/// cache drops its least recently used body when it is full.
 #[cfg(feature = "boa")]
 const HOST_FN_CAP: usize = 256;
 
@@ -851,7 +851,11 @@ pub struct JsRuntime {
     /// collections (IDLE-GROWTH). Capped at `HOST_FN_CAP` bodies a realm
     /// for callers that write values into the body; dropped with the realm.
     #[cfg(feature = "boa")]
-    host_fns: std::collections::HashMap<usize, std::collections::HashMap<Box<str>, boa_engine::JsObject>>,
+    host_fns: std::collections::HashMap<usize, std::collections::HashMap<Box<str>, (boa_engine::JsObject, u64)>>,
+    /// The use count `host_fns` stamps its entries with: a full realm drops
+    /// its least recently used body, so the ones run on every turn stay.
+    #[cfg(feature = "boa")]
+    host_fn_uses: u64,
     /// How many host scripts `host_function` has compiled (a test's count).
     host_compiles: u64,
     /// Bytes left for the embedder's scripts to take by key (`__rk.takeBytes`):
@@ -1013,6 +1017,8 @@ impl JsRuntime {
             realm_hosts: vec![None],
             #[cfg(feature = "boa")]
             host_fns: std::collections::HashMap::new(),
+            #[cfg(feature = "boa")]
+            host_fn_uses: 0,
             host_compiles: 0,
             #[cfg(feature = "boa")]
             byte_stash,
@@ -1718,7 +1724,12 @@ impl JsRuntime {
     /// the first time, then the same function (`host_fns`).
     #[cfg(feature = "boa")]
     fn host_function(&mut self, wrapped: String, path: Option<&std::path::Path>) -> Result<boa_engine::JsObject, JsError> {
-        if let Some(function) = self.host_fns.get(&self.current_realm.0).and_then(|fns| fns.get(wrapped.as_str())) {
+        self.host_fn_uses += 1;
+        let uses = self.host_fn_uses;
+        if let Some((function, used)) =
+            self.host_fns.get_mut(&self.current_realm.0).and_then(|fns| fns.get_mut(wrapped.as_str()))
+        {
+            *used = uses;
             return Ok(function.clone());
         }
         self.host_compiles += 1;
@@ -1734,9 +1745,12 @@ impl JsRuntime {
             .ok_or_else(|| JsError::ExecutionError("host script is not a function".into()))?;
         let fns = self.host_fns.entry(self.current_realm.0).or_default();
         if fns.len() >= HOST_FN_CAP {
-            fns.clear();
+            // The least recently used body goes (a scan, only when full).
+            if let Some(oldest) = fns.iter().min_by_key(|(_, (_, used))| *used).map(|(k, _)| k.clone()) {
+                fns.remove(&oldest);
+            }
         }
-        fns.insert(wrapped.into_boxed_str(), function.clone());
+        fns.insert(wrapped.into_boxed_str(), (function.clone(), uses));
         Ok(function)
     }
 

@@ -15,7 +15,11 @@ fn a_body_run_every_turn_stays_compiled_while_one_off_bodies_fill_the_cache() {
         rt.evaluate_host_turn(fixed, &[]).unwrap();
     }
     // One compile per one-off body; none for the fixed one.
-    assert_eq!(rt.host_script_compiles() - start, 1000, "the fixed body was compiled again");
+    assert_eq!(
+        rt.host_script_compiles() - start,
+        1000,
+        "the fixed body was compiled again"
+    );
 }
 
 #[test]
