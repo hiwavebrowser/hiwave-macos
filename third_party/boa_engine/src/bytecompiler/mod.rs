@@ -3160,7 +3160,8 @@ impl<'ctx> ByteCompiler<'ctx> {
 
         let source_map_entries = self.source_map_builder.build(final_bytecode_len.as_u32());
 
-        CodeBlock {
+        // HIWAVE PATCH (gc-external-bytes): charged once the block's tables are in place.
+        let mut code_block = CodeBlock {
             length: self.length,
             register_count,
             this_mode: self.this_mode,
@@ -3191,7 +3192,10 @@ impl<'ctx> ByteCompiler<'ctx> {
             regexp_literals: Default::default(),
             #[cfg(feature = "trace")]
             traced: Cell::new(false),
-        }
+            external: boa_gc::ExternalBytes::default(),
+        };
+        code_block.external = boa_gc::ExternalBytes::new(code_block.heap_bytes());
+        code_block
     }
 
     fn compile_declaration_pattern(
