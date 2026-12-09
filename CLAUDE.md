@@ -192,7 +192,8 @@ strings. Logs carry shapes (command name, kind, size), never bodies.
 5. **Prove it where it runs.** A unit test is not proof for app behaviour;
    use the real-window driver for anything that goes through the event loop.
 6. **Open a draft PR on `develop`.** State what was measured, what was not
-   run, and what is left. Keep at most 20 PRs open across the fleet, not counting PRs in the running batch or the standing ledger PRs.
+   run, and what is left. Keep at most 20 PRs open across the fleet, not
+   counting PRs in the running batch or PRs labelled `no-check` (below).
 7. **Independent review (R1).** Someone who did not write it reviews it on
    GitHub: CLEAR, CLEAR WITH NITS, or HOLD. The review body on GitHub is the
    record. A new head needs a delta review. Take the nits or backlog them
