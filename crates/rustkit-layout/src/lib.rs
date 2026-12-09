@@ -4893,7 +4893,14 @@ impl LayoutBox {
                     if !grid && c.is_block_flow_scroll_container() {
                         return LineBaseline::Stop;
                     }
-                    if !grid && c.style.display.is_flex() && c.is_scroll_container_style() {
+                    // A block-level flex scroll container in block flow is
+                    // passed over. An `inline-flex` one is a member of a
+                    // line box, and its text is that line's (#1801 R2).
+                    if !grid
+                        && c.style.display.is_flex()
+                        && !c.style.display.is_atomic_inline()
+                        && c.is_scroll_container_style()
+                    {
                         continue;
                     }
                     match c.last_line_baseline() {
