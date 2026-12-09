@@ -1107,8 +1107,13 @@ impl MediaElements {
                     if !frozen {
                         a.out.set_rate_at(rate, t);
                     }
+                    // Only a start waits for the output (`MseAudio::start`): a running
+                    // output's clock moves at once after a re-anchor, and a stuck one
+                    // was waited for when it started.
+                    if !a.running {
+                        a.starting = (rate > 0.0).then(|| (t, std::time::Instant::now()));
+                    }
                     a.running = true;
-                    a.starting = (rate > 0.0).then(|| (t, std::time::Instant::now()));
                 }
                 a.last_t = t;
                 a.seeks = seeks;

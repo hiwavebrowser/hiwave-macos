@@ -31,9 +31,9 @@ impl MediaBackend for NoPlayers {
 }
 
 thread_local! {
-    /// When this test last pumped the page, and the fraction of a millisecond the page's
-    /// clock is owed.
-    static PUMPED: std::cell::Cell<Option<(Instant, f64)>> = const { std::cell::Cell::new(None) };
+    /// The engine this thread last pumped (its address), when, and the fraction of a
+    /// millisecond its page's clock is owed. Another engine starts afresh.
+    static PUMPED: std::cell::Cell<Option<(usize, Instant, f64)>> = const { std::cell::Cell::new(None) };
 }
 
 /// Pump on real time for `ms`. The page's clock (the timers' clock, which an MSE
@@ -45,12 +45,15 @@ pub(crate) fn run(page: &mut Page, ms: u64) {
     let start = Instant::now();
     while start.elapsed() < Duration::from_millis(ms) {
         let now = Instant::now();
+        let engine = &page.engine as *const _ as usize;
         let owed = PUMPED.with(|p| match p.get() {
-            Some((at, carry)) => (now - at).as_secs_f64() * 1000.0 + carry,
-            None => 1.0,
+            Some((pumped, at, carry)) if pumped == engine => {
+                (now - at).as_secs_f64() * 1000.0 + carry
+            }
+            _ => 1.0,
         });
         let elapsed = owed.floor();
-        PUMPED.with(|p| p.set(Some((now, owed - elapsed))));
+        PUMPED.with(|p| p.set(Some((engine, now, owed - elapsed))));
         page.rt
             .block_on(page.engine.pump_live_real(page.view, elapsed as u64));
         std::thread::sleep(Duration::from_millis(8));
@@ -99,7 +102,9 @@ fn the_audio_clock_follows_play_pause_and_seek() {
     let t = position(&mut page);
     let (a, rendering) = audio(&page).expect("an audio output while playing");
     assert!(rendering, "the renderer renders");
-    assert!(t > 0.7, "played to {t}");
+    // The position waits for the output to start (up to 0.5 s, `MSE_AUDIO_START_WAIT`;
+    // 0.44 s seen at load 34), then moves at 1x.
+    assert!(t > 0.45, "played to {t}");
     assert!((a - t).abs() < IN_STEP, "audio {a} vs position {t}");
 
     page.engine
