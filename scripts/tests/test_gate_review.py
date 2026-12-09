@@ -57,6 +57,39 @@ class Verdicts(unittest.TestCase):
                     {"reviews": [rev("CLEAR", HEAD)]}):
             self.assertEqual(review.verdicts(doc), [], doc)
 
+    def test_a_bare_first_line_verdict_with_an_r1_for_head_line_is_read(self):
+        # Since 12-09 Prometheus's R1 reviews open with the verdict alone and name the head on line 3 (#1778,
+        # #1779, #1788, #1790, #1791; first lines verbatim). Neither form was read, so the HOLDs on #1779 and
+        # #1791 were invisible and an older CLEAR could win.
+        cases = [
+            ("CLEAR WITH NITS\n\nR1 for head e046637581feaac8929b451288c032f130ec4981.\n\n**Red-first", "CLEAR",
+             "e046637581feaac8929b451288c032f130ec4981"),
+            ("HOLD\n\nR1 for head cb06665a073f3389b9b2030cf293ea090a3bf475.\n\n**Red-first", "HOLD",
+             "cb06665a073f3389b9b2030cf293ea090a3bf475"),
+            ("CLEAR\n\nDelta R1 for head 1055113e2d7f2f1e969d41b89e030781353c425b. The previous R1 was at b6683c6fe.",
+             "CLEAR", "1055113e2d7f2f1e969d41b89e030781353c425b"),
+            ("HOLD\n\nR1 for head 38b49efaf1d4d6cec2ca4bdce74a43da66909df9.\n\n**Red-first: confirmed.**", "HOLD",
+             "38b49efaf1d4d6cec2ca4bdce74a43da66909df9"),
+        ]
+        for body, verdict, sha in cases:
+            got = review.verdicts({"reviews": [rev(body, sha)]})
+            self.assertEqual([(v, s) for _, v, s in got], [(verdict, sha)], body)
+        # #1791's shape: a CLEAR on an ancestor head, then the HOLD in the bare form on the current head.
+        hold = "HOLD\n\nR1 for head %s.\n\n**Red-first: confirmed.**" % HEAD
+        doc = {"comments": [comment("**Atlas R1: CLEAR** @ `1fe52f8a`", "2026-12-01T09:00:00Z")],
+               "reviews": [rev(hold, HEAD, "2026-12-01T11:00:00Z")]}
+        ok, why = review.r1_ok(doc, HEAD, anc)
+        self.assertFalse(ok, why)
+        self.assertIn("HOLD", why)
+        self.assertTrue(review.r1_ok({"reviews": [rev("CLEAR WITH NITS\n\nR1 for head %s." % HEAD[:9], HEAD)]},
+                                     HEAD, anc)[0])
+        # The head line is the review's head, a 9-char prefix at least, within the first five lines.
+        for body in ("CLEAR\n\nR1 for head a0208361.",                      # 8 chars: too short
+                     "CLEAR\n\n\n\n\nR1 for head %s." % HEAD,            # line 6
+                     "CLEAR is what I would say\n\nR1 for head %s." % HEAD,  # a sentence, not a verdict line
+                     "Looks fine\n\nR1 for head %s." % HEAD):
+            self.assertEqual(review.verdicts({"reviews": [rev(body, HEAD)]}), [], body)
+
     def test_a_label_note_is_not_a_verdict(self):
         # GATE-R1-PARSER-FALSE-VERDICT: the batch agent's note on #1795 (its first version, 12-09) was read as
         # "R1 CLEAR @ d437f2df7": `r1-clear` is a label name, and the case-insensitive pattern took it for R1 + CLEAR.
