@@ -4816,9 +4816,10 @@ impl LayoutBox {
     /// not the box's (Chrome 148). In block flow the search ends at a
     /// block-flow scroll container, the last in-flow child or one nested in
     /// it, even an empty one, and even with lines in an earlier child:
-    /// `Stop`, the bottom margin edge. A flex or grid scroll container is
-    /// passed over, and so is a flex item that is or ends in one (it has no
-    /// baseline; §8.5 then synthesizes one). netflix's FAQ answers are
+    /// `Stop`, the bottom margin edge. A flex scroll container in block flow
+    /// is passed over. A flex item that is a scroll container keeps its
+    /// content's baseline clamped to its border box; one that ends in a
+    /// block-flow scroll container has none (§8.5 then synthesizes one). netflix's FAQ answers are
     /// `overflow: hidden; max-height: 0` blocks in an inline-flex column:
     /// the hidden answers' last line set the baseline 54 px down and the
     /// line under the FAQ grew by it.
@@ -4877,10 +4878,19 @@ impl LayoutBox {
                         let mb = c.dimensions.margin_box();
                         return LineBaseline::At(mb.y + mb.height);
                     }
-                    if !grid && c.is_block_flow_scroll_container() {
-                        if flex {
-                            continue;
+                    // A flex item that is a scroll container keeps the
+                    // baseline of its content, clamped to its border box
+                    // (an item collapsed to `max-height: 0` sits on its
+                    // bottom edge; youtube's and lyft's flex buttons hold
+                    // an `overflow: hidden` text box and keep its line).
+                    if flex && c.is_scroll_container_style() {
+                        if let LineBaseline::At(y) = c.last_line_baseline() {
+                            let bb = c.dimensions.border_box();
+                            return LineBaseline::At(y.clamp(bb.y, bb.y + bb.height));
                         }
+                        continue;
+                    }
+                    if !grid && c.is_block_flow_scroll_container() {
                         return LineBaseline::Stop;
                     }
                     if !grid && c.style.display.is_flex() && c.is_scroll_container_style() {
