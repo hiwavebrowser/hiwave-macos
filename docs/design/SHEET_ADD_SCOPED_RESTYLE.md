@@ -67,6 +67,14 @@ Two findings change the row's premise.
 
 ### C. A sheet with style rules restyles the elements its rules can match
 
+> **Status (2026-12-09): not built.** The count from the 31 board HARs (8 s replay, develop e00456b7e with a
+> scratch classifier) is below. Of 15 late sheets on 8 sites, B takes 2 (YouTube) and C would apply to 4: baidu 1,
+> bing 2 and cargurus 1. Two of those 4 match no element at all, so C would restyle a subset on just 2 sheets
+> (baidu 139 of 543 candidate elements, bing 23 of 564). The other 9 stay full for these reasons (a sheet can
+> have several): `@keyframes` 7, a universal subject 5, an `html`/`body` candidate 5, candidates over half the
+> page 4, `@container` 1. That is too little to pay for the splice risk, so the coordinator closed C. The design
+> below is kept for if the count changes.
+
 - **Restyle roots:** for each added rule that applies, take its subject keys (`LayoutCtx::subject_keys`: id, class,
   tag, attribute). The elements that `Engine::keys_may_match` accepts become restyle roots.
   - Matching a rule's subject keys is necessary for matching the rule, so no other element's matched rules change.
@@ -127,6 +135,9 @@ Two findings change the row's premise.
   - The real-site board, off vs on, both arms.
 
 ## Expected wins on YouTube (to be measured after each part)
+
+> **Measured (2026-12-09):** see #1793 (A) and #1796 (B). On the YouTube replay, the sum of the sheet-arrival
+> relayouts per load was 679.8 ms on develop and 119.8 ms with A and B merged (median of 5, interleaved).
 
 | Sheet | Today | After A | After A+B | After A+B+C |
 |---|---|---|---|---|
