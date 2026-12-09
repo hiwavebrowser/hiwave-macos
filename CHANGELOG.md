@@ -10,8 +10,25 @@ This file only summarizes them.
 
 ## [Unreleased]
 
-Everything merged into `develop` since V1.4.0. See the merged pull requests
+Everything merged into `develop` since V1.6.0. See the merged pull requests
 linked above.
+
+## [V1.6.0] - 2026-11-21
+
+- Improved script parsing and memory use, including on large bundles.
+- Expanded CSS transitions and SVG paint support, and improved form controls
+  next to floats.
+- Added initial video layout and ranged media loading.
+- Updated the built-in UI parity board to Chrome for Testing 148.
+- Relicensed the project under AGPL-3.0.
+
+## [V1.5.0] - 2026-11-14
+
+- Added dedicated workers and structured-clone messaging.
+- Added Canvas 2D rasterization, including SVG drawn into a canvas.
+- Sped up layout on deeply nested pages and improved hit testing for positioned
+  elements.
+- Improved compatibility on Reddit, DuckDuckGo, Walmart, and Bing.
 
 ## [V1.4.0] - 2026-10-24
 
@@ -66,7 +83,10 @@ Updated about page.
 
 First public release.
 
-[Unreleased]: https://github.com/hiwavebrowser/hiwave-macos/compare/V1.3.0...develop
+[Unreleased]: https://github.com/hiwavebrowser/hiwave-macos/compare/V1.6.0...develop
+[V1.6.0]: https://github.com/hiwavebrowser/hiwave-macos/releases/tag/V1.6.0
+[V1.5.0]: https://github.com/hiwavebrowser/hiwave-macos/releases/tag/V1.5.0
+[V1.4.0]: https://github.com/hiwavebrowser/hiwave-macos/releases/tag/V1.4.0
 [V1.3.0]: https://github.com/hiwavebrowser/hiwave-macos/releases/tag/V1.3.0
 [V1.2.0]: https://github.com/hiwavebrowser/hiwave-macos/releases/tag/V1.2.0
 [V1.1.0]: https://github.com/hiwavebrowser/hiwave-macos/releases/tag/V1.1.0
