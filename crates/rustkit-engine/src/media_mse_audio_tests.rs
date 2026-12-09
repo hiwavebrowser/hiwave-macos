@@ -25,15 +25,29 @@ impl MediaBackend for NoPlayers {
     }
 }
 
-/// Pump on real time for `ms`.
-fn run(page: &mut Page, ms: u64) {
+thread_local! {
+    /// When this test last pumped the page, and the fraction of a millisecond the page's
+    /// clock is owed.
+    static PUMPED: std::cell::Cell<Option<(Instant, f64)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Pump on real time for `ms`. The page's clock (the timers' clock, which an MSE
+/// element's position runs on) is given all the real time since the last pump, as the
+/// app's content loop gives it: the time the test spent between two `run`s (reading the
+/// page) and the sub-millisecond remainders are not dropped. Dropping them put the
+/// position behind the audio output's real-time clock by up to 0.17 s under load.
+pub(crate) fn run(page: &mut Page, ms: u64) {
     let start = Instant::now();
-    let mut last = Instant::now();
     while start.elapsed() < Duration::from_millis(ms) {
-        let elapsed = last.elapsed().as_millis() as u64;
-        last = Instant::now();
+        let now = Instant::now();
+        let owed = PUMPED.with(|p| match p.get() {
+            Some((at, carry)) => (now - at).as_secs_f64() * 1000.0 + carry,
+            None => 1.0,
+        });
+        let elapsed = owed.floor();
+        PUMPED.with(|p| p.set(Some((now, owed - elapsed))));
         page.rt
-            .block_on(page.engine.pump_live_real(page.view, elapsed.max(1)));
+            .block_on(page.engine.pump_live_real(page.view, elapsed as u64));
         std::thread::sleep(Duration::from_millis(8));
     }
 }

@@ -15,6 +15,7 @@
 //! headless media_mse_switch_tests`).
 
 use crate::media_mse_attach_tests::Page;
+use crate::media_mse_audio_tests::run;
 use rustkit_media::host::{Command, MediaBackend, PlayerId, Snapshot};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -86,19 +87,6 @@ impl MediaBackend for NoPlayers {
     fn send(&self, _: Command) {}
     fn drain(&self, _: PlayerId) -> Vec<Snapshot> {
         Vec::new()
-    }
-}
-
-/// Pump on real time for `ms`.
-fn run(page: &mut Page, ms: u64) {
-    let start = Instant::now();
-    let mut last = Instant::now();
-    while start.elapsed() < Duration::from_millis(ms) {
-        let elapsed = last.elapsed().as_millis() as u64;
-        last = Instant::now();
-        page.rt
-            .block_on(page.engine.pump_live_real(page.view, elapsed.max(1)));
-        std::thread::sleep(Duration::from_millis(8));
     }
 }
 
