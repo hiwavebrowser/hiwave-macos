@@ -5,11 +5,13 @@
 //! A scroll container's lines are not its parent's. CSS 2.1 §10.8.1 takes an
 //! inline-block's baseline from its last in-flow line box; Chrome 148 does not
 //! look for that line inside a scroll container. In a block, when the search
-//! reaches a scroll container (the last in-flow block child, or one nested in
-//! it) it stops there, and the box sits on its bottom margin edge, even if an
-//! earlier child has lines. A flex item that is or ends in one has no
-//! baseline, so it is synthesized from the item's bottom edge. A grid takes
-//! it from the item's lines.
+//! reaches a block-flow scroll container (the last in-flow block child, one
+//! nested in it, or an empty one) it stops there, and the box sits on its
+//! bottom margin edge, even if an earlier child has lines. A flex scroll
+//! container is passed over. A flex item that is or ends in a scroll
+//! container has no baseline, so it is synthesized from the item's bottom
+//! edge. (Grid is not covered: Chrome reads a grid item's FIRST line there,
+//! a separate first-baseline difference.)
 //!
 //! RustKit read the hidden lines. netflix's FAQ answers are
 //! `overflow: hidden; max-height: 0` blocks in an inline-flex column, so the
@@ -44,7 +46,9 @@ fn an_inline_boxs_baseline_skips_the_lines_of_a_scroll_container() {
          "<div id=j style='width:600px'>x<div id=ji style='display:inline-block;width:300px'><div style='overflow:hidden;height:20px'>a<br>b</div><div style='position:absolute'>abs</div></div></div>",
          "<div id=k style='width:600px'>x<div id=ki style='display:inline-block;width:300px'><div style='overflow:hidden;height:20px;float:left'>a<br>b</div>t</div></div>",
          "<div id=l style='width:600px'>x<div id=li style='display:inline-block;width:300px'><div style='display:inline-block;overflow:hidden;height:20px'>a<br>b</div></div></div>",
-         "<div id=m style='width:600px'>x<div id=mi style='display:inline-grid;width:300px'><div style='overflow:hidden;height:20px'>a<br>b</div></div></div>",
+         "<div id=n style='width:600px'>x<div id=ni style='display:inline-block;width:300px'><div>first</div><div><div style='overflow:hidden;height:20px'>a<br>b</div></div></div></div>",
+         "<div id=o style='width:600px'>x<div id=oi style='display:inline-block;width:300px'><div>first</div><div style='overflow:hidden;height:0'></div></div></div>",
+         "<div id=p style='width:600px'>x<div id=pi style='display:inline-block;width:300px'><div>first</div><div style='overflow:hidden;height:20px;display:flex'>a</div></div></div>",
          "</body>",
     );
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
@@ -62,6 +66,6 @@ fn an_inline_boxs_baseline_skips_the_lines_of_a_scroll_container() {
         "a:0:24 ai:0:20 b:24:76 bi:24:72 c:100:54 ci:100:54 d:154:54 di:154:20 \
          e:208:18 ei:222:0 f:226:18 fi:240:0 g:244:18 gi:258:0 h:262:54 hi:262:54 \
          i:316:24 ii:316:20 j:340:24 ji:340:20 k:364:20 ki:364:20 l:384:24 li:384:24 \
-         m:408:20 mi:408:20"
+         n:408:42 ni:408:38 o:450:22 oi:450:18 p:472:38 pi:472:38"
     );
 }
