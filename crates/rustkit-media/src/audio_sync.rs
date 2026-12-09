@@ -417,6 +417,51 @@ mod tests {
         cond()
     }
 
+    /// What the engine feeds for [from, to) (`feed_mse_audio`): the configuration the
+    /// buffer gives with those frames, its (rate, channels), the frames' times, and the
+    /// interleaved samples each packet decodes to with that configuration.
+    fn fed_window(sb: &SourceBuffer, from: f64, to: f64) -> ((u32, u32), Vec<f64>, Vec<usize>) {
+        let Some(Codec::Aac(asc)) = sb.codec(false) else {
+            panic!("no AAC track")
+        };
+        let frames = sb.audio_frames(from, to);
+        let decoded = frames
+            .iter()
+            .map(|f| decode_aac(asc, &[&f.data[..]]).map_or(0, |pcm| pcm.len()))
+            .collect();
+        (
+            asc_format(asc).unwrap(),
+            frames.iter().map(|f| f.pts).collect(),
+            decoded,
+        )
+    }
+
+    /// An audio quality switch: 44.1 kHz mono for [0, 2) s, then an init segment for
+    /// 22.05 kHz stereo and its frames for [2, 4) s (the same bug as video's, found by
+    /// YouTube's video switch in the real window 12-08). The frames buffered before the
+    /// switch decode with their own configuration (1024 mono samples a packet), the ones
+    /// after with the new one (1024 stereo frames: 2048 samples), and one feed never
+    /// mixes the two.
+    #[test]
+    fn audio_from_before_a_quality_switch_decodes_with_its_own_configuration() {
+        let mut sb = SourceBuffer::new();
+        sb.append(&fixture("a/init.mp4")).unwrap();
+        sb.append(&fixture("a/seg1.m4s")).unwrap();
+        sb.append(&fixture("a/seg2.m4s")).unwrap();
+        sb.append(&fixture("a22s/init.mp4")).unwrap();
+        sb.append(&fixture("a22s/seg3.m4s")).unwrap();
+        sb.append(&fixture("a22s/seg4.m4s")).unwrap();
+        let (format, _, decoded) = fed_window(&sb, 0.2, 0.6);
+        assert_eq!(format, (44100, 1), "before the switch");
+        assert!(decoded.iter().all(|&n| n == 1024), "{decoded:?}");
+        let (format, _, decoded) = fed_window(&sb, 2.2, 2.6);
+        assert_eq!(format, (22050, 2), "after the switch");
+        assert!(decoded.iter().all(|&n| n == 2048), "{decoded:?}");
+        let (format, times, _) = fed_window(&sb, 1.8, 2.4);
+        assert_eq!(format, (44100, 1), "a feed across the switch starts in the old one");
+        assert!(times.iter().all(|&t| t < 2.0), "and stops at the switch: {times:?}");
+    }
+
     #[test]
     fn the_fixture_config_is_44k1_mono_and_builds_its_cookie() {
         let sb = audio();
