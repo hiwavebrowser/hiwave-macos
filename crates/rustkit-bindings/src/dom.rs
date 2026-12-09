@@ -2092,7 +2092,12 @@ fn paint_style_reads(host: &DomHost, node: &Rc<Node>, old: Option<&str>, new: Op
                 let probe = host.custom_property_uses.as_ref()?;
                 let uses = probe(node, name)?;
                 let fetches = |v: Option<&str>| v.is_some_and(|v| v.to_ascii_lowercase().contains("url("));
-                if fetches(was) || fetches(is) || (uses & crate::LAYER_TRANSFORM != 0 && (was.is_none() || is.is_none())) {
+                // A transform use is inside a transform function (a whole-value use moves boxes:
+                // `custom_property_uses`). There the value stays valid, and the transform a
+                // transform, when both sides are one number of the same unit; `none`, a keyword or
+                // a change of unit can make it invalid, so `none`, and the box stops establishing
+                // a containing block.
+                if fetches(was) || fetches(is) || (uses & crate::LAYER_TRANSFORM != 0 && !same_numeric_kind(was, is)) {
                     return None;
                 }
                 // The computed style sees the value, used or not.
@@ -2102,6 +2107,24 @@ fn paint_style_reads(host: &DomHost, node: &Rc<Node>, old: Option<&str>, new: Op
         };
     }
     (reads != 0).then_some(reads)
+}
+
+/// Both values one number with the same unit (`1.2` and `0.5`, `10px` and `-3px`).
+fn same_numeric_kind(was: Option<&str>, is: Option<&str>) -> bool {
+    fn unit(v: &str) -> Option<String> {
+        let v = v.trim();
+        let digits = v.trim_start_matches(['+', '-']);
+        let rest = digits.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.');
+        if rest.len() == digits.len() || digits.matches('.').count() > 1 {
+            return None;
+        }
+        let unit = rest.to_ascii_lowercase();
+        (unit.is_empty() || unit == "%" || unit.chars().all(|c| c.is_ascii_alphabetic())).then_some(unit)
+    }
+    match (was.and_then(unit), is.and_then(unit)) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    }
 }
 
 /// Elements a write under or to which may change something outside its

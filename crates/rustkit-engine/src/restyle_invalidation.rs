@@ -1029,6 +1029,12 @@ impl DirtySet {
             MutationKind::Style if crate::shadow_tree::shadow_sheets_read_style_attribute(node) => return Err(FULL),
             _ => {}
         }
+        // `:host-context(x)` in the tree of a host below the written element matches the
+        // element itself: the containing tree's index does not read that tree's rules, and the
+        // reach below covers only the written element's own and parent's trees. Full.
+        if matches!(record.kind, MutationKind::Attribute | MutationKind::FormValue) && host_context_below(node) {
+            return Err(FULL);
+        }
         // The host side: a host's own tree (`:host(x)`), the tree it is slotted into (`::slotted(x)`).
         if let (MutationKind::Attribute | MutationKind::FormValue, Some(name)) = (record.kind, attr.as_deref()) {
             let reached = [node.shadow_root(), node.parent().and_then(|p| p.shadow_root())];
@@ -1052,6 +1058,27 @@ impl DirtySet {
         }
         Ok(Some(inner))
     }
+}
+
+/// Whether a shadow host in `node`'s subtree (`node` itself not counted: its own tree's
+/// `:host-context` is in its reach), its shadow trees included, has `:host-context(` in a sheet
+/// of its tree.
+fn host_context_below(node: &Rc<Node>) -> bool {
+    let mut stack: Vec<Rc<Node>> = node.children().iter().cloned().collect();
+    if let Some(root) = node.shadow_root() {
+        stack.extend(root.children().iter().cloned());
+    }
+    while let Some(n) = stack.pop() {
+        if let Some(root) = n.shadow_root() {
+            let texts = crate::shadow_tree::tree_style_texts(&root);
+            if texts.iter().any(|t| t.to_ascii_lowercase().contains(":host-context(")) {
+                return true;
+            }
+            stack.extend(root.children().iter().cloned());
+        }
+        stack.extend(n.children().iter().cloned());
+    }
+    false
 }
 
 /// In a shadow tree, a shadow host, or slotted into one: shadow sheets and
