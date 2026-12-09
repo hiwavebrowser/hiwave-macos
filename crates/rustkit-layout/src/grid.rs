@@ -2276,6 +2276,7 @@ fn layout_grid_container_in(
     // its rows were sized from. Size the rows again with those heights as
     // floors and lay out again (once).
     if let Some(floors) = pass.rerun_floors.take() {
+        SUBGRID_RERUNS.with(|n| n.set(n.get() + 1));
         pass = layout_grid_pass(
             container,
             container_width,
@@ -2289,6 +2290,17 @@ fn layout_grid_container_in(
     if lends_rows {
         SUBGRID_ROW_REPORT.with(|r| *r.borrow_mut() = Some((address, pass.row_needs)));
     }
+}
+
+thread_local! {
+    /// Grid layouts run a second pass for their row subgrids on this thread (tests).
+    static SUBGRID_RERUNS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The grid layouts on this thread that ran a second pass for their row subgrids, for tests.
+#[doc(hidden)]
+pub fn subgrid_reruns_for_test() -> u64 {
+    SUBGRID_RERUNS.with(|n| n.get())
 }
 
 /// What one grid layout pass tells its caller about subgrids.
