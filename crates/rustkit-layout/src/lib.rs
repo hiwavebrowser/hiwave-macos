@@ -4794,6 +4794,9 @@ impl LayoutBox {
     /// descendant does (bottom-edge fallback). Absolute y in the box's
     /// current geometry — read BEFORE the box is shifted.
     fn inline_block_baseline_y(&self) -> Option<f32> {
+        if self.style.display.is_flex() || self.style.display.is_grid() {
+            return self.container_first_baseline();
+        }
         match self.last_line_baseline() {
             LineBaseline::At(y) => Some(y),
             LineBaseline::Stop | LineBaseline::None => None,
@@ -4816,16 +4819,15 @@ impl LayoutBox {
     /// not the box's (Chrome 148). In block flow the search ends at a
     /// block-flow scroll container, the last in-flow child or one nested in
     /// it, even an empty one, and even with lines in an earlier child:
-    /// `Stop`, the bottom margin edge. A flex scroll container in block flow
-    /// is passed over. A flex item that is a scroll container keeps its
-    /// content's baseline clamped to its border box; one that ends in a
-    /// block-flow scroll container has none (§8.5 then synthesizes one). netflix's FAQ answers are
+    /// `Stop`, the bottom margin edge. A flex or grid container in it gives
+    /// its first baseline (`container_first_baseline`), clamped to its box
+    /// when it is a scroll container, or none without items. Only block
+    /// flow runs this search; a flex or grid box goes through
+    /// `container_first_baseline`. netflix's FAQ answers are
     /// `overflow: hidden; max-height: 0` blocks in an inline-flex column:
     /// the hidden answers' last line set the baseline 54 px down and the
     /// line under the FAQ grew by it.
     fn last_line_baseline(&self) -> LineBaseline {
-        let flex = self.style.display.is_flex();
-        let grid = self.style.display.is_grid();
         for c in self.children.iter().rev() {
             if matches!(c.position, Position::Absolute | Position::Fixed)
                 || c.float != Float::None
@@ -4878,43 +4880,27 @@ impl LayoutBox {
                         let mb = c.dimensions.margin_box();
                         return LineBaseline::At(mb.y + mb.height);
                     }
-                    // A flex item that is a scroll container keeps the
-                    // baseline of its content, clamped to its border box
-                    // (an item collapsed to `max-height: 0` sits on its
-                    // bottom edge; youtube's and lyft's flex buttons hold
-                    // an `overflow: hidden` text box and keep its line).
-                    if flex && c.is_scroll_container_style() {
-                        if let LineBaseline::At(y) = c.last_line_baseline() {
-                            let bb = c.dimensions.border_box();
-                            return LineBaseline::At(y.clamp(bb.y, bb.y + bb.height));
+                    // A flex or grid container gives its FIRST baseline
+                    // (the first item's first line), or none without
+                    // items, and the search goes on to earlier content.
+                    if c.style.display.is_flex() || c.style.display.is_grid() {
+                        if let Some(y) = c.container_first_baseline() {
+                            return LineBaseline::At(c.clamp_if_scroll_container(y));
                         }
                         continue;
                     }
-                    if !grid && c.is_block_flow_scroll_container() {
+                    if c.is_block_flow_scroll_container() {
                         return LineBaseline::Stop;
-                    }
-                    // A block-level flex scroll container in block flow is
-                    // passed over. An `inline-flex` one is a member of a
-                    // line box, and its text is that line's (#1801 R2).
-                    if !grid
-                        && c.style.display.is_flex()
-                        && !c.style.display.is_atomic_inline()
-                        && c.is_scroll_container_style()
-                    {
-                        continue;
                     }
                     match c.last_line_baseline() {
                         LineBaseline::At(b) => return LineBaseline::At(b),
-                        LineBaseline::Stop if !flex && !grid => return LineBaseline::Stop,
-                        LineBaseline::Stop | LineBaseline::None => {}
+                        LineBaseline::Stop => return LineBaseline::Stop,
+                        LineBaseline::None => {}
                     }
                 }
             }
         }
-        match self.synthesized_flex_baseline_y() {
-            Some(y) => LineBaseline::At(y),
-            None => LineBaseline::None,
-        }
+        LineBaseline::None
     }
 
     /// An `overflow` other than `visible` or `clip`.
@@ -4937,7 +4923,7 @@ impl LayoutBox {
     /// one ends along the main axis opens a new line. None for any other
     /// box, or a flex container without items, which keep the bottom-edge
     /// baseline.
-    fn synthesized_flex_baseline_y(&self) -> Option<f32> {
+    fn startmost_flex_item(&self) -> Option<&LayoutBox> {
         if !self.style.display.is_flex() {
             return None;
         }
@@ -4975,9 +4961,125 @@ impl LayoutBox {
         } else {
             lines.first()?
         };
-        let item = if main_reversed { line.last()? } else { line.first()? };
-        let border = item.dimensions.border_box();
-        Some(border.y + border.height)
+        if main_reversed { line.last().copied() } else { line.first().copied() }
+    }
+
+    /// A flex or grid container's first baseline (css-flexbox-1 §8.5,
+    /// css-grid-2 §11.8, as Chrome 148 does it): its first item's first
+    /// line, clamped to the item's box when the item is a scroll container,
+    /// else synthesized from the item's border-box bottom. The first item
+    /// is the startmost on the first flex line (`startmost_flex_item`), or
+    /// a grid's first in-flow item in `order`. None without items.
+    ///
+    /// RustKit took a flex container's LAST item's LAST line: netflix's FAQ
+    /// items (a heading, then a collapsed answer) put the line under the
+    /// FAQ low.
+    fn container_first_baseline(&self) -> Option<f32> {
+        let item = if self.style.display.is_flex() {
+            self.startmost_flex_item()?
+        } else {
+            let mut items: Vec<&LayoutBox> = self
+                .children
+                .iter()
+                .filter(|c| {
+                    !matches!(c.position, Position::Absolute | Position::Fixed)
+                        && c.style.display != rustkit_css::Display::None
+                        && !matches!(&c.box_type, BoxType::Text(t) if t.trim().is_empty())
+                })
+                .collect();
+            items.sort_by_key(|c| c.style.order);
+            items.first().copied()?
+        };
+        let line = match &item.box_type {
+            BoxType::Text(_) => item.text_first_line_baseline(),
+            _ => item.first_line_baseline(),
+        };
+        match line {
+            Some(y) => Some(item.clamp_if_scroll_container(y)),
+            None => {
+                let border = item.dimensions.border_box();
+                Some(border.y + border.height)
+            }
+        }
+    }
+
+    /// A y clamped into this box's border box when it is a scroll
+    /// container (CSS Align §9.1: a scroll container's baseline is its
+    /// content's, kept inside the box).
+    fn clamp_if_scroll_container(&self, y: f32) -> f32 {
+        if self.is_scroll_container_style() {
+            let b = self.dimensions.border_box();
+            y.clamp(b.y, b.y + b.height)
+        } else {
+            y
+        }
+    }
+
+    /// A text run's first line's baseline: the run's top plus the leading
+    /// and ascent of one line.
+    fn text_first_line_baseline(&self) -> Option<f32> {
+        let fs = match self.style.font_size {
+            Length::Px(px) => px,
+            _ => 16.0,
+        };
+        let m = measure_text_advanced("x", &self.style.font_family, fs, self.style.font_weight, self.style.font_style);
+        let (ascent, descent) = if m.ascent > 0.0 { (m.ascent, m.descent) } else { (fs * 0.8, fs * 0.2) };
+        let line_h = resolve_line_height(&self.style, fs);
+        Some(self.dimensions.content.y + half_leading(line_h, ascent, descent) + ascent)
+    }
+
+    /// A box's first line's baseline, looked for from the top: the first
+    /// in-flow descendant that carries one. Scroll containers are entered
+    /// (their line is clamped to their box); a flex or grid container gives
+    /// its first baseline.
+    fn first_line_baseline(&self) -> Option<f32> {
+        if self.style.display.is_flex() || self.style.display.is_grid() {
+            return self.container_first_baseline();
+        }
+        for c in &self.children {
+            if matches!(c.position, Position::Absolute | Position::Fixed)
+                || c.float != Float::None
+                || c.style.display == rustkit_css::Display::None
+            {
+                continue;
+            }
+            match &c.box_type {
+                BoxType::Text(t) => {
+                    if t.trim().is_empty() && c.dimensions.content.height <= 0.0 {
+                        continue;
+                    }
+                    return c.text_first_line_baseline();
+                }
+                BoxType::FormControl(_) => {
+                    let mb = c.dimensions.margin_box();
+                    let hang = if c.baseline_is_bottom_edge() { 0.0 } else { c.form_control_baseline_hang() };
+                    return Some(mb.y + mb.height - hang);
+                }
+                BoxType::Image { .. } => {
+                    let mb = c.dimensions.margin_box();
+                    return Some(mb.y + mb.height);
+                }
+                BoxType::LineBreak => continue,
+                _ => {
+                    if c.style.display.is_atomic_inline() && c.baseline_is_bottom_edge() {
+                        let mb = c.dimensions.margin_box();
+                        return Some(mb.y + mb.height);
+                    }
+                    // An inline-block on the first line sits on its own
+                    // (last-line) baseline; that is the line's.
+                    if c.style.display.is_atomic_inline() {
+                        if let Some(y) = c.inline_block_baseline_y() {
+                            return Some(y);
+                        }
+                        continue;
+                    }
+                    if let Some(y) = c.first_line_baseline() {
+                        return Some(c.clamp_if_scroll_container(y));
+                    }
+                }
+            }
+        }
+        None
     }
 
     /// A drop-down select's padding + border per side (top, right, bottom, left), from its style:
