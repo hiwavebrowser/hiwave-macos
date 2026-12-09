@@ -104,6 +104,12 @@ fn forget_frame(key: &str) {
     }
 }
 
+/// The keys the frame store holds (tests).
+#[cfg(all(test, feature = "headless"))]
+pub(crate) fn held_frame_keys() -> Vec<String> {
+    FRAMES.lock().map(|f| f.keys().cloned().collect()).unwrap_or_default()
+}
+
 /// Presenter: the frame to upload under `key`: the newest when it is fresh, or when the
 /// presenter holds no texture for it (`has_texture` false). Taking it makes it stale.
 pub(crate) fn frame_to_upload(key: &str, has_texture: bool) -> Option<Arc<RgbaFrame>> {
