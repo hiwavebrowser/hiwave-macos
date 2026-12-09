@@ -964,3 +964,30 @@ fn slot_assignment_and_parts_stay_full() {
         assert_eq!(set.full, Some("shadow"), "{script}");
     }
 }
+
+/// R1 3 (#1779): a class write inside a shadow tree, on an ancestor of a nested host whose
+/// sheet has `:host-context()`, restyles the nested host.
+#[test]
+fn a_class_write_above_a_nested_host_reaches_its_host_context_rules() {
+    let page = "<!DOCTYPE html><html><head><style>body{margin:0}</style></head><body><div id=outer></div>\
+        <script>var a = document.getElementById('outer').attachShadow({mode: 'open'}); \
+        a.innerHTML = '<div class=theme id=theme><x-b id=xb>b</x-b></div>'; \
+        a.getElementById('xb').attachShadow({mode: 'open'}).innerHTML = \
+        '<style>:host{display:block;color:rgb(0,0,0)} :host-context(.dark){color:rgb(255,255,255)}</style><slot></slot>'; \
+        function $(id) { return document.getElementById('outer').shadowRoot.getElementById(id); }</script></body></html>";
+    let script = "$('theme').classList.add('dark');";
+    check_shadow(page, script);
+    // What was laid out, not a fresh `getComputedStyle`: a set that misses x-b keeps its old style.
+    let (mut engine, view) = load(page);
+    engine.execute_script(view, script).expect("script");
+    let document = engine.views[&view].document.clone().expect("document");
+    let mut all = Vec::new();
+    shadow_including(document.root(), &mut all);
+    let xb = all.iter().find(|n| n.get_attribute("id").as_deref() == Some("xb")).expect("x-b");
+    let laid = styles(&engine, view);
+    assert_eq!(
+        laid[&xb.id.raw()].color,
+        rustkit_css::Color::from_rgb(255, 255, 255),
+        ":host-context(.dark) applies in the layout after the write"
+    );
+}

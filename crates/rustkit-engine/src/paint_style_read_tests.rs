@@ -359,3 +359,62 @@ fn a_background_image_url_write_still_builds() {
     let (_, n) = forced_after(PAGE, "var a = document.getElementById('a'); a.style.backgroundImage = 'url(data:image/gif;base64,R0lGODlhAQABAAAAACw=)'; window.__w = a.offsetWidth;");
     assert_eq!(n, 1);
 }
+
+/// R1 1 (#1779): a custom property written inside a shadow tree reaches the host's light
+/// children through a `<slot>` (they inherit along the flat tree). One of them reads it in a
+/// layout property, by its inline style or by a sheet of the tree its host is in: the write moves
+/// a box and the read lays out.
+#[test]
+fn a_custom_property_reaching_a_slotted_child_that_lays_out_with_it_builds() {
+    let inline = "<html><head><style>body{margin:0} x-card{display:block}</style></head><body>\
+        <x-card id=card><p id=p style='width:var(--w);height:10px;margin:0'>text</p></x-card>\
+        <script>document.getElementById('card').attachShadow({mode:'open'}).innerHTML = \
+        '<div id=wrap style=\"--w:100px\"><slot></slot></div>';</script></body></html>";
+    let write = "var w = document.getElementById('card').shadowRoot.getElementById('wrap'); \
+        w.style.setProperty('--w', '300px'); window.__w = document.getElementById('p').offsetWidth;";
+    let (w, n) = forced_after(inline, write);
+    assert_eq!((w.as_str(), n), ("300", 1), "the slotted child's inline width reads --w");
+    // The host sits in an outer shadow tree, whose sheet gives the slotted child its width.
+    let nested = "<html><head><style>body{margin:0}</style></head><body><div id=outer></div>\
+        <script>var o = document.getElementById('outer').attachShadow({mode:'open'}); \
+        o.innerHTML = '<style>x-card{display:block} p{width:var(--w);height:10px;margin:0}</style><x-card id=card><p id=p>text</p></x-card>'; \
+        o.getElementById('card').attachShadow({mode:'open'}).innerHTML = '<div id=wrap style=\"--w:100px\"><slot></slot></div>';</script></body></html>";
+    let write = "var o = document.getElementById('outer').shadowRoot; \
+        o.getElementById('card').shadowRoot.getElementById('wrap').style.setProperty('--w', '300px'); \
+        window.__w = o.getElementById('p').offsetWidth;";
+    let (w, n) = forced_after(nested, write);
+    assert_eq!((w.as_str(), n), ("300", 1), "the outer tree's sheet reads --w on the slotted child");
+}
+
+/// R1 2 (#1779): a custom property that feeds `transform` going from `none` (or a value invalid
+/// for it, which computes as `none`) to a real transform makes the box a containing block for its
+/// fixed descendant: the read lays out and the fixed box moves under it.
+#[test]
+fn a_custom_property_that_makes_a_transform_come_builds() {
+    for (start, read) in [
+        ("none", "getBoundingClientRect().left"),
+        ("10px", "getBoundingClientRect().left"),
+        ("none", "offsetLeft"),
+        ("10px", "offsetLeft"),
+    ] {
+        let page = format!(
+            "<html><head><style>body{{margin:0}} #a{{margin-left:50px;width:100px;height:20px;transform:var(--t)}} \
+             #f{{position:fixed;left:0;top:0}}</style></head><body>\
+             <div id=a style='--t:{start}'><span id=f>f</span></div></body></html>"
+        );
+        let (w, n) = forced_after(
+            &page,
+            &format!(
+                "var a = document.getElementById('a'); a.style.setProperty('--t', 'translateX(0px)'); \
+                 window.__w = document.getElementById('f').{read};"
+            ),
+        );
+        // What a page loaded with the written value reads (a fresh build, no write).
+        let (want, _) = forced_after(
+            &page.replace(&format!("--t:{start}"), "--t:translateX(0px)"),
+            &format!("window.__w = document.getElementById('f').{read};"),
+        );
+        assert_eq!(want, "50", "the fixed child sits under the transformed box when loaded so");
+        assert_eq!((w.as_str(), n), (want.as_str(), 1), "--t from {start}, {read}: the fixed child's containing block changed");
+    }
+}
