@@ -1223,6 +1223,8 @@ fn command_action_events(result: &serde_json::Value) -> Vec<UserEvent> {
             Some(url) => vec![UserEvent::Navigate(url.to_string(), NavInitiator::Browser)],
             None => vec![UserEvent::NewTab],
         },
+        // The command already made the tab (`handle_execute_command`).
+        "new_tab" => vec![UserEvent::SyncTabs, UserEvent::SyncWorkspaces, UserEvent::NewTab],
         "reload" => vec![UserEvent::Reload],
         "go_back" => vec![UserEvent::GoBack],
         "go_forward" => vec![UserEvent::GoForward],
