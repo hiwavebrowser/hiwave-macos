@@ -178,3 +178,39 @@ fn descendants_re_resolve_when_an_ancestor_writes_a_token() {
         check(&mut e, &format!("rgb({n},1,1)"), &format!("twice {n}"));
     }
 }
+
+/// Invalidation, in order on one page: a layer change (an ancestor's class swaps the token's
+/// value), then `var()` changes with the layers they read kept (a use site switches to another
+/// variable; a sheet edits the root's variable). Each read must follow. A cache kept beside the
+/// declaration (by its text) misses the layer change; one kept by variable name alone, outside
+/// the layer, misses the edit of the root's variable.
+#[test]
+fn a_layer_change_then_a_var_change_are_both_followed() {
+    let html = "<!doctype html><style id=s>:root{--root:rgb(0,1,0)}#a{--c:rgb(0,0,1)}#a.k{--c:rgb(0,0,2)}\
+                p{color:var(--c);background-color:var(--root)}</style>\
+                <div id=a><p id=p1>1</p><div><p id=p2>2</p></div></div>";
+    let (mut e, v, _s) = load(html);
+    let both = |e: &mut Engine, prop: &str, want: &str, step: &str| {
+        for id in ["#p1", "#p2"] {
+            assert_eq!(computed(e, v, id, prop), want, "{step}: {id}");
+        }
+    };
+    both(&mut e, "color", "rgb(0,0,1)", "load");
+    both(&mut e, "backgroundColor", "rgb(0,1,0)", "load");
+    // A layer change: #a's layer is rebuilt with the class's value.
+    e.execute_script(v, "document.getElementById('a').classList.add('k')").unwrap();
+    frame(&mut e, v);
+    both(&mut e, "color", "rgb(0,0,2)", "class added");
+    // A var() change at the use site: the same layers, another variable.
+    e.execute_script(v, "document.getElementById('p1').style.color = 'var(--root)'").unwrap();
+    frame(&mut e, v);
+    assert_eq!(computed(&mut e, v, "#p1", "color"), "rgb(0,1,0)", "use site now reads --root");
+    assert_eq!(computed(&mut e, v, "#p2", "color"), "rgb(0,0,2)", "the other use site is unchanged");
+    // A var() change at the root: the sheet edits the variable every layer above inherits.
+    e.execute_script(v, "document.getElementById('s').sheet.cssRules[0].style.setProperty('--root', 'rgb(0,3,0)')")
+        .unwrap();
+    frame(&mut e, v);
+    assert_eq!(computed(&mut e, v, "#p1", "color"), "rgb(0,3,0)", "root edit: #p1");
+    both(&mut e, "backgroundColor", "rgb(0,3,0)", "root edit");
+    assert_eq!(computed(&mut e, v, "#p2", "color"), "rgb(0,0,2)", "root edit: #p2 still reads --c");
+}
