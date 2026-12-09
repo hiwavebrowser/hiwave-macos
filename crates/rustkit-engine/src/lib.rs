@@ -2147,6 +2147,8 @@ impl ViewState {
     /// and the fetched sheets, in document order, each sheet under its
     /// link's media (CH2.E20). A new `Rc` each time: the build's sheet
     /// fingerprint tells the lists apart by identity.
+    fn rebuild_link_sheets_scratch_marker(&self) {}
+
     fn rebuild_link_sheets(&mut self) {
         let (owners, sheets) = link_sheets(&self.sheet_links, &self.fetched_sheets);
         self.external_sheet_owners = Rc::new(owners);
@@ -8769,6 +8771,7 @@ impl Engine {
             None => Vec::new(),
         };
         let mut sheets_arrived = 0;
+        let scratch_before: Vec<NodeId> = self.views.get(&id).map(|v| v.external_sheet_owners.iter().copied().collect()).unwrap_or_default();
         if let Some(view) = self.views.get_mut(&id) {
             for (url, sheet) in late_sheets {
                 if sheet.is_some() && view.sheet_links.iter().any(|link| link.url == url) {
@@ -8781,6 +8784,7 @@ impl Engine {
             }
         }
         if sheets_arrived > 0 {
+            self.scratch_sheet_add(id, &scratch_before);
             info!(count = sheets_arrived, "Applied external stylesheets that arrived after the load");
             let fonts = self.load_local_web_fonts(id);
             if fonts > 0 {
@@ -26220,6 +26224,47 @@ impl layout_ctx::LayoutCtx {
 }
 
 impl Engine {
+    fn scratch_sheet_add(&self, id: EngineViewId, before: &[NodeId]) {
+        let Some(view) = self.views.get(&id) else { return };
+        let Some(doc) = view.document.clone() else { return };
+        let (w, h) = self.view_viewport(id).unwrap_or((1280.0, 800.0));
+        let mut elements: Vec<Rc<rustkit_dom::Node>> = Vec::new();
+        let mut stack = vec![doc.root().clone()];
+        let mut in_shadow = 0usize;
+        while let Some(x) = stack.pop() {
+            if x.is_element() { elements.push(x.clone()); }
+            if let Some(r) = x.shadow_root() { let mut st = vec![r]; while let Some(y) = st.pop() { if y.is_element() { in_shadow += 1; } st.extend(y.children().iter().cloned()); if let Some(r2) = y.shadow_root() { st.push(r2); } } }
+            stack.extend(x.children().iter().cloned());
+        }
+        for (i, owner) in view.external_sheet_owners.iter().enumerate() {
+            if before.contains(owner) { continue; }
+            let sheet = &view.external_stylesheets[i];
+            let applying: Vec<&rustkit_css::Rule> = sheet.rules.iter().filter(|r| !r.selector.starts_with('@') && r.applies_at(w, h)).collect();
+            let mut universal = Vec::new();
+            let mut keyed = 0usize;
+            let mut hit = std::collections::HashSet::new();
+            let mut root_custom = 0usize;
+            let mut part = 0usize;
+            for r in &applying {
+                if r.selector.contains("::part") || r.selector.contains(":host") { part += 1; }
+                let keys = self.lctx.subject_keys(&r.selector);
+                if keys.iter().any(|k| k.id.is_none() && k.tag.is_none() && k.class.is_none() && k.attr.is_none()) { if universal.len() < 8 { universal.push(r.selector.chars().take(60).collect::<String>()); } else { universal.push(String::new()); } continue; }
+                keyed += 1;
+                for (n, e) in elements.iter().enumerate() {
+                    if let NodeType::Element { tag_name, attributes, .. } = &e.node_type {
+                        if Engine::keys_may_match(&keys, tag_name, attributes) {
+                            if hit.insert(n) && matches!(tag_name.as_str(), "html" | "body") && r.declarations.iter().any(|d| d.property.starts_with("--")) { root_custom += 1; }
+                        }
+                    }
+                }
+            }
+            let hit_tags: std::collections::BTreeMap<String, usize> = hit.iter().fold(Default::default(), |mut m, n| { if let NodeType::Element { tag_name, .. } = &elements[*n].node_type { *m.entry(tag_name.clone()).or_default() += 1; } m });
+            let top: Vec<_> = { let mut v: Vec<_> = hit_tags.into_iter().collect(); v.sort_by(|a, b| b.1.cmp(&a.1)); v.into_iter().take(6).collect() };
+            tracing::error!("SCRATCHSHEET idx={} of {} rules={} applying={} keyed={} universal={} univ_sample={:?} elements={} shadow_elements={} candidates={} top_tags={:?} root_custom={} part_host={} font_face={} keyframes={} layer_statements={} layered_rules={} container_rules={}",
+                i, view.external_stylesheets.len(), sheet.rules.len(), applying.len(), keyed, universal.len(), universal.iter().filter(|u| !u.is_empty()).collect::<Vec<_>>(), elements.len(), in_shadow, hit.len(), top, root_custom, part,
+                sheet.font_face_rules().len(), sheet.keyframes.len(), sheet.layer_statements.len(), sheet.rules.iter().filter(|r| r.layer.is_some()).count(), sheet.rules.iter().filter(|r| !r.container.is_empty()).count());
+        }
+    }
 
     /// `rule_may_match` with the subject keys already in hand (the rule
     /// index stores them per rule).
