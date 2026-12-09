@@ -3191,6 +3191,15 @@ impl ComputedStyle {
         if !self.visibility_collapses(from) {
             self.visibility = from.visibility;
         }
+        // HOVER-FULL-REBUILD: one pair of scrollbar colours for another is
+        // paint; `auto` to a pair (or back) under `scrollbar-width: auto`
+        // turns the `::-webkit-scrollbar` look into the classic bar, of
+        // another thickness, which layout reads.
+        if self.scrollbar_color.is_some() == from.scrollbar_color.is_some()
+            || (self.scrollbar_width != ScrollbarWidth::Auto && self.scrollbar_width == from.scrollbar_width)
+        {
+            self.scrollbar_color = from.scrollbar_color;
+        }
         self.transition_property = from.transition_property.clone();
         self.transition_duration = from.transition_duration;
         self.transition_timing_function = from.transition_timing_function.clone();
@@ -3252,6 +3261,7 @@ impl ComputedStyle {
             && self.box_shadows == other.box_shadows
             && self.outline == other.outline
             && self.visibility == other.visibility
+            && self.scrollbar_color == other.scrollbar_color
             && self.transition_property == other.transition_property
             && self.transition_duration == other.transition_duration
             && self.transition_timing_function == other.transition_timing_function
