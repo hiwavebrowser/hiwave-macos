@@ -15,6 +15,11 @@ use rustkit_media::host::{Command, MediaBackend, PlayerId, Snapshot};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+/// How far the output's clock and `currentTime` may be apart: the position waits for
+/// the output to start (it takes about 0.15 s, more under load), as a pipeline clocked
+/// by its audio does, so they differ only by a tick and the reads.
+pub(crate) const IN_STEP: f64 = 0.06;
+
 /// A host that runs nothing: the engine has one (as in the app), no `<video src>` here.
 struct NoPlayers;
 
@@ -95,7 +100,7 @@ fn the_audio_clock_follows_play_pause_and_seek() {
     let (a, rendering) = audio(&page).expect("an audio output while playing");
     assert!(rendering, "the renderer renders");
     assert!(t > 0.7, "played to {t}");
-    assert!((a - t).abs() < 0.15, "audio {a} vs position {t}");
+    assert!((a - t).abs() < IN_STEP, "audio {a} vs position {t}");
 
     page.engine
         .execute_script(page.view, "__rig.v.pause(); 0")
@@ -121,7 +126,7 @@ fn the_audio_clock_follows_play_pause_and_seek() {
     let (a, _) = audio(&page).expect("audio");
     assert!(t > 3.2, "played on from 3 to {t}");
     assert!(
-        (a - t).abs() < 0.15,
+        (a - t).abs() < IN_STEP,
         "after the seek: audio {a} vs position {t}"
     );
 }

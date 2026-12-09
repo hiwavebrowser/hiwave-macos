@@ -15,7 +15,7 @@
 //! headless media_mse_switch_tests`).
 
 use crate::media_mse_attach_tests::Page;
-use crate::media_mse_audio_tests::run;
+use crate::media_mse_audio_tests::{run, IN_STEP};
 use rustkit_media::host::{Command, MediaBackend, PlayerId, Snapshot};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -165,7 +165,7 @@ fn the_audio_output_follows_pause_and_play_while_a_switch_waits_ahead() {
     );
     assert!(rendering, "the old output renders again after play, at {t}");
     assert!(
-        (a - t).abs() < 0.15,
+        (a - t).abs() < IN_STEP,
         "after play: audio {a} vs position {t}"
     );
     // Past the switch: the new output, in step.
@@ -182,7 +182,7 @@ fn the_audio_output_follows_pause_and_play_while_a_switch_waits_ahead() {
     assert!(rendering, "the new output renders at {t}");
     assert_eq!(heard(&page), (22050, 2), "the new output plays at {t}");
     assert!(
-        (a - t).abs() < 0.15,
+        (a - t).abs() < IN_STEP,
         "after the switch: audio {a} vs position {t}"
     );
 }
