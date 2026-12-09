@@ -53018,7 +53018,7 @@ fn identity_roots(log: &rustkit_bindings::MutationLog) -> Vec<usize> {
 
 /// Cluster B: set the identity selector of every box in `tree` whose element is at or under one of
 /// `roots`, as a full build spells it (`child_selector_segments`, `child_selector_path`,
-/// `reported_selector`, from `body` down). Elements outside `body` carry no identity.
+/// `reported_selector`, from `body` down the flat tree). Elements outside `body` carry no identity.
 fn refresh_identities(tree: &mut LayoutBox, document: &Document, roots: &[usize]) {
     if roots.is_empty() {
         return;
@@ -53033,7 +53033,9 @@ fn refresh_identities(tree: &mut LayoutBox, document: &Document, roots: &[usize]
             out.insert(node.id.raw(), Engine::reported_selector(path, attributes));
             children_foreign = foreign || Engine::enters_foreign_content(&tag_name.to_lowercase());
         }
-        let children = node.children();
+        // The flat tree, as the build walks it and spells its paths (#1791 R1 finding 2): a
+        // host's shadow children, a slot's assigned nodes.
+        let children = node.flat_children();
         let segments = Engine::child_selector_segments(&children, children_foreign);
         for (i, child) in children.iter().enumerate() {
             let child_path = Engine::child_selector_path(path, segments.get(i).and_then(|s| s.as_deref()));
@@ -53051,14 +53053,14 @@ fn refresh_identities(tree: &mut LayoutBox, document: &Document, roots: &[usize]
         }
         // The path from body down to the root, as the build spells it.
         let mut chain = vec![node.clone()];
-        let mut at = node.parent();
+        let mut at = flat_parent(&node);
         let mut under_body = node.id == body.id;
         while let Some(p) = at {
             if p.id == body.id {
                 under_body = true;
                 break;
             }
-            at = p.parent();
+            at = flat_parent(&p);
             chain.push(p);
         }
         if !under_body {
@@ -53069,7 +53071,7 @@ fn refresh_identities(tree: &mut LayoutBox, document: &Document, roots: &[usize]
         let mut node_foreign = false;
         if node.id != body.id {
             for step in chain.iter().rev() {
-                let children = parent.children();
+                let children = parent.flat_children();
                 let segments = Engine::child_selector_segments(&children, foreign);
                 let Some(i) = children.iter().position(|c| c.id == step.id) else {
                     path.clear();
