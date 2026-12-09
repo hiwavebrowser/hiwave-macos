@@ -827,6 +827,8 @@ mod canvas_gpu_screen_tests;
 mod flex_percent_cross_tests;
 #[cfg(test)]
 mod flex_cross_size_tests;
+#[cfg(all(test, feature = "headless"))]
+mod flex_first_baseline_tests;
 #[cfg(test)]
 mod flex_fit_content_tests;
 #[cfg(test)]
