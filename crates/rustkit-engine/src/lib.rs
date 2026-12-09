@@ -810,6 +810,8 @@ mod image_source_engine_tests;
 #[cfg(test)]
 mod computed_read_tests;
 #[cfg(test)]
+mod background_longhand_order_tests;
+#[cfg(test)]
 mod style_attr_declaration_tests;
 #[cfg(test)]
 mod style_string_brace_tests;
