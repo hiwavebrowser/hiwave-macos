@@ -10,7 +10,9 @@
 //! bottom margin edge, even if an earlier child has lines. A flex scroll
 //! container is passed over. A flex item that is or ends in a scroll
 //! container has no baseline, so it is synthesized from the item's bottom
-//! edge. (Grid is not covered: Chrome reads a grid item's FIRST line there,
+//! edge, and a flex item that IS a scroll container keeps its content's
+//! baseline, clamped to its border box (youtube's and lyft's flex buttons
+//! hold an `overflow: hidden` text box: `q`, `r`). (Grid is not covered: Chrome reads a grid item's FIRST line there,
 //! a separate first-baseline difference.)
 //!
 //! RustKit read the hidden lines. netflix's FAQ answers are
@@ -49,6 +51,8 @@ fn an_inline_boxs_baseline_skips_the_lines_of_a_scroll_container() {
          "<div id=n style='width:600px'>x<div id=ni style='display:inline-block;width:300px'><div>first</div><div><div style='overflow:hidden;height:20px'>a<br>b</div></div></div></div>",
          "<div id=o style='width:600px'>x<div id=oi style='display:inline-block;width:300px'><div>first</div><div style='overflow:hidden;height:0'></div></div></div>",
          "<div id=p style='width:600px'>x<div id=pi style='display:inline-block;width:300px'><div>first</div><div style='overflow:hidden;height:20px;display:flex'>a</div></div></div>",
+         "<div id=q style='width:600px'>x<div id=qi style='display:inline-block'><div style='display:flex'><div style='display:flex;line-height:40px;font-size:14px'><div style='overflow:hidden'><span>Skip navigation</span></div></div></div></div></div>",
+         "<div id=r style='width:600px'>x<a id=ri style='display:inline-flex;padding:5px 0'><span style='display:flex'><span style='display:flow-root;overflow:hidden;line-height:22px'><span>Lyft driver app</span></span></span></a></div>",
          "</body>",
     );
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
@@ -66,6 +70,7 @@ fn an_inline_boxs_baseline_skips_the_lines_of_a_scroll_container() {
         "a:0:24 ai:0:20 b:24:76 bi:24:72 c:100:54 ci:100:54 d:154:54 di:154:20 \
          e:208:18 ei:222:0 f:226:18 fi:240:0 g:244:18 gi:258:0 h:262:54 hi:262:54 \
          i:316:24 ii:316:20 j:340:24 ji:340:20 k:364:20 ki:364:20 l:384:24 li:384:24 \
-         n:408:42 ni:408:38 o:450:22 oi:450:18 p:472:38 pi:472:38"
+         n:408:42 ni:408:38 o:450:22 oi:450:18 p:472:38 pi:472:38 \
+         q:510:40 qi:510:40 r:550:32 ri:550:32"
     );
 }
