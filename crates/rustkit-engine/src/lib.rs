@@ -960,6 +960,8 @@ mod media_mse_frame_tests;
 #[cfg(all(test, feature = "headless"))]
 mod media_mse_play_tests;
 #[cfg(all(test, feature = "headless"))]
+mod media_mse_switch_tests;
+#[cfg(all(test, feature = "headless"))]
 mod media_play_tests;
 #[cfg(all(test, feature = "headless"))]
 mod replaced_float_avoid_tests;
