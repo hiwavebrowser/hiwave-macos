@@ -4438,7 +4438,9 @@ const WRAPPERS_JS: &str = r#"
                 return Promise.reject(new g.DOMException('The element has no supported sources.', 'NotSupportedError'));
             }
             var wasPaused = mval(el, 'paused');
-            var r = mcall(el, 'play', mmuted(el));
+            // An element attached to a MediaSource plays on the engine's clock, with no
+            // player host (MSE-M2).
+            var r = mcall(el, 'play', mmuted(el), mstate(el).mse != null);
             if (r === 'none') return Promise.reject(new g.DOMException('The element has no supported sources.', 'NotSupportedError'));
             if (r === 'blocked') {
                 return Promise.reject(new g.DOMException("play() failed because the user didn't interact with the document first.", 'NotAllowedError'));
@@ -4547,6 +4549,19 @@ const WRAPPERS_JS: &str = r#"
         getter(media, 'networkState', function () { return mstate(this).ns; });
         getter(media, 'duration', function () { var d = mstate(this).duration; return d === null ? NaN : d; });
         getter(media, 'currentSrc', function () { return mstate(this).src; });
+        // srcObject (HTML §4.8.11.2): Chrome 148's MediaProvider is MediaStream or
+        // MediaSourceHandle, neither of which RustKit makes, so only null is taken; a
+        // MediaSource attaches by object URL (media_mse_cft148 src_object).
+        var srcObjects = new WeakMap();
+        getter(media, 'srcObject', function () {
+            var v = srcObjects.get(this);
+            return v === undefined ? null : v;
+        }, function (v) {
+            if (v !== null && v !== undefined && !(typeof g.MediaStream === 'function' && v instanceof g.MediaStream)) {
+                throw new TypeError("Failed to set the 'srcObject' property on 'HTMLMediaElement': The provided value is not of type '(MediaSourceHandle or MediaStream)'.");
+            }
+            srcObjects.set(this, v === undefined ? null : v);
+        });
         getter(media, 'error', function () {
             var st = mstate(this);
             if (st.error === null) return null;
@@ -4575,7 +4590,15 @@ const WRAPPERS_JS: &str = r#"
         getter(TimeRanges.prototype, 'length', function () { var l = rangesOf.get(this); if (!l) throw new TypeError('Illegal invocation'); return l.length; });
         TimeRanges.prototype.start = function start(i) { return rangeAt(this, i, false); };
         TimeRanges.prototype.end = function end(i) { return rangeAt(this, i, true); };
-        getter(media, 'buffered', function () { return ranges(mstate(this).buffered); });
+        // SourceBuffer.buffered (web_mse.js) answers the same interface.
+        __rk.timeRanges = ranges;
+        // An element attached to a MediaSource reads its buffered ranges live (MSE §2.4.4,
+        // as Chrome 148 does at an append's updateend); any other, the engine's state.
+        getter(media, 'buffered', function () {
+            var st = mstate(this);
+            var live = st.mse !== undefined && st.mse !== null && __rk.mseRanges ? __rk.mseRanges(st.mse) : null;
+            return ranges(live || st.buffered);
+        });
         getter(media, 'seekable', function () { return ranges(mstate(this).seekable); });
         var video = made.HTMLVideoElement.prototype;
         getter(video, 'videoWidth', function () { return mstate(this).w; });
@@ -7965,6 +7988,8 @@ const WRAPPERS_JS: &str = r#"
         if (!target) return;
         if (state) {
             var st = JSON.parse(state);
+            // JSON has no Infinity: an MSE stream of unknown length sends it as a string.
+            if (st.duration === 'Infinity') st.duration = Infinity;
             mediaStates.set(target, st);
             var l = mediaLocal.get(target);
             if (l && l.over && st.seq >= l.seq) l.over = null;
@@ -7994,6 +8019,12 @@ const WRAPPERS_JS: &str = r#"
                 x[1](new g.DOMException('The element has no supported sources.', 'NotSupportedError'));
             });
         }
+    };
+    // MEDIA-AVF M1 step 5: the engine asks for a `controls` media element's controls
+    // (web_media_controls.js builds them).
+    __rk.mediaControls = function (id) {
+        var target = typeof id === 'number' ? wrap(id) : null;
+        if (target && __rk.buildMediaControls) __rk.buildMediaControls(target);
     };
     __rk.imageLoaded = function (id, width, height, url) {
         var target = typeof id === 'number' ? wrap(id) : null;
@@ -8237,7 +8268,9 @@ const WRAPPERS_JS: &str = r#"
     // (the event is trusted) nor replace it. The key arrives as an
     // argument, never in script source (`DomBindings::fire_key_event`).
     __rk.fireKey = function (id, type, init) {
-            var target = typeof id === 'number' ? wrap(id) : g.document.activeElement;
+            // The focused element itself, inside a shadow tree too (not
+            // `document.activeElement`, its host there).
+            var target = typeof id === 'number' ? wrap(id) : (__rk.focusedElement() || g.document.activeElement);
             if (!target) return true;
             init = bare(init);
             init.bubbles = true;

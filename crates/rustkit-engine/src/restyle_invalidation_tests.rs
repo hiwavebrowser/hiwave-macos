@@ -597,6 +597,44 @@ fn a_text_append_moves_no_element() {
     }
 }
 
+/// STATE-FLAGS-HAS-LEAK: an attribute write reads a state pseudo-class's places only if the attribute can
+/// flip that state. `:disabled` sits inside a `:has()` here, so every write used to restyle `<body>` (the
+/// `:has()` subject): a `tabindex`, `title` or `href` write on a button changes no state any rule reads.
+/// Runs in: `cargo test -p rustkit-engine --lib --features headless restyle_invalidation_tests`.
+const STATE_HAS: &str = "<!DOCTYPE html><html><head><style>body:has(:disabled) .x{color:red} body:has(.p) .x{color:blue}    .x:link{color:green} body:has(:link) .y{color:teal}    </style></head><body id=bd><div class=x id=x1>x</div><div class=y id=y1>y</div>    <input id=in1><button id=b1>b</button><a id=a1 class=x>a</a></body></html>";
+
+#[test]
+fn an_attribute_that_flips_no_state_leaves_the_has_subjects_alone() {
+    for script in [
+        "document.getElementById('b1').setAttribute('tabindex', '0');",
+        "document.getElementById('b1').setAttribute('title', 't');",
+        "document.getElementById('in1').setAttribute('src', 'x.png');",
+        "document.getElementById('b1').setAttribute('fill', 'red');",
+    ] {
+        let (set, ids) = check(STATE_HAS, script);
+        assert_eq!(set.full, None, "`{script}`: {set:?}");
+        assert_eq!(set.bits(ids["bd"]) & (STYLE | SUBTREE_STYLE), 0, "`{script}` restyled <body>: {set:?}");
+    }
+}
+
+#[test]
+fn an_attribute_that_flips_a_state_still_restyles_the_has_subjects() {
+    // Restyling <body> (the `:has()` subject) makes the whole set full.
+    // `:disabled` is read through `body:has(:disabled)`.
+    let (set, _) = check(STATE_HAS, "document.getElementById('in1').setAttribute('disabled', '');");
+    assert_eq!(set.full, Some("root_or_body"), "{set:?}");
+    let (set, _) = check(STATE_HAS, "document.getElementById('b1').disabled = true;");
+    assert_eq!(set.full, Some("root_or_body"), "{set:?}");
+    // `:link` is read through `body:has(:link)`, and by `.x:link` on the anchor itself.
+    let (set, _) = check(STATE_HAS, "document.getElementById('a1').setAttribute('href', '/p');");
+    assert_eq!(set.full, Some("root_or_body"), "{set:?}");
+    // `.x:link` alone: the anchor is restyled, no `:has()` above it.
+    let page = STATE_HAS.replace("body:has(:link) .y{color:teal}", "");
+    let (set, ids) = check(&page, "document.getElementById('a1').setAttribute('href', '/p');");
+    assert_eq!(set.full, None, "{set:?}");
+    assert_eq!(set.bits(ids["a1"]) & STYLE, STYLE, "{set:?}");
+}
+
 #[test]
 fn text_edits_and_empty() {
     let script = "document.getElementById('p1').firstChild.data = 'Changed text';";

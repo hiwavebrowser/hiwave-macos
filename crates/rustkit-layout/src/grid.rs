@@ -3977,9 +3977,11 @@ fn min_content_width_impl(layout_box: &LayoutBox, use_own_width: bool) -> f32 {
         return length_min_width_border_box(layout_box).unwrap_or(padding_border);
     }
 
-    // An explicit pixel width fixes the contribution regardless of content.
-    if let (true, Length::Px(w)) = (use_own_width, &style.width) {
-        let w = *w;
+    // An explicit width fixes the contribution regardless of content: `px`,
+    // and the font- and viewport-relative units and `calc()` over them
+    // (`definite_len`); a `width: 11.25rem` card used to fall through to its
+    // text (netflix's Trending Now, Chrome 148: 180).
+    if let Some(w) = use_own_width.then(|| definite_len(layout_box, &style.width)).flatten() {
         return match style.box_sizing {
             BoxSizing::BorderBox => w,
             BoxSizing::ContentBox => w + padding_border,
@@ -4092,7 +4094,12 @@ fn min_content_width_impl(layout_box: &LayoutBox, use_own_width: bool) -> f32 {
             sum += estimate_min_content_width(child) + horizontal_margins(&child.style);
             item_count += 1;
         }
-        return sum + main_gap * item_count.saturating_sub(1) as f32 + padding_border;
+        // Floored at the container's own `min-width`, as the max-content
+        // arm is (wikipedia's page-tools button, `min-width: 32px`). A
+        // percentage `min-width` is not a floor here (R1 nit, left open):
+        // `length_min_width_border_box` resolves lengths only.
+        let content = sum + main_gap * item_count.saturating_sub(1) as f32 + padding_border;
+        return content.max(length_min_width_border_box(layout_box).unwrap_or(0.0));
     }
 
     // Content-derived width. Under white-space that forbids wrapping,
@@ -4349,7 +4356,8 @@ pub(crate) fn own_max_content_width(layout_box: &LayoutBox) -> f32 {
 
     let padding_border = horizontal_padding_border(style);
 
-    if let Length::Px(w) = style.width {
+    // An explicit width, as in `min_content_width_impl`.
+    if let Some(w) = definite_len(layout_box, &style.width) {
         return match style.box_sizing {
             BoxSizing::BorderBox => w,
             BoxSizing::ContentBox => w + padding_border,
@@ -4448,7 +4456,12 @@ pub(crate) fn own_max_content_width(layout_box: &LayoutBox) -> f32 {
         } else {
             widest
         };
-        return content + padding_border;
+        // Floored at the container's own `min-width` (Chrome 148): the
+        // wikipedia page-tools button (`min-width: 32px`, a 20px icon)
+        // contributed 22, and its shrink-to-fit nav came out 2 px wide.
+        // A percentage `min-width` is not floored (R1 nit, left open): it
+        // would resolve against a containing block not known here.
+        return (content + padding_border).max(length_min_width_border_box(layout_box).unwrap_or(0.0));
     }
 
     // One line of max-content: the inline content laid end to end, plus the

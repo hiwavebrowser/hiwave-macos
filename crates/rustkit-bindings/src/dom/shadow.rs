@@ -13,6 +13,9 @@ use std::rc::Rc;
 /// - "attach": attach a shadow root to host `id` in mode `a` ("open" or
 ///   "closed"); `b` holds `d` for delegatesFocus and `m` for manual slot
 ///   assignment. Answers the root's id, or the DOMException name to throw.
+/// - "uaAttach": attach a closed user-agent shadow root to `id`, which may be an
+///   element `attachShadow` refuses (a media element's controls, web_media_controls.js).
+///   Answers the root's id, or null when `id` already has a root.
 /// - "root": the host's shadow root, whatever its mode, or null.
 /// - "host": the shadow root's host, or null for any other node.
 /// - "init": the shadow root's "mode delegatesFocus slotAssignment", as
@@ -80,6 +83,13 @@ pub(super) fn install(
                         Err(_) => JsValue::String("NotSupportedError".into()),
                     }
                 }
+                Some("uaAttach") => match document.attach_ua_shadow(&node) {
+                    Ok(root) => {
+                        d.mark(DomDirty::Style, "shadow", crate::Logged::No);
+                        node_id(Some(root))
+                    }
+                    Err(_) => JsValue::Null,
+                },
                 Some("root") => node_id(node.shadow_root()),
                 Some("host") => node_id(node.shadow_host()),
                 Some("init") => match node.shadow_root_init() {
