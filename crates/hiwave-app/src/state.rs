@@ -741,6 +741,10 @@ pub struct AppState {
     /// Zoom levels per tab (tab_id -> zoom_level, default 1.0)
     pub tab_zoom_levels: HashMap<String, f32>,
 
+    /// The Settings "shield" switch as the content view's request interceptor reads it, on every
+    /// request (SHIELD-SETTING-UNWIRED). `shield_switch()` hands it to a new view.
+    shield_switch: std::sync::Arc<std::sync::atomic::AtomicBool>,
+
     /// Audio playing state per tab (tab_id -> is_playing)
     pub tab_audio_playing: HashMap<String, bool>,
 
@@ -828,6 +832,7 @@ impl AppState {
             tab_to_show: None,
             blocked_state_files,
             tab_zoom_levels: HashMap::new(),
+            shield_switch: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
             tab_audio_playing: HashMap::new(),
             tab_audio_muted: HashMap::new(),
             session_start_time: Instant::now(),
@@ -896,6 +901,12 @@ impl AppState {
     }
 
     /// Update user settings and save to disk
+    /// The switch a content view's shield interceptor reads: shared, so a saved setting reaches
+    /// the views that are already open as well as new ones.
+    pub fn shield_switch(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+        self.shield_switch.clone()
+    }
+
     pub fn update_settings(&mut self, settings: UserSettings) -> HiWaveResult<()> {
         self.user_settings = settings;
         self.save_settings()
@@ -2452,6 +2463,32 @@ mod other_state_files_tests {
         let kept = config.data_dir.join(format!("{file}.corrupt"));
         assert_eq!(std::fs::read(&kept).unwrap(), b"{ not json", "{file}: the bytes are kept");
         assert!(!config.data_dir.join(file).exists(), "{file}: moved out of the way, not overwritten");
+    }
+
+    fn shield_on(s: &AppState) -> (bool, bool) {
+        (s.shield_switch().load(std::sync::atomic::Ordering::Relaxed), s.shield.is_enabled())
+    }
+
+    /// SHIELD-SETTING-UNWIRED: the Settings "shield" switch was saved and read by nothing. It now
+    /// drives the views' interceptor switch and the app's own blocker, at start, on save and on
+    /// import.
+    #[test]
+    fn the_shield_setting_reaches_the_blocker_at_start_on_save_and_on_import() {
+        let config = config("shield");
+        let off = UserSettings { shield_enabled: false, ..UserSettings::default() };
+        std::fs::write(config.data_dir.join("settings.json"), serde_json::to_string(&off).unwrap()).unwrap();
+        let mut s = AppState::new(config.clone()).unwrap();
+        assert_eq!(shield_on(&s), (false, false), "saved off: off at start");
+        let switch = s.shield_switch();
+        s.update_settings(UserSettings { shield_enabled: true, ..UserSettings::default() }).unwrap();
+        assert_eq!(shield_on(&s), (true, true), "saved on");
+        assert!(switch.load(std::sync::atomic::Ordering::Relaxed), "a view's switch taken before the save sees it");
+        s.update_settings(off.clone()).unwrap();
+        assert_eq!(shield_on(&s), (false, false), "saved off");
+        let mut export = s.export_data(false, false);
+        export.settings = Some(UserSettings::default());
+        s.import_data(&export, false).unwrap();
+        assert_eq!(shield_on(&s), (true, true), "imported on");
     }
 
     #[test]
