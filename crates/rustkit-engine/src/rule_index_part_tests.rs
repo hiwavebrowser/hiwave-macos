@@ -142,3 +142,117 @@ fn a_sheet_inserted_before_others_and_a_reorder_merge_in_document_order() {
     ]);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// What an index holds, as text: everything `index_sheet` files, maps in key
+/// order (their iteration order is per map).
+fn digest(ix: &RuleIndex) -> String {
+    fn keys(k: &[SubjectKey]) -> String {
+        k.iter().map(|k| format!("{:?}/{:?}/{:?}/{:?}", k.id, k.tag, k.class, k.attr)).collect::<Vec<_>>().join(",")
+    }
+    fn buckets(b: &RuleBuckets) -> String {
+        let sorted = |m: &HashMap<String, Vec<u32>>| {
+            let mut v: Vec<_> = m.iter().collect();
+            v.sort();
+            format!("{v:?}")
+        };
+        format!("{} {} {} {} {:?}", sorted(&b.by_id), sorted(&b.by_class), sorted(&b.by_attr), sorted(&b.by_tag), b.universal)
+    }
+    fn compound(c: &AncestorCompound) -> String {
+        format!("{:?}{:?}{:?}{:?}", c.tag, c.classes, c.id, c.attrs)
+    }
+    fn pointer(p: &PointerReads) -> String {
+        let compounds: Vec<_> = p.compounds.iter().map(|c| format!("{}~{}", compound(&c.compound), c.reach)).collect();
+        let has: Vec<_> = p
+            .has
+            .iter()
+            .map(|h| format!("{}:{:?}~{}", compound(&h.subject), h.inner.iter().map(compound).collect::<Vec<_>>(), h.reach))
+            .collect();
+        format!("{compounds:?} {has:?} {} {:?}", p.anywhere, p.anywhere_shape)
+    }
+    fn sorted<T: Ord + std::fmt::Debug>(v: impl Iterator<Item = T>) -> String {
+        let mut v: Vec<T> = v.collect();
+        v.sort();
+        format!("{v:?}")
+    }
+    let r = &ix.reads;
+    let inv = &r.invalidation;
+    let mut out = vec![
+        format!("rules {:?}", ix.rules),
+        format!("keys {:?}", ix.keys.iter().map(|k| keys(k)).collect::<Vec<_>>()),
+        format!(
+            "pseudo_keys {:?}",
+            ix.pseudo_keys.iter().map(|p| p.iter().map(|k| k.as_ref().map(|k| keys(k))).collect::<Vec<_>>()).collect::<Vec<_>>()
+        ),
+        format!(
+            "pseudo_prepared {:?}",
+            ix.pseudo_prepared.iter().map(|p| [p[0].is_some(), p[1].is_some()]).collect::<Vec<_>>()
+        ),
+        format!("pseudo_specificity {:?}", ix.pseudo_member_specificity),
+        format!("specificity {:?} {:?}", ix.specificity, ix.member_specificity),
+        format!("prepared {}", ix.prepared.len()),
+        format!("main {}", buckets(&ix.main)),
+        format!("before {}", buckets(&ix.before)),
+        format!("after {}", buckets(&ix.after)),
+        format!("positional {:?}", r.positional),
+        format!("ids {}", sorted(r.ids.iter())),
+        format!("attribute_tests {}", sorted(r.attribute_tests.iter())),
+        format!("ancestor_attributes {}", sorted(r.ancestor_attributes.iter())),
+    ];
+    for (name, p) in [
+        ("hover", &r.hover),
+        ("active", &r.active),
+        ("focus", &r.focus),
+        ("focus_within", &r.focus_within),
+        ("focus_visible", &r.focus_visible),
+    ] {
+        out.push(format!("{name} {}", pointer(p)));
+    }
+    out.push(format!(
+        "invalidation {} {} {} {} {} {:?} {} {} {:?} {} {:?} {}",
+        sorted(inv.classes.iter()),
+        sorted(inv.ids.iter()),
+        sorted(inv.attributes.iter()),
+        sorted(inv.pseudos.iter()),
+        inv.positional,
+        inv.positional_targets,
+        inv.positional_any,
+        inv.has,
+        inv.has_subjects,
+        inv.has_anywhere,
+        inv.empty_targets,
+        inv.empty_any,
+    ));
+    out.join("\n")
+}
+
+/// Sheets whose selectors read what the index records across sheets: the
+/// same pointer compound in two sheets with different reaches, `:has()`,
+/// positional and `:empty` targets, attribute tests, pseudo-elements.
+const VARIED: [&str; 4] = [
+    ".a:hover { color: red } .n:hover + .m { color: red } li:nth-child(2) { color: red } \
+     [data-x=\"1\"] { color: red } .p::before { content: 'x' } div:empty { color: red } \
+     .h:has(.k:hover) { color: red } a:focus-visible { color: red } #i .j > .k { color: red }",
+    ".a:hover ~ .b { color: red } .n:hover { color: red } li:nth-child(2) + li { color: red } \
+     [data-x=\"2\"] { color: red } [data-x=\"1\"] { color: red } .p::after { content: 'y' } div:empty { color: red } \
+     ::before { content: '' } .q:focus-within .r { color: red } :is(.s, .t:active) { color: red }",
+    "", // no rules: indexed as nothing
+    "*:hover { color: red } .u ~ .v:last-child { color: red } .w:has(+ .x) { color: red } \
+     ul > li:first-child:empty { color: red } [data-y] .z { color: red } .a:hover { color: red }",
+];
+
+#[test]
+fn an_index_merged_from_parts_is_the_whole_index() {
+    let engine = Engine::new(EngineConfig::default()).expect("engine");
+    let sheets: Vec<Stylesheet> =
+        VARIED.iter().map(|css| Stylesheet::parse(css).unwrap_or_else(|_| Stylesheet::new())).collect();
+    assert!(sheets.iter().map(|s| s.rules.len()).sum::<usize>() >= 20, "the sheets parsed");
+    let whole = digest(&engine.lctx.build_rule_index(&sheets));
+    // Cold, then every part from the cache, then in another order.
+    assert_eq!(digest(&engine.lctx.rule_index_from_parts(&sheets)), whole);
+    assert_eq!(digest(&engine.lctx.rule_index_from_parts(&sheets)), whole);
+    let reversed: Vec<Stylesheet> = sheets.iter().rev().cloned().collect();
+    assert_eq!(
+        digest(&engine.lctx.rule_index_from_parts(&reversed)),
+        digest(&engine.lctx.build_rule_index(&reversed))
+    );
+}
