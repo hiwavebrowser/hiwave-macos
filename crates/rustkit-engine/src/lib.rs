@@ -616,6 +616,8 @@ mod ro_hidden_target_tests;
 mod root_rem_tests;
 #[cfg(all(test, feature = "headless"))]
 mod root_rem_cross_view_tests;
+#[cfg(all(test, feature = "headless"))]
+mod rule_index_part_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
 mod svg2_svg_geometry_events_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -26194,6 +26196,7 @@ impl layout_ctx::LayoutCtx {
             return ix;
         }
         rule_index_reuse_count(2);
+        rule_index_sheets_count(0, stylesheets.len());
         let index = Rc::new(self.build_rule_index(stylesheets));
         let selectors = stylesheets
             .iter()
@@ -50536,6 +50539,27 @@ fn rule_index_reuse_count(_how: usize) {
         counts[_how] += 1;
         c.set(counts);
     });
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The sheets the rule index builds on this thread took from the
+    /// per-sheet cache, and the sheets they indexed.
+    static RULE_INDEX_SHEETS: Cell<[usize; 2]> = const { Cell::new([0; 2]) };
+}
+
+fn rule_index_sheets_count(_reused: usize, _indexed: usize) {
+    #[cfg(test)]
+    RULE_INDEX_SHEETS.with(|c| {
+        let [reused, indexed] = c.get();
+        c.set([reused + _reused, indexed + _indexed]);
+    });
+}
+
+/// [`RULE_INDEX_SHEETS`] so far on this thread: (taken from the cache, indexed).
+#[cfg(test)]
+pub(crate) fn rule_index_sheets_for_test() -> [usize; 2] {
+    RULE_INDEX_SHEETS.with(|c| c.get())
 }
 
 /// Installs a rule index for the duration of one layout build. Dropping it
