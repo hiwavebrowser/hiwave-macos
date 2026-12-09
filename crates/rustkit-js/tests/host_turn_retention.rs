@@ -11,6 +11,8 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicIsize, Ordering};
 
 static BYTES: AtomicIsize = AtomicIsize::new(0);
+/// One measurement at a time: the count is the process's.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 struct Counting;
 unsafe impl GlobalAlloc for Counting {
@@ -26,25 +28,47 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static A: Counting = Counting;
 
-fn idle(rt: &mut JsRuntime, turns: usize) {
-    for _ in 0..turns {
-        rt.evaluate_host_turn("return typeof __rk === 'object' && __a.length;", &[])
-            .unwrap();
+fn turn(rt: &mut JsRuntime) {
+    rt.evaluate_host_turn("return typeof __rk === 'object' && __a.length;", &[])
+        .unwrap();
+}
+
+fn bookkeeping(rt: &mut JsRuntime) {
+    rt.evaluate_host_bookkeeping("return typeof __rk;").unwrap();
+}
+
+/// What `turns` idle calls of `call` leave live that the collector does not count.
+fn uncounted(call: fn(&mut JsRuntime), turns: usize) -> (isize, isize) {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let mut rt = JsRuntime::new().unwrap();
+    for _ in 0..500 {
+        call(&mut rt); // warm up: caches, shapes, interned strings.
     }
+    let (bytes, (gc, _)) = (BYTES.load(Ordering::Relaxed), boa_gc::heap_threshold());
+    for _ in 0..turns {
+        call(&mut rt);
+    }
+    let (bytes_after, (gc_after, _)) = (BYTES.load(Ordering::Relaxed), boa_gc::heap_threshold());
+    let (grew, counted) = (bytes_after - bytes, gc_after as isize - gc as isize);
+    assert!(counted >= 0, "a collection ran mid-test ({gc} -> {gc_after} GC bytes): lengthen the floor or shorten the run");
+    (grew, counted)
 }
 
 #[test]
 fn idle_host_turns_leave_only_garbage_the_collector_counts() {
-    let mut rt = JsRuntime::new().unwrap();
-    idle(&mut rt, 500); // warm up: caches, shapes, interned strings.
-    let (bytes, (gc, _)) = (BYTES.load(Ordering::Relaxed), boa_gc::heap_threshold());
-    idle(&mut rt, 2000);
-    let (bytes_after, (gc_after, _)) = (BYTES.load(Ordering::Relaxed), boa_gc::heap_threshold());
-    let (grew, counted) = (bytes_after - bytes, gc_after as isize - gc as isize);
-    assert!(counted >= 0, "a collection ran mid-test ({gc} -> {gc_after} GC bytes): lengthen the floor or shorten the run");
+    let (grew, counted) = uncounted(turn, 2000);
     // ~9 KB a turn the collector cannot see when each turn compiles its script: ~18 MB.
     assert!(
         grew - counted < 64 * 1024,
         "2000 idle host turns left {grew} live bytes, {counted} of them counted by the collector"
+    );
+}
+
+#[test]
+fn idle_host_bookkeeping_leaves_only_garbage_the_collector_counts() {
+    let (grew, counted) = uncounted(bookkeeping, 2000);
+    assert!(
+        grew - counted < 64 * 1024,
+        "2000 idle host bookkeeping calls left {grew} live bytes, {counted} of them counted by the collector"
     );
 }
