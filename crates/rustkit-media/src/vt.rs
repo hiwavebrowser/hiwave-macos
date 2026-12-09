@@ -439,10 +439,10 @@ mod tests {
     }
 
     /// The picture a time shows, decoded as the engine decodes it (`decode_shown`): the
-    /// run from its sync frame, with the configuration the buffer gives for that run.
+    /// run from its sync frame, with the configuration `video_run` gives for that run.
     fn shown_size(sb: &SourceBuffer, t: f64) -> Result<(u32, u32), String> {
-        let (frames, shown) = sb.video_run(t).ok_or("no run")?;
-        let Some(Codec::Avc(avcc)) = sb.codec(true) else {
+        let (codec, frames, shown) = sb.video_run(t).ok_or("no run")?;
+        let Codec::Avc(avcc) = codec else {
             return Err("no H.264 track".into());
         };
         let mut decoder = VideoDecoder::h264(avcc).map_err(|e| format!("{e:?}"))?;

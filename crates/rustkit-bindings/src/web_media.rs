@@ -106,7 +106,7 @@ impl MediaStore {
         Some(f(buffer.codec(false)?, &buffer.audio_frames(from, to)))
     }
 
-    /// `f` over MediaSource `id`'s video at `t`: its codec, the coded frames to decode
+    /// `f` over MediaSource `id`'s video at `t`: the shown frame's codec, the coded frames to decode
     /// (decode order) and the shown frame's presentation time
     /// ([`mse::SourceBuffer::video_run`]), from its first buffer with a video track.
     pub(crate) fn with_mse_video<R>(
@@ -121,8 +121,10 @@ impl MediaStore {
             .iter()
             .flatten()
             .find(|b| b.codec(true).is_some())?;
-        let (frames, shown) = buffer.video_run(t)?;
-        Some(f(buffer.codec(true)?, &frames, shown))
+        // The shown frame's own configuration, not the latest init segment's (a frame
+        // buffered before a quality switch decodes with the configuration it was coded with).
+        let (codec, frames, shown) = buffer.video_run(t)?;
+        Some(f(codec, &frames, shown))
     }
 
     fn buffer(&mut self, args: &[JsValue]) -> Option<&mut mse::SourceBuffer> {
