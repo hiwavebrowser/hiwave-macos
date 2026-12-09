@@ -48,6 +48,12 @@ Two findings change the row's premise.
 - **Wider effect:** this also helps every other fingerprint change: an edited `<style>`, an adopted sheet, a new
   `<link>`.
 
+> **Known costs (from the #1793 R1):** (1) the parts are held beside the merged index, bounded by 60k rules;
+> a large site's parts stay on the thread until a later build crosses the bound (YouTube peak RSS showed no change
+> outside run-to-run spread). (2) A CSS-in-JS sheet grown one `insertRule` at a time (emotion, styled-components)
+> adds a part per step, each the size of the sheet so far, until the sweep; each step re-indexes that one sheet,
+> where develop re-indexed every sheet.
+
 ### B. A sheet with no style rule restyles nothing
 
 - **Condition:** every rule of the added sheets is `@font-face`, or a style rule that does not apply at the viewport
