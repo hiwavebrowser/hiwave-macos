@@ -8771,10 +8771,17 @@ impl Engine {
             None => Vec::new(),
         };
         let mut sheets_arrived = 0;
+        // SHEET-ADD-SCOPED-RESTYLE B: whether every sheet that arrived can
+        // style no element here (`sheet_styles_nothing`), and none replaced
+        // a sheet the page had under its URL.
+        let mut styles_nothing = true;
+        let viewport = self.view_viewport(id);
         if let Some(view) = self.views.get_mut(&id) {
             for (url, sheet) in late_sheets {
                 if sheet.is_some() && view.sheet_links.iter().any(|link| link.url == url) {
                     sheets_arrived += 1;
+                    let replaced = view.fetched_sheets.get(&url).is_some_and(Option::is_some);
+                    styles_nothing &= !replaced && sheet.as_ref().is_some_and(|s| sheet_styles_nothing(s, viewport));
                 }
                 view.fetched_sheets.insert(url, sheet);
             }
@@ -8788,9 +8795,16 @@ impl Engine {
             if fonts > 0 {
                 debug!(count = fonts, "Loaded web fonts from late stylesheets");
             }
-            match self.relayout_for(id, RelayoutCause::StylesheetLoaded) {
-                Ok(()) => out.relaid_out = true,
-                Err(e) => debug!(?id, error = %e, "relayout after late stylesheets failed"),
+            // A face that loaded changes text; anything else such a sheet
+            // holds changes no element's style, so the page stays as built.
+            // The next build takes the new sheet list as any build does.
+            if styles_nothing && fonts == 0 {
+                info!(count = sheets_arrived, "Late stylesheets style nothing here: no restyle");
+            } else {
+                match self.relayout_for(id, RelayoutCause::StylesheetLoaded) {
+                    Ok(()) => out.relaid_out = true,
+                    Err(e) => debug!(?id, error = %e, "relayout after late stylesheets failed"),
+                }
             }
         }
         // YAHOO-Y1: each stylesheet link whose sheet has an outcome fires
@@ -33892,6 +33906,24 @@ pub(crate) fn sheets_in_link_order<T: Clone>(
 /// `not all`), so `media=print` applies nowhere on screen and `(min-width:
 /// 900px)` follows the viewport (`Rule::applies_at`). An empty list is the
 /// sheet itself.
+/// SHEET-ADD-SCOPED-RESTYLE B: whether `sheet` can change no element's
+/// style at `viewport` (the one a build's `@media` filter uses): each of its
+/// rules is an `@font-face` outside any `@layer`, or sits under an `@media`
+/// that does not apply there. Anything else counts as styling: a style
+/// rule, any other at-rule, `@keyframes` (an animation may name it) and
+/// `@layer` statements (they rank every sheet's layers). A link's own
+/// `media` list only narrows where its rules apply, so the sheet's rules
+/// alone decide.
+fn sheet_styles_nothing(sheet: &Stylesheet, viewport: Option<(f32, f32)>) -> bool {
+    sheet.keyframes.is_empty()
+        && sheet.layer_statements.is_empty()
+        && sheet.rules.iter().all(|rule| {
+            let font_face = rule.layer.is_none() && rule.selector.trim().eq_ignore_ascii_case("@font-face");
+            let applies = rule.media.is_empty() || viewport.is_some_and(|(w, h)| rule.applies_at(w, h));
+            font_face || !applies
+        })
+}
+
 pub(crate) fn sheet_under_media(sheet: &Stylesheet, media: &str) -> Stylesheet {
     let mut sheet = sheet.clone();
     if media.is_empty() {
