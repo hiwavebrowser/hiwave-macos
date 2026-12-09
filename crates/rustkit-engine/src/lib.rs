@@ -29470,6 +29470,9 @@ impl Engine {
             } else {
                 view.dirty_set(&log)
             });
+            // Assigned with `pending_dirty`, not merged, and for the same reason: both describe
+            // this flush's log. If two flushes ever reach one relayout, merge both or neither, or
+            // the first flush's class and id writes drop out of the identity refresh.
             view.doc.pending_identity = identity_roots(&log);
         }
         if dirty == DomDirty::Clean {
@@ -29883,6 +29886,7 @@ impl Engine {
                 } else {
                     view.dirty_set(&log)
                 });
+                // With `pending_dirty`: merge both or neither (see the flush above).
                 view.pending_identity = identity_roots(&log);
             }
         }
