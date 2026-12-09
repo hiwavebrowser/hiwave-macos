@@ -1624,6 +1624,13 @@ impl JsRuntime {
         self.call_with_host(source, &[], false)
     }
 
+    /// [`evaluate_with_host`](Self::evaluate_with_host) with `args`, read as
+    /// `__a[0]`, `__a[1]`, ...: values that change from call to call, kept
+    /// out of the body so it is compiled once (IDLE-GROWTH).
+    pub fn evaluate_with_host_args(&mut self, source: &str, args: &[&str]) -> Result<JsValue, JsError> {
+        self.call_with_host(source, args, false)
+    }
+
     /// Give the host object of the realm entered these names as own
     /// properties (`undefined` until an embedder's script fills one in),
     /// before any script runs in it: what the embedder probes
@@ -2271,6 +2278,14 @@ impl JsRuntime {
     /// same rules: the interrupt word does not stop it, no promise jobs
     /// run, and it must call none of the page's functions.
     pub fn evaluate_host_bookkeeping(&mut self, body: &str) -> Result<JsValue, JsError> {
+        self.evaluate_host_bookkeeping_with(body, &[])
+    }
+
+    /// [`evaluate_host_bookkeeping`](Self::evaluate_host_bookkeeping) with
+    /// `args`, which the body reads as `__a[0]`, `__a[1]`, ...: values that
+    /// change from call to call go here, not into the body, so the body is
+    /// compiled once (IDLE-GROWTH).
+    pub fn evaluate_host_bookkeeping_with(&mut self, body: &str, args: &[&str]) -> Result<JsValue, JsError> {
         self.realm_gone()?;
         #[cfg(feature = "boa")]
         handle::release_collected();
@@ -2278,7 +2293,7 @@ impl JsRuntime {
         {
             let armed = self.deadline.armed.get();
             self.arm(false);
-            let wrapped = format!("(function (__rk) {{\n{body}\n}})");
+            let wrapped = format!("(function (__rk, __a) {{\n{body}\n}})");
             let function = match self.host_function(wrapped, None) {
                 Ok(function) => function,
                 Err(err) => {
@@ -2290,7 +2305,11 @@ impl JsRuntime {
             // frame tree keeps its own entry points.
             let host = self.entered_host();
             let host = boa_engine::JsValue::from(host);
-            let result = function.call(&boa_engine::JsValue::undefined(), &[host], &mut self.context);
+            let strings = boa_engine::object::builtins::JsArray::from_iter(
+                args.iter().map(|a| boa_engine::JsValue::from(boa_engine::JsString::from(*a))),
+                &mut self.context,
+            );
+            let result = function.call(&boa_engine::JsValue::undefined(), &[host, strings.into()], &mut self.context);
             self.arm(armed);
             match result {
                 Ok(value) => Ok(self.convert_boa_value(&value)),
@@ -2299,7 +2318,7 @@ impl JsRuntime {
         }
         #[cfg(not(feature = "boa"))]
         {
-            let _ = body;
+            let _ = (body, args);
             Err(JsError::NotInitialized)
         }
     }
