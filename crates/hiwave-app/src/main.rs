@@ -2036,6 +2036,16 @@ fn open_new_tab_page(state: &Arc<Mutex<AppState>>, content: &impl ContentWebView
     chrome.take_keyboard();
 }
 
+/// The tab a close or a switch selected (`UserEvent::ShowSelectedTab`):
+/// its page in the content view.
+fn show_selected_tab(state: &Arc<Mutex<AppState>>, content: &impl ContentWebViewOps, chrome: &impl ChromeUi, id: u64) {
+    // An intervening shortcut or close may already have selected another tab.
+    let url = state.lock().ok().and_then(|mut s| s.take_selected_tab_url(id));
+    if let Some(url) = url {
+        navigate_content(url, NavInitiator::Browser, state, content, chrome);
+    }
+}
+
 fn load_new_tab(content: &impl ContentWebViewOps) {
     let _ = content.load_html(ABOUT_HTML);
 }
@@ -4547,11 +4557,7 @@ fn main() {
                         navigate_content(url, initiator, &state_for_events, &*content_for_events, &*chrome_for_events);
                     }
                     UserEvent::ShowSelectedTab(id) => {
-                        // An intervening shortcut or close may already have selected another tab.
-                        let url = state_for_events.lock().ok().and_then(|mut s| s.take_selected_tab_url(id));
-                        if let Some(url) = url {
-                            navigate_content(url, NavInitiator::Browser, &state_for_events, &*content_for_events, &*chrome_for_events);
-                        }
+                        show_selected_tab(&state_for_events, &*content_for_events, &chrome_for_events, id);
                     }
                     UserEvent::PersistTabSelection(id) => {
                         if let Ok(s) = state_for_events.lock() {

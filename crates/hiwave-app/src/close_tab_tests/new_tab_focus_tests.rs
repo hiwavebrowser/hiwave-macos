@@ -14,7 +14,8 @@
 
 use super::App;
 use crate::internal_nav_tests::RecordingContent;
-use crate::ipc::IpcMessage;
+use crate::ipc::{self, IpcMessage};
+use crate::tab_shortcuts::{select_tab, TabShortcut};
 use crate::ChromeUi;
 
 fn bar_focused(app: &App) -> bool {
@@ -115,4 +116,73 @@ fn the_palettes_new_tab_gives_its_address_bar_the_keyboard() {
     assert_eq!(content.loads.borrow().as_slice(), ["html about"], "the start page loaded");
     assert!(bar_focused(&app), "the new tab's address bar is focused");
     assert!(app.chrome.keyboard_taken.get() >= 1, "the chrome was given the window's keyboard");
+}
+
+fn bar_text(app: &App) -> String {
+    app.chrome.read("document.getElementById('urlInput').value")
+}
+
+/// The chrome's `close_tab`/`activate_tab` since the last read, answered
+/// as `handle_chrome_ipc` answers them: the IPC handler, then the
+/// `UserEvent::ShowSelectedTab` arm for the tab it selected.
+fn answer_selection(app: &App) -> RecordingContent {
+    let content = RecordingContent::default();
+    for msg in app.chrome.take_posted() {
+        let response = ipc::commands::handle_message(&app.state, msg);
+        crate::sync_tabs_to_chrome(&app.state, &app.chrome);
+        if let ipc::IpcResponse::Success { data } = response {
+            if let Some(id) = data["next_tab"].as_u64() {
+                crate::show_selected_tab(&app.state, &content, &app.chrome, id);
+            }
+        }
+    }
+    app.end_turn();
+    content
+}
+
+/// #1790 R1 (2): page A has the keyboard; Cmd+T, type `exa`, Cmd+W. As in
+/// Chrome, page A is shown with the keyboard, and the bar shows A's URL,
+/// not the typed text, and lets go of the focus.
+#[test]
+fn closing_a_new_tab_gives_the_keyboard_back_to_the_page() {
+    let app = app_with_the_page_focused();
+    new_tab(&app);
+    type_keys(&app, "exa");
+    crate::close_active_tab(&app.chrome);
+    let content = answer_selection(&app);
+    assert_eq!(content.loads.borrow().as_slice(), ["url http://127.0.0.1/p0"], "page A is shown");
+    assert!(!bar_focused(&app), "the address bar let go of the focus");
+    assert_eq!(bar_text(&app), "http://127.0.0.1/p0", "the bar shows page A's URL");
+    assert!(content.keyboard_taken.get() >= 1, "the page was given the window's keyboard");
+}
+
+/// The same with a switch (Cmd+1) instead of a close.
+#[test]
+fn switching_away_from_a_new_tab_gives_the_keyboard_back_to_the_page() {
+    let app = app_with_the_page_focused();
+    new_tab(&app);
+    type_keys(&app, "exa");
+    select_tab(&app.state, &app.chrome, TabShortcut::Nth(1));
+    let content = answer_selection(&app);
+    assert_eq!(content.loads.borrow().as_slice(), ["url http://127.0.0.1/p0"], "page A is shown");
+    assert!(!bar_focused(&app), "the address bar let go of the focus");
+    assert_eq!(bar_text(&app), "http://127.0.0.1/p0", "the bar shows page A's URL");
+    assert!(content.keyboard_taken.get() >= 1, "the page was given the window's keyboard");
+}
+
+/// Switching to a tab that is on the new tab page gives its bar the
+/// keyboard, as a new tab does.
+#[test]
+fn switching_to_a_new_tab_page_gives_its_bar_the_keyboard() {
+    let app = app_with_the_page_focused();
+    new_tab(&app);
+    select_tab(&app.state, &app.chrome, TabShortcut::Nth(1));
+    answer_selection(&app);
+    app.chrome.keyboard_taken.set(0);
+    select_tab(&app.state, &app.chrome, TabShortcut::Last);
+    let content = answer_selection(&app);
+    assert_eq!(content.loads.borrow().as_slice(), ["html about"], "the start page is shown");
+    assert!(bar_focused(&app), "the new tab page's bar is focused");
+    assert!(app.chrome.keyboard_taken.get() >= 1, "the chrome was given the window's keyboard");
+    assert_eq!(content.keyboard_taken.get(), 0, "the page was not");
 }

@@ -18,6 +18,9 @@ pub trait ContentWebViewOps {
     /// An error line in the page's console from the browser itself (not
     /// run as the page's script). A view without a console drops it.
     fn report_console_error(&self, _message: &str) {}
+    /// Route the keyboard to the page (the window's first responder), as a
+    /// click on it does. A view that is not RustKit: nothing.
+    fn take_keyboard(&self) {}
 }
 
 // Implement for WRY WebView
