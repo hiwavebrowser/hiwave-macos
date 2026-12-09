@@ -8868,7 +8868,8 @@ fn signed_area2(poly: &[[f32; 2]]) -> f32 {
     a
 }
 
-/// Whether `p` is inside the convex polygon `clip` (either winding).
+/// Whether `p` is inside the convex polygon `clip` (either winding). For tests.
+#[cfg(test)]
 fn inside_convex(clip: &[[f32; 2]], p: [f32; 2]) -> bool {
     let sign = signed_area2(clip).signum();
     (0..clip.len()).all(|i| {
