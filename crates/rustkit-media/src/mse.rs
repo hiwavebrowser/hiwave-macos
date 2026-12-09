@@ -863,6 +863,26 @@ mod tests {
         assert_eq!(sb.frames(true).len(), 40);
     }
 
+    /// ABR going back and forth (v64, v128, v64, v128, the same init again): one
+    /// configuration per distinct init, and the frames after each switch point at the
+    /// one they were coded with.
+    #[test]
+    fn switching_back_reuses_a_configuration() {
+        let mut sb = fed("v64", &[1]);
+        for (dir, seg) in [("v128", 2), ("v64", 3), ("v128", 4), ("v128", 5)] {
+            sb.append(&fixture(&format!("{dir}/init.mp4"))).unwrap();
+            if seg < 5 {
+                sb.append(&fixture(&format!("{dir}/seg{seg}.m4s"))).unwrap();
+            }
+        }
+        let track = &sb.tracks[0];
+        assert_eq!(track.configs.len(), 2, "one per distinct init");
+        let per_second: Vec<u32> = (0..4)
+            .map(|s| track.frames.iter().find(|f| f.pts >= f64::from(s)).unwrap().config)
+            .collect();
+        assert_eq!(per_second, [0, 1, 0, 1]);
+    }
+
     #[test]
     fn a_corrupt_segment_is_an_error() {
         let mut sb = fed("av", &[]);
