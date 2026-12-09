@@ -2136,6 +2136,38 @@ class Driver:
                     bool(ipc) and "zzqa3" in ipc.group(1), ipc.group(1) if ipc else "no navigate")
         self.expect(c, "the page did not hear the typed text", not self.fixture.seen("beacon?a3-key-z", mark))
 
+    def n1_cmd_t_typed_url(self):
+        """NEWTAB-URL-NO-LOAD: with the keyboard on the page, Cmd+T opens a tab whose address bar has the keyboard (Chrome 148: the omnibox is focused), so a URL typed with no click loads."""
+        c = "n1_cmd_t_typed_url"
+        if not self.a3_open(c):
+            return
+        if not self.can_input:
+            return self.not_run(c, "a URL typed after Cmd+T loads", self.why_not("Accessibility"))
+        pid = self.app.proc.pid
+        code, win = self.hw("window", pid)
+        mark = self.fixture.mark()
+        self.hw("click", pid, int(win["w"] * 0.5), int(win["h"] * 0.6))
+        self.expect(c, "the page took the click", self.fixture.wait("beacon?a3-click-", 5, mark))
+        time.sleep(0.3)
+        mark = self.fixture.mark()
+        self.hw("type", pid, "k")
+        self.expect(c, "the page has the keyboard (its keydown heard k)",
+                    self.fixture.wait("beacon?a3-key-k", 5, mark))
+        log_from = len(self.app.log_text())
+        self.hw("key", pid, 17, "cmd")  # Cmd+T
+        made = self.app.wait_log(r"New tab - navigating to start page", 5, log_from)
+        self.expect(c, "Cmd+T opened a tab on the start page", bool(made))
+        time.sleep(1.0)
+        target = "%s/h16_b.html?from=cmdt" % self.fixture.base
+        mark, log_from = self.fixture.mark(), len(self.app.log_text())
+        # No click: Chrome's Cmd+T leaves the keyboard in the new tab's omnibox.
+        self.hw("type", pid, target)
+        self.hw("key", pid, 36)
+        ipc = self.app.wait_log(r'RustKit chrome IPC body=\{"cmd":"navigate","url":"([^"]*)"', 10, log_from)
+        self.expect(c, "Return posted navigate with the URL typed after Cmd+T",
+                    bool(ipc) and ipc.group(1) == target, ipc.group(1) if ipc else "no navigate")
+        self.expect(c, "the typed page's script ran", self.fixture.wait("beacon?h16-b-ran-from=cmdt", 10, mark))
+
     def a3_resize(self):
         """CH3.A3: after a window resize the chrome's hole follows the page: page visible to the corner, clicks pass through."""
         c = "a3_resize"
@@ -3654,7 +3686,7 @@ class Driver:
               "a3b_context_menu_over_page", "a3b_unlisted_popup_over_page",
               "a3c_shadow_over_page", "a3c_rounded_corner", "a3c_find_dims_page", "a3c_chrome_band",
               "e6b_select_over_page",
-              "a3_cmd_l_from_page", "a3_resize", "e12_input_select_all", "e4_contextmenu",
+              "a3_cmd_l_from_page", "n1_cmd_t_typed_url", "a3_resize", "e12_input_select_all", "e4_contextmenu",
               "e4_contextmenu_prevented", "e4_dblclick_selects_word", "e4_drag", "e4_cursor_hand", "e4_tooltip",
               "e4_chrome_tab", "e19_icon_hover", "e22_focus_ring",
               "a4_shelf", "a4_inspector", "a4_settings", "a4_private",

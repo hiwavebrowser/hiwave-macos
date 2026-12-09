@@ -2061,6 +2061,15 @@ fn sync_history_to_chrome(state: &Arc<Mutex<AppState>>, chrome: &impl ChromeUi) 
     }
 }
 
+/// A new tab (`UserEvent::NewTab`: Cmd+T, the + button, the command
+/// palette): the start page in the content view and an empty address bar.
+fn open_new_tab_page(state: &Arc<Mutex<AppState>>, content: &impl ContentWebViewOps, chrome: &impl ChromeUi) {
+    info!("New tab - navigating to start page");
+    load_new_tab(content);
+    chrome_url(chrome, "");
+    sync_shield_to_chrome(state, chrome);
+}
+
 fn load_new_tab(content: &impl ContentWebViewOps) {
     let _ = content.load_html(ABOUT_HTML);
 }
@@ -4676,13 +4685,7 @@ fn main() {
                         }
                     }
                     UserEvent::NewTab => {
-                        info!("New tab - navigating to start page");
-                        #[cfg(target_os = "macos")]
-                        load_new_tab(&*content_for_events);
-                        #[cfg(not(target_os = "macos"))]
-                        load_new_tab(&*content_for_events);
-                        chrome_url(&*chrome_for_events, "");
-                        sync_shield_to_chrome(&state_for_events, &chrome_for_events);
+                        open_new_tab_page(&state_for_events, &*content_for_events, &chrome_for_events);
                     }
                     UserEvent::UpdateTitle(title) => {
                         let trimmed = title.trim();
