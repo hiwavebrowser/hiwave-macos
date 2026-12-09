@@ -322,6 +322,35 @@ fn playing_to_the_end_is_ended(host: &Arc<AvfHost>) {
     host.send(Command::Destroy { player: rig.player });
 }
 
+/// MEDIA-CLOSE-RSS: a player destroyed while it plays lets go of everything it held
+/// for the resource. Once the engine has dropped its own handles, nothing on the host
+/// keeps the feed or the fetched bytes (`MediaSource`) alive.
+fn destroy_while_playing_frees_the_resource(host: &Arc<AvfHost>) {
+    let mut rig = Rig::new(host, fixture("color-steps.mp4"));
+    rig.create();
+    rig.load();
+    rig.until("ready", |s| s.status == ItemStatus::Ready);
+    host.send(Command::Volume {
+        player: rig.player,
+        volume: 0.0,
+    });
+    host.send(Command::Play { player: rig.player });
+    rig.until("playing", |s| !s.paused && s.current_time > 0.2);
+    host.send(Command::Destroy { player: rig.player });
+    let feed = Arc::downgrade(&rig.feed);
+    let Rig { source, frames, feed: own, .. } = rig;
+    drop(own);
+    drop(frames);
+    let started = Instant::now();
+    while (feed.strong_count() > 0 || Arc::strong_count(&source) > 1)
+        && started.elapsed() < Duration::from_secs(3)
+    {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(feed.strong_count(), 0, "the host still holds the feed");
+    assert_eq!(Arc::strong_count(&source), 1, "the fetched bytes are still held");
+}
+
 type Case = (&'static str, fn(&Arc<AvfHost>));
 
 fn main() {
@@ -349,6 +378,10 @@ fn main() {
             a_paused_seek_lands_on_its_frame,
         ),
         ("playing_to_the_end_is_ended", playing_to_the_end_is_ended),
+        (
+            "destroy_while_playing_frees_the_resource",
+            destroy_while_playing_frees_the_resource,
+        ),
     ];
     let filter: Vec<String> = std::env::args()
         .skip(1)

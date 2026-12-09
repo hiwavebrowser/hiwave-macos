@@ -1578,67 +1578,17 @@ pub(crate) fn height_is_percent_of_containing_block(style: &ComputedStyle) -> bo
     }
 }
 
-fn layout_grid_container_in(
-    container: &mut LayoutBox,
-    container_width: f32,
-    container_height: f32,
-    percent_resolution: Option<Option<f32>>,
-) {
-    let style = &container.style;
-
-    // Skip if not a grid container
-    if !style.display.is_grid() {
-        return;
-    }
-    // A grid item is a formatting root (css-grid-1 §6): it encloses its
-    // floats. Marked before anything lays an item out.
-    for child in &mut container.children {
-        child.formatting_root = true;
-    }
-    let style = &container.style;
-
-    debug!(
-        "Grid layout: container {}x{}, {} children",
-        container_width,
-        container_height,
-        container.children.len()
-    );
-
-    // A grid with a px (or font- or viewport-relative) `height` has that
-    // height, whatever the caller measured. The block path lays a grid out
-    // BEFORE it resolves the box's height, so what it passes is the height
-    // of the children stacked as blocks: a 300px grid of three one-line
-    // items was laid out as if 60px tall, and `align-content` had no free
-    // space to share, nor `stretch` any to give its rows.
-    // The caller's answer for a percentage height; `None` for any other
-    // height, or when the caller did not resolve it (then style decides).
-    let percent_resolution =
-        percent_resolution.filter(|_| height_is_percent_of_containing_block(style));
-    let definite_height = own_definite_height(container).or(percent_resolution.flatten());
-    let container_height = definite_height.unwrap_or(container_height);
-
-    // Compute gaps
-    // Against the container's own font size and viewport, not a fixed 16px:
-    // `column-gap: 1em` at 20px is 20.
-    let column_gap = container.length_to_px(&style.column_gap, container_width);
-    let row_gap = container.length_to_px(&style.row_gap, container_height);
-
-    // Create grid layout
-    let mut grid = GridLayout::new(
-        &style.grid_template_columns,
-        &style.grid_template_rows,
-        &style.grid_auto_columns,
-        &style.grid_auto_rows,
-        column_gap,
-        row_gap,
-        style.grid_auto_flow,
-    );
-
-    // Set template areas for named area placement
-    grid.set_template_areas(style.grid_template_areas.clone());
-
-    // Expand auto-fill/auto-fit patterns now that we have container size
-    grid.expand_auto_repeats(container_width, container_height, definite_height);
+/// Phases 1-4.5 of `layout_grid_container_in`: the grid items of `children`
+/// with their lines resolved against `grid` (named lines, negative lines,
+/// spans), the explicitly placed ones first and the rest auto-placed in
+/// order-modified document order, the implicit tracks they need added to
+/// `grid`, and empty `auto-fit` tracks collapsed. Moved out unchanged so a
+/// subgrid can place its own items the same way.
+fn place_grid_items<'a>(
+    grid: &mut GridLayout,
+    children: &'a [LayoutBox],
+    style: &ComputedStyle,
+) -> Vec<GridItem<'a>> {
 
     // Negative line numbers count back from the end of the EXPLICIT grid
     // (CSS Grid §8.3): with no explicit columns, `-1` is line 1. Resolve
@@ -1669,8 +1619,7 @@ fn layout_grid_container_in(
 
     // Collect items with placement info
     // Use set_placement_with_grid to resolve named lines
-    let mut items: Vec<GridItem> = container
-        .children
+    let mut items: Vec<GridItem> = children
         .iter()
         .filter(|child| is_grid_item(child))
         .map(|child| {
@@ -1682,7 +1631,7 @@ fn layout_grid_container_in(
                 row_start: explicit_line(&child.style.grid_row_start, explicit_rows),
                 row_end: explicit_line(&child.style.grid_row_end, explicit_rows),
             };
-            item.set_placement_with_grid(&placement, &grid);
+            item.set_placement_with_grid(&placement, grid);
             item
         })
         .collect();
@@ -1873,6 +1822,72 @@ fn layout_grid_container_in(
         grid.collapse_empty_auto_fit_columns(&column_occupied);
         grid.collapse_empty_auto_fit_rows(&row_occupied);
     }
+    items
+}
+
+fn layout_grid_container_in(
+    container: &mut LayoutBox,
+    container_width: f32,
+    container_height: f32,
+    percent_resolution: Option<Option<f32>>,
+) {
+    let style = &container.style;
+
+    // Skip if not a grid container
+    if !style.display.is_grid() {
+        return;
+    }
+    // A grid item is a formatting root (css-grid-1 §6): it encloses its
+    // floats. Marked before anything lays an item out.
+    for child in &mut container.children {
+        child.formatting_root = true;
+    }
+    let style = &container.style;
+
+    debug!(
+        "Grid layout: container {}x{}, {} children",
+        container_width,
+        container_height,
+        container.children.len()
+    );
+
+    // A grid with a px (or font- or viewport-relative) `height` has that
+    // height, whatever the caller measured. The block path lays a grid out
+    // BEFORE it resolves the box's height, so what it passes is the height
+    // of the children stacked as blocks: a 300px grid of three one-line
+    // items was laid out as if 60px tall, and `align-content` had no free
+    // space to share, nor `stretch` any to give its rows.
+    // The caller's answer for a percentage height; `None` for any other
+    // height, or when the caller did not resolve it (then style decides).
+    let percent_resolution =
+        percent_resolution.filter(|_| height_is_percent_of_containing_block(style));
+    let definite_height = own_definite_height(container).or(percent_resolution.flatten());
+    let container_height = definite_height.unwrap_or(container_height);
+
+    // Compute gaps
+    // Against the container's own font size and viewport, not a fixed 16px:
+    // `column-gap: 1em` at 20px is 20.
+    let column_gap = container.length_to_px(&style.column_gap, container_width);
+    let row_gap = container.length_to_px(&style.row_gap, container_height);
+
+    // Create grid layout
+    let mut grid = GridLayout::new(
+        &style.grid_template_columns,
+        &style.grid_template_rows,
+        &style.grid_auto_columns,
+        &style.grid_auto_rows,
+        column_gap,
+        row_gap,
+        style.grid_auto_flow,
+    );
+
+    // Set template areas for named area placement
+    grid.set_template_areas(style.grid_template_areas.clone());
+
+    // Expand auto-fill/auto-fit patterns now that we have container size
+    grid.expand_auto_repeats(container_width, container_height, definite_height);
+    // Phases 1-4.5: resolve, place and auto-place the items (`place_grid_items`).
+    let mut items: Vec<GridItem> = place_grid_items(&mut grid, &container.children, style);
 
     // Phase 5: Size tracks with item contributions
     // Per CSS Grid Level 1, Section 11.5: Resolve intrinsic track sizes
