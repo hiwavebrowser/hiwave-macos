@@ -1199,6 +1199,8 @@ mod abspos_static_margin_tests;
 mod abspos_static_rest_tests;
 #[cfg(all(test, feature = "headless"))]
 mod abspos_inline_line_tests;
+#[cfg(all(test, feature = "headless"))]
+mod flex_basis_calc_tests;
 #[cfg(test)]
 mod grid_in_flex_tests;
 #[cfg(test)]
@@ -32727,6 +32729,19 @@ fn parse_flex_basis(value: &str) -> rustkit_css::FlexBasis {
         Some(rustkit_css::Length::Zero) => rustkit_css::FlexBasis::Length(0.0),
         // Same 16px root the rest of the cascade assumes for rem.
         Some(rustkit_css::Length::Rem(rem)) => rustkit_css::FlexBasis::Length(rem * rustkit_css::root_font_px()),
+        // `calc(25% - 1rem)`, `2em`, `10vw`: kept as a sum and resolved at
+        // layout. Falling to Auto sized the item to its content.
+        Some(
+            l @ (rustkit_css::Length::Calc(_)
+            | rustkit_css::Length::Em(_)
+            | rustkit_css::Length::Vw(_)
+            | rustkit_css::Length::Vh(_)
+            | rustkit_css::Length::Vmin(_)
+            | rustkit_css::Length::Vmax(_)),
+        ) => match l.to_calc_sum() {
+            Some(sum) => rustkit_css::FlexBasis::Calc(sum),
+            None => rustkit_css::FlexBasis::Auto,
+        },
         _ => rustkit_css::FlexBasis::Auto,
     }
 }
