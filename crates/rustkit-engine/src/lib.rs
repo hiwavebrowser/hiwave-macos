@@ -20984,16 +20984,23 @@ impl layout_ctx::LayoutCtx {
                 };
             }
             "justify-content" => {
-                style.justify_content = match value.trim() {
-                    "normal" | "stretch" => rustkit_css::JustifyContent::Normal,
-                    "flex-start" | "start" => rustkit_css::JustifyContent::FlexStart,
-                    "flex-end" | "end" => rustkit_css::JustifyContent::FlexEnd,
-                    "center" => rustkit_css::JustifyContent::Center,
-                    "space-between" => rustkit_css::JustifyContent::SpaceBetween,
-                    "space-around" => rustkit_css::JustifyContent::SpaceAround,
-                    "space-evenly" => rustkit_css::JustifyContent::SpaceEvenly,
-                    _ => rustkit_css::JustifyContent::FlexStart,
+                // `safe`/`unsafe` prefix a position (`justify_keyword`); `left`/`right` place as
+                // start/end here (no writing modes). A CSS-wide keyword is the initial `normal`;
+                // anything else is invalid and dropped, so an earlier value (or the default) stays:
+                // falling back to `flex-start` turned off the auto-track stretch (#1805 R1).
+                let parsed = match justify_keyword(value.trim()) {
+                    "normal" | "stretch" | "initial" | "unset" | "revert" | "revert-layer" => Some(rustkit_css::JustifyContent::Normal),
+                    "flex-start" | "start" | "left" => Some(rustkit_css::JustifyContent::FlexStart),
+                    "flex-end" | "end" | "right" => Some(rustkit_css::JustifyContent::FlexEnd),
+                    "center" => Some(rustkit_css::JustifyContent::Center),
+                    "space-between" => Some(rustkit_css::JustifyContent::SpaceBetween),
+                    "space-around" => Some(rustkit_css::JustifyContent::SpaceAround),
+                    "space-evenly" => Some(rustkit_css::JustifyContent::SpaceEvenly),
+                    _ => None,
                 };
+                if let Some(parsed) = parsed {
+                    style.justify_content = parsed;
+                }
             }
             "align-items" => {
                 style.align_items = match value.trim() {
