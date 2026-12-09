@@ -618,6 +618,8 @@ mod ro_hidden_target_tests;
 mod root_rem_tests;
 #[cfg(all(test, feature = "headless"))]
 mod root_rem_cross_view_tests;
+#[cfg(all(test, feature = "headless"))]
+mod rule_index_part_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
 mod svg2_svg_geometry_events_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -684,6 +686,8 @@ mod load_virtual_frame_tests;
 mod forced_layout_cause_tests;
 #[cfg(all(test, feature = "headless"))]
 mod forced_layout_reuse_tests;
+#[cfg(all(test, feature = "headless"))]
+mod flex_item_child_max_height_tests;
 #[cfg(all(test, feature = "headless"))]
 mod flex_item_paint_order_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1195,6 +1199,8 @@ mod abspos_static_margin_tests;
 mod abspos_static_rest_tests;
 #[cfg(all(test, feature = "headless"))]
 mod abspos_inline_line_tests;
+#[cfg(all(test, feature = "headless"))]
+mod flex_basis_calc_tests;
 #[cfg(test)]
 mod grid_in_flex_tests;
 #[cfg(test)]
@@ -1263,6 +1269,8 @@ mod wheel_routing_tests;
 mod work_counters_tests;
 #[cfg(all(test, feature = "headless"))]
 mod scroll_into_view_tests;
+#[cfg(all(test, feature = "headless"))]
+mod inert_sheet_tests;
 #[cfg(all(test, feature = "headless"))]
 mod inserted_link_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -8771,10 +8779,17 @@ impl Engine {
             None => Vec::new(),
         };
         let mut sheets_arrived = 0;
+        // SHEET-ADD-SCOPED-RESTYLE B: whether every sheet that arrived can
+        // style no element here (`sheet_styles_nothing`), and none replaced
+        // a sheet the page had under its URL.
+        let mut styles_nothing = true;
+        let viewport = self.view_viewport(id);
         if let Some(view) = self.views.get_mut(&id) {
             for (url, sheet) in late_sheets {
                 if sheet.is_some() && view.sheet_links.iter().any(|link| link.url == url) {
                     sheets_arrived += 1;
+                    let replaced = view.fetched_sheets.get(&url).is_some_and(Option::is_some);
+                    styles_nothing &= !replaced && sheet.as_ref().is_some_and(|s| sheet_styles_nothing(s, viewport));
                 }
                 view.fetched_sheets.insert(url, sheet);
             }
@@ -8788,9 +8803,16 @@ impl Engine {
             if fonts > 0 {
                 debug!(count = fonts, "Loaded web fonts from late stylesheets");
             }
-            match self.relayout_for(id, RelayoutCause::StylesheetLoaded) {
-                Ok(()) => out.relaid_out = true,
-                Err(e) => debug!(?id, error = %e, "relayout after late stylesheets failed"),
+            // A face that loaded changes text; anything else such a sheet
+            // holds changes no element's style, so the page stays as built.
+            // The next build takes the new sheet list as any build does.
+            if styles_nothing && fonts == 0 {
+                info!(count = sheets_arrived, "Late stylesheets style nothing here: no restyle");
+            } else {
+                match self.relayout_for(id, RelayoutCause::StylesheetLoaded) {
+                    Ok(()) => out.relaid_out = true,
+                    Err(e) => debug!(?id, error = %e, "relayout after late stylesheets failed"),
+                }
             }
         }
         // YAHOO-Y1: each stylesheet link whose sheet has an outcome fires
@@ -26123,89 +26145,127 @@ impl layout_ctx::LayoutCtx {
     /// subject (its id, its leading class, its tag), so it can never reject
     /// a rule the matcher would accept. Keys are cached per selector string.
     fn build_rule_index(&self, stylesheets: &[Stylesheet]) -> RuleIndex {
-        let mut ix = RuleIndex {
-            source: RuleIndex::source_of(stylesheets),
-            rules: Vec::new(),
-            keys: Vec::new(),
-            pseudo_keys: Vec::new(),
-            pseudo_prepared: Vec::new(),
-            pseudo_member_specificity: Vec::new(),
-            specificity: Vec::new(),
-            member_specificity: Vec::new(),
-            prepared: Vec::new(),
-            reads: SelectorReads::default(),
-            main: RuleBuckets::default(),
-            before: RuleBuckets::default(),
-            after: RuleBuckets::default(),
-        };
+        let mut ix = RuleIndex::empty(RuleIndex::source_of(stylesheets));
         for (s, sheet) in stylesheets.iter().enumerate() {
-            for (r, rule) in sheet.rules.iter().enumerate() {
-                let g = ix.rules.len() as u32;
-                ix.rules.push((s as u32, r as u32));
-                let keys = self.subject_keys(&rule.selector);
-                for key in keys.iter() {
-                    ix.main.file(key, g);
-                }
-                ix.keys.push(keys);
-                let members = SelectorMatcher.list_member_specificity(rule.selector.trim());
-                // `selector_specificity` splits a list with the same
-                // `split_top_level_commas` and takes its members' max, so a
-                // list's specificity is the max of the members just computed.
-                // A single selector (no members) is scored whole.
-                let whole = match members.iter().map(|&(_, spec)| spec).max() {
-                    Some(max) => max,
-                    None => SelectorMatcher.selector_specificity(&rule.selector),
-                };
-                ix.specificity.push(whole);
-                ix.member_specificity.push(members);
-                let prepared = SelectorMatcher.prepared_selector(rule.selector.trim());
-                ix.reads.hover.note(rule.selector.trim(), ":hover", HOVER_MARK);
-                ix.reads.active.note(rule.selector.trim(), ":active", ACTIVE_MARK);
-                ix.reads.focus.note(rule.selector.trim(), ":focus", FOCUS_MARK);
-                ix.reads.focus_within.note(rule.selector.trim(), ":focus-within", FOCUS_WITHIN_MARK);
-                ix.reads.focus_visible.note(rule.selector.trim(), ":focus-visible", FOCUS_VISIBLE_MARK);
-                ix.reads.invalidation.note_selector(rule.selector.trim());
-                let positional = ix.reads.note(&prepared);
-                ix.reads.positional.push(positional);
-                ix.prepared.push(prepared);
-                let mut pseudo_keys = [None, None];
-                let mut pseudo_prepared = [None, None];
-                let mut pseudo_members = [Vec::new(), Vec::new()];
-                // Same test as create_pseudo_element's (the single-colon
-                // form covers the double-colon one), per member of the
-                // list. Filed under the keys of the BASE selectors, the ones
-                // create_pseudo_element prefilters: a bare `::before` can
-                // match any element; a base with no keys never passes
-                // `rule_may_match`.
-                for (which, (suffix, pseudo, buckets)) in [
-                    (":before", "::before", &mut ix.before),
-                    (":after", "::after", &mut ix.after),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    let Some((base, bare, members)) =
-                        pseudo_list_base(&rule.selector, pseudo, suffix)
-                    else {
-                        continue;
-                    };
-                    pseudo_prepared[which] = Some(SelectorMatcher.prepared_selector(&base));
-                    pseudo_members[which] = members;
-                    if bare {
-                        buckets.universal.push(g);
-                    } else {
-                        let keys = self.subject_keys(&base);
-                        for key in keys.iter() {
-                            buckets.file(key, g);
-                        }
-                        pseudo_keys[which] = Some(keys);
-                    }
-                }
-                ix.pseudo_keys.push(pseudo_keys);
-                ix.pseudo_prepared.push(pseudo_prepared);
-                ix.pseudo_member_specificity.push(pseudo_members);
-            }
+            self.index_sheet(&mut ix, s as u32, sheet);
         }
+        ix
+    }
+
+    /// File `sheet`'s rules (sheet `s` of the list) in `ix`, after those
+    /// already there.
+    fn index_sheet(&self, ix: &mut RuleIndex, s: u32, sheet: &Stylesheet) {
+        for (r, rule) in sheet.rules.iter().enumerate() {
+            let g = ix.rules.len() as u32;
+            ix.rules.push((s, r as u32));
+            let keys = self.subject_keys(&rule.selector);
+            for key in keys.iter() {
+                ix.main.file(key, g);
+            }
+            ix.keys.push(keys);
+            let members = SelectorMatcher.list_member_specificity(rule.selector.trim());
+            // `selector_specificity` splits a list with the same
+            // `split_top_level_commas` and takes its members' max, so a
+            // list's specificity is the max of the members just computed.
+            // A single selector (no members) is scored whole.
+            let whole = match members.iter().map(|&(_, spec)| spec).max() {
+                Some(max) => max,
+                None => SelectorMatcher.selector_specificity(&rule.selector),
+            };
+            ix.specificity.push(whole);
+            ix.member_specificity.push(members);
+            let prepared = SelectorMatcher.prepared_selector(rule.selector.trim());
+            ix.reads.hover.note(rule.selector.trim(), ":hover", HOVER_MARK);
+            ix.reads.active.note(rule.selector.trim(), ":active", ACTIVE_MARK);
+            ix.reads.focus.note(rule.selector.trim(), ":focus", FOCUS_MARK);
+            ix.reads.focus_within.note(rule.selector.trim(), ":focus-within", FOCUS_WITHIN_MARK);
+            ix.reads.focus_visible.note(rule.selector.trim(), ":focus-visible", FOCUS_VISIBLE_MARK);
+            ix.reads.invalidation.note_selector(rule.selector.trim());
+            let positional = ix.reads.note(&prepared);
+            ix.reads.positional.push(positional);
+            ix.prepared.push(prepared);
+            let mut pseudo_keys = [None, None];
+            let mut pseudo_prepared = [None, None];
+            let mut pseudo_members = [Vec::new(), Vec::new()];
+            // Same test as create_pseudo_element's (the single-colon
+            // form covers the double-colon one), per member of the
+            // list. Filed under the keys of the BASE selectors, the ones
+            // create_pseudo_element prefilters: a bare `::before` can
+            // match any element; a base with no keys never passes
+            // `rule_may_match`.
+            for (which, (suffix, pseudo, buckets)) in [
+                (":before", "::before", &mut ix.before),
+                (":after", "::after", &mut ix.after),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let Some((base, bare, members)) =
+                    pseudo_list_base(&rule.selector, pseudo, suffix)
+                else {
+                    continue;
+                };
+                pseudo_prepared[which] = Some(SelectorMatcher.prepared_selector(&base));
+                pseudo_members[which] = members;
+                if bare {
+                    buckets.universal.push(g);
+                } else {
+                    let keys = self.subject_keys(&base);
+                    for key in keys.iter() {
+                        buckets.file(key, g);
+                    }
+                    pseudo_keys[which] = Some(keys);
+                }
+            }
+            ix.pseudo_keys.push(pseudo_keys);
+            ix.pseudo_prepared.push(pseudo_prepared);
+            ix.pseudo_member_specificity.push(pseudo_members);
+        }
+    }
+
+    /// `build_rule_index` from one index per sheet, each kept in
+    /// [`RULE_INDEX_PARTS`] under the sheet's selectors and merged in
+    /// document order: a build after one sheet arrived or changed indexes
+    /// that sheet alone (SHEET-ADD-SCOPED-RESTYLE A). On YouTube each of the
+    /// three sheets that arrive during the load rebuilt the index of all
+    /// ~19k rules, ~160 ms each.
+    ///
+    /// A sheet's index is a function of its selectors alone (see
+    /// `shared_rule_index`), so a sheet with the same selectors gets the
+    /// same part, wherever it sits and however it came back (enabled
+    /// again, its media matching again, moved). The merge numbers each
+    /// part's rules after the ones before it and unions what the parts
+    /// read, in the order `build_rule_index` would have met them, so the
+    /// result is the index `build_rule_index` builds.
+    fn rule_index_from_parts(&self, stylesheets: &[Stylesheet]) -> RuleIndex {
+        let mut ix = RuleIndex::empty(RuleIndex::source_of(stylesheets));
+        let (mut reused, mut indexed) = (0, 0);
+        for (s, sheet) in stylesheets.iter().enumerate() {
+            if sheet.rules.is_empty() {
+                continue;
+            }
+            let key = RuleIndexPart::key(sheet);
+            let part = match RULE_INDEX_PARTS.with(|c| c.borrow_mut().get(key, sheet)) {
+                Some(part) => {
+                    reused += 1;
+                    part
+                }
+                None => {
+                    indexed += 1;
+                    let mut index = RuleIndex::empty((0, 0, 0));
+                    self.index_sheet(&mut index, 0, sheet);
+                    let part = Rc::new(RuleIndexPart {
+                        selectors: sheet.rules.iter().map(|r| r.selector.clone()).collect(),
+                        index,
+                    });
+                    RULE_INDEX_PARTS.with(|c| c.borrow_mut().insert(key, part.clone()));
+                    part
+                }
+            };
+            ix.append(s as u32, &part.index);
+        }
+        RULE_INDEX_PARTS.with(|c| c.borrow_mut().end_build());
+        rule_index_sheets_count(reused, indexed);
         ix
     }
 }
@@ -26301,7 +26361,13 @@ impl layout_ctx::LayoutCtx {
             return ix;
         }
         rule_index_reuse_count(2);
-        let index = Rc::new(self.build_rule_index(stylesheets));
+        let index = Rc::new(match rule_index_parts_enabled() {
+            true => self.rule_index_from_parts(stylesheets),
+            false => {
+                rule_index_sheets_count(0, stylesheets.len());
+                self.build_rule_index(stylesheets)
+            }
+        });
         let selectors = stylesheets
             .iter()
             .map(|sheet| sheet.rules.iter().map(|r| r.selector.clone()).collect())
@@ -32663,6 +32729,19 @@ fn parse_flex_basis(value: &str) -> rustkit_css::FlexBasis {
         Some(rustkit_css::Length::Zero) => rustkit_css::FlexBasis::Length(0.0),
         // Same 16px root the rest of the cascade assumes for rem.
         Some(rustkit_css::Length::Rem(rem)) => rustkit_css::FlexBasis::Length(rem * rustkit_css::root_font_px()),
+        // `calc(25% - 1rem)`, `2em`, `10vw`: kept as a sum and resolved at
+        // layout. Falling to Auto sized the item to its content.
+        Some(
+            l @ (rustkit_css::Length::Calc(_)
+            | rustkit_css::Length::Em(_)
+            | rustkit_css::Length::Vw(_)
+            | rustkit_css::Length::Vh(_)
+            | rustkit_css::Length::Vmin(_)
+            | rustkit_css::Length::Vmax(_)),
+        ) => match l.to_calc_sum() {
+            Some(sum) => rustkit_css::FlexBasis::Calc(sum),
+            None => rustkit_css::FlexBasis::Auto,
+        },
         _ => rustkit_css::FlexBasis::Auto,
     }
 }
@@ -33919,6 +33998,24 @@ pub(crate) fn sheets_in_link_order<T: Clone>(
 /// `not all`), so `media=print` applies nowhere on screen and `(min-width:
 /// 900px)` follows the viewport (`Rule::applies_at`). An empty list is the
 /// sheet itself.
+/// SHEET-ADD-SCOPED-RESTYLE B: whether `sheet` can change no element's
+/// style at `viewport` (the one a build's `@media` filter uses): each of its
+/// rules is an `@font-face` outside any `@layer`, or sits under an `@media`
+/// that does not apply there. Anything else counts as styling: a style
+/// rule, any other at-rule, `@keyframes` (an animation may name it) and
+/// `@layer` statements (they rank every sheet's layers). A link's own
+/// `media` list only narrows where its rules apply, so the sheet's rules
+/// alone decide.
+fn sheet_styles_nothing(sheet: &Stylesheet, viewport: Option<(f32, f32)>) -> bool {
+    sheet.keyframes.is_empty()
+        && sheet.layer_statements.is_empty()
+        && sheet.rules.iter().all(|rule| {
+            let font_face = rule.layer.is_none() && rule.selector.trim().eq_ignore_ascii_case("@font-face");
+            let applies = rule.media.is_empty() || viewport.is_some_and(|(w, h)| rule.applies_at(w, h));
+            font_face || !applies
+        })
+}
+
 pub(crate) fn sheet_under_media(sheet: &Stylesheet, media: &str) -> Stylesheet {
     let mut sheet = sheet.clone();
     if media.is_empty() {
@@ -49539,7 +49636,7 @@ enum StatePseudo {
 /// sibling, which is known only by tag, classes and id (plus, for a sibling,
 /// its [`ElementState`]). Parsed once per selector instead of once per
 /// element walked.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct AncestorCompound {
     /// A user-action / target pseudo-class: nothing is hovered, focused or
     /// targeted in the static frame, so no element matches.
@@ -50082,7 +50179,7 @@ impl AncestorCompound {
 
 /// One `:is()`/`:where()` of a compound left of a combinator: some
 /// alternative must match the ancestor or earlier sibling.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct AnyOf {
     /// The compound members, decided from the key tuple.
     compounds: Vec<AncestorCompound>,
@@ -50129,7 +50226,7 @@ fn key_attributes(classes: &[String], id: Option<&String>) -> rustkit_dom::AttrM
 
 /// One selector-list member's subject requirements; `None` fields are
 /// unconstrained.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct SubjectKey {
     id: Option<String>,
     tag: Option<String>,
@@ -50223,6 +50320,22 @@ impl RuleBuckets {
         if bucket.last() != Some(&g) {
             bucket.push(g);
         }
+    }
+
+    /// File `part`'s rules, numbered from `base`: every one of them after
+    /// every rule filed here, so each list stays ascending.
+    fn append(&mut self, part: &RuleBuckets, base: u32) {
+        for (into, from) in [
+            (&mut self.by_id, &part.by_id),
+            (&mut self.by_class, &part.by_class),
+            (&mut self.by_attr, &part.by_attr),
+            (&mut self.by_tag, &part.by_tag),
+        ] {
+            for (key, rules) in from {
+                into.entry(key.clone()).or_default().extend(rules.iter().map(|g| g + base));
+            }
+        }
+        self.universal.extend(part.universal.iter().map(|g| g + base));
     }
 
     /// Candidate global rule indices for an element, ascending, no repeats.
@@ -50393,6 +50506,43 @@ fn pseudo_list_base(
 }
 
 impl RuleIndex {
+    fn empty(source: (usize, usize, usize)) -> Self {
+        RuleIndex {
+            source,
+            rules: Vec::new(),
+            keys: Vec::new(),
+            pseudo_keys: Vec::new(),
+            pseudo_prepared: Vec::new(),
+            pseudo_member_specificity: Vec::new(),
+            specificity: Vec::new(),
+            member_specificity: Vec::new(),
+            prepared: Vec::new(),
+            reads: SelectorReads::default(),
+            main: RuleBuckets::default(),
+            before: RuleBuckets::default(),
+            after: RuleBuckets::default(),
+        }
+    }
+
+    /// Add `part`, the index of one sheet alone, as sheet `s`: its rules
+    /// numbered after those already here, what they read merged as
+    /// `index_sheet` would have filed it.
+    fn append(&mut self, s: u32, part: &RuleIndex) {
+        let base = self.rules.len() as u32;
+        self.rules.extend(part.rules.iter().map(|&(_, r)| (s, r)));
+        self.keys.extend(part.keys.iter().cloned());
+        self.pseudo_keys.extend(part.pseudo_keys.iter().cloned());
+        self.pseudo_prepared.extend(part.pseudo_prepared.iter().cloned());
+        self.pseudo_member_specificity.extend(part.pseudo_member_specificity.iter().cloned());
+        self.specificity.extend_from_slice(&part.specificity);
+        self.member_specificity.extend(part.member_specificity.iter().cloned());
+        self.prepared.extend(part.prepared.iter().cloned());
+        self.reads.append(&part.reads);
+        self.main.append(&part.main, base);
+        self.before.append(&part.before, base);
+        self.after.append(&part.after, base);
+    }
+
     fn source_of(stylesheets: &[Stylesheet]) -> (usize, usize, usize) {
         (
             stylesheets.as_ptr() as usize,
@@ -50424,6 +50574,9 @@ thread_local! {
     /// The last index `shared_rule_index` built on this thread.
     static LAST_RULE_INDEX: std::cell::RefCell<Option<LastRuleIndex>> =
         const { std::cell::RefCell::new(None) };
+    /// The per-sheet indexes `rule_index_from_parts` merges.
+    static RULE_INDEX_PARTS: std::cell::RefCell<RuleIndexParts> =
+        std::cell::RefCell::new(RuleIndexParts::default());
     /// The `<style>` sheet cache of builds that have no view.
     static ADHOC_SHEET_CACHE: std::cell::RefCell<SheetCache> =
         std::cell::RefCell::new(SheetCache::default());
@@ -50487,6 +50640,81 @@ impl SheetExtract {
 /// The index `shared_rule_index` last built or reused, with the selectors
 /// it was built from (one list per sheet, in order) and the identity of
 /// the sheets it was last used for.
+/// The index of one sheet alone (`index_sheet` as sheet 0), with the
+/// selectors it was built from.
+struct RuleIndexPart {
+    selectors: Vec<String>,
+    index: RuleIndex,
+}
+
+impl RuleIndexPart {
+    /// Where [`RuleIndexParts`] files `sheet`'s part: a hash of its
+    /// selectors, in order.
+    fn key(sheet: &Stylesheet) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        sheet.rules.len().hash(&mut h);
+        for rule in &sheet.rules {
+            rule.selector.hash(&mut h);
+        }
+        h.finish()
+    }
+
+    fn indexes(&self, sheet: &Stylesheet) -> bool {
+        self.selectors.len() == sheet.rules.len()
+            && self.selectors.iter().zip(&sheet.rules).all(|(s, rule)| *s == rule.selector)
+    }
+}
+
+/// The per-sheet indexes of this thread's recent builds, by
+/// [`RuleIndexPart::key`]. Bounded by the rules they hold: past
+/// [`RuleIndexParts::MAX_RULES`], a build drops every part it did not use.
+#[derive(Default)]
+struct RuleIndexParts {
+    /// Each part with the build that last used it.
+    entries: HashMap<u64, Vec<(Rc<RuleIndexPart>, u64)>>,
+    rules: usize,
+    build: u64,
+}
+
+impl RuleIndexParts {
+    /// About three times the rules of the largest board site's sheets
+    /// (YouTube's ~19k).
+    const MAX_RULES: usize = 60_000;
+
+    fn get(&mut self, key: u64, sheet: &Stylesheet) -> Option<Rc<RuleIndexPart>> {
+        let build = self.build;
+        let (part, used) = self.entries.get_mut(&key)?.iter_mut().find(|(part, _)| part.indexes(sheet))?;
+        *used = build;
+        Some(part.clone())
+    }
+
+    fn insert(&mut self, key: u64, part: Rc<RuleIndexPart>) {
+        self.rules += part.selectors.len();
+        self.entries.entry(key).or_default().push((part, self.build));
+    }
+
+    fn end_build(&mut self) {
+        if self.rules > Self::MAX_RULES {
+            let build = self.build;
+            self.entries.retain(|_, parts| {
+                parts.retain(|(_, used)| *used == build);
+                !parts.is_empty()
+            });
+            self.rules = self.entries.values().flatten().map(|(part, _)| part.selectors.len()).sum();
+        }
+        self.build += 1;
+    }
+}
+
+/// Whether the rule index is merged from per-sheet parts: on unless
+/// `RUSTKIT_RULE_INDEX_PARTS` is `0` or `off`, which builds it whole as
+/// before.
+fn rule_index_parts_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| sheet_cache_from(std::env::var("RUSTKIT_RULE_INDEX_PARTS").ok().as_deref()))
+}
+
 struct LastRuleIndex {
     selectors: Vec<Vec<String>>,
     fingerprint: Option<SheetsFingerprint>,
@@ -50664,6 +50892,27 @@ fn rule_index_reuse_count(_how: usize) {
         counts[_how] += 1;
         c.set(counts);
     });
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The sheets the rule index builds on this thread took from the
+    /// per-sheet cache, and the sheets they indexed.
+    static RULE_INDEX_SHEETS: Cell<[usize; 2]> = const { Cell::new([0; 2]) };
+}
+
+fn rule_index_sheets_count(_reused: usize, _indexed: usize) {
+    #[cfg(test)]
+    RULE_INDEX_SHEETS.with(|c| {
+        let [reused, indexed] = c.get();
+        c.set([reused + _reused, indexed + _indexed]);
+    });
+}
+
+/// [`RULE_INDEX_SHEETS`] so far on this thread: (taken from the cache, indexed).
+#[cfg(test)]
+pub(crate) fn rule_index_sheets_for_test() -> [usize; 2] {
+    RULE_INDEX_SHEETS.with(|c| c.get())
 }
 
 /// Installs a rule index for the duration of one layout build. Dropping it
@@ -51267,6 +51516,7 @@ type PointerCompoundKey = (Option<String>, Vec<String>, Option<String>, Vec<Stri
 /// that gains or loses it and matches one of `inner` can change the match
 /// of every ancestor `subject` matches (and, when the pseudo-class sits left
 /// of a combinator in the argument, of elements under it).
+#[derive(Clone)]
 struct HasPointer {
     /// The compound carrying the `:has()`, with the compounds it sits in
     /// (`:not()`, `:is()`) and its attribute selectors, marks left out.
@@ -51331,6 +51581,7 @@ fn pseudo_named(text: &str, name: &str) -> usize {
 /// One compound a pointer pseudo-class is read on (S22, reddit: one
 /// `:hover` rule with a sibling combinator anywhere in the sheets made
 /// every pointer move a full build and layout).
+#[derive(Clone)]
 struct PointerCompound {
     compound: AncestorCompound,
     /// How many later siblings of a matching element the rule can style
@@ -51511,6 +51762,20 @@ impl PointerReads {
         }
     }
 
+    /// Add `part`'s compounds and `:has()`s, as noting its selectors after
+    /// these would: a compound already here keeps its place and the larger
+    /// reach.
+    fn append(&mut self, part: &PointerReads) {
+        for c in &part.compounds {
+            self.file(c.compound.clone(), c.reach);
+        }
+        self.has.extend(part.has.iter().cloned());
+        self.anywhere |= part.anywhere;
+        if self.anywhere_shape.is_none() {
+            self.anywhere_shape = part.anywhere_shape;
+        }
+    }
+
     fn file(&mut self, compound: AncestorCompound, reach: usize) {
         let key = (compound.tag.clone(), compound.classes.clone(), compound.id.clone(), compound.attrs.clone());
         match self.seen.get(&key) {
@@ -51528,6 +51793,27 @@ impl PointerReads {
 
 impl SelectorReads {
     /// Record what `prepared` reads. True when it is positional.
+    /// Add what `part`'s rules read, as noting them after these would.
+    fn append(&mut self, part: &SelectorReads) {
+        self.positional.extend_from_slice(&part.positional);
+        self.ids.extend(part.ids.iter().cloned());
+        for (name, tests) in &part.attribute_tests {
+            let into = self.attribute_tests.entry(name.clone()).or_default();
+            for (op, value) in tests {
+                if !into.iter().any(|(o, v)| o == op && v == value) {
+                    into.push((op, value.clone()));
+                }
+            }
+        }
+        self.ancestor_attributes.extend(part.ancestor_attributes.iter().cloned());
+        self.hover.append(&part.hover);
+        self.active.append(&part.active);
+        self.focus.append(&part.focus);
+        self.focus_within.append(&part.focus_within);
+        self.focus_visible.append(&part.focus_visible);
+        self.invalidation.append(&part.invalidation);
+    }
+
     fn note(&mut self, prepared: &PreparedSelector) -> bool {
         match prepared {
             PreparedSelector::Never => false,

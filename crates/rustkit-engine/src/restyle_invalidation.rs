@@ -118,6 +118,7 @@ pub(crate) struct InvalidationIndex {
 
 /// A compound (tag, classes, id and attributes) parsed once, when the index is built, so a mutation
 /// matches it without parsing.
+#[derive(Clone)]
 pub(crate) struct Carrier {
     text: String,
     parsed: super::AncestorCompound,
@@ -144,7 +145,7 @@ impl Carrier {
 
 /// A compound a positional rule reads position for, and the parent compound its left side requires (the
 /// `.sx` of `.sx > :not([hidden]) ~ :not([hidden])`), if it has one.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct PositionalTarget {
     target: Carrier,
     parent: Option<Carrier>,
@@ -199,6 +200,42 @@ fn push_carrier(list: &mut Vec<Carrier>, compound: &str) {
 }
 
 impl InvalidationIndex {
+    /// Add what `part` (the index of later rules) records, as noting its
+    /// rules after these would.
+    pub(crate) fn append(&mut self, part: &InvalidationIndex) {
+        for (into, from) in [
+            (&mut self.classes, &part.classes),
+            (&mut self.ids, &part.ids),
+            (&mut self.attributes, &part.attributes),
+            (&mut self.pseudos, &part.pseudos),
+        ] {
+            for (name, flags) in from {
+                *into.entry(name.clone()).or_default() |= flags;
+            }
+        }
+        self.positional |= part.positional;
+        for t in &part.positional_targets {
+            let same = |known: &&mut PositionalTarget| {
+                known.target.text == t.target.text
+                    && known.parent.as_ref().map(|p| &p.text) == t.parent.as_ref().map(|p| &p.text)
+            };
+            match self.positional_targets.iter_mut().find(same) {
+                Some(known) => known.reads |= t.reads,
+                None => self.positional_targets.push(t.clone()),
+            }
+        }
+        self.positional_any |= part.positional_any;
+        self.has |= part.has;
+        self.has_subjects.extend(part.has_subjects.iter().cloned());
+        self.has_anywhere |= part.has_anywhere;
+        for c in &part.empty_targets {
+            if !self.empty_targets.iter().any(|known| known.text == c.text) {
+                self.empty_targets.push(c.clone());
+            }
+        }
+        self.empty_any |= part.empty_any;
+    }
+
     /// Record one rule's selector (a list).
     pub(crate) fn note_selector(&mut self, selector: &str) {
         for member in SelectorMatcher::split_top_level_commas(selector) {
