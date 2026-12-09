@@ -1437,7 +1437,11 @@ pub enum FlexWrap {
 /// Justify content property (main axis alignment).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum JustifyContent {
+    /// `normal` (the initial value) and `stretch`: flex start in a flex container; in a grid
+    /// container the free space goes to the `auto` tracks first (CSS Grid 1 §12.8), which no
+    /// other value does.
     #[default]
+    Normal,
     FlexStart,
     FlexEnd,
     Center,

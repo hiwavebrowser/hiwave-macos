@@ -20985,6 +20985,7 @@ impl layout_ctx::LayoutCtx {
             }
             "justify-content" => {
                 style.justify_content = match value.trim() {
+                    "normal" | "stretch" => rustkit_css::JustifyContent::Normal,
                     "flex-start" | "start" => rustkit_css::JustifyContent::FlexStart,
                     "flex-end" | "end" => rustkit_css::JustifyContent::FlexEnd,
                     "center" => rustkit_css::JustifyContent::Center,

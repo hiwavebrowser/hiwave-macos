@@ -2011,7 +2011,15 @@ fn layout_grid_container_in(
         }
     }
     // Size tracks (handles percentages, intrinsic sizing, flexible tracks)
-    size_grid_tracks(&mut grid.columns, container_width, column_gap);
+    // The space no column claims goes to the auto columns only under `justify-content: normal`
+    // (or `stretch`), as for rows under `align-content`; any other value keeps them at their
+    // content and places the columns as a group (CSS Grid 1 §12.8).
+    size_grid_tracks_filling(
+        &mut grid.columns,
+        container_width,
+        column_gap,
+        style.justify_content == JustifyContent::Normal,
+    );
     // Apply content alignment (justify-content for columns)
     apply_content_alignment(&mut grid.columns, container_width, column_gap, &style.justify_content);
 
@@ -5200,7 +5208,7 @@ fn apply_content_alignment(tracks: &mut [GridTrack], container_size: f32, gap: f
     }
 
     match alignment {
-        JustifyContent::FlexStart => {
+        JustifyContent::Normal | JustifyContent::FlexStart => {
             // Tracks already at start, nothing to do
         }
         JustifyContent::FlexEnd => {
