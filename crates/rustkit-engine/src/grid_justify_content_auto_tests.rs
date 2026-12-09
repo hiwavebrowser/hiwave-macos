@@ -42,3 +42,45 @@ fn auto_tracks_keep_their_content_size_under_start_center_end_and_distribution()
         );
     }
 }
+
+/// Unstretched, an auto column still grows toward its items' max-content (css-grid-1 §12.6
+/// maximize tracks): an auto-width item contributes its min-content to the base size, and the
+/// growth up to max-content came only from the stretch. Items are runs of inline-blocks at
+/// font-size 0 (min-content one block, max-content the run). The `width: 100%` item is
+/// cargurus's "Sell your car" card (`place-content: center`), which wrapped every word.
+/// Chrome 148.0.7778.216: tools/parity_oracle/grid_justify_content_auto_log.mjs,
+/// docs/diagnostics/2026-12-09/grid_justify_content_auto_cft148.json.
+#[test]
+fn unstretched_auto_tracks_grow_to_their_items_max_content() {
+    let run = |w: u32, n: usize| vec![format!("<span style=\"display:inline-block;width:{w}px;height:5px\"></span>"); n].join(" ");
+    let two = format!("<div>{}</div>", run(60, 2));
+    for (label, css, items, chrome) in [
+        ("one auto column, center", "font-size:0;justify-content:center", two.clone(), "190:120"),
+        (
+            "item width 100%",
+            "font-size:0;place-content:center",
+            format!("<div style=\"width:100%\">{}</div>", run(60, 2)),
+            "190:120",
+        ),
+        (
+            "100px auto auto, start",
+            "font-size:0;grid-template-columns:100px auto auto;justify-content:start",
+            format!("<div>{}</div>{two}<div>{}</div>", run(100, 1), run(60, 3)),
+            "0:100 110:120 240:180",
+        ),
+        (
+            "auto auto past the space, start",
+            "font-size:0;grid-template-columns:auto auto;justify-content:start",
+            format!("<div>{}</div><div>{}</div>", run(100, 4), run(100, 4)),
+            "0:245 255:245",
+        ),
+        (
+            "auto auto past the space, normal",
+            "font-size:0;grid-template-columns:auto auto",
+            format!("<div>{}</div><div>{}</div>", run(100, 4), run(100, 4)),
+            "0:245 255:245",
+        ),
+    ] {
+        assert_eq!(lefts_widths(css, &items), chrome, "{label}");
+    }
+}

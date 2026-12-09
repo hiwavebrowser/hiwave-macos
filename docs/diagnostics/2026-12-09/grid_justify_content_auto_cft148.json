@@ -1,0 +1,31 @@
+{
+  "chrome": "148.0.7778.216",
+  "viewport": "800x600",
+  "cases": [
+    {
+      "label": "one auto column, center",
+      "css": "justify-content:center",
+      "value": "190:120"
+    },
+    {
+      "label": "one auto column, place-content center, item width 100%",
+      "css": "place-content:center",
+      "value": "190:120"
+    },
+    {
+      "label": "100px auto auto, start",
+      "css": "grid-template-columns:100px auto auto;justify-content:start",
+      "value": "0:100 110:120 240:180"
+    },
+    {
+      "label": "auto auto past the space, start",
+      "css": "grid-template-columns:auto auto;justify-content:start",
+      "value": "0:245 255:245"
+    },
+    {
+      "label": "auto auto past the space, normal",
+      "css": "grid-template-columns:auto auto",
+      "value": "0:245 255:245"
+    }
+  ]
+}
