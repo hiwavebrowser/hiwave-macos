@@ -926,6 +926,16 @@ impl MediaElements {
         })
     }
 
+    /// The AudioSpecificConfig of the MSE audio output playing now (tests: which side of
+    /// an audio quality switch is heard).
+    #[cfg(all(test, feature = "headless"))]
+    pub(crate) fn mse_audio_config(&self) -> Option<Vec<u8>> {
+        self.elements.values().find_map(|e| match &e.stage {
+            Stage::Mse { audio: Some(a), .. } => Some(a.asc.clone()),
+            _ => None,
+        })
+    }
+
     /// MSE-M2 sound: with a media host (the app; a capture or test with none plays no
     /// sound), each attached element that plays queues its MediaSource's AAC up to
     /// [`MSE_AUDIO_AHEAD`] past its position (`with_audio(id, from, to, f)` runs `f` over
