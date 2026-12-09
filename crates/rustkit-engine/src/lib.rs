@@ -19601,6 +19601,18 @@ impl layout_ctx::LayoutCtx {
                             attributes.get("type").map(|t| t.to_ascii_lowercase()).unwrap_or_default(),
                         ));
                     }
+                    // The other attributes the UA defaults above read, present or not: an
+                    // `<a href>`'s `cursor: pointer` and a focus-visible link's outline offset,
+                    // `<audio controls>`, `[popover]` (fixed and inset; `ua_hidden` alone matches
+                    // a `[hidden]` look-alike) and `<dialog open>` (#2944: a skip link with no
+                    // `href` shared an `href="#"` one's pointer).
+                    let ua_attrs: String = ["href", "controls", "popover", "open", FOCUS_VISIBLE_MARK]
+                        .iter()
+                        .map(|name| if attributes.contains_key(*name) { '1' } else { '0' })
+                        .collect();
+                    if ua_attrs.contains('1') {
+                        h.push(("ua-attributes", ua_attrs));
+                    }
                     h
                 },
                 ua_hidden: style.display == rustkit_css::Display::None,
@@ -54561,6 +54573,19 @@ mod style_share_tests {
         // styled note.
         assert_eq!((hits, misses), (9, 20), "shared and computed styles");
         assert_eq!(shared, full);
+    }
+
+    /// Look-alikes that match the same rules but differ in an attribute the UA defaults read:
+    /// `a[href]` (`cursor: pointer`), `audio[controls]` (shown or not), `[popover]` (fixed, next
+    /// to a `[hidden]` one: both `display: none`). microsoft's carousel: a skip link with no `href`
+    /// shared the style of the `href="#"` one before it and got `cursor: pointer` (#2944).
+    /// Chrome 148: docs/diagnostics/2026-12-08/style-share-ua-attributes/.
+    #[test]
+    fn an_attribute_the_ua_defaults_read_is_in_the_share_key() {
+        let e = engine();
+        let page = include_str!("../../../docs/diagnostics/2026-12-08/style-share-ua-attributes/page.html");
+        let (_, (_, _, mismatches, _)) = paint_page(&e, page, StyleShareMode::Verify);
+        assert_eq!(mismatches, 0, "a shared style differs from the element's own");
     }
 
     #[test]
