@@ -417,14 +417,13 @@ mod tests {
         cond()
     }
 
-    /// What the engine feeds for [from, to) (`feed_mse_audio`): the configuration the
-    /// buffer gives with those frames, its (rate, channels), the frames' times, and the
+    /// What the engine feeds for [from, to) (`feed_mse_audio`): the configuration
+    /// `audio_run` gives with its frames, its (rate, channels), the frames' times, and the
     /// interleaved samples each packet decodes to with that configuration.
     fn fed_window(sb: &SourceBuffer, from: f64, to: f64) -> ((u32, u32), Vec<f64>, Vec<usize>) {
-        let Some(Codec::Aac(asc)) = sb.codec(false) else {
+        let Some((Codec::Aac(asc), frames)) = sb.audio_run(from, to) else {
             panic!("no AAC track")
         };
-        let frames = sb.audio_frames(from, to);
         let decoded = frames
             .iter()
             .map(|f| decode_aac(asc, &[&f.data[..]]).map_or(0, |pcm| pcm.len()))
@@ -458,8 +457,15 @@ mod tests {
         assert_eq!(format, (22050, 2), "after the switch");
         assert!(decoded.iter().all(|&n| n == 2048), "{decoded:?}");
         let (format, times, _) = fed_window(&sb, 1.8, 2.4);
-        assert_eq!(format, (44100, 1), "a feed across the switch starts in the old one");
-        assert!(times.iter().all(|&t| t < 2.0), "and stops at the switch: {times:?}");
+        assert_eq!(
+            format,
+            (44100, 1),
+            "a feed across the switch starts in the old one"
+        );
+        assert!(
+            times.iter().all(|&t| t < 2.0),
+            "and stops at the switch: {times:?}"
+        );
     }
 
     #[test]

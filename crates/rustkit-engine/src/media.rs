@@ -988,6 +988,12 @@ impl MediaElements {
                 let Codec::Aac(asc) = codec else {
                     return;
                 };
+                // An audio quality switch ahead (the feed reached frames coded with
+                // another configuration, `audio_run`): what is queued plays out first;
+                // the new output takes over when the position gets there.
+                if audio.as_ref().is_some_and(|a| a.asc != *asc && !jumped && from > t + 0.05) {
+                    return;
+                }
                 if audio.as_ref().is_none_or(|a| a.asc != *asc) {
                     match rustkit_media::audio_sync::AacOutput::new(asc) {
                         Ok(out) => {

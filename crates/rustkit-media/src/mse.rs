@@ -482,12 +482,21 @@ impl SourceBuffer {
             .map_or(&[], |t| &t.frames)
     }
 
-    /// The audio track's coded frames starting in [from, to), in presentation order.
-    pub fn audio_frames(&self, from: f64, to: f64) -> Vec<&CodedFrame> {
-        self.frames(false)
-            .iter()
-            .filter(|f| f.pts >= from && f.pts < to)
-            .collect()
+    /// What to feed the audio for [from, to): the configuration the first frame starting
+    /// there was coded with (the current one when none does), and the frames starting in
+    /// [from, to) in presentation order, up to the first coded with another configuration
+    /// (an audio quality switch: the next feed starts there, with the new one). None
+    /// without an audio track.
+    pub fn audio_run(&self, from: f64, to: f64) -> Option<(&Codec, Vec<&CodedFrame>)> {
+        let track = self.tracks.iter().find(|t| !t.video)?;
+        let mut frames = track.frames.iter().filter(|f| f.pts >= from && f.pts < to);
+        let Some(first) = frames.next() else {
+            return Some((&track.codec, Vec::new()));
+        };
+        let run = std::iter::once(first)
+            .chain(frames.take_while(|f| f.config == first.config))
+            .collect();
+        Some((track.configs.get(first.config as usize)?, run))
     }
 
     /// What shows the video frame at `t`: the decoder configuration the frame was coded

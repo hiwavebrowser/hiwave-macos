@@ -87,9 +87,9 @@ impl MediaStore {
         (bytes, self.sources.len())
     }
 
-    /// `f` over MediaSource `id`'s audio: its codec and the coded frames starting in
-    /// [from, to) ([`mse::SourceBuffer::audio_frames`]), from its first buffer with an
-    /// audio track.
+    /// `f` over MediaSource `id`'s audio: the codec the frames were coded with and the
+    /// coded frames starting in [from, to), up to an audio quality switch
+    /// ([`mse::SourceBuffer::audio_run`]), from its first buffer with an audio track.
     pub(crate) fn with_mse_audio<R>(
         &self,
         id: u32,
@@ -103,7 +103,8 @@ impl MediaStore {
             .iter()
             .flatten()
             .find(|b| b.codec(false).is_some())?;
-        Some(f(buffer.codec(false)?, &buffer.audio_frames(from, to)))
+        let (codec, frames) = buffer.audio_run(from, to)?;
+        Some(f(codec, &frames))
     }
 
     /// `f` over MediaSource `id`'s video at `t`: the shown frame's codec, the coded frames to decode
