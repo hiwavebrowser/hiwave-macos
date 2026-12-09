@@ -7,9 +7,9 @@ first line reads like "**Prometheus R1: CLEAR WITH NITS** @ `abc1234`", "**Atlas
 "### R1 Review: CLEAR", "**R1: HOLD** ..." or "R1: BLOCK"; a review (not a comment) may also open with the
 verdict alone at a sha, "CLEAR WITH NITS @ bb9c5e16c" or "delta CLEAR @ ddeee938e". Any verdict word other
 than CLEAR fails.
-A review's head is its commit. A comment's head is the sha after `@` (or `headRefOid:`), else the first hex
-token with a letter in it (so a review id like 6129054890 is not taken for a sha); a comment naming none does
-not count. The latest verdict on the head or an accepted older head decides.
+A review's head is its commit. A PR comment counts only in the anchored form, its verdict and `@ <sha>` (or
+`headRefOid: <sha>`) on its first line, and that sha is its head. "R1" must stand alone and the verdict word be
+upper case: a label name such as `r1-clear` in a note is not a verdict (GATE-R1-PARSER-FALSE-VERDICT). The latest verdict on the head or an accepted older head decides.
 """
 from __future__ import annotations
 
@@ -17,10 +17,13 @@ import json
 import re
 import subprocess
 
-VERDICT = re.compile(r"^(?:[A-Za-z]+\s+)?(?:delta\s+)?R1\b[^\n]{0,40}?\b(CLEAR|HOLD|BLOCK|BLOCKED|FAIL|REJECT|CHANGES)\b", re.I)
+# Case-sensitive (GATE-R1-PARSER-FALSE-VERDICT): "R1" is a token of its own, never part of a label name
+# ("r1-clear", "R1-CLEAR"), and the verdict word is upper case, so a note about a label or a sentence that says
+# "the r1 was clear" is not a verdict.
+VERDICT = re.compile(r"^(?:[A-Za-z]+\s+)?(?:[Dd]elta\s+)?R1(?![-\w])[^\n]{0,40}?\b(CLEAR|HOLD|BLOCK|BLOCKED|FAIL|REJECT|CHANGES)\b")
 # A REVIEW (not a PR comment) may open with the verdict alone, at a sha: "CLEAR WITH NITS @ bb9c5e16c",
 # "delta CLEAR @ ddeee938e" (Prometheus's GitHub reviews). Without the "@ <sha>" it is not a verdict.
-BARE_VERDICT = re.compile(r"^(?:delta\s+)?(CLEAR|HOLD|BLOCK|BLOCKED|FAIL|REJECT)\b[^\n@]{0,20}@\s*`?[0-9a-f]{7,40}\b", re.I)
+BARE_VERDICT = re.compile(r"^(?:[Dd]elta\s+)?(CLEAR|HOLD|BLOCK|BLOCKED|FAIL|REJECT)\b[^\n@]{0,20}@\s*`?[0-9a-f]{7,40}\b")
 AT_SHA = re.compile(r"(?:@|headRefOid:)\s*`?([0-9a-f]{7,40})\b")
 ANY_SHA = re.compile(r"\b(?=[0-9a-f]*[a-f])([0-9a-f]{7,40})\b")
 
@@ -49,9 +52,12 @@ def verdicts(pr: dict) -> list[tuple[str, str, str | None]]:
         if m:
             out.append((r.get("submittedAt") or "", m.group(1).upper(), sha))
     for c in pr.get("comments") or []:
-        m = VERDICT.match(first_line(c.get("body")))
-        if m:
-            out.append((c.get("createdAt") or "", m.group(1).upper(), comment_sha(c.get("body"))))
+        # A comment is a verdict only in the anchored form: the verdict and "@ <sha>" on its first line
+        # (GATE-R1-PARSER-FALSE-VERDICT); that sha is the head it speaks for.
+        line = first_line(c.get("body"))
+        m, at = VERDICT.match(line), AT_SHA.search(line)
+        if m and at:
+            out.append((c.get("createdAt") or "", m.group(1), at.group(1)))
     return sorted(out)
 
 
