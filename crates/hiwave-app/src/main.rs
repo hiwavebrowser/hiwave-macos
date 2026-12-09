@@ -734,8 +734,8 @@ fn chrome_html_with_bridge() -> String {
     html_with_bridge(CHROME_HTML, CHROME_OUTSIDE_CLICK)
 }
 
-/// What Cmd+L (the Focus Address Bar menu item) runs in the chrome.
-#[cfg(target_os = "macos")]
+/// What Cmd+L (the Focus Address Bar menu item) and a new tab run in the
+/// chrome.
 const FOCUS_ADDRESS_BAR_JS: &str =
     "document.getElementById('urlInput').focus(); document.getElementById('urlInput').select();";
 
@@ -2062,12 +2062,17 @@ fn sync_history_to_chrome(state: &Arc<Mutex<AppState>>, chrome: &impl ChromeUi) 
 }
 
 /// A new tab (`UserEvent::NewTab`: Cmd+T, the + button, the command
-/// palette): the start page in the content view and an empty address bar.
+/// palette): the start page in the content view and an empty address bar
+/// that has the keyboard, as Chrome focuses the new tab's omnibox. Without
+/// the keyboard, a URL typed after Cmd+T went to the start page when the
+/// page had held the keyboard, and nothing loaded (NEWTAB-URL-NO-LOAD).
 fn open_new_tab_page(state: &Arc<Mutex<AppState>>, content: &impl ContentWebViewOps, chrome: &impl ChromeUi) {
     info!("New tab - navigating to start page");
     load_new_tab(content);
     chrome_url(chrome, "");
     sync_shield_to_chrome(state, chrome);
+    let _ = chrome.eval(FOCUS_ADDRESS_BAR_JS);
+    chrome.take_keyboard();
 }
 
 fn load_new_tab(content: &impl ContentWebViewOps) {
