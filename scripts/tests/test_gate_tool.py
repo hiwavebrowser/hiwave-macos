@@ -186,6 +186,18 @@ class Readers(unittest.TestCase):
         self.assertEqual(parse.failed_tests(self.LOG), ["a::b::third"])
         self.assertEqual(parse.ignored_tests(self.LOG), ["a::b::fourth"])
 
+    def test_a_custom_harness_short_summary_counts(self):
+        # GATE-PARSER-SHORT-SUMMARY: a `harness = false` test binary (batch 203's rustkit-media media_host) prints
+        # its summary without cargo's `ignored; measured; filtered out` fields. It was read as no results, so a
+        # member whose 9 tests passed counted 0 and the gate went RED.
+        log = "test a::one ... ok\ntest result: ok. 9 passed; 0 failed\n"
+        self.assertEqual(parse.results(log), [("ok", 9, 0, 0)])
+        self.assertEqual(parse.passed(log), 9)
+        self.assertEqual(parse.results("test result: FAILED. 8 passed; 1 failed\n"), [("FAILED", 8, 1, 0)])
+        self.assertEqual(parse.passed("test result: FAILED. 8 passed; 1 failed\n"), 0)
+        # A longer word that only starts like the field is not the short form.
+        self.assertEqual(parse.results("test result: ok. 9 passed; 0 failedx\n"), [])
+
     def test_pytest_names_and_summary(self):
         t = "scripts/tests/x.py::C::test_one PASSED\nscripts/tests/x.py::C::test_two FAILED\n===== 1 failed, 5 passed in 0.2s ====="
         self.assertTrue(parse.pytest_named_ok(t, "test_one"))
