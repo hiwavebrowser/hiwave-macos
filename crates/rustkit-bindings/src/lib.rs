@@ -3860,6 +3860,13 @@ impl DomBindings {
         self.runtime.borrow_mut().evaluate_host_turn(body, strings).map_err(Into::into)
     }
 
+    /// How many of the engine's own scripts this page's runtime has
+    /// compiled (see `JsRuntime::host_script_compiles`). For tests.
+    #[doc(hidden)]
+    pub fn host_script_compiles(&self) -> u64 {
+        self.runtime.borrow().host_script_compiles()
+    }
+
     /// Run one of the engine's own scripts with the host object (`__rk`) in
     /// scope, NOT as a turn of page script: no recursion reset, no
     /// interrupt consumed, no rejection report. For a write the engine makes
