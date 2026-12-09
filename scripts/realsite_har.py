@@ -50,6 +50,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from urllib.parse import urljoin
 from pathlib import Path
 
 DEFAULT_CAP_MB = 50
@@ -187,25 +188,48 @@ def main_document(har):
     return (entries[i].get("request") or {}).get("url"), text
 
 
+def _top_level_answer(entries):
+    """The first request's final answer: the first entry, through its redirects (a 3xx's
+    `location` header, or the HAR's `redirectURL`, to the next entry for that URL)."""
+    if not entries:
+        return None
+    at, seen = entries[0], set()
+    while id(at) not in seen:
+        seen.add(id(at))
+        resp = at.get("response") or {}
+        if not 300 <= (resp.get("status") or 0) < 400:
+            return at
+        target = resp.get("redirectURL") or next(
+            (h.get("value") for h in resp.get("headers") or [] if (h.get("name") or "").lower() == "location"), None)
+        if not target:
+            return at
+        target = urljoin((at.get("request") or {}).get("url") or "", target)
+        after = entries[entries.index(at) + 1:]
+        at = next((e for e in after if (e.get("request") or {}).get("url") == target), None)
+        if at is None:
+            return None
+    return None
+
+
 def _no_document(har, out):
-    """The replay result when a HAR has no 2xx HTML answer: "blocked" with the recorded status and
-    title when the top-level HTML answer was an error page (a bot wall such as Cloudflare's 403),
-    else "error". Written to OUT/replay.json either way."""
+    """The replay result when a HAR has no 2xx HTML answer. When the top-level answer (the first
+    request's, through its redirects) is an HTML error page: "blocked" for a 4xx (a refusal such as
+    Cloudflare's 403 bot wall), "error" for a 5xx (the site failing), each with the recorded status
+    and title. Else "error". Written to OUT/replay.json either way."""
     res = {"status": "error", "error": "no HTML document in the HAR to start from"}
-    for e in (har.get("log") or {}).get("entries") or []:
-        resp = e.get("response") or {}
-        status = resp.get("status") or 0
-        if status >= 400 and "html" in _mime(e).lower():
-            text = (resp.get("content") or {}).get("text") or ""
-            if (resp.get("content") or {}).get("encoding") == "base64":
-                text = base64.b64decode(text).decode("utf-8", errors="replace")
-            m = re.search(r"<title[^>]*>(.*?)</title>", text, re.I | re.S)
-            title = m.group(1).strip() if m else ""
-            res = {"status": "blocked", "recorded_status": status, "recorded_title": title,
-                   "url": (e.get("request") or {}).get("url"),
-                   "error": "the site answered the recording with HTTP %d (%s): nothing to replay; "
-                            "re-record it" % (status, title or "no title")}
-            break
+    e = _top_level_answer((har.get("log") or {}).get("entries") or [])
+    resp = (e or {}).get("response") or {}
+    status = resp.get("status") or 0
+    if e is not None and status >= 400 and "html" in _mime(e).lower():
+        text = (resp.get("content") or {}).get("text") or ""
+        if (resp.get("content") or {}).get("encoding") == "base64":
+            text = base64.b64decode(text).decode("utf-8", errors="replace")
+        m = re.search(r"<title[^>]*>(.*?)</title>", text, re.I | re.S)
+        title = m.group(1).strip() if m else ""
+        res = {"status": "blocked" if status < 500 else "error", "recorded_status": status,
+               "recorded_title": title, "url": (e.get("request") or {}).get("url"),
+               "error": "the site answered the recording with HTTP %d (%s): nothing to replay; "
+                        "re-record it" % (status, title or "no title")}
     out.mkdir(parents=True, exist_ok=True)
     (out / "replay.json").write_text(json.dumps(res, indent=1), encoding="utf-8")
     return res
