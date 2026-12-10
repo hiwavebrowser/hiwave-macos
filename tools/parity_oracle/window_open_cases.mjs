@@ -7,7 +7,8 @@
 //   act  "load"          only the page's own script acts
 //        "click:<id>"    a person's click on #<id>
 // The answer is one line:
-//   tabs=<new pages, comma-joined: path and query, "+opener" when window.opener is set, or none>
+//   tabs=<new pages, comma-joined: path and query, "+POST:<body>" when the tab was sent a POST,
+//         "+opener" when window.opener is set, or none>
 //   ret=<window.__ret in the case page: what its script recorded, or gone when the page left>
 //   page=<the case page's #landed text once it navigated, or stayed>
 //
@@ -33,9 +34,14 @@ const server = createServer((req, res) => {
     return;
   }
   if (u.pathname === '/favicon.ico') { res.writeHead(404); res.end(); return; }
-  const body = (req.method === 'POST' ? 'POST ' : '') + u.pathname + u.search;
-  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-  res.end('<!doctype html><pre id=landed>' + body.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</pre>');
+  // A POST lands as `POST <path> <body>`: the body is what a POST target=_blank tab must carry.
+  let sent = '';
+  req.on('data', d => { sent += d; });
+  req.on('end', () => {
+    const body = (req.method === 'POST' ? 'POST ' : '') + u.pathname + u.search + (req.method === 'POST' ? ' ' + sent : '');
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+    res.end('<!doctype html><pre id=landed>' + body.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</pre>');
+  });
 });
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 const port = server.address().port;
@@ -59,7 +65,10 @@ for (const [i, c] of doc.cases.entries()) {
     const u = new URL(p.url());
     const where = u.protocol === 'about:' ? p.url() : u.pathname + u.search;
     const opener = await p.evaluate(() => window.opener !== null).catch(() => false);
-    tabs.push(where + (opener ? '+opener' : ''));
+    // A tab that was sent a POST: `+POST:<body>` (the body as the server read it).
+    const landed = await p.$eval('#landed', e => e.textContent).catch(() => '');
+    const post = landed.startsWith('POST ') ? '+POST:' + landed.split(' ').slice(2).join(' ') : '';
+    tabs.push(where + post + (opener ? '+opener' : ''));
   }
   const landed = await page.$eval('#landed', e => e.textContent).catch(() => null);
   const ret = landed !== null ? 'gone' : await page.evaluate(() => String(window.__ret)).catch(() => 'gone');

@@ -132,6 +132,24 @@
    "html": "<!doctype html><html><head><base href=\"/one/\"></head><body style=\"margin:0\"><button id=b style=\"display:block;margin:0;width:200px;height:40px\" onclick=\"var w = window.open('rel.html', '_blank', 'noreferrer=yes'); window.__ret = w === null ? 'null' : 'handle closed=' + w.closed\">go</button></body></html>",
    "act": "click:b",
    "chrome": "tabs=/one/rel.html ret=null page=stayed"
+  },
+  {
+   "name": "form method=post target=_blank, a person's click on submit",
+   "html": "<!doctype html><html><head><base href=\"/one/\"></head><body style=\"margin:0\"><form method=post action=\"s\" target=_blank><input name=q value=x><input name=r value=\"a b&amp;c\"><button id=b style=\"display:block;margin:0;width:200px;height:40px\">go</button></form></body></html>",
+   "act": "click:b",
+   "chrome": "tabs=/one/s+POST:q=x&r=a+b%26c ret=undefined page=stayed"
+  },
+  {
+   "name": "form target=_self, submitter formmethod=post formtarget=_blank, a person's click",
+   "html": "<!doctype html><html><head><base href=\"/one/\"></head><body style=\"margin:0\"><form action=\"s\"><input name=q value=y><button id=b formmethod=post formtarget=_blank style=\"display:block;margin:0;width:200px;height:40px\">go</button></form></body></html>",
+   "act": "click:b",
+   "chrome": "tabs=/one/s+POST:q=y ret=undefined page=stayed"
+  },
+  {
+   "name": "form method=post target=_blank, requestSubmit on load",
+   "html": "<!doctype html><html><head><base href=\"/one/\"></head><body style=\"margin:0\"><form id=f method=post action=\"s\" target=_blank><input name=q value=x></form><script>onload=function(){document.getElementById('f').requestSubmit()}</script></body></html>",
+   "act": "load",
+   "chrome": "tabs=none ret=undefined page=stayed"
   }
  ]
 }

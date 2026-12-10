@@ -131,3 +131,83 @@ fn a_blocked_popup_is_not_queued() {
     assert!(engine.take_open_requests(id).is_empty());
 }
 
+
+/// A local server for the POST cases: `/p` is the form page, anything else answers with
+/// `<pre id=landed>METHOD path body</pre>`, as the Chrome probe's server does.
+fn serve_post_case(page: &'static str) -> u16 {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut request = Vec::new();
+            let mut buf = [0u8; 4096];
+            let end = loop {
+                match stream.read(&mut buf) {
+                    Ok(0) | Err(_) => break None,
+                    Ok(n) => request.extend_from_slice(&buf[..n]),
+                }
+                if let Some(i) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break Some(i + 4);
+                }
+            };
+            let Some(end) = end else { continue };
+            let head = String::from_utf8_lossy(&request[..end]).to_string();
+            let length: usize = head
+                .lines()
+                .find_map(|l| l.split_once(':').filter(|(n, _)| n.eq_ignore_ascii_case("content-length")))
+                .and_then(|(_, v)| v.trim().parse().ok())
+                .unwrap_or(0);
+            while request.len() < end + length {
+                match stream.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => request.extend_from_slice(&buf[..n]),
+                }
+            }
+            let mut first = head.lines().next().unwrap_or("").split(' ');
+            let (method, path) = (first.next().unwrap_or(""), first.next().unwrap_or("/"));
+            let body = if path == "/p" {
+                page.to_string()
+            } else {
+                let sent = String::from_utf8_lossy(&request[end..]);
+                let text = format!("{method} {path} {sent}").replace('&', "&amp;").replace('<', "&lt;");
+                format!("<!doctype html><pre id=landed>{text}</pre>")
+            };
+            let _ = stream.write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            );
+        }
+    });
+    port
+}
+
+/// A person's click on a `method=post target=_blank` form's submit button opens a tab, and
+/// that tab's load is the POST with the form's body, as Chrome 148 sends it
+/// (`window_open_cases.json`: `tabs=/one/s+POST:q=x&r=a+b%26c`). The app's single content
+/// view loads the new tab's URL next, as here. Never a GET that drops the body.
+#[test]
+fn a_post_form_aimed_at_a_new_tab_sends_its_body_there() {
+    const PAGE: &str = "<!doctype html><html><body style=\"margin:0\"><form method=post action=\"/s\" target=_blank>\
+<input name=q value=x><input name=r value=\"a b&amp;c\">\
+<button id=b style=\"display:block;margin:0;width:200px;height:40px\">go</button></form></body></html>";
+    let port = serve_post_case(PAGE);
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let id = engine
+        .create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 300 })
+        .expect("view");
+    rt.block_on(engine.load_url(id, Url::parse(&format!("http://127.0.0.1:{port}/p")).unwrap()))
+        .expect("the form page loads");
+    let outcome = engine.click_at_point(id, 100.0, 20.0);
+    assert_eq!(outcome.navigate, None, "a form aimed at _blank leaves this page alone");
+    let opened = engine.take_open_requests(id);
+    assert_eq!(opened.len(), 1, "one tab: {opened:?}");
+    rt.block_on(engine.load_url(id, Url::parse(&opened[0].url).unwrap())).expect("the new tab loads");
+    let landed = eval(&engine, id, "document.getElementById('landed') ? document.getElementById('landed').textContent : 'NO PAGE'");
+    assert_eq!(landed, "POST /s q=x&r=a+b%26c", "what the new tab's server saw");
+}
