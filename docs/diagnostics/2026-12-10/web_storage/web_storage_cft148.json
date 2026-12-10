@@ -60,6 +60,18 @@
     {
       "label": "events at tab2 after an unchanged setItem",
       "value": "[]"
+    },
+    {
+      "label": "key order and named properties",
+      "value": "a,c,foo,b | a,c,foo,b | 4 | true | false |  | true |  | null | {\"c\":\"3\",\"foo\":\"4\",\"b\":\"1\"} | [object Storage] | 2 | function | true | string | null | getItem,c,foo,b | function"
+    },
+    {
+      "label": "setItem coerces",
+      "value": "null,undefined,[object Object],null"
+    },
+    {
+      "label": "quota",
+      "value": "4 MiB-chars stored, then QuotaExceededError/true/22"
     }
   ]
 }

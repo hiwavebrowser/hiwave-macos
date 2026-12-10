@@ -162,3 +162,48 @@ fn local_storage_writes_fire_storage_events_at_the_other_same_origin_tabs() {
     rig.run(peer, "localStorage.clear(); ''");
     assert_eq!(events(&mut rig, writer), ",,,/three,local", "Chrome 148: clear() from the other tab");
 }
+
+/// The Storage object itself, as Chrome 148 reports it (oracle "key order
+/// and named properties", "setItem coerces"): items are its own enumerable
+/// properties, `delete` removes one, a name the prototype has is an expando
+/// rather than an item, and values are strings.
+#[test]
+fn storage_items_are_the_object_s_own_properties() {
+    let mut rig = Rig::new();
+    let tab = rig.view();
+    rig.load(tab, "127.0.0.1", "/one");
+    let probe = "localStorage.clear(); localStorage.setItem('b', '1'); localStorage.setItem('a', '2'); \
+        localStorage.foo = 4; \
+        var r = [Object.keys(localStorage).sort().join(','), localStorage.foo, 'a' in localStorage, \
+          'zz' in localStorage, String(localStorage.zz), delete localStorage.a, String(localStorage.getItem('a')), \
+          String(localStorage.key(99)), JSON.stringify(localStorage, Object.keys(localStorage).sort()), \
+          Object.prototype.toString.call(localStorage), localStorage.setItem.length, localStorage instanceof Storage, \
+          localStorage.length]; \
+        localStorage['getItem'] = 'x'; \
+        r.push(typeof localStorage.getItem, String(Storage.prototype.getItem.call(localStorage, 'getItem'))); \
+        delete localStorage.getItem; r.push(typeof localStorage.getItem); \
+        localStorage.setItem(1, null); localStorage.setItem('u', undefined); \
+        r.push(localStorage.getItem('1'), localStorage.getItem('u'), String(localStorage.getItem(1))); \
+        r.join(' | ')";
+    assert_eq!(
+        rig.run(tab, probe),
+        "a,b,foo | 4 | true | false | undefined | true | null | null | {\"b\":\"1\",\"foo\":\"4\"} | \
+         [object Storage] | 2 | true | 3 | string | null | function | null | undefined | null",
+        "Chrome 148"
+    );
+}
+
+/// Chrome 148: an area holds 10 MiB counted as UTF-16; the write that
+/// would go over throws a `QuotaExceededError` DOMException (code 22) and
+/// stores nothing.
+#[test]
+fn a_write_over_quota_throws_and_stores_nothing() {
+    let mut rig = Rig::new();
+    let tab = rig.view();
+    rig.load(tab, "127.0.0.1", "/one");
+    let probe = "var big = 'x'.repeat(1024 * 1024), stored = 0, err = ''; \
+        try { for (; stored < 20; stored++) localStorage.setItem('q' + stored, big); } \
+        catch (e) { err = e.name + '/' + (e instanceof DOMException) + '/' + e.code; } \
+        var r = stored + ' ' + err + ' ' + localStorage.length; localStorage.clear(); r";
+    assert_eq!(rig.run(tab, probe), "4 QuotaExceededError/true/22 4", "Chrome 148");
+}

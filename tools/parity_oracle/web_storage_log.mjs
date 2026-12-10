@@ -96,6 +96,41 @@ await t1.evaluate(() => { localStorage.setItem('same', '1'); });
 await settle(t2);
 note('events at tab2 after an unchanged setItem', JSON.stringify(await t2.evaluate(() => __events)));
 
+// Key order, named properties, and what throws.
+const t5 = await context.newPage();
+await t5.goto(`${A}/six`);
+note('key order and named properties', await t5.evaluate(() => {
+  localStorage.clear();
+  localStorage.setItem('b', '1'); localStorage.setItem('a', '2'); localStorage.setItem('c', '3');
+  localStorage.foo = 4;
+  const keys = []; for (let i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i));
+  const own = Object.keys(localStorage);
+  const r = [keys.join(','), own.join(','), localStorage.foo,
+    'a' in localStorage, 'zz' in localStorage, localStorage.zz, delete localStorage.a, localStorage.getItem('a'),
+    String(localStorage.key(99)), JSON.stringify(localStorage), Object.prototype.toString.call(localStorage),
+    localStorage.setItem.length, typeof Storage, localStorage instanceof Storage];
+  // A key named like a method: stored, and then what does the property read?
+  localStorage['getItem'] = 'x';
+  r.push(typeof localStorage.getItem, String(Storage.prototype.getItem.call(localStorage, 'getItem')),
+    Object.getOwnPropertyNames(localStorage).join(','));
+  delete localStorage.getItem;
+  r.push(typeof localStorage.getItem);
+  localStorage.clear();
+  return r.join(' | ');
+}));
+note('setItem coerces', await t5.evaluate(() => {
+  localStorage.setItem(1, null); localStorage.setItem('u', undefined); localStorage.setItem('o', {});
+  const r = [localStorage.getItem('1'), localStorage.getItem('u'), localStorage.getItem('o'), localStorage.getItem(1)].join(',');
+  localStorage.clear(); return r;
+}));
+note('quota', await t5.evaluate(() => {
+  const big = 'x'.repeat(1024 * 1024);
+  let stored = 0, err = '';
+  try { for (; stored < 20; stored++) localStorage.setItem('q' + stored, big); } catch (e) { err = e.name + '/' + (e instanceof DOMException) + '/' + e.code; }
+  localStorage.clear();
+  return stored + ' MiB-chars stored, then ' + err;
+}));
+
 await browser.close();
 server.close();
 mkdirSync(dirname(RECEIPT), { recursive: true });
