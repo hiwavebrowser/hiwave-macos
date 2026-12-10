@@ -87,6 +87,9 @@ pub struct RustKitView {
     /// older than [`Self::accepted_nav`]: harvest pulls the event out of
     /// the queue, so [`stale`] never sees it again.
     script_nav: RefCell<Option<(String, bool, bool, u64)>>,
+    /// What asked for the navigation in `script_nav`, for the log (NAV-FORMS):
+    /// `kind=... frames=...`, empty for the user's own.
+    script_nav_initiator: RefCell<String>,
     /// Newest commit whose navigation is still the one on screen.
     latest_commit: RefCell<Option<FrameCommit>>,
     /// The view's region when it is stacked over another view (CH3.A3b,
@@ -459,6 +462,7 @@ impl RustKitView {
             surface,
             accepted_nav: Cell::new(0),
             script_nav: RefCell::new(None),
+            script_nav_initiator: RefCell::new(String::new()),
             latest_commit: RefCell::new(None),
             region: RefCell::new(None),
             transparent: Cell::new(false),
@@ -892,6 +896,13 @@ impl RustKitView {
             self.ask(|reply| PageCmd::Input(PageInput::TakeNavigation { reply }))??;
         self.replace_next.set(replace);
         Some((url, false))
+    }
+
+    /// What asked for the navigation [`Self::take_script_navigation`] last
+    /// returned, for the log: `kind=... frames=...` (NAV-FORMS); empty for the
+    /// user's own and on the same-thread path.
+    pub fn script_navigation_initiator(&self) -> String {
+        self.script_nav_initiator.borrow().clone()
     }
 
     /// Whether a content element currently holds focus.
@@ -1591,8 +1602,10 @@ impl RustKitView {
                     replace,
                     from_user,
                     nav_id,
+                    initiator,
                 } => {
                     *self.script_nav.borrow_mut() = Some((url, replace, from_user, nav_id));
+                    *self.script_nav_initiator.borrow_mut() = initiator;
                 }
                 PageEvent::Focused(focused) => self.page_focused.set(focused),
                 PageEvent::TextFocused(text) => self.page_text_focused.set(text),

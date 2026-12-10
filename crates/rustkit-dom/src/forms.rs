@@ -1570,22 +1570,18 @@ impl FormState {
         }
     }
 
+    /// The `application/x-www-form-urlencoded` serializer (WHATWG URL §5.2): a space
+    /// is `+`, and every byte but ASCII alphanumerics and `*-._` is percent-encoded,
+    /// as Chrome 148 sends a form (NAV-FORMS). It used to percent-encode a space as
+    /// `%20` and leave `~` as it was.
     fn encode_url(entries: &[FormDataEntry]) -> Vec<u8> {
-        let parts: Vec<String> = entries
-            .iter()
-            .filter_map(|e| {
-                if let FormDataValue::String(v) = &e.value {
-                    Some(format!(
-                        "{}={}",
-                        urlencoding::encode(&e.name),
-                        urlencoding::encode(v)
-                    ))
-                } else {
-                    None
-                }
-            })
-            .collect();
-        parts.join("&").into_bytes()
+        let mut out = url::form_urlencoded::Serializer::new(String::new());
+        for e in entries {
+            if let FormDataValue::String(v) = &e.value {
+                out.append_pair(&e.name, v);
+            }
+        }
+        out.finish().into_bytes()
     }
 
     fn encode_text_plain(entries: &[FormDataEntry]) -> Vec<u8> {
@@ -1657,18 +1653,22 @@ impl FormState {
             FormMethod::Get => {
                 // Append data to URL as query string
                 let query = String::from_utf8_lossy(&FormState::encode_url(entries)).to_string();
+                // HTML "mutate action URL": the query is replaced by the form's data
+                // (the action's own query goes, as in Chrome 148); a fragment stays.
+                // It used to be appended to the action's query (NAV-FORMS).
                 let final_url = match url::Url::parse(&url) {
-                    // Into the query, ahead of any fragment.
                     Ok(mut parsed) => {
-                        let joined = match parsed.query() {
-                            Some(existing) => format!("{}&{}", existing, query),
-                            None => query,
-                        };
-                        parsed.set_query(Some(&joined));
+                        parsed.set_query(Some(&query));
                         parsed.to_string()
                     }
-                    Err(_) if url.contains('?') => format!("{}&{}", url, query),
-                    Err(_) => format!("{}?{}", url, query),
+                    Err(_) => {
+                        let (rest, fragment) = match url.find('#') {
+                            Some(at) => (&url[..at], &url[at..]),
+                            None => (url.as_str(), ""),
+                        };
+                        let path = rest.split('?').next().unwrap_or(rest);
+                        format!("{}?{}{}", path, query, fragment)
+                    }
                 };
 
                 FormSubmission {
@@ -2187,7 +2187,7 @@ mod tests {
 
         let encoded = FormState::encode_form_data(&entries, FormEnctype::UrlEncoded);
         let encoded_str = String::from_utf8(encoded).unwrap();
-        assert!(encoded_str.contains("name=John%20Doe"));
+        assert!(encoded_str.contains("name=John+Doe"), "a space is + (Chrome 148)");
         assert!(encoded_str.contains("email=john%40example.com"));
     }
 
@@ -2454,7 +2454,7 @@ mod tests {
 
         let submission = form.create_submission("https://example.com/page", &entries);
         assert!(submission.is_get());
-        assert!(submission.url.contains("/search?q=hello%20world"));
+        assert!(submission.url.contains("/search?q=hello+world"), "a space is + (Chrome 148)");
         assert!(submission.body.is_none());
     }
 
