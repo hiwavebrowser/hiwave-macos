@@ -4919,6 +4919,9 @@ fn distribute_span_contributions(
     }
 }
 
+/// The tests' entry point: `size_grid_tracks_filling` with the free space
+/// shared among the auto tracks (layout calls `size_grid_tracks_filling`).
+#[cfg(test)]
 fn size_grid_tracks(tracks: &mut [GridTrack], container_size: f32, gap: f32) {
     size_grid_tracks_filling(tracks, container_size, gap, true);
 }
