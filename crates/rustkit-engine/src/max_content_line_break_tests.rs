@@ -5,7 +5,9 @@
 //! is the widest line between forced breaks, not the whole inline content end
 //! to end. A break inside an inline box ends the line there too: the text
 //! before it joins the line on its left and the text after it the line on its
-//! right (`d`, `e`, `h`). A float sits beside the line it starts on (`j`).
+//! right (`d`, `e`, `h`); the engine hoists such a `<br>` out of its inline
+//! boxes when it builds the box tree, so these reach the same rule as a
+//! direct one. A float sits beside the line it starts on (`j`).
 //!
 //! RustKit summed every inline run, `<br>` or not: an inline-block holding
 //! `a<br>b<br>c` was 26 wide for Chrome's 9. netflix's repro `h4` (case `a`):
