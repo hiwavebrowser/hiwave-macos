@@ -110,6 +110,13 @@ impl FrameCommit {
         (std::mem::take(&mut self.inputs), std::mem::take(&mut self.inputs_unpresented))
     }
 
+    /// The window has handed this commit to its presenter (drawn, or its inputs counted
+    /// `no_frame`): it hands nothing on to the commit that replaces it. Call it after each present
+    /// in place of [`Self::take_inputs`].
+    pub fn presented(&mut self) {
+        self.take_inputs();
+    }
+
     /// `older` is being replaced by this commit before the window drew it
     /// (LAT1c): its inputs ride this one, ahead of this one's own, so an
     /// input made while the window was slow is measured by the frame that
@@ -1216,6 +1223,82 @@ mod present_choice_tests {
             web_fonts: Default::default(),
             page_work: None,
         }
+    }
+
+    fn wheel_work(dy: f32) -> Arc<crate::frame_log::PageWork> {
+        Arc::new(crate::frame_log::PageWork {
+            thread: "page".into(),
+            view: 1,
+            role: "page",
+            url: String::new(),
+            input: Some(crate::frame_log::InputNote {
+                kind: "wheel",
+                dx: 0.0,
+                dy,
+                phase: "none",
+                events: 1,
+            }),
+            input_wait_ms: Some(0.0),
+            dispatch_ms: 0.5,
+            script_ms: 1.0,
+            style_ms: 0.0,
+            layout_ms: 0.0,
+            paint_ms: 0.0,
+            elements_restyled: 0,
+            boxes_laid_out: 0,
+            display_items: 0,
+            layout_passes: 0,
+            style_builds: 0,
+            full_rebuilds: 0,
+        })
+    }
+
+    /// The window side of content-thread mode (`RustKitView::harvest` and `present_latest`):
+    /// each commit absorbs the one it replaces, and here that one was already drawn. Its frame's
+    /// line had its page work; the next frame must not count it again (R1 on #1857: a real-window
+    /// scroll of 8 x 250 px logged dy -250, -500, ... -1750 and events 1..7, one frame each).
+    #[test]
+    fn each_drawn_scroll_frame_carries_only_its_own_page_work() {
+        let mut latest: Option<FrameCommit> = None;
+        let mut logged = Vec::new();
+        for step in 0..8u8 {
+            let mut next = commit(1, 2, true);
+            next.scroll_offset = (0.0, 250.0 * f32::from(step + 1));
+            next.page_work = Some(wheel_work(-250.0));
+            if let Some(older) = latest.as_mut() {
+                next.absorb_undrawn(older);
+            }
+            let drawn = latest.insert(next);
+            let work = drawn.page_work.as_ref();
+            logged.push(work.map(|w| (w.input.clone(), w.script_ms)));
+            drawn.presented();
+        }
+        for (step, line) in logged.iter().enumerate() {
+            let (input, script_ms) = line.clone().expect("page work");
+            let input = input.expect("an input");
+            assert_eq!(
+                (input.events, input.dy, script_ms),
+                (1, -250.0, 1.0),
+                "step {step}: {logged:?}"
+            );
+        }
+    }
+
+    /// A commit the window never drew hands its page work on: the frame that shows both steps
+    /// counts both.
+    #[test]
+    fn an_undrawn_commits_page_work_rides_the_next_frame() {
+        let mut older = commit(1, 2, true);
+        older.page_work = Some(wheel_work(-250.0));
+        let mut next = commit(1, 2, true);
+        next.page_work = Some(wheel_work(-250.0));
+        next.absorb_undrawn(&mut older);
+        let input = next
+            .page_work
+            .as_ref()
+            .and_then(|w| w.input.clone())
+            .expect("an input");
+        assert_eq!((input.events, input.dy), (2, -500.0));
     }
 
     #[test]

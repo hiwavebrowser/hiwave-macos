@@ -807,6 +807,32 @@ mod writer_tests {
     }
 
     #[test]
+    fn lines_are_in_the_file_as_soon_as_the_writer_has_nothing_queued() {
+        // A stop with no exit flush (the driver's SIGTERM, a crash) must not lose what was sent:
+        // R1 on #1857 lost the last 7 of 8 scroll frames, held for the next timed flush.
+        let path = scratch("idle");
+        let queue = start(Some(path.clone())).expect("a writer thread");
+        for n in 0..3 {
+            queue.try_send(line(n)).expect("room in the queue");
+        }
+        // Well under the one-second flush; a loaded runner still writes three lines in time.
+        let deadline = Instant::now() + Duration::from_millis(600);
+        let mut text = read(&path);
+        while !text.contains("{\"n\":2}") && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+            text = read(&path);
+        }
+        drop(queue);
+        for n in 0..3 {
+            assert!(
+                text.contains(&format!("{{\"n\":{n}}}")),
+                "line {n} is not in the file yet: {text:?}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
     fn lines_sent_just_before_exit_are_in_the_file() {
         let path = scratch("exit");
         let queue = start(Some(path.clone())).expect("a writer thread");
