@@ -1,8 +1,10 @@
 //! The cookie jar (RFC 6265 §5): what `Set-Cookie` and `document.cookie`
 //! store, and the `Cookie` header each request carries.
 //!
-//! In memory, shared by every client cloned from the one that made it, and
-//! gone with the process. A `Domain` attribute naming a public suffix
+//! In memory, shared by every client cloned from the one that made it. Its
+//! owner may keep the persistent cookies across runs (PROFILE-PERSISTENCE:
+//! [`CookieJar::restore`], [`CookieJar::set_observer`]); session cookies
+//! are gone with the process. A `Domain` attribute naming a public suffix
 //! (`co.uk`, `github.io`) is refused, so one site cannot set cookies for its
 //! siblings. Not here (stated, not half-built): `SameSite` enforcement and
 //! cookie prefixes.
@@ -106,13 +108,35 @@ impl CookieJar {
     /// earlier run, before any page uses the jar. Expired ones are skipped.
     /// Not reported to the observer.
     pub fn restore(&self, cookies: Vec<PersistentCookie>) {
-        let _ = cookies;
+        let now = SystemTime::now();
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let (jar, counter) = &mut *guard;
+        for kept in cookies.into_iter().filter(|c| c.expires > now) {
+            jar.retain(|c| !(c.name == kept.name && c.domain == kept.domain && c.path == kept.path));
+            *counter = (*counter).max(kept.created);
+            jar.push(Cookie {
+                name: kept.name,
+                value: kept.value,
+                domain: kept.domain,
+                host_only: kept.host_only,
+                path: kept.path,
+                expires: Some(kept.expires),
+                secure: kept.secure,
+                http_only: kept.http_only,
+                created: kept.created,
+            });
+        }
+        if jar.len() > MAX_COOKIES {
+            jar.sort_by_key(|c| c.created);
+            let excess = jar.len() - MAX_COOKIES;
+            jar.drain(..excess);
+        }
     }
 
     /// PROFILE-PERSISTENCE: report every change to persistent cookies to
     /// `observer` from here on.
     pub fn set_observer(&self, observer: CookieObserver) {
-        let _ = observer;
+        self.observer.lock().unwrap_or_else(|e| e.into_inner()).0 = Some(observer);
     }
 
     /// Store one `Set-Cookie` value (or a `document.cookie` assignment)
@@ -121,7 +145,7 @@ impl CookieJar {
     pub fn set(&self, url: &Url, header: &str, source: CookieSource) {
         let Some(cookie) = parse(url, header, source) else { return };
         let now = SystemTime::now();
-        let mut guard = self.inner.lock().unwrap();
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let (cookies, counter) = &mut *guard;
         let same = |c: &Cookie| c.name == cookie.name && c.domain == cookie.domain && c.path == cookie.path;
         let mut created = None;
@@ -136,17 +160,51 @@ impl CookieJar {
                 return;
             }
         }
-        cookies.retain(|c| !same(c) && c.expires.is_none_or(|e| e > now));
+        // PROFILE-PERSISTENCE: what the owner must change on disk, told
+        // under this lock so changes to one key arrive in order.
+        let observer = self.observer.lock().unwrap_or_else(|e| e.into_inner());
+        let observer = observer.0.as_ref();
+        let mut changes = Vec::new();
+        let replaced_persistent = cookies.iter().any(|c| same(c) && c.persistent());
+        cookies.retain(|c| {
+            if same(c) {
+                return false;
+            }
+            let live = c.expires.is_none_or(|e| e > now);
+            if !live && observer.is_some() {
+                changes.push(CookieChange::Remove(c.key()));
+            }
+            live
+        });
         if cookie.expires.is_some_and(|e| e <= now) {
+            if replaced_persistent {
+                changes.push(CookieChange::Remove(cookie.key()));
+            }
+            notify(observer, changes);
             return;
         }
         *counter += 1;
-        cookies.push(Cookie { created: created.unwrap_or(*counter), ..cookie });
+        let cookie = Cookie { created: created.unwrap_or(*counter), ..cookie };
+        if observer.is_some() {
+            if let Some(kept) = cookie.kept() {
+                changes.push(CookieChange::Upsert(kept));
+            } else if replaced_persistent {
+                // A session cookie never reaches disk, and the persistent
+                // one it replaced must not come back after a restart.
+                changes.push(CookieChange::Remove(cookie.key()));
+            }
+        }
+        cookies.push(cookie);
         if cookies.len() > MAX_COOKIES {
             cookies.sort_by_key(|c| c.created);
             let excess = cookies.len() - MAX_COOKIES;
-            cookies.drain(..excess);
+            for evicted in cookies.drain(..excess) {
+                if evicted.persistent() && observer.is_some() {
+                    changes.push(CookieChange::Remove(evicted.key()));
+                }
+            }
         }
+        notify(observer, changes);
     }
 
     /// The `Cookie` header for a request to `url`, or `None` with nothing
@@ -155,7 +213,7 @@ impl CookieJar {
         let host = url.host_str()?.to_ascii_lowercase();
         let secure = is_secure(url);
         let now = SystemTime::now();
-        let guard = self.inner.lock().unwrap();
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let mut matching: Vec<&Cookie> = guard
             .0
             .iter()
@@ -177,6 +235,39 @@ impl CookieJar {
                 .collect::<Vec<_>>()
                 .join("; "),
         )
+    }
+}
+
+fn notify(observer: Option<&CookieObserver>, changes: Vec<CookieChange>) {
+    if let Some(observer) = observer {
+        changes.into_iter().for_each(observer);
+    }
+}
+
+impl Cookie {
+    /// PROFILE-PERSISTENCE: set with `Expires` or `Max-Age`. A session
+    /// cookie (neither) ends with the process and never reaches disk.
+    fn persistent(&self) -> bool {
+        self.expires.is_some()
+    }
+
+    fn key(&self) -> CookieKey {
+        CookieKey { name: self.name.clone(), domain: self.domain.clone(), path: self.path.clone() }
+    }
+
+    /// What the owner keeps of it: a persistent cookie only.
+    fn kept(&self) -> Option<PersistentCookie> {
+        Some(PersistentCookie {
+            name: self.name.clone(),
+            value: self.value.clone(),
+            domain: self.domain.clone(),
+            host_only: self.host_only,
+            path: self.path.clone(),
+            expires: self.expires?,
+            secure: self.secure,
+            http_only: self.http_only,
+            created: self.created,
+        })
     }
 }
 
