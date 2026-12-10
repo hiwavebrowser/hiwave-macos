@@ -9084,6 +9084,25 @@ const WRAPPERS_JS: &str = r#"
     docAccessor('URL', function () { return docStateOf(this).URL; });
     docAccessor('referrer', function () { return docStateOf(this).referrer; });
     docAccessor('lastModified', function () { return docStateOf(this).lastModified; });
+    // documentURI is the URL again (read-only: a write is ignored).
+    docAccessor('documentURI', function () { return docStateOf(this).URL; });
+    // dir is the root <html> element's dir (HTML "dir" on Document): a document whose root is
+    // not an HTML element reads "" and ignores a write.
+    function docRootHtml(d) {
+        docStateOf(d);
+        var h = d.documentElement;
+        return h && h.localName === 'html' ? h : null;
+    }
+    docAccessor('dir', function () {
+        var h = docRootHtml(this);
+        // Only the known values read back, lower-cased (HTML "limited to only known values");
+        // Element.dir does not do this yet (ELEMENT-DIR-KNOWN-VALUES).
+        var v = h ? String(h.getAttribute('dir')).toLowerCase() : '';
+        return v === 'ltr' || v === 'rtl' || v === 'auto' ? v : '';
+    }, function (v) {
+        var h = docRootHtml(this);
+        if (h) h.dir = v;
+    });
     docAccessor('domain', function () {
         docStateOf(this);
         return docEffectiveDomain !== null ? docEffectiveDomain : docHostOf(docStateOf(doc).URL);
