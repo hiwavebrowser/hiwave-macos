@@ -3043,6 +3043,38 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
         );
     }
 
+    /// NAV-FORMS (R1 on #1820): the "Script navigation" log line names what
+    /// asked, on both paths: the same-thread view the app runs by default
+    /// (no HIWAVE_CONTENT_THREAD) and the content thread. A take that finds
+    /// nothing leaves no older navigation's initiator behind. Run by
+    /// `cargo test -p hiwave-app --features rustkit --bin hiwave initiator`.
+    #[test]
+    fn a_script_navigation_names_its_initiator_on_both_paths() {
+        for (kind, view) in [("same thread", view()), ("content thread", content_view())] {
+            let (base, _log) =
+                logging_server("<body><script>function goElsewhere(){ location.href = 'elsewhere'; }</script></body>");
+            load_and_settle(&view, &base);
+            let _ = read(&view, "goElsewhere(); 'sent'");
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let url = loop {
+                wake(&view);
+                if let Some((url, _)) = view.take_script_navigation() {
+                    break url;
+                }
+                assert!(Instant::now() < deadline, "{kind}: the page never asked to navigate");
+                std::thread::sleep(Duration::from_millis(5));
+            };
+            assert!(url.ends_with("/elsewhere"), "{kind}: {url}");
+            let initiator = view.script_navigation_initiator();
+            assert!(
+                initiator.starts_with("kind=assign frames=goElsewhere@"),
+                "{kind}: initiator {initiator:?}"
+            );
+            assert!(view.take_script_navigation().is_none(), "{kind}: taken twice");
+            assert_eq!(view.script_navigation_initiator(), "", "{kind}: a stale initiator stayed");
+        }
+    }
+
     #[test]
     fn a_buffered_navigation_is_stale_once_a_newer_id_is_accepted() {
         assert!(!stale_nav(4, 4), "the document on screen is still current");
