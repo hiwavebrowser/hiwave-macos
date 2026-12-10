@@ -21,9 +21,10 @@ const PAGE: &str = include_str!("../../../docs/diagnostics/2026-12-10/svg_use_bo
 const CHROME: &str = include_str!("../../../docs/diagnostics/2026-12-10/svg_use_box_cft148.txt");
 
 /// Lines still off for a reason outside this row; each must still DIFFER (one that matches comes
-/// off the list). `display: none` from a class on a use or its target: getComputedStyle has no
-/// display for SVG descendants here yet (SVG-CHILD-COMPUTED-STYLE).
-const KNOWN: &[&str] = &["o4 ", "o5 "];
+/// off the list). Empty: o4 and o5 (`display: none` from a class on a use or its target) came off
+/// when #1840 (SVG-CHILD-COMPUTED-STYLE) gave SVG descendants a computed display; batch 207 matched
+/// them to Chrome 148 (0x0 boxes). This test now needs #1840 on the tree.
+const KNOWN: &[&str] = &[];
 
 fn load() -> (Engine, EngineViewId) {
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
