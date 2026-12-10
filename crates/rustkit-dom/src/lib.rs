@@ -63,6 +63,12 @@ pub fn mutation_generation() -> u64 {
     MUTATION_GENERATION.with(Cell::get)
 }
 
+/// A number that changes whenever a form's listed elements may have changed
+/// (`form.elements`, NAV-FORMS-2). Not narrowed yet: every mutation.
+pub fn form_generation() -> u64 {
+    mutation_generation()
+}
+
 pub(crate) fn note_mutation() {
     MUTATION_GENERATION.with(|g| g.set(g.get().wrapping_add(1)));
 }
@@ -2074,6 +2080,8 @@ thread_local! {
     static BY_ID_VISITS: Cell<u64> = const { Cell::new(0) };
 }
 
+#[cfg(test)]
+mod form_generation_tests;
 #[cfg(test)]
 mod svg_name_case_tests;
 #[cfg(test)]
