@@ -668,6 +668,8 @@ mod redirect_url_tests;
 mod late_sheet_slot_tests;
 #[cfg(all(test, feature = "headless"))]
 mod adopted_sheets_tests;
+#[cfg(all(test, feature = "headless", target_os = "macos"))]
+mod align_items_baseline_tests;
 #[cfg(all(test, feature = "headless"))]
 mod named_collections_engine_tests;
 #[cfg(all(test, feature = "headless"))]
