@@ -692,6 +692,8 @@ mod forced_layout_reuse_tests;
 #[cfg(all(test, feature = "headless"))]
 mod flex_item_child_max_height_tests;
 #[cfg(all(test, feature = "headless"))]
+mod forced_subtree_build_tests;
+#[cfg(all(test, feature = "headless"))]
 mod flex_item_paint_order_tests;
 #[cfg(all(test, feature = "headless"))]
 mod fixed_zindex_paint_order_tests;
@@ -15431,7 +15433,7 @@ impl layout_ctx::LayoutCtx {
         // it into the tree the last build kept.
         let splice = lay
             .as_ref()
-            .filter(|lay| lay.retain_script_unlaid_now.get())
+            .filter(|lay| lay.retain_script_unlaid_now.get() || lay.keep_forced_tree_now.get())
             .and_then(|lay| lay.splice_roots.borrow_mut().take());
         let root_box = {
             let _build_span = tracing::info_span!("build_layout_tree").entered();
@@ -30083,6 +30085,7 @@ impl Engine {
             checked: bindings.take_checked_writes(),
             layer_only: false,
             style_only: false,
+            log_since: None,
             probe: Default::default(),
         };
         Self::apply_control_writes(edit_states, checked_states, &mut writes);
@@ -30311,6 +30314,28 @@ impl Engine {
                 lay.want_script_unlaid.set(true);
                 FlagGuard::set(&lay.keep_forced_tree_now)
             });
+            // FORCED-SUBTREE-BUILD: in `boxes` mode the build splices the writes since the tree it
+            // keeps was built (the last forced build in the task, or the published build) into that
+            // tree, when their dirty set is trusted: a log with every write in it, and a set that is
+            // not full. Anything else, and any refusal of the splice itself, builds in full.
+            if keep_tree.is_some() {
+                let roots = writes.log_since.take().filter(|log| !log.full).and_then(|log| {
+                    let index = lay.rule_reads.borrow();
+                    let trees = lay.tree_styles.borrow();
+                    let set = restyle_invalidation::DirtySet::compute_in_trees(
+                        &log,
+                        &document,
+                        index.as_deref().map(|ix| &ix.reads.invalidation),
+                        Some(&*trees as &dyn restyle_invalidation::TreeIndexes),
+                    );
+                    (set.full.is_none() && !set.nodes.is_empty()).then(|| {
+                        let mut roots: Vec<usize> = set.nodes.keys().copied().collect();
+                        roots.sort_unstable();
+                        roots
+                    })
+                });
+                *lay.splice_roots.borrow_mut() = roots;
+            }
             let build_as = building.for_build();
             let unsettled_before = (lay.container_unsettled.get(), lay.scrollbars_unsettled.get());
             let built = lctx.lay_out_document(
@@ -30321,6 +30346,7 @@ impl Engine {
                 bounds,
             );
             drop(keep_tree);
+            lay.splice_roots.borrow_mut().take();
             drop(memo_aside);
             baseline.restore(&lay);
             stamp_element_scrolls(&built, &lay.element_scrolls);
@@ -30357,7 +30383,17 @@ impl Engine {
             let (build_sum, layout_sum) = lay.forced_stage_ms.get();
             lay.forced_stage_ms.set((build_sum + cost.build_ms, layout_sum + cost.layout_ms));
             // CAPTURE-SCRIPT-BUDGET: the script that forced this build is charged for it.
-            FORCED_LAYOUT_ELEMENTS.with(|e| e.set(e.get().wrapping_add(u64::from(cost.elements))));
+            // FORCED-SUBTREE-BUILD: a spliced build styled `cost.elements` but laid out the whole
+            // tree, whose boxes are charged at 1/8 of an element each (layout is about an eighth
+            // of a full forced build: #2925); a full build's charge is its elements, as before.
+            let charged = {
+                fn element_boxes(b: &LayoutBox) -> u64 {
+                    u64::from(b.identity.is_some()) + b.children.iter().map(element_boxes).sum::<u64>()
+                }
+                let elements = u64::from(cost.elements);
+                elements + element_boxes(&built).saturating_sub(elements) / 8
+            };
+            FORCED_LAYOUT_ELEMENTS.with(|e| e.set(e.get().wrapping_add(charged)));
             forced_read_probe(id, &lay, &document, &writes.probe, &why, &cost);
             debug!(?id, ms = cost.took_ms, "Forced layout");
             // The geometry is built on the first read that needs it, as

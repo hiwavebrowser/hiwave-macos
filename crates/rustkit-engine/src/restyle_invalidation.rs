@@ -737,6 +737,10 @@ impl DirtySet {
         };
         let mut set = DirtySet::default();
         let mut placed: HashMap<usize, Placed> = HashMap::new();
+        // #2950: hosts whose flat subtree a `Tree` record restyles and builds whole. A write inside
+        // their shadow trees is covered (and a tree attached since the last build has no index).
+        let rebuilt: HashSet<usize> =
+            log.records.iter().filter(|r| r.kind == MutationKind::Tree).map(|r| r.node).collect();
         for record in &log.records {
             if set.full.is_some() {
                 break;
@@ -744,6 +748,9 @@ impl DirtySet {
             let Some(node) = document.get_node(NodeId::new(record.node)) else {
                 continue;
             };
+            if !rebuilt.is_empty() && record.kind != MutationKind::Tree && in_rebuilt_tree(&node, &rebuilt) {
+                continue;
+            }
             // IDLE-RELAYOUT F3: a write to a tree not in the rendered document (a component
             // built before it is inserted, its shadow tree included) changes nothing laid out.
             if !is_connected(document, &node) {
@@ -792,6 +799,8 @@ impl DirtySet {
                 MutationKind::ChildList => {
                     set.child_list(index, &node, (record.child, record.gap), &mut placed, document);
                 }
+                // #2950: a shadow tree attached, or its sheets set: the host's flat subtree.
+                MutationKind::Tree => set.mark(&node, STYLE | SUBTREE_STYLE | BOX | LAYOUT),
                 MutationKind::FormValue => {
                     let bits = match record.attr.as_deref() {
                         Some("checked") => STYLE,
@@ -1055,6 +1064,21 @@ fn reads_write(ix: &InvalidationIndex, node: &Rc<Node>, name: &str, old: Option<
         _ => flags |= ix.attribute_state_flags(Some(name.as_str())),
     }
     flags
+}
+
+/// Whether `node` is inside the shadow tree of a host in `rebuilt` (any number of trees up).
+fn in_rebuilt_tree(node: &Rc<Node>, rebuilt: &HashSet<usize>) -> bool {
+    let mut at = Some(node.clone());
+    while let Some(n) = at {
+        at = match n.parent() {
+            Some(parent) => Some(parent),
+            None => match n.shadow_host() {
+                Some(host) if rebuilt.contains(&host.id.raw()) => return true,
+                other => other,
+            },
+        };
+    }
+    false
 }
 
 impl DirtySet {
