@@ -3413,7 +3413,10 @@ fn main() {
         use std::sync::atomic::AtomicU64;
         let blocked_counter = Arc::new(AtomicU64::new(0));
         
-        let rustkit_view = RustKitView::with_shield_counter(&window, bounds, Some(blocked_counter))
+        // The Settings "shield" switch, shared with the interceptor so a
+        // saved change reaches this view (SHIELD-SETTING-UNWIRED).
+        let shield_switch = state.lock().unwrap().shield_switch();
+        let rustkit_view = RustKitView::with_shield_counter(&window, bounds, Some((blocked_counter, shield_switch)))
             .expect("Failed to create RustKit view");
         // An inserted script's fetch finishes off this thread. Posting
         // here wakes `MainEventsCleared`, which runs the script. The loop
@@ -4522,7 +4525,14 @@ fn main() {
                             if from_user {
                                 info!(url = %crate::page_url_for_log(&url), "Link clicked");
                             } else {
-                                info!(url = %crate::page_url_for_log(&url), "Script navigation");
+                                // NAV-FORMS: what asked (link, form, assign,
+                                // replace, reload, refresh) and the page's
+                                // innermost frames, places cut to origin and path.
+                                info!(
+                                    url = %crate::page_url_for_log(&url),
+                                    initiator = %view.script_navigation_initiator(),
+                                    "Script navigation"
+                                );
                             }
                             let _ = click_proxy.send_event(UserEvent::Navigate(url, NavInitiator::Page));
                         }
@@ -5435,6 +5445,9 @@ fn main() {
                             let mut state = state_for_events.lock().unwrap();
                             save_settings_reply(&mut state, settings_value)
                         }.to_string();
+                        // The shield switch may have changed: the toolbar's
+                        // shield state follows it (SHIELD-SETTING-UNWIRED).
+                        sync_shield_to_chrome(&state_for_events, &chrome_for_events);
 
                         if let Some((_, ref settings_wv)) = *settings_window_for_events.lock().unwrap() {
                             let script = format!("window.postMessage({}, '*');", result_json);
