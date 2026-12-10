@@ -584,7 +584,7 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaEvent", "mseAttach", "mseDetach", "mseErrored", "mseOpen", "mseRanges", "mseStatus", "net", "newTextEvent", "nextTimer",
     "now", "observersTick", "pendingFrameRound", "perfNow", "pickOption", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
-    "setDocState", "setSheetDisabled", "shadowHost", "sheetGeneration", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timeRanges", "timelineNow", "treeTurn", "trust", "turnFrameAt", "uaShadow", "userEdit",
+    "setDocState", "setSheetDisabled", "shadowHost", "sheetGeneration", "storageEvent", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timeRanges", "timelineNow", "treeTurn", "trust", "turnFrameAt", "uaShadow", "userEdit",
     "userScrolled", "userScrolledElement", "viewFocused", "wakeSoon", "wheelBlocks",
     // Installed only in an app page loaded for its reads (`new_internal_page`).
     "appRead",
@@ -2033,6 +2033,125 @@ pub struct FrameRequest {
     pub prebuilt: bool,
 }
 
+/// The Storage objects over the engine's store (`DomBindings::set_web_storage`).
+/// Methods live on a per-area prototype under `Storage.prototype`; items are
+/// the Proxy's own properties, so `localStorage.foo`, `Object.keys` and
+/// `JSON.stringify` see them (Chrome 148). An assignment to a name the
+/// prototype has (`localStorage.getItem = ...`) makes an own expando, as in
+/// Chrome, not an item.
+const WEB_STORAGE_JS: &str = r#"(function (g) {
+    var host = g.__rustkit_storage;
+    delete g.__rustkit_storage;
+    var Storage = g.Storage;
+    var proto = Storage ? Storage.prototype : Object.prototype;
+    var areas = [];
+    function areaOf(self) {
+        for (var i = 0; i < areas.length; i++) if (areas[i][0] === self) return areas[i][1];
+        throw new TypeError('Illegal invocation');
+    }
+    function quota() {
+        var e;
+        try { e = new DOMException("Setting the value exceeded the quota.", 'QuotaExceededError'); }
+        catch (x) { e = new Error('QuotaExceededError'); e.name = 'QuotaExceededError'; }
+        throw e;
+    }
+    function need(name, n, got) {
+        if (got < n) throw new TypeError("Failed to execute '" + name + "' on 'Storage': " + n + " argument" + (n > 1 ? 's' : '') + " required, but only " + got + " present.");
+    }
+    var methods = {
+        getItem: function getItem(key) {
+            need('getItem', 1, arguments.length);
+            var v = host(areaOf(this), 'get', String(key));
+            return typeof v === 'string' ? v : null;
+        },
+        setItem: function setItem(key, value) {
+            need('setItem', 2, arguments.length);
+            if (host(areaOf(this), 'set', String(key), String(value)) === false) quota();
+        },
+        removeItem: function removeItem(key) {
+            need('removeItem', 1, arguments.length);
+            host(areaOf(this), 'remove', String(key));
+        },
+        clear: function clear() { host(areaOf(this), 'clear'); },
+        key: function key(n) {
+            need('key', 1, arguments.length);
+            var v = host(areaOf(this), 'key', String(n >>> 0));
+            return typeof v === 'string' ? v : null;
+        }
+    };
+    Object.keys(methods).forEach(function (name) {
+        Object.defineProperty(proto, name, { value: methods[name], writable: true, enumerable: true, configurable: true });
+    });
+    Object.defineProperty(proto, 'length', { get: function () { return host(areaOf(this), 'length'); }, enumerable: true, configurable: true });
+    function make(area) {
+        var expando = Object.create(null);
+        var target = Object.create(proto);
+        function keys() { try { return JSON.parse(host(area, 'keys')); } catch (e) { return []; } }
+        function item(p) {
+            if (typeof p !== 'string' || p in expando || p in proto) return null;
+            var v = host(area, 'get', p);
+            return typeof v === 'string' ? v : null;
+        }
+        var proxy = new Proxy(target, {
+            get: function (t, p, r) {
+                if (typeof p === 'string' && p in expando) return expando[p];
+                var v = item(p);
+                return v !== null ? v : Reflect.get(t, p, r);
+            },
+            set: function (t, p, v, r) {
+                if (typeof p !== 'string') return Reflect.set(t, p, v, r);
+                if (p in proto || p in expando) { expando[p] = v; return true; }
+                if (host(area, 'set', p, String(v)) === false) quota();
+                return true;
+            },
+            has: function (t, p) {
+                if (typeof p === 'string' && (p in expando || item(p) !== null)) return true;
+                return Reflect.has(t, p);
+            },
+            deleteProperty: function (t, p) {
+                if (typeof p !== 'string') return Reflect.deleteProperty(t, p);
+                if (p in expando) { delete expando[p]; return true; }
+                if (item(p) !== null) host(area, 'remove', p);
+                return true;
+            },
+            ownKeys: function (t) {
+                var own = Object.keys(expando);
+                keys().forEach(function (k) { if (own.indexOf(k) < 0 && !(k in proto)) own.push(k); });
+                return own.concat(Reflect.ownKeys(t));
+            },
+            getOwnPropertyDescriptor: function (t, p) {
+                if (typeof p === 'string' && p in expando) return { value: expando[p], writable: true, enumerable: true, configurable: true };
+                var v = item(p);
+                if (v !== null) return { value: v, writable: true, enumerable: true, configurable: true };
+                return Reflect.getOwnPropertyDescriptor(t, p);
+            },
+            defineProperty: function (t, p, d) {
+                if (typeof p !== 'string') return Reflect.defineProperty(t, p, d);
+                if (p in proto) { expando[p] = d.value; return true; }
+                if ('value' in d && host(area, 'set', p, String(d.value)) === false) quota();
+                return true;
+            }
+        });
+        areas.push([proxy, area]);
+        return proxy;
+    }
+    var local = make('local'), session = make('session');
+    Object.defineProperty(g, 'localStorage', { get: function () { return local; }, enumerable: true, configurable: true });
+    Object.defineProperty(g, 'sessionStorage', { get: function () { return session; }, enumerable: true, configurable: true });
+    // The engine's hand-off for another tab's write: on the host object,
+    // which page script cannot reach (internal_names_tests).
+    __rk.storageEvent = function (key, oldValue, newValue, url) {
+        var ev;
+        try {
+            ev = new StorageEvent('storage', { key: key, oldValue: oldValue, newValue: newValue, url: url, storageArea: local });
+        } catch (e) {
+            ev = new Event('storage');
+            ev.key = key; ev.oldValue = oldValue; ev.newValue = newValue; ev.url = url; ev.storageArea = local;
+        }
+        g.dispatchEvent(ev);
+    };
+})(globalThis);"#;
+
 pub struct DomBindings {
     runtime: PageRuntime,
     /// Where the monotonic clock behind the page clock counts from: the
@@ -2952,6 +3071,56 @@ impl DomBindings {
                 __rk.cookieAccess(function () { return get(); }, function (v) { set(String(v)); });
             })(globalThis);"#,
         )?;
+        Ok(())
+    }
+
+    /// Back `localStorage` and `sessionStorage` with the engine's store
+    /// (WEB-STORAGE-ORIGIN). `call(area, op, key, value)` answers one Storage
+    /// operation for this document: `area` is `local` or `session`, `op` is
+    /// `get`, `set`, `remove`, `clear`, `key`, `length` or `keys` (a JSON
+    /// array). A `set` over quota answers `false`. Without this, each area is
+    /// the document's own Map (a document with no origin, `load_html`).
+    pub fn set_web_storage(
+        &self,
+        call: Box<dyn Fn(&str, &str, Option<String>, Option<String>) -> JsValue>,
+    ) -> Result<(), BindingError> {
+        let mut runtime = self.runtime.borrow_mut();
+        runtime.register_host_function(
+            "__rustkit_storage",
+            4,
+            Box::new(move |args| {
+                let text = |i: usize| match args.get(i) {
+                    Some(JsValue::String(s)) => Some(s.clone()),
+                    _ => None,
+                };
+                let (Some(area), Some(op)) = (text(0), text(1)) else {
+                    return JsValue::Undefined;
+                };
+                call(&area, &op, text(2), text(3))
+            }),
+        )?;
+        runtime.evaluate_with_host(WEB_STORAGE_JS)?;
+        Ok(())
+    }
+
+    /// Fire `storage` at this document's window: another tab of its origin
+    /// changed `localStorage` (Chrome 148: the writer gets none).
+    pub fn dispatch_storage_event(
+        &self,
+        key: Option<&str>,
+        old_value: Option<&str>,
+        new_value: Option<&str>,
+        url: &str,
+    ) -> Result<(), BindingError> {
+        let js = |v: Option<&str>| v.map_or("null".to_string(), |v| serde_json::to_string(v).unwrap_or_default());
+        let script = format!(
+            "if (typeof __rk.storageEvent === 'function') __rk.storageEvent({}, {}, {}, {});",
+            js(key),
+            js(old_value),
+            js(new_value),
+            js(Some(url)),
+        );
+        self.runtime.borrow_mut().evaluate_with_host(&script)?;
         Ok(())
     }
 
