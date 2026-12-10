@@ -1,5 +1,5 @@
 <!doctype html><html><!-- C2X-SVG-USE-BOX: getBBox and getBoundingClientRect of <use> (census2x svg-use sentinel c2x-u0). window.report() is read by tools/parity_oracle/svg_use_box_log.mjs and crates/rustkit-engine/src/svg_use_box_tests.rs. --><body style="margin:0">
-<svg width="0" height="0" style="position:absolute"><symbol id="s" viewBox="0 0 24 24"><path d="M2 4L20 10Q22 22 6 18"/></symbol><symbol id="h" viewBox="0 0 12 12"><path d="M2 2L10 6"/></symbol><path id="p" d="M3 5L9 7"/><g id="g"><rect x="1" y="2" width="5" height="6"/><circle cx="15" cy="15" r="3"/></g></svg>
+<svg width="0" height="0" style="position:absolute"><symbol id="s" viewBox="0 0 24 24"><path d="M2 4L20 10Q22 22 6 18"/></symbol><symbol id="h" viewBox="0 0 12 12"><path d="M2 2L10 6"/></symbol><path id="p" d="M3 5L9 7"/><g id="g"><rect x="1" y="2" width="5" height="6"/><circle cx="15" cy="15" r="3"/></g><symbol id="w" viewBox="0 0 24 24" width="12" height="12"><path d="M2 4L20 10Q22 22 6 18"/></symbol><svg id="t" width="12" height="6" viewBox="0 0 24 24"><path d="M2 4L20 10Q22 22 6 18"/></svg><g id="n0"><path id="n0p" d="M0 0L2 3"/></g><g id="n1"><use href="#n0"/><use href="#n0" x="1"/></g><g id="n2"><use href="#n1"/><use href="#n1" x="1"/></g><g id="n3"><use href="#n2"/><use href="#n2" x="1"/></g><g id="n4"><use href="#n3"/><use href="#n3" x="1"/></g><g id="n5"><use href="#n4"/><use href="#n4" x="1"/></g><g id="n6"><use href="#n5"/><use href="#n5" x="1"/></g><g id="n7"><use href="#n6"/><use href="#n6" x="1"/></g><g id="n8"><use href="#n7"/><use href="#n7" x="1"/></g><g id="n9"><use href="#n8"/><use href="#n8" x="1"/></g><g id="n10"><use href="#n9"/><use href="#n9" x="1"/></g><g id="n11"><use href="#n10"/><use href="#n10" x="1"/></g><g id="n12"><use href="#n11"/><use href="#n11" x="1"/></g></svg>
 <div style="padding:10px 0 0 20px">
 <svg id="a" width="24" height="24" viewBox="0 0 24 24"><use id="ua" href="#s"/></svg>
 <svg id="b" width="24" height="24" viewBox="0 0 24 24"><use id="ub" href="#s" x="5" y="3"/></svg>
@@ -8,9 +8,19 @@
 <svg id="e" width="24" height="24" viewBox="0 0 24 24"><use id="ue" href="#s" width="12" height="12"/></svg>
 <svg id="f" width="48" height="48" viewBox="0 0 24 24"><use id="uf" href="#g" transform="translate(2 1)"/></svg>
 <svg id="h2" width="24" height="24" viewBox="0 0 24 24"><use id="uh" href="#missing"/></svg>
+<svg id="i" width="24" height="24" viewBox="0 0 24 24"><use id="ui" href="#s" x="10%" y="25%"/></svg>
+<svg id="i2" width="48" height="24"><use id="ui2" href="#p" x="50%" y="10%"/></svg>
+<svg id="j" width="24" height="24" viewBox="0 0 24 24"><use id="uj" href="#s" width="0"/></svg>
+<svg id="j2" width="24" height="24" viewBox="0 0 24 24"><use id="uj2" href="#s" x="3" y="4" height="0"/></svg>
+<svg id="j3" width="24" height="24" viewBox="0 0 24 24"><use id="uj3" href="#h" width="0" height="12"/></svg>
+<svg id="k" width="24" height="24" viewBox="0 0 24 24"><use id="uk" href="#w"/></svg>
+<svg id="k2" width="24" height="24" viewBox="0 0 24 24"><use id="uk2" href="#w" width="24" height="24"/></svg>
+<svg id="l" width="24" height="24" viewBox="0 0 24 24"><use id="ul" href="#t"/></svg>
+<svg id="l2" width="24" height="24" viewBox="0 0 24 24"><use id="ul2" href="#t" width="24" height="12"/></svg>
+<svg id="m" width="24" height="24" viewBox="0 0 24 24"><use id="un" href="#n12"/></svg>
 </div>
 <script>
-window.report = function () { return ['ua','ub','uc','ud','ue','uf','uh'].map(function(id){var e=document.getElementById(id),r=e.getBoundingClientRect(),b=e.getBBox();
+window.report = function () { return ['ua','ub','uc','ud','ue','uf','uh','ui','ui2','uj','uj2','uj3','uk','uk2','ul','ul2','un'].map(function(id){var e=document.getElementById(id),r=e.getBoundingClientRect(),b=e.getBBox();
  var f=function(v){return Math.round(v*100)/100};
  return id+' rect '+f(r.x)+','+f(r.y)+' '+f(r.width)+'x'+f(r.height)+' bbox '+f(b.x)+','+f(b.y)+' '+f(b.width)+'x'+f(b.height);}).join('\n'); };
 </script></body></html>

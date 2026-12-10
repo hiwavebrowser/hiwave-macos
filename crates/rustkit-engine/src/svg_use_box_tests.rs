@@ -4,20 +4,28 @@
 //! the use's width/height (100% by default), moved by the use's x/y; `getBBox()` leaves the use's
 //! own transform out and the client rect counts it. Expected lines:
 //! docs/diagnostics/2026-12-10/svg_use_box_cft148.txt, `window.report()` of the page beside it in
-//! Chrome for Testing 148.0.7778.216 (tools/parity_oracle/svg_use_box_log.mjs).
+//! Chrome for Testing 148.0.7778.216 (tools/parity_oracle/svg_use_box_log.mjs). A percentage x or y
+//! resolves against the nearest viewport (its viewBox when it has one); a zero width or height
+//! leaves a symbol's viewBox unmapped; a symbol's or svg's own width and height size it when the
+//! use sets none.
 
 use super::*;
 
 const PAGE: &str = include_str!("../../../docs/diagnostics/2026-12-10/svg_use_box.html");
 const CHROME: &str = include_str!("../../../docs/diagnostics/2026-12-10/svg_use_box_cft148.txt");
 
-#[test]
-fn a_use_has_its_targets_box() {
+fn load() -> (Engine, EngineViewId) {
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
     let view = engine
         .create_headless_view(Bounds { x: 0, y: 0, width: 800, height: 600 })
         .expect("view");
     engine.load_html(view, PAGE).expect("load");
+    (engine, view)
+}
+
+#[test]
+fn a_use_has_its_targets_box() {
+    let (mut engine, view) = load();
     let got = engine
         .execute_script(view, "JSON.stringify(window.report().split('\\n'))")
         .expect("report");
@@ -25,7 +33,7 @@ fn a_use_has_its_targets_box() {
     let got: String = serde_json::from_str(&got).expect("a JSON string");
     let got: Vec<String> = serde_json::from_str(&got).expect("a JSON array");
     let expected: Vec<&str> = CHROME.lines().filter(|l| !l.starts_with('#') && !l.is_empty()).collect();
-    assert_eq!(expected.len(), 7, "the Chrome report has 7 lines");
+    assert_eq!(expected.len(), 17, "the Chrome report has 17 lines");
     let wrong: Vec<String> = expected
         .iter()
         .enumerate()
@@ -33,4 +41,25 @@ fn a_use_has_its_targets_box() {
         .map(|(i, want)| format!("  {}\n    Chromium: {want}", got.get(i).map(String::as_str).unwrap_or("(missing)")))
         .collect();
     assert!(wrong.is_empty(), "use boxes differ from Chrome 148:\n{}", wrong.join("\n"));
+}
+
+/// #1835 R2: `#n12` is twelve groups, each holding two uses of the next, over one path: 4,096
+/// instances. Each target is measured once per call, not once per path through the uses, so a page
+/// of nested reuse cannot make getBBox exponential. Counted as reads of the path's `d`.
+#[test]
+fn nested_reuse_measures_each_target_once() {
+    let (mut engine, view) = load();
+    let got = engine
+        .execute_script(
+            view,
+            "(function () { var get = Element.prototype.getAttribute, n = 0; \
+             Element.prototype.getAttribute = function (name) { if (name === 'd' && this.id === 'n0p') n++; \
+             return get.apply(this, arguments); }; \
+             var b = document.getElementById('un').getBBox(); \
+             Element.prototype.getAttribute = get; \
+             return n + ' ' + b.width + 'x' + b.height; })()",
+        )
+        .expect("count");
+    let got = got.strip_prefix("String(").and_then(|v| v.strip_suffix(')')).unwrap_or(&got).trim_matches('"').to_string();
+    assert_eq!(got, "1 14x3", "reads of n0p's d during one getBBox, then the box (Chrome: 14x3)");
 }

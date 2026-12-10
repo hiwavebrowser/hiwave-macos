@@ -6,3 +6,13 @@ ud rect 108,38 16x8 bbox 4,4 16x8
 ue rect 133,36 9.11x7.5 bbox 1,2 9.11x7.5
 uf rect 166,16 34x32 bbox 1,2 17x16
 uh rect 212,34 0x0 bbox 0,0 0x0
+ui rect 244.4,44 18.22x15 bbox 4.4,10 18.22x15
+ui2 rect 295,41.4 6x2 bbox 27,7.4 6x2
+uj rect 322,38 18.22x15 bbox 2,4 18.22x15
+uj2 rect 353,42 18.22x15 bbox 5,8 18.22x15
+uj3 rect 378,36 8x4 bbox 2,2 8x4
+uk rect 405,36 9.11x7.5 bbox 1,2 9.11x7.5
+uk2 rect 434,38 18.22x15 bbox 2,4 18.22x15
+ul rect 463.5,35 4.56x3.75 bbox 3.5,1 4.56x3.75
+ul2 rect 495,36 9.11x7.5 bbox 7,2 9.11x7.5
+un rect 516,34 14x3 bbox 0,0 14x3
