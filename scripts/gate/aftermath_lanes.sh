@@ -14,7 +14,8 @@
 #
 # GATE-STATE-RELOCATE (Pete 2026-12-09: the tool was cluttering the home folder): every path this runner reads or
 # writes is under $GATE_QUEUE_DIR (default $GATE_STATE_DIR/queue) and $GATE_ARTIFACT_DIR (default
-# $GATE_STATE_DIR/artifacts), with GATE_STATE_DIR defaulting to ~/repos/gate-state. Nothing lands in $HOME itself.
+# $GATE_STATE_DIR/artifacts), with GATE_STATE_DIR defaulting to ~/repos/gate-state. Nothing lands in $HOME itself
+# except the transition link ~/gate-queue -> $GATE_QUEUE_DIR (see gate_queue_legacy.sh).
 #
 # Rules, checked every 5 s before a job starts (a running job is never stopped):
 #   - at most AFTERMATH_LANES jobs at once (default 3);
@@ -94,10 +95,13 @@ adopt() {   # after a restart: keep the slot of a job an earlier runner started,
 free_slot() { local s; for s in $(seq 1 "$N"); do [ -z "${PID_OF[$s]:-}" ] && { echo "$s"; return 0; }; done; return 1; }
 
 log "lanes start pid $$ slots $N load_max $LOAD_MAX"
+. "$(cd "$(dirname "$0")" && pwd)/gate_queue_legacy.sh" || { log "missing gate_queue_legacy.sh"; exit 1; }
+legacy_queue_link
 adopt
 trap 'log "lanes stop pid $$ (running jobs left to finish: ${NAME_OF[*]:-none})"; exit 0' INT TERM
 said=""
 while :; do
+  legacy_queue_check
   reap
   next=$(ls -tr "$Q"/*.cmd 2>/dev/null | head -1)
   if [ -n "$next" ] && slot=$(free_slot); then

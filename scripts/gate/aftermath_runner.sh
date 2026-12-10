@@ -14,7 +14,9 @@
 # $GATE_STATE_DIR/artifacts), with GATE_STATE_DIR defaulting to ~/repos/gate-state. Nothing lands in $HOME itself.
 # Jobs inherit the three variables and should put their own run dirs, build targets and scratch files under
 # $GATE_ARTIFACT_DIR (e.g. GATE_S=$GATE_ARTIFACT_DIR/run<N>). Overrides must be absolute paths.
-# During the switch-over ~/gate-queue is a symlink to $GATE_QUEUE_DIR (kept one week), so old habits still land.
+# During the switch-over ~/gate-queue is a symlink to $GATE_QUEUE_DIR (kept one week), so old habits still land;
+# the runner makes that link on a host that lacks it and warns about jobs stranded in a real ~/gate-queue
+# (gate_queue_legacy.sh).
 #
 # Oldest first (by modification time), every 5 s. Ctrl-C stops it between and during jobs (the job gets the signal).
 set -u
@@ -25,8 +27,11 @@ Q="$GATE_QUEUE_DIR"; D="$Q/done"; L="$Q/runner.log"
 mkdir -p "$D" "$GATE_ARTIFACT_DIR" || exit 1
 log() { echo "[$(date '+%F %T')] $*" >> "$L"; }
 log "runner start pid $$ (tty $([ -t 0 ] && tty || echo none))"
+. "$(cd "$(dirname "$0")" && pwd)/gate_queue_legacy.sh" || { log "missing gate_queue_legacy.sh"; exit 1; }
+legacy_queue_link
 trap 'log "runner stop pid $$"; exit 0' INT TERM
 while :; do
+  legacy_queue_check
   next=$(ls -tr "$Q"/*.cmd 2>/dev/null | head -1)
   if [ -z "$next" ]; then sleep 5; continue; fi
   name=$(basename "$next" .cmd)
