@@ -137,6 +137,15 @@ def wait_for_load(max_load):
     return waited
 
 
+def ascii_js(js):
+    """Wrap a snippet that returns a string so the string is ASCII: execute_script returns the
+    value in Rust's debug form, which writes some code points as `\\u{..}` (not JSON)."""
+    # The snippet runs through an indirect eval of its own source: it may be several statements
+    # (a function declaration, then the expression whose value is wanted).
+    return ("(function(){var s=(0,eval)(%s);return typeof s==='string'?s.replace(/[\\u007f-\\uffff]/g,"
+            "function(c){return '\\\\u'+('000'+c.charCodeAt(0).toString(16)).slice(-4);}):s;})()" % json.dumps(js))
+
+
 def js_value(raw):
     """execute_script's debug form (`String("...")`) to the string the script returned."""
     if raw is None:
@@ -222,7 +231,7 @@ def load_target(args, url, work, tag):
     set by the page's script or a meta refresh), as the app follows them."""
     chain, load_ms, errors = [], 0.0, []
     for k in range(args.redirects + 1):
-        lres, lerrors = capture(args, url, [{"type": "eval", "text": STATS_JS}], work, "%s%s" % (tag, "-r%d" % k if k else ""))
+        lres, lerrors = capture(args, url, [{"type": "eval", "text": ascii_js(STATS_JS)}], work, "%s%s" % (tag, "-r%d" % k if k else ""))
         load_ms += lres.get("load_ms") or 0
         errors += lerrors
         stats = json.loads(step_value(lres, 0) or "{}") if lres.get("status") == "ok" else {}
@@ -322,7 +331,7 @@ def sweep_site(args, site, inputs_dir, out):
         else:
             home, proxy, rec["home_source"] = site["url"], None, "live"
         rec["home"] = home
-        res, errors = capture(args, home, [{"type": "eval", "text": DISCOVER_JS}], work, "home", proxy)
+        res, errors = capture(args, home, [{"type": "eval", "text": ascii_js(DISCOVER_JS)}], work, "home", proxy)
         rec["home_status"], rec["home_error"] = res.get("status"), res.get("error")
         rec["home_load_ms"], rec["home_console_errors"] = res.get("load_ms"), len(errors)
         if res.get("status") != "ok":
@@ -339,7 +348,7 @@ def sweep_site(args, site, inputs_dir, out):
             actions = [{"type": "eval", "text": ARM_JS},
                        {"type": "click", "x": link["x"], "y": link["y"]},
                        {"type": "live", "ms": args.click_live_ms},
-                       {"type": "eval", "text": READ_JS}]
+                       {"type": "eval", "text": ascii_js(READ_JS)}]
             misses_before = replay.miss_count() if replay else 0
             # The click run loads the home page again before it clicks: it gets the home load's
             # own time on top of the capture timeout, so a slow home is not counted as a hang.
