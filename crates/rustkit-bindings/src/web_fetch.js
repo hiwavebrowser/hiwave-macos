@@ -449,10 +449,18 @@
     function abortReason(signal) {
         return signal.reason !== undefined ? signal.reason : domError('signal is aborted without reason', 'AbortError');
     }
-    // sendBeacon's marker on its fetch init: private to this file, so a page cannot set it.
-    var BEACON = typeof Symbol === 'function' ? Symbol('beacon') : '__rkBeacon';
+    // The 64 KiB in flight that keepalive fetches and beacons share (Fetch §4.5 keepalive;
+    // Chromium 143: a 60,000-byte keepalive fetch out leaves room for a 5,000-byte beacon, not
+    // a 10,000-byte one).
+    var KEEPALIVE_QUOTA = 65536, keepaliveBytes = 0;
     function fetch(input, init) {
-        var beacon = !!(init && init[BEACON]);
+        return fetchWith(input, init, false);
+    }
+    // `beacon`: sendBeacon's request (NetRequest::beacon, fire-and-forget for the engine). An
+    // argument of this closure's own function, so no page object ever carries it (#1822 R1: a
+    // mark on the init was read through a getter on Object.prototype and forged). A beacon's
+    // quota bytes are reserved by sendBeacon, which must answer false at once.
+    function fetchWith(input, init, beacon) {
         return new Promise(function (resolve, reject) {
             var req;
             try { req = new Request(input, init); } catch (e) { reject(e); return; }
@@ -461,11 +469,25 @@
             var s = req[R], body = req[B];
             if (body.stream && body.stream.locked) { reject(typeError("Failed to execute 'fetch': body stream is locked")); return; }
             body.used = true;
-            var settled = false, id = 0, onAbort = null;
+            var settled = false, id = 0, onAbort = null, reserved = 0;
+            // A keepalive fetch's body counts toward the shared quota while it is out; over it,
+            // the fetch is a network error ("Failed to fetch", Chromium 143).
+            var quoted = s.keepalive && !beacon;
+            function reserve() {
+                var size = body.bytes ? body.bytes.length : 0;
+                if (keepaliveBytes + size > KEEPALIVE_QUOTA) return false;
+                keepaliveBytes += size;
+                reserved = size;
+                return true;
+            }
             function done() {
                 settled = true;
+                keepaliveBytes -= reserved;
+                reserved = 0;
                 if (signal && onAbort) signal.removeEventListener('abort', onAbort);
             }
+            if (quoted && !body.ready && !reserve()) { settled = true; reject(typeError('Failed to fetch')); return; }
+            var reserveWhenReady = quoted && !!body.ready;
             if (signal) {
                 onAbort = function () {
                     if (settled) return;
@@ -477,6 +499,7 @@
             }
             Promise.resolve(body.ready).then(function () {
                 if (settled) return;
+                if (reserveWhenReady && !reserve()) { done(); reject(typeError('Failed to fetch')); return; }
                 if (/^blob:/i.test(s.url)) {
                     // A blob URL is answered from the store, never from the
                     // network (Fetch §4.2 "scheme fetch", blob): GET only,
@@ -526,7 +549,24 @@
     // Chromium's (loopback probe, 2026-12-09): no-cors unless the body's
     // type needs cors, no body and no Content-Type without data. Replaces
     // web_platform.js's stub, which sent nothing and returned false.
-    var BEACON_QUOTA = 65536, beaconBytes = 0;
+    // A FormData body's size as Chromium counts it: its multipart serialization with a 38-char
+    // boundary (`----WebKitFormBoundary` and 16 more; a 65,404-char field is 65,536 bytes).
+    function formSize(form) {
+        var dash = 2 + 38, size = 0;
+        function esc(v) { return String(v).replace(/\r\n|\r|\n/g, '%0D%0A').replace(/"/g, '%22'); }
+        form.forEach(function (value, name) {
+            var head = 'Content-Disposition: form-data; name="' + esc(name) + '"';
+            var data;
+            if (typeof g.Blob === 'function' && value instanceof g.Blob) {
+                head += '; filename="' + esc(value.name !== undefined ? value.name : 'blob') + '"\r\nContent-Type: ' + (value.type || 'application/octet-stream');
+                data = value.size;
+            } else {
+                data = U.utf8(String(value).replace(/\r\n|\r|\n/g, '\r\n')).length;
+            }
+            size += dash + 2 + U.utf8(head).length + 4 + data + 2;
+        });
+        return size + dash + 4;
+    }
     function sendBeacon(url) {
         var who = "Failed to execute 'sendBeacon' on 'Navigator': ";
         if (arguments.length < 1) throw typeError(who + '1 argument required, but only 0 present.');
@@ -538,13 +578,17 @@
         if (target.protocol !== 'http:' && target.protocol !== 'https:') {
             throw typeError(who + 'Beacons are only supported over HTTP(S).');
         }
+        if (typeof g.ReadableStream === 'function' && data instanceof g.ReadableStream) {
+            throw typeError(who + 'sendBeacon cannot have a ReadableStream body.');
+        }
         var size = 0, type = null;
         if (data !== null && data !== undefined) {
             var encoded = U.encodeBody(data);
             if (encoded && typeof encoded.then === 'function') {
                 // A Blob (or a form holding one): its size is known now.
-                size = typeof data.size === 'number' ? data.size : 0;
-                type = data.type || (typeof g.FormData === 'function' && data instanceof g.FormData ? 'multipart/form-data' : null);
+                var form = typeof g.FormData === 'function' && data instanceof g.FormData;
+                size = form ? formSize(data) : typeof data.size === 'number' ? data.size : 0;
+                type = form ? 'multipart/form-data' : data.type || null;
             } else if (encoded) {
                 size = encoded.bytes ? encoded.bytes.length : 0;
                 type = encoded.type;
@@ -552,14 +596,19 @@
         } else {
             data = null;
         }
-        if (beaconBytes + size > BEACON_QUOTA) return false;
+        if (keepaliveBytes + size > KEEPALIVE_QUOTA) return false;
         var mode = type === null || safelisted('content-type', type) ? 'no-cors' : 'cors';
-        beaconBytes += size;
-        function release() { beaconBytes -= size; }
-        var init = { method: 'POST', body: data, credentials: 'include', keepalive: true, mode: mode };
-        init[BEACON] = true; // fire-and-forget: the load never waits for it (NetRequest::beacon)
+        keepaliveBytes += size;
+        function release() { keepaliveBytes -= size; }
+        // No prototype: a getter the page puts on Object.prototype never sees this init.
+        var init = Object.create(null);
+        init.method = 'POST';
+        init.body = data;
+        init.credentials = 'include';
+        init.keepalive = true;
+        init.mode = mode;
         try {
-            fetch(target.href, init).then(release, release);
+            fetchWith(target.href, init, true).then(release, release);
         } catch (e) {
             release();
             return false;
