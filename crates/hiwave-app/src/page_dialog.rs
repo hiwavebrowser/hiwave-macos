@@ -107,7 +107,13 @@ mod sheet {
                     let text = s.field.map(|field| unsafe {
                         let value: id = msg_send![field, stringValue];
                         let utf8: *const std::os::raw::c_char = msg_send![value, UTF8String];
-                        if utf8.is_null() { String::new() } else { std::ffi::CStr::from_ptr(utf8).to_string_lossy().into_owned() }
+                        if utf8.is_null() {
+                            String::new()
+                        } else {
+                            std::ffi::CStr::from_ptr(utf8)
+                                .to_string_lossy()
+                                .into_owned()
+                        }
                     });
                     let answer = answer(s.kind, code == FIRST_BUTTON, text);
                     info!(kind = ?s.kind, ok = code == FIRST_BUTTON, "Dialog answered");
@@ -125,7 +131,13 @@ mod sheet {
             if let Some((request, reply)) = view.take_dialog() {
                 match unsafe { show(view, &request, wake) } {
                     Some((alert, field, response)) => {
-                        *shown = Some(Shown { kind: request.kind, reply, alert, field, response });
+                        *shown = Some(Shown {
+                            kind: request.kind,
+                            reply,
+                            alert,
+                            field,
+                            response,
+                        });
                     }
                     None => reply.answer(DialogAnswer::Dismiss),
                 }
@@ -196,7 +208,10 @@ mod tests {
 
     #[test]
     fn a_long_message_is_cut() {
-        assert_eq!(shown_message(&"é".repeat(5_000)).chars().count(), MAX_MESSAGE_CHARS);
+        assert_eq!(
+            shown_message(&"é".repeat(5_000)).chars().count(),
+            MAX_MESSAGE_CHARS
+        );
         assert_eq!(shown_message("short"), "short");
     }
 
@@ -207,9 +222,21 @@ mod tests {
         assert!(!has_cancel(DialogKind::Alert));
         assert!(has_cancel(DialogKind::Confirm) && has_cancel(DialogKind::Prompt));
         assert_eq!(answer(DialogKind::Alert, true, None), DialogAnswer::Accept);
-        assert_eq!(answer(DialogKind::Confirm, true, None), DialogAnswer::Accept);
-        assert_eq!(answer(DialogKind::Confirm, false, None), DialogAnswer::Dismiss);
-        assert_eq!(answer(DialogKind::Prompt, true, Some("hi".into())), DialogAnswer::AcceptWith("hi".into()));
-        assert_eq!(answer(DialogKind::Prompt, false, Some("hi".into())), DialogAnswer::Dismiss);
+        assert_eq!(
+            answer(DialogKind::Confirm, true, None),
+            DialogAnswer::Accept
+        );
+        assert_eq!(
+            answer(DialogKind::Confirm, false, None),
+            DialogAnswer::Dismiss
+        );
+        assert_eq!(
+            answer(DialogKind::Prompt, true, Some("hi".into())),
+            DialogAnswer::AcceptWith("hi".into())
+        );
+        assert_eq!(
+            answer(DialogKind::Prompt, false, Some("hi".into())),
+            DialogAnswer::Dismiss
+        );
     }
 }

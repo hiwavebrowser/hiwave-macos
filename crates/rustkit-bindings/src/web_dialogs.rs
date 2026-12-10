@@ -64,15 +64,28 @@ struct Wire {
 
 /// Install `web_dialogs.js` in `runtime`'s current realm.
 pub(crate) fn install(runtime: &mut JsRuntime) -> Result<(), JsError> {
-    runtime.evaluate_with_host(include_str!("web_dialogs.js")).map(|_| ())
+    runtime
+        .evaluate_with_host(include_str!("web_dialogs.js"))
+        .map(|_| ())
 }
 
 /// The runtime's modal handler for `handler` (`None`: dialogs are not
 /// shown), with `unloading` (> 0: not shown either).
-pub(crate) fn modal_handler(handler: Option<DialogHandler>, unloading: Rc<Cell<u32>>) -> Rc<dyn Fn(&str, &str) -> String> {
+pub(crate) fn modal_handler(
+    handler: Option<DialogHandler>,
+    unloading: Rc<Cell<u32>>,
+) -> Rc<dyn Fn(&str, &str) -> String> {
     Rc::new(move |origin: &str, json: &str| {
-        let Ok(wire) = serde_json::from_str::<Wire>(json) else { return "null".to_string() };
-        let request = DialogRequest { kind: wire.kind, message: wire.message, default: wire.value, origin: origin.to_string(), frame: wire.frame };
+        let Ok(wire) = serde_json::from_str::<Wire>(json) else {
+            return "null".to_string();
+        };
+        let request = DialogRequest {
+            kind: wire.kind,
+            message: wire.message,
+            default: wire.value,
+            origin: origin.to_string(),
+            frame: wire.frame,
+        };
         let answer = match &handler {
             Some(_) if unloading.get() > 0 => {
                 tracing::info!(kind = ?request.kind, "Dialog not shown: the document is unloading");

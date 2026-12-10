@@ -22,16 +22,27 @@ struct Answers {
 }
 
 fn auto_answer(engine: &mut Engine, answers: Vec<DialogAnswer>) -> Rc<Answers> {
-    let state = Rc::new(Answers { answers: RefCell::new(answers.into()), seen: RefCell::new(Vec::new()) });
+    let state = Rc::new(Answers {
+        answers: RefCell::new(answers.into()),
+        seen: RefCell::new(Vec::new()),
+    });
     let s = state.clone();
-    engine.set_dialog_handler(Some(Rc::new(move |view: EngineViewId, request: &DialogRequest| {
-        s.seen.borrow_mut().push((view, request.clone()));
-        s.answers.borrow_mut().pop_front().unwrap_or(DialogAnswer::Dismiss)
-    })));
+    engine.set_dialog_handler(Some(Rc::new(
+        move |view: EngineViewId, request: &DialogRequest| {
+            s.seen.borrow_mut().push((view, request.clone()));
+            s.answers
+                .borrow_mut()
+                .pop_front()
+                .unwrap_or(DialogAnswer::Dismiss)
+        },
+    )));
     state
 }
 
-fn site(path: &str, _cookie: &str) -> (u16, &'static str, Vec<(&'static str, &'static str)>, String) {
+fn site(
+    path: &str,
+    _cookie: &str,
+) -> (u16, &'static str, Vec<(&'static str, &'static str)>, String) {
     let page = match path {
         "/frame" => "<!doctype html><body><iframe src=\"/f/same\"></iframe><script>window.__log=[];onmessage=function(e){__log.push(e.data)}</script></body>",
         "/f/same" => "<!doctype html><script>onload=function(){parent.postMessage('frame:'+confirm('from frame'),'*')}</script>",
@@ -44,25 +55,56 @@ fn site(path: &str, _cookie: &str) -> (u16, &'static str, Vec<(&'static str, &'s
 }
 
 fn engine_with_frames() -> (Engine, EngineViewId, tokio::runtime::Runtime) {
-    let config = EngineConfig { nested_contexts: true, ..EngineConfig::default() };
+    let config = EngineConfig {
+        nested_contexts: true,
+        ..EngineConfig::default()
+    };
     let mut engine = Engine::new(config).expect("engine");
-    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 300, height: 200 }).expect("view");
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let view = engine
+        .create_headless_view(Bounds {
+            x: 0,
+            y: 0,
+            width: 300,
+            height: 200,
+        })
+        .expect("view");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
     (engine, view, rt)
 }
 
-fn load(engine: &mut Engine, view: EngineViewId, rt: &tokio::runtime::Runtime, server: &Server, path: &str) {
-    rt.block_on(engine.load_url(view, server.url(path))).expect("load");
+fn load(
+    engine: &mut Engine,
+    view: EngineViewId,
+    rt: &tokio::runtime::Runtime,
+    server: &Server,
+    path: &str,
+) {
+    rt.block_on(engine.load_url(view, server.url(path)))
+        .expect("load");
 }
 
 /// Pump the page until `done` answers true about `__log`, or 5 s.
-fn log_until(engine: &mut Engine, view: EngineViewId, rt: &tokio::runtime::Runtime, done: impl Fn(&str) -> bool) -> String {
+fn log_until(
+    engine: &mut Engine,
+    view: EngineViewId,
+    rt: &tokio::runtime::Runtime,
+    done: impl Fn(&str) -> bool,
+) -> String {
     let start = std::time::Instant::now();
     loop {
         rt.block_on(engine.pump_live(view, 50));
-        let log = engine.execute_script(view, "String((window.__log || []).join(','))").unwrap_or_default();
+        let log = engine
+            .execute_script(view, "String((window.__log || []).join(','))")
+            .unwrap_or_default();
         // execute_script answers the value's debug form: String("...").
-        let log = log.strip_prefix("String(\"").and_then(|l| l.strip_suffix("\")")).unwrap_or(&log).to_string();
+        let log = log
+            .strip_prefix("String(\"")
+            .and_then(|l| l.strip_suffix("\")"))
+            .unwrap_or(&log)
+            .to_string();
         if done(&log) || start.elapsed() > Duration::from_secs(5) {
             return log;
         }
@@ -84,8 +126,14 @@ fn a_same_origin_frames_confirm_reaches_the_handler() {
     assert_eq!(seen.len(), 1, "{seen:?}");
     let (asked_view, request) = &seen[0];
     assert_eq!(*asked_view, view);
-    assert_eq!((request.kind, request.message.as_str(), request.frame), (DialogKind::Confirm, "from frame", true));
-    assert_eq!(request.origin, server.url("/").origin().ascii_serialization());
+    assert_eq!(
+        (request.kind, request.message.as_str(), request.frame),
+        (DialogKind::Confirm, "from frame", true)
+    );
+    assert_eq!(
+        request.origin,
+        server.url("/").origin().ascii_serialization()
+    );
 }
 
 /// Chrome's `a dialog blocks script and timers`: a timer due during the
@@ -99,7 +147,10 @@ fn a_dialog_blocks_script_and_timers() {
         DialogAnswer::Accept
     })));
     load(&mut engine, view, &rt, &server, "/block");
-    assert_eq!(log_until(&mut engine, view, &rt, |l| l.contains("timer")), "before,true,after,timer");
+    assert_eq!(
+        log_until(&mut engine, view, &rt, |l| l.contains("timer")),
+        "before,true,after,timer"
+    );
 }
 
 /// The "are you sure" form: `onsubmit="return confirm(...)"`. Cancel stops
@@ -113,9 +164,19 @@ fn a_confirm_in_onsubmit_decides_the_submission() {
         load(&mut engine, view, &rt, &server, "/form");
         engine.mouse_down_at_point(view, 100.0, 25.0);
         let clicked = engine.click_at_point(view, 100.0, 25.0);
-        let navigation = clicked.navigate.or_else(|| engine.take_script_navigation(view));
-        assert_eq!(answers.seen.borrow().len(), 1, "{answer:?}: the confirm was not asked");
-        assert_eq!(navigation.as_deref().is_some_and(|u| u.contains("/done")), submits, "{answer:?}: {navigation:?}");
+        let navigation = clicked
+            .navigate
+            .or_else(|| engine.take_script_navigation(view));
+        assert_eq!(
+            answers.seen.borrow().len(),
+            1,
+            "{answer:?}: the confirm was not asked"
+        );
+        assert_eq!(
+            navigation.as_deref().is_some_and(|u| u.contains("/done")),
+            submits,
+            "{answer:?}: {navigation:?}"
+        );
     }
 }
 
@@ -126,7 +187,10 @@ fn without_a_handler_the_confirm_is_cancelled() {
     let server = serve(site);
     let (mut engine, view, rt) = engine_with_frames();
     load(&mut engine, view, &rt, &server, "/block");
-    assert_eq!(log_until(&mut engine, view, &rt, |l| l.contains("timer")), "before,false,after,timer");
+    assert_eq!(
+        log_until(&mut engine, view, &rt, |l| l.contains("timer")),
+        "before,false,after,timer"
+    );
 }
 
 // ---------------------------------------------------------------------
@@ -136,14 +200,23 @@ fn without_a_handler_the_confirm_is_cancelled() {
 
 fn content_thread() -> crate::content_thread::ContentThread {
     crate::content_thread::ContentThread::spawn(
-        crate::EngineBuilder::new().javascript_enabled(true).script_budget_ms(5_000),
-        Bounds { x: 0, y: 0, width: 300, height: 200 },
+        crate::EngineBuilder::new()
+            .javascript_enabled(true)
+            .script_budget_ms(5_000),
+        Bounds {
+            x: 0,
+            y: 0,
+            width: 300,
+            height: 200,
+        },
     )
     .expect("content thread spawns")
 }
 
 /// The first dialog the page publishes, within 5 s.
-fn next_dialog(thread: &crate::content_thread::ContentThread) -> (DialogRequest, crate::DialogReply) {
+fn next_dialog(
+    thread: &crate::content_thread::ContentThread,
+) -> (DialogRequest, crate::DialogReply) {
     let start = std::time::Instant::now();
     while start.elapsed() < Duration::from_secs(5) {
         for event in thread.poll() {
@@ -178,7 +251,10 @@ fn the_window_answers_a_content_threads_dialog() {
     let thread = content_thread();
     let _ = thread.load_html(ASKS);
     let (request, reply) = next_dialog(&thread);
-    assert_eq!((request.kind, request.message.as_str()), (DialogKind::Confirm, "sure?"));
+    assert_eq!(
+        (request.kind, request.message.as_str()),
+        (DialogKind::Confirm, "sure?")
+    );
     reply.answer(DialogAnswer::Accept);
     let start = std::time::Instant::now();
     let mut got = eval(&thread, "r");
@@ -202,7 +278,11 @@ fn a_navigation_ends_a_dialogs_wait() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(reply.abandoned(), "the page still waits on the dialog");
-    assert_ne!(eval(&thread, "1"), "no answer", "the page thread did not go on");
+    assert_ne!(
+        eval(&thread, "1"),
+        "no answer",
+        "the page thread did not go on"
+    );
 }
 
 /// Closing the tab while the dialog is up: the page thread exits.
@@ -216,7 +296,10 @@ fn closing_ends_a_dialogs_wait() {
     while !thread.exited() && start.elapsed() < Duration::from_secs(5) {
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert!(thread.exited(), "the page thread is still waiting on the dialog");
+    assert!(
+        thread.exited(),
+        "the page thread is still waiting on the dialog"
+    );
     assert!(reply.abandoned());
 }
 
@@ -242,7 +325,14 @@ fn a_dropped_reply_is_a_cancel() {
 #[test]
 fn an_inline_pages_dialog_never_waits() {
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
-    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 300, height: 200 }).expect("view");
+    let view = engine
+        .create_headless_view(Bounds {
+            x: 0,
+            y: 0,
+            width: 300,
+            height: 200,
+        })
+        .expect("view");
     let (handle, mut endpoint) = crate::connect(engine, view);
     let (reply, _loaded) = tokio::sync::oneshot::channel();
     handle.send(crate::PageCmd::LoadHtml {
@@ -253,10 +343,24 @@ fn an_inline_pages_dialog_never_waits() {
     });
     let start = std::time::Instant::now();
     endpoint.drain(None);
-    assert!(start.elapsed() < Duration::from_secs(2), "the window thread waited {:?}", start.elapsed());
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "the window thread waited {:?}",
+        start.elapsed()
+    );
     let (reply, mut rx) = tokio::sync::oneshot::channel();
-    handle.send(crate::PageCmd::Eval { script: "r".into(), reply });
+    handle.send(crate::PageCmd::Eval {
+        script: "r".into(),
+        reply,
+    });
     endpoint.drain(None);
-    assert!(rx.try_recv().expect("answered").expect("ran").contains("false"));
-    assert!(!handle.drain_events().iter().any(|e| matches!(e, crate::PageEvent::Dialog { .. })));
+    assert!(rx
+        .try_recv()
+        .expect("answered")
+        .expect("ran")
+        .contains("false"));
+    assert!(!handle
+        .drain_events()
+        .iter()
+        .any(|e| matches!(e, crate::PageEvent::Dialog { .. })));
 }

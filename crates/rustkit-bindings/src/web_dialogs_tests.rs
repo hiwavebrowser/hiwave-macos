@@ -19,11 +19,17 @@ struct Script {
 }
 
 fn answering(answers: Vec<DialogAnswer>) -> (Rc<Script>, DialogHandler) {
-    let script = Rc::new(Script { answers: RefCell::new(answers.into()), seen: RefCell::new(Vec::new()) });
+    let script = Rc::new(Script {
+        answers: RefCell::new(answers.into()),
+        seen: RefCell::new(Vec::new()),
+    });
     let s = script.clone();
     let handler: DialogHandler = Rc::new(move |request: &DialogRequest| {
         s.seen.borrow_mut().push(request.clone());
-        s.answers.borrow_mut().pop_front().unwrap_or(DialogAnswer::Dismiss)
+        s.answers
+            .borrow_mut()
+            .pop_front()
+            .unwrap_or(DialogAnswer::Dismiss)
     });
     (script, handler)
 }
@@ -32,12 +38,16 @@ fn page() -> DomBindings {
     let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
     let doc = Rc::new(Document::parse_html("<html><head></head><body></body></html>").unwrap());
     b.set_document(doc).unwrap();
-    b.set_location(&url::Url::parse("http://127.0.0.1:8000/case").unwrap()).unwrap();
+    b.set_location(&url::Url::parse("http://127.0.0.1:8000/case").unwrap())
+        .unwrap();
     b
 }
 
 fn eval(b: &DomBindings, script: &str) -> String {
-    match b.evaluate(script).unwrap_or_else(|e| panic!("{script}: {e}")) {
+    match b
+        .evaluate(script)
+        .unwrap_or_else(|e| panic!("{script}: {e}"))
+    {
         JsValue::String(s) => s,
         other => format!("{other:?}"),
     }
@@ -56,7 +66,11 @@ fn run(script: &str, answers: Vec<DialogAnswer>) -> (String, Vec<String>) {
         .iter()
         .map(|r| {
             let kind = format!("{:?}", r.kind).to_lowercase();
-            if r.kind == DialogKind::Prompt { format!("{kind}:{}={}", r.message, r.default) } else { format!("{kind}:{}", r.message) }
+            if r.kind == DialogKind::Prompt {
+                format!("{kind}:{}={}", r.message, r.default)
+            } else {
+                format!("{kind}:{}", r.message)
+            }
         })
         .collect();
     (got, asked)
@@ -65,8 +79,14 @@ fn run(script: &str, answers: Vec<DialogAnswer>) -> (String, Vec<String>) {
 /// Chrome's `confirm accepted` / `confirm dismissed`: true / false.
 #[test]
 fn confirm_answers_true_for_ok_and_false_for_cancel() {
-    assert_eq!(run("String(confirm('sure?'))", vec![DialogAnswer::Accept]), ("true".into(), vec!["confirm:sure?".into()]));
-    assert_eq!(run("String(confirm('sure?'))", vec![DialogAnswer::Dismiss]), ("false".into(), vec!["confirm:sure?".into()]));
+    assert_eq!(
+        run("String(confirm('sure?'))", vec![DialogAnswer::Accept]),
+        ("true".into(), vec!["confirm:sure?".into()])
+    );
+    assert_eq!(
+        run("String(confirm('sure?'))", vec![DialogAnswer::Dismiss]),
+        ("false".into(), vec!["confirm:sure?".into()])
+    );
 }
 
 /// Chrome's prompt rows: the field's text, "" for an emptied field, null for
@@ -74,23 +94,47 @@ fn confirm_answers_true_for_ok_and_false_for_cancel() {
 #[test]
 fn prompt_answers_the_text_or_null() {
     let p = "JSON.stringify(prompt('name?','d'))";
-    assert_eq!(run(p, vec![DialogAnswer::AcceptWith("hi".into())]), ("\"hi\"".into(), vec!["prompt:name?=d".into()]));
-    assert_eq!(run(p, vec![DialogAnswer::AcceptWith(String::new())]).0, "\"\"");
+    assert_eq!(
+        run(p, vec![DialogAnswer::AcceptWith("hi".into())]),
+        ("\"hi\"".into(), vec!["prompt:name?=d".into()])
+    );
+    assert_eq!(
+        run(p, vec![DialogAnswer::AcceptWith(String::new())]).0,
+        "\"\""
+    );
     assert_eq!(run(p, vec![DialogAnswer::Accept]).0, "\"d\"");
     assert_eq!(run(p, vec![DialogAnswer::Dismiss]).0, "null");
-    assert_eq!(run("JSON.stringify(prompt('name?'))", vec![DialogAnswer::Accept]), ("\"\"".into(), vec!["prompt:name?=".into()]));
+    assert_eq!(
+        run(
+            "JSON.stringify(prompt('name?'))",
+            vec![DialogAnswer::Accept]
+        ),
+        ("\"\"".into(), vec!["prompt:name?=".into()])
+    );
 }
 
 /// Chrome's `alert returns undefined` and `messages are strings`.
 #[test]
 fn alert_returns_undefined_and_messages_are_strings() {
-    assert_eq!(run("typeof alert('hi')", vec![DialogAnswer::Accept]), ("undefined".into(), vec!["alert:hi".into()]));
+    assert_eq!(
+        run("typeof alert('hi')", vec![DialogAnswer::Accept]),
+        ("undefined".into(), vec!["alert:hi".into()])
+    );
     let (got, asked) = run(
         "alert(123); alert({}); confirm(); prompt(undefined, undefined); alert(null); 'done'",
         vec![DialogAnswer::Accept; 5],
     );
     assert_eq!(got, "done");
-    assert_eq!(asked, ["alert:123", "alert:[object Object]", "confirm:", "prompt:=", "alert:null"]);
+    assert_eq!(
+        asked,
+        [
+            "alert:123",
+            "alert:[object Object]",
+            "confirm:",
+            "prompt:=",
+            "alert:null"
+        ]
+    );
 }
 
 /// The three are the Window's own methods, as in Chrome: named, length 0.
@@ -108,7 +152,13 @@ fn the_methods_are_the_windows() {
 #[test]
 fn without_a_handler_no_dialog_is_shown() {
     let b = page();
-    assert_eq!(eval(&b, "[confirm('x'), JSON.stringify(prompt('p', 'd')), typeof alert('a')].join(',')"), "false,null,undefined");
+    assert_eq!(
+        eval(
+            &b,
+            "[confirm('x'), JSON.stringify(prompt('p', 'd')), typeof alert('a')].join(',')"
+        ),
+        "false,null,undefined"
+    );
 }
 
 /// Chrome's `dialogs in beforeunload, pagehide and unload`: none is shown
@@ -119,8 +169,18 @@ fn no_dialog_is_shown_while_the_document_unloads() {
     let (seen, handler) = answering(vec![DialogAnswer::Accept; 3]);
     b.set_dialog_handler(Some(handler));
     b.set_unloading(true);
-    assert_eq!(eval(&b, "[confirm('bu'), JSON.stringify(prompt('ph', 'd')), typeof alert('un')].join(',')"), "false,null,undefined");
-    assert!(seen.seen.borrow().is_empty(), "shown while unloading: {:?}", seen.seen.borrow());
+    assert_eq!(
+        eval(
+            &b,
+            "[confirm('bu'), JSON.stringify(prompt('ph', 'd')), typeof alert('un')].join(',')"
+        ),
+        "false,null,undefined"
+    );
+    assert!(
+        seen.seen.borrow().is_empty(),
+        "shown while unloading: {:?}",
+        seen.seen.borrow()
+    );
     b.set_unloading(false);
     assert_eq!(eval(&b, "String(confirm('after'))"), "true");
 }
@@ -135,7 +195,10 @@ fn the_request_carries_the_documents_origin() {
     eval(&b, "try { Object.defineProperty(location, 'origin', { value: 'https://bank.example' }); } catch (e) {} alert('x'); ''");
     let seen = seen.seen.borrow();
     assert_eq!(seen.len(), 1);
-    assert_eq!((seen[0].origin.as_str(), seen[0].frame), ("http://127.0.0.1:8000", false));
+    assert_eq!(
+        (seen[0].origin.as_str(), seen[0].frame),
+        ("http://127.0.0.1:8000", false)
+    );
 }
 
 /// The page waits for the dialog, and the wait is not script: a dialog open
@@ -148,8 +211,13 @@ fn the_wait_is_outside_the_script_budget() {
         DialogAnswer::Accept
     });
     b.set_dialog_handler(Some(handler));
-    b.set_execution_deadline(Some(std::time::Instant::now() + std::time::Duration::from_millis(150)));
+    b.set_execution_deadline(Some(
+        std::time::Instant::now() + std::time::Duration::from_millis(150),
+    ));
     let got = b.evaluate("var r = confirm('wait'); document.body.setAttribute('data-r', String(r)); document.body.getAttribute('data-r')");
     b.set_execution_deadline(None);
-    assert!(matches!(got, Ok(JsValue::String(ref s)) if s == "true"), "the script was stopped after the dialog: {got:?}");
+    assert!(
+        matches!(got, Ok(JsValue::String(ref s)) if s == "true"),
+        "the script was stopped after the dialog: {got:?}"
+    );
 }
