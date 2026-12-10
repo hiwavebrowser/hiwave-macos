@@ -276,3 +276,68 @@ window.addEventListener('load',function(){r.textContent+=' L'});</script>";
     let (_, text, _, _) = run(page);
     assert_eq!(text, "C21 rs:interactive D rs:complete in:complete");
 }
+
+/// Chrome 148 (d1): `stop()` right after `sendBeacon` and a keepalive `fetch` does not recall
+/// them. Both requests reach the server, the beacon answers `true`, and the keepalive fetch's
+/// promise still rejects with a `TypeError`, as a plain fetch's does (a plain fetch never goes
+/// out). Run by the engine headless lib suite (`window_stop` filter).
+#[test]
+fn a_beacon_and_a_keepalive_fetch_leave_the_page_though_stop_follows() {
+    let page = "<p id=r>D1</p><script>var r=document.getElementById('r'); \
+r.textContent+=' beacon:'+navigator.sendBeacon('/beacon','b'); \
+fetch('/keep',{method:'POST',body:'k',keepalive:true}).then(function(){r.textContent+=' K-ok'},function(e){r.textContent+=' K-err:'+e.name}); \
+fetch('/plain').then(function(){r.textContent+=' P-ok'},function(e){r.textContent+=' P-err:'+e.name}); \
+window.stop();</script>";
+    let routes = vec![
+        ("/", "text/html", page.to_string()),
+        ("/beacon", "text/plain", "ok".to_string()),
+        ("/keep", "text/plain", "ok".to_string()),
+        ("/plain", "text/plain", "ok".to_string()),
+    ];
+    let (text, served) = run_served(routes, "/keep");
+    assert!(served.iter().any(|p| p == "/beacon"), "the beacon was recalled: {served:?}");
+    assert!(served.iter().any(|p| p == "/keep"), "the keepalive fetch was recalled: {served:?}");
+    assert!(!served.iter().any(|p| p == "/plain"), "a plain fetch went out after stop(): {served:?}");
+    let mut got: Vec<&str> = text.split(' ').collect();
+    let mut want = vec!["D1", "beacon:true", "K-err:TypeError", "P-err:TypeError"];
+    got.sort_unstable();
+    want.sort_unstable();
+    assert_eq!(got, want, "{text}");
+}
+
+/// Chrome 148 (d3): the same when the `stop()` is in a later script than the requests.
+#[test]
+fn a_keepalive_fetch_and_a_beacon_of_an_earlier_script_still_leave_when_a_later_one_stops() {
+    let page = "<p id=r>D3</p><script>var r=document.getElementById('r'); \
+fetch('/keep',{method:'POST',body:'k',keepalive:true}).then(function(){r.textContent+=' K-ok'},function(e){r.textContent+=' K-err:'+e.name}); \
+navigator.sendBeacon('/beacon','b');</script><script>window.stop();</script>";
+    let routes = vec![
+        ("/", "text/html", page.to_string()),
+        ("/beacon", "text/plain", "ok".to_string()),
+        ("/keep", "text/plain", "ok".to_string()),
+    ];
+    let (text, served) = run_served(routes, "/keep");
+    assert!(served.iter().any(|p| p == "/beacon"), "the beacon was recalled: {served:?}");
+    assert!(served.iter().any(|p| p == "/keep"), "the keepalive fetch was recalled: {served:?}");
+    assert!(text.contains("K-err:TypeError") && !text.contains("K-ok"), "{text}");
+}
+
+/// Chrome 148 (d2): `form.submit()` on a POST form and then `stop()` sends no request: the engine
+/// is asked for no navigation and holds no POST for one (POST-NAVIGATION). Pins #1821 and this
+/// PR together; it passed when written.
+#[test]
+fn a_post_form_submitted_then_stop_sends_no_request() {
+    let page = "<p id=r>D2</p><form id=f method=post action=/next_post><input name=q value=1></form>\
+<script>document.getElementById('f').submit(); window.stop();</script>";
+    let server = serve_routes(vec![("/", "text/html", page.to_string())]);
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 200, height: 100 }).expect("view");
+    let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(engine.load_url(view, url)).expect("load_url");
+    assert_eq!(engine.take_script_navigation(view), None, "the stopped submission asked to navigate");
+    assert!(
+        engine.views.get(&view).is_some_and(|v| v.armed_post.borrow().is_none()),
+        "a POST is armed for the stopped submission"
+    );
+}
