@@ -332,7 +332,12 @@ class DiskSweep(unittest.TestCase):
         fx = self.fx
         link = fx.home / "gate-queue"
         link.symlink_to(fx.queue)
-        r = sweep(fx, DISK_SWEEP_QUEUES="%s:%s" % (fx.queue, link))
+        # On aftermath the link resolves to .../repos/... while the real path is .../Repos/... (one
+        # folder on a case-insensitive disk): compare folders by device and inode, not by spelling.
+        other_case = fx.queue.parent / fx.queue.name.upper()
+        if not other_case.exists():
+            self.skipTest("case-sensitive file system")
+        r = sweep(fx, DISK_SWEEP_QUEUES="%s:%s:%s" % (fx.queue, link, other_case))
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertTrue((fx.run_live / "bins").exists())
         self.assertEqual(r.stdout.count("queue root "), 1, r.stdout)
