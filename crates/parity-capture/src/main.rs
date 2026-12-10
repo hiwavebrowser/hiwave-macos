@@ -180,13 +180,21 @@ struct Args {
     post_load_live: bool,
 
     /// Follow up to this many script navigations after a `--url` load, as the app does
-    /// (CAPTURE-FOLLOW-SCRIPT-NAV): `location.replace`/`href`, a form `submit()`, a meta refresh. After
-    /// the load, and if the page has not asked yet after a live window of [`FOLLOW_WAIT_MS`], the URL
-    /// the page asked for is loaded in the same view, and the capture goes on from that document.
-    /// Each hop is recorded in `script_navigations`. 0 (the default) follows none, and a capture
-    /// shows the first document, as before; boards do not pass it.
+    /// (CAPTURE-FOLLOW-SCRIPT-NAV): `location.replace`/`href`, a form `submit()`, a meta refresh. A
+    /// navigation the page asked for by the end of its load (or within `--follow-wait-ms`) is loaded
+    /// in the same view, and the capture goes on from that document. Each hop is recorded in
+    /// `script_navigations` with its own load counters; the result's `script_stats` counters stay
+    /// the first document's load. A page that asks for nothing captures as without the flag. 0 (the
+    /// default) follows none, and a capture shows the first document, as before.
     #[arg(long, default_value_t = 0)]
     follow_script_navigation: u32,
+
+    /// With `--follow-script-navigation`: how long the live loop runs, after a load whose page has
+    /// not asked to navigate, for a timer or a response handler to ask. 0 (the default) waits for
+    /// nothing, so a page that does not navigate gets no extra live time (the real-site board relies
+    /// on this; NAV-FOLLOW-HOME-SCRIPT-NAV R2 on #1849).
+    #[arg(long, default_value_t = 0)]
+    follow_wait_ms: u64,
 
     /// Run the page's CSS animations and transitions as the app does (the
     /// parity config holds them still so a frame is reproducible). For
@@ -563,24 +571,25 @@ struct ScriptStats {
 use rustkit_engine::WorkCounters;
 
 /// One script navigation `--follow-script-navigation` followed: where to (origin and path; the
-/// query is left out, as it can carry tokens), the document's HTTP status, and whether the page
-/// asked to replace its history entry (`location.replace`).
+/// query is left out, as it can carry tokens), the document's HTTP status, whether the page
+/// asked to replace its history entry (`location.replace`), and the hop's own load counters (the
+/// same measures as `ScriptStats::work_units` / `forced_layout_elements`, for this hop's load only).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 struct NavHop {
     url: String,
     status: Option<u16>,
     replace: bool,
+    #[serde(default)]
+    work_units: u64,
+    #[serde(default)]
+    forced_layout_elements: u64,
 }
-
-/// How long `--follow-script-navigation` runs the live loop, after a load whose page has not asked
-/// to navigate yet, for a timer or a response handler to ask.
-const FOLLOW_WAIT_MS: u64 = 1000;
 
 /// `--follow-script-navigation`: after a load, load what the page's script asked to navigate to,
 /// up to the flag's count of hops, as the app does (it loads the URL
 /// `Engine::take_script_navigation` gives it). A page that has not asked by the end of its load gets
-/// a live window of [`FOLLOW_WAIT_MS`] to ask (a timer, a response handler). A hop whose load fails
-/// fails the capture, with the hop in the message.
+/// a live window of `--follow-wait-ms` to ask (a timer, a response handler), none by default. A hop
+/// whose load fails fails the capture, with the hop in the message.
 fn follow_script_navigations(
     rt: &tokio::runtime::Runtime,
     engine: &mut rustkit_engine::Engine,
@@ -591,10 +600,11 @@ fn follow_script_navigations(
     for _ in 0..args.follow_script_navigation {
         let asked = match engine.take_script_navigation_with_replace(view_id) {
             Some(asked) => Some(asked),
-            None => {
-                run_live(rt, engine, view_id, FOLLOW_WAIT_MS, LivePacing::of(args));
+            None if args.follow_wait_ms > 0 => {
+                run_live(rt, engine, view_id, args.follow_wait_ms, LivePacing::of(args));
                 engine.take_script_navigation_with_replace(view_id)
             }
+            None => None,
         };
         let Some((target, replace)) = asked else { break };
         let base = engine.get_url(view_id);
@@ -602,9 +612,17 @@ fn follow_script_navigations(
             .or_else(|_| base.as_ref().ok_or(url::ParseError::RelativeUrlWithoutBase)?.join(&target))
             .map_err(|e| format!("Script navigation {} is not a URL: {e}", hops.len() + 1))?;
         let shown = format!("{}{}", next.origin().ascii_serialization(), next.path());
+        let units_before = rustkit_engine::js_work_units();
+        let elements_before = rustkit_engine::forced_layout_elements();
         rt.block_on(engine.load_url(view_id, next))
             .map_err(|e| format!("Failed to load script navigation {} ({shown}): {e:?}", hops.len() + 1))?;
-        hops.push(NavHop { url: shown, status: engine.http_status(view_id), replace });
+        hops.push(NavHop {
+            url: shown,
+            status: engine.http_status(view_id),
+            replace,
+            work_units: rustkit_engine::js_work_units().wrapping_sub(units_before),
+            forced_layout_elements: rustkit_engine::forced_layout_elements().wrapping_sub(elements_before),
+        });
     }
     Ok(hops)
 }
@@ -1337,14 +1355,16 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
         if let Err(e) = rt.block_on(engine.load_url(view_id, url)) {
             return result.failed("error", format!("Failed to load URL: {:?}", e));
         }
+        // The first document's load counters, read before any followed navigation (each hop carries
+        // its own in `script_navigations`).
+        let load_units = rustkit_engine::js_work_units().wrapping_sub(units_before);
+        let load_elements = rustkit_engine::forced_layout_elements().wrapping_sub(elements_before);
         if args.follow_script_navigation > 0 {
             match follow_script_navigations(&rt, &mut engine, view_id, args) {
                 Ok(hops) => result.script_navigations = Some(hops),
                 Err(e) => return result.failed("error", e),
             }
         }
-        let load_units = rustkit_engine::js_work_units().wrapping_sub(units_before);
-        let load_elements = rustkit_engine::forced_layout_elements().wrapping_sub(elements_before);
         // The engine shows a server's error page as the page, which is what
         // the app's user should see. A capture is of the site, not of its
         // error page: it fails as it did when the engine refused the
