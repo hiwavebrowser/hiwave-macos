@@ -2235,6 +2235,38 @@ fn open_new_tab_page(state: &Arc<Mutex<AppState>>, content: &impl ContentWebView
     chrome.take_keyboard();
 }
 
+/// `UserEvent::Navigate` as the event loop handles it: the shown tab's view is the one that loads
+/// (MULTI-VIEW-TABS), then the content view navigates. The first one at startup is the restored
+/// session's tab.
+#[cfg(all(target_os = "macos", feature = "rustkit"))]
+fn on_navigate(
+    views: &std::cell::RefCell<tab_views::TabViews>,
+    url: String,
+    initiator: NavInitiator,
+    state: &Arc<Mutex<AppState>>,
+    content: &impl ContentWebViewOps,
+    chrome: &impl ChromeUi,
+) -> NavOutcome {
+    if let Some(tab) = views.borrow().active_tab() {
+        views.borrow_mut().mark_loaded(tab);
+    }
+    navigate_content(url, initiator, state, content, chrome)
+}
+
+/// `UserEvent::NewTab` as the event loop handles it: the shown tab's view loads the start page.
+#[cfg(all(target_os = "macos", feature = "rustkit"))]
+fn on_new_tab(
+    views: &std::cell::RefCell<tab_views::TabViews>,
+    state: &Arc<Mutex<AppState>>,
+    content: &impl ContentWebViewOps,
+    chrome: &impl ChromeUi,
+) {
+    if let Some(tab) = views.borrow().active_tab() {
+        views.borrow_mut().mark_loaded(tab);
+    }
+    open_new_tab_page(state, content, chrome);
+}
+
 /// The tab a close or a switch selected (`UserEvent::ShowSelectedTab`):
 /// its page in the content view, and the keyboard where Chrome puts it for
 /// that tab: a new tab page's address bar, else the page, with the bar
@@ -2668,6 +2700,8 @@ mod idle_page_tests;
 #[cfg(all(test, target_os = "macos", feature = "rustkit"))]
 mod close_tab_tests;
 
+#[cfg(all(test, target_os = "macos", feature = "rustkit"))]
+mod startup_restore_tests;
 #[cfg(all(test, target_os = "macos", feature = "rustkit"))]
 mod tab_views_tests;
 
@@ -4859,9 +4893,8 @@ fn main() {
                 match user_event {
                     UserEvent::Navigate(url, initiator) => {
                         #[cfg(all(target_os = "macos", feature = "rustkit"))]
-                        if let Some(tab) = tab_views.borrow().active_tab() {
-                            tab_views.borrow_mut().mark_loaded(tab);
-                        }
+                        on_navigate(&tab_views, url, initiator, &state_for_events, &*content_for_events, &*chrome_for_events);
+                        #[cfg(not(all(target_os = "macos", feature = "rustkit")))]
                         navigate_content(url, initiator, &state_for_events, &*content_for_events, &*chrome_for_events);
                     }
                     UserEvent::ShowSelectedTab(id) => {
@@ -5011,9 +5044,8 @@ fn main() {
                     }
                     UserEvent::NewTab => {
                         #[cfg(all(target_os = "macos", feature = "rustkit"))]
-                        if let Some(tab) = tab_views.borrow().active_tab() {
-                            tab_views.borrow_mut().mark_loaded(tab);
-                        }
+                        on_new_tab(&tab_views, &state_for_events, &*content_for_events, &chrome_for_events);
+                        #[cfg(not(all(target_os = "macos", feature = "rustkit")))]
                         open_new_tab_page(&state_for_events, &*content_for_events, &chrome_for_events);
                     }
                     UserEvent::UpdateTitle(title) => {
