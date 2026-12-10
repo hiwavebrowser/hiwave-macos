@@ -34,3 +34,30 @@ fn a_row_locked_item_goes_after_the_earlier_ones_in_sparse_flow() {
 fn dense_flow_fills_the_hole() {
     assert_eq!(lefts("row dense"), "x@50,0 a@100,0 b@0,0");
 }
+
+/// Column flow with a definite row and an auto column (github's DataMarquee track: `grid-auto-flow:
+/// column`, each block `grid-row: 1 / span 2`): once the existing columns are full, an item
+/// starts the next implicit column. The column search ran on to its safety limit there and put
+/// the item ~1000 columns to the right. Chrome 148.0.7778.216: `a@0 b@100 c@160 d@260` for both
+/// `grid-row: 1 / span 2` and `grid-row: 1`.
+#[test]
+fn column_flow_items_with_a_definite_row_take_the_next_columns() {
+    for li in ["grid-row:1/span 2", "grid-row:1"] {
+        let html = format!(
+            "<style>body{{margin:0}}ul{{display:grid;grid-auto-flow:column;width:max-content;margin:0;padding:0;list-style:none}}\
+             li{{{li};width:100px;height:10px}}li:nth-child(2){{width:60px}}</style>\
+             <ul><li id=a></li><li id=b></li><li id=c></li><li id=d></li></ul>"
+        );
+        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        let id = engine.create_headless_view(Bounds::new(0, 0, 800, 600)).expect("headless view");
+        engine.load_html(id, &html).expect("load_html");
+        let value = engine
+            .execute_script(
+                id,
+                "Array.prototype.map.call(document.querySelectorAll('li'), function (l) { return l.id + '@' + l.offsetLeft + ',' + l.offsetTop; }).join(' ')",
+            )
+            .expect("script");
+        let got = value.strip_prefix("String(\"").and_then(|v| v.strip_suffix("\")")).unwrap_or(&value).to_string();
+        assert_eq!(got, "a@0,0 b@100,0 c@160,0 d@260,0", "{li}");
+    }
+}
