@@ -1103,6 +1103,8 @@ mod glyph_phase_tests;
 mod text_coverage_tests;
 #[cfg(all(test, feature = "headless"))]
 mod vector_clip_tests;
+#[cfg(all(test, feature = "headless", target_os = "macos"))]
+mod vertical_align_text_top_tests;
 #[cfg(all(test, feature = "headless"))]
 mod form_control_decoration_tests;
 #[cfg(all(test, feature = "headless"))]
