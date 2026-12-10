@@ -299,10 +299,32 @@ pub struct CodeBlock {
     #[cfg(feature = "trace")]
     #[unsafe_ignore_trace]
     pub(crate) traced: Cell<bool>,
+
+    /// HIWAVE PATCH (gc-external-bytes): the heap bytes this code block owns (`heap_bytes`),
+    /// charged to the collector while it lives.
+    #[unsafe_ignore_trace]
+    pub(crate) external: boa_gc::ExternalBytes,
 }
 
 /// ---- `CodeBlock` public API ----
 impl CodeBlock {
+    /// HIWAVE PATCH (gc-external-bytes): the heap bytes this code block owns outside its box:
+    /// bytecode, constants, bindings, handlers, inline caches and the other per-block tables.
+    #[must_use]
+    pub(crate) fn heap_bytes(&self) -> usize {
+        use std::mem::size_of_val;
+        self.bytecode.bytes.len()
+            + size_of_val(&*self.constants)
+            + size_of_val(&*self.bindings)
+            + size_of_val(&*self.handlers)
+            + size_of_val(&*self.ic)
+            + size_of_val(&*self.literal_sites)
+            + size_of_val(&*self.global_lexs)
+            + size_of_val(&*self.global_fns)
+            + size_of_val(&*self.global_vars)
+            + size_of_val(&*self.mapped_arguments_binding_indices)
+    }
+
     // HIWAVE PATCH (error-detail)
     /// What the host reports of an error thrown by this code.
     #[must_use]
@@ -348,6 +370,8 @@ impl CodeBlock {
             regexp_literals: Default::default(),
             #[cfg(feature = "trace")]
             traced: Cell::new(false),
+            // An empty block owns nothing outside its box.
+            external: boa_gc::ExternalBytes::default(),
         }
     }
 

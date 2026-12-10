@@ -81,3 +81,22 @@ drops down the slow path. `drop_tls_checks()` counts slow-path reads per thread,
 **Tests.** `crates/rustkit-js/tests/gc_drop_tls.rs`: 1000 handle drops outside a collection read the
 flag 0 times (1000 before). `crates/rustkit-js/tests/gc_drop_tls_sweep.rs`: a collection's sweep still
 reads it, and an unreachable cycle is freed. One test per file, since the count is process-wide.
+
+## Patch: memory a value owns outside its box counts toward collection (`gc-external-bytes`)
+
+**Why.** IDLE-GROWTH (#1803 follow-up): the trigger compared only the boxes' bytes with the
+threshold. A compiled script's bytecode and source text are malloc its boxes own, several times
+their size, so with the 64 MiB floor several hundred MB of dead compiled code could wait for a
+collection.
+
+**What.** `src/lib.rs`: `ExternalBytes(n)`, a charge a value holds (empty `Trace`): made, it adds
+`n` to a thread-local count; dropped (with the value, in a sweep), it takes it back; cloned, it
+charges again. `external_bytes()` reads the count. `Allocator::manage_state` collects when the
+boxes' bytes plus the external bytes pass the threshold, and the scaled policy sets the next
+threshold from both. The count is a `Cell` apart from the collector's `RefCell`, so a charge can be
+dropped during a sweep. `heap_threshold()` still reports the boxes' bytes alone. Marked
+`HIWAVE PATCH (gc-external-bytes)`. Charged by boa_engine's code blocks and source text (see
+`third_party/boa_engine/patches/gc-external-bytes.md`).
+
+**Tests.** `crates/rustkit-js/tests/eval_unique_bounded.rs`.
+

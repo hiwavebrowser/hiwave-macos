@@ -135,11 +135,12 @@ impl DomBindings {
                 "error": reason,
             }),
         };
-        // A JSON document inside a JS string literal: quote it with serde.
-        let quoted = serde_json::to_string(&payload.to_string()).unwrap_or_default();
-        let delivered = self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "return __rk.net ? __rk.net.deliver({quoted}) : false"
-        ), &[]);
+        // The JSON document is an argument, not source (IDLE-GROWTH: one script for every
+        // response, compiled once).
+        let delivered = self
+            .runtime
+            .borrow_mut()
+            .evaluate_host_turn("return __rk.net ? __rk.net.deliver(__a[0]) : false", &[&payload.to_string()]);
         // Nobody was waiting (aborted, navigated away): the body goes too.
         self.runtime.borrow_mut().drop_stashed_bytes(id);
         Ok(matches!(delivered?, JsValue::Boolean(true)))
@@ -182,9 +183,11 @@ impl DomBindings {
     /// does not settle it. The engine delivers the answer on a turn that
     /// still has JavaScript budget. `false` when nothing is waiting for `id`.
     pub fn shelve_net_request(&self, id: u64) -> bool {
-        match self.runtime.borrow_mut().evaluate_host_bookkeeping(&format!(
-            "return __rk.net ? __rk.net.shelve({id}) : false"
-        )) {
+        match self
+            .runtime
+            .borrow_mut()
+            .evaluate_host_bookkeeping_with("return __rk.net ? __rk.net.shelve(+__a[0]) : false", &[&id.to_string()])
+        {
             Ok(JsValue::Boolean(kept)) => kept,
             _ => false,
         }
@@ -206,10 +209,7 @@ impl DomBindings {
     /// of rounds or of the network cap). Returns how many were waiting.
     /// A request shelved with [`Self::shelve_net_request`] is not one of them.
     pub fn fail_pending_net_requests(&self, reason: &str) -> usize {
-        let quoted = serde_json::to_string(reason).unwrap_or_default();
-        match self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "return __rk.net ? __rk.net.fail_all({quoted}) : 0"
-        ), &[]) {
+        match self.runtime.borrow_mut().evaluate_host_turn("return __rk.net ? __rk.net.fail_all(__a[0]) : 0", &[reason]) {
             Ok(JsValue::Number(n)) => n as usize,
             _ => 0,
         }
