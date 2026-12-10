@@ -62,23 +62,33 @@ Line numbers are for develop at `1b6b31279`.
   `set_view_visible` (`lib.rs:9737`).
 - Teardown:
   1. `RustKitView::drop` (`webview_rustkit.rs:1513`) cancels the load.
-  2. With the flag off it sends `PageCmd::Close`, which calls
+  2. On the inline path it sends `PageCmd::Close`, which calls
      `engine.destroy_view` (`lib.rs:5068`). That removes the document,
      bindings, layout, media, image and commit entries, and the presenter
-     view. With the flag on, `ContentThread::shutdown` sends Close and
+     view. On the content thread, `ContentThread::shutdown` sends Close and
      detaches the thread.
   3. Nobody has checked that a dropped view frees everything.
 
 ### 1.3 Threading modes
 
-- **`HIWAVE_CONTENT_THREAD` off (the default).** Each `RustKitView` builds
-  its own `Engine` on the window thread. `submit` drains the `PageEndpoint`
-  in place. Loads advance in slices (`step_load`), and `process_events` runs
-  one `PumpLive` turn. Every live page in this mode costs window-thread time.
-- **`HIWAVE_CONTENT_THREAD=1`.** There is one `page` thread per view
-  (`ContentThread::spawn`). Its engine and current-thread tokio runtime pump
-  themselves. The window owns a `WindowSurface` (NSView, GPU surface,
-  presenter) and draws the newest `FrameCommit` in `present_latest`.
+The shipped app runs the content thread: `default_content_thread_on`
+(`main.rs:3136`) sets `HIWAVE_CONTENT_THREAD=1` when the variable is unset.
+The engine's own default stays off, so parity-capture and the engine tests
+keep the inline path. `HIWAVE_CONTENT_THREAD=0` is the app's escape hatch.
+
+- **Content thread (the app's default).** There is one `page` thread per
+  view (`ContentThread::spawn`). Its engine and current-thread tokio runtime
+  pump themselves. The window owns a `WindowSurface` (NSView, GPU surface,
+  presenter) and draws the newest `FrameCommit` in `present_latest`. The
+  page's chrome updates (URL, title, loading) reach the window only on this
+  path.
+- **Inline (`HIWAVE_CONTENT_THREAD=0`).** Each `RustKitView` builds its own
+  `Engine` on the window thread. `submit` drains the `PageEndpoint` in place.
+  Loads advance in slices (`step_load`), and `process_events` runs one
+  `PumpLive` turn. Every live page in this mode costs window-thread time.
+  `take_chrome_updates` returns nothing here today (the events are dropped),
+  so per-tab event tagging (4.3) applies to the content-thread path; the
+  inline path keeps its current behaviour for titles and URLs.
 
 ### 1.4 Input, focus, IME, resize, paint
 
@@ -271,12 +281,12 @@ Implementation:
   - `pump_live_real` gets a `hidden` mode: rAF is not advanced, and the timer
     advance is limited to one batch per 1000 ms of page clock.
   - Both threading modes share this, because it sits under `PageCmd`.
-- **Same-thread mode.** The loop calls `process_events()` on the active view
+- **Inline mode (`HIWAVE_CONTENT_THREAD=0`).** The loop calls `process_events()` on the active view
   every wake, as today. Background views run on a 1 s tick: `live_wake` takes
   the earliest of the active view's next timer and the next background tick.
   A busy background page can still hold the window thread for one turn. The
   existing 5 s background stop (threads plan, decision 1) bounds that turn.
-- **Content-thread mode.** Each page thread throttles itself from its
+- **Content-thread mode (the app default).** Each page thread throttles itself from its
   `visible` flag. The window just does not present a hidden view's commits.
 
 ## 6. Memory budget and discard
@@ -422,7 +432,7 @@ adds `request_id`, the proxy and the routing.
 
 ## 10. Both threading modes
 
-| Concern | Flag off (default) | Flag on |
+| Concern | Inline (`HIWAVE_CONTENT_THREAD=0`) | Content thread (app default) |
 |---|---|---|
 | Who builds a tab's engine | window thread, in `RustKitView::with_shield_counter` | the tab's own `page` thread |
 | Background pumping | window loop, 1 s tick per background view | the page thread throttles itself |
