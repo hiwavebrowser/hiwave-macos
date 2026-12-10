@@ -31600,10 +31600,62 @@ fn parse_color_stops(value: &str, angular: bool) -> Option<Vec<rustkit_css::Colo
         Unread,
         Invalid,
     }
-    const MATH: [&str; 22] = [
+    const MATH: [&str; 25] = [
         "calc", "-webkit-calc", "min", "max", "clamp", "round", "mod", "rem", "abs", "sign", "sin", "cos", "tan",
-        "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp",
+        "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp", "progress", "sibling-index",
+        "sibling-count",
     ];
+    const ANGLES: [&str; 4] = ["deg", "grad", "rad", "turn"];
+    const LENGTHS: [&str; 45] = [
+        "px", "em", "rem", "ex", "rex", "cap", "rcap", "ch", "rch", "ic", "ric", "lh", "rlh", "vw", "vh", "vi", "vb",
+        "vmin", "vmax", "svw", "svh", "svi", "svb", "svmin", "svmax", "lvw", "lvh", "lvi", "lvb", "lvmin", "lvmax",
+        "dvw", "dvh", "dvi", "dvb", "dvmin", "dvmax", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax", "cm", "mm",
+    ];
+    const LENGTHS_2: [&str; 4] = ["q", "in", "pt", "pc"];
+    // A number (with an exponent, `1e3`) and the unit after it.
+    let split_dimension = |token: &str| -> Option<(f32, String)> {
+        let b = token.as_bytes();
+        let mut i = usize::from(matches!(b.first(), Some(b'+' | b'-')));
+        while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'.') {
+            i += 1;
+        }
+        if i < b.len() && b[i] == b'e' {
+            let mut j = i + 1;
+            if j < b.len() && matches!(b[j], b'+' | b'-') {
+                j += 1;
+            }
+            if j < b.len() && b[j].is_ascii_digit() {
+                while j < b.len() && b[j].is_ascii_digit() {
+                    j += 1;
+                }
+                i = j;
+            }
+        }
+        let n = token[..i].parse::<f32>().ok().filter(|n| n.is_finite())?;
+        Some((n, token[i..].to_string()))
+    };
+    let known_length = |unit: &str| LENGTHS.contains(&unit) || LENGTHS_2.contains(&unit);
+    // The units inside a math function must all be of the kind the gradient
+    // wants (lengths for linear and radial, angles for conic, `%` for both).
+    let math_ok = |body: &str| -> bool {
+        let mut rest = body;
+        while let Some(at) = rest.find(|c: char| c.is_ascii_digit()) {
+            let tail = &rest[at..];
+            let Some((_, unit)) = split_dimension(tail) else {
+                return false;
+            };
+            let numeric = tail.len() - unit.len();
+            let word: String = unit.chars().take_while(|c| c.is_ascii_alphabetic()).collect();
+            if !word.is_empty() {
+                let ok = if angular { ANGLES.contains(&word.as_str()) } else { known_length(&word) };
+                if !ok {
+                    return false;
+                }
+            }
+            rest = &tail[numeric + word.len()..];
+        }
+        true
+    };
     let classify = |token: &str| -> Token {
         let token = token.to_ascii_lowercase();
         let num = |text: &str| text.parse::<f32>().ok().filter(|n| n.is_finite());
@@ -31612,16 +31664,15 @@ fn parse_color_stops(value: &str, angular: bool) -> Option<Vec<rustkit_css::Colo
         }
         if let Some(open) = token.find('(') {
             let math = token.ends_with(')') && MATH.contains(&&token[..open]);
-            return if math { Token::Unread } else { Token::Invalid };
+            return if math && math_ok(&token[open + 1..token.len() - 1]) { Token::Unread } else { Token::Invalid };
         }
         if let Some(n) = num(&token) {
             return if n == 0.0 { Token::Read(StopPosition::Percent(0.0)) } else { Token::Invalid };
         }
-        let split = token.find(|c: char| c.is_ascii_alphabetic()).unwrap_or(token.len());
-        let (digits, unit) = token.split_at(split);
-        let Some(n) = num(digits).filter(|_| !unit.is_empty() && unit.bytes().all(|b| b.is_ascii_alphabetic())) else {
+        let Some((n, unit)) = split_dimension(&token).filter(|(_, u)| !u.is_empty()) else {
             return Token::Invalid;
         };
+        let unit = unit.as_str();
         match (angular, unit) {
             (true, "deg") => Token::Read(StopPosition::Percent(n / 360.0)),
             (true, "grad") => Token::Read(StopPosition::Percent(n / 400.0)),
@@ -31629,7 +31680,8 @@ fn parse_color_stops(value: &str, angular: bool) -> Option<Vec<rustkit_css::Colo
             (true, "turn") => Token::Read(StopPosition::Percent(n)),
             (true, _) | (false, "deg" | "grad" | "rad" | "turn") => Token::Invalid,
             (false, "px") => Token::Read(StopPosition::Pixels(n)),
-            (false, _) => Token::Unread,
+            (false, u) if known_length(u) => Token::Unread,
+            (false, _) => Token::Invalid,
         }
     };
     // Top-level tokens: a color like `rgb(0 0 0 / 50%)` holds its own spaces.

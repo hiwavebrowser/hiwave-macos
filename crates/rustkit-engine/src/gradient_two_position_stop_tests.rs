@@ -63,7 +63,7 @@ fn a_position_the_reader_does_not_understand_keeps_the_colour() {
     for stop in ["red calc(10px + 5%)", "red 2em", "red 1.5rem", "red 10vw", "red calc(50% - 1px)"] {
         assert_eq!(colours(stop, false), vec![(red, None)], "{stop}");
     }
-    assert_eq!(colours("blue calc(100% - 1px)", true), vec![(blue, None)]);
+    assert_eq!(colours("blue calc(100% - 1deg)", true), vec![(blue, None)]);
     // A known position next to an unread one: the known stop, and one that is automatic.
     let both = parse_color_stops("red 10% calc(20% + 1px)", false).unwrap();
     assert_eq!(both.iter().map(|s| s.position.is_some()).collect::<Vec<_>>(), [true, false]);
@@ -109,5 +109,33 @@ fn stop_positions_are_classified_by_token_type() {
     }
     for stop in ["red 2em", "red 10px", "red 50", "red foo"] {
         assert!(parse_color_stops(stop, true).is_none(), "conic {stop} is invalid");
+    }
+}
+
+/// GRADIENT-STOP-TOKEN-NITS (Atlas seq 3095, R2 6273879853), the follow-ups
+/// to #1753: exponent dimensions parse (`1e3px`, valid CSS develop took); a
+/// wrong-kind or unknown unit (`10s`, `1fr`, `10foo`) invalidates a linear or
+/// radial gradient; a conic gradient type-checks math functions
+/// (`calc(10px)` invalidates, `calc(10% + 5deg)` does not) and so does a
+/// linear one (`calc(1deg)`); newer math functions are accepted. Cases as the
+/// review gave them for Chrome 148; I ran no probe. Run by
+/// `cargo test -p rustkit-engine --lib --features headless gradient_two_position`.
+#[test]
+fn stop_token_nits() {
+    let read = |stop: &str, angular: bool| parse_color_stops(stop, angular).map(|v| v.len());
+    let exp = parse_color_stops("red 1e3px", false).unwrap();
+    assert_eq!(exp[0].position, Some(rustkit_css::StopPosition::Pixels(1000.0)));
+    assert_eq!(read("red 1.5E-1em", false), Some(1));
+    assert_eq!(read("red 1e3turn", true), Some(1));
+    for stop in ["red 10s", "red 1fr", "red 10foo", "red 10dpi", "red 5ms", "red calc(1deg)", "red calc(10px + 1s)"] {
+        assert_eq!(read(stop, false), None, "{stop} is invalid");
+    }
+    assert_eq!(read("red 10dppx", true), None);
+    assert_eq!(read("red calc(10px)", true), None, "conic calc of a length");
+    assert_eq!(read("red calc(10% + 5deg)", true), Some(1));
+    assert_eq!(read("red calc(0.5turn)", true), Some(1));
+    assert_eq!(read("red calc(10px + 5%)", false), Some(1));
+    for stop in ["red progress(5px from 0px to 10px)", "red calc(sibling-index() * 10px)", "red sibling-count()"] {
+        assert_eq!(read(stop, false), Some(1), "{stop} is valid");
     }
 }
