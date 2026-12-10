@@ -305,8 +305,10 @@ pub enum PageInput {
     FormSubmit {
         reply: oneshot::Sender<Option<String>>,
     },
+    /// The page's own navigation: where to, whether it replaces the entry, and
+    /// what asked (`ScriptNavigation::initiator`) for the app's log line.
     TakeNavigation {
-        reply: oneshot::Sender<Option<(String, bool)>>,
+        reply: oneshot::Sender<Option<(String, bool, String)>>,
     },
     HasFocus {
         reply: oneshot::Sender<bool>,
@@ -927,7 +929,10 @@ impl EndpointSide {
                         from_user: false,
                     });
                 }
-                let _ = reply.send(taken.map(|nav| (nav.url, nav.replace)));
+                let _ = reply.send(taken.map(|nav| {
+                    let initiator = nav.initiator();
+                    (nav.url, nav.replace, initiator)
+                }));
             }
             PageInput::HasFocus { reply } => {
                 let (focused, _) = self.emit_focus(engine);

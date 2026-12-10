@@ -2647,6 +2647,28 @@ fn node_info(
         // web_cssom.js: the lifetime of a <style>'s sheet (new children or
         // a move make a new one); a sheet's `disabled` belongs to one.
         "sheetGen" => JsValue::Number(node.sheet_generation() as f64),
+        // web_forms.js: the DOM's mutation generation (`rustkit_dom::mutation_generation`),
+        // for caches of what a tree walk found.
+        "domGen" => JsValue::Number(rustkit_dom::mutation_generation() as f64),
+        // web_forms.js: whether any element in the node's tree has a `form` attribute
+        // (a control naming its form by id), so `form.elements` walks the document only
+        // then. A native walk: the page's selector matcher is not needed for it.
+        "anyFormAttr" => {
+            let mut root = node.clone();
+            while let Some(parent) = root.parent() {
+                root = parent;
+            }
+            let mut stack = vec![root];
+            let mut any = false;
+            while let Some(n) = stack.pop() {
+                if n.get_attribute("form").is_some() {
+                    any = true;
+                    break;
+                }
+                stack.extend(n.children());
+            }
+            JsValue::Boolean(any)
+        }
         // web_cssom.js: a `<link>`'s loaded sheet (LINK-STYLESHEET-CSSRULES):
         // its number, 0 for none, then its text, null when the sheet is
         // another origin's.
@@ -9190,6 +9212,15 @@ const WRAPPERS_JS: &str = r#"
         noteSubmit: function (form, submitter) {
             var s = form != null ? form[SLOT] : undefined, b = submitter != null ? submitter[SLOT] : undefined;
             if (s && s.gen === gen) N.submit(s.gen, s.id, b && b.gen === gen ? b.id : null);
+        },
+        // The DOM's mutation generation: equal readings mean no tree changed between.
+        domGen: function (el) {
+            var s = el != null ? el[SLOT] : undefined;
+            return s && s.gen === gen ? N.info(s.gen, s.id, 'domGen') : null;
+        },
+        anyFormAttr: function (el) {
+            var s = el != null ? el[SLOT] : undefined;
+            return s && s.gen === gen ? N.info(s.gen, s.id, 'anyFormAttr') : null;
         },
         setActivation: function (f) { activation = f; },
         // The engine's own click, reset and dispatch, for the activation

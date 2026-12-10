@@ -2149,6 +2149,9 @@ struct ViewState {
     primary_button_down: bool,
     /// The element the press in progress landed on (raw NodeId).
     press_target: Option<usize>,
+    /// The image button the person's click being handled hit, and where in it from
+    /// its padding edge, for the submission's `name.x`/`name.y` (`click_at_point`).
+    image_click: std::cell::Cell<Option<(usize, i32, i32)>>,
     select_drag: Option<selection::SelectDrag>,
     /// Which press of a multi-click the button went down for (1 single,
     /// 2 double...): the release fires `dblclick` after the second.
@@ -4835,6 +4838,7 @@ impl Engine {
             hover_hit_at: None,
             primary_button_down: false,
             press_target: None,
+            image_click: std::cell::Cell::new(None),
             drag: drag_drop::DragState::default(),
             press_settled_focus: false,
             press_clicks: 1,
@@ -4969,6 +4973,7 @@ impl Engine {
             hover_hit_at: None,
             primary_button_down: false,
             press_target: None,
+            image_click: std::cell::Cell::new(None),
             drag: drag_drop::DragState::default(),
             press_settled_focus: false,
             press_clicks: 1,
@@ -5120,6 +5125,7 @@ impl Engine {
             hover_hit_at: None,
             primary_button_down: false,
             press_target: None,
+            image_click: std::cell::Cell::new(None),
             drag: drag_drop::DragState::default(),
             press_settled_focus: false,
             press_clicks: 1,
@@ -6666,6 +6672,24 @@ impl Engine {
         Some(node.id.raw())
     }
 
+    /// The `<input type=image>` at a VIEWPORT point, and the point from its padding
+    /// edge in whole CSS pixels (Chrome 148: a click at (15, 10) on a button at the
+    /// origin with a 3px border sends 12 and 7).
+    fn image_click_at(&self, id: EngineViewId, viewport_x: f32, viewport_y: f32) -> Option<(usize, i32, i32)> {
+        let raw = self.element_at_point(id, viewport_x, viewport_y)?;
+        let node = self.node(id, raw)?;
+        let is_image = node.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("input"))
+            && node.get_attribute("type").is_some_and(|t| t.trim().eq_ignore_ascii_case("image"));
+        if !is_image {
+            return None;
+        }
+        let view = self.views.get(&id)?;
+        let pad = box_of_node(view.layout.as_deref()?, raw)?.dimensions.padding_box();
+        let x = viewport_x + view.scroll_offset.0 - pad.x;
+        let y = viewport_y + view.scroll_offset.1 - pad.y;
+        Some((raw, x.floor().max(0.0) as i32, y.floor().max(0.0) as i32))
+    }
+
     /// An element (raw NodeId) and the elements above it, innermost first.
     fn element_chain(&self, id: EngineViewId, raw: usize) -> Vec<usize> {
         let mut chain = Vec::new();
@@ -6802,6 +6826,11 @@ impl Engine {
         // A submit made outside a click (a timer, a callback) has nobody to
         // navigate for it yet; this click must not pick it up.
         self.take_submit_request(id);
+        // An image button this click submits sends where it was hit.
+        let image_click = if elsewhere.is_none() { self.image_click_at(id, viewport_x, viewport_y) } else { None };
+        if let Some(view) = self.views.get(&id) {
+            view.image_click.set(image_click);
+        }
         // A disabled form control takes no click from the user: no event,
         // and no default action for anything around it (HTML §4.10.18.5).
         let not_cancelled = match elsewhere {
@@ -6832,6 +6861,9 @@ impl Engine {
                 .filter(|sub| sub.is_self_target())
                 .map(|sub| sub.url)
         });
+        if let Some(view) = self.views.get(&id) {
+            view.image_click.set(None);
+        }
         let focused = self.focused_tag(id);
         // The listeners may have moved or replaced what is under the point;
         // the default action reads the layout they left behind.
@@ -9468,6 +9500,36 @@ impl Engine {
         not_cancelled
     }
 
+    /// A `<select>`'s `size`, parsed as HTML's non-negative integer (`"3px"` is 3);
+    /// `None` when it is missing or not a number. 0 means the default.
+    fn select_size(node: &Rc<Node>) -> Option<u32> {
+        let raw = node.get_attribute("size")?;
+        let digits: String = raw
+            .trim_start_matches(['\t', '\n', '\x0c', '\r', ' '])
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        digits.parse::<u64>().ok().map(|n| n.min(u32::MAX as u64) as u32).filter(|&n| n > 0)
+    }
+
+    /// An option's text: its descendant text, leaving out what is inside a `script`
+    /// (HTML's or SVG's), as `HTMLOptionElement.text` reads it (Chrome 148).
+    fn option_text(option: &Rc<Node>) -> String {
+        fn walk(node: &Rc<Node>, out: &mut String) {
+            for child in node.children() {
+                match &child.node_type {
+                    NodeType::Text(data) => out.push_str(data),
+                    NodeType::Element { tag_name, .. } if tag_name.eq_ignore_ascii_case("script") => {}
+                    NodeType::Element { .. } => walk(&child, out),
+                    _ => {}
+                }
+            }
+        }
+        let mut out = String::new();
+        walk(option, &mut out);
+        out
+    }
+
     /// Build the submission of `form`. `submitter` is the button that
     /// submitted it (by raw NodeId): its own name and value go with the
     /// form's data, in tree order. The same limits as
@@ -9562,13 +9624,32 @@ impl Engine {
             if owner_of(&node) != Some(form_raw) {
                 continue;
             }
+            let is_submitter = submitter == Some(node.id.raw());
+            // An image button is successful only as the submitter, and sends where it
+            // was clicked, from its padding edge: `name.x` and `name.y`, or `x` and `y`
+            // with no name; (0, 0) for a click that was not a person's at a point
+            // (a key, `click()`, `requestSubmit()`). Chrome 148.
+            if tag == "input" && attributes.get("type").is_some_and(|t| t.trim().eq_ignore_ascii_case("image")) {
+                if is_submitter && !Self::in_disabled_control(node.clone()) {
+                    let (x, y) = view
+                        .image_click
+                        .get()
+                        .filter(|(n, _, _)| *n == node.id.raw())
+                        .map_or((0, 0), |(_, x, y)| (x, y));
+                    let name = attributes.get("name").cloned().unwrap_or_default();
+                    for (axis, at) in [("x", x), ("y", y)] {
+                        let key = if name.is_empty() { axis.to_string() } else { format!("{name}.{axis}") };
+                        entries.push(FormDataEntry { name: key, value: FormDataValue::String(at.to_string()) });
+                    }
+                }
+                continue;
+            }
             // A control without a name is not successful (HTML §4.10), and disabled
             // controls (their own `disabled`, or a disabled fieldset's) never submit.
             let name = attributes.get("name").cloned().unwrap_or_default();
             if name.is_empty() || Self::in_disabled_control(node.clone()) {
                 continue;
             }
-            let is_submitter = submitter == Some(node.id.raw());
             let string = |value: String| FormDataEntry { name: name.clone(), value: FormDataValue::String(value) };
             match tag.as_str() {
                 // A button is successful only as the submitter.
@@ -9578,17 +9659,22 @@ impl Engine {
                         entries.push(string(attributes.get("value").cloned().unwrap_or_default()));
                     }
                 }
-                // Each selected option; in a single select with none selected, the one it
-                // shows (the first enabled). An option's value is its `value`, else its
-                // text with ASCII whitespace stripped and collapsed (Chrome 148).
+                // Each selected option. A drop-down (no `multiple`, display size 1) with
+                // none selected submits the one it shows, the first enabled; a list box
+                // (`size` above 1) with none selected submits nothing. An option's value
+                // is its `value`, else its text (Chrome 148).
                 "select" => {
                     let options = select_popup::options_of(&node);
                     let live = view.lay.checked_states.borrow();
                     let selected = |o: &select_popup::SelectOption| live.get(&o.node).copied().unwrap_or(o.default_selected);
-                    let picked: Vec<usize> = if node.get_attribute("multiple").is_some() {
+                    let multiple = node.get_attribute("multiple").is_some();
+                    let drop_down = !multiple && Self::select_size(&node).is_none_or(|n| n <= 1);
+                    let picked: Vec<usize> = if multiple {
                         (0..options.len()).filter(|&i| selected(&options[i])).collect()
-                    } else {
+                    } else if drop_down || options.iter().any(selected) {
                         select_popup::displayed_index(&options, selected).into_iter().collect()
+                    } else {
+                        Vec::new()
                     };
                     for i in picked {
                         let option = &options[i];
@@ -9600,8 +9686,7 @@ impl Engine {
                         };
                         let value = match option_node.get_attribute("value") {
                             Some(v) => v.to_string(),
-                            None => option_node
-                                .text_content()
+                            None => Self::option_text(&option_node)
                                 .split(|c: char| matches!(c, '\t' | '\n' | '\x0c' | '\r' | ' '))
                                 .filter(|w| !w.is_empty())
                                 .collect::<Vec<_>>()
@@ -9628,6 +9713,9 @@ impl Engine {
                         .unwrap_or_else(|| {
                             if tag == "textarea" {
                                 node.text_content()
+                            } else if kind == "submit" && !attributes.contains_key("value") {
+                                // A submit button with no value sends its label (Chrome 148).
+                                "Submit".into()
                             } else if matches!(kind.as_str(), "checkbox" | "radio") {
                                 attributes.get("value").cloned().unwrap_or_else(|| "on".into())
                             } else {

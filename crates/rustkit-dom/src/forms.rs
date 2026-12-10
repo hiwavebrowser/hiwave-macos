@@ -1578,10 +1578,20 @@ impl FormState {
         let mut out = url::form_urlencoded::Serializer::new(String::new());
         for e in entries {
             if let FormDataValue::String(v) = &e.value {
-                out.append_pair(&e.name, v);
+                out.append_pair(&Self::crlf(&e.name), &Self::crlf(v));
             }
         }
         out.finish().into_bytes()
+    }
+
+    /// Converting the entry list to name-value pairs normalizes every line break (a
+    /// lone CR, a lone LF, or CRLF) to CRLF (HTML "convert to a list of name-value
+    /// pairs"; Chrome 148 sends a textarea's `a\nb` as `a%0D%0Ab`).
+    fn crlf(text: &str) -> std::borrow::Cow<'_, str> {
+        if !text.contains(['\r', '\n']) {
+            return std::borrow::Cow::Borrowed(text);
+        }
+        std::borrow::Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n").replace('\n', "\r\n"))
     }
 
     fn encode_text_plain(entries: &[FormDataEntry]) -> Vec<u8> {

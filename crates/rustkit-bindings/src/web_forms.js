@@ -365,11 +365,33 @@
     // ---- form (HTML §4.10.3). Image buttons are not in `elements`.
     // In tree order: the form's own listed elements and those a `form="id"` ties
     // to it from anywhere in its tree.
+    // A form's listed controls in tree order: its descendants, and when some control
+    // in the document has a `form` attribute, the document's controls that name it.
+    // Pages read `form.elements` in loops, so the walk is kept until the DOM changes
+    // (the mutation generation), and the whole document is walked only when a
+    // `form` attribute exists (R2 on #1820).
+    var domGen = internals.domGen || function () { return null; };
+    var nativeAnyFormAttr = internals.anyFormAttr || function () { return null; };
+    var listedCache = new WeakMap(), formAttrCache = new WeakMap();
+    function anyFormAttribute(form, doc, gen) {
+        var hit = gen !== null ? formAttrCache.get(doc) : undefined;
+        if (hit && hit.gen === gen) return hit.any;
+        var any = nativeAnyFormAttr(form);
+        if (any === null) any = true;
+        if (gen !== null) formAttrCache.set(doc, { gen: gen, any: any });
+        return any;
+    }
     function listedOf(form) {
-        var root = form.isConnected && form.id ? form.ownerDocument : form;
-        return descendants(root, LISTED).filter(function (el) {
+        var gen = domGen(form);
+        var hit = gen !== null ? listedCache.get(form) : undefined;
+        if (hit && hit.gen === gen) return hit.list.slice();
+        var doc = form.ownerDocument;
+        var root = form.isConnected && form.id && anyFormAttribute(form, doc, gen) ? doc : form;
+        var list = descendants(root, LISTED).filter(function (el) {
             return !(el.localName === 'input' && el.type === 'image') && formOwner(el) === form;
         });
+        if (gen !== null) listedCache.set(form, { gen: gen, list: list });
+        return list.slice();
     }
     getter(Form, 'elements', function () { return collection(listedOf(this)); });
     getter(Form, 'length', function () { return listedOf(this).length; });

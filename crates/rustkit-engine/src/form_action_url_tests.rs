@@ -135,9 +135,13 @@ fn form_submissions_and_links_go_where_chrome_goes() {
         let doc_url = format!("http://127.0.0.1:8000/case/{i}");
         // A case with a `click` is the person's click at that point (Chrome's page
         // dispatches a click event with those client coordinates).
+        let html = case["html"].as_str().unwrap();
         let ours = match case["click"].as_array() {
-            Some(at) => run_click_case(case["html"].as_str().unwrap(), &doc_url, at[0].as_f64().unwrap() as f32, at[1].as_f64().unwrap() as f32),
-            None => landed(run_case(case["html"].as_str().unwrap(), &doc_url).2.as_ref()),
+            Some(at) => {
+                let (x, y) = (at[0].as_f64().unwrap() as f32, at[1].as_f64().unwrap() as f32);
+                run_click_case(html, &doc_url, x, y)
+            }
+            None => landed(run_case(html, &doc_url).2.as_ref()),
         };
         let want = if POST_CASES.contains(&name) { "stayed" } else { chrome };
         if ours != want {

@@ -87,9 +87,11 @@ pub struct RustKitView {
     /// older than [`Self::accepted_nav`]: harvest pulls the event out of
     /// the queue, so [`stale`] never sees it again.
     script_nav: RefCell<Option<(String, bool, bool, u64)>>,
-    /// What asked for the navigation in `script_nav`, for the log (NAV-FORMS):
-    /// `kind=... frames=...`, empty for the user's own.
+    /// What asked for the navigation the last take returned, for the log
+    /// (NAV-FORMS): `kind=... frames=...`, empty for the user's own.
     script_nav_initiator: RefCell<String>,
+    /// The initiator of the navigation `script_nav` holds, until it is taken.
+    harvested_initiator: RefCell<String>,
     /// Newest commit whose navigation is still the one on screen.
     latest_commit: RefCell<Option<FrameCommit>>,
     /// The view's region when it is stacked over another view (CH3.A3b,
@@ -463,6 +465,7 @@ impl RustKitView {
             accepted_nav: Cell::new(0),
             script_nav: RefCell::new(None),
             script_nav_initiator: RefCell::new(String::new()),
+            harvested_initiator: RefCell::new(String::new()),
             latest_commit: RefCell::new(None),
             region: RefCell::new(None),
             transparent: Cell::new(false),
@@ -880,9 +883,12 @@ impl RustKitView {
     /// The URL, and whether the user activated the navigation (a click or
     /// a form submit) rather than the page's script.
     pub fn take_script_navigation(&self) -> Option<(String, bool)> {
+        // A take that finds nothing leaves no older navigation's initiator behind.
+        self.script_nav_initiator.borrow_mut().clear();
         if self.content.is_some() {
             self.harvest();
             let (url, replace, from_user, nav_id) = self.script_nav.borrow_mut().take()?;
+            let initiator = std::mem::take(&mut *self.harvested_initiator.borrow_mut());
             // The event loop harvests before it takes (`process_events`,
             // `render`). A URL-bar load or New Tab can start in between and
             // only then is this copy older than the navigation on screen.
@@ -890,17 +896,20 @@ impl RustKitView {
                 return None;
             }
             self.replace_next.set(replace);
+            *self.script_nav_initiator.borrow_mut() = initiator;
             return Some((url, from_user));
         }
-        let (url, replace) =
+        let (url, replace, initiator) =
             self.ask(|reply| PageCmd::Input(PageInput::TakeNavigation { reply }))??;
         self.replace_next.set(replace);
+        *self.script_nav_initiator.borrow_mut() = initiator;
         Some((url, false))
     }
 
     /// What asked for the navigation [`Self::take_script_navigation`] last
-    /// returned, for the log: `kind=... frames=...` (NAV-FORMS); empty for the
-    /// user's own and on the same-thread path.
+    /// returned, for the log: `kind=... frames=...` (NAV-FORMS), on both the
+    /// same-thread and the content-thread path; empty for the user's own and
+    /// after a take that returned nothing.
     pub fn script_navigation_initiator(&self) -> String {
         self.script_nav_initiator.borrow().clone()
     }
@@ -1605,7 +1614,7 @@ impl RustKitView {
                     initiator,
                 } => {
                     *self.script_nav.borrow_mut() = Some((url, replace, from_user, nav_id));
-                    *self.script_nav_initiator.borrow_mut() = initiator;
+                    *self.harvested_initiator.borrow_mut() = initiator;
                 }
                 PageEvent::Focused(focused) => self.page_focused.set(focused),
                 PageEvent::TextFocused(text) => self.page_text_focused.set(text),
