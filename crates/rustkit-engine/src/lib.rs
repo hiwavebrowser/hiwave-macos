@@ -29903,6 +29903,15 @@ impl Engine {
             // `innerText`): the build, with what a build reads prepared as below, and no layout
             // pass. Nothing of it is kept for the end-of-task relayout (FORCED-LAYOUT-REUSE keeps
             // laid-out trees only).
+            // SVG-CHILD-STYLE-READ-NO-BUILD: a read of svg content no build styled, with nothing
+            // written since the published layout: a restyle build of those svgs alone, down the
+            // path to them, styles their content into the view's notes, which the published
+            // layout's computed lines read. Its tree is not kept.
+            if writes.style_only && !built_since_publish.get() {
+                if let Some(geometry) = svg_content_restyle(&lctx, &lay, &document, &building, published.as_ref(), writes, &sheets, javascript_enabled) {
+                    return Some(geometry);
+                }
+            }
             if writes.style_only {
                 let started = std::time::Instant::now();
                 let baseline = AnimationBaseline::save(&lay);
@@ -35289,6 +35298,81 @@ fn style_box_index(root: &LayoutBox) -> HashMap<usize, (Vec<u32>, bool)> {
 /// (or, without a box, the element's boxless style), its own custom
 /// properties, then its pseudo-elements'. The index of boxes is built on
 /// the first read; `layout` gives the layout while it is current.
+/// SVG-CHILD-STYLE-READ-NO-BUILD: answer a forced style read that asked only for inline svgs'
+/// content (`HiddenStyles::svg_wanted`, from `style_hidden_if_unstyled`) with a restyle build of
+/// those svgs: their content's notes go into `lay.boxless_styles` as a full build would leave
+/// them, and the computed lines are the published layout's. `None` (and the svgs still wanted)
+/// when the read must take the full style build instead: a write, a control value or another
+/// hidden subtree waits for it, no published layout is at hand, or an svg is not in a plan.
+#[allow(clippy::too_many_arguments)]
+fn svg_content_restyle(
+    lctx: &layout_ctx::LayoutCtx,
+    lay: &Rc<layout_ctx::ViewLayout>,
+    document: &Rc<Document>,
+    building: &layout_ctx::BuildView,
+    published: Option<&std::rc::Weak<LayoutBox>>,
+    writes: &rustkit_bindings::ControlWrites,
+    sheets: &Rc<Vec<Stylesheet>>,
+    javascript_enabled: bool,
+) -> Option<rustkit_bindings::ForcedGeometry> {
+    if writes.probe.cause != "hidden_style"
+        || writes.probe.other_write_pending
+        || writes.probe.layout_write_pending
+        || !writes.values.is_empty()
+        || !writes.checked.is_empty()
+        || lay.hidden_styles.wanted.get()
+    {
+        return None;
+    }
+    let svgs: Vec<usize> = lay.hidden_styles.svg_wanted.borrow().clone();
+    if svgs.is_empty() {
+        return None;
+    }
+    let layout = published?.upgrade()?;
+    let RestylePlan { roots, path, pending } = restyle_plan(document, &svgs).ok()?;
+    let started = std::time::Instant::now();
+    let baseline = AnimationBaseline::save(lay);
+    let memo_aside = StyleMemoAside::take();
+    RESTYLE_BUILD.with(|build| {
+        *build.borrow_mut() = Some(RestyleBuild {
+            path,
+            roots: roots.iter().copied().collect(),
+            pending,
+            found: HashMap::new(),
+            dropped: Default::default(),
+            refused: None,
+            walked: 0,
+            reached: Default::default(),
+        })
+    });
+    // Taken whether the build returns or unwinds: a later build must not run as this restyle.
+    struct TakeRestyle;
+    impl Drop for TakeRestyle {
+        fn drop(&mut self) {
+            RESTYLE_BUILD.with(|build| build.borrow_mut().take());
+        }
+    }
+    let take = TakeRestyle;
+    let _tree = lctx.style_document(building.for_build(), document, sheets, javascript_enabled);
+    drop(take);
+    drop(memo_aside);
+    baseline.restore(lay);
+    debug!(
+        svgs = svgs.len(),
+        ms = started.elapsed().as_secs_f64() * 1000.0,
+        "Forced style of svg content (restyle of its svg)"
+    );
+    let root_element = document.document_element().map(|e| e.id.raw());
+    Some(rustkit_bindings::ForcedGeometry {
+        source: Box::new(|| (HashMap::new(), HashMap::new())),
+        text_rects: None,
+        hit_tester: None,
+        computed_lines: Some(computed_lines_source(move || Some(layout.clone()), root_element, lay.clone())),
+        max_scroll: (0.0, 0.0),
+        framed: false,
+    })
+}
+
 fn computed_lines_source(
     layout: impl Fn() -> Option<Rc<LayoutBox>> + 'static,
     root_element: Option<usize>,
