@@ -10616,7 +10616,10 @@ impl Engine {
             // them). The DOMContentLoaded step's own update is then a no-op.
             if !parsing_ended && feed.entries[position].2 >= 1 {
                 parsing_ended = true;
-                let _ = bindings.set_ready_state("interactive");
+                // A stop() a handler made before this point has made the document `complete`.
+                if !bindings.consume_stop() {
+                    let _ = bindings.set_ready_state("interactive");
+                }
             }
             let text = match source {
                 Ok(text) => text,
@@ -10997,7 +11000,7 @@ impl Engine {
         // caught in JS and drained after each step.
         let steps: [(&str, &dyn Fn() -> Result<(), String>); 2] = [
             ("event:DOMContentLoaded", &|| {
-                if bindings.parser_stopped() {
+                if bindings.consume_stop() {
                     return Ok(());
                 }
                 bindings.set_ready_state("interactive").map_err(strip)?;
@@ -11009,7 +11012,7 @@ impl Engine {
                     .map_err(strip)
             }),
             ("event:load", &|| {
-                if bindings.parser_stopped() {
+                if bindings.consume_stop() {
                     return Ok(());
                 }
                 bindings.set_ready_state("complete").map_err(strip)?;
@@ -12613,7 +12616,7 @@ impl Engine {
 
         let steps: [(&str, &dyn Fn() -> Result<(), String>); 2] = [
             ("event:DOMContentLoaded", &|| {
-                if bindings.parser_stopped() {
+                if bindings.consume_stop() {
                     return Ok(());
                 }
                 bindings.set_ready_state("interactive").map_err(strip)?;
@@ -12625,7 +12628,7 @@ impl Engine {
                     .map_err(strip)
             }),
             ("event:load", &|| {
-                if bindings.parser_stopped() {
+                if bindings.consume_stop() {
                     return Ok(());
                 }
                 bindings.set_ready_state("complete").map_err(strip)?;

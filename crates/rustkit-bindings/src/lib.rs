@@ -2903,6 +2903,19 @@ impl DomBindings {
         self.dom_host.borrow_mut().take_stopped_writes()
     }
 
+    /// Takes a `window.stop()` the script loop has not (a handler or timer served between
+    /// scripts, a `DOMContentLoaded` listener) and marks the document stopped, so the interactive
+    /// and lifecycle steps leave `readyState` at `complete`. Whether the document is stopped now.
+    /// The images it let go of stay in the host until the next stopping script takes them (ids
+    /// only; they load nothing meanwhile).
+    pub fn consume_stop(&self) -> bool {
+        let mut host = self.dom_host.borrow_mut();
+        if host.take_stop_request() {
+            host.mark_parser_stopped();
+        }
+        host.parser_stopped()
+    }
+
     pub fn parser_stopped(&self) -> bool {
         self.dom_host.borrow().parser_stopped()
     }
