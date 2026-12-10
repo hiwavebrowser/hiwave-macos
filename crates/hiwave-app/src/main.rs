@@ -2247,7 +2247,10 @@ fn on_navigate(
     content: &impl ContentWebViewOps,
     chrome: &impl ChromeUi,
 ) -> NavOutcome {
-    if let Some(tab) = views.borrow().active_tab() {
+    // Bound first: an `if let` scrutinee's `Ref` lives through its block, and `borrow_mut` in
+    // it panicked on the first navigation (the restored tab), flag off or on (#1842 batch 208).
+    let shown = views.borrow().active_tab();
+    if let Some(tab) = shown {
         views.borrow_mut().mark_loaded(tab);
     }
     navigate_content(url, initiator, state, content, chrome)
@@ -2261,7 +2264,10 @@ fn on_new_tab(
     content: &impl ContentWebViewOps,
     chrome: &impl ChromeUi,
 ) {
-    if let Some(tab) = views.borrow().active_tab() {
+    // Bound first: an `if let` scrutinee's `Ref` lives through its block, and `borrow_mut` in
+    // it panicked on the first navigation (the restored tab), flag off or on (#1842 batch 208).
+    let shown = views.borrow().active_tab();
+    if let Some(tab) = shown {
         views.borrow_mut().mark_loaded(tab);
     }
     open_new_tab_page(state, content, chrome);
