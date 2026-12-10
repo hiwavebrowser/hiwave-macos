@@ -435,6 +435,8 @@ pub use devtools::{
     DEVTOOLS_TREE_DEPTH, DEVTOOLS_TREE_MAX_NODES, RULE_SOURCES_UNAVAILABLE,
 };
 #[cfg(all(test, feature = "headless"))]
+mod detached_queries_tests;
+#[cfg(all(test, feature = "headless"))]
 mod devtools_tests;
 mod devtools_service;
 pub use devtools_service::{
