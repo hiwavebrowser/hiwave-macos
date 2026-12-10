@@ -214,6 +214,12 @@ pub type GeometrySource =
 /// formats every element's. `None` when the layout has no style for it.
 pub type ComputedLines = Rc<dyn Fn(usize) -> Option<String>>;
 
+/// Whether an element's computed rows are svg content's paint rows alone (`fill`, `stroke`): the
+/// engine has not styled it (SVG-CHILD-COMPUTED-STYLE).
+fn svg_paint_rows_only(lines: &str) -> bool {
+    lines.lines().filter(|l| !l.is_empty()).all(|l| l.starts_with("fill\t") || l.starts_with("stroke\t"))
+}
+
 /// The node under a viewport point, from the layout's hit test. `scroll`
 /// is the view's offset. `None` is a miss.
 pub type HitTester = Rc<dyn Fn(f32, f32, (f32, f32)) -> Option<usize>>;
@@ -998,13 +1004,6 @@ impl DomHost {
             let Some(flags) = h.hidden_styles.clone() else {
                 return;
             };
-            // The published layout styled the hidden subtrees: what it left
-            // unstyled (a `<script>` in `<head>`, a detached tree) no build
-            // styles. A forced build per read would buy nothing (#1670: 127
-            // forced builds a run on yahoo).
-            if flags.walked.get() {
-                return;
-            }
             let Some(node) = h.node(args) else {
                 return;
             };
@@ -1015,51 +1014,72 @@ impl DomHost {
                     "script" | "style" | "meta" | "link" | "title" | "base" | "template" | "noscript"
                 )
             });
-            if !node.is_element()
-                || metadata
-                || h.style_of(fresh, node.id.raw()).is_some()
-                || !h.under_unstyled_hidden(&node, fresh)
-            {
+            if !node.is_element() || metadata || h.style_of(fresh, node.id.raw()).is_some_and(|l| !svg_paint_rows_only(&l)) {
                 return;
+            }
+            match h.under_unstyled_hidden(&node, fresh) {
+                None => return,
+                // The published layout styled the hidden subtrees: what it left
+                // unstyled (a `<script>` in `<head>`, a detached tree) no build
+                // styles. A forced build per read would buy nothing (#1670: 127
+                // forced builds a run on yahoo).
+                Some(None) if flags.walked.get() => return,
+                Some(None) => flags.wanted.set(true),
+                // SVG-CHILD-COMPUTED-STYLE: this svg's content alone.
+                Some(Some(svg)) => flags.svg_wanted.borrow_mut().push(svg),
             }
             h.hidden_retried = true;
             (flags, node)
         };
-        let (flags, node) = flags;
-        flags.wanted.set(true);
+        let (_flags, node) = flags;
         match style_only {
             true => Self::force_style(host, dirty, "computed_style", "hidden_style", &StyleScope { node: Some(node), subtree: false }),
             false => Self::force_layout(host, dirty, "computed_style", "hidden_style"),
         }
     }
 
-    /// Whether `node` (an element with no published style) is in `<head>`
-    /// or under an element whose published style is `display: none`: the
-    /// first ancestor with a published style decides. Elements of no
-    /// document, or of another document's tree, are not.
-    fn under_unstyled_hidden(&self, node: &Rc<Node>, fresh: bool) -> bool {
+    /// Whether `node` (an element with no published style) is in `<head>`,
+    /// under an element whose published style is `display: none`, or under an
+    /// inline `<svg>` (SVG-CHILD-COMPUTED-STYLE): the first ancestor with a
+    /// published style, other than svg content's paint rows, decides. Elements
+    /// of no document, or of another document's tree, are not.
+    /// `Some(None)` for a hidden subtree's element, `Some(Some(svg))` for an inline svg's content
+    /// (the svg's raw NodeId), `None` otherwise.
+    fn under_unstyled_hidden(&self, node: &Rc<Node>, fresh: bool) -> Option<Option<usize>> {
         let Some(document) = self.document.as_ref() else {
-            return false;
+            return None;
+        };
+        let in_document = |n: &Rc<Node>| {
+            let mut top = n.clone();
+            while let Some(p) = top.parent() {
+                top = p;
+            }
+            Rc::ptr_eq(document.root(), &top)
         };
         let mut up = node.parent();
         while let Some(n) = up {
             if n.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("head")) {
-                return n.parent().is_some_and(|p| document.document_element().is_some_and(|html| Rc::ptr_eq(&p, &html)));
+                let head = n.parent().is_some_and(|p| document.document_element().is_some_and(|html| Rc::ptr_eq(&p, &html)));
+                return head.then_some(None);
             }
             if let Some(lines) = self.style_of(fresh, n.id.raw()) {
-                if !lines.lines().any(|l| l == "display\tnone") {
-                    return false;
+                // SVG-CHILD-COMPUTED-STYLE: svg content not styled yet reads its paint rows alone;
+                // look past it. The inline `<svg>` above it (a replaced box: its descendants have no
+                // boxes) has its content styled the way a hidden subtree is, on demand.
+                if svg_paint_rows_only(&lines) {
+                    up = n.parent();
+                    continue;
                 }
-                // Hidden: and in this document's tree.
-                let mut top = n.clone();
-                while let Some(p) = top.parent() {
-                    top = p;
+                if lines.lines().any(|l| l == "display\tnone") {
+                    // Hidden: and in this document's tree.
+                    return in_document(&n).then_some(None);
                 }
-                return Rc::ptr_eq(document.root(), &top);
+                let svg = n.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("svg"));
+                return (svg && in_document(&n)).then_some(Some(n.id.raw()));
             }
             up = n.parent();
         }
-        false
+        None
     }
 
     /// A read that wanted a forced layout answers from the last layout:
