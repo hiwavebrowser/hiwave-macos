@@ -8,6 +8,7 @@
 // Each case is {name, html, act, answer, chrome}:
 //   act     "load"            the page's own onload script acts
 //           "enter:<id>"      focus #<id>, then press Enter (a trusted key)
+//           "click:<x>,<y>"   a person's click (trusted mouse) at that viewport point
 //   answer  "landed"          the main frame's path and query once it settles,
 //                             "stayed" when it did not navigate
 //           "requests"        the paths the page fetched, in order, comma-joined
@@ -58,6 +59,9 @@ for (const [i, c] of doc.cases.entries()) {
   if (c.act.startsWith('enter:')) {
     await page.focus('#' + c.act.slice('enter:'.length));
     await page.keyboard.press('Enter');
+  } else if (c.act.startsWith('click:')) {
+    const [x, y] = c.act.slice('click:'.length).split(',').map(Number);
+    await page.mouse.click(x, y);
   }
   await page.waitForTimeout(800);
   await page.waitForLoadState('load').catch(() => {});

@@ -58,7 +58,7 @@ fn path_and_query(url: &str) -> String {
 }
 
 /// Load the page as the document at `doc_url`, run its script, press Enter in the field
-/// `act` names (if it names one), and say where the page went: the path and query of the
+/// `act` names or click where it says (a person's click), and say where the page went: the path and query of the
 /// navigation it asked for, else the text of its `#landed`, else `stayed`.
 fn landed_case(html: &str, doc_url: &str, act: &str) -> String {
     let (page, script) = split_script(html);
@@ -80,6 +80,11 @@ fn landed_case(html: &str, doc_url: &str, act: &str) -> String {
         let node = engine.views[&id].document.as_ref().unwrap().get_element_by_id(field).expect("the field");
         engine.focus_element(id, node.id).expect("focus");
         return engine.submit_focused_form(id).map_or_else(|| "stayed".into(), |url| path_and_query(&url));
+    }
+    if let Some(at) = act.strip_prefix("click:") {
+        let (x, y) = at.split_once(',').expect("x,y");
+        let outcome = engine.click_at_point(id, x.parse().unwrap(), y.parse().unwrap());
+        return outcome.navigate.map_or_else(|| "stayed".into(), |url| path_and_query(&url));
     }
     if let Some(nav) = engine.take_script_navigation_detail(id) {
         return path_and_query(&nav.url);
@@ -111,6 +116,13 @@ fn requests_case(html: &str, i: usize) -> String {
     }
 }
 
+/// A comma-joined list, sorted.
+fn sorted(list: &str) -> String {
+    let mut items: Vec<&str> = list.split(',').collect();
+    items.sort_unstable();
+    items.join(",")
+}
+
 #[test]
 fn relative_urls_and_enter_go_where_chrome_goes() {
     let cases: serde_json::Value = serde_json::from_str(CASES).expect("cases");
@@ -122,9 +134,15 @@ fn relative_urls_and_enter_go_where_chrome_goes() {
         }
         let html = case["html"].as_str().unwrap();
         let chrome = case["chrome"].as_str().unwrap();
-        let ours = match case["answer"].as_str().unwrap() {
-            "requests" => requests_case(html, i),
-            _ => landed_case(html, &format!("http://127.0.0.1:8000/case/{i}"), case["act"].as_str().unwrap()),
+        let (ours, chrome) = match case["answer"].as_str().unwrap() {
+            // The engine fetches a page's scripts concurrently, so the order they reach
+            // the server is a race (1 run in 7 put an async script first); what the
+            // cases test is which URLs, so both sides compare sorted.
+            "requests" => (sorted(&requests_case(html, i)), sorted(chrome)),
+            _ => (
+                landed_case(html, &format!("http://127.0.0.1:8000/case/{i}"), case["act"].as_str().unwrap()),
+                chrome.to_string(),
+            ),
         };
         if ours != chrome {
             wrong.push(format!("{name}: {ours} (Chrome {chrome})"));

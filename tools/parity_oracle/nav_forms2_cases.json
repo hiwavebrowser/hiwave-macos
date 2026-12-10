@@ -224,6 +224,34 @@
    "act": "load",
    "answer": "requests",
    "chrome": "/one/d.js,/one/s.js"
+  },
+  {
+   "name": "image button in a scrolled inner box: offset from its own box",
+   "html": "<!doctype html><html><head></head><body style=\"margin:0\"><form action=\"/s\"><div id=sc style=\"height:100px;overflow:auto\"><div style=\"height:80px\"></div><input type=image id=b name=go alt=go style=\"display:block;margin:0 0 0 0;width:40px;height:20px\" src=\"data:image/gif;base64,R0lGODlhAQABAAAAACw=\"><div style=\"height:300px\"></div></div><input name=q value=x></form><script>onload=function(){document.getElementById('sc').scrollTop=50}</script></body></html>",
+   "act": "click:15,40",
+   "answer": "landed",
+   "chrome": "/s?go.x=15&go.y=10&q=x"
+  },
+  {
+   "name": "image button in a scrolled inner box on a scrolled page",
+   "html": "<!doctype html><html><head></head><body style=\"margin:0\"><div style=\"height:100px\"></div><form action=\"/s\"><div id=sc style=\"height:100px;overflow:auto\"><div style=\"height:80px\"></div><input type=image id=b name=go alt=go style=\"display:block;margin:0 0 0 0;width:40px;height:20px\" src=\"data:image/gif;base64,R0lGODlhAQABAAAAACw=\"><div style=\"height:300px\"></div></div><input name=q value=x></form><div style=\"height:2000px\"></div><script>onload=function(){window.scrollTo(0,50);document.getElementById('sc').scrollTop=40}</script></body></html>",
+   "act": "click:15,95",
+   "answer": "landed",
+   "chrome": "/s?go.x=15&go.y=5&q=x"
+  },
+  {
+   "name": "image button in a box scrolled sideways",
+   "html": "<!doctype html><html><head></head><body style=\"margin:0\"><form action=\"/s\"><div id=sc style=\"width:200px;overflow:auto\"><div style=\"width:600px\"><input type=image id=b name=go alt=go style=\"display:block;margin:0 0 0 150px;width:40px;height:20px\" src=\"data:image/gif;base64,R0lGODlhAQABAAAAACw=\"></div></div><input name=q value=x></form><script>onload=function(){document.getElementById('sc').scrollLeft=120}</script></body></html>",
+   "act": "click:40,10",
+   "answer": "landed",
+   "chrome": "/s?go.x=10&go.y=10&q=x"
+  },
+  {
+   "name": "image button held by position:fixed on a scrolled page",
+   "html": "<!doctype html><html><head></head><body style=\"margin:0\"><form action=\"/s\"><div style=\"position:fixed;left:20px;top:20px\"><input type=image id=b name=go alt=go style=\"display:block;margin:0 0 0 0;width:40px;height:20px\" src=\"data:image/gif;base64,R0lGODlhAQABAAAAACw=\"></div><input name=q value=x></form><div style=\"height:2000px\"></div><script>onload=function(){window.scrollTo(0,50)}</script></body></html>",
+   "act": "click:25,27",
+   "answer": "landed",
+   "chrome": "/s?go.x=5&go.y=7&q=x"
   }
  ]
 }
