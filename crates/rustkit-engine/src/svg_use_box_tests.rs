@@ -7,7 +7,9 @@
 //! Chrome for Testing 148.0.7778.216 (tools/parity_oracle/svg_use_box_log.mjs). A percentage x or y
 //! resolves against the nearest viewport (its viewBox when it has one); a zero width or height
 //! leaves a symbol's viewBox unmapped; a symbol's or svg's own width and height size it when the
-//! use sets none.
+//! use sets none. A use that is not rendered (it or an ancestor `display: none`) has no client box
+//! (0,0 0x0), and one whose target is `display: none` draws nothing; lengths take units (`1em`,
+//! `3pt`); a negative or `auto` use width, or a negative own width, leaves the viewBox unmapped.
 
 use super::*;
 
@@ -33,7 +35,7 @@ fn a_use_has_its_targets_box() {
     let got: String = serde_json::from_str(&got).expect("a JSON string");
     let got: Vec<String> = serde_json::from_str(&got).expect("a JSON array");
     let expected: Vec<&str> = CHROME.lines().filter(|l| !l.starts_with('#') && !l.is_empty()).collect();
-    assert_eq!(expected.len(), 17, "the Chrome report has 17 lines");
+    assert_eq!(expected.len(), 29, "the Chrome report has 29 lines");
     let wrong: Vec<String> = expected
         .iter()
         .enumerate()
