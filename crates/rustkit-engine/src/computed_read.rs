@@ -1261,7 +1261,7 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
             &format!("{} {}", keyword(s.flex_direction), keyword(s.flex_wrap)),
         );
     }
-    let justify_content = if s.justify_content == css::JustifyContent::FlexStart {
+    let justify_content = if matches!(s.justify_content, css::JustifyContent::Normal | css::JustifyContent::FlexStart) {
         "normal".into()
     } else {
         keyword(s.justify_content)
