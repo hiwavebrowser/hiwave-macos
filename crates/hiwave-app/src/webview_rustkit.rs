@@ -696,8 +696,29 @@ impl RustKitView {
     /// #1839 R2: the next page loaded here is the app's tab `tab`'s
     /// (`PageCmd::SetStorageTab`), so its `sessionStorage` is that tab's.
     /// Queued ahead of the load that shows the tab.
+    ///
+    /// Never dropped (#1839 R1): an inline page busy with a load gets it on
+    /// its channel, and [`Self::load_url_blocking`] applies it before the
+    /// tab's own load starts.
     pub fn set_storage_tab(&self, tab: u64) {
-        self.submit(PageCmd::SetStorageTab { tab });
+        self.submit_queued(PageCmd::SetStorageTab { tab });
+    }
+
+    /// [`Self::submit`] that never drops: an inline page busy with a load
+    /// gets the command on its channel, read at the load's next safe point.
+    fn submit_queued(&self, cmd: PageCmd) {
+        if let Some(thread) = &self.content {
+            thread.enqueue(cmd);
+            return;
+        }
+        let Some(handle) = self.handle.as_ref() else { return };
+        handle.send(cmd);
+        let Ok(mut endpoint) = self.endpoint.as_ref().expect("inline page endpoint").try_borrow_mut() else {
+            return;
+        };
+        endpoint.drain(self.live_runtime.as_ref());
+        drop(endpoint);
+        self.drop_events();
     }
 
     pub fn grab_keyboard(&self) {
@@ -1284,6 +1305,15 @@ impl RustKitView {
             return;
         }
         let Some(endpoint) = self.endpoint.as_ref().filter(|_| self.is_open()) else { return };
+        // The load before this one has ended, and with it its hold on the
+        // page: apply what was queued meanwhile (a tab switch's
+        // `SetStorageTab`, #1839 R1) before the new document binds. The new
+        // load takes the endpoint directly and would not read it first.
+        if let Ok(mut idle) = endpoint.try_borrow_mut() {
+            idle.drain(self.live_runtime.as_ref());
+            drop(idle);
+            self.drop_events();
+        }
 
         if self.live_runtime.is_none() {
             // Returns after DOMContentLoaded when an inserted script is still
