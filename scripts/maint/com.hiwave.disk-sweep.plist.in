@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- DISK-SWEEP, hourly. Rendered by scripts/maint/install_disk_sweep.sh (@HOME@, @DIR@, @FLOOR_GB@, @QUEUES@). -->
+<!-- DISK-SWEEP, every @INTERVAL_S@ s. Rendered by scripts/maint/install_disk_sweep.sh (@HOME@, @DIR@, @FLOOR_GB@, @QUEUES@, @INTERVAL_S@). -->
 <plist version="1.0"><dict>
   <key>Label</key><string>com.hiwave.disk-sweep</string>
   <key>ProgramArguments</key><array>
@@ -12,7 +12,7 @@
     <key>DISK_SWEEP_QUEUES</key><string>@QUEUES@</string>
     <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:@HOME@/anaconda3/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
   </dict>
-  <key>StartInterval</key><integer>3600</integer>
+  <key>StartInterval</key><integer>@INTERVAL_S@</integer>
   <key>Nice</key><integer>15</integer>
   <key>LowPriorityIO</key><true/>
   <key>StandardOutPath</key><string>@HOME@/Library/Logs/hiwave/disk-sweep.launchd.log</string>
