@@ -6,7 +6,9 @@ browser), and one loopback sweep with parity-capture when a binary is built
   python3 tools/nav_sweep/test_sweep.py
 """
 import argparse
+import gzip
 import http.server
+import json
 import os
 import sys
 import tempfile
@@ -74,6 +76,12 @@ class Classify(unittest.TestCase):
     def test_a_click_run_skipped_by_the_live_cap_is_its_own_class(self):
         self.assertEqual(sweep.classify(hop(status="skipped")), "not-run-live-cap")
 
+    def test_a_click_run_whose_final_read_failed_is_a_harness_error(self):
+        # R2 6283648005 nit: status ok, but the READ_JS step errored, so the probe is empty.
+        h = hop()
+        h["click"]["read_status"] = "error"
+        self.assertEqual(sweep.classify(h), "harness-error")
+
     def test_js_value_unwraps_execute_scripts_string(self):
         self.assertEqual(sweep.js_value('String("{\\"a\\":1}")'), '{"a":1}')
 
@@ -140,6 +148,34 @@ class LiveBudgetTest(unittest.TestCase):
         b.new_site()
         self.assertTrue(b.take("https://a.test/"))
 
+    def test_reserve_takes_what_the_cap_leaves_without_sleeping(self):
+        slept = []
+        b = sweep.LiveBudget(gap_s=2.0, cap=6, clock=lambda: 0.0, sleep=slept.append)
+        for i in range(4):
+            b.take("https://a.test/%d" % i)
+        slept.clear()
+        self.assertEqual(b.reserve(3), 2)
+        self.assertEqual(b.used, 6)
+        self.assertEqual(slept, [], "the Chrome script paces its own loads")
+
+    def test_a_live_capture_counts_its_followed_script_navigations(self):
+        # R2 6283648005: each followed hop is a live page load of its own.
+        with tempfile.TemporaryDirectory() as d:
+            stub = Path(d) / "pc"
+            stub.write_text("#!/bin/sh\necho '{\"status\": \"ok\", \"script_navigations\": [{}, {}]}'\n")
+            stub.chmod(0o755)
+            args = argparse.Namespace(bin=str(stub), timeout_ms=1000, max_load=1e9)
+            real, sweep.LIVE = sweep.LIVE, sweep.LiveBudget(gap_s=0, cap=6)
+            try:
+                sweep.capture(args, "https://a.test/", [], d, "t")
+                live = sweep.LIVE.used
+                sweep.capture(args, "https://a.test/", [], d, "r", proxy="http://127.0.0.1:1")
+                replay = sweep.LIVE.used
+            finally:
+                sweep.LIVE = real
+        self.assertEqual(live, 3, "the capture and its two followed hops")
+        self.assertEqual(replay, 3, "a replay capture is not live")
+
     def test_a_capped_capture_is_not_run(self):
         b = sweep.LiveBudget(gap_s=0, cap=0)
         real, sweep.LIVE = sweep.LIVE, b
@@ -150,6 +186,54 @@ class LiveBudgetTest(unittest.TestCase):
         finally:
             sweep.LIVE = real
         self.assertEqual(res["status"], "skipped")
+
+
+class ChromeSideBudget(unittest.TestCase):
+    """R2 6283648005: every Chrome click target is a live load (the HAR never holds where a click
+    goes), and the home too without a HAR; the script gets the gap in both modes."""
+
+    def run_chrome_side(self, with_har, used_before):
+        sent, slept = {}, []
+
+        def fake_run(cmd, **kw):
+            spec = json.loads(Path(cmd[2]).read_text())
+            sent.update(spec)
+            Path(cmd[3]).write_text(json.dumps({"hops": [{"n": h["n"], "navigated": "none"} for h in spec["hops"]]}))
+
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            inputs = d / "inputs"
+            (inputs / "s").mkdir(parents=True)
+            if with_har:
+                with gzip.open(inputs / "s" / "chrome.har.gz", "wt") as f:
+                    f.write('{"log": {"entries": []}}')
+            rec = {"site": "s", "home": "https://a.test/", "hops": [
+                {"n": n, "class": "click-did-nothing", "link": {"href": "https://a.test/%d" % n, "x": 1, "y": 1}}
+                for n in (1, 2, 3)]}
+            budget = sweep.LiveBudget(gap_s=2.0, cap=6, clock=lambda: 1000.0, sleep=slept.append)
+            budget.used = used_before
+            real_live, real_run = sweep.LIVE, sweep.subprocess.run
+            sweep.LIVE, sweep.subprocess.run = budget, fake_run
+            try:
+                sweep.chrome_side(argparse.Namespace(chrome_all=False, max_load=1e9), rec, inputs, d)
+            finally:
+                sweep.LIVE, sweep.subprocess.run = real_live, real_run
+        return sent, budget, slept, rec
+
+    def test_with_a_har_each_click_target_counts_and_is_gapped(self):
+        sent, budget, slept, rec = self.run_chrome_side(True, 4)
+        self.assertEqual(len(sent["hops"]), 2, "only what the cap leaves")
+        self.assertEqual(budget.used, 6)
+        self.assertEqual(sent["gap_ms"], 2000)
+        self.assertEqual(rec["chrome_live_capped"], 1)
+        self.assertEqual(slept, [])
+
+    def test_without_a_har_the_home_counts_too(self):
+        sent, budget, slept, _ = self.run_chrome_side(False, 2)
+        self.assertEqual(len(sent["hops"]), 2, "two units per hop: home and click target")
+        self.assertEqual(budget.used, 6)
+        self.assertEqual(sent["gap_ms"], 2000)
+        self.assertEqual(slept, [], "no Python-side sleep per hop")
 
 
 LANDED = b"""<body style=margin:0><nav><a href="/one" style="display:block;height:40px">one</a>
