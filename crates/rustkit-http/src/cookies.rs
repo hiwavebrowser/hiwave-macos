@@ -106,8 +106,9 @@ impl CookieJar {
 
     /// PROFILE-PERSISTENCE: put back the persistent cookies kept from an
     /// earlier run, before any page uses the jar. Expired ones are skipped.
-    /// Not reported to the observer.
-    pub fn restore(&self, cookies: Vec<PersistentCookie>) {
+    /// Not reported to the observer. Returns the keys of the ones the
+    /// 3,000 cap left out (the oldest), for the owner to drop too.
+    pub fn restore(&self, cookies: Vec<PersistentCookie>) -> Vec<CookieKey> {
         let now = SystemTime::now();
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let (jar, counter) = &mut *guard;
@@ -126,11 +127,12 @@ impl CookieJar {
                 created: kept.created,
             });
         }
-        if jar.len() > MAX_COOKIES {
-            jar.sort_by_key(|c| c.created);
-            let excess = jar.len() - MAX_COOKIES;
-            jar.drain(..excess);
+        if jar.len() <= MAX_COOKIES {
+            return Vec::new();
         }
+        jar.sort_by_key(|c| c.created);
+        let excess = jar.len() - MAX_COOKIES;
+        jar.drain(..excess).filter(|c| c.persistent()).map(|c| c.key()).collect()
     }
 
     /// PROFILE-PERSISTENCE: report every change to persistent cookies to

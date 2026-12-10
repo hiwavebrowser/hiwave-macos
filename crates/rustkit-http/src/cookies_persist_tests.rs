@@ -149,3 +149,13 @@ fn a_jar_without_an_observer_still_works() {
     jar.set(&u, "a=1; Max-Age=3600", CookieSource::Http);
     assert_eq!(jar.header_for(&u, false).as_deref(), Some("a=1"));
 }
+
+/// #1844 R2: what the cap leaves out at restore is named, so the owner
+/// deletes it rather than keep a row that never comes back.
+#[test]
+fn restore_names_what_the_cap_left_out() {
+    let jar = CookieJar::new();
+    let cookies = (0..3001u64).map(|i| kept(&format!("c{i}"), "1", hour(), i + 1)).collect();
+    assert_eq!(jar.restore(cookies), [key("c0", "example.com", "/")]);
+    assert_eq!(jar.restore(vec![kept("one", "1", hour(), 9000)]), [key("c1", "example.com", "/")]);
+}

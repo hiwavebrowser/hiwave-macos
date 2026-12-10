@@ -76,7 +76,35 @@ impl KeySource for KeychainKey {
 
 enum Msg {
     Change(CookieChange),
-    Flush(Sender<()>),
+    /// Answered with whether every batch since the last flush was written.
+    Flush(Sender<bool>),
+}
+
+/// Why the profile's cookie file is not used this run.
+enum OpenError {
+    /// Not a database, or it fails its integrity check: moved aside.
+    Corrupt(String),
+    /// Anything else (a newer schema, an I/O error): left as it is, and
+    /// cookies stay in memory for this run.
+    Unavailable(String),
+}
+
+impl std::fmt::Display for OpenError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            OpenError::Corrupt(e) => write!(f, "corrupt: {e}"),
+            OpenError::Unavailable(e) => write!(f, "unavailable: {e}"),
+        }
+    }
+}
+
+/// A SQLite error that means the file itself is damaged.
+fn classify(e: rusqlite::Error) -> OpenError {
+    use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+    match e.sqlite_error_code() {
+        Some(DatabaseCorrupt | NotADatabase) => OpenError::Corrupt(e.to_string()),
+        _ => OpenError::Unavailable(e.to_string()),
+    }
 }
 
 /// The persistent cookies of one jar, kept in `cookies.sqlite` under the
@@ -108,8 +136,14 @@ impl CookieProfile {
             }
         };
         let (cookies, dropped) = store.load();
-        tracing::info!(restored = cookies.len(), dropped, "profile: cookies restored");
-        jar.restore(cookies);
+        let restored = cookies.len();
+        // What the jar's cap left out goes from the file too.
+        let capped = jar.restore(cookies);
+        tracing::info!(restored = restored - capped.len(), dropped = dropped + capped.len(), "profile: cookies restored");
+        let capped: Vec<CookieChange> = capped.into_iter().map(CookieChange::Remove).collect();
+        if let Err(e) = store.apply(&capped) {
+            tracing::warn!(error = %e, "profile: could not drop the cookies past the cap");
+        }
         let (tx, rx) = mpsc::channel();
         let writer = std::thread::Builder::new()
             .name("hiwave-profile-cookies".into())
@@ -122,11 +156,13 @@ impl CookieProfile {
         Some(CookieProfile { tx, writer: Some(writer) })
     }
 
-    /// Commit every change reported so far; false if that took longer than
-    /// `within` (the quit path's bound) or the writer is gone.
+    /// Commit every change reported so far; false if a write since the last
+    /// flush failed, if that took longer than `within` (the quit path's
+    /// bound), or if the writer is gone. The app calls this on quit itself:
+    /// `Drop` does not run at process exit.
     pub fn flush(&self, within: Duration) -> bool {
         let (done, wait) = mpsc::channel();
-        self.tx.send(Msg::Flush(done)).is_ok() && wait.recv_timeout(within).is_ok()
+        self.tx.send(Msg::Flush(done)).is_ok() && wait.recv_timeout(within) == Ok(true)
     }
 }
 
@@ -162,28 +198,42 @@ impl Store {
         let path = dir.join(FILE);
         let conn = match Self::connect(&path) {
             Ok(conn) => conn,
-            Err(e) => {
-                // Corrupt: kept aside, as settings.json is, and a fresh file.
-                tracing::warn!(error = %e, "profile: cookies.sqlite unreadable, moved aside");
+            // Only real corruption is kept aside (as settings.json is) for a
+            // fresh file. A newer schema or an I/O error leaves the file as it
+            // is: an older build or a bad moment must not wipe saved logins.
+            Err(OpenError::Corrupt(e)) => {
+                tracing::warn!(error = %e, "profile: cookies.sqlite is corrupt, moved aside");
                 move_aside(dir, &path)?;
-                Self::connect(&path)?
+                Self::connect(&path).map_err(|e| e.to_string())?
             }
+            Err(e) => return Err(e.to_string()),
         };
         let cipher = Aes256Gcm::new_from_slice(key).map_err(|e| e.to_string())?;
         Ok(Store { conn, cipher })
     }
 
-    fn connect(path: &Path) -> Result<Connection, String> {
-        let fresh = !path.exists();
-        let conn = Connection::open(path).map_err(|e| e.to_string())?;
-        if fresh {
-            set_private_file(path)?;
+    fn connect(path: &Path) -> Result<Connection, OpenError> {
+        if !path.exists() {
+            // Made 0600 before SQLite opens it, so it is never readable by others.
+            create_private_file(path).map_err(OpenError::Unavailable)?;
         }
-        let check: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+        let conn = Connection::open(path).map_err(classify)?;
+        let check: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0)).map_err(classify)?;
         if check != "ok" {
-            return Err("integrity check failed".into());
+            return Err(OpenError::Corrupt("integrity check failed".into()));
         }
-        conn.pragma_update(None, "journal_mode", "WAL").map_err(|e| e.to_string())?;
+        // A newer HiWave's file is read before anything is written to it.
+        let has_version: bool = conn
+            .query_row("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_version'", [], |r| r.get(0))
+            .map_err(classify)?;
+        if has_version {
+            let version: Option<i64> =
+                conn.query_row("SELECT max(version) FROM schema_version", [], |r| r.get(0)).map_err(classify)?;
+            if let Some(v) = version.filter(|v| *v > SCHEMA_VERSION) {
+                return Err(OpenError::Unavailable(format!("schema {v} is newer than this build's {SCHEMA_VERSION}")));
+            }
+        }
+        conn.pragma_update(None, "journal_mode", "WAL").map_err(classify)?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL);
              CREATE TABLE IF NOT EXISTS cookies (
@@ -193,24 +243,18 @@ impl Store {
                  same_site TEXT,
                  PRIMARY KEY (name, domain, path));",
         )
-        .map_err(|e| e.to_string())?;
-        let version: Option<i64> =
-            conn.query_row("SELECT max(version) FROM schema_version", [], |r| r.get(0)).map_err(|e| e.to_string())?;
-        match version {
-            None => {
-                conn.execute("INSERT INTO schema_version (version) VALUES (?1)", [SCHEMA_VERSION])
-                    .map_err(|e| e.to_string())?;
-            }
-            Some(v) if v > SCHEMA_VERSION => return Err(format!("schema {v} is newer than this HiWave's")),
-            Some(_) => {}
+        .map_err(classify)?;
+        if !has_version {
+            conn.execute("INSERT INTO schema_version (version) VALUES (?1)", [SCHEMA_VERSION]).map_err(classify)?;
         }
-        // The WAL and shared-memory files take the database's mode.
+        // SQLite gives the WAL and shared-memory files the database's mode;
+        // set it too, in case one was left by another process.
         for side in ["-wal", "-shm"] {
             let mut p = path.as_os_str().to_owned();
             p.push(side);
             let p = PathBuf::from(p);
             if p.exists() {
-                set_private_file(&p)?;
+                set_private_file(&p).map_err(OpenError::Unavailable)?;
             }
         }
         Ok(conn)
@@ -291,6 +335,8 @@ impl Store {
     /// The writer: batches of changes, one transaction each.
     fn run(mut self, rx: Receiver<Msg>) {
         let mut next_sweep = Instant::now() + SWEEP_EVERY;
+        // A batch since the last flush failed to write.
+        let mut failed = false;
         loop {
             let first = match rx.recv_timeout(next_sweep.saturating_duration_since(Instant::now())) {
                 Ok(msg) => msg,
@@ -303,7 +349,7 @@ impl Store {
             };
             let mut changes = Vec::new();
             let mut acks = Vec::new();
-            let take = |msg: Msg, changes: &mut Vec<CookieChange>, acks: &mut Vec<Sender<()>>| match msg {
+            let take = |msg: Msg, changes: &mut Vec<CookieChange>, acks: &mut Vec<Sender<bool>>| match msg {
                 Msg::Change(c) => changes.push(c),
                 Msg::Flush(ack) => acks.push(ack),
             };
@@ -321,9 +367,13 @@ impl Store {
             }
             if let Err(e) = self.apply(&changes) {
                 tracing::warn!(error = %e, changes = changes.len(), "profile: cookie write failed");
+                failed = true;
             }
-            for ack in acks {
-                let _ = ack.send(());
+            if !acks.is_empty() {
+                for ack in acks {
+                    let _ = ack.send(!failed);
+                }
+                failed = false;
             }
         }
     }
@@ -385,6 +435,19 @@ fn make_private_dir(dir: &Path) -> Result<(), String> {
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+fn create_private_file(path: &Path) -> Result<(), String> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path).map(drop).map_err(|e| e.to_string())?;
+    // The mode is masked by the umask on create; set it exactly.
+    set_private_file(path)
 }
 
 fn set_private_file(path: &Path) -> Result<(), String> {
