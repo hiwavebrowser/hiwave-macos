@@ -576,6 +576,39 @@ struct NavHop {
 /// to navigate yet, for a timer or a response handler to ask.
 const FOLLOW_WAIT_MS: u64 = 1000;
 
+/// `--follow-script-navigation`: after a load, load what the page's script asked to navigate to,
+/// up to the flag's count of hops, as the app does (it loads the URL
+/// `Engine::take_script_navigation` gives it). A page that has not asked by the end of its load gets
+/// a live window of [`FOLLOW_WAIT_MS`] to ask (a timer, a response handler). A hop whose load fails
+/// fails the capture, with the hop in the message.
+fn follow_script_navigations(
+    rt: &tokio::runtime::Runtime,
+    engine: &mut rustkit_engine::Engine,
+    view_id: rustkit_engine::EngineViewId,
+    args: &Args,
+) -> Result<Vec<NavHop>, String> {
+    let mut hops = Vec::new();
+    for _ in 0..args.follow_script_navigation {
+        let asked = match engine.take_script_navigation_with_replace(view_id) {
+            Some(asked) => Some(asked),
+            None => {
+                run_live(rt, engine, view_id, FOLLOW_WAIT_MS, LivePacing::of(args));
+                engine.take_script_navigation_with_replace(view_id)
+            }
+        };
+        let Some((target, replace)) = asked else { break };
+        let base = engine.get_url(view_id);
+        let next = Url::parse(&target)
+            .or_else(|_| base.as_ref().ok_or(url::ParseError::RelativeUrlWithoutBase)?.join(&target))
+            .map_err(|e| format!("Script navigation {} is not a URL: {e}", hops.len() + 1))?;
+        let shown = format!("{}{}", next.origin().ascii_serialization(), next.path());
+        rt.block_on(engine.load_url(view_id, next))
+            .map_err(|e| format!("Failed to load script navigation {} ({shown}): {e:?}", hops.len() + 1))?;
+        hops.push(NavHop { url: shown, status: engine.http_status(view_id), replace });
+    }
+    Ok(hops)
+}
+
 /// What the live loop did after the load (`--live-ms`).
 #[derive(Serialize, Deserialize, Default)]
 struct LiveStats {
@@ -1300,6 +1333,12 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
         let elements_before = rustkit_engine::forced_layout_elements();
         if let Err(e) = rt.block_on(engine.load_url(view_id, url)) {
             return result.failed("error", format!("Failed to load URL: {:?}", e));
+        }
+        if args.follow_script_navigation > 0 {
+            match follow_script_navigations(&rt, &mut engine, view_id, args) {
+                Ok(hops) => result.script_navigations = Some(hops),
+                Err(e) => return result.failed("error", e),
+            }
         }
         let load_units = rustkit_engine::js_work_units().wrapping_sub(units_before);
         let load_elements = rustkit_engine::forced_layout_elements().wrapping_sub(elements_before);
@@ -2614,6 +2653,9 @@ fn capture_config(args: &Args, replay_proxy: Option<Url>) -> EngineConfig {
         config.live_script_stop_ms = Some(rustkit_engine::LIVE_SCRIPT_STOP_MS);
     }
     config.post_load_requests_live = args.post_load_live || args.wpt;
+    // As the app, when the capture follows the page: a load whose scripts asked to leave does not
+    // wait for what they added (CAPTURE-FOLLOW-SCRIPT-NAV).
+    config.follows_script_navigation = args.follow_script_navigation > 0;
     if args.animations {
         config.disable_animations = false;
     }
