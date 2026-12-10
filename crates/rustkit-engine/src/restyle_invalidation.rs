@@ -67,7 +67,8 @@ const STRUCTURAL: [&str; 11] = [
 
 /// Pseudo-classes no attribute write can flip. Every other one may read an
 /// attribute (`:checked`, `:disabled`, `:link`, `:required`, `:lang()`,
-/// ...), so an attribute write consults them all.
+/// ...); which attributes each reads is `InvalidationIndex::state_reads`, and
+/// an attribute write consults the ones that read it.
 const NOT_ATTRIBUTE_STATE: [&str; 9] =
     ["hover", "active", "focus", "focus-within", "focus-visible", "root", "scope", "before", "after"];
 
@@ -801,7 +802,7 @@ impl DirtySet {
             _ if name.starts_with("data-") || name.starts_with("aria-") => {}
             _ => {
                 // A presentational hint, a UA rule (`[hidden]`, `<details
-                // open>`) or a state pseudo-class can read any other name.
+                // open>`) or a state pseudo-class that reads this name (`state_reads`).
                 self.mark(node, STYLE | BOX);
                 self.apply(index, node, index.attribute_state_flags(Some(name.as_str())));
                 if matches!(name.as_str(), "lang" | "dir") {

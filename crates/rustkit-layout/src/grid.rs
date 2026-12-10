@@ -5154,7 +5154,14 @@ pub(crate) fn own_max_content_width(layout_box: &LayoutBox) -> f32 {
     }
 
     // One line of max-content: the inline content laid end to end, plus the
-    // floats beside it. Floats are summed per side, and a float with `clear`
+    // floats beside it. A forced break (`<br>`) ends the line: css-sizing-3
+    // §5.1 takes no optional break, but forced ones still apply, so the
+    // width is the widest line between them (Chrome for Testing 148:
+    // `a<br>b<br>c` is 9 wide, not 26), and a float stays beside the line it
+    // starts on. A `<br>` inside an inline box reaches this walk as a direct
+    // child too: the engine hoists it out when it builds the box tree
+    // (`push_child_hoisting_line_breaks`, `<span>a<br>b</span>` becomes
+    // `[span(a)] [br] [span(b)]`). Floats are summed per side, and a float with `clear`
     // starts a new line of floats on the side it clears (Chrome for Testing
     // 148, docs/diagnostics/2026-11-11/cleared_floats_max_content*: two
     // `float: left; clear: left` 100px boxes are 100 wide, not 200; a left
@@ -5173,6 +5180,20 @@ pub(crate) fn own_max_content_width(layout_box: &LayoutBox) -> f32 {
             child.position,
             crate::Position::Absolute | crate::Position::Fixed
         ) {
+            continue;
+        }
+        let close_line = |max_contribution: &mut f32, inline_run: &mut f32, floats: [&mut f32; 3]| {
+            let [left, right, widest] = floats;
+            *max_contribution = max_contribution.max(*inline_run + widest.max(*left + *right));
+            *inline_run = 0.0;
+            (*left, *right, *widest) = (0.0, 0.0, 0.0);
+        };
+        if matches!(child.box_type, BoxType::LineBreak) {
+            close_line(
+                &mut max_contribution,
+                &mut inline_run,
+                [&mut floats_left, &mut floats_right, &mut floats_widest],
+            );
             continue;
         }
         let inline_level =

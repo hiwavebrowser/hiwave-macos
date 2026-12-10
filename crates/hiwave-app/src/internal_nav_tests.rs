@@ -19,6 +19,8 @@ use crate::{navigate_content, AppState, ChromeUi, NavInitiator, NavOutcome};
 #[derive(Default)]
 pub(crate) struct RecordingContent {
     pub(crate) loads: RefCell<Vec<String>>,
+    /// How many times the app gave the page the keyboard (`take_keyboard`).
+    pub(crate) keyboard_taken: std::cell::Cell<usize>,
 }
 
 impl ContentWebViewOps for RecordingContent {
@@ -36,6 +38,9 @@ impl ContentWebViewOps for RecordingContent {
     }
     fn set_bounds(&self, _rect: wry::Rect) -> Result<(), String> {
         Ok(())
+    }
+    fn take_keyboard(&self) {
+        self.keyboard_taken.set(self.keyboard_taken.get() + 1);
     }
 }
 

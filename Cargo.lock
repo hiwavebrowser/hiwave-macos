@@ -2624,6 +2624,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "log",
+ "rustkit-common",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -5525,6 +5526,7 @@ dependencies = [
  "httpdate",
  "native-tls",
  "psl",
+ "rustkit-common",
  "rustls",
  "rustls-native-certs",
  "thiserror 1.0.69",
