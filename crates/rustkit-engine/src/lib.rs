@@ -1982,6 +1982,8 @@ struct DocState {
     /// not yet loaded. The embedder navigates by URL, so the body waits here and the next load of
     /// exactly that URL sends it ([`Engine::arm_submission`]).
     armed_post: std::cell::RefCell<Option<ArmedPost>>,
+    /// Navigations this view has begun (`begin_nav_as`): an armed POST is for the next one only.
+    navs_begun: u64,
     /// Causes noted since the last relayout (see `relayout_cause`).
     relayout_pending: PendingCauses,
     /// Relayouts since the current document was committed, by cause.
@@ -2023,6 +2025,8 @@ struct ArmedPost {
     /// The page that submitted the form: the Referer's source and the Origin's.
     from: Url,
     armed_at: std::time::Instant,
+    /// `navs_begun` when armed: the POST goes with navigation `after_nav + 1` and no other.
+    after_nav: u64,
 }
 
 /// How long an armed POST waits for its load. The embedder starts the load in the same turn (a
@@ -4754,6 +4758,7 @@ impl Engine {
                 live_inserted: script_net::InsertedScripts::new(),
                 load_tail: None,
                 armed_post: std::cell::RefCell::new(None),
+            navs_begun: 0,
                 relayout_pending: PendingCauses::default(),
                 relayout_stats: RelayoutStats::default(),
             },
@@ -4888,6 +4893,7 @@ impl Engine {
                 live_inserted: script_net::InsertedScripts::new(),
                 load_tail: None,
                 armed_post: std::cell::RefCell::new(None),
+            navs_begun: 0,
                 relayout_pending: PendingCauses::default(),
                 relayout_stats: RelayoutStats::default(),
             },
@@ -5039,6 +5045,7 @@ impl Engine {
                 live_inserted: script_net::InsertedScripts::new(),
                 load_tail: None,
                 armed_post: std::cell::RefCell::new(None),
+            navs_begun: 0,
                 relayout_pending: PendingCauses::default(),
                 relayout_stats: RelayoutStats::default(),
             },
@@ -9388,6 +9395,7 @@ impl Engine {
                 content_type,
                 from,
                 armed_at: std::time::Instant::now(),
+                after_nav: view.navs_begun,
             }),
             _ => None,
         };
@@ -9442,6 +9450,7 @@ impl Engine {
             view_id: EngineViewId,
             submitter: Option<usize>,
             out: &mut Vec<FormDataEntry>,
+            formenctype: &mut Option<String>,
         ) {
             if let NodeType::Element {
                 tag_name,
@@ -9451,6 +9460,12 @@ impl Engine {
             {
                 let tag = tag_name.to_lowercase();
                 let is_submitter = submitter == Some(node.id.raw());
+                if is_submitter {
+                    // The submitter's own formenctype overrides the form's enctype.
+                    if let Some(v) = attributes.get("formenctype") {
+                        *formenctype = Some(v.trim().to_ascii_lowercase());
+                    }
+                }
                 if tag == "button" {
                     // A button is successful only as the submitter.
                     let name = attributes.get("name").cloned().unwrap_or_default();
@@ -9502,10 +9517,14 @@ impl Engine {
                 }
             }
             for child in node.children() {
-                collect(&child, engine, view_id, submitter, out);
+                collect(&child, engine, view_id, submitter, out, formenctype);
             }
         }
-        collect(form, self, id, submitter, &mut entries);
+        let mut formenctype = None;
+        collect(form, self, id, submitter, &mut entries, &mut formenctype);
+        if let Some(enctype) = formenctype {
+            state.set_enctype(rustkit_dom::forms::FormEnctype::from_str(&enctype));
+        }
 
         // A form with no successful controls still submits (HTML form
         // submission algorithm): a GET goes to `action?`.
@@ -11597,6 +11616,12 @@ impl Engine {
             .get(&id)
             .and_then(|view| view.armed_post.borrow_mut().take())
             .filter(|armed| armed.url == url && armed.armed_at.elapsed() < ARMED_POST_TTL);
+        // The next navigation of the view and no other: this one began after the arming, so the
+        // count is one more. Anything that began in between (a cancelled load, a tab or about
+        // page) left it behind, and Back to the URL later is a GET, not a second purchase.
+        let armed = armed.filter(|armed| {
+            self.views.get(&id).is_some_and(|view| view.navs_begun == armed.after_nav + 1)
+        });
         let method = if armed.is_some() { "POST" } else { "GET" };
         let request = match armed {
             Some(armed) => {
@@ -22402,6 +22427,7 @@ impl Engine {
         self.nav_seq.fetch_max(nav_id, Ordering::AcqRel);
         canceller.cancel_nav(view.control.loading_nav());
         view.nav_id = nav_id;
+        view.navs_begun += 1;
         // The Inspector's outline names a node of the document going away;
         // node ids do not survive a navigation (#785 R1).
         view.devtools_highlight = None;

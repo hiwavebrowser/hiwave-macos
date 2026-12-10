@@ -1566,8 +1566,24 @@ impl FormState {
         match enctype {
             FormEnctype::UrlEncoded => Self::encode_url(entries),
             FormEnctype::TextPlain => Self::encode_text_plain(entries),
-            FormEnctype::MultipartFormData => Self::encode_multipart(entries),
+            FormEnctype::MultipartFormData => Self::encode_multipart(entries, &Self::new_boundary()),
         }
+    }
+
+    /// A multipart boundary: unguessable, fresh per submission (WebKit's shape: a fixed prefix
+    /// and 24 random alphanumerics).
+    pub fn new_boundary() -> String {
+        use rand::Rng;
+        const CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+        let mut rng = rand::thread_rng();
+        let tail: String = (0..24).map(|_| CHARS[rng.gen_range(0..CHARS.len())] as char).collect();
+        format!("----FormBoundary{tail}")
+    }
+
+    /// A multipart name or filename: `"` is %22, CR %0D and LF %0A (HTML "multipart/form-data
+    /// encoding algorithm"; Chrome 148).
+    fn escape_multipart(s: &str) -> String {
+        s.replace('"', "%22").replace('\r', "%0D").replace('\n', "%0A")
     }
 
     /// The `application/x-www-form-urlencoded` serializer (WHATWG URL §5.1): ASCII letters and
@@ -1640,9 +1656,7 @@ impl FormState {
         parts.concat().into_bytes()
     }
 
-    fn encode_multipart(entries: &[FormDataEntry]) -> Vec<u8> {
-        // Simplified multipart - real implementation would use proper boundary
-        let boundary = "----RustKitFormBoundary";
+    fn encode_multipart(entries: &[FormDataEntry], boundary: &str) -> Vec<u8> {
         let mut result = Vec::new();
 
         for entry in entries {
@@ -1653,7 +1667,7 @@ impl FormState {
                     result.extend_from_slice(
                         format!(
                             "Content-Disposition: form-data; name=\"{}\"\r\n\r\n{}\r\n",
-                            entry.name, v
+                            Self::escape_multipart(&entry.name), v
                         )
                         .as_bytes(),
                     );
@@ -1663,7 +1677,7 @@ impl FormState {
                         format!(
                             "Content-Disposition: form-data; name=\"{}\"; filename=\"{}\"\r\n\
                              Content-Type: application/octet-stream\r\n\r\n",
-                            entry.name, name
+                            Self::escape_multipart(&entry.name), Self::escape_multipart(name)
                         )
                         .as_bytes(),
                     );
@@ -1729,13 +1743,31 @@ impl FormState {
                 }
             }
             FormMethod::Post => {
-                let body = FormState::encode_form_data(entries, enctype);
-                let content_type = match enctype {
-                    FormEnctype::UrlEncoded => "application/x-www-form-urlencoded".to_string(),
+                let (body, content_type) = match enctype {
+                    FormEnctype::UrlEncoded => (
+                        FormState::encode_form_data(entries, enctype),
+                        "application/x-www-form-urlencoded".to_string(),
+                    ),
                     FormEnctype::MultipartFormData => {
-                        "multipart/form-data; boundary=----RustKitFormBoundary".to_string()
+                        let mut boundary = FormState::new_boundary();
+                        // Not in any value (a file's bytes included): vanishingly rare, cheap to ensure.
+                        while FormState::encode_multipart(entries, &boundary)
+                            .windows(boundary.len() + 2)
+                            .filter(|w| w.starts_with(b"--") && &w[2..] == boundary.as_bytes())
+                            .count()
+                            != entries.len() + 1
+                        {
+                            boundary = FormState::new_boundary();
+                        }
+                        (
+                            FormState::encode_multipart(entries, &boundary),
+                            format!("multipart/form-data; boundary={boundary}"),
+                        )
                     }
-                    FormEnctype::TextPlain => "text/plain".to_string(),
+                    FormEnctype::TextPlain => (
+                        FormState::encode_form_data(entries, enctype),
+                        "text/plain".to_string(),
+                    ),
                 };
 
                 FormSubmission {

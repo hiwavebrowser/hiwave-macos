@@ -936,6 +936,12 @@ impl ResourceLoader {
             }
         }
 
+        // An unsafe method (a form POST) to a URL makes the cached GET of that URL stale
+        // (RFC 9111 4.4): the page after a submit must not be the one from before it.
+        if !matches!(request.method, Method::GET | Method::HEAD | Method::OPTIONS | Method::TRACE) {
+            self.cache.remove(&CacheKey::new(&request.url));
+        }
+
         // Check cache for GET requests
         let cache_key = if use_cache && request.method == Method::GET && self.cache.enabled() {
             let key = CacheKey::new(&request.url);
