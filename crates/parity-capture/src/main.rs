@@ -2947,11 +2947,12 @@ mod tests {
     /// (origin and path only, its status, and that it replaced the entry).
     const FOLLOW_ROUTES: &[(&str, &str)] = &[
         ("/", "<body style=margin:0><div style=height:111px></div><script>location.replace('/next?tok=1')</script></body>"),
-        ("/late", "<body style=margin:0><div style=height:333px></div><script>setTimeout(function () { location.href = '/next'; }, 200)</script></body>"),
+        // 5.3 s: past the load's 5 s timer horizon, so it runs on the live clock, not inside the load.
+        ("/late", "<body style=margin:0><div style=height:333px></div><script>setTimeout(function () { location.href = '/next'; }, 5300)</script></body>"),
         ("/next", "<body style=margin:0><div style=height:222px></div></body>"),
-        // No navigation; a timer 200 ms after the load runs a million loop back-edges (work units).
+        // No navigation; a timer past the load's 5 s horizon runs a million loop back-edges (work units).
         ("/busy", "<body style=margin:0><div style=height:444px></div><script>addEventListener('load', function () {\
-            setTimeout(function () { for (var i = 0; i < 1000000; i++) {} }, 200); })</script></body>"),
+            setTimeout(function () { for (var i = 0; i < 1000000; i++) {} }, 5300); })</script></body>"),
     ];
 
     /// The followed hops without their counters: (origin+path, status, replace).
@@ -2988,7 +2989,7 @@ mod tests {
         let next = format!("http://127.0.0.1:{port}/next");
         assert_eq!(hop_summary(&result), Some(vec![(next.clone(), Some(200), true)]));
 
-        // A timer's navigation, asked after the load: only a --follow-wait-ms window finds it. By
+        // A timer's navigation, due after the load's timer horizon: only a --follow-wait-ms window finds it. By
         // default the capture waits for nothing (NAV-FOLLOW-HOME-SCRIPT-NAV R2 on #1849).
         let late = format!("http://127.0.0.1:{port}/late");
         let (result, heights) = capture_url("follow-late-nowait", &late, &["--follow-script-navigation", "3"]);
@@ -3016,7 +3017,7 @@ mod tests {
         assert_eq!(on.status, "ok", "{:?}", on.error);
         assert!(heights.contains(&444));
         assert_eq!(hop_summary(&on), Some(vec![]));
-        assert!(units(&off) < 500_000, "the timer runs after the load's counters: {}", units(&off));
+        assert!(units(&off) < 500_000, "the timer is past the load's horizon: {}", units(&off));
         assert!(units(&on) < 500_000, "a follow wait ran the timer into the load's counters: {}", units(&on));
 
         let root = format!("http://127.0.0.1:{port}/");
