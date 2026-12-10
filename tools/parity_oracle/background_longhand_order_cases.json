@@ -126,6 +126,30 @@
    "html": "<!doctype html><body><div id=t style=\"background-image:url(a.png)\"></div>",
    "expr": "(s=>[s.backgroundImage.split('url(').length-1,s.backgroundSize,s.backgroundRepeat,s.backgroundPosition,s.backgroundOrigin].join('|'))(getComputedStyle(document.getElementById('t')))",
    "chrome": "1|auto|repeat|0% 0%|padding-box"
+  },
+  {
+   "name": "lazy-load hero: the shorthand with no image, then the image from script (image late)",
+   "group": "lazy-load hero: the shorthand with no image, then the image from script",
+   "order": "late",
+   "decls": [
+    "background:#111 center / cover no-repeat",
+    "background-image:url(a.png)"
+   ],
+   "html": "<!doctype html><style>.t{background:#111 center / cover no-repeat}</style><body><div id=t class=t style=\"background-image:url(a.png)\"></div>",
+   "expr": "(s=>[s.backgroundImage.split('url(').length-1,s.backgroundSize,s.backgroundRepeat,s.backgroundPosition,s.backgroundOrigin].join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": "1|cover|no-repeat|50% 50%|padding-box"
+  },
+  {
+   "name": "the shorthand's own image replaced from script (image late)",
+   "group": "the shorthand's own image replaced from script",
+   "order": "late",
+   "decls": [
+    "background:url(b.png) center / cover no-repeat",
+    "background-image:url(a.png)"
+   ],
+   "html": "<!doctype html><style>.t{background:url(b.png) center / cover no-repeat}</style><body><div id=t class=t style=\"background-image:url(a.png)\"></div>",
+   "expr": "(s=>[s.backgroundImage.split('url(').length-1,s.backgroundSize,s.backgroundRepeat,s.backgroundPosition,s.backgroundOrigin].join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": "1|cover|no-repeat|50% 50%|padding-box"
   }
  ]
 }
