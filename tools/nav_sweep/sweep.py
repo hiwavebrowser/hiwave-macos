@@ -56,7 +56,8 @@ least --live-gap-s apart (default 2 s), and a site gets at most --live-cap live 
     browser does, so not gapped);
   - each Chrome-side hop is one for the page its click leads to (never in a HAR), plus one for
     its home load when there is no Chrome HAR; chrome_clicks.mjs spaces its hops by the same gap
-    in both modes.
+    in both modes, waits the full gap between a live home load and its click, and starts its
+    first hop a full gap after RustKit's last live load to the host.
 Past the cap, a click run is `not-run-live-cap`, a hop target is not loaded and Chrome clicks no
 more hops (`chrome_live_capped`). Replay (HAR) loads are not limited. Both settings are in the
 report header.
@@ -168,6 +169,18 @@ class LiveBudget:
         self.used += got
         self.skipped += n - got
         return got
+
+    def wait_gap(self, url):
+        """Wait out the host's gap since its last live load, without counting a load."""
+        host = urlsplit(url).hostname or ""
+        if host in self.last:
+            wait = self.last[host] + self.gap_s - self.clock()
+            if wait > 0:
+                self.sleep(wait)
+
+    def mark(self, url):
+        """Record a live load to `url`'s host made by someone else (the Chrome script)."""
+        self.last[urlsplit(url).hostname or ""] = self.clock()
 
     def take(self, url):
         """Whether a live load of `url` may go ahead; waits out the host's gap first."""
@@ -368,12 +381,16 @@ def chrome_side(args, rec, inputs_dir, work):
             "hops": [{"n": h["n"], "href": h["link"]["href"], "x": h["link"]["x"], "y": h["link"]["y"]} for h in hops]}
     (work / "chrome-in.json").write_text(json.dumps(spec))
     wait_for_load(args.max_load)
+    # Chrome's first hop loads live from the site's host (its click target always, its home without
+    # a HAR): a full gap after RustKit's last live load there. Its later hops pace themselves.
+    LIVE.wait_gap(rec["home"])
     try:
         subprocess.run(["node", str(Path(__file__).with_name("chrome_clicks.mjs")), str(work / "chrome-in.json"),
                         str(work / "chrome-out.json")], capture_output=True, text=True, timeout=120 + 60 * len(hops))
         got = {h["n"]: h for h in json.loads((work / "chrome-out.json").read_text())["hops"]}
     except (subprocess.TimeoutExpired, OSError, ValueError) as e:
         got = {h["n"]: {"error": repr(e)[:200]} for h in hops}
+    LIVE.mark(rec["home"])
     for h in hops:
         h["chrome"] = got.get(h["n"])
         h["class_before_chrome"] = h["class"]

@@ -14,6 +14,7 @@
  * options; Chrome 148 is the pinned baseline where installed).
  */
 import { readFileSync, writeFileSync } from 'fs';
+import { settleAfterHomeMs } from './pacing.mjs';
 import { createRequire } from 'module';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
@@ -57,7 +58,8 @@ for (const hop of input.hops) {
     if (input.har) await context.routeFromHAR(input.har, { notFound: 'fallback' });
     const page = await context.newPage();
     await page.goto(input.home, { waitUntil: 'load', timeout: 45000 }).catch((e) => { rec.home_error = String(e).slice(0, 200); });
-    await page.waitForTimeout(500);
+    // Live home: a full gap before the click's page loads from the same host (pacing.mjs).
+    await page.waitForTimeout(settleAfterHomeMs(input));
     const point = await page.evaluate(FIND, hop).catch(() => ({ x: hop.x, y: hop.y, found: false }));
     rec.link_found = point.found;
     await page.evaluate(() => { window.__navSweepMark = 1; }).catch(() => {});
