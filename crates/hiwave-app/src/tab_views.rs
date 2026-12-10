@@ -164,8 +164,17 @@ impl TabViews {
 
     /// Mute or unmute `tab`'s page, shown or not (section 4.3). Whether
     /// the tab has a page to tell.
-    pub(crate) fn set_muted(&self, _tab: TabId, _muted: bool) -> bool {
-        false
+    pub(crate) fn set_muted(&self, tab: TabId, muted: bool) -> bool {
+        let content = if self.per_tab {
+            self.live.get(&tab).map(|live| &live.content)
+        } else {
+            (self.active == Some(tab)).then_some(&self.current)
+        };
+        let Some(UnifiedContentWebView::RustKit(view)) = content.map(|c| &**c) else {
+            return false;
+        };
+        let _ = view.wry_evaluate_script(&mute_script(muted));
+        true
     }
 
     pub(crate) fn per_tab(&self) -> bool {
@@ -325,6 +334,11 @@ fn show(content: &UnifiedContentWebView, shown: bool) {
     if let UnifiedContentWebView::RustKit(view) = content {
         view.set_tab_shown(shown);
     }
+}
+
+/// Mute or unmute every media element on the page.
+pub(crate) fn mute_script(muted: bool) -> String {
+    format!("document.querySelectorAll('video, audio').forEach(el => el.muted = {muted});")
 }
 
 /// A page's report applied to its own tab: the title (when not blank) and

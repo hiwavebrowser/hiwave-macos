@@ -6595,6 +6595,15 @@ fn main() {
                             .map(|t| t.id.0.to_string() == *id)
                             .unwrap_or(false);
                         drop(s);
+                        // MULTI-VIEW-TABS: the toggled tab's own view, shown or not.
+                        #[cfg(all(target_os = "macos", feature = "rustkit"))]
+                        if tab_views.borrow().per_tab() {
+                            if let Ok(tab) = id.parse::<u64>() {
+                                tab_views.borrow().set_muted(hiwave_core::types::TabId(tab), new_muted);
+                            }
+                            let _ = proxy.send_event(UserEvent::SyncTabs);
+                            return;
+                        }
                         if is_active {
                             let script = if new_muted {
                                 "document.querySelectorAll('video, audio').forEach(el => el.muted = true);"
