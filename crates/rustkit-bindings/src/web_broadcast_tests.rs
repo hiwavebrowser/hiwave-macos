@@ -141,3 +141,66 @@ fn a_page_that_goes_away_leaves_the_hub() {
     // `gone`'s channel left with it: only `late`'s and the sender's are open.
     assert_eq!(crate::broadcast_host::open_channels_with("bc-gone.test"), 2);
 }
+
+/// R2 (#1846): the key and the sender's origin are the engine's, never what
+/// the page can write. A page that redefines `location` and `top` to claim
+/// another origin neither reaches that origin's channels nor hears them.
+/// (Chrome 148 refuses both redefinitions with a TypeError; this holds
+/// whether or not RustKit refuses them.)
+#[test]
+fn a_page_that_redefines_location_and_top_reaches_no_other_origin() {
+    let victim = page("https://bc-victim.test/");
+    let evil = page("https://bc-evil.test/");
+    ev(&victim, "window.got = []; window.ch = new BroadcastChannel('s1'); ch.onmessage = function (e) { got.push(e.data + ':' + e.origin); }; 0");
+    // Both redefinitions take in RustKit today (Chrome refuses them); the page then reads the
+    // claimed origin from `location.origin` and `top.location.origin`.
+    assert_eq!(
+        ev(
+            &evil,
+            "try { window.got = []; var fake = { origin: 'https://bc-victim.test', href: 'https://bc-victim.test/' }; \
+             Object.defineProperty(window, 'location', { get: function () { return fake; }, configurable: true }); \
+             Object.defineProperty(window, 'top', { get: function () { return { location: fake }; }, configurable: true }); \
+             window.ch = new BroadcastChannel('s1'); window.ch.onmessage = function (e) { window.got.push(e.data); }; \
+             window.ch.postMessage('forged'); location.origin + ' ' + top.location.origin; } catch (e) { 'threw ' + e; }"
+        ),
+        "https://bc-victim.test https://bc-victim.test"
+    );
+    ev(&victim, "ch.postMessage('secret'); 0");
+    for _ in 0..2 {
+        run_tasks(&victim);
+        run_tasks(&evil);
+    }
+    assert_eq!(ev(&victim, "got.join()"), "", "a forged message reached the claimed origin");
+    assert_eq!(ev(&evil, "window.got.join()"), "", "the claimed origin's message reached the forger");
+}
+
+/// The storage partition is the top-level document's origin as the engine
+/// records it: a frame of one origin under two different top-level pages
+/// gets two partitions; two frames under one top-level page share one.
+#[test]
+fn frames_of_one_origin_share_a_channel_only_under_the_same_top_level_page() {
+    fn frame(top: &DomBindings, url: &str) -> DomBindings {
+        let child = top.new_child().unwrap();
+        child.set_document(Rc::new(Document::parse_html("<!DOCTYPE html><p>f</p>").unwrap())).unwrap();
+        child.set_location(&Url::parse(url).unwrap()).unwrap();
+        child
+    }
+    let top_a = page("https://bc-top-a.test/");
+    let top_b = page("https://bc-top-b.test/");
+    let sender = frame(&top_a, "https://bc-framed.test/1");
+    let same_top = frame(&top_a, "https://bc-framed.test/2");
+    let other_top = frame(&top_b, "https://bc-framed.test/3");
+    for f in [&same_top, &other_top] {
+        ev(f, "window.got = []; var c = new BroadcastChannel('p1'); c.onmessage = function (e) { got.push(e.data); }; 0");
+    }
+    ev(&sender, "new BroadcastChannel('p1').postMessage('m'); 0");
+    for _ in 0..2 {
+        run_tasks(&top_a);
+        run_tasks(&top_b);
+    }
+    assert_eq!(ev(&same_top, "got.join()"), "m");
+    assert_eq!(ev(&other_top, "got.join()"), "");
+    top_a.drop_child(sender);
+    top_a.drop_child(same_top);
+    top_b.drop_child(other_top);
+}
