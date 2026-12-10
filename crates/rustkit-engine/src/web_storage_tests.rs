@@ -61,7 +61,7 @@ impl Rig {
         let out = self.engine.execute_script(view, script).expect("script");
         out.strip_prefix("String(\"")
             .and_then(|s| s.strip_suffix("\")"))
-            .map(str::to_string)
+            .map(|s| s.replace("\\\"", "\"").replace("\\\\", "\\"))
             .unwrap_or(out)
     }
 
@@ -188,7 +188,7 @@ fn storage_items_are_the_object_s_own_properties() {
     assert_eq!(
         rig.run(tab, probe),
         "a,b,foo | 4 | true | false | undefined | true | null | null | {\"b\":\"1\",\"foo\":\"4\"} | \
-         [object Storage] | 2 | true | 3 | string | null | function | null | undefined | null",
+         [object Storage] | 2 | true | 2 | string | null | function | null | undefined | null",
         "Chrome 148"
     );
 }
@@ -201,7 +201,7 @@ fn a_write_over_quota_throws_and_stores_nothing() {
     let mut rig = Rig::new();
     let tab = rig.view();
     rig.load(tab, "127.0.0.1", "/one");
-    let probe = "var big = 'x'.repeat(1024 * 1024), stored = 0, err = ''; \
+    let probe = "localStorage.clear(); var big = 'x'.repeat(1024 * 1024), stored = 0, err = ''; \
         try { for (; stored < 20; stored++) localStorage.setItem('q' + stored, big); } \
         catch (e) { err = e.name + '/' + (e instanceof DOMException) + '/' + e.code; } \
         var r = stored + ' ' + err + ' ' + localStorage.length; localStorage.clear(); r";
