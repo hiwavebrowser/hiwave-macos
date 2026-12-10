@@ -640,6 +640,10 @@ pub struct HandleGroup {
 /// The groups a [`JsRuntime::register_group_function`] call moves.
 pub type GroupFunction = Box<dyn Fn(&[JsValue]) -> Vec<HandleGroup>>;
 
+/// A [`HostFunction`] that is also handed the page's frames that led to the call,
+/// innermost first ([`JsRuntime::register_host_function_with_stack`]).
+pub type HostFunctionWithStack = Box<dyn Fn(&[JsValue], Vec<ScriptFrame>) -> JsValue>;
+
 /// A [`HostFunction`] that is also told where in the page's script it was
 /// called from ([`JsRuntime::register_host_function_with_caller`]).
 pub type HostFunctionWithCaller = Box<dyn Fn(&[JsValue], Option<ScriptPosition>) -> JsValue>;
@@ -2783,6 +2787,46 @@ impl JsRuntime {
         function: HostFunctionWithCaller,
     ) -> Result<(), JsError> {
         self.register_native(name, length, function, true, None)
+    }
+
+    /// [`register_host_function`](Self::register_host_function), also handing
+    /// `function` the page's frames that led to the call, innermost first, with their
+    /// function names: the embedder's own frames and those in no named script passed
+    /// over (`diag::page_stack_for_log`). One walk of the VM's frames per call; runs no script.
+    /// For rare calls whose origin is worth a log line (a navigation, NAV-FORMS).
+    pub fn register_host_function_with_stack(
+        &mut self,
+        name: &str,
+        length: usize,
+        function: HostFunctionWithStack,
+    ) -> Result<(), JsError> {
+        #[cfg(feature = "boa")]
+        {
+            use boa_engine::{JsString, NativeFunction};
+
+            let slot = host_calls::slot(name);
+            let deadline = self.deadline.clone();
+            // SAFETY: as in `register_native`: the closure sees and returns only the
+            // crate's own `JsValue` and `ScriptFrame`, which hold no GC-managed data.
+            let native = unsafe {
+                NativeFunction::from_closure(move |_this, args, context| {
+                    refuse_past_deadline(&deadline, context)?;
+                    let _call = host_calls::enter(slot);
+                    let args: Vec<JsValue> = args.iter().map(from_boa_value).collect();
+                    let stack = diag::page_stack_for_log(context);
+                    Ok(to_boa_value(function(&args, stack)))
+                })
+            };
+            self.context
+                .register_global_callable(JsString::from(name), length, native)
+                .map_err(|e| JsError::ExecutionError(e.to_string()))
+        }
+
+        #[cfg(not(feature = "boa"))]
+        {
+            let _ = (name, length, function);
+            Err(JsError::NotInitialized)
+        }
     }
 
     fn register_native(
