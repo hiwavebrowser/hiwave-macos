@@ -17058,9 +17058,18 @@ impl layout_ctx::LayoutCtx {
                             (None, None) => rustkit_css::Length::Px(150.0),
                         };
                     }
-                    if style.display == rustkit_css::Display::Inline {
+                    let promoted = style.display == rustkit_css::Display::Inline;
+                    if promoted {
                         style.display = rustkit_css::Display::InlineBlock;
                     }
+                    self.with_building_lay(|lay| {
+                        let mut set = lay.svg_inline_display.borrow_mut();
+                        if promoted {
+                            set.insert(node.id.raw());
+                        } else {
+                            set.remove(&node.id.raw());
+                        }
+                    });
                     if let Some(svg) = cached {
                         // With a ratio, the natural size IS the ratio: an
                         // auto axis is derived from it in layout_image.
@@ -35284,6 +35293,9 @@ fn computed_lines_source(
                     b = b.children.get(*i as usize)?;
                 }
                 let mut lines = computed_style_lines(b);
+                if lay.svg_inline_display.borrow().contains(&node) {
+                    lines = lines.replacen("display\tinline-block", "display\tinline", 1);
+                }
                 if *own_vars {
                     lines.push_str(&custom_property_lines(&b.style.custom_properties));
                 }

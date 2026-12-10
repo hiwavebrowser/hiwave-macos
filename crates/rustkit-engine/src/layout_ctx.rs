@@ -675,6 +675,10 @@ pub(crate) struct ViewLayout {
     /// styled its inline svgs with, for `getComputedStyle(fill / stroke)`
     /// on svg content (`svg_computed`, A2.1).
     pub(crate) svg_paint: RefCell<Option<Rc<crate::svg_computed::SvgPaintSnapshot>>>,
+    /// The inline `<svg>` elements whose `inline` display the build made `inline-block` (a
+    /// replaced box at the inline level): `getComputedStyle` reads `inline`, as in Chrome
+    /// (SVG-CHILD-COMPUTED-STYLE). Each build of an svg adds or drops it; a kept one stays.
+    pub(crate) svg_inline_display: RefCell<std::collections::HashSet<usize>>,
     /// The keys of the engine's `svg_cache` that this view's inline svg
     /// passes parsed for an svg holding a moving svg paint value (A2.2):
     /// one per frame, evicted by this view's next pass that no longer uses
