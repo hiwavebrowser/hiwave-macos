@@ -206,6 +206,8 @@ fn a_post_form_aimed_at_a_new_tab_sends_its_body_there() {
         .expect("view");
     rt.block_on(engine.load_url(id, Url::parse(&format!("http://127.0.0.1:{port}/p")).unwrap()))
         .expect("the form page loads");
+    // A person's click: the press grants activation, then the click submits (R1 on #1850).
+    engine.mouse_down_at_point(id, 100.0, 20.0);
     let outcome = engine.click_at_point(id, 100.0, 20.0);
     assert_eq!(outcome.navigate, None, "a form aimed at _blank leaves this page alone");
     let opened = engine.take_open_requests(id);
