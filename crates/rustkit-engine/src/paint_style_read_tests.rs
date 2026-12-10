@@ -359,3 +359,82 @@ fn a_background_image_url_write_still_builds() {
     let (_, n) = forced_after(PAGE, "var a = document.getElementById('a'); a.style.backgroundImage = 'url(data:image/gif;base64,R0lGODlhAQABAAAAACw=)'; window.__w = a.offsetWidth;");
     assert_eq!(n, 1);
 }
+
+/// R1 1 (#1779): a custom property written inside a shadow tree reaches the host's light
+/// children through a `<slot>` (they inherit along the flat tree). One of them reads it in a
+/// layout property, by its inline style or by a sheet of the tree its host is in: the write moves
+/// a box and the read lays out.
+#[test]
+fn a_custom_property_reaching_a_slotted_child_that_lays_out_with_it_builds() {
+    let inline = "<html><head><style>body{margin:0} x-card{display:block}</style></head><body>\
+        <x-card id=card><p id=p style='width:var(--w);height:10px;margin:0'>text</p></x-card>\
+        <script>document.getElementById('card').attachShadow({mode:'open'}).innerHTML = \
+        '<div id=wrap style=\"--w:100px\"><slot></slot></div>';</script></body></html>";
+    let write = "var w = document.getElementById('card').shadowRoot.getElementById('wrap'); \
+        w.style.setProperty('--w', '300px'); window.__w = document.getElementById('p').offsetWidth;";
+    let (w, n) = forced_after(inline, write);
+    assert_eq!((w.as_str(), n), ("300", 1), "the slotted child's inline width reads --w");
+    // The host sits in an outer shadow tree, whose sheet gives the slotted child its width.
+    let nested = "<html><head><style>body{margin:0}</style></head><body><div id=outer></div>\
+        <script>var o = document.getElementById('outer').attachShadow({mode:'open'}); \
+        o.innerHTML = '<style>x-card{display:block} p{width:var(--w);height:10px;margin:0}</style><x-card id=card><p id=p>text</p></x-card>'; \
+        o.getElementById('card').attachShadow({mode:'open'}).innerHTML = '<div id=wrap style=\"--w:100px\"><slot></slot></div>';</script></body></html>";
+    let write = "var o = document.getElementById('outer').shadowRoot; \
+        o.getElementById('card').shadowRoot.getElementById('wrap').style.setProperty('--w', '300px'); \
+        window.__w = o.getElementById('p').offsetWidth;";
+    let (w, n) = forced_after(nested, write);
+    assert_eq!((w.as_str(), n), ("300", 1), "the outer tree's sheet reads --w on the slotted child");
+}
+
+/// R1 2 (#1779): a custom property that feeds `transform` going from `none` (or a value invalid
+/// for it, which computes as `none`) to a real transform makes the box a containing block for its
+/// fixed descendant: the read lays out, and the fixed box sits and sizes under it. Chrome 148
+/// (`docs/diagnostics/2026-12-09/style_write_paint_check_cft148.json`): the rect's left is 50 and
+/// the `width: 100%` box is 100 wide (the box's width, not the viewport's 400).
+#[test]
+fn a_custom_property_that_makes_a_transform_come_builds() {
+    for start in ["none", "10px"] {
+        for (read, chrome) in [("getBoundingClientRect().left", "50"), ("offsetWidth", "100")] {
+            let page = format!(
+                "<html><head><style>body{{margin:0}} #a{{margin-left:50px;width:100px;height:20px;transform:var(--t)}} \
+                 #f{{position:fixed;left:0;top:0;width:100%}}</style></head><body>\
+                 <div id=a style='--t:{start}'><span id=f>f</span></div></body></html>"
+            );
+            // Before the write Chrome 148 sizes the fixed box by the viewport (400); here it is
+            // already 100 (a separate gap: `transform: var(--t)` that computes `none` still makes
+            // a containing block), so this asserts the build, and the value after it.
+            let (w, n) = forced_after(
+                &page,
+                &format!(
+                    "var a = document.getElementById('a'); a.style.setProperty('--t', 'translateX(0px)'); \
+                     window.__w = document.getElementById('f').{read};"
+                ),
+            );
+            assert_eq!((w.as_str(), n), (chrome, 1), "--t from {start}, {read}: the fixed child's containing block changed");
+        }
+    }
+}
+
+/// R2 (#1779): a sheet edit that keeps every selector but changes a declaration reuses the rule
+/// index (it is keyed on the selectors); what each custom property's uses read must follow the
+/// declarations. `.a{color:var(--x)}` becomes `.a{width:var(--x)}`; a later `--x` write moves a
+/// box, and the read lays out.
+#[test]
+fn a_declaration_edit_under_the_same_selectors_reclasses_a_custom_property_write() {
+    let page = "<html><head><style id=s>body{margin:0} .a{color:var(--x)}</style></head><body>\
+        <div class=a id=a style='--x:100px;height:10px'>text</div></body></html>";
+    for edit in [
+        "document.getElementById('s').textContent = 'body{margin:0} .a{width:var(--x)}';",
+        "document.getElementById('s').sheet.cssRules[1].style.setProperty('width', 'var(--x)');",
+    ] {
+        let (mut engine, view) = engine_with(page);
+        engine.execute_script(view, &format!("{edit} window.__w = document.getElementById('a').offsetWidth;")).unwrap();
+        assert_eq!(read(&mut engine, view, "window.__w"), "100", "{edit}: the edit applied");
+        let before = forced(&engine, view);
+        engine
+            .execute_script(view, "var a = document.getElementById('a'); a.style.setProperty('--x', '300px'); window.__w = a.offsetWidth;")
+            .unwrap();
+        let (w, n) = (read(&mut engine, view, "window.__w"), forced(&engine, view) - before);
+        assert_eq!((w.as_str(), n), ("300", 1), "{edit}: --x now feeds a width");
+    }
+}

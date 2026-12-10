@@ -68,6 +68,8 @@ mod web_streams_tests;
 #[cfg(test)]
 mod web_interfaces_tests;
 #[cfg(test)]
+mod web_mse_tests;
+#[cfg(test)]
 mod dnd_tests;
 #[cfg(test)]
 mod web_blob_tests;
@@ -226,7 +228,7 @@ pub use dom::{
 };
 pub mod events;
 pub use rustkit_canvas as canvas;
-pub use web_media::MediaCanPlay;
+pub use web_media::{MediaCall, MediaCanPlay};
 pub use web_canvas::{CanvasImageLoader, CanvasSnapshot, CanvasSource, CanvasTextExtent, CanvasTextMeasurer};
 
 pub use events::{
@@ -573,17 +575,17 @@ delete globalThis.__rustkit_app_read;
 /// never told its focus) reads the host object's own property.
 /// `host_object_tests` checks the list against the scripts.
 pub(crate) const HOST_SLOTS: &[&str] = &[
-    "FocusEvent", "adoptTo", "advanceTimers", "advanceTimersFramed", "animatedStyle", "animationNow", "animationRound", "becomeFrame", "builtins",
+    "FocusEvent", "adoptTo", "advanceTimers", "advanceTimersFramed", "animatedStyle", "animationNow", "animationRound", "becomeFrame", "buildMediaControls", "builtins",
     "canvasCall", "canvasSlot", "compose", "cookieAccess",
     "decodeWait", "dispatchTo", "domDirty", "domHooks", "domReset", "dragStore", "dropEventProto", "dropTimers", "editKey",
     "finishComposing", "fire", "fireAnimation", "fireDrag", "fireError", "fireInput", "fireKey", "fireMouse", "fireOn",
-    "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "followLink", "fragmentNavigation", "framePending", "frameRounds", "hasCtor", "historyReset",
+    "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "focusedElement", "followLink", "fragmentNavigation", "framePending", "frameRounds", "hasCtor", "historyReset",
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
     "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
-    "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaEvent", "net", "newTextEvent", "nextTimer",
+    "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaEvent", "mseAttach", "mseDetach", "mseErrored", "mseOpen", "mseRanges", "mseStatus", "net", "newTextEvent", "nextTimer",
     "now", "observersTick", "pendingFrameRound", "perfNow", "pickOption", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
-    "setDocState", "setSheetDisabled", "sheetGeneration", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timelineNow", "treeTurn", "trust", "turnFrameAt", "userEdit",
+    "setDocState", "setSheetDisabled", "shadowHost", "sheetGeneration", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timeRanges", "timelineNow", "treeTurn", "trust", "turnFrameAt", "uaShadow", "userEdit",
     "userScrolled", "userScrolledElement", "viewFocused", "wakeSoon", "wheelBlocks",
     // Installed only in an app page loaded for its reads (`new_internal_page`).
     "appRead",
@@ -2635,6 +2637,9 @@ impl DomBindings {
         // HTMLMediaElement's engine side: load() and canPlayType() (web_media.rs, MEDIA-AVF).
         let media = web_media::SharedMedia::default();
         web_media::install(&mut *runtime, &media, &dom_host)?;
+        // `<video controls>` / `<audio controls>`: the controls' user-agent shadow tree,
+        // built when the engine asks (web_media_controls.js, MEDIA-AVF M1 step 5).
+        runtime.evaluate_with_host(include_str!("web_media_controls.js"))?;
         // IntersectionObserver and ResizeObserver that report, over the geometry and
         // scroll state (web_observers_live.js); replace the inert stubs.
         runtime.evaluate_with_host(include_str!("web_observers_live.js"))?;
@@ -2726,6 +2731,55 @@ impl DomBindings {
         std::mem::take(&mut self.media.borrow_mut().loads)
     }
 
+    /// MSE-M2 audio: `f` over attached MediaSource `id`'s audio codec and its coded frames
+    /// starting in [from, to). `f` runs while the buffers are borrowed: it must not call
+    /// into script.
+    pub fn with_mse_audio<R>(
+        &self,
+        id: u32,
+        from: f64,
+        to: f64,
+        f: impl FnOnce(&rustkit_media::fmp4::Codec, &[&rustkit_media::mse::CodedFrame]) -> R,
+    ) -> Option<R> {
+        self.media.borrow().with_mse_audio(id, from, to, f)
+    }
+
+    /// MSE-M2 frames: `f` over attached MediaSource `id`'s video at playback position
+    /// `t` (its codec, the coded frames to decode in decode order, the shown frame's
+    /// presentation time), or None when no buffered video covers `t`. `f` runs while the
+    /// buffers are borrowed: it must not call into script.
+    pub fn with_mse_video<R>(
+        &self,
+        id: u32,
+        t: f64,
+        f: impl FnOnce(&rustkit_media::fmp4::Codec, &[&rustkit_media::mse::CodedFrame], f64) -> R,
+    ) -> Option<R> {
+        self.media.borrow().with_mse_video(id, t, f)
+    }
+
+    /// Whether script called `load()` on media element `node` since the engine last took
+    /// the loads: that load aborts what the old resource had still to tell the element.
+    pub fn media_load_pending(&self, node: usize) -> bool {
+        self.media.borrow().loads.contains(&node)
+    }
+
+    /// MEDIA-AVF M1.4: the playback calls script made since the last call, in order.
+    pub fn take_media_calls(&self) -> Vec<(usize, MediaCall)> {
+        std::mem::take(&mut self.media.borrow_mut().calls)
+    }
+
+    /// MEDIA-AVF M1.4: whether media can play (the engine has a player host). Without
+    /// it `play()` rejects, as before step 4.
+    pub fn set_media_playback(&self, on: bool) {
+        self.media.borrow_mut().playback = on;
+    }
+
+    /// MEDIA-AVF M1.4: whether the document has had a user activation (the autoplay
+    /// policy's sticky activation).
+    pub fn media_activated(&self) -> bool {
+        self.media.borrow().activated
+    }
+
     /// MEDIA-AVF: what answers `canPlayType` (the engine's AVFoundation check).
     pub fn set_media_can_play(&self, can_play: Option<MediaCanPlay>) {
         self.media.borrow_mut().can_play = can_play;
@@ -2740,6 +2794,67 @@ impl DomBindings {
         self.runtime
             .borrow_mut()
             .evaluate_host_turn(&format!("return __rk.mediaEvent({node}, __a[0] || null, __a[1] || null);"), &[event, state])?;
+        Ok(())
+    }
+
+    /// MSE §2.4.1: a media element's load of `url` asks whether it names a MediaSource
+    /// (an object URL `URL.createObjectURL` made for one, not revoked). `None`: it does
+    /// not (the load fetches it); `Some(None)`: it does, but that MediaSource is attached
+    /// elsewhere (the load fails); `Some(Some(id))`: attached and opened, `id` naming it
+    /// for [`Self::mse_status`] and [`Self::mse_detach`] (web_mse.js).
+    pub fn mse_attach(&self, url: &str) -> Result<Option<Option<u32>>, BindingError> {
+        let value = self
+            .runtime
+            .borrow_mut()
+            .evaluate_host_turn("return __rk.mseAttach ? __rk.mseAttach(__a[0]) : -1;", &[url])?;
+        Ok(match value {
+            JsValue::Number(n) if n == -1.0 => None,
+            JsValue::Number(n) if n >= 0.0 => Some(Some(n as u32)),
+            JsValue::Number(_) => Some(None),
+            _ => None,
+        })
+    }
+
+    /// MSE §2.4.2: the element detaches MediaSource `id` (its load runs again): the
+    /// MediaSource closes and fires its events now, inside the element's event sequence.
+    pub fn mse_detach(&self, id: u32) -> Result<(), BindingError> {
+        self.runtime
+            .borrow_mut()
+            .evaluate_host_turn(&format!("return __rk.mseDetach({id});"), &[])?;
+        Ok(())
+    }
+
+    /// The attached MediaSource `id` as its element reads it (JSON from web_mse.js:
+    /// `state`, `duration`, `init`, `video`, `buffered`), telling it the element's
+    /// playback position `now`. `None` once it is detached.
+    pub fn mse_status(&self, id: u32, now: f64) -> Result<Option<String>, BindingError> {
+        let now = if now.is_finite() { now } else { 0.0 };
+        let value = self
+            .runtime
+            .borrow_mut()
+            .evaluate_host_turn(&format!("return __rk.mseStatus({id}, {now});"), &[])?;
+        Ok(match value {
+            JsValue::String(s) => Some(s),
+            _ => None,
+        })
+    }
+
+    /// The element attached to MediaSource `id` took a decode error (its `error` is not
+    /// null): the MediaSource takes no more appends (MSE §3.5.4 prepare append, web_mse.js).
+    pub fn mse_decode_error(&self, id: u32) -> Result<(), BindingError> {
+        self.runtime
+            .borrow_mut()
+            .evaluate_host_turn(&format!("if (__rk.mseErrored) __rk.mseErrored({id});"), &[])?;
+        Ok(())
+    }
+
+    /// Build the controls of media element `node` (`<video controls>`, `<audio
+    /// controls>`): a closed user-agent shadow root (web_media_controls.js). Does nothing
+    /// when the element already has a shadow root.
+    pub fn build_media_controls(&self, node: usize) -> Result<(), BindingError> {
+        self.runtime
+            .borrow_mut()
+            .evaluate_host_turn(&format!("return __rk.mediaControls({node});"), &[])?;
         Ok(())
     }
 
@@ -2933,6 +3048,8 @@ impl DomBindings {
     /// [`Self::fire_mouse_event`] call it for the events that activate.
     pub fn notify_user_activation(&self) {
         self.edit.activate();
+        // Sticky: media may play with sound from now on (M1.4's autoplay policy).
+        self.media.borrow_mut().activated = true;
     }
 
     /// Whether the page has transient user activation.
@@ -4635,10 +4752,12 @@ impl DomBindings {
         real: bool,
         before_ms: f64,
     ) -> Result<(u32, bool), BindingError> {
-        let ran = self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "return __rk.advanceTimersFramed({}, {}, {}, {}, {})",
-            delta_ms, max_callbacks, frame_ms, real, before_ms
-        ), &[])?;
+        // The values ride in `__a`, so the body is one script, compiled once
+        // (IDLE-GROWTH: a body per value was compiled on every pump turn).
+        let ran = self.runtime.borrow_mut().evaluate_host_turn(
+            "return __rk.advanceTimersFramed(+__a[0], +__a[1], +__a[2], __a[3] === 'true', +__a[4])",
+            &[&delta_ms.to_string(), &max_callbacks.to_string(), &frame_ms.to_string(), &real.to_string(), &before_ms.to_string()],
+        )?;
         Ok(match ran {
             JsValue::Number(n) if n < 0.0 => ((-n) as u32, true),
             JsValue::Number(n) => (n as u32, false),

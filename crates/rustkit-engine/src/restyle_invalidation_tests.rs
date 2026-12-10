@@ -597,6 +597,44 @@ fn a_text_append_moves_no_element() {
     }
 }
 
+/// STATE-FLAGS-HAS-LEAK: an attribute write reads a state pseudo-class's places only if the attribute can
+/// flip that state. `:disabled` sits inside a `:has()` here, so every write used to restyle `<body>` (the
+/// `:has()` subject): a `tabindex`, `title` or `href` write on a button changes no state any rule reads.
+/// Runs in: `cargo test -p rustkit-engine --lib --features headless restyle_invalidation_tests`.
+const STATE_HAS: &str = "<!DOCTYPE html><html><head><style>body:has(:disabled) .x{color:red} body:has(.p) .x{color:blue}    .x:link{color:green} body:has(:link) .y{color:teal}    </style></head><body id=bd><div class=x id=x1>x</div><div class=y id=y1>y</div>    <input id=in1><button id=b1>b</button><a id=a1 class=x>a</a></body></html>";
+
+#[test]
+fn an_attribute_that_flips_no_state_leaves_the_has_subjects_alone() {
+    for script in [
+        "document.getElementById('b1').setAttribute('tabindex', '0');",
+        "document.getElementById('b1').setAttribute('title', 't');",
+        "document.getElementById('in1').setAttribute('src', 'x.png');",
+        "document.getElementById('b1').setAttribute('fill', 'red');",
+    ] {
+        let (set, ids) = check(STATE_HAS, script);
+        assert_eq!(set.full, None, "`{script}`: {set:?}");
+        assert_eq!(set.bits(ids["bd"]) & (STYLE | SUBTREE_STYLE), 0, "`{script}` restyled <body>: {set:?}");
+    }
+}
+
+#[test]
+fn an_attribute_that_flips_a_state_still_restyles_the_has_subjects() {
+    // Restyling <body> (the `:has()` subject) makes the whole set full.
+    // `:disabled` is read through `body:has(:disabled)`.
+    let (set, _) = check(STATE_HAS, "document.getElementById('in1').setAttribute('disabled', '');");
+    assert_eq!(set.full, Some("root_or_body"), "{set:?}");
+    let (set, _) = check(STATE_HAS, "document.getElementById('b1').disabled = true;");
+    assert_eq!(set.full, Some("root_or_body"), "{set:?}");
+    // `:link` is read through `body:has(:link)`, and by `.x:link` on the anchor itself.
+    let (set, _) = check(STATE_HAS, "document.getElementById('a1').setAttribute('href', '/p');");
+    assert_eq!(set.full, Some("root_or_body"), "{set:?}");
+    // `.x:link` alone: the anchor is restyled, no `:has()` above it.
+    let page = STATE_HAS.replace("body:has(:link) .y{color:teal}", "");
+    let (set, ids) = check(&page, "document.getElementById('a1').setAttribute('href', '/p');");
+    assert_eq!(set.full, None, "{set:?}");
+    assert_eq!(set.bits(ids["a1"]) & STYLE, STYLE, "{set:?}");
+}
+
 #[test]
 fn text_edits_and_empty() {
     let script = "document.getElementById('p1').firstChild.data = 'Changed text';";
@@ -963,4 +1001,31 @@ fn slot_assignment_and_parts_stay_full() {
         let (set, _) = check_shadow(SHADOW_PAGE, script);
         assert_eq!(set.full, Some("shadow"), "{script}");
     }
+}
+
+/// R1 3 (#1779): a class write inside a shadow tree, on an ancestor of a nested host whose
+/// sheet has `:host-context()`, restyles the nested host.
+#[test]
+fn a_class_write_above_a_nested_host_reaches_its_host_context_rules() {
+    let page = "<!DOCTYPE html><html><head><style>body{margin:0}</style></head><body><div id=outer></div>\
+        <script>var a = document.getElementById('outer').attachShadow({mode: 'open'}); \
+        a.innerHTML = '<div class=theme id=theme><x-b id=xb>b</x-b></div>'; \
+        a.getElementById('xb').attachShadow({mode: 'open'}).innerHTML = \
+        '<style>:host{display:block;color:rgb(0,0,0)} :host-context(.dark){color:rgb(255,255,255)}</style><slot></slot>'; \
+        function $(id) { return document.getElementById('outer').shadowRoot.getElementById(id); }</script></body></html>";
+    let script = "$('theme').classList.add('dark');";
+    check_shadow(page, script);
+    // What was laid out, not a fresh `getComputedStyle`: a set that misses x-b keeps its old style.
+    let (mut engine, view) = load(page);
+    engine.execute_script(view, script).expect("script");
+    let document = engine.views[&view].document.clone().expect("document");
+    let mut all = Vec::new();
+    shadow_including(document.root(), &mut all);
+    let xb = all.iter().find(|n| n.get_attribute("id").as_deref() == Some("xb")).expect("x-b");
+    let laid = styles(&engine, view);
+    assert_eq!(
+        laid[&xb.id.raw()].color,
+        rustkit_css::Color::from_rgb(255, 255, 255),
+        ":host-context(.dark) applies in the layout after the write"
+    );
 }

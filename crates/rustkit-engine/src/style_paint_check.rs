@@ -18,7 +18,7 @@ use std::rc::Rc;
 const MOVES: u8 = 0x80;
 
 /// What the uses of each custom property read (see the module docs).
-#[derive(Default, Debug, Clone)]
+#[derive(Default, Debug, Clone, PartialEq)]
 pub(crate) struct VarUses {
     /// Lowercased name (`--x`) -> the union of the read bits of the properties whose values use
     /// `var(--x)`; [`MOVES`] when one may move a box.
@@ -35,20 +35,20 @@ impl VarUses {
             return;
         }
         let property = property.trim().to_ascii_lowercase();
-        for (name, in_var) in custom_names(value) {
+        for (name, in_var, nested) in custom_names(value) {
             if !in_var {
                 self.add(&name, MOVES);
             } else if property.starts_with("--") {
                 self.feeds.entry(name).or_default().push(property.clone());
             } else {
-                self.add(&name, rustkit_bindings::var_use_reads(&property).unwrap_or(MOVES));
+                self.add(&name, use_reads(&property, nested));
             }
         }
     }
 
     /// A prelude (`@container`, `@media`): any custom property it names may move a box.
     pub(crate) fn note_prelude(&mut self, prelude: &str) {
-        for (name, _) in custom_names(prelude) {
+        for (name, _, _) in custom_names(prelude) {
             self.add(&name, MOVES);
         }
     }
@@ -80,7 +80,8 @@ impl VarUses {
                         if property.starts_with("--") {
                             self.feeds.entry(name).or_default().push(property);
                         } else {
-                            self.add(&name, rustkit_bindings::var_use_reads(&property).unwrap_or(MOVES));
+                            let value = declaration.split_once(':').map_or("", |(_, v)| v);
+                            self.add(&name, use_reads(&property, in_function(value)));
                         }
                     }
                     None => self.add(&name, MOVES),
@@ -126,7 +127,36 @@ pub(crate) fn resolve(name: &str, sources: &[&VarUses]) -> Option<u8> {
 }
 
 /// The custom property names in `text`, each with whether it is right inside `var(`.
-fn custom_names(text: &str) -> Vec<(String, bool)> {
+/// The read bits of a `var()` use in `property`. A transform use reads as a transform only inside
+/// a transform function (`scaleX(var(--x))`, its value a number or a length); as the whole value
+/// (`transform: var(--t)`) the custom property can turn the transform into `none` and back (`none`,
+/// or a value invalid for it), which changes what the box establishes: it may move a box.
+fn use_reads(property: &str, nested: bool) -> u8 {
+    match rustkit_bindings::var_use_reads(property) {
+        Some(bits) if bits & rustkit_bindings::LAYER_TRANSFORM != 0 && !nested => MOVES,
+        Some(bits) => bits,
+        None => MOVES,
+    }
+}
+
+/// Whether text that ends just before a `var(` leaves a function other than `var()` open: the
+/// `var()` is inside a function (a `var()` in another's fallback is not).
+fn in_function(before: &str) -> bool {
+    let lower = before.to_ascii_lowercase();
+    let mut open: Vec<bool> = Vec::new();
+    for (i, c) in lower.char_indices() {
+        match c {
+            '(' => open.push(!lower[..i].ends_with("var")),
+            ')' => {
+                open.pop();
+            }
+            _ => {}
+        }
+    }
+    open.contains(&true)
+}
+
+fn custom_names(text: &str) -> Vec<(String, bool, bool)> {
     let bytes = text.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
@@ -138,7 +168,7 @@ fn custom_names(text: &str) -> Vec<(String, bool)> {
             continue;
         }
         let in_var = text[..start].trim_end().to_ascii_lowercase().ends_with("var(");
-        out.push((text[start..end].to_ascii_lowercase(), in_var));
+        out.push((text[start..end].to_ascii_lowercase(), in_var, in_var && in_function(&text[..start])));
     }
     out
 }
@@ -183,6 +213,28 @@ pub(crate) fn custom_property_reads(node: &Rc<Node>, name: &str, document: &VarU
             note_tree(&root, &mut near);
             stack.push(root);
         }
+        // A custom property inherits along the flat tree: a slot's assigned nodes (the host's
+        // light children) inherit from it, styled by the sheets of the tree the host is in (the
+        // document's are in `document`). Under manual assignment the assigned nodes are not
+        // known here: the write may move a box.
+        if current.is_shadow_slot() {
+            let host = current.containing_shadow_root().and_then(|root| {
+                let manual = root.shadow_root_init().is_some_and(|init| init.manual_slot_assignment);
+                Some((root.shadow_host()?, manual))
+            });
+            match host {
+                Some((_, true)) | None => return None,
+                Some((host, false)) => {
+                    let assigned = current.assigned_nodes();
+                    if !assigned.is_empty() {
+                        if let Some(outer) = host.containing_shadow_root() {
+                            note_tree(&outer, &mut near);
+                        }
+                        stack.extend(assigned);
+                    }
+                }
+            }
+        }
         stack.extend(current.children().iter().cloned());
     }
     resolve(name, &[document, &near])
@@ -205,6 +257,24 @@ mod tests {
         assert_eq!(resolve("--y", &[&u]), Some(rustkit_bindings::LAYER_TRANSFORM | rustkit_bindings::LAYER_PAINT));
         assert_eq!(resolve("--z", &[&u]), Some(rustkit_bindings::LAYER_PAINT));
         assert_eq!(resolve("--unused", &[&u]), Some(0));
+    }
+
+    /// R1 2 (#1779): a custom property that is a transform's whole value can make it `none` and
+    /// back; inside a transform function it stays a transform (`dom.rs` checks the values).
+    #[test]
+    fn a_whole_value_transform_use_moves_a_box() {
+        let transform = Some(rustkit_bindings::LAYER_TRANSFORM | rustkit_bindings::LAYER_PAINT);
+        for text in ["a{transform:var(--t)}", "a{transform: var(--u, var(--t))}", "transform:var(--t)"] {
+            assert_eq!(resolve("--t", &[&uses(text)]), None, "{text}");
+        }
+        for text in ["a{transform:scaleX(var(--t))}", "a{rotate:calc(var(--t) * 30deg)}", "transform:translate(var(--t),0)"] {
+            assert_eq!(resolve("--t", &[&uses(text)]), transform, "{text}");
+        }
+        let mut declared = VarUses::default();
+        declared.note_declaration("transform", "var(--t)");
+        declared.note_declaration("transform", "scale(var(--s))");
+        assert_eq!(resolve("--t", &[&declared]), None);
+        assert_eq!(resolve("--s", &[&declared]), transform);
     }
 
     #[test]

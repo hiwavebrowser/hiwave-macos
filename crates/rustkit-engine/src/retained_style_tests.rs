@@ -997,6 +997,275 @@ fn a_paint_only_miss_cooldown_keeps_the_box_tree() {
     );
 }
 
+/// RETAINED-STYLES-SPLICE cluster A (D2 boxes-verify: the mask-image and clip-path WPT pages, x,
+/// bing): an element inside an inline `<svg>` has no box of its own; the `<svg>`'s one box draws it,
+/// keyed by the markup of the whole subtree. A splice that builds only the written element leaves
+/// that box as it was. WPT css-masking/clip-path/clip-path-transform-mutated-001.html's write.
+#[test]
+fn a_style_write_inside_an_inline_svg_matches_a_full_build() {
+    assert_same_as_a_full_build(
+        "clipPath transform",
+        &page(
+            "#target{width:100px;height:100px;background-color:green;clip-path:url(#clip)}",
+            r#"<div id="target"></div><svg><clipPath id="clip"><rect width="1" height="1"/></clipPath></svg>"#,
+            "document.getElementById('clip').style.transform = 'scale(' + (n % 7 + 1) * 10 + ')';",
+        ),
+        None,
+    );
+}
+
+/// Cluster A: an attribute of a shape.
+#[test]
+fn an_attribute_write_on_an_svg_shape_matches_a_full_build() {
+    assert_same_as_a_full_build(
+        "rect width",
+        &page(
+            "",
+            "<svg width=100 height=100><rect id=r width=10 height=10 fill=green /></svg>",
+            "document.getElementById('r').setAttribute('width', n % 9 * 10 + 10);",
+        ),
+        None,
+    );
+}
+
+/// Cluster A: a class written on HTML inside a `<foreignObject>` (WPT css-masking/mask-image/
+/// mask-clip-5.html's markup).
+#[test]
+fn a_class_write_inside_a_foreign_object_matches_a_full_build() {
+    assert_same_as_a_full_build(
+        "foreignObject content class",
+        &page(
+            "foreignObject.mask{mask-repeat:no-repeat;mask-image:url(nothere.svg)} \
+             foreignObject.mask > div.content{background-color:blue;width:100%;height:100%} .zz{color:red;width:33px}",
+            r#"<svg width="200" height="200"><foreignObject class="mask" x="50" y="50" width="150" height="150"><div class="content"></div></foreignObject></svg>"#,
+            "document.querySelector('.content').classList.toggle('zz');",
+        ),
+        None,
+    );
+}
+
+/// Cluster A, the same shape outside SVG: a `<select>` draws its options' labels, and an option has
+/// no box of its own.
+#[test]
+fn an_option_text_write_matches_a_full_build() {
+    assert_same_as_a_full_build(
+        "option label",
+        &page("", "<select><option id=o>a</option></select>", "document.getElementById('o').textContent = 'opt' + n;"),
+        None,
+    );
+}
+
+/// RETAINED-STYLES-SPLICE cluster B (D2 boxes-verify: list-marker-symbol-bidi, text-transform-
+/// tailoring-003, walmart, shopify): a box's identity selector (the geometry oracle's join key) is
+/// its element's path of tag, class and `:nth-of-type` segments. A class no rule reads restyles
+/// nothing, so the splice keeps the element and its subtree, and their selectors name the old class.
+#[test]
+fn a_class_no_rule_reads_renames_the_kept_subtree_like_a_full_build() {
+    assert_same_as_a_full_build(
+        "unread class on an ancestor",
+        &page(
+            "#u .h{height:10px}",
+            "<div id=u><div class=w><div class=h></div></div><div class=h id=b></div></div>",
+            "document.querySelector('.w').classList.toggle('zz'); \
+             document.getElementById('b').style.width = (n % 50 + 10) + 'px';",
+        ),
+        Some(true),
+    );
+}
+
+/// Cluster B: an id no rule reads (an element with an id reports `#id`).
+#[test]
+fn an_id_no_rule_reads_renames_the_kept_box_like_a_full_build() {
+    assert_same_as_a_full_build(
+        "unread id",
+        &page(
+            "#u .h{height:10px}",
+            "<div id=u><div class=h></div><div class=h id=b></div></div>",
+            "var e = document.querySelector('#u > .h'); if (n % 2) e.id = 'named'; else e.removeAttribute('id'); \
+             document.getElementById('b').style.width = (n % 50 + 10) + 'px';",
+        ),
+        Some(true),
+    );
+}
+
+/// Cluster B: an element inserted before same-tag siblings renumbers their `:nth-of-type`
+/// segments, and every selector under them.
+#[test]
+fn an_insert_renumbers_the_later_siblings_selectors_like_a_full_build() {
+    assert_same_as_a_full_build(
+        "insert before same-tag siblings",
+        &page(
+            "#u div{height:10px}",
+            "<div id=u><div><p></p></div><div><p></p></div></div><div id=b></div>",
+            "var u = document.getElementById('u'); \
+             if (n % 2) u.insertBefore(document.createElement('div'), u.firstChild); else u.removeChild(u.firstChild); \
+             document.getElementById('b').style.width = (n % 50 + 10) + 'px';",
+        ),
+        None,
+    );
+}
+
+/// Cluster D (yahoojp, instagram): an inline svg's paint moved with no write reaching it (there, an
+/// ancestor link in the focus chain with a `:focus` paint rule, between a forced build and the
+/// relayout that spliced into its tree). The kept svg box kept the key, and so the raster, of its
+/// old paint. Whatever moves the paint map, a kept svg box whose key is not its current styled
+/// markup's is built again: the test moves the focus chain itself, with nothing marked.
+#[test]
+fn a_kept_svg_whose_paint_moved_is_built_again() {
+    set_retained_styles_for_test(Some(RetainedStyles::BoxesVerify));
+    forced_reuse::set_mode_for_test(Some(forced_reuse::Mode::Off));
+    let p = page(
+        "a{display:block;width:100px;height:30px} a:focus svg path{fill:red} svg path{fill:green} #b{height:10px}",
+        "<a id=a href=#><svg width=24 height=24><path d='M0 0h24v24H0z'/></svg></a><div id=b></div>",
+        "document.getElementById('b').style.width = (n % 50 + 10) + 'px';",
+    );
+    let (mut engine, view, _server) = load(&p);
+    let (before, spliced) = (splice_mismatches_for_test(), splices_for_test().0);
+    for i in 0..8 {
+        if i == 3 {
+            let state = engine.views.get(&view).expect("view");
+            let document = state.document.clone().expect("document");
+            let mut chain = Vec::new();
+            let mut at = document.get_element_by_id("a");
+            while let Some(n) = at {
+                chain.push(n.id.raw());
+                at = n.parent();
+            }
+            *state.lay.focus_chain.borrow_mut() = chain;
+        }
+        frame(&mut engine, view);
+    }
+    let (mismatches, spliced) = (splice_mismatches_for_test() - before, splices_for_test().0 - spliced);
+    set_retained_styles_for_test(None);
+    forced_reuse::set_mode_for_test(None);
+    assert!(spliced >= 4, "the frames spliced ({spliced})");
+    assert_eq!(mismatches, 0, "a kept svg box kept its old paint");
+}
+
+/// Cluster E (chatgpt): a class write took `display: contents` off an element. Its kept box was
+/// a contents box with its children's boxes beside it in the parent; the splice put the new block
+/// (with the children inside) in its place and left the old children beside it: 3 children where
+/// a full build has 1.
+#[test]
+fn an_element_that_stops_being_display_contents_matches_a_full_build() {
+    assert_same_as_a_full_cascade(
+        "contents off",
+        &page(
+            ".c{display:contents} #w{height:10px} #p > div{min-height:5px}",
+            "<div id=w></div><div id=p><div id=r class=c><div>a</div><div>b</div></div></div>",
+            "if (n == 3) document.getElementById('r').classList.remove('c'); \
+             if (n == 6) document.getElementById('r').classList.add('c'); \
+             document.getElementById('w').style.width = (n % 50 + 10) + 'px';",
+        ),
+    );
+}
+
+/// #1791 R1 finding 1: the svg of [`a_kept_svg_whose_paint_moved_is_built_again`], slotted into a
+/// shadow host. Cluster D makes it a root, but the plan walked DOM parents (host, ..., body) and
+/// the build walks the flat tree (host, its shadow root's slot, the svg): the build never reached
+/// the svg, and the splice took "no fresh box" as "the box went" and removed it from the host's.
+#[test]
+fn a_slotted_svg_whose_paint_moved_is_built_again() {
+    set_retained_styles_for_test(Some(RetainedStyles::BoxesVerify));
+    forced_reuse::set_mode_for_test(Some(forced_reuse::Mode::Off));
+    let p = page(
+        "a{display:block;width:100px;height:30px} x-i{display:block} svg{display:block} \
+         a:focus svg path{fill:red} svg path{fill:green} #b{height:10px}",
+        "<a id=a href=#><x-i id=h><svg width=24 height=24><path d='M0 0h24v24H0z'/></svg></x-i></a><div id=b></div>\
+         <script>document.getElementById('h').attachShadow({mode:'open'}).innerHTML = '<slot></slot>';</script>",
+        "document.getElementById('b').style.width = (n % 50 + 10) + 'px';",
+    );
+    let (mut engine, view, _server) = load(&p);
+    let (before, spliced) = (splice_mismatches_for_test(), splices_for_test().0);
+    for i in 0..8 {
+        if i == 3 {
+            let state = engine.views.get(&view).expect("view");
+            let document = state.document.clone().expect("document");
+            let mut chain = Vec::new();
+            let mut at = document.get_element_by_id("a");
+            while let Some(n) = at {
+                chain.push(n.id.raw());
+                at = n.parent();
+            }
+            *state.lay.focus_chain.borrow_mut() = chain;
+        }
+        frame(&mut engine, view);
+    }
+    let (mismatches, spliced) = (splice_mismatches_for_test() - before, splices_for_test().0 - spliced);
+    set_retained_styles_for_test(None);
+    forced_reuse::set_mode_for_test(None);
+    assert!(spliced >= 4, "the frames spliced ({spliced})");
+    assert_eq!(mismatches, 0, "a slotted svg's kept box went missing or kept its old paint");
+}
+
+/// #1791 R1 finding 1, the same path for other elements: a class write on an element inside a
+/// subtree slotted into a shadow host makes it a root the plan reached by DOM parents. (A write on
+/// the slotted element itself, or in the shadow tree, takes the full path in the dirty set.)
+/// Replaced elements and form controls, and a plain div, each in a slotted block whose box holds
+/// only block boxes (where the splice removes a box it takes as gone).
+#[test]
+fn a_write_to_a_slotted_element_matches_a_full_build() {
+    for (name, element) in [
+        ("div", "<div id=e></div>"),
+        ("img", "<img id=e src='about:blank' alt=''>"),
+        ("video", "<video id=e></video>"),
+        ("canvas", "<canvas id=e></canvas>"),
+        ("iframe", "<iframe id=e></iframe>"),
+        ("input", "<input id=e>"),
+        ("select", "<select id=e><option>a</option></select>"),
+        ("textarea", "<textarea id=e></textarea>"),
+        ("button", "<button id=e>b</button>"),
+    ] {
+        assert_same_as_a_full_build(
+            &format!("slotted {name}"),
+            &page(
+                "x-i{display:block} #w{display:block} #w > *{display:block;width:40px;height:20px;margin:0;border:0;padding:0} \
+                 #w > .big{width:60px} #b{height:10px}",
+                &format!(
+                    "<x-i id=h><div id=w>{element}</div></x-i><div id=b></div>\
+                     <script>document.getElementById('h').attachShadow({{mode:'open'}}).innerHTML = '<slot></slot>';</script>"
+                ),
+                "if (n % 2) document.getElementById('e').classList.toggle('big'); \
+                 document.getElementById('b').style.width = (n % 50 + 10) + 'px';",
+            ),
+            Some(true),
+        );
+    }
+}
+
+/// #1791 R1 finding 2: cluster B's identity refresh walked DOM children and parents, so a class
+/// or id write on an ancestor of a shadow host left the shadow tree's boxes with the old class in their
+/// selector, and gave the host's light children DOM paths where a full build spells slot paths.
+#[test]
+fn a_class_or_id_write_above_a_shadow_host_renames_its_flat_tree_like_a_full_build() {
+    assert_same_as_a_full_build(
+        "class above a host",
+        &page(
+            "#b{height:10px} .w{min-height:1px} .in{min-height:2px}",
+            "<div id=u><div class=w><x-c id=h><p class=q></p></x-c></div><div class=h id=b></div></div>\
+             <script>document.getElementById('h').attachShadow({mode:'open'}).innerHTML = \
+             '<div class=in><slot></slot></div>';</script>",
+            "if (n == 3) document.querySelector('.w').classList.add('zz'); \
+             if (n == 6) document.querySelector('.w').classList.remove('zz'); \
+             document.getElementById('b').style.width = (n % 50 + 10) + 'px';",
+        ),
+        None,
+    );
+    assert_same_as_a_full_build(
+        "id above a host",
+        &page(
+            "#b{height:10px} .w{min-height:1px} .in{min-height:2px}",
+            "<div id=u><div class=w><x-c id=h><p class=q></p></x-c></div><div class=h id=b></div></div>\
+             <script>document.getElementById('h').attachShadow({mode:'open'}).innerHTML = \
+             '<div class=in><slot></slot></div>';</script>",
+            "if (n == 3) document.querySelector('.w').id = 'zz'; \
+             if (n == 6) document.querySelector('.w').removeAttribute('id'); \
+             document.getElementById('b').style.width = (n % 50 + 10) + 'px';",
+        ),
+        None,
+    );
+}
+
 /// #2945 case (1): a geometry write, a forced read, then a paint-only write in the same frame. The
 /// frame's log is relative to the published tree, so the width written before the forced read
 /// still reaches the frame's build.

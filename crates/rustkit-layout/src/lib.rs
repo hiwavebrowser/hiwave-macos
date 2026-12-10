@@ -2337,6 +2337,18 @@ struct StickyScrollport {
     rect: Rect,
 }
 
+/// The result of an inline box's last-line baseline search.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum LineBaseline {
+    /// A baseline at this absolute y.
+    At(f32),
+    /// The search reached a block-flow scroll container: the box has no
+    /// line baseline and stops looking in earlier content.
+    Stop,
+    /// Nothing in this subtree carries a baseline.
+    None,
+}
+
 impl LayoutBox {
     /// Create a new layout box.
     pub fn new(box_type: BoxType, style: impl Into<Box<ComputedStyle>>) -> Self {
@@ -4329,6 +4341,26 @@ impl LayoutBox {
             + self.dimensions.padding.top;
         self.dimensions.content.width = width;
         self.dimensions.content.height = height;
+        self.layout_replaced_overlay();
+    }
+
+    /// A replaced box's only children are a media element's controls (MEDIA-AVF M1
+    /// step 5, a user-agent shadow tree): they are laid out as blocks in its content
+    /// box, which is final, and never size it. A later move of the box moves them
+    /// (`shift_subtree`).
+    pub(crate) fn layout_replaced_overlay(&mut self) {
+        if self.children.is_empty() {
+            return;
+        }
+        let content = self.dimensions.content;
+        // The controls fill the box: their root is as tall as the box's content,
+        // which is definite here whatever the element's own `height` says (an
+        // `<audio>`'s is `auto`).
+        for child in &mut self.children {
+            child.style.height = Length::Px(content.height);
+        }
+        self.layout_block_children(Some(content.height));
+        self.dimensions.content = content;
     }
 
     /// The content width of a replaced box whose `width` is `auto`, where no
@@ -4762,6 +4794,38 @@ impl LayoutBox {
     /// descendant does (bottom-edge fallback). Absolute y in the box's
     /// current geometry — read BEFORE the box is shifted.
     fn inline_block_baseline_y(&self) -> Option<f32> {
+        match self.last_line_baseline() {
+            LineBaseline::At(y) => Some(y),
+            LineBaseline::Stop | LineBaseline::None => None,
+        }
+    }
+
+    /// Whether a block-level child is a block-flow scroll container: an
+    /// `overflow` other than `visible` or `clip`, not a flex or grid
+    /// container, not an atomic inline (those have their own baseline rule).
+    fn is_block_flow_scroll_container(&self) -> bool {
+        !self.style.display.is_atomic_inline()
+            && !self.style.display.is_flex()
+            && !self.style.display.is_grid()
+            && [self.style.overflow_x, self.style.overflow_y]
+                .iter()
+                .any(|o| !matches!(o, rustkit_css::Overflow::Visible | rustkit_css::Overflow::Clip))
+    }
+
+    /// `inline_block_baseline_y`'s search. A scroll container's lines are
+    /// not the box's (Chrome 148). In block flow the search ends at a
+    /// block-flow scroll container, the last in-flow child or one nested in
+    /// it, even an empty one, and even with lines in an earlier child:
+    /// `Stop`, the bottom margin edge. A flex scroll container in block flow
+    /// is passed over. A flex item that is a scroll container keeps its
+    /// content's baseline clamped to its border box; one that ends in a
+    /// block-flow scroll container has none (§8.5 then synthesizes one). netflix's FAQ answers are
+    /// `overflow: hidden; max-height: 0` blocks in an inline-flex column:
+    /// the hidden answers' last line set the baseline 54 px down and the
+    /// line under the FAQ grew by it.
+    fn last_line_baseline(&self) -> LineBaseline {
+        let flex = self.style.display.is_flex();
+        let grid = self.style.display.is_grid();
         for c in self.children.iter().rev() {
             if matches!(c.position, Position::Absolute | Position::Fixed)
                 || c.float != Float::None
@@ -4793,7 +4857,7 @@ impl LayoutBox {
                     // below-baseline part of one line (paint seats each
                     // line at content.y + i * line-height).
                     let bottom = c.dimensions.content.y + c.dimensions.content.height;
-                    return Some(bottom - (half_leading + descent));
+                    return LineBaseline::At(bottom - (half_leading + descent));
                 }
                 BoxType::FormControl(_) => {
                     let mb = c.dimensions.margin_box();
@@ -4802,25 +4866,118 @@ impl LayoutBox {
                     } else {
                         c.form_control_baseline_hang()
                     };
-                    return Some(mb.y + mb.height - hang);
+                    return LineBaseline::At(mb.y + mb.height - hang);
                 }
                 BoxType::Image { .. } => {
                     let mb = c.dimensions.margin_box();
-                    return Some(mb.y + mb.height);
+                    return LineBaseline::At(mb.y + mb.height);
                 }
                 BoxType::LineBreak => continue,
                 _ => {
                     if c.style.display.is_atomic_inline() && c.baseline_is_bottom_edge() {
                         let mb = c.dimensions.margin_box();
-                        return Some(mb.y + mb.height);
+                        return LineBaseline::At(mb.y + mb.height);
                     }
-                    if let Some(b) = c.inline_block_baseline_y() {
-                        return Some(b);
+                    // A flex item that is a scroll container keeps the
+                    // baseline of its content, clamped to its border box
+                    // (an item collapsed to `max-height: 0` sits on its
+                    // bottom edge; youtube's and lyft's flex buttons hold
+                    // an `overflow: hidden` text box and keep its line).
+                    if flex && c.is_scroll_container_style() {
+                        if let LineBaseline::At(y) = c.last_line_baseline() {
+                            let bb = c.dimensions.border_box();
+                            return LineBaseline::At(y.clamp(bb.y, bb.y + bb.height));
+                        }
+                        continue;
+                    }
+                    if !grid && c.is_block_flow_scroll_container() {
+                        return LineBaseline::Stop;
+                    }
+                    // A block-level flex scroll container in block flow is
+                    // passed over. An `inline-flex` one is a member of a
+                    // line box, and its text is that line's (#1801 R2).
+                    if !grid
+                        && c.style.display.is_flex()
+                        && !c.style.display.is_atomic_inline()
+                        && c.is_scroll_container_style()
+                    {
+                        continue;
+                    }
+                    match c.last_line_baseline() {
+                        LineBaseline::At(b) => return LineBaseline::At(b),
+                        LineBaseline::Stop if !flex && !grid => return LineBaseline::Stop,
+                        LineBaseline::Stop | LineBaseline::None => {}
                     }
                 }
             }
         }
-        None
+        match self.synthesized_flex_baseline_y() {
+            Some(y) => LineBaseline::At(y),
+            None => LineBaseline::None,
+        }
+    }
+
+    /// An `overflow` other than `visible` or `clip`.
+    fn is_scroll_container_style(&self) -> bool {
+        [self.style.overflow_x, self.style.overflow_y]
+            .iter()
+            .any(|o| !matches!(o, rustkit_css::Overflow::Visible | rustkit_css::Overflow::Clip))
+    }
+
+    /// A flex container none of whose items has a baseline: css-flexbox-1
+    /// §8.5 synthesizes one from the startmost item's border box, its
+    /// bottom edge (Chrome 148: an inline-flex holding an empty 20px icon
+    /// block sits on the icon's bottom, so a 32px button with a 1px border
+    /// and the icon centred builds a 34px line at 14px, not 37). The
+    /// startmost item is the first in order-modified document order on the
+    /// first line, the last when the main axis is reversed (`row-reverse`,
+    /// `column-reverse`), on the last line when the cross axis is
+    /// (`wrap-reverse`), as Chrome 148 picks them. Lines are read from the
+    /// laid-out geometry: in order, an item that starts before the previous
+    /// one ends along the main axis opens a new line. None for any other
+    /// box, or a flex container without items, which keep the bottom-edge
+    /// baseline.
+    fn synthesized_flex_baseline_y(&self) -> Option<f32> {
+        if !self.style.display.is_flex() {
+            return None;
+        }
+        let mut items: Vec<&LayoutBox> = self
+            .children
+            .iter()
+            .filter(|c| {
+                !matches!(c.position, Position::Absolute | Position::Fixed)
+                    && c.style.display != rustkit_css::Display::None
+                    && !matches!(&c.box_type, BoxType::Text(t) if t.trim().is_empty())
+            })
+            .collect();
+        items.sort_by_key(|c| c.style.order);
+        let row = self.style.flex_direction.is_row();
+        let main_reversed = self.style.flex_direction.is_reverse();
+        let span = |c: &LayoutBox| {
+            let b = c.dimensions.border_box();
+            if row { (b.x, b.x + b.width) } else { (b.y, b.y + b.height) }
+        };
+        let mut lines: Vec<Vec<&LayoutBox>> = Vec::new();
+        let mut prev: Option<(f32, f32)> = None;
+        for item in items {
+            let (start, end) = span(item);
+            let new_line = prev.is_none_or(|(p_start, p_end)| {
+                if main_reversed { end > p_start + 0.01 } else { start + 0.01 < p_end }
+            });
+            if new_line {
+                lines.push(Vec::new());
+            }
+            lines.last_mut().expect("a line was opened").push(item);
+            prev = Some((start, end));
+        }
+        let line = if self.style.flex_wrap == rustkit_css::FlexWrap::WrapReverse {
+            lines.last()?
+        } else {
+            lines.first()?
+        };
+        let item = if main_reversed { line.last()? } else { line.first()? };
+        let border = item.dimensions.border_box();
+        Some(border.y + border.height)
     }
 
     /// A drop-down select's padding + border per side (top, right, bottom, left), from its style:
@@ -5353,7 +5510,14 @@ impl LayoutBox {
             margin_context.add_margin(top);
         }
         let collapsed = margin_context.resolve();
-        self.dimensions.content.y += collapsed - top;
+        let dy = collapsed - top;
+        self.dimensions.content.y += dy;
+        // A media element's controls move with its box (`layout_replaced_overlay`).
+        if matches!(self.box_type, BoxType::Image { .. }) {
+            for child in &mut self.children {
+                Self::shift_subtree(child, 0.0, dy);
+            }
+        }
         margin_context.reset();
         margin_context.add_margin(self.dimensions.margin.bottom);
     }
