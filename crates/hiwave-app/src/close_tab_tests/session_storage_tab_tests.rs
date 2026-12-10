@@ -33,6 +33,11 @@ fn server() -> String {
                         Ok(n) => request.extend_from_slice(&buf[..n]),
                     }
                 }
+                // `/slow…` answers late, so a load is still going when the
+                // test switches tabs.
+                if request.starts_with(b"GET /slow") {
+                    std::thread::sleep(Duration::from_millis(400));
+                }
                 let body = "<!doctype html><title>t</title><p>page</p>";
                 let _ = write!(
                     stream,
@@ -122,4 +127,27 @@ fn closing_a_tab_drops_its_session_storage() {
     app.handle(IpcMessage::CloseTab { id: a.to_string() });
     assert_eq!(rustkit_engine::storage_tab_session_areas(a), 0, "the closed tab's sessionStorage is gone");
     assert_eq!(text(&content, "String(sessionStorage.getItem('s'))"), "tab b", "the open tab keeps its own");
+}
+
+/// #1839 R1 (HOLD 6279160899): in inline mode (`HIWAVE_CONTENT_THREAD=0`) a
+/// load holds the page, and a tab switch during it must still name the new
+/// tab: dropped, the next tab read the previous tab's `sessionStorage`.
+#[test]
+fn an_inline_tab_switch_mid_load_still_names_the_new_tab() {
+    let origin = server();
+    let app = App::with_tabs(0);
+    app.handle(IpcMessage::CreateTab { url: Some(format!("{origin}/a")) });
+    let a = app.active().expect("tab a");
+    app.handle(IpcMessage::CreateTab { url: Some(format!("{origin}/b")) });
+    let b = app.active().expect("tab b");
+    let content = RustKitView::headless(Bounds::new(0, 0, 800, 600));
+
+    show(&app, &content, a, "/a");
+    content.read_for_test("sessionStorage.setItem('s', 'tab a'); 0");
+    // Tab a starts a slow load of its own; the person switches to tab b
+    // while it is still going.
+    content.wry_load_url(&format!("{origin}/slow")).expect("load");
+    assert!(content.step_load(), "tab a's load is still in progress");
+    show(&app, &content, b, "/b");
+    assert_eq!(read(&content), "null|null", "tab b has its own sessionStorage");
 }
