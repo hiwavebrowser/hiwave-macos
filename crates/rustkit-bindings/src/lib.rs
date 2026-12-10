@@ -62,6 +62,8 @@ mod web_xhr_tests;
 #[cfg(test)]
 mod web_fetch_tests;
 #[cfg(test)]
+mod web_fetch_form_tests;
+#[cfg(test)]
 mod web_components_tests;
 #[cfg(test)]
 mod web_streams_tests;
@@ -220,6 +222,7 @@ mod web_scroll;
 mod svg_geometry;
 mod web_url;
 
+pub use dom::{paint_property_reads, var_use_reads};
 pub use dom::{
     AnimatedStyles, BoxGeometry, ControlWrites, CssAnimationControl, ForcedReadProbe, CssAnimationInfo, ElementScrolls,
     ComputedLines, ForcedGeometry, ForcedLayout, GeometrySource, HitTester, TextRects, SelectorMatchFn, SharedAnimatedStyles,
@@ -440,12 +443,21 @@ pub struct JsNavigator {
 /// `navigator.platform` (one value for the page and its workers).
 pub use rustkit_common::NAVIGATOR_PLATFORM;
 
+/// The script that gives a realm's `navigator` the identity for
+/// `user_agent` (navigator_identity.js; docs/NETWORK_IDENTITY.md).
+fn identity_script(user_agent: &str) -> String {
+    let json = rustkit_common::identity::navigator_identity_json(user_agent);
+    // A JS string literal holding the JSON: `{:?}` escapes as Rust does,
+    // which JS reads the same for the ASCII a UA string may hold.
+    include_str!("navigator_identity.js").replace("__RK_IDENTITY__", &format!("{:?}", json))
+}
+
 impl Default for JsNavigator {
     fn default() -> Self {
         Self {
-            app_name: "RustKit".to_string(),
-            app_version: "1.0".to_string(),
-            user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) RustKit/1.0".to_string(),
+            app_name: "Netscape".to_string(),
+            app_version: rustkit_common::identity::app_version_for(rustkit_common::identity::user_agent()).to_string(),
+            user_agent: rustkit_common::identity::user_agent().to_string(),
             platform: NAVIGATOR_PLATFORM.to_string(),
             language: "en-US".to_string(),
             languages: vec!["en-US".to_string(), "en".to_string()],
@@ -513,6 +525,9 @@ pub struct HiddenStyles {
     /// build or an earlier walk a restyle kept. A write inside a hidden
     /// subtree is then not unseen: a read could find the old note.
     pub held: std::cell::Cell<bool>,
+    /// SVG-CHILD-COMPUTED-STYLE: the inline `<svg>` elements (raw NodeIds) whose content a read
+    /// found unstyled: the next build styles those svgs' content alone (and takes them).
+    pub svg_wanted: std::cell::RefCell<Vec<usize>>,
 }
 
 /// Event targets for `window` and `document`, timers on a virtual clock, and
@@ -1544,6 +1559,9 @@ pub(crate) struct DirtyMark {
     /// adopted or disabled, a write or mutation the log does not record, Web Animations' layer, the
     /// embedder's `mark_dirty`). The engine then trusts no dirty set built from the log alone.
     unlogged: Cell<bool>,
+    /// How many unlogged marks there have been (never reset): the forced suffix of the
+    /// `MutationLog` compares it with the count at the last forced build (#2945).
+    unlogged_epoch: Cell<u64>,
     /// REBUILD-AUDIT-READS: a style-only build (`DomHost::force_style`) styled the DOM as it is
     /// now, since the last published layout: a read that needs style alone answers from it. Any
     /// write the computed style can see, and every published layout, clear it.
@@ -1560,14 +1578,14 @@ pub(crate) enum Logged {
 
 /// A layer write of paint properties (`opacity`, `color`,
 /// `background-color`, the border colours): the computed style sees it.
-pub(crate) const LAYER_PAINT: u8 = 1;
+pub const LAYER_PAINT: u8 = 1;
 /// A layer write of `transform` (and `translate`/`rotate`/`scale`): the
 /// computed style, the transformed rects, hit testing and the scroll
 /// extents see it; offset and client boxes do not.
-pub(crate) const LAYER_TRANSFORM: u8 = 2;
+pub const LAYER_TRANSFORM: u8 = 2;
 /// An inline style write of `opacity` (TREE-REUSE step (2)): below 1 it makes a stacking
 /// context, which can reorder what paints above what, so a hit test sees it; no box moves.
-pub(crate) const LAYER_STACKING: u8 = 4;
+pub const LAYER_STACKING: u8 = 4;
 
 impl DirtyMark {
     /// A script write of kind `kind` that invalidated `bucket`.
@@ -1576,7 +1594,7 @@ impl DirtyMark {
             self.beyond_animation_layer.set(true);
             self.other_since_layout.set(true);
             if logged == Logged::No {
-                self.unlogged.set(true);
+                self.note_unlogged();
             }
             self.bump(bucket, kind);
         }
@@ -1585,6 +1603,12 @@ impl DirtyMark {
     /// A mark with no `MutationLog` record behind it (see `unlogged`).
     pub(crate) fn note_unlogged(&self) {
         self.unlogged.set(true);
+        self.unlogged_epoch.set(self.unlogged_epoch.get() + 1);
+    }
+
+    /// How many unlogged marks there have been (see `unlogged_epoch`).
+    pub(crate) fn unlogged_epoch(&self) -> u64 {
+        self.unlogged_epoch.get()
     }
 
     /// Whether the pending bucket holds a mark with no log record (see `unlogged`).
@@ -1643,7 +1667,7 @@ impl DirtyMark {
             self.beyond_animation_layer.set(true);
             self.other_since_layout.set(true);
             if logged == Logged::No {
-                self.unlogged.set(true);
+                self.note_unlogged();
             }
             self.style_fresh.set(false);
             self.bucket.set(self.bucket.get().max(bucket));
@@ -1665,7 +1689,7 @@ impl DirtyMark {
         match read {
             "computed_style" => layer != 0,
             "hit_test" => layer & (LAYER_TRANSFORM | LAYER_STACKING) != 0,
-            "rect" | "scroll_size" | "element_scroll" | "scroll_chain" | "window_scroll" | "scroll_to" => {
+            "rect" | "text_rects" | "scroll_size" | "element_scroll" | "scroll_chain" | "window_scroll" | "scroll_to" => {
                 layer & LAYER_TRANSFORM != 0
             }
             _ => false,
@@ -1682,7 +1706,7 @@ impl DirtyMark {
     pub(crate) fn mark_unseen(&self, bucket: DomDirty, logged: Logged) {
         if bucket != DomDirty::Clean {
             if logged == Logged::No {
-                self.unlogged.set(true);
+                self.note_unlogged();
             }
             self.beyond_animation_layer.set(true);
             self.style_fresh.set(false);
@@ -1810,16 +1834,20 @@ pub enum MutationKind {
     Style,
     /// A form control's value or checkedness.
     FormValue,
+    /// The host's shadow tree was attached, or its tree's `adoptedStyleSheets` set (#2950): the
+    /// host and everything under it in the flat tree style and build again. `node` is the host.
+    Tree,
 }
 
 impl MutationKind {
     /// Every kind, in a fixed order (the order counts are kept and logged in).
-    pub const ALL: [MutationKind; 5] = [
+    pub const ALL: [MutationKind; 6] = [
         MutationKind::Attribute,
         MutationKind::ChildList,
         MutationKind::Text,
         MutationKind::Style,
         MutationKind::FormValue,
+        MutationKind::Tree,
     ];
 
     /// The snake_case name the relayout log uses.
@@ -1830,6 +1858,7 @@ impl MutationKind {
             MutationKind::Text => "text",
             MutationKind::Style => "style",
             MutationKind::FormValue => "form_value",
+            MutationKind::Tree => "tree",
         }
     }
 
@@ -1847,7 +1876,7 @@ pub struct ScriptMutations {
     /// The first dirtying write: its kind and its node as `tag#id` (`tag`
     /// alone without an id; empty for a non-element).
     pub first: Option<(MutationKind, String)>,
-    counts: [u32; 5],
+    counts: [u32; 6],
 }
 
 impl ScriptMutations {
@@ -1888,8 +1917,9 @@ pub struct MutationRecord {
     /// The attribute set or removed (lowercased on an HTML element);
     /// `checked` for a checkedness change.
     pub attr: Option<String>,
-    /// The value before the write, kept for `class` and `id` only (`None`
-    /// also when the attribute was absent).
+    /// The value before the write, kept for `class`, `id` and `style` only
+    /// (`None` also when the attribute was absent, and for an animation's
+    /// restyle record, which has no `attr`).
     pub old: Option<String>,
     /// [`MutationKind::ChildList`]: the node inserted, removed or moved
     /// under `node`. `None` means all of `node`'s children were replaced
@@ -1913,21 +1943,40 @@ pub const MUTATION_LOG_CAP: usize = 4096;
 /// The per-node script DOM writes since the last take, in write order.
 /// Past [`MUTATION_LOG_CAP`] records it gives up: `full` is set, the
 /// records are dropped, and the engine must treat the whole page as dirty.
+///
+/// FORCED-SUBTREE-BUILD (#2945, two cursors): the bindings' own log also keeps the writes since
+/// the last forced build that kept its tree, for the splice into that tree alone. The frame's
+/// view (what [`MutationLog::take_frame`] returns, `records` and `full`) is relative to the
+/// published tree and never changes with a forced build. Once the frame's view is full it needs no
+/// records, and only the forced suffix is kept: after a load burst each forced read can still
+/// splice. The suffix has the same cap.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MutationLog {
     pub records: Vec<MutationRecord>,
     pub full: bool,
+    /// Where the forced suffix starts in `records`.
+    forced_from: usize,
+    /// The forced suffix passed the cap since the last forced build.
+    forced_full: bool,
 }
 
 impl MutationLog {
-    /// Append one record, or overflow into `full`.
+    /// Append one record, or overflow into `full` (and, past the cap since the last forced build,
+    /// into the forced suffix's own `full`).
     pub fn push(&mut self, record: MutationRecord) {
-        if self.full {
+        if self.forced_full {
+            // The forced suffix gave up, so the frame's view has too (it starts no later).
             return;
         }
-        if self.records.len() >= MUTATION_LOG_CAP {
+        if !self.full && self.records.len() >= MUTATION_LOG_CAP {
             self.full = true;
+            self.records.drain(..self.forced_from);
+            self.forced_from = 0;
+        }
+        if self.full && self.records.len() - self.forced_from >= MUTATION_LOG_CAP {
+            self.forced_full = true;
             self.records = Vec::new();
+            self.forced_from = 0;
             return;
         }
         self.records.push(record);
@@ -1935,6 +1984,37 @@ impl MutationLog {
 
     pub fn is_empty(&self) -> bool {
         self.records.is_empty() && !self.full
+    }
+
+    /// The frame's view, which resets the log (forced suffix included: the frame's layout is
+    /// the next forced build's reference).
+    pub fn take_frame(&mut self) -> MutationLog {
+        let taken = std::mem::take(self);
+        MutationLog {
+            records: if taken.full { Vec::new() } else { taken.records },
+            full: taken.full,
+            ..MutationLog::default()
+        }
+    }
+
+    /// The writes since the last forced build that kept its tree (or since the last take), for
+    /// the splice into that tree; `full` when the suffix passed the cap or `unlogged` (a mark with
+    /// no record since then).
+    pub fn forced_since(&self, unlogged: bool) -> MutationLog {
+        if self.forced_full || unlogged {
+            return MutationLog { full: true, ..MutationLog::default() };
+        }
+        MutationLog { records: self.records[self.forced_from..].to_vec(), ..MutationLog::default() }
+    }
+
+    /// A forced build kept its tree: the forced suffix starts here. A full frame view needs no
+    /// records from before.
+    pub fn forced_built(&mut self) {
+        if self.full {
+            self.records.clear();
+        }
+        self.forced_from = self.records.len();
+        self.forced_full = false;
     }
 }
 
@@ -2035,6 +2115,9 @@ pub struct FrameRequest {
 
 pub struct DomBindings {
     runtime: PageRuntime,
+    /// The user agent the host configured when it is not the profile's
+    /// ([`Self::set_user_agent`]); a same-origin child realm takes it too.
+    user_agent: RefCell<Option<String>>,
     /// Where the monotonic clock behind the page clock counts from: the
     /// frame tree's first document's start. A frame's realm is given its
     /// page's, so every document of a tree reads one clock.
@@ -2132,7 +2215,26 @@ impl DomBindings {
     /// [`Self::drop_child`].
     pub fn new_child(&self) -> Result<Self, BindingError> {
         let realm = self.runtime.shared.borrow_mut().create_realm()?;
-        Self::build_in(PageRuntime { shared: Rc::clone(&self.runtime.shared), realm }, false, false, true, Some(self.clock_origin))
+        let child =
+            Self::build_in(PageRuntime { shared: Rc::clone(&self.runtime.shared), realm }, false, false, true, Some(self.clock_origin))?;
+        if let Some(ua) = self.user_agent.borrow().as_deref() {
+            child.set_user_agent(ua)?;
+        }
+        Ok(child)
+    }
+
+    /// Give this document's `navigator` the identity for the user agent its
+    /// host sends (`EngineConfig::user_agent`), so `navigator.userAgent`
+    /// always equals the HTTP `User-Agent` header. The profile's own UA
+    /// (the default) gets the whole profile; any other gets `userAgent` and
+    /// `appVersion` only, no vendor and no `userAgentData`
+    /// (docs/NETWORK_IDENTITY.md). Call it before the page's scripts run:
+    /// the identity is frozen per document.
+    pub fn set_user_agent(&self, user_agent: &str) -> Result<(), BindingError> {
+        let profile = user_agent == rustkit_common::identity::user_agent();
+        *self.user_agent.borrow_mut() = (!profile).then(|| user_agent.to_string());
+        self.runtime.borrow_mut().evaluate_script(&identity_script(user_agent))?;
+        Ok(())
     }
 
     /// Give this page's global a property `name` that is `other`'s global
@@ -2621,6 +2723,7 @@ impl DomBindings {
         Ok(Self {
             runtime: page,
             clock_origin,
+            user_agent: RefCell::new(None),
             frame_requests: Rc::new(RefCell::new(Vec::new())),
             spare: RefCell::new(None),
             inherited_origin: RefCell::new(None),
@@ -2857,7 +2960,8 @@ impl DomBindings {
     /// `MutationLog`), which are reset. Taken with `take_dirty`; a
     /// `mark_dirty` from the embedder records nothing here.
     pub fn take_mutation_log(&self) -> MutationLog {
-        self.mutation_log.take()
+        self.dom_host.borrow_mut().forced_unlogged_epoch = self.dirty.unlogged_epoch();
+        self.mutation_log.borrow_mut().take_frame()
     }
 
     /// The `<input>`/`<textarea>` values script set since the last call, as
@@ -2880,6 +2984,17 @@ impl DomBindings {
     /// builds the submission; nothing navigates until it does.
     pub fn take_submit_requests(&self) -> Vec<(usize, Option<usize>)> {
         self.dom_host.borrow_mut().take_submit_requests()
+    }
+
+    /// What asked for the requests the last [`Self::take_navigation_requests_with_replace`]
+    /// and [`Self::take_submit_requests`] took (NAV-FORMS): the last navigation's kind
+    /// (`link`, `assign`, `replace`, `reload`, `refresh`) and the page's frames then,
+    /// and the page's frames when the last submission was made. Each once.
+    #[allow(clippy::type_complexity)]
+    pub fn take_navigation_initiators(
+        &self,
+    ) -> (Option<(String, Vec<rustkit_js::ScriptFrame>)>, Option<Vec<rustkit_js::ScriptFrame>>) {
+        self.dom_host.borrow_mut().take_navigation_initiators()
     }
 
     /// Whether script has asked to navigate to a URL since the requests
@@ -3103,7 +3218,6 @@ impl DomBindings {
                     assign: function(url) { this.href = url; }
                 },
                 navigator: {
-                    userAgent: 'RustKit/1.0',
                     language: 'en-US',
                     languages: ['en-US', 'en'],
                     platform: '__NAVIGATOR_PLATFORM__',
@@ -3166,6 +3280,11 @@ impl DomBindings {
         "#;
 
         runtime.evaluate_script(&window_js.replace("__NAVIGATOR_PLATFORM__", NAVIGATOR_PLATFORM))?;
+        // navigator's identity, before web_platform.js's fallbacks: the
+        // network identity profile, the one the HTTP layer sends
+        // (docs/NETWORK_IDENTITY.md). A host with another UA re-applies it
+        // (`set_user_agent`).
+        runtime.evaluate_script(&identity_script(rustkit_common::identity::user_agent()))?;
 
         // The monotonic clock behind `performance.now()` (STR-9), before web_platform.js reads it.
         // It counts from here for a page, and for a frame's realm from where its page's does: one
@@ -3651,11 +3770,35 @@ impl DomBindings {
         self.dom_host.borrow_mut().has_rules = probe;
     }
 
-    /// Whether some rule of the page's sheets reads the `style` attribute or uses `:has()`,
-    /// asked when an inline style write changes only paint properties: with one, the write can
-    /// change which rules match, and a geometry read after it lays the page out (TREE-REUSE
-    /// step (2)). Without a probe the answer is yes.
-    pub fn set_style_attr_rules_probe(&self, probe: Option<std::rc::Rc<dyn Fn() -> bool>>) {
+    /// IDLE-RELAYOUT F3: whether a sheet of the page uses `:defined` (`DomHost::defined_rules`),
+    /// asked by `customElements.define`. Without a probe the answer is yes.
+    #[allow(clippy::type_complexity)]
+    pub fn set_defined_rules_probe(&self, probe: Option<std::rc::Rc<dyn Fn(&rustkit_dom::Document) -> bool>>) {
+        self.dom_host.borrow_mut().defined_rules = probe;
+    }
+
+    /// Whether an inline style write on the node from the old value to the new one (`None`:
+    /// absent) can change which rules match: a `style` attribute selector of a sheet that can see
+    /// the node (the document's, or a shadow tree's) passes on one side and not the other, or the
+    /// page uses `:has()`. Asked when the write changes only paint properties: with a yes, a
+    /// geometry read after it lays the page out (TREE-REUSE step (2), STYLE-PAINT-CHECK).
+    /// Without a probe the answer is yes.
+    /// STYLE-PAINT-CHECK: what the uses of a custom property that can see the node read, or
+    /// `None` when one may move a box (`DomHost::custom_property_uses`). Without a probe every
+    /// custom property write may move one.
+    #[allow(clippy::type_complexity)]
+    pub fn set_custom_property_uses_probe(
+        &self,
+        probe: Option<std::rc::Rc<dyn Fn(&std::rc::Rc<rustkit_dom::Node>, &str) -> Option<u8>>>,
+    ) {
+        self.dom_host.borrow_mut().custom_property_uses = probe;
+    }
+
+    #[allow(clippy::type_complexity)]
+    pub fn set_style_attr_rules_probe(
+        &self,
+        probe: Option<std::rc::Rc<dyn Fn(&std::rc::Rc<rustkit_dom::Node>, Option<&str>, Option<&str>) -> bool>>,
+    ) {
         self.dom_host.borrow_mut().style_attr_rules = probe;
     }
 
@@ -4669,10 +4812,12 @@ impl DomBindings {
         real: bool,
         before_ms: f64,
     ) -> Result<(u32, bool), BindingError> {
-        let ran = self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "return __rk.advanceTimersFramed({}, {}, {}, {}, {})",
-            delta_ms, max_callbacks, frame_ms, real, before_ms
-        ), &[])?;
+        // The values ride in `__a`, so the body is one script, compiled once
+        // (IDLE-GROWTH: a body per value was compiled on every pump turn).
+        let ran = self.runtime.borrow_mut().evaluate_host_turn(
+            "return __rk.advanceTimersFramed(+__a[0], +__a[1], +__a[2], __a[3] === 'true', +__a[4])",
+            &[&delta_ms.to_string(), &max_callbacks.to_string(), &frame_ms.to_string(), &real.to_string(), &before_ms.to_string()],
+        )?;
         Ok(match ran {
             JsValue::Number(n) if n < 0.0 => ((-n) as u32, true),
             JsValue::Number(n) => (n as u32, false),
@@ -4916,8 +5061,62 @@ mod tests {
         let bindings = DomBindings::new(runtime).unwrap();
 
         let result = bindings.evaluate("window.navigator.userAgent").unwrap();
-        assert!(matches!(result, JsValue::String(s) if s.contains("RustKit")));
+        assert!(matches!(result, JsValue::String(s) if s == rustkit_common::identity::user_agent()));
     }
+
+    /// A document's navigator reports the network identity the HTTP layer
+    /// sends (docs/NETWORK_IDENTITY.md), with Chromium's derived values
+    /// (Chromium 143, Playwright's build, on macOS: `appVersion` is the UA
+    /// after `Mozilla/`, vendor "Google Inc.", productSub "20030107").
+    #[test]
+    fn navigator_reports_the_network_identity() {
+        use rustkit_common::identity;
+        let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+        let ua = identity::user_agent();
+        assert_eq!(eval_string(&b, "String(navigator.userAgent)"), ua);
+        assert_eq!(eval_string(&b, "String(navigator.appVersion)"), &ua["Mozilla/".len()..]);
+        assert_eq!(eval_string(&b, "String(navigator.vendor)"), "Google Inc.");
+        assert_eq!(eval_string(&b, "String(navigator.product)"), "Gecko");
+        assert_eq!(eval_string(&b, "String(navigator.productSub)"), "20030107");
+        assert_eq!(eval_string(&b, "String(navigator.appName + navigator.appCodeName)"), "NetscapeMozilla");
+        // No Safari claim anywhere on the object.
+        assert_eq!(eval_string(&b, "String(/Version\\/|605\\.1\\.15|Apple Computer/.test(navigator.userAgent + navigator.appVersion + navigator.vendor))"), "false");
+    }
+
+    /// A host that configures another user agent (a test tool) gets it on
+    /// navigator too, without the profile's vendor or client hints.
+    #[test]
+    fn a_configured_user_agent_reaches_navigator() {
+        let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+        b.set_user_agent("TestAgent/1.0").unwrap();
+        assert_eq!(eval_string(&b, "String(navigator.userAgent)"), "TestAgent/1.0");
+        assert_eq!(eval_string(&b, "String(navigator.vendor)"), "");
+        b.set_location(&Url::parse("https://example.test/").unwrap()).unwrap();
+        assert_eq!(eval_string(&b, "String(navigator.userAgentData)"), "undefined");
+    }
+
+    /// `navigator.userAgentData` (UA-CH) carries the same brands as the
+    /// `Sec-CH-UA` header, in a secure context only, as Chromium exposes it.
+    #[test]
+    fn navigator_user_agent_data_matches_the_client_hints() {
+        use rustkit_common::identity;
+        let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+        // about:blank is not a secure context here: no userAgentData.
+        assert_eq!(eval_string(&b, "String(navigator.userAgentData)"), "undefined");
+        b.set_location(&Url::parse("https://example.test/").unwrap()).unwrap();
+        let brands = eval_string(&b, "navigator.userAgentData.brands.map(function (x) { return '\"' + x.brand + '\";v=\"' + x.version + '\"'; }).join(', ')");
+        assert_eq!(brands, identity::sec_ch_ua());
+        assert_eq!(eval_string(&b, "String(navigator.userAgentData.mobile)"), "false");
+        assert_eq!(eval_string(&b, "String(navigator.userAgentData.platform)"), identity::CH_PLATFORM);
+        assert_eq!(eval_string(&b, "JSON.stringify(navigator.userAgentData.toJSON())"),
+                   eval_string(&b, "JSON.stringify({brands: navigator.userAgentData.brands, mobile: false, platform: navigator.userAgentData.platform})"));
+        b.evaluate("var __hev = null; navigator.userAgentData.getHighEntropyValues(['fullVersionList', 'architecture']).then(function (v) { __hev = v; });").unwrap();
+        b.run_jobs().unwrap();
+        let full = eval_string(&b, "__hev ? __hev.fullVersionList.map(function (x) { return x.brand + ' ' + x.version; }).join(', ') : 'pending'");
+        assert!(full.contains(&format!("HiWave {}", identity::HIWAVE_VERSION)), "{full}");
+        assert!(full.contains("Chromium 148.0.0.0"), "{full}");
+    }
+
 
     #[test]
     fn test_local_storage() {
@@ -5172,9 +5371,10 @@ mod tests {
         // navigator facts.
         assert_eq!(probe("String(navigator.hardwareConcurrency > 0)"), "true");
         assert_eq!(probe("String([navigator.maxTouchPoints, navigator.cookieEnabled, navigator.webdriver].join())"), "0,true,false");
-        // Something defined first wins: the shim never overwrites.
+        // Something defined first wins: the shim never overwrites the
+        // identity installed before it.
         let bindings = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
-        assert_eq!(eval_string(&bindings, "String(navigator.userAgent)"), "RustKit/1.0");
+        assert_eq!(eval_string(&bindings, "String(navigator.userAgent)"), rustkit_common::identity::user_agent());
     }
 
     /// `navigator.platform` names the OS the engine runs on, as Chromium's

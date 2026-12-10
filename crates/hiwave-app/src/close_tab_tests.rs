@@ -26,11 +26,15 @@ mod tab_shortcut_tests;
 mod history_markup_tests;
 // M1f: Escape in the address bar stops or reverts; it never closes the sidebar.
 mod address_bar_escape_tests;
+// NEWTAB-URL-NO-LOAD: a new tab's address bar has the keyboard.
+mod new_tab_focus_tests;
 
 /// chrome.html on a headless engine view, as the app's chrome view.
 struct HeadlessChrome {
     engine: RefCell<Engine>,
     view: EngineViewId,
+    /// How many times the app gave the chrome the keyboard (`take_keyboard`).
+    keyboard_taken: std::cell::Cell<usize>,
 }
 
 impl ChromeUi for HeadlessChrome {
@@ -42,6 +46,9 @@ impl ChromeUi for HeadlessChrome {
             .map_err(|e| e.to_string())
     }
     fn place(&self, _rect: wry::Rect) {}
+    fn take_keyboard(&self) {
+        self.keyboard_taken.set(self.keyboard_taken.get() + 1);
+    }
 }
 
 impl HeadlessChrome {
@@ -113,7 +120,7 @@ impl App {
         engine
             .execute_script(view, "window.__clockMs = 0; window.__hiwaveStateClock = function () { return window.__clockMs; };")
             .expect("clock");
-        let chrome = HeadlessChrome { engine: RefCell::new(engine), view };
+        let chrome = HeadlessChrome { engine: RefCell::new(engine), view, keyboard_taken: std::cell::Cell::new(0) };
         for _ in 0..40 {
             chrome.frame();
         }

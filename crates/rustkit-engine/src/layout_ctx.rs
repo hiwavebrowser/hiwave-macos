@@ -113,8 +113,11 @@ pub(crate) struct BuildView {
     pub(crate) id: EngineViewId,
     /// `None` when the view is not (or no longer) in the engine.
     pub(crate) lay: Option<Rc<ViewLayout>>,
-    /// The document's URL: relative resource URLs and the font partition.
+    /// The document's URL: the font partition.
     pub(crate) url: Option<Url>,
+    /// The document base URL (`<base href>`, else the document's URL): relative
+    /// resource URLs (NAV-FORMS).
+    pub(crate) base_url: Option<Url>,
     /// The viewport in CSS px: the headless bounds, else the host surface.
     pub(crate) viewport: Option<(f32, f32)>,
     /// The device pixel ratio an `<img>`'s `srcset` is selected for (E54b).
@@ -560,6 +563,11 @@ impl LayoutCtx {
     pub(crate) fn building_url(&self) -> Option<Url> {
         self.building.borrow().as_ref().and_then(|b| b.url.clone())
     }
+
+    /// The document base URL of the view being built.
+    pub(crate) fn building_base_url(&self) -> Option<Url> {
+        self.building.borrow().as_ref().and_then(|b| b.base_url.clone())
+    }
 }
 
 /// What the build reads and writes of one view, shared the same way
@@ -675,6 +683,18 @@ pub(crate) struct ViewLayout {
     /// styled its inline svgs with, for `getComputedStyle(fill / stroke)`
     /// on svg content (`svg_computed`, A2.1).
     pub(crate) svg_paint: RefCell<Option<Rc<crate::svg_computed::SvgPaintSnapshot>>>,
+    /// The inline `<svg>` elements whose `inline` display the build made `inline-block` (a
+    /// replaced box at the inline level): `getComputedStyle` reads `inline`, as in Chrome
+    /// (SVG-CHILD-COMPUTED-STYLE). Each build of an svg adds or drops it; a kept one stays.
+    pub(crate) svg_inline_display: RefCell<std::collections::HashSet<usize>>,
+    /// SVG-CHILD-COMPUTED-STYLE: the inline svgs whose content each build styles for script
+    /// (`HiddenStyles::svg_wanted` taken), kept while the page reads that content
+    /// (`svg_style_reads`) and dropped after `HIDDEN_WALK_GRACE_BUILDS` builds with no read.
+    pub(crate) svg_walked: RefCell<std::collections::HashSet<usize>>,
+    /// Reads of svg content's notes since the last build.
+    pub(crate) svg_style_reads: std::cell::Cell<u32>,
+    /// Builds since the page last read svg content's notes or asked for more.
+    pub(crate) svg_quiet_builds: std::cell::Cell<u32>,
     /// The keys of the engine's `svg_cache` that this view's inline svg
     /// passes parsed for an svg holding a moving svg paint value (A2.2):
     /// one per frame, evicted by this view's next pass that no longer uses
@@ -765,6 +785,9 @@ pub(crate) struct ViewLayout {
     /// build them alone and splice them into `script_unlaid` (`Engine::relayout` sets it while
     /// `RUSTKIT_RETAINED_STYLES=boxes`; the relayout's own build takes it).
     pub(crate) splice_roots: RefCell<Option<Vec<usize>>>,
+    /// RETAINED-STYLES-SPLICE cluster B: the elements under which this relayout's splice sets the
+    /// kept boxes' identity selectors again (`Engine::relayout` sets it beside `splice_roots`).
+    pub(crate) splice_identity: RefCell<Vec<usize>>,
     /// A transition or animation was moving when the kept tree (`script_unlaid`) was built, so
     /// boxes no later write reaches may hold a value it has moved on from, or that went when it
     /// ended: the kept tree is not spliced into (#1247 R1 item 2).
@@ -975,6 +998,9 @@ pub(crate) struct BoxlessStyle {
     /// Styled by `note_hidden_subtree_styles` (under a box-less ancestor):
     /// a read of it counts toward `ViewLayout::hidden_style_reads`.
     pub(crate) hidden: bool,
+    /// Styled as an inline svg's content (SVG-CHILD-COMPUTED-STYLE): a read of it counts toward
+    /// `ViewLayout::svg_style_reads` instead.
+    pub(crate) svg: bool,
 }
 
 #[cfg(test)]
@@ -995,6 +1021,7 @@ mod tests {
             id: EngineViewId::new(),
             lay: Some(lay.clone()),
             url: None,
+            base_url: None,
             dpr: 1.0,
             viewport: None,
             focus: None,
