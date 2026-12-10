@@ -440,12 +440,21 @@ pub struct JsNavigator {
 /// `navigator.platform` (one value for the page and its workers).
 pub use rustkit_common::NAVIGATOR_PLATFORM;
 
+/// The script that gives a realm's `navigator` the identity for
+/// `user_agent` (navigator_identity.js; docs/NETWORK_IDENTITY.md).
+fn identity_script(user_agent: &str) -> String {
+    let json = rustkit_common::identity::navigator_identity_json(user_agent);
+    // A JS string literal holding the JSON: `{:?}` escapes as Rust does,
+    // which JS reads the same for the ASCII a UA string may hold.
+    include_str!("navigator_identity.js").replace("__RK_IDENTITY__", &format!("{:?}", json))
+}
+
 impl Default for JsNavigator {
     fn default() -> Self {
         Self {
-            app_name: "RustKit".to_string(),
-            app_version: "1.0".to_string(),
-            user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) RustKit/1.0".to_string(),
+            app_name: "Netscape".to_string(),
+            app_version: rustkit_common::identity::app_version_for(rustkit_common::identity::user_agent()).to_string(),
+            user_agent: rustkit_common::identity::user_agent().to_string(),
             platform: NAVIGATOR_PLATFORM.to_string(),
             language: "en-US".to_string(),
             languages: vec!["en-US".to_string(), "en".to_string()],
@@ -2035,6 +2044,9 @@ pub struct FrameRequest {
 
 pub struct DomBindings {
     runtime: PageRuntime,
+    /// The user agent the host configured when it is not the profile's
+    /// ([`Self::set_user_agent`]); a same-origin child realm takes it too.
+    user_agent: RefCell<Option<String>>,
     /// Where the monotonic clock behind the page clock counts from: the
     /// frame tree's first document's start. A frame's realm is given its
     /// page's, so every document of a tree reads one clock.
@@ -2132,7 +2144,26 @@ impl DomBindings {
     /// [`Self::drop_child`].
     pub fn new_child(&self) -> Result<Self, BindingError> {
         let realm = self.runtime.shared.borrow_mut().create_realm()?;
-        Self::build_in(PageRuntime { shared: Rc::clone(&self.runtime.shared), realm }, false, false, true, Some(self.clock_origin))
+        let child =
+            Self::build_in(PageRuntime { shared: Rc::clone(&self.runtime.shared), realm }, false, false, true, Some(self.clock_origin))?;
+        if let Some(ua) = self.user_agent.borrow().as_deref() {
+            child.set_user_agent(ua)?;
+        }
+        Ok(child)
+    }
+
+    /// Give this document's `navigator` the identity for the user agent its
+    /// host sends (`EngineConfig::user_agent`), so `navigator.userAgent`
+    /// always equals the HTTP `User-Agent` header. The profile's own UA
+    /// (the default) gets the whole profile; any other gets `userAgent` and
+    /// `appVersion` only, no vendor and no `userAgentData`
+    /// (docs/NETWORK_IDENTITY.md). Call it before the page's scripts run:
+    /// the identity is frozen per document.
+    pub fn set_user_agent(&self, user_agent: &str) -> Result<(), BindingError> {
+        let profile = user_agent == rustkit_common::identity::user_agent();
+        *self.user_agent.borrow_mut() = (!profile).then(|| user_agent.to_string());
+        self.runtime.borrow_mut().evaluate_script(&identity_script(user_agent))?;
+        Ok(())
     }
 
     /// Give this page's global a property `name` that is `other`'s global
@@ -2621,6 +2652,7 @@ impl DomBindings {
         Ok(Self {
             runtime: page,
             clock_origin,
+            user_agent: RefCell::new(None),
             frame_requests: Rc::new(RefCell::new(Vec::new())),
             spare: RefCell::new(None),
             inherited_origin: RefCell::new(None),
@@ -3103,7 +3135,6 @@ impl DomBindings {
                     assign: function(url) { this.href = url; }
                 },
                 navigator: {
-                    userAgent: 'RustKit/1.0',
                     language: 'en-US',
                     languages: ['en-US', 'en'],
                     platform: '__NAVIGATOR_PLATFORM__',
@@ -3166,6 +3197,11 @@ impl DomBindings {
         "#;
 
         runtime.evaluate_script(&window_js.replace("__NAVIGATOR_PLATFORM__", NAVIGATOR_PLATFORM))?;
+        // navigator's identity, before web_platform.js's fallbacks: the
+        // network identity profile, the one the HTTP layer sends
+        // (docs/NETWORK_IDENTITY.md). A host with another UA re-applies it
+        // (`set_user_agent`).
+        runtime.evaluate_script(&identity_script(rustkit_common::identity::user_agent()))?;
 
         // The monotonic clock behind `performance.now()` (STR-9), before web_platform.js reads it.
         // It counts from here for a page, and for a frame's realm from where its page's does: one
@@ -4928,6 +4964,18 @@ mod tests {
         assert_eq!(eval_string(&b, "String(navigator.appName + navigator.appCodeName)"), "NetscapeMozilla");
         // No Safari claim anywhere on the object.
         assert_eq!(eval_string(&b, "String(/Version\\/|605\\.1\\.15|Apple Computer/.test(navigator.userAgent + navigator.appVersion + navigator.vendor))"), "false");
+    }
+
+    /// A host that configures another user agent (a test tool) gets it on
+    /// navigator too, without the profile's vendor or client hints.
+    #[test]
+    fn a_configured_user_agent_reaches_navigator() {
+        let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+        b.set_user_agent("TestAgent/1.0").unwrap();
+        assert_eq!(eval_string(&b, "String(navigator.userAgent)"), "TestAgent/1.0");
+        assert_eq!(eval_string(&b, "String(navigator.vendor)"), "");
+        b.set_location(&Url::parse("https://example.test/").unwrap()).unwrap();
+        assert_eq!(eval_string(&b, "String(navigator.userAgentData)"), "undefined");
     }
 
     /// `navigator.userAgentData` (UA-CH) carries the same brands as the

@@ -19,6 +19,8 @@ use std::sync::Arc;
 use rustkit_bindings::{DomBindings, DomDirty};
 // Re-export IpcMessage for external use
 pub use rustkit_bindings::IpcMessage;
+/// The network identity profile (docs/NETWORK_IDENTITY.md).
+pub use rustkit_http::identity;
 /// The clipboard edit commands use (CH2.E1); a platform one plugs in with
 /// [`Engine::set_clipboard`].
 pub use rustkit_dom::clipboard::{self, Clipboard, MemoryClipboard, SharedClipboard};
@@ -1233,6 +1235,8 @@ mod grid_fit_content_tests;
 mod flex_float_tests;
 #[cfg(test)]
 mod nested_layout_matrix_tests;
+#[cfg(test)]
+mod network_identity_tests;
 #[cfg(test)]
 mod zero_font_size_tests;
 #[cfg(test)]
@@ -2529,7 +2533,8 @@ pub struct EngineConfig {
 impl Default for EngineConfig {
     fn default() -> Self {
         Self {
-            user_agent: "RustKit/1.0 HiWave/1.0".to_string(),
+            // HiWave's one network identity (docs/NETWORK_IDENTITY.md).
+            user_agent: rustkit_http::default_user_agent(),
             javascript_enabled: true,
             cookies_enabled: true,
             background_color: [1.0, 1.0, 1.0, 1.0], // White
@@ -11783,6 +11788,13 @@ impl Engine {
 
             let bindings =
                 DomBindings::new(js_runtime).map_err(|e| EngineError::JsError(e.to_string()))?;
+            // navigator reports the identity this engine's requests send
+            // (docs/NETWORK_IDENTITY.md); the profile is already installed.
+            if self.config.user_agent != identity::user_agent() {
+                bindings
+                    .set_user_agent(&self.config.user_agent)
+                    .map_err(|e| EngineError::JsError(e.to_string()))?;
+            }
             // A capture (animations disabled for determinism) reads a page clock with no real time in it.
             bindings.set_deterministic_clock(self.config.deterministic_page_clock);
             bindings.set_grid_frame_stamps(self.config.grid_frame_stamps);
@@ -12307,6 +12319,13 @@ impl Engine {
                 DomBindings::new(js_runtime)
             }
             .map_err(|e| EngineError::JsError(e.to_string()))?;
+            // navigator reports the identity this engine's requests send
+            // (docs/NETWORK_IDENTITY.md); the profile is already installed.
+            if self.config.user_agent != identity::user_agent() {
+                bindings
+                    .set_user_agent(&self.config.user_agent)
+                    .map_err(|e| EngineError::JsError(e.to_string()))?;
+            }
             bindings.set_deterministic_clock(self.config.deterministic_page_clock);
             bindings.set_grid_frame_stamps(self.config.grid_frame_stamps);
             bindings.set_armed_max_job_iterations(armed_microtask_job_cap(&self.config));
