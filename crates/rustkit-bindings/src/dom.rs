@@ -21,7 +21,7 @@
 //! (attributes, text) go through `Document::replace_node_data`, which keeps
 //! the NodeId, so wrappers and the identity cache are untouched by them.
 
-use crate::{inner_text, DomDirty, MutationKind, MutationLog, MutationRecord, ScriptMutations};
+use crate::{inner_text, DomDirty, Gap, MutationKind, MutationLog, MutationRecord, ScriptMutations};
 use rustkit_dom::{Document, Node, NodeId, NodeType, QuerySelector};
 use rustkit_js::{JsError, JsRuntime, JsValue};
 use std::cell::RefCell;
@@ -214,6 +214,12 @@ pub type GeometrySource =
 /// formats every element's. `None` when the layout has no style for it.
 pub type ComputedLines = Rc<dyn Fn(usize) -> Option<String>>;
 
+/// Whether an element's computed rows are svg content's paint rows alone (`fill`, `stroke`): the
+/// engine has not styled it (SVG-CHILD-COMPUTED-STYLE).
+fn svg_paint_rows_only(lines: &str) -> bool {
+    lines.lines().filter(|l| !l.is_empty()).all(|l| l.starts_with("fill\t") || l.starts_with("stroke\t"))
+}
+
 /// The node under a viewport point, from the layout's hit test. `scroll`
 /// is the view's offset. `None` is a miss.
 pub type HitTester = Rc<dyn Fn(f32, f32, (f32, f32)) -> Option<usize>>;
@@ -244,6 +250,11 @@ pub struct ControlWrites {
     /// (a constant `width` beside a `transform`) made every read of every
     /// frame build the whole tree.
     pub layer_only: bool,
+    /// FORCED-SUBTREE-BUILD: the script writes since the last forced build in this task, or since
+    /// the log was last taken (`None` when the bindings keep no log). `full` when the log overflowed
+    /// or a mark with no record behind it is pending (`DirtyMark::unlogged`): no dirty set is
+    /// trusted from it then.
+    pub log_since: Option<MutationLog>,
     /// REBUILD-AUDIT-READS: the read needs computed style alone. The engine styles the DOM
     /// (the build) without the layout pass, and the result carries only `computed_lines`; its
     /// geometry, hit tester and text rects are not a layout's and are not used.
@@ -354,6 +365,12 @@ pub(crate) struct DomHost {
     pub(crate) forced_layout: Option<ForcedLayout>,
     /// LAT22 probe: the element of the geometry read in progress.
     pub(crate) forced_read_node: Option<usize>,
+    /// FORCED-SUBTREE-BUILD: the page's `MutationLog` (shared with `DomBindings`). A forced build
+    /// is handed its forced suffix (`ControlWrites::log_since`, `MutationLog::forced_since`): the
+    /// writes since the tree it may splice into was built. `forced_unlogged_epoch` is the dirty
+    /// mark's unlogged count then: a mark with no record since makes the suffix full (#2945).
+    pub(crate) mutation_log: Option<Rc<RefCell<MutationLog>>>,
+    pub(crate) forced_unlogged_epoch: u64,
     /// Forced layouts since the engine last took the count
     /// (`DomBindings::take_forced_layouts`).
     pub(crate) forced_layouts: u64,
@@ -369,10 +386,20 @@ pub(crate) struct DomHost {
     /// rule index), so a write deep in a subtree can restyle an ancestor.
     /// `None` until the engine installs it: assumed yes.
     pub(crate) has_rules: Option<Rc<dyn Fn() -> bool>>,
+    /// IDLE-RELAYOUT F3: whether a sheet of the page (the document's, or a shadow tree's) uses
+    /// `:defined`, so `customElements.define` can change which rules match. `None` until the
+    /// engine installs it: assumed yes.
+    pub(crate) defined_rules: Option<Rc<dyn Fn(&Document) -> bool>>,
     /// Whether some rule of the page's sheets reads the `style` attribute (`[style*=..]`) or
     /// uses `:has()` (the engine's rule index), so an inline style write can change which rules
     /// match. `None` until the engine installs it: assumed yes (TREE-REUSE step (2)).
-    pub(crate) style_attr_rules: Option<Rc<dyn Fn() -> bool>>,
+    pub(crate) style_attr_rules: Option<Rc<dyn Fn(&Rc<Node>, Option<&str>, Option<&str>) -> bool>>,
+    /// STYLE-PAINT-CHECK: what the uses of a custom property that can see the node read
+    /// (`custom_property_reads`): the read bits when every use of `var(--name)` in a sheet or an
+    /// inline style that can reach the node or its subtree is in a paint property's value, `None`
+    /// when one may move a box. `None` until the engine installs it: assumed to move one.
+    #[allow(clippy::type_complexity)]
+    pub(crate) custom_property_uses: Option<Rc<dyn Fn(&Rc<Node>, &str) -> Option<u8>>>,
     /// REBUILD-AUDIT-READS: whether the page's sheets have an `@container` rule (as of the last
     /// build, the style-only ones included). A style-only build answers container queries with
     /// the last layout's container sizes, so with one a read of style alone lays out as before.
@@ -445,6 +472,14 @@ pub(crate) struct DomHost {
     /// (`DomBindings::take_navigation_requests`).
     /// Each with whether it replaces the current history entry.
     navigation_requests: Vec<(String, bool)>,
+    /// What asked for each of `navigation_requests` (its kind: `link`, `assign`,
+    /// `replace`, `reload`, `refresh`) and the page's frames then (NAV-FORMS).
+    navigation_initiators: Vec<(String, Vec<rustkit_js::ScriptFrame>)>,
+    /// The page's frames when each of `submit_requests` was made.
+    submit_frames: Vec<Vec<rustkit_js::ScriptFrame>>,
+    /// The initiators of the last requests taken: of the last navigation, and of the
+    /// last submission (`DomBindings::take_navigation_initiators`).
+    taken_initiators: (Option<(String, Vec<rustkit_js::ScriptFrame>)>, Option<Vec<rustkit_js::ScriptFrame>>),
     /// Script elements script inserted with a `src` (HTML §4.12.1.1
     /// "prepare the script element"), oldest first: the engine fetches and
     /// runs them (`DomBindings::take_inserted_scripts`).
@@ -780,6 +815,10 @@ impl DomHost {
                 // A read for hidden styles wants a build, not a frame over the published boxes.
                 layer_only: dirty.only_layer_written_since_layout() && cause != "hidden_style",
                 style_only: false,
+                log_since: h
+                    .mutation_log
+                    .as_ref()
+                    .map(|log| log.borrow().forced_since(dirty.unlogged_epoch() != h.forced_unlogged_epoch)),
                 probe: ForcedReadProbe {
                     read,
                     cause,
@@ -818,6 +857,13 @@ impl DomHost {
         s.y = s.y.min(s.max_y.max(0.0));
         h.scroll = (s.x, s.y);
         h.forced_in_task += 1;
+        if !laid.framed {
+            // FORCED-SUBTREE-BUILD: the next forced build splices into this one's tree.
+            if let Some(log) = h.mutation_log.as_ref() {
+                log.borrow_mut().forced_built();
+            }
+            h.forced_unlogged_epoch = dirty.unlogged_epoch();
+        }
         if laid.framed {
             // LAT19: a frame over the published boxes, not a layout.
             h.forced_report.framed += 1;
@@ -900,6 +946,7 @@ impl DomHost {
                 checked: std::mem::take(&mut h.checked_writes),
                 layer_only: false,
                 style_only: true,
+                log_since: None,
                 probe: ForcedReadProbe {
                     read,
                     cause,
@@ -957,13 +1004,6 @@ impl DomHost {
             let Some(flags) = h.hidden_styles.clone() else {
                 return;
             };
-            // The published layout styled the hidden subtrees: what it left
-            // unstyled (a `<script>` in `<head>`, a detached tree) no build
-            // styles. A forced build per read would buy nothing (#1670: 127
-            // forced builds a run on yahoo).
-            if flags.walked.get() {
-                return;
-            }
             let Some(node) = h.node(args) else {
                 return;
             };
@@ -974,51 +1014,72 @@ impl DomHost {
                     "script" | "style" | "meta" | "link" | "title" | "base" | "template" | "noscript"
                 )
             });
-            if !node.is_element()
-                || metadata
-                || h.style_of(fresh, node.id.raw()).is_some()
-                || !h.under_unstyled_hidden(&node, fresh)
-            {
+            if !node.is_element() || metadata || h.style_of(fresh, node.id.raw()).is_some_and(|l| !svg_paint_rows_only(&l)) {
                 return;
+            }
+            match h.under_unstyled_hidden(&node, fresh) {
+                None => return,
+                // The published layout styled the hidden subtrees: what it left
+                // unstyled (a `<script>` in `<head>`, a detached tree) no build
+                // styles. A forced build per read would buy nothing (#1670: 127
+                // forced builds a run on yahoo).
+                Some(None) if flags.walked.get() => return,
+                Some(None) => flags.wanted.set(true),
+                // SVG-CHILD-COMPUTED-STYLE: this svg's content alone.
+                Some(Some(svg)) => flags.svg_wanted.borrow_mut().push(svg),
             }
             h.hidden_retried = true;
             (flags, node)
         };
-        let (flags, node) = flags;
-        flags.wanted.set(true);
+        let (_flags, node) = flags;
         match style_only {
             true => Self::force_style(host, dirty, "computed_style", "hidden_style", &StyleScope { node: Some(node), subtree: false }),
             false => Self::force_layout(host, dirty, "computed_style", "hidden_style"),
         }
     }
 
-    /// Whether `node` (an element with no published style) is in `<head>`
-    /// or under an element whose published style is `display: none`: the
-    /// first ancestor with a published style decides. Elements of no
-    /// document, or of another document's tree, are not.
-    fn under_unstyled_hidden(&self, node: &Rc<Node>, fresh: bool) -> bool {
+    /// Whether `node` (an element with no published style) is in `<head>`,
+    /// under an element whose published style is `display: none`, or under an
+    /// inline `<svg>` (SVG-CHILD-COMPUTED-STYLE): the first ancestor with a
+    /// published style, other than svg content's paint rows, decides. Elements
+    /// of no document, or of another document's tree, are not.
+    /// `Some(None)` for a hidden subtree's element, `Some(Some(svg))` for an inline svg's content
+    /// (the svg's raw NodeId), `None` otherwise.
+    fn under_unstyled_hidden(&self, node: &Rc<Node>, fresh: bool) -> Option<Option<usize>> {
         let Some(document) = self.document.as_ref() else {
-            return false;
+            return None;
+        };
+        let in_document = |n: &Rc<Node>| {
+            let mut top = n.clone();
+            while let Some(p) = top.parent() {
+                top = p;
+            }
+            Rc::ptr_eq(document.root(), &top)
         };
         let mut up = node.parent();
         while let Some(n) = up {
             if n.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("head")) {
-                return n.parent().is_some_and(|p| document.document_element().is_some_and(|html| Rc::ptr_eq(&p, &html)));
+                let head = n.parent().is_some_and(|p| document.document_element().is_some_and(|html| Rc::ptr_eq(&p, &html)));
+                return head.then_some(None);
             }
             if let Some(lines) = self.style_of(fresh, n.id.raw()) {
-                if !lines.lines().any(|l| l == "display\tnone") {
-                    return false;
+                // SVG-CHILD-COMPUTED-STYLE: svg content not styled yet reads its paint rows alone;
+                // look past it. The inline `<svg>` above it (a replaced box: its descendants have no
+                // boxes) has its content styled the way a hidden subtree is, on demand.
+                if svg_paint_rows_only(&lines) {
+                    up = n.parent();
+                    continue;
                 }
-                // Hidden: and in this document's tree.
-                let mut top = n.clone();
-                while let Some(p) = top.parent() {
-                    top = p;
+                if lines.lines().any(|l| l == "display\tnone") {
+                    // Hidden: and in this document's tree.
+                    return in_document(&n).then_some(None);
                 }
-                return Rc::ptr_eq(document.root(), &top);
+                let svg = n.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("svg"));
+                return (svg && in_document(&n)).then_some(Some(n.id.raw()));
             }
             up = n.parent();
         }
-        false
+        None
     }
 
     /// A read that wanted a forced layout answers from the last layout:
@@ -1119,6 +1180,9 @@ impl DomHost {
         self.checked.clear();
         self.submit_requests.clear();
         self.navigation_requests.clear();
+        self.navigation_initiators.clear();
+        self.submit_frames.clear();
+        self.taken_initiators = (None, None);
         self.inserted_scripts.clear();
         self.image_writes.get_mut().clear();
         self.generation
@@ -1138,7 +1202,17 @@ impl DomHost {
     }
 
     pub(crate) fn take_submit_requests(&mut self) -> Vec<(usize, Option<usize>)> {
+        if !self.submit_requests.is_empty() {
+            self.taken_initiators.1 = std::mem::take(&mut self.submit_frames).pop();
+        }
         std::mem::take(&mut self.submit_requests)
+    }
+
+    /// The initiators of the requests the last takes took (see `taken_initiators`).
+    pub(crate) fn take_navigation_initiators(
+        &mut self,
+    ) -> (Option<(String, Vec<rustkit_js::ScriptFrame>)>, Option<Vec<rustkit_js::ScriptFrame>>) {
+        std::mem::take(&mut self.taken_initiators)
     }
 
     pub(crate) fn navigation_requested(&self) -> bool {
@@ -1146,6 +1220,9 @@ impl DomHost {
     }
 
     pub(crate) fn take_navigation_requests(&mut self) -> Vec<(String, bool)> {
+        if !self.navigation_requests.is_empty() {
+            self.taken_initiators.0 = std::mem::take(&mut self.navigation_initiators).pop();
+        }
         std::mem::take(&mut self.navigation_requests)
     }
 
@@ -1184,6 +1261,12 @@ impl DomHost {
             return None;
         }
         Some((node.get_attribute("src").map(str::to_string), node.get_attribute("srcset").map(str::to_string)))
+    }
+
+    /// Whether the bound document's media element `node` was made with a `muted`
+    /// attribute (rustkit-dom `Document::default_muted`): its `muted` starts true.
+    pub(crate) fn default_muted(&self, node: usize) -> bool {
+        self.document.as_ref().is_some_and(|d| d.default_muted(NodeId::new(node)))
     }
 
     /// The `sandbox` attribute of the bound document's node `node`, as it
@@ -1787,6 +1870,7 @@ fn write_record(host: &DomHost, args: &[JsValue]) -> Option<MutationRecord> {
         attr,
         old,
         child: None,
+        gap: None,
     };
     match (string_arg(args, 1)?, &node.node_type) {
         ("setAttr" | "removeAttr", NodeType::Element { .. }) => {
@@ -1801,7 +1885,7 @@ fn write_record(host: &DomHost, args: &[JsValue]) -> Option<MutationRecord> {
             } else {
                 name.to_string()
             };
-            let old = matches!(name.as_str(), "class" | "id")
+            let old = matches!(name.as_str(), "class" | "id" | "style")
                 .then(|| node.get_attribute(&name).map(str::to_string))
                 .flatten();
             let kind = match name.as_str() {
@@ -1824,26 +1908,35 @@ fn mutate_records(host: &DomHost, args: &[JsValue]) -> Vec<MutationRecord> {
     let (Some(parent), Some(node)) = (host.node_at(args, 2), host.node_at(args, 3)) else {
         return Vec::new();
     };
-    let record = |parent: usize, child: usize| MutationRecord {
+    let record = |parent: usize, child: usize, gap: Option<Gap>| MutationRecord {
         node: parent,
         kind: MutationKind::ChildList,
         attr: None,
         old: None,
         child: Some(child),
+        gap,
+    };
+    // Where `node` sits now, as the place it leaves: the element before it.
+    let gap = || {
+        let mut at = node.previous_sibling();
+        while let Some(prev) = at.clone().filter(|p| !p.is_element()) {
+            at = prev.previous_sibling();
+        }
+        Some(Gap { after: at.map(|p| p.id.raw()) })
     };
     match string_arg(args, 1) {
         Some("insert") if matches!(node.node_type, NodeType::DocumentFragment) => node
             .children()
             .iter()
-            .map(|c| record(parent.id.raw(), c.id.raw()))
+            .map(|c| record(parent.id.raw(), c.id.raw(), None))
             .collect(),
         Some("insert") => node
             .parent()
-            .map(|old| record(old.id.raw(), node.id.raw()))
+            .map(|old| record(old.id.raw(), node.id.raw(), gap()))
             .into_iter()
-            .chain([record(parent.id.raw(), node.id.raw())])
+            .chain([record(parent.id.raw(), node.id.raw(), None)])
             .collect(),
-        Some("remove") => vec![record(parent.id.raw(), node.id.raw())],
+        Some("remove") => vec![record(parent.id.raw(), node.id.raw(), gap())],
         _ => Vec::new(),
     }
 }
@@ -1961,7 +2054,64 @@ const PAINT_STYLE_PROPERTIES: &[(&str, u8)] = &[
     ("text-decoration-color", crate::LAYER_PAINT),
     ("caret-color", crate::LAYER_PAINT),
     ("opacity", crate::LAYER_PAINT | crate::LAYER_STACKING),
+    // STYLE-PAINT-CHECK: the background longhands draw inside the box they belong to
+    // (`background-attachment` is left out: `fixed` paints against the viewport). An image that
+    // must be fetched (`url(`) is not taken, in the written value or in a custom property's.
+    ("background-image", crate::LAYER_PAINT),
+    ("background-position", crate::LAYER_PAINT),
+    ("background-position-x", crate::LAYER_PAINT),
+    ("background-position-y", crate::LAYER_PAINT),
+    ("background-size", crate::LAYER_PAINT),
+    ("background-repeat", crate::LAYER_PAINT),
+    ("background-origin", crate::LAYER_PAINT),
+    ("background-clip", crate::LAYER_PAINT),
+    ("fill", crate::LAYER_PAINT),
+    ("stroke", crate::LAYER_PAINT),
+    ("stop-color", crate::LAYER_PAINT),
+    ("flood-color", crate::LAYER_PAINT),
+    ("lighting-color", crate::LAYER_PAINT),
 ];
+
+/// STYLE-PAINT-CHECK: the transform properties. A transform moves no box in the layout, but the
+/// rects, hit tests and scroll extents see it (`LAYER_TRANSFORM`); and one that comes or goes
+/// changes what the box establishes (a containing block for fixed and absolute descendants, a
+/// stacking context), so only a change between two transforms is taken.
+const TRANSFORM_STYLE_PROPERTIES: &[&str] = &["transform", "translate", "rotate", "scale", "transform-origin"];
+
+/// STYLE-PAINT-CHECK, the shared check: the read bits of a change of `property` from `old` to
+/// `new` (`None`: not declared) when it moves no box ([`crate::LAYER_PAINT`], with
+/// [`crate::LAYER_STACKING`] for `opacity` and [`crate::LAYER_TRANSFORM`] for a transform), or
+/// `None` when it may. A custom property is not answered here (its uses decide:
+/// `custom_property_uses`). The forced-read path and the engine's own uses of custom properties
+/// ask the same table.
+pub fn paint_property_reads(property: &str, old: Option<&str>, new: Option<&str>) -> Option<u8> {
+    let fetches = |v: Option<&str>| v.is_some_and(|v| v.to_ascii_lowercase().contains("url("));
+    if fetches(old) || fetches(new) {
+        return None;
+    }
+    if TRANSFORM_STYLE_PROPERTIES.contains(&property) {
+        let establishes = |v: Option<&str>| {
+            v.is_some_and(|v| {
+                let v = v.trim().to_ascii_lowercase();
+                !v.is_empty() && v != "none" && !v.contains("var(") && !v.contains("inherit") && !v.contains("unset")
+                    && !v.contains("initial") && !v.contains("revert")
+            })
+        };
+        return (property == "transform-origin" || (establishes(old) && establishes(new)))
+            .then_some(crate::LAYER_TRANSFORM | crate::LAYER_PAINT);
+    }
+    PAINT_STYLE_PROPERTIES.iter().find(|(p, _)| *p == property).map(|(_, bits)| *bits)
+}
+
+/// The read bits of a property that uses a custom property's value (`var(--x)` in its value):
+/// as [`paint_property_reads`], for a value that is a transform on both sides; `None` when it
+/// may move a box (a custom property's own declarations are not asked).
+pub fn var_use_reads(property: &str) -> Option<u8> {
+    match TRANSFORM_STYLE_PROPERTIES.contains(&property) {
+        true => Some(crate::LAYER_TRANSFORM | crate::LAYER_PAINT),
+        false => paint_property_reads(property, None, None),
+    }
+}
 
 /// An inline style's declarations as `name -> value` (names ASCII-lowercased, the last of a name
 /// wins), or `None` when the text holds anything a split on `;` and `:` could misread: a quote, an
@@ -1990,21 +2140,58 @@ fn plain_declarations(text: &str) -> Option<HashMap<String, String>> {
 /// (`PAINT_STYLE_PROPERTIES`); `None` when one may move a box, or when the page has a rule that
 /// reads the attribute or a `:has()` (`DomHost::style_attr_rules`), through which the write can
 /// change which rules match.
-fn paint_style_reads(host: &DomHost, old: Option<&str>, new: Option<&str>) -> Option<u8> {
-    if host.style_attr_rules.as_ref().is_none_or(|rules| rules()) {
+fn paint_style_reads(host: &DomHost, node: &Rc<Node>, old: Option<&str>, new: Option<&str>) -> Option<u8> {
+    if host.style_attr_rules.as_ref().is_none_or(|rules| rules(node, old, new)) {
         return None;
     }
     let old = plain_declarations(old.unwrap_or(""))?;
     let new = plain_declarations(new.unwrap_or(""))?;
     let mut reads = 0;
     for name in old.keys().chain(new.keys()) {
-        if old.get(name) == new.get(name) {
+        let (was, is) = (old.get(name).map(String::as_str), new.get(name).map(String::as_str));
+        if was == is {
             continue;
         }
-        let (_, bits) = PAINT_STYLE_PROPERTIES.iter().find(|(property, _)| property == name)?;
-        reads |= bits;
+        reads |= match name.starts_with("--") {
+            // STYLE-PAINT-CHECK: a custom property reads as its uses do. One that comes or goes
+            // can turn a `var()` without a fallback invalid, and a transform then `none`.
+            true => {
+                let probe = host.custom_property_uses.as_ref()?;
+                let uses = probe(node, name)?;
+                let fetches = |v: Option<&str>| v.is_some_and(|v| v.to_ascii_lowercase().contains("url("));
+                // A transform use is inside a transform function (a whole-value use moves boxes:
+                // `custom_property_uses`). There the value stays valid, and the transform a
+                // transform, when both sides are one number of the same unit; `none`, a keyword or
+                // a change of unit can make it invalid, so `none`, and the box stops establishing
+                // a containing block.
+                if fetches(was) || fetches(is) || (uses & crate::LAYER_TRANSFORM != 0 && !same_numeric_kind(was, is)) {
+                    return None;
+                }
+                // The computed style sees the value, used or not.
+                uses | crate::LAYER_PAINT
+            }
+            false => paint_property_reads(name, was, is)?,
+        };
     }
     (reads != 0).then_some(reads)
+}
+
+/// Both values one number with the same unit (`1.2` and `0.5`, `10px` and `-3px`).
+fn same_numeric_kind(was: Option<&str>, is: Option<&str>) -> bool {
+    fn unit(v: &str) -> Option<String> {
+        let v = v.trim();
+        let digits = v.trim_start_matches(['+', '-']);
+        let rest = digits.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.');
+        if rest.len() == digits.len() || digits.matches('.').count() > 1 {
+            return None;
+        }
+        let unit = rest.to_ascii_lowercase();
+        (unit.is_empty() || unit == "%" || unit.chars().all(|c| c.is_ascii_alphabetic())).then_some(unit)
+    }
+    match (was.and_then(unit), is.and_then(unit)) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    }
 }
 
 /// Elements a write under or to which may change something outside its
@@ -2019,7 +2206,7 @@ const UNSEEN_DENIED: &[&str] = &[
 ];
 
 /// In the document, a shadow tree's nodes through their host.
-fn rendered_connected(node: &Rc<Node>, document: &Document) -> bool {
+pub(super) fn rendered_connected(node: &Rc<Node>, document: &Document) -> bool {
     let root = document.root().id;
     let mut current = Some(node.clone());
     while let Some(n) = current {
@@ -2121,7 +2308,7 @@ fn write_reach(host: &DomHost, args: &[JsValue], dirty: &crate::DirtyMark) -> (R
         _ if cause == "style" && is_html_element(&node) => {
             let new = (op == "setAttr").then(|| string_arg(args, 4).unwrap_or(""));
             let old = node.get_attribute("style");
-            match paint_style_reads(host, old.as_deref(), new) {
+            match paint_style_reads(host, &node, old.as_deref(), new) {
                 Some(reads) => (Reach::Paint(reads), cause),
                 None => (Reach::Seen, cause),
             }
@@ -2158,6 +2345,24 @@ fn mutate_reach(host: &DomHost, args: &[JsValue], dirty: &crate::DirtyMark) -> (
 /// `__rustkit_dom_write(gen, op, id, a, b)`: the write, its mutation record, its trace and its dirty
 /// mark. A string answer is the DOMException name to throw. The inline style's native write
 /// (`__rustkit_style_write`) takes this same path.
+/// Push a [`MutationKind::Tree`] record on `shadow_host` (#2950), when the page has a log.
+pub(super) fn log_tree(host: &DomHost, shadow_host: &Rc<Node>) -> crate::Logged {
+    match host.mutation_log.as_ref() {
+        Some(log) => {
+            log.borrow_mut().push(MutationRecord {
+                node: shadow_host.id.raw() as usize,
+                kind: MutationKind::Tree,
+                attr: None,
+                old: None,
+                child: None,
+                gap: None,
+            });
+            crate::Logged::Yes
+        }
+        None => crate::Logged::No,
+    }
+}
+
 fn dom_write(
     h: &SharedDomHost,
     d: &crate::DirtyMark,
@@ -2207,6 +2412,7 @@ fn control_record(node: usize, attr: Option<&str>) -> MutationRecord {
         attr: attr.map(str::to_string),
         old: None,
         child: None,
+        gap: None,
     }
 }
 
@@ -2279,12 +2485,13 @@ fn control_checked(host: &mut DomHost, args: &[JsValue]) -> DomDirty {
 
 /// `submit(gen, form, submitter)`: the form's `submit` event ran and no
 /// listener cancelled it. The engine builds the submission and navigates.
-fn form_submit(host: &mut DomHost, args: &[JsValue]) {
+fn form_submit(host: &mut DomHost, args: &[JsValue], frames: Vec<rustkit_js::ScriptFrame>) {
     let Some(form) = host.node(args) else {
         return;
     };
     let submitter = host.node_at(args, 2).map(|n| n.id.raw());
     host.submit_requests.push((form.id.raw(), submitter));
+    host.submit_frames.push(frames);
 }
 
 /// DOM §4.4 "clone a node": a detached copy with fresh NodeIds, its
@@ -2605,6 +2812,28 @@ fn node_info(
         // web_cssom.js: the lifetime of a <style>'s sheet (new children or
         // a move make a new one); a sheet's `disabled` belongs to one.
         "sheetGen" => JsValue::Number(node.sheet_generation() as f64),
+        // web_forms.js: the DOM's mutation generation (`rustkit_dom::mutation_generation`),
+        // for caches of what a tree walk found.
+        "domGen" => JsValue::Number(rustkit_dom::mutation_generation() as f64),
+        // web_forms.js: whether any element in the node's tree has a `form` attribute
+        // (a control naming its form by id), so `form.elements` walks the document only
+        // then. A native walk: the page's selector matcher is not needed for it.
+        "anyFormAttr" => {
+            let mut root = node.clone();
+            while let Some(parent) = root.parent() {
+                root = parent;
+            }
+            let mut stack = vec![root];
+            let mut any = false;
+            while let Some(n) = stack.pop() {
+                if n.get_attribute("form").is_some() {
+                    any = true;
+                    break;
+                }
+                stack.extend(n.children());
+            }
+            JsValue::Boolean(any)
+        }
         // web_cssom.js: a `<link>`'s loaded sheet (LINK-STYLESHEET-CSSRULES):
         // its number, 0 for none, then its text, null when the sheet is
         // another origin's.
@@ -2654,6 +2883,7 @@ pub(crate) fn install(
     mutations: &Rc<RefCell<ScriptMutations>>,
     log: &Rc<RefCell<MutationLog>>,
 ) -> Result<(), JsError> {
+    host.borrow_mut().mutation_log = Some(log.clone());
     // `__rustkit_dom_resolve(base, relative)`: the absolute URL `relative`
     // names against `base`, or null when either does not parse. Backs the
     // URL-reflecting attributes (`script.src`).
@@ -3218,6 +3448,7 @@ pub(crate) fn install(
                     attr: None,
                     old: None,
                     child: None,
+                    gap: None,
                 });
             }
             JsValue::Undefined
@@ -3641,27 +3872,37 @@ pub(crate) fn install(
         }),
     )?;
 
+    // With the page's frames that made the request, for the embedder's log
+    // (NAV-FORMS): submissions and navigations are rare, so the walk is cheap.
     let h = host.clone();
-    runtime.register_host_function(
+    runtime.register_host_function_with_stack(
         "__rustkit_dom_submit",
         3,
-        Box::new(move |args| {
-            form_submit(&mut h.borrow_mut(), args);
+        Box::new(move |args, frames| {
+            form_submit(&mut h.borrow_mut(), args, frames);
             JsValue::Null
         }),
     )?;
 
-    // `navigate(url, replace)`: script asked for another document at this
-    // absolute URL, replacing the current history entry or not. Nothing
-    // navigates here; the embedder takes the request.
+    // `navigate(url, replace, kind)`: script asked for another document at this
+    // absolute URL, replacing the current history entry or not; `kind` says what
+    // asked (`link`, `assign`, `replace`, `reload`, `refresh`). Nothing navigates
+    // here; the embedder takes the request.
     let h = host.clone();
-    runtime.register_host_function(
+    runtime.register_host_function_with_stack(
         "__rustkit_dom_navigate",
-        2,
-        Box::new(move |args| {
+        3,
+        Box::new(move |args, frames| {
             if let Some(JsValue::String(url)) = args.first() {
                 let replace = matches!(args.get(1), Some(JsValue::Boolean(true)));
-                h.borrow_mut().navigation_requests.push((url.clone(), replace));
+                let kind = match args.get(2) {
+                    Some(JsValue::String(kind)) => kind.clone(),
+                    _ => "assign".to_string(),
+                };
+                let mut host = h.borrow_mut();
+                host.navigation_requests.push((url.clone(), replace));
+                host.navigation_initiators.push((kind, frames));
+                drop(host);
                 crate::note_location(url, replace);
             }
             JsValue::Null
@@ -3715,7 +3956,13 @@ pub(crate) fn install(
                 return JsValue::Null;
             };
             node.set_adopted_styles(texts);
-            d.mark(DomDirty::Style, "sheet", crate::Logged::No);
+            // #2950: a shadow root's sheets reach its host's flat subtree only (`:host`, the tree,
+            // `::slotted`): logged on the host. The document's reach the page: no record.
+            let logged = match node.shadow_host() {
+                Some(shadow_host) => log_tree(&host, &shadow_host),
+                None => crate::Logged::No,
+            };
+            d.mark(DomDirty::Style, "sheet", logged);
             JsValue::Null
         }),
     )?;
@@ -4252,8 +4499,12 @@ const WRAPPERS_JS: &str = r#"
         __rk.canvasSlot = function (el) { var s = slotOf(el); return [s.gen, s.id]; };
         // MEDIA-AVF M1.2: the media element's state is the engine's, pushed with each
         // event (`__rk.mediaEvent` below) and read here; `load()` and `canPlayType()`
-        // ask the engine (`__rk.mediaCall`, web_media.rs). Playing, pausing and seeking
-        // come in later steps: `play()` still rejects and `pause()` does nothing.
+        // ask the engine (`__rk.mediaCall`, web_media.rs). M1.4: `play()`, `pause()`, a
+        // `currentTime` write, `volume`, `muted` and `playbackRate` are calls the engine
+        // runs at its next turn (where their events fire, as in Chrome 148,
+        // docs/diagnostics/2026-12-07/media_play_cft148.json). What a call changes at
+        // once (`paused`, `seeking`, `currentTime`) reads from the element's overrides
+        // until the engine's state has seen the call (`seq`).
         var media = HTMLMediaElement.prototype;
         ['HAVE_NOTHING', 'HAVE_METADATA', 'HAVE_CURRENT_DATA', 'HAVE_FUTURE_DATA', 'HAVE_ENOUGH_DATA'].forEach(function (k, i) {
             HTMLMediaElement[k] = media[k] = i;
@@ -4262,18 +4513,137 @@ const WRAPPERS_JS: &str = r#"
             HTMLMediaElement[k] = media[k] = i;
         });
         function mstate(el) { slotOf(el); return mediaStates.get(el) || MEDIA_INITIAL; }
+        function mval(el, k) {
+            var l = mediaLocal.get(el);
+            if (l && l.over && k in l.over) return l.over[k];
+            return mstate(el)[k];
+        }
+        function mcall(el, op, a, b) {
+            var s = slotOf(el), r = __rk.mediaCall(s.gen, s.id, op, a, b);
+            if (r === 'ok') mediaLocalOf(el).seq++;
+            return r;
+        }
+        function mover(el, values) {
+            var l = mediaLocalOf(el);
+            l.over = l.over || {};
+            for (var k in values) l.over[k] = values[k];
+        }
+        // `muted` starts as the element was made: with a `muted` attribute from the parser
+        // or a clone, true (HTML §4.8.11.10). The attribute is never read again: set or
+        // removed by script it changes nothing (Chrome 148, muted_attr_script /
+        // muted_attr_parsed), and the engine reads the same default.
+        function mmuted(el) {
+            var l = mediaLocalOf(el);
+            if (l.muted === null) l.muted = __rk.mediaCall(slotOf(el).gen, slotOf(el).id, 'defaultMuted') === true;
+            return l.muted;
+        }
         function getter(proto, name, read, write) {
             Object.defineProperty(proto, name, { get: read, set: write, enumerable: true, configurable: true });
         }
-        media.load = function load() { var s = slotOf(this); __rk.mediaCall(s.gen, s.id, 'load'); };
-        media.pause = function pause() {};
+        function finite(v, name) {
+            v = Number(v);
+            if (!isFinite(v)) throw new TypeError("Failed to set the '" + name + "' property on 'HTMLMediaElement': The provided double value is non-finite.");
+            return v;
+        }
+        media.load = function load() {
+            var s = slotOf(this);
+            __rk.mediaCall(s.gen, s.id, 'load');
+            // The load algorithm sets playbackRate back to defaultPlaybackRate at once
+            // (Chrome 148, rate_limits); a new `src` does it at the load's `emptied`.
+            var l = mediaLocal.get(this);
+            if (l) l.rate = l.defaultRate;
+        };
         media.canPlayType = function canPlayType(type) {
             if (arguments.length < 1) throw new TypeError("Failed to execute 'canPlayType' on 'HTMLMediaElement': 1 argument required, but only 0 present.");
             return __rk.mediaCall(0, 0, 'canPlayType', String(type));
         };
         media.play = function play() {
-            return Promise.reject(new g.DOMException('The element has no supported sources.', 'NotSupportedError'));
+            var el = this, l = mediaLocalOf(el);
+            if (mstate(el).error === 4) {
+                return Promise.reject(new g.DOMException('The element has no supported sources.', 'NotSupportedError'));
+            }
+            var wasPaused = mval(el, 'paused');
+            // An element attached to a MediaSource plays on the engine's clock, with no
+            // player host (MSE-M2).
+            var r = mcall(el, 'play', mmuted(el), mstate(el).mse != null);
+            if (r === 'none') return Promise.reject(new g.DOMException('The element has no supported sources.', 'NotSupportedError'));
+            if (r === 'blocked') {
+                return Promise.reject(new g.DOMException("play() failed because the user didn't interact with the document first.", 'NotAllowedError'));
+            }
+            var p = new Promise(function (resolve, reject) { l.pending.push([resolve, reject]); });
+            if (!wasPaused && mval(el, 'rs') >= 3) {
+                // Already playing: the promise resolves (HTML §4.8.11.8, play() step 7).
+                var now = l.pending.splice(0);
+                Promise.resolve().then(function () { now.forEach(function (x) { x[0](); }); });
+            }
+            mover(el, { paused: false, ended: false });
+            return p;
         };
+        media.pause = function pause() {
+            if (mcall(this, 'pause') === 'ok') mover(this, { paused: true });
+        };
+        getter(media, 'paused', function () { return mval(this, 'paused') !== false; });
+        getter(media, 'ended', function () { return !!mval(this, 'ended'); });
+        getter(media, 'seeking', function () { return !!mval(this, 'seeking'); });
+        getter(media, 'currentTime', function () { return mval(this, 't') || 0; }, function (v) {
+            v = finite(v, 'currentTime');
+            var st = mstate(this);
+            if (mcall(this, 'seek', v) !== 'ok') return;
+            // Before metadata it is the default playback start position (Chrome 148:
+            // the getter reads it, and the element seeks there once metadata is in).
+            if (st.rs === 0) { mover(this, { t: Math.max(0, v) }); return; }
+            var end = st.duration === null ? v : Math.min(v, st.duration);
+            mover(this, { t: Math.max(0, end), seeking: true, ended: false });
+        });
+        getter(media, 'volume', function () { return mediaLocalOf(this).volume; }, function (v) {
+            v = finite(v, 'volume');
+            if (v < 0 || v > 1) {
+                throw new g.DOMException("Failed to set the 'volume' property on 'HTMLMediaElement': The volume provided (" + v + ") is outside the range [0, 1].", 'IndexSizeError');
+            }
+            var l = mediaLocalOf(this);
+            if (l.volume === v) return;
+            l.volume = v;
+            mcall(this, 'volume', mmuted(this) ? 0 : v, mmuted(this));
+            mcall(this, 'event', 'volumechange');
+        });
+        getter(media, 'muted', function () { return mmuted(this); }, function (v) {
+            v = !!v;
+            var l = mediaLocalOf(this);
+            if (mmuted(this) === v) { l.muted = v; return; }
+            l.muted = v;
+            mcall(this, 'volume', v ? 0 : l.volume, v);
+            mcall(this, 'event', 'volumechange');
+        });
+        getter(media, 'defaultMuted', function () { return this.hasAttribute('muted'); }, function (v) {
+            if (v) this.setAttribute('muted', ''); else this.removeAttribute('muted');
+        });
+        getter(media, 'playbackRate', function () { return mediaLocalOf(this).rate; }, function (v) {
+            v = finite(v, 'playbackRate');
+            // Chrome 148: 0, or [0.0625, 16]; else NotSupportedError, the rate unchanged.
+            if (v !== 0 && (v < 0.0625 || v > 16)) {
+                throw new g.DOMException("Failed to set the 'playbackRate' property on 'HTMLMediaElement': The provided playback rate (" + v + ") is not in the supported playback range.", 'NotSupportedError');
+            }
+            var l = mediaLocalOf(this);
+            if (l.rate === v) return;
+            l.rate = v;
+            mcall(this, 'rate', v);
+            mcall(this, 'event', 'ratechange');
+        });
+        getter(media, 'defaultPlaybackRate', function () { return mediaLocalOf(this).defaultRate; }, function (v) {
+            v = finite(v, 'defaultPlaybackRate');
+            // Chrome 148: a value playbackRate would refuse is ignored, with no error.
+            if (v !== 0 && (v < 0.0625 || v > 16)) return;
+            var l = mediaLocalOf(this);
+            if (l.defaultRate === v) return;
+            l.defaultRate = v;
+            mcall(this, 'defaultRate', v);
+            mcall(this, 'event', 'ratechange');
+        });
+        ['autoplay', 'loop', 'controls'].forEach(function (name) {
+            getter(media, name, function () { return this.hasAttribute(name); }, function (v) {
+                if (v) this.setAttribute(name, ''); else this.removeAttribute(name);
+            });
+        });
         getter(media, 'src', function () {
             var v = this.getAttribute('src');
             if (v === null) return '';
@@ -4304,10 +4674,19 @@ const WRAPPERS_JS: &str = r#"
         getter(media, 'networkState', function () { return mstate(this).ns; });
         getter(media, 'duration', function () { var d = mstate(this).duration; return d === null ? NaN : d; });
         getter(media, 'currentSrc', function () { return mstate(this).src; });
-        getter(media, 'paused', function () { return true; });
-        getter(media, 'ended', function () { return false; });
-        getter(media, 'seeking', function () { return false; });
-        getter(media, 'currentTime', function () { return 0; }, function () {});
+        // srcObject (HTML §4.8.11.2): Chrome 148's MediaProvider is MediaStream or
+        // MediaSourceHandle, neither of which RustKit makes, so only null is taken; a
+        // MediaSource attaches by object URL (media_mse_cft148 src_object).
+        var srcObjects = new WeakMap();
+        getter(media, 'srcObject', function () {
+            var v = srcObjects.get(this);
+            return v === undefined ? null : v;
+        }, function (v) {
+            if (v !== null && v !== undefined && !(typeof g.MediaStream === 'function' && v instanceof g.MediaStream)) {
+                throw new TypeError("Failed to set the 'srcObject' property on 'HTMLMediaElement': The provided value is not of type '(MediaSourceHandle or MediaStream)'.");
+            }
+            srcObjects.set(this, v === undefined ? null : v);
+        });
         getter(media, 'error', function () {
             var st = mstate(this);
             if (st.error === null) return null;
@@ -4336,7 +4715,15 @@ const WRAPPERS_JS: &str = r#"
         getter(TimeRanges.prototype, 'length', function () { var l = rangesOf.get(this); if (!l) throw new TypeError('Illegal invocation'); return l.length; });
         TimeRanges.prototype.start = function start(i) { return rangeAt(this, i, false); };
         TimeRanges.prototype.end = function end(i) { return rangeAt(this, i, true); };
-        getter(media, 'buffered', function () { return ranges(mstate(this).buffered); });
+        // SourceBuffer.buffered (web_mse.js) answers the same interface.
+        __rk.timeRanges = ranges;
+        // An element attached to a MediaSource reads its buffered ranges live (MSE §2.4.4,
+        // as Chrome 148 does at an append's updateend); any other, the engine's state.
+        getter(media, 'buffered', function () {
+            var st = mstate(this);
+            var live = st.mse !== undefined && st.mse !== null && __rk.mseRanges ? __rk.mseRanges(st.mse) : null;
+            return ranges(live || st.buffered);
+        });
         getter(media, 'seekable', function () { return ranges(mstate(this).seekable); });
         var video = made.HTMLVideoElement.prototype;
         getter(video, 'videoWidth', function () { return mstate(this).w; });
@@ -5167,7 +5554,14 @@ const WRAPPERS_JS: &str = r#"
             accessor(C.prototype, p[0], function () { return this.hasAttribute(p[1]); },
                 function (v) { this.toggleAttribute(p[1], !!v); });
         });
-        getter(C.prototype, 'form', function () { return this.closest('form'); });
+        getter(C.prototype, 'form', function () {
+            // The form owner (HTML §4.10.17.3): a `form` attribute names it by id
+            // (no form when that is not a form), else the nearest form ancestor.
+            var id = this.getAttribute('form');
+            if (id === null) return this.closest('form');
+            var f = this.isConnected ? this.ownerDocument.getElementById(id) : null;
+            return f && f.localName === 'form' ? f : null;
+        });
     });
     // HTML §4.10.21 form reset, for the controls this rung models: each text
     // control drops its dirty value and shows its default again.
@@ -7706,16 +8100,63 @@ const WRAPPERS_JS: &str = r#"
     // by the HTMLMediaElement getters. `__rk.mediaEvent(id, type, state)` sets it (when
     // `state` is given, as JSON) and then fires `type` (when given): trusted, at the
     // element only, so a handler reads the state as of its own event.
-    var MEDIA_INITIAL = { rs: 0, ns: 0, duration: null, src: '', error: null, w: 0, h: 0, buffered: [], seekable: [] };
+    // M1.4: what a playback call changed at once (`over`), the volume, muted and rate
+    // script set, and the play() promises waiting (HTML §4.8.11.8): resolved when
+    // `playing` fires, rejected when `pause` or a new load's `emptied` (AbortError) or a
+    // source failure (NotSupportedError) does.
+    var MEDIA_INITIAL = { rs: 0, ns: 0, duration: null, src: '', error: null, w: 0, h: 0, buffered: [], seekable: [], paused: true, seeking: false, ended: false, t: 0, seq: 0 };
     var mediaStates = new WeakMap();
+    var mediaLocal = new WeakMap();
+    function mediaLocalOf(el) {
+        var l = mediaLocal.get(el);
+        if (!l) {
+            l = { seq: 0, over: null, volume: 1, muted: null, rate: 1, defaultRate: 1, pending: [] };
+            mediaLocal.set(el, l);
+        }
+        return l;
+    }
     __rk.mediaEvent = function (id, type, state) {
         var target = typeof id === 'number' ? wrap(id) : null;
         if (!target) return;
-        if (state) mediaStates.set(target, JSON.parse(state));
+        if (state) {
+            var st = JSON.parse(state);
+            // JSON has no Infinity: an MSE stream of unknown length sends it as a string.
+            if (st.duration === 'Infinity') st.duration = Infinity;
+            mediaStates.set(target, st);
+            var l = mediaLocal.get(target);
+            if (l && l.over && st.seq >= l.seq) l.over = null;
+        }
         if (!type) return;
+        // A new load (HTML §4.8.11.5): playbackRate is back to defaultPlaybackRate (the
+        // engine fires `ratechange` when that changed it).
+        var reset = mediaLocal.get(target);
+        if (type === 'emptied' && reset) reset.rate = reset.defaultRate;
         var ev = make('Event', type);
         trust(ev);
         dispatchTo(target, ev);
+        var local = mediaLocal.get(target);
+        if (!local || !local.pending.length) return;
+        if (type === 'emptied') {
+            local.pending.splice(0).forEach(function (x) {
+                x[1](new g.DOMException('The play() request was interrupted by a new load request.', 'AbortError'));
+            });
+        } else if (type === 'playing') {
+            local.pending.splice(0).forEach(function (x) { x[0](); });
+        } else if (type === 'pause') {
+            local.pending.splice(0).forEach(function (x) {
+                x[1](new g.DOMException('The play() request was interrupted by a call to pause().', 'AbortError'));
+            });
+        } else if (type === 'error' && mediaStates.get(target).error === 4) {
+            local.pending.splice(0).forEach(function (x) {
+                x[1](new g.DOMException('The element has no supported sources.', 'NotSupportedError'));
+            });
+        }
+    };
+    // MEDIA-AVF M1 step 5: the engine asks for a `controls` media element's controls
+    // (web_media_controls.js builds them).
+    __rk.mediaControls = function (id) {
+        var target = typeof id === 'number' ? wrap(id) : null;
+        if (target && __rk.buildMediaControls) __rk.buildMediaControls(target);
     };
     __rk.imageLoaded = function (id, width, height, url) {
         var target = typeof id === 'number' ? wrap(id) : null;
@@ -7959,7 +8400,9 @@ const WRAPPERS_JS: &str = r#"
     // (the event is trusted) nor replace it. The key arrives as an
     // argument, never in script source (`DomBindings::fire_key_event`).
     __rk.fireKey = function (id, type, init) {
-            var target = typeof id === 'number' ? wrap(id) : g.document.activeElement;
+            // The focused element itself, inside a shadow tree too (not
+            // `document.activeElement`, its host there).
+            var target = typeof id === 'number' ? wrap(id) : (__rk.focusedElement() || g.document.activeElement);
             if (!target) return true;
             init = bare(init);
             init.bubbles = true;
@@ -8942,6 +9385,15 @@ const WRAPPERS_JS: &str = r#"
             var s = form != null ? form[SLOT] : undefined, b = submitter != null ? submitter[SLOT] : undefined;
             if (s && s.gen === gen) N.submit(s.gen, s.id, b && b.gen === gen ? b.id : null);
         },
+        // The DOM's mutation generation: equal readings mean no tree changed between.
+        domGen: function (el) {
+            var s = el != null ? el[SLOT] : undefined;
+            return s && s.gen === gen ? N.info(s.gen, s.id, 'domGen') : null;
+        },
+        anyFormAttr: function (el) {
+            var s = el != null ? el[SLOT] : undefined;
+            return s && s.gen === gen ? N.info(s.gen, s.id, 'anyFormAttr') : null;
+        },
         setActivation: function (f) { activation = f; },
         // The engine's own click, reset and dispatch, for the activation
         // behaviours: never the page-visible methods of those names.
@@ -8952,7 +9404,7 @@ const WRAPPERS_JS: &str = r#"
         setPickOption: function (f) { pickOption = f; }
     };
     // For web_history.js, which deletes it: script asks for a navigation.
-    g.__rkNavInternals = { navigate: function (url, replace) { N.navigate(String(url), !!replace); } };
+    g.__rkNavInternals = { navigate: function (url, replace, kind) { N.navigate(String(url), !!replace, String(kind || 'assign')); } };
     // For web_scripts.js, which deletes it: a script element to fetch and run.
     g.__rkScriptInternals = {
         fetch: function (el, url, inOrder) {
@@ -9515,6 +9967,12 @@ mod tests {
             ]
         );
         assert_eq!(log.records[5].child, Some(outside));
+        // POSITIONAL-REMOVALS: what leaves a parent records its place; what joins one does not. `outside`
+        // was appended after `main`'s own element, which is the one before its gap.
+        assert!(log.records[5].gap.is_some(), "the old side of a move");
+        assert_eq!(log.records[6].gap, None, "the new side of a move");
+        assert!(log.records[7].gap.is_some_and(|g| g.after.is_some()), "a remove");
+        assert!(log.records[9..13].iter().all(|r| r.gap.is_none()), "inserts");
         assert!(b.take_mutation_log().is_empty(), "taking resets it");
         assert_eq!(b.take_dirty(), DomDirty::Style, "the bucket is unchanged by the log");
     }
@@ -9532,6 +9990,32 @@ mod tests {
         assert!(log.full && log.records.is_empty());
         assert!(!log.is_empty());
         assert!(b.take_mutation_log().is_empty());
+    }
+
+    /// #2945: past the cap the frame's view is full and keeps no records, but the writes since the
+    /// last forced build are kept for its splice, up to the same cap of their own.
+    #[test]
+    fn a_full_log_keeps_the_writes_since_the_last_forced_build() {
+        let record = |node| crate::MutationRecord { node, kind: crate::MutationKind::Attribute, attr: Some("class".into()), old: None, child: None, gap: None };
+        let mut log = crate::MutationLog::default();
+        for i in 0..crate::MUTATION_LOG_CAP + 10 {
+            log.push(record(i));
+        }
+        assert!(log.forced_since(false).full, "no forced build yet: the suffix is the whole log");
+        log.forced_built();
+        log.push(record(1));
+        log.push(record(2));
+        let suffix = log.forced_since(false);
+        assert!(!suffix.full);
+        assert_eq!(suffix.records.iter().map(|r| r.node).collect::<Vec<_>>(), vec![1, 2]);
+        assert!(log.forced_since(true).full, "an unlogged mark since the forced build");
+        for i in 0..crate::MUTATION_LOG_CAP {
+            log.push(record(i));
+        }
+        assert!(log.forced_since(false).full, "the suffix has the same cap");
+        let frame = log.take_frame();
+        assert!(frame.full && frame.records.is_empty(), "the frame's view stays full");
+        assert!(log.take_frame().is_empty(), "taking resets both");
     }
 
     /// Exact `LABEL_PART_MAX` (48) keeps the id; one more character adds `…`.

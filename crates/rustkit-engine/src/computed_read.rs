@@ -1233,6 +1233,9 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
         css::FlexBasis::Content => "content".to_string(),
         css::FlexBasis::Length(p) => css_px(p),
         css::FlexBasis::Percent(p) => format!("{}%", numf(p)),
+        css::FlexBasis::Calc(c) => {
+            length(&Length::Calc(Box::new(c)), font_px).unwrap_or_else(|| "auto".to_string())
+        }
     };
     if s.flex_grow != 0.0 {
         row("flex-grow", &numf(s.flex_grow));
@@ -1258,7 +1261,7 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
             &format!("{} {}", keyword(s.flex_direction), keyword(s.flex_wrap)),
         );
     }
-    let justify_content = if s.justify_content == css::JustifyContent::FlexStart {
+    let justify_content = if matches!(s.justify_content, css::JustifyContent::Normal | css::JustifyContent::FlexStart) {
         "normal".into()
     } else {
         keyword(s.justify_content)

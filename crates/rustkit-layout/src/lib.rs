@@ -113,6 +113,8 @@ mod sizing_equivalence_tests;
 mod table_layout_tests;
 
 #[cfg(test)]
+mod grid_item_collapse_tests;
+#[cfg(test)]
 mod own_context_collapse_tests;
 
 #[cfg(test)]
@@ -2335,6 +2337,18 @@ struct StickyScrollport {
     rect: Rect,
 }
 
+/// The result of an inline box's last-line baseline search.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum LineBaseline {
+    /// A baseline at this absolute y.
+    At(f32),
+    /// The search reached a block-flow scroll container: the box has no
+    /// line baseline and stops looking in earlier content.
+    Stop,
+    /// Nothing in this subtree carries a baseline.
+    None,
+}
+
 impl LayoutBox {
     /// Create a new layout box.
     pub fn new(box_type: BoxType, style: impl Into<Box<ComputedStyle>>) -> Self {
@@ -4327,6 +4341,26 @@ impl LayoutBox {
             + self.dimensions.padding.top;
         self.dimensions.content.width = width;
         self.dimensions.content.height = height;
+        self.layout_replaced_overlay();
+    }
+
+    /// A replaced box's only children are a media element's controls (MEDIA-AVF M1
+    /// step 5, a user-agent shadow tree): they are laid out as blocks in its content
+    /// box, which is final, and never size it. A later move of the box moves them
+    /// (`shift_subtree`).
+    pub(crate) fn layout_replaced_overlay(&mut self) {
+        if self.children.is_empty() {
+            return;
+        }
+        let content = self.dimensions.content;
+        // The controls fill the box: their root is as tall as the box's content,
+        // which is definite here whatever the element's own `height` says (an
+        // `<audio>`'s is `auto`).
+        for child in &mut self.children {
+            child.style.height = Length::Px(content.height);
+        }
+        self.layout_block_children(Some(content.height));
+        self.dimensions.content = content;
     }
 
     /// The content width of a replaced box whose `width` is `auto`, where no
@@ -4760,6 +4794,38 @@ impl LayoutBox {
     /// descendant does (bottom-edge fallback). Absolute y in the box's
     /// current geometry — read BEFORE the box is shifted.
     fn inline_block_baseline_y(&self) -> Option<f32> {
+        match self.last_line_baseline() {
+            LineBaseline::At(y) => Some(y),
+            LineBaseline::Stop | LineBaseline::None => None,
+        }
+    }
+
+    /// Whether a block-level child is a block-flow scroll container: an
+    /// `overflow` other than `visible` or `clip`, not a flex or grid
+    /// container, not an atomic inline (those have their own baseline rule).
+    fn is_block_flow_scroll_container(&self) -> bool {
+        !self.style.display.is_atomic_inline()
+            && !self.style.display.is_flex()
+            && !self.style.display.is_grid()
+            && [self.style.overflow_x, self.style.overflow_y]
+                .iter()
+                .any(|o| !matches!(o, rustkit_css::Overflow::Visible | rustkit_css::Overflow::Clip))
+    }
+
+    /// `inline_block_baseline_y`'s search. A scroll container's lines are
+    /// not the box's (Chrome 148). In block flow the search ends at a
+    /// block-flow scroll container, the last in-flow child or one nested in
+    /// it, even an empty one, and even with lines in an earlier child:
+    /// `Stop`, the bottom margin edge. A flex scroll container in block flow
+    /// is passed over. A flex item that is a scroll container keeps its
+    /// content's baseline clamped to its border box; one that ends in a
+    /// block-flow scroll container has none (§8.5 then synthesizes one). netflix's FAQ answers are
+    /// `overflow: hidden; max-height: 0` blocks in an inline-flex column:
+    /// the hidden answers' last line set the baseline 54 px down and the
+    /// line under the FAQ grew by it.
+    fn last_line_baseline(&self) -> LineBaseline {
+        let flex = self.style.display.is_flex();
+        let grid = self.style.display.is_grid();
         for c in self.children.iter().rev() {
             if matches!(c.position, Position::Absolute | Position::Fixed)
                 || c.float != Float::None
@@ -4791,7 +4857,7 @@ impl LayoutBox {
                     // below-baseline part of one line (paint seats each
                     // line at content.y + i * line-height).
                     let bottom = c.dimensions.content.y + c.dimensions.content.height;
-                    return Some(bottom - (half_leading + descent));
+                    return LineBaseline::At(bottom - (half_leading + descent));
                 }
                 BoxType::FormControl(_) => {
                     let mb = c.dimensions.margin_box();
@@ -4800,25 +4866,118 @@ impl LayoutBox {
                     } else {
                         c.form_control_baseline_hang()
                     };
-                    return Some(mb.y + mb.height - hang);
+                    return LineBaseline::At(mb.y + mb.height - hang);
                 }
                 BoxType::Image { .. } => {
                     let mb = c.dimensions.margin_box();
-                    return Some(mb.y + mb.height);
+                    return LineBaseline::At(mb.y + mb.height);
                 }
                 BoxType::LineBreak => continue,
                 _ => {
                     if c.style.display.is_atomic_inline() && c.baseline_is_bottom_edge() {
                         let mb = c.dimensions.margin_box();
-                        return Some(mb.y + mb.height);
+                        return LineBaseline::At(mb.y + mb.height);
                     }
-                    if let Some(b) = c.inline_block_baseline_y() {
-                        return Some(b);
+                    // A flex item that is a scroll container keeps the
+                    // baseline of its content, clamped to its border box
+                    // (an item collapsed to `max-height: 0` sits on its
+                    // bottom edge; youtube's and lyft's flex buttons hold
+                    // an `overflow: hidden` text box and keep its line).
+                    if flex && c.is_scroll_container_style() {
+                        if let LineBaseline::At(y) = c.last_line_baseline() {
+                            let bb = c.dimensions.border_box();
+                            return LineBaseline::At(y.clamp(bb.y, bb.y + bb.height));
+                        }
+                        continue;
+                    }
+                    if !grid && c.is_block_flow_scroll_container() {
+                        return LineBaseline::Stop;
+                    }
+                    // A block-level flex scroll container in block flow is
+                    // passed over. An `inline-flex` one is a member of a
+                    // line box, and its text is that line's (#1801 R2).
+                    if !grid
+                        && c.style.display.is_flex()
+                        && !c.style.display.is_atomic_inline()
+                        && c.is_scroll_container_style()
+                    {
+                        continue;
+                    }
+                    match c.last_line_baseline() {
+                        LineBaseline::At(b) => return LineBaseline::At(b),
+                        LineBaseline::Stop if !flex && !grid => return LineBaseline::Stop,
+                        LineBaseline::Stop | LineBaseline::None => {}
                     }
                 }
             }
         }
-        None
+        match self.synthesized_flex_baseline_y() {
+            Some(y) => LineBaseline::At(y),
+            None => LineBaseline::None,
+        }
+    }
+
+    /// An `overflow` other than `visible` or `clip`.
+    fn is_scroll_container_style(&self) -> bool {
+        [self.style.overflow_x, self.style.overflow_y]
+            .iter()
+            .any(|o| !matches!(o, rustkit_css::Overflow::Visible | rustkit_css::Overflow::Clip))
+    }
+
+    /// A flex container none of whose items has a baseline: css-flexbox-1
+    /// §8.5 synthesizes one from the startmost item's border box, its
+    /// bottom edge (Chrome 148: an inline-flex holding an empty 20px icon
+    /// block sits on the icon's bottom, so a 32px button with a 1px border
+    /// and the icon centred builds a 34px line at 14px, not 37). The
+    /// startmost item is the first in order-modified document order on the
+    /// first line, the last when the main axis is reversed (`row-reverse`,
+    /// `column-reverse`), on the last line when the cross axis is
+    /// (`wrap-reverse`), as Chrome 148 picks them. Lines are read from the
+    /// laid-out geometry: in order, an item that starts before the previous
+    /// one ends along the main axis opens a new line. None for any other
+    /// box, or a flex container without items, which keep the bottom-edge
+    /// baseline.
+    fn synthesized_flex_baseline_y(&self) -> Option<f32> {
+        if !self.style.display.is_flex() {
+            return None;
+        }
+        let mut items: Vec<&LayoutBox> = self
+            .children
+            .iter()
+            .filter(|c| {
+                !matches!(c.position, Position::Absolute | Position::Fixed)
+                    && c.style.display != rustkit_css::Display::None
+                    && !matches!(&c.box_type, BoxType::Text(t) if t.trim().is_empty())
+            })
+            .collect();
+        items.sort_by_key(|c| c.style.order);
+        let row = self.style.flex_direction.is_row();
+        let main_reversed = self.style.flex_direction.is_reverse();
+        let span = |c: &LayoutBox| {
+            let b = c.dimensions.border_box();
+            if row { (b.x, b.x + b.width) } else { (b.y, b.y + b.height) }
+        };
+        let mut lines: Vec<Vec<&LayoutBox>> = Vec::new();
+        let mut prev: Option<(f32, f32)> = None;
+        for item in items {
+            let (start, end) = span(item);
+            let new_line = prev.is_none_or(|(p_start, p_end)| {
+                if main_reversed { end > p_start + 0.01 } else { start + 0.01 < p_end }
+            });
+            if new_line {
+                lines.push(Vec::new());
+            }
+            lines.last_mut().expect("a line was opened").push(item);
+            prev = Some((start, end));
+        }
+        let line = if self.style.flex_wrap == rustkit_css::FlexWrap::WrapReverse {
+            lines.last()?
+        } else {
+            lines.first()?
+        };
+        let item = if main_reversed { line.last()? } else { line.first()? };
+        let border = item.dimensions.border_box();
+        Some(border.y + border.height)
     }
 
     /// A drop-down select's padding + border per side (top, right, bottom, left), from its style:
@@ -5035,15 +5194,70 @@ impl LayoutBox {
             Length::Px(px) => px,
             _ => 16.0,
         };
-        let m = measure_text_advanced("x", &s.font_family, fs, s.font_weight, s.font_style);
-        let (ascent, descent) = if m.ascent > 0.0 {
-            (m.ascent.round(), m.descent.round())
-        } else {
-            ((fs * 0.8).round(), (fs * 0.2).round())
-        };
+        let (ascent, descent) = Self::content_area_extents(s);
         let line_h = resolve_line_height(s, fs);
         let above = ascent + ((line_h - (ascent + descent)) / 2.0).floor();
         (above, (line_h - above).max(0.0))
+    }
+
+    /// The content area of a box in style `s` above and below its baseline:
+    /// its font's ascent and descent in whole pixels, as Blink rounds them
+    /// (SimpleFontData) and as text_line_box_extents seats a line of text.
+    fn content_area_extents(s: &ComputedStyle) -> (f32, f32) {
+        let fs = match s.font_size {
+            Length::Px(px) => px,
+            _ => 16.0,
+        };
+        let m = measure_text_advanced("x", &s.font_family, fs, s.font_weight, s.font_style);
+        if m.ascent > 0.0 {
+            (m.ascent.round(), m.descent.round())
+        } else {
+            ((fs * 0.8).round(), (fs * 0.2).round())
+        }
+    }
+
+    /// `vertical-align: text-top | text-bottom` on an atomic inline (an
+    /// inline-block, inline-flex or inline-grid box, an image or a control):
+    /// its extents above and below the line's baseline. CSS 2.1 §10.8.1:
+    /// `text-top` puts the box's top on the top of the parent's content
+    /// area and `text-bottom` its bottom on the bottom of it; the box's own
+    /// baseline plays no part. `parent` is the style of the inline box the
+    /// member sits in, or of the block (its strut). None for any other
+    /// value or member. The one place every line pass reads the two values
+    /// from: the sizing loops through line_member_baseline_extents, the
+    /// align pass (apply_vertical_align) and seat_atomics_in_inline.
+    /// Either extent may be negative (a box shorter than the ascent ends
+    /// above the baseline); the strut floors the line box.
+    /// The extents are relative to the parent's own baseline, so a parent
+    /// span that is itself shifted (`vertical-align: super`, `sub`, a length)
+    /// carries its text-top edge with it: seat_atomics_in_inline seats the
+    /// atomics on the span's baseline, as far as the align pass shifts spans.
+    fn text_edge_extents(&self, parent: &ComputedStyle) -> Option<(f32, f32)> {
+        if !self.is_atomic_line_member() {
+            return None;
+        }
+        let h = self.dimensions.margin_box().height;
+        let (ascent, descent) = Self::content_area_extents(parent);
+        match self.style.vertical_align {
+            rustkit_css::VerticalAlign::TextTop => Some((ascent, h - ascent)),
+            rustkit_css::VerticalAlign::TextBottom => Some((h - descent, descent)),
+            _ => None,
+        }
+    }
+
+    /// False for a member that does not hang its own baseline on the line's:
+    /// `vertical-align: top|bottom` (from the line box's edges) and
+    /// `text-top|text-bottom` (from the parent's content area,
+    /// text_edge_extents). The block loops extend the strut under a
+    /// bottom-edge box only when this is true.
+    fn aligns_own_baseline(&self) -> bool {
+        !matches!(
+            self.style.vertical_align,
+            rustkit_css::VerticalAlign::Top
+                | rustkit_css::VerticalAlign::Bottom
+                | rustkit_css::VerticalAlign::TextTop
+                | rustkit_css::VerticalAlign::TextBottom
+        )
     }
 
     /// This line member's extents above and below the line's baseline, for
@@ -5055,8 +5269,11 @@ impl LayoutBox {
     /// which hang from the line edge and swallow the strut instead of
     /// stacking on its descent; `middle` keeps the loop's own accounting
     /// (it centres on the container's x-height, not on this box's font).
+    /// An atomic `text-top|text-bottom` member's extents come from `parent`'s
+    /// content area (text_edge_extents); `parent` is the style of the inline
+    /// box or block the member sits in.
     /// Reads the member's current geometry.
-    fn line_member_baseline_extents(&self) -> Option<(f32, f32)> {
+    fn line_member_baseline_extents(&self, parent: &ComputedStyle) -> Option<(f32, f32)> {
         if matches!(
             self.style.vertical_align,
             rustkit_css::VerticalAlign::Top
@@ -5064,6 +5281,9 @@ impl LayoutBox {
                 | rustkit_css::VerticalAlign::Middle
         ) {
             return None;
+        }
+        if let Some(extents) = self.text_edge_extents(parent) {
+            return Some(extents);
         }
         // A non-atomic inline sits on the baseline as a line of text in its
         // own font (its rect is only the content area; the line sees the
@@ -5079,8 +5299,8 @@ impl LayoutBox {
         // block was laid over the image (16 at the default size).
         if matches!(self.box_type, BoxType::Inline) {
             let (mut above, mut below) = Self::text_line_box_extents(&self.style);
-            self.for_each_atomic_in_inline(&mut |atomic| {
-                if let Some((a, b)) = atomic.line_member_baseline_extents() {
+            self.for_each_atomic_in_inline(&mut |atomic, atomic_parent| {
+                if let Some((a, b)) = atomic.line_member_baseline_extents(atomic_parent) {
                     above = above.max(a);
                     below = below.max(b);
                 }
@@ -5100,7 +5320,7 @@ impl LayoutBox {
                 {
                     continue;
                 }
-                if let Some((a, b)) = c.line_member_baseline_extents() {
+                if let Some((a, b)) = c.line_member_baseline_extents(&self.style) {
                     above = above.max(a);
                     below = below.max(b);
                 }
@@ -5130,7 +5350,7 @@ impl LayoutBox {
 
     /// Calls `f` with each atomic inline-level box (inline-block, image,
     /// control) inside this inline box, through any depth of inline boxes.
-    fn for_each_atomic_in_inline(&self, f: &mut dyn FnMut(&LayoutBox)) {
+    fn for_each_atomic_in_inline(&self, f: &mut dyn FnMut(&LayoutBox, &ComputedStyle)) {
         for c in &self.children {
             if c.style.display == rustkit_css::Display::None
                 || c.float != Float::None
@@ -5139,7 +5359,7 @@ impl LayoutBox {
                 continue;
             }
             if c.is_atomic_line_member() {
-                f(c);
+                f(c, &self.style);
             } else if matches!(c.box_type, BoxType::Inline) {
                 c.for_each_atomic_in_inline(f);
             }
@@ -5158,7 +5378,7 @@ impl LayoutBox {
     /// height, as for an atomic inline that is their own child.
     fn tallest_atomic_in_inline(&self) -> f32 {
         let mut tallest = 0.0f32;
-        self.for_each_atomic_in_inline(&mut |atomic| {
+        self.for_each_atomic_in_inline(&mut |atomic, _| {
             tallest = tallest.max(atomic.dimensions.margin_box().height);
         });
         tallest
@@ -5180,7 +5400,7 @@ impl LayoutBox {
                 continue;
             }
             if c.is_atomic_line_member() {
-                let target = match c.line_member_baseline_extents() {
+                let target = match c.line_member_baseline_extents(&self.style) {
                     Some((above, _)) => baseline_y - above,
                     None => line_top,
                 };
@@ -5351,7 +5571,14 @@ impl LayoutBox {
             margin_context.add_margin(top);
         }
         let collapsed = margin_context.resolve();
-        self.dimensions.content.y += collapsed - top;
+        let dy = collapsed - top;
+        self.dimensions.content.y += dy;
+        // A media element's controls move with its box (`layout_replaced_overlay`).
+        if matches!(self.box_type, BoxType::Image { .. }) {
+            for child in &mut self.children {
+                Self::shift_subtree(child, 0.0, dy);
+            }
+        }
         margin_context.reset();
         margin_context.add_margin(self.dimensions.margin.bottom);
     }
@@ -6433,8 +6660,18 @@ impl LayoutBox {
     /// already carried simply lands in the same place.
     pub(crate) fn reanchor_absolute_children(&mut self) {
         let cb = self.abspos_containing_block();
+        // Only a containing block walks down through the static boxes under it, and its walk stops
+        // at the next containing block: each box is walked once (#1765 R1, the deep-page cost). Any
+        // other box re-anchors through static inlines only, as before; its containing block's own
+        // walk, which runs after it, places what is under its static blocks.
+        let deep = self.is_abspos_containing_block();
         for child in &mut self.children {
             child.reanchor_absolute(&cb);
+            if deep {
+                child.reanchor_absolute_in_flow(&cb);
+            } else {
+                child.reanchor_absolute_in_inline(&cb);
+            }
         }
         // A flex container's out-of-flow children take their static
         // position as the sole flex item (Flexbox 1 §4.1). Step 13 placed
@@ -6457,6 +6694,53 @@ impl LayoutBox {
             };
             crate::flex::place_static_position_children(self, &cb, content, main, cross);
         }
+    }
+
+    /// An abspos box inside a non-positioned box (an inline, `<a><img
+    /// style="position: absolute; width: 100%">`, or a block, `<div
+    /// style="position: relative"><div><span style="position: absolute;
+    /// left: 16px">`) has the nearest positioned ancestor's containing block,
+    /// not that box's (CSS 2.1 §10.1): re-anchor it against `cb` too. The
+    /// box's own layout anchored it to itself: ebay Live's thumbnails were 0
+    /// wide (Chrome 148 245x375), and a Material text field's floating label
+    /// sat 12px right of where Chrome puts it. A box that is a containing
+    /// block itself (`is_abspos_containing_block`) is left alone: its own
+    /// re-anchor covers what it holds.
+    fn reanchor_absolute_in_flow(&mut self, cb: &Dimensions) {
+        if self.is_abspos_containing_block() || matches!(self.box_type, BoxType::Image { .. }) {
+            return;
+        }
+        for child in &mut self.children {
+            child.reanchor_absolute(cb);
+            child.reanchor_absolute_in_flow(cb);
+        }
+    }
+
+    /// An abspos box inside a non-positioned inline (`<a><img style="position:
+    /// absolute; width: 100%">`) under a box that is not a containing block:
+    /// re-anchored against that box's `cb`, as develop did (ebay Live's
+    /// thumbnails). The nearest containing block's `reanchor_absolute_in_flow`
+    /// places it again when its turn comes.
+    fn reanchor_absolute_in_inline(&mut self, cb: &Dimensions) {
+        if !matches!(self.box_type, BoxType::Inline) || self.is_abspos_containing_block() {
+            return;
+        }
+        for child in &mut self.children {
+            child.reanchor_absolute(cb);
+            child.reanchor_absolute_in_inline(cb);
+        }
+    }
+
+    /// Whether this box is the containing block of its absolutely
+    /// positioned descendants: positioned (by its style; `relative` is laid
+    /// out as `Static`, see `transfer_positioning`), or any box that holds
+    /// fixed boxes (`holds_fixed_boxes`: a transform or the `translate` /
+    /// `rotate` / `scale` properties, `perspective`, `preserve-3d`, a filter,
+    /// `will-change` naming one of those, `contain: layout | paint`; #1765 R1).
+    fn is_abspos_containing_block(&self) -> bool {
+        self.style.position != rustkit_css::Position::Static
+            || !matches!(self.position, Position::Static)
+            || self.holds_fixed_boxes()
     }
 
     /// Apply absolute positioning offsets.
@@ -7613,17 +7897,13 @@ impl LayoutBox {
                 // tallest member (n54: `<label>Text:</label><input>` with no
                 // whitespace between built a 19px line for Chrome's 24).
                 let member_extents = match child.float {
-                    Float::None => child.line_member_baseline_extents(),
+                    Float::None => child.line_member_baseline_extents(&self.style),
                     _ => None,
                 };
                 if let Some((above, below)) = member_extents {
                     line_extents = (line_extents.0.max(above), line_extents.1.max(below));
                 }
-                let anchored_to_baseline = !matches!(
-                    child.style.vertical_align,
-                    rustkit_css::VerticalAlign::Top | rustkit_css::VerticalAlign::Bottom
-                );
-                if anchored_to_baseline && child.baseline_is_bottom_edge() {
+                if child.aligns_own_baseline() && child.baseline_is_bottom_edge() {
                     // Box bottom sits ON the baseline; the strut extends the
                     // line box below it (CSS2 §10.8.1).
                     line_below_baseline = line_below_baseline.max(child_height + strut_descent);
@@ -7855,9 +8135,10 @@ impl LayoutBox {
     /// half-leading + ascent, matching the paint emission math exactly)
     /// sits on the line baseline; bottom-edge boxes (images, empty atomic
     /// inlines) put their margin-bottom edge on it (`vertical-align:
-    /// baseline`) or center on baseline − x-height/2 (`middle`). Other
-    /// vertical-align values intentionally fall through to baseline
-    /// (Slice C subset). Text-only lines of one font shift by ZERO by
+    /// baseline`) or center on baseline − x-height/2 (`middle`); atomic
+    /// inlines with `text-top|text-bottom` hang from the container's content
+    /// area (text_edge_extents). Other vertical-align values intentionally
+    /// fall through to baseline (Slice C subset). Text-only lines of one font shift by ZERO by
     /// construction — the pass only moves members when a taller neighbor
     /// raises the line's ascent (a 32px img next to 16px text: Chrome puts
     /// the text baseline at the img bottom; we top-aligned both and the
@@ -7950,9 +8231,11 @@ impl LayoutBox {
             let above = if seats_as_text(c) {
                 // With the atomic inlines inside it, which sit on the same
                 // baseline (line_member_baseline_extents).
-                c.line_member_baseline_extents().map_or(text_extents(&c.style).0, |e| e.0)
+                c.line_member_baseline_extents(container_font).map_or(text_extents(&c.style).0, |e| e.0)
             } else if matches!(c.box_type, BoxType::Text(_)) {
                 text_extents(&c.style).0
+            } else if let Some((above, _)) = c.text_edge_extents(container_font) {
+                above
             } else if matches!(c.box_type, BoxType::FormControl(_)) && !c.baseline_is_bottom_edge()
             {
                 // Bare control, synthetic baseline: the part above it is the
@@ -7991,6 +8274,8 @@ impl LayoutBox {
             // rect and the text inside move together.
             let target_top = if matches!(c.box_type, BoxType::Text(_)) || seats_as_text(c) {
                 baseline_y - text_extents(&c.style).0
+            } else if let Some((above, _)) = c.text_edge_extents(container_font) {
+                baseline_y - above
             } else if matches!(c.box_type, BoxType::FormControl(_)) && !c.baseline_is_bottom_edge()
             {
                 baseline_y
@@ -8937,17 +9222,13 @@ impl LayoutBox {
                 // tallest member (n54: `<label>Text:</label><input>` with no
                 // whitespace between built a 19px line for Chrome's 24).
                 let member_extents = match child.float {
-                    Float::None => child.line_member_baseline_extents(),
+                    Float::None => child.line_member_baseline_extents(&self.style),
                     _ => None,
                 };
                 if let Some((above, below)) = member_extents {
                     line_extents = (line_extents.0.max(above), line_extents.1.max(below));
                 }
-                let anchored_to_baseline = !matches!(
-                    child.style.vertical_align,
-                    rustkit_css::VerticalAlign::Top | rustkit_css::VerticalAlign::Bottom
-                );
-                if anchored_to_baseline && child.baseline_is_bottom_edge() {
+                if child.aligns_own_baseline() && child.baseline_is_bottom_edge() {
                     // Box bottom sits ON the baseline; the strut extends the
                     // line box below it (CSS2 §10.8.1).
                     line_below_baseline = line_below_baseline.max(child_height + strut_descent);
@@ -11351,6 +11632,9 @@ pub enum DisplayCommand {
         /// control is focused with a non-collapsed selection: painted in
         /// [`SELECTION_COLOR`] behind the text (`forms::calculate_selection_rects`).
         selection: Option<(usize, usize)>,
+        /// The value's letter-spacing, word-spacing and text-transform; the
+        /// caret and selection indices stay in `value`'s characters.
+        spacing: crate::forms::TextInputSpacing,
     },
     /// Draw a list box (`<select>` with `size > 1` or `multiple`): one row
     /// per option inside the frame, the selected rows highlighted, rows past
@@ -15444,6 +15728,7 @@ impl DisplayList {
                     focused: layout_box.focused_caret.is_some(),
                     caret_position: layout_box.focused_caret,
                     selection: layout_box.focused_selection.filter(|_| layout_box.focused_caret.is_some()),
+                    spacing: text_input_spacing(&layout_box.style, font_size),
                 });
             }
             FormControlType::TextArea {
@@ -15475,6 +15760,7 @@ impl DisplayList {
                     focused: layout_box.focused_caret.is_some(),
                     caret_position: layout_box.focused_caret,
                     selection: layout_box.focused_selection.filter(|_| layout_box.focused_caret.is_some()),
+                    spacing: text_input_spacing(&layout_box.style, font_size),
                 });
             }
             FormControlType::Button { label, .. } => {
@@ -15641,9 +15927,30 @@ impl DisplayList {
                     focused: false,
                     caret_position: None,
                     selection: None,
+                    spacing: crate::forms::TextInputSpacing::default(),
                 });
             }
         }
+    }
+}
+
+/// Per-character pair kerning for `text` in `font_family` (a CSS family list), as page text
+/// is kerned (`TextShaper::pair_kerning`); zeros where it is not measured (not macOS). Text
+/// controls add it to their per-character advances (INPUT-PAIR-KERNING).
+pub fn text_pair_kerning(text: &str, font_family: &str, font_size: f32, font_weight: u16) -> Vec<f32> {
+    #[cfg(target_os = "macos")]
+    {
+        TextShaper::new().pair_kerning(
+            text,
+            &FontFamilyChain::from_css_value(font_family),
+            rustkit_css::FontWeight(font_weight),
+            font_size,
+        )
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (font_family, font_size, font_weight);
+        vec![0.0; text.chars().count()]
     }
 }
 
@@ -15854,6 +16161,13 @@ fn shape_text_metrics(
             metrics
         }
     }
+}
+
+/// A text control's [`forms::TextInputSpacing`]: its style's spacing in px
+/// at `font_size`, and its `text-transform`.
+fn text_input_spacing(style: &rustkit_css::ComputedStyle, font_size: f32) -> crate::forms::TextInputSpacing {
+    let (letter_spacing, word_spacing) = style_spacing_px(style, font_size);
+    crate::forms::TextInputSpacing { letter_spacing, word_spacing, text_transform: style.text_transform }
 }
 
 /// `style`'s `letter-spacing` and `word-spacing` in px at `font_size`.
@@ -16664,7 +16978,7 @@ mod tests {
         small.font_size = Length::Px(11.0);
         let span = LayoutBox::new(BoxType::Inline, small.clone());
         assert_eq!(
-            span.line_member_baseline_extents(),
+            span.line_member_baseline_extents(&body),
             Some(LayoutBox::text_line_box_extents(&small))
         );
     }
@@ -19565,6 +19879,43 @@ mod tests {
         assert_eq!(frame(Length::Px(0.0)), 0.0, "border-width: 0px");
         // Unset (Length::Zero) keeps the 1px UA stand-in.
         assert_eq!(frame(Length::Zero), 1.0, "UA default");
+    }
+
+    /// TEXTINPUT-SPACING: the control's command carries its letter-spacing
+    /// and word-spacing in px (em against its font size) and its
+    /// text-transform, for a text field and a textarea; the value stays as
+    /// typed.
+    #[test]
+    fn a_text_control_carries_its_spacing_and_transform() {
+        let spacing_of = |control: FormControlType| {
+            let mut field = n53_control(control);
+            field.style.letter_spacing = Length::Em(0.075);
+            field.style.word_spacing = Length::Px(8.0);
+            field.style.text_transform = rustkit_css::TextTransform::Uppercase;
+            field.dimensions.content = Rect::new(0.0, 0.0, 149.0, 19.0);
+            DisplayList::build(&field)
+                .commands
+                .iter()
+                .find_map(|c| match c {
+                    DisplayCommand::TextInput { value, spacing, .. } => Some((value.clone(), *spacing)),
+                    _ => None,
+                })
+                .expect("a TextInput command")
+        };
+        let want = crate::forms::TextInputSpacing {
+            letter_spacing: 0.075 * 13.333,
+            word_spacing: 8.0,
+            text_transform: rustkit_css::TextTransform::Uppercase,
+        };
+        let input = FormControlType::TextInput {
+            value: "straße".to_string(),
+            placeholder: String::new(),
+            input_type: "text".to_string(),
+            size: 20,
+        };
+        let area = FormControlType::TextArea { value: "straße".to_string(), placeholder: String::new(), rows: 2, cols: 20 };
+        assert_eq!(spacing_of(input), ("straße".to_string(), want));
+        assert_eq!(spacing_of(area), ("straße".to_string(), want));
     }
 
     #[test]

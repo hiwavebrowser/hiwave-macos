@@ -305,8 +305,10 @@ pub enum PageInput {
     FormSubmit {
         reply: oneshot::Sender<Option<String>>,
     },
+    /// The page's own navigation: where to, whether it replaces the entry, and
+    /// what asked (`ScriptNavigation::initiator`) for the app's log line.
     TakeNavigation {
-        reply: oneshot::Sender<Option<(String, bool)>>,
+        reply: oneshot::Sender<Option<(String, bool, String)>>,
     },
     HasFocus {
         reply: oneshot::Sender<bool>,
@@ -360,6 +362,9 @@ pub enum PageEvent {
         /// The user activated a link or submitted a form. A script's
         /// `location.href`, `link.click()` or `form.submit()` is false.
         from_user: bool,
+        /// What asked, for the log (`ScriptNavigation::initiator`): empty for the
+        /// user's own (NAV-FORMS).
+        initiator: String,
     },
     Focused(bool),
     /// Whether the focused element is a text field, sent with `Focused`.
@@ -795,6 +800,7 @@ impl EndpointSide {
                         replace: false,
                         nav_id,
                         from_user: true,
+                        initiator: String::new(),
                     });
                     let _ = reply.send(true);
                 } else {
@@ -866,6 +872,7 @@ impl EndpointSide {
                         replace: false,
                         nav_id,
                         from_user: true,
+                        initiator: String::new(),
                     });
                 }
                 let _ = reply.send(outcome);
@@ -905,22 +912,27 @@ impl EndpointSide {
                         replace: false,
                         nav_id,
                         from_user: true,
+                        initiator: String::new(),
                     });
                 }
                 let _ = reply.send(url);
             }
             PageInput::TakeNavigation { reply } => {
-                let taken = engine.take_script_navigation_with_replace(view);
-                if let Some((url, replace)) = taken.clone() {
+                let taken = engine.take_script_navigation_detail(view);
+                if let Some(nav) = taken.clone() {
                     let nav_id = engine.nav_id(view).unwrap_or(0);
                     self.emit(PageEvent::NavigateRequested {
-                        url,
-                        replace,
+                        initiator: nav.initiator(),
+                        url: nav.url,
+                        replace: nav.replace,
                         nav_id,
                         from_user: false,
                     });
                 }
-                let _ = reply.send(taken);
+                let _ = reply.send(taken.map(|nav| {
+                    let initiator = nav.initiator();
+                    (nav.url, nav.replace, initiator)
+                }));
             }
             PageInput::HasFocus { reply } => {
                 let (focused, _) = self.emit_focus(engine);
@@ -935,6 +947,7 @@ impl EndpointSide {
                         replace: false,
                         nav_id,
                         from_user: true,
+                        initiator: String::new(),
                     });
                 }
             }
@@ -1259,13 +1272,14 @@ impl EndpointSide {
         if !self.wake_window {
             return;
         }
-        let Some((url, replace)) = engine.take_script_navigation_with_replace(self.view) else {
+        let Some(nav) = engine.take_script_navigation_detail(self.view) else {
             return;
         };
         let nav_id = engine.nav_id(self.view).unwrap_or(0);
         self.emit(PageEvent::NavigateRequested {
-            url,
-            replace,
+            initiator: nav.initiator(),
+            url: nav.url,
+            replace: nav.replace,
             nav_id,
             from_user: false,
         });
@@ -1439,9 +1453,12 @@ impl EndpointSide {
         // instant, where it was aimed, and whether it was exact.
         let tracing = crate::links_trace_on();
         let mut traced_due: Option<(std::time::Instant, std::time::Instant, bool)> = None;
+        // IDLE-TURNS, diagnostics only: why the loop is about to run the next live turn.
+        let mut wake_reason: &'static str = "start";
         loop {
             let mut cmds = self.drain_coalesced();
             if cmds.is_empty() {
+                crate::wgate::note_wake(wake_reason);
                 let woke = std::time::Instant::now();
                 let elapsed = clock.turn(woke);
                 // The real time the clock kept from this turn: the turn's timers count from real
@@ -1467,9 +1484,19 @@ impl EndpointSide {
                     let wait = exact.unwrap_or_else(|| content_turn_wait(turn.next_timer_ms));
                     let now = std::time::Instant::now();
                     let due = clock.deadline(now, wait);
+                    // What ends this wait when no command or wake comes first: the page's next
+                    // timer or frame, or the loop's 50 ms cap with no timer (`idle_cap`) or with
+                    // a later one (`cap`).
+                    // An exact wait is capped at 50 ms too.
+                    wake_reason = match turn.next_timer_ms {
+                        None => "idle_cap",
+                        Some(ms) if ms > 50 => "cap",
+                        Some(_) => "timer",
+                    };
                     if due <= now {
                         // Due already: the runtime's timers and sockets get
                         // their turn first, as a sleep would give them.
+                        wake_reason = "due";
                         tokio::task::yield_now().await;
                         continue;
                     }
@@ -1482,6 +1509,10 @@ impl EndpointSide {
                     // A command ends the wait (CH3.A9): the chrome's Cmd+T
                     // used to sit here until the chrome's next timer.
                     let slept = runtime_wait(now, leave, self.cmd_wake.as_deref()).await;
+                    if !slept {
+                        // A command or a live wake (a fetch, an image, a frame) ended the wait.
+                        wake_reason = "notified";
+                    }
                     if slept && precise {
                         let woke = std::time::Instant::now();
                         if leave > now {
@@ -1509,6 +1540,7 @@ impl EndpointSide {
             // serves the commands behind it at its safe points, and only in
             // order (LAT15).
             self.deferred.extend(cmds);
+            wake_reason = "after_cmd";
             while let Some(cmd) = self.deferred.pop_front() {
                 let close = matches!(cmd, PageCmd::Close);
                 self.apply_async(engine, cmd).await;
@@ -1537,6 +1569,8 @@ impl EndpointSide {
                 self.after_page_change(engine);
             }
             PageCmd::PumpLive { elapsed_ms, reply } => {
+                // A turn a caller asked for, not one the loop chose (IDLE-TURNS).
+                crate::wgate::note_wake("pump_cmd");
                 let turn = engine.pump_live_real(self.view, elapsed_ms).await;
                 let _ = reply.send(turn);
                 self.after_page_change(engine);

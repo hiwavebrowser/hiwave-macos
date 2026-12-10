@@ -288,6 +288,31 @@ impl UserBlocklist {
     }
 }
 
+/// Wall-clock origin for `LAST_USER_INPUT_MS`.
+fn input_clock_origin() -> Instant {
+    static ORIGIN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    *ORIGIN.get_or_init(Instant::now)
+}
+
+/// Milliseconds after `input_clock_origin()` of the user's last input to any
+/// view (pointer, wheel, key); 0 = none yet. Written from the input path,
+/// which holds no `AppState` lock; read by focus mode's idle check.
+static LAST_USER_INPUT_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Record that the user touched the app (any view, any input kind).
+pub fn note_user_input() {
+    let ms = input_clock_origin().elapsed().as_millis() as u64;
+    LAST_USER_INPUT_MS.store(ms.max(1), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// When the user last touched the app, if they have.
+pub fn last_user_input() -> Option<Instant> {
+    match LAST_USER_INPUT_MS.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => None,
+        ms => Some(input_clock_origin() + std::time::Duration::from_millis(ms)),
+    }
+}
+
 /// Focus mode configuration (persisted to settings)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FocusModeConfig {
@@ -511,6 +536,11 @@ impl FocusModeState {
     
     /// Check if auto-focus should trigger based on config and current state
     pub fn should_auto_enter(&self, config: &FocusModeConfig) -> bool {
+        self.should_auto_enter_with(config, last_user_input())
+    }
+
+    /// `should_auto_enter` with the app-wide last input passed in (tests).
+    pub fn should_auto_enter_with(&self, config: &FocusModeConfig, last_input: Option<Instant>) -> bool {
         // Already active
         if self.active {
             return false;
@@ -538,13 +568,18 @@ impl FocusModeState {
             }
         }
         
-        // Check if enough time has passed since page load
+        // Idle for the whole delay: the clock starts at the page load or the
+        // user's last input, whichever is later. Time since load alone fired
+        // focus mode seconds after a click (hand-test 2026-12-04).
         let Some(page_loaded) = self.page_loaded_at else {
             return false;
         };
-        
-        let elapsed = page_loaded.elapsed().as_secs() as u32;
-        if elapsed < config.activation_delay_secs {
+        let idle_since = [Some(page_loaded), self.last_interaction_at, last_input]
+            .into_iter()
+            .flatten()
+            .max()
+            .unwrap_or(page_loaded);
+        if idle_since.elapsed().as_secs() < config.activation_delay_secs as u64 {
             return false;
         }
         
@@ -706,6 +741,10 @@ pub struct AppState {
     /// Zoom levels per tab (tab_id -> zoom_level, default 1.0)
     pub tab_zoom_levels: HashMap<String, f32>,
 
+    /// The Settings "shield" switch as the content view's request interceptor reads it, on every
+    /// request (SHIELD-SETTING-UNWIRED). `shield_switch()` hands it to a new view.
+    shield_switch: std::sync::Arc<std::sync::atomic::AtomicBool>,
+
     /// Audio playing state per tab (tab_id -> is_playing)
     pub tab_audio_playing: HashMap<String, bool>,
 
@@ -770,7 +809,7 @@ impl AppState {
             );
         }
 
-        Ok(Self {
+        let mut state = Self {
             shell,
             shield,
             vault,
@@ -793,11 +832,14 @@ impl AppState {
             tab_to_show: None,
             blocked_state_files,
             tab_zoom_levels: HashMap::new(),
+            shield_switch: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
             tab_audio_playing: HashMap::new(),
             tab_audio_muted: HashMap::new(),
             session_start_time: Instant::now(),
             autofill: Default::default(),
-        })
+        };
+        state.apply_shield_setting();
+        Ok(state)
     }
 
     pub fn current_timestamp_secs() -> u64 {
@@ -860,10 +902,39 @@ impl AppState {
         self.user_settings.save(&self.settings_path())
     }
 
+    /// The switch a content view's shield interceptor reads: shared, so a saved setting reaches
+    /// the views that are already open as well as new ones.
+    pub fn shield_switch(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+        self.shield_switch.clone()
+    }
+
+    /// Turn the shield on or off from a toggle (the toolbar button, the command palette): the
+    /// same writes as a Settings save (`apply_shield_setting`), and the setting is saved, so
+    /// Settings shows it and a restart keeps it (#1814 R2). A file that cannot be written is
+    /// logged; blocking still follows the toggle.
+    pub fn set_shield(&mut self, on: bool) {
+        self.user_settings.shield_enabled = on;
+        self.apply_shield_setting();
+        if let Err(e) = self.save_settings() {
+            tracing::warn!("Shield setting not saved: {}", e);
+        }
+    }
+
     /// Update user settings and save to disk
     pub fn update_settings(&mut self, settings: UserSettings) -> HiWaveResult<()> {
         self.user_settings = settings;
+        self.apply_shield_setting();
         self.save_settings()
+    }
+
+    /// Turn blocking on or off as the settings say: the views' interceptor switch and the app's
+    /// own blocker (navigation checks, the chrome's shield state). The only writer of either:
+    /// start, Settings, import and `set_shield` all come here, so the toolbar never shows a
+    /// state the interceptor does not follow.
+    fn apply_shield_setting(&mut self) {
+        let on = self.user_settings.shield_enabled;
+        self.shield_switch.store(on, std::sync::atomic::Ordering::Relaxed);
+        self.shield.set_enabled(on);
     }
 
     /// Get the path to the focus mode config file
@@ -937,6 +1008,7 @@ impl AppState {
         // Import settings if present
         if let Some(ref settings) = data.settings {
             self.user_settings = settings.clone();
+            self.apply_shield_setting();
             if let Err(e) = self.save_settings() {
                 errors.push(format!("Failed to save settings: {}", e));
             }
@@ -2419,6 +2491,32 @@ mod other_state_files_tests {
         assert!(!config.data_dir.join(file).exists(), "{file}: moved out of the way, not overwritten");
     }
 
+    fn shield_on(s: &AppState) -> (bool, bool) {
+        (s.shield_switch().load(std::sync::atomic::Ordering::Relaxed), s.shield.is_enabled())
+    }
+
+    /// SHIELD-SETTING-UNWIRED: the Settings "shield" switch was saved and read by nothing. It now
+    /// drives the views' interceptor switch and the app's own blocker, at start, on save and on
+    /// import.
+    #[test]
+    fn the_shield_setting_reaches_the_blocker_at_start_on_save_and_on_import() {
+        let config = config("shield");
+        let off = UserSettings { shield_enabled: false, ..UserSettings::default() };
+        std::fs::write(config.data_dir.join("settings.json"), serde_json::to_string(&off).unwrap()).unwrap();
+        let mut s = AppState::new(config.clone()).unwrap();
+        assert_eq!(shield_on(&s), (false, false), "saved off: off at start");
+        let switch = s.shield_switch();
+        s.update_settings(UserSettings { shield_enabled: true, ..UserSettings::default() }).unwrap();
+        assert_eq!(shield_on(&s), (true, true), "saved on");
+        assert!(switch.load(std::sync::atomic::Ordering::Relaxed), "a view's switch taken before the save sees it");
+        s.update_settings(off.clone()).unwrap();
+        assert_eq!(shield_on(&s), (false, false), "saved off");
+        let mut export = s.export_data(false, false);
+        export.settings = Some(UserSettings::default());
+        s.import_data(&export, false).unwrap();
+        assert_eq!(shield_on(&s), (true, true), "imported on");
+    }
+
     #[test]
     fn an_unparsable_settings_file_is_kept_aside() {
         let config = config("settings");
@@ -2555,5 +2653,56 @@ mod other_state_files_tests {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
             assert_eq!(std::fs::read_to_string(&path).unwrap(), r#"{"theme":"light"}"#);
         }
+    }
+}
+
+#[cfg(test)]
+mod focus_auto_idle_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    fn ago(secs: u64) -> Instant {
+        Instant::now().checked_sub(Duration::from_secs(secs)).unwrap()
+    }
+
+    fn loaded(secs_ago: u64) -> FocusModeState {
+        let mut s = FocusModeState::new();
+        s.current_url = Some("https://example.com/".to_string());
+        s.page_loaded_at = Some(ago(secs_ago));
+        s
+    }
+
+    // Pete's hand-test 2026-12-04: yahoo loaded 13:59:09, he clicked at
+    // 13:59:37 and 14:00:11, focus mode came on at 14:00:15. Focus mode is
+    // meant to start only after the configured time with no input.
+    #[test]
+    fn auto_focus_waits_for_the_delay_after_the_last_interaction() {
+        let cfg = FocusModeConfig::default();
+        let mut s = loaded(cfg.activation_delay_secs as u64 + 6);
+        s.last_interaction_at = Some(ago(4));
+        assert!(
+            !s.should_auto_enter(&cfg),
+            "4 s after a click is not idle, however long ago the page loaded"
+        );
+    }
+
+    #[test]
+    fn auto_focus_still_enters_after_a_full_idle_delay() {
+        let cfg = FocusModeConfig::default();
+        let mut s = loaded(cfg.activation_delay_secs as u64 + 30);
+        s.last_interaction_at = Some(ago(cfg.activation_delay_secs as u64 + 1));
+        assert!(s.should_auto_enter(&cfg));
+        let fresh = loaded(cfg.activation_delay_secs as u64 + 1);
+        assert!(fresh.should_auto_enter(&cfg), "no input since load: the load starts the idle clock");
+    }
+
+    // Content-view clicks, wheel and keys never reached FocusModeState: they
+    // arrive through the app-wide input clock (`note_user_input`).
+    #[test]
+    fn app_wide_input_resets_the_idle_clock() {
+        let cfg = FocusModeConfig::default();
+        let s = loaded(cfg.activation_delay_secs as u64 + 30);
+        assert!(!s.should_auto_enter_with(&cfg, Some(ago(2))));
+        assert!(s.should_auto_enter_with(&cfg, Some(ago(cfg.activation_delay_secs as u64 + 1))));
     }
 }
