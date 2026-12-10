@@ -5936,9 +5936,13 @@ impl Renderer {
                     let dy = cell_center_y - cy;
                     let angle = dy.atan2(dx) - from_rad;
 
-                    // Normalize angle to 0-1 range
-                    let normalized_angle = ((angle + std::f32::consts::PI) / (2.0 * std::f32::consts::PI)) % 1.0;
-                    let raw_t = if normalized_angle < 0.0 { normalized_angle + 1.0 } else { normalized_angle };
+                    // `angle` is already measured from the start direction
+                    // (`from_rad` folds in CSS's 0deg = up), so a turn is
+                    // all that is left to take off. Adding another half
+                    // turn here put the gradient's start at the bottom: a
+                    // `conic-gradient(red 25%, ...)` was red bottom-left,
+                    // Chrome 148 top-right.
+                    let raw_t = (angle / std::f32::consts::TAU).rem_euclid(1.0);
 
                     // Apply repeating logic
                     let t = apply_t(raw_t);

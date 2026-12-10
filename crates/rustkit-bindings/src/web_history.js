@@ -26,27 +26,30 @@
     // `location.replace()`, a reload, the document's own URL again, and a
     // declarative refresh. Chrome's Back does not return to them.
     var replacing = false;
-    function requestNavigation(target, replace) {
+    // `kind` says what asked, for the engine's log (NAV-FORMS): `link`,
+    // `assign`, `replace`, `reload` or `refresh`.
+    function requestNavigation(target, replace, kind) {
         if (!nav.navigate || (target.protocol !== 'http:' && target.protocol !== 'https:')) return;
-        nav.navigate(target.href, !!(replace || replacing || target.href === hrefValue));
+        nav.navigate(target.href, !!(replace || replacing || target.href === hrefValue),
+            kind || (replacing ? 'replace' : 'assign'));
     }
     // `location.href = url`, and through it assign(), replace() and
     // `document.location = url`. `location` keeps the document's URL until
     // a navigation replaces the document; it used to read back the string
     // script assigned, relative or not. Another fragment of this document
     // is the fragment navigation; anything else is a request.
-    function go(target) {
+    function go(target, kind) {
         var current;
         try { current = new URL(hrefValue); } catch (e) { return; }
         // Only a URL with a fragment is a fragment navigation; the
         // document's own URL without one loads it again (HTML §7.4.2.2
         // step 12), as `location.href = location.href` does in Chrome.
-        if (!sameDocument(current, target) || target.href.indexOf('#') < 0) return requestNavigation(target);
+        if (!sameDocument(current, target) || target.href.indexOf('#') < 0) return requestNavigation(target, false, kind);
         if (target.href !== current.href) __rk.fragmentNavigation(target.href);
     }
     // `location.reload()`: the same URL again, as a request like the rest.
     loc.reload = function () {
-        try { requestNavigation(new URL(hrefValue), true); } catch (e) {}
+        try { requestNavigation(new URL(hrefValue), true, 'reload'); } catch (e) {}
     };
     loc.replace = function (url) {
         replacing = true;
@@ -90,7 +93,7 @@
             if (!refresh) continue;
             var target;
             try { target = new URL(refresh.url || hrefValue, g.document.baseURI || hrefValue); } catch (e) { return; }
-            setTimeout(function () { requestNavigation(target, true); }, Math.min(refresh.seconds, 2147483) * 1000);
+            setTimeout(function () { requestNavigation(target, true, 'refresh'); }, Math.min(refresh.seconds, 2147483) * 1000);
             return;
         }
     }
@@ -255,9 +258,10 @@
         if (!a || a.hasAttribute('download')) return;
         var where = (a.getAttribute('target') || '').toLowerCase();
         if (where !== '' && where !== '_self') return;
+        // Against the document base URL: a `<base href>` counts (NAV-FORMS).
         var target;
-        try { target = new URL(a.getAttribute('href'), hrefValue); } catch (e) { return; }
-        go(target);
+        try { target = new URL(a.getAttribute('href'), (g.document && g.document.baseURI) || hrefValue); } catch (e) { return; }
+        go(target, 'link');
     };
 
     function History() { throw new TypeError('Illegal constructor'); }

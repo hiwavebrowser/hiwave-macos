@@ -63,6 +63,8 @@ mod web_xhr_tests;
 #[cfg(test)]
 mod web_fetch_tests;
 #[cfg(test)]
+mod web_fetch_form_tests;
+#[cfg(test)]
 mod web_components_tests;
 #[cfg(test)]
 mod web_streams_tests;
@@ -444,12 +446,21 @@ pub struct JsNavigator {
 /// `navigator.platform` (one value for the page and its workers).
 pub use rustkit_common::NAVIGATOR_PLATFORM;
 
+/// The script that gives a realm's `navigator` the identity for
+/// `user_agent` (navigator_identity.js; docs/NETWORK_IDENTITY.md).
+fn identity_script(user_agent: &str) -> String {
+    let json = rustkit_common::identity::navigator_identity_json(user_agent);
+    // A JS string literal holding the JSON: `{:?}` escapes as Rust does,
+    // which JS reads the same for the ASCII a UA string may hold.
+    include_str!("navigator_identity.js").replace("__RK_IDENTITY__", &format!("{:?}", json))
+}
+
 impl Default for JsNavigator {
     fn default() -> Self {
         Self {
-            app_name: "RustKit".to_string(),
-            app_version: "1.0".to_string(),
-            user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) RustKit/1.0".to_string(),
+            app_name: "Netscape".to_string(),
+            app_version: rustkit_common::identity::app_version_for(rustkit_common::identity::user_agent()).to_string(),
+            user_agent: rustkit_common::identity::user_agent().to_string(),
             platform: NAVIGATOR_PLATFORM.to_string(),
             language: "en-US".to_string(),
             languages: vec!["en-US".to_string(), "en".to_string()],
@@ -2043,6 +2054,9 @@ pub struct FrameRequest {
 
 pub struct DomBindings {
     runtime: PageRuntime,
+    /// The user agent the host configured when it is not the profile's
+    /// ([`Self::set_user_agent`]); a same-origin child realm takes it too.
+    user_agent: RefCell<Option<String>>,
     /// Where the monotonic clock behind the page clock counts from: the
     /// frame tree's first document's start. A frame's realm is given its
     /// page's, so every document of a tree reads one clock.
@@ -2142,10 +2156,28 @@ impl DomBindings {
     /// [`Self::drop_child`].
     pub fn new_child(&self) -> Result<Self, BindingError> {
         let realm = self.runtime.shared.borrow_mut().create_realm()?;
-        let child = Self::build_in(PageRuntime { shared: Rc::clone(&self.runtime.shared), realm }, false, false, true, Some(self.clock_origin))?;
+        let child =
+            Self::build_in(PageRuntime { shared: Rc::clone(&self.runtime.shared), realm }, false, false, true, Some(self.clock_origin))?;
         // A frame's BroadcastChannel partition is its top-level document's, as the engine has it.
         child.broadcast.set_partition(self.broadcast.partition());
+        if let Some(ua) = self.user_agent.borrow().as_deref() {
+            child.set_user_agent(ua)?;
+        }
         Ok(child)
+    }
+
+    /// Give this document's `navigator` the identity for the user agent its
+    /// host sends (`EngineConfig::user_agent`), so `navigator.userAgent`
+    /// always equals the HTTP `User-Agent` header. The profile's own UA
+    /// (the default) gets the whole profile; any other gets `userAgent` and
+    /// `appVersion` only, no vendor and no `userAgentData`
+    /// (docs/NETWORK_IDENTITY.md). Call it before the page's scripts run:
+    /// the identity is frozen per document.
+    pub fn set_user_agent(&self, user_agent: &str) -> Result<(), BindingError> {
+        let profile = user_agent == rustkit_common::identity::user_agent();
+        *self.user_agent.borrow_mut() = (!profile).then(|| user_agent.to_string());
+        self.runtime.borrow_mut().evaluate_script(&identity_script(user_agent))?;
+        Ok(())
     }
 
     /// Give this page's global a property `name` that is `other`'s global
@@ -2639,6 +2671,7 @@ impl DomBindings {
         Ok(Self {
             runtime: page,
             clock_origin,
+            user_agent: RefCell::new(None),
             frame_requests: Rc::new(RefCell::new(Vec::new())),
             spare: RefCell::new(None),
             inherited_origin: RefCell::new(None),
@@ -2901,6 +2934,17 @@ impl DomBindings {
         self.dom_host.borrow_mut().take_submit_requests()
     }
 
+    /// What asked for the requests the last [`Self::take_navigation_requests_with_replace`]
+    /// and [`Self::take_submit_requests`] took (NAV-FORMS): the last navigation's kind
+    /// (`link`, `assign`, `replace`, `reload`, `refresh`) and the page's frames then,
+    /// and the page's frames when the last submission was made. Each once.
+    #[allow(clippy::type_complexity)]
+    pub fn take_navigation_initiators(
+        &self,
+    ) -> (Option<(String, Vec<rustkit_js::ScriptFrame>)>, Option<Vec<rustkit_js::ScriptFrame>>) {
+        self.dom_host.borrow_mut().take_navigation_initiators()
+    }
+
     /// Whether script has asked to navigate to a URL since the requests
     /// were last taken. Takes nothing. A form submitted by script does not
     /// count: the embedder may not follow it (only GET is wired).
@@ -3122,7 +3166,6 @@ impl DomBindings {
                     assign: function(url) { this.href = url; }
                 },
                 navigator: {
-                    userAgent: 'RustKit/1.0',
                     language: 'en-US',
                     languages: ['en-US', 'en'],
                     platform: '__NAVIGATOR_PLATFORM__',
@@ -3185,6 +3228,11 @@ impl DomBindings {
         "#;
 
         runtime.evaluate_script(&window_js.replace("__NAVIGATOR_PLATFORM__", NAVIGATOR_PLATFORM))?;
+        // navigator's identity, before web_platform.js's fallbacks: the
+        // network identity profile, the one the HTTP layer sends
+        // (docs/NETWORK_IDENTITY.md). A host with another UA re-applies it
+        // (`set_user_agent`).
+        runtime.evaluate_script(&identity_script(rustkit_common::identity::user_agent()))?;
 
         // The monotonic clock behind `performance.now()` (STR-9), before web_platform.js reads it.
         // It counts from here for a page, and for a frame's realm from where its page's does: one
@@ -4938,8 +4986,62 @@ mod tests {
         let bindings = DomBindings::new(runtime).unwrap();
 
         let result = bindings.evaluate("window.navigator.userAgent").unwrap();
-        assert!(matches!(result, JsValue::String(s) if s.contains("RustKit")));
+        assert!(matches!(result, JsValue::String(s) if s == rustkit_common::identity::user_agent()));
     }
+
+    /// A document's navigator reports the network identity the HTTP layer
+    /// sends (docs/NETWORK_IDENTITY.md), with Chromium's derived values
+    /// (Chromium 143, Playwright's build, on macOS: `appVersion` is the UA
+    /// after `Mozilla/`, vendor "Google Inc.", productSub "20030107").
+    #[test]
+    fn navigator_reports_the_network_identity() {
+        use rustkit_common::identity;
+        let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+        let ua = identity::user_agent();
+        assert_eq!(eval_string(&b, "String(navigator.userAgent)"), ua);
+        assert_eq!(eval_string(&b, "String(navigator.appVersion)"), &ua["Mozilla/".len()..]);
+        assert_eq!(eval_string(&b, "String(navigator.vendor)"), "Google Inc.");
+        assert_eq!(eval_string(&b, "String(navigator.product)"), "Gecko");
+        assert_eq!(eval_string(&b, "String(navigator.productSub)"), "20030107");
+        assert_eq!(eval_string(&b, "String(navigator.appName + navigator.appCodeName)"), "NetscapeMozilla");
+        // No Safari claim anywhere on the object.
+        assert_eq!(eval_string(&b, "String(/Version\\/|605\\.1\\.15|Apple Computer/.test(navigator.userAgent + navigator.appVersion + navigator.vendor))"), "false");
+    }
+
+    /// A host that configures another user agent (a test tool) gets it on
+    /// navigator too, without the profile's vendor or client hints.
+    #[test]
+    fn a_configured_user_agent_reaches_navigator() {
+        let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+        b.set_user_agent("TestAgent/1.0").unwrap();
+        assert_eq!(eval_string(&b, "String(navigator.userAgent)"), "TestAgent/1.0");
+        assert_eq!(eval_string(&b, "String(navigator.vendor)"), "");
+        b.set_location(&Url::parse("https://example.test/").unwrap()).unwrap();
+        assert_eq!(eval_string(&b, "String(navigator.userAgentData)"), "undefined");
+    }
+
+    /// `navigator.userAgentData` (UA-CH) carries the same brands as the
+    /// `Sec-CH-UA` header, in a secure context only, as Chromium exposes it.
+    #[test]
+    fn navigator_user_agent_data_matches_the_client_hints() {
+        use rustkit_common::identity;
+        let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+        // about:blank is not a secure context here: no userAgentData.
+        assert_eq!(eval_string(&b, "String(navigator.userAgentData)"), "undefined");
+        b.set_location(&Url::parse("https://example.test/").unwrap()).unwrap();
+        let brands = eval_string(&b, "navigator.userAgentData.brands.map(function (x) { return '\"' + x.brand + '\";v=\"' + x.version + '\"'; }).join(', ')");
+        assert_eq!(brands, identity::sec_ch_ua());
+        assert_eq!(eval_string(&b, "String(navigator.userAgentData.mobile)"), "false");
+        assert_eq!(eval_string(&b, "String(navigator.userAgentData.platform)"), identity::CH_PLATFORM);
+        assert_eq!(eval_string(&b, "JSON.stringify(navigator.userAgentData.toJSON())"),
+                   eval_string(&b, "JSON.stringify({brands: navigator.userAgentData.brands, mobile: false, platform: navigator.userAgentData.platform})"));
+        b.evaluate("var __hev = null; navigator.userAgentData.getHighEntropyValues(['fullVersionList', 'architecture']).then(function (v) { __hev = v; });").unwrap();
+        b.run_jobs().unwrap();
+        let full = eval_string(&b, "__hev ? __hev.fullVersionList.map(function (x) { return x.brand + ' ' + x.version; }).join(', ') : 'pending'");
+        assert!(full.contains(&format!("HiWave {}", identity::HIWAVE_VERSION)), "{full}");
+        assert!(full.contains("Chromium 148.0.0.0"), "{full}");
+    }
+
 
     #[test]
     fn test_local_storage() {
@@ -5194,9 +5296,10 @@ mod tests {
         // navigator facts.
         assert_eq!(probe("String(navigator.hardwareConcurrency > 0)"), "true");
         assert_eq!(probe("String([navigator.maxTouchPoints, navigator.cookieEnabled, navigator.webdriver].join())"), "0,true,false");
-        // Something defined first wins: the shim never overwrites.
+        // Something defined first wins: the shim never overwrites the
+        // identity installed before it.
         let bindings = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
-        assert_eq!(eval_string(&bindings, "String(navigator.userAgent)"), "RustKit/1.0");
+        assert_eq!(eval_string(&bindings, "String(navigator.userAgent)"), rustkit_common::identity::user_agent());
     }
 
     /// `navigator.platform` names the OS the engine runs on, as Chromium's

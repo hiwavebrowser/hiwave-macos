@@ -113,8 +113,11 @@ pub(crate) struct BuildView {
     pub(crate) id: EngineViewId,
     /// `None` when the view is not (or no longer) in the engine.
     pub(crate) lay: Option<Rc<ViewLayout>>,
-    /// The document's URL: relative resource URLs and the font partition.
+    /// The document's URL: the font partition.
     pub(crate) url: Option<Url>,
+    /// The document base URL (`<base href>`, else the document's URL): relative
+    /// resource URLs (NAV-FORMS).
+    pub(crate) base_url: Option<Url>,
     /// The viewport in CSS px: the headless bounds, else the host surface.
     pub(crate) viewport: Option<(f32, f32)>,
     /// The device pixel ratio an `<img>`'s `srcset` is selected for (E54b).
@@ -560,6 +563,11 @@ impl LayoutCtx {
     pub(crate) fn building_url(&self) -> Option<Url> {
         self.building.borrow().as_ref().and_then(|b| b.url.clone())
     }
+
+    /// The document base URL of the view being built.
+    pub(crate) fn building_base_url(&self) -> Option<Url> {
+        self.building.borrow().as_ref().and_then(|b| b.base_url.clone())
+    }
 }
 
 /// What the build reads and writes of one view, shared the same way
@@ -994,6 +1002,7 @@ mod tests {
             id: EngineViewId::new(),
             lay: Some(lay.clone()),
             url: None,
+            base_url: None,
             dpr: 1.0,
             viewport: None,
             focus: None,
