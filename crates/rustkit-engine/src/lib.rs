@@ -6685,10 +6685,14 @@ impl Engine {
         if !is_image {
             return None;
         }
+        // Where the window shows the box: every element scroller above it and the
+        // page scroll moved, unless position:fixed holds it to the window (Chrome 148,
+        // nav_forms2_cases.json). The offset is from the padding box.
         let view = self.views.get(&id)?;
-        let pad = box_of_node(view.layout.as_deref()?, raw)?.dimensions.padding_box();
-        let x = viewport_x + view.scroll_offset.0 - pad.x;
-        let y = viewport_y + view.scroll_offset.1 - pad.y;
+        let (b, border) = select_popup_engine::viewport_rect_of(view.layout.as_deref()?, raw, view.scroll_offset)?;
+        let (outer, pad) = (b.dimensions.border_box(), b.dimensions.padding_box());
+        let x = viewport_x - (border.x + pad.x - outer.x);
+        let y = viewport_y - (border.y + pad.y - outer.y);
         Some((raw, x.floor().max(0.0) as i32, y.floor().max(0.0) as i32))
     }
 
