@@ -30,6 +30,19 @@ class FollowScriptNav(unittest.TestCase):
             self.assertIn("--follow-script-navigation", cmd)
             self.assertEqual(cmd[cmd.index("--follow-script-navigation") + 1], "3")
 
+    def test_no_extra_wait_is_asked_for(self):
+        # R2 on #1849: a follow wait would give every site extra live time before its frame and counters.
+        _, captures = score(0, None)
+        self.assertNotIn("--follow-wait-ms", captures[0])
+
+    def test_each_record_and_the_run_summary_carry_the_capture_method(self):
+        rec, _ = score(0, None)
+        self.assertEqual(rec["capture_method"], {"follow_script_navigation": 3, "follow_wait_ms": 0})
+        row = dict(rec, id="s", points=3, oracle_capture="a", chrome=[],
+                   loads={"pass": True}, readable={"pass": True}, looks_right={"pass": True})
+        summary = realsite_board.summarize([row], "ts", 4, 4, ["s"])
+        self.assertEqual(summary["capture_method"], {"follow_script_navigation": 3, "follow_wait_ms": 0})
+
     def test_the_flag_is_checked_against_the_binary(self):
         self.assertIn("--follow-script-navigation", realsite_board.capture_flags(False))
         self.assertIn("--follow-script-navigation", realsite_board.capture_flags(True))
