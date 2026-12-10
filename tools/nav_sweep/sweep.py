@@ -290,6 +290,8 @@ def capture(args, url, actions, workdir, tag, proxy=None, timeout_ms=None, extra
     if not proxy:
         # Each followed script navigation was a live page load of its own (R2 6283648005).
         LIVE.used += len(res.get("script_navigations") or [])
+        # The gap runs from the end of the load, not from when it was granted (R1 6283951241).
+        LIVE.mark(url)
     errors = []
     if console.exists():
         for line in console.read_text(errors="replace").splitlines():
