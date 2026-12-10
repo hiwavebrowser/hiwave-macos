@@ -77,7 +77,7 @@ fn key_of(key_code: u32, key: &str) -> (u32, Option<char>) {
 /// `position: fixed` box (here or above) holds it to the window, whose
 /// layout coordinates are already the window's. Transforms are not
 /// applied.
-fn viewport_rect_of(root: &LayoutBox, node: usize, window_scroll: (f32, f32)) -> Option<(&LayoutBox, Rect)> {
+pub(crate) fn viewport_rect_of(root: &LayoutBox, node: usize, window_scroll: (f32, f32)) -> Option<(&LayoutBox, Rect)> {
     fn walk(b: &LayoutBox, node: usize, scrolled: (f32, f32), fixed: bool) -> Option<(&LayoutBox, Rect, bool)> {
         // A fixed box is held to the window: no scroller above it moves it.
         let scrolled = if b.position == Position::Fixed { (0.0, 0.0) } else { scrolled };

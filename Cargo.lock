@@ -2585,6 +2585,7 @@ dependencies = [
 name = "hiwave-app"
 version = "0.1.0"
 dependencies = [
+ "block",
  "cocoa 0.25.0",
  "dirs",
  "hiwave-analytics",
@@ -5463,6 +5464,7 @@ dependencies = [
 name = "rustkit-dom"
 version = "0.1.0"
 dependencies = [
+ "rand 0.8.5",
  "rustkit-html",
  "rustkit-image",
  "string_cache",
