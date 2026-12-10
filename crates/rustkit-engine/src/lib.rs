@@ -320,6 +320,8 @@ mod text_input;
 pub use text_input::{TextInputCaret, TextInputState};
 #[cfg(test)]
 mod selection_tests;
+#[cfg(test)]
+mod background_longhand_order_tests;
 #[cfg(all(test, feature = "headless"))]
 mod box_splice_style_tests;
 #[cfg(test)]
@@ -20264,6 +20266,11 @@ impl Engine {
         property: &str,
     ) -> bool {
         match property {
+            // The parent's list, recorded and written to the layers (#1813 R1).
+            _ if rustkit_css::background::BackgroundLonghands::records(property) => {
+                style.background_longhands.inherit(property, parent);
+                style.background_longhands.apply(&mut style.background_layers);
+            }
             "color" => style.color = parent.color,
             "opacity" => style.opacity = parent.opacity,
             "font-family" => style.font_family = parent.font_family.clone(),
@@ -20485,6 +20492,17 @@ impl layout_ctx::LayoutCtx {
         // inherit: use the computed value from the parent (already handled by inherit_from)
         // initial: use the property's initial value
         // unset: for inherited properties, acts like inherit; for non-inherited, acts like initial
+        //
+        // A background longhand's keyword here (`inherit` reaches this only with no parent: the
+        // root) is its initial value, written to the layers and recorded, so a later image does
+        // not replay an earlier `cover` (#1813 R1). They used to keep the earlier value.
+        if matches!(value, "inherit" | "initial" | "unset")
+            && rustkit_css::background::BackgroundLonghands::records(property)
+        {
+            style.background_longhands.reset(property);
+            style.background_longhands.apply(&mut style.background_layers);
+            return;
+        }
         match value {
             "inherit" => {
                 // Skip - the property will keep its inherited value
@@ -20552,6 +20570,7 @@ impl layout_ctx::LayoutCtx {
                 let shorthand = property == "background";
                 let mut color = None;
                 let mut layers = Vec::new();
+                let mut shorthand_layers = Vec::new();
                 // Process layers in reverse order so index 0 is bottommost
                 for layer_str in layer_strs.iter().rev() {
                     let layer_str = layer_str.trim();
@@ -20569,13 +20588,16 @@ impl layout_ctx::LayoutCtx {
                     // them (`#fff url(a.png) no-repeat center / cover`).
                     // `background-image` is the image alone.
                     let layer = if shorthand {
-                        let Some((c, layer)) = parse_background_shorthand_layer(layer_str) else {
+                        let Some((c, layer)) = shorthand_layer_parts(layer_str) else {
                             return;
                         };
                         if c.is_some() {
                             color = c;
                         }
-                        layer
+                        // Every layer's size, position, repeat and origin are recorded,
+                        // one with no image too (#1813 R2: the lazy-load pattern).
+                        shorthand_layers.push(layer.clone());
+                        (!matches!(layer.image, rustkit_css::BackgroundImage::None)).then_some(layer)
                     } else {
                         match parse_background_layer(layer_str) {
                             // A bad url (`url(a(b.png)`) is an invalid value:
@@ -20618,6 +20640,18 @@ impl layout_ctx::LayoutCtx {
                     }
                     style.background_layers.push(layer);
                 }
+                // The image list sets the layer count, and the size, position,
+                // repeat and origin lists are matched to it wherever they come
+                // in the cascade (css-backgrounds-3 §3.1). Those read earlier
+                // wrote into the old layers, so they are replayed over the new
+                // ones: a class rule's `cover` / `no-repeat` reaches an image
+                // the `style` attribute sets later (YT-POSTER-TILED). The
+                // shorthand resets them.
+                if shorthand {
+                    style.background_longhands.note_shorthand(&shorthand_layers);
+                } else {
+                    style.background_longhands.apply(&mut style.background_layers);
+                }
             }
             // `mask-*` and the `-webkit-mask-*` aliases (css-masking-1 §6).
             // A value that does not parse leaves the earlier one.
@@ -20625,6 +20659,7 @@ impl layout_ctx::LayoutCtx {
                 style.mask.apply(property, value, &parse_gradient);
             }
             "background-size" => {
+                style.background_longhands.note(property, value);
                 // Can be comma-separated for multiple layers
                 // CSS order: first size applies to first (topmost) layer
                 // Our array: index 0 is bottommost, last index is topmost
@@ -20641,6 +20676,7 @@ impl layout_ctx::LayoutCtx {
                 }
             }
             "background-position" => {
+                style.background_longhands.note(property, value);
                 // Can be comma-separated for multiple layers
                 // Same reversal and repetition as background-size
                 let positions: Vec<&str> = split_by_comma(value);
@@ -20651,6 +20687,7 @@ impl layout_ctx::LayoutCtx {
                 }
             }
             "background-repeat" => {
+                style.background_longhands.note(property, value);
                 // Can be comma-separated for multiple layers
                 // Same reversal and repetition as background-size
                 let repeats: Vec<&str> = split_by_comma(value);
@@ -20661,6 +20698,7 @@ impl layout_ctx::LayoutCtx {
                 }
             }
             "background-origin" => {
+                style.background_longhands.note(property, value);
                 // Same reversal and repetition as background-size
                 let origins: Vec<&str> = split_by_comma(value);
                 let num_layers = style.background_layers.len();
@@ -22158,6 +22196,7 @@ impl layout_ctx::LayoutCtx {
                 style.background_color = rustkit_css::Color::TRANSPARENT;
                 style.background_layers.clear();
                 style.background_gradient = None;
+                style.background_longhands.clear();
             }
             _ if rustkit_css::mask::canonical_mask_property(property).is_some() => {
                 style.mask.reset(property)
@@ -31455,6 +31494,17 @@ fn parse_background_layer(value: &str) -> Option<rustkit_css::BackgroundLayer> {
 fn parse_background_shorthand_layer(
     value: &str,
 ) -> Option<(Option<rustkit_css::Color>, Option<rustkit_css::BackgroundLayer>)> {
+    let (color, layer) = shorthand_layer_parts(value)?;
+    let has_image = !matches!(layer.image, rustkit_css::BackgroundImage::None);
+    Some((color, has_image.then_some(layer)))
+}
+
+/// One layer of the `background` shorthand, with no image too: its size, position,
+/// repeat and origin are the longhands the shorthand sets
+/// (`BackgroundLonghands::note_shorthand`, #1813 R2).
+fn shorthand_layer_parts(
+    value: &str,
+) -> Option<(Option<rustkit_css::Color>, rustkit_css::BackgroundLayer)> {
     // `center/cover` is one whitespace token: give the slash its own.
     let mut spaced = String::with_capacity(value.len() + 2);
     let mut depth = 0usize;
@@ -31592,8 +31642,7 @@ fn parse_background_shorthand_layer(
         };
     }
 
-    let has_image = !matches!(layer.image, rustkit_css::BackgroundImage::None);
-    Some((color, has_image.then_some(layer)))
+    Some((color, layer))
 }
 
 /// Parse a position value (percentage, keyword, or length).
