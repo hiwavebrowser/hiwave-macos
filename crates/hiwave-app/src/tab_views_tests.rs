@@ -241,3 +241,93 @@ fn with_the_flag_off_every_switch_loads_the_shared_view() {
     assert!(Arc::ptr_eq(&views.active_content(), &first));
     assert!(views.take_fresh(b));
 }
+
+/// A local server for the cookie test: `/set` answers with a session cookie,
+/// `/echo` answers with the `Cookie` header it got (or "none").
+fn cookie_server() -> String {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut request_line = String::new();
+            if reader.read_line(&mut request_line).is_err() {
+                continue;
+            }
+            let mut cookie = String::from("none");
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some(value) = line.strip_prefix("Cookie: ").or_else(|| line.strip_prefix("cookie: ")) {
+                    cookie = value.trim().to_string();
+                }
+            }
+            let mut stream = stream;
+            let (extra, body) = if request_line.starts_with("GET /set") {
+                ("Set-Cookie: sid=tab-a-login; Path=/\r\n", "<title>set</title><p id=c>set</p>".to_string())
+            } else {
+                ("", format!("<title>echo</title><p id=c>{cookie}</p>"))
+            };
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    format!("http://127.0.0.1:{port}")
+}
+
+fn load_url(content: &UnifiedContentWebView, url: &str) {
+    let view = rk(content);
+    view.wry_load_url(url).expect("load");
+    let deadline = Instant::now() + WAIT;
+    while view.step_load() {
+        assert!(Instant::now() < deadline, "the page did not load");
+    }
+}
+
+/// `expr` once it reads `want` (a content-thread page answers between its
+/// own turns, so the first read can come before the load ends).
+fn read_until(content: &UnifiedContentWebView, expr: &str, want: impl Fn(&str) -> bool) -> String {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let value = read(content, expr);
+        if want(&value) || Instant::now() >= deadline {
+            return value;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// R2 on #1828: one engine per tab must not mean one cookie jar per tab. A
+/// login cookie set in tab A is sent by tab B, and by a tab opened after A's
+/// view is gone (closed or discarded), as with develop's one shared view.
+#[test]
+fn cookies_are_shared_across_tab_views() {
+    for mode in MODES {
+        let base = cookie_server();
+        let (a, b, c) = (TabId(9151), TabId(9152), TabId(9153));
+        let mut views = TabViews::new(true, Some(a), make(mode));
+        load_url(&views.active_content(), &format!("{base}/set"));
+        let page_a = views.active_content();
+        assert_eq!(read_until(&page_a, "document.title", |t| t == "set"), "set", "{mode:?}");
+
+        assert_eq!(views.activate(b, || Some(make(mode))), Activation::Shown { load: true }, "{mode:?}");
+        load_url(&views.active_content(), &format!("{base}/echo"));
+        views.mark_loaded(b);
+        let sent = read_until(&views.active_content(), "document.getElementById('c') && document.getElementById('c').textContent", |t| t.contains("sid="));
+        assert!(sent.contains("sid=tab-a-login"), "{mode:?}: tab B sent {sent:?}, not tab A's cookie");
+
+        // Tab A goes (closed or discarded); a later tab still has the cookie.
+        assert_eq!(views.retain(|tab| tab != a), vec![a], "{mode:?}");
+        drop(page_a);
+        assert_eq!(views.activate(c, || Some(make(mode))), Activation::Shown { load: true }, "{mode:?}");
+        load_url(&views.active_content(), &format!("{base}/echo"));
+        let sent = read_until(&views.active_content(), "document.getElementById('c') && document.getElementById('c').textContent", |t| t.contains("sid="));
+        assert!(sent.contains("sid=tab-a-login"), "{mode:?}: tab C sent {sent:?} after tab A's view was dropped");
+    }
+}
