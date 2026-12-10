@@ -267,15 +267,24 @@ fn live_turn_budget_ms(raw: Option<&str>, marker: Option<&str>) -> u64 {
         .unwrap_or(LIVE_TURN_BUDGET_MS)
 }
 
-/// The engine builder for content views, before the shield is attached.
 /// The one cookie jar every content view's engine uses (MULTI-VIEW-TABS,
 /// R2 on #1828): with an engine per tab, a jar per engine would keep a login
 /// in its own tab and lose it on close or discard.
+#[cfg(not(test))]
 fn content_cookie_jar() -> Arc<rustkit_net::CookieJar> {
     static JAR: std::sync::OnceLock<Arc<rustkit_net::CookieJar>> = std::sync::OnceLock::new();
     Arc::clone(JAR.get_or_init(|| Arc::new(rustkit_net::CookieJar::new())))
 }
 
+/// In tests each builder gets a jar of its own: tests run in parallel and
+/// every local test server is `127.0.0.1` (cookies ignore the port). A test
+/// that wants views to share one passes it ([`RustKitView::headless_in_jar`]).
+#[cfg(test)]
+fn content_cookie_jar() -> Arc<rustkit_net::CookieJar> {
+    Arc::new(rustkit_net::CookieJar::new())
+}
+
+/// The engine builder for content views, before the shield is attached.
 fn content_engine_builder() -> EngineBuilder {
     let turn_budget = live_turn_budget_ms(
         std::env::var(STRESS_TURN_BUDGET_ENV).ok().as_deref(),
@@ -436,6 +445,20 @@ impl RustKitView {
     pub(crate) fn headless_content(bounds: Bounds) -> Self {
         let thread = ContentThread::spawn(content_engine_builder(), bounds).expect("content thread");
         Self::from_parts(None, None, Some(thread), None, None, None, 0)
+    }
+
+    /// A headless view (content thread or inline) whose engine uses `jar`:
+    /// tests that check one jar across tab views.
+    #[cfg(test)]
+    pub(crate) fn headless_in_jar(bounds: Bounds, jar: Arc<rustkit_net::CookieJar>, content_thread: bool) -> Self {
+        let builder = content_engine_builder().cookie_jar(jar);
+        if content_thread {
+            return Self::headless_content_with(builder, bounds);
+        }
+        let mut engine = builder.build().expect("engine (no GPU?)");
+        let view_id = engine.create_headless_view(bounds).expect("headless view");
+        let (handle, endpoint) = connect(engine, view_id);
+        Self::from_parts(Some(handle), Some(Rc::new(RefCell::new(endpoint))), None, None, Some(view_id), None, 0)
     }
 
     /// [`Self::headless_content`] on `builder`: the app's content builder

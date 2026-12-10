@@ -38,6 +38,13 @@ fn make(mode: Mode) -> Arc<UnifiedContentWebView> {
     Arc::new(UnifiedContentWebView::RustKit(Arc::new(view)))
 }
 
+/// [`make`] on a jar the test shares between its views.
+fn make_in(mode: Mode, jar: &Arc<rustkit_net::CookieJar>) -> Arc<UnifiedContentWebView> {
+    let bounds = Bounds::new(0, 0, 800, 600);
+    let view = RustKitView::headless_in_jar(bounds, Arc::clone(jar), matches!(mode, Mode::ContentThread));
+    Arc::new(UnifiedContentWebView::RustKit(Arc::new(view)))
+}
+
 fn rk(content: &UnifiedContentWebView) -> &RustKitView {
     match content {
         UnifiedContentWebView::RustKit(view) => view,
@@ -328,13 +335,14 @@ fn each_test_view_has_its_own_jar() {
 fn cookies_are_shared_across_tab_views() {
     for mode in MODES {
         let base = cookie_server();
+        let jar = Arc::new(rustkit_net::CookieJar::new());
         let (a, b, c) = (TabId(9151), TabId(9152), TabId(9153));
-        let mut views = TabViews::new(true, Some(a), make(mode));
+        let mut views = TabViews::new(true, Some(a), make_in(mode, &jar));
         load_url(&views.active_content(), &format!("{base}/set"));
         let page_a = views.active_content();
         assert_eq!(read_until(&page_a, "document.title", |t| t == "set"), "set", "{mode:?}");
 
-        assert_eq!(views.activate(b, || Some(make(mode))), Activation::Shown { load: true }, "{mode:?}");
+        assert_eq!(views.activate(b, || Some(make_in(mode, &jar))), Activation::Shown { load: true }, "{mode:?}");
         load_url(&views.active_content(), &format!("{base}/echo"));
         views.mark_loaded(b);
         let sent = read_until(&views.active_content(), "document.getElementById('c') && document.getElementById('c').textContent", |t| t.contains("sid="));
@@ -343,7 +351,7 @@ fn cookies_are_shared_across_tab_views() {
         // Tab A goes (closed or discarded); a later tab still has the cookie.
         assert_eq!(views.retain(|tab| tab != a), vec![a], "{mode:?}");
         drop(page_a);
-        assert_eq!(views.activate(c, || Some(make(mode))), Activation::Shown { load: true }, "{mode:?}");
+        assert_eq!(views.activate(c, || Some(make_in(mode, &jar))), Activation::Shown { load: true }, "{mode:?}");
         load_url(&views.active_content(), &format!("{base}/echo"));
         let sent = read_until(&views.active_content(), "document.getElementById('c') && document.getElementById('c').textContent", |t| t.contains("sid="));
         assert!(sent.contains("sid=tab-a-login"), "{mode:?}: tab C sent {sent:?} after tab A's view was dropped");
