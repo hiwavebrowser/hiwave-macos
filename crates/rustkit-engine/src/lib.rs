@@ -15587,6 +15587,18 @@ impl layout_ctx::LayoutCtx {
                 false
             };
             lay.hidden_styles.walked.set(walk);
+            // SVG-CHILD-COMPUTED-STYLE: the svgs whose content this build styles, by the same rule.
+            let asked: Vec<usize> = lay.hidden_styles.svg_wanted.borrow_mut().drain(..).collect();
+            let svg_read = lay.svg_style_reads.replace(0) > 0;
+            if !asked.is_empty() || svg_read {
+                lay.svg_quiet_builds.set(0);
+            } else if !lay.svg_walked.borrow().is_empty() {
+                lay.svg_quiet_builds.set(lay.svg_quiet_builds.get() + 1);
+                if lay.svg_quiet_builds.get() > HIDDEN_WALK_GRACE_BUILDS {
+                    lay.svg_walked.borrow_mut().clear();
+                }
+            }
+            lay.svg_walked.borrow_mut().extend(asked);
             // A restyle that does not walk keeps the hidden notes outside
             // what it restyles (rebuilding them would walk the whole page
             // per write); `held` tells `under_hidden` they exist (#1670 R1).
@@ -16727,6 +16739,7 @@ impl layout_ctx::LayoutCtx {
                         css_vars,
                         ancestors,
                         &styled.style,
+                        false,
                     );
                     // The empty box handed back says `none`, so the parent
                     // drops it even where an empty block is kept (a flex or
@@ -17018,10 +17031,13 @@ impl layout_ctx::LayoutCtx {
                 if tag_lower == "svg" {
                     // SVG-CHILD-COMPUTED-STYLE: its descendants generate no boxes, but script reads
                     // their computed style (a class's `display: none`, an inherited font size). They
-                    // are styled like a hidden subtree's, for `getComputedStyle` alone and only when
-                    // a read asks (`HiddenStyles::wanted`), from the svg's style before the replaced
-                    // box's blockification below.
-                    self.note_hidden_subtree_styles(node, &tag_lower, attributes, stylesheets, css_vars, ancestors, &style);
+                    // are styled like a hidden subtree's, for `getComputedStyle` alone, and only for
+                    // an svg whose content a read asked for (`ViewLayout::svg_walked`): a page of a
+                    // thousand icons that reads one styles one. From the svg's style before the
+                    // replaced box's blockification below.
+                    if self.with_building_lay(|lay| lay.svg_walked.borrow().contains(&node.id.raw())) == Some(true) {
+                        self.note_hidden_subtree_styles(node, &tag_lower, attributes, stylesheets, css_vars, ancestors, &style, true);
+                    }
                     let attr_px = |name: &str| {
                         attributes
                             .get(name)
@@ -34670,6 +34686,7 @@ fn geometry_with_root(
     boxless: &HashMap<usize, layout_ctx::BoxlessStyle>,
     pseudos: &HashMap<(usize, &'static str), ComputedStyle>,
     svg_paint: Option<&svg_computed::SvgPaintSnapshot>,
+    svg_inline_display: &std::collections::HashSet<usize>,
 ) -> (HashMap<usize, rustkit_bindings::BoxGeometry>, HashMap<usize, String>) {
     // `rem` is the root element's font size. The root element has no box of
     // its own here; its style is with the boxless ones.
@@ -34681,6 +34698,12 @@ fn geometry_with_root(
     let mut snapshot = geometry_snapshot(layout);
     if let Some(root) = root_element {
         snapshot.0.entry(root).or_insert_with(|| root_element_geometry(layout));
+    }
+    // An inline svg the build made `inline-block` reads `inline` (`ViewLayout::svg_inline_display`).
+    for node in svg_inline_display {
+        if let Some(lines) = snapshot.1.get_mut(node) {
+            *lines = lines.replacen("display\tinline-block", "display\tinline", 1);
+        }
     }
     for (node, style) in boxless {
         snapshot.1.entry(*node).or_insert_with(|| {
@@ -34772,12 +34795,12 @@ impl layout_ctx::LayoutCtx {
     /// box for the same node wins in `geometry_with_root`. An ad-hoc build
     /// with no view has no script to read it, and notes nothing.
     fn note_boxless_style(&self, box_: &LayoutBox, parent: Option<&ComputedStyle>) {
-        self.note_boxless_style_as(box_, parent, false);
+        self.note_boxless_style_as(box_, parent, false, false);
     }
 
     /// `note_boxless_style`, marking the note as a hidden subtree's
     /// (`BoxlessStyle::hidden`) when `hidden`.
-    fn note_boxless_style_as(&self, box_: &LayoutBox, parent: Option<&ComputedStyle>, hidden: bool) {
+    fn note_boxless_style_as(&self, box_: &LayoutBox, parent: Option<&ComputedStyle>, hidden: bool, svg: bool) {
         let Some(node) = box_.node_id else {
             return;
         };
@@ -34789,7 +34812,7 @@ impl layout_ctx::LayoutCtx {
             noted.node_id = Some(node);
             lay.boxless_styles
                 .borrow_mut()
-                .insert(node, layout_ctx::BoxlessStyle { box_: noted, own_vars, hidden });
+                .insert(node, layout_ctx::BoxlessStyle { box_: noted, own_vars, hidden, svg });
             if hidden {
                 lay.hidden_styles.held.set(true);
             }
@@ -34852,6 +34875,7 @@ impl layout_ctx::LayoutCtx {
             css_vars,
             root_ancestor,
             &styled.style,
+            false,
         );
     }
 
@@ -34893,19 +34917,22 @@ impl layout_ctx::LayoutCtx {
         css_vars: &HashMap<String, String>,
         ancestors: &[Ancestor],
         style: &ComputedStyle,
+        svg: bool,
     ) {
-        match self.with_building_lay(|lay| lay.hidden_styles.walked.get()) {
+        // An svg's content is walked when its svg was asked for (`ViewLayout::svg_walked`, which
+        // the caller checks), whatever the hidden walk does.
+        let walk = match self.with_building_lay(|lay| lay.hidden_styles.walked.get()) {
             None => return,
-            Some(false) => {
-                // A restyle keeps the notes it does not walk: under an
-                // element it built, they may be stale. Forgotten, a read
-                // misses and asks for the walk again.
-                if RESTYLE_BUILD.with(|b| b.borrow().is_some()) {
-                    self.forget_hidden_notes(node);
-                }
-                return;
+            Some(walk) => walk || svg,
+        };
+        if !walk {
+            // A restyle keeps the notes it does not walk: under an
+            // element it built, they may be stale. Forgotten, a read
+            // misses and asks for the walk again.
+            if RESTYLE_BUILD.with(|b| b.borrow().is_some()) {
+                self.forget_hidden_notes(node);
             }
-            Some(true) => {}
+            return;
         }
         let children: Vec<Rc<Node>> = node
             .children()
@@ -34992,7 +35019,7 @@ impl layout_ctx::LayoutCtx {
             }
             let mut noted = LayoutBox::new(BoxType::Block, child_style);
             noted.node_id = Some(child.id.raw());
-            self.note_boxless_style_as(&noted, Some(style), true);
+            self.note_boxless_style_as(&noted, Some(style), true, svg);
             self.note_hidden_subtree_styles(
                 child,
                 &t,
@@ -35001,6 +35028,7 @@ impl layout_ctx::LayoutCtx {
                 css_vars,
                 &chain,
                 &noted.style,
+                svg,
             );
             *type_seen.entry(t.clone()).or_insert(0) += 1;
             let state = ElementState::of(&t, &live);
@@ -35303,7 +35331,9 @@ fn computed_lines_source(
             }
             None => match boxless.get(&node) {
                 Some(style) => {
-                    if style.hidden {
+                    if style.svg {
+                        lay.svg_style_reads.set(lay.svg_style_reads.get().saturating_add(1));
+                    } else if style.hidden {
                         lay.hidden_style_reads.set(lay.hidden_style_reads.get().saturating_add(1));
                     }
                     let mut lines = computed_style_lines(&style.box_);

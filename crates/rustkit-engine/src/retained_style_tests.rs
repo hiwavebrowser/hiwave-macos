@@ -93,8 +93,12 @@ const TUNE: &str = "var N = document.querySelectorAll('.tile').length; \
                     a.style.display = ''; b.style.display = 'none'; c.style.left = (n * 3 % 700) + 'px';";
 
 /// Every element's computed style (a few properties of each kind), as script reads it.
+/// Every element's computed style, outside svg content (`svg *`) or inside it (`SVG`): svg content
+/// has no boxes and is styled for script on its first read (SVG-CHILD-COMPUTED-STYLE), a build of
+/// its own, so it is read after the rest, which a clean document answers without one.
 const DUMP: &str = "(function () { var out = []; var all = document.querySelectorAll('*'); \
-    for (var i = 0; i < all.length; i++) { var s = getComputedStyle(all[i]); \
+    for (var i = 0; i < all.length; i++) { if (all[i].closest('svg *') !== null !== SVG) continue; \
+    var s = getComputedStyle(all[i]); \
     out.push([all[i].tagName, all[i].id, s.display, s.color, s.fontSize, s.left, s.marginTop, \
     s.backgroundColor, s.width].join('|')); } return out.join('\\n'); })()";
 
@@ -152,12 +156,14 @@ fn run(page: &str, frames: usize, mode: RetainedStyles) -> Run {
         ));
     }
     let before = cascades_for_test();
-    let styles = format!("{:?}", engine.execute_script(view, DUMP).expect("dump"));
+    let html = engine.execute_script(view, &DUMP.replace("SVG", "false")).expect("dump");
     assert_eq!(
         cascades_for_test(),
         before,
         "the read of a clean document built nothing"
     );
+    let svg = engine.execute_script(view, &DUMP.replace("SVG", "true")).expect("dump svg content");
+    let styles = format!("{html:?}\n{svg:?}");
     set_retained_styles_for_test(None);
     forced_reuse::set_mode_for_test(None);
     let (now, miss) = splices_for_test();
