@@ -2929,7 +2929,15 @@ mod tests {
         ("/", "<body style=margin:0><div style=height:111px></div><script>location.replace('/next?tok=1')</script></body>"),
         ("/late", "<body style=margin:0><div style=height:333px></div><script>setTimeout(function () { location.href = '/next'; }, 200)</script></body>"),
         ("/next", "<body style=margin:0><div style=height:222px></div></body>"),
+        // No navigation; a timer 200 ms after the load runs a million loop back-edges (work units).
+        ("/busy", "<body style=margin:0><div style=height:444px></div><script>addEventListener('load', function () {\
+            setTimeout(function () { for (var i = 0; i < 1000000; i++) {} }, 200); })</script></body>"),
     ];
+
+    /// The followed hops without their counters: (origin+path, status, replace).
+    fn hop_summary(result: &CaptureResult) -> Option<Vec<(String, Option<u16>, bool)>> {
+        result.script_navigations.as_ref().map(|hops| hops.iter().map(|h| (h.url.clone(), h.status, h.replace)).collect())
+    }
 
     fn capture_url(name: &str, url: &str, extra: &[&str]) -> (CaptureResult, Vec<i64>) {
         let _one_at_a_time = LIVE_WAKE_IS_GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
@@ -2958,17 +2966,44 @@ mod tests {
         assert_eq!(result.status, "ok", "{:?}", result.error);
         assert!(heights.contains(&222) && !heights.contains(&111), "with the flag: {heights:?}");
         let next = format!("http://127.0.0.1:{port}/next");
-        assert_eq!(
-            result.script_navigations,
-            Some(vec![NavHop { url: next.clone(), status: Some(200), replace: true }])
-        );
+        assert_eq!(hop_summary(&result), Some(vec![(next.clone(), Some(200), true)]));
 
-        // A timer's navigation, asked after the load: the live window finds it.
+        // A timer's navigation, asked after the load: only a --follow-wait-ms window finds it. By
+        // default the capture waits for nothing (NAV-FOLLOW-HOME-SCRIPT-NAV R2 on #1849).
         let late = format!("http://127.0.0.1:{port}/late");
-        let (result, heights) = capture_url("follow-late", &late, &["--follow-script-navigation", "3"]);
+        let (result, heights) = capture_url("follow-late-nowait", &late, &["--follow-script-navigation", "3"]);
+        assert_eq!(result.status, "ok", "{:?}", result.error);
+        assert_eq!(hop_summary(&result), Some(vec![]), "no wait by default");
+        assert!(heights.contains(&333), "the first document: {heights:?}");
+        let (result, heights) =
+            capture_url("follow-late", &late, &["--follow-script-navigation", "3", "--follow-wait-ms", "1000"]);
         assert_eq!(result.status, "ok", "{:?}", result.error);
         assert!(heights.contains(&222), "a timer's navigation: {heights:?}");
-        assert_eq!(result.script_navigations, Some(vec![NavHop { url: next, status: Some(200), replace: false }]));
+        assert_eq!(hop_summary(&result), Some(vec![(next, Some(200), false)]));
+    }
+
+    /// NAV-FOLLOW-HOME-SCRIPT-NAV (R2 on #1849): following costs a page that does not navigate
+    /// nothing. The load's work counters are the first document's, read before any follow, and a
+    /// page that asked for nothing gets no extra live window: a timer's million back-edges after the
+    /// load stay out of `work_units`, with the flag as without it. A followed hop's counters are its own.
+    #[test]
+    fn following_leaves_a_page_that_does_not_navigate_and_its_counters_alone() {
+        let port = serve_pages(FOLLOW_ROUTES);
+        let busy = format!("http://127.0.0.1:{port}/busy");
+        let units = |r: &CaptureResult| r.script_stats.as_ref().map(|s| s.work_units).unwrap_or(0);
+        let (off, _) = capture_url("busy-off", &busy, &[]);
+        let (on, heights) = capture_url("busy-on", &busy, &["--follow-script-navigation", "3"]);
+        assert_eq!(on.status, "ok", "{:?}", on.error);
+        assert!(heights.contains(&444));
+        assert_eq!(hop_summary(&on), Some(vec![]));
+        assert!(units(&off) < 500_000, "the timer runs after the load's counters: {}", units(&off));
+        assert!(units(&on) < 500_000, "a follow wait ran the timer into the load's counters: {}", units(&on));
+
+        let root = format!("http://127.0.0.1:{port}/");
+        let (followed, _) = capture_url("follow-counters", &root, &["--follow-script-navigation", "3"]);
+        let hops = followed.script_navigations.expect("followed");
+        assert_eq!(hops.len(), 1);
+        assert!(serde_json::to_value(&hops[0]).unwrap().get("work_units").is_some(), "a hop carries its own counters");
     }
 
     #[test]
