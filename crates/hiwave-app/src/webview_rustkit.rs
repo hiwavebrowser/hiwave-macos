@@ -284,7 +284,10 @@ fn content_cookie_jar() -> Arc<rustkit_net::CookieJar> {
     Arc::new(rustkit_net::CookieJar::new())
 }
 
-/// The builder for an app-owned page (chrome, shelf, Inspector, settings).
+/// The builder for an app-owned page (chrome, shelf, Inspector, settings):
+/// no shared cookie jar. Its engine keeps a jar of its own, empty, so a
+/// request from a page with no URL (same-origin by default) never carries
+/// the user's site cookies (R2 on #1842).
 fn app_engine_builder() -> EngineBuilder {
     content_engine_builder()
 }
@@ -292,7 +295,7 @@ fn app_engine_builder() -> EngineBuilder {
 /// The builder for a web content view: [`content_engine_builder`] with the
 /// cookie jar every tab shares.
 fn content_view_builder() -> EngineBuilder {
-    content_engine_builder()
+    content_engine_builder().cookie_jar(content_cookie_jar())
 }
 
 /// The engine builder for content views, before the shield is attached.
@@ -318,7 +321,6 @@ fn content_engine_builder() -> EngineBuilder {
         .user_agent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15 HiWave/1.0")
         .javascript_enabled(true)
         .cookies_enabled(true)
-        .cookie_jar(content_cookie_jar())
         .script_budget_ms(LIVE_SCRIPT_BUDGET_MS)
         // No timer or frame runs after `load` ahead of real time
         // (TOPLEVEL-CLOCK-REAL): with the engine's 5 s horizon the app ran
@@ -353,15 +355,22 @@ fn render_every_wake() -> bool {
 }
 
 impl RustKitView {
-    /// Create a new RustKit view.
+    /// An app-owned page's view (chrome, shelf, Inspector, settings): no
+    /// shield, no shared cookie jar.
     pub fn new(window: &Window, bounds: Bounds) -> HiWaveResult<Self> {
-        Self::with_shield_counter(window, bounds, None)
+        Self::build(window, bounds, app_engine_builder(), None)
     }
 
-    /// Create a new RustKit view with a shared blocked request counter.
-    pub fn with_shield_counter(
+    /// A web content view: the shield, counting into `blocked_counter`, and
+    /// the cookie jar every tab shares.
+    pub fn content(window: &Window, bounds: Bounds, blocked_counter: Arc<AtomicU64>) -> HiWaveResult<Self> {
+        Self::build(window, bounds, content_view_builder(), Some(blocked_counter))
+    }
+
+    fn build(
         window: &Window,
         bounds: Bounds,
+        builder: EngineBuilder,
         blocked_counter: Option<Arc<AtomicU64>>,
     ) -> HiWaveResult<Self> {
         info!("Creating RustKit view");
@@ -371,8 +380,8 @@ impl RustKitView {
             .map_err(|e| HiWaveError::WebView(format!("Failed to get window handle: {}", e)))?
             .as_raw();
 
-        // Create engine builder with shield interceptor if counter provided
-        let mut builder = content_engine_builder();
+        // Add the shield interceptor if a counter is provided.
+        let mut builder = builder;
 
         // Add shield interceptor if counter is provided
         let counter_clone = blocked_counter.clone();
@@ -436,7 +445,7 @@ impl RustKitView {
     /// A flag-off content view with no window (tests).
     #[cfg(test)]
     pub(crate) fn headless(bounds: Bounds) -> Self {
-        let mut engine = content_engine_builder().build().expect("engine (no GPU?)");
+        let mut engine = content_view_builder().build().expect("engine (no GPU?)");
         let view_id = engine.create_headless_view(bounds).expect("headless view");
         let (handle, endpoint) = connect(engine, view_id);
         Self::from_parts(
@@ -454,7 +463,7 @@ impl RustKitView {
     /// is no surface, so nothing is presented.
     #[cfg(test)]
     pub(crate) fn headless_content(bounds: Bounds) -> Self {
-        let thread = ContentThread::spawn(content_engine_builder(), bounds).expect("content thread");
+        let thread = ContentThread::spawn(content_view_builder(), bounds).expect("content thread");
         Self::from_parts(None, None, Some(thread), None, None, None, 0)
     }
 
@@ -894,10 +903,37 @@ impl RustKitView {
     /// hears `SetVisible`. A view with no `NSView` (tests) only hears it.
     /// Hidden, the page also loses the window's focus: its held input is
     /// released and it hears `blur` (`PageInput::TabFocus`).
+    ///
+    /// Both commands are queued even while an inline load holds the page
+    /// (R2 on #1842): the load's next safe point applies them, where
+    /// [`Self::submit`] would drop them.
     pub fn set_tab_shown(&self, shown: bool) {
         rustkit_viewhost::set_raw_view_hidden(self.host_view, !shown);
-        self.set_page_visible(shown);
-        self.submit(PageCmd::Input(PageInput::TabFocus { focused: shown }));
+        if !self.is_open() {
+            return;
+        }
+        if *self.visible.borrow() != shown {
+            *self.visible.borrow_mut() = shown;
+            self.submit_queued(PageCmd::SetVisible { visible: shown });
+        }
+        self.submit_queued(PageCmd::Input(PageInput::TabFocus { focused: shown }));
+    }
+
+    /// [`Self::submit`] that never drops: an inline page busy with a load
+    /// gets the command on its channel, read at the load's next safe point.
+    fn submit_queued(&self, cmd: PageCmd) {
+        if let Some(thread) = &self.content {
+            thread.enqueue(cmd);
+            return;
+        }
+        let Some(handle) = self.handle.as_ref() else { return };
+        handle.send(cmd);
+        let Ok(mut endpoint) = self.endpoint.as_ref().expect("inline page endpoint").try_borrow_mut() else {
+            return;
+        };
+        endpoint.drain(self.live_runtime.as_ref());
+        drop(endpoint);
+        self.drop_events();
     }
 
     /// What [`Self::set_page_visible`] last told the page (true until it is called). Tests only.

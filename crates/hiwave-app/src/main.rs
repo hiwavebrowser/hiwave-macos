@@ -761,7 +761,7 @@ fn build_tab_view(
     let at = rect.position.to_logical::<f64>(1.0);
     let size = rect.size.to_logical::<f64>(1.0);
     let bounds = rustkit_viewhost::Bounds::new(at.x as i32, at.y as i32, size.width as u32, size.height as u32);
-    match webview_rustkit::RustKitView::with_shield_counter(window, bounds, Some(Arc::clone(blocked))) {
+    match webview_rustkit::RustKitView::content(window, bounds, Arc::clone(blocked)) {
         Ok(view) => {
             if let ChromeView::RustKit(ref chrome) = *chrome {
                 rustkit_viewhost::raise_raw_view_above(chrome.host_view_raw(), view.host_view_raw());
@@ -2252,10 +2252,7 @@ pub(crate) fn show_selected_tab_view(
         return;
     };
     let new_tab_page = url == NEW_TAB_URL;
-    if live(&url) {
-        return;
-    }
-    if navigate_content(url, NavInitiator::Browser, state, content, chrome) != NavOutcome::Followed {
+    if !live(&url) && navigate_content(url, NavInitiator::Browser, state, content, chrome) != NavOutcome::Followed {
         return;
     }
     if new_tab_page {
@@ -3618,7 +3615,7 @@ fn main() {
             content_bounds.size.to_logical::<f64>(1.0).height as u32,
         );
         
-        let rustkit_view = RustKitView::with_shield_counter(&window, bounds, Some(Arc::clone(&content_blocked_counter)))
+        let rustkit_view = RustKitView::content(&window, bounds, Arc::clone(&content_blocked_counter))
             .expect("Failed to create RustKit view");
         // An inserted script's fetch finishes off this thread. Posting
         // here wakes `MainEventsCleared`, which runs the script. The loop
