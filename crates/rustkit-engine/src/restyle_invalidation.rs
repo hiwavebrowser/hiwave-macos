@@ -122,6 +122,19 @@ pub(crate) struct InvalidationIndex {
     depth: u32,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Tests: every class is paint only (`paint_only_class`), to reach the frame's style compare
+    /// with a write that is not.
+    static TRUST_PAINT_CLASSES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Tests: [`TRUST_PAINT_CLASSES`] on this thread.
+#[cfg(test)]
+pub(crate) fn trust_paint_classes_for_test(on: bool) {
+    TRUST_PAINT_CLASSES.with(|t| t.set(on));
+}
+
 /// C2X-ROOT-CLASS-PAINT: properties a change of which moves no box and builds no other box (the
 /// colours of the inline style's paint list, `PAINT_STYLE_PROPERTIES` in the bindings, without
 /// `opacity`, which makes a stacking context).
@@ -274,6 +287,10 @@ impl InvalidationIndex {
     /// attribute (`[class*=..]` matches any name), and the index places the class (not inside a
     /// `:has()` or where it cannot place it).
     pub(crate) fn paint_only_class(&self, name: &str) -> bool {
+        #[cfg(test)]
+        if TRUST_PAINT_CLASSES.with(std::cell::Cell::get) {
+            return true;
+        }
         !self.layout_classes.contains(name)
             && !self.attributes.contains_key("class")
             && self.classes.get(name).copied().unwrap_or(0) & (ANYWHERE | IN_HAS) == 0

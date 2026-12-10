@@ -213,3 +213,79 @@ fn a_root_class_that_switches_the_body_background_paints_the_canvas() {
     assert!(skipped >= 1, "the short path ran");
     assert!(short == full, "the short path's display list differs from the full rebuild's");
 }
+
+/// Chrome: `90,rgb(200, 0, 0)`. #1825 R2: one write that changes a colour-only class and a layout
+/// class on the same element is a layout write. Filed class by class, the element was marked as a
+/// paint-only write, and the relayout (no kept tree yet) copied the new colours onto the old boxes:
+/// the width stayed 40.
+#[test]
+fn a_write_of_a_colour_class_and_a_width_class_together_lays_out() {
+    for write in [
+        "s.className = 'z1 z3 alt wide'",
+        "s.classList.add('alt', 'wide')",
+        "s.setAttribute('class', 'z1 z3 alt wide')",
+        // Two writes in one turn: a colour class, then a width class.
+        "s.classList.toggle('alt'); s.classList.toggle('wide')",
+        "s.classList.toggle('wide'); s.classList.toggle('alt')",
+    ] {
+        let (mut engine, view) =
+            engine_with("body{margin:0} .alt{color:rgb(200,0,0)} .z3{width:40px} .wide{width:90px}");
+        engine
+            .execute_script(view, &format!("var s = document.getElementById('s'); {write};"))
+            .unwrap();
+        assert_eq!(
+            read(&mut engine, view, "[document.getElementById('s').offsetWidth, getComputedStyle(document.getElementById('s')).color].join()"),
+            "90,rgb(200, 0, 0)",
+            "{write}"
+        );
+    }
+}
+
+/// The same with a forced read of another element between the write and the relayout: the read's
+/// layout is not the published one, and the relayout still lays out.
+#[test]
+fn a_mixed_class_write_with_a_forced_read_before_the_relayout_lays_out() {
+    let (mut engine, view) = engine_with("body{margin:0} .alt{color:rgb(200,0,0)} .z3{width:40px} .wide{width:90px}");
+    engine
+        .execute_script(
+            view,
+            "var s = document.getElementById('s'); s.className = 'z1 z3 alt wide';\
+             window.__f = document.getElementById('a').offsetWidth;",
+        )
+        .unwrap();
+    assert_eq!(read(&mut engine, view, "document.getElementById('s').offsetWidth"), "90");
+}
+
+/// Chrome: `66,86,86` (the generated text grows). #1825 R2: a rule that reads the `class`
+/// attribute in a declaration (`content: attr(class)`) switches layout on any class write,
+/// colour-only class or not. RustKit draws no `attr()` content yet (`content_string` gives up on
+/// it), so the widths are not compared: the read lays out and the relayout lays out, as for any
+/// layout write.
+#[test]
+fn a_rule_reading_attr_class_makes_a_colour_class_lay_out() {
+    let (mut engine, view) = engine_with("body{margin:0} .alt{color:rgb(200,0,0)} #s::before{content:attr(class)}");
+    let before = stats(&engine, view);
+    engine
+        .execute_script(
+            view,
+            "var s = document.getElementById('s'); s.classList.add('alt'); window.__w = s.offsetWidth;",
+        )
+        .unwrap();
+    let after = stats(&engine, view);
+    assert_eq!(after.forced_layouts - before.forced_layouts, 1, "the read after the write lays out");
+    assert_eq!(after.layouts_skipped - before.layouts_skipped, 0, "the relayout lays out");
+}
+
+/// Chrome: `90`. #1825 R1: the whole-page paint path for a root or body class compares the page's
+/// new styles with the tree the published layout was built from, not only the boxes' shape. Here
+/// the test trusts every class as paint only (`trust_paint_classes_for_test`), so only that compare
+/// stands between a width class on body and a stale width.
+#[test]
+fn the_whole_page_paint_path_compares_styles_not_only_shape() {
+    crate::restyle_invalidation::trust_paint_classes_for_test(true);
+    let (mut engine, view) = engine_with("body{margin:0} .z3{width:40px} .wide #s{width:90px}");
+    engine.execute_script(view, "document.body.className = 'wide';").unwrap();
+    let width = read(&mut engine, view, "document.getElementById('s').offsetWidth");
+    crate::restyle_invalidation::trust_paint_classes_for_test(false);
+    assert_eq!(width, "90", "last miss {:?}", last_restyle_miss_for_test());
+}
