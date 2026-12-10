@@ -136,3 +136,60 @@ fn a_deferred_script_that_stops_leaves_the_document_alone() {
     let late = engine.execute_script(view, "String(!!document.getElementById('late'))").unwrap();
     assert!(late.contains("true"), "the body survives a stop() from a deferred script: {late}");
 }
+
+/// Chrome 148 (b1): `stop()` ends the document's loading. `readyState` is `complete` inside the
+/// stopping script and `readystatechange` fires once for it; neither `DOMContentLoaded` nor `load`
+/// ever fires, so a `load` handler that redirects cannot undo the stop; the next script never runs.
+#[test]
+fn stop_completes_the_document_and_fires_neither_dom_content_loaded_nor_load() {
+    let (_, text, _, _) = run(
+        "<p id=r>B1</p><script>var r=document.getElementById('r'); \
+window.addEventListener('DOMContentLoaded',function(){r.textContent+=' D'}); \
+document.addEventListener('DOMContentLoaded',function(){r.textContent+=' d'}); \
+window.addEventListener('load',function(){r.textContent+=' L'}); \
+document.addEventListener('readystatechange',function(){r.textContent+=' rs:'+document.readyState}); \
+window.stop(); r.textContent+=' in:'+document.readyState;</script>\
+<script>document.getElementById('r').textContent+=' SECOND'</script>",
+    );
+    assert_eq!(text, "B1 rs:complete in:complete");
+}
+
+/// Chrome 148 (b2): `stop()` aborts what is in flight: `fetch` rejects with a `TypeError`, an XHR
+/// fires `abort` (then `loadend`, readyState 4, status 0), and the load stops waiting for them.
+#[test]
+fn stop_aborts_a_fetch_and_an_xhr_in_flight() {
+    let (_, text, _, took) = run(
+        "<p id=r>B2</p><script>var r=document.getElementById('r'); \
+fetch('/slow.png?delay=3000').then(function(){r.textContent+=' F-ok'},function(e){r.textContent+=' F-err:'+e.name+'/'+(e instanceof TypeError)}); \
+var x=new XMLHttpRequest(); x.open('GET','/slow.png?delay=3000&x'); x.onload=function(){r.textContent+=' X-load'}; \
+x.onabort=function(){r.textContent+=' X-abort'}; x.onloadend=function(){r.textContent+=' X-end:'+x.readyState+':'+x.status}; x.send(); \
+window.stop(); r.textContent+=' xhr-rs:'+x.readyState;</script>",
+    );
+    assert!(took < std::time::Duration::from_millis(2000), "the load waited {took:?} for the requests");
+    assert_eq!(text, "B2 xhr-rs:1 F-err:TypeError/true X-abort X-end:4:0");
+}
+
+/// Chrome 148 (b3): a fetch or XHR started after the stop is not aborted.
+#[test]
+fn a_fetch_and_an_xhr_started_after_the_stop_complete() {
+    let page = "<p id=r>B3</p><script>var r=document.getElementById('r'); window.stop(); \
+fetch('/ok').then(function(){r.textContent+=' F-ok'},function(e){r.textContent+=' F-err:'+e.name}); \
+var x=new XMLHttpRequest(); x.open('GET','/ok?x'); x.onload=function(){r.textContent+=' X-load'}; \
+x.onabort=function(){r.textContent+=' X-abort'}; x.send();</script>";
+    let server = serve_routes(vec![("/", "text/html", page.to_string()), ("/ok", "text/plain", "ok".to_string())]);
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 200, height: 100 }).expect("view");
+    let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(engine.load_url(view, url)).expect("load_url");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut text = String::new();
+    while std::time::Instant::now() < deadline {
+        text = engine.execute_script(view, "document.getElementById('r').textContent").unwrap();
+        if text.contains("F-ok") && text.contains("X-load") {
+            break;
+        }
+        rt.block_on(async { tokio::time::sleep(std::time::Duration::from_millis(50)).await });
+    }
+    assert!(text.contains("F-ok") && text.contains("X-load") && !text.contains("abort"), "{text}");
+}
