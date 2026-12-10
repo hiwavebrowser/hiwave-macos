@@ -142,6 +142,74 @@ fn svg_path_data_round_rect_and_add_path_answer_as_chrome() {
     probe(SCRIPT_2, CHROME_148_2);
 }
 
+/// Review of #1817 (R1 HOLD): member `length`s and `roundRect` with a negative width or height.
+/// Chrome 148 answers for each probe (`--dump-dom`, 2026-12-09). Not probed here, listed as
+/// follow-ups: `{x, y}` elliptical radii, `arcTo` kept round under a translation or uniform scale.
+const SCRIPT_3: &str = r#"(function () {
+var r=[]; function rec(k,f){ try { r.push(k+'='+f()); } catch(e) { r.push(k+'=!'+e.name); } }
+var c=document.createElement('canvas'); c.width=100; c.height=100; var x=c.getContext('2d');
+function hit(p, pts, rule){ return pts.map(function(q){ return x.isPointInPath(p,q[0],q[1],rule)?1:0; }).join(''); }
+var P=Path2D.prototype, X=CanvasRenderingContext2D.prototype;
+rec('len.ctor', function(){ return Path2D.length; });
+['fill','stroke','clip','isPointInPath','isPointInStroke'].forEach(function(k){ rec('len.ctx.'+k, function(){ return X[k].length; }); });
+['addPath','closePath','moveTo','lineTo','quadraticCurveTo','bezierCurveTo','arcTo','arc','ellipse','rect','roundRect'].forEach(function(k){ rec('len.p2d.'+k, function(){ return P[k].length; }); });
+rec('name.p2d', function(){ return ['addPath','roundRect','arc'].map(function(k){ return P[k].name; }).join(','); });
+rec('rr.negw', function(){ var p=new Path2D(); p.roundRect(90,10,-80,80,[30,0,0,0]); return hit(p,[[12,12],[88,12],[88,88],[12,88]]); });
+rec('rr.negh', function(){ var p=new Path2D(); p.roundRect(10,90,80,-80,[30,0,0,0]); return hit(p,[[12,12],[88,12],[88,88],[12,88]]); });
+rec('rr.negwh', function(){ var p=new Path2D(); p.roundRect(90,90,-80,-80,[30,0,0,0]); return hit(p,[[12,12],[88,12],[88,88],[12,88]]); });
+rec('rr.negw.list4', function(){ var p=new Path2D(); p.roundRect(90,10,-80,80,[30,20,10,0]); return hit(p,[[12,12],[88,12],[88,88],[12,88],[50,10.5]]); });
+rec('rr.winding', function(){ var p=new Path2D(); p.rect(0,0,100,100); p.roundRect(80,20,-60,60,0); return hit(p,[[50,50],[5,5]]); });
+rec('rr.winding.evenodd', function(){ var p=new Path2D(); p.rect(0,0,100,100); p.roundRect(80,20,-60,60,0); return hit(p,[[50,50],[5,5]],'evenodd'); });
+rec('rr.pos.winding', function(){ var p=new Path2D(); p.rect(0,0,100,100); p.roundRect(20,20,60,60,0); return hit(p,[[50,50],[5,5]]); });
+rec('rr.zerosum', function(){ var p=new Path2D(); p.roundRect(10,10,0.5,80,[0,0.4,0,0]); return hit(p,[[10.4,10.1],[10.1,50]]); });
+rec('add.num', function(){ var a=new Path2D(), b=new Path2D(); b.rect(0,0,5,5); a.addPath(b,5); return 'no'; });
+rec('add.str', function(){ var a=new Path2D(), b=new Path2D(); b.rect(0,0,5,5); a.addPath(b,'x'); return 'no'; });
+rec('add.null', function(){ var a=new Path2D(), b=new Path2D(); b.rect(10,10,10,10); a.addPath(b,null); return hit(a,[[15,15]]); });
+rec('add.conflict', function(){ var a=new Path2D(), b=new Path2D(); b.rect(0,0,5,5); a.addPath(b,{a:2,m11:3}); return 'no'; });
+rec('add.same', function(){ var a=new Path2D(), b=new Path2D(); b.rect(0,0,5,5); a.addPath(b,{a:2,m11:2}); return hit(a,[[8,2],[12,2]]); });
+
+return r.join('|');
+})()"#;
+
+const CHROME_148_3: &[&str] = &[
+    "len.ctor=0",
+    "len.ctx.fill=0",
+    "len.ctx.stroke=0",
+    "len.ctx.clip=0",
+    "len.ctx.isPointInPath=2",
+    "len.ctx.isPointInStroke=2",
+    "len.p2d.addPath=1",
+    "len.p2d.closePath=0",
+    "len.p2d.moveTo=2",
+    "len.p2d.lineTo=2",
+    "len.p2d.quadraticCurveTo=4",
+    "len.p2d.bezierCurveTo=6",
+    "len.p2d.arcTo=5",
+    "len.p2d.arc=5",
+    "len.p2d.ellipse=7",
+    "len.p2d.rect=4",
+    "len.p2d.roundRect=4",
+    "name.p2d=addPath,roundRect,arc",
+    "rr.negw=1011",
+    "rr.negh=1110",
+    "rr.negwh=1101",
+    "rr.negw.list4=00101",
+    "rr.winding=01",
+    "rr.winding.evenodd=01",
+    "rr.pos.winding=11",
+    "rr.zerosum=01",
+    "add.num=!TypeError",
+    "add.str=!TypeError",
+    "add.null=1",
+    "add.conflict=!TypeError",
+    "add.same=10",
+];
+
+#[test]
+fn member_lengths_and_mirrored_round_rects_answer_as_chrome() {
+    probe(SCRIPT_3, CHROME_148_3);
+}
+
 /// Runs `script` on a blank page and names each answer that is not Chrome 148's.
 fn probe(script: &str, chrome: &[&str]) {
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
