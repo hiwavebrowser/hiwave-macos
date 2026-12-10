@@ -140,8 +140,9 @@ thread_local! {
     static TRUST_PAINT_CLASSES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Tests: [`TRUST_PAINT_CLASSES`] on this thread.
-#[cfg(test)]
+/// Tests: [`TRUST_PAINT_CLASSES`] on this thread. Gated as its one caller is
+/// (`root_class_paint_tests`, headless only), so a plain test build has no unused helper.
+#[cfg(all(test, feature = "headless"))]
 pub(crate) fn trust_paint_classes_for_test(on: bool) {
     TRUST_PAINT_CLASSES.with(|t| t.set(on));
 }
