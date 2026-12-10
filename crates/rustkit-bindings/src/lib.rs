@@ -2897,6 +2897,12 @@ impl DomBindings {
         self.dom_host.borrow_mut().mark_parser_stopped();
     }
 
+    /// The `<img>` elements script had written the `src` of when `window.stop()` was called
+    /// (taken): the ones it lets go of.
+    pub fn take_stopped_image_writes(&self) -> Vec<usize> {
+        self.dom_host.borrow_mut().take_stopped_writes()
+    }
+
     pub fn parser_stopped(&self) -> bool {
         self.dom_host.borrow().parser_stopped()
     }

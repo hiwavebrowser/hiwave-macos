@@ -450,6 +450,10 @@ pub(crate) struct DomHost {
     /// `window.stop()` stopped this document's parser (the engine says so): its `DOMContentLoaded`
     /// and `load` never fire.
     parser_stopped: bool,
+    /// The `<img>` elements (node ids) whose `src` script had written when `window.stop()` was
+    /// called, moved out of `image_writes` at that moment: what stop let go of. A write after it
+    /// stays in `image_writes` and loads.
+    stopped_writes: Vec<usize>,
     /// Script elements script inserted with a `src` (HTML §4.12.1.1
     /// "prepare the script element"), oldest first: the engine fetches and
     /// runs them (`DomBindings::take_inserted_scripts`).
@@ -1126,6 +1130,7 @@ impl DomHost {
         self.navigation_requests.clear();
         self.stop_requested = false;
         self.parser_stopped = false;
+        self.stopped_writes.clear();
         self.inserted_scripts.clear();
         self.image_writes.get_mut().clear();
         self.generation
@@ -1154,6 +1159,12 @@ impl DomHost {
         self.navigation_requests.clear();
         self.submit_requests.clear();
         self.stop_requested = true;
+        let writes: Vec<usize> = self.image_writes.get_mut().drain().collect();
+        self.stopped_writes.extend(writes);
+    }
+
+    pub(crate) fn take_stopped_writes(&mut self) -> Vec<usize> {
+        std::mem::take(&mut self.stopped_writes)
     }
 
     pub(crate) fn mark_parser_stopped(&mut self) {
@@ -9201,8 +9212,8 @@ const WRAPPERS_JS: &str = r#"
     Object.defineProperty(g, 'stop', { value: function stop() {
         N.stop();
         // Chrome 148: the document is complete inside the stopping script, and readystatechange
-        // fires for it. A script running after the parser (readyState interactive) finds it so.
-        if (doc.readyState === 'loading') {
+        // fires for it, from a classic parser script as from a deferred or module one (c19, c20).
+        if (doc.readyState !== 'complete') {
             __rk.setDocState(doc, 'readyState', 'complete');
             __rk.fire('document', 'readystatechange');
         }

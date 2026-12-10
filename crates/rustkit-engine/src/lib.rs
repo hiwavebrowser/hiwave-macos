@@ -1905,9 +1905,9 @@ struct DocState {
     /// passes after it looked at, loaded or not. The post-script pass
     /// fetches only what is not in here.
     images_attempted: std::collections::HashSet<Url>,
-    /// The images a `window.stop()` let go of: in flight (not yet fetched) when it ran. Images
-    /// added after it are not here, and load.
-    stopped_images: std::collections::HashSet<Url>,
+    /// The `<img>` elements (node ids) a `window.stop()` let go of: written and not yet fetched when
+    /// it ran. An element written again after it, and any other element with the same URL, loads.
+    stopped_images: std::collections::HashSet<usize>,
     /// The `frame_generation` the live loop last looked for script-added
     /// images at. A layout a live turn did not make itself (a scroll's
     /// observers and listeners, a click, a key) can show images too.
@@ -10815,7 +10815,14 @@ impl Engine {
                     let _ = bindings.fire_script_event(node_id, event);
                 }
                 // A `stop()` from a module finds the parser finished: nothing to cut.
-                let _ = bindings.take_stop_request();
+                if bindings.take_stop_request() {
+                    bindings.mark_parser_stopped();
+                    let writes = bindings.take_stopped_image_writes();
+                    self.note_image_writes_list(id, writes.clone());
+                    if let Some(view) = self.views.get_mut(&id) {
+                        view.stopped_images.extend(writes);
+                    }
+                }
                 continue;
             }
             info!(source = %label, bytes = text.len(), "Running page script");
@@ -10862,39 +10869,30 @@ impl Engine {
             // `window.stop()` in this script: the parser stops where it is. What follows the
             // script in the document was never parsed (Chrome 148), no later parser script runs.
             // The page itself goes on: this script, its timers and its handlers are not stopped.
-            if bindings.take_stop_request() && parser_blocking {
-                // Chrome 148: a stopped parser never fires DOMContentLoaded or load.
+            if bindings.take_stop_request() {
+                // Chrome 148: a stopped document never fires DOMContentLoaded or load.
                 bindings.mark_parser_stopped();
-                if let Some(script) = view_document.as_ref().and_then(|document| document.get_node(rustkit_dom::NodeId::new(node_id))) {
-                    let mut at = Some(script);
-                    while let Some(node) = at {
-                        while let Some(next) = node.next_sibling() {
-                            next.remove_from_parent();
+                // What was in flight AT the stop() call is let go: the images script had written
+                // the `src` of then, which no fetch has started for. A write after the call (the
+                // same script, a timer, a later script) loads.
+                let writes = bindings.take_stopped_image_writes();
+                self.note_image_writes_list(id, writes.clone());
+                if let Some(view) = self.views.get_mut(&id) {
+                    view.stopped_images.extend(writes);
+                }
+                if parser_blocking {
+                    if let Some(script) = view_document.as_ref().and_then(|document| document.get_node(rustkit_dom::NodeId::new(node_id))) {
+                        let mut at = Some(script);
+                        while let Some(node) = at {
+                            while let Some(next) = node.next_sibling() {
+                                next.remove_from_parent();
+                            }
+                            at = node.parent();
                         }
-                        at = node.parent();
                     }
+                    cancel_rest(feed, &mut rest);
+                    break;
                 }
-                // What is in flight is let go: the images script added so far, which no fetch has
-                // started for. What the page asks for later is fetched.
-                let writes = bindings.take_image_writes();
-                if let Some(document) = view_document.as_ref() {
-                    let base = self.views.get(&id).and_then(|view| view.url.clone());
-                    let held: Vec<Url> = writes
-                        .iter()
-                        .filter_map(|&raw| document.get_node(rustkit_dom::NodeId::new(raw)))
-                        .filter_map(|node| node.get_attribute("src").map(|src| src.to_string()))
-                        .filter_map(|src| match base.as_ref() {
-                            Some(base) => base.join(&src).ok(),
-                            None => Url::parse(&src).ok(),
-                        })
-                        .collect();
-                    if let Some(view) = self.views.get_mut(&id) {
-                        view.stopped_images.extend(held);
-                    }
-                }
-                self.note_image_writes_list(id, writes);
-                cancel_rest(feed, &mut rest);
-                break;
             }
         }
         // The last script (or a promise reaction it queued, drained with
@@ -24508,6 +24506,9 @@ impl Engine {
         let mut offscreen: std::collections::HashSet<Url> =
             detached.iter().map(|(_, _, url)| url.clone()).filter(|url| !shown.contains(url)).collect();
         elements.extend(detached);
+        if !view.stopped_images.is_empty() {
+            elements.retain(|(node, _, _)| !view.stopped_images.contains(node));
+        }
         // An `<img>` showing a loaded image it has not heard `load` for
         // (E54): events are due. One that has heard costs a map lookup.
         {
@@ -24563,9 +24564,6 @@ impl Engine {
         images.extend(backgrounds);
         if only_new {
             images.retain(|(_, url)| !view.images_attempted.contains(url));
-        }
-        if !view.stopped_images.is_empty() {
-            images.retain(|(_, url)| !view.stopped_images.contains(url));
         }
         let discovered: Vec<Url> = images.iter().map(|(_, url)| url.clone()).collect();
         if let Some(view) = self.views.get_mut(&id) {
@@ -25292,6 +25290,14 @@ impl Engine {
     fn note_image_writes_list(&mut self, id: EngineViewId, writes: Vec<usize>) -> bool {
         if writes.is_empty() {
             return false;
+        }
+        // An element written again after a `stop()` loads what it names now.
+        if let Some(view) = self.views.get_mut(&id) {
+            if !view.stopped_images.is_empty() {
+                for raw in &writes {
+                    view.stopped_images.remove(raw);
+                }
+            }
         }
         let Some(view) = self.views.get(&id) else {
             return false;
