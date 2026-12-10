@@ -902,13 +902,25 @@ impl AppState {
         self.user_settings.save(&self.settings_path())
     }
 
-    /// Update user settings and save to disk
     /// The switch a content view's shield interceptor reads: shared, so a saved setting reaches
     /// the views that are already open as well as new ones.
     pub fn shield_switch(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
         self.shield_switch.clone()
     }
 
+    /// Turn the shield on or off from a toggle (the toolbar button, the command palette): the
+    /// same writes as a Settings save (`apply_shield_setting`), and the setting is saved, so
+    /// Settings shows it and a restart keeps it (#1814 R2). A file that cannot be written is
+    /// logged; blocking still follows the toggle.
+    pub fn set_shield(&mut self, on: bool) {
+        self.user_settings.shield_enabled = on;
+        self.apply_shield_setting();
+        if let Err(e) = self.save_settings() {
+            tracing::warn!("Shield setting not saved: {}", e);
+        }
+    }
+
+    /// Update user settings and save to disk
     pub fn update_settings(&mut self, settings: UserSettings) -> HiWaveResult<()> {
         self.user_settings = settings;
         self.apply_shield_setting();
@@ -916,7 +928,9 @@ impl AppState {
     }
 
     /// Turn blocking on or off as the settings say: the views' interceptor switch and the app's
-    /// own blocker (navigation checks, the chrome's shield state).
+    /// own blocker (navigation checks, the chrome's shield state). The only writer of either:
+    /// start, Settings, import and `set_shield` all come here, so the toolbar never shows a
+    /// state the interceptor does not follow.
     fn apply_shield_setting(&mut self) {
         let on = self.user_settings.shield_enabled;
         self.shield_switch.store(on, std::sync::atomic::Ordering::Relaxed);

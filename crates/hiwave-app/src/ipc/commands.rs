@@ -921,7 +921,7 @@ fn handle_execute_command(state: &Arc<Mutex<AppState>>, id: &str) -> IpcResponse
         "toggle_shield" => {
             let mut state = state.lock().unwrap();
             let new_state = !state.shield.is_enabled();
-            state.shield.set_enabled(new_state);
+            state.set_shield(new_state);
             Some(serde_json::json!({
                 "action": "shield_toggled",
                 "enabled": new_state
@@ -978,7 +978,7 @@ fn handle_get_shield_stats(state: &Arc<Mutex<AppState>>) -> IpcResponse {
 
 fn handle_toggle_shield(state: &Arc<Mutex<AppState>>, enabled: bool) -> IpcResponse {
     let mut state = state.lock().unwrap();
-    state.shield.set_enabled(enabled);
+    state.set_shield(enabled);
     info!("Shield toggled: {}", enabled);
     IpcResponse::success(serde_json::json!({ "enabled": enabled }))
 }
