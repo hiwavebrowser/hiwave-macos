@@ -426,6 +426,32 @@ fn find_state_follows_tab() {
     }
 }
 
+/// Section 4.3: the mute button on a tab mutes that tab's page, shown or
+/// not, and no other.
+#[test]
+fn mute_goes_to_its_own_tab() {
+    let media = |name: &str| format!("<title>{name}</title><body><audio id=s></audio><video id=v></video></body>");
+    const MUTED: &str = "[document.getElementById('s').muted, document.getElementById('v').muted].join(',')";
+    for mode in MODES {
+        let (a, b) = (TabId(9181), TabId(9182));
+        let mut views = TabViews::new(true, Some(a), make(mode));
+        load(&views.active_content(), &media("A"));
+        views.mark_loaded(a);
+        let page_a = views.active_content();
+        assert_eq!(select(&mut views, b, mode, &media("B")), Activation::Shown { load: true }, "{mode:?}");
+        let page_b = views.active_content();
+
+        // A is hidden: its own page is muted, the shown one is not.
+        assert!(views.set_muted(a, true), "{mode:?}");
+        assert_eq!(read_until(&page_a, MUTED, |m| m == "true,true"), "true,true", "{mode:?}");
+        assert_eq!(read(&page_b, MUTED), "false,false", "{mode:?}");
+        assert!(views.set_muted(a, false), "{mode:?}");
+        assert_eq!(read_until(&page_a, MUTED, |m| m == "false,false"), "false,false", "{mode:?}");
+        // A tab with no page has nothing to tell.
+        assert!(!views.set_muted(TabId(9189), true), "{mode:?}");
+    }
+}
+
 /// R2 on #1828: the app's jar is process-wide, so tests would share it
 /// across parallel tests (cookies ignore the port: every local test server
 /// is `127.0.0.1`). Views a test makes on their own keep their own jar; a
