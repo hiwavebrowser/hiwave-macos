@@ -17,11 +17,17 @@ For each board site (websuite/realsite-top25.json), headless, with parity-captur
    holds the pages a click leads to; cookies from the home load are not carried), and records the
    final URL and status, whether a document committed, text characters and box count (non-blank),
    console errors, and `load_ms` (request to document laid out: the headless stand-in for time to
-   first paint).
+   first paint). A target whose script redirects (`location`, meta refresh) is followed up to
+   --redirects times, as the app follows it.
+4. Chrome: for each hop that did not reach a page, tools/nav_sweep/chrome_clicks.mjs clicks the
+   same link in Chromium on Chrome's own HAR of the home load (--chrome-all: every hop). A hop
+   where Chrome does not navigate either (a menu button, a dialog opener) is `same-as-chrome`,
+   not a failure.
 
 Each hop gets one class:
   ok                    navigation started, a non-blank document committed
   spa-ok                the page changed route in the same document (pushState) and its text changed
+  same-as-chrome        did not navigate (or was refused) and Chrome did the same
   click-did-nothing     the click event did not reach the link (another element was hit) or reached
                         it, was not cancelled, and no navigation started
   script-no-navigation  a listener cancelled the click (or handled it) and nothing navigated
@@ -53,7 +59,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 from realsite_har import main_document  # noqa: E402
 
 INPUTS = Path.home() / "Library" / "Application Support" / "hiwave" / "realsite-inputs"
-CLASSES = ["ok", "spa-ok", "click-did-nothing", "script-no-navigation", "blocked-or-refused",
+CLASSES = ["ok", "spa-ok", "same-as-chrome", "click-did-nothing", "script-no-navigation", "blocked-or-refused",
            "loaded-blank", "crash-or-hang"]
 BLANK_TEXT, BLANK_BOXES = 50, 10
 
@@ -211,6 +217,68 @@ def capture(args, url, actions, workdir, tag, proxy=None, timeout_ms=None):
     return res, errors
 
 
+def load_target(args, url, work, tag):
+    """Load a hop's target live, following up to --redirects script redirects (a `location`
+    set by the page's script or a meta refresh), as the app follows them."""
+    chain, load_ms, errors = [], 0.0, []
+    for k in range(args.redirects + 1):
+        lres, lerrors = capture(args, url, [{"type": "eval", "text": STATS_JS}], work, "%s%s" % (tag, "-r%d" % k if k else ""))
+        load_ms += lres.get("load_ms") or 0
+        errors += lerrors
+        stats = json.loads(step_value(lres, 0) or "{}") if lres.get("status") == "ok" else {}
+        nxt = (lres.get("navigation_requested") or {}).get("url") if lres.get("status") == "ok" else None
+        chain.append(url)
+        if not nxt or k == args.redirects:
+            break
+        url = nxt
+    return {"status": lres.get("status"), "error": (lres.get("error") or "")[:200] or None,
+            "load_ms": round(load_ms, 1), "stats": stats, "final_url": stats.get("href") or url,
+            "script_redirects": chain[1:], "console_errors": len(errors), "console_error_sample": errors[:3],
+            "wall_s": lres.get("wall_s")}
+
+
+def chrome_side(args, rec, inputs_dir, work):
+    """Chrome clicking the same links (chrome_clicks.mjs), on Chrome's own HAR of the home load."""
+    hops = [h for h in rec["hops"] if h["class"] not in ("ok", "spa-ok")] if not args.chrome_all else rec["hops"]
+    if not hops:
+        return
+    har = None
+    src = inputs_dir / rec["site"] / "chrome.har.gz" if inputs_dir else None
+    if src and src.exists():
+        har = work / "chrome.har"
+        with gzip.open(src, "rt", encoding="utf-8") as f:
+            har.write_text(f.read(), encoding="utf-8")
+    spec = {"home": rec["home"], "har": str(har) if har else None, "width": 1280, "height": 800,
+            "hops": [{"n": h["n"], "href": h["link"]["href"], "x": h["link"]["x"], "y": h["link"]["y"]} for h in hops]}
+    (work / "chrome-in.json").write_text(json.dumps(spec))
+    wait_for_load(args.max_load)
+    try:
+        subprocess.run(["node", str(Path(__file__).with_name("chrome_clicks.mjs")), str(work / "chrome-in.json"),
+                        str(work / "chrome-out.json")], capture_output=True, text=True, timeout=120 + 60 * len(hops))
+        got = {h["n"]: h for h in json.loads((work / "chrome-out.json").read_text())["hops"]}
+    except (subprocess.TimeoutExpired, OSError, ValueError) as e:
+        got = {h["n"]: {"error": repr(e)[:200]} for h in hops}
+    for h in hops:
+        h["chrome"] = got.get(h["n"])
+        h["class_before_chrome"] = h["class"]
+        h["class"] = vs_chrome(h)
+    if har:
+        har.unlink()
+
+
+def vs_chrome(hop):
+    """A failure Chrome shares is not RustKit's: the class becomes `same-as-chrome`."""
+    c, chrome = hop["class"], hop.get("chrome") or {}
+    nav = chrome.get("navigated")
+    if nav is None:
+        return c
+    if c in ("click-did-nothing", "script-no-navigation") and nav == "none":
+        return "same-as-chrome"
+    if c == "blocked-or-refused" and nav == "document" and (chrome.get("status") or 0) >= 400:
+        return "same-as-chrome"
+    return c
+
+
 def step_value(res, i):
     steps = res.get("action_results") or []
     return js_value(steps[i].get("value")) if len(steps) > i else None
@@ -287,15 +355,15 @@ def sweep_site(args, site, inputs_dir, out):
             hop["target"] = nav or asked
             hop["started_by"] = "link" if nav else ("script" if asked else None)
             if hop["target"]:
-                lres, lerrors = capture(args, hop["target"], [{"type": "eval", "text": STATS_JS}], work, "hop%d-load" % n)
-                stats = json.loads(step_value(lres, 0) or "{}") if lres.get("status") == "ok" else {}
-                hop["load"] = {"status": lres.get("status"), "error": (lres.get("error") or "")[:200] or None,
-                               "load_ms": lres.get("load_ms"), "stats": stats, "final_url": stats.get("href"),
-                               "console_errors": len(lerrors), "console_error_sample": lerrors[:3],
-                               "wall_s": lres.get("wall_s")}
+                hop["load"] = load_target(args, hop["target"], work, "hop%d-load" % n)
             hop["class"] = classify(hop)
             rec["hops"].append(hop)
-            print("  %s hop %d %-22s %s" % (sid, n, hop["class"], short(link["href"])), flush=True)
+        if args.chrome:
+            chrome_side(args, rec, inputs_dir, work)
+        for hop in rec["hops"]:
+            ch = hop.get("chrome") or {}
+            print("  %s hop %d %-22s %-40s chrome %s" % (sid, hop["n"], hop["class"], short(hop["link"]["href"]),
+                                                       ch.get("navigated", "-")), flush=True)
         return rec
     finally:
         if replay:
@@ -326,7 +394,7 @@ def report(results, args):
             counts[r["outcome"]] = counts.get(r["outcome"], 0) + 1
     lines += ["", "## Outcomes", ""] + ["- %s: %d" % (c, counts[c]) for c in sorted(counts, key=lambda c: -counts[c])]
     lines += ["", "## Failure examples", ""]
-    for c in CLASSES[2:]:
+    for c in CLASSES[3:]:
         for site, hop in examples.get(c, [])[:3]:
             click = hop.get("click") or {}
             lines.append("- %s: %s hop %d `%s` (%s): click %s, prevented %s, navigate %s, script nav %s%s" % (
@@ -334,7 +402,8 @@ def report(results, args):
                 "reached" if (click.get("probe") or {}).get("reached") else "not reached",
                 (click.get("probe") or {}).get("prevented"), short(click.get("navigate")) or "-",
                 short(click.get("navigation_requested")) or "-",
-                "; load %s %s" % ((hop.get("load") or {}).get("status"), ((hop.get("load") or {}).get("error") or "")[:100]) if hop.get("load") else ""))
+                "; load %s %s" % ((hop.get("load") or {}).get("status"), ((hop.get("load") or {}).get("error") or "")[:100]) if hop.get("load") else "")
+                + "; Chrome: %s %s" % ((hop.get("chrome") or {}).get("navigated", "-"), short((hop.get("chrome") or {}).get("url"))))
     return "\n".join(lines) + "\n"
 
 
@@ -349,6 +418,10 @@ def main():
     ap.add_argument("--click-live-ms", type=int, default=1500)
     ap.add_argument("--timeout-ms", type=int, default=30000)
     ap.add_argument("--max-load", type=float, default=14.0)
+    ap.add_argument("--redirects", type=int, default=3, help="script redirects a hop's load follows")
+    ap.add_argument("--chrome", action=argparse.BooleanOptionalAction, default=True,
+                    help="click the same links in Chromium (chrome_clicks.mjs) for the hops that failed")
+    ap.add_argument("--chrome-all", action="store_true", help="... and for every hop")
     args = ap.parse_args()
     sites = json.loads(Path(args.sites_file).read_text())["sites"]
     if args.only:
