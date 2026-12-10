@@ -2812,9 +2812,9 @@ fn node_info(
         // web_cssom.js: the lifetime of a <style>'s sheet (new children or
         // a move make a new one); a sheet's `disabled` belongs to one.
         "sheetGen" => JsValue::Number(node.sheet_generation() as f64),
-        // web_forms.js: the DOM's mutation generation (`rustkit_dom::mutation_generation`),
-        // for caches of what a tree walk found.
-        "domGen" => JsValue::Number(rustkit_dom::mutation_generation() as f64),
+        // web_forms.js: the generation of what can move a form control
+        // (`rustkit_dom::form_generation`), for `form.elements`' cached walk.
+        "formGen" => JsValue::Number(rustkit_dom::form_generation() as f64),
         // web_forms.js: whether any element in the node's tree has a `form` attribute
         // (a control naming its form by id), so `form.elements` walks the document only
         // then. A native walk: the page's selector matcher is not needed for it.
@@ -9385,10 +9385,11 @@ const WRAPPERS_JS: &str = r#"
             var s = form != null ? form[SLOT] : undefined, b = submitter != null ? submitter[SLOT] : undefined;
             if (s && s.gen === gen) N.submit(s.gen, s.id, b && b.gen === gen ? b.id : null);
         },
-        // The DOM's mutation generation: equal readings mean no tree changed between.
-        domGen: function (el) {
+        // The DOM's form generation: equal readings mean no form control could
+        // have joined or left a form in between.
+        formGen: function (el) {
             var s = el != null ? el[SLOT] : undefined;
-            return s && s.gen === gen ? N.info(s.gen, s.id, 'domGen') : null;
+            return s && s.gen === gen ? N.info(s.gen, s.id, 'formGen') : null;
         },
         anyFormAttr: function (el) {
             var s = el != null ? el[SLOT] : undefined;
