@@ -821,6 +821,8 @@ mod style_attr_declaration_tests;
 mod style_string_brace_tests;
 #[cfg(test)]
 mod canvas_context_tests;
+#[cfg(all(test, feature = "headless"))]
+mod canvas_path2d_tests;
 #[cfg(test)]
 mod canvas_pixels_tests;
 #[cfg(all(test, target_os = "macos", feature = "headless"))]
