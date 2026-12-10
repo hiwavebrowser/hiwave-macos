@@ -1028,6 +1028,8 @@ mod cq_units_tests;
 #[cfg(test)]
 mod is_complex_selector_tests;
 #[cfg(all(test, feature = "headless"))]
+mod nav_forms2_tests;
+#[cfg(all(test, feature = "headless"))]
 mod nav_state_reset_tests;
 #[cfg(all(test, feature = "headless"))]
 mod live_turn_budget_tests;
