@@ -27845,7 +27845,8 @@ impl SelectorMatcher {
         matches!(tag_name, "input" | "textarea" | "select" | "button")
     }
 
-    /// Match a pseudo-class.
+    /// Match a pseudo-class. A state pseudo-class that reads another attribute here (or an ancestor's) must
+    /// be added to `InvalidationIndex::state_reads` (restyle_invalidation.rs), which lists what each reads.
     fn match_pseudo_class(
         &self,
         name: &str,
