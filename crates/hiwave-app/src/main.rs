@@ -88,6 +88,8 @@ mod content_webview_enum;
 mod chrome_webview_enum;
 mod chrome_state;
 mod tab_shortcuts;
+#[cfg(all(target_os = "macos", feature = "rustkit"))]
+mod tab_views;
 
 use content_webview_trait::ContentWebViewOps;
 #[cfg(target_os = "macos")]
@@ -2458,6 +2460,9 @@ mod idle_page_tests;
 
 #[cfg(all(test, target_os = "macos", feature = "rustkit"))]
 mod close_tab_tests;
+
+#[cfg(all(test, target_os = "macos", feature = "rustkit"))]
+mod tab_views_tests;
 
 #[cfg(all(test, target_os = "macos", feature = "rustkit"))]
 mod report_page_tests;
