@@ -7,8 +7,8 @@
 //!
 //! - **The page side** ([`take_page_work`], when `Engine::render` builds a commit): the input the
 //!   frame answers (a wheel or trackpad step: delta and phase), and what the page thread spent
-//!   since its last commit, by phase: event dispatch (the time from the input to the commit that
-//!   no other phase claims: routing, hit tests), script, style (RustKit computes style and builds
+//!   since its last commit, by phase: event dispatch (time inside the input handlers that no other
+//!   phase claims: routing, hit tests), script, style (RustKit computes style and builds
 //!   boxes in one walk), layout and paint (the display list). With its work counters: elements
 //!   restyled, boxes laid out, display items, layout passes, style builds and full box-tree
 //!   rebuilds. The times are the W-gate stage timers' running totals ([`crate::frame_stages`]), so
@@ -19,21 +19,29 @@
 //!
 //! The page side rides the commit to the presenter, which writes the line when it draws it. A
 //! frame drawn again without a new commit (a resize, the one-second refresh) is a line with
-//! `new: false` and no page side. Work the page thread did for another view since its last commit
-//! (the app's own chrome view, with the content thread off) is counted in the next commit's.
+//! `new: false` and no page side. A commit takes what its thread did since the thread's previous
+//! commit, whichever view the work was for: with the content thread off the app's own views (role
+//! `chrome`) share the thread, so work lands in the frame of whichever view commits next, usually
+//! the view it was for.
 //!
 //! `frame_ms` is the frame's work, the phases summed; `interval_ms` the time since the view's last
-//! presented frame. Frames over 16.7 ms and over 50 ms of work are marked.
+//! presented frame; `input_wait_ms` how long the input waited for its frame (from its arrival to
+//! the commit, less every phase and the handlers' time: latency, not work, outside `frame_ms`). Frames over 16.7 ms and over 50 ms of work are marked.
 //!
 //! Off (the default), every hook is one cached flag test: no clock is read, nothing is formatted,
-//! no file is made. On, lines go through a buffer flushed every second or 256 lines; a process
-//! killed loses at most that. The file stops at [`MAX_FILE_BYTES`] with a last `truncated` line.
+//! no file is made. On, the drawing thread formats its line and hands it to a writer thread over a
+//! bounded queue ([`QUEUE_LINES`]); it never waits for the file. A full queue drops the line and
+//! counts it (`{"dropped_lines": n}` in the file, [`dropped_lines`]). The writer opens the file,
+//! and flushes every 256 lines or after a second with none; a process killed loses at most that.
+//! The file stops at [`MAX_FILE_BYTES`] with a last `truncated` line.
 //! URLs lose their query and fragment, as everywhere devtools writes one.
 
 use std::cell::Cell;
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
+use std::sync::OnceLock;
 use std::time::Instant;
 
 use serde_json::{json, Value};
@@ -74,6 +82,9 @@ pub struct PageWork {
     pub role: &'static str,
     pub url: String,
     pub input: Option<InputNote>,
+    /// From the input's arrival to the commit, less every phase and the handlers' own time: how
+    /// long the input waited for its frame. Latency, not work: outside `frame_ms`.
+    pub input_wait_ms: Option<f64>,
     pub dispatch_ms: f64,
     pub script_ms: f64,
     pub style_ms: f64,
@@ -92,6 +103,11 @@ impl PageWork {
     /// work too: its phases and counters add in, and its input leads.
     pub(crate) fn absorb(&mut self, older: &PageWork) {
         self.dispatch_ms += older.dispatch_ms;
+        // The skipped frame's input arrived first: its wait is the longer one.
+        self.input_wait_ms = match (self.input_wait_ms, older.input_wait_ms) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        };
         self.script_ms += older.script_ms;
         self.style_ms += older.style_ms;
         self.layout_ms += older.layout_ms;
@@ -156,17 +172,16 @@ fn thread_name() -> String {
         .to_string()
 }
 
-/// What the page thread had done at its last commit, and the input taken since.
+/// What the page thread had done at its last commit.
 #[derive(Clone, Copy)]
 struct PageMark {
     stages: FrameStageTotals,
     counts: EngineCounts,
 }
 
+/// The input the next commit answers, and when it arrived (for `input_wait_ms`).
 struct Pending {
     note: InputNote,
-    /// The page thread's totals when the first step arrived: dispatch is what the input's time
-    /// to the commit leaves once the phases are taken out.
     at: Instant,
     stages: FrameStageTotals,
 }
@@ -174,6 +189,64 @@ struct Pending {
 thread_local! {
     static LAST: Cell<Option<PageMark>> = const { Cell::new(None) };
     static PENDING: std::cell::RefCell<Option<Pending>> = const { std::cell::RefCell::new(None) };
+    /// The outermost input handler running on this thread: when its open segment began, and the
+    /// stage totals then. Dispatch is the time inside handlers that no stage claims.
+    static SCOPE: Cell<Option<(Instant, FrameStageTotals)>> = const { Cell::new(None) };
+    static SCOPE_DEPTH: Cell<u32> = const { Cell::new(0) };
+    /// Dispatch time not yet given to a commit.
+    static DISPATCH_MS: Cell<f64> = const { Cell::new(0.0) };
+}
+
+/// The stage time in `d` that is a phase of its own: the page's stages and the presenter's
+/// (which run on this thread with the content thread off, and are logged as the frame's
+/// composite, raster and present).
+fn claimed_ms(d: &FrameStageTotals) -> f64 {
+    d.script_ms
+        + d.build_ms
+        + d.layout_ms
+        + d.display_list_ms
+        + d.svg_ms
+        + d.snapshot_ms
+        + d.acquire_ms
+        + d.execute_ms
+        + d.present_ms
+}
+
+/// Close the open segment of the running handler at `now`: its unclaimed time is dispatch.
+fn close_segment(now: Instant, totals: FrameStageTotals) {
+    if let Some((start, before)) = SCOPE.with(Cell::get) {
+        let ms = now.saturating_duration_since(start).as_secs_f64() * 1000.0
+            - claimed_ms(&totals.since(&before));
+        DISPATCH_MS.with(|d| d.set(d.get() + ms.max(0.0)));
+    }
+}
+
+/// An input handler running (`Engine::wheel_phase_at`, `Engine::scroll_view`): dispatch is timed
+/// from here until it is dropped, less every stage inside it. Nested handlers count once.
+pub(crate) struct InputScope(());
+
+fn open_scope() -> InputScope {
+    let depth = SCOPE_DEPTH.with(|d| {
+        d.set(d.get() + 1);
+        d.get()
+    });
+    if depth == 1 {
+        SCOPE.with(|s| s.set(Some((Instant::now(), frame_stage_totals()))));
+    }
+    InputScope(())
+}
+
+impl Drop for InputScope {
+    fn drop(&mut self) {
+        let depth = SCOPE_DEPTH.with(|d| {
+            d.set(d.get().saturating_sub(1));
+            d.get()
+        });
+        if depth == 0 {
+            close_segment(Instant::now(), frame_stage_totals());
+            SCOPE.with(|s| s.set(None));
+        }
+    }
 }
 
 fn note(kind: &'static str, dx: f32, dy: f32, phase: &'static str) {
@@ -207,10 +280,10 @@ fn note(kind: &'static str, dx: f32, dy: f32, phase: &'static str) {
 }
 
 /// A wheel step reached the engine (`Engine::wheel_phase_at`): `gesture` is a trackpad's (a step
-/// of a phased gesture), `began` its first step.
-pub(crate) fn note_wheel(dx: f32, dy: f32, gesture: bool, began: bool) {
+/// of a phased gesture), `began` its first step. Keep the scope for the handler's length.
+pub(crate) fn note_wheel(dx: f32, dy: f32, gesture: bool, began: bool) -> Option<InputScope> {
     if !enabled() {
-        return;
+        return None;
     }
     let phase = match (gesture, began) {
         (_, true) => "began",
@@ -218,14 +291,19 @@ pub(crate) fn note_wheel(dx: f32, dy: f32, gesture: bool, began: bool) {
         (false, false) => "none",
     };
     note(if gesture { "trackpad" } else { "wheel" }, dx, dy, phase);
+    Some(open_scope())
 }
 
-/// A scroll by keys or the scrollbar (`Engine::scroll_view` with no wheel before it).
-pub(crate) fn note_scroll(dx: f32, dy: f32) {
-    if !enabled() || PENDING.with(|p| p.borrow().is_some()) {
-        return;
+/// A scroll by keys or the scrollbar (`Engine::scroll_view`; a wheel before it has noted the
+/// input already). Keep the scope for the handler's length.
+pub(crate) fn note_scroll(dx: f32, dy: f32) -> Option<InputScope> {
+    if !enabled() {
+        return None;
     }
-    note("scroll", dx, dy, "none");
+    if PENDING.with(|p| p.borrow().is_none()) {
+        note("scroll", dx, dy, "none");
+    }
+    Some(open_scope())
 }
 
 fn brief(url: &Url) -> String {
@@ -247,6 +325,7 @@ pub(crate) fn take_page_work(
     if !enabled() {
         return None;
     }
+    let now = Instant::now();
     let stages = frame_stage_totals();
     let counts = engine_counts();
     let last = LAST.with(|l| l.replace(Some(PageMark { stages, counts })));
@@ -255,16 +334,18 @@ pub(crate) fn take_page_work(
         // The thread's first commit: everything so far (the load's work).
         None => (stages, counts),
     };
+    // A handler still running (a scroll draws inside its wheel's handler): its time so far is this
+    // frame's dispatch, and the rest of it the next frame's.
+    if SCOPE.with(Cell::get).is_some() {
+        close_segment(now, stages);
+        SCOPE.with(|s| s.set(Some((now, stages))));
+    }
+    let dispatch_ms = DISPATCH_MS.with(|d| d.replace(0.0));
     let pending = PENDING.with(|p| p.borrow_mut().take());
-    let dispatch_ms = pending.as_ref().map_or(0.0, |p| {
-        let since = stages.since(&p.stages);
-        let claimed = since.script_ms
-            + since.build_ms
-            + since.layout_ms
-            + since.display_list_ms
-            + since.svg_ms
-            + since.snapshot_ms;
-        (p.at.elapsed().as_secs_f64() * 1000.0 - claimed).max(0.0)
+    // From the input to this commit: what no phase and no handler claims is waiting.
+    let input_wait_ms = pending.as_ref().map(|p| {
+        let total = now.saturating_duration_since(p.at).as_secs_f64() * 1000.0;
+        (total - claimed_ms(&stages.since(&p.stages)) - dispatch_ms).max(0.0)
     });
     Some(std::sync::Arc::new(PageWork {
         thread: thread_name(),
@@ -272,6 +353,7 @@ pub(crate) fn take_page_work(
         role: if chrome { "chrome" } else { "page" },
         url: url.map(brief).unwrap_or_default(),
         input: pending.map(|p| p.note),
+        input_wait_ms,
         dispatch_ms,
         script_ms: d.script_ms.max(0.0),
         style_ms: (d.build_ms + d.svg_ms).max(0.0),
@@ -360,6 +442,7 @@ pub(crate) fn frame_line(
             "kind": i.kind, "dx": i.dx, "dy": i.dy, "phase": i.phase, "events": i.events,
         })),
         "input_to_present_ms": input_to_present_ms.map_or(Value::Null, |ms| json!(round3(ms))),
+        "input_wait_ms": page.and_then(|w| w.input_wait_ms).map_or(Value::Null, |ms| json!(round3(ms))),
         "phases_ms": phase_map,
         "threads": {
             "page": page.map_or(Value::Null, |w| json!(w.thread)),
@@ -382,15 +465,89 @@ pub(crate) fn frame_line(
     line.to_string()
 }
 
+/// Lines waiting for the writer thread, at most; past it a line is dropped and counted.
+pub const QUEUE_LINES: usize = 4096;
+
+/// The open file, on the writer thread.
 struct Sink {
     out: std::io::BufWriter<std::fs::File>,
     held: usize,
-    flushed: Instant,
     written: u64,
     full: bool,
 }
 
-static SINK: Mutex<Option<Option<Sink>>> = Mutex::new(None);
+impl Sink {
+    fn write(&mut self, line: &str) {
+        if self.full {
+            return;
+        }
+        let bytes = line.len() as u64 + 1;
+        if self.written + bytes + 64 > MAX_FILE_BYTES {
+            let _ = writeln!(self.out, "{{\"truncated\":true}}");
+            self.flush();
+            self.full = true;
+            return;
+        }
+        let _ = writeln!(self.out, "{line}");
+        self.written += bytes;
+        self.held += 1;
+        if self.held >= FLUSH_LINES {
+            self.flush();
+        }
+    }
+
+    fn flush(&mut self) {
+        let _ = self.out.flush();
+        self.held = 0;
+    }
+}
+
+/// Lines dropped because the writer thread fell behind (or could not open its file).
+static DROPPED: AtomicU64 = AtomicU64::new(0);
+
+/// Lines the frame log has dropped so far rather than wait for its writer.
+pub fn dropped_lines() -> u64 {
+    DROPPED.load(Ordering::Relaxed)
+}
+
+/// The writer thread's queue, started with the first line. `None` when the thread could not start.
+fn queue() -> Option<&'static SyncSender<String>> {
+    static QUEUE: OnceLock<Option<SyncSender<String>>> = OnceLock::new();
+    QUEUE
+        .get_or_init(|| {
+            let (tx, rx) = sync_channel::<String>(QUEUE_LINES);
+            std::thread::Builder::new()
+                .name("hiwave-frame-log".into())
+                .spawn(move || writer(rx))
+                .map_err(|e| tracing::warn!(error = %e, "Frame log: no writer thread; no frames are logged"))
+                .ok()
+                .map(|_| tx)
+        })
+        .as_ref()
+}
+
+/// The writer thread: opens the file, writes what comes, flushes every [`FLUSH_LINES`] lines and
+/// whenever a second passes with none, and notes drops as `{"dropped_lines": n}` lines.
+fn writer(rx: Receiver<String>) {
+    // Without a file the thread ends, and every later line counts as dropped.
+    let Some(mut sink) = open() else { return };
+    let mut reported = 0;
+    loop {
+        match rx.recv_timeout(FLUSH_EVERY) {
+            Ok(line) => sink.write(&line),
+            Err(RecvTimeoutError::Timeout) => sink.flush(),
+            Err(RecvTimeoutError::Disconnected) => {
+                sink.flush();
+                return;
+            }
+        }
+        let dropped = dropped_lines();
+        if dropped != reported {
+            reported = dropped;
+            sink.write(&json!({ "dropped_lines": dropped }).to_string());
+        }
+    }
+}
 
 /// `~/Library/Logs/hiwave` (or `HIWAVE_FRAME_LOG_DIR`) and the file's name for now.
 fn file_path() -> Option<PathBuf> {
@@ -448,7 +605,6 @@ fn open() -> Option<Sink> {
             let mut sink = Sink {
                 out: std::io::BufWriter::with_capacity(256 * 1024, file),
                 held: 0,
-                flushed: Instant::now(),
                 written: 0,
                 full: false,
             };
@@ -460,7 +616,7 @@ fn open() -> Option<Sink> {
                 "long_frame_ms": LONG_FRAME_MS,
                 "very_long_frame_ms": VERY_LONG_FRAME_MS,
             });
-            let _ = writeln!(sink.out, "{header}");
+            sink.write(&header.to_string());
             Some(sink)
         }
         Err(e) => {
@@ -470,32 +626,15 @@ fn open() -> Option<Sink> {
     }
 }
 
-/// Write one line (buffered).
+/// Hand one line to the writer thread. Never waits: a full queue drops the line and counts it.
 pub(crate) fn write_line(line: &str) {
     #[cfg(test)]
     if test_sink::take(line) {
         return;
     }
-    let Ok(mut slot) = SINK.lock() else { return };
-    let sink = slot.get_or_insert_with(open);
-    let Some(sink) = sink.as_mut() else { return };
-    if sink.full {
-        return;
-    }
-    let bytes = line.len() as u64 + 1;
-    if sink.written + bytes + 64 > MAX_FILE_BYTES {
-        let _ = writeln!(sink.out, "{{\"truncated\":true}}");
-        let _ = sink.out.flush();
-        sink.full = true;
-        return;
-    }
-    let _ = writeln!(sink.out, "{line}");
-    sink.written += bytes;
-    sink.held += 1;
-    if sink.held >= FLUSH_LINES || sink.flushed.elapsed() >= FLUSH_EVERY {
-        let _ = sink.out.flush();
-        sink.held = 0;
-        sink.flushed = Instant::now();
+    let sent = queue().is_some_and(|q| q.try_send(line.to_string()).is_ok());
+    if !sent {
+        DROPPED.fetch_add(1, Ordering::Relaxed);
     }
 }
 

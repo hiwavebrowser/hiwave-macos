@@ -29,9 +29,10 @@ python3 tools/frames/summarize.py ~/Library/Logs/hiwave/frames-<stamp>.jsonl
 
 It prints:
 
-- frame time p50, p95 and p99;
+- frame time p50, p95 and p99 (the frame's work; waiting is reported apart, as `input_wait_ms`);
 - the number of long frames (over 16.7 ms and over 50 ms), overall and during a scroll;
-- the interval between scroll frames, and the time from input to present;
+- the interval between scroll frames (a gesture's first frame is left out: its interval is the idle
+  gap before the gesture), the time from input to present, and the input's wait for its frame;
 - the frames grouped by the phase that took most of their time;
 - every full-page rebuild during a scroll;
 - the worst 20 frames, with their phases, threads and work counters.
@@ -51,7 +52,8 @@ There is one JSON object per presented frame, after a header line. The format is
 | `new` | `false` for a redraw of a frame already shown, such as a resize or the one-second refresh. A redraw has no page work. |
 | `input` | the scroll input the frame answers: `kind` (`trackpad`, `wheel`, `scroll` for keys or the scrollbar), `dx`/`dy` summed over `events` steps, `phase` (`began`, `changed`, `none`); `null` for none |
 | `input_to_present_ms` | from the oldest input's native event time to this present |
-| `phases_ms` | `dispatch`, `script`, `style`, `layout`, `paint` (the page side); `composite` (surface acquire), `raster` (the renderer's draw, with image uploads), `present` |
+| `input_wait_ms` | how long the input waited for its frame: from its arrival to the frame's commit, less every phase and the input handlers' own time. Latency, not work: not in `frame_ms` |
+| `phases_ms` | `dispatch` (time inside input handlers no other phase claims), `script`, `style`, `layout`, `paint` (the page side); `composite` (surface acquire), `raster` (the renderer's draw, with image uploads), `present` |
 | `threads` | `page`: the thread that did the page phases (`main` unless `HIWAVE_CONTENT_THREAD=1`); `present`: the thread that drew |
 | `counters` | `elements_restyled`, `boxes_laid_out`, `display_items` (what was painted), `layout_passes`, `style_builds`, `full_rebuilds` and `full_rebuild` (the whole box tree was rebuilt) |
 | `raster` | display-list commands, how many were culled as off-screen, and GPU quads |
@@ -61,8 +63,10 @@ How the phases are counted:
 
 - The page phases are what the page thread spent since its previous frame. Work that produced
   no new frame (a relayout that changed nothing) is counted in the next frame.
-- With the content thread off, work for the browser's own views on the same thread is also
-  counted in the next page frame.
+- A frame takes what its thread did since the thread's previous frame, whichever view the work
+  was for. With the content thread off, the browser's own views (role `chrome`) share the thread,
+  so work lands in the frame of whichever view commits next, usually the view it was for. Their
+  frames are logged with `role: chrome`, and `summarize.py` leaves them out unless `--all`.
 - A scroll is drawn first, before the page hears about it. The page's scroll listeners, and any
   relayout they cause, show up as the next frame. That frame has no input of its own;
   `summarize.py` counts it as part of the scroll if it comes within 300 ms.
@@ -75,7 +79,10 @@ read, nothing is formatted, and no file is made.
 When it is on:
 
 - The work counters are counted, the same ones the perf gate uses with `RUSTKIT_WORK_COUNTERS`.
-- Each frame formats one line, of a few hundred bytes.
-- The buffer is flushed every second or every 256 lines. If the app is killed, at most the last
-  second is lost.
+- Each frame formats one line, of a few hundred bytes, on the thread that drew it, and hands it to
+  a writer thread over a bounded queue (4096 lines). The drawing thread never waits for the file.
+  If the writer falls behind, lines are dropped and counted: a `{"dropped_lines": n}` line in the
+  file.
+- The writer opens the file and flushes it every 256 lines, or after a second with none. If the
+  app is killed, at most the last second is lost.
 - The file stops at 512 MB.

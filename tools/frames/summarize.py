@@ -8,7 +8,8 @@ line per presented frame. This prints:
 
 - frame time (the frame's work, phases summed) p50/p95/p99 and the long-frame counts (over 16.7 ms
   and over 50 ms), for all new frames and for the frames of a scroll;
-- the interval between presented frames and input-to-present during a scroll;
+- the interval between presented frames during a scroll (a gesture's first frame left out: its
+  interval is the idle gap before it), input-to-present, and the input's wait for its frame;
 - the frames grouped by cause: the phase that took most of each frame;
 - the worst N frames (default 20) with their phase breakdown, threads and counters;
 - every full box-tree rebuild during a scroll.
@@ -64,16 +65,21 @@ def dominant(frame: dict) -> str:
 
 
 def mark_scroll(frames: list[dict]) -> None:
-    """Set `_scroll` on frames that answered a scroll input or followed one within 300 ms."""
+    """Set `_scroll` on frames that answered a scroll input or followed one within 300 ms, and
+    `_after_scroll` on those whose previous frame on the view was also in a scroll (the frames whose
+    interval measures the scroll, not the idle gap before it)."""
     last_input: dict[int, float] = {}
+    prev_scroll: dict[int, bool] = {}
     for f in frames:
         view = f.get("view")
+        f["_after_scroll"] = prev_scroll.get(view, False)
         if f.get("input"):
             last_input[view] = f["t_ms"]
             f["_scroll"] = True
         else:
             at = last_input.get(view)
             f["_scroll"] = at is not None and f["t_ms"] - at <= SCROLL_TAIL_MS
+        prev_scroll[view] = f["_scroll"]
 
 
 def stats_line(label: str, values: list[float]) -> str:
@@ -94,6 +100,7 @@ def describe(f: dict) -> str:
     phases = " ".join(f"{p}={ph.get(p, 0):.1f}" for p in PHASES if ph.get(p, 0) >= 0.05)
     return (
         f"  t={f['t_ms'] / 1000:.3f}s frame={f['frame_ms']:.1f}ms interval={f.get('interval_ms', 0):.1f}ms "
+        f"input_wait={f.get('input_wait_ms') or 0:.1f}ms "
         f"cause={dominant(f)} input={what}{' SCROLL' if f.get('_scroll') else ''}\n"
         f"    phases: {phases or '-'}\n"
         f"    threads: page={th.get('page')} present={th.get('present')}\n"
@@ -125,10 +132,19 @@ def summarize(frames: list[dict], include_all: bool = False, worst: int = 20) ->
             f"long scroll frames: {sum(1 for f in scroll if f.get('over_16ms'))} over 16.7 ms, "
             f"{sum(1 for f in scroll if f.get('over_50ms'))} over 50 ms"
         )
-        out.append(stats_line("interval between scroll frames", [f.get("interval_ms", 0) for f in scroll[1:]]))
+        # A gesture's first frame (`began`), or one after a frame that was not in a scroll, measures
+        # the gap before the gesture: left out.
+        steady = [
+            f for f in scroll
+            if f.get("_after_scroll") and (f.get("input") or {}).get("phase") != "began"
+        ]
+        out.append(stats_line("interval between scroll frames", [f.get("interval_ms", 0) for f in steady]))
         waits = [f["input_to_present_ms"] for f in scroll if f.get("input_to_present_ms") is not None]
         if waits:
             out.append(stats_line("input to present, scroll", waits))
+        queued = [f["input_wait_ms"] for f in scroll if f.get("input_wait_ms") is not None]
+        if queued:
+            out.append(stats_line("input wait before its frame (not in frame time), scroll", queued))
 
     out.append("")
     out.append("by cause (the phase that took most of the frame):")

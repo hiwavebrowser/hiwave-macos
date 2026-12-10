@@ -5428,7 +5428,7 @@ impl Engine {
     ) -> Result<bool, EngineError> {
         let _hold = wgate::hold("scroll");
         // The frame log: a scroll with no wheel before it (keys, the scrollbar).
-        frame_log::note_scroll(delta_x, delta_y);
+        let _input_scope = frame_log::note_scroll(delta_x, delta_y);
         let view = self
             .views
             .get_mut(&id)
@@ -5533,7 +5533,7 @@ impl Engine {
         began: bool,
     ) -> Result<bool, EngineError> {
         // The frame log: the input the next frame answers.
-        frame_log::note_wheel(delta_x, delta_y, gesture, began);
+        let _input_scope = frame_log::note_wheel(delta_x, delta_y, gesture, began);
         // A gesture that begins starts a new scroll sequence: whatever the
         // last one held (its scroller, its first wheel's fate) is let go,
         // however soon this follows it (R1 on #1121).
@@ -29711,8 +29711,9 @@ impl Engine {
             };
         // The frame log (SCROLL-LAG): a frame to draw carries what the page thread spent since its
         // last one. A frame's document is drawn by its parent's frame, whose commit takes the work.
-        if moved && !identical && !self.is_frame_view(id) {
-            if let Some((chrome, url)) = log {
+        // The log's flag first: with it off nothing else is read (R2 on #1857).
+        if let Some((chrome, url)) = log {
+            if moved && !identical && !self.is_frame_view(id) {
                 commit.page_work = frame_log::take_page_work(id.raw(), chrome, url.as_ref());
             }
         }

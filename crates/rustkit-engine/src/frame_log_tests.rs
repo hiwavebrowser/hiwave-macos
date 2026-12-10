@@ -27,6 +27,7 @@ fn page_work() -> PageWork {
             phase: "changed",
             events: 2,
         }),
+        input_wait_ms: Some(9.0),
         dispatch_ms: 0.25,
         script_ms: 4.0,
         style_ms: 6.0,
@@ -83,6 +84,8 @@ fn a_frame_line_holds_every_phase_its_threads_counters_and_marks() {
     assert_eq!(v["input"]["phase"], "changed");
     assert_eq!(v["input"]["events"], 2);
     assert_eq!(v["input_to_present_ms"], 31.0);
+    // Latency, not work: not in frame_ms below.
+    assert_eq!(v["input_wait_ms"], 9.0);
     let phases = &v["phases_ms"];
     for (name, ms) in [
         ("dispatch", 0.25),
@@ -244,20 +247,50 @@ fn an_input_frame_that_does_no_work_is_not_long() {
     let lines = frame_log::capture_for_this_thread(true);
     let server = serve_routes(vec![("/", "text/html", TALL.to_string())]);
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
-    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 300 }).expect("view");
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    rt.block_on(engine.load_url(view, Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap()))
-        .expect("load");
+    let view = engine
+        .create_headless_view(Bounds {
+            x: 0,
+            y: 0,
+            width: 400,
+            height: 300,
+        })
+        .expect("view");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(engine.load_url(
+        view,
+        Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap(),
+    ))
+    .expect("load");
     let loaded = lines.borrow().len();
     frame_log::note_wheel(0.0, -40.0, true, true);
     std::thread::sleep(std::time::Duration::from_millis(60));
-    assert!(engine.scroll_view(view, 0.0, -40.0).expect("scroll"), "the page scrolled");
-    let frames: Vec<serde_json::Value> =
-        lines.borrow()[loaded..].iter().map(|l| serde_json::from_str(l).expect("JSON line")).collect();
-    let f = frames.iter().find(|f| !f["input"].is_null()).unwrap_or_else(|| panic!("an input frame: {frames:#?}"));
+    assert!(
+        engine.scroll_view(view, 0.0, -40.0).expect("scroll"),
+        "the page scrolled"
+    );
+    let frames: Vec<serde_json::Value> = lines.borrow()[loaded..]
+        .iter()
+        .map(|l| serde_json::from_str(l).expect("JSON line"))
+        .collect();
+    let f = frames
+        .iter()
+        .find(|f| !f["input"].is_null())
+        .unwrap_or_else(|| panic!("an input frame: {frames:#?}"));
     // Margins for a loaded runner: the wait is 60 ms, the scroll's own work a few.
-    assert!(f["input_wait_ms"].as_f64().unwrap_or(0.0) >= 50.0, "the wait is reported: {f}");
-    assert!(f["phases_ms"]["dispatch"].as_f64().unwrap() < 30.0, "dispatch is not the wait: {f}");
-    assert!(f["frame_ms"].as_f64().unwrap() < 40.0, "the wait is not the frame's work: {f}");
+    assert!(
+        f["input_wait_ms"].as_f64().unwrap_or(0.0) >= 50.0,
+        "the wait is reported: {f}"
+    );
+    assert!(
+        f["phases_ms"]["dispatch"].as_f64().unwrap() < 30.0,
+        "dispatch is not the wait: {f}"
+    );
+    assert!(
+        f["frame_ms"].as_f64().unwrap() < 40.0,
+        "the wait is not the frame's work: {f}"
+    );
     assert_eq!(f["over_50ms"], false, "{f}");
 }
