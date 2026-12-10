@@ -2,7 +2,7 @@
 //! (`build_in`: WRAPPERS_JS, web_*.js, ~0.5 MB) in the new realm. Every
 //! realm of one runtime installs the same sources, so they should be parsed
 //! once per runtime: on develop cf0f9cbe each realm parsed all of them again
-//! (~110 ms of a ~134 ms spare build on legion5 in release, measured
+//! (~110 ms of a ~134 ms spare build on the Linux gate box in release, measured
 //! 2026-12-04). Runs in rustkit-bindings' lib tests.
 
 use super::*;

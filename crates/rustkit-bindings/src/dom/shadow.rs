@@ -127,7 +127,7 @@ pub(super) fn install(
             }
         }),
     )?;
-    runtime.evaluate_script(SHADOW_JS)?;
+    runtime.install_script(SHADOW_JS)?;
     Ok(())
 }
 

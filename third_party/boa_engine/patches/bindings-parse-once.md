@@ -26,7 +26,14 @@ scripts, which are not repeated and must not be kept. `HIWAVE_BINDINGS_PARSE_ONC
 parses every time, as before: the rollback switch and the A/B arm. The context keeps every
 distinct embedder text for its life (~1 MB of trees for the binding set).
 
-**Cost.** legion5, release, one binary, the switch as the arm:
+**Only install scripts are kept** (R1 HOLD, 12-05). Host turns write their arguments into their
+source (`runTimers(horizon)`, `fireMouse(x, y)`, `net.deliver(payload)`), so keying every
+`call_with_host` and unnamed `evaluate` source kept one tree per turn for the page's life. Only
+rustkit-js's `install_with_host` / `install_script`, which take `&'static str`, reach
+`parse_shared`; every other source is parsed and dropped. `Context::shared_script_count` counts
+the kept texts. The key is the text alone (see `Script::parse_shared`).
+
+**Cost.** The Linux gate box, release, one binary, the switch as the arm:
 - a realm build after the first in a runtime (`realm_build_cost`, ignored test, median of 30, 3
   interleaved rounds): 122.0 / 121.7 / 122.3 ms -> 56.3 / 57.1 / 56.0 ms.
 - a spare (`frames_sync_blank_tests::spare_build_cost`, `HIWAVE_NESTED_CONTEXTS=1`, median of 40, 2
@@ -34,6 +41,8 @@ distinct embedder text for its life (~1 MB of trees for the binding set).
 - the first realm of a runtime (a top-level page) still parses everything: unchanged by design.
 
 Pins: `binding_parse_once_tests.rs` `a_later_realm_in_a_runtime_parses_no_binding_source_again`
-(the `JsRuntime::embedder_parses` counter: a later realm parses 0; 44 before), run by
+(the `JsRuntime::embedder_parses` counter: a later realm parses 0; 44 before) and
+`host_turns_and_page_evaluations_keep_no_parse` (500 host turns and evaluations keep 0 more; 500
+before the fix), run by
 rustkit-bindings' lib tests. rustkit-js, rustkit-bindings and the rustkit-engine headless lib suite
 unchanged (Linux: the same 65 known failures as develop cf0f9cbe, none new).

@@ -123,7 +123,13 @@ impl Script {
     /// `parse` would have made it. Returns the script and whether `text` was parsed (`false` when
     /// the kept tree was used).
     ///
-    /// Only for embedder sources: the context keeps every distinct `text` for its life.
+    /// Only for embedder sources: the context keeps every distinct `text` for its life, so only
+    /// texts fixed at build time may come here (rustkit-js's `install_with_host` and
+    /// `install_script` take `&'static str`), never one that carries a call's arguments.
+    ///
+    /// The kept tree is keyed by `text` alone: a later call with the same text under another
+    /// strictness or `path` reuses the first parse (its strictness, its path in the tree, its
+    /// parser identifier). The bindings install each text once per realm, the same way every time.
     ///
     /// # Errors
     ///
