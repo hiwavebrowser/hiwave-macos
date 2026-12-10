@@ -341,4 +341,24 @@ mod tests {
             Some("a=1")
         );
     }
+
+    /// MULTI-VIEW-TABS: every tab's engine shares one jar, so a panic on one
+    /// page thread while it holds the lock must not break every later
+    /// request in every tab. Suite: `cargo test -p rustkit-http --lib`
+    /// (develop-compile).
+    #[test]
+    fn a_poisoned_jar_keeps_working() {
+        let jar = std::sync::Arc::new(CookieJar::new());
+        let u = url("https://example.com/");
+        jar.set(&u, "before=1", CookieSource::Http);
+        let held = std::sync::Arc::clone(&jar);
+        let _ = std::thread::spawn(move || {
+            let _guard = held.inner.lock().unwrap();
+            panic!("a page thread panics while holding the jar");
+        })
+        .join();
+        assert!(jar.inner.is_poisoned());
+        jar.set(&u, "after=2", CookieSource::Http);
+        assert_eq!(jar.header_for(&u, false).as_deref(), Some("before=1; after=2"));
+    }
 }
