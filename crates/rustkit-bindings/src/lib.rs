@@ -211,6 +211,8 @@ mod web_canvas;
 mod web_media;
 mod worker_host;
 #[cfg(test)]
+mod web_broadcast_tests;
+#[cfg(test)]
 mod web_canvas_tests;
 #[cfg(test)]
 mod web_canvas_raster_tests;
