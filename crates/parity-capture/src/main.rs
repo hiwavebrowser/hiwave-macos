@@ -1056,9 +1056,12 @@ fn capture_worker_spec(content_thread: bool) -> (&'static str, usize) {
 }
 
 /// The user agent the shipping RustKit content view sends
-/// (hiwave-app/src/webview_rustkit.rs). Live sites branch on it, so a URL
-/// capture must present as the product does, not as a test tool.
-const PRODUCT_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15 HiWave/1.0";
+/// (hiwave-app/src/webview_rustkit.rs): the network identity profile
+/// (docs/NETWORK_IDENTITY.md). Live sites branch on it, so a URL capture
+/// must present as the product does, not as a test tool.
+fn product_user_agent() -> &'static str {
+    rustkit_engine::identity::user_agent()
+}
 
 /// The capture, then its Inspector event log and summary, whichever way
 /// the capture ended.
@@ -1175,7 +1178,7 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
     // product's. URL mode runs the page's scripts, as the browser does;
     // fixture mode does not (the campaign fixtures are static pages).
     let user_agent = if url.is_some() {
-        PRODUCT_USER_AGENT
+        product_user_agent()
     } else {
         "ParityCapture/1.0"
     };

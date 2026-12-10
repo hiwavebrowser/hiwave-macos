@@ -29,6 +29,8 @@ pub(crate) struct ServedRequest {
     pub(crate) answered: Option<Instant>,
     /// `answered` on the wall clock, to compare with a page's `Date.now()`.
     pub(crate) answered_wall: Option<std::time::SystemTime>,
+    /// The request line and headers as received.
+    pub(crate) head: String,
 }
 
 impl Server {
@@ -95,7 +97,7 @@ pub(crate) fn serve_byte_routes(routes: Vec<(&'static str, &'static str, Vec<u8>
                 let path = head.split_whitespace().nth(1).unwrap_or("/").to_string();
                 let entry = {
                     let mut log = logged.lock().unwrap();
-                    log.push(ServedRequest { path: path.clone(), arrived: Instant::now(), answered: None, answered_wall: None });
+                    log.push(ServedRequest { path: path.clone(), arrived: Instant::now(), answered: None, answered_wall: None, head: head.clone() });
                     log.len() - 1
                 };
                 let length = head
