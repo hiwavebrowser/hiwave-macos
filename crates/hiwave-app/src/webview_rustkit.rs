@@ -284,6 +284,17 @@ fn content_cookie_jar() -> Arc<rustkit_net::CookieJar> {
     Arc::new(rustkit_net::CookieJar::new())
 }
 
+/// The builder for an app-owned page (chrome, shelf, Inspector, settings).
+fn app_engine_builder() -> EngineBuilder {
+    content_engine_builder()
+}
+
+/// The builder for a web content view: [`content_engine_builder`] with the
+/// cookie jar every tab shares.
+fn content_view_builder() -> EngineBuilder {
+    content_engine_builder()
+}
+
 /// The engine builder for content views, before the shield is attached.
 fn content_engine_builder() -> EngineBuilder {
     let turn_budget = live_turn_budget_ms(
@@ -2077,6 +2088,17 @@ mod tests {
         for unchanged in ["", "0", "300001", "3600000", "-5", "60s", " 60000", "6e4", "999999999"] {
             assert_eq!(live_turn_budget_ms(Some(unchanged), Some("1")), 5_000, "{unchanged:?}");
         }
+    }
+
+    /// R2 on #1842: an app-owned page (chrome, shelf, Inspector, settings)
+    /// has no URL, so a request from it counts as same-origin; with the
+    /// content jar it would send and store the user's site cookies. App pages
+    /// get none (their engine keeps its own, empty jar); web content views get
+    /// the shared one.
+    #[test]
+    fn app_views_do_not_get_the_content_jar() {
+        assert!(app_engine_builder().config().cookie_jar.is_none(), "an app page has no shared jar");
+        assert!(content_view_builder().config().cookie_jar.is_some(), "a content view has the shared jar");
     }
 
     #[test]
