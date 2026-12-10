@@ -19,6 +19,7 @@ use std::sync::Arc;
 use rustkit_bindings::{DomBindings, DomDirty};
 // Re-export IpcMessage for external use
 pub use rustkit_bindings::IpcMessage;
+pub use rustkit_bindings::{DialogAnswer, DialogKind, DialogRequest};
 /// The clipboard edit commands use (CH2.E1); a platform one plugs in with
 /// [`Engine::set_clipboard`].
 pub use rustkit_dom::clipboard::{self, Clipboard, MemoryClipboard, SharedClipboard};
@@ -419,6 +420,8 @@ pub use diagnostics::{
 };
 #[cfg(all(test, feature = "headless"))]
 mod diagnostics_tests;
+#[cfg(all(test, feature = "headless"))]
+mod dialogs_tests;
 #[cfg(all(test, feature = "headless"))]
 mod nested_body_tests;
 mod inspector_page;
@@ -3032,6 +3035,12 @@ pub struct ClickOutcome {
     pub navigate: Option<String>,
 }
 
+/// DIALOGS: what shows a page's alert, confirm or prompt
+/// ([`Engine::set_dialog_handler`]). It runs on the page's thread, inside the
+/// page's script, which waits for its answer: it must not call back into the
+/// engine.
+pub type EngineDialogHandler = Rc<dyn Fn(EngineViewId, &DialogRequest) -> DialogAnswer>;
+
 /// Wake the window thread when an inserted script's fetch finishes.
 ///
 /// `wake` only posts an event the loop already turns into a live pump. The
@@ -4230,6 +4239,9 @@ pub struct Engine {
     /// (`docs/design/MEDIA_AVF.md` §3.2). `None` (the default until step 6): media
     /// elements load their metadata and nothing more.
     media_backend: Option<Arc<dyn rustkit_media::host::MediaBackend>>,
+    /// DIALOGS: what shows the pages' alerts, confirms and prompts
+    /// ([`Engine::set_dialog_handler`]); every page's bindings ask it.
+    dialogs: Rc<std::cell::RefCell<Option<EngineDialogHandler>>>,
     /// One navigation sequence, shared with the window handle.
     nav_seq: Arc<AtomicU64>,
     /// `Some` replaces Boa's host re-entry cap for runtimes this engine creates.
@@ -4618,6 +4630,7 @@ impl Engine {
             presenter,
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq,
             host_reentry_override: None,
             clipboard: if system_clipboard {
@@ -6654,6 +6667,31 @@ impl Engine {
             return Some((padding_box.x, padding_box.y));
         }
         b.children.iter().find_map(|c| Self::box_origin(c, node))
+    }
+
+    /// DIALOGS: show the pages' alerts, confirms and prompts (their frames'
+    /// too) with `handler`, from now on, in every view. `None` (the default,
+    /// and what a headless capture keeps): none is shown, and each is
+    /// answered as cancelled (confirm false, prompt null).
+    pub fn set_dialog_handler(&mut self, handler: Option<EngineDialogHandler>) {
+        *self.dialogs.borrow_mut() = handler;
+    }
+
+    /// The handler view `id`'s bindings ask: the engine's, at the time of
+    /// the dialog, cloned out of its slot first (a handler that set another
+    /// one would not be holding the slot).
+    fn dialog_forwarder(&self, id: EngineViewId) -> rustkit_bindings::DialogHandler {
+        let slot = self.dialogs.clone();
+        Rc::new(move |request: &DialogRequest| {
+            let handler = slot.borrow().clone();
+            match handler {
+                Some(handler) => handler(id, request),
+                None => {
+                    debug!(kind = ?request.kind, "Dialog not shown: no dialog handler");
+                    DialogAnswer::Dismiss
+                }
+            }
+        })
     }
 
     /// Deliver a primary-button release at VIEWPORT coordinates: `pointerup`,
@@ -36579,6 +36617,7 @@ mod tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -37365,6 +37404,7 @@ mod tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -37438,6 +37478,7 @@ mod tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -37528,6 +37569,7 @@ mod tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -37744,6 +37786,7 @@ mod tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -37840,6 +37883,7 @@ mod tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -37956,6 +38000,7 @@ mod tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -38036,6 +38081,7 @@ mod tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -38110,6 +38156,7 @@ mod tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -38198,6 +38245,7 @@ mod tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -38302,6 +38350,7 @@ mod tests {
                 presenter: Some(Presenter::layout_only(compositor)),
                 page_commits: HashMap::new(),
                 media_backend: None,
+            dialogs: Rc::default(),
                 nav_seq: Arc::new(AtomicU64::new(0)),
                 host_reentry_override: None,
                 clipboard: MemoryClipboard::shared(),
@@ -38407,6 +38456,7 @@ mod tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -38491,6 +38541,7 @@ mod tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -38579,6 +38630,7 @@ mod tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -38664,6 +38716,7 @@ mod tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -38740,6 +38793,7 @@ mod tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -38794,6 +38848,7 @@ mod tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -38988,6 +39043,7 @@ mod tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -39070,6 +39126,7 @@ mod tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -41660,6 +41717,7 @@ mod web_font_tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
