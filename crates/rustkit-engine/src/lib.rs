@@ -577,6 +577,8 @@ mod logical_size_tests;
 #[cfg(all(test, feature = "headless"))]
 mod window_event_path_tests;
 #[cfg(all(test, feature = "headless"))]
+mod window_open_tests;
+#[cfg(all(test, feature = "headless"))]
 mod window_frame_element_tests;
 #[cfg(all(test, feature = "headless"))]
 mod flex_remeasure_tests;
@@ -4619,6 +4621,18 @@ impl ScriptNavigation {
     }
 }
 
+/// A tab the page asked the embedder to open ([`Engine::take_open_requests`],
+/// WINDOW-OPEN).
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenRequest {
+    /// Where the tab goes, absolute.
+    pub url: String,
+    /// The page asked for the new tab to have it as `window.opener`.
+    pub opener: bool,
+    /// For the log: what asked.
+    pub initiator: String,
+}
+
 impl Engine {
     /// Create a new browser engine.
     pub fn new(config: EngineConfig) -> Result<Self, EngineError> {
@@ -7065,6 +7079,11 @@ impl Engine {
         self.form_submission(id, &form, submitter)
             .filter(|sub| sub.is_self_target())
             .map(|sub| (sub.url, false))
+    }
+
+    /// The tabs the page asked to open (WINDOW-OPEN). Nothing opens tabs yet.
+    pub fn take_open_requests(&mut self, _id: EngineViewId) -> Vec<OpenRequest> {
+        Vec::new()
     }
 
     /// [`Self::take_script_navigation_with_replace`], with what asked for it: the kind
