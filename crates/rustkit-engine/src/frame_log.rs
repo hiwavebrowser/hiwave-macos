@@ -31,8 +31,9 @@
 //! Off (the default), every hook is one cached flag test: no clock is read, nothing is formatted,
 //! no file is made. On, the drawing thread formats its line and hands it to a writer thread over a
 //! bounded queue ([`QUEUE_LINES`]); it never waits for the file. A full queue drops the line and
-//! counts it (`{"dropped_lines": n}` in the file, [`dropped_lines`]). The writer opens the file,
-//! and flushes every 256 lines or after a second with none; a process killed loses at most that.
+//! counts it (`{"dropped_lines": n}` in the file, [`dropped_lines`]). The writer opens the file
+//! and flushes every 256 lines and at least once a second; at app exit [`flush_on_exit`] has it
+//! write the rest (waiting at most 200 ms). A process killed loses at most the last second.
 //! The file stops at [`MAX_FILE_BYTES`] with a last `truncated` line.
 //! URLs lose their query and fragment, as everywhere devtools writes one.
 
@@ -501,7 +502,7 @@ impl Sink {
         let _ = writeln!(self.out, "{line}");
         self.written += bytes;
         self.held += 1;
-        if self.held >= FLUSH_LINES {
+        if self.held >= FLUSH_LINES || self.last_flush.elapsed() >= FLUSH_EVERY {
             self.flush();
         }
     }
@@ -560,8 +561,10 @@ fn writer(rx: Receiver<Msg>, path: Option<PathBuf>) {
         }
         match msg {
             Ok(Msg::Line(line)) => sink.write(&line),
-            // Not yet handled (red test first).
-            Ok(Msg::Flush(_)) => {}
+            Ok(Msg::Flush(done)) => {
+                sink.flush();
+                let _ = done.try_send(());
+            }
             Err(RecvTimeoutError::Timeout) => sink.flush(),
             Err(RecvTimeoutError::Disconnected) => {
                 sink.flush();

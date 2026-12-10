@@ -70,6 +70,9 @@ How the phases are counted:
 - A scroll is drawn first, before the page hears about it. The page's scroll listeners, and any
   relayout they cause, show up as the next frame. That frame has no input of its own;
   `summarize.py` counts it as part of the scroll if it comes within 300 ms.
+- With the content thread off, the browser's own views present on the same thread as the page.
+  Their phases are taken out of `input_wait_ms` like the page's own, though the input was still
+  waiting then, so in that mode `input_wait_ms` reads slightly low.
 
 ## Cost
 
@@ -83,6 +86,8 @@ When it is on:
   a writer thread over a bounded queue (4096 lines). The drawing thread never waits for the file.
   If the writer falls behind, lines are dropped and counted: a `{"dropped_lines": n}` line in the
   file.
-- The writer opens the file and flushes it every 256 lines, or after a second with none. If the
-  app is killed, at most the last second is lost.
+- The writer opens the file and flushes it every 256 lines and at least once a second, even
+  while lines keep coming. When the app quits (Cmd+Q, or closing its window), it asks the writer
+  to write out the rest and waits for it, at most 200 ms, so a scroll right before quitting is in
+  the file. If the app is killed instead, at most the last second is lost.
 - The file stops at 512 MB.
