@@ -2644,6 +2644,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "hiwave-profile"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "rand 0.8.5",
+ "rusqlite",
+ "rustkit-http",
+ "security-framework",
+ "tempfile",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "hiwave-shell"
 version = "0.1.0"
 dependencies = [
