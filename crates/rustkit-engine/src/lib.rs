@@ -506,6 +506,8 @@ mod script_lifecycle_tests;
 #[cfg(all(test, feature = "headless"))]
 mod relayout_cause_engine_tests;
 #[cfg(all(test, feature = "headless"))]
+mod data_attr_write_tests;
+#[cfg(all(test, feature = "headless"))]
 mod decode_pool_tests;
 mod nav_cancel;
 pub use nav_cancel::NavCanceller;
@@ -16344,6 +16346,19 @@ impl layout_ctx::LayoutCtx {
                         })
                     })
                 });
+                // CNN-REPLAY-30S: the attributes `attr()` in a value reads (no selector names them).
+                let mut attr_reads = Some(Vec::new());
+                for s in stylesheets.iter() {
+                    let rules = s.rules.iter().flat_map(|r| &r.declarations).filter_map(|d| match &d.value {
+                        rustkit_css::PropertyValue::Specified(v) => Some(v.as_str()),
+                        _ => None,
+                    });
+                    let frames = s.keyframes.iter().flat_map(|k| &k.frames).flat_map(|f| &f.declarations).map(|d| d.value.as_str());
+                    for value in rules.chain(frames) {
+                        note_attr_function_reads(value, &mut attr_reads);
+                    }
+                }
+                let attr_reads = Rc::new(attr_reads);
                 let container_first_letter = any_container_rule
                     && stylesheets
                         .iter()
@@ -16360,6 +16375,7 @@ impl layout_ctx::LayoutCtx {
                     css_vars,
                     any_container_rule,
                     any_cq_unit,
+                    attr_reads,
                     container_first_letter,
                 };
                 if let (Some(_), Some(lay)) = (&prepared.from, &lay) {
@@ -16389,6 +16405,7 @@ impl layout_ctx::LayoutCtx {
         let measured_containers = self
             .with_building_lay(|lay| {
                 lay.container_rules.set(walk);
+                *lay.attr_reads.borrow_mut() = prepared.attr_reads.clone();
                 lay.container_sizes.borrow().clone()
             })
             .unwrap_or_default();
@@ -35248,6 +35265,20 @@ fn publish_geometry(
                 .unwrap_or(true)
         })
     })));
+    // CNN-REPLAY-30S: whether a rule of the document's sheets can read attribute `name` (lowercased):
+    // a selector names it, or a value uses `attr()`. The same live index; unknown counts as yes.
+    let reads = Rc::downgrade(&lay);
+    bindings.set_attr_rules_probe(Some(Rc::new(move |name: &str| {
+        reads.upgrade().is_none_or(|lay| {
+            lay.attr_reads.borrow().as_ref().as_ref().is_none_or(|names| names.iter().any(|n| n == name))
+                || lay
+                    .rule_reads
+                    .try_borrow()
+                    .ok()
+                    .and_then(|index| index.as_ref().map(|ix| ix.reads.invalidation.attributes.contains_key(name)))
+                    .unwrap_or(true)
+        })
+    })));
     // TREE-REUSE step (2), STYLE-PAINT-CHECK: whether an inline style write can change which
     // rules match (a `style` attribute test that flips, in the document's sheets or a shadow
     // tree's that sees the node, or a `:has()`). The same live index; unknown counts as yes.
@@ -51797,6 +51828,35 @@ struct SheetsFingerprint {
     order: Vec<(SheetRef, String)>,
 }
 
+/// CNN-REPLAY-30S: add the attribute names `value`'s `attr()` functions read to `names`, or make it
+/// `None` when a name cannot be told.
+fn note_attr_function_reads(value: &str, names: &mut Option<Vec<String>>) {
+    let lower = value.to_ascii_lowercase();
+    let mut rest = lower.as_str();
+    while let Some(at) = rest.find("attr(") {
+        // Not the tail of another function's name (`xattr(`).
+        let before = rest[..at].chars().last();
+        rest = &rest[at + 5..];
+        if before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+            continue;
+        }
+        let name: String = rest
+            .trim_start()
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '|' | ':'))
+            .collect();
+        let name = name.rsplit('|').next().unwrap_or("").to_string();
+        let Some(list) = names.as_mut() else { return };
+        if name.is_empty() {
+            *names = None;
+            return;
+        }
+        if !list.contains(&name) {
+            list.push(name);
+        }
+    }
+}
+
 /// A build's sheets as the cascade reads them, kept on the view
 /// (`ViewLayout::prepared_sheets`) for the next build made `from` the same
 /// sheets: copies of the `<style>`, `<link>` and adopted sheets with the
@@ -51814,6 +51874,9 @@ pub(crate) struct PreparedSheets {
     any_container_rule: bool,
     /// CQ-UNITS: some declaration holds a container query length unit.
     any_cq_unit: bool,
+    /// CNN-REPLAY-30S: the attribute names `attr()` reads in the sheets' values (lowercased);
+    /// `None` when one cannot be told (`attr(var(--n))`).
+    attr_reads: Rc<Option<Vec<String>>>,
     container_first_letter: bool,
     /// The registered custom properties of these sheets (TRANS-F).
     registry: Option<Arc<rustkit_css::PropertyRegistry>>,
