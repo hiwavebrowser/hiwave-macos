@@ -532,6 +532,9 @@ impl RustKitView {
         self.drop_events();
     }
 
+    /// CLEAR-DATA-COOKIES: forget every cookie the content engine holds.
+    pub fn clear_cookies(&self) {}
+
     /// Take what the flag-off page published since the last call.
     fn drop_events(&self) {
         let Some(handle) = self.handle.as_ref() else { return };

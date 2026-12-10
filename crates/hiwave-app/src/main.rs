@@ -2461,6 +2461,9 @@ mod page_visibility_tests {
 mod idle_page_tests;
 
 #[cfg(all(test, target_os = "macos", feature = "rustkit"))]
+mod clear_cookies_tests;
+
+#[cfg(all(test, target_os = "macos", feature = "rustkit"))]
 mod close_tab_tests;
 
 #[cfg(all(test, target_os = "macos", feature = "rustkit"))]
