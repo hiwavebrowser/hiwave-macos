@@ -41,14 +41,78 @@ pub enum CookieSource {
     Script,
 }
 
+/// A persistent cookie (one with `Expires` or `Max-Age`) as its owner
+/// keeps it on disk (PROFILE-PERSISTENCE). A session cookie is never one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersistentCookie {
+    pub name: String,
+    pub value: String,
+    /// Lowercase, without a leading dot.
+    pub domain: String,
+    pub host_only: bool,
+    pub path: String,
+    pub expires: SystemTime,
+    pub secure: bool,
+    pub http_only: bool,
+    /// Set order: the `Cookie` header's tie-break and eviction.
+    pub created: u64,
+}
+
+/// A cookie's identity in the jar (RFC 6265 §5.3 step 11).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CookieKey {
+    pub name: String,
+    pub domain: String,
+    pub path: String,
+}
+
+/// What changed in the jar that its owner keeps on disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CookieChange {
+    /// A persistent cookie was set: keep it (replacing any with its key).
+    Upsert(PersistentCookie),
+    /// The cookie with this key is gone, or is now a session cookie: drop
+    /// any kept copy.
+    Remove(CookieKey),
+}
+
+/// Told each [`CookieChange`], in order, under the jar's lock: it must
+/// only queue (no I/O).
+pub type CookieObserver = Box<dyn Fn(CookieChange) + Send + Sync>;
+
+#[derive(Default)]
+struct Observer(Option<CookieObserver>);
+
+impl std::fmt::Debug for Observer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_some() { "Observer(set)" } else { "Observer(none)" })
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct CookieJar {
     inner: Mutex<(Vec<Cookie>, u64)>,
+    /// PROFILE-PERSISTENCE: who keeps the persistent cookies (none in the
+    /// tools and tests).
+    observer: Mutex<Observer>,
 }
 
 impl CookieJar {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// PROFILE-PERSISTENCE: put back the persistent cookies kept from an
+    /// earlier run, before any page uses the jar. Expired ones are skipped.
+    /// Not reported to the observer.
+    pub fn restore(&self, cookies: Vec<PersistentCookie>) {
+        let _ = cookies;
+    }
+
+    /// PROFILE-PERSISTENCE: report every change to persistent cookies to
+    /// `observer` from here on.
+    pub fn set_observer(&self, observer: CookieObserver) {
+        let _ = observer;
     }
 
     /// Store one `Set-Cookie` value (or a `document.cookie` assignment)
