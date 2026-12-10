@@ -20458,6 +20458,7 @@ impl layout_ctx::LayoutCtx {
                 let shorthand = property == "background";
                 let mut color = None;
                 let mut layers = Vec::new();
+                let mut shorthand_layers = Vec::new();
                 // Process layers in reverse order so index 0 is bottommost
                 for layer_str in layer_strs.iter().rev() {
                     let layer_str = layer_str.trim();
@@ -20475,13 +20476,16 @@ impl layout_ctx::LayoutCtx {
                     // them (`#fff url(a.png) no-repeat center / cover`).
                     // `background-image` is the image alone.
                     let layer = if shorthand {
-                        let Some((c, layer)) = parse_background_shorthand_layer(layer_str) else {
+                        let Some((c, layer)) = shorthand_layer_parts(layer_str) else {
                             return;
                         };
                         if c.is_some() {
                             color = c;
                         }
-                        layer
+                        // Every layer's size, position, repeat and origin are recorded,
+                        // one with no image too (#1813 R2: the lazy-load pattern).
+                        shorthand_layers.push(layer.clone());
+                        (!matches!(layer.image, rustkit_css::BackgroundImage::None)).then_some(layer)
                     } else {
                         match parse_background_layer(layer_str) {
                             // A bad url (`url(a(b.png)`) is an invalid value:
@@ -20532,11 +20536,9 @@ impl layout_ctx::LayoutCtx {
                 // the `style` attribute sets later (YT-POSTER-TILED). The
                 // shorthand resets them.
                 if shorthand {
-                    style.background_longhands.clear();
+                    style.background_longhands.note_shorthand(&shorthand_layers);
                 } else {
-                    for (property, value) in style.background_longhands.recorded() {
-                        self.apply_style_property(style, property, &value);
-                    }
+                    style.background_longhands.apply(&mut style.background_layers);
                 }
             }
             // `mask-*` and the `-webkit-mask-*` aliases (css-masking-1 §6).
@@ -31361,6 +31363,17 @@ fn parse_background_layer(value: &str) -> Option<rustkit_css::BackgroundLayer> {
 fn parse_background_shorthand_layer(
     value: &str,
 ) -> Option<(Option<rustkit_css::Color>, Option<rustkit_css::BackgroundLayer>)> {
+    let (color, layer) = shorthand_layer_parts(value)?;
+    let has_image = !matches!(layer.image, rustkit_css::BackgroundImage::None);
+    Some((color, has_image.then_some(layer)))
+}
+
+/// One layer of the `background` shorthand, with no image too: its size, position,
+/// repeat and origin are the longhands the shorthand sets
+/// (`BackgroundLonghands::note_shorthand`, #1813 R2).
+fn shorthand_layer_parts(
+    value: &str,
+) -> Option<(Option<rustkit_css::Color>, rustkit_css::BackgroundLayer)> {
     // `center/cover` is one whitespace token: give the slash its own.
     let mut spaced = String::with_capacity(value.len() + 2);
     let mut depth = 0usize;
@@ -31498,8 +31511,7 @@ fn parse_background_shorthand_layer(
         };
     }
 
-    let has_image = !matches!(layer.image, rustkit_css::BackgroundImage::None);
-    Some((color, has_image.then_some(layer)))
+    Some((color, layer))
 }
 
 /// Parse a position value (percentage, keyword, or length).
