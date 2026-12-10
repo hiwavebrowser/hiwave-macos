@@ -447,8 +447,6 @@ pub(crate) struct DomHost {
     navigation_requests: Vec<(String, bool)>,
     /// `window.stop()` ran since the engine last looked (`DomBindings::take_stop_request`).
     stop_requested: bool,
-    /// `window.stop()` ran in this document: its load waits for nothing more.
-    stopped: bool,
     /// Script elements script inserted with a `src` (HTML §4.12.1.1
     /// "prepare the script element"), oldest first: the engine fetches and
     /// runs them (`DomBindings::take_inserted_scripts`).
@@ -1124,7 +1122,6 @@ impl DomHost {
         self.submit_requests.clear();
         self.navigation_requests.clear();
         self.stop_requested = false;
-        self.stopped = false;
         self.inserted_scripts.clear();
         self.image_writes.get_mut().clear();
         self.generation
@@ -1153,11 +1150,6 @@ impl DomHost {
         self.navigation_requests.clear();
         self.submit_requests.clear();
         self.stop_requested = true;
-        self.stopped = true;
-    }
-
-    pub(crate) fn stopped(&self) -> bool {
-        self.stopped
     }
 
     pub(crate) fn take_stop_request(&mut self) -> bool {

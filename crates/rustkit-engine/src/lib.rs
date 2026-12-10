@@ -1905,6 +1905,9 @@ struct DocState {
     /// passes after it looked at, loaded or not. The post-script pass
     /// fetches only what is not in here.
     images_attempted: std::collections::HashSet<Url>,
+    /// The images a `window.stop()` let go of: in flight (not yet fetched) when it ran. Images
+    /// added after it are not here, and load.
+    stopped_images: std::collections::HashSet<Url>,
     /// The `frame_generation` the live loop last looked for script-added
     /// images at. A layout a live turn did not make itself (a scroll's
     /// observers and listeners, a click, a key) can show images too.
@@ -2345,6 +2348,7 @@ impl ViewState {
         self.lay.prepared_sheets.borrow_mut().take();
         self.initial_layout_deferred = false;
         self.images_attempted.clear();
+        self.stopped_images.clear();
     }
 }
 
@@ -4716,6 +4720,7 @@ impl Engine {
                 script_log: Vec::new(),
                 header_referrer_policy: None,
                 images_attempted: std::collections::HashSet::new(),
+                stopped_images: std::collections::HashSet::new(),
                 images_planned_for: 0,
                 script_policy: None,
                 live_requests: Vec::new(),
@@ -4849,6 +4854,7 @@ impl Engine {
                 script_log: Vec::new(),
                 header_referrer_policy: None,
                 images_attempted: std::collections::HashSet::new(),
+                stopped_images: std::collections::HashSet::new(),
                 images_planned_for: 0,
                 script_policy: None,
                 live_requests: Vec::new(),
@@ -4999,6 +5005,7 @@ impl Engine {
                 script_log: Vec::new(),
                 header_referrer_policy: None,
                 images_attempted: std::collections::HashSet::new(),
+                stopped_images: std::collections::HashSet::new(),
                 images_planned_for: 0,
                 script_policy: None,
                 live_requests: Vec::new(),
@@ -7452,8 +7459,7 @@ impl Engine {
                 .views
                 .get(&id)
                 .and_then(|view| view.bindings.as_ref())
-                .is_some_and(|bindings| bindings.navigation_requested())
-            || self.views.get(&id).and_then(|view| view.bindings.as_ref()).is_some_and(|bindings| bindings.stopped());
+                .is_some_and(|bindings| bindings.navigation_requested());
         if leaving {
             info!(
                 ?id,
@@ -10573,6 +10579,9 @@ impl Engine {
                 }
             };
             let (label, node_id, result, is_module, facts) = fetched;
+            // Only a parser-blocking script (classic, no `defer`, no `async`) runs while the parser
+            // still has a document to cut: `stop()` from any other finds it finished (Chrome 148).
+            let parser_blocking = !is_module && matches!(&result, Ok((ScriptTiming::Classic, _)));
             let source = match result {
                 Ok((_, text)) => Ok(text),
                 Err(outcome) if is_module => Err(outcome),
@@ -10805,6 +10814,8 @@ impl Engine {
                 if let Some(event) = event {
                     let _ = bindings.fire_script_event(node_id, event);
                 }
+                // A `stop()` from a module finds the parser finished: nothing to cut.
+                let _ = bindings.take_stop_request();
                 continue;
             }
             info!(source = %label, bytes = text.len(), "Running page script");
@@ -10851,7 +10862,7 @@ impl Engine {
             // `window.stop()` in this script: the parser stops where it is. What follows the
             // script in the document was never parsed (Chrome 148), no later parser script runs.
             // The page itself goes on: this script, its timers and its handlers are not stopped.
-            if bindings.take_stop_request() {
+            if bindings.take_stop_request() && parser_blocking {
                 if let Some(script) = view_document.as_ref().and_then(|document| document.get_node(rustkit_dom::NodeId::new(node_id))) {
                     let mut at = Some(script);
                     while let Some(node) = at {
@@ -10861,6 +10872,25 @@ impl Engine {
                         at = node.parent();
                     }
                 }
+                // What is in flight is let go: the images script added so far, which no fetch has
+                // started for. What the page asks for later is fetched.
+                let writes = bindings.take_image_writes();
+                if let Some(document) = view_document.as_ref() {
+                    let base = self.views.get(&id).and_then(|view| view.url.clone());
+                    let held: Vec<Url> = writes
+                        .iter()
+                        .filter_map(|&raw| document.get_node(rustkit_dom::NodeId::new(raw)))
+                        .filter_map(|node| node.get_attribute("src").map(|src| src.to_string()))
+                        .filter_map(|src| match base.as_ref() {
+                            Some(base) => base.join(&src).ok(),
+                            None => Url::parse(&src).ok(),
+                        })
+                        .collect();
+                    if let Some(view) = self.views.get_mut(&id) {
+                        view.stopped_images.extend(held);
+                    }
+                }
+                self.note_image_writes_list(id, writes);
                 cancel_rest(feed, &mut rest);
                 break;
             }
@@ -10994,7 +11024,7 @@ impl Engine {
             // added before `load` delay it, so they are fetched now, not
             // with those the load handler and the timers add.
             let after_load = post_load_live && source != "event:DOMContentLoaded";
-            let leaving = (self.config.follows_script_navigation && bindings.navigation_requested()) || bindings.stopped();
+            let leaving = self.config.follows_script_navigation && bindings.navigation_requested();
             // E54: before the window's `load`, every image that has settled
             // hears its own `load` or `error`. The images of the markup
             // arrived before the scripts ran; what the scripts added is
@@ -12071,8 +12101,7 @@ impl Engine {
                     .views
                     .get(&id)
                     .and_then(|view| view.bindings.as_ref())
-                    .is_some_and(|bindings| bindings.navigation_requested())
-                || self.views.get(&id).and_then(|view| view.bindings.as_ref()).is_some_and(|bindings| bindings.stopped());
+                    .is_some_and(|bindings| bindings.navigation_requested());
             if leaving {
                 info!(?id, "Page asked to navigate: not waiting for images its scripts added");
             }
@@ -24520,6 +24549,9 @@ impl Engine {
         images.extend(backgrounds);
         if only_new {
             images.retain(|(_, url)| !view.images_attempted.contains(url));
+        }
+        if !view.stopped_images.is_empty() {
+            images.retain(|(_, url)| !view.stopped_images.contains(url));
         }
         let discovered: Vec<Url> = images.iter().map(|(_, url)| url.clone()).collect();
         if let Some(view) = self.views.get_mut(&id) {
