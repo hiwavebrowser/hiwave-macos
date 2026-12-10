@@ -1607,6 +1607,10 @@ pub struct GridTemplate {
     pub repeats: Vec<(usize, TrackRepeat)>, // (insert_position, repeat)
     /// Final line names.
     pub final_line_names: Vec<String>,
+    /// SUBGRID: `subgrid` (CSS Grid 2 §9.2), with its optional line-name
+    /// lists (`subgrid [a] [] [b]`), one per line from the first. A subgrid
+    /// has no tracks of its own in this axis: its parent grid lends them.
+    pub subgrid: Option<Vec<Vec<String>>>,
 }
 
 impl GridTemplate {
@@ -1621,6 +1625,7 @@ impl GridTemplate {
             tracks: sizes.into_iter().map(TrackDefinition::simple).collect(),
             repeats: Vec::new(),
             final_line_names: Vec::new(),
+            subgrid: None,
         }
     }
 
@@ -6228,6 +6233,7 @@ mod tests {
             ],
             repeats: vec![],
             final_line_names: vec![],
+            subgrid: None,
         };
 
         let (expanded, auto_repeat) = template.expand_tracks();
@@ -6245,6 +6251,7 @@ mod tests {
                 TrackRepeat::Count(3, vec![TrackDefinition::simple(TrackSize::Fr(1.0))]),
             )],
             final_line_names: vec![],
+            subgrid: None,
         };
 
         let (expanded, auto_repeat) = template.expand_tracks();
@@ -6271,6 +6278,7 @@ mod tests {
                 ),
             )],
             final_line_names: vec![],
+            subgrid: None,
         };
 
         let (expanded, _auto_repeat) = template.expand_tracks();
@@ -6294,6 +6302,7 @@ mod tests {
                 TrackRepeat::Count(2, vec![TrackDefinition::simple(TrackSize::Fr(1.0))]),
             )],
             final_line_names: vec![],
+            subgrid: None,
         };
 
         let (expanded, _auto_repeat) = template.expand_tracks();
@@ -6314,6 +6323,7 @@ mod tests {
                 TrackRepeat::AutoFill(vec![TrackDefinition::simple(TrackSize::Px(200.0))]),
             )],
             final_line_names: vec![],
+            subgrid: None,
         };
 
         let (expanded, auto_repeat) = template.expand_tracks();
@@ -6335,6 +6345,7 @@ mod tests {
                 TrackRepeat::AutoFit(vec![TrackDefinition::simple(TrackSize::Px(200.0))]),
             )],
             final_line_names: vec![],
+            subgrid: None,
         };
 
         let (expanded, auto_repeat) = template.expand_tracks();
@@ -6358,6 +6369,7 @@ mod tests {
             tracks: vec![],
             repeats: vec![(0, TrackRepeat::Count(2, vec![track_with_names]))],
             final_line_names: vec![],
+            subgrid: None,
         };
 
         let (expanded, _) = template.expand_tracks();
