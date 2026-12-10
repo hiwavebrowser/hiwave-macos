@@ -10,6 +10,8 @@
 //! use sets none. A use that is not rendered (it or an ancestor `display: none`) has no client box
 //! (0,0 0x0), and one whose target is `display: none` draws nothing; lengths take units (`1em`,
 //! `3pt`); a negative or `auto` use width, or a negative own width, leaves the viewBox unmapped.
+//! A sprite under `display: none` still lends its symbols: a use inside a symbol is measured as
+//! the copy under the outer use, and drops out only when it or its target is `display: none`.
 
 use super::*;
 
@@ -35,7 +37,7 @@ fn a_use_has_its_targets_box() {
     let got: String = serde_json::from_str(&got).expect("a JSON string");
     let got: Vec<String> = serde_json::from_str(&got).expect("a JSON array");
     let expected: Vec<&str> = CHROME.lines().filter(|l| !l.starts_with('#') && !l.is_empty()).collect();
-    assert_eq!(expected.len(), 29, "the Chrome report has 29 lines");
+    assert_eq!(expected.len(), 32, "the Chrome report has 32 lines");
     let wrong: Vec<String> = expected
         .iter()
         .enumerate()

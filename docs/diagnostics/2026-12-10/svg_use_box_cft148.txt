@@ -28,3 +28,6 @@ v9 rect 214,64 8x4 bbox 2,2 8x4
 v10 rect 246.5,64 8x4 bbox 8,2 8x4
 v11 rect 267,64 8x4 bbox 2,2 8x4
 v12 rect 0,0 0x0 bbox 0,0 0x0
+w1 rect 293.5,65 16x10 bbox 2,3 16x10
+w2 rect 322,65 16x10 bbox 4,3 16x10
+w3 rect 356.5,65 6x6 bbox 12,3 6x6

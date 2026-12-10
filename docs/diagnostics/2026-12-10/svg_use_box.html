@@ -19,6 +19,7 @@
 <svg id="l2" width="24" height="24" viewBox="0 0 24 24"><use id="ul2" href="#t" width="24" height="12"/></svg>
 <svg id="m" width="24" height="24" viewBox="0 0 24 24"><use id="un" href="#n12"/></svg>
 </div>
+<svg style="display:none"><path id="sp" d="M2 3L8 9"/><symbol id="ss" viewBox="0 0 24 24"><use href="#sp"/><use href="#sp" x="10" y="4"/></symbol><symbol id="sh" viewBox="0 0 24 24"><use href="#sp" style="display:none"/><use href="#sp" x="10"/></symbol></svg>
 <div style="font-size:10px">
 <svg width="24" height="24" viewBox="0 0 24 24"><use id="v1" href="#s" style="display:none"/></svg>
 <svg width="24" height="24" viewBox="0 0 24 24"><use id="v2" href="#pn"/></svg>
@@ -32,9 +33,12 @@
 <svg width="24" height="24" viewBox="0 0 24 24"><use id="v10" href="#wa"/></svg>
 <svg width="24" height="24" viewBox="0 0 24 24"><use id="v11" href="#we"/></svg>
 <svg width="24" height="24" viewBox="0 0 24 24" style="display:none"><use id="v12" href="#s"/></svg>
+<svg width="24" height="24" viewBox="0 0 24 24"><use id="w1" href="#ss"/></svg>
+<svg width="24" height="24" viewBox="0 0 24 24"><use id="w2" href="#ss" x="2"/></svg>
+<svg width="24" height="24" viewBox="0 0 24 24"><use id="w3" href="#sh"/></svg>
 </div>
 <script>
-window.report = function () { return ['ua','ub','uc','ud','ue','uf','uh','ui','ui2','uj','uj2','uj3','uk','uk2','ul','ul2','un','v1','v2','v3','v4','v5','v6','v7','v8','v9','v10','v11','v12'].map(function(id){var e=document.getElementById(id),r=e.getBoundingClientRect(),b=e.getBBox();
+window.report = function () { return ['ua','ub','uc','ud','ue','uf','uh','ui','ui2','uj','uj2','uj3','uk','uk2','ul','ul2','un','v1','v2','v3','v4','v5','v6','v7','v8','v9','v10','v11','v12','w1','w2','w3'].map(function(id){var e=document.getElementById(id),r=e.getBoundingClientRect(),b=e.getBBox();
  var f=function(v){return Math.round(v*100)/100};
  return id+' rect '+f(r.x)+','+f(r.y)+' '+f(r.width)+'x'+f(r.height)+' bbox '+f(b.x)+','+f(b.y)+' '+f(b.width)+'x'+f(b.height);}).join('\n'); };
 </script></body></html>
