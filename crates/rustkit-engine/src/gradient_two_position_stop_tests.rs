@@ -8,6 +8,7 @@
 //! for Testing 148.0.7778.216, 800 x 600, sampled away from the stop edges.
 
 use super::*;
+use rustkit_css::StopPosition;
 use crate::script_net_tests::serve_routes;
 
 const PAGE: &str = "<!doctype html><body style='margin:0;background:#fff'><style>div{position:absolute;width:200px;height:200px}</style><div style='left:0;top:0;height:20px;background:linear-gradient(to right, red 0 50%, blue 50% 100%)'></div><div style='left:0;top:40px;background:radial-gradient(circle closest-side, red 0 40%, blue 40% 100%)'></div><div style='left:220px;top:40px;background:conic-gradient(red 0 25%, lime 25% 50%, blue 50% 100%)'></div><div style='left:440px;top:40px;background:conic-gradient(red 0deg 90deg, blue 90deg 360deg)'></div><div style='left:0;top:260px;background:radial-gradient(circle,#030819 10%,#c4c4c4 70% 100%)'></div></body>";
@@ -63,8 +64,9 @@ fn a_position_the_reader_does_not_understand_keeps_the_colour() {
         assert_eq!(colours(stop, false), vec![(red, None)], "{stop}");
     }
     assert_eq!(colours("blue calc(100% - 1px)", true), vec![(blue, None)]);
-    // A known position next to an unknown one still reads as the known one.
-    assert_eq!(parse_color_stops("red 10% calc(20% + 1px)", false).unwrap().len(), 1);
+    // A known position next to an unread one: the known stop, and one that is automatic.
+    let both = parse_color_stops("red 10% calc(20% + 1px)", false).unwrap();
+    assert_eq!(both.iter().map(|s| s.position.is_some()).collect::<Vec<_>>(), [true, false]);
 }
 
 /// Atlas's must-check on #1753 (seq 3076): a trailing token that is no
@@ -81,4 +83,31 @@ fn a_trailing_token_that_is_no_position_invalidates_the_gradient() {
         assert_eq!(parse_color_stops(stop, false).unwrap().len(), 1, "{stop}");
     }
     assert!(parse_color_stops("blue 10deg bogus", true).is_none());
+}
+
+/// R1 HOLD 6273568457 and R2 6273484793 on #1753: stop positions are
+/// classified by CSS token type, case-insensitively. A <dimension> with any
+/// unit, a <percentage>, 0 and a math function are valid (read, or kept with
+/// an automatic position when not read yet); an ident, a bare non-zero
+/// number, another function, a non-trailing junk token, and a length where
+/// a conic gradient wants an angle (or the reverse) invalidate the whole
+/// gradient, as in Chrome 148 (cases as the review measured them).
+#[test]
+fn stop_positions_are_classified_by_token_type() {
+    for stop in [
+        "red 10cqw", "red 10PX", "red round(10px, 5px)", "red 0.5em", "red 10VW", "red 10dvb", "red 10cqmin",
+        "red -webkit-calc(1px + 2%)", "red mod(7px, 3px)", "red hypot(3px, 4px)", "red 0", "red 10% 20PX",
+    ] {
+        assert!(parse_color_stops(stop, false).is_some(), "{stop} is valid");
+    }
+    assert_eq!(parse_color_stops("red 10PX", false).unwrap()[0].position, Some(StopPosition::Pixels(10.0)));
+    for stop in ["red foo", "red 50", "red foo 10%", "red 10% foo", "red url(x)", "red 10deg", "red 5q5"] {
+        assert!(parse_color_stops(stop, false).is_none(), "{stop} is invalid");
+    }
+    for stop in ["red 0.5TURN", "red 90DEG", "red 25%", "red calc(1deg + 1deg)", "red 0"] {
+        assert!(parse_color_stops(stop, true).is_some(), "conic {stop} is valid");
+    }
+    for stop in ["red 2em", "red 10px", "red 50", "red foo"] {
+        assert!(parse_color_stops(stop, true).is_none(), "conic {stop} is invalid");
+    }
 }

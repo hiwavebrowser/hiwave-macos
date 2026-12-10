@@ -31178,113 +31178,99 @@ fn parse_gradient_direction(value: &str) -> Option<rustkit_css::GradientDirectio
     }
 }
 
-/// Parse a color stop (color with optional position).
 /// One `<color-stop>` list entry, as the stops it stands for. A color with
 /// two positions (`#c4c4c400 70% 100%`) is CSS Images 4's shorthand for two
 /// stops of that color (§3.4.3); until it was read, the whole entry was
 /// dropped and a two-stop gradient painted as one flat color. `angular`
 /// takes the positions of a conic gradient's `<angular-color-stop>` (`deg`,
 /// `turn`, `rad`, `grad`) as fractions of a turn.
+///
+/// Positions are classified by CSS token type, case-insensitively: a
+/// percentage, `0`, and the units read here are positions; any other
+/// <dimension> of the right kind and a math function are valid CSS this
+/// reader cannot resolve yet, so the stop keeps its colour with an automatic
+/// position. Anything else (an ident, a bare non-zero number, another
+/// function, a length where a conic gradient wants an angle or the reverse,
+/// a third token) is invalid, and `None` invalidates the whole gradient, as
+/// in Chrome 148. An entry whose first token is no colour yields no stops.
 fn parse_color_stops(value: &str, angular: bool) -> Option<Vec<rustkit_css::ColorStop>> {
-    let value = value.trim();
-    let position = |token: &str| -> Option<rustkit_css::StopPosition> {
-        use rustkit_css::StopPosition;
-        let num = |suffix: &str| token.strip_suffix(suffix).and_then(|n| n.parse::<f32>().ok());
-        if let Some(p) = num("%") {
-            return Some(StopPosition::Percent(p / 100.0));
+    use rustkit_css::StopPosition;
+    enum Token {
+        Read(StopPosition),
+        Unread,
+        Invalid,
+    }
+    const MATH: [&str; 22] = [
+        "calc", "-webkit-calc", "min", "max", "clamp", "round", "mod", "rem", "abs", "sign", "sin", "cos", "tan",
+        "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp",
+    ];
+    let classify = |token: &str| -> Token {
+        let token = token.to_ascii_lowercase();
+        let num = |text: &str| text.parse::<f32>().ok().filter(|n| n.is_finite());
+        if let Some(p) = token.strip_suffix('%').and_then(num) {
+            return Token::Read(StopPosition::Percent(p / 100.0));
         }
-        if angular {
-            if let Some(d) = num("deg") {
-                return Some(StopPosition::Percent(d / 360.0));
-            }
-            if let Some(g) = num("grad") {
-                return Some(StopPosition::Percent(g / 400.0));
-            }
-            if let Some(r) = num("rad") {
-                return Some(StopPosition::Percent(r / std::f32::consts::TAU));
-            }
-            if let Some(t) = num("turn") {
-                return Some(StopPosition::Percent(t));
-            }
-        } else if let Some(px) = num("px") {
-            return Some(StopPosition::Pixels(px));
+        if let Some(open) = token.find('(') {
+            let math = token.ends_with(')') && MATH.contains(&&token[..open]);
+            return if math { Token::Unread } else { Token::Invalid };
         }
-        // A bare number: `0` (any unit), and what the one-position reader
-        // has always taken as a percentage.
-        token.parse::<f32>().ok().map(|n| StopPosition::Percent(n / 100.0))
+        if let Some(n) = num(&token) {
+            return if n == 0.0 { Token::Read(StopPosition::Percent(0.0)) } else { Token::Invalid };
+        }
+        let split = token.find(|c: char| c.is_ascii_alphabetic()).unwrap_or(token.len());
+        let (digits, unit) = token.split_at(split);
+        let Some(n) = num(digits).filter(|_| !unit.is_empty() && unit.bytes().all(|b| b.is_ascii_alphabetic())) else {
+            return Token::Invalid;
+        };
+        match (angular, unit) {
+            (true, "deg") => Token::Read(StopPosition::Percent(n / 360.0)),
+            (true, "grad") => Token::Read(StopPosition::Percent(n / 400.0)),
+            (true, "rad") => Token::Read(StopPosition::Percent(n / std::f32::consts::TAU)),
+            (true, "turn") => Token::Read(StopPosition::Percent(n)),
+            (true, _) | (false, "deg" | "grad" | "rad" | "turn") => Token::Invalid,
+            (false, "px") => Token::Read(StopPosition::Pixels(n)),
+            (false, _) => Token::Unread,
+        }
     };
-    // Top-level spaces: a color like `rgb(0 0 0 / 50%)` holds its own.
+    // Top-level tokens: a color like `rgb(0 0 0 / 50%)` holds its own spaces.
+    let value = value.trim();
     let mut depth = 0;
-    let mut spaces = Vec::new();
+    let mut tokens = Vec::new();
+    let mut start = None;
     for (i, ch) in value.char_indices() {
         match ch {
             '(' => depth += 1,
             ')' => depth -= 1,
-            c if c.is_whitespace() && depth == 0 => spaces.push(i),
+            _ => {}
+        }
+        match (ch.is_whitespace() && depth == 0, start) {
+            (false, None) => start = Some(i),
+            (true, Some(st)) => {
+                tokens.push(&value[st..i]);
+                start = None;
+            }
             _ => {}
         }
     }
-    // Up to two trailing positions, last first.
-    let mut positions = Vec::new();
-    let mut color_end = value.len();
-    let mut dropped_unknown = false;
-    for &sp in spaces.iter().rev() {
-        if positions.len() == 2 {
-            break;
-        }
-        let token = value[sp..color_end].trim();
-        if token.is_empty() {
-            color_end = sp;
-            continue;
-        }
-        match position(token) {
-            Some(p) => {
-                positions.push(p);
-                color_end = sp;
-            }
-            // `calc()`, `em`, `vw` and the like: not read, so the stop keeps
-            // its colour with an automatic position (once, from the end).
-            None if positions.is_empty() && !dropped_unknown => {
-                // A token that is no length-percentage at all makes the
-                // whole declaration invalid, as in Chrome 148.
-                if !is_unread_but_valid_position(token) {
-                    return None;
-                }
-                dropped_unknown = true;
-                color_end = sp;
-            }
-            None => break,
-        }
+    if let Some(st) = start {
+        tokens.push(&value[st..]);
     }
-    let Some(color) = parse_color(value[..color_end].trim()) else {
+    let Some(color) = tokens.first().and_then(|t| parse_color(t)) else {
         return Some(Vec::new());
     };
-    Some(match positions.as_slice() {
-        [] => vec![rustkit_css::ColorStop { color, position: None }],
-        [p] => vec![rustkit_css::ColorStop { color, position: Some(*p) }],
-        [second, first] => vec![
-            rustkit_css::ColorStop { color, position: Some(*first) },
-            rustkit_css::ColorStop { color, position: Some(*second) },
-        ],
-        _ => Vec::new(),
-    })
-}
-
-/// A stop position `parse_color_stops` does not read yet but CSS allows: a
-/// math function, or a number with a length unit other than `px`.
-fn is_unread_but_valid_position(token: &str) -> bool {
-    const UNITS: [&str; 26] = [
-        "em", "rem", "ex", "rex", "ch", "rch", "cap", "rcap", "ic", "ric", "lh", "rlh", "vw", "vh", "vi", "vb",
-        "vmin", "vmax", "cm", "mm", "q", "in", "pt", "pc", "svw", "svh",
-    ];
-    let lower = token.to_ascii_lowercase();
-    if token.ends_with(')') {
-        return ["calc(", "min(", "max(", "clamp("].iter().any(|f| lower.starts_with(f));
+    let mut positions = Vec::new();
+    for token in &tokens[1..] {
+        match classify(token) {
+            Token::Read(p) => positions.push(Some(p)),
+            Token::Unread => positions.push(None),
+            Token::Invalid => return None,
+        }
     }
-    let digits = lower.trim_start_matches(['+', '-']);
-    let split = digits.find(|c: char| c.is_ascii_alphabetic()).unwrap_or(digits.len());
-    let (num, unit) = digits.split_at(split);
-    num.parse::<f32>().is_ok() && (UNITS.contains(&unit) || ["lvw", "lvh", "dvw", "dvh"].contains(&unit))
+    match positions.len() {
+        0 => Some(vec![rustkit_css::ColorStop { color, position: None }]),
+        1 | 2 => Some(positions.into_iter().map(|position| rustkit_css::ColorStop { color, position }).collect()),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
