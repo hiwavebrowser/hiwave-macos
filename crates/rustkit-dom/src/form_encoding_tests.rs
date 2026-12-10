@@ -97,5 +97,7 @@ fn multipart_escapes_names_and_uses_a_random_boundary() {
     );
     let (b2, _) = post("x");
     assert_ne!(b1, b2, "a boundary per submission");
-    assert!(b1.len() >= 20 && !b1.contains("RustKit"), "unguessable, not the fixed one: {b1}");
+    // Chrome sends `----WebKitFormBoundary` and 16 random alphanumerics.
+    let tail = b1.strip_prefix("----WebKitFormBoundary").unwrap_or_else(|| panic!("the prefix: {b1}"));
+    assert!(tail.len() == 16 && tail.bytes().all(|c| c.is_ascii_alphanumeric()), "16 alphanumerics: {b1}");
 }

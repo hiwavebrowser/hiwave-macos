@@ -440,3 +440,13 @@ fn a_page_loaded_from_html_kills_the_armed_post() {
     a.load(a.next.clone());
     assert_eq!(a.method(), "method=GET");
 }
+
+/// #1821 R1 (5): Engine::stop clears the armed POST, so safety does not rest on event order.
+#[test]
+fn stop_clears_the_armed_post() {
+    let mut a = armed();
+    a.engine.stop(a.view);
+    assert!(a.engine.views.get(&a.view).unwrap().armed_post.borrow().is_none(), "armed after stop");
+    a.load(a.next.clone());
+    assert_eq!(a.method(), "method=GET");
+}
