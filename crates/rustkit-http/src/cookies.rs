@@ -57,7 +57,7 @@ impl CookieJar {
     pub fn set(&self, url: &Url, header: &str, source: CookieSource) {
         let Some(cookie) = parse(url, header, source) else { return };
         let now = SystemTime::now();
-        let mut guard = self.inner.lock().unwrap();
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let (cookies, counter) = &mut *guard;
         let same = |c: &Cookie| c.name == cookie.name && c.domain == cookie.domain && c.path == cookie.path;
         let mut created = None;
@@ -91,7 +91,7 @@ impl CookieJar {
         let host = url.host_str()?.to_ascii_lowercase();
         let secure = is_secure(url);
         let now = SystemTime::now();
-        let guard = self.inner.lock().unwrap();
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let mut matching: Vec<&Cookie> = guard
             .0
             .iter()
