@@ -296,6 +296,43 @@ fn elliptical_round_rect_corners_answer_as_chrome() {
     probe(SCRIPT_5, CHROME_148_5);
 }
 
+/// #1817 R1 nit 5: an `arcTo` corner stays round when `addPath`'s transform keeps circles circles
+/// (a translation, rotation, uniform scale or flip). A skew or a non-uniform scale makes it an ellipse
+/// and is left as a corner. Chrome 148 answers for each probe (`--dump-dom`, 2026-12-09).
+const SCRIPT_6: &str = r#"(function () {
+var r=[]; function rec(k,f){ try { r.push(k+'='+f()); } catch(e) { r.push(k+'=!'+e.name); } }
+var c=document.createElement('canvas'); c.width=200; c.height=200; var x=c.getContext('2d');
+function hit(p, pts){ return pts.map(function(q){ return x.isPointInPath(p,q[0],q[1])?1:0; }).join(''); }
+function corner(){ var b=new Path2D(); b.moveTo(10,90); b.arcTo(10,10,90,10,40); b.lineTo(90,90); b.closePath(); return b; }
+function through(m){ var a=new Path2D(); a.addPath(corner(), m); return a; }
+var S=Math.sin(Math.PI/6), C=Math.cos(Math.PI/6);
+rec('id', function(){ return hit(through({}),[[11,11],[12,12],[16,16],[60,60]]); });
+rec('translate', function(){ return hit(through({e:20,f:30}),[[31,41],[32,42],[36,46],[80,90]]); });
+rec('scale2', function(){ return hit(through({a:2,d:2}),[[22,22],[24,24],[32,32],[120,120]]); });
+rec('scale.half', function(){ return hit(through({a:.5,d:.5}),[[5.5,5.5],[6,6],[8,8],[30,30]]); });
+rec('rot90', function(){ return hit(through({a:0,b:1,c:-1,d:0,e:100,f:0}),[[89,11],[88,12],[84,16],[50,60]]); });
+rec('rot30', function(){ return hit(through({a:C,b:S,c:-S,d:C,e:50,f:0}),[[50+C*11-S*11,S*11+C*11],[50+C*12-S*12,S*12+C*12],[50+C*16-S*16,S*16+C*16],[50+C*60-S*60,S*60+C*60]]); });
+rec('flipx', function(){ return hit(through({a:-1,e:100}),[[89,11],[88,12],[84,16],[40,60]]); });
+rec('rot.scale', function(){ return hit(through({a:0,b:2,c:-2,d:0,e:200,f:0}),[[178,22],[176,24],[168,32],[100,120]]); });
+return r.join('|');
+})()"#;
+
+const CHROME_148_6: &[&str] = &[
+    "id=0001",
+    "translate=0001",
+    "scale2=0001",
+    "scale.half=0001",
+    "rot90=0001",
+    "rot30=0001",
+    "flipx=0001",
+    "rot.scale=0001",
+];
+
+#[test]
+fn an_arc_to_corner_stays_round_under_a_similarity_transform() {
+    probe(SCRIPT_6, CHROME_148_6);
+}
+
 /// Runs `script` on a blank page and names each answer that is not Chrome 148's.
 fn probe(script: &str, chrome: &[&str]) {
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
