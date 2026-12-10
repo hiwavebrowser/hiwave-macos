@@ -199,3 +199,68 @@ x.onabort=function(){r.textContent+=' X-abort'}; x.send();</script>";
     }
     assert!(text.contains("F-ok") && text.contains("X-load") && !text.contains("abort"), "{text}");
 }
+
+fn run_served(routes: Vec<(&'static str, &'static str, String)>, wait_for: &str) -> (String, Vec<String>) {
+    let server = serve_routes(routes);
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 200, height: 100 }).expect("view");
+    let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(engine.load_url(view, url)).expect("load_url");
+    // What a timer starts may come after the load returns: give the live loop turns.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    while server.served(wait_for).is_empty() && std::time::Instant::now() < deadline {
+        rt.block_on(async { tokio::time::sleep(std::time::Duration::from_millis(50)).await });
+        let _ = engine.execute_script(view, "0");
+    }
+    let text = engine.execute_script(view, "document.getElementById('r').textContent").unwrap();
+    let text = text.trim_start_matches("String(\"").trim_end_matches("\")").to_string();
+    let served = server.requests.lock().unwrap().iter().map(|r| r.path.clone()).collect();
+    (text, served)
+}
+
+/// Chrome 148 (c12): an image started in the stopping script, after the `stop()` call, loads.
+#[test]
+fn an_image_started_after_stop_in_the_same_script_is_fetched() {
+    let page = "<p id=r>C12</p><script>window.stop(); var i=new Image(); i.src='/after12.png'; document.body.appendChild(i);</script>";
+    let (_, served) = run_served(vec![("/", "text/html", page.to_string())], "/after12.png");
+    assert!(served.iter().any(|p| p == "/after12.png"), "{served:?}");
+}
+
+/// Chrome 148 (c18): the image let go is the element, not its URL: a later image with the same URL
+/// (a retry, a sprite) loads.
+#[test]
+fn a_later_image_with_the_url_of_one_let_go_is_fetched() {
+    let page = "<p id=r>C18</p><script>var a=new Image(); a.src='/dup.png'; document.body.appendChild(a);</script>\
+<script>window.stop(); setTimeout(function(){var b=new Image(); b.src='/dup.png'; document.body.appendChild(b);},50);</script>";
+    let (_, served) = run_served(vec![("/", "text/html", page.to_string())], "/dup.png");
+    assert_eq!(served.iter().filter(|p| *p == "/dup.png").count(), 1, "{served:?}");
+}
+
+const LIFECYCLE_PAGE_HEAD: &str = "<p id=r>C</p><script>var r=document.getElementById('r'); \
+window.addEventListener('DOMContentLoaded',function(){r.textContent+=' D'}); \
+window.addEventListener('load',function(){r.textContent+=' L'}); \
+document.addEventListener('readystatechange',function(){r.textContent+=' rs:'+document.readyState});</script>";
+
+/// Chrome 148 (c19): a `stop()` from a `defer` script also ends the loading: `readyState` is
+/// `complete` inside it, neither `DOMContentLoaded` nor `load` fires.
+#[test]
+fn a_deferred_stop_suppresses_dom_content_loaded_and_load() {
+    let page = format!("{LIFECYCLE_PAGE_HEAD}<script defer src=/stopper.js></script>");
+    let js = "window.stop(); document.getElementById('r').textContent+=' in:'+document.readyState;";
+    let (text, _) = run_served(
+        vec![("/", "text/html", page), ("/stopper.js", "text/javascript", js.to_string())],
+        "/stopper.js",
+    );
+    assert_eq!(text, "C rs:interactive rs:complete in:complete");
+}
+
+/// Chrome 148 (c20): the same for a module script.
+#[test]
+fn a_module_stop_suppresses_dom_content_loaded_and_load() {
+    let page = format!(
+        "{LIFECYCLE_PAGE_HEAD}<script type=module>window.stop(); document.getElementById('r').textContent+=' in:'+document.readyState;</script>"
+    );
+    let (text, _) = run_served(vec![("/", "text/html", page)], "/never");
+    assert_eq!(text, "C rs:interactive rs:complete in:complete");
+}
