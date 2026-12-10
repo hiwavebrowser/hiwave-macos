@@ -15566,6 +15566,8 @@ impl layout_ctx::LayoutCtx {
             self.with_building_lay(|lay| {
                 lay.boxless_styles.borrow_mut().clear();
                 lay.pseudo_styles.borrow_mut().clear();
+                // Re-marked at each svg the build reaches; one that left the document drops out.
+                lay.svg_inline_display.borrow_mut().clear();
             });
         }
         // YAHOO-Y1: hidden subtrees and `<head>` are styled only for a page
@@ -17037,6 +17039,11 @@ impl layout_ctx::LayoutCtx {
                     // replaced box's blockification below.
                     if self.with_building_lay(|lay| lay.svg_walked.borrow().contains(&node.id.raw())) == Some(true) {
                         self.note_hidden_subtree_styles(node, &tag_lower, attributes, stylesheets, css_vars, ancestors, &style, true);
+                    } else if RESTYLE_BUILD.with(|b| b.borrow().is_some()) {
+                        // #1840 R2: a restyle keeps the notes it does not walk, and these may be
+                        // stale under the svg it built. Forgotten, a read finds paint rows alone and
+                        // asks for the walk again.
+                        self.forget_hidden_notes(node);
                     }
                     let attr_px = |name: &str| {
                         attributes
