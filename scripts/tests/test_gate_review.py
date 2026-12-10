@@ -37,7 +37,8 @@ class Verdicts(unittest.TestCase):
     def test_the_seats_verdict_lines_are_read(self):
         for line in ("**Prometheus R1: CLEAR WITH NITS** @ `a0208361`", "**Atlas delta R1: CLEAR** @ `a0208361`",
                      "### R1 Review: CLEAR", "**Pollux Delta R1: CLEAR** @ `a0208361` (headRefOid: ...)",
-                     "**R1: HOLD** at the current head (Talos)"):
+                     "**R1: HOLD** at the current head (Talos)", "R1 (independent Claude review) CLEAR @ 6bb7c4356",
+                     "R1 HOLD @ a48217b47"):
             self.assertTrue(review.VERDICT.match(review.first_line(line)), line)
         for line in ("R2-STAMP: PASS @ a0208361", "Thanks, the R1 was right", "**Re: R1 HOLD (dictionary-mode holder).**"):
             self.assertFalse(review.VERDICT.match(review.first_line(line)), line)
@@ -56,6 +57,64 @@ class Verdicts(unittest.TestCase):
                     {"reviews": [rev("Clear enough to me, but wait for R1", HEAD)]},
                     {"reviews": [rev("CLEAR", HEAD)]}):
             self.assertEqual(review.verdicts(doc), [], doc)
+
+    def test_a_bare_first_line_verdict_with_an_r1_for_head_line_is_read(self):
+        # Since 12-09 Prometheus's R1 reviews open with the verdict alone and name the head on line 3 (#1778,
+        # #1779, #1788, #1790, #1791; first lines verbatim). Neither form was read, so the HOLDs on #1779 and
+        # #1791 were invisible and an older CLEAR could win.
+        cases = [
+            ("CLEAR WITH NITS\n\nR1 for head e046637581feaac8929b451288c032f130ec4981.\n\n**Red-first", "CLEAR",
+             "e046637581feaac8929b451288c032f130ec4981"),
+            ("HOLD\n\nR1 for head cb06665a073f3389b9b2030cf293ea090a3bf475.\n\n**Red-first", "HOLD",
+             "cb06665a073f3389b9b2030cf293ea090a3bf475"),
+            ("CLEAR\n\nDelta R1 for head 1055113e2d7f2f1e969d41b89e030781353c425b. The previous R1 was at b6683c6fe.",
+             "CLEAR", "1055113e2d7f2f1e969d41b89e030781353c425b"),
+            ("HOLD\n\nR1 for head 38b49efaf1d4d6cec2ca4bdce74a43da66909df9.\n\n**Red-first: confirmed.**", "HOLD",
+             "38b49efaf1d4d6cec2ca4bdce74a43da66909df9"),
+        ]
+        for body, verdict, sha in cases:
+            got = review.verdicts({"reviews": [rev(body, sha)]})
+            self.assertEqual([(v, s) for _, v, s in got], [(verdict, sha)], body)
+        # #1791's shape: a CLEAR on an ancestor head, then the HOLD in the bare form on the current head.
+        hold = "HOLD\n\nR1 for head %s.\n\n**Red-first: confirmed.**" % HEAD
+        doc = {"comments": [comment("**Atlas R1: CLEAR** @ `1fe52f8a`", "2026-12-01T09:00:00Z")],
+               "reviews": [rev(hold, HEAD, "2026-12-01T11:00:00Z")]}
+        ok, why = review.r1_ok(doc, HEAD, anc)
+        self.assertFalse(ok, why)
+        self.assertIn("HOLD", why)
+        self.assertTrue(review.r1_ok({"reviews": [rev("CLEAR WITH NITS\n\nR1 for head %s." % HEAD[:9], HEAD)]},
+                                     HEAD, anc)[0])
+        # The head line is the review's head, a 9-char prefix at least, within the first five lines.
+        for body in ("CLEAR\n\nR1 for head a0208361.",                      # 8 chars: too short
+                     "CLEAR\n\n\n\n\nR1 for head %s." % HEAD,            # line 6
+                     "CLEAR is what I would say\n\nR1 for head %s." % HEAD,  # a sentence, not a verdict line
+                     "Looks fine\n\nR1 for head %s." % HEAD):
+            self.assertEqual(review.verdicts({"reviews": [rev(body, HEAD)]}), [], body)
+
+    def test_a_label_note_is_not_a_verdict(self):
+        # GATE-R1-PARSER-FALSE-VERDICT: the batch agent's note on #1795 (its first version, 12-09) was read as
+        # "R1 CLEAR @ d437f2df7": `r1-clear` is a label name, and the case-insensitive pattern took it for R1 + CLEAR.
+        note = ("r1-clear removed by the batch agent: the R1 it cited (6255297730) is at 9bf9365bd, and the head has "
+                "since moved to d437f2df7 (the post-202 commits). It goes back on once an R1 is CLEAR at the current "
+                "head. R2 6259527373 PASS @ d437f2df7 stands.\n\n\U0001f916 Generated with [Claude Code]"
+                "(https://claude.com/claude-code)\n\nhttps://claude.ai/code/session_0149Zm8chnQ6RYgDHgu3M4Qt")
+        head = "d437f2df7" + "0" * 31
+        self.assertEqual(review.verdicts({"comments": [comment(note)]}), [])
+        self.assertFalse(review.r1_ok({"comments": [comment(note)]}, head, lambda s, h: h.startswith(s))[0])
+        # #1808 R1 nit 1: the verdict word comes straight after "R1" (and punctuation, or "Review:"), so
+        # prose between them is not a verdict.
+        for line in ("R1 not yet CLEAR @ a0208361", "Delta R1 request (same reviewer as the HOLD) @ a0208361",
+                     "R1 is waiting on the CLEAR @ a0208361"):
+            self.assertEqual(review.verdicts({"comments": [comment(line)], "reviews": [rev(line, HEAD)]}), [], line)
+        for line in ("r1-clear added @ a0208361", "R1-CLEAR @ a0208361", "label r2-pass @ a0208361",
+                     "the r1 was clear @ a0208361", "R1: clear @ a0208361"):
+            self.assertEqual(review.verdicts({"comments": [comment(line)], "reviews": [rev(line, HEAD)]}), [], line)
+
+    def test_a_comment_verdict_names_its_head_on_its_first_line(self):
+        # A PR comment is a verdict only in the anchored form: the verdict and `@ <sha>` on its first line.
+        self.assertEqual(review.verdicts({"comments": [comment("**Atlas R1: CLEAR**\n\nnotes @ a0208361")]}), [])
+        got = review.verdicts({"comments": [comment("**Atlas R1: CLEAR** @ `a0208361`\n\nsee 1fe52f8a")]})
+        self.assertEqual([(v, s) for _, v, s in got], [("CLEAR", "a0208361")])
 
     def test_an_r1_clear_on_the_head_or_an_ancestor_passes(self):
         self.assertTrue(review.r1_ok({"comments": [comment("**Atlas R1: CLEAR** @ `a0208361`")]}, HEAD, anc)[0])
