@@ -87,16 +87,32 @@ class Fixture:
         self.main.mkdir(parents=True)
         git("init", "-q", "-b", "develop", cwd=self.main)
         (self.main / "f.txt").write_text("a\n")
-        git("add", "f.txt", cwd=self.main)
+        (self.main / ".gitignore").write_text("scratch/\ntarget*/\n")
+        git("add", "f.txt", ".gitignore", cwd=self.main)
         git("commit", "-q", "-m", "init", cwd=self.main)
         self.clean_old = self.wt / "wt-clean-old"
         self.dirty_old = self.wt / "wt-dirty-old"
         self.clean_new = self.wt / "wt-clean-new"
-        for w in (self.clean_old, self.dirty_old, self.clean_new):
+        # R1 6285178559: a detached HEAD with commits on no branch or remote is UNPUSHED; ignored
+        # files other than target* are IGNORED-FILES; neither is IDLE-CLEAN.
+        self.unpushed_old = self.wt / "wt-unpushed-old"
+        self.ignored_old = self.wt / "wt-ignored-old"
+        for w in (self.clean_old, self.dirty_old, self.clean_new, self.unpushed_old, self.ignored_old):
             git("worktree", "add", "-q", "--detach", str(w), cwd=self.main)
         (self.dirty_old / "f.txt").write_text("changed\n")
+        (self.unpushed_old / "g.txt").write_text("only here\n")
+        git("add", "g.txt", cwd=self.unpushed_old)
+        git("commit", "-q", "-m", "local only", cwd=self.unpushed_old)
+        (self.ignored_old / "scratch").mkdir()
+        (self.ignored_old / "scratch" / "notes.txt").write_text("mine\n")
+        # Symlinks: never followed, and said so in the log (R1 6285178559).
+        self.wt_link = self.wt / "wt-link"
+        self.wt_link.symlink_to(self.clean_old)
+        self.elsewhere = make_target(self.home / "elsewhere", 2 * DAY)
+        (self.wt / "link-task").mkdir()
+        (self.wt / "link-task" / "target").symlink_to(self.elsewhere)
         # Idle means the checkout and its admin dir (index, HEAD, reflog) are both untouched.
-        for w in (self.clean_old, self.dirty_old):
+        for w in (self.clean_old, self.dirty_old, self.unpushed_old, self.ignored_old):
             subprocess.run(["git", "status", "--porcelain"], cwd=w, capture_output=True)  # refresh the index now
             age(w, 8 * DAY)
             age(self.main / ".git" / "worktrees" / w.name, 8 * DAY)
@@ -193,6 +209,19 @@ class DiskSweep(unittest.TestCase):
             self.assertTrue((fx.run_old / keep).exists(), keep)
         # Every deletion is logged with its size.
         self.assertRegex(log, r"DELETE .*target .*KB .*old-task/target")
+
+    def test_worktree_report_labels_and_symlinks(self):
+        fx = self.fx
+        r = sweep(fx)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        log = fx.log.read_text()
+        self.assertRegex(log, r"UNPUSHED \(report only\) .*wt-unpushed-old: 1 commit")
+        self.assertRegex(log, r"IGNORED-FILES \(report only\) .*wt-ignored-old")
+        self.assertNotRegex(log, r"IDLE-CLEAN .*wt-(unpushed|ignored)-old")
+        self.assertRegex(log, r"IDLE-CLEAN \(report only\) .*wt-clean-old")
+        self.assertRegex(log, r"SKIP \(symlink\) .*wt-link")
+        self.assertRegex(log, r"SKIP \(symlink\) .*link-task/target")
+        self.assertTrue((fx.elsewhere / "CACHEDIR.TAG").exists(), "a symlinked target is not followed")
 
     def test_the_keep_list_is_found_when_run_by_a_relative_path(self):
         # Found by the first MacBook dry run: the script changed to / before finding its own
