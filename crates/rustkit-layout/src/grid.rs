@@ -1523,22 +1523,40 @@ impl GridLayout {
 
     /// Find next available column at a specific row for items with explicit row placement.
     pub fn find_next_column_at_row(&self, row_start: usize, col_span: usize, row_span: usize, occupied: &[Vec<bool>]) -> usize {
-        let mut col = 0;
+        self.find_next_column_at_row_from(0, row_start, col_span, row_span, occupied)
+    }
+
+    /// `find_next_column_at_row`, starting at column `from` (0-based).
+    pub fn find_next_column_at_row_from(
+        &self,
+        from: usize,
+        row_start: usize,
+        col_span: usize,
+        row_span: usize,
+        occupied: &[Vec<bool>],
+    ) -> usize {
+        let mut col = from;
         
         loop {
-            if col + col_span <= self.column_count() {
-                // Check if cells are available at this column for the given row range
-                let available = (0..row_span).all(|dr| {
-                    (0..col_span).all(|dc| {
-                        let r = row_start + dr;
-                        let c = col + dc;
-                        r >= occupied.len() || c >= occupied.get(r).map_or(0, |row_vec| row_vec.len()) || !occupied[r][c]
-                    })
-                });
+            // Past the last column every cell is free: the item starts implicit columns there
+            // (the search used to run on to its safety limit).
+            if col >= self.column_count() {
+                return col;
+            }
+            // Check if cells are available at this column for the given row range. An item that
+            // runs past the last column is still placed here: the columns past it are implicit
+            // and free (#1824 R1: `grid-row:3; grid-column:span 5` on four columns starts at
+            // column 1, as in Chrome).
+            let available = (0..row_span).all(|dr| {
+                (0..col_span).all(|dc| {
+                    let r = row_start + dr;
+                    let c = col + dc;
+                    r >= occupied.len() || c >= occupied.get(r).map_or(0, |row_vec| row_vec.len()) || !occupied[r][c]
+                })
+            });
 
-                if available {
-                    return col;
-                }
+            if available {
+                return col;
             }
 
             col += 1;
@@ -2107,6 +2125,8 @@ fn place_grid_items<'a>(
         .filter(|&i| !items[i].is_fully_placed() && locked(&items[i]))
         .collect();
     order.extend((0..items.len()).filter(|&i| !items[i].is_fully_placed() && !locked(&items[i])));
+    // Per row, the column after the last item step 1 put in it.
+    let mut step1_after: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
     for index in order {
         let item = &mut items[index];
         let is_locked = locked(item);
@@ -2144,7 +2164,19 @@ fn place_grid_items<'a>(
             let col_span = item.column_span.max(1) as usize;
 
             grid.ensure_tracks(grid.column_count(), row_end, &style.grid_auto_columns, &style.grid_auto_rows);
-            let col = grid.find_next_column_at_row(row_start, col_span, row_span, &occupied);
+            // Step 1, sparse: a row-locked item goes past the items step 1 already put in its
+            // row, not into an earlier hole (Chrome 148: on four 50px columns with `x` at
+            // column 2, `a` (span 2) takes 3-4 and `b` the implicit 5th, not column 1). Dense
+            // flow searches from the first column.
+            let from = if is_locked && !grid.auto_flow.is_dense() {
+                step1_after.get(&row_start).copied().unwrap_or(0)
+            } else {
+                0
+            };
+            let col = grid.find_next_column_at_row_from(from, row_start, col_span, row_span, &occupied);
+            if is_locked {
+                step1_after.insert(row_start, col + col_span);
+            }
 
             (col, row_start, col_span, row_span)
         } else {
