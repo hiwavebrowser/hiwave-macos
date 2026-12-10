@@ -4,7 +4,7 @@
 //! It wraps `rustkit_engine::Engine` and provides a WRY-like interface.
 
 
-use super::shield_adapter::create_shield_interceptor_with_counter;
+use super::shield_adapter::create_shield_interceptor_with_switch;
 use super::webview::IWebContent;
 use hiwave_core::{HiWaveError, HiWaveResult};
 use rustkit_engine::{
@@ -14,7 +14,7 @@ use rustkit_engine::{
 use rustkit_viewhost::Bounds;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tao::window::Window;
@@ -329,12 +329,16 @@ impl RustKitView {
         Self::with_shield_counter(window, bounds, None)
     }
 
-    /// Create a new RustKit view with a shared blocked request counter.
+    /// Create a new RustKit view with a shared blocked request counter and
+    /// the Settings "shield" switch, which the interceptor reads on every
+    /// request, so turning it off reaches this view while it is open
+    /// (SHIELD-SETTING-UNWIRED).
     pub fn with_shield_counter(
         window: &Window,
         bounds: Bounds,
-        blocked_counter: Option<Arc<AtomicU64>>,
+        shield: Option<(Arc<AtomicU64>, Arc<AtomicBool>)>,
     ) -> HiWaveResult<Self> {
+        let blocked_counter = shield.as_ref().map(|(counter, _)| counter.clone());
         info!("Creating RustKit view");
 
         // Get raw window handle from TAO window
@@ -347,9 +351,9 @@ impl RustKitView {
 
         // Add shield interceptor if counter is provided
         let counter_clone = blocked_counter.clone();
-        if let Some(counter) = blocked_counter.clone() {
+        if let Some((counter, switch)) = shield {
             info!("RustKit engine with shield ad-blocking enabled");
-            let interceptor = create_shield_interceptor_with_counter(counter);
+            let interceptor = create_shield_interceptor_with_switch(counter, switch);
             builder = builder.request_interceptor(interceptor);
         }
 
