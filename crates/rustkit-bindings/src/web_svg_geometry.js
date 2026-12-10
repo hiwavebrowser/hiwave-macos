@@ -87,9 +87,14 @@
     // [x, y, width, height] in the element's own user space, or null when
     // it has nothing to measure.
     function boxOf(el) {
+        if (el.localName === 'use') return useBox(el);
         var own = measure(el);
         if (own) return (el.localName === 'path' || el.localName === 'polyline' || el.localName === 'polygon') &&
             own[2] === 0 && own[3] === 0 && own[4] === 0 ? null : own.slice(0, 4);
+        return boxOfChildren(el);
+    }
+    // The box around an element's graphics children, each under its own transform.
+    function boxOfChildren(el) {
         var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
         var kids = el.children;
         for (var i = 0; i < kids.length; i++) {
@@ -106,6 +111,66 @@
             });
         }
         return x0 === Infinity ? null : [x0, y0, x1 - x0, y1 - y0];
+    }
+    // `box` through matrix `m`: the box around its four corners.
+    function mapBox(m, b) {
+        var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        [[b[0], b[1]], [b[0] + b[2], b[1]], [b[0], b[1] + b[3]], [b[0] + b[2], b[1] + b[3]]].forEach(function (c) {
+            var x = m[0] * c[0] + m[2] * c[1] + m[4], y = m[1] * c[0] + m[3] * c[1] + m[5];
+            x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+        });
+        return [x0, y0, x1 - x0, y1 - y0];
+    }
+    // C2X-SVG-USE-BOX: a `<use>`'s box is its target's as instantiated (SVG 2 §5.6.2): the target
+    // under its own `transform`; a `<symbol>` (or `<svg>`) target in a viewport of the use's
+    // width and height (100% of the nearest viewport's by default), through its viewBox; then
+    // moved by the use's x and y. The use's own `transform` is `localMatrix`'s, as for any element,
+    // so getBBox leaves it out and getBoundingClientRect counts it (Chrome for Testing 148,
+    // docs/diagnostics/2026-12-10/svg_use_box_cft148.txt). A missing target, or one that leads
+    // back to a use being measured, has no box.
+    var USING = [];
+    function useTarget(use) {
+        var ref = use.getAttribute('href') || use.getAttributeNS('http://www.w3.org/1999/xlink', 'href') || '';
+        if (ref.charAt(0) !== '#' || ref.length < 2) return null;
+        var root = use.getRootNode ? use.getRootNode() : use.ownerDocument;
+        var scope = root && typeof root.getElementById === 'function' ? root : use.ownerDocument;
+        var t = scope ? scope.getElementById(ref.slice(1)) : null;
+        return isSvg(t) ? t : null;
+    }
+    function useLength(use, name, whole) {
+        var v = (use.getAttribute(name) || '').trim();
+        if (/%$/.test(v)) { var p = parseFloat(v); return isFinite(p) ? whole * p / 100 : whole; }
+        var n = parseFloat(v);
+        return isFinite(n) && n >= 0 && v !== '' ? n : whole;
+    }
+    function useBox(use) {
+        var target = useTarget(use);
+        if (!target || USING.indexOf(target) >= 0 || USING.indexOf(use) >= 0) return null;
+        USING.push(use);
+        try {
+            var b, kind = target.localName;
+            if (kind === 'symbol' || kind === 'svg') {
+                var kids = null;
+                USING.push(target);
+                try {
+                    kids = boxOfChildren(target);
+                } finally { USING.pop(); }
+                if (!kids) return null;
+                var owner = ownerSvg(use), whole = [0, 0];
+                if (owner) {
+                    var vb = (owner.getAttribute('viewBox') || '').split(/[\s,]+/).filter(function (s) { return s !== ''; }).map(Number);
+                    whole = vb.length === 4 && vb[2] > 0 && vb[3] > 0 ? [vb[2], vb[3]] : viewportSize(owner);
+                }
+                var size = [useLength(use, 'width', whole[0]), useLength(use, 'height', whole[1])];
+                b = mapBox(viewBoxMatrix(target, size), kids);
+            } else {
+                var own = boxOf(target);
+                if (!own) return null;
+                var t = transformOf(target);
+                b = t ? mapBox(t, own) : own;
+            }
+            return [b[0] + number(use, 'x', 0), b[1] + number(use, 'y', 0), b[2], b[3]];
+        } finally { USING.pop(); }
     }
 
     function method(proto, name, fn) {
@@ -167,10 +232,12 @@
         return [number(svg, 'width', parent[0]), number(svg, 'height', parent[1])];
     }
     // viewBox and preserveAspectRatio as a matrix (SVG 2 §8.2).
-    function viewBoxMatrix(svg) {
+    // `size`: the viewport's, when it is not the element's own (a `<use>`'s symbol).
+    function viewBoxMatrix(svg, size) {
         var vb = (svg.getAttribute('viewBox') || '').split(/[\s,]+/).filter(function (s) { return s !== ''; }).map(Number);
         if (vb.length !== 4 || !(vb[2] > 0) || !(vb[3] > 0)) return IDENTITY;
-        var size = viewportSize(svg), w = size[0], h = size[1];
+        size = size || viewportSize(svg);
+        var w = size[0], h = size[1];
         if (!(w > 0) || !(h > 0)) return IDENTITY;
         var par = (svg.getAttribute('preserveAspectRatio') || 'xMidYMid meet').trim().split(/\s+/);
         var sx = w / vb[2], sy = h / vb[3], align = par[0];
