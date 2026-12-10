@@ -39,11 +39,20 @@ Each hop gets one class:
   blocked-or-refused    the target answered >= 400, or the load was refused or failed
   loaded-blank          the target committed but shows (almost) nothing
   crash-or-hang         a capture timed out or exited without a result
+  harness-error         the click run itself failed (the home did not load again, a followed hop
+                        failed): the click never ran, so it says nothing about RustKit's click
+  not-run-live-cap      the click run was not made: the site's live-load cap was reached
 plus `home-failed` for a site whose home page did not load and `no-links` when discovery found none.
 
 Measurement only. Writes OUT/results.json and OUT/report.md (a site x hop table and the failure
 classes with counts and examples). Every capture waits until the 1-minute load average is at or
 under --max-load (default 14).
+
+Live traffic is rate-limited by the tool, whatever the run: live page loads to one host are at
+least --live-gap-s apart (default 2 s), and a site gets at most --live-cap live loads per run
+(default 6; a live capture with its followed script navigations counts as one; the Chrome side on
+no HAR counts one per hop it clicks). Past the cap, a click run is `not-run-live-cap` and a hop
+target is not loaded. Replay (HAR) loads are not limited. Both settings are in the report header.
 
   python3 tools/nav_sweep/sweep.py --bin target/release/parity-capture --out /tmp/nav-sweep
 """
@@ -65,7 +74,7 @@ from realsite_har import main_document  # noqa: E402
 
 INPUTS = Path.home() / "Library" / "Application Support" / "hiwave" / "realsite-inputs"
 CLASSES = ["ok", "spa-ok", "same-as-chrome", "click-did-nothing", "script-no-navigation", "blocked-or-refused",
-           "loaded-blank", "crash-or-hang"]
+           "loaded-blank", "crash-or-hang", "harness-error", "not-run-live-cap"]
 BLANK_TEXT, BLANK_BOXES = 50, 10
 
 # Same site: the last two host labels (three under a two-letter second-level label: co.uk).
@@ -132,6 +141,35 @@ STATS_JS = r"""
   return JSON.stringify({ text: text, boxes: boxes, title: document.title.slice(0, 80), href: location.href });
 })()
 """
+
+
+class LiveBudget:
+    """Honest, low-volume live traffic: at least `gap_s` between live loads to one host, and at most
+    `cap` live loads per site per run (`new_site` starts the next site's count)."""
+
+    def __init__(self, gap_s=2.0, cap=6, clock=time.monotonic, sleep=time.sleep):
+        self.gap_s, self.cap, self.clock, self.sleep = gap_s, cap, clock, sleep
+        self.last, self.used, self.skipped = {}, 0, 0
+
+    def new_site(self):
+        self.used, self.skipped = 0, 0
+
+    def take(self, url):
+        """Whether a live load of `url` may go ahead; waits out the host's gap first."""
+        if self.used >= self.cap:
+            self.skipped += 1
+            return False
+        host = urlsplit(url).hostname or ""
+        if host in self.last:
+            wait = self.last[host] + self.gap_s - self.clock()
+            if wait > 0:
+                self.sleep(wait)
+        self.last[host] = self.clock()
+        self.used += 1
+        return True
+
+
+LIVE = LiveBudget()
 
 
 def wait_for_load(max_load):
@@ -202,6 +240,8 @@ class Replay:
 def capture(args, url, actions, workdir, tag, proxy=None, timeout_ms=None, extra=()):
     """One parity-capture run; returns (result dict, console errors list)."""
     timeout_ms = timeout_ms or args.timeout_ms
+    if not proxy and not LIVE.take(url):
+        return {"status": "skipped", "error": "live-load cap (%d per site) reached" % LIVE.cap}, []
     wait_for_load(args.max_load)
     console = Path(workdir) / ("%s.console.jsonl" % tag)
     acts = Path(workdir) / ("%s.actions.json" % tag)
@@ -276,24 +316,37 @@ def load_target(args, url, work, tag):
         if not nxt or k == args.redirects:
             break
         url = nxt
+    # load_ms_total: the sum over the script-redirect chain's captures (not time to first paint
+    # of one document); stats and status are the last capture's.
     return {"status": lres.get("status"), "error": (lres.get("error") or "")[:200] or None,
-            "load_ms": round(load_ms, 1), "stats": stats, "final_url": stats.get("href") or url,
+            "source": "live", "load_ms_total": round(load_ms, 1), "stats": stats, "final_url": stats.get("href") or url,
             "script_redirects": chain[1:], "console_errors": len(errors), "console_error_sample": errors[:3],
             "wall_s": lres.get("wall_s")}
 
 
 def chrome_side(args, rec, inputs_dir, work):
     """Chrome clicking the same links (chrome_clicks.mjs), on Chrome's own HAR of the home load."""
-    hops = [h for h in rec["hops"] if h["class"] not in ("ok", "spa-ok")] if not args.chrome_all else rec["hops"]
+    hops = [h for h in rec["hops"] if h["class"] not in ("ok", "spa-ok", "harness-error", "not-run-live-cap")] \
+        if not args.chrome_all else rec["hops"]
+    src = inputs_dir / rec["site"] / "chrome.har.gz" if inputs_dir else None
+    if not (src and src.exists()):
+        # Live: each hop is one live home load in Chrome; only as many as the cap leaves.
+        allowed = []
+        for h in hops:
+            if not LIVE.take(rec["home"]):
+                break
+            allowed.append(h)
+        rec["chrome_live_capped"] = len(hops) - len(allowed)
+        hops = allowed
     if not hops:
         return
     har = None
-    src = inputs_dir / rec["site"] / "chrome.har.gz" if inputs_dir else None
     if src and src.exists():
         har = work / "chrome.har"
         with gzip.open(src, "rt", encoding="utf-8") as f:
             har.write_text(f.read(), encoding="utf-8")
     spec = {"home": rec["home"], "har": str(har) if har else None, "width": 1280, "height": 800,
+            "gap_ms": 0 if har else int(LIVE.gap_s * 1000),
             "hops": [{"n": h["n"], "href": h["link"]["href"], "x": h["link"]["x"], "y": h["link"]["y"]} for h in hops]}
     (work / "chrome-in.json").write_text(json.dumps(spec))
     wait_for_load(args.max_load)
@@ -315,7 +368,7 @@ def vs_chrome(hop):
     """A failure Chrome shares is not RustKit's: the class becomes `same-as-chrome`."""
     c, chrome = hop["class"], hop.get("chrome") or {}
     nav = chrome.get("navigated")
-    if nav is None:
+    if nav is None or c in ("harness-error", "not-run-live-cap"):
         return c
     if c in ("click-did-nothing", "script-no-navigation") and nav == "none":
         return "same-as-chrome"
@@ -333,11 +386,19 @@ def classify(hop):
     click, load = hop.get("click") or {}, hop.get("load")
     if click.get("status") in ("timeout", "crash"):
         return "crash-or-hang"
+    if click.get("status") == "skipped":
+        return "not-run-live-cap"
+    if click.get("status") != "ok":
+        # The click run failed before or around the click (the home did not load again, a followed
+        # hop failed): nothing here is about the click (R2 on #1830).
+        return "harness-error"
     if hop.get("target"):
         if load is None:
             return "crash-or-hang"
         if load.get("status") in ("timeout", "crash"):
             return "crash-or-hang"
+        if load.get("status") == "skipped":
+            return "not-run-live-cap"
         if load.get("status") != "ok":
             return "blocked-or-refused"
         stats = load.get("stats") or {}
@@ -347,9 +408,7 @@ def classify(hop):
     probe = click.get("probe") or {}
     if probe.get("hrefAfter") and probe.get("hrefAfter") != probe.get("hrefBefore"):
         return "spa-ok" if probe.get("textAfter") != probe.get("textBefore") else "script-no-navigation"
-    if not probe.get("reached") or (probe.get("target") or "") != hop["link"]["href"] and not probe.get("prevented"):
-        return "click-did-nothing"
-    if probe.get("prevented"):
+    if probe.get("reached") and probe.get("prevented"):
         return "script-no-navigation"
     return "click-did-nothing"
 
@@ -358,6 +417,7 @@ def sweep_site(args, site, inputs_dir, out):
     sid, work = site["id"], out / site["id"]
     work.mkdir(parents=True, exist_ok=True)
     rec = {"site": sid, "url": site["url"], "hops": []}
+    LIVE.new_site()
     har = inputs_dir / sid / "rustkit.har.gz" if inputs_dir else None
     replay = None
     try:
@@ -408,6 +468,7 @@ def sweep_site(args, site, inputs_dir, out):
             rec["hops"].append(hop)
         if args.chrome:
             chrome_side(args, rec, inputs_dir, work)
+        rec["live_loads"], rec["live_skipped"] = LIVE.used, LIVE.skipped
         for hop in rec["hops"]:
             ch = hop.get("chrome") or {}
             print("  %s hop %d %-22s %-40s chrome %s" % (sid, hop["n"], hop["class"], short(hop["link"]["href"]),
@@ -421,7 +482,8 @@ def sweep_site(args, site, inputs_dir, out):
 def report(results, args):
     lines = ["# IN-SITE-NAV-SWEEP", "",
              "binary `%s`, %d hops per site, click window %d ms, home from the board archive's HAR when "
-             "present (else live), hop targets loaded live." % (args.bin, args.hops, args.click_live_ms), "",
+             "present (else live), hop targets loaded live. Live loads: >= %.1f s apart per host, <= %d per "
+             "site." % (args.bin, args.hops, args.click_live_ms, LIVE.gap_s, LIVE.cap), "",
              "| site | home | " + " | ".join("hop %d" % i for i in range(1, args.hops + 1)) + " |",
              "|---|---|" + "---|" * args.hops]
     counts, examples = {}, {}
@@ -433,7 +495,7 @@ def report(results, args):
             examples.setdefault(c, []).append((r["site"], hop))
             extra = ""
             if hop.get("load"):
-                extra = " %s" % (hop["load"].get("status") if hop["load"].get("status") != "ok" else "%d ms" % (hop["load"].get("load_ms") or 0))
+                extra = " %s" % (hop["load"].get("status") if hop["load"].get("status") != "ok" else "%d ms" % (hop["load"].get("load_ms_total") or 0))
             cells.append("%s%s" % (c, extra))
         cells += ["" for _ in range(args.hops - len(cells))]
         home = r.get("outcome") or ("%s %s" % (r.get("home_source", "").split(":")[0], "%d ms" % (r.get("home_load_ms") or 0)))
@@ -468,10 +530,13 @@ def main():
     ap.add_argument("--max-load", type=float, default=14.0)
     ap.add_argument("--redirects", type=int, default=3,
                     help="script navigations followed: the home's (in each capture) and a hop target's")
+    ap.add_argument("--live-gap-s", type=float, default=2.0, help="minimum seconds between live loads to one host")
+    ap.add_argument("--live-cap", type=int, default=6, help="maximum live page loads per site per run")
     ap.add_argument("--chrome", action=argparse.BooleanOptionalAction, default=True,
                     help="click the same links in Chromium (chrome_clicks.mjs) for the hops that failed")
     ap.add_argument("--chrome-all", action="store_true", help="... and for every hop")
     args = ap.parse_args()
+    LIVE.gap_s, LIVE.cap = args.live_gap_s, args.live_cap
     sites = json.loads(Path(args.sites_file).read_text())["sites"]
     if args.only:
         keep = set(args.only.split(","))

@@ -4,7 +4,7 @@
  *   node tools/nav_sweep/chrome_clicks.mjs <in.json> <out.json>
  *
  * in.json: { home, har (Chrome's HAR of the home load, or null for live), width, height,
- *            hops: [{ n, href, x, y }] }
+ *            gap_ms (pause between hops' home loads; the sweep sets it for live), hops: [{ n, href, x, y }] }
  * For each hop: a fresh page loads `home` (from the HAR, requests it does not hold go to the
  * network: the pages a click leads to are never in it), finds the visible <a> whose href is the
  * hop's and that a click at its centre hits (else the hop's RustKit point), clicks it with the
@@ -43,7 +43,11 @@ const FIND = ({ href, x, y }) => {
   return { x, y, found: false };
 };
 
+let first = true;
 for (const hop of input.hops) {
+  // Live (no HAR): the sweep's per-host gap between this side's home loads too.
+  if (!first && input.gap_ms) await new Promise((r) => setTimeout(r, input.gap_ms));
+  first = false;
   const rec = { n: hop.n, href: hop.href };
   const context = await browser.newContext({
     viewport: { width, height }, deviceScaleFactor: 1, colorScheme: 'light', locale: 'en-US',
