@@ -94,6 +94,66 @@
    "name": "form=id: a submit button outside the form",
    "html": "<!doctype html><html><head></head><body><form id=f action=\"/s\"><input name=q value=x></form><button id=b form=f name=go value=1>Go</button><script>onload=function(){document.getElementById('b').click()}</script></body></html>",
    "chrome": "/s?q=x&go=1"
+  },
+  {
+   "name": "select size=3: none selected submits nothing",
+   "html": "<!doctype html><html><head></head><body><form id=f action=\"/s\"><select name=s size=3><option value=a>A<option value=b>B</select><input name=q value=x></form><script>onload=function(){document.getElementById('f').requestSubmit()}</script></body></html>",
+   "chrome": "/s?q=x"
+  },
+  {
+   "name": "select size=1: none selected submits the first",
+   "html": "<!doctype html><html><head></head><body><form id=f action=\"/s\"><select name=s size=1><option value=a>A<option value=b>B</select></form><script>onload=function(){document.getElementById('f').requestSubmit()}</script></body></html>",
+   "chrome": "/s?s=a"
+  },
+  {
+   "name": "select size=3: the selected option",
+   "html": "<!doctype html><html><head></head><body><form id=f action=\"/s\"><select name=s size=3><option value=a>A<option value=b selected>B</select></form><script>onload=function(){document.getElementById('f').requestSubmit()}</script></body></html>",
+   "chrome": "/s?s=b"
+  },
+  {
+   "name": "image submitter: name.x and name.y",
+   "html": "<!doctype html><html><head></head><body><form id=f action=\"/s\"><input name=q value=x><input type=image id=b name=go src=\"data:image/gif;base64,R0lGODlhAQABAAAAACw=\" alt=go></form><script>onload=function(){document.getElementById('b').click()}</script></body></html>",
+   "chrome": "/s?q=x&go.x=0&go.y=0"
+  },
+  {
+   "name": "image submitter without a name: x and y",
+   "html": "<!doctype html><html><head></head><body><form id=f action=\"/s\"><input name=q value=x><input type=image id=b src=\"data:image/gif;base64,R0lGODlhAQABAAAAACw=\" alt=go></form><script>onload=function(){document.getElementById('b').click()}</script></body></html>",
+   "chrome": "/s?q=x&x=0&y=0"
+  },
+  {
+   "name": "image input that is not the submitter submits nothing",
+   "html": "<!doctype html><html><head></head><body><form id=f action=\"/s\"><input name=q value=x><input type=image name=go src=\"data:image/gif;base64,R0lGODlhAQABAAAAACw=\" alt=go></form><script>onload=function(){document.getElementById('f').requestSubmit()}</script></body></html>",
+   "chrome": "/s?q=x"
+  },
+  {
+   "name": "image submitter requestSubmit",
+   "html": "<!doctype html><html><head></head><body><form id=f action=\"/s\"><input name=q value=x><input type=image id=b name=go src=\"data:image/gif;base64,R0lGODlhAQABAAAAACw=\" alt=go></form><script>onload=function(){document.getElementById('f').requestSubmit(document.getElementById('b'))}</script></body></html>",
+   "chrome": "/s?q=x&go.x=0&go.y=0"
+  },
+  {
+   "name": "textarea: a line break is CRLF",
+   "html": "<!doctype html><html><head></head><body><form id=f action=\"/s\"><textarea name=t>a&#10;b</textarea></form><script>onload=function(){document.getElementById('f').requestSubmit()}</script></body></html>",
+   "chrome": "/s?t=a%0D%0Ab"
+  },
+  {
+   "name": "textarea: a script-set LF and a CR are CRLF",
+   "html": "<!doctype html><html><head></head><body><form id=f action=\"/s\"><textarea id=t name=t></textarea></form><script>onload=function(){document.getElementById('t').value='a\\nb\\rc';document.getElementById('f').requestSubmit()}</script></body></html>",
+   "chrome": "/s?t=a%0D%0Ab%0D%0Ac"
+  },
+  {
+   "name": "input submit with no value sends Submit",
+   "html": "<!doctype html><html><head></head><body><form id=f action=\"/s\"><input name=q value=x><input type=submit id=b name=go></form><script>onload=function(){document.getElementById('b').click()}</script></body></html>",
+   "chrome": "/s?q=x&go=Submit"
+  },
+  {
+   "name": "input submit with an empty value sends it empty",
+   "html": "<!doctype html><html><head></head><body><form id=f action=\"/s\"><input name=q value=x><input type=submit id=b name=go value=\"\"></form><script>onload=function(){document.getElementById('b').click()}</script></body></html>",
+   "chrome": "/s?q=x&go="
+  },
+  {
+   "name": "select: option text leaves out a script child",
+   "html": "<!doctype html><html><head></head><body><form id=f action=\"/s\"><select name=s><option>A<script>1</script>B</select></form><script>onload=function(){document.getElementById('f').requestSubmit()}</script></body></html>",
+   "chrome": "/s?s=AB"
   }
  ],
  "chrome_version": "Google Chrome for Testing 148.0.7778.216"
