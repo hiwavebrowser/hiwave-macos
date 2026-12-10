@@ -89,6 +89,25 @@ headless numbers miss is one subtraction.
 **Rule.** Report-only. The output Athena needs for MOTIONMARK is the per-test medians of interval,
 present and GPU time, headed against headless, from the same build.
 
+## (d) RW-VT: one live view per tab (MULTI-VIEW-TABS, added 2026-12-10)
+
+From `docs/plans/VIEW-PER-TAB.md` section 11.1. These check what the headless views cannot:
+NSView layering (`setHidden:`, `raise_raw_view_above`), the first responder, and IME routing.
+They run from the real-window seat through `~/gate-queue`, never from an implementer's
+checkout. They run with `HIWAVE_VIEW_PER_TAB=1` when VT1 lands (RW-VT-6 from VT5), again at VT7
+with the default, and after any VT that touches switching. Pages are local fixtures
+(`fixtures/view_per_tab/`, served by `tools/replay/server.py` as static files), with no live
+sites. Each scenario passes only if every check holds, and its result names the build and the log.
+
+| id | steps | pass checks |
+|---|---|---|
+| RW-VT-1 | open tab A (a page with a full-height coloured background and its tab id in large text) and tab B (a different colour); switch A to B to A 20 times with Ctrl+Tab | each switch: screen captures at 0, 16 and 50 ms after the key show the target tab's colour, never white or the other tab; the chrome strip is visible above the page in every capture; the log has `Tab view shown ... load=false` for every switch after the first two and no `Activated tab ... navigating` line |
+| RW-VT-2 | A has a focused text field with "a" typed; switch to B, click B's field, type "b", switch back to A, type "c" | A's field reads "ac", B's reads "b" (read with the fixture's log probe) |
+| RW-VT-3 | A has a text field; start a Japanese IME composition (kana not yet committed), then Ctrl+Tab to B | A's field holds the committed text; B's page received no `compositionstart`; with B's field focused the IME has no marked text |
+| RW-VT-4 | A shown, then B shown; resize the window by 200x150; switch to A | the first frame of A after the switch is at the new size (capture compares the page's right edge to the window's); A's page logged one `resize` before that frame |
+| RW-VT-5 | three live tabs (A shown); minimise the window for 3 s and restore it | each page logged `visibilitychange` hidden then visible (A) or nothing new (B, C stay hidden); only A presented frames in the minimised and restored intervals (`Input to present`/frame lines by view id) |
+| RW-VT-6 | opener fixture plays a local video and opens a login popup fixture with `window.open`; the popup's "Sign in" posts `{token}` to `opener` and closes itself; meanwhile switch to a third tab at video time ~5 s and back after 3 s | the opener shows "signed in" (log probe), and its next request to the fixture server carries the session cookie the popup received (server log); the popup tab is gone and the opener's `popup.closed` is true; the video's `currentTime` after switching back is at least 7 s (it kept playing); no `Activated tab ... loading` line for the opener or the third tab |
+
 ## Order and PRs
 
 1. This plan (docs only).
@@ -100,6 +119,8 @@ present and GPU time, headed against headless, from the same build.
    - one Aftermath run in the PR.
 3. **(b)**: the `Live engine objects` line and the session script.
 4. **(c)**: the app's `Frame stages` line, GPU time, and `run.py --engine hiwave --frame-stages`.
+5. **(d)**: the `fixtures/view_per_tab/` pages and the six RW-VT driver scripts, with the
+   VIEW-PER-TAB VT1 PR (RW-VT-6 with VT5).
 
 Each runs through `~/gate-queue` on Aftermath as a job (a `.cmd` file the runner executes), so
-the gate's own jobs keep the queue order. None of the three is a gate stage yet.
+the gate's own jobs keep the queue order. None of them is a gate stage yet.
