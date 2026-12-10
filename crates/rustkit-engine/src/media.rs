@@ -158,6 +158,59 @@ struct MseAudio {
     running: bool,
     /// The (muted, volume) last given to the renderer.
     output: Option<(bool, f32)>,
+    /// Started at this position (`set_rate_at`), and when: the synchronizer's clock does
+    /// not move until the audio output runs (about 0.15 s, more under load), and the
+    /// element's position waits for it ([`MseAudio::start`]).
+    starting: Option<(f64, std::time::Instant)>,
+}
+
+#[cfg(all(test, feature = "headless"))]
+thread_local! {
+    /// Tests: the MSE audio outputs' clocks never move (the feed does not start them), as
+    /// an output with no device or no data does.
+    pub(crate) static FROZEN_AUDIO_CLOCK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Tests: how the start waits ended, as (heard: the output's clock moved, capped:
+    /// `MSE_AUDIO_START_WAIT` ran out).
+    pub(crate) static AUDIO_START_ENDS: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+/// What an element's audio output says about its position this tick.
+enum AudioStart {
+    /// Not starting: the position moves on the page's clock.
+    Free,
+    /// Started, not heard yet: the position holds.
+    Waiting,
+    /// Heard from this position on: the position takes it.
+    Heard(f64),
+}
+
+/// How long the position waits for an output that does not start (no device, a rate
+/// the output does not run at) before it moves on its own.
+#[cfg(target_os = "macos")]
+const MSE_AUDIO_START_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+
+#[cfg(target_os = "macos")]
+impl MseAudio {
+    /// Whether the output started since [`MseAudio::starting`] was set.
+    fn start(&mut self) -> AudioStart {
+        let Some((anchor, since)) = self.starting else {
+            return AudioStart::Free;
+        };
+        let now = self.out.time();
+        if now.is_finite() && now > anchor + 1e-3 {
+            self.starting = None;
+            #[cfg(all(test, feature = "headless"))]
+            AUDIO_START_ENDS.with(|e| e.set((e.get().0 + 1, e.get().1)));
+            return AudioStart::Heard(now);
+        }
+        if since.elapsed() >= MSE_AUDIO_START_WAIT {
+            self.starting = None;
+            #[cfg(all(test, feature = "headless"))]
+            AUDIO_START_ENDS.with(|e| e.set((e.get().0, e.get().1 + 1)));
+            return AudioStart::Free;
+        }
+        AudioStart::Waiting
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -170,6 +223,13 @@ impl Drop for MseAudio {
 
 #[cfg(not(target_os = "macos"))]
 struct MseAudio;
+
+#[cfg(not(target_os = "macos"))]
+impl MseAudio {
+    fn start(&mut self) -> AudioStart {
+        AudioStart::Free
+    }
+}
 
 /// How far ahead of the position audio is queued, in seconds.
 #[cfg(target_os = "macos")]
@@ -932,6 +992,16 @@ impl MediaElements {
         })
     }
 
+    /// The AudioSpecificConfig of the MSE audio output playing now (tests: which side of
+    /// an audio quality switch is heard).
+    #[cfg(all(test, feature = "headless"))]
+    pub(crate) fn mse_audio_config(&self) -> Option<Vec<u8>> {
+        self.elements.values().find_map(|e| match &e.stage {
+            Stage::Mse { audio: Some(a), .. } => Some(a.asc.clone()),
+            _ => None,
+        })
+    }
+
     /// MSE-M2 sound: with a media host (the app; a capture or test with none plays no
     /// sound), each attached element that plays queues its MediaSource's AAC up to
     /// [`MSE_AUDIO_AHEAD`] past its position (`with_audio(id, from, to, f)` runs `f` over
@@ -994,7 +1064,14 @@ impl MediaElements {
                 let Codec::Aac(asc) = codec else {
                     return;
                 };
-                if audio.as_ref().is_none_or(|a| a.asc != *asc) {
+                // An audio quality switch ahead (the feed reached frames coded with
+                // another configuration, `audio_run`): what is queued plays out first;
+                // the new output takes over when the position gets there. Until then
+                // nothing is queued, but the old output still follows pause, play, the
+                // volume and the rate.
+                let hold =
+                    audio.as_ref().is_some_and(|a| a.asc != *asc && !jumped && from > t + 0.05);
+                if !hold && audio.as_ref().is_none_or(|a| a.asc != *asc) {
                     match rustkit_media::audio_sync::AacOutput::new(asc) {
                         Ok(out) => {
                             *audio = Some(MseAudio {
@@ -1005,6 +1082,7 @@ impl MediaElements {
                                 seeks,
                                 running: false,
                                 output: None,
+                                starting: None,
                             });
                         }
                         Err(_) => {
@@ -1022,6 +1100,7 @@ impl MediaElements {
                     a.running = false;
                 }
                 let fed_to = a.fed_to;
+                let frames = if hold { &[][..] } else { frames };
                 for frame in frames.iter().filter(|f| f.pts >= fed_to - 1e-6) {
                     if a.out.enqueue(frame).is_err() {
                         break;
@@ -1034,7 +1113,19 @@ impl MediaElements {
                     a.output = Some(output);
                 }
                 if !a.running || (a.out.time() - t).abs() > 0.25 {
-                    a.out.set_rate_at(rate, t);
+                    #[cfg(all(test, feature = "headless"))]
+                    let frozen = FROZEN_AUDIO_CLOCK.with(|f| f.get());
+                    #[cfg(not(all(test, feature = "headless")))]
+                    let frozen = false;
+                    if !frozen {
+                        a.out.set_rate_at(rate, t);
+                    }
+                    // Only a start waits for the output (`MseAudio::start`): a running
+                    // output's clock moves at once after a re-anchor, and a stuck one
+                    // was waited for when it started.
+                    if !a.running {
+                        a.starting = (rate > 0.0).then(|| (t, std::time::Instant::now()));
+                    }
                     a.running = true;
                 }
                 a.last_t = t;
@@ -1190,6 +1281,7 @@ impl MediaElements {
             let Stage::Mse {
                 clock,
                 source_ended,
+                audio,
                 ..
             } = &mut e.stage
             else {
@@ -1205,6 +1297,20 @@ impl MediaElements {
                 e.play.last_update = now;
                 continue;
             };
+            // The audio output was started: the position waits until it is heard, then
+            // takes its clock, as a pipeline clocked by its audio does (else the sound
+            // trails the picture by the output's start-up, up to the 0.25 s drift check).
+            match audio.as_mut().map_or(AudioStart::Free, MseAudio::start) {
+                AudioStart::Free => {}
+                AudioStart::Waiting => continue,
+                AudioStart::Heard(heard) => {
+                    if heard > e.state.current_time {
+                        e.state.current_time = heard;
+                        e.play.dirty = true;
+                    }
+                    continue;
+                }
+            }
             let source_ended = *source_ended;
             let rate = e.play.rate.filter(|r| r.is_finite()).unwrap_or(1.0);
             let t = e.state.current_time;
