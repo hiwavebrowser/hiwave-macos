@@ -1570,6 +1570,44 @@ impl FormState {
         }
     }
 
+    /// The `application/x-www-form-urlencoded` serializer (WHATWG URL §5.1): ASCII letters and
+    /// digits and `*-._` stay, a space is `+`, every other byte is `%XX`. (`urlencoding::encode`
+    /// is the percent-encoder of a URL component: it writes `%20`, keeps `~`, encodes `*`.)
+    fn form_urlencode(s: &str) -> String {
+        let mut out = String::with_capacity(s.len());
+        for &b in s.as_bytes() {
+            match b {
+                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'*' | b'-' | b'.' | b'_' => out.push(b as char),
+                b' ' => out.push('+'),
+                _ => out.push_str(&format!("%{b:02X}")),
+            }
+        }
+        out
+    }
+
+    /// Every lone CR and every lone LF becomes CRLF (HTML "constructing the entry list": names and
+    /// values of every string entry), so a textarea's newlines reach the server as Chrome sends them.
+    fn normalize_newlines(s: &str) -> String {
+        if !s.contains(['\r', '\n']) {
+            return s.to_string();
+        }
+        let mut out = String::with_capacity(s.len() + 2);
+        let mut chars = s.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                '\r' => {
+                    out.push_str("\r\n");
+                    if chars.peek() == Some(&'\n') {
+                        chars.next();
+                    }
+                }
+                '\n' => out.push_str("\r\n"),
+                c => out.push(c),
+            }
+        }
+        out
+    }
+
     fn encode_url(entries: &[FormDataEntry]) -> Vec<u8> {
         let parts: Vec<String> = entries
             .iter()
@@ -1577,8 +1615,8 @@ impl FormState {
                 if let FormDataValue::String(v) = &e.value {
                     Some(format!(
                         "{}={}",
-                        urlencoding::encode(&e.name),
-                        urlencoding::encode(v)
+                        Self::form_urlencode(&e.name),
+                        Self::form_urlencode(v)
                     ))
                 } else {
                     None
@@ -1593,13 +1631,13 @@ impl FormState {
             .iter()
             .filter_map(|e| {
                 if let FormDataValue::String(v) = &e.value {
-                    Some(format!("{}={}", e.name, v))
+                    Some(format!("{}={}\r\n", e.name, v))
                 } else {
                     None
                 }
             })
             .collect();
-        parts.join("\r\n").into_bytes()
+        parts.concat().into_bytes()
     }
 
     fn encode_multipart(entries: &[FormDataEntry]) -> Vec<u8> {
@@ -1641,6 +1679,17 @@ impl FormState {
 
     /// Create a submission request from form data.
     pub fn create_submission(&self, base_url: &str, entries: &[FormDataEntry]) -> FormSubmission {
+        let normalized: Vec<FormDataEntry> = entries
+            .iter()
+            .map(|e| FormDataEntry {
+                name: Self::normalize_newlines(&e.name),
+                value: match &e.value {
+                    FormDataValue::String(v) => FormDataValue::String(Self::normalize_newlines(v)),
+                    other => other.clone(),
+                },
+            })
+            .collect();
+        let entries = &normalized[..];
         let action = self.action();
         let method = self.method();
         let enctype = self.enctype();
@@ -2187,7 +2236,8 @@ mod tests {
 
         let encoded = FormState::encode_form_data(&entries, FormEnctype::UrlEncoded);
         let encoded_str = String::from_utf8(encoded).unwrap();
-        assert!(encoded_str.contains("name=John%20Doe"));
+        // A form serializes a space as `+` (Chrome 148; see form_encoding_tests).
+        assert!(encoded_str.contains("name=John+Doe"));
         assert!(encoded_str.contains("email=john%40example.com"));
     }
 
@@ -2454,7 +2504,7 @@ mod tests {
 
         let submission = form.create_submission("https://example.com/page", &entries);
         assert!(submission.is_get());
-        assert!(submission.url.contains("/search?q=hello%20world"));
+        assert!(submission.url.contains("/search?q=hello+world"));
         assert!(submission.body.is_none());
     }
 

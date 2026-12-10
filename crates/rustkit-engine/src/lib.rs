@@ -9484,7 +9484,14 @@ impl Engine {
                                 if tag == "textarea" {
                                     node.text_content()
                                 } else {
-                                    attributes.get("value").cloned().unwrap_or_default()
+                                    // A checkbox or radio with no value attribute submits "on".
+                                    attributes.get("value").cloned().unwrap_or_else(|| {
+                                        if matches!(kind.as_str(), "checkbox" | "radio") {
+                                            "on".to_string()
+                                        } else {
+                                            String::new()
+                                        }
+                                    })
                                 }
                             });
                         out.push(FormDataEntry {
