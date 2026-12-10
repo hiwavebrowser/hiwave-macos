@@ -298,9 +298,10 @@ Implementation:
 - **Cap.** At most `N` live views, counting the active one. The default is
   `N = 8`: active + 7, as approved for M6. It is configurable with
   `HIWAVE_MAX_LIVE_TABS`, and later in Settings.
-- **Budget.** When `phys_footprint` is above `B`, discard the least recently
-  shown background tab, one per 60 s tick, until it is under `B` again. The
-  proposed default for `B` is 50% of physical RAM, which the project owner has to confirm.
+- **Budget.** None in VT4 (decided 2026-12-09). VT3 measures the per-tab
+  footprint; a budget `B` (discard the least recently shown background tab,
+  one per 60 s tick, while `phys_footprint` is above `B`) is proposed from
+  that data in its own change, with the number justified by the measurement.
 - **Order.** Least recently shown first. Never discard:
   - the active tab;
   - a tab playing audio (`tab_audio_playing`);
@@ -464,7 +465,7 @@ reloads. It runs from the real-window seat, not from an implementer.
 
 ## 12. PR breakdown
 
-Each PR leaves develop shippable. VT1 to VT5 sit behind
+Each PR leaves develop shippable. VT1 to VT6 sit behind
 `HIWAVE_VIEW_PER_TAB=1`, which is off by default. VT7 turns it on.
 
 1. **VT1: two live views, switch between them.** The smallest change that
@@ -527,17 +528,15 @@ Order: VT1 → VT2 → VT3 → VT4 → VT7. VT5 can follow VT1 and run in parall
 with VT2 to VT4. VT6 can go in any time after VT3, but it should land before
 VT7 if VT3 shows the per-tab GPU cost is large.
 
-## 13. Decisions for the project owner
+## 13. Decisions (2026-12-09)
 
-1. **Live-tab cap.** The default proposed here is active + 7. It is the
-   approved M6 figure, and it is configurable.
-2. **Memory budget `B`.** The proposed default is 50% of physical RAM. It
-   could instead be a fixed figure, or left off until VT3's measurements.
-3. **Flag.** VT1 to VT5 ship behind `HIWAVE_VIEW_PER_TAB=1`, and VT7 turns
-   it on after the hand test. The alternative is to turn it on at VT1 and
-   accept that background tabs run unthrottled until VT2.
-4. **Same-origin `opener.document`.** Not supported (section 9). That needs
-   a shared realm, which separate engines cannot give. The proposal is to
-   accept the gap and track it as its own row.
-5. **Background resize.** Bounds are applied lazily on show (section 4.2).
-   The proposal is to accept that.
+1. **Live-tab cap:** active + 7 (`N = 8`), configurable with
+   `HIWAVE_MAX_LIVE_TABS`.
+2. **Memory budget:** none until VT3 has measured the per-tab footprint.
+   A number is then proposed from that data.
+3. **Flag:** `HIWAVE_VIEW_PER_TAB` stays off by default through VT6; VT7
+   turns it on after the hand test.
+4. **Same-origin `opener.document`:** not supported. It is tracked as its own
+   plan row (OPENER-SAME-ORIGIN-DOM).
+5. **Background resize:** bounds are applied when the tab is shown
+   (section 4.2).
