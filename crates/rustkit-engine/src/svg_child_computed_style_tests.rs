@@ -35,3 +35,28 @@ fn svg_descendants_have_their_computed_style() {
         .collect();
     assert!(wrong.is_empty(), "computed styles differ from Chrome 148:\n{}", wrong.join("\n"));
 }
+
+/// SVG-CHILD-STYLE-READ-NO-BUILD: the first read of an svg's content styles that svg's content,
+/// reached down the path to it, and builds nothing else: it built the whole page (census2x
+/// svg-inline's style step went from 1.8 to 7.7 ms). Chrome 148.0.7778.216 reads
+/// `rgb(0, 128, 0) 12px` (`--dump-dom` of the same page).
+#[test]
+fn a_read_of_svg_content_builds_only_its_svg() {
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine
+        .create_headless_view(Bounds { x: 0, y: 0, width: 800, height: 600 })
+        .expect("view");
+    let page = format!(
+        "<!doctype html><style>#t{{color:rgb(0,128,0)}} .s path{{font-size:12px}}</style>{}\
+         <div id=t><svg class=s width=20 height=20><g><path id=p d=\"M0 0h10v10z\"/></g></svg></div>",
+        "<p>x</p>".repeat(50)
+    );
+    engine.load_html(view, &page).expect("load");
+    let built = built_elements_for_test();
+    let got = engine
+        .execute_script(view, "var s = getComputedStyle(document.getElementById('p')); s.color + ' ' + s.fontSize")
+        .expect("read");
+    let built = built_elements_for_test() - built;
+    assert_eq!(got, "String(\"rgb(0, 128, 0) 12px\")", "the path's computed style");
+    assert!(built < 10, "elements built for the read (the page has 56): {built}");
+}
