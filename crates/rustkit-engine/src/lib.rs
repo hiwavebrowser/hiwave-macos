@@ -912,6 +912,8 @@ mod feed_reveal_trigger_tests;
 #[cfg(all(test, feature = "headless"))]
 mod web_animations_tests;
 #[cfg(all(test, feature = "headless"))]
+mod web_storage_tests;
+#[cfg(all(test, feature = "headless"))]
 mod css_transitions_tests;
 #[cfg(all(test, feature = "headless"))]
 mod css_transitions_colors_tests;
