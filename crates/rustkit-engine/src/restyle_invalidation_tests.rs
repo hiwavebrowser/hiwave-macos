@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::restyle_invalidation::{
-    DirtySet, InvalidationIndex, ANCESTOR, ANYWHERE, BOX, IN_HAS, LAYOUT, PAINT, POSITIONAL, SIBLING, STYLE,
+    DirtySet, HasSubject, InvalidationIndex, ANCESTOR, ANYWHERE, BOX, IN_HAS, LAYOUT, PAINT, POSITIONAL, SIBLING, STYLE,
     SUBJECT, SUBTREE_STYLE,
 };
 
@@ -72,7 +72,10 @@ fn index_reads_into_functional_pseudo_classes() {
     assert_eq!(flags(&ix.classes, "i"), SUBJECT);
     assert_eq!(flags(&ix.classes, "j"), IN_HAS, ":has() reaches the subjects above (LAT6)");
     assert!(ix.has);
-    assert_eq!(ix.has_subjects, vec![(".i".to_string(), SUBJECT)]);
+    assert_eq!(
+        ix.has_subjects,
+        vec![HasSubject { compound: ".i".to_string(), at: SUBJECT, tokens: vec![('.', "j".to_string())], beside: None }]
+    );
     assert!(!ix.has_anywhere);
     assert_eq!(flags(&ix.classes, "k") & ANYWHERE, ANYWHERE);
     assert_eq!(flags(&ix.classes, "l") & ANYWHERE, ANYWHERE);
@@ -180,7 +183,7 @@ const PAGE: &str = "<!DOCTYPE html><html><head><style>\
     .card{padding:4px} .card > .title{font-size:20px}\
     </style></head><body>\
     <div id=wrap>\
-      <div id=s1 class=card><div class=title>Title <b>bold</b></div><p id=p1>Para</p></div>\
+      <div id=s1 class=card><div class=title id=t1>Title <b>bold</b></div><p id=p1>Para</p></div>\
       <div id=s2 class=item>Item</div>\
       <div id=theme><span class=item id=i1>a</span><span class=item>b</span></div>\
       <ul id=list><li id=l1>one</li><li id=l2>two</li><li id=l3>three</li><li id=l4>four</li></ul>\
@@ -683,10 +686,10 @@ fn inner_html_restyles_the_new_children() {
 
 #[test]
 fn writes_the_index_cannot_place_are_full() {
-    // A `:has()` whose subject is an earlier sibling (LAT6 scopes the rest).
-    let has = PAGE.replace(".on{color:red}", ".on{color:red} .title:has(+ .hot){color:red}");
+    // A `:has()` inside a `:has()`: the index places nothing there.
+    let has = PAGE.replace(".on{color:red}", ".on{color:red} .card:has(.title:has(.hot)){color:red}");
     let (set, _) = check(&has, "document.getElementById('p1').classList.add('hot');");
-    assert_eq!(set.full, Some("anywhere"));
+    assert!(set.full.is_some(), "{set:?}");
     let (set, _) = check(PAGE, "document.body.classList.add('on');");
     assert_eq!(set.full, Some("root_or_body"));
     let (set, _) = check(
@@ -808,18 +811,104 @@ fn a_has_subject_left_of_a_combinator_restyles_its_subtree() {
 }
 
 /// A relative selector that starts with `+` or `~` names a subject beside
-/// the ancestors: still the full path.
+/// the ancestors, an earlier sibling of the written node or of one of its
+/// ancestors (HAS-SCOPE): those siblings are restyled, not the page.
 #[test]
-fn a_sibling_relative_has_stays_full() {
+fn a_sibling_has_argument_that_goes_on_through_siblings_still_reaches_its_subject() {
+    // `+ li + .hot`: the written node is two siblings after #l1.
+    let has = with_rule("#l1:has(+ li + .hot){color:red}");
+    check(&has, "document.getElementById('l3').classList.add('hot');");
+    let has = with_rule("#l1:has(+ li ~ .hot){color:red}");
+    check(&has, "document.getElementById('l4').classList.add('hot');");
+}
+
+#[test]
+fn a_sibling_relative_has_restyles_the_earlier_siblings() {
     let has = with_rule(".title:has(+ .hot){color:red}");
-    let (set, _) = check(&has, "document.getElementById('p1').classList.add('hot');");
-    assert!(set.full.is_some(), "{set:?}");
+    // `.title` is the sibling just before #p1.
+    let (set, ids) = check(&has, "document.getElementById('p1').classList.add('hot');");
+    assert_eq!(set.full, None, "{set:?}");
+    let title = ids["t1"];
+    assert_eq!(set.bits(title) & STYLE, STYLE, "the title is beside the node that became .hot");
+    // Off a title, nothing a `:has(+ .hot)` reads changed.
+    let (set, _) = check(&has, "document.getElementById('other').classList.add('hot');");
+    assert_eq!(set.full, None, "{set:?}");
+    assert_eq!(set.bits(title), 0, "no .title precedes #other");
+    // An element inserted beside the title makes it match.
+    let (set, _) = check(
+        &has,
+        "var b = document.createElement('b'); b.className = 'hot'; \
+         var s = document.getElementById('s1'); s.insertBefore(b, document.getElementById('p1'));",
+    );
+    assert_eq!(set.full, None, "{set:?}");
+    assert_eq!(set.bits(title) & STYLE, STYLE, "the title now has a .hot next to it");
+    let (set, _) = check_after(
+        &has,
+        "var b = document.createElement('b'); b.className = 'hot'; b.id = 'hot'; \
+         var s = document.getElementById('s1'); s.insertBefore(b, document.getElementById('p1'));",
+        "document.getElementById('hot').remove();",
+    );
+    assert_eq!(set.full, None, "{set:?}");
+    assert_eq!(set.bits(title) & STYLE, STYLE, "and loses it when it goes");
+    // ADD_HOT writes inside #p1: a sibling of an ancestor, still scoped.
     let (set, _) = check(&has, ADD_HOT);
-    assert!(set.full.is_some(), "{set:?}");
-    // And a `:has()` rule like that makes the scoped ones full too.
-    let both = with_rule(".title:has(+ .hot){color:red} .card:has(.hot){color:red}");
-    let (set, _) = check(&both, "document.getElementById('other').classList.add('hot');");
-    assert!(set.full.is_some(), "{set:?}");
+    assert_eq!(set.full, None, "{set:?}");
+    // A `~` argument reaches every earlier sibling.
+    let general = with_rule(".title:has(~ .hot){color:red}");
+    let (set, _) = check(&general, "document.getElementById('p1').classList.add('hot');");
+    assert_eq!(set.full, None, "{set:?}");
+    assert_eq!(set.bits(title) & STYLE, STYLE);
+}
+
+/// A rule's `:has()` is read for its own argument only (HAS-SCOPE): a write to
+/// a token another rule's `:has()` names does not restyle this rule's subjects.
+#[test]
+fn each_has_rule_reads_only_its_own_arguments() {
+    let has = with_rule(".card:has(.hot){color:red} .item:has(.cold){color:blue}");
+    let (set, ids) = check(&has, "document.getElementById('p1').classList.add('cold');");
+    assert_eq!(set.full, None, "{set:?}");
+    assert_eq!(set.bits(ids["s1"]), 0, "the card's :has() reads .hot, not .cold");
+    let (set, ids) = check(&has, "document.getElementById('p1').classList.add('hot');");
+    assert_eq!(set.bits(ids["s1"]) & STYLE, STYLE, "the card's own argument");
+    // The same for attributes and ids.
+    let attr = with_rule(".card:has([data-a]){color:red} .item:has(#only){color:blue}");
+    let (set, ids) = check(&attr, "document.getElementById('p1').setAttribute('data-a', '1');");
+    assert_eq!(set.full, None, "{set:?}");
+    assert_eq!(set.bits(ids["s1"]) & STYLE, STYLE);
+    let (set, ids) = check(&attr, "document.getElementById('p1').id = 'only';");
+    assert_eq!(set.full, None, "{set:?}");
+    assert_eq!(set.bits(ids["s1"]), 0, "the card does not read #only");
+}
+
+/// The #1669 rule: a `:has()` on `.ymp-portal` or `role=dialog` must fire when
+/// the element is added, removed, or comes in (or goes out) inside a subtree.
+#[test]
+fn has_rules_on_portals_and_dialogs_fire_in_inserted_and_removed_subtrees() {
+    for (arg, element) in
+        [(".ymp-portal", "<i class=ymp-portal id=hot></i>"), ("[role=dialog]", "<i role=dialog id=hot></i>")]
+    {
+        let has = with_rule(&format!(".card:has({arg}){{color:red}}"));
+        let wrap = format!("<div id=outer><u>{element}</u></div>");
+        let insert = format!("document.getElementById('p1').insertAdjacentHTML('beforeend', '{wrap}');");
+        let (set, ids) = check(&has, &insert);
+        assert_eq!(set.full, None, "{arg}: {set:?}");
+        assert_eq!(set.bits(ids["s1"]) & STYLE, STYLE, "{arg}: the card gains a match inside an inserted subtree");
+        let (set, ids) = check_after(&has, &insert, "document.getElementById('outer').remove();");
+        assert_eq!(set.full, None, "{arg}: {set:?}");
+        assert_eq!(set.bits(ids["s1"]) & STYLE, STYLE, "{arg}: and loses it inside a removed subtree");
+        // The element itself, added and removed.
+        let add = format!("document.getElementById('p1').insertAdjacentHTML('beforeend', '{element}');");
+        let (set, ids) = check(&has, &add);
+        assert_eq!(set.bits(ids["s1"]) & STYLE, STYLE, "{arg}: added");
+        let (set, ids) = check_after(&has, &add, "document.getElementById('hot').remove();");
+        assert_eq!(set.bits(ids["s1"]) & STYLE, STYLE, "{arg}: removed");
+    }
+    // The class and the attribute written on an element already there.
+    let has = with_rule(".card:has(.ymp-portal){color:red} .card:has([role=dialog]){color:blue}");
+    let (set, ids) = check(&has, "document.getElementById('p1').className = 'ymp-portal';");
+    assert_eq!(set.bits(ids["s1"]) & STYLE, STYLE);
+    let (set, ids) = check(&has, "document.getElementById('p1').setAttribute('role', 'dialog');");
+    assert_eq!(set.bits(ids["s1"]) & STYLE, STYLE);
 }
 
 /// Walmart's shape: a 280 ms timer inserts and removes one badge on one of
