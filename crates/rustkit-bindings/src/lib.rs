@@ -4220,8 +4220,10 @@ impl DomBindings {
         event_type: &str,
         data: &MouseEventBindingData,
     ) -> Result<bool, BindingError> {
-        // Activation-triggering input events (HTML §6.4.3).
-        if matches!(event_type, "mousedown" | "pointerdown" | "mouseup" | "pointerup") {
+        // Activation-triggering input events (HTML §6.4.3): for a mouse, the press only.
+        // `pointerup` counts for touch and pen, which the host does not send; a mouse's
+        // up granting it again let mousedown and click each open a popup (R1 on #1850).
+        if matches!(event_type, "mousedown" | "pointerdown") {
             self.notify_user_activation();
         }
         let result = self.runtime.borrow_mut().evaluate_host_turn(&format!(

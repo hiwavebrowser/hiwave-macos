@@ -351,11 +351,19 @@
             if (href !== 'about:blank') go(new URL(href), 'open');
             return g;
         }
+        // HTML "parse a boolean feature": no value, "yes" or "true" is true; else the
+        // value read as an integer, true when not 0 ("noopener=foo" is false: Chrome 148
+        // keeps the opener and returns the handle).
+        function booleanFeature(v) {
+            if (v === undefined || v === '' || v === 'yes' || v === 'true') return true;
+            var n = parseInt(v, 10);
+            return !isNaN(n) && n !== 0;
+        }
         // `noopener` and `noreferrer`: the tab has no opener and open() returns null.
         var noopener = false;
         String(features === undefined || features === null ? '' : features).toLowerCase().split(/[\s,]+/).forEach(function (f) {
             var kv = f.split('=');
-            if ((kv[0] === 'noopener' || kv[0] === 'noreferrer') && !/^(0|no|false)$/.test(kv[1] || '')) noopener = true;
+            if ((kv[0] === 'noopener' || kv[0] === 'noreferrer') && booleanFeature(kv[1])) noopener = true;
         });
         var id = openTab(href, !noopener, 'open');
         return id === null || noopener ? null : openedWindow(id, href);
