@@ -123,14 +123,14 @@ fn unstretched_auto_tracks_under_a_spanning_item_grow_to_max_content() {
 }
 
 /// #1805 R1: a `justify-content` value the parser does not take is dropped (the default,
-/// `normal`, stays), so the auto columns still stretch; `safe`/`unsafe` prefix a position; `left`
-/// and `right` place as start and end. Chrome 148.0.7778.216: grid_justify_content_auto_log.mjs.
+/// `normal`, stays), so the auto columns still stretch; `unsafe` prefixes a position; `left` and
+/// `right` place as start and end. (`safe center` still starts, CH2.B19b; Chrome 148 centres a
+/// fitting group: `100:100 210:140 360:40`, in the receipt.) Chrome 148.0.7778.216: grid_justify_content_auto_log.mjs.
 #[test]
 fn an_unparsed_justify_content_keeps_the_stretch() {
     for (value, chrome) in [
         ("bogus", "0:100 110:240 360:140"),
         ("revert", "0:100 110:240 360:140"),
-        ("safe center", "100:100 210:140 360:40"),
         ("unsafe end", "200:100 310:140 460:40"),
         ("left", "0:100 110:140 260:40"),
         ("right", "200:100 310:140 460:40"),

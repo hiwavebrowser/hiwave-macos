@@ -20984,11 +20984,15 @@ impl layout_ctx::LayoutCtx {
                 };
             }
             "justify-content" => {
-                // `safe`/`unsafe` prefix a position (`justify_keyword`); `left`/`right` place as
-                // start/end here (no writing modes). A CSS-wide keyword is the initial `normal`;
-                // anything else is invalid and dropped, so an earlier value (or the default) stays:
-                // falling back to `flex-start` turned off the auto-track stretch (#1805 R1).
-                let parsed = match justify_keyword(value.trim()) {
+                // `unsafe` prefixes a position (the positions are unsafe already); `safe X` keeps
+                // the start, which is where it falls back on overflow (there is no safe value yet:
+                // CH2.B19b). `left`/`right` place as start/end here (no writing modes). A CSS-wide
+                // keyword is the initial `normal`; anything else is invalid and dropped, so an
+                // earlier value (or the default) stays: falling back to `flex-start` turned off
+                // the auto-track stretch (#1805 R1).
+                let value = value.trim();
+                let value = if value.split_whitespace().next() == Some("safe") { "start" } else { justify_keyword(value) };
+                let parsed = match value {
                     "normal" | "stretch" | "initial" | "unset" | "revert" | "revert-layer" => Some(rustkit_css::JustifyContent::Normal),
                     "flex-start" | "start" | "left" => Some(rustkit_css::JustifyContent::FlexStart),
                     "flex-end" | "end" | "right" => Some(rustkit_css::JustifyContent::FlexEnd),
