@@ -151,8 +151,8 @@ pub(crate) struct Presenter {
     /// Input-to-present samples (W-gate).
     latency: InputLatency,
     /// The frame log (SCROLL-LAG): each view's last presented frame, when it was drawn and which
-    /// commit it was (navigation, generation), for the interval and the `new` mark.
-    frame_log_last: HashMap<EngineViewId, (std::time::Instant, u64, u64)>,
+    /// commit it was (navigation, generation, scroll offset), for the interval and the `new` mark.
+    frame_log_last: HashMap<EngineViewId, (std::time::Instant, (u64, u64, (f32, f32)))>,
     /// Views whose most recent render attempt failed. A view entering this
     /// set logs one `warn!`; leaving it logs recovery. Without this, a
     /// persistently failing render (e.g. a wedged surface) freezes the
@@ -537,17 +537,20 @@ impl Presenter {
         // measured and cleared by it).
         let commit = self.commits.get(&id).map(|c| {
             let oldest_input = c.inputs.iter().map(|i| i.at).min();
-            (c.nav_generation, c.generation, c.page_work.clone(), oldest_input)
+            ((c.nav_generation, c.generation, c.scroll_offset), c.page_work.clone(), oldest_input)
         });
         let drawn = self.present_frame(id, viewhost_id, is_headless, images)?;
         if drawn.is_some() {
             let stats = self.renderer.as_ref().map(|r| r.last_frame_stats()).unwrap_or_default();
             let present = crate::frame_log::present_done(start, stats);
             let now = std::time::Instant::now();
-            let (nav, generation, page, oldest_input) = commit.unwrap_or((0, 0, None, None));
-            let last = self.frame_log_last.insert(id, (now, nav, generation));
-            let interval_ms = last.map_or(0.0, |(at, ..)| now.saturating_duration_since(at).as_secs_f64() * 1000.0);
-            let new = last.map_or(true, |(_, n, g)| (n, g) != (nav, generation));
+            let (frame, page, oldest_input) = commit.unwrap_or(((0, 0, (0.0, 0.0)), None, None));
+            let (nav, generation, _) = frame;
+            // A frame is new when its commit or its scroll offset is (a scroll draws the same
+            // display list at a new offset).
+            let last = self.frame_log_last.insert(id, (now, frame));
+            let interval_ms = last.map_or(0.0, |(at, _)| now.saturating_duration_since(at).as_secs_f64() * 1000.0);
+            let new = last.map_or(true, |(_, shown)| shown != frame);
             // The page work goes with the first draw of its commit only.
             let page = if new { page } else { None };
             if new {
