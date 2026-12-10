@@ -67,6 +67,11 @@ else:
 PINNED_CHROME_VERSION = "148.0.7778.216"
 
 LOAD_TIMEOUT_MS = 30000
+# NAV-FOLLOW-HOME-SCRIPT-NAV: the RustKit capture follows the page's own script navigations (a JS
+# interstitial that submits a form on DOMContentLoaded, `location.replace`, a meta refresh) up to
+# this many times, as the app and Chrome do, so the frame, the text and the archived HAR are the
+# page the user lands on, not the interstitial.
+FOLLOW_SCRIPT_NAV = realsite_har.FOLLOW_SCRIPT_NAV
 BLANK_MIN_FRACTION = 0.02
 # A frame under the floor is blank only if it also has under this share of Chrome's own
 # non-background fraction for the site: a sparse white page (chatgpt: Chrome 3.29 %) sits near
@@ -500,7 +505,7 @@ def capture_flags(archive, app_budget=False):
     """Every flag score_site passes parity-capture (--dump-har only while archiving,
     --script-budget-ms and --interrupt-scripts only with the app-budget arm)."""
     flags = ["--url", "--width", "--height", "--timeout-ms", "--dump-frame",
-             "--dump-display-list", "--dump-scripts"]
+             "--dump-display-list", "--dump-scripts", "--follow-script-navigation"]
     return flags + (["--dump-har"] if archive else []) + (["--script-budget-ms", "--interrupt-scripts"] if app_budget else [])
 
 
@@ -669,7 +674,8 @@ def score_site(site, capture_bin, outdir, width, height, env, app_budget=None):
         # Every flag here is in capture_flags(), which the preflight checks against the binary.
         [str(capture_bin), "--url", url, "--width", str(width), "--height", str(height),
          "--timeout-ms", str(LOAD_TIMEOUT_MS), "--dump-frame", str(rk_frame),
-         "--dump-display-list", str(rk_dl), "--dump-scripts", str(rk_scripts)]
+         "--dump-display-list", str(rk_dl), "--dump-scripts", str(rk_scripts),
+         "--follow-script-navigation", str(FOLLOW_SCRIPT_NAV)]
         + (["--dump-har", str(rustkit_raw)] if archive else []),
         timeout=LOAD_TIMEOUT_MS // 1000 + 15,
     )
@@ -720,6 +726,7 @@ def score_site(site, capture_bin, outdir, width, height, env, app_budget=None):
             [str(capture_bin), "--url", url, "--width", str(width), "--height", str(height),
              "--timeout-ms", str(LOAD_TIMEOUT_MS), "--dump-frame", str(a_frame),
              "--dump-display-list", str(a_dl), "--dump-scripts", str(ad / "rustkit-scripts.json"),
+             "--follow-script-navigation", str(FOLLOW_SCRIPT_NAV),
              # The app's budget AND its stop: the app stops a script still running at the budget.
              "--script-budget-ms", str(app_budget), "--interrupt-scripts"],
             timeout=LOAD_TIMEOUT_MS // 1000 + 15,
