@@ -1,0 +1,8 @@
+# Chrome for Testing 148.0.7778.216: window.report() of svg_use_box.html (tools/parity_oracle/svg_use_box_log.mjs)
+ua rect 22,38 18.22x15 bbox 2,4 18.22x15
+ub rect 55,41 18.22x15 bbox 7,7 18.22x15
+uc rect 79,39 6x2 bbox 3,5 6x2
+ud rect 108,38 16x8 bbox 4,4 16x8
+ue rect 133,36 9.11x7.5 bbox 1,2 9.11x7.5
+uf rect 166,16 34x32 bbox 1,2 17x16
+uh rect 212,34 0x0 bbox 0,0 0x0

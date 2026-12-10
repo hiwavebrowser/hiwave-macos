@@ -569,6 +569,8 @@ mod ch_font_size_tests;
 #[cfg(all(test, feature = "headless"))]
 mod svg_shape_visual_rect_tests;
 #[cfg(all(test, feature = "headless"))]
+mod svg_use_box_tests;
+#[cfg(all(test, feature = "headless"))]
 mod sync_xhr_tests;
 #[cfg(all(test, feature = "headless"))]
 mod inline_mid_line_tests;
