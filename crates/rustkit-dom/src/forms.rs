@@ -1570,14 +1570,14 @@ impl FormState {
         }
     }
 
-    /// A multipart boundary: unguessable, fresh per submission (WebKit's shape: a fixed prefix
-    /// and 24 random alphanumerics).
+    /// A multipart boundary: unguessable, fresh per submission, in the shape Chrome sends
+    /// (`----WebKitFormBoundary` and 16 random alphanumerics).
     pub fn new_boundary() -> String {
         use rand::Rng;
         const CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
         let mut rng = rand::thread_rng();
-        let tail: String = (0..24).map(|_| CHARS[rng.gen_range(0..CHARS.len())] as char).collect();
-        format!("----FormBoundary{tail}")
+        let tail: String = (0..16).map(|_| CHARS[rng.gen_range(0..CHARS.len())] as char).collect();
+        format!("----WebKitFormBoundary{tail}")
     }
 
     /// A multipart name or filename: `"` is %22, CR %0D and LF %0A (HTML "multipart/form-data

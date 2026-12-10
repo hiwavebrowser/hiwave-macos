@@ -22305,6 +22305,8 @@ impl Engine {
     pub fn stop(&mut self, id: EngineViewId) -> bool {
         match self.views.get_mut(&id) {
             Some(view) => {
+                // A submission that was waiting for its navigation is abandoned with the rest.
+                view.armed_post.borrow_mut().take();
                 // A load in progress is cancelled: its running script is
                 // interrupted and none of its later scripts or subresources
                 // reach the document (M3b).
