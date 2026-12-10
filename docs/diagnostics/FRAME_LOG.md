@@ -1,0 +1,81 @@
+# Frame log (SCROLL-LAG phase 1)
+
+A per-frame timing log for hand tests: which frames are slow while you scroll, which phase
+took the time, on which thread, and whether the page was rebuilt.
+
+## Run it
+
+Use the usual hand-test command with `HIWAVE_FRAME_LOG=1` in front:
+
+```bash
+HIWAVE_FRAME_LOG=1 cargo run -p hiwave-app --features rustkit --release 2>&1 | tee ~/Library/Logs/hiwave/live-$(date +%Y%m%dT%H%M).log
+```
+
+Browse and scroll as usual, then quit the app. The frame log is written next to the live log:
+
+```
+~/Library/Logs/hiwave/frames-<YYYYMMDDTHHMMSS>.jsonl
+```
+
+The name has the local time the first frame was drawn. The live log also has a line
+`Frame log: writing one line per presented frame path=...` with the file's path.
+`HIWAVE_FRAME_LOG_DIR=<dir>` writes the file somewhere else.
+
+## Read it
+
+```bash
+python3 tools/frames/summarize.py ~/Library/Logs/hiwave/frames-<stamp>.jsonl
+```
+
+It prints:
+
+- frame time p50, p95 and p99;
+- the number of long frames (over 16.7 ms and over 50 ms), overall and during a scroll;
+- the interval between scroll frames, and the time from input to present;
+- the frames grouped by the phase that took most of their time;
+- every full-page rebuild during a scroll;
+- the worst 20 frames, with their phases, threads and work counters.
+
+Add `--all` to include the browser's own views and redraws of a frame already on screen, or
+`--worst N` to list more or fewer frames.
+
+## What a line holds
+
+There is one JSON object per presented frame, after a header line. The format is pinned by
+`crates/rustkit-engine/src/frame_log_tests.rs`.
+
+| field | meaning |
+|---|---|
+| `t_ms`, `interval_ms` | monotonic ms since the log started; time since this view's previous presented frame |
+| `view`, `role`, `url`, `nav`, `generation` | the view (`page`, or `chrome` for the browser's own pages); the page address without its query; the commit drawn |
+| `new` | `false` for a redraw of a frame already shown, such as a resize or the one-second refresh. A redraw has no page work. |
+| `input` | the scroll input the frame answers: `kind` (`trackpad`, `wheel`, `scroll` for keys or the scrollbar), `dx`/`dy` summed over `events` steps, `phase` (`began`, `changed`, `none`); `null` for none |
+| `input_to_present_ms` | from the oldest input's native event time to this present |
+| `phases_ms` | `dispatch`, `script`, `style`, `layout`, `paint` (the page side); `composite` (surface acquire), `raster` (the renderer's draw, with image uploads), `present` |
+| `threads` | `page`: the thread that did the page phases (`main` unless `HIWAVE_CONTENT_THREAD=1`); `present`: the thread that drew |
+| `counters` | `elements_restyled`, `boxes_laid_out`, `display_items` (what was painted), `layout_passes`, `style_builds`, `full_rebuilds` and `full_rebuild` (the whole box tree was rebuilt) |
+| `raster` | display-list commands, how many were culled as off-screen, and GPU quads |
+| `frame_ms`, `over_16ms`, `over_50ms` | the frame's work (the phases summed) and the long-frame marks |
+
+How the phases are counted:
+
+- The page phases are what the page thread spent since its previous frame. Work that produced
+  no new frame (a relayout that changed nothing) is counted in the next frame.
+- With the content thread off, work for the browser's own views on the same thread is also
+  counted in the next page frame.
+- A scroll is drawn first, before the page hears about it. The page's scroll listeners, and any
+  relayout they cause, show up as the next frame. That frame has no input of its own;
+  `summarize.py` counts it as part of the scroll if it comes within 300 ms.
+
+## Cost
+
+When the log is off, which is the default, each hook is a single cached flag test. No clock is
+read, nothing is formatted, and no file is made.
+
+When it is on:
+
+- The work counters are counted, the same ones the perf gate uses with `RUSTKIT_WORK_COUNTERS`.
+- Each frame formats one line, of a few hundred bytes.
+- The buffer is flushed every second or every 256 lines. If the app is killed, at most the last
+  second is lost.
+- The file stops at 512 MB.

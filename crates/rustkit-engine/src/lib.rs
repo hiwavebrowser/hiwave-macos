@@ -5427,6 +5427,8 @@ impl Engine {
         delta_y: f32,
     ) -> Result<bool, EngineError> {
         let _hold = wgate::hold("scroll");
+        // The frame log: a scroll with no wheel before it (keys, the scrollbar).
+        frame_log::note_scroll(delta_x, delta_y);
         let view = self
             .views
             .get_mut(&id)
@@ -5530,6 +5532,8 @@ impl Engine {
         gesture: bool,
         began: bool,
     ) -> Result<bool, EngineError> {
+        // The frame log: the input the next frame answers.
+        frame_log::note_wheel(delta_x, delta_y, gesture, began);
         // A gesture that begins starts a new scroll sequence: whatever the
         // last one held (its scroller, its first wheel's fate) is let go,
         // however soon this follows it (R1 on #1121).
@@ -15465,6 +15469,7 @@ impl layout_ctx::LayoutCtx {
                 // have gaps a splice cannot know of: the same element read 4 spliced and 5 built,
                 // and what compares numbers between builds saw a different number for one element.
                 let full_build = || {
+                    work_counters::count(|c| c.full_builds += 1);
                     let mut tree = self.build_layout_from_document(document, external_stylesheets, javascript_enabled);
                     if retained_styles_mode().keeps_boxes() {
                         number_in_document_order(&mut tree);
@@ -29610,7 +29615,7 @@ impl Engine {
         // offset). A draw for any other reason (a new surface size, an
         // image that arrived, the one-second refresh) presents the commit
         // the presenter already holds.
-        let (viewhost_id, is_headless, commit) = {
+        let (viewhost_id, is_headless, mut commit, log) = {
             let view = self
                 .views
                 .get_mut(&id)
@@ -29656,8 +29661,11 @@ impl Engine {
                 modal_popup: view.lay.select_popup.borrow().is_some(),
                 // Installed for this view just above.
                 web_fonts: rustkit_layout::webfonts::current(),
+                // Filled below when the commit is a frame to draw.
+                page_work: None,
             };
-            (view.viewhost_id, view.headless_bounds.is_some(), commit)
+            let log = frame_log::enabled().then(|| (view.app_owned, view.url.clone()));
+            (view.viewhost_id, view.headless_bounds.is_some(), commit, log)
         };
         let previous = if self.presenter.is_some() {
             self.presenter
@@ -29701,8 +29709,14 @@ impl Engine {
                 }
                 _ => false,
             };
+        // The frame log (SCROLL-LAG): a frame to draw carries what the page thread spent since its
+        // last one. A frame's document is drawn by its parent's frame, whose commit takes the work.
+        if moved && !identical && !self.is_frame_view(id) {
+            if let Some((chrome, url)) = log {
+                commit.page_work = frame_log::take_page_work(id.raw(), chrome, url.as_ref());
+            }
+        }
         if identical {
-            let mut commit = commit;
             // The inputs this commit took moved no frame (LAT1c).
             let n = (std::mem::take(&mut commit.inputs).len() as u32)
                 .saturating_add(std::mem::take(&mut commit.inputs_unpresented));

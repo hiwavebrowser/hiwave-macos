@@ -96,6 +96,9 @@ pub struct FrameCommit {
     /// faces or none; it installs these before drawing, because a line
     /// drawn per character resolves its family by name when drawn.
     pub web_fonts: rustkit_layout::webfonts::FaceSet,
+    /// The frame log's page side of this frame (`HIWAVE_FRAME_LOG=1`, SCROLL-LAG): what the page
+    /// thread spent on it, by phase, and the input it answers. `None` with the log off.
+    pub page_work: Option<Arc<crate::frame_log::PageWork>>,
 }
 
 impl FrameCommit {
@@ -113,6 +116,13 @@ impl FrameCommit {
     /// finally shows it rather than lost with the frame it skipped. Inputs
     /// of another visit are counted `no_frame` instead.
     pub fn absorb_undrawn(&mut self, older: &mut FrameCommit) {
+        // The frame log: the skipped frame's page work is this frame's too.
+        if let Some(skipped) = older.page_work.take() {
+            match self.page_work.as_mut() {
+                Some(work) => Arc::make_mut(work).absorb(&skipped),
+                None => self.page_work = Some(skipped),
+            }
+        }
         let (mut inputs, unpresented) = older.take_inputs();
         if inputs.is_empty() && unpresented == 0 {
             return;
@@ -140,6 +150,9 @@ pub(crate) struct Presenter {
     commits: HashMap<EngineViewId, FrameCommit>,
     /// Input-to-present samples (W-gate).
     latency: InputLatency,
+    /// The frame log (SCROLL-LAG): each view's last presented frame, when it was drawn and which
+    /// commit it was (navigation, generation), for the interval and the `new` mark.
+    frame_log_last: HashMap<EngineViewId, (std::time::Instant, u64, u64)>,
     /// Views whose most recent render attempt failed. A view entering this
     /// set logs one `warn!`; leaving it logs recovery. Without this, a
     /// persistently failing render (e.g. a wedged surface) freezes the
@@ -190,6 +203,7 @@ impl Presenter {
             renderer: Some(renderer),
             commits: HashMap::new(),
             latency: InputLatency::default(),
+            frame_log_last: HashMap::new(),
             render_failing: HashSet::new(),
             background_color,
             transparent: HashSet::new(),
@@ -208,6 +222,7 @@ impl Presenter {
             renderer: None,
             commits: HashMap::new(),
             latency: InputLatency::default(),
+            frame_log_last: HashMap::new(),
             render_failing: HashSet::new(),
             background_color: super::EngineConfig::default().background_color,
             transparent: HashSet::new(),
@@ -515,6 +530,55 @@ impl Presenter {
         is_headless: bool,
         images: &ImageManager,
     ) -> Result<Option<PresentedFrame>, EngineError> {
+        let Some(start) = crate::frame_log::present_start() else {
+            return self.present_frame(id, viewhost_id, is_headless, images);
+        };
+        // The frame log (SCROLL-LAG): the commit as it was before the draw (its inputs are
+        // measured and cleared by it).
+        let commit = self.commits.get(&id).map(|c| {
+            let oldest_input = c.inputs.iter().map(|i| i.at).min();
+            (c.nav_generation, c.generation, c.page_work.clone(), oldest_input)
+        });
+        let drawn = self.present_frame(id, viewhost_id, is_headless, images)?;
+        if drawn.is_some() {
+            let stats = self.renderer.as_ref().map(|r| r.last_frame_stats()).unwrap_or_default();
+            let present = crate::frame_log::present_done(start, stats);
+            let now = std::time::Instant::now();
+            let (nav, generation, page, oldest_input) = commit.unwrap_or((0, 0, None, None));
+            let last = self.frame_log_last.insert(id, (now, nav, generation));
+            let interval_ms = last.map_or(0.0, |(at, ..)| now.saturating_duration_since(at).as_secs_f64() * 1000.0);
+            let new = last.map_or(true, |(_, n, g)| (n, g) != (nav, generation));
+            // The page work goes with the first draw of its commit only.
+            let page = if new { page } else { None };
+            if new {
+                if let Some(stored) = self.commits.get_mut(&id) {
+                    stored.page_work = None;
+                }
+            }
+            // From the oldest input's native time to the end of this present.
+            let input_to_present_ms = oldest_input.map(|at| now.saturating_duration_since(at).as_secs_f64() * 1000.0);
+            crate::frame_log::log_frame(
+                interval_ms,
+                id.raw(),
+                nav,
+                generation,
+                new,
+                page.as_deref(),
+                &present,
+                input_to_present_ms,
+            );
+        }
+        Ok(drawn)
+    }
+
+    /// [`Self::present`]'s draw (the frame log aside).
+    fn present_frame(
+        &mut self,
+        id: EngineViewId,
+        viewhost_id: ViewId,
+        is_headless: bool,
+        images: &ImageManager,
+    ) -> Result<Option<PresentedFrame>, EngineError> {
         // The commit is the presenter's own; it is cloned out (an `Arc`
         // and a few words) so the draw can borrow the renderer mutably.
         let commit = self.commits.get(&id).cloned().unwrap_or(FrameCommit {
@@ -530,6 +594,7 @@ impl Presenter {
             canvas: self.background_color,
             modal_popup: false,
             web_fonts: Default::default(),
+            page_work: None,
         });
         // The faces the frame was built with, on the thread that draws it
         // (E56): this thread's slot may hold another document's, or none.
@@ -1146,6 +1211,7 @@ mod present_choice_tests {
             canvas: [1.0, 1.0, 1.0, 1.0],
             modal_popup: false,
             web_fonts: Default::default(),
+            page_work: None,
         }
     }
 

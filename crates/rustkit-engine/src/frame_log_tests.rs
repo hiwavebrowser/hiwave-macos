@@ -20,7 +20,13 @@ fn page_work() -> PageWork {
         view: 3,
         role: "page",
         url: "https://www.example.test/sch/i.html".to_string(),
-        input: Some(frame_log::InputNote { kind: "trackpad", dx: 0.0, dy: -12.5, phase: "changed", events: 2 }),
+        input: Some(frame_log::InputNote {
+            kind: "trackpad",
+            dx: 0.0,
+            dy: -12.5,
+            phase: "changed",
+            events: 2,
+        }),
         dispatch_ms: 0.25,
         script_ms: 4.0,
         style_ms: 6.0,
@@ -36,14 +42,32 @@ fn page_work() -> PageWork {
 }
 
 fn present_work() -> PresentWork {
-    PresentWork { thread: "main".to_string(), composite_ms: 0.5, raster_ms: 3.0, present_ms: 0.25, commands: 3000, culled: 2500, quads: 800 }
+    PresentWork {
+        thread: "main".to_string(),
+        composite_ms: 0.5,
+        raster_ms: 3.0,
+        present_ms: 0.25,
+        commands: 3000,
+        culled: 2500,
+        quads: 800,
+    }
 }
 
 /// Every field `summarize.py` reads is in the line, with the phases split and each phase's thread
 /// named, the page's work counters, and the long-frame marks.
 #[test]
 fn a_frame_line_holds_every_phase_its_threads_counters_and_marks() {
-    let line = frame_log::frame_line(1234.5, 16.0, 3, 7, 42, true, Some(&page_work()), &present_work(), Some(31.0));
+    let line = frame_log::frame_line(
+        1234.5,
+        16.0,
+        3,
+        7,
+        42,
+        true,
+        Some(&page_work()),
+        &present_work(),
+        Some(31.0),
+    );
     let v: serde_json::Value = serde_json::from_str(&line).expect("one JSON object");
     assert!(!line.contains('\n'), "one line");
     assert_eq!(v["t_ms"], 1234.5);
@@ -107,8 +131,18 @@ fn a_redraw_has_no_page_work() {
 fn a_long_frame_is_marked_twice() {
     let mut page = page_work();
     page.script_ms = 60.0;
-    let v: serde_json::Value =
-        serde_json::from_str(&frame_log::frame_line(0.0, 0.0, 1, 1, 1, true, Some(&page), &present_work(), None)).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&frame_log::frame_line(
+        0.0,
+        0.0,
+        1,
+        1,
+        1,
+        true,
+        Some(&page),
+        &present_work(),
+        None,
+    ))
+    .unwrap();
     assert_eq!(v["over_16ms"], true);
     assert_eq!(v["over_50ms"], true);
 }
@@ -119,10 +153,23 @@ fn off_writes_nothing() {
     let lines = frame_log::capture_for_this_thread(false);
     let server = serve_routes(vec![("/", "text/html", TALL.to_string())]);
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
-    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 300 }).expect("view");
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    rt.block_on(engine.load_url(view, Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap()))
-        .expect("load");
+    let view = engine
+        .create_headless_view(Bounds {
+            x: 0,
+            y: 0,
+            width: 400,
+            height: 300,
+        })
+        .expect("view");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(engine.load_url(
+        view,
+        Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap(),
+    ))
+    .expect("load");
     let _ = engine.wheel_phase_at(view, 100.0, 100.0, 0.0, -120.0, true, true);
     assert!(lines.borrow().is_empty(), "{:?}", lines.borrow());
 }
@@ -135,19 +182,37 @@ fn a_headless_scroll_writes_its_frames() {
     let lines = frame_log::capture_for_this_thread(true);
     let server = serve_routes(vec![("/", "text/html", TALL.to_string())]);
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
-    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 300 }).expect("view");
-    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    rt.block_on(engine.load_url(view, Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap()))
-        .expect("load");
+    let view = engine
+        .create_headless_view(Bounds {
+            x: 0,
+            y: 0,
+            width: 400,
+            height: 300,
+        })
+        .expect("view");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(engine.load_url(
+        view,
+        Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap(),
+    ))
+    .expect("load");
     let loaded = lines.borrow().len();
     assert!(loaded > 0, "the load presented at least one frame");
     for (i, dy) in [-40.0, -40.0, -40.0].into_iter().enumerate() {
-        engine.wheel_phase_at(view, 100.0, 100.0, 0.0, dy, true, i == 0).expect("wheel");
+        engine
+            .wheel_phase_at(view, 100.0, 100.0, 0.0, dy, true, i == 0)
+            .expect("wheel");
         rt.block_on(engine.pump_live(view, 20));
     }
-    let frames: Vec<serde_json::Value> =
-        lines.borrow()[loaded..].iter().map(|l| serde_json::from_str(l).expect("JSON line")).collect();
-    let scrolled: Vec<&serde_json::Value> = frames.iter().filter(|f| !f["input"].is_null()).collect();
+    let frames: Vec<serde_json::Value> = lines.borrow()[loaded..]
+        .iter()
+        .map(|l| serde_json::from_str(l).expect("JSON line"))
+        .collect();
+    let scrolled: Vec<&serde_json::Value> =
+        frames.iter().filter(|f| !f["input"].is_null()).collect();
     assert_eq!(scrolled.len(), 3, "one frame per wheel step: {frames:#?}");
     assert_eq!(scrolled[0]["input"]["kind"], "trackpad");
     assert_eq!(scrolled[0]["input"]["phase"], "began");
@@ -156,12 +221,17 @@ fn a_headless_scroll_writes_its_frames() {
     for f in &frames {
         assert_eq!(f["new"], true);
         assert_eq!(f["role"], "page");
-        assert!(f["url"].as_str().unwrap().starts_with("http://127.0.0.1:"), "{f}");
+        assert!(
+            f["url"].as_str().unwrap().starts_with("http://127.0.0.1:"),
+            "{f}"
+        );
         assert!(f["threads"]["present"].is_string());
         assert!(f["frame_ms"].as_f64().unwrap() >= 0.0);
     }
     assert!(
-        frames.iter().any(|f| f["counters"]["elements_restyled"].as_u64().unwrap() > 0),
+        frames
+            .iter()
+            .any(|f| f["counters"]["elements_restyled"].as_u64().unwrap() > 0),
         "the listener's restyle shows as restyled elements: {frames:#?}"
     );
 }
