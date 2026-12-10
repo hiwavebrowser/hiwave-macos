@@ -2040,6 +2040,33 @@ impl IWebContent for RustKitView {
 mod tests {
     use super::*;
 
+    /// #1838 R2: an app page on a content thread (a panel: Settings' "Clear
+    /// data" asks `confirm()`) gets its dialog answered or taken down, never
+    /// left waiting. With no window to show it on (this headless view), the
+    /// answer is a cancel at once.
+    #[test]
+    fn a_panels_confirm_is_answered() {
+        use std::time::{Duration, Instant};
+        let view = RustKitView::headless_content(Bounds::new(0, 0, 400, 300));
+        view.set_app_owned();
+        view.load_html_internal(
+            "<!doctype html><script>setTimeout(function () { \
+               window.ipc.postMessage(JSON.stringify({ cmd: 'answered', value: String(confirm('Delete?')) })); }, 0);</script>",
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut got = Vec::new();
+        while !got.iter().any(|m: &String| m.contains("answered")) {
+            assert!(Instant::now() < deadline, "the panel's confirm() never returned: {got:?}");
+            if !view.step_load() {
+                view.process_events();
+            }
+            got.extend(view.take_ipc_messages());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(got.iter().any(|m| m.contains(r#""value":"false""#)), "{got:?}");
+    }
+
     /// The real-window test hook's words (`HIWAVE_TEST_DIALOG_ANSWERS`).
     #[test]
     fn the_dialog_test_hook_reads_its_words() {
