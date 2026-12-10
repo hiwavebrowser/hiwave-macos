@@ -60,6 +60,15 @@ class SummarizeTests(unittest.TestCase):
         self.assertLess(worst.index("frame=80.0ms"), worst.index("frame=30.0ms"))
         self.assertNotIn("500.0", text)
 
+    def test_a_gestures_first_frame_is_not_a_scroll_interval(self):
+        began = dict(WHEEL, phase="began")
+        rows = [frame(0, 5.0, inp=began), frame(16, 5.0, inp=WHEEL), frame(32, 5.0, inp=WHEEL)]
+        second = frame(5000, 5.0, inp=began)
+        second["interval_ms"] = 4968.0  # the idle gap between the two gestures
+        rows += [second, frame(5016, 5.0, inp=WHEEL)]
+        text = summarize.summarize(summarize.load(self.write(rows)))
+        self.assertIn("interval between scroll frames: n=3 p50=16.0 p95=16.0 p99=16.0 max=16.0", text)
+
     def test_a_rebuild_outside_a_scroll_is_not_flagged(self):
         rows = [frame(0, 8.0, inp=WHEEL), frame(2000, 60.0, "style", rebuild=True)]
         text = summarize.summarize(summarize.load(self.write(rows)))
