@@ -4,7 +4,7 @@
 //! It wraps `rustkit_engine::Engine` and provides a WRY-like interface.
 
 
-use super::shield_adapter::create_shield_interceptor_with_counter;
+use super::shield_adapter::create_shield_interceptor_with_switch;
 use super::webview::IWebContent;
 use hiwave_core::{HiWaveError, HiWaveResult};
 use rustkit_engine::{
@@ -14,7 +14,7 @@ use rustkit_engine::{
 use rustkit_viewhost::Bounds;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tao::window::Window;
@@ -281,18 +281,19 @@ fn content_engine_builder() -> EngineBuilder {
     if turn_budget != LIVE_TURN_BUDGET_MS {
         warn!(budget_ms = turn_budget, default_ms = LIVE_TURN_BUDGET_MS, "Live turn budget raised for a stress run");
     }
-    // Browser-plausible UA. "HiWave/1.0 RustKit/1.0" alone got us
-    // instantly rate-limited as a scraper even by Wikimedia (HTTP 429 on
-    // every thumbnail, 2026-08-05 live session) — servers gate on the
-    // Mozilla/AppleWebKit shape. Platform is reported honestly; HiWave
-    // stays visible as the product token.
+    // HiWave's one network identity (docs/NETWORK_IDENTITY.md): a
+    // Chromium-family compatibility UA naming the pinned Chrome major, with
+    // HiWave as the product token, the same on the wire (with its client
+    // hints) and on `navigator`. A bare "HiWave/1.0 RustKit/1.0" got us
+    // rate-limited as a scraper even by Wikimedia (2026-08-05), and the
+    // Safari 17.4 claim before this did not match how we connect.
     let builder = EngineBuilder::new();
     // MEDIA-AVF step 3: media players on the main-thread host (AppKit's main thread
     // drains its queue).
     #[cfg(all(target_os = "macos", feature = "media-avf"))]
     let builder = builder.avfoundation_media(true);
     builder
-        .user_agent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15 HiWave/1.0")
+        .user_agent(rustkit_engine::identity::user_agent())
         .javascript_enabled(true)
         .cookies_enabled(true)
         .script_budget_ms(LIVE_SCRIPT_BUDGET_MS)
@@ -334,12 +335,16 @@ impl RustKitView {
         Self::with_shield_counter(window, bounds, None)
     }
 
-    /// Create a new RustKit view with a shared blocked request counter.
+    /// Create a new RustKit view with a shared blocked request counter and
+    /// the Settings "shield" switch, which the interceptor reads on every
+    /// request, so turning it off reaches this view while it is open
+    /// (SHIELD-SETTING-UNWIRED).
     pub fn with_shield_counter(
         window: &Window,
         bounds: Bounds,
-        blocked_counter: Option<Arc<AtomicU64>>,
+        shield: Option<(Arc<AtomicU64>, Arc<AtomicBool>)>,
     ) -> HiWaveResult<Self> {
+        let blocked_counter = shield.as_ref().map(|(counter, _)| counter.clone());
         info!("Creating RustKit view");
 
         // Get raw window handle from TAO window
@@ -352,9 +357,9 @@ impl RustKitView {
 
         // Add shield interceptor if counter is provided
         let counter_clone = blocked_counter.clone();
-        if let Some(counter) = blocked_counter.clone() {
+        if let Some((counter, switch)) = shield {
             info!("RustKit engine with shield ad-blocking enabled");
-            let interceptor = create_shield_interceptor_with_counter(counter);
+            let interceptor = create_shield_interceptor_with_switch(counter, switch);
             builder = builder.request_interceptor(interceptor);
         }
 

@@ -1313,12 +1313,10 @@ mod tests {
     #[test]
     fn test_loader_config_default() {
         let config = LoaderConfig::default();
-        // The default is the honest per-platform HiWave UA (network lane);
-        // pin its invariants rather than one platform's exact string.
-        assert!(config.user_agent.starts_with("Mozilla/5.0 ("));
-        assert!(config.user_agent.contains("HiWave/1.0"));
-        assert!(config.user_agent.contains("RustKit/1.0"));
-        assert!(!config.user_agent.contains("Chrome"), "never Chrome's UA");
+        // The default is HiWave's one network identity (docs/NETWORK_IDENTITY.md).
+        assert_eq!(config.user_agent, rustkit_http::default_user_agent());
+        assert!(config.user_agent.contains(" HiWave/"));
+        assert!(!config.user_agent.contains("605.1.15"), "no Safari claim");
         assert!(config.cookies_enabled);
     }
 

@@ -773,6 +773,9 @@ pub(crate) struct ViewLayout {
     /// build them alone and splice them into `script_unlaid` (`Engine::relayout` sets it while
     /// `RUSTKIT_RETAINED_STYLES=boxes`; the relayout's own build takes it).
     pub(crate) splice_roots: RefCell<Option<Vec<usize>>>,
+    /// RETAINED-STYLES-SPLICE cluster B: the elements under which this relayout's splice sets the
+    /// kept boxes' identity selectors again (`Engine::relayout` sets it beside `splice_roots`).
+    pub(crate) splice_identity: RefCell<Vec<usize>>,
     /// A transition or animation was moving when the kept tree (`script_unlaid`) was built, so
     /// boxes no later write reaches may hold a value it has moved on from, or that went when it
     /// ended: the kept tree is not spliced into (#1247 R1 item 2).

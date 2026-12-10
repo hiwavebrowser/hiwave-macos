@@ -19,6 +19,8 @@ use std::sync::Arc;
 use rustkit_bindings::{DomBindings, DomDirty};
 // Re-export IpcMessage for external use
 pub use rustkit_bindings::IpcMessage;
+/// The network identity profile (docs/NETWORK_IDENTITY.md).
+pub use rustkit_http::identity;
 /// The clipboard edit commands use (CH2.E1); a platform one plugs in with
 /// [`Engine::set_clipboard`].
 pub use rustkit_dom::clipboard::{self, Clipboard, MemoryClipboard, SharedClipboard};
@@ -583,6 +585,8 @@ mod flex_remeasure_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
 mod emoji_presentation_fallback_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
+mod inline_block_scroll_baseline_tests;
+#[cfg(all(test, feature = "headless", target_os = "macos"))]
 mod inline_content_area_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
 mod inline_flex_baseline_tests;
@@ -801,6 +805,8 @@ mod annex_b_tests;
 mod font_family_serialization_tests;
 #[cfg(test)]
 mod match_media_tests;
+#[cfg(all(test, feature = "headless", target_os = "macos"))]
+mod max_content_line_break_tests;
 #[cfg(test)]
 mod computed_content_tests;
 mod computed_read;
@@ -951,7 +957,8 @@ mod media_fetch_tests;
 mod media_host_tests;
 #[cfg(all(test, feature = "headless"))]
 mod media_mse_attach_tests;
-#[cfg(all(test, feature = "headless"))]
+// AAC through AVFoundation (`Media::mse_audio`, `rustkit_media::audio_sync`): macOS only.
+#[cfg(all(test, feature = "headless", target_os = "macos"))]
 mod media_mse_audio_tests;
 #[cfg(all(test, feature = "headless"))]
 mod media_mse_decode_error_tests;
@@ -959,6 +966,9 @@ mod media_mse_decode_error_tests;
 mod media_mse_frame_tests;
 #[cfg(all(test, feature = "headless"))]
 mod media_mse_play_tests;
+// macOS only: it reads the AVFoundation audio output (`mse_audio`, macOS-only).
+#[cfg(all(test, feature = "headless", target_os = "macos"))]
+mod media_mse_switch_tests;
 #[cfg(all(test, feature = "headless"))]
 mod media_play_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1103,6 +1113,8 @@ mod glyph_phase_tests;
 mod text_coverage_tests;
 #[cfg(all(test, feature = "headless"))]
 mod vector_clip_tests;
+#[cfg(all(test, feature = "headless", target_os = "macos"))]
+mod vertical_align_text_top_tests;
 #[cfg(all(test, feature = "headless"))]
 mod form_control_decoration_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1196,6 +1208,8 @@ mod border_shorthand_no_style_tests;
 #[cfg(all(test, feature = "headless"))]
 mod float_percent_height_tests;
 #[cfg(all(test, feature = "headless"))]
+mod abspos_static_block_cb_tests;
+#[cfg(all(test, feature = "headless"))]
 mod abspos_static_margin_tests;
 #[cfg(all(test, feature = "headless"))]
 mod abspos_static_rest_tests;
@@ -1203,10 +1217,14 @@ mod abspos_static_rest_tests;
 mod abspos_inline_line_tests;
 #[cfg(all(test, feature = "headless"))]
 mod flex_basis_calc_tests;
+#[cfg(all(test, feature = "headless"))]
+mod gradient_two_position_stop_tests;
 #[cfg(test)]
 mod grid_in_flex_tests;
 #[cfg(test)]
 mod grid_inline_item_percent_tests;
+#[cfg(all(test, feature = "headless"))]
+mod rotated_clip_tests;
 #[cfg(all(test, feature = "headless"))]
 mod grid_auto_repeat_percent_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1235,6 +1253,8 @@ mod grid_fit_content_tests;
 mod flex_float_tests;
 #[cfg(test)]
 mod nested_layout_matrix_tests;
+#[cfg(test)]
+mod network_identity_tests;
 #[cfg(test)]
 mod zero_font_size_tests;
 #[cfg(test)]
@@ -1908,6 +1928,10 @@ struct DocState {
     /// (incremental-restyle PR 1: logged, not acted on). Taken by
     /// `relayout`, which keeps it in `last_dirty`.
     pending_dirty: Option<restyle_invalidation::DirtySet>,
+    /// RETAINED-STYLES-SPLICE cluster B: the elements whose class or id the flushed writes changed,
+    /// and the parents whose children changed: the identity selectors under them may have changed
+    /// with no restyle (`identity_roots`). Taken by `relayout` with `pending_dirty`.
+    pending_identity: Vec<usize>,
     /// TREE-REUSE (a): the per-element styles of this view's last build, kept for the next one
     /// while `RUSTKIT_RETAINED_STYLES` is on (`RetainedStylesScope`).
     retained_styles: Option<StyleMemo>,
@@ -2338,6 +2362,7 @@ impl ViewState {
         self.lay.focus_visible.set(false);
         self.lay.rule_reads.borrow_mut().take();
         self.pending_dirty = None;
+        self.pending_identity.clear();
         self.retained_styles = None;
         self.last_dirty = None;
         self.pointer_restyle = false;
@@ -2579,7 +2604,8 @@ pub struct EngineConfig {
 impl Default for EngineConfig {
     fn default() -> Self {
         Self {
-            user_agent: "RustKit/1.0 HiWave/1.0".to_string(),
+            // HiWave's one network identity (docs/NETWORK_IDENTITY.md).
+            user_agent: rustkit_http::default_user_agent(),
             javascript_enabled: true,
             cookies_enabled: true,
             background_color: [1.0, 1.0, 1.0, 1.0], // White
@@ -4777,6 +4803,7 @@ impl Engine {
                 canvas_paints: HashMap::new(),
                 hovered_node: None,
                 pending_dirty: None,
+                pending_identity: Vec::new(),
                 retained_styles: None,
                 title_stale: false,
                 last_dirty: None,
@@ -4912,6 +4939,7 @@ impl Engine {
                 canvas_paints: HashMap::new(),
                 hovered_node: None,
                 pending_dirty: None,
+                pending_identity: Vec::new(),
                 retained_styles: None,
                 title_stale: false,
                 last_dirty: None,
@@ -5064,6 +5092,7 @@ impl Engine {
                 canvas_paints: HashMap::new(),
                 hovered_node: None,
                 pending_dirty: None,
+                pending_identity: Vec::new(),
                 retained_styles: None,
                 title_stale: false,
                 last_dirty: None,
@@ -12076,6 +12105,13 @@ impl Engine {
 
             let bindings =
                 DomBindings::new(js_runtime).map_err(|e| EngineError::JsError(e.to_string()))?;
+            // navigator reports the identity this engine's requests send
+            // (docs/NETWORK_IDENTITY.md); the profile is already installed.
+            if self.config.user_agent != identity::user_agent() {
+                bindings
+                    .set_user_agent(&self.config.user_agent)
+                    .map_err(|e| EngineError::JsError(e.to_string()))?;
+            }
             // A capture (animations disabled for determinism) reads a page clock with no real time in it.
             bindings.set_deterministic_clock(self.config.deterministic_page_clock);
             bindings.set_grid_frame_stamps(self.config.grid_frame_stamps);
@@ -12600,6 +12636,13 @@ impl Engine {
                 DomBindings::new(js_runtime)
             }
             .map_err(|e| EngineError::JsError(e.to_string()))?;
+            // navigator reports the identity this engine's requests send
+            // (docs/NETWORK_IDENTITY.md); the profile is already installed.
+            if self.config.user_agent != identity::user_agent() {
+                bindings
+                    .set_user_agent(&self.config.user_agent)
+                    .map_err(|e| EngineError::JsError(e.to_string()))?;
+            }
             bindings.set_deterministic_clock(self.config.deterministic_page_clock);
             bindings.set_grid_frame_stamps(self.config.grid_frame_stamps);
             bindings.set_armed_max_job_iterations(armed_microtask_job_cap(&self.config));
@@ -12944,6 +12987,7 @@ impl Engine {
         // A pending pointer restyle is covered by this build, whoever asked.
         let mut pointer_restyle = None;
         let mut dirty = None;
+        let mut identity = Vec::new();
         let mut causes = match self.views.get_mut(&id) {
             Some(view) => {
                 view.restyle_only = restyle_repaint_enabled()
@@ -12951,6 +12995,7 @@ impl Engine {
                     && view.relayout_pending.is_empty();
                 pointer_restyle = view.pointer_restyle.then_some(view.restyle_only);
                 dirty = view.pending_dirty.take();
+                identity = std::mem::take(&mut view.pending_identity);
                 if view.pointer_restyle {
                     view.relayout_pending.note(RelayoutCause::HoverOrFocus);
                 }
@@ -13101,10 +13146,12 @@ impl Engine {
                 }
                 _ => None,
             };
+            *view.lay.splice_identity.borrow_mut() = std::mem::take(&mut identity);
         }
         let layout_skipped = self.relayout_uncounted(id);
         if let Some(view) = self.views.get(&id) {
             view.lay.splice_roots.borrow_mut().take();
+            view.lay.splice_identity.borrow_mut().clear();
         }
         self.leave_retained_styles(id, retained);
         let mut script_walked = None;
@@ -13139,6 +13186,11 @@ impl Engine {
             })
         });
         let mut would = format!("dirty_nodes={} would_path={}", dirty.nodes.len(), dirty.would_path());
+        // RETAINED-STYLES-SPLICE: what the kept-boxes splice did, in `boxes` modes.
+        if retained_styles_mode().keeps_boxes() {
+            let outcome = SPLICE_OUTCOME.with(|o| std::mem::take(&mut *o.borrow_mut()));
+            would.push_str(&format!(" splice={}", if outcome.is_empty() { "-" } else { outcome.as_str() }));
+        }
         if let Some(reason) = dirty.full {
             would.push_str(&format!(" full_reason={reason}"));
         }
@@ -13812,6 +13864,7 @@ impl Engine {
                     dropped: Default::default(),
                     refused: None,
                     walked: 0,
+                    reached: Default::default(),
                 })
             });
             self.build_layout_for_view(id, document, external_stylesheets);
@@ -14133,6 +14186,7 @@ impl Engine {
                     dropped: Default::default(),
                     refused: None,
                     walked: 0,
+                    reached: Default::default(),
                 })
             });
             self.build_layout_for_view(id, document, external_stylesheets);
@@ -15128,6 +15182,29 @@ impl layout_ctx::LayoutCtx {
     /// among its parent's boxes and one that went is removed, only where the parent's children
     /// are all element boxes at block level, so no anonymous box would have to change. `None`
     /// (the caller builds in full) for anything else; the kept tree is used up either way.
+    /// The kept tree's inline svgs (`Image` boxes keyed `inline-svg:`) whose key is not their
+    /// styled markup's now (`inline_svg_key_for`, through the pre-pass memo).
+    fn stale_inline_svgs(&self, tree: &LayoutBox, document: &Document) -> Vec<usize> {
+        fn walk(lctx: &layout_ctx::LayoutCtx, b: &LayoutBox, document: &Document, out: &mut Vec<usize>) {
+            if let (BoxType::Image { url, .. }, Some(raw)) = (&b.box_type, b.node_id) {
+                if url.starts_with("inline-svg:") {
+                    let stale = document
+                        .get_node(rustkit_dom::NodeId::new(raw))
+                        .is_some_and(|svg| lctx.inline_svg_key_for(&svg) != *url);
+                    if stale {
+                        out.push(raw);
+                    }
+                }
+            }
+            for child in &b.children {
+                walk(lctx, child, document, out);
+            }
+        }
+        let mut out = Vec::new();
+        walk(self, tree, document, &mut out);
+        out
+    }
+
     fn spliced_build(
         &self,
         lay: &layout_ctx::ViewLayout,
@@ -15139,6 +15216,7 @@ impl layout_ctx::LayoutCtx {
         let miss = |why: &str| {
             debug!(why, "Kept box tree: a full build");
             LAST_SPLICE_MISS.with(|last| *last.borrow_mut() = why.to_string());
+            SPLICE_OUTCOME.with(|o| *o.borrow_mut() = format!("miss:{}", why.replace(' ', "_")));
             None
         };
         let Some(mut tree) = lay.script_unlaid.borrow_mut().take() else {
@@ -15166,7 +15244,24 @@ impl layout_ctx::LayoutCtx {
         if self.image_generation() != lay.script_unlaid_images.get() {
             return miss("an image arrived since the kept tree was built");
         }
-        let plan = match restyle_plan(document, written) {
+        // RETAINED-STYLES-SPLICE cluster A: a written element an ancestor's one box draws is built
+        // as that ancestor.
+        let mut drawn_by: Vec<usize> = Vec::with_capacity(written.len());
+        for raw in written {
+            let raw = drawing_ancestor(document, *raw).unwrap_or(*raw);
+            if !drawn_by.contains(&raw) {
+                drawn_by.push(raw);
+            }
+        }
+        // Cluster D: a kept inline svg whose paint moved with no write reaching it (a `:focus` or
+        // `:hover` paint rule, the paint map of another build's element state) is built again: its
+        // kept box holds the key, and so the raster, of its old styled markup.
+        for raw in self.stale_inline_svgs(&tree, document) {
+            if !drawn_by.contains(&raw) {
+                drawn_by.push(raw);
+            }
+        }
+        let plan = match restyle_plan(document, &drawn_by) {
             Ok(plan) => plan,
             Err(why) => return miss(why),
         };
@@ -15187,6 +15282,7 @@ impl layout_ctx::LayoutCtx {
                 dropped: Default::default(),
                 refused: None,
                 walked: 0,
+                reached: Default::default(),
             })
         });
         self.build_layout_from_document(document, external_stylesheets, javascript_enabled);
@@ -15195,6 +15291,11 @@ impl layout_ctx::LayoutCtx {
         };
         if let Some(why) = build.refused {
             return miss(why);
+        }
+        // Backstop for any other way the plan's path and the build's walk differ: a root with a
+        // kept box that the build never reached has no fresh box, and is not one whose box went.
+        if plan.roots.iter().any(|root| !build.reached.contains(root) && box_of_node(&tree, *root).is_some()) {
+            return miss("a root the build did not reach");
         }
         let mut found = build.found;
         // A root whose box its parent's build drops has no box in a full build: it splices as one
@@ -15223,7 +15324,18 @@ impl layout_ctx::LayoutCtx {
         };
         for root in &plan.roots {
             let fresh = found.remove(root).filter(|f| f.node_id.is_some());
-            if fresh.as_ref().is_some_and(|f| f.style.display == rustkit_css::Display::Contents) {
+            // Either side: a contents box's children are boxes of its parent, which the splice of
+            // the root's own box neither adds nor takes away (cluster E, chatgpt: a kept contents
+            // box's children stayed beside the new block).
+            let kept = box_of_node(&tree, *root);
+            let kept_contents = match kept {
+                Some(k) => k.style.display == rustkit_css::Display::Contents,
+                // No box of its own, but its children's boxes kept: it was a contents box.
+                None => document.get_node(rustkit_dom::NodeId::new(*root)).is_some_and(|node| {
+                    node.children().iter().filter(|c| c.is_element()).any(|c| box_of_node(&tree, c.id.raw()).is_some())
+                }),
+            };
+            if kept_contents || fresh.as_ref().is_some_and(|f| f.style.display == rustkit_css::Display::Contents) {
                 return miss("display: contents");
             }
             let had = box_of_node(&tree, *root).is_some();
@@ -15254,7 +15366,7 @@ impl layout_ctx::LayoutCtx {
                     *kept = fresh;
                 }
                 (true, None) => {
-                    let Some(parent) = document.get_node(rustkit_dom::NodeId::new(*root)).and_then(|n| n.parent()) else {
+                    let Some(parent) = document.get_node(rustkit_dom::NodeId::new(*root)).and_then(|n| flat_parent(&n)) else {
                         return miss("no parent");
                     };
                     let Some(parent_box) = box_of_node_mut(&mut tree, parent.id.raw()) else {
@@ -15272,7 +15384,7 @@ impl layout_ctx::LayoutCtx {
                     let Some(node) = document.get_node(rustkit_dom::NodeId::new(*root)) else {
                         return miss("no node");
                     };
-                    let Some(parent) = node.parent() else {
+                    let Some(parent) = flat_parent(&node) else {
                         return miss("no parent");
                     };
                     if !block_level(&fresh) {
@@ -15282,7 +15394,7 @@ impl layout_ctx::LayoutCtx {
                         return miss("a list item came");
                     }
                     // After the box of the nearest earlier sibling that has one.
-                    let siblings = parent.children();
+                    let siblings = parent.flat_children();
                     let before: Vec<usize> = siblings
                         .iter()
                         .take_while(|c| c.id.raw() != *root)
@@ -15304,7 +15416,10 @@ impl layout_ctx::LayoutCtx {
                 }
             }
         }
+        // Cluster B: the kept boxes' identity selectors under a class, id or child-list write.
+        refresh_identities(&mut tree, document, &lay.splice_identity.borrow());
         number_in_document_order(&mut tree);
+        SPLICE_OUTCOME.with(|o| *o.borrow_mut() = "hit".to_string());
         #[cfg(test)]
         SPLICES.with(|c| c.set(c.get() + 1));
         Some(tree)
@@ -28050,7 +28165,8 @@ impl SelectorMatcher {
         matches!(tag_name, "input" | "textarea" | "select" | "button")
     }
 
-    /// Match a pseudo-class.
+    /// Match a pseudo-class. A state pseudo-class that reads another attribute here (or an ancestor's) must
+    /// be added to `InvalidationIndex::state_reads` (restyle_invalidation.rs), which lists what each reads.
     fn match_pseudo_class(
         &self,
         name: &str,
@@ -29860,6 +29976,10 @@ impl Engine {
             } else {
                 view.dirty_set(&log)
             });
+            // Assigned with `pending_dirty`, not merged, and for the same reason: both describe
+            // this flush's log. If two flushes ever reach one relayout, merge both or neither, or
+            // the first flush's class and id writes drop out of the identity refresh.
+            view.doc.pending_identity = identity_roots(&log);
         }
         if dirty == DomDirty::Clean {
             // A canvas that drew is listed again over the same boxes.
@@ -30272,6 +30392,8 @@ impl Engine {
                 } else {
                     view.dirty_set(&log)
                 });
+                // With `pending_dirty`: merge both or neither (see the flush above).
+                view.pending_identity = identity_roots(&log);
             }
         }
         let canvas_painted = bindings.take_canvas_painted();
@@ -31202,9 +31324,7 @@ fn parse_linear_gradient(value: &str, repeating: bool) -> Option<rustkit_css::Gr
     // Parse color stops
     let mut stops = Vec::new();
     for part in &parts[stops_start..] {
-        if let Some(stop) = parse_color_stop(part) {
-            stops.push(stop);
-        }
+        stops.extend(parse_color_stops(part, false)?);
     }
 
     if stops.is_empty() {
@@ -31349,9 +31469,7 @@ fn parse_radial_gradient(value: &str, repeating: bool) -> Option<rustkit_css::Gr
     // Parse color stops
     let mut stops = Vec::new();
     for part in &parts[stops_start..] {
-        if let Some(stop) = parse_color_stop(part) {
-            stops.push(stop);
-        }
+        stops.extend(parse_color_stops(part, false)?);
     }
 
     if stops.is_empty() {
@@ -31445,9 +31563,7 @@ fn parse_conic_gradient(value: &str, repeating: bool) -> Option<rustkit_css::Gra
     // Parse color stops
     let mut stops = Vec::new();
     for part in &parts[stops_start..] {
-        if let Some(stop) = parse_color_stop(part) {
-            stops.push(stop);
-        }
+        stops.extend(parse_color_stops(part, true)?);
     }
 
     if stops.is_empty() {
@@ -31479,7 +31595,102 @@ fn parse_gradient_direction(value: &str) -> Option<rustkit_css::GradientDirectio
     }
 }
 
-/// Parse a color stop (color with optional position).
+/// One `<color-stop>` list entry, as the stops it stands for. A color with
+/// two positions (`#c4c4c400 70% 100%`) is CSS Images 4's shorthand for two
+/// stops of that color (§3.4.3); until it was read, the whole entry was
+/// dropped and a two-stop gradient painted as one flat color. `angular`
+/// takes the positions of a conic gradient's `<angular-color-stop>` (`deg`,
+/// `turn`, `rad`, `grad`) as fractions of a turn.
+///
+/// Positions are classified by CSS token type, case-insensitively: a
+/// percentage, `0`, and the units read here are positions; any other
+/// <dimension> of the right kind and a math function are valid CSS this
+/// reader cannot resolve yet, so the stop keeps its colour with an automatic
+/// position. Anything else (an ident, a bare non-zero number, another
+/// function, a length where a conic gradient wants an angle or the reverse,
+/// a third token) is invalid, and `None` invalidates the whole gradient, as
+/// in Chrome 148. An entry whose first token is no colour yields no stops.
+fn parse_color_stops(value: &str, angular: bool) -> Option<Vec<rustkit_css::ColorStop>> {
+    use rustkit_css::StopPosition;
+    enum Token {
+        Read(StopPosition),
+        Unread,
+        Invalid,
+    }
+    const MATH: [&str; 22] = [
+        "calc", "-webkit-calc", "min", "max", "clamp", "round", "mod", "rem", "abs", "sign", "sin", "cos", "tan",
+        "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp",
+    ];
+    let classify = |token: &str| -> Token {
+        let token = token.to_ascii_lowercase();
+        let num = |text: &str| text.parse::<f32>().ok().filter(|n| n.is_finite());
+        if let Some(p) = token.strip_suffix('%').and_then(num) {
+            return Token::Read(StopPosition::Percent(p / 100.0));
+        }
+        if let Some(open) = token.find('(') {
+            let math = token.ends_with(')') && MATH.contains(&&token[..open]);
+            return if math { Token::Unread } else { Token::Invalid };
+        }
+        if let Some(n) = num(&token) {
+            return if n == 0.0 { Token::Read(StopPosition::Percent(0.0)) } else { Token::Invalid };
+        }
+        let split = token.find(|c: char| c.is_ascii_alphabetic()).unwrap_or(token.len());
+        let (digits, unit) = token.split_at(split);
+        let Some(n) = num(digits).filter(|_| !unit.is_empty() && unit.bytes().all(|b| b.is_ascii_alphabetic())) else {
+            return Token::Invalid;
+        };
+        match (angular, unit) {
+            (true, "deg") => Token::Read(StopPosition::Percent(n / 360.0)),
+            (true, "grad") => Token::Read(StopPosition::Percent(n / 400.0)),
+            (true, "rad") => Token::Read(StopPosition::Percent(n / std::f32::consts::TAU)),
+            (true, "turn") => Token::Read(StopPosition::Percent(n)),
+            (true, _) | (false, "deg" | "grad" | "rad" | "turn") => Token::Invalid,
+            (false, "px") => Token::Read(StopPosition::Pixels(n)),
+            (false, _) => Token::Unread,
+        }
+    };
+    // Top-level tokens: a color like `rgb(0 0 0 / 50%)` holds its own spaces.
+    let value = value.trim();
+    let mut depth = 0;
+    let mut tokens = Vec::new();
+    let mut start = None;
+    for (i, ch) in value.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => {}
+        }
+        match (ch.is_whitespace() && depth == 0, start) {
+            (false, None) => start = Some(i),
+            (true, Some(st)) => {
+                tokens.push(&value[st..i]);
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(st) = start {
+        tokens.push(&value[st..]);
+    }
+    let Some(color) = tokens.first().and_then(|t| parse_color(t)) else {
+        return Some(Vec::new());
+    };
+    let mut positions = Vec::new();
+    for token in &tokens[1..] {
+        match classify(token) {
+            Token::Read(p) => positions.push(Some(p)),
+            Token::Unread => positions.push(None),
+            Token::Invalid => return None,
+        }
+    }
+    match positions.len() {
+        0 => Some(vec![rustkit_css::ColorStop { color, position: None }]),
+        1 | 2 => Some(positions.into_iter().map(|position| rustkit_css::ColorStop { color, position }).collect()),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
 fn parse_color_stop(value: &str) -> Option<rustkit_css::ColorStop> {
     let value = value.trim();
 
@@ -53427,6 +53638,9 @@ struct RestyleBuild {
     refused: Option<&'static str>,
     /// The child nodes the build went into.
     walked: usize,
+    /// The roots the build reached (#1791 R1 finding 1: one it did not reach has no fresh box,
+    /// which the splice must not read as "the box went").
+    reached: std::collections::HashSet<usize>,
 }
 
 thread_local! {
@@ -53441,6 +53655,9 @@ thread_local! {
     static RESTYLE_BUILD: std::cell::RefCell<Option<RestyleBuild>> = const { std::cell::RefCell::new(None) };
     /// Why the last relayout that could splice into the kept box tree built in full (PR 3).
     static LAST_SPLICE_MISS: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    /// The relayout line's `splice=` (RETAINED-STYLES-SPLICE): `hit`, `miss:<why>`, or `-` when the
+    /// relayout had no splice roots. Set by `spliced_build`, read and reset by `relayout`.
+    static SPLICE_OUTCOME: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     /// The child nodes the last pointer restyle's two builds went into.
     static LAST_RESTYLE_WALKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Milliseconds of the last pointer restyle without layout: the two
@@ -53513,7 +53730,10 @@ fn restyle_child(parent: usize, child: usize) -> RestyleChild {
                 *left = left.saturating_sub(1);
             }
             match build.roots.contains(&child) {
-                true => RestyleChild::Root,
+                true => {
+                    build.reached.insert(child);
+                    RestyleChild::Root
+                }
                 false => RestyleChild::Walk,
             }
         } else if build.pending.get(&parent).is_some_and(|left| *left > 0)
@@ -53650,6 +53870,151 @@ struct RestylePlan {
     pending: HashMap<usize, usize>,
 }
 
+/// RETAINED-STYLES-SPLICE cluster B: the elements of `log` under which identity selectors may have
+/// changed with no restyle: those whose class or id was written (their own segment, or `#id`), and
+/// parents whose children changed (their children's `:nth-of-type` segments).
+fn identity_roots(log: &rustkit_bindings::MutationLog) -> Vec<usize> {
+    let mut roots = Vec::new();
+    for record in &log.records {
+        let root = match (record.kind, record.attr.as_deref()) {
+            (rustkit_bindings::MutationKind::Attribute, Some(name)) if name.eq_ignore_ascii_case("class") || name.eq_ignore_ascii_case("id") => {
+                record.node
+            }
+            (rustkit_bindings::MutationKind::ChildList, _) => record.node,
+            _ => continue,
+        };
+        if !roots.contains(&root) {
+            roots.push(root);
+        }
+    }
+    roots
+}
+
+/// Cluster B: set the identity selector of every box in `tree` whose element is at or under one of
+/// `roots`, as a full build spells it (`child_selector_segments`, `child_selector_path`,
+/// `reported_selector`, from `body` down the flat tree). Elements outside `body` carry no identity.
+fn refresh_identities(tree: &mut LayoutBox, document: &Document, roots: &[usize]) {
+    if roots.is_empty() {
+        return;
+    }
+    let Some(body) = document.body() else {
+        return;
+    };
+    let mut selectors: HashMap<usize, String> = HashMap::new();
+    fn walk(node: &Rc<Node>, path: &str, foreign: bool, out: &mut HashMap<usize, String>) {
+        let mut children_foreign = foreign;
+        if let NodeType::Element { tag_name, attributes, .. } = &node.node_type {
+            out.insert(node.id.raw(), Engine::reported_selector(path, attributes));
+            children_foreign = foreign || Engine::enters_foreign_content(&tag_name.to_lowercase());
+        }
+        // The flat tree, as the build walks it and spells its paths (#1791 R1 finding 2): a
+        // host's shadow children, a slot's assigned nodes.
+        let children = node.flat_children();
+        let segments = Engine::child_selector_segments(&children, children_foreign);
+        for (i, child) in children.iter().enumerate() {
+            let child_path = Engine::child_selector_path(path, segments.get(i).and_then(|s| s.as_deref()));
+            if !child_path.is_empty() {
+                walk(child, &child_path, children_foreign, out);
+            }
+        }
+    }
+    for root in roots {
+        let Some(node) = document.get_node(rustkit_dom::NodeId::new(*root)) else {
+            continue;
+        };
+        if selectors.contains_key(root) {
+            continue;
+        }
+        // The path from body down to the root, as the build spells it.
+        let mut chain = vec![node.clone()];
+        let mut at = flat_parent(&node);
+        let mut under_body = node.id == body.id;
+        while let Some(p) = at {
+            if p.id == body.id {
+                under_body = true;
+                break;
+            }
+            at = flat_parent(&p);
+            chain.push(p);
+        }
+        if !under_body {
+            continue;
+        }
+        // `foreign`: the children of `parent` are SVG or MathML content.
+        let (mut path, mut foreign, mut parent) = ("body".to_string(), false, body.clone());
+        let mut node_foreign = false;
+        if node.id != body.id {
+            for step in chain.iter().rev() {
+                let children = parent.flat_children();
+                let segments = Engine::child_selector_segments(&children, foreign);
+                let Some(i) = children.iter().position(|c| c.id == step.id) else {
+                    path.clear();
+                    break;
+                };
+                path = Engine::child_selector_path(&path, segments.get(i).and_then(|s| s.as_deref()));
+                if path.is_empty() {
+                    break;
+                }
+                node_foreign = foreign;
+                let tag = step.tag_name().map(|t| t.to_ascii_lowercase()).unwrap_or_default();
+                foreign = foreign || Engine::enters_foreign_content(&tag);
+                parent = step.clone();
+            }
+        }
+        if path.is_empty() {
+            continue;
+        }
+        walk(&node, &path, node_foreign, &mut selectors);
+    }
+    fn set(b: &mut LayoutBox, selectors: &HashMap<usize, String>) {
+        if let (Some(identity), Some(raw)) = (b.identity.as_mut(), b.node_id) {
+            if let Some(selector) = selectors.get(&raw) {
+                if identity.selector != *selector {
+                    identity.selector = selector.clone();
+                }
+            }
+        }
+        for c in b.children.iter_mut() {
+            set(c, selectors);
+        }
+    }
+    set(tree, &selectors);
+}
+
+/// RETAINED-STYLES-SPLICE cluster A: the ancestor whose one box draws the element `raw`, when one
+/// does: the outermost `<svg>` above it (an inline SVG is one image box, keyed by the markup of its
+/// whole subtree, `<foreignObject>` content included), else the `<select>` above an `<option>` or
+/// `<optgroup>` (the select draws their labels). `None`: the element's own box, if any, is it.
+fn drawing_ancestor(document: &Document, raw: usize) -> Option<usize> {
+    let node = document.get_node(rustkit_dom::NodeId::new(raw))?;
+    let mut svg = None;
+    let mut select = None;
+    let mut at = flat_parent(&node);
+    while let Some(p) = at {
+        match p.tag_name().map(|t| t.to_ascii_lowercase()).as_deref() {
+            Some("svg") => svg = Some(p.id.raw()),
+            Some("select") if select.is_none() => select = Some(p.id.raw()),
+            _ => {}
+        }
+        at = flat_parent(&p);
+    }
+    svg.or(select)
+}
+
+/// `node`'s parent in the flat tree (rustkit-dom `flat_children`), the tree the build walks: the
+/// slot it is assigned to, a shadow root's host for the shadow root's children, else its parent.
+/// `None` above the root, and for a host's child no slot takes (it is not drawn).
+fn flat_parent(node: &Rc<Node>) -> Option<Rc<Node>> {
+    let parent = node.parent()?;
+    if parent.is_shadow_root() {
+        return parent.shadow_host();
+    }
+    if parent.shadow_root().is_some() {
+        return node.assigned_slot();
+    }
+    Some(parent)
+}
+
 fn restyle_plan(document: &Document, written: &[usize]) -> Result<RestylePlan, &'static str> {
     let body = document.body().map(|body| body.id.raw());
     let mut above: HashMap<usize, Vec<usize>> = HashMap::new();
@@ -53657,11 +54022,14 @@ fn restyle_plan(document: &Document, written: &[usize]) -> Result<RestylePlan, &
         let Some(node) = document.get_node(rustkit_dom::NodeId::new(*raw)) else {
             return Err("a written element left the document");
         };
+        // Up the flat tree, the one the build walks down (#1791 R1 finding 1: a slotted subtree's
+        // DOM parents lead to the host, and the build goes from the host to its shadow root's
+        // slot, so a plan along them was never reached).
         let mut chain = Vec::new();
-        let mut parent = node.parent();
+        let mut parent = flat_parent(&node);
         while let Some(p) = parent {
             chain.push(p.id.raw());
-            parent = p.parent();
+            parent = flat_parent(&p);
         }
         above.insert(*raw, chain);
     }
