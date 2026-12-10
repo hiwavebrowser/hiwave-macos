@@ -244,6 +244,11 @@ pub struct ControlWrites {
     /// (a constant `width` beside a `transform`) made every read of every
     /// frame build the whole tree.
     pub layer_only: bool,
+    /// FORCED-SUBTREE-BUILD: the script writes since the last forced build in this task, or since
+    /// the log was last taken (`None` when the bindings keep no log). `full` when the log overflowed
+    /// or a mark with no record behind it is pending (`DirtyMark::unlogged`): no dirty set is
+    /// trusted from it then.
+    pub log_since: Option<MutationLog>,
     /// REBUILD-AUDIT-READS: the read needs computed style alone. The engine styles the DOM
     /// (the build) without the layout pass, and the result carries only `computed_lines`; its
     /// geometry, hit tester and text rects are not a layout's and are not used.
@@ -354,6 +359,12 @@ pub(crate) struct DomHost {
     pub(crate) forced_layout: Option<ForcedLayout>,
     /// LAT22 probe: the element of the geometry read in progress.
     pub(crate) forced_read_node: Option<usize>,
+    /// FORCED-SUBTREE-BUILD: the page's `MutationLog` (shared with `DomBindings`). A forced build
+    /// is handed its forced suffix (`ControlWrites::log_since`, `MutationLog::forced_since`): the
+    /// writes since the tree it may splice into was built. `forced_unlogged_epoch` is the dirty
+    /// mark's unlogged count then: a mark with no record since makes the suffix full (#2945).
+    pub(crate) mutation_log: Option<Rc<RefCell<MutationLog>>>,
+    pub(crate) forced_unlogged_epoch: u64,
     /// Forced layouts since the engine last took the count
     /// (`DomBindings::take_forced_layouts`).
     pub(crate) forced_layouts: u64,
@@ -798,6 +809,10 @@ impl DomHost {
                 // A read for hidden styles wants a build, not a frame over the published boxes.
                 layer_only: dirty.only_layer_written_since_layout() && cause != "hidden_style",
                 style_only: false,
+                log_since: h
+                    .mutation_log
+                    .as_ref()
+                    .map(|log| log.borrow().forced_since(dirty.unlogged_epoch() != h.forced_unlogged_epoch)),
                 probe: ForcedReadProbe {
                     read,
                     cause,
@@ -836,6 +851,13 @@ impl DomHost {
         s.y = s.y.min(s.max_y.max(0.0));
         h.scroll = (s.x, s.y);
         h.forced_in_task += 1;
+        if !laid.framed {
+            // FORCED-SUBTREE-BUILD: the next forced build splices into this one's tree.
+            if let Some(log) = h.mutation_log.as_ref() {
+                log.borrow_mut().forced_built();
+            }
+            h.forced_unlogged_epoch = dirty.unlogged_epoch();
+        }
         if laid.framed {
             // LAT19: a frame over the published boxes, not a layout.
             h.forced_report.framed += 1;
@@ -918,6 +940,7 @@ impl DomHost {
                 checked: std::mem::take(&mut h.checked_writes),
                 layer_only: false,
                 style_only: true,
+                log_since: None,
                 probe: ForcedReadProbe {
                     read,
                     cause,
@@ -2302,6 +2325,24 @@ fn mutate_reach(host: &DomHost, args: &[JsValue], dirty: &crate::DirtyMark) -> (
 /// `__rustkit_dom_write(gen, op, id, a, b)`: the write, its mutation record, its trace and its dirty
 /// mark. A string answer is the DOMException name to throw. The inline style's native write
 /// (`__rustkit_style_write`) takes this same path.
+/// Push a [`MutationKind::Tree`] record on `shadow_host` (#2950), when the page has a log.
+pub(super) fn log_tree(host: &DomHost, shadow_host: &Rc<Node>) -> crate::Logged {
+    match host.mutation_log.as_ref() {
+        Some(log) => {
+            log.borrow_mut().push(MutationRecord {
+                node: shadow_host.id.raw() as usize,
+                kind: MutationKind::Tree,
+                attr: None,
+                old: None,
+                child: None,
+                gap: None,
+            });
+            crate::Logged::Yes
+        }
+        None => crate::Logged::No,
+    }
+}
+
 fn dom_write(
     h: &SharedDomHost,
     d: &crate::DirtyMark,
@@ -2822,6 +2863,7 @@ pub(crate) fn install(
     mutations: &Rc<RefCell<ScriptMutations>>,
     log: &Rc<RefCell<MutationLog>>,
 ) -> Result<(), JsError> {
+    host.borrow_mut().mutation_log = Some(log.clone());
     // `__rustkit_dom_resolve(base, relative)`: the absolute URL `relative`
     // names against `base`, or null when either does not parse. Backs the
     // URL-reflecting attributes (`script.src`).
@@ -3894,7 +3936,13 @@ pub(crate) fn install(
                 return JsValue::Null;
             };
             node.set_adopted_styles(texts);
-            d.mark(DomDirty::Style, "sheet", crate::Logged::No);
+            // #2950: a shadow root's sheets reach its host's flat subtree only (`:host`, the tree,
+            // `::slotted`): logged on the host. The document's reach the page: no record.
+            let logged = match node.shadow_host() {
+                Some(shadow_host) => log_tree(&host, &shadow_host),
+                None => crate::Logged::No,
+            };
+            d.mark(DomDirty::Style, "sheet", logged);
             JsValue::Null
         }),
     )?;
@@ -9922,6 +9970,32 @@ mod tests {
         assert!(log.full && log.records.is_empty());
         assert!(!log.is_empty());
         assert!(b.take_mutation_log().is_empty());
+    }
+
+    /// #2945: past the cap the frame's view is full and keeps no records, but the writes since the
+    /// last forced build are kept for its splice, up to the same cap of their own.
+    #[test]
+    fn a_full_log_keeps_the_writes_since_the_last_forced_build() {
+        let record = |node| crate::MutationRecord { node, kind: crate::MutationKind::Attribute, attr: Some("class".into()), old: None, child: None, gap: None };
+        let mut log = crate::MutationLog::default();
+        for i in 0..crate::MUTATION_LOG_CAP + 10 {
+            log.push(record(i));
+        }
+        assert!(log.forced_since(false).full, "no forced build yet: the suffix is the whole log");
+        log.forced_built();
+        log.push(record(1));
+        log.push(record(2));
+        let suffix = log.forced_since(false);
+        assert!(!suffix.full);
+        assert_eq!(suffix.records.iter().map(|r| r.node).collect::<Vec<_>>(), vec![1, 2]);
+        assert!(log.forced_since(true).full, "an unlogged mark since the forced build");
+        for i in 0..crate::MUTATION_LOG_CAP {
+            log.push(record(i));
+        }
+        assert!(log.forced_since(false).full, "the suffix has the same cap");
+        let frame = log.take_frame();
+        assert!(frame.full && frame.records.is_empty(), "the frame's view stays full");
+        assert!(log.take_frame().is_empty(), "taking resets both");
     }
 
     /// Exact `LABEL_PART_MAX` (48) keeps the id; one more character adds `…`.

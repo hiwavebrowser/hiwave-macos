@@ -876,7 +876,8 @@ fn a_script_animation_started_after_the_kept_build_leaves_no_value_behind() {
 /// TREE-REUSE step (1): a task that writes and then reads geometry. The read forces a full build;
 /// the end-of-task relayout built the whole document again (`no kept tree`: the forced build let the
 /// kept tree go). With the forced build's tree kept, the relayout splices into it: one full build
-/// per frame, not two.
+/// per frame, not two. FORCED-SUBTREE-BUILD: the forced read splices too, so a frame builds only
+/// the written tiles, and none of the stage's 1,002 elements twice.
 const TUNE_THEN_READ: &str = "var N = document.querySelectorAll('.tile').length; \
     var a = document.getElementById('t' + (10 + n) % N), b = document.getElementById('t' + n % N), \
     c = document.getElementById('t' + (n + 5) % N); \
@@ -884,7 +885,7 @@ const TUNE_THEN_READ: &str = "var N = document.querySelectorAll('.tile').length;
     window.R = c.offsetLeft;";
 
 #[test]
-fn a_tune_frame_that_reads_geometry_builds_the_document_once() {
+fn a_tune_frame_that_reads_geometry_builds_only_the_written_tiles() {
     set_retained_styles_for_test(Some(RetainedStyles::Boxes));
     let (mut engine, view, _server) = load(&tiles(1_000, 10, TUNE_THEN_READ));
     for _ in 0..3 {
@@ -898,9 +899,10 @@ fn a_tune_frame_that_reads_geometry_builds_the_document_once() {
     }
     let miss = splices_for_test().1;
     set_retained_styles_for_test(None);
-    // One full build walks the stage's 1,002 elements; the splice adds the written tiles.
+    // A full build walks the stage's 1,002 elements; each splice builds the written tiles and
+    // the path down to them.
     assert!(
-        per_frame.iter().all(|&b| b > 1_000 && b <= 1_030),
+        per_frame.iter().all(|&b| b > 0 && b <= 30),
         "elements built per frame (a forced read, then the relayout): {per_frame:?} (last miss {miss:?})"
     );
 }
@@ -1261,5 +1263,36 @@ fn a_class_or_id_write_above_a_shadow_host_renames_its_flat_tree_like_a_full_bui
              document.getElementById('b').style.width = (n % 50 + 10) + 'px';",
         ),
         None,
+    );
+}
+
+/// #2945 case (1): a geometry write, a forced read, then a paint-only write in the same frame. The
+/// frame's log is relative to the published tree, so the width written before the forced read
+/// still reaches the frame's build.
+#[test]
+fn a_paint_write_after_a_forced_read_keeps_the_width_written_before_it() {
+    assert_same_as_a_full_cascade(
+        "width, read, colour",
+        &page(
+            "#e{height:20px;background:#08f}",
+            "<div id=e></div>",
+            "var e = document.getElementById('e'); e.style.width = (100 + n * 7) + 'px'; e.offsetWidth; \
+             e.style.color = n % 2 ? 'red' : 'blue';",
+        ),
+    );
+}
+
+/// #2945 case (2): `style` A (published), B, a forced read, then C. A rule on `[style*=A]` must be
+/// tested against A to C, not B to C.
+#[test]
+fn an_attribute_rule_is_tested_against_the_published_value_across_a_forced_read() {
+    assert_same_as_a_full_cascade(
+        "style A, B, read, C",
+        &page(
+            "#e{height:20px;background:#08f} #e[style*=\"30px\"]{background:#f00}",
+            "<div id=e style=\"width: 30px\"></div>",
+            "var e = document.getElementById('e'); e.style.width = '40px'; e.offsetWidth; \
+             e.style.width = n % 2 ? '30px' : '50px';",
+        ),
     );
 }
