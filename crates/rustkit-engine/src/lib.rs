@@ -567,6 +567,8 @@ mod wrapped_span_strut_tests;
 #[cfg(all(test, feature = "headless"))]
 mod ch_font_size_tests;
 #[cfg(all(test, feature = "headless"))]
+mod svg_child_computed_style_tests;
+#[cfg(all(test, feature = "headless"))]
 mod svg_shape_visual_rect_tests;
 #[cfg(all(test, feature = "headless"))]
 mod sync_xhr_tests;
