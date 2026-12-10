@@ -310,6 +310,61 @@ fn read_until(content: &UnifiedContentWebView, expr: &str, want: impl Fn(&str) -
     }
 }
 
+/// Section 3 step 4: a tab hidden mid-gesture does not keep it. The press
+/// is cancelled (`pointercancel`), a held key hears its `keyup`, an open
+/// composition is committed, and the window hears `blur` with
+/// `document.hasFocus()` false. Shown again, it hears `focus`.
+#[test]
+fn switch_releases_held_input() {
+    const HELD: &str = "<title>A</title><body style='margin:0'><input id=f>\
+         <div id=box style='width:400px;height:300px'></div><script>\
+         window.log = [];\
+         ['pointerdown', 'pointercancel', 'keydown', 'keyup', 'compositionend'].forEach(function (t) {\
+           document.addEventListener(t, function (e) { log.push(t + (e.key ? ':' + e.key : '')); }, true);\
+         });\
+         window.addEventListener('blur', function () { log.push('blur:' + document.hasFocus()); });\
+         window.addEventListener('focus', function () { log.push('focus:' + document.hasFocus()); });\
+         </script></body>";
+    for mode in MODES {
+        let (a, b) = (TabId(9161), TabId(9162));
+        let mut views = TabViews::new(true, Some(a), make(mode));
+        load(&views.active_content(), HELD);
+        views.mark_loaded(a);
+        let page_a = views.active_content();
+        let view_a = rk(&page_a);
+        view_a.handle_text_key(0x4A, "j", false, false, false);
+        view_a.mouse_down_at_point(100.0, 100.0);
+        assert_eq!(read_until(&page_a, "log.join(' ')", |l| l.contains("pointerdown")), "keydown:j pointerdown", "{mode:?}");
+
+        assert_eq!(select(&mut views, b, mode, &page("B")), Activation::Shown { load: true }, "{mode:?}");
+        let log = read_until(&page_a, "log.join(' ')", |l| l.contains("blur"));
+        assert_eq!(log, "keydown:j pointerdown pointercancel keyup:j blur:false", "{mode:?}: hidden tab A");
+        assert_eq!(read(&page_a, "document.hasFocus()"), "false", "{mode:?}");
+        // The shown tab has the focus.
+        assert_eq!(read(&views.active_content(), "document.hasFocus()"), "true", "{mode:?}");
+
+        assert_eq!(views.activate(a, || None), Activation::Shown { load: false }, "{mode:?}");
+        let log = read_until(&page_a, "log.join(' ')", |l| l.contains("focus:"));
+        assert!(log.ends_with("blur:false focus:true"), "{mode:?}: tab A shown again heard {log:?}");
+
+        // An open composition is committed as it stands.
+        page_a_compose(&page_a);
+        assert_eq!(views.activate(b, || None), Activation::Shown { load: false }, "{mode:?}");
+        let log = read_until(&page_a, "log.join(' ')", |l| l.matches("blur").count() == 2);
+        assert!(log.contains("compositionend"), "{mode:?}: {log:?}");
+        assert_eq!(read(&page_a, "document.getElementById('f').value"), "ka", "{mode:?}");
+        // Released once: nothing was held the second time.
+        assert_eq!(log.matches("keyup").count() + log.matches("pointercancel").count(), 2, "{mode:?}: {log:?}");
+    }
+}
+
+fn page_a_compose(page_a: &UnifiedContentWebView) {
+    let view = rk(page_a);
+    view.read_for_test("document.getElementById('f').focus()");
+    view.ime_input(rustkit_viewhost::ImeInput::SetMarked("ka".into()));
+    assert_eq!(read_until(page_a, "document.getElementById('f').value", |v| v == "ka"), "ka");
+}
+
 /// R2 on #1828: the app's jar is process-wide, so tests would share it
 /// across parallel tests (cookies ignore the port: every local test server
 /// is `127.0.0.1`). Views a test makes on their own keep their own jar; a
