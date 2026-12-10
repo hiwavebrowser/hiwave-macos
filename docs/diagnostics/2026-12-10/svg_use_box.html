@@ -20,6 +20,7 @@
 <svg id="m" width="24" height="24" viewBox="0 0 24 24"><use id="un" href="#n12"/></svg>
 </div>
 <svg style="display:none"><path id="sp" d="M2 3L8 9"/><symbol id="ss" viewBox="0 0 24 24"><use href="#sp"/><use href="#sp" x="10" y="4"/></symbol><symbol id="sh" viewBox="0 0 24 24"><use href="#sp" style="display:none"/><use href="#sp" x="10"/></symbol></svg>
+<style>.hideme{display:none}</style><svg width="0" height="0" style="position:absolute"><g id="halfhid"><rect x="1" y="1" width="4" height="4"/><rect x="10" y="10" width="4" height="4" style="display:none"/></g><g id="vis"><rect x="2" y="2" width="4" height="4" style="visibility:hidden"/></g><path id="pcls" class="hideme" d="M3 5L9 7"/></svg>
 <div style="font-size:10px">
 <svg width="24" height="24" viewBox="0 0 24 24"><use id="v1" href="#s" style="display:none"/></svg>
 <svg width="24" height="24" viewBox="0 0 24 24"><use id="v2" href="#pn"/></svg>
@@ -36,9 +37,14 @@
 <svg width="24" height="24" viewBox="0 0 24 24"><use id="w1" href="#ss"/></svg>
 <svg width="24" height="24" viewBox="0 0 24 24"><use id="w2" href="#ss" x="2"/></svg>
 <svg width="24" height="24" viewBox="0 0 24 24"><use id="w3" href="#sh"/></svg>
+<svg width="24" height="24" viewBox="0 0 24 24"><g style="display:none"><use id="o1" href="#p"/></g></svg>
+<svg width="24" height="24" viewBox="0 0 24 24"><use id="o2" href="#halfhid"/></svg>
+<svg width="24" height="24" viewBox="0 0 24 24"><use id="o3" href="#vis"/></svg>
+<svg width="24" height="24" viewBox="0 0 24 24"><use id="o4" href="#pcls"/></svg>
+<svg width="24" height="24" viewBox="0 0 24 24"><use id="o5" class="hideme" href="#p"/></svg>
 </div>
 <script>
-window.report = function () { return ['ua','ub','uc','ud','ue','uf','uh','ui','ui2','uj','uj2','uj3','uk','uk2','ul','ul2','un','v1','v2','v3','v4','v5','v6','v7','v8','v9','v10','v11','v12','w1','w2','w3'].map(function(id){var e=document.getElementById(id),r=e.getBoundingClientRect(),b=e.getBBox();
+window.report = function () { return ['ua','ub','uc','ud','ue','uf','uh','ui','ui2','uj','uj2','uj3','uk','uk2','ul','ul2','un','v1','v2','v3','v4','v5','v6','v7','v8','v9','v10','v11','v12','w1','w2','w3','o1','o2','o3','o4','o5'].map(function(id){var e=document.getElementById(id),r=e.getBoundingClientRect(),b=e.getBBox();
  var f=function(v){return Math.round(v*100)/100};
- return id+' rect '+f(r.x)+','+f(r.y)+' '+f(r.width)+'x'+f(r.height)+' bbox '+f(b.x)+','+f(b.y)+' '+f(b.width)+'x'+f(b.height);}).join('\n'); };
+ return id+' rect '+f(r.x)+','+f(r.y)+' '+f(r.width)+'x'+f(r.height)+' bbox '+f(b.x)+','+f(b.y)+' '+f(b.width)+'x'+f(b.height);}).join('\n') + '\nraw ui ' + document.getElementById('ui').getBBox().x + ' ' + document.getElementById('ui').getBBox().y; };
 </script></body></html>

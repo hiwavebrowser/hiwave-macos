@@ -31,3 +31,9 @@ v12 rect 0,0 0x0 bbox 0,0 0x0
 w1 rect 293.5,65 16x10 bbox 2,3 16x10
 w2 rect 322,65 16x10 bbox 4,3 16x10
 w3 rect 356.5,65 6x6 bbox 12,3 6x6
+o1 rect 0,0 0x0 bbox 3,5 6x2
+o2 rect 398.5,63 4x4 bbox 1,1 4x4
+o3 rect 426,64 4x4 bbox 2,2 4x4
+o4 rect 450.5,62 0x0 bbox 0,0 0x0
+o5 rect 0,0 0x0 bbox 0,0 0x0
+raw ui 4.400000095367432 10

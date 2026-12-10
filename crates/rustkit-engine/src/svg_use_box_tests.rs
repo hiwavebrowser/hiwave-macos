@@ -12,11 +12,18 @@
 //! `3pt`); a negative or `auto` use width, or a negative own width, leaves the viewBox unmapped.
 //! A sprite under `display: none` still lends its symbols: a use inside a symbol is measured as
 //! the copy under the outer use, and drops out only when it or its target is `display: none`.
+//! getBBox keeps the geometry under a `display: none` group (only the client rect is 0,0 0x0), a
+//! `display: none` child of a target adds nothing, and an SVGRect's fields are floats.
 
 use super::*;
 
 const PAGE: &str = include_str!("../../../docs/diagnostics/2026-12-10/svg_use_box.html");
 const CHROME: &str = include_str!("../../../docs/diagnostics/2026-12-10/svg_use_box_cft148.txt");
+
+/// Lines still off for a reason outside this row; each must still DIFFER (one that matches comes
+/// off the list). `display: none` from a class on a use or its target: getComputedStyle has no
+/// display for SVG descendants here yet (SVG-CHILD-COMPUTED-STYLE).
+const KNOWN: &[&str] = &["o4 ", "o5 "];
 
 fn load() -> (Engine, EngineViewId) {
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
@@ -37,12 +44,19 @@ fn a_use_has_its_targets_box() {
     let got: String = serde_json::from_str(&got).expect("a JSON string");
     let got: Vec<String> = serde_json::from_str(&got).expect("a JSON array");
     let expected: Vec<&str> = CHROME.lines().filter(|l| !l.starts_with('#') && !l.is_empty()).collect();
-    assert_eq!(expected.len(), 32, "the Chrome report has 32 lines");
+    assert_eq!(expected.len(), 38, "the Chrome report has 38 lines");
     let wrong: Vec<String> = expected
         .iter()
         .enumerate()
-        .filter(|(i, want)| got.get(*i).map(String::as_str) != Some(**want))
-        .map(|(i, want)| format!("  {}\n    Chromium: {want}", got.get(i).map(String::as_str).unwrap_or("(missing)")))
+        .filter_map(|(i, want)| {
+            let listed = KNOWN.iter().any(|k| want.starts_with(k));
+            let have = got.get(i).map(String::as_str).unwrap_or("(missing)");
+            match (have == *want, listed) {
+                (true, false) | (false, true) => None,
+                (true, true) => Some(format!("  {have}\n    matches Chromium now: take it off KNOWN")),
+                (false, false) => Some(format!("  {have}\n    Chromium: {want}")),
+            }
+        })
         .collect();
     assert!(wrong.is_empty(), "use boxes differ from Chrome 148:\n{}", wrong.join("\n"));
 }
