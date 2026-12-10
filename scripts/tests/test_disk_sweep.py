@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """DISK-SWEEP: scripts/maint/disk_sweep.sh on a temp-dir fixture (no real home, no real store).
 
-Covers: stale targets deleted, fresh ones kept; the keep-list; a busy worktree (a live process's
-cwd inside it); grok depth <= 4; clean idle worktrees removed, dirty ones kept and listed; the
-gate store's heavy run subdirs deleted after 7 days, light files kept, and a batch a running gate
-job names never touched; --dry-run deletes nothing; a root that resolves to / or the home dir is
-refused; the free-space floor alert.
+Covers: stale cargo targets deleted, fresh ones kept; only a dir with cargo's CACHEDIR.TAG or
+.rustc_info.json counts as a target; the keep-list; a busy worktree (a live process's cwd inside
+it, or CARGO_TARGET_DIR in its environment); grok depth <= 4; worktrees are never removed, only
+reported (idle clean ones and dirty ones); the gate store's heavy run subdirs deleted after 7
+days, light files kept, and a batch a queued or running gate or lane job names never touched (a
+finished job in done/ protects nothing); --dry-run deletes nothing; a root that resolves to / or
+the home dir is refused, and so is an unset or relative HOME; a lock held by a live PID stops a
+second sweep, a dead PID's lock does not; the free-space floor alert.
 
   python3 scripts/tests/test_disk_sweep.py
 """
@@ -36,6 +39,7 @@ def make_target(owner, seconds_old):
     t = owner / "target" / "debug" / "deps"
     t.mkdir(parents=True)
     (t / "big.rlib").write_bytes(b"x" * 4096)
+    (owner / "target" / "CACHEDIR.TAG").write_text("Signature: 8a477f597d28d172789f06886806bc55\n")
     age(owner / "target", seconds_old)
     return owner / "target"
 
@@ -66,6 +70,16 @@ class Fixture:
         self.grok_deep = make_target(self.grok / "a" / "b" / "c" / "d", 2 * DAY)  # target at depth 5
         self.c2x_kept = make_target(self.c2x / "arm-dev", 2 * DAY)
         self.c2x_stale = make_target(self.c2x / "arm-head", 2 * DAY)
+        self.env_used = make_target(self.wt / "env-task", 2 * DAY)
+        # Directories named target* that cargo did not make: never deleted.
+        self.not_cargo = self.wt / "data-task" / "targets-data"
+        (self.not_cargo / "keep").mkdir(parents=True)
+        (self.not_cargo / "keep" / "notes.txt").write_text("mine")
+        age(self.not_cargo, 2 * DAY)
+        self.grok_specs = self.grok / "zeuzgb" / "exp2" / "target-specs"
+        self.grok_specs.mkdir(parents=True)
+        (self.grok_specs / "x.json").write_text("{}")
+        age(self.grok_specs, 2 * DAY)
         for owner in ("old-task", "fresh-task", "_seed", "busy-task"):
             (self.wt / owner / "README").write_text("x")
         # Worktrees of a repo.
@@ -88,7 +102,8 @@ class Fixture:
         self.run_old = runs / "batch100"
         self.run_live = runs / "batch207-try1-merge"
         self.run_new = runs / "batch205"
-        for r in (self.run_old, self.run_live, self.run_new):
+        self.run_lane = runs / "batch300"
+        for r in (self.run_old, self.run_live, self.run_new, self.run_lane):
             for sub in ("bins", "rs-pair", "ab", "camp", "board-a-work", "logs"):
                 (r / sub).mkdir(parents=True)
                 (r / sub / "f").write_bytes(b"y" * 4096)
@@ -98,13 +113,18 @@ class Fixture:
             (r / "results.json").write_text("{}")
         age(self.run_old, 8 * DAY)
         age(self.run_live, 8 * DAY)
-        # The gate runner's current job names batch 207.
+        age(self.run_lane, 8 * DAY)
+        # The gate runner's current job names batch 207; a running lane job names batch 300; a
+        # finished job (done/) names batch 100, which protects nothing.
         (self.queue / "a-gate207.cmd").write_text("python3 scripts/gate/gate.py run batch207 --store x\n")
+        (self.queue / "lanes" / "running" / "r1-x.cmd").write_text("ls runs/batch300/bins\n")
+        (self.queue / "done").mkdir()
+        (self.queue / "done" / "a-gate100.cmd").write_text("python3 scripts/gate/gate.py run batch100\n")
 
     def env(self, **extra):
         e = {**os.environ, "HOME": str(self.home), "DISK_SWEEP_WORKTREES": str(self.wt),
              "DISK_SWEEP_GROK": str(self.grok), "DISK_SWEEP_C2X": str(self.c2x),
-             "HIWAVE_GATE_STORE": str(self.store), "GATE_QUEUE_DIR": str(self.queue),
+             "HIWAVE_GATE_STORE": str(self.store), "DISK_SWEEP_QUEUES": str(self.queue),
              "DISK_SWEEP_LOG": str(self.log), "DISK_SWEEP_FLOOR_GB": "0",
              "DISK_SWEEP_ALERT_CMD": "true"}
         e.update(extra)
@@ -122,10 +142,14 @@ class DiskSweep(unittest.TestCase):
         self.fx = Fixture(self.tmp)
         # A live process whose cwd is inside busy-task.
         self.busy_proc = subprocess.Popen(["sleep", "60"], cwd=str(self.fx.wt / "busy-task"))
+        # A build that only names the target in its environment (cwd elsewhere).
+        self.env_proc = subprocess.Popen(["sleep", "60"], cwd="/",
+                                         env={**os.environ, "CARGO_TARGET_DIR": str(self.fx.env_used)})
 
     def tearDown(self):
-        self.busy_proc.kill()  # our own child, by PID
-        self.busy_proc.wait()
+        for p in (self.busy_proc, self.env_proc):
+            p.kill()  # our own children, by PID
+            p.wait()
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_a_sweep(self):
@@ -137,24 +161,28 @@ class DiskSweep(unittest.TestCase):
         self.assertTrue(fx.fresh.exists(), "a target written a minute ago is kept")
         self.assertTrue(fx.seed.exists(), "_seed is on the keep-list")
         self.assertTrue(fx.busy.exists(), "a live process's cwd is inside busy-task")
+        self.assertTrue(fx.env_used.exists(), "a live process has CARGO_TARGET_DIR pointing at it")
+        self.assertTrue((fx.not_cargo / "keep" / "notes.txt").exists(), "targets-data has no cargo tag")
+        self.assertTrue(fx.grok_specs.exists(), "target-specs has no cargo tag")
         self.assertFalse(fx.grok_stale.exists())
         self.assertTrue(fx.grok_deep.exists(), "grok targets deeper than 4 levels are not searched")
         self.assertTrue(fx.c2x_kept.exists(), "arm-dev is the c2x arm in use (keep-list)")
         self.assertFalse(fx.c2x_stale.exists())
         self.assertTrue((fx.wt / "old-task" / "README").exists(), "only the target goes")
-        # Worktrees.
-        self.assertFalse(fx.clean_old.exists(), "a clean worktree idle 8 days with no target is removed")
-        self.assertTrue(fx.dirty_old.exists(), "a dirty worktree is never touched")
-        self.assertTrue(fx.clean_new.exists(), "a worktree used today stays")
+        # Worktrees: never removed (R2 6285045989), only reported.
+        for w in (fx.clean_old, fx.dirty_old, fx.clean_new):
+            self.assertTrue(w.exists(), w)
         log = fx.log.read_text()
-        self.assertIn("DIRTY", log)
-        self.assertIn(str(fx.dirty_old), log)
+        self.assertRegex(log, r"IDLE-CLEAN \(report only\) .*wt-clean-old")
+        self.assertRegex(log, r"DIRTY \(report only\) .*wt-dirty-old")
+        self.assertNotIn("wt-clean-new", log)
         listed = subprocess.run(["git", "worktree", "list"], cwd=fx.main, capture_output=True, text=True).stdout
-        self.assertNotIn(str(fx.clean_old), listed, "removed with git worktree remove")
+        self.assertIn("wt-clean-old", listed)
         # Gate store.
         for sub in ("bins", "rs-pair", "ab", "camp", "board-a-work"):
             self.assertFalse((fx.run_old / sub).exists(), sub)
             self.assertTrue((fx.run_live / sub).exists(), "the running gate's batch is never touched: " + sub)
+            self.assertTrue((fx.run_lane / sub).exists(), "a running lane job's batch is never touched: " + sub)
             self.assertTrue((fx.run_new / sub).exists(), "a run under 7 days old stays: " + sub)
         for keep in ("logs", "state.json", "times.txt", "batch.toml", "results.json"):
             self.assertTrue((fx.run_old / keep).exists(), keep)
@@ -181,7 +209,7 @@ class DiskSweep(unittest.TestCase):
         fx = self.fx
         r = sweep(fx, "--dry-run")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        for p in (fx.stale, fx.grok_stale, fx.c2x_stale, fx.clean_old, fx.run_old / "bins"):
+        for p in (fx.stale, fx.grok_stale, fx.c2x_stale, fx.run_old / "bins"):
             self.assertTrue(p.exists(), p)
         self.assertIn("WOULD", r.stdout)
         self.assertIn(str(fx.stale), r.stdout)
@@ -193,6 +221,41 @@ class DiskSweep(unittest.TestCase):
             self.assertNotEqual(r.returncode, 0, bad)
             self.assertIn("refus", (r.stdout + r.stderr).lower())
         self.assertTrue(fx.stale.exists(), "a refused run deletes nothing at all")
+
+    def test_an_unset_or_relative_home_is_refused(self):
+        # R1 on #1852: with HOME unset, the unbound-variable errors hit inside $(...) subshells, the
+        # home guard compared against an empty value, and a real sweep deleted.
+        fx = self.fx
+        env = fx.env()
+        env.pop("HOME")
+        r = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=120, cwd="/")
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = sweep(fx, HOME="relative/home")
+        self.assertNotEqual(r.returncode, 0)
+        r = sweep(fx, HOME="/")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertTrue(fx.stale.exists() and (fx.run_old / "bins").exists(), "nothing deleted")
+
+    def test_a_lock_held_by_a_live_pid_stops_a_second_sweep(self):
+        fx = self.fx
+        lock = fx.home / "disk-sweep.lock.d"
+        lock.mkdir()
+        holder = subprocess.Popen(["sleep", "60"])
+        try:
+            (lock / "pid").write_text(str(holder.pid))
+            r = sweep(fx)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertTrue(fx.stale.exists(), "the second sweep did nothing")
+            self.assertTrue(lock.exists(), "and left the live holder's lock alone")
+            self.assertEqual((lock / "pid").read_text().strip(), str(holder.pid))
+        finally:
+            holder.kill()
+            holder.wait()
+        # The holder is gone: its lock is stale, whatever its age.
+        r = sweep(fx)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse(fx.stale.exists(), "a dead PID's lock does not stop a sweep")
+        self.assertFalse(lock.exists(), "the sweep removed its own lock")
 
     def test_free_space_under_the_floor_posts_one_alert(self):
         fx = self.fx
