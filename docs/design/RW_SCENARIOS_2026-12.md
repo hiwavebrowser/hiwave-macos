@@ -1,7 +1,7 @@
 # RW-SCENARIOS: three real-window tests (plan, 2026-12-01)
 
 Pete approved the row on 2026-12-01. It adds three tests that run in the real app window, built
-on `tools/real_window/driver.py`. They run on Aftermath through `~/gate-queue` jobs, because that
+on `tools/real_window/driver.py`. They run on Aftermath through gate-queue jobs (`$GATE_QUEUE_DIR`, default `~/repos/gate-state/queue`), because that
 runner holds the macOS screen-recording and accessibility grants. Each test lands as its own PR on
 the light gate, with Prometheus as R1. This document comes first and fixes what each test
 measures, how it is timed, and its pass/report rule. (a) is built first.
@@ -101,5 +101,5 @@ present and GPU time, headed against headless, from the same build.
 3. **(b)**: the `Live engine objects` line and the session script.
 4. **(c)**: the app's `Frame stages` line, GPU time, and `run.py --engine hiwave --frame-stages`.
 
-Each runs through `~/gate-queue` on Aftermath as a job (a `.cmd` file the runner executes), so
+Each runs through the gate queue (`$GATE_QUEUE_DIR`, default `~/repos/gate-state/queue`) on Aftermath as a job (a `.cmd` file the runner executes), so
 the gate's own jobs keep the queue order. None of the three is a gate stage yet.
