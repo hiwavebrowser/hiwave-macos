@@ -191,12 +191,14 @@ def rustkit_viewport_text(display_list_path, width, height):
     return " ".join(runs)
 
 
-if sys.platform.startswith("linux"):
-    # The honest Linux HiWave UA: rustkit_http::default_user_agent() on Linux, never Chrome's.
-    PRODUCT_UA = "Mozilla/5.0 (X11; Linux x86_64) HiWave/1.0 RustKit/1.0"
-else:
-    PRODUCT_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
-                  "(KHTML, like Gecko) Version/17.4 Safari/605.1.15 HiWave/1.0")
+# HiWave's network identity profile (docs/NETWORK_IDENTITY.md), as
+# rustkit_common::identity::user_agent() builds it; scripts/tests/test_network_identity.py
+# keeps the two in step.
+_UA_PLATFORM = ("X11; Linux x86_64" if sys.platform.startswith("linux")
+                else "Windows NT 10.0; Win64; x64" if sys.platform == "win32"
+                else "Macintosh; Intel Mac OS X 10_15_7")
+PRODUCT_UA = ("Mozilla/5.0 (%s) AppleWebKit/537.36 (KHTML, like Gecko) "
+              "Chrome/148.0.0.0 Safari/537.36 HiWave/1.6.0" % _UA_PLATFORM)
 
 
 def probe_access(url):
