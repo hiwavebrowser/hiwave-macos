@@ -294,7 +294,9 @@ impl Allocator {
     }
 
     fn manage_state(gc: &mut BoaGc) {
-        if gc.runtime.bytes_allocated > gc.config.threshold {
+        // HIWAVE PATCH (gc-external-bytes): what live values own outside their boxes (compiled code,
+        // source text) counts toward the threshold too.
+        if gc.runtime.bytes_allocated + external_bytes() > gc.config.threshold {
             Collector::collect(gc);
 
             // HIWAVE PATCH (gc-threshold-policy): after every collection the threshold is
@@ -314,11 +316,68 @@ impl Allocator {
                     }
                 }
                 ThresholdPolicy::Scaled { k, floor } => {
-                    gc.config.threshold = scaled_threshold(gc.runtime.bytes_allocated, k, floor);
+                    // HIWAVE PATCH (gc-external-bytes): live includes the external bytes the
+                    // collection left.
+                    gc.config.threshold =
+                        scaled_threshold(gc.runtime.bytes_allocated + external_bytes(), k, floor);
                 }
             }
         }
     }
+}
+
+thread_local!(static EXTERNAL_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+
+/// HIWAVE PATCH (gc-external-bytes): the bytes this thread's live values own outside their boxes,
+/// as charged by [`ExternalBytes`]. A collection runs when these and the boxes' bytes together pass
+/// the threshold. Kept apart from the collector's state so a charge can be dropped during a sweep.
+#[must_use]
+pub fn external_bytes() -> usize {
+    EXTERNAL_BYTES.with(std::cell::Cell::get)
+}
+
+/// HIWAVE PATCH (gc-external-bytes): a charge of memory a garbage-collected value owns outside its
+/// box (malloc the collector cannot see, such as a code block's bytecode or a script's source
+/// text). Held in that value: the charge is added when it is made and taken back when the value
+/// is dropped (swept), so the collector's trigger sees it while the value lives. Made and dropped
+/// on the collector's thread.
+#[derive(Debug, Default)]
+pub struct ExternalBytes(usize);
+
+impl ExternalBytes {
+    /// Charge `bytes` to this thread's collector until the returned value is dropped.
+    #[must_use]
+    pub fn new(bytes: usize) -> Self {
+        EXTERNAL_BYTES.with(|e| e.set(e.get().saturating_add(bytes)));
+        Self(bytes)
+    }
+
+    /// The bytes charged.
+    #[must_use]
+    pub fn bytes(&self) -> usize {
+        self.0
+    }
+}
+
+impl Clone for ExternalBytes {
+    /// A copy of the value that holds it owns its own copy of the memory: a charge of its own.
+    fn clone(&self) -> Self {
+        Self::new(self.0)
+    }
+}
+
+impl Drop for ExternalBytes {
+    fn drop(&mut self) {
+        // `try_with`: a value dropped while the thread's locals are torn down has nothing to tell.
+        let _ = EXTERNAL_BYTES.try_with(|e| e.set(e.get().saturating_sub(self.0)));
+    }
+}
+
+impl Finalize for ExternalBytes {}
+
+// SAFETY: a byte count holds no `Gc` pointer: there is nothing to trace.
+unsafe impl Trace for ExternalBytes {
+    crate::empty_trace!();
 }
 
 /// HIWAVE PATCH (gc-threshold-policy): how the threshold is set after a collection.

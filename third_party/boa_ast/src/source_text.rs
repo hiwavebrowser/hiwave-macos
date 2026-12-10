@@ -40,6 +40,19 @@ impl SourceText {
         self.source_text.pop();
     }
 
+    /// HIWAVE PATCH (gc-external-bytes): give back the capacity past the text. A script's text
+    /// starts with room for 4096 code units (8 KiB), and a compiled script keeps it as long as it
+    /// lives, however short the text is.
+    pub fn shrink_to_fit(&mut self) {
+        self.source_text.shrink_to_fit();
+    }
+
+    /// HIWAVE PATCH (gc-external-bytes): the heap bytes the text holds (its capacity).
+    #[must_use]
+    pub fn heap_bytes(&self) -> usize {
+        self.source_text.capacity() * std::mem::size_of::<u16>()
+    }
+
     /// Collect code point.
     ///
     /// # Panics

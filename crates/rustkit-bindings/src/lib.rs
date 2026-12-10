@@ -282,6 +282,12 @@ pub struct InsertedScript {
     pub inserted_at: std::time::Instant,
 }
 
+/// An absent value for a host script's `__a` (see `DomBindings::host_turn_with`): the empty
+/// string, which the script reads back as `null`.
+fn host_opt<T: std::fmt::Display>(value: Option<T>) -> String {
+    value.map_or(String::new(), |v| v.to_string())
+}
+
 /// Mouse event data for JavaScript binding.
 #[derive(Debug, Clone, Default)]
 pub struct MouseEventBindingData {
@@ -2260,10 +2266,7 @@ impl DomBindings {
     /// The viewport `node`'s frame gets until layout sizes frames:
     /// (width, height) in CSS px.
     pub fn frame_size(&self, node: usize) -> (f64, f64) {
-        let answer = self
-            .runtime
-            .borrow_mut()
-            .evaluate_host_turn(&format!("return __rk.frames ? __rk.frames.size({node}) : '';"), &[]);
+        let answer = self.host_turn_with("return __rk.frames ? __rk.frames.size(+__a[0]) : '';", &[&node]);
         if let Ok(JsValue::String(size)) = answer {
             if let Some((w, h)) = size.split_once('x') {
                 if let (Ok(w), Ok(h)) = (w.parse::<f64>(), h.parse::<f64>()) {
@@ -2287,10 +2290,7 @@ impl DomBindings {
             let _ = child.runtime.borrow_mut().evaluate_host_bookkeeping(clear);
         }
         if !matches!(attached, Ok(true)) {
-            let _ = self
-                .runtime
-                .borrow_mut()
-                .evaluate_host_bookkeeping(&format!("if (__rk.frames) __rk.frames.attach({node}, null);"));
+            let _ = self.host_bookkeeping_with("if (__rk.frames) __rk.frames.attach(+__a[0], null);", &[&node]);
         }
         attached
     }
@@ -2301,12 +2301,13 @@ impl DomBindings {
     /// that takes what was handed over empties the place in a `finally`.
     fn hand_over(&self, node: usize, child: &DomBindings) -> Result<bool, BindingError> {
         child.runtime.borrow_mut().evaluate_host_bookkeeping("__rk.shared.handoff = globalThis;")?;
-        let attached = self.runtime.borrow_mut().evaluate_host_bookkeeping(&format!(
+        let attached = self.host_bookkeeping_with(
             "var S = __rk.shared, w = S.handoff, h = null; \
-             try {{ h = __rk.frames ? __rk.frames.attach({node}, w) : null; }} finally {{ S.handoff = null; }} \
-             if (h) {{ h.top = __rk.realTop; S.handoff = h; }} \
-             return !!h;"
-        ))?;
+             try { h = __rk.frames ? __rk.frames.attach(+__a[0], w) : null; } finally { S.handoff = null; } \
+             if (h) { h.top = __rk.realTop; S.handoff = h; } \
+             return !!h;",
+            &[&node],
+        )?;
         if !matches!(attached, JsValue::Boolean(true)) {
             return Ok(false);
         }
@@ -2321,10 +2322,10 @@ impl DomBindings {
     /// Fire `load` at this document's iframe `node` (the child's load is
     /// done, or a cross-origin frame was left blank).
     pub fn frame_loaded(&self, node: usize, initial: bool) -> Result<bool, BindingError> {
-        let fired = self
-            .runtime
-            .borrow_mut()
-            .evaluate_host_turn(&format!("return __rk.frames ? __rk.frames.loaded({node}, {initial}) : false;"), &[])?;
+        let fired = self.host_turn_with(
+            "return __rk.frames ? __rk.frames.loaded(+__a[0], __a[1] === 'true') : false;",
+            &[&node, &initial],
+        )?;
         Ok(matches!(fired, JsValue::Boolean(true)))
     }
 
@@ -2401,9 +2402,7 @@ impl DomBindings {
     /// document in the script that inserted it).
     pub fn frame_holds_window(&self, node: usize) -> bool {
         matches!(
-            self.runtime
-                .borrow_mut()
-                .evaluate_host_bookkeeping(&format!("return !!(__rk.frames && __rk.frames.holds({node}));")),
+            self.host_bookkeeping_with("return !!(__rk.frames && __rk.frames.holds(+__a[0]));", &[&node]),
             Ok(JsValue::Boolean(true))
         )
     }
@@ -2725,9 +2724,7 @@ impl DomBindings {
     pub fn fire_media_event(&self, node: usize, event: Option<&str>, state: Option<&str>) -> Result<(), BindingError> {
         let event = event.unwrap_or("");
         let state = state.unwrap_or("");
-        self.runtime
-            .borrow_mut()
-            .evaluate_host_turn(&format!("return __rk.mediaEvent({node}, __a[0] || null, __a[1] || null);"), &[event, state])?;
+        self.host_turn_with("return __rk.mediaEvent(+__a[0], __a[1] || null, __a[2] || null);", &[&node, &event, &state])?;
         Ok(())
     }
 
@@ -2752,9 +2749,7 @@ impl DomBindings {
     /// MSE §2.4.2: the element detaches MediaSource `id` (its load runs again): the
     /// MediaSource closes and fires its events now, inside the element's event sequence.
     pub fn mse_detach(&self, id: u32) -> Result<(), BindingError> {
-        self.runtime
-            .borrow_mut()
-            .evaluate_host_turn(&format!("return __rk.mseDetach({id});"), &[])?;
+        self.host_turn_with("return __rk.mseDetach(+__a[0]);", &[&id])?;
         Ok(())
     }
 
@@ -2763,10 +2758,7 @@ impl DomBindings {
     /// playback position `now`. `None` once it is detached.
     pub fn mse_status(&self, id: u32, now: f64) -> Result<Option<String>, BindingError> {
         let now = if now.is_finite() { now } else { 0.0 };
-        let value = self
-            .runtime
-            .borrow_mut()
-            .evaluate_host_turn(&format!("return __rk.mseStatus({id}, {now});"), &[])?;
+        let value = self.host_turn_with("return __rk.mseStatus(+__a[0], +__a[1]);", &[&id, &now])?;
         Ok(match value {
             JsValue::String(s) => Some(s),
             _ => None,
@@ -2776,9 +2768,7 @@ impl DomBindings {
     /// The element attached to MediaSource `id` took a decode error (its `error` is not
     /// null): the MediaSource takes no more appends (MSE §3.5.4 prepare append, web_mse.js).
     pub fn mse_decode_error(&self, id: u32) -> Result<(), BindingError> {
-        self.runtime
-            .borrow_mut()
-            .evaluate_host_turn(&format!("if (__rk.mseErrored) __rk.mseErrored({id});"), &[])?;
+        self.host_turn_with("if (__rk.mseErrored) __rk.mseErrored(+__a[0]);", &[&id])?;
         Ok(())
     }
 
@@ -2786,9 +2776,7 @@ impl DomBindings {
     /// controls>`): a closed user-agent shadow root (web_media_controls.js). Does nothing
     /// when the element already has a shadow root.
     pub fn build_media_controls(&self, node: usize) -> Result<(), BindingError> {
-        self.runtime
-            .borrow_mut()
-            .evaluate_host_turn(&format!("return __rk.mediaControls({node});"), &[])?;
+        self.host_turn_with("return __rk.mediaControls(+__a[0]);", &[&node])?;
         Ok(())
     }
 
@@ -3717,9 +3705,10 @@ impl DomBindings {
 
     /// Tell the page the user scrolled an element: `scroll` fires at it.
     pub fn notify_element_scrolled(&self, node: usize) {
-        let _ = self.host_turn(&format!(
-            "return typeof __rk.userScrolledElement === 'function' && __rk.userScrolledElement({node})"
-        ), &[]);
+        let _ = self.host_turn_with(
+            "return typeof __rk.userScrolledElement === 'function' && __rk.userScrolledElement(+__a[0])",
+            &[&node],
+        );
     }
 
     /// Publish the computed style of each laid-out element (raw NodeId to
@@ -3773,7 +3762,7 @@ impl DomBindings {
             *kept = self.dom_host.borrow().frames_with_sandbox();
         }
         self.canvases.borrow_mut().clear();
-        runtime.evaluate_host_turn(&format!("return __rk.domReset({generation});"), &[])?;
+        runtime.evaluate_host_turn("return __rk.domReset(+__a[0]);", &[&generation.to_string()])?;
 
         debug!("Document bound to JS context");
         Ok(())
@@ -3795,33 +3784,35 @@ impl DomBindings {
         // The origin the blob store keeps for this document: the engine's,
         // not what script can read or write on `location`.
         runtime.set_realm_origin(self.runtime.realm, &location.origin);
-        runtime.evaluate_host_turn(&format!(
+        // The parts ride in `__a` (IDLE-GROWTH): href, protocol, host, hostname, port,
+        // pathname, search, hash, origin.
+        runtime.evaluate_host_turn(
             r#"
-            if (__rk.locationSync) __rk.locationSync({:?});
-            else window.location.href = {:?};
-            window.location.protocol = {:?};
-            window.location.host = {:?};
-            window.location.hostname = {:?};
-            window.location.port = {:?};
-            window.location.pathname = {:?};
-            window.location.search = {:?};
-            if (__rk.locationHashSync) __rk.locationHashSync({:?});
-            window.location.origin = {:?};
-            __rk.setDocState(document, 'URL', {:?});
+            if (__rk.locationSync) __rk.locationSync(__a[0]);
+            else window.location.href = __a[0];
+            window.location.protocol = __a[1];
+            window.location.host = __a[2];
+            window.location.hostname = __a[3];
+            window.location.port = __a[4];
+            window.location.pathname = __a[5];
+            window.location.search = __a[6];
+            if (__rk.locationHashSync) __rk.locationHashSync(__a[7]);
+            window.location.origin = __a[8];
+            __rk.setDocState(document, 'URL', __a[0]);
             if (__rk.historyReset) __rk.historyReset();
             "#,
-            location.href,
-            location.href,
-            location.protocol,
-            location.host,
-            location.hostname,
-            location.port,
-            location.pathname,
-            location.search,
-            location.hash,
-            location.origin,
-            location.href
-        ), &[])?;
+            &[
+                &location.href,
+                &location.protocol,
+                &location.host,
+                &location.hostname,
+                &location.port,
+                &location.pathname,
+                &location.search,
+                &location.hash,
+                &location.origin,
+            ],
+        )?;
 
         Ok(())
     }
@@ -3858,6 +3849,32 @@ impl DomBindings {
     /// script source). See [`JsRuntime::evaluate_host_turn`].
     pub fn host_turn(&self, body: &str, strings: &[&str]) -> Result<JsValue, BindingError> {
         self.runtime.borrow_mut().evaluate_host_turn(body, strings).map_err(Into::into)
+    }
+
+    /// One of the engine's own scripts as a turn, with `values` as its `__a`,
+    /// each as its `Display` text: a number reads back with `+__a[i]`, a bool
+    /// with `__a[i] === 'true'`, an absent value ([`host_opt`]) with
+    /// `__a[i] === '' ? null : +__a[i]`. What changes from call to call goes
+    /// here, never into the body, so the body is compiled once per realm
+    /// (IDLE-GROWTH); and a string needs no quoting.
+    fn host_turn_with(&self, body: &str, values: &[&dyn std::fmt::Display]) -> Result<JsValue, BindingError> {
+        let owned: Vec<String> = values.iter().map(|v| v.to_string()).collect();
+        let args: Vec<&str> = owned.iter().map(String::as_str).collect();
+        self.runtime.borrow_mut().evaluate_host_turn(body, &args).map_err(Into::into)
+    }
+
+    /// [`Self::host_turn_with`] for host bookkeeping (`evaluate_host_bookkeeping`).
+    fn host_bookkeeping_with(&self, body: &str, values: &[&dyn std::fmt::Display]) -> Result<JsValue, BindingError> {
+        let owned: Vec<String> = values.iter().map(|v| v.to_string()).collect();
+        let args: Vec<&str> = owned.iter().map(String::as_str).collect();
+        self.runtime.borrow_mut().evaluate_host_bookkeeping_with(body, &args).map_err(Into::into)
+    }
+
+    /// How many of the engine's own scripts this page's runtime has
+    /// compiled (see `JsRuntime::host_script_compiles`). For tests.
+    #[doc(hidden)]
+    pub fn host_script_compiles(&self) -> u64 {
+        self.runtime.borrow().host_script_compiles()
     }
 
     /// Run one of the engine's own scripts with the host object (`__rk`) in
@@ -4061,9 +4078,7 @@ impl DomBindings {
     /// Fire `load` or `error` at a `<script>` element (by node id). Listener
     /// exceptions are queued, see [`Self::take_reported_errors`].
     pub fn fire_script_event(&self, node: usize, event_type: &str) -> Result<(), BindingError> {
-        self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "return __rk.fireOn({node}, {event_type:?});"
-        ), &[])?;
+        self.host_turn_with("return __rk.fireOn(+__a[0], __a[1]);", &[&node, &event_type])?;
         Ok(())
     }
 
@@ -4074,9 +4089,7 @@ impl DomBindings {
     /// [`Self::take_reported_errors`].
     pub fn fire_image_error(&self, node: usize) -> Result<(), BindingError> {
         self.canvases.borrow_mut().loaded.remove(&node);
-        self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "return __rk.imageFailed({node});"
-        ), &[])?;
+        self.host_turn_with("return __rk.imageFailed(+__a[0]);", &[&node])?;
         Ok(())
     }
 
@@ -4096,9 +4109,7 @@ impl DomBindings {
             self.canvases.borrow_mut().loaded.insert(node, web_canvas::LoadedImage { src, srcset, url, width, height });
         }
         // The URL is an argument, never script source (`fire_key_event`).
-        self.runtime
-            .borrow_mut()
-            .evaluate_host_turn(&format!("return __rk.imageLoaded({node}, {width}, {height}, __a[0]);"), &[url])?;
+        self.host_turn_with("return __rk.imageLoaded(+__a[0], +__a[1], +__a[2], __a[3]);", &[&node, &width, &height, &url])?;
         Ok(())
     }
 
@@ -4107,7 +4118,7 @@ impl DomBindings {
     /// slot): no event fires, it still reads as loading, and a `decode()`
     /// waiting on it resolves, as before E54.
     pub fn fire_image_gave_up(&self, node: usize) -> Result<(), BindingError> {
-        self.runtime.borrow_mut().evaluate_host_turn(&format!("return __rk.imageGaveUp({node});"), &[])?;
+        self.host_turn_with("return __rk.imageGaveUp(+__a[0]);", &[&node])?;
         Ok(())
     }
 
@@ -4139,27 +4150,34 @@ impl DomBindings {
         if matches!(event_type, "mousedown" | "pointerdown" | "mouseup" | "pointerup") {
             self.notify_user_activation();
         }
-        let result = self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "return __rk.fireMouse({node}, {event_type:?}, {{ clientX: {}, clientY: {}, \
-             screenX: {}, screenY: {}, offsetX: {}, offsetY: {}, button: {}, buttons: {}, ctrlKey: {}, \
-             altKey: {}, shiftKey: {}, metaKey: {}, movementX: {}, movementY: {}, related: {}, detail: {} }})",
-            data.client_x,
-            data.client_y,
-            data.screen_x,
-            data.screen_y,
-            data.offset_x,
-            data.offset_y,
-            data.button,
-            data.buttons,
-            data.ctrl_key,
-            data.alt_key,
-            data.shift_key,
-            data.meta_key,
-            data.movement_x,
-            data.movement_y,
-            data.related_target.map_or("null".to_string(), |n| n.to_string()),
-            data.detail.map_or("null".to_string(), |n| n.to_string()),
-        ), &[])?;
+        let (related, detail) = (host_opt(data.related_target), host_opt(data.detail));
+        let result = self.host_turn_with(
+            "var a = __a; return __rk.fireMouse(+a[0], a[1], { clientX: +a[2], clientY: +a[3], \
+             screenX: +a[4], screenY: +a[5], offsetX: +a[6], offsetY: +a[7], button: +a[8], buttons: +a[9], \
+             ctrlKey: a[10] === 'true', altKey: a[11] === 'true', shiftKey: a[12] === 'true', \
+             metaKey: a[13] === 'true', movementX: +a[14], movementY: +a[15], \
+             related: a[16] === '' ? null : +a[16], detail: a[17] === '' ? null : +a[17] })",
+            &[
+                &node,
+                &event_type,
+                &data.client_x,
+                &data.client_y,
+                &data.screen_x,
+                &data.screen_y,
+                &data.offset_x,
+                &data.offset_y,
+                &data.button,
+                &data.buttons,
+                &data.ctrl_key,
+                &data.alt_key,
+                &data.shift_key,
+                &data.meta_key,
+                &data.movement_x,
+                &data.movement_y,
+                &related,
+                &detail,
+            ],
+        )?;
         Ok(!matches!(result, JsValue::Boolean(false)))
     }
 
@@ -4179,24 +4197,31 @@ impl DomBindings {
         data: &MouseEventBindingData,
         operation: &str,
     ) -> Result<(bool, String), BindingError> {
-        let result = self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "return __rk.fireDrag({node}, {event_type:?}, {{ clientX: {}, clientY: {}, \
-             screenX: {}, screenY: {}, offsetX: {}, offsetY: {}, button: {}, buttons: {}, ctrlKey: {}, \
-             altKey: {}, shiftKey: {}, metaKey: {}, related: {} }}, {operation:?})",
-            data.client_x,
-            data.client_y,
-            data.screen_x,
-            data.screen_y,
-            data.offset_x,
-            data.offset_y,
-            data.button,
-            data.buttons,
-            data.ctrl_key,
-            data.alt_key,
-            data.shift_key,
-            data.meta_key,
-            data.related_target.map_or("null".to_string(), |n| n.to_string()),
-        ), &[])?;
+        let related = host_opt(data.related_target);
+        let result = self.host_turn_with(
+            "var a = __a; return __rk.fireDrag(+a[0], a[1], { clientX: +a[2], clientY: +a[3], \
+             screenX: +a[4], screenY: +a[5], offsetX: +a[6], offsetY: +a[7], button: +a[8], buttons: +a[9], \
+             ctrlKey: a[10] === 'true', altKey: a[11] === 'true', shiftKey: a[12] === 'true', \
+             metaKey: a[13] === 'true', related: a[14] === '' ? null : +a[14] }, a[15])",
+            &[
+                &node,
+                &event_type,
+                &data.client_x,
+                &data.client_y,
+                &data.screen_x,
+                &data.screen_y,
+                &data.offset_x,
+                &data.offset_y,
+                &data.button,
+                &data.buttons,
+                &data.ctrl_key,
+                &data.alt_key,
+                &data.shift_key,
+                &data.meta_key,
+                &related,
+                &operation,
+            ],
+        )?;
         Ok(match result {
             JsValue::String(s) => {
                 let (flag, op) = s.split_once(':').unwrap_or(("1", "none"));
@@ -4221,26 +4246,34 @@ impl DomBindings {
         if event_type == "keydown" && data.key != "Escape" {
             self.notify_user_activation();
         }
-        let node = node.map_or("null".to_string(), |n| n.to_string());
+        let node = host_opt(node);
         // What was typed goes in as an argument (`__a`), never in the
         // source: script source is compiled, can be quoted in an error and
         // can be captured for a log. The dispatchers are on the host
         // object, where no page script can call or replace them.
         // `textInput` rides the key path: the text a key is about to insert.
         if event_type == "textInput" {
-            let result = self
-                .runtime
-                .borrow_mut()
-                .evaluate_host_turn(&format!("return __rk.fireTextInput({node}, __a[0]);"), &[&data.key])?;
+            let result = self.host_turn_with(
+                "return __rk.fireTextInput(__a[0] === '' ? null : +__a[0], __a[1]);",
+                &[&node, &data.key],
+            )?;
             return Ok(!matches!(result, JsValue::Boolean(false)));
         }
-        let result = self.runtime.borrow_mut().evaluate_host_turn(
-            &format!(
-                "return __rk.fireKey({node}, {event_type:?}, {{ key: __a[0], code: __a[1], repeat: {}, \
-                 ctrlKey: {}, altKey: {}, shiftKey: {}, metaKey: {} }});",
-                data.repeat, data.ctrl_key, data.alt_key, data.shift_key, data.meta_key,
-            ),
-            &[&data.key, &data.code],
+        let result = self.host_turn_with(
+            "var a = __a; return __rk.fireKey(a[0] === '' ? null : +a[0], a[1], { key: a[2], code: a[3], \
+             repeat: a[4] === 'true', ctrlKey: a[5] === 'true', altKey: a[6] === 'true', \
+             shiftKey: a[7] === 'true', metaKey: a[8] === 'true' });",
+            &[
+                &node,
+                &event_type,
+                &data.key,
+                &data.code,
+                &data.repeat,
+                &data.ctrl_key,
+                &data.alt_key,
+                &data.shift_key,
+                &data.meta_key,
+            ],
         )?;
         Ok(!matches!(result, JsValue::Boolean(false)))
     }
@@ -4274,7 +4307,7 @@ impl DomBindings {
         let result = self
             .runtime
             .borrow_mut()
-            .evaluate_with_host(&format!("return __rk.wheelBlocks({node});"))?;
+            .evaluate_with_host_args("return __rk.wheelBlocks(+__a[0]);", &[&node.to_string()])?;
         Ok(matches!(result, JsValue::Boolean(true)))
     }
 
@@ -4290,22 +4323,29 @@ impl DomBindings {
         delta_y: f64,
         cancelable: bool,
     ) -> Result<bool, BindingError> {
-        let result = self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "return __rk.fireWheel({node}, {{ clientX: {}, clientY: {}, screenX: {}, screenY: {}, \
-             offsetX: {}, offsetY: {}, buttons: {}, ctrlKey: {}, altKey: {}, shiftKey: {}, metaKey: {}, \
-             deltaX: {delta_x}, deltaY: {delta_y} }}, {cancelable});",
-            data.client_x,
-            data.client_y,
-            data.screen_x,
-            data.screen_y,
-            data.offset_x,
-            data.offset_y,
-            data.buttons,
-            data.ctrl_key,
-            data.alt_key,
-            data.shift_key,
-            data.meta_key,
-        ), &[])?;
+        let result = self.host_turn_with(
+            "var a = __a; return __rk.fireWheel(+a[0], { clientX: +a[1], clientY: +a[2], screenX: +a[3], \
+             screenY: +a[4], offsetX: +a[5], offsetY: +a[6], buttons: +a[7], ctrlKey: a[8] === 'true', \
+             altKey: a[9] === 'true', shiftKey: a[10] === 'true', metaKey: a[11] === 'true', \
+             deltaX: +a[12], deltaY: +a[13] }, a[14] === 'true');",
+            &[
+                &node,
+                &data.client_x,
+                &data.client_y,
+                &data.screen_x,
+                &data.screen_y,
+                &data.offset_x,
+                &data.offset_y,
+                &data.buttons,
+                &data.ctrl_key,
+                &data.alt_key,
+                &data.shift_key,
+                &data.meta_key,
+                &delta_x,
+                &delta_y,
+                &cancelable,
+            ],
+        )?;
         Ok(!matches!(result, JsValue::Boolean(false)))
     }
 
@@ -4314,10 +4354,7 @@ impl DomBindings {
     /// `blur`/`focusout` and `focus`/`focusin`. The page may refuse (a
     /// disabled control); [`Self::take_focus_move`] has where it ended up.
     pub fn set_focus(&self, node: Option<usize>) -> Result<(), BindingError> {
-        let node = node.map_or("null".to_string(), |n| n.to_string());
-        self.runtime
-            .borrow_mut()
-            .evaluate_host_turn(&format!("return __rk.setFocus({node});"), &[])?;
+        self.host_turn_with("return __rk.setFocus(__a[0] === '' ? null : +__a[0]);", &[&host_opt(node)])?;
         Ok(())
     }
 
@@ -4352,10 +4389,7 @@ impl DomBindings {
     /// editor would change them, and the host hears `input`. Returns whether
     /// anything changed.
     pub fn edit_key(&self, host: usize, op: &str, text: &str) -> Result<bool, BindingError> {
-        let result = self
-            .runtime
-            .borrow_mut()
-            .evaluate_host_turn(&format!("return __rk.editKey({host}, {op:?}, __a[0]);"), &[text])?;
+        let result = self.host_turn_with("return __rk.editKey(+__a[0], __a[1], __a[2]);", &[&host, &op, &text])?;
         Ok(matches!(result, JsValue::Boolean(true)))
     }
 
@@ -4379,10 +4413,12 @@ impl DomBindings {
     /// changed. `data` is the inserted text, `None` for a deletion.
     pub fn fire_input_event(&self, node: usize, data: Option<&str>) -> Result<(), BindingError> {
         // The inserted text is an argument, as in `fire_key_event`.
-        let (data, text) = data.map_or(("null", ""), |d| ("__a[0]", d));
-        self.runtime
-            .borrow_mut()
-            .evaluate_host_turn(&format!("return __rk.fireInput({node}, {data});"), &[text])?;
+        // `__a[1]`: whether there is text (a deletion has none).
+        let (has, text) = data.map_or((false, ""), |d| (true, d));
+        self.host_turn_with(
+            "return __rk.fireInput(+__a[0], __a[1] === 'true' ? __a[2] : null);",
+            &[&node, &has, &text],
+        )?;
         Ok(())
     }
 
@@ -4392,19 +4428,14 @@ impl DomBindings {
     /// changed (a disabled option, or the one already selected, does not
     /// change it and fires nothing).
     pub fn pick_option(&self, node: usize, index: usize) -> Result<bool, BindingError> {
-        let picked = self
-            .runtime
-            .borrow_mut()
-            .evaluate_host_turn(&format!("return __rk.pickOption({node}, {index});"), &[])?;
+        let picked = self.host_turn_with("return __rk.pickOption(+__a[0], +__a[1]);", &[&node, &index])?;
         Ok(matches!(picked, JsValue::Boolean(true)))
     }
 
     /// Enter in a field (by node id): implicit submission of its form. An
     /// uncancelled `submit` is then in [`Self::take_submit_requests`].
     pub fn implicit_submit(&self, node: usize) -> Result<(), BindingError> {
-        self.runtime
-            .borrow_mut()
-            .evaluate_host_turn(&format!("return __rk.implicitSubmit({node});"), &[])?;
+        self.host_turn_with("return __rk.implicitSubmit(+__a[0]);", &[&node])?;
         Ok(())
     }
 
@@ -4467,10 +4498,10 @@ impl DomBindings {
     /// before `window` `load`. A state the document is already in changes
     /// nothing and fires nothing.
     pub fn set_ready_state(&self, state: &str) -> Result<(), BindingError> {
-        self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "if (document.readyState !== {0:?}) {{ __rk.setDocState(document, 'readyState', {0:?}); __rk.fire('document', 'readystatechange'); }}",
-            state
-        ), &[])?;
+        self.host_turn_with(
+            "if (document.readyState !== __a[0]) { __rk.setDocState(document, 'readyState', __a[0]); __rk.fire('document', 'readystatechange'); }",
+            &[&state],
+        )?;
         Ok(())
     }
 
@@ -4489,10 +4520,7 @@ impl DomBindings {
             LifecycleTarget::Window => "window",
             LifecycleTarget::Document => "document",
         };
-        self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "return __rk.fire({:?}, {:?});",
-            target, event_type
-        ), &[])?;
+        self.host_turn_with("return __rk.fire(__a[0], __a[1]);", &[&target, &event_type])?;
         Ok(())
     }
 
@@ -4535,10 +4563,7 @@ impl DomBindings {
     /// Run the page's timers on the virtual clock up to `horizon_ms`, at
     /// most `max_callbacks` of them. Returns how many ran.
     pub fn run_timers(&self, horizon_ms: u64, max_callbacks: u32) -> Result<u32, BindingError> {
-        let ran = self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "return __rk.runTimers({}, {})",
-            horizon_ms, max_callbacks
-        ), &[])?;
+        let ran = self.host_turn_with("return __rk.runTimers(+__a[0], +__a[1])", &[&horizon_ms, &max_callbacks])?;
         Ok(match ran {
             JsValue::Number(n) => n as u32,
             _ => 0,
@@ -4576,10 +4601,10 @@ impl DomBindings {
         frame_ms: u64,
         virtual_frames: bool,
     ) -> Result<(u32, bool), BindingError> {
-        let ran = self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "return __rk.runTimersFramed({}, {}, {}, {})",
-            horizon_ms, max_callbacks, frame_ms, virtual_frames
-        ), &[])?;
+        let ran = self.host_turn_with(
+            "return __rk.runTimersFramed(+__a[0], +__a[1], +__a[2], __a[3] === 'true')",
+            &[&horizon_ms, &max_callbacks, &frame_ms, &virtual_frames],
+        )?;
         Ok(match ran {
             JsValue::Number(n) if n < 0.0 => ((-n) as u32, true),
             JsValue::Number(n) => (n as u32, false),
@@ -4604,10 +4629,8 @@ impl DomBindings {
         slice: Option<std::time::Duration>,
     ) -> Result<u32, BindingError> {
         let slice_ms = slice.map_or(0, |slice| slice.as_millis().max(1) as u64);
-        let ran = self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "return __rk.advanceTimers({}, {}, {})",
-            delta_ms, max_callbacks, slice_ms
-        ), &[])?;
+        let ran =
+            self.host_turn_with("return __rk.advanceTimers(+__a[0], +__a[1], +__a[2])", &[&delta_ms, &max_callbacks, &slice_ms])?;
         Ok(match ran {
             JsValue::Number(n) => n as u32,
             _ => 0,
@@ -4704,11 +4727,7 @@ impl DomBindings {
     /// The time of the frame a turn `delta_ms` on will run, on the tree's clock, when an
     /// animation frame callback is due by then (ANIM-UPDATE-ORDER; `__rk.turnFrameAt`).
     pub fn turn_frame_at(&self, delta_ms: u64) -> Option<f64> {
-        match self
-            .runtime
-            .borrow_mut()
-            .evaluate_host_bookkeeping(&format!("return __rk.turnFrameAt({delta_ms});"))
-        {
+        match self.host_bookkeeping_with("return __rk.turnFrameAt(+__a[0]);", &[&delta_ms]) {
             Ok(JsValue::Number(n)) if n.is_finite() && n >= 0.0 => Some(n),
             _ => None,
         }
@@ -4757,11 +4776,11 @@ impl DomBindings {
         property: &str,
         elapsed_s: f32,
     ) -> Result<(), BindingError> {
-        self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "return __rk.fireTransition({node}, {event_type:?}, {{ propertyName: {property:?}, \
-             elapsedTime: {elapsed_s}, pseudoElement: {pseudo:?} }});",
-            pseudo = pseudo.unwrap_or("")
-        ), &[])?;
+        self.host_turn_with(
+            "return __rk.fireTransition(+__a[0], __a[1], { propertyName: __a[2], elapsedTime: +__a[3], \
+             pseudoElement: __a[4] });",
+            &[&node, &event_type, &property, &elapsed_s, &pseudo.unwrap_or("")],
+        )?;
         Ok(())
     }
 
@@ -4778,11 +4797,11 @@ impl DomBindings {
         name: &str,
         elapsed_s: f32,
     ) -> Result<(), BindingError> {
-        self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "return __rk.fireAnimation({node}, {event_type:?}, {{ animationName: {name:?}, \
-             elapsedTime: {elapsed_s}, pseudoElement: {pseudo:?} }});",
-            pseudo = pseudo.unwrap_or("")
-        ), &[])?;
+        self.host_turn_with(
+            "return __rk.fireAnimation(+__a[0], __a[1], { animationName: __a[2], elapsedTime: +__a[3], \
+             pseudoElement: __a[4] });",
+            &[&node, &event_type, &name, &elapsed_s, &pseudo.unwrap_or("")],
+        )?;
         Ok(())
     }
 
