@@ -975,9 +975,10 @@ impl ResourceLoader {
         }
 
         // Referer, as the request's policy allows (never the raw referrer
-        // URL, and never a caller-set header that could say more). Redirects
-        // are safe: rustkit-http follows them with fresh headers, so this
-        // value never reaches a redirect target.
+        // URL, and never a caller-set header that could say more). A GET's redirect
+        // is followed with fresh headers; a request with a body (a form POST) carries
+        // this value along, shortened to the origin across origins (rustkit-http's
+        // `redirect_request`).
         headers.remove(HeaderName::from_static("referer"));
         if let Some(value) = request
             .referrer
