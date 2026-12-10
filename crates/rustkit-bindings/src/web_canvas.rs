@@ -312,8 +312,17 @@ fn flag(args: &[JsValue], i: usize) -> bool {
 /// flag, `E` ellipse likewise, `R` rect, `Z`). The script checked and dropped non-finite
 /// arguments and negative radii; a command that does not read is skipped. `None` without
 /// the argument, so the method uses the current path.
-fn path_arg(args: &[JsValue], i: usize) -> Option<rustkit_canvas::Path2D> {
-    let list = text(args, i)?;
+fn path_arg(args: &[JsValue], i: usize, cache: &PathCache) -> Option<rustkit_canvas::Path2D> {
+    match args.get(i) {
+        // A Path2D the script keeps: the path parsed when it last changed (`pathPut`).
+        Some(JsValue::Number(id)) => Some(cache.get(*id as u64).unwrap_or_else(rustkit_canvas::Path2D::new)),
+        _ => None,
+    }
+}
+
+/// The commands of a Path2D as `M,x,y;L,x,y;...` (the script's record), parsed into a path.
+fn parse_path(list: &str) -> rustkit_canvas::Path2D {
+    PATH_PARSES.with(|n| n.set(n.get() + 1));
     let mut path = rustkit_canvas::Path2D::new();
     for cmd in list.split(';').filter(|c| !c.is_empty()) {
         let mut parts = cmd.split(',');
@@ -334,7 +343,55 @@ fn path_arg(args: &[JsValue], i: usize) -> Option<rustkit_canvas::Path2D> {
             _ => {}
         }
     }
-    Some(path)
+    path
+}
+
+/// The Path2Ds scripts of this realm are using, parsed once: by the id the script gave the
+/// object, with the number of commands it held then (a path's commands only grow, so the count
+/// says whether this is still it). Bounded: an evicted path is sent again when it is next used.
+#[derive(Default)]
+struct PathCache {
+    entries: RefCell<HashMap<u64, (usize, rustkit_canvas::Path2D)>>,
+    order: RefCell<std::collections::VecDeque<u64>>,
+}
+
+impl PathCache {
+    const CAPACITY: usize = 512;
+
+    fn has(&self, id: u64, version: usize) -> bool {
+        self.entries.borrow().get(&id).is_some_and(|(v, _)| *v == version)
+    }
+
+    fn put(&self, id: u64, version: usize, path: rustkit_canvas::Path2D) {
+        let mut entries = self.entries.borrow_mut();
+        let mut order = self.order.borrow_mut();
+        if entries.insert(id, (version, path)).is_none() {
+            order.push_back(id);
+            while entries.len() > Self::CAPACITY {
+                match order.pop_front() {
+                    Some(old) => {
+                        entries.remove(&old);
+                    }
+                    None => break,
+                }
+            }
+        }
+    }
+
+    fn get(&self, id: u64) -> Option<rustkit_canvas::Path2D> {
+        self.entries.borrow().get(&id).map(|(_, path)| path.clone())
+    }
+}
+
+thread_local! {
+    /// How many times this thread turned a Path2D's command text into a path (the cost a chart
+    /// pays for every use of a cached path; PATH2D-NO-REPARSE).
+    static PATH_PARSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The number of Path2D parses on this thread so far.
+pub fn path_parses() -> u64 {
+    PATH_PARSES.with(|n| n.get())
 }
 
 fn dimension(args: &[JsValue], i: usize, default: u32) -> u32 {
@@ -360,6 +417,7 @@ pub(crate) fn install(
     let (s, h) = (store.clone(), host.clone());
     // Pixels cross in the runtime's slot, not as arguments.
     let pixels = runtime.pixel_slot();
+    let paths = PathCache::default();
     runtime.register_host_function_by_op(
         "__rustkit_canvas",
         12,
@@ -368,6 +426,17 @@ pub(crate) fn install(
             let Some(op) = text(args, 2) else {
                 return JsValue::Undefined;
             };
+            // A Path2D belongs to no canvas: whether the host holds this version of it, and
+            // the version's commands to hold (parsed here, once, not at every use).
+            if op == "pathHas" {
+                return JsValue::Boolean(paths.has(num(args, 3) as u64, num(args, 4) as usize));
+            }
+            if op == "pathPut" {
+                if let Some(list) = text(args, 5) {
+                    paths.put(num(args, 3) as u64, num(args, 4) as usize, parse_path(list));
+                }
+                return JsValue::Undefined;
+            }
             let mut store = s.borrow_mut();
             // A gradient stop belongs to no canvas: checked here, kept by
             // the script's CanvasGradient as the colour serialized.
@@ -455,7 +524,7 @@ pub(crate) fn install(
                         ctx.is_point_in_stroke(x, y)
                     }
                 };
-                let given = path_arg(args, if op == "isPointInPath" { 6 } else { 5 });
+                let given = path_arg(args, if op == "isPointInPath" { 6 } else { 5 }, &paths);
                 return JsValue::Boolean(match given {
                     Some(path) => ctx.with_path(path, hit),
                     None => hit(ctx),
@@ -888,12 +957,12 @@ pub(crate) fn install(
                             ctx.clip_with_rule(even_odd)
                         }
                     };
-                    match path_arg(args, 4) {
+                    match path_arg(args, 4, &paths) {
                         Some(path) => ctx.with_path(path, run),
                         None => run(ctx),
                     }
                 }
-                "stroke" => match path_arg(args, 3) {
+                "stroke" => match path_arg(args, 3, &paths) {
                     Some(path) => ctx.with_path(path, |ctx| ctx.stroke()),
                     None => ctx.stroke(),
                 },

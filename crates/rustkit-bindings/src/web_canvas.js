@@ -626,6 +626,7 @@
             } while (hasNumber());
         }
     }
+    var pathIds = 0;
     function Path2D() {
         var init = arguments[0];
         if (new.target === undefined) {
@@ -751,7 +752,11 @@
         if (v === null || typeof v !== 'object') return undefined;
         var list = PATHS.get(v);
         if (list === undefined) notPath(member, 'CanvasRenderingContext2D', 1);
-        return list.join(';');
+        // The host parses a path once, by the id given here and the commands it held then (they
+        // only grow): a use sends the id, and the commands only when the host lacks this version.
+        var id = list.rkId || (list.rkId = ++pathIds);
+        if (C(-1, -1, 'pathHas', id, list.length) !== true) C(-1, -1, 'pathPut', id, list.length, list.join(';'));
+        return id;
     }
     // fill(rule) / fill(path, rule), stroke() / stroke(path), clip likewise: with a Path2D, that
     // (strict, so `arguments` is the cheap unmapped kind: CANVAS-SHIM counts the mapped ones)
