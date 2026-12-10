@@ -83,6 +83,8 @@ mod dom_utils_tests;
 #[cfg(test)]
 mod web_cssom_tests;
 #[cfg(test)]
+mod web_dialogs_tests;
+#[cfg(test)]
 mod inline_style_cost_tests;
 #[cfg(test)]
 mod dom_accessor_cost_tests;
@@ -221,6 +223,7 @@ mod web_canvas_tests;
 #[cfg(test)]
 mod web_canvas_raster_tests;
 mod web_crypto;
+mod web_dialogs;
 mod web_match_media;
 mod web_scroll;
 mod svg_geometry;
@@ -234,6 +237,7 @@ pub use dom::{
 };
 pub mod events;
 pub use rustkit_canvas as canvas;
+pub use web_dialogs::{DialogAnswer, DialogHandler, DialogKind, DialogRequest};
 pub use web_media::{MediaCall, MediaCanPlay};
 pub use web_canvas::{CanvasImageLoader, CanvasSnapshot, CanvasSource, CanvasTextExtent, CanvasTextMeasurer};
 
@@ -2181,6 +2185,9 @@ pub struct DomBindings {
     workers: worker_host::Guard,
     /// Takes this page's BroadcastChannels out of the hub when it goes away (see `broadcast_host`).
     broadcast: broadcast_host::Guard,
+    /// Above 0 while the document is being unloaded: no dialog is shown
+    /// ([`Self::set_unloading`]).
+    unloading: Rc<std::cell::Cell<u32>>,
 }
 
 impl DomBindings {
@@ -2675,6 +2682,8 @@ impl DomBindings {
         // history (pushState/replaceState/popstate) and the anchor URL parts;
         // needs the interface objects and window's EventTarget (web_history.js).
         runtime.evaluate_with_host(include_str!("web_history.js"))?;
+        // window.alert / confirm / prompt, over the embedder's dialog handler.
+        web_dialogs::install(runtime)?;
         // window.scrollTo/scrollBy/scrollX/scrollY, Element.scrollTop/scrollIntoView (web_scroll.js).
         let scroll = web_scroll::SharedScroll::default();
         dom_host.borrow_mut().scroll_state = scroll.clone();
@@ -2760,6 +2769,7 @@ impl DomBindings {
             media,
             workers,
             broadcast,
+            unloading: Rc::new(std::cell::Cell::new(0)),
         })
     }
 
@@ -3286,11 +3296,9 @@ impl DomBindings {
                 dispatchEvent: function(event) { return true; },
                 requestAnimationFrame: function(callback) { return 0; },
                 cancelAnimationFrame: function(id) {},
-                getComputedStyle: function(element) { return {}; },
+                getComputedStyle: function(element) { return {}; }
                 // matchMedia is web_match_media.rs's, over the engine's @media evaluator.
-                alert: function(msg) { console.log('[alert]', msg); },
-                confirm: function(msg) { console.log('[confirm]', msg); return false; },
-                prompt: function(msg, def) { console.log('[prompt]', msg); return def || null; }
+                // alert, confirm and prompt are web_dialogs.js's.
             });
 
             // Alias
@@ -4069,6 +4077,24 @@ impl DomBindings {
             .borrow_mut()
             .evaluate_script_named(script, path)
             .map_err(Into::into)
+    }
+
+    /// Show this page's alerts, confirms and prompts, and its frames', with
+    /// `handler` (`None`: none is shown, and each is answered as cancelled).
+    /// The handler runs on this thread, and the page's script waits for its
+    /// answer, outside the script budget.
+    pub fn set_dialog_handler(&self, handler: Option<DialogHandler>) {
+        let modal = web_dialogs::modal_handler(handler, self.unloading.clone());
+        self.runtime.borrow_mut().set_modal_handler(Some(modal));
+    }
+
+    /// Mark the document as being unloaded (`true`, once per
+    /// beforeunload/pagehide/unload dispatch) or done with one (`false`):
+    /// meanwhile no dialog is shown and each is answered as cancelled, as
+    /// in Chrome (HTML §8.8.1).
+    pub fn set_unloading(&self, unloading: bool) {
+        let n = self.unloading.get();
+        self.unloading.set(if unloading { n + 1 } else { n.saturating_sub(1) });
     }
 
     /// Hand the page's console calls to `handler`, with their positions
