@@ -564,6 +564,8 @@ mod ua_heading_font_size_tests;
 #[cfg(all(test, feature = "headless"))]
 mod ua_control_margin_tests;
 #[cfg(all(test, feature = "headless"))]
+mod var_uses_part_tests;
+#[cfg(all(test, feature = "headless"))]
 mod wrapped_span_strut_tests;
 #[cfg(all(test, feature = "headless"))]
 mod ch_font_size_tests;
@@ -26326,6 +26328,7 @@ impl layout_ctx::LayoutCtx {
 /// STYLE-PAINT-CHECK: what each custom property's uses in `stylesheets` read: every rule's
 /// declarations, every `@keyframes` frame and every `@container` prelude.
 fn sheets_var_uses(stylesheets: &[Stylesheet]) -> crate::style_paint_check::VarUses {
+    var_uses_sheets_count(0, stylesheets.len());
     let mut uses = crate::style_paint_check::VarUses::default();
     for sheet in stylesheets {
         for frame in sheet.keyframes.iter().flat_map(|k| &k.frames) {
@@ -26345,6 +26348,32 @@ fn sheets_var_uses(stylesheets: &[Stylesheet]) -> crate::style_paint_check::VarU
         }
     }
     uses
+}
+
+/// VAR-USES-PER-SHEET: `sheets_var_uses`, from the per-sheet cache.
+fn cached_sheets_var_uses(stylesheets: &[Stylesheet]) -> Rc<crate::style_paint_check::VarUses> {
+    Rc::new(sheets_var_uses(stylesheets))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The sheets the `var_uses` notes on this thread took from the per-sheet cache, and the
+    /// sheets they noted.
+    static VAR_USES_SHEETS: Cell<[usize; 2]> = const { Cell::new([0; 2]) };
+}
+
+fn var_uses_sheets_count(_reused: usize, _noted: usize) {
+    #[cfg(test)]
+    VAR_USES_SHEETS.with(|c| {
+        let [reused, noted] = c.get();
+        c.set([reused + _reused, noted + _noted]);
+    });
+}
+
+/// [`VAR_USES_SHEETS`] so far on this thread: (taken from the cache, noted).
+#[cfg(test)]
+pub(crate) fn var_uses_sheets_for_test() -> [usize; 2] {
+    VAR_USES_SHEETS.with(|c| c.get())
 }
 
 impl layout_ctx::LayoutCtx {
