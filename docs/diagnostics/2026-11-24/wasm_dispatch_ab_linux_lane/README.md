@@ -1,6 +1,6 @@
 # wasmi loop vs tail-call dispatch, JetStream 2.2's five wasm tests (WASM W1 phase 5)
 
-legion5 (Linux x86-64), `--profile parity` (opt-level 3, no LTO), the bare-runtime harness
+A Linux lane machine (x86-64), `--profile parity` (opt-level 3, no LTO), the bare-runtime harness
 `crates/rustkit-js/tests/jetstream_wasm.rs`, three runs per arm (`run.sh`). "loop" is wasmi with
 `portable-dispatch` (what #1453 ships); "tail" is wasmi's default tail-call dispatch.
 Times are what each test reports (ms), medians of 3.

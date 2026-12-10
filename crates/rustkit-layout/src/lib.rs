@@ -113,6 +113,8 @@ mod sizing_equivalence_tests;
 mod table_layout_tests;
 
 #[cfg(test)]
+mod grid_item_collapse_tests;
+#[cfg(test)]
 mod own_context_collapse_tests;
 
 #[cfg(test)]
@@ -4327,6 +4329,26 @@ impl LayoutBox {
             + self.dimensions.padding.top;
         self.dimensions.content.width = width;
         self.dimensions.content.height = height;
+        self.layout_replaced_overlay();
+    }
+
+    /// A replaced box's only children are a media element's controls (MEDIA-AVF M1
+    /// step 5, a user-agent shadow tree): they are laid out as blocks in its content
+    /// box, which is final, and never size it. A later move of the box moves them
+    /// (`shift_subtree`).
+    pub(crate) fn layout_replaced_overlay(&mut self) {
+        if self.children.is_empty() {
+            return;
+        }
+        let content = self.dimensions.content;
+        // The controls fill the box: their root is as tall as the box's content,
+        // which is definite here whatever the element's own `height` says (an
+        // `<audio>`'s is `auto`).
+        for child in &mut self.children {
+            child.style.height = Length::Px(content.height);
+        }
+        self.layout_block_children(Some(content.height));
+        self.dimensions.content = content;
     }
 
     /// The content width of a replaced box whose `width` is `auto`, where no
@@ -4818,7 +4840,63 @@ impl LayoutBox {
                 }
             }
         }
-        None
+        self.synthesized_flex_baseline_y()
+    }
+
+    /// A flex container none of whose items has a baseline: css-flexbox-1
+    /// §8.5 synthesizes one from the startmost item's border box, its
+    /// bottom edge (Chrome 148: an inline-flex holding an empty 20px icon
+    /// block sits on the icon's bottom, so a 32px button with a 1px border
+    /// and the icon centred builds a 34px line at 14px, not 37). The
+    /// startmost item is the first in order-modified document order on the
+    /// first line, the last when the main axis is reversed (`row-reverse`,
+    /// `column-reverse`), on the last line when the cross axis is
+    /// (`wrap-reverse`), as Chrome 148 picks them. Lines are read from the
+    /// laid-out geometry: in order, an item that starts before the previous
+    /// one ends along the main axis opens a new line. None for any other
+    /// box, or a flex container without items, which keep the bottom-edge
+    /// baseline.
+    fn synthesized_flex_baseline_y(&self) -> Option<f32> {
+        if !self.style.display.is_flex() {
+            return None;
+        }
+        let mut items: Vec<&LayoutBox> = self
+            .children
+            .iter()
+            .filter(|c| {
+                !matches!(c.position, Position::Absolute | Position::Fixed)
+                    && c.style.display != rustkit_css::Display::None
+                    && !matches!(&c.box_type, BoxType::Text(t) if t.trim().is_empty())
+            })
+            .collect();
+        items.sort_by_key(|c| c.style.order);
+        let row = self.style.flex_direction.is_row();
+        let main_reversed = self.style.flex_direction.is_reverse();
+        let span = |c: &LayoutBox| {
+            let b = c.dimensions.border_box();
+            if row { (b.x, b.x + b.width) } else { (b.y, b.y + b.height) }
+        };
+        let mut lines: Vec<Vec<&LayoutBox>> = Vec::new();
+        let mut prev: Option<(f32, f32)> = None;
+        for item in items {
+            let (start, end) = span(item);
+            let new_line = prev.is_none_or(|(p_start, p_end)| {
+                if main_reversed { end > p_start + 0.01 } else { start + 0.01 < p_end }
+            });
+            if new_line {
+                lines.push(Vec::new());
+            }
+            lines.last_mut().expect("a line was opened").push(item);
+            prev = Some((start, end));
+        }
+        let line = if self.style.flex_wrap == rustkit_css::FlexWrap::WrapReverse {
+            lines.last()?
+        } else {
+            lines.first()?
+        };
+        let item = if main_reversed { line.last()? } else { line.first()? };
+        let border = item.dimensions.border_box();
+        Some(border.y + border.height)
     }
 
     /// A drop-down select's padding + border per side (top, right, bottom, left), from its style:
@@ -5351,7 +5429,14 @@ impl LayoutBox {
             margin_context.add_margin(top);
         }
         let collapsed = margin_context.resolve();
-        self.dimensions.content.y += collapsed - top;
+        let dy = collapsed - top;
+        self.dimensions.content.y += dy;
+        // A media element's controls move with its box (`layout_replaced_overlay`).
+        if matches!(self.box_type, BoxType::Image { .. }) {
+            for child in &mut self.children {
+                Self::shift_subtree(child, 0.0, dy);
+            }
+        }
         margin_context.reset();
         margin_context.add_margin(self.dimensions.margin.bottom);
     }
@@ -5524,7 +5609,18 @@ impl LayoutBox {
                 Some(h) if flex::has_percentage(&self.style.height) => {
                     flex::layout_flex_container_at_resolved_percent_height(self, h)
                 }
-                _ => flex::layout_flex_container(self, &self.dimensions.clone()),
+                // An auto-height column's `min-height: <percentage>` floor
+                // against a definite containing block (css-flexbox-1 §9.2
+                // step 4): its items flex into the clamped size.
+                _ => match percent_height_base.filter(|_| {
+                    !self.style.flex_direction.is_row() && matches!(self.style.height, Length::Auto)
+                }) {
+                    Some(base) => match flex::percent_min_inner_main_size(self, base) {
+                        Some(min) => flex::layout_flex_container_with_percent_min_height(self, min),
+                        None => flex::layout_flex_container(self, &self.dimensions.clone()),
+                    },
+                    None => flex::layout_flex_container(self, &self.dimensions.clone()),
+                },
             }
         } else if self.style.display.is_grid() {
             // For grid containers, layout children normally first
@@ -6424,6 +6520,7 @@ impl LayoutBox {
         let cb = self.abspos_containing_block();
         for child in &mut self.children {
             child.reanchor_absolute(&cb);
+            child.reanchor_absolute_in_inline(&cb);
         }
         // A flex container's out-of-flow children take their static
         // position as the sole flex item (Flexbox 1 §4.1). Step 13 placed
@@ -6445,6 +6542,24 @@ impl LayoutBox {
                 (content.height, content.width)
             };
             crate::flex::place_static_position_children(self, &cb, content, main, cross);
+        }
+    }
+
+    /// An abspos box inside a non-positioned inline (`<a><img style="position:
+    /// absolute; width: 100%">`) has the inline's block ancestor's containing
+    /// block, not the inline: re-anchor it against `cb` too. The inline's own
+    /// layout sized it against the inline's line (ebay Live's thumbnails were
+    /// 0 wide; Chrome 148 245x375). A positioned inline is the containing
+    /// block itself and is left alone.
+    fn reanchor_absolute_in_inline(&mut self, cb: &Dimensions) {
+        if !matches!(self.box_type, BoxType::Inline)
+            || self.style.position != rustkit_css::Position::Static
+        {
+            return;
+        }
+        for child in &mut self.children {
+            child.reanchor_absolute(cb);
+            child.reanchor_absolute_in_inline(cb);
         }
     }
 
@@ -9245,6 +9360,9 @@ impl LayoutBox {
             && match &self.style.height {
                 Length::Percent(_) => true,
                 Length::Calc(sum) => sum.percent != 0.0,
+                l @ (Length::Min(_) | Length::Max(_) | Length::Clamp(_)) => {
+                    crate::flex::has_percentage(l)
+                }
                 _ => false,
             }
     }
@@ -9290,6 +9408,15 @@ impl LayoutBox {
                 em * font_size
             }
             Length::Rem(rem) => rem * rustkit_css::root_font_px(),
+            // `min()`, `max()` and `clamp()` are definite on the same terms
+            // as `calc()`: a base is needed only for a percentage inside.
+            Length::Min(_) | Length::Max(_) | Length::Clamp(_)
+                if !crate::flex::has_percentage(&self.style.height)
+                    || base_is_definite
+                    || containing_block_height > 0.0 =>
+            {
+                self.length_to_px(&self.style.height, containing_block_height)
+            }
             _ => return None,
         };
         let content = if self.style.box_sizing == BoxSizing::BorderBox {
@@ -9348,7 +9475,13 @@ impl LayoutBox {
             // for `auto`, an aspect-ratio gives the height from the width
             // (Chrome 148: `height:50%; aspect-ratio:1` in a 600px-wide
             // auto-height parent is 600x600).
-            Length::Percent(_) | Length::Calc(_) if percent_is_auto => {
+            Length::Percent(_)
+            | Length::Calc(_)
+            | Length::Min(_)
+            | Length::Max(_)
+            | Length::Clamp(_)
+                if percent_is_auto =>
+            {
                 let padding_border_width = self.dimensions.padding.left
                     + self.dimensions.padding.right
                     + self.dimensions.border.left
@@ -9439,6 +9572,32 @@ impl LayoutBox {
                 } else {
                     specified
                 };
+            }
+            // The comparison functions are lengths too, resolved like
+            // `calc()`: a percentage inside takes the base a bare percentage
+            // takes (viewport fallback included); without one no base is
+            // needed. They fell to the `auto` arm, so every `height: clamp()`
+            // laid out at its content height (perplexity's empty spacer
+            // `clamp(10rem, calc(60vh - 10rem), 40vh)` stayed 0 tall). A
+            // percentage against a content-sized parent took the
+            // `percent_is_auto` arm above already.
+            Length::Min(_) | Length::Max(_) | Length::Clamp(_) => {
+                let reference_height = match percent_base {
+                    Some(h) => Some(h),
+                    None if !crate::flex::has_percentage(&self.style.height) => Some(0.0),
+                    None if self.viewport.1 > 0.0 => Some(self.viewport.1),
+                    None => None,
+                };
+                if let Some(reference_height) = reference_height {
+                    let specified = self
+                        .length_to_px(&self.style.height, reference_height)
+                        .max(0.0);
+                    self.dimensions.content.height = if is_border_box {
+                        (specified - padding_border_height).max(0.0)
+                    } else {
+                        specified
+                    };
+                }
             }
             // The other viewport units are lengths like `vh`: they fell to
             // the `auto` arm, so `height: 2vw` was content-sized.
@@ -11064,7 +11223,9 @@ impl BorderRadius {
 }
 
 /// A paint command for rendering.
-#[derive(Debug, Clone)]
+/// `PartialEq` (SKIP-IDENTICAL-RENDER): two lists of equal commands draw the same frame. Floats compare
+/// as floats, so a NaN anywhere makes a list unequal to itself: drawn, never wrongly skipped.
+#[derive(Debug, Clone, PartialEq)]
 pub enum DisplayCommand {
     /// Fill a rectangle with a solid color.
     SolidColor(Color, Rect),
@@ -11294,6 +11455,9 @@ pub enum DisplayCommand {
         /// control is focused with a non-collapsed selection: painted in
         /// [`SELECTION_COLOR`] behind the text (`forms::calculate_selection_rects`).
         selection: Option<(usize, usize)>,
+        /// The value's letter-spacing, word-spacing and text-transform; the
+        /// caret and selection indices stay in `value`'s characters.
+        spacing: crate::forms::TextInputSpacing,
     },
     /// Draw a list box (`<select>` with `size > 1` or `multiple`): one row
     /// per option inside the frame, the selected rows highlighted, rows past
@@ -15387,6 +15551,7 @@ impl DisplayList {
                     focused: layout_box.focused_caret.is_some(),
                     caret_position: layout_box.focused_caret,
                     selection: layout_box.focused_selection.filter(|_| layout_box.focused_caret.is_some()),
+                    spacing: text_input_spacing(&layout_box.style, font_size),
                 });
             }
             FormControlType::TextArea {
@@ -15418,6 +15583,7 @@ impl DisplayList {
                     focused: layout_box.focused_caret.is_some(),
                     caret_position: layout_box.focused_caret,
                     selection: layout_box.focused_selection.filter(|_| layout_box.focused_caret.is_some()),
+                    spacing: text_input_spacing(&layout_box.style, font_size),
                 });
             }
             FormControlType::Button { label, .. } => {
@@ -15584,9 +15750,30 @@ impl DisplayList {
                     focused: false,
                     caret_position: None,
                     selection: None,
+                    spacing: crate::forms::TextInputSpacing::default(),
                 });
             }
         }
+    }
+}
+
+/// Per-character pair kerning for `text` in `font_family` (a CSS family list), as page text
+/// is kerned (`TextShaper::pair_kerning`); zeros where it is not measured (not macOS). Text
+/// controls add it to their per-character advances (INPUT-PAIR-KERNING).
+pub fn text_pair_kerning(text: &str, font_family: &str, font_size: f32, font_weight: u16) -> Vec<f32> {
+    #[cfg(target_os = "macos")]
+    {
+        TextShaper::new().pair_kerning(
+            text,
+            &FontFamilyChain::from_css_value(font_family),
+            rustkit_css::FontWeight(font_weight),
+            font_size,
+        )
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (font_family, font_size, font_weight);
+        vec![0.0; text.chars().count()]
     }
 }
 
@@ -15797,6 +15984,13 @@ fn shape_text_metrics(
             metrics
         }
     }
+}
+
+/// A text control's [`forms::TextInputSpacing`]: its style's spacing in px
+/// at `font_size`, and its `text-transform`.
+fn text_input_spacing(style: &rustkit_css::ComputedStyle, font_size: f32) -> crate::forms::TextInputSpacing {
+    let (letter_spacing, word_spacing) = style_spacing_px(style, font_size);
+    crate::forms::TextInputSpacing { letter_spacing, word_spacing, text_transform: style.text_transform }
 }
 
 /// `style`'s `letter-spacing` and `word-spacing` in px at `font_size`.
@@ -19508,6 +19702,43 @@ mod tests {
         assert_eq!(frame(Length::Px(0.0)), 0.0, "border-width: 0px");
         // Unset (Length::Zero) keeps the 1px UA stand-in.
         assert_eq!(frame(Length::Zero), 1.0, "UA default");
+    }
+
+    /// TEXTINPUT-SPACING: the control's command carries its letter-spacing
+    /// and word-spacing in px (em against its font size) and its
+    /// text-transform, for a text field and a textarea; the value stays as
+    /// typed.
+    #[test]
+    fn a_text_control_carries_its_spacing_and_transform() {
+        let spacing_of = |control: FormControlType| {
+            let mut field = n53_control(control);
+            field.style.letter_spacing = Length::Em(0.075);
+            field.style.word_spacing = Length::Px(8.0);
+            field.style.text_transform = rustkit_css::TextTransform::Uppercase;
+            field.dimensions.content = Rect::new(0.0, 0.0, 149.0, 19.0);
+            DisplayList::build(&field)
+                .commands
+                .iter()
+                .find_map(|c| match c {
+                    DisplayCommand::TextInput { value, spacing, .. } => Some((value.clone(), *spacing)),
+                    _ => None,
+                })
+                .expect("a TextInput command")
+        };
+        let want = crate::forms::TextInputSpacing {
+            letter_spacing: 0.075 * 13.333,
+            word_spacing: 8.0,
+            text_transform: rustkit_css::TextTransform::Uppercase,
+        };
+        let input = FormControlType::TextInput {
+            value: "straße".to_string(),
+            placeholder: String::new(),
+            input_type: "text".to_string(),
+            size: 20,
+        };
+        let area = FormControlType::TextArea { value: "straße".to_string(), placeholder: String::new(), rows: 2, cols: 20 };
+        assert_eq!(spacing_of(input), ("straße".to_string(), want));
+        assert_eq!(spacing_of(area), ("straße".to_string(), want));
     }
 
     #[test]

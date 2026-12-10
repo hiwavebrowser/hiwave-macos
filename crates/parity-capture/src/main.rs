@@ -1242,14 +1242,16 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
     // fonts and images via load_subresources).
     // The outputs as the load left the page, kept while a stepped settle runs (see `PreSettle`).
     let mut pre_settle: Option<PreSettle> = None;
+    // One runtime for the whole capture, as the product keeps one per content view
+    // (webview_rustkit.rs `live_runtime`). The load registers timers and connections
+    // on it; a second runtime for a later live window polled them after the first had
+    // shut down and panicked "context ... is being shutdown" (WEB-1000 12-04: youtu.be,
+    // temu, playstation, amplitude: a harness crash, not a page crash; rule 14).
+    let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+        Ok(rt) => rt,
+        Err(e) => return result.failed("error", format!("Failed to create runtime: {}", e)),
+    };
     if let Some(url) = url {
-        let rt = match tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-        {
-            Ok(rt) => rt,
-            Err(e) => return result.failed("error", format!("Failed to create runtime: {}", e)),
-        };
         if let Some(prelude) = &args.prelude_url {
             let prelude = match Url::parse(prelude) {
                 Ok(u) => u,
@@ -1390,13 +1392,6 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
         // ResizeObserver callback) runs only in the live loop, the one a URL
         // capture turns (T21).
         if let Some(live_ms) = args.live_ms {
-            let rt = match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
-                Ok(rt) => rt,
-                Err(e) => return result.failed("error", format!("Failed to create runtime: {}", e)),
-            };
             result.live_stats = Some(run_live(
                 &rt,
                 &mut engine,
@@ -1442,10 +1437,6 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
             error!("Failed to run the held resize observation's frame: {:?}", e);
         }
         if let Some(live_ms) = args.actions_live_ms {
-            let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
-                Ok(rt) => rt,
-                Err(e) => return result.failed("error", format!("Failed to create runtime: {}", e)),
-            };
             run_live(&rt, &mut engine, view_id, live_ms, LivePacing::of(args));
         }
     }
@@ -3009,8 +3000,10 @@ mod tests {
     }
 
     // The board is measured at the engine's 5 s script budget, and the live
-    // app runs pages at 60 s (#573). `--script-budget-ms` lets one labelled
-    // run be taken at the app's budget; without the flag nothing changes.
+    // app runs pages at 15 s (`LIVE_SCRIPT_BUDGET_MS`; 60 s in #573, 15 s
+    // since 2026-10-08). `--script-budget-ms` lets one labelled run be taken
+    // at the app's budget (realsite_board.py --app-budget-arm); without the
+    // flag nothing changes.
     #[test]
     fn the_script_budget_is_the_engines_default_without_the_flag() {
         let config = capture_config(&parsed(&[]), None);

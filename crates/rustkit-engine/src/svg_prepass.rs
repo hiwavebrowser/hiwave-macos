@@ -166,6 +166,16 @@ pub(crate) struct PaintKey {
 }
 
 impl PaintKey {
+    fn clone_but_state(&self) -> PaintKey {
+        PaintKey {
+            gen: self.gen,
+            external: self.external.clone(),
+            viewport: self.viewport,
+            javascript_enabled: self.javascript_enabled,
+            state: None,
+        }
+    }
+
     fn same(&self, other: &PaintKey) -> bool {
         self.gen == other.gen
             && std::ptr::eq(self.external.as_ptr(), other.external.as_ptr())
@@ -195,6 +205,9 @@ pub(crate) struct SvgPrepass {
     /// so two documents laid out in turn (a page and its frame) each find their own set again
     /// (the same `Rc`, which `element_paint` checks) instead of replacing each other's.
     pub(crate) paint_rules_kept: Vec<Rc<SvgPaintRules>>,
+    /// SVG-ATTR-VAR: the last paint map holds a presentation attribute
+    /// whose `var()` was substituted (`SvgPaintRules::map_reads_state`).
+    pub(crate) var_attrs: bool,
     /// Per svg element (by pointer), when the paint rules read only the
     /// element and its ancestors: the element and its ancestors, the
     /// rules, and the element's paint style under them; and (CH2.E19) the
@@ -318,6 +331,20 @@ impl SvgPrepass {
         self.at_generation(key.gen);
         let (_, kept, map) = self.paint.get(&(Rc::as_ptr(document_root) as usize))?;
         kept.same(key).then(|| map.clone())
+    }
+
+    /// HOVER-FULL-REBUILD: the map kept for `document_root` under a key
+    /// that is `key` but for the element state, with that state.
+    pub(crate) fn paint_under_other_state(
+        &self,
+        document_root: &Rc<Node>,
+        key: &PaintKey,
+    ) -> Option<(crate::SvgElementState, Rc<PaintMap>)> {
+        let (root, kept, map) = self.paint.get(&(Rc::as_ptr(document_root) as usize))?;
+        let same_but_state = std::ptr::eq(root.as_ptr(), Rc::as_ptr(document_root))
+            && key.state.is_some()
+            && PaintKey { state: key.state.clone(), ..kept.clone_but_state() }.same(key);
+        Some((kept.state.clone()?, map.clone())).filter(|_| same_but_state)
     }
 
     pub(crate) fn keep_paint(&mut self, document_root: &Rc<Node>, key: PaintKey, map: Rc<PaintMap>) {

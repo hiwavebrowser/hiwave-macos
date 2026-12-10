@@ -21,6 +21,8 @@ media-avf = ["rustkit-media/media-avf"]
 rustkit-flight = { path = "../rustkit-flight" }
 # RustKit crates
 rustkit-viewhost = { path = "../rustkit-viewhost" }
+# CH3.A8: the accessibility snapshot a view serves
+rustkit-a11y = { path = "../rustkit-a11y" }
 rustkit-compositor = { path = "../rustkit-compositor" }
 rustkit-core = { path = "../rustkit-core" }
 rustkit-dom = { path = "../rustkit-dom" }

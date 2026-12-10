@@ -1,14 +1,17 @@
 """How a workflow job's `runs-on` is read by the script guards.
 
-A job in `.github/workflows/parity.yml` names its runner in one of two ways:
+A macOS job in `.github/workflows/parity.yml` or `develop-compile.yml` names its
+runner in one of two ways:
 
 - a plain label, e.g. `macos-15` or `ubuntu-latest`;
-- the batch-PR routing expression (parity.yml, "Batch-PR runner routing"):
-  `${{ (<four conditions joined by &&>) && fromJSON('[<self-hosted labels>]') || 'macos-15' }}`,
+- the runner routing expression (parity.yml, "Runner routing"):
+  `${{ (<two conditions joined by &&>) && fromJSON('[<self-hosted labels>]') || 'macos-15' }}`,
   which picks the self-hosted runner only when the repository variable
-  AFTERMATH_RUNNER is `on` AND the event is a `pull_request` AND the head branch
-  starts with `batch/` AND the head repository is this repository; otherwise the
-  job runs on the fallback label.
+  AFTERMATH_RUNNER is `on` AND the run is not a pull request from a fork (any
+  push, schedule or workflow_dispatch run, or a pull request whose head
+  repository is this repository); otherwise the job runs on the fallback label.
+  Same-repository PRs since 2026-12-04 (morning); push, schedule, dispatch and
+  develop-compile since the same day (afternoon).
 
 Guards that used to compare `runs-on` with a label call `github_hosted_runner`:
 it returns the label the job runs on whenever it is not routed, and fails on any
@@ -20,21 +23,35 @@ Not a test file (no `test_` prefix): the guards import it, as they do posix_bash
 import json
 import re
 
-# The five jobs a batch PR runs on macOS; the only jobs allowed to be routed.
-ROUTED_JOBS = ("f1-test-compile", "unit-suites", "render-suites", "capture-suites", "pr-swarm")
+# The routed jobs in parity.yml: the five macOS jobs a PR can run, and the
+# nightly swarm. commit-gate (master pushes only) stays on GitHub's runners: it
+# is the one macOS job that is given a token for another repository.
+# nightly-aggregate runs on ubuntu-latest, as pr-aggregate does.
+ROUTED_JOBS = ("f1-test-compile", "unit-suites", "render-suites", "capture-suites", "pr-swarm", "nightly-swarm")
 
-# The runner when the switch is off, or the run is not a same-repository batch PR.
+# Every routed job, by workflow file. No other job in any file may be routed.
+# parity-metrics.yml stays on GitHub's runners: it pushes a branch.
+ROUTED = {
+    "parity.yml": ROUTED_JOBS,
+    "develop-compile.yml": ("compile",),
+}
+
+# The runner when the switch is off, or the run is a pull request from a fork.
 FALLBACK = "macos-15"
 
 # The self-hosted runner's labels. `aftermath` is the one that names the machine.
 SELF_HOSTED_LABELS = ["self-hosted", "macOS", "ARM64", "aftermath"]
 
-# ALL of these must hold for the self-hosted labels to be chosen.
+# BOTH of these must hold for the self-hosted labels to be chosen. The second
+# is the one place an `||` is allowed: "not a pull request, or a pull request
+# from this repository", i.e. never a fork.
+NOT_A_FORK_PR = (
+    "(github.event_name != 'pull_request' || "
+    "github.event.pull_request.head.repo.full_name == github.repository)"
+)
 CONDITIONS = (
     "vars.AFTERMATH_RUNNER == 'on'",
-    "github.event_name == 'pull_request'",
-    "startsWith(github.head_ref, 'batch/')",
-    "github.event.pull_request.head.repo.full_name == github.repository",
+    NOT_A_FORK_PR,
 )
 
 # Words that must not appear in a job outside the routing itself.
@@ -46,24 +63,28 @@ SELF_HOSTED_IF = "runner.environment == 'self-hosted'"
 GITHUB_HOSTED_IF = "runner.environment == 'github-hosted'"
 
 # The target-dir step runs one script, so its five copies are one line each.
-# The script chooses $HOME/ci-target, and first deletes it when it has grown
-# past MAX_USED_GB or its volume has under MIN_FREE_GB free: cargo never
+# The script chooses $HOME/ci-target-<RUNNER_NAME> (one dir per runner: several
+# runner instances share the machine and its label), and first deletes it when
+# it has grown past MAX_USED_GB, when all the runners' dirs together hold more
+# than MAX_TOTAL_GB, or when its volume has under MIN_FREE_GB free: cargo never
 # collects old artifacts, and the directory was 13 GB after one run.
 TARGET_DIR_STEP_IF = SELF_HOSTED_IF
 TARGET_DIR_SCRIPT = "scripts/ci_self_hosted_target_dir.sh"
 TARGET_DIR_STEP_RUN = f"bash {TARGET_DIR_SCRIPT}"
-TARGET_DIR_ASSIGNMENT = 'target="$HOME/ci-target"'
+TARGET_DIR_ASSIGNMENT = 'target="$HOME/ci-target-$runner"'
 TARGET_DIR_RM = 'rm -rf -- "$target"'
 TARGET_DIR_ENV_LINE = 'echo "CARGO_TARGET_DIR=$target" >> "$GITHUB_ENV"'
 MAX_USED_GB = 80
+MAX_TOTAL_GB = 200
 MIN_FREE_GB = 150
 
-# pr-swarm is the one routed job that needs node and Python. On the
-# self-hosted runner it takes them from Homebrew instead of the setup actions.
+# The swarm jobs are the routed jobs that need node and Python. On the
+# self-hosted runner they take them from Homebrew instead of the setup actions.
 # The order matters: each line written to $GITHUB_PATH goes in FRONT of PATH,
 # so the last line wins, and the Python 3.11 directory has to win over any
 # other python3 in /opt/homebrew/bin.
 SWARM_JOB = "pr-swarm"
+SWARM_JOBS = ("pr-swarm", "nightly-swarm")
 HOMEBREW_MARK = "/opt/homebrew"
 PATH_STEP_NAME = "Homebrew node and Python 3.11 on PATH (self-hosted runner only)"
 PATH_STEP_RUN_LINES = [
@@ -72,7 +93,7 @@ PATH_STEP_RUN_LINES = [
 ]
 VERSION_STEP_NAME = "Tool versions (self-hosted runner only)"
 
-# All five routed jobs run dtolnay/rust-toolchain, which calls `rustc +<version>`
+# Every routed job runs dtolnay/rust-toolchain, which calls `rustc +<version>`
 # and so needs rustup's PROXY on PATH. The self-hosted runner's rustup is
 # Homebrew's: the action sees rustup, skips its own install (and the PATH line
 # that goes with it), and Homebrew keeps the proxies in a directory that is not
@@ -107,13 +128,14 @@ def parse_routing(runs_on):
 
 
 def assert_guarded_routing(runs_on, where):
-    """`runs_on` is the routing expression, behind exactly the four conditions."""
+    """`runs_on` is the routing expression, behind exactly the two conditions."""
     routing = parse_routing(runs_on)
-    assert routing is not None, f"{where}: runs-on is not the batch-PR routing expression: {runs_on!r}"
+    assert routing is not None, f"{where}: runs-on is not the routing expression: {runs_on!r}"
     conditions = routing["conditions"]
-    assert "||" not in " ".join(conditions), (
+    loose = [c for c in conditions if "||" in c and c != NOT_A_FORK_PR]
+    assert not loose, (
         f"{where}: an `||` inside the routing conditions opens the self-hosted runner "
-        f"to runs the four conditions exclude: {conditions}"
+        f"to runs the conditions exclude: {loose}"
     )
     missing = [c for c in CONDITIONS if c not in conditions]
     assert not missing, f"{where}: the self-hosted runner is reachable without {missing}"
@@ -141,6 +163,41 @@ def github_hosted_runner(runs_on, where):
             assert word not in runs_on, f"{where}: runs-on names a self-hosted runner outright: {runs_on!r}"
         return runs_on
     return assert_guarded_routing(runs_on, where)["fallback"]
+
+
+_CONTEXT_NAMES = (
+    "github.event.pull_request.head.repo.full_name",
+    "vars.AFTERMATH_RUNNER",
+    "github.event_name",
+    "github.repository",
+)
+
+
+def routes_to_self_hosted(runs_on, *, switch, event, head_repo, repository="owner/repo"):
+    """Evaluate a routing expression's conditions for one run: True = the self-hosted labels.
+
+    `switch` is the AFTERMATH_RUNNER value (None: unset), `event` the event name,
+    `head_repo` the PR head repository's full name (None off a pull request,
+    where GitHub gives an empty value). Only the context names above, string
+    literals, `==`, `!=`, `&&`, `||` and parentheses may appear: anything else
+    is refused, so this reads what the expression says rather than trusting it.
+    """
+    parts = assert_guarded_routing(runs_on, "probe")
+    text = " && ".join(parts["conditions"])
+    values = {
+        "vars.AFTERMATH_RUNNER": switch or "",
+        "github.event_name": event,
+        "github.event.pull_request.head.repo.full_name": head_repo or "",
+        "github.repository": repository,
+    }
+    for name in _CONTEXT_NAMES:
+        text = text.replace(name, repr(values[name]))
+    # GitHub's `==` and `!=` compare strings ignoring case, so the reader does too.
+    text = re.sub(r"'[^']*'", lambda m: m.group(0).lower(), text)
+    text = text.replace("&&", " and ").replace("||", " or ")
+    leftover = re.sub(r"'[^']*'|==|!=|\band\b|\bor\b|[()\s]", "", text)
+    assert leftover == "", f"routing conditions hold something this reader does not know: {leftover!r}"
+    return bool(eval(text, {"__builtins__": {}}, {}))  # noqa: S307 - only literals and operators remain
 
 
 def is_rustup_path_step(step):

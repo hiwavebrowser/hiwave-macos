@@ -6,7 +6,7 @@
 //! was not keyed by realm, and `drop_realm` did not touch it, so a frame that ran a module script
 //! kept its realm (its global, its intrinsics, the document the host keeps on it) for as long as
 //! the entry stayed: up to 1024 entries. On Speedometer 3.1 that list was the root of most of the
-//! frames still alive after a forced collection (legion5, 2026-12-01: clearing it on `drop_realm`
+//! frames still alive after a forced collection (a Linux lane machine, 2026-12-01: clearing it on `drop_realm`
 //! took the realms reachable at the end of iteration 2 from 18 to 2; a root walk had named a
 //! `Promise` with one handle outside the heap).
 //!

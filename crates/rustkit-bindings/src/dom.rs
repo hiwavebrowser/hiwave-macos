@@ -21,7 +21,7 @@
 //! (attributes, text) go through `Document::replace_node_data`, which keeps
 //! the NodeId, so wrappers and the identity cache are untouched by them.
 
-use crate::{inner_text, DomDirty, MutationKind, MutationLog, MutationRecord, ScriptMutations};
+use crate::{inner_text, DomDirty, Gap, MutationKind, MutationLog, MutationRecord, ScriptMutations};
 use rustkit_dom::{Document, Node, NodeId, NodeType, QuerySelector};
 use rustkit_js::{JsError, JsRuntime, JsValue};
 use std::cell::RefCell;
@@ -244,6 +244,10 @@ pub struct ControlWrites {
     /// (a constant `width` beside a `transform`) made every read of every
     /// frame build the whole tree.
     pub layer_only: bool,
+    /// REBUILD-AUDIT-READS: the read needs computed style alone. The engine styles the DOM
+    /// (the build) without the layout pass, and the result carries only `computed_lines`; its
+    /// geometry, hit tester and text rects are not a layout's and are not used.
+    pub style_only: bool,
     /// LAT22 probe: what the read was and what was pending, for the
     /// engine's log line when the read builds the tree.
     pub probe: ForcedReadProbe,
@@ -286,6 +290,22 @@ pub struct ForcedGeometry {
     pub framed: bool,
 }
 
+/// REBUILD-AUDIT-READS: what a read of computed style alone reads: an element, and for
+/// `innerText` its subtree too. `None`: unknown (counts as under a query container).
+pub(crate) struct StyleScope {
+    pub(crate) node: Option<Rc<Node>>,
+    pub(crate) subtree: bool,
+}
+
+/// Which built styles `DomHost::container_reach` asks.
+#[derive(Clone, Copy)]
+pub(crate) enum StyleLines {
+    /// The last style-only build's (`style_lines`).
+    Styled,
+    /// What was built before this read: the last layout's, and a style-only build since it.
+    LastBuilt,
+}
+
 /// Lays the page out again for a read of geometry or computed style that
 /// follows a script write in the same task (forced layout,
 /// `DomBindings::set_forced_layout`). `None` when it cannot now: the read
@@ -320,6 +340,11 @@ pub(crate) struct DomHost {
     /// Formats an element's computed style of the last layout on its first
     /// read (`DomBindings::set_computed_lines`, LAT8).
     pub(crate) computed_lines: Option<ComputedLines>,
+    /// REBUILD-AUDIT-READS: the computed style of the last style-only build (`force_style`),
+    /// formatted per element on its first read like `computed_lines`, and the elements read so
+    /// far. Read only while `DirtyMark::style_fresh` (no write and no layout since).
+    pub(crate) style_lines: Option<ComputedLines>,
+    pub(crate) style_computed: RefCell<HashMap<usize, String>>,
     /// What builds `geometry` and `computed` from the last layout, until
     /// script first reads either (`DomBindings::set_geometry_source`).
     pub(crate) geometry_source: Option<GeometrySource>,
@@ -348,6 +373,21 @@ pub(crate) struct DomHost {
     /// uses `:has()` (the engine's rule index), so an inline style write can change which rules
     /// match. `None` until the engine installs it: assumed yes (TREE-REUSE step (2)).
     pub(crate) style_attr_rules: Option<Rc<dyn Fn() -> bool>>,
+    /// REBUILD-AUDIT-READS: whether the page's sheets have an `@container` rule (as of the last
+    /// build, the style-only ones included). A style-only build answers container queries with
+    /// the last layout's container sizes, so with one a read of style alone lays out as before.
+    /// `None` until the engine installs it: assumed yes.
+    pub(crate) container_rules: Option<Rc<dyn Fn() -> bool>>,
+    /// YAHOO-Y1: the engine's flags for hidden subtrees' styles
+    /// (`DomBindings::set_hidden_styles`). A computed read of an element
+    /// under `display: none` or in `<head>` that no build styled sets
+    /// `wanted` and forces that build.
+    pub(crate) hidden_styles: Option<Rc<crate::HiddenStyles>>,
+    /// A read already forced a build for hidden styles since this layout
+    /// was published: the next miss answers from the fallback, so a
+    /// page that reads an element no build styles cannot force a build
+    /// per read.
+    pub(crate) hidden_retried: bool,
     /// NATIVE-SETPROPERTY: each element's inline declarations as last parsed, with the attribute text
     /// they were parsed from (`style_decls`). A pure function of the text, so an entry is right for any
     /// element whose attribute holds that text; at most `STYLE_DECLS_KEPT` are kept.
@@ -479,6 +519,107 @@ impl DomHost {
         Some(lines)
     }
 
+    /// Whether the page's sheets have an `@container` rule (see `container_rules`).
+    fn container_rules_present(&self) -> bool {
+        self.container_rules.as_ref().is_none_or(|has| has())
+    }
+
+    /// REBUILD-AUDIT-READS: whether a container query could answer differently after a layout
+    /// for the read `scope`. A style-only build answers `@container` queries with the last
+    /// layout's container sizes, so only an element with a query container among its flat-tree
+    /// ancestors (css-contain-3 §6.1 "query container": the nearest shadow-including ancestor
+    /// in the flat tree with a `container-type` other than `normal`), or one that is a container
+    /// itself (its pseudo-elements query it), can read a stale answer. `innerText` reads its
+    /// descendants' styles too: its subtree counts. `which` names the styles asked
+    /// (`StyleLines`). A page with no `@container` rule is never reached. An element whose
+    /// flat-tree parent cannot be told (a host child with no assigned slot) counts as reached;
+    /// an ancestor with no published style generated no box in that build, so it measures no
+    /// size a layout could change, and does not.
+    fn container_reach(&self, scope: &StyleScope, which: StyleLines) -> bool {
+        if !self.container_rules_present() {
+            return false;
+        }
+        let Some(node) = scope.node.as_ref() else {
+            return true;
+        };
+        let container = |n: &Node| {
+            let raw = n.id.raw();
+            let has = |lines: Option<String>| lines.is_some_and(|l| l.lines().any(|r| r.starts_with("container-type\t")));
+            match which {
+                StyleLines::Styled => has(self.style_of(true, raw)),
+                StyleLines::LastBuilt => {
+                    has(self.computed_of(raw)) || (self.style_lines.is_some() && has(self.style_of(true, raw)))
+                }
+            }
+        };
+        let mut at = Some(node.clone());
+        while let Some(n) = at {
+            if n.is_element() && container(&n) {
+                return true;
+            }
+            at = match n.parent() {
+                Some(p) if p.shadow_root().is_some() => match n.assigned_slot() {
+                    Some(slot) => Some(slot),
+                    None => return true,
+                },
+                Some(p) => Some(p),
+                None => n.shadow_host(),
+            };
+        }
+        // `innerText`'s subtree (#1699 delta R1 nit 3: the walk is not shared with the read's).
+        // Asked of the styles the read then uses (`Styled`: a fresh build, or the one just
+        // made), the lines this walk formats are the read's own, kept in `style_computed`, so
+        // the read formats nothing twice; only the tree is walked twice. Asked before a build
+        // (`LastBuilt`), it formats the last layout's lines, which the read also uses when the
+        // answer is "lay out"; when it is not, the read formats the new build's lines for the
+        // same elements again. Skipping the subtree here would save that, but a container in it
+        // would then cost a whole style-only build before the layout. Sharing one walk needs a
+        // cheaper `container-type` probe than formatted lines (an engine-side per-node flag).
+        if scope.subtree {
+            // Shadow trees too: a container in a descendant host's shadow tree can sit above a
+            // slotted light child the read walks (#1699 HOLD 1). The read element's own shadow
+            // tree first, then every descendant's.
+            let mut stack: Vec<Rc<Node>> = node.children();
+            if let Some(root) = node.shadow_root() {
+                stack.extend(root.children());
+            }
+            while let Some(n) = stack.pop() {
+                if n.is_element() && container(&n) {
+                    return true;
+                }
+                if let Some(root) = n.shadow_root() {
+                    stack.extend(root.children());
+                }
+                stack.extend(n.children());
+            }
+        }
+        false
+    }
+
+    /// Whether `node` is in the bound document's tree (shadow trees included): what a build
+    /// of that document styles.
+    pub(crate) fn in_bound_document(&self, node: &Rc<Node>) -> bool {
+        let mut top = node.clone();
+        while let Some(up) = top.parent().or_else(|| top.shadow_host()) {
+            top = up;
+        }
+        self.document.as_ref().is_some_and(|d| Rc::ptr_eq(d.root(), &top))
+    }
+
+    /// REBUILD-AUDIT-READS: an element's computed-style lines for a read of style alone: the
+    /// last style-only build's while `fresh` (`DirtyMark::style_fresh`), else the last layout's.
+    pub(crate) fn style_of(&self, fresh: bool, node: usize) -> Option<String> {
+        let Some(lines) = self.style_lines.as_ref().filter(|_| fresh) else {
+            return self.computed_of(node);
+        };
+        if let Some(kept) = self.style_computed.borrow().get(&node) {
+            return Some(kept.clone());
+        }
+        let formatted = lines(node)?;
+        self.style_computed.borrow_mut().insert(node, formatted.clone());
+        Some(formatted)
+    }
+
     /// The rect of a box under a transform, its own or one above it, as x, y,
     /// width, height: the bounding box of its corners taken up the chain. At
     /// each box its transform, about where layout put it, then its sticky
@@ -607,6 +748,13 @@ impl DomHost {
             true => dirty.cause().unwrap_or("other"),
             false => dirty.cause().unwrap_or("animation"),
         };
+        Self::force_layout(host, dirty, read, cause);
+    }
+
+    /// Lay the page out again now, through the engine's forced layout,
+    /// whatever was written: `force_layout_if_written` once it decided to,
+    /// and a computed read that wants hidden subtrees styled (YAHOO-Y1).
+    pub(crate) fn force_layout(host: &SharedDomHost, dirty: &crate::DirtyMark, read: &'static str, cause: &'static str) {
         let forced = {
             let mut h = host.borrow_mut();
             let spent = h.forced_in_task >= FORCED_LAYOUTS_PER_TASK;
@@ -629,7 +777,9 @@ impl DomHost {
             ControlWrites {
                 values: std::mem::take(&mut h.value_writes),
                 checked: std::mem::take(&mut h.checked_writes),
-                layer_only: dirty.only_layer_written_since_layout(),
+                // A read for hidden styles wants a build, not a frame over the published boxes.
+                layer_only: dirty.only_layer_written_since_layout() && cause != "hidden_style",
+                style_only: false,
                 probe: ForcedReadProbe {
                     read,
                     cause,
@@ -654,6 +804,7 @@ impl DomHost {
         };
         h.geometry.clear();
         h.computed.borrow_mut().clear();
+        h.hidden_retried = false;
         h.computed_lines = laid.computed_lines;
         h.geometry_source = Some(laid.source);
         h.hit_tester = laid.hit_tester;
@@ -676,6 +827,198 @@ impl DomHost {
             h.forced_report.note(cause, read, ms);
         }
         dirty.laid_out();
+    }
+
+    /// REBUILD-AUDIT-READS: what `ensure_fresh_geometry` is for a read that needs computed
+    /// style alone (`getComputedStyle(el).display`, `innerText`): after a write the computed
+    /// style can see, style the DOM without laying it out (`force_style`). Chrome brings style
+    /// up to date for such a read and lays out only for a layout-dependent property of a
+    /// rendered box (CSSOM §resolved value). A write to Web Animations' layer alone keeps
+    /// today's path: an animation frame over the published boxes answers it without a build
+    /// (LAT19), and a build when it cannot.
+    ///
+    /// `scope` is the element read (and, for `innerText`, its subtree): a container query that
+    /// could reach it makes the read lay out (`DomHost::container_reach`).
+    pub(crate) fn ensure_fresh_style(host: &SharedDomHost, dirty: &crate::DirtyMark, read: &'static str, scope: &StyleScope) {
+        if dirty.style_fresh() {
+            // A style-only build has every write, but it answered container queries with the
+            // last layout's sizes: under a query container this read needs the layout.
+            if host.borrow().container_reach(scope, StyleLines::Styled) {
+                Self::force_layout(host, dirty, read, dirty.cause().unwrap_or("other"));
+            }
+            return;
+        }
+        if !dirty.needs_style() {
+            return;
+        }
+        if dirty.only_layer_written_since_layout() {
+            Self::ensure_fresh_geometry(host, dirty, read);
+            return;
+        }
+        let cause = dirty.cause().unwrap_or("other");
+        Self::force_style(host, dirty, read, cause, scope);
+    }
+
+    /// Style the page again now, without a layout pass (the engine's forced layout closure in
+    /// its style-only mode), whatever was written: `ensure_fresh_style` once it decided to, and
+    /// a style read that wants hidden subtrees styled (YAHOO-Y1). Counts against the task's
+    /// forced-layout budget like a layout (it is a build), but not as a forced layout: the
+    /// report's `styled`. The published geometry stays the last layout's, and a geometry read
+    /// after it still lays out (`since_layout` is left set).
+    pub(crate) fn force_style(
+        host: &SharedDomHost,
+        dirty: &crate::DirtyMark,
+        read: &'static str,
+        cause: &'static str,
+        scope: &StyleScope,
+    ) {
+        // Container queries need the layout's container sizes: under a query container in the
+        // last built styles, a forced layout, as on develop.
+        if host.borrow().container_reach(scope, StyleLines::LastBuilt) {
+            Self::force_layout(host, dirty, read, cause);
+            return;
+        }
+        let forced = {
+            let mut h = host.borrow_mut();
+            let spent = h.forced_in_task >= FORCED_LAYOUTS_PER_TASK;
+            match (h.forced_layout.clone(), spent) {
+                (Some(_), true) => {
+                    h.note_forced_decline("budget spent");
+                    None
+                }
+                (forced, _) => forced,
+            }
+        };
+        let Some(forced) = forced else {
+            return;
+        };
+        let started = std::time::Instant::now();
+        let mut writes = {
+            let mut h = host.borrow_mut();
+            ControlWrites {
+                values: std::mem::take(&mut h.value_writes),
+                checked: std::mem::take(&mut h.checked_writes),
+                layer_only: false,
+                style_only: true,
+                probe: ForcedReadProbe {
+                    read,
+                    cause,
+                    read_node: h.forced_read_node.take(),
+                    other_write_pending: dirty.beyond_animation_layer(),
+                    layout_write_pending: dirty.written_since_layout(),
+                },
+            }
+        };
+        let styled = forced(&mut writes);
+        let mut h = host.borrow_mut();
+        let ms = started.elapsed().as_secs_f64() * 1000.0;
+        h.forced_ms += ms;
+        writes.values.append(&mut h.value_writes);
+        h.value_writes = writes.values;
+        writes.checked.append(&mut h.checked_writes);
+        h.checked_writes = writes.checked;
+        let Some(styled) = styled else {
+            h.note_forced_decline("build state in use");
+            return;
+        };
+        let old_lines = std::mem::replace(&mut h.style_lines, styled.computed_lines);
+        let old_computed = std::mem::take(&mut *h.style_computed.borrow_mut());
+        // The build's own styles put a query container above the element (a write this task
+        // made one, or a sheet brought the first `@container` rule): its answers are the old
+        // sizes' (CQ1). Set it aside and lay out instead.
+        if h.container_reach(scope, StyleLines::Styled) {
+            h.style_lines = old_lines;
+            *h.style_computed.borrow_mut() = old_computed;
+            drop(h);
+            Self::force_layout(host, dirty, read, cause);
+            return;
+        }
+        h.hidden_retried = false;
+        h.forced_in_task += 1;
+        h.forced_report.styled += 1;
+        h.forced_report.styled_ms += ms;
+        dirty.styled();
+    }
+
+    /// YAHOO-Y1: before a computed read of an element no build styled,
+    /// under a `display: none` element or in `<head>`, ask the engine to
+    /// style hidden subtrees and lay the page out again, once per
+    /// published layout. A page that never reads such an element never
+    /// pays for styling them.
+    /// `style_only`: the read needs style alone, and the build is a style-only one
+    /// (`force_style`); the element's style is looked up as such a read looks it up.
+    fn style_hidden_if_unstyled(host: &SharedDomHost, dirty: &crate::DirtyMark, args: &[JsValue], style_only: bool) {
+        let fresh = style_only && dirty.style_fresh();
+        let flags = {
+            let mut h = host.borrow_mut();
+            if h.hidden_retried || h.geometry.is_empty() && h.geometry_source.is_none() {
+                return;
+            }
+            let Some(flags) = h.hidden_styles.clone() else {
+                return;
+            };
+            // The published layout styled the hidden subtrees: what it left
+            // unstyled (a `<script>` in `<head>`, a detached tree) no build
+            // styles. A forced build per read would buy nothing (#1670: 127
+            // forced builds a run on yahoo).
+            if flags.walked.get() {
+                return;
+            }
+            let Some(node) = h.node(args) else {
+                return;
+            };
+            // Metadata elements are never styled under a hidden ancestor.
+            let metadata = node.tag_name().is_some_and(|t| {
+                matches!(
+                    t.to_ascii_lowercase().as_str(),
+                    "script" | "style" | "meta" | "link" | "title" | "base" | "template" | "noscript"
+                )
+            });
+            if !node.is_element()
+                || metadata
+                || h.style_of(fresh, node.id.raw()).is_some()
+                || !h.under_unstyled_hidden(&node, fresh)
+            {
+                return;
+            }
+            h.hidden_retried = true;
+            (flags, node)
+        };
+        let (flags, node) = flags;
+        flags.wanted.set(true);
+        match style_only {
+            true => Self::force_style(host, dirty, "computed_style", "hidden_style", &StyleScope { node: Some(node), subtree: false }),
+            false => Self::force_layout(host, dirty, "computed_style", "hidden_style"),
+        }
+    }
+
+    /// Whether `node` (an element with no published style) is in `<head>`
+    /// or under an element whose published style is `display: none`: the
+    /// first ancestor with a published style decides. Elements of no
+    /// document, or of another document's tree, are not.
+    fn under_unstyled_hidden(&self, node: &Rc<Node>, fresh: bool) -> bool {
+        let Some(document) = self.document.as_ref() else {
+            return false;
+        };
+        let mut up = node.parent();
+        while let Some(n) = up {
+            if n.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("head")) {
+                return n.parent().is_some_and(|p| document.document_element().is_some_and(|html| Rc::ptr_eq(&p, &html)));
+            }
+            if let Some(lines) = self.style_of(fresh, n.id.raw()) {
+                if !lines.lines().any(|l| l == "display\tnone") {
+                    return false;
+                }
+                // Hidden: and in this document's tree.
+                let mut top = n.clone();
+                while let Some(p) = top.parent() {
+                    top = p;
+                }
+                return Rc::ptr_eq(document.root(), &top);
+            }
+            up = n.parent();
+        }
+        false
     }
 
     /// A read that wanted a forced layout answers from the last layout:
@@ -841,6 +1184,12 @@ impl DomHost {
             return None;
         }
         Some((node.get_attribute("src").map(str::to_string), node.get_attribute("srcset").map(str::to_string)))
+    }
+
+    /// Whether the bound document's media element `node` was made with a `muted`
+    /// attribute (rustkit-dom `Document::default_muted`): its `muted` starts true.
+    pub(crate) fn default_muted(&self, node: usize) -> bool {
+        self.document.as_ref().is_some_and(|d| d.default_muted(NodeId::new(node)))
     }
 
     /// The `sandbox` attribute of the bound document's node `node`, as it
@@ -1444,6 +1793,7 @@ fn write_record(host: &DomHost, args: &[JsValue]) -> Option<MutationRecord> {
         attr,
         old,
         child: None,
+        gap: None,
     };
     match (string_arg(args, 1)?, &node.node_type) {
         ("setAttr" | "removeAttr", NodeType::Element { .. }) => {
@@ -1481,26 +1831,35 @@ fn mutate_records(host: &DomHost, args: &[JsValue]) -> Vec<MutationRecord> {
     let (Some(parent), Some(node)) = (host.node_at(args, 2), host.node_at(args, 3)) else {
         return Vec::new();
     };
-    let record = |parent: usize, child: usize| MutationRecord {
+    let record = |parent: usize, child: usize, gap: Option<Gap>| MutationRecord {
         node: parent,
         kind: MutationKind::ChildList,
         attr: None,
         old: None,
         child: Some(child),
+        gap,
+    };
+    // Where `node` sits now, as the place it leaves: the element before it.
+    let gap = || {
+        let mut at = node.previous_sibling();
+        while let Some(prev) = at.clone().filter(|p| !p.is_element()) {
+            at = prev.previous_sibling();
+        }
+        Some(Gap { after: at.map(|p| p.id.raw()) })
     };
     match string_arg(args, 1) {
         Some("insert") if matches!(node.node_type, NodeType::DocumentFragment) => node
             .children()
             .iter()
-            .map(|c| record(parent.id.raw(), c.id.raw()))
+            .map(|c| record(parent.id.raw(), c.id.raw(), None))
             .collect(),
         Some("insert") => node
             .parent()
-            .map(|old| record(old.id.raw(), node.id.raw()))
+            .map(|old| record(old.id.raw(), node.id.raw(), gap()))
             .into_iter()
-            .chain([record(parent.id.raw(), node.id.raw())])
+            .chain([record(parent.id.raw(), node.id.raw(), None)])
             .collect(),
-        Some("remove") => vec![record(parent.id.raw(), node.id.raw())],
+        Some("remove") => vec![record(parent.id.raw(), node.id.raw(), gap())],
         _ => Vec::new(),
     }
 }
@@ -1703,6 +2062,15 @@ fn under_hidden(host: &DomHost, container: &Rc<Node>, dirty: &crate::DirtyMark) 
     {
         return false;
     }
+    // #1670 R1: while the view holds a hidden subtree's style note (the last
+    // build walked, or a restyle kept notes from an earlier walk), a write
+    // here can make a note a read would find stale; the write must reach the
+    // next read. With no note held a read styles them afresh
+    // (`style_hidden_if_unstyled`), so LAT7 keeps its saving on pages that
+    // never read a hidden style.
+    if host.hidden_styles.as_ref().is_some_and(|h| h.walked.get() || h.held.get()) {
+        return false;
+    }
     if host.document.as_ref().is_none_or(|d| d.has_shadow_roots()) {
         return false;
     }
@@ -1717,16 +2085,23 @@ fn under_hidden(host: &DomHost, container: &Rc<Node>, dirty: &crate::DirtyMark) 
         return false;
     }
     // A box of its own: shown.
-    if host.computed_of(container.id.raw()).is_some_and(|l| !display_none(&l)) {
+    if host.geometry.contains_key(&container.id.raw()) {
         return false;
     }
+    // Up to the first ancestor with a box (shown) or computed `display:
+    // none` (hidden). A box-less ancestor in between is styled but not
+    // decisive: `display: contents`, a dropped empty box, or (YAHOO-Y1)
+    // an element under the hidden one, which now publishes its own style.
     let mut up = container.parent();
     while let Some(n) = up {
         if !plain(&n) {
             return false;
         }
-        if let Some(lines) = host.computed_of(n.id.raw()) {
-            return display_none(&lines);
+        if host.geometry.contains_key(&n.id.raw()) {
+            return false;
+        }
+        if host.computed_of(n.id.raw()).is_some_and(|l| display_none(&l)) {
+            return true;
         }
         up = n.parent();
     }
@@ -1848,6 +2223,7 @@ fn control_record(node: usize, attr: Option<&str>) -> MutationRecord {
         attr: attr.map(str::to_string),
         old: None,
         child: None,
+        gap: None,
     }
 }
 
@@ -2246,6 +2622,14 @@ fn node_info(
         // web_cssom.js: the lifetime of a <style>'s sheet (new children or
         // a move make a new one); a sheet's `disabled` belongs to one.
         "sheetGen" => JsValue::Number(node.sheet_generation() as f64),
+        // web_cssom.js: a `<link>`'s loaded sheet (LINK-STYLESHEET-CSSRULES):
+        // its number, 0 for none, then its text, null when the sheet is
+        // another origin's.
+        "linkSheet" => JsValue::Number(page.and_then(|d| d.link_sheet(node)).map_or(0.0, |(serial, _)| serial as f64)),
+        "linkSheetText" => match page.and_then(|d| d.link_sheet(node)) {
+            Some((_, Some(text))) => JsValue::String(text.to_string()),
+            _ => JsValue::Null,
+        },
         "first" => node_id(node.first_child()),
         "last" => node_id(node.last_child()),
         "next" => node_id(node.next_sibling()),
@@ -2534,6 +2918,32 @@ pub(crate) fn install(
                 }
                 return id_list(all.into_iter().filter(|n| is_connected(n, document)));
             }
+            // A scope the bound document's walk does not reach (a flat frame's document, whose
+            // nodes sit apart from the root's tree) is searched through its own subtree: the
+            // walk below would find the root's elements and drop them all as not under it.
+            // IFRAME-BLANK-DOC-HEAD.
+            if matches!(string_arg(args, 2), Some("tag" | "class")) && !is_connected(&scope, document) {
+                let tag = string_arg(args, 2) == Some("tag");
+                let mut under = Vec::new();
+                let mut stack: Vec<Rc<Node>> = scope.children().into_iter().rev().collect();
+                while let Some(n) = stack.pop() {
+                    stack.extend(n.children().into_iter().rev());
+                    let hit = n.is_element()
+                        && if tag {
+                            arg == "*" || n.tag_name().is_some_and(|t| t.eq_ignore_ascii_case(arg))
+                        } else {
+                            // Every token of `arg` (Chrome: 'x y' needs both; none matches nothing).
+                            let wanted: Vec<&str> = arg.split_whitespace().collect();
+                            !wanted.is_empty()
+                                && n.get_attribute("class")
+                                    .is_some_and(|c| wanted.iter().all(|w| c.split_whitespace().any(|cls| cls == *w)))
+                        };
+                    if hit {
+                        under.push(n);
+                    }
+                }
+                return id_list(under.into_iter());
+            }
             let found = match string_arg(args, 2) {
                 Some("tag") if arg == "*" => {
                     let mut all = Vec::new();
@@ -2611,9 +3021,36 @@ pub(crate) fn install(
                 (Some("computed"), _) => Some("computed_style"),
                 (Some("scroll"), _) => Some("element_scroll"),
                 (Some("scrollChain"), _) => Some("scroll_chain"),
-                (Some("innerText"), _) => Some("inner_text"),
                 _ => None,
             };
+            // REBUILD-AUDIT-READS: reads of computed style alone style the DOM without laying it
+            // out: `cstyle` (a property outside `getComputedStyle`'s layout-dependent set) and
+            // `innerText` (it reads `display`, `visibility` and `white-space`, never a box). An
+            // element in no document is in no build: nothing to bring up to date.
+            let style_read = match field {
+                Some("cstyle") => Some("computed_style"),
+                Some("innerText") => Some("inner_text"),
+                _ => None,
+            };
+            if let Some(read) = style_read {
+                let (in_document, node) = {
+                    let mut host = h.borrow_mut();
+                    let node = host.node(args);
+                    host.forced_read_node = node.as_ref().map(|n| n.id.raw());
+                    (node.as_ref().is_some_and(|n| host.in_bound_document(n)), node)
+                };
+                if in_document {
+                    let scope = StyleScope { node, subtree: read == "inner_text" };
+                    DomHost::ensure_fresh_style(&h, &d, read, &scope);
+                }
+                let mut host = h.borrow_mut();
+                host.forced_read_node = None;
+                // Read from the last layout: built from its source as a layout read builds it (a
+                // layout published with its styles in the source has them only then).
+                if !d.style_fresh() {
+                    host.ensure_geometry();
+                }
+            }
             if let Some(read) = read {
                 // LAT22 probe: which element the read is of.
                 {
@@ -2623,6 +3060,12 @@ pub(crate) fn install(
                 DomHost::ensure_fresh_geometry(&h, &d, read);
                 h.borrow_mut().forced_read_node = None;
             }
+            match field {
+                Some("computed") => DomHost::style_hidden_if_unstyled(&h, &d, args, false),
+                Some("cstyle") => DomHost::style_hidden_if_unstyled(&h, &d, args, true),
+                _ => {}
+            }
+            let fresh = d.style_fresh();
             let host = h.borrow();
             match (host.node(args), field) {
                 // DOM-NODE-TABLE: the bindings make a wrapper for this node. Its type, plus 256
@@ -2640,9 +3083,18 @@ pub(crate) fn install(
                     };
                     JsValue::Number(if in_page { t } else { t + 256.0 })
                 }
+                // `stale:style`: for the rows a read of style alone took (`cstyle`), which a
+                // style-only build since the write brought up to date.
                 (Some(_), Some("stale")) => {
-                    JsValue::String(if d.written_since_layout() { "1".into() } else { String::new() })
+                    let stale = d.written_since_layout() && !(why == Some("style") && fresh);
+                    JsValue::String(if stale { "1".into() } else { String::new() })
                 }
+                // `laidout` without bringing anything up to date (a read of style alone).
+                (Some(_), Some("haslayout")) => {
+                    let laid = !host.geometry.is_empty() || host.geometry_source.is_some();
+                    JsValue::String(if laid { "1".into() } else { String::new() })
+                }
+                (Some(node), Some("cstyle")) => JsValue::String(host.style_of(fresh, node.id.raw()).unwrap_or_default()),
                 (Some(_), Some("laidout")) => {
                     JsValue::String(if host.geometry.is_empty() { String::new() } else { "1".into() })
                 }
@@ -2707,7 +3159,7 @@ pub(crate) fn install(
                 },
                 (Some(node), Some("innerText")) if node.is_element() => {
                     let style = |n: &rustkit_dom::Node| {
-                        host.computed_of(n.id.raw()).and_then(|l| inner_text::Computed::from_lines(&l))
+                        host.style_of(fresh, n.id.raw()).and_then(|l| inner_text::Computed::from_lines(&l))
                     };
                     JsValue::String(inner_text::inner_text(&node, &style))
                 }
@@ -2783,6 +3235,7 @@ pub(crate) fn install(
                     attr: None,
                     old: None,
                     child: None,
+                    gap: None,
                 });
             }
             JsValue::Undefined
@@ -3533,7 +3986,10 @@ const WRAPPERS_JS: &str = r#"
     var EV_TARGET = SHARED.evTarget || (SHARED.evTarget = new WeakMap()),
         EV_CURRENT = SHARED.evCurrent || (SHARED.evCurrent = new WeakMap()),
         EV_PHASE = SHARED.evPhase || (SHARED.evPhase = new WeakMap()),
-        DISPATCHING = SHARED.dispatching || (SHARED.dispatching = new WeakSet());
+        DISPATCHING = SHARED.dispatching || (SHARED.dispatching = new WeakSet()),
+        // The path of a dispatch that crossed a shadow tree: each node's shadow-adjusted target,
+        // relatedTarget and closed-tree flags (DOM §2.9), what composedPath() and each listener read.
+        PINFO = SHARED.pinfo || (SHARED.pinfo = new WeakMap());
     __rk.isDispatching = function (e) { return setHas(DISPATCHING, e); };
     var mapGet = uncurry(WeakMap.prototype.get), mapSet = uncurry(WeakMap.prototype.set), mapHas = uncurry(WeakMap.prototype.has);
     __rk.keepCtor = function (name, C, parent, fields) {
@@ -3622,6 +4078,7 @@ const WRAPPERS_JS: &str = r#"
             InvalidStateError: 11, SyntaxError: 12, InvalidModificationError: 13, NamespaceError: 14, InvalidAccessError: 15,
             TypeMismatchError: 17, SecurityError: 18, NetworkError: 19, AbortError: 20, URLMismatchError: 21,
             QuotaExceededError: 22, TimeoutError: 23, InvalidNodeTypeError: 24, DataCloneError: 25 };
+        Object.setPrototypeOf(DOM_CODES, null);
         g.DOMException.prototype = Object.create(Error.prototype, {
             constructor: { value: g.DOMException, writable: true, configurable: true },
             code: { get: function () { return DOM_CODES[this.name] || 0; }, configurable: true, enumerable: true }
@@ -3646,7 +4103,7 @@ const WRAPPERS_JS: &str = r#"
     // It inherits from nothing and owns every hook from the start, so a
     // hook nobody installed reads as its own `undefined`.
     var HOOKS = objCreate(null);
-    HOOKS.shadowParent = HOOKS.retarget = HOOKS.hostOf = HOOKS.mutation = HOOKS.scripts = undefined;
+    HOOKS.shadowEvent = HOOKS.shadowParent = HOOKS.retarget = HOOKS.hostOf = HOOKS.mutation = HOOKS.scripts = undefined;
     HOOKS.windowNamed = HOOKS.hasListener = HOOKS.loadSnapshot = HOOKS.loadReplay = HOOKS.nodeId = HOOKS.byTag = HOOKS.hasMatcher = HOOKS.frames = HOOKS.attrs = HOOKS.watched = undefined;
     HOOKS.promote = undefined;
     // On the host object, for the embedder's other scripts.
@@ -3723,8 +4180,23 @@ const WRAPPERS_JS: &str = r#"
     };
 
     function illegal() { throw new TypeError('Illegal constructor'); }
+    // The node interfaces script may construct (DOM §4.5, §4.7, §4.10,
+    // §4.14): their factories, filled in below with the document methods.
+    // Every other interface here throws. A subclass's instance gets its
+    // own prototype.
+    var MAKE = objCreate(null);
     function iface(name, parent) {
-        var ctor = function () { illegal(); };
+        var ctor = function () {
+            var make = MAKE[name];
+            if (!make) illegal();
+            if (!new.target) {
+                throw new TypeError("Failed to construct '" + name + "': Please use the 'new' operator, " +
+                    "this DOM object constructor cannot be called as a function.");
+            }
+            var made = make.apply(null, arguments);
+            if (new.target !== ctor) Object.setPrototypeOf(made, new.target.prototype);
+            return made;
+        };
         Object.defineProperty(ctor, 'name', { value: name });
         if (parent) Object.setPrototypeOf(ctor.prototype, parent.prototype);
         Object.defineProperty(ctor.prototype, Symbol.toStringTag, { value: name });
@@ -3755,9 +4227,12 @@ const WRAPPERS_JS: &str = r#"
     var HTMLTextAreaElement = iface('HTMLTextAreaElement', HTMLElement);
     var HTMLFormElement = iface('HTMLFormElement', HTMLElement);
     var HTMLScriptElement = iface('HTMLScriptElement', HTMLElement);
-    var elementProtos = { input: HTMLInputElement.prototype,
-                          textarea: HTMLTextAreaElement.prototype, form: HTMLFormElement.prototype,
-                          script: HTMLScriptElement.prototype };
+    // No prototype: a tag name is page text, and `constructor` or `toString` must not find a member.
+    var elementProtos = objCreate(null);
+    elementProtos.input = HTMLInputElement.prototype;
+    elementProtos.textarea = HTMLTextAreaElement.prototype;
+    elementProtos.form = HTMLFormElement.prototype;
+    elementProtos.script = HTMLScriptElement.prototype;
     // The rest of the HTML element interfaces (HTML §4), so `el instanceof
     // HTMLAnchorElement` and `typeof HTMLImageElement` work on real nodes.
     // Tags without an interface of their own stay plain HTMLElement.
@@ -3795,8 +4270,12 @@ const WRAPPERS_JS: &str = r#"
         __rk.canvasSlot = function (el) { var s = slotOf(el); return [s.gen, s.id]; };
         // MEDIA-AVF M1.2: the media element's state is the engine's, pushed with each
         // event (`__rk.mediaEvent` below) and read here; `load()` and `canPlayType()`
-        // ask the engine (`__rk.mediaCall`, web_media.rs). Playing, pausing and seeking
-        // come in later steps: `play()` still rejects and `pause()` does nothing.
+        // ask the engine (`__rk.mediaCall`, web_media.rs). M1.4: `play()`, `pause()`, a
+        // `currentTime` write, `volume`, `muted` and `playbackRate` are calls the engine
+        // runs at its next turn (where their events fire, as in Chrome 148,
+        // docs/diagnostics/2026-12-07/media_play_cft148.json). What a call changes at
+        // once (`paused`, `seeking`, `currentTime`) reads from the element's overrides
+        // until the engine's state has seen the call (`seq`).
         var media = HTMLMediaElement.prototype;
         ['HAVE_NOTHING', 'HAVE_METADATA', 'HAVE_CURRENT_DATA', 'HAVE_FUTURE_DATA', 'HAVE_ENOUGH_DATA'].forEach(function (k, i) {
             HTMLMediaElement[k] = media[k] = i;
@@ -3805,18 +4284,137 @@ const WRAPPERS_JS: &str = r#"
             HTMLMediaElement[k] = media[k] = i;
         });
         function mstate(el) { slotOf(el); return mediaStates.get(el) || MEDIA_INITIAL; }
+        function mval(el, k) {
+            var l = mediaLocal.get(el);
+            if (l && l.over && k in l.over) return l.over[k];
+            return mstate(el)[k];
+        }
+        function mcall(el, op, a, b) {
+            var s = slotOf(el), r = __rk.mediaCall(s.gen, s.id, op, a, b);
+            if (r === 'ok') mediaLocalOf(el).seq++;
+            return r;
+        }
+        function mover(el, values) {
+            var l = mediaLocalOf(el);
+            l.over = l.over || {};
+            for (var k in values) l.over[k] = values[k];
+        }
+        // `muted` starts as the element was made: with a `muted` attribute from the parser
+        // or a clone, true (HTML §4.8.11.10). The attribute is never read again: set or
+        // removed by script it changes nothing (Chrome 148, muted_attr_script /
+        // muted_attr_parsed), and the engine reads the same default.
+        function mmuted(el) {
+            var l = mediaLocalOf(el);
+            if (l.muted === null) l.muted = __rk.mediaCall(slotOf(el).gen, slotOf(el).id, 'defaultMuted') === true;
+            return l.muted;
+        }
         function getter(proto, name, read, write) {
             Object.defineProperty(proto, name, { get: read, set: write, enumerable: true, configurable: true });
         }
-        media.load = function load() { var s = slotOf(this); __rk.mediaCall(s.gen, s.id, 'load'); };
-        media.pause = function pause() {};
+        function finite(v, name) {
+            v = Number(v);
+            if (!isFinite(v)) throw new TypeError("Failed to set the '" + name + "' property on 'HTMLMediaElement': The provided double value is non-finite.");
+            return v;
+        }
+        media.load = function load() {
+            var s = slotOf(this);
+            __rk.mediaCall(s.gen, s.id, 'load');
+            // The load algorithm sets playbackRate back to defaultPlaybackRate at once
+            // (Chrome 148, rate_limits); a new `src` does it at the load's `emptied`.
+            var l = mediaLocal.get(this);
+            if (l) l.rate = l.defaultRate;
+        };
         media.canPlayType = function canPlayType(type) {
             if (arguments.length < 1) throw new TypeError("Failed to execute 'canPlayType' on 'HTMLMediaElement': 1 argument required, but only 0 present.");
             return __rk.mediaCall(0, 0, 'canPlayType', String(type));
         };
         media.play = function play() {
-            return Promise.reject(new g.DOMException('The element has no supported sources.', 'NotSupportedError'));
+            var el = this, l = mediaLocalOf(el);
+            if (mstate(el).error === 4) {
+                return Promise.reject(new g.DOMException('The element has no supported sources.', 'NotSupportedError'));
+            }
+            var wasPaused = mval(el, 'paused');
+            // An element attached to a MediaSource plays on the engine's clock, with no
+            // player host (MSE-M2).
+            var r = mcall(el, 'play', mmuted(el), mstate(el).mse != null);
+            if (r === 'none') return Promise.reject(new g.DOMException('The element has no supported sources.', 'NotSupportedError'));
+            if (r === 'blocked') {
+                return Promise.reject(new g.DOMException("play() failed because the user didn't interact with the document first.", 'NotAllowedError'));
+            }
+            var p = new Promise(function (resolve, reject) { l.pending.push([resolve, reject]); });
+            if (!wasPaused && mval(el, 'rs') >= 3) {
+                // Already playing: the promise resolves (HTML §4.8.11.8, play() step 7).
+                var now = l.pending.splice(0);
+                Promise.resolve().then(function () { now.forEach(function (x) { x[0](); }); });
+            }
+            mover(el, { paused: false, ended: false });
+            return p;
         };
+        media.pause = function pause() {
+            if (mcall(this, 'pause') === 'ok') mover(this, { paused: true });
+        };
+        getter(media, 'paused', function () { return mval(this, 'paused') !== false; });
+        getter(media, 'ended', function () { return !!mval(this, 'ended'); });
+        getter(media, 'seeking', function () { return !!mval(this, 'seeking'); });
+        getter(media, 'currentTime', function () { return mval(this, 't') || 0; }, function (v) {
+            v = finite(v, 'currentTime');
+            var st = mstate(this);
+            if (mcall(this, 'seek', v) !== 'ok') return;
+            // Before metadata it is the default playback start position (Chrome 148:
+            // the getter reads it, and the element seeks there once metadata is in).
+            if (st.rs === 0) { mover(this, { t: Math.max(0, v) }); return; }
+            var end = st.duration === null ? v : Math.min(v, st.duration);
+            mover(this, { t: Math.max(0, end), seeking: true, ended: false });
+        });
+        getter(media, 'volume', function () { return mediaLocalOf(this).volume; }, function (v) {
+            v = finite(v, 'volume');
+            if (v < 0 || v > 1) {
+                throw new g.DOMException("Failed to set the 'volume' property on 'HTMLMediaElement': The volume provided (" + v + ") is outside the range [0, 1].", 'IndexSizeError');
+            }
+            var l = mediaLocalOf(this);
+            if (l.volume === v) return;
+            l.volume = v;
+            mcall(this, 'volume', mmuted(this) ? 0 : v, mmuted(this));
+            mcall(this, 'event', 'volumechange');
+        });
+        getter(media, 'muted', function () { return mmuted(this); }, function (v) {
+            v = !!v;
+            var l = mediaLocalOf(this);
+            if (mmuted(this) === v) { l.muted = v; return; }
+            l.muted = v;
+            mcall(this, 'volume', v ? 0 : l.volume, v);
+            mcall(this, 'event', 'volumechange');
+        });
+        getter(media, 'defaultMuted', function () { return this.hasAttribute('muted'); }, function (v) {
+            if (v) this.setAttribute('muted', ''); else this.removeAttribute('muted');
+        });
+        getter(media, 'playbackRate', function () { return mediaLocalOf(this).rate; }, function (v) {
+            v = finite(v, 'playbackRate');
+            // Chrome 148: 0, or [0.0625, 16]; else NotSupportedError, the rate unchanged.
+            if (v !== 0 && (v < 0.0625 || v > 16)) {
+                throw new g.DOMException("Failed to set the 'playbackRate' property on 'HTMLMediaElement': The provided playback rate (" + v + ") is not in the supported playback range.", 'NotSupportedError');
+            }
+            var l = mediaLocalOf(this);
+            if (l.rate === v) return;
+            l.rate = v;
+            mcall(this, 'rate', v);
+            mcall(this, 'event', 'ratechange');
+        });
+        getter(media, 'defaultPlaybackRate', function () { return mediaLocalOf(this).defaultRate; }, function (v) {
+            v = finite(v, 'defaultPlaybackRate');
+            // Chrome 148: a value playbackRate would refuse is ignored, with no error.
+            if (v !== 0 && (v < 0.0625 || v > 16)) return;
+            var l = mediaLocalOf(this);
+            if (l.defaultRate === v) return;
+            l.defaultRate = v;
+            mcall(this, 'defaultRate', v);
+            mcall(this, 'event', 'ratechange');
+        });
+        ['autoplay', 'loop', 'controls'].forEach(function (name) {
+            getter(media, name, function () { return this.hasAttribute(name); }, function (v) {
+                if (v) this.setAttribute(name, ''); else this.removeAttribute(name);
+            });
+        });
         getter(media, 'src', function () {
             var v = this.getAttribute('src');
             if (v === null) return '';
@@ -3847,10 +4445,19 @@ const WRAPPERS_JS: &str = r#"
         getter(media, 'networkState', function () { return mstate(this).ns; });
         getter(media, 'duration', function () { var d = mstate(this).duration; return d === null ? NaN : d; });
         getter(media, 'currentSrc', function () { return mstate(this).src; });
-        getter(media, 'paused', function () { return true; });
-        getter(media, 'ended', function () { return false; });
-        getter(media, 'seeking', function () { return false; });
-        getter(media, 'currentTime', function () { return 0; }, function () {});
+        // srcObject (HTML §4.8.11.2): Chrome 148's MediaProvider is MediaStream or
+        // MediaSourceHandle, neither of which RustKit makes, so only null is taken; a
+        // MediaSource attaches by object URL (media_mse_cft148 src_object).
+        var srcObjects = new WeakMap();
+        getter(media, 'srcObject', function () {
+            var v = srcObjects.get(this);
+            return v === undefined ? null : v;
+        }, function (v) {
+            if (v !== null && v !== undefined && !(typeof g.MediaStream === 'function' && v instanceof g.MediaStream)) {
+                throw new TypeError("Failed to set the 'srcObject' property on 'HTMLMediaElement': The provided value is not of type '(MediaSourceHandle or MediaStream)'.");
+            }
+            srcObjects.set(this, v === undefined ? null : v);
+        });
         getter(media, 'error', function () {
             var st = mstate(this);
             if (st.error === null) return null;
@@ -3879,7 +4486,15 @@ const WRAPPERS_JS: &str = r#"
         getter(TimeRanges.prototype, 'length', function () { var l = rangesOf.get(this); if (!l) throw new TypeError('Illegal invocation'); return l.length; });
         TimeRanges.prototype.start = function start(i) { return rangeAt(this, i, false); };
         TimeRanges.prototype.end = function end(i) { return rangeAt(this, i, true); };
-        getter(media, 'buffered', function () { return ranges(mstate(this).buffered); });
+        // SourceBuffer.buffered (web_mse.js) answers the same interface.
+        __rk.timeRanges = ranges;
+        // An element attached to a MediaSource reads its buffered ranges live (MSE §2.4.4,
+        // as Chrome 148 does at an append's updateend); any other, the engine's state.
+        getter(media, 'buffered', function () {
+            var st = mstate(this);
+            var live = st.mse !== undefined && st.mse !== null && __rk.mseRanges ? __rk.mseRanges(st.mse) : null;
+            return ranges(live || st.buffered);
+        });
         getter(media, 'seekable', function () { return ranges(mstate(this).seekable); });
         var video = made.HTMLVideoElement.prototype;
         getter(video, 'videoWidth', function () { return mstate(this).w; });
@@ -3955,9 +4570,13 @@ const WRAPPERS_JS: &str = r#"
     // A node createElement / createTextNode / createComment / createDocumentFragment just made:
     // its type and interface are known, so no `info(wrap)` call. It is off the page's tree with no
     // token yet, so its wrapper is its handle, as on wrap()'s off-tree path (DOM-NODE-TABLE).
+    // One descriptor, its `value` set per call: defineProperty reads it at once and keeps nothing of it.
+    var SLOT_DESC = objCreate(null);
     function wrapNew(id, t, proto) {
         var w = N.handle(gen, id, proto) || objCreate(proto);
-        defineOwn(w, SLOT, { value: slotRecord(id, t) });
+        SLOT_DESC.value = slotRecord(id, t);
+        defineOwn(w, SLOT, SLOT_DESC);
+        SLOT_DESC.value = undefined;
         cache[id] = w;
         return w;
     }
@@ -5327,7 +5946,7 @@ const WRAPPERS_JS: &str = r#"
     }
     function customVars(el) {
         for (var e = el; e; e = e.parentElement) {
-            var raw = info(e, 'computed');
+            var raw = info(e, 'cstyle');
             if (!raw || raw.indexOf('\ncustom\t') < 0) continue;
             var vars = {};
             raw.split('\n').forEach(function (line) {
@@ -5339,8 +5958,33 @@ const WRAPPERS_JS: &str = r#"
         }
         return null;
     }
-    function computedMap(el, pseudo) {
-        var raw = info(el, 'computed');
+    // REBUILD-AUDIT-READS: the properties whose resolved value is the used value, which
+    // only a layout knows (CSSOM §9 "resolved value": `height`, `margin-*`, `padding-*`,
+    // `width` are the used value for an element that is rendered; `bottom`, `left`, `right`,
+    // `top` the used value for a positioned element; Blink's `IsLayoutDependent` adds the
+    // logical sizes and insets, `transform` (a matrix with percentages resolved against the
+    // box), `transform-origin`, `perspective-origin` and the grid templates (the used track
+    // sizes)). `line-height` is the resolved computed value (`normal`, or px from the font
+    // size): no layout. RustKit adds the border widths and styles and the corner radii (and
+    // every shorthand and logical name over them): Blink reads them off the computed style,
+    // but `computed_style_lines` takes the widths from the laid-out box (a `none` style is
+    // told from its zero width) and resolves radii against the border box, so a box that was
+    // never laid out reads 0. A read of one of these lays the page out first (forced layout),
+    // as before; every other property reads a style-only build (`cstyle`). Names arrive
+    // kebab-cased, flow-relative sizes already mapped to `width`/`height`.
+    var LAYOUT_DEPENDENT = { 'width': 1, 'height': 1, 'top': 1, 'right': 1, 'bottom': 1, 'left': 1,
+        'transform': 1, 'transform-origin': 1, 'perspective-origin': 1,
+        'grid-template-columns': 1, 'grid-template-rows': 1, 'grid-template': 1, 'grid': 1 };
+    function layoutDependent(n) {
+        if (hasOwn(WEBKIT_ALIASES, n)) n = WEBKIT_ALIASES[n];
+        if (hasOwn(LAYOUT_DEPENDENT, n) || /^(margin|padding|inset)(-|$)/.test(n)) return true;
+        return /^border(-|$)/.test(n) && !/(-color|^border-(collapse|spacing|image.*))$/.test(n);
+    }
+    // `mode` 'layout' reads the last layout, laid out again after a write (`computed`);
+    // 'style' reads a style-only build (`cstyle`, REBUILD-AUDIT-READS).
+    function computedMap(el, pseudo, mode) {
+        var style = mode === 'style';
+        var raw = info(el, style ? 'cstyle' : 'computed');
         var m = {}, own = null, prefix = pseudo ? pseudo + ' ' : null;
         if (raw) {
             raw.split('\n').forEach(function (line) {
@@ -5365,13 +6009,13 @@ const WRAPPERS_JS: &str = r#"
                 }
             });
             markFill(m, true);
-        } else if (info(el, 'laidout')) {
+        } else if (info(el, style ? 'haslayout' : 'laidout')) {
             m.display = 'none';
             m.visibility = 'visible';
         }
         // Unset radii are 0px, the way Chrome serialises the computed
         // initial value. An empty string makes Number.parseInt return NaN.
-        if (raw || info(el, 'laidout')) {
+        if (raw || info(el, style ? 'haslayout' : 'laidout')) {
             ['border-radius', 'border-top-left-radius', 'border-top-right-radius',
              'border-bottom-right-radius', 'border-bottom-left-radius'].forEach(function (n) {
                 if (!Object.prototype.hasOwnProperty.call(m, n)) m[n] = '0px';
@@ -5391,7 +6035,7 @@ const WRAPPERS_JS: &str = r#"
         // and publishes no row for them, where Chromium reads the value.
         var inline = el.style;
         if (inline) {
-            var stale = !!info(el, 'stale');
+            var stale = !!info(el, style ? 'stale:style' : 'stale');
             var slot = inline.length ? slotOf(el) : null;
             // A flow-relative size and its physical property are one property (LOGICAL-SIZE):
             // the later of the two declarations is the one that counts, under the physical name.
@@ -5483,7 +6127,15 @@ const WRAPPERS_JS: &str = r#"
     };
     var PHYSICAL_SIZES = { 'width': 1, 'height': 1, 'min-width': 1, 'min-height': 1, 'max-width': 1, 'max-height': 1 };
     function makeComputed(el, pseudo) {
-        var m = pseudo === null ? {} : computedMap(el, pseudo);
+        // REBUILD-AUDIT-READS: nothing is resolved at the call. The first read of a property
+        // takes the map of its kind (`layoutDependent`): a layout's, or a style-only build's.
+        // Each map is kept once taken, as the one map was before, so a value read stays what
+        // it read; the map not yet taken reads the DOM as it is at its first read.
+        var maps = { layout: null, style: null };
+        function mapOf(mode) {
+            return maps[mode] || (maps[mode] = pseudo === null ? {} : computedMap(el, pseudo, mode));
+        }
+        function mapFor(n) { return mapOf(layoutDependent(n) ? 'layout' : 'style'); }
         // Listed on demand: a read of one property should not pay for the
         // list. Longhands with a value, `-webkit-` names last, as Chromium.
         // Built once per object. Only a published value can be empty; a name
@@ -5497,6 +6149,8 @@ const WRAPPERS_JS: &str = r#"
                 seen[n] = true;
                 list.push(n);
             };
+            // The list is the whole declaration: the layout's map.
+            var m = mapOf('layout');
             for (var n in m) {
                 if (hasOwn(m, n) && m[n] !== '') add(n);
                 else if (hasOwn(m, n)) seen[n] = true;
@@ -5516,7 +6170,8 @@ const WRAPPERS_JS: &str = r#"
             var v = cache[n];
             if (v !== undefined) return v;
             // A flow-relative size reads its physical property (horizontal-tb; LOGICAL-SIZE).
-            v = computedValue(m, hasOwn(LOGICAL_SIZES, n) ? LOGICAL_SIZES[n] : n);
+            var name = hasOwn(LOGICAL_SIZES, n) ? LOGICAL_SIZES[n] : n;
+            v = computedValue(mapFor(name), name);
             if (v === undefined) return customValue(n);
             return (cache[n] = v);
         }
@@ -5525,7 +6180,7 @@ const WRAPPERS_JS: &str = r#"
         // A custom property not set inline: the cascaded (inherited) value.
         function customValue(n) {
             if (pseudo === null || n.indexOf('--') !== 0) return '';
-            var vars = m.__vars || customVars(el);
+            var vars = mapOf('style').__vars || customVars(el);
             return vars && Object.prototype.hasOwnProperty.call(vars, n) ? vars[n] : '';
         }
         var own = {
@@ -5551,7 +6206,7 @@ const WRAPPERS_JS: &str = r#"
                 if (c0 >= 48 && c0 <= 57 && /^(0|[1-9][0-9]*)$/.test(p)) return names()[+p];
                 if (p in t) return Reflect.get(t, p, r);
                 var n = p.indexOf('--') === 0 ? p : kebab(p).replace(/^webkit-/, '-webkit-');
-                return p === 'cssFloat' ? (m['float'] || '') : read(n);
+                return p === 'cssFloat' ? (mapOf('style')['float'] || '') : read(n);
             },
             set: function (t, p) { if (typeof p === 'string' && !(p in t)) ro(); return false; }
         });
@@ -6196,9 +6851,16 @@ const WRAPPERS_JS: &str = r#"
         // The host lowercases ASCII only (`to_ascii_lowercase`); toLowerCase would also fold the
         // Kelvin sign. createElement makes an HTML element in every document, so its interface is
         // what elementProto gives the HTML namespace (node_apis.js answers base(id) for it).
-        var lt = /[A-Z]/.test(tag) ? tag.replace(/[A-Z]+/g, function (c) { return c.toLowerCase(); }) : tag;
-        var el = wrapNew(r, 1, elementProtos[lt] || HTMLElement.prototype);
-        if (HOOKS.scripts) HOOKS.scripts.created(el);
+        // A name already in the table is lowercase: the common one answers with one property read, no
+        // regular expression (DOM-BINDING-CALL).
+        var lt = tag, proto = elementProtos[tag];
+        if (!proto) {
+            lt = /[A-Z]/.test(tag) ? tag.replace(/[A-Z]+/g, function (c) { return c.toLowerCase(); }) : tag;
+            proto = elementProtos[lt] || HTMLElement.prototype;
+        }
+        var el = wrapNew(r, 1, proto);
+        // Only a <script> is told of its creation (`created` answers for anything else with no change).
+        if (lt === 'script' && HOOKS.scripts) HOOKS.scripts.created(el);
         return el;
     };
     Document.prototype.createTextNode = function (data) {
@@ -6237,6 +6899,18 @@ const WRAPPERS_JS: &str = r#"
             throw new DOMException("Failed to execute 'createDocumentFragment' on 'Document'.", r);
         }
         return wrapNew(r, 11, DocumentFragment.prototype);
+    };
+    // `new DocumentFragment()`, `new Text(data)` and `new Comment(data)` make
+    // nodes of the current document, as its factories do; cargurus.com's
+    // header (Radix UI Select) builds its portal in a `new DocumentFragment()`.
+    MAKE.DocumentFragment = function () { return Document.prototype.createDocumentFragment.call(g.document); };
+    MAKE.Text = function (data) { return Document.prototype.createTextNode.call(g.document, data === undefined ? '' : data); };
+    MAKE.Comment = function (data) { return Document.prototype.createComment.call(g.document, data === undefined ? '' : data); };
+    // `new Document()`: a new document with no children.
+    MAKE.Document = function () {
+        var d = new g.DOMParser().parseFromString('<html></html>', 'text/html');
+        while (d.firstChild) d.removeChild(d.firstChild);
+        return d;
     };
     // DOM Range (DOM §5) and createContextualFragment (DOM Parsing). A new
     // range is collapsed at the start of its document. createContextualFragment
@@ -7190,16 +7864,63 @@ const WRAPPERS_JS: &str = r#"
     // by the HTMLMediaElement getters. `__rk.mediaEvent(id, type, state)` sets it (when
     // `state` is given, as JSON) and then fires `type` (when given): trusted, at the
     // element only, so a handler reads the state as of its own event.
-    var MEDIA_INITIAL = { rs: 0, ns: 0, duration: null, src: '', error: null, w: 0, h: 0, buffered: [], seekable: [] };
+    // M1.4: what a playback call changed at once (`over`), the volume, muted and rate
+    // script set, and the play() promises waiting (HTML §4.8.11.8): resolved when
+    // `playing` fires, rejected when `pause` or a new load's `emptied` (AbortError) or a
+    // source failure (NotSupportedError) does.
+    var MEDIA_INITIAL = { rs: 0, ns: 0, duration: null, src: '', error: null, w: 0, h: 0, buffered: [], seekable: [], paused: true, seeking: false, ended: false, t: 0, seq: 0 };
     var mediaStates = new WeakMap();
+    var mediaLocal = new WeakMap();
+    function mediaLocalOf(el) {
+        var l = mediaLocal.get(el);
+        if (!l) {
+            l = { seq: 0, over: null, volume: 1, muted: null, rate: 1, defaultRate: 1, pending: [] };
+            mediaLocal.set(el, l);
+        }
+        return l;
+    }
     __rk.mediaEvent = function (id, type, state) {
         var target = typeof id === 'number' ? wrap(id) : null;
         if (!target) return;
-        if (state) mediaStates.set(target, JSON.parse(state));
+        if (state) {
+            var st = JSON.parse(state);
+            // JSON has no Infinity: an MSE stream of unknown length sends it as a string.
+            if (st.duration === 'Infinity') st.duration = Infinity;
+            mediaStates.set(target, st);
+            var l = mediaLocal.get(target);
+            if (l && l.over && st.seq >= l.seq) l.over = null;
+        }
         if (!type) return;
+        // A new load (HTML §4.8.11.5): playbackRate is back to defaultPlaybackRate (the
+        // engine fires `ratechange` when that changed it).
+        var reset = mediaLocal.get(target);
+        if (type === 'emptied' && reset) reset.rate = reset.defaultRate;
         var ev = make('Event', type);
         trust(ev);
         dispatchTo(target, ev);
+        var local = mediaLocal.get(target);
+        if (!local || !local.pending.length) return;
+        if (type === 'emptied') {
+            local.pending.splice(0).forEach(function (x) {
+                x[1](new g.DOMException('The play() request was interrupted by a new load request.', 'AbortError'));
+            });
+        } else if (type === 'playing') {
+            local.pending.splice(0).forEach(function (x) { x[0](); });
+        } else if (type === 'pause') {
+            local.pending.splice(0).forEach(function (x) {
+                x[1](new g.DOMException('The play() request was interrupted by a call to pause().', 'AbortError'));
+            });
+        } else if (type === 'error' && mediaStates.get(target).error === 4) {
+            local.pending.splice(0).forEach(function (x) {
+                x[1](new g.DOMException('The element has no supported sources.', 'NotSupportedError'));
+            });
+        }
+    };
+    // MEDIA-AVF M1 step 5: the engine asks for a `controls` media element's controls
+    // (web_media_controls.js builds them).
+    __rk.mediaControls = function (id) {
+        var target = typeof id === 'number' ? wrap(id) : null;
+        if (target && __rk.buildMediaControls) __rk.buildMediaControls(target);
     };
     __rk.imageLoaded = function (id, width, height, url) {
         var target = typeof id === 'number' ? wrap(id) : null;
@@ -7443,7 +8164,9 @@ const WRAPPERS_JS: &str = r#"
     // (the event is trusted) nor replace it. The key arrives as an
     // argument, never in script source (`DomBindings::fire_key_event`).
     __rk.fireKey = function (id, type, init) {
-            var target = typeof id === 'number' ? wrap(id) : g.document.activeElement;
+            // The focused element itself, inside a shadow tree too (not
+            // `document.activeElement`, its host there).
+            var target = typeof id === 'number' ? wrap(id) : (__rk.focusedElement() || g.document.activeElement);
             if (!target) return true;
             init = bare(init);
             init.bubbles = true;
@@ -7563,7 +8286,7 @@ const WRAPPERS_JS: &str = r#"
     EventTarget.prototype.addEventListener = function (type, cb, opts) {
         if (typeof cb !== 'function' && !(cb && typeof cb.handleEvent === 'function')) return;
         var t = thisTarget(this), all = LISTENERS.get(t);
-        if (!all) { all = {}; LISTENERS.set(t, all); }
+        if (!all) { all = objCreate(null); LISTENERS.set(t, all); }
         type = String(type);
         var list = all[type] || (all[type] = []), capture = flag(opts, 'capture');
         // The `signal` option: an aborted signal adds nothing, and a later
@@ -7846,12 +8569,16 @@ const WRAPPERS_JS: &str = r#"
         Object.defineProperty(g.HTMLBodyElement.prototype, name, desc);
         Object.defineProperty(g.HTMLFrameSetElement.prototype, name, desc);
     });
-    function invoke(t, event, phase, capture) {
+    function invoke(t, event, phase, capture, at) {
         mapSet(EV_CURRENT, event, t);
         mapSet(EV_PHASE, event, phase);
         // A listener sees the target as its own tree sees it: a node inside a
         // shadow tree is the host to a listener outside.
-        if (HOOKS.retarget && event[ORIGIN]) mapSet(EV_TARGET, event, HOOKS.retarget(event[ORIGIN], t));
+        var pinfo = at === undefined ? undefined : mapGet(PINFO, event);
+        if (pinfo) {
+            mapSet(EV_TARGET, event, pinfo.tgt[at]);
+            if (pinfo.rt0) setRelated(event, pinfo.rt[at]);
+        } else if (HOOKS.retarget && event[ORIGIN]) mapSet(EV_TARGET, event, HOOKS.retarget(event[ORIGIN], t));
         var type = evType(event);
         var all = LISTENERS.get(t), list = all && all[type];
         // A replayed `load` (below) reaches only what its record holds.
@@ -7863,7 +8590,7 @@ const WRAPPERS_JS: &str = r#"
         if (legacy && mapHas(EVTYPE, event) && !(list && list.length) && typeof handlerOf(t, type) !== 'function' &&
             ((all && all[legacy] && all[legacy].length) || typeof handlerOf(t, legacy) === 'function')) {
             mapSet(EVTYPE, event, legacy);
-            try { invoke(t, event, phase, capture); } finally { mapSet(EVTYPE, event, type); }
+            try { invoke(t, event, phase, capture, at); } finally { mapSet(EVTYPE, event, type); }
             return;
         }
         if (list) {
@@ -7900,6 +8627,51 @@ const WRAPPERS_JS: &str = r#"
         var p = n.parentNode;
         // A composed event goes on from a shadow root to its host.
         return p || (HOOKS.shadowParent ? HOOKS.shadowParent(n, event) : null);
+    }
+    // The engine's own relatedTarget field is a plain own property: a listener sees the one its tree
+    // sees (DOM §2.9 sets it per node of the path).
+    function setRelated(event, v) {
+        if (hasOwn(event, 'relatedTarget')) { try { event.relatedTarget = v; } catch (_) {} }
+    }
+    // DOM §2.9 "dispatch": the event path through shadow trees, one entry per node, from the target
+    // out: `tgt` the target a listener there sees, `rt` its relatedTarget, `rootClosed` and
+    // `slotClosed` what composedPath() hides. A parent is a node's assigned slot, else its parent;
+    // a shadow root's is its host, unless the event is not composed and the root is the target's own.
+    // The walk stops at the relatedTarget's retargeting: an event between two nodes of one closed
+    // tree never reaches outside it, and an event at a host whose relatedTarget is inside it
+    // reaches no listener at all (an empty path).
+    function shadowPath(t, event) {
+        var SE = HOOKS.shadowEvent, nodes = [];
+        var rt0 = hasOwn(event, 'relatedTarget') ? event.relatedTarget : null;
+        if (rt0 !== null && rt0 !== g && rt0 !== doc && !(typeof rt0 === 'object' && rt0[SLOT])) rt0 = null;
+        var info = { tgt: [], rt: [], adj: [], rootClosed: [], slotClosed: [], shadowed: [], rt0: rt0 };
+        // The parent chain, in one host call; the Window after the document (not for `load`).
+        var chain = t === g || t === doc ? null : SE.path(t, !!event.composed);
+        if (!chain) return null;
+        var n = chain.nodes.length;
+        if (chain.nodes[n - 1] === doc && evType(event) !== 'load') {
+            chain.nodes.push(g); chain.flags.push(0); chain.ids.push(-1); chain.roots.push(-1);
+        }
+        var total = chain.nodes.length;
+        var related = rt0 ? HOOKS.retarget(rt0, t) : null;
+        if (t === related && t !== rt0) return { nodes: nodes, info: info };
+        function add(k, adj, rel, cur) {
+            nodes.push(chain.nodes[k]); info.tgt.push(cur); info.adj.push(adj); info.rt.push(rel);
+            info.shadowed.push((chain.flags[k] & 16) !== 0); info.rootClosed.push((chain.flags[k] & 2) !== 0); info.slotClosed.push((chain.flags[k] & 4) !== 0);
+        }
+        add(0, t, related, t);
+        var cur = t, troot = chain.roots[0], inside = true;
+        // Out of the target's own tree: the next node is the host of the tree's root.
+        if (total > 1 && (chain.flags[1] & 8) && chain.ids[0] === troot) inside = false;
+        for (var k = 1; k < total; k++) {
+            var parent = chain.nodes[k];
+            var rel = rt0 ? HOOKS.retarget(rt0, parent) : null;
+            if (parent === g || inside) add(k, null, rel, cur);
+            else if (parent === rel) break;
+            else { cur = parent; troot = chain.roots[k]; inside = true; add(k, parent, rel, cur); }
+            if (k + 1 < total && (chain.flags[k + 1] & 8) && chain.ids[k] === troot) inside = false;
+        }
+        return { nodes: nodes, info: info };
     }
     // What a `load` dispatched at `target` right now would call: its own
     // listeners and handler, and the capturing listeners above it (`load`
@@ -7967,19 +8739,25 @@ const WRAPPERS_JS: &str = r#"
         // Only the engine's own event, on its one dispatch, is trusted.
         stamp(event);
         if (setHas(UNDISPATCHED, event)) setDrop(UNDISPATCHED, event); else setDrop(TRUSTED, event);
-        var t = thisTarget(this), path = [], i;
-        for (var n = t; n; n = eventParent(n, event)) path.push(n);
+        var t = thisTarget(this), path = [], i, pinfo = null;
+        if (HOOKS.shadowEvent) {
+            var built = shadowPath(t, event);
+            if (built) { path = built.nodes; pinfo = built.info; mapSet(PINFO, event, pinfo); }
+        }
+        if (!pinfo) {
+            for (var n = t; n; n = eventParent(n, event)) path.push(n);
+        }
         mapSet(EV_TARGET, event, t);
         event[ORIGIN] = t;
         event[PATH] = path;
-        var activated = activationFor(t, event);
+        var activated = path.length ? activationFor(t, event) : null;
         setAdd(DISPATCHING, event);
         try {
-            for (i = path.length - 1; i > 0 && !event[STOP]; i--) invoke(path[i], event, 1, true);
-            if (!event[STOP]) invoke(t, event, 2, true);
-            if (!event[STOP]) invoke(t, event, 2, false);
+            for (i = path.length - 1; i > 0 && !event[STOP]; i--) invoke(path[i], event, 1, true, pinfo ? i : undefined);
+            if (path.length && !event[STOP]) invoke(t, event, 2, true, pinfo ? 0 : undefined);
+            if (path.length && !event[STOP]) invoke(t, event, 2, false, pinfo ? 0 : undefined);
             if (event.bubbles) {
-                for (i = 1; i < path.length && !event[STOP]; i++) invoke(path[i], event, 3, false);
+                for (i = 1; i < path.length && !event[STOP]; i++) invoke(path[i], event, 3, false, pinfo ? i : undefined);
             }
         } finally {
             setDrop(DISPATCHING, event);
@@ -7988,7 +8766,20 @@ const WRAPPERS_JS: &str = r#"
             mapSet(EV_PHASE, event, 0);
             // After dispatch the target is the outermost host (the node
             // itself when it is in the document), and there is no path.
-            mapSet(EV_TARGET, event, HOOKS.retarget ? HOOKS.retarget(t, g) : t);
+            if (pinfo) {
+                // The last node with a target of its own: if that target, or its relatedTarget, is in a
+                // shadow tree, both read null once the dispatch is over; an event no listener heard has
+                // no target.
+                var last = -1;
+                for (var j = pinfo.adj.length - 1; j >= 0 && last < 0; j--) if (pinfo.adj[j]) last = j;
+                var SEnd = HOOKS.shadowEvent;
+                if (last < 0) mapSet(EV_TARGET, event, null);
+                else if (pinfo.shadowed[last] || (pinfo.rt[last] && SEnd && SEnd.inShadow(pinfo.rt[last]))) {
+                    mapSet(EV_TARGET, event, null);
+                    if (pinfo.rt0) setRelated(event, null);
+                } else mapSet(EV_TARGET, event, pinfo.adj[last]);
+                mapSet(PINFO, event, null);
+            } else mapSet(EV_TARGET, event, HOOKS.retarget ? HOOKS.retarget(t, g) : t);
             event[ORIGIN] = null;
             event[PATH] = null;
         }
@@ -8109,7 +8900,35 @@ const WRAPPERS_JS: &str = r#"
         enumerable: true, configurable: true
     });
     // The nodes the event is going through, target first; empty outside dispatch.
-    Event.prototype.composedPath = function () { return this[PATH] ? this[PATH].slice() : []; };
+    // DOM §2.2 composedPath(): the path as the current listener may see it. A node inside a closed
+    // tree is hidden from a listener outside it (and a closed tree's slot, from the tree it slots into).
+    Event.prototype.composedPath = function () {
+        var path = this[PATH];
+        if (!path) return [];
+        var pi = mapGet(PINFO, this);
+        if (!pi) return path.slice();
+        var current = mapGet(EV_CURRENT, this);
+        if (!current || !path.length) return [];
+        var out = [current], level = 0, at = 0, idx;
+        for (idx = path.length - 1; idx >= 0; idx--) {
+            if (pi.rootClosed[idx]) level++;
+            if (path[idx] === current) { at = idx; break; }
+            if (pi.slotClosed[idx]) level--;
+        }
+        var now = level, max = level;
+        for (idx = at - 1; idx >= 0; idx--) {
+            if (pi.rootClosed[idx]) now++;
+            if (now <= max) out.unshift(path[idx]);
+            if (pi.slotClosed[idx]) { now--; if (now < max) max = now; }
+        }
+        now = level; max = level;
+        for (idx = at + 1; idx < path.length; idx++) {
+            if (pi.slotClosed[idx]) now++;
+            if (now <= max) out.push(path[idx]);
+            if (pi.rootClosed[idx]) { now--; if (now < max) max = now; }
+        }
+        return out;
+    };
     Event.prototype.stopPropagation = function () { this[STOP] = true; };
     // DOM §2.2: the legacy alias. Reading it is the stop-propagation flag;
     // setting it true is stopPropagation(), setting it false does nothing.
@@ -8205,6 +9024,109 @@ const WRAPPERS_JS: &str = r#"
     // The global `document` becomes the Document wrapper.
     var doc = g.document;
     Object.setPrototypeOf(doc, Document.prototype);
+    // DOCUMENT-ACCESSORS-ON-PROTOTYPE: readyState, cookie, referrer, URL,
+    // domain and lastModified are accessors on Document.prototype, as in
+    // Chrome for Testing 148 (enumerable, configurable; cookie and domain
+    // with setters; a getter called on a non-document throws TypeError), not
+    // own data properties of `document`. A page that wraps one does
+    // Object.getOwnPropertyDescriptor(Document.prototype, name).get.call(document)
+    // (Transcend's airgap.js on vimeo): that descriptor was undefined.
+    // Each document's values live here; the engine writes them through
+    // __rk.setDocState, since a page's assignment to a getter-only docAccessor
+    // does nothing (TypeError in strict code), as in Chrome.
+    var docStateMap = new WeakMap();
+    function docPad2(n) { return (n < 10 ? '0' : '') + n; }
+    function docLastModifiedNow() {
+        var t = new Date();
+        return docPad2(t.getMonth() + 1) + '/' + docPad2(t.getDate()) + '/' + t.getFullYear() + ' ' +
+            docPad2(t.getHours()) + ':' + docPad2(t.getMinutes()) + ':' + docPad2(t.getSeconds());
+    }
+    // A document no engine code set up (DOMParser's, createHTMLDocument's)
+    // reads Chrome's defaults: complete, the creator's URL, no referrer.
+    function docStateOf(d) {
+        // A real document is a host node (slotOf throws 'Illegal
+        // invocation' for an object that only inherits the prototype).
+        if (!(d instanceof Document)) throw new TypeError('Illegal invocation');
+        slotOf(d);
+        var st = docStateMap.get(d);
+        if (!st) {
+            st = { readyState: 'complete', URL: docStateMap.get(doc) ? docStateMap.get(doc).URL : 'about:blank',
+                   referrer: '', lastModified: docLastModifiedNow() };
+            docStateMap.set(d, st);
+        }
+        return st;
+    }
+    docStateMap.set(doc, {
+        readyState: Object.prototype.hasOwnProperty.call(doc, 'readyState') ? String(doc.readyState) : 'loading',
+        URL: Object.prototype.hasOwnProperty.call(doc, 'URL') ? String(doc.URL) : 'about:blank',
+        referrer: Object.prototype.hasOwnProperty.call(doc, 'referrer') ? String(doc.referrer) : '',
+        lastModified: docLastModifiedNow()
+    });
+    ['readyState', 'cookie', 'referrer', 'URL', 'domain', 'lastModified'].forEach(function (k) { delete doc[k]; });
+    // The window's effective domain (HTML "document.domain"): the host of
+    // the page's URL until script sets a parent domain. Every document of
+    // this window reads it, as Chrome's DOMParser and createHTMLDocument
+    // documents do.
+    var docEffectiveDomain = null;
+    function docHostOf(url) {
+        var m = /^[a-z][a-z0-9+.-]*:\/\/(?:[^@\/?#]*@)?(\[[^\]]*\]|[^:\/?#]*)/i.exec(url);
+        return m ? m[1].toLowerCase() : '';
+    }
+    var docCookieAccess = null;
+    function docAccessor(name, get, set) {
+        // No `set` key at all for a getter-only member: Boa refuses an
+        // explicit `set: undefined`.
+        var desc = { get: get, enumerable: true, configurable: true };
+        if (set) desc.set = set;
+        Object.defineProperty(Document.prototype, name, desc);
+    }
+    docAccessor('readyState', function () { return docStateOf(this).readyState; });
+    docAccessor('URL', function () { return docStateOf(this).URL; });
+    docAccessor('referrer', function () { return docStateOf(this).referrer; });
+    docAccessor('lastModified', function () { return docStateOf(this).lastModified; });
+    docAccessor('domain', function () {
+        docStateOf(this);
+        return docEffectiveDomain !== null ? docEffectiveDomain : docHostOf(docStateOf(doc).URL);
+    }, function (v) {
+        docStateOf(this);
+        // HTML "document.domain" setter: a document with no browsing context
+        // (DOMParser's, createHTMLDocument's) refuses it, as Chrome 148 does.
+        if (this !== doc) {
+            throw new DOMException("Failed to set the 'domain' property on 'Document': " +
+                "the document has no browsing context.", 'SecurityError');
+        }
+        var now = docEffectiveDomain !== null ? docEffectiveDomain : docHostOf(docStateOf(doc).URL);
+        v = String(v).toLowerCase();
+        // A single label is a public suffix ('test', 'com'); Chrome refuses it.
+        // Multi-label public suffixes (co.uk) need the public suffix list,
+        // which the engine does not carry yet.
+        if (v.indexOf('.') < 0) {
+            throw new DOMException("Failed to set the 'domain' property on 'Document': '" + v +
+                "' is a top-level domain.", 'SecurityError');
+        }
+        // The current host or a parent of it; anything else is refused.
+        if (v === '' || !(v === now || (now.length > v.length && now.slice(-(v.length + 1)) === '.' + v))) {
+            throw new DOMException("Failed to set the 'domain' property on 'Document': '" + v +
+                "' is not a suffix of '" + now + "'.", 'SecurityError');
+        }
+        docEffectiveDomain = v;
+    });
+    // The page's own document reads and writes the cookie jar the engine
+    // hands over (__rk.cookieAccess); any other document has no cookies.
+    docAccessor('cookie', function () {
+        docStateOf(this);
+        return this === doc && docCookieAccess ? docCookieAccess.get() : '';
+    }, function (v) {
+        docStateOf(this);
+        if (this === doc && docCookieAccess) docCookieAccess.set(String(v));
+    });
+    __rk.cookieAccess = function (get, set) { docCookieAccess = { get: get, set: set }; };
+    // The engine's writes: `document.readyState = ...` and friends from Rust.
+    __rk.setDocState = function (d, name, value) {
+        var st = docStateOf(d);
+        st[name] = String(value);
+        if (name === 'URL') docEffectiveDomain = d === doc ? null : docEffectiveDomain;
+    };
     // The stub's own factories would shadow the Rust-backed ones.
     delete doc.createElement;
     delete doc.createTextNode;
@@ -8272,6 +9194,14 @@ const WRAPPERS_JS: &str = r#"
         var s = node != null ? node[SLOT] : undefined;
         if (!s || s.gen !== gen) return -1;
         return N.info(s.gen, s.id, 'sheetGen');
+    };
+    // web_cssom.js: a <link rel=stylesheet>'s loaded sheet. Without `text`:
+    // a number that changes when the sheet does, 0 while it has none. With
+    // `text`: the sheet's text, or null when it is another origin's.
+    __rk.linkSheet = function (node, text) {
+        var s = node != null ? node[SLOT] : undefined;
+        if (!s || s.gen !== gen) return text ? null : 0;
+        return N.info(s.gen, s.id, text ? 'linkSheetText' : 'linkSheet');
     };
 
     // For dom/editing.js, which deletes it.
@@ -8792,6 +9722,12 @@ mod tests {
             ]
         );
         assert_eq!(log.records[5].child, Some(outside));
+        // POSITIONAL-REMOVALS: what leaves a parent records its place; what joins one does not. `outside`
+        // was appended after `main`'s own element, which is the one before its gap.
+        assert!(log.records[5].gap.is_some(), "the old side of a move");
+        assert_eq!(log.records[6].gap, None, "the new side of a move");
+        assert!(log.records[7].gap.is_some_and(|g| g.after.is_some()), "a remove");
+        assert!(log.records[9..13].iter().all(|r| r.gap.is_none()), "inserts");
         assert!(b.take_mutation_log().is_empty(), "taking resets it");
         assert_eq!(b.take_dirty(), DomDirty::Style, "the bucket is unchanged by the log");
     }

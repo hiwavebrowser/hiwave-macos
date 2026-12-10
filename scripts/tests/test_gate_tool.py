@@ -58,11 +58,28 @@ class Config(unittest.TestCase):
         self.assertEqual(light.tier, "light")
         names = [n for n, _, _ in stages.stages(light)]
         self.assertIn("campaign", names)
-        for full in ("board", "ab", "wpt", "test262", "realwindow"):
+        for full in ("board", "ab", "anim", "wpt", "test262", "realwindow"):
             self.assertNotIn(full, names)
         self.assertEqual(cfg(member_tier="full").tier, "full")
         self.assertIn("realwindow", [n for n, _, _ in stages.stages(cfg(member_tier="full"))])
         self.assertEqual(cfg('tier = "full"').tier, "full")
+
+    def test_a_member_resolve_reaches_the_member_and_does_not_set_allow_draft(self):
+        # Batch 173 (2026-12-04): Member was built with `resolve` as a positional argument after allow_draft and
+        # allow_no_r1 were added before it, so the resolve dict landed in allow_draft and resolve stayed empty: the
+        # dry run stopped on a conflict the config resolves, and a member with a resolve passed preflight as a draft.
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "res").mkdir()
+            (d / "res" / "lib.rs").write_text("x\n", encoding="utf-8")
+            text = ('number = 9\nbase = "%s"\nbase_tree = "%s"\nworktree = "/nonexistent/wt"\n'
+                    '[[member]]\npr = 1\nhead = "%s"\n'
+                    '  [member.resolve]\n  "crates/x/src/lib.rs" = "res/lib.rs"\n') % (SHA_A, SHA_B, SHA_A)
+            (d / "b.toml").write_text(text, encoding="utf-8")
+            m = config.load(d / "b.toml").members[0]
+            self.assertEqual(m.resolve, {"crates/x/src/lib.rs": d / "res" / "lib.rs"})
+            self.assertIs(m.allow_draft, False)
+            self.assertIs(m.allow_no_r1, False)
 
     def test_a_short_sha_a_repeated_pr_and_an_unknown_tier_are_refused(self):
         with self.assertRaises(config.ConfigError):
@@ -420,6 +437,175 @@ class RunMachinery(unittest.TestCase):
             self.assertTrue(any("WPT baseline" in m for m in missing(store.inputs(b, "full"))))
 
 
+
+class OfflinePullHeads(unittest.TestCase):
+    # Batch 188 try 1 (2026-12-07): a test-only commit moved #1750's head after the cut; the offline preflight
+    # passed and the merge stage stopped ("fetched head of #1750 is not f63954ae") after base gate 0.
+    def test_a_moved_pull_head_stops_an_offline_preflight(self):
+        members = [config.Member(1, SHA_A), config.Member(2, SHA_B)]
+        live = {1: SHA_A, 2: "c" * 40}
+        probs = stages.pull_head_problems(members, live.get)
+        self.assertEqual(len(probs), 1)
+        self.assertTrue(probs[0].startswith("#2 pull/2/head is cccccccc, not the batch file's bbbbbbbb"), probs[0])
+
+    def test_pull_heads_at_the_batch_heads_or_unreadable_pass(self):
+        members = [config.Member(1, SHA_A), config.Member(2, SHA_B)]
+        self.assertEqual(stages.pull_head_problems(members, {1: SHA_A, 2: SHA_B}.get), [])
+        self.assertEqual(stages.pull_head_problems(members, lambda pr: ""), [])
+
+    def test_gated_head_accepts_a_later_head_its_file_head_leads_to(self):
+        # #1773 (batch 196) and #1754 (batch 197): a seat pushed R1 nits after the cut. With `gated_head = true` the
+        # file's head is gated when the live pull head is a descendant of it; a head that does not lead from it, or
+        # a member without the option, still stops.
+        a, b, c = SHA_A, SHA_B, "c" * 40
+        later = {(a, b)}   # a is an ancestor of b; c is unrelated
+        ancestor = lambda x, y: x == y or (x, y) in later
+        for_pr = lambda pr: ancestor
+        m = config.Member(1, a)
+        m.gated_head = True
+        self.assertEqual(stages.pull_head_problems([m], {1: b}.get, for_pr), [])
+        self.assertEqual(len(stages.pull_head_problems([m], {1: c}.get, for_pr)), 1)
+        plain = config.Member(1, a)
+        self.assertEqual(len(stages.pull_head_problems([plain], {1: b}.get, for_pr)), 1)
+        self.assertTrue(stages.head_accepted(m, a, ancestor))
+        self.assertFalse(stages.head_accepted(m, "", ancestor))
+
+    def test_gated_head_is_read_from_the_config_and_is_off_by_default(self):
+        text = ('number = 9\nbase = "%s"\nbase_tree = "%s"\nworktree = "/nonexistent/wt"\n'
+                '[[member]]\npr = 1\nhead = "%s"\ngated_head = true\n'
+                '[[member]]\npr = 2\nhead = "%s"\n') % (SHA_A, SHA_B, SHA_A, SHA_B)
+        ms = config.parse(text).members
+        self.assertIs(ms[0].gated_head, True)
+        self.assertIs(ms[1].gated_head, False)
+
+    def test_is_ancestor_reads_the_checkout(self):
+        with tempfile.TemporaryDirectory() as d:
+            wt = Path(d)
+            git(wt, "init", "-q", "-b", "main")
+            git(wt, "config", "user.email", "t@example.invalid")
+            git(wt, "config", "user.name", "t")
+            (wt / "f.txt").write_text("1\n")
+            git(wt, "add", "f.txt")
+            git(wt, "commit", "-q", "-m", "one")
+            one = git(wt, "rev-parse", "HEAD")
+            (wt / "f.txt").write_text("2\n")
+            git(wt, "commit", "-q", "-am", "two")
+            two = git(wt, "rev-parse", "HEAD")
+            self.assertTrue(stages.is_ancestor(wt, one, two))
+            self.assertFalse(stages.is_ancestor(wt, two, one))
+
+    def test_the_pull_head_is_read_from_origin_with_ls_remote(self):
+        with tempfile.TemporaryDirectory() as d:
+            origin, wt = Path(d) / "origin", Path(d) / "wt"
+            origin.mkdir()
+            git(origin, "init", "-q", "-b", "main")
+            git(origin, "config", "user.email", "t@example.invalid")
+            git(origin, "config", "user.name", "t")
+            (origin / "f.txt").write_text("1\n")
+            git(origin, "add", "f.txt")
+            git(origin, "commit", "-q", "-m", "base")
+            head = git(origin, "rev-parse", "HEAD")
+            git(origin, "update-ref", "refs/pull/7/head", head)
+            subprocess.run(["git", "clone", "-q", str(origin), str(wt)], check=True, capture_output=True)
+            self.assertEqual(stages.pull_head(wt, 7), head)
+            self.assertEqual(stages.pull_head(wt, 8), "")
+
+
+
+class GatedHeadMovedHead(unittest.TestCase):
+    # #1786 R1 (Prometheus 6237019771): the nits a seat pushes after the cut are not in the gate worktree yet. These
+    # run on real repos: origin's pull/7/head moves to a second commit the worktree has never fetched.
+    def repos(self, d):
+        origin, wt = Path(d) / "origin", Path(d) / "wt"
+        origin.mkdir()
+        git(origin, "init", "-q", "-b", "main")
+        git(origin, "config", "user.email", "t@example.invalid")
+        git(origin, "config", "user.name", "t")
+        (origin / "f.txt").write_text("base\n")
+        git(origin, "add", "f.txt")
+        git(origin, "commit", "-q", "-m", "base")
+        base = git(origin, "rev-parse", "HEAD")
+        git(origin, "checkout", "-q", "-b", "member")
+        (origin / "m.txt").write_text("reviewed\n")
+        git(origin, "add", "m.txt")
+        git(origin, "commit", "-q", "-m", "reviewed head")
+        reviewed = git(origin, "rev-parse", "HEAD")
+        git(origin, "update-ref", "refs/pull/7/head", reviewed)
+        subprocess.run(["git", "clone", "-q", str(origin), str(wt)], check=True, capture_output=True)
+        git(wt, "config", "user.email", "t@example.invalid")
+        git(wt, "config", "user.name", "t")
+        git(wt, "fetch", "-q", "origin", "pull/7/head")
+        git(wt, "checkout", "-q", "--detach", base)
+        (origin / "m.txt").write_text("reviewed\nnit\n")
+        git(origin, "commit", "-q", "-am", "nits after the cut")
+        later = git(origin, "rev-parse", "HEAD")
+        git(origin, "update-ref", "refs/pull/7/head", later)
+        return origin, wt, base, reviewed, later
+
+    def test_pr_ancestor_fetches_a_later_head_the_checkout_lacks(self):
+        with tempfile.TemporaryDirectory() as d:
+            _, wt, _, reviewed, later = self.repos(d)
+            self.assertFalse(stages.is_ancestor(wt, reviewed, later))   # not fetched: merge-base exits 128
+            self.assertTrue(stages.pr_ancestor(wt, 7)(reviewed, later))
+            m = config.Member(7, reviewed)
+            m.gated_head = True
+            self.assertEqual(stages.pull_head_problems([m], {7: later}.get, lambda pr: stages.pr_ancestor(wt, pr)), [])
+
+    def merge(self, d, gated, online=False):
+        import unittest.mock as mock
+        _, wt, base, reviewed, later = self.repos(d)
+        run = Path(d) / "run"
+        (run / "bins").mkdir(parents=True)
+        want = git(wt, "merge-tree", "--write-tree", base, reviewed)
+        (run / "plan.json").write_text(json.dumps({"trees": {"7": want}}))
+        m = config.Member(7, reviewed)
+        m.gated_head = gated
+        batch = types_ns(number=9, previous=8, renderer_warnings=0, base=base, base_tree=git(wt, "rev-parse", base + "^{tree}"), members=[m])
+        logs = []
+
+        class Ctx:
+            pass
+        ctx = Ctx()
+        ctx.batch, ctx.wt, ctx.dir, ctx.offline, ctx.dry = batch, wt, run, not online, True
+        ctx.store = types_ns(bank=lambda n: run)
+        ctx.log = ctx.note = logs.append
+        ctx.cargo = lambda *a, **k: 0
+
+        def pcbank(c, tag):
+            (run / "bins" / ("pc-" + tag)).write_bytes(b"bin")
+            return True
+        (run / "parity-capture").write_bytes(b"bin")
+        with mock.patch.object(stages, "gate0", lambda c, t: True), mock.patch.object(stages, "warn_check", lambda *a: True), \
+                mock.patch.object(stages, "pcbank", pcbank), mock.patch.object(stages, "test_builds", lambda *a: True), \
+                mock.patch.object(stages, "gh_pr", lambda pr: {"head": later, "labels": ["r1-clear"], "base": "develop"}):
+            ok = stages.stage_merge(ctx)
+        return ok, logs, wt, reviewed, later
+
+    def test_stage_merge_gates_the_files_head_when_the_pull_head_moved_on(self):
+        with tempfile.TemporaryDirectory() as d:
+            ok, logs, wt, reviewed, later = self.merge(d, gated=True)
+            self.assertTrue(ok, logs)
+            self.assertEqual(git(wt, "rev-parse", "HEAD^2"), reviewed)   # the file's head is merged, not the later one
+            self.assertTrue(any("gated_head: merging the file's head" in l and later[:8] in l for l in logs), logs)
+
+    def test_stage_merge_online_fetches_before_checking_the_live_head(self):
+        # the GitHub live head (gh_pr) names the later commit before the worktree has it (#1786 R1 nit 1)
+        with tempfile.TemporaryDirectory() as d:
+            ok, logs, wt, reviewed, later = self.merge(d, gated=True, online=True)
+            self.assertTrue(ok, logs)
+            self.assertEqual(git(wt, "rev-parse", "HEAD^2"), reviewed)
+
+    def test_stage_merge_still_stops_on_a_moved_head_without_the_option(self):
+        with tempfile.TemporaryDirectory() as d:
+            ok, logs, *_ = self.merge(d, gated=False)
+            self.assertFalse(ok)
+            self.assertTrue(any("STOP: fetched head of #7" in l for l in logs), logs)
+
+
+def types_ns(**k):
+    import types
+    return types.SimpleNamespace(**k)
+
 def git(cwd, *a):
     return subprocess.run(["git", "-C", str(cwd), *a], capture_output=True, text=True, check=True).stdout.strip()
 
@@ -527,6 +713,46 @@ class T262Progressions(unittest.TestCase):
             self.assertEqual(ns["progressions"](str(f)), {("test/a.js", "*"), ("test/b.js", "strict")})
         self.assertEqual(ns["progressions"](""), set())
 
+class T262DeclaredFailure(unittest.TestCase):
+    """A failure the head's expectations.txt lists (a deliberate V8 match, #1681) is not a new failure."""
+    def _cmp(self, listed):
+        import types
+        src = (GATE / "t262.py").read_text()
+        with tempfile.TemporaryDirectory() as d:
+            repo = Path(d)
+            (repo / "trench/test262").mkdir(parents=True)
+            (repo / "trench/test262/expectations.txt").write_text("".join("FAIL\t%s\t%s\n" % k for k in listed))
+            base, head = repo / "b.json", repo / "h.json"
+            base.write_text(json.dumps({"x.js\tstrict": ["PASS", ""], "y.js\tstrict": ["PASS", ""]}))
+            head.write_text(json.dumps({"x.js\tstrict": ["FAIL", "e"], "y.js\tstrict": ["PASS", ""]}))
+            def run_chunk(binp, files, *_):
+                return {("x.js", "strict"): ("FAIL" if binp.name == "head" else "PASS", "")}
+            def read_list(path):
+                out = {}
+                for line in path.read_text().splitlines():
+                    st, test, mode = line.split("\t")
+                    out[(test, mode)] = st
+                return out
+            t = types.SimpleNamespace(run_chunk=run_chunk, read_list=read_list, DEFAULT_MEM_MB=1)
+            ns = {"pathlib": __import__("pathlib"), "json": json, "os": os, "t": t, "REPO": repo}
+            exec(src[src.index("def load"):src.index('if __name__')], ns)
+            import io, contextlib
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = ns["cmp"](str(base), str(head), "base", "head")
+            return rc, buf.getvalue()
+
+    def test_an_unlisted_new_failure_is_red(self):
+        rc, out = self._cmp([])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("NEW FAILURE x.js [strict]", out)
+
+    def test_a_failure_listed_in_the_head_expectations_is_declared(self):
+        rc, out = self._cmp([("x.js", "strict")])
+        self.assertEqual(rc, 0, out)
+        self.assertIn("DECLARED (listed in head expectations) x.js [strict]", out)
+        self.assertIn("T262 OK: new failures standing 0", out)
+
 class MachineSettings(unittest.TestCase):
     def test_machine_toml_sets_cargo_jobs_and_a_path_suffix(self):
         with tempfile.TemporaryDirectory() as d:
@@ -593,5 +819,21 @@ class Cli(unittest.TestCase):
         self.assertIn("realwindow", out.stdout)
 
 
+class ReplayServerDefault(unittest.TestCase):
+    # 12-07: the old default was an out-of-tree copy without request_queue_size,
+    # whose refused bursts showed up as fake run-to-run variance in mover replays.
+    def test_default_is_this_checkouts_own(self):
+        sys.path.insert(0, str(GATE.parent))
+        import realsite_har
+        import store
+        repo = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as d:
+            server = store.Store(Path(d)).replay_server
+        self.assertEqual(server, repo / "tools/replay/server.py")
+        self.assertIn("request_queue_size = 256", server.read_text())
+        self.assertEqual(realsite_har.DEFAULT_SERVER, repo / "tools/replay/server.py")
+
+
 if __name__ == "__main__":
     unittest.main()
+

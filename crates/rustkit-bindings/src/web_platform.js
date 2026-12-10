@@ -103,6 +103,9 @@
     def(g, 'parent', g);
     def(g, 'frames', g);
     def(g, 'opener', null);
+    // A top-level window's container (HTML §7.2.3): none. A frame's window
+    // gets its iframe from `__rk.becomeFrame` (WINDOW-FRAME-ELEMENT).
+    def(g, 'frameElement', null);
     def(g, 'closed', false);
     def(g, 'length', 0);
     def(g, 'status', '');

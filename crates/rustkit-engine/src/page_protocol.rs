@@ -44,6 +44,19 @@ pub enum LoadState {
 /// Commands that answer something carry a oneshot. On this PR the endpoint
 /// sends the answer inside `drain`, on the same thread.
 pub enum PageCmd {
+    /// CH3.A8: an assistive client is (`on`) or is no longer listening to
+    /// this view. While one is, the page sends
+    /// [`PageEvent::Accessibility`] with its tree whenever what the tree is
+    /// built from changed ([`crate::Engine::accessibility_key`]), and once
+    /// at once.
+    SetAccessibility { on: bool },
+    /// CH3.A8: the view's accessibility tree as it is now, for a client's
+    /// question the window answers while it waits (`None` before the view
+    /// has a document). Whether trees are sent ([`Self::SetAccessibility`])
+    /// does not change.
+    AccessibilityNow {
+        reply: oneshot::Sender<Option<Arc<rustkit_a11y::AxSnapshot>>>,
+    },
     /// Load `url`. `nav_id` is the window side's number for this request
     /// (see [`PageHandle::last_sent_nav_id`]). The engine still assigns the
     /// id the cancel path reads; the handle's counter is the one a later
@@ -230,6 +243,9 @@ pub(crate) fn devtools_wakes_window(answer: &DevtoolsAnswer, frame_changed: bool
 /// callers stay synchronous. A later PR turns the questions the page can
 /// answer on its own into events.
 pub enum PageInput {
+    /// CH3.A8: what an assistive client asked a node to do (press it,
+    /// focus it, scroll it into view).
+    Accessibility(rustkit_a11y::AxAction),
     TextKey {
         key_code: u32,
         key: String,
@@ -382,6 +398,9 @@ pub enum PageEvent {
     /// A secondary press no listener cancelled: the window shows its
     /// context menu at view point `x`, `y` (CH2.E4).
     ContextMenu { x: f32, y: f32 },
+    /// CH3.A8: the view's accessibility tree, after it changed, while an
+    /// assistive client listens ([`PageCmd::SetAccessibility`]).
+    Accessibility(Arc<rustkit_a11y::AxSnapshot>),
     /// Not produced on this PR. The variant is the protocol's.
     #[allow(dead_code)]
     Unresponsive,
@@ -452,6 +471,20 @@ pub(crate) struct EndpointSide {
     /// A command served at a safe point asked to leave the page (a
     /// followed link, a submit, a script navigation).
     asked_to_leave: std::cell::Cell<bool>,
+    /// CH3.A8: an assistive client listens ([`PageCmd::SetAccessibility`]).
+    accessibility: bool,
+    /// What the last [`PageEvent::Accessibility`] was built from.
+    last_accessibility: Option<crate::AccessibilityKey>,
+    /// The last tree built, sent or asked for, and what it was built from.
+    accessibility_built: Option<(crate::AccessibilityKey, Arc<rustkit_a11y::AxSnapshot>)>,
+    /// The page's accessibility generation, shared with the window: it
+    /// moves when the key it was last compared at changes (checked where
+    /// a tree would be sent, once a client listens or asked). Trees carry
+    /// it ([`rustkit_a11y::AxSnapshot::generation`]); the window answers
+    /// from a held tree of the current one without asking the page.
+    accessibility_generation: Arc<AtomicU64>,
+    accessibility_tracked: Option<(crate::AccessibilityKey, u64)>,
+    accessibility_asked: bool,
 }
 
 /// Pair a handle with the endpoint that applies its commands.
@@ -480,6 +513,12 @@ pub(crate) fn adopt(
             devtools_counters: Arc::default(),
             deferred: VecDeque::new(),
             asked_to_leave: std::cell::Cell::new(false),
+            accessibility: false,
+            last_accessibility: None,
+            accessibility_built: None,
+            accessibility_generation: Arc::new(AtomicU64::new(1)),
+            accessibility_tracked: None,
+            accessibility_asked: false,
         },
     }
 }
@@ -664,6 +703,14 @@ impl EndpointSide {
             }
             PageCmd::SetAppOwned { owned } => {
                 engine.set_app_owned(self.view, owned);
+            }
+            PageCmd::SetAccessibility { on } => {
+                self.accessibility = on;
+                self.last_accessibility = None;
+                self.report_accessibility(engine);
+            }
+            PageCmd::AccessibilityNow { reply } => {
+                let _ = reply.send(self.accessibility_now(engine));
             }
             PageCmd::AnswerInternalRead { nav_id, response_json } => {
                 engine.answer_view_internal_read(self.view, nav_id, &response_json);
@@ -878,6 +925,18 @@ impl EndpointSide {
             PageInput::HasFocus { reply } => {
                 let (focused, _) = self.emit_focus(engine);
                 let _ = reply.send(focused);
+            }
+            PageInput::Accessibility(action) => {
+                let outcome = engine.accessibility_action(view, action);
+                if let Some(url) = outcome.navigate {
+                    let nav_id = engine.nav_id(view).unwrap_or(0);
+                    self.emit(PageEvent::NavigateRequested {
+                        url,
+                        replace: false,
+                        nav_id,
+                        from_user: true,
+                    });
+                }
             }
             PageInput::HasTextFocus { reply } => {
                 let (_, text) = self.emit_focus(engine);
@@ -1236,11 +1295,77 @@ impl EndpointSide {
             return;
         }
         let key = (commit.nav_generation, commit.generation, commit.scroll_offset);
-        if self.last_commit == Some(key) {
+        if self.last_commit != Some(key) {
+            self.last_commit = Some(key);
+            self.emit(PageEvent::Commit(commit));
+        }
+        self.report_accessibility(engine);
+    }
+
+    /// CH3.A8: the view's accessibility tree, when a client listens and
+    /// what it is built from changed since the last one sent. With nobody
+    /// listening this is one flag test; with no change, one key compare.
+    fn report_accessibility(&mut self, engine: &mut Engine) {
+        if !self.accessibility && !self.accessibility_asked {
             return;
         }
-        self.last_commit = Some(key);
-        self.emit(PageEvent::Commit(commit));
+        let Some((key, _)) = self.track_accessibility(engine) else {
+            return;
+        };
+        if !self.accessibility || self.last_accessibility == Some(key) {
+            return;
+        }
+        let Some(tree) = self.accessibility_tree(engine, key) else {
+            return;
+        };
+        self.last_accessibility = Some(key);
+        self.emit(PageEvent::Accessibility(tree));
+    }
+
+    /// The key the view's tree is built from now and the generation it
+    /// belongs to: the generation moves when the key differs from the one
+    /// last compared.
+    fn track_accessibility(&mut self, engine: &Engine) -> Option<(crate::AccessibilityKey, u64)> {
+        let key = engine.accessibility_key(self.view)?;
+        match self.accessibility_tracked {
+            Some((tracked, generation)) if tracked == key => Some((key, generation)),
+            _ => {
+                let generation = self.accessibility_generation.fetch_add(1, Ordering::AcqRel) + 1;
+                self.accessibility_tracked = Some((key, generation));
+                Some((key, generation))
+            }
+        }
+    }
+
+    /// The tree for `key`: the last one built when it was built from the
+    /// same, else a new one, tagged with the key's generation.
+    fn accessibility_tree(
+        &mut self,
+        engine: &Engine,
+        key: crate::AccessibilityKey,
+    ) -> Option<Arc<rustkit_a11y::AxSnapshot>> {
+        if let Some((built, tree)) = &self.accessibility_built {
+            if *built == key {
+                return Some(tree.clone());
+            }
+        }
+        let generation = self.accessibility_tracked.map_or(0, |(_, g)| g);
+        let tree = Arc::new(engine.accessibility_snapshot(self.view)?.with_generation(generation));
+        self.accessibility_built = Some((key, tree.clone()));
+        Some(tree)
+    }
+
+    /// The tree as it is now, for a question the window waits on. From
+    /// here on the generation is kept current, so the window can tell
+    /// when the tree it holds is still the page's.
+    fn accessibility_now(&mut self, engine: &mut Engine) -> Option<Arc<rustkit_a11y::AxSnapshot>> {
+        self.accessibility_asked = true;
+        let (key, _) = self.track_accessibility(engine)?;
+        self.accessibility_tree(engine, key)
+    }
+
+    pub(crate) fn set_accessibility_generation(&mut self, generation: Arc<AtomicU64>) {
+        self.accessibility_generation = generation;
     }
 
     fn emit(&self, event: PageEvent) {
@@ -1314,9 +1439,12 @@ impl EndpointSide {
         // instant, where it was aimed, and whether it was exact.
         let tracing = crate::links_trace_on();
         let mut traced_due: Option<(std::time::Instant, std::time::Instant, bool)> = None;
+        // IDLE-TURNS, diagnostics only: why the loop is about to run the next live turn.
+        let mut wake_reason: &'static str = "start";
         loop {
             let mut cmds = self.drain_coalesced();
             if cmds.is_empty() {
+                crate::wgate::note_wake(wake_reason);
                 let woke = std::time::Instant::now();
                 let elapsed = clock.turn(woke);
                 // The real time the clock kept from this turn: the turn's timers count from real
@@ -1342,9 +1470,19 @@ impl EndpointSide {
                     let wait = exact.unwrap_or_else(|| content_turn_wait(turn.next_timer_ms));
                     let now = std::time::Instant::now();
                     let due = clock.deadline(now, wait);
+                    // What ends this wait when no command or wake comes first: the page's next
+                    // timer or frame, or the loop's 50 ms cap with no timer (`idle_cap`) or with
+                    // a later one (`cap`).
+                    // An exact wait is capped at 50 ms too.
+                    wake_reason = match turn.next_timer_ms {
+                        None => "idle_cap",
+                        Some(ms) if ms > 50 => "cap",
+                        Some(_) => "timer",
+                    };
                     if due <= now {
                         // Due already: the runtime's timers and sockets get
                         // their turn first, as a sleep would give them.
+                        wake_reason = "due";
                         tokio::task::yield_now().await;
                         continue;
                     }
@@ -1357,6 +1495,10 @@ impl EndpointSide {
                     // A command ends the wait (CH3.A9): the chrome's Cmd+T
                     // used to sit here until the chrome's next timer.
                     let slept = runtime_wait(now, leave, self.cmd_wake.as_deref()).await;
+                    if !slept {
+                        // A command or a live wake (a fetch, an image, a frame) ended the wait.
+                        wake_reason = "notified";
+                    }
                     if slept && precise {
                         let woke = std::time::Instant::now();
                         if leave > now {
@@ -1384,6 +1526,7 @@ impl EndpointSide {
             // serves the commands behind it at its safe points, and only in
             // order (LAT15).
             self.deferred.extend(cmds);
+            wake_reason = "after_cmd";
             while let Some(cmd) = self.deferred.pop_front() {
                 let close = matches!(cmd, PageCmd::Close);
                 self.apply_async(engine, cmd).await;
@@ -1412,6 +1555,8 @@ impl EndpointSide {
                 self.after_page_change(engine);
             }
             PageCmd::PumpLive { elapsed_ms, reply } => {
+                // A turn a caller asked for, not one the loop chose (IDLE-TURNS).
+                crate::wgate::note_wake("pump_cmd");
                 let turn = engine.pump_live_real(self.view, elapsed_ms).await;
                 let _ = reply.send(turn);
                 self.after_page_change(engine);
@@ -1805,6 +1950,11 @@ impl PageEndpoint {
         self.side.set_command_wake(wake);
     }
 
+    /// CH3.A8: share the page's accessibility generation with the window.
+    pub(crate) fn set_accessibility_generation(&mut self, generation: Arc<AtomicU64>) {
+        self.side.set_accessibility_generation(generation);
+    }
+
     /// What devtools has cost this page so far.
     pub fn devtools_counters(&self) -> Arc<DevtoolsCounters> {
         self.side.devtools_counters()
@@ -1838,6 +1988,8 @@ pub(crate) fn runs_mid_load(cmd: &PageCmd) -> bool {
         | PageCmd::NoteInput { .. }
         | PageCmd::GrabKeyboard
         | PageCmd::Relayout
+        | PageCmd::SetAccessibility { .. }
+        | PageCmd::AccessibilityNow { .. }
         | PageCmd::Devtools { .. } => true,
         PageCmd::Navigate { .. }
         | PageCmd::LoadHtml { .. }

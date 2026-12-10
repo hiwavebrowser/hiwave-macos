@@ -86,6 +86,7 @@ class Member:
     same_bin: bool = False   # test-only / tooling member: its capture bin must be byte-identical to the one before it
     allow_draft: bool = False   # preflight refuses a draft member unless this is set (rule 10)
     allow_no_r1: bool = False   # preflight refuses a member with no R1 CLEAR on its head unless this is set
+    gated_head: bool = False    # accept the file's head when it is an ancestor of the live pull head (nits pushed mid-batch)
     resolve: dict[str, Path] = field(default_factory=dict)   # conflicted path -> file holding its resolved content
 
     @property
@@ -121,7 +122,7 @@ class Batch:
     members: list[Member]
     floors: dict[str, int]
     tier_override: str | None = None
-    gate0_warnings: int = 42
+    gate0_warnings: int = 41   # 42 -> 41 at batch 179 (#1678 removed an unused import)
     renderer_warnings: int = 4
     test_build_warnings: int | None = None   # engine `cargo test --no-run` warnings, when pinned
     load_max: float | None = None   # the load gate's 1-min limit; unset: machine.toml `load_max`, else 6
@@ -202,9 +203,10 @@ def parse(text: str, path: Path | None = None) -> Batch:
         base_dir = path.parent if path else Path.cwd()
         resolve = {k: base_dir / os.path.expanduser(v) for k, v in m.get("resolve", {}).items()}
         mem = Member(pr, head, tier, movers, list(m.get("build", [])), tests, pytests, bool(m.get("same_bin", False)),
-                     resolve)
+                     resolve=resolve)
         mem.allow_draft = bool(m.get("allow_draft", False))
         mem.allow_no_r1 = bool(m.get("allow_no_r1", False))
+        mem.gated_head = bool(m.get("gated_head", False))
         members.append(mem)
     if not members:
         raise ConfigError("batch: no [[member]]")

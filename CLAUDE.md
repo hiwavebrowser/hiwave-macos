@@ -192,7 +192,8 @@ strings. Logs carry shapes (command name, kind, size), never bodies.
 5. **Prove it where it runs.** A unit test is not proof for app behaviour;
    use the real-window driver for anything that goes through the event loop.
 6. **Open a draft PR on `develop`.** State what was measured, what was not
-   run, and what is left. Keep at most 16 PRs open across the fleet.
+   run, and what is left. Keep at most 20 PRs open across the fleet, not
+   counting PRs in the running batch or PRs labelled `no-check` (below).
 7. **Independent review (R1).** Someone who did not write it reviews it on
    GitHub: CLEAR, CLEAR WITH NITS, or HOLD. The review body on GitHub is the
    record. A new head needs a delta review. Take the nits or backlog them
@@ -215,9 +216,10 @@ A batch merges the cleared PRs with `--no-ff`, compiling after each merge
 5. the parity campaign (`scripts/parity_test.py` cases vs Chrome)
 6. the chrome board, both arms (develop and candidate)
 7. the 19-site A/B (develop vs candidate; movers are rerun with arms swapped)
-8. the WPT Tier-1 reftests (`scripts/wpt_tier1.py`)
-9. the real-site board
-10. two full real-window runs (`tools/real_window/driver.py`)
+8. the animation leg (`scripts/gate/anim.py`: `fixtures/anim_gate/` with `--animations`, both arms)
+9. the WPT Tier-1 reftests (`scripts/wpt_tier1.py`)
+10. the real-site board
+11. two full real-window runs (`tools/real_window/driver.py`)
 
 Rules of the gate:
 
@@ -232,7 +234,7 @@ Rules of the gate:
 ### Real-window runs
 
 The driver takes over the screen. Run it only while holding the real-window
-lock and with the machine idle (no keyboard or mouse input for 10 minutes),
+lock and with the machine idle (no keyboard or mouse input for 3 minutes),
 checked before every run. Any job that puts a headed browser in front takes
 the same lock. Kill only processes your own run started.
 

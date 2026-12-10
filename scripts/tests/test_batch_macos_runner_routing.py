@@ -1,43 +1,62 @@
 #!/usr/bin/env python3
-"""Only a same-repository batch PR, with the switch on, reaches the self-hosted runner.
+"""Only the switch-on, non-fork runs reach the self-hosted runner, and no secret goes with them.
 
 WHAT THIS GUARDS
 ----------------
 GitHub's macOS arm64 runners failed to pick up jobs on three batches on
-2026-12-02. The five jobs a batch PR runs on macOS can therefore run on a
-self-hosted runner (label `aftermath`) instead, behind a switch that is off by
-default: the repository variable AFTERMATH_RUNNER. `.github/workflows/parity.yml`
-("Batch-PR runner routing") has the reasons.
+2026-12-02, so the five macOS jobs were routed to a self-hosted runner (label
+`aftermath`) for batch PRs, behind a switch that is off by default: the
+repository variable AFTERMATH_RUNNER. On 2026-12-04 that runner became the
+PRIMARY macOS runner: first for every same-repository PR, then (the same day,
+after a scheduled run lost three jobs to GitHub's capacity) for push, schedule
+and workflow_dispatch runs too, the nightly swarm, and develop-compile. A pull
+request from a fork never reaches it. `.github/workflows/parity.yml` ("Runner
+routing") has the reasons. (The file keeps its old name.)
 
 A self-hosted machine keeps its disk between jobs, so which jobs can land on it
 matters more than for a GitHub-hosted runner. This guard holds that:
 
-a. Exactly the five batch-PR macOS jobs carry the routing expression, and the
-   five copies are the same text (`env` is not available in `runs-on`, so the
+a. Exactly the routed jobs (batch_runner_routing.ROUTED: six in parity.yml,
+   `compile` in develop-compile.yml) carry the routing expression, and every
+   copy is the same text (`env` is not available in `runs-on`, so the
    expression cannot be written once).
-b. The expression picks the self-hosted labels only when ALL four conditions
-   hold (switch on, `pull_request`, head `batch/...`, head repository is this
-   one), and falls back to `macos-15`.
-c. No other job, in any workflow file, mentions a self-hosted runner.
+b. The expression picks the self-hosted labels only when BOTH conditions hold
+   (switch on; not a pull request, or a pull request whose head repository is
+   this one, so never a fork), and falls back to `macos-15`. The conditions are
+   also EVALUATED for each kind of run, not only read.
+c. No other job, in any workflow file, mentions a self-hosted runner, and no
+   other workflow file mentions it at all. commit-gate stays on GitHub's
+   runners (it is given a token for another repository), nightly-aggregate runs
+   on ubuntu-latest like pr-aggregate, parity-metrics.yml stays (it pushes a
+   branch).
+c2. No secret reaches a routed job: the workflow-level `env` of a file with
+   routed jobs holds no `secrets.` value, and no routed job names one.
 d. Each routed job points cargo at the persistent target dir, in a step that
    runs only on the self-hosted runner, straight after checkout (checkout wipes
    the workspace, `target/` included), and uses rust-cache only on GitHub's
    runners. The step runs scripts/ci_self_hosted_target_dir.sh, which also
-   caps the directory: cargo never collects old artifacts, so before choosing
-   `$HOME/ci-target` the script deletes it when it holds more than 80 GB or
-   its volume has under 150 GB free. It deletes that one path and nothing
-   else, refuses to run when HOME is unset, empty, relative, missing or the
-   root directory, and prints sizes in GB without paths. The script is RUN
-   here against a temporary HOME with stub `du` and `df`.
+   caps the directory. The directory is per runner,
+   `$HOME/ci-target-<RUNNER_NAME>`: several runner instances share the machine
+   and its label, and two jobs must never build in one target dir. Cargo never
+   collects old artifacts, so before choosing it the script deletes it when it
+   holds more than 80 GB, when all the runners' dirs together hold more than
+   200 GB, or when its volume has under 150 GB free. It deletes that one path
+   and nothing else (never another runner's dir, never the old shared
+   `$HOME/ci-target`), refuses to run when HOME is unset, empty, relative,
+   missing or the root directory, or when RUNNER_NAME is unset, empty or holds
+   anything but letters, digits, `.`, `_` and `-`, and prints sizes in GB
+   without paths. The script is RUN here against a temporary HOME with stub
+   `du` and `df`.
 e. The swarm finds the binary it just built: scripts/parity_lib.py reads
    CARGO_TARGET_DIR, and is unchanged when it is unset.
-f. pr-swarm, the one routed job that needs node and Python, gets them the old
-   way on GitHub's runners (setup-node 20, setup-python 3.11, the image's
-   Rust) and from the machine on the self-hosted runner: the setup actions are
-   skipped there, the pinned Rust toolchain is installed there only, Homebrew's
-   node and Python 3.11 go on PATH there only, and a later step fails the job
-   unless python3 is 3.11.x and node is 18 or newer. That last step is RUN
-   here against stub tools, not just read.
+f. The swarm jobs (pr-swarm, nightly-swarm), the routed jobs that need node and
+   Python, get them the old way on GitHub's runners (setup-node 20,
+   setup-python 3.11, the image's Rust) and from the machine on the self-hosted
+   runner: the setup actions are skipped there, the pinned Rust toolchain is
+   installed there only, Homebrew's node and Python 3.11 go on PATH there only,
+   and a later step fails the job unless python3 is 3.11.x and node is 18 or
+   newer. That last step is RUN here against stub tools, not just read, and its
+   copies in the two jobs are the same.
 g. The steps conditioned on the runner's kind are exactly the ones listed in
    EXPECTED_GATES, in every workflow file, and no Homebrew path appears
    anywhere outside a step that runs on the self-hosted runner only: a
@@ -94,30 +113,52 @@ def _jobs(path):
 
 
 def _routed():
-    jobs = _jobs(PARITY)
-    missing = [name for name in routing.ROUTED_JOBS if name not in jobs]
-    assert not missing, f"jobs gone from parity.yml: {missing}"
-    return {name: jobs[name] for name in routing.ROUTED_JOBS}
+    """Every routed job, name -> job, across the routed workflow files (names are unique)."""
+    out = {}
+    for file_name, names in routing.ROUTED.items():
+        path = WORKFLOWS / file_name
+        assert path.is_file(), f"no {path}"
+        jobs = _jobs(path)
+        missing = [name for name in names if name not in jobs]
+        assert not missing, f"jobs gone from {file_name}: {missing}"
+        for name in names:
+            assert name not in out, f"routed job name {name} is used twice"
+            out[name] = jobs[name]
+    return out
 
 
-def test_exactly_the_five_batch_macos_jobs_are_routed_and_the_copies_are_identical():
-    with_expression = {
-        name for name, job in _jobs(PARITY).items() if "${{" in str(job.get("runs-on", ""))
-    }
-    assert with_expression == set(routing.ROUTED_JOBS), (
-        f"jobs with an expression in runs-on: {sorted(with_expression)}; "
-        f"want exactly {sorted(routing.ROUTED_JOBS)}"
-    )
+def _is_routed(path, name):
+    return name in routing.ROUTED.get(path.name, ())
+
+
+def test_exactly_the_routed_jobs_are_routed_and_the_copies_are_identical():
+    for file_name, names in routing.ROUTED.items():
+        with_expression = {
+            name for name, job in _jobs(WORKFLOWS / file_name).items() if "${{" in str(job.get("runs-on", ""))
+        }
+        assert with_expression == set(names), (
+            f"{file_name}: jobs with an expression in runs-on: {sorted(with_expression)}; "
+            f"want exactly {sorted(names)}"
+        )
     copies = {name: job["runs-on"] for name, job in _routed().items()}
     distinct = set(copies.values())
     assert len(distinct) == 1, f"the routing expression differs between jobs: {copies}"
 
 
+def test_the_jobs_left_off_the_self_hosted_runner_stay_where_they_were_meant_to():
+    jobs = _jobs(PARITY)
+    assert jobs["commit-gate"]["runs-on"] == "macos-15", jobs["commit-gate"]["runs-on"]
+    assert jobs["nightly-aggregate"]["runs-on"] == jobs["pr-aggregate"]["runs-on"] == "ubuntu-latest", (
+        jobs["nightly-aggregate"]["runs-on"], jobs["pr-aggregate"]["runs-on"])
+    metrics = _jobs(WORKFLOWS / "parity-metrics.yml")
+    assert {name: job["runs-on"] for name, job in metrics.items()} == {"collect-metrics": "macos-15"}, metrics
+
+
 def test_no_other_workflow_file_has_an_expression_in_runs_on():
-    # baseline-audit, develop-compile, parity-metrics and r1-label name plain
-    # labels. An expression there is a second routing nobody has reviewed.
+    # baseline-audit, parity-metrics and r1-label name plain labels. An
+    # expression there is a second routing nobody has reviewed.
     for path in _workflow_files():
-        if path == PARITY:
+        if path.name in routing.ROUTED:
             continue
         for name, job in _jobs(path).items():
             runs_on = job.get("runs-on", "")
@@ -126,7 +167,7 @@ def test_no_other_workflow_file_has_an_expression_in_runs_on():
             )
 
 
-def test_the_self_hosted_runner_needs_all_four_conditions_and_falls_back_to_macos15():
+def test_the_self_hosted_runner_needs_both_conditions_and_falls_back_to_macos15():
     for name, job in _routed().items():
         parts = routing.assert_guarded_routing(job["runs-on"], name)
         assert sorted(parts["conditions"]) == sorted(routing.CONDITIONS), (name, parts["conditions"])
@@ -138,15 +179,54 @@ def test_the_self_hosted_runner_needs_all_four_conditions_and_falls_back_to_maco
         assert routing.github_hosted_runner(job["runs-on"], name) == "macos-15"
 
 
+def test_the_conditions_send_every_non_fork_run_and_no_fork_run_to_the_self_hosted_runner():
+    repo = "owner/repo"
+    runs = [
+        # (switch, event, head repository, want the self-hosted runner)
+        ("on", "pull_request", repo, True),
+        ("on", "pull_request", "someone/fork", False),
+        ("on", "pull_request", "", False),
+        ("on", "push", None, True),
+        ("on", "schedule", None, True),
+        ("on", "workflow_dispatch", None, True),
+        ("off", "pull_request", repo, False),
+        ("off", "schedule", None, False),
+        (None, "push", None, False),
+        (None, "workflow_dispatch", None, False),
+        # Actions compares strings ignoring case: `ON` routes like `on`.
+        ("ON", "schedule", None, True),
+        ("on", "pull_request", repo.upper(), True),
+    ]
+    for name, job in _routed().items():
+        for switch, event, head, want in runs:
+            got = routing.routes_to_self_hosted(job["runs-on"], switch=switch, event=event,
+                                                head_repo=head, repository=repo)
+            assert got is want, (
+                f"{name}: switch={switch!r} event={event} head={head!r}: "
+                f"{'self-hosted' if got else 'GitHub-hosted'}, want {'self-hosted' if want else 'GitHub-hosted'}"
+            )
+
+
+def test_no_secret_reaches_a_routed_job():
+    for file_name in routing.ROUTED:
+        document = yaml.safe_load((WORKFLOWS / file_name).read_text(encoding="utf-8"))
+        top = json.dumps(document.get("env") or {})
+        assert "secrets." not in top, (
+            f"{file_name}: the workflow-level env holds a secret, and every job (the routed ones too) gets it: {top}"
+        )
+    for name, job in _routed().items():
+        assert "secrets." not in json.dumps(job), f"{name} names a secret; a routed job may not"
+
+
 def test_no_other_job_in_any_workflow_mentions_a_self_hosted_runner():
     for path in _workflow_files():
         for name, job in _jobs(path).items():
-            if path == PARITY and name in routing.ROUTED_JOBS:
+            if _is_routed(path, name):
                 continue
             text = json.dumps(job)
             for word in routing.SELF_HOSTED_WORDS:
                 assert word not in text, f"{path.name}:{name} mentions `{word}`; only the routed jobs may"
-        if path != PARITY:
+        if path.name not in routing.ROUTED:
             # Comments included: nothing in the other workflow files is about this runner.
             raw = path.read_text(encoding="utf-8")
             for word in routing.SELF_HOSTED_WORDS:
@@ -198,7 +278,7 @@ def test_each_routed_job_sets_the_target_dir_on_the_self_hosted_runner_only():
 def test_only_the_routed_jobs_run_the_target_dir_script():
     for path in _workflow_files():
         for name, job in _jobs(path).items():
-            if path == PARITY and name in routing.ROUTED_JOBS:
+            if _is_routed(path, name):
                 continue
             assert routing.TARGET_DIR_SCRIPT not in json.dumps(job), (
                 f"{path.name}:{name} runs {routing.TARGET_DIR_SCRIPT}; it deletes a directory and belongs "
@@ -220,7 +300,8 @@ def test_the_target_dir_script_pins_its_path_its_limits_and_its_one_rm():
     lines = _code_lines(_target_dir_script().read_text(encoding="utf-8"))
     assert lines.count(f"max_used_gb={routing.MAX_USED_GB}") == 1, f"the size cap is not {routing.MAX_USED_GB} GB"
     assert lines.count(f"min_free_gb={routing.MIN_FREE_GB}") == 1, f"the free-space floor is not {routing.MIN_FREE_GB} GB"
-    for variable in ("max_used_gb=", "min_free_gb=", "target="):
+    assert lines.count(f"max_total_gb={routing.MAX_TOTAL_GB}") == 1, f"the total cap is not {routing.MAX_TOTAL_GB} GB"
+    for variable in ("max_used_gb=", "max_total_gb=", "min_free_gb=", "runner=", "target="):
         assigned = [line for line in lines if line.startswith(variable)]
         assert len(assigned) == 1, f"`{variable}` is assigned {len(assigned)} times: {assigned}"
     assert routing.TARGET_DIR_ASSIGNMENT in lines, f"the target dir is not `{routing.TARGET_DIR_ASSIGNMENT}`"
@@ -230,26 +311,41 @@ def test_the_target_dir_script_pins_its_path_its_limits_and_its_one_rm():
     assert removers == [routing.TARGET_DIR_RM], f"the script's deleting commands are {removers}, want only `{routing.TARGET_DIR_RM}`"
     assert lines.count(routing.TARGET_DIR_ENV_LINE) == 1, f"the script does not end in `{routing.TARGET_DIR_ENV_LINE}`"
     assert lines[-1] == routing.TARGET_DIR_ENV_LINE, "the script does something after choosing the target dir"
-    # The HOME check comes before the path is built or anything is deleted.
+    # The HOME and RUNNER_NAME checks come before the path is built or anything is deleted.
     text = "\n".join(lines)
-    refuse = text.find("::error::")
-    assert 0 <= refuse < text.find(routing.TARGET_DIR_ASSIGNMENT) < text.find(routing.TARGET_DIR_RM), (
-        "the script must refuse a bad HOME before it builds the path, and build the path before it deletes"
+    refusals = [i for i, line in enumerate(lines) if "::error::" in line]
+    assert len(refusals) == 2, f"want two refusals (bad HOME, bad RUNNER_NAME), found {len(refusals)}"
+    assert lines.index(routing.TARGET_DIR_ASSIGNMENT) > max(refusals), (
+        "the script must refuse a bad HOME or RUNNER_NAME before it builds the path"
     )
+    assert text.find(routing.TARGET_DIR_ASSIGNMENT) < text.find(routing.TARGET_DIR_RM), (
+        "the script must build the path before it deletes"
+    )
+    # The runner name is the only thing appended to HOME, and its allowed
+    # characters exclude `/`, so the path stays one level below HOME.
+    assert "''|*[!A-Za-z0-9._-]*)" in lines, "the RUNNER_NAME character check is not the pinned one"
 
 
 GB_KB = 1024 * 1024
 
 
+RUNNER = "runner-1"
+OTHER_RUNNER = "runner-2"
+
+
 def _run_target_dir_script(home="real", used_kb=13 * GB_KB, free_kb=400 * GB_KB, make_dir=True,
-                           du_output=None, df_output=None):
+                           du_output=None, df_output=None, runner=RUNNER, other_kb=10 * GB_KB):
     """Run the target-dir script against a temporary HOME with stub `du`, `df` and `rm`.
 
     `home` is "real" (the temporary home), None (HOME unset) or the literal
-    value to give HOME. The `rm` stub records its arguments and deletes only
-    below the temporary directory, so a broken script cannot delete anything
-    of this host's. Returns a dict: rc, out, env (lines written to
-    $GITHUB_ENV), rm (the stub's calls), target_exists, sibling_exists, home.
+    value to give HOME. `runner` is RUNNER_NAME (None: unset). The home also
+    holds another runner's dir (`du` reports `other_kb` for it) and the old
+    shared `ci-target`; neither may ever be deleted. The `rm` stub records its
+    arguments and deletes only below the temporary directory, so a broken
+    script cannot delete anything of this host's. Returns a dict: rc, out, env
+    (lines written to $GITHUB_ENV), rm (the stub's calls), target_exists,
+    sibling_exists (True only if the sibling file, the other runner's dir and
+    the old shared dir all survived), home, target.
     """
     script = _target_dir_script()
     bash = posix_bash()
@@ -259,11 +355,17 @@ def _run_target_dir_script(home="real", used_kb=13 * GB_KB, free_kb=400 * GB_KB,
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp).resolve()
         real_home = tmp / "home"
-        target = real_home / "ci-target"
+        target = real_home / f"ci-target-{runner or RUNNER}"
         sibling = real_home / "keep" / "file"
         sibling.parent.mkdir(parents=True)
         sibling.write_text("keep", encoding="utf-8")
-        relative = tmp / "relhome" / "ci-target" / "debug"
+        keep = [sibling]
+        for name in (f"ci-target-{OTHER_RUNNER}", "ci-target"):
+            other = real_home / name / "debug" / "artifact.o"
+            other.parent.mkdir(parents=True)
+            other.write_text("x", encoding="utf-8")
+            keep.append(other)
+        relative = tmp / "relhome" / f"ci-target-{runner or RUNNER}" / "debug"
         relative.mkdir(parents=True)
         if make_dir:
             (target / "debug").mkdir(parents=True)
@@ -271,12 +373,26 @@ def _run_target_dir_script(home="real", used_kb=13 * GB_KB, free_kb=400 * GB_KB,
         stubs = tmp / "stubs"
         stubs.mkdir()
         rm_log = tmp / "rm.log"
-        if du_output is None:
-            du_output = f"{used_kb}\tci-target"
         if df_output is None:
             df_output = ("Filesystem 1024-blocks Used Available Capacity Mounted on\n"
                          f"/dev/stub {free_kb * 2} {free_kb} {free_kb} 50% /stub")
-        (stubs / "du").write_bytes(f"#!{bash}\nprintf '%s\\n' '{du_output}'\n".encode("utf-8"))
+        if du_output is not None:
+            du_stub = f"#!{bash}\nprintf '%s\\n' '{du_output}'\n"
+        else:
+            # One line per path argument, sized by the dir's name, as `du -sk` prints.
+            du_stub = (
+                f"#!{bash}\n"
+                "for arg in \"$@\"; do\n"
+                "  case \"$arg\" in\n"
+                "    -*) continue ;;\n"
+                f"    */ci-target-{runner or RUNNER}) size={used_kb} ;;\n"
+                f"    */ci-target-{OTHER_RUNNER}) size={other_kb} ;;\n"
+                "    *) size=999999999 ;;\n"
+                "  esac\n"
+                "  printf '%s\\t%s\\n' \"$size\" \"$arg\"\n"
+                "done\n"
+            )
+        (stubs / "du").write_bytes(du_stub.encode("utf-8"))
         (stubs / "df").write_bytes(f"#!{bash}\nprintf '%b\\n' '{df_output}'\n".encode("utf-8"))
         (stubs / "rm").write_bytes((
             f"#!{bash}\n"
@@ -299,6 +415,8 @@ def _run_target_dir_script(home="real", used_kb=13 * GB_KB, free_kb=400 * GB_KB,
             env["HOME"] = str(real_home)
         elif home is not None:
             env["HOME"] = home
+        if runner is not None:
+            env["RUNNER_NAME"] = runner
         proc = subprocess.run([bash, str(script)], capture_output=True, text=True, env=env, cwd=str(tmp))
         return {
             "rc": proc.returncode,
@@ -306,16 +424,18 @@ def _run_target_dir_script(home="real", used_kb=13 * GB_KB, free_kb=400 * GB_KB,
             "env": github_env.read_text(encoding="utf-8").splitlines(),
             "rm": rm_log.read_text(encoding="utf-8").splitlines() if rm_log.exists() else [],
             "target_exists": target.exists(),
-            "sibling_exists": sibling.exists(),
+            "sibling_exists": all(path.exists() for path in keep),
             "relative_exists": relative.exists(),
             "home": str(real_home),
+            "target": str(target),
         }
 
 
 def _assert_chose_the_target_dir_and_printed_no_path(label, result):
     assert result["rc"] == 0, f"{label}: the script failed (rc={result['rc']})\n{result['out']}"
-    assert result["env"] == [f"CARGO_TARGET_DIR={result['home']}/ci-target"], f"{label}: $GITHUB_ENV got {result['env']}"
-    assert result["sibling_exists"], f"{label}: something beside the target dir was deleted"
+    assert result["env"] == [f"CARGO_TARGET_DIR={result['target']}"], f"{label}: $GITHUB_ENV got {result['env']}"
+    assert result["target"].startswith(result["home"] + "/ci-target-"), result["target"]
+    assert result["sibling_exists"], f"{label}: something beside this runner's target dir was deleted"
     assert result["home"] not in result["out"] and "ci-target" not in result["out"], (
         f"{label}: the script printed a path\n{result['out']}"
     )
@@ -327,6 +447,7 @@ def test_the_target_dir_is_kept_under_both_limits():
             "13 GB used, 400 GB free": dict(used_kb=13 * GB_KB, free_kb=400 * GB_KB),
             "exactly at the cap": dict(used_kb=routing.MAX_USED_GB * GB_KB, free_kb=400 * GB_KB),
             "exactly at the floor": dict(used_kb=13 * GB_KB, free_kb=routing.MIN_FREE_GB * GB_KB),
+            "exactly at the total cap": dict(used_kb=60 * GB_KB, other_kb=(routing.MAX_TOTAL_GB - 60) * GB_KB),
         }
         for label, sizes in cases.items():
             result = _run_target_dir_script(**sizes)
@@ -348,7 +469,7 @@ def test_the_target_dir_is_deleted_over_the_size_cap_or_under_the_free_space_flo
         for label, result in (("over the size cap", over), ("under the free-space floor", low), ("95.5 GB", big)):
             _assert_chose_the_target_dir_and_printed_no_path(label, result)
             assert not result["target_exists"], f"{label}: the target dir is still there\n{result['out']}"
-            assert result["rm"] == [f"-rf -- {result['home']}/ci-target"], f"{label}: rm was called with {result['rm']}"
+            assert result["rm"] == [f"-rf -- {result['target']}"], f"{label}: rm was called with {result['rm']}"
             said = [line for line in result["out"].splitlines() if line.strip()]
             assert len(said) == 1 and "wiped" in said[0], f"{label}: want one line saying it was wiped\n{result['out']}"
         assert f"{routing.MAX_USED_GB} GB cap" in over["out"] and "floor" not in over["out"], over["out"]
@@ -399,6 +520,57 @@ def test_the_target_dir_script_refuses_a_home_that_could_widen_the_path():
         _skip_or_raise(exc)
 
 
+def test_each_runner_gets_its_own_target_dir():
+    try:
+        first = _run_target_dir_script(runner=RUNNER)
+        second = _run_target_dir_script(runner="aftermath-2.b_c")
+        for label, result in (("first runner", first), ("second runner", second)):
+            _assert_chose_the_target_dir_and_printed_no_path(label, result)
+        assert first["env"][0].endswith(f"/ci-target-{RUNNER}"), first["env"]
+        assert second["env"][0].endswith("/ci-target-aftermath-2.b_c"), second["env"]
+    except NoBash as exc:
+        _skip_or_raise(exc)
+
+
+def test_the_target_dir_is_deleted_when_the_runners_dirs_together_pass_the_total_cap():
+    # Each dir is under the per-runner cap; together they are over the total.
+    # Only THIS runner's dir goes; the other runner's (and the old shared one) stay.
+    try:
+        result = _run_target_dir_script(used_kb=60 * GB_KB, other_kb=(routing.MAX_TOTAL_GB - 60) * GB_KB + 1)
+        _assert_chose_the_target_dir_and_printed_no_path("over the total cap", result)
+        assert not result["target_exists"], f"over the total cap: the target dir is still there\n{result['out']}"
+        assert result["rm"] == [f"-rf -- {result['target']}"], f"over the total cap: rm was called with {result['rm']}"
+        assert f"{routing.MAX_TOTAL_GB} GB total cap" in result["out"] and "freed 60.0 GB" in result["out"], result["out"]
+    except NoBash as exc:
+        _skip_or_raise(exc)
+
+
+def test_the_target_dir_script_refuses_a_runner_name_that_could_widen_the_path():
+    try:
+        names = {
+            "RUNNER_NAME unset": None,
+            "RUNNER_NAME empty": "",
+            "a slash": "a/b",
+            "a parent step": "../x",
+            "only a slash": "/",
+            "a space": "runner 1",
+            "a glob": "runner*",
+            "a command substitution": "$(true)",
+            "a newline": "runner\n1",
+        }
+        for label, name in names.items():
+            result = _run_target_dir_script(runner=name, used_kb=500 * GB_KB, free_kb=1 * GB_KB)
+            assert result["rc"] != 0, f"{label}: the script went ahead\n{result['out']}"
+            assert "::error::" in result["out"] and "RUNNER_NAME" in result["out"], (
+                f"{label}: refused without saying why\n{result['out']}"
+            )
+            assert result["rm"] == [], f"{label}: rm was called with {result['rm']}"
+            assert result["env"] == [], f"{label}: $GITHUB_ENV got {result['env']}"
+            assert result["sibling_exists"], f"{label}: something was deleted"
+    except NoBash as exc:
+        _skip_or_raise(exc)
+
+
 def test_rust_cache_runs_only_on_github_hosted_runners_in_routed_jobs():
     for name, job in _routed().items():
         for step in job["steps"]:
@@ -414,30 +586,34 @@ _SUITE_GATES = [("target-dir", SH), ("rustup-path", SH), ("Swatinem/rust-cache",
 # Every step, in any workflow file, whose text mentions `runner.environment`:
 # job -> [(step, condition)] in step order. Anything else conditioned on the
 # runner's kind fails, in a routed job or out of one.
+_SWARM_GATES = [
+    ("target-dir", SH),
+    ("actions/setup-node", GH),
+    ("actions/setup-python", GH),
+    ("rustup-path", SH),
+    ("dtolnay/rust-toolchain", SH),
+    (routing.PATH_STEP_NAME, SH),
+    (routing.VERSION_STEP_NAME, SH),
+]
+# (workflow file, job) -> its gated steps.
 EXPECTED_GATES = {
-    "f1-test-compile": _SUITE_GATES,
-    "unit-suites": _SUITE_GATES,
-    "render-suites": _SUITE_GATES,
-    "capture-suites": _SUITE_GATES,
-    "pr-swarm": [
-        ("target-dir", SH),
-        ("actions/setup-node", GH),
-        ("actions/setup-python", GH),
-        ("rustup-path", SH),
-        ("dtolnay/rust-toolchain", SH),
-        (routing.PATH_STEP_NAME, SH),
-        (routing.VERSION_STEP_NAME, SH),
-    ],
+    ("parity.yml", "f1-test-compile"): _SUITE_GATES,
+    ("parity.yml", "unit-suites"): _SUITE_GATES,
+    ("parity.yml", "render-suites"): _SUITE_GATES,
+    ("parity.yml", "capture-suites"): _SUITE_GATES,
+    ("parity.yml", "pr-swarm"): _SWARM_GATES,
+    ("parity.yml", "nightly-swarm"): _SWARM_GATES,
+    ("develop-compile.yml", "compile"): _SUITE_GATES,
 }
 
 
-def _swarm_steps():
-    return _routed()[routing.SWARM_JOB]["steps"]
+def _swarm_steps(job=routing.SWARM_JOB):
+    return _routed()[job]["steps"]
 
 
-def _one_step(steps, kind):
+def _one_step(steps, kind, job=routing.SWARM_JOB):
     found = [(i, step) for i, step in enumerate(steps) if routing.step_kind(step) == kind]
-    assert len(found) == 1, f"{routing.SWARM_JOB}: want one `{kind}` step, found {len(found)}"
+    assert len(found) == 1, f"{job}: want one `{kind}` step, found {len(found)}"
     return found[0]
 
 
@@ -449,7 +625,7 @@ def test_the_steps_conditioned_on_the_runner_kind_are_exactly_the_known_ones():
                 for step in job.get("steps") or []
                 if "runner.environment" in json.dumps(step)
             ]
-            want = EXPECTED_GATES.get(name, []) if path == PARITY else []
+            want = EXPECTED_GATES.get((path.name, name), [])
             assert gated == want, (
                 f"{path.name}:{name}: steps conditioned on the runner's kind are {gated}; want {want}"
             )
@@ -459,62 +635,69 @@ def test_the_steps_conditioned_on_the_runner_kind_are_exactly_the_known_ones():
             )
 
 
-def test_pr_swarm_uses_the_setup_actions_on_github_hosted_runners_only_and_unchanged():
-    steps = _swarm_steps()
-    _, node = _one_step(steps, "actions/setup-node")
-    _, python = _one_step(steps, "actions/setup-python")
-    for step in (node, python):
-        assert str(step.get("if", "")).strip() == GH, (
-            f"pr-swarm: {step['uses']} must run only on GitHub-hosted runners (if: {step.get('if')!r})"
-        )
-    # What a GitHub-hosted run gets is what it got before the routing.
-    assert node == {"uses": "actions/setup-node@v4", "if": GH, "with": {"node-version": "20"}}, node
-    assert python == {"uses": "actions/setup-python@v5", "if": GH, "with": {"python-version": "3.11"}}, python
+def test_the_swarm_jobs_use_the_setup_actions_on_github_hosted_runners_only_and_unchanged():
+    for job in routing.SWARM_JOBS:
+        steps = _swarm_steps(job)
+        _, node = _one_step(steps, "actions/setup-node", job)
+        _, python = _one_step(steps, "actions/setup-python", job)
+        for step in (node, python):
+            assert str(step.get("if", "")).strip() == GH, (
+                f"{job}: {step['uses']} must run only on GitHub-hosted runners (if: {step.get('if')!r})"
+            )
+        # What a GitHub-hosted run gets is what it got before the routing.
+        assert node == {"uses": "actions/setup-node@v4", "if": GH, "with": {"node-version": "20"}}, node
+        assert python == {"uses": "actions/setup-python@v5", "if": GH, "with": {"python-version": "3.11"}}, python
 
 
-def test_only_pr_swarm_installs_its_toolchain_on_the_self_hosted_runner_alone():
+def test_only_the_swarm_jobs_install_their_toolchain_on_the_self_hosted_runner_alone():
     for name, job in _routed().items():
         toolchains = [s for s in job["steps"] if str(s.get("uses", "")).startswith("dtolnay/rust-toolchain@")]
         assert len(toolchains) == 1, f"{name}: want one rust-toolchain step, found {len(toolchains)}"
         step = toolchains[0]
         assert step["uses"] == "dtolnay/rust-toolchain@1.91.0", f"{name}: {step['uses']}"
-        if name == routing.SWARM_JOB:
-            # pr-swarm had no toolchain step: GitHub's image supplies cargo. A
-            # step that also ran there would change the GitHub-hosted job.
+        if name in routing.SWARM_JOBS:
+            # The swarm jobs had no toolchain step: GitHub's image supplies
+            # cargo. A step that also ran there would change the GitHub-hosted job.
             assert str(step.get("if", "")).strip() == SH, (
-                f"pr-swarm: the toolchain step must run only on the self-hosted runner (if: {step.get('if')!r})"
+                f"{name}: the toolchain step must run only on the self-hosted runner (if: {step.get('if')!r})"
             )
         else:
             assert "if" not in step, f"{name}: the toolchain step has always run on every runner (if: {step['if']!r})"
 
 
-def test_pr_swarm_puts_homebrew_on_path_then_checks_versions_before_using_the_tools():
-    steps = _swarm_steps()
-    writers = [i for i, step in enumerate(steps) if "GITHUB_PATH" in json.dumps(step)]
-    at_path, path_step = _one_step(steps, routing.PATH_STEP_NAME)
-    at_rustup, _ = _one_step(steps, "rustup-path")
-    # The rustup-path step writes first, so the Python 3.11 line is still the
-    # last one written and `python3` still resolves there.
-    assert writers == [at_rustup, at_path], (
-        f"pr-swarm: steps writing $GITHUB_PATH are {writers}, want the rustup-path step "
-        f"({at_rustup}) and then the PATH step ({at_path})"
-    )
-    assert str(path_step.get("if", "")).strip() == SH, f"pr-swarm: PATH step is not self-hosted only: {path_step.get('if')!r}"
-    lines = [line.strip() for line in str(path_step.get("run", "")).splitlines() if line.strip()]
-    assert lines == routing.PATH_STEP_RUN_LINES, (
-        f"pr-swarm: the PATH step runs {lines}; want {routing.PATH_STEP_RUN_LINES} "
-        "(in this order: the last line written to $GITHUB_PATH comes first on PATH)"
-    )
-    at_check, check = _one_step(steps, routing.VERSION_STEP_NAME)
-    assert str(check.get("if", "")).strip() == SH, f"pr-swarm: version check is not self-hosted only: {check.get('if')!r}"
-    at_toolchain, _ = _one_step(steps, "dtolnay/rust-toolchain")
-    # A $GITHUB_PATH write reaches later steps only, so the check is its own
-    # step after the PATH step; cargo comes from the toolchain step before it.
-    assert at_toolchain < at_check and at_path < at_check, (at_toolchain, at_path, at_check)
-    users = [i for i, step in enumerate(steps)
-             if i != at_check and any(tool in str(step.get("run", "")) for tool in ("npm ", "cargo ", "python3 "))]
-    assert users, "pr-swarm: no step uses npm, cargo or python3"
-    assert at_check < min(users), f"pr-swarm: step {min(users)} uses the tools before the version check (step {at_check})"
+def test_the_swarm_jobs_put_homebrew_on_path_then_check_versions_before_using_the_tools():
+    checks = {}
+    for job in routing.SWARM_JOBS:
+        steps = _swarm_steps(job)
+        writers = [i for i, step in enumerate(steps) if "GITHUB_PATH" in json.dumps(step)]
+        at_path, path_step = _one_step(steps, routing.PATH_STEP_NAME, job)
+        at_rustup, _ = _one_step(steps, "rustup-path", job)
+        # The rustup-path step writes first, so the Python 3.11 line is still the
+        # last one written and `python3` still resolves there.
+        assert writers == [at_rustup, at_path], (
+            f"{job}: steps writing $GITHUB_PATH are {writers}, want the rustup-path step "
+            f"({at_rustup}) and then the PATH step ({at_path})"
+        )
+        assert str(path_step.get("if", "")).strip() == SH, f"{job}: PATH step is not self-hosted only: {path_step.get('if')!r}"
+        lines = [line.strip() for line in str(path_step.get("run", "")).splitlines() if line.strip()]
+        assert lines == routing.PATH_STEP_RUN_LINES, (
+            f"{job}: the PATH step runs {lines}; want {routing.PATH_STEP_RUN_LINES} "
+            "(in this order: the last line written to $GITHUB_PATH comes first on PATH)"
+        )
+        at_check, check = _one_step(steps, routing.VERSION_STEP_NAME, job)
+        assert str(check.get("if", "")).strip() == SH, f"{job}: version check is not self-hosted only: {check.get('if')!r}"
+        at_toolchain, _ = _one_step(steps, "dtolnay/rust-toolchain", job)
+        # A $GITHUB_PATH write reaches later steps only, so the check is its own
+        # step after the PATH step; cargo comes from the toolchain step before it.
+        assert at_toolchain < at_check and at_path < at_check, (job, at_toolchain, at_path, at_check)
+        users = [i for i, step in enumerate(steps)
+                 if i != at_check and any(tool in str(step.get("run", "")) for tool in ("npm ", "cargo ", "python3 "))]
+        assert users, f"{job}: no step uses npm, cargo or python3"
+        assert at_check < min(users), f"{job}: step {min(users)} uses the tools before the version check (step {at_check})"
+        checks[job] = check
+    first = checks[routing.SWARM_JOB]
+    for job, check in checks.items():
+        assert check == first, f"the version check in {job} differs from the one in {routing.SWARM_JOB}; it is RUN here from pr-swarm only"
 
 
 def _strip_self_hosted_steps(node):
@@ -540,8 +723,8 @@ def test_no_homebrew_path_outside_a_self_hosted_only_step():
             for step in job.get("steps") or []:
                 if routing.HOMEBREW_MARK in json.dumps(step):
                     kind = routing.step_kind(step)
-                    assert path == PARITY and name in routing.ROUTED_JOBS and (
-                        kind == "rustup-path" or (name == routing.SWARM_JOB and kind == routing.PATH_STEP_NAME)
+                    assert _is_routed(path, name) and (
+                        kind == "rustup-path" or (name in routing.SWARM_JOBS and kind == routing.PATH_STEP_NAME)
                     ), f"{path.name}:{name}: step `{kind}` names a Homebrew path"
         rest = json.dumps(_strip_self_hosted_steps(document))
         assert routing.HOMEBREW_MARK not in rest, (
@@ -706,16 +889,18 @@ def test_a_plain_self_hosted_label_or_an_unknown_expression_is_refused():
     # The reader the other guards use: it must not hand back a label for a
     # runs-on it cannot vouch for.
     good = _routed()["unit-suites"]["runs-on"]
-    same_repo = " && github.event.pull_request.head.repo.full_name == github.repository"
+    same_repo = " || github.event.pull_request.head.repo.full_name == github.repository"
     assert same_repo in good
     bad = [
         "self-hosted",
         ["self-hosted", "macOS", "ARM64", "aftermath"],
         "${{ vars.RUNNER }}",
         good.replace(same_repo, ""),
+        good.replace(same_repo, " || true"),
         good.replace("vars.AFTERMATH_RUNNER == 'on' && ", ""),
-        good.replace("github.event_name == 'pull_request'", "github.event_name == 'pull_request' || true"),
-        good.replace("== 'pull_request'", "!= 'push'"),
+        good.replace("vars.AFTERMATH_RUNNER == 'on'", "vars.AFTERMATH_RUNNER == 'on' || true"),
+        good.replace("github.event_name != 'pull_request'", "github.event_name == 'push'"),
+        good.replace("!= 'pull_request'", "!= 'pull_request_target'"),
         good.replace("'macos-15'", "'ubuntu-latest'"),
         good.replace('"aftermath"', '"other"'),
     ]
@@ -768,4 +953,4 @@ if __name__ == "__main__":
                 print(f"FAIL {name}: {exc}")
     if failed:
         sys.exit(1)
-    print("PASS: only a same-repository batch PR with the switch on reaches the self-hosted runner")
+    print("PASS: only switch-on, non-fork runs reach the self-hosted runner, with no secret")

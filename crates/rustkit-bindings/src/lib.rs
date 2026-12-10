@@ -68,6 +68,8 @@ mod web_streams_tests;
 #[cfg(test)]
 mod web_interfaces_tests;
 #[cfg(test)]
+mod web_mse_tests;
+#[cfg(test)]
 mod dnd_tests;
 #[cfg(test)]
 mod web_blob_tests;
@@ -81,6 +83,16 @@ mod web_cssom_tests;
 mod inline_style_cost_tests;
 #[cfg(test)]
 mod dom_accessor_cost_tests;
+#[cfg(test)]
+mod proto_name_registry_tests;
+#[cfg(test)]
+mod proto_name_lookup_tests;
+#[cfg(test)]
+mod proto_name_tables_tests;
+#[cfg(test)]
+mod structured_clone_key_tests;
+#[cfg(test)]
+mod dom_create_cost_tests;
 #[cfg(test)]
 mod dom_insert_cost_tests;
 #[cfg(test)]
@@ -124,6 +136,8 @@ mod scroll_tests;
 mod observers_tests;
 #[cfg(test)]
 mod shadow_tests;
+#[cfg(test)]
+mod closed_root_event_path_tests;
 #[cfg(test)]
 mod raw_text_inner_html_tests;
 #[cfg(test)]
@@ -188,6 +202,8 @@ mod engine_event_origin_tests;
 #[cfg(test)]
 mod window_error_event_tests;
 #[cfg(test)]
+mod window_frame_element_tests;
+#[cfg(test)]
 mod host_object_tests;
 #[cfg(test)]
 mod binding_parse_once_tests;
@@ -213,7 +229,7 @@ pub use dom::{
 };
 pub mod events;
 pub use rustkit_canvas as canvas;
-pub use web_media::MediaCanPlay;
+pub use web_media::{MediaCall, MediaCanPlay};
 pub use web_canvas::{CanvasImageLoader, CanvasSnapshot, CanvasSource, CanvasTextExtent, CanvasTextMeasurer};
 
 pub use events::{
@@ -483,6 +499,24 @@ pub struct IpcMessage {
 /// IPC callback type for handling messages from JavaScript.
 pub type IpcCallback = Box<dyn Fn(IpcMessage) + Send + Sync>;
 
+/// YAHOO-Y1: a view's flags for the styles of elements with no box under
+/// a `display: none` ancestor or in `<head>`, shared by the engine and the
+/// bindings. A build styles those subtrees only when the page reads them.
+#[derive(Debug, Default)]
+pub struct HiddenStyles {
+    /// Set by a computed read of such an element that no build styled:
+    /// the next build styles the hidden subtrees (and clears it).
+    pub wanted: std::cell::Cell<bool>,
+    /// Whether the last build styled them. A read that still finds no
+    /// style after such a build answers from the fallback and forces
+    /// nothing: no build would style it.
+    pub walked: std::cell::Cell<bool>,
+    /// Whether the view holds any hidden subtree's style note, from this
+    /// build or an earlier walk a restyle kept. A write inside a hidden
+    /// subtree is then not unseen: a read could find the old note.
+    pub held: std::cell::Cell<bool>,
+}
+
 /// Event targets for `window` and `document`, timers on a virtual clock, and
 /// the sink for exceptions nothing catches.
 ///
@@ -542,17 +576,17 @@ delete globalThis.__rustkit_app_read;
 /// never told its focus) reads the host object's own property.
 /// `host_object_tests` checks the list against the scripts.
 pub(crate) const HOST_SLOTS: &[&str] = &[
-    "FocusEvent", "adoptTo", "advanceTimers", "advanceTimersFramed", "animatedStyle", "animationNow", "animationRound", "becomeFrame", "builtins",
-    "canvasCall", "canvasSlot", "compose",
+    "FocusEvent", "adoptTo", "advanceTimers", "advanceTimersFramed", "animatedStyle", "animationNow", "animationRound", "becomeFrame", "buildMediaControls", "builtins",
+    "canvasCall", "canvasSlot", "compose", "cookieAccess",
     "decodeWait", "dispatchTo", "domDirty", "domHooks", "domReset", "dragStore", "dropEventProto", "dropTimers", "editKey",
     "finishComposing", "fire", "fireAnimation", "fireDrag", "fireError", "fireInput", "fireKey", "fireMouse", "fireOn",
-    "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "followLink", "fragmentNavigation", "framePending", "frameRounds", "hasCtor", "historyReset",
+    "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "focusedElement", "followLink", "fragmentNavigation", "framePending", "frameRounds", "hasCtor", "historyReset",
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
-    "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "locationHashSync",
-    "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaEvent", "net", "newTextEvent", "nextTimer",
+    "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
+    "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaEvent", "mseAttach", "mseDetach", "mseErrored", "mseOpen", "mseRanges", "mseStatus", "net", "newTextEvent", "nextTimer",
     "now", "observersTick", "pendingFrameRound", "perfNow", "pickOption", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
-    "setSheetDisabled", "sheetGeneration", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timelineNow", "treeTurn", "trust", "turnFrameAt", "userEdit",
+    "setDocState", "setSheetDisabled", "shadowHost", "sheetGeneration", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timeRanges", "timelineNow", "treeTurn", "trust", "turnFrameAt", "uaShadow", "userEdit",
     "userScrolled", "userScrolledElement", "viewFocused", "wakeSoon", "wheelBlocks",
     // Installed only in an app page loaded for its reads (`new_internal_page`).
     "appRead",
@@ -585,7 +619,7 @@ const PAGE_LIFECYCLE_JS: &str = r#"
     }
 
     function makeEventTarget(target) {
-        var listeners = {};
+        var listeners = Object.create(null);
         target.addEventListener = function (type, cb) {
             if (typeof cb !== 'function' && !(cb && typeof cb.handleEvent === 'function')) return;
             var list = listeners[type] || (listeners[type] = []);
@@ -1512,6 +1546,10 @@ pub(crate) struct DirtyMark {
     /// adopted or disabled, a write or mutation the log does not record, Web Animations' layer, the
     /// embedder's `mark_dirty`). The engine then trusts no dirty set built from the log alone.
     unlogged: Cell<bool>,
+    /// REBUILD-AUDIT-READS: a style-only build (`DomHost::force_style`) styled the DOM as it is
+    /// now, since the last published layout: a read that needs style alone answers from it. Any
+    /// write the computed style can see, and every published layout, clear it.
+    style_fresh: Cell<bool>,
 }
 
 /// Whether a dirty mark's write pushed a `MutationLog` record (LPF1 R1): every caller of
@@ -1557,6 +1595,7 @@ impl DirtyMark {
     }
 
     fn bump(&self, bucket: DomDirty, kind: &'static str) {
+        self.style_fresh.set(false);
         self.bucket.set(self.bucket.get().max(bucket));
         if !self.since_layout.replace(true) {
             self.cause.set(Some(kind));
@@ -1589,6 +1628,7 @@ impl DirtyMark {
     pub(crate) fn mark_animation_paint(&self, bucket: DomDirty, reads: u8) {
         if bucket != DomDirty::Clean {
             self.unlogged.set(true);
+            self.style_fresh.set(false);
             self.bucket.set(self.bucket.get().max(bucket));
             self.layer_since_layout.set(self.layer_since_layout.get() | reads);
         }
@@ -1607,6 +1647,7 @@ impl DirtyMark {
             if logged == Logged::No {
                 self.unlogged.set(true);
             }
+            self.style_fresh.set(false);
             self.bucket.set(self.bucket.get().max(bucket));
             self.layer_since_layout.set(self.layer_since_layout.get() | reads);
             if self.cause.get().is_none() {
@@ -1646,6 +1687,7 @@ impl DirtyMark {
                 self.unlogged.set(true);
             }
             self.beyond_animation_layer.set(true);
+            self.style_fresh.set(false);
             self.bucket.set(self.bucket.get().max(bucket));
         }
     }
@@ -1676,8 +1718,25 @@ impl DirtyMark {
         self.since_layout.get()
     }
 
+    /// REBUILD-AUDIT-READS: a style-only build styled the DOM as it is now (see `style_fresh`).
+    pub(crate) fn styled(&self) {
+        self.style_fresh.set(true);
+    }
+
+    /// Whether the last style-only build has every write so far (see `style_fresh`).
+    pub(crate) fn style_fresh(&self) -> bool {
+        self.style_fresh.get()
+    }
+
+    /// Whether a read of computed style alone must style the DOM first: a write the computed
+    /// style can see since the last published layout, and no style-only build since.
+    pub(crate) fn needs_style(&self) -> bool {
+        !self.style_fresh.get() && self.needs_layout_for("computed_style")
+    }
+
     /// A layout of the DOM as it is now was published.
     pub(crate) fn laid_out(&self) {
+        self.style_fresh.set(false);
         self.since_layout.set(false);
         self.other_since_layout.set(false);
         self.layer_since_layout.set(0);
@@ -1703,6 +1762,11 @@ pub struct ForcedLayoutReport {
     /// time. Not in `count`.
     pub framed: u64,
     pub framed_ms: f64,
+    /// REBUILD-AUDIT-READS: reads of computed style alone (`display`, `visibility`, an
+    /// unrendered element's `innerText`, ...) answered from a style-only build: the cascade
+    /// without a layout pass. Not in `count`.
+    pub styled: u64,
+    pub styled_ms: f64,
 }
 
 impl ForcedLayoutReport {
@@ -1833,6 +1897,16 @@ pub struct MutationRecord {
     /// under `node`. `None` means all of `node`'s children were replaced
     /// (`innerHTML`, `textContent`, `innerText` on an element).
     pub child: Option<usize>,
+    /// [`MutationKind::ChildList`], a node that left `node` (a remove, or the old side of a move): where
+    /// it was. `None` for an insert and for every other kind.
+    pub gap: Option<Gap>,
+}
+
+/// The place a node left: the element before it among its siblings, `None` if it was the first element.
+/// Text and comment siblings do not count (no structural pseudo-class or sibling combinator reads them).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Gap {
+    pub after: Option<usize>,
 }
 
 /// The most records a [`MutationLog`] keeps between takes.
@@ -2499,6 +2573,9 @@ impl DomBindings {
         // HTMLMediaElement's engine side: load() and canPlayType() (web_media.rs, MEDIA-AVF).
         let media = web_media::SharedMedia::default();
         web_media::install(&mut *runtime, &media, &dom_host)?;
+        // `<video controls>` / `<audio controls>`: the controls' user-agent shadow tree,
+        // built when the engine asks (web_media_controls.js, MEDIA-AVF M1 step 5).
+        runtime.evaluate_with_host(include_str!("web_media_controls.js"))?;
         // IntersectionObserver and ResizeObserver that report, over the geometry and
         // scroll state (web_observers_live.js); replace the inert stubs.
         runtime.evaluate_with_host(include_str!("web_observers_live.js"))?;
@@ -2590,6 +2667,55 @@ impl DomBindings {
         std::mem::take(&mut self.media.borrow_mut().loads)
     }
 
+    /// MSE-M2 audio: `f` over attached MediaSource `id`'s audio codec and its coded frames
+    /// starting in [from, to). `f` runs while the buffers are borrowed: it must not call
+    /// into script.
+    pub fn with_mse_audio<R>(
+        &self,
+        id: u32,
+        from: f64,
+        to: f64,
+        f: impl FnOnce(&rustkit_media::fmp4::Codec, &[&rustkit_media::mse::CodedFrame]) -> R,
+    ) -> Option<R> {
+        self.media.borrow().with_mse_audio(id, from, to, f)
+    }
+
+    /// MSE-M2 frames: `f` over attached MediaSource `id`'s video at playback position
+    /// `t` (its codec, the coded frames to decode in decode order, the shown frame's
+    /// presentation time), or None when no buffered video covers `t`. `f` runs while the
+    /// buffers are borrowed: it must not call into script.
+    pub fn with_mse_video<R>(
+        &self,
+        id: u32,
+        t: f64,
+        f: impl FnOnce(&rustkit_media::fmp4::Codec, &[&rustkit_media::mse::CodedFrame], f64) -> R,
+    ) -> Option<R> {
+        self.media.borrow().with_mse_video(id, t, f)
+    }
+
+    /// Whether script called `load()` on media element `node` since the engine last took
+    /// the loads: that load aborts what the old resource had still to tell the element.
+    pub fn media_load_pending(&self, node: usize) -> bool {
+        self.media.borrow().loads.contains(&node)
+    }
+
+    /// MEDIA-AVF M1.4: the playback calls script made since the last call, in order.
+    pub fn take_media_calls(&self) -> Vec<(usize, MediaCall)> {
+        std::mem::take(&mut self.media.borrow_mut().calls)
+    }
+
+    /// MEDIA-AVF M1.4: whether media can play (the engine has a player host). Without
+    /// it `play()` rejects, as before step 4.
+    pub fn set_media_playback(&self, on: bool) {
+        self.media.borrow_mut().playback = on;
+    }
+
+    /// MEDIA-AVF M1.4: whether the document has had a user activation (the autoplay
+    /// policy's sticky activation).
+    pub fn media_activated(&self) -> bool {
+        self.media.borrow().activated
+    }
+
     /// MEDIA-AVF: what answers `canPlayType` (the engine's AVFoundation check).
     pub fn set_media_can_play(&self, can_play: Option<MediaCanPlay>) {
         self.media.borrow_mut().can_play = can_play;
@@ -2604,6 +2730,67 @@ impl DomBindings {
         self.runtime
             .borrow_mut()
             .evaluate_host_turn(&format!("return __rk.mediaEvent({node}, __a[0] || null, __a[1] || null);"), &[event, state])?;
+        Ok(())
+    }
+
+    /// MSE §2.4.1: a media element's load of `url` asks whether it names a MediaSource
+    /// (an object URL `URL.createObjectURL` made for one, not revoked). `None`: it does
+    /// not (the load fetches it); `Some(None)`: it does, but that MediaSource is attached
+    /// elsewhere (the load fails); `Some(Some(id))`: attached and opened, `id` naming it
+    /// for [`Self::mse_status`] and [`Self::mse_detach`] (web_mse.js).
+    pub fn mse_attach(&self, url: &str) -> Result<Option<Option<u32>>, BindingError> {
+        let value = self
+            .runtime
+            .borrow_mut()
+            .evaluate_host_turn("return __rk.mseAttach ? __rk.mseAttach(__a[0]) : -1;", &[url])?;
+        Ok(match value {
+            JsValue::Number(n) if n == -1.0 => None,
+            JsValue::Number(n) if n >= 0.0 => Some(Some(n as u32)),
+            JsValue::Number(_) => Some(None),
+            _ => None,
+        })
+    }
+
+    /// MSE §2.4.2: the element detaches MediaSource `id` (its load runs again): the
+    /// MediaSource closes and fires its events now, inside the element's event sequence.
+    pub fn mse_detach(&self, id: u32) -> Result<(), BindingError> {
+        self.runtime
+            .borrow_mut()
+            .evaluate_host_turn(&format!("return __rk.mseDetach({id});"), &[])?;
+        Ok(())
+    }
+
+    /// The attached MediaSource `id` as its element reads it (JSON from web_mse.js:
+    /// `state`, `duration`, `init`, `video`, `buffered`), telling it the element's
+    /// playback position `now`. `None` once it is detached.
+    pub fn mse_status(&self, id: u32, now: f64) -> Result<Option<String>, BindingError> {
+        let now = if now.is_finite() { now } else { 0.0 };
+        let value = self
+            .runtime
+            .borrow_mut()
+            .evaluate_host_turn(&format!("return __rk.mseStatus({id}, {now});"), &[])?;
+        Ok(match value {
+            JsValue::String(s) => Some(s),
+            _ => None,
+        })
+    }
+
+    /// The element attached to MediaSource `id` took a decode error (its `error` is not
+    /// null): the MediaSource takes no more appends (MSE §3.5.4 prepare append, web_mse.js).
+    pub fn mse_decode_error(&self, id: u32) -> Result<(), BindingError> {
+        self.runtime
+            .borrow_mut()
+            .evaluate_host_turn(&format!("if (__rk.mseErrored) __rk.mseErrored({id});"), &[])?;
+        Ok(())
+    }
+
+    /// Build the controls of media element `node` (`<video controls>`, `<audio
+    /// controls>`): a closed user-agent shadow root (web_media_controls.js). Does nothing
+    /// when the element already has a shadow root.
+    pub fn build_media_controls(&self, node: usize) -> Result<(), BindingError> {
+        self.runtime
+            .borrow_mut()
+            .evaluate_host_turn(&format!("return __rk.mediaControls({node});"), &[])?;
         Ok(())
     }
 
@@ -2631,6 +2818,9 @@ impl DomBindings {
         if bucket != DomDirty::Clean {
             self.dirty.beyond_animation_layer.set(true);
             self.dirty.note_unlogged();
+            // Whatever the embedder changed, a style-only build from before it is not current
+            // (REBUILD-AUDIT-READS; #1699 R1 nit). Its own publish clears it as well.
+            self.dirty.style_fresh.set(false);
         }
         self.dirty.bucket.set(self.dirty.get().max(bucket));
     }
@@ -2754,16 +2944,14 @@ impl DomBindings {
                 JsValue::Null
             }),
         )?;
-        runtime.evaluate_script(
+        runtime.evaluate_with_host(
             r#"(function (g) {
                 var get = g.__rustkit_cookie_get, set = g.__rustkit_cookie_set;
                 delete g.__rustkit_cookie_get;
                 delete g.__rustkit_cookie_set;
-                Object.defineProperty(g.document, 'cookie', {
-                    get: function () { return get(); },
-                    set: function (v) { set(String(v)); },
-                    configurable: true, enumerable: true
-                });
+                // The accessor is Document.prototype's (dom.rs); it reads
+                // and writes this jar for the page's own document.
+                __rk.cookieAccess(function () { return get(); }, function (v) { set(String(v)); });
             })(globalThis);"#,
         )?;
         Ok(())
@@ -2795,6 +2983,8 @@ impl DomBindings {
     /// [`Self::fire_mouse_event`] call it for the events that activate.
     pub fn notify_user_activation(&self) {
         self.edit.activate();
+        // Sticky: media may play with sound from now on (M1.4's autoplay policy).
+        self.media.borrow_mut().activated = true;
     }
 
     /// Whether the page has transient user activation.
@@ -2930,22 +3120,36 @@ impl DomBindings {
                     replaceState: function(state, title, url) {}
                 },
                 localStorage: {
-                    _data: {},
-                    getItem: function(key) { return this._data[key] || null; },
-                    setItem: function(key, value) { this._data[key] = String(value); },
-                    removeItem: function(key) { delete this._data[key]; },
-                    clear: function() { this._data = {}; },
-                    get length() { return Object.keys(this._data).length; },
-                    key: function(n) { return Object.keys(this._data)[n] || null; }
+                    // A Map, not an object: a key is page text (`constructor`, `__proto__`), and a stored
+                    // empty string is a value.
+                    _data: new Map(),
+                    getItem: function(key) { key = String(key); return this._data.has(key) ? this._data.get(key) : null; },
+                    setItem: function(key, value) { this._data.set(String(key), String(value)); },
+                    removeItem: function(key) { this._data.delete(String(key)); },
+                    clear: function() { this._data.clear(); },
+                    get length() { return this._data.size; },
+                    key: function(n) {
+                        n = n >>> 0;
+                        var i = 0;
+                        for (var k of this._data.keys()) { if (i++ === n) return k; }
+                        return null;
+                    }
                 },
                 sessionStorage: {
-                    _data: {},
-                    getItem: function(key) { return this._data[key] || null; },
-                    setItem: function(key, value) { this._data[key] = String(value); },
-                    removeItem: function(key) { delete this._data[key]; },
-                    clear: function() { this._data = {}; },
-                    get length() { return Object.keys(this._data).length; },
-                    key: function(n) { return Object.keys(this._data)[n] || null; }
+                    // A Map, not an object: a key is page text (`constructor`, `__proto__`), and a stored
+                    // empty string is a value.
+                    _data: new Map(),
+                    getItem: function(key) { key = String(key); return this._data.has(key) ? this._data.get(key) : null; },
+                    setItem: function(key, value) { this._data.set(String(key), String(value)); },
+                    removeItem: function(key) { this._data.delete(String(key)); },
+                    clear: function() { this._data.clear(); },
+                    get length() { return this._data.size; },
+                    key: function(n) {
+                        n = n >>> 0;
+                        var i = 0;
+                        for (var k of this._data.keys()) { if (i++ === n) return k; }
+                        return null;
+                    }
                 },
                 addEventListener: function(type, callback, options) {},
                 removeEventListener: function(type, callback, options) {},
@@ -3457,6 +3661,14 @@ impl DomBindings {
         self.dom_host.borrow_mut().style_attr_rules = probe;
     }
 
+    /// REBUILD-AUDIT-READS: whether the page's sheets have an `@container` rule, asked before a
+    /// read of computed style alone styles the page without a layout: with one, the read lays
+    /// the page out instead (container queries answer with laid-out sizes). Without a probe
+    /// the answer is yes.
+    pub fn set_container_rules_probe(&self, probe: Option<std::rc::Rc<dyn Fn() -> bool>>) {
+        self.dom_host.borrow_mut().container_rules = probe;
+    }
+
     /// How many times a source from `set_geometry_source` was built.
     pub fn geometry_builds(&self) -> u64 {
         self.dom_host.borrow().geometry_builds
@@ -3526,7 +3738,17 @@ impl DomBindings {
     /// with the geometry (LAT8). Call after `set_geometry_source`, which
     /// drops the previous layout's.
     pub fn set_computed_lines(&self, lines: Option<ComputedLines>) {
-        self.dom_host.borrow_mut().computed_lines = lines;
+        let mut host = self.dom_host.borrow_mut();
+        host.computed_lines = lines;
+        host.hidden_retried = false;
+    }
+
+    /// YAHOO-Y1: the engine's flags for styling the subtrees under
+    /// `display: none` elements and `<head>` (`HiddenStyles`). A computed
+    /// read of such an element that no build styled sets `wanted` and
+    /// forces that build (`DomHost::style_hidden_if_unstyled`).
+    pub fn set_hidden_styles(&self, flags: Option<std::rc::Rc<HiddenStyles>>) {
+        self.dom_host.borrow_mut().hidden_styles = flags;
     }
 
     /// Set the document.
@@ -3543,7 +3765,7 @@ impl DomBindings {
         // Sync to JS
         // (`document.title` reads the new document's <title> itself.)
         let mut runtime = self.runtime.borrow_mut();
-        runtime.evaluate_script("document.readyState = 'complete';")?;
+        runtime.evaluate_with_host("__rk.setDocState(document, 'readyState', 'complete');")?;
 
         // Rebind the DOM wrappers. Wrappers handed out for a previous
         // document stop resolving (their generation no longer matches).
@@ -3587,7 +3809,7 @@ impl DomBindings {
             window.location.search = {:?};
             if (__rk.locationHashSync) __rk.locationHashSync({:?});
             window.location.origin = {:?};
-            document.URL = {:?};
+            __rk.setDocState(document, 'URL', {:?});
             if (__rk.historyReset) __rk.historyReset();
             "#,
             location.href,
@@ -3638,6 +3860,15 @@ impl DomBindings {
     /// script source). See [`JsRuntime::evaluate_host_turn`].
     pub fn host_turn(&self, body: &str, strings: &[&str]) -> Result<JsValue, BindingError> {
         self.runtime.borrow_mut().evaluate_host_turn(body, strings).map_err(Into::into)
+    }
+
+    /// Run one of the engine's own scripts with the host object (`__rk`) in
+    /// scope, NOT as a turn of page script: no recursion reset, no
+    /// interrupt consumed, no rejection report. For a write the engine makes
+    /// after a Stop (the stopped document's `readyState`), where a turn
+    /// would take the Stop's interrupt as its own (#1679 R1).
+    pub fn host_script(&self, body: &str) -> Result<JsValue, BindingError> {
+        self.runtime.borrow_mut().evaluate_with_host(body).map_err(Into::into)
     }
 
     /// Evaluate a script in the bound context.
@@ -4239,7 +4470,7 @@ impl DomBindings {
     /// nothing and fires nothing.
     pub fn set_ready_state(&self, state: &str) -> Result<(), BindingError> {
         self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "if (document.readyState !== {0:?}) {{ document.readyState = {0:?}; __rk.fire('document', 'readystatechange'); }}",
+            "if (document.readyState !== {0:?}) {{ __rk.setDocState(document, 'readyState', {0:?}); __rk.fire('document', 'readystatechange'); }}",
             state
         ), &[])?;
         Ok(())
@@ -5544,6 +5775,26 @@ mod tests {
 
     // LAT7c: a Web Animations write of paint properties only marks the
     // layer for the reads that see it, not the published layout.
+    // REBUILD-AUDIT-READS (#1699 R1 nit): a style-only build is current until a write, a
+    // published layout, or the embedder's own mark.
+    #[test]
+    fn a_style_only_build_is_not_fresh_after_any_mark() {
+        let bindings = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+        let d = &bindings.dirty;
+        d.styled();
+        assert!(d.style_fresh());
+        bindings.mark_dirty(DomDirty::Clean);
+        assert!(d.style_fresh(), "a Clean mark marks nothing");
+        bindings.mark_dirty(DomDirty::Layout);
+        assert!(!d.style_fresh(), "the embedder's mark");
+        d.styled();
+        d.mark(DomDirty::Style, "class", Logged::Yes);
+        assert!(!d.style_fresh(), "a script write");
+        d.styled();
+        d.laid_out();
+        assert!(!d.style_fresh(), "a published layout");
+    }
+
     #[test]
     fn lat7c_a_paint_layer_write_leaves_offset_reads_clean() {
         let d = DirtyMark::default();
