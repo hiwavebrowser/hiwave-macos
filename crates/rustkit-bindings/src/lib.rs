@@ -75,6 +75,8 @@ mod web_mse_tests;
 #[cfg(test)]
 mod dnd_tests;
 #[cfg(test)]
+mod web_beacon_tests;
+#[cfg(test)]
 mod web_blob_tests;
 #[cfg(test)]
 mod web_utils_tests;
