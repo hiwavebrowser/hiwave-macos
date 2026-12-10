@@ -809,7 +809,7 @@ impl AppState {
             );
         }
 
-        Ok(Self {
+        let mut state = Self {
             shell,
             shield,
             vault,
@@ -837,7 +837,9 @@ impl AppState {
             tab_audio_muted: HashMap::new(),
             session_start_time: Instant::now(),
             autofill: Default::default(),
-        })
+        };
+        state.apply_shield_setting();
+        Ok(state)
     }
 
     pub fn current_timestamp_secs() -> u64 {
@@ -909,7 +911,16 @@ impl AppState {
 
     pub fn update_settings(&mut self, settings: UserSettings) -> HiWaveResult<()> {
         self.user_settings = settings;
+        self.apply_shield_setting();
         self.save_settings()
+    }
+
+    /// Turn blocking on or off as the settings say: the views' interceptor switch and the app's
+    /// own blocker (navigation checks, the chrome's shield state).
+    fn apply_shield_setting(&mut self) {
+        let on = self.user_settings.shield_enabled;
+        self.shield_switch.store(on, std::sync::atomic::Ordering::Relaxed);
+        self.shield.set_enabled(on);
     }
 
     /// Get the path to the focus mode config file
@@ -983,6 +994,7 @@ impl AppState {
         // Import settings if present
         if let Some(ref settings) = data.settings {
             self.user_settings = settings.clone();
+            self.apply_shield_setting();
             if let Err(e) = self.save_settings() {
                 errors.push(format!("Failed to save settings: {}", e));
             }

@@ -62,8 +62,11 @@ impl ShieldInterceptHandler {
 
     /// Create with a shared counter and a shared on/off switch: the Settings "shield" switch, which
     /// turns blocking off and on in a live view (SHIELD-SETTING-UNWIRED).
-    pub fn with_counter_and_switch(blocked_count: Arc<AtomicU64>, _enabled: Arc<AtomicBool>) -> Self {
-        Self::with_counter(blocked_count)
+    pub fn with_counter_and_switch(blocked_count: Arc<AtomicU64>, enabled: Arc<AtomicBool>) -> Self {
+        Self {
+            enabled,
+            ..Self::with_counter(blocked_count)
+        }
     }
 
     /// Set whether blocking is enabled.
