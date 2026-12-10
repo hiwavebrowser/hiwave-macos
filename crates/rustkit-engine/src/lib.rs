@@ -1201,6 +1201,8 @@ mod grid_item_lone_text_tests;
 #[cfg(all(test, feature = "headless"))]
 mod grid_item_min_max_tests;
 #[cfg(all(test, feature = "headless"))]
+mod grid_justify_content_auto_tests;
+#[cfg(all(test, feature = "headless"))]
 mod unitless_zero_tests;
 #[cfg(all(test, feature = "headless"))]
 mod border_medium_tests;
@@ -21407,15 +21409,27 @@ impl layout_ctx::LayoutCtx {
                 };
             }
             "justify-content" => {
-                style.justify_content = match value.trim() {
-                    "flex-start" | "start" => rustkit_css::JustifyContent::FlexStart,
-                    "flex-end" | "end" => rustkit_css::JustifyContent::FlexEnd,
-                    "center" => rustkit_css::JustifyContent::Center,
-                    "space-between" => rustkit_css::JustifyContent::SpaceBetween,
-                    "space-around" => rustkit_css::JustifyContent::SpaceAround,
-                    "space-evenly" => rustkit_css::JustifyContent::SpaceEvenly,
-                    _ => rustkit_css::JustifyContent::FlexStart,
+                // `unsafe` prefixes a position (the positions are unsafe already); `safe X` keeps
+                // the start, which is where it falls back on overflow (there is no safe value yet:
+                // CH2.B19b). `left`/`right` place as start/end here (no writing modes). A CSS-wide
+                // keyword is the initial `normal`; anything else is invalid and dropped, so an
+                // earlier value (or the default) stays: falling back to `flex-start` turned off
+                // the auto-track stretch (#1805 R1).
+                let value = value.trim();
+                let value = if value.split_whitespace().next() == Some("safe") { "start" } else { justify_keyword(value) };
+                let parsed = match value {
+                    "normal" | "stretch" | "initial" | "unset" | "revert" | "revert-layer" => Some(rustkit_css::JustifyContent::Normal),
+                    "flex-start" | "start" | "left" => Some(rustkit_css::JustifyContent::FlexStart),
+                    "flex-end" | "end" | "right" => Some(rustkit_css::JustifyContent::FlexEnd),
+                    "center" => Some(rustkit_css::JustifyContent::Center),
+                    "space-between" => Some(rustkit_css::JustifyContent::SpaceBetween),
+                    "space-around" => Some(rustkit_css::JustifyContent::SpaceAround),
+                    "space-evenly" => Some(rustkit_css::JustifyContent::SpaceEvenly),
+                    _ => None,
                 };
+                if let Some(parsed) = parsed {
+                    style.justify_content = parsed;
+                }
             }
             "align-items" => {
                 style.align_items = match value.trim() {
