@@ -626,7 +626,8 @@
             } while (hasNumber());
         }
     }
-    function Path2D(init) {
+    function Path2D() {
+        var init = arguments[0];
         if (new.target === undefined) {
             throw new TypeErrorAtInstall("Failed to construct 'Path2D': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
         }
@@ -664,14 +665,14 @@
         if (r < 0) negative('arcTo', r);
         p.push('T,' + x1 + ',' + y1 + ',' + x2 + ',' + y2 + ',' + r);
     });
-    method(PP, 'arc', function arc(x, y, r, a0, a1, ccw) {
-        var p = pathData(this); need(5, arguments, 'Path2D', 'arc'); x = +x; y = +y; r = +r; a0 = +a0; a1 = +a1;
+    method(PP, 'arc', function arc(x, y, r, a0, a1) {
+        var ccw = arguments[5], p = pathData(this); need(5, arguments, 'Path2D', 'arc'); x = +x; y = +y; r = +r; a0 = +a0; a1 = +a1;
         if (!finite(x, y, r, a0, a1)) return;
         if (r < 0) negative('arc', r);
         p.push('A,' + x + ',' + y + ',' + r + ',' + a0 + ',' + a1 + ',' + (ccw ? 1 : 0));
     });
-    method(PP, 'ellipse', function ellipse(x, y, rx, ry, rot, a0, a1, ccw) {
-        var p = pathData(this); need(7, arguments, 'Path2D', 'ellipse');
+    method(PP, 'ellipse', function ellipse(x, y, rx, ry, rot, a0, a1) {
+        var ccw = arguments[7], p = pathData(this); need(7, arguments, 'Path2D', 'ellipse');
         x = +x; y = +y; rx = +rx; ry = +ry; rot = +rot; a0 = +a0; a1 = +a1;
         if (!finite(x, y, rx, ry, rot, a0, a1)) return;
         if (rx < 0) negative('ellipse', rx);
@@ -684,9 +685,9 @@
     });
     // roundRect(x, y, w, h, radii): one radius or a list of 1 to 4 (numbers or {x, y}, of which
     // the x is used), corners scaled down together when they overlap. A negative width or
-    // height draws the rectangle from the other side with the same corners.
-    method(PP, 'roundRect', function roundRect(x, y, w, h, radii) {
-        var p = pathData(this); need(4, arguments, 'Path2D', 'roundRect'); x = +x; y = +y; w = +w; h = +h;
+    // height mirrors the rectangle, its corners and (for one of them) the winding, as Chrome does.
+    method(PP, 'roundRect', function roundRect(x, y, w, h) {
+        var radii = arguments[4], p = pathData(this); need(4, arguments, 'Path2D', 'roundRect'); x = +x; y = +y; w = +w; h = +h;
         var list = radii === undefined ? [0] : (radii !== null && typeof radii === 'object' && typeof radii.length === 'number' ? Array.prototype.slice.call(radii) : [radii]);
         if (list.length < 1 || list.length > 4) {
             throw new RangeError("Failed to execute 'roundRect' on 'Path2D': " + list.length + ' radii provided. Between one and four radii are necessary.');
@@ -699,25 +700,43 @@
         var tl = r[0], tr = r.length > 1 ? r[1] : tl, br = r.length > 2 ? r[2] : tl, bl = r.length > 3 ? r[3] : (r.length > 1 ? tr : tl);
         if (r.length === 2) { br = tl; bl = tr; }
         if (r.length === 3) { bl = tr; }
-        if (w < 0) { x += w; w = -w; }
-        if (h < 0) { y += h; h = -h; }
-        var k = Math.min(1, w / ((tl + tr) || 1), w / ((bl + br) || 1), h / ((tl + bl) || 1), h / ((tr + br) || 1));
+        var ox = x, oy = y, t;
+        var reversed = (w < 0) !== (h < 0);
+        // A negative width or height mirrors the rectangle and its corners, and one mirror
+        // (not two) runs the outline the other way round.
+        if (w < 0) { x += w; w = -w; t = tl; tl = tr; tr = t; t = bl; bl = br; br = t; }
+        if (h < 0) { y += h; h = -h; t = tl; tl = bl; bl = t; t = tr; tr = br; br = t; }
+        var ratio = function (room, sum) { return sum === 0 ? Infinity : room / sum; };
+        var k = Math.min(1, ratio(w, tl + tr), ratio(w, bl + br), ratio(h, tl + bl), ratio(h, tr + br));
         tl *= k; tr *= k; br *= k; bl *= k;
         var q = Math.PI / 2;
+        if (reversed) {
+            p.push('M,' + (x + tl) + ',' + y, 'A,' + (x + tl) + ',' + (y + tl) + ',' + tl + ',' + (3 * q) + ',' + (2 * q) + ',1', 'L,' + x + ',' + (y + h - bl),
+                'A,' + (x + bl) + ',' + (y + h - bl) + ',' + bl + ',' + (2 * q) + ',' + q + ',1', 'L,' + (x + w - br) + ',' + (y + h),
+                'A,' + (x + w - br) + ',' + (y + h - br) + ',' + br + ',' + q + ',0,1', 'L,' + (x + w) + ',' + (y + tr),
+                'A,' + (x + w - tr) + ',' + (y + tr) + ',' + tr + ',0,' + (-q) + ',1', 'Z', 'M,' + ox + ',' + oy);
+            return;
+        }
         p.push('M,' + (x + tl) + ',' + y, 'L,' + (x + w - tr) + ',' + y,
             'A,' + (x + w - tr) + ',' + (y + tr) + ',' + tr + ',' + (-q) + ',0,0', 'L,' + (x + w) + ',' + (y + h - br),
             'A,' + (x + w - br) + ',' + (y + h - br) + ',' + br + ',0,' + q + ',0', 'L,' + (x + bl) + ',' + (y + h),
             'A,' + (x + bl) + ',' + (y + h - bl) + ',' + bl + ',' + q + ',' + (2 * q) + ',0', 'L,' + x + ',' + (y + tl),
-            'A,' + (x + tl) + ',' + (y + tl) + ',' + tl + ',' + (2 * q) + ',' + (3 * q) + ',0', 'Z', 'M,' + x + ',' + y);
+            'A,' + (x + tl) + ',' + (y + tl) + ',' + tl + ',' + (2 * q) + ',' + (3 * q) + ',0', 'Z', 'M,' + ox + ',' + oy);
     });
     // addPath(path, transform): its commands, through the transform's matrix (a-f, or m11-m42).
-    method(PP, 'addPath', function addPath(path, t) {
-        var p = pathData(this);
+    method(PP, 'addPath', function addPath(path) {
+        var t = arguments[1], p = pathData(this);
         need(1, arguments, 'Path2D', 'addPath');
         var from = path !== null && typeof path === 'object' ? PATHS.get(path) : undefined;
         if (from === undefined) notPath('addPath', 'Path2D', 1);
         var m = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
         if (t !== undefined && t !== null) {
+            if (typeof t !== 'object') throw new TypeErrorAtInstall("Failed to execute 'addPath' on 'Path2D': parameter 2 ('transform') is not of type 'DOMMatrix2DInit'.");
+            [['a', 'm11'], ['b', 'm12'], ['c', 'm21'], ['d', 'm22'], ['e', 'm41'], ['f', 'm42']].forEach(function (kk) {
+                if (t[kk[0]] !== undefined && t[kk[1]] !== undefined && +t[kk[0]] !== +t[kk[1]]) {
+                    throw new TypeErrorAtInstall("Failed to execute 'addPath' on 'Path2D': The '" + kk[0] + "' and '" + kk[1] + "' members must be equal.");
+                }
+            });
             var pick = function (k, alt, dflt) { var v = t[k] !== undefined ? t[k] : t[alt]; return v === undefined ? dflt : +v; };
             m = { a: pick('a', 'm11', 1), b: pick('b', 'm12', 0), c: pick('c', 'm21', 0), d: pick('d', 'm22', 1), e: pick('e', 'm41', 0), f: pick('f', 'm42', 0) };
             if (!finite(m.a, m.b, m.c, m.d, m.e, m.f)) return;
@@ -736,22 +755,22 @@
     }
     // fill(rule) / fill(path, rule), stroke() / stroke(path), clip likewise: with a Path2D, that
     // path in place of the current one, which is left as it was.
-    method(P, 'fill', function fill(a, b) {
-        var d = DATA.get(this);
+    method(P, 'fill', function fill() {
+        var a = arguments[0], b = arguments[1], d = DATA.get(this);
         if (d === undefined) illegalCall();
         var path = givenPath(a, 'fill');
         if (path === undefined) C(d.gen, d.id, 'fill', a === undefined ? 'nonzero' : rule(a));
         else C(d.gen, d.id, 'fill', rule(b), path);
     });
-    method(P, 'stroke', function stroke(a) {
-        var d = DATA.get(this);
+    method(P, 'stroke', function stroke() {
+        var a = arguments[0], d = DATA.get(this);
         if (d === undefined) illegalCall();
         var path = givenPath(a, 'stroke');
         if (path === undefined) C(d.gen, d.id, 'stroke');
         else C(d.gen, d.id, 'stroke', path);
     });
-    method(P, 'clip', function clip(a, b) {
-        var d = data(this), path = givenPath(a, 'clip');
+    method(P, 'clip', function clip() {
+        var a = arguments[0], b = arguments[1], d = data(this), path = givenPath(a, 'clip');
         if (path === undefined) call(d, 'clip', rule(a));
         else call(d, 'clip', rule(b), path);
     });
