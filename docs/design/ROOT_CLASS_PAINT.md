@@ -67,10 +67,10 @@ declared" means every change since the last relayout was paint only.
   (`copy_all_paint`), paints, and keeps the build as the next write's kept tree. It refuses
   while animations run, and with no kept tree or a forced read's.
 
-So the whole-page path needs a kept tree from the first such write on. A relayout's build keeps
-its tree from the start (`want_script_unlaid`) when the sheets have a paint-only class in
-ancestor position (`InvalidationIndex::has_paint_ancestor_class`, the `.dark .x { color }`
-pattern); other pages keep it only after their first script write, as before.
+So the whole-page path needs a kept tree. The first such write in a document lays out, and its
+build is kept (`want_script_unlaid`) for the next one; later writes take the paint path. (An
+earlier head kept a tree from the load on for every page with a paint-only ancestor class; that
+is a second box tree on most board sites, so it was dropped, #1825 R2 note.)
 
 ## Cost and what is left
 

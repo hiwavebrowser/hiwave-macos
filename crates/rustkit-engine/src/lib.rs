@@ -13502,6 +13502,10 @@ impl Engine {
                     .is_some_and(|n| matches!(n.tag_name(), Some("html" | "body")))
             };
             if written.iter().any(top) {
+                // The first such write in a document lays out; its build is kept
+                // (`want_script_unlaid`, set above) for the next one. Keeping a tree from the
+                // load on was a second box tree on every page with a `.dark .x { color }` rule
+                // (#1825 R2 note).
                 if view.lay.script_unlaid.borrow().is_none() || view.lay.script_unlaid_unpublished.get() {
                     return miss("no published kept tree for the whole-page paint");
                 }
@@ -15200,15 +15204,6 @@ impl layout_ctx::LayoutCtx {
         if let Some(lay) = lay.as_ref() {
             // TREE-REUSE step (1): or a forced layout's own build, in `boxes` mode.
             let forced = lay.keep_forced_tree_now.get();
-            // #1825 R1: a relayout's build keeps its tree from the start when a paint-only class
-            // can be written on the root element or body (`.dark .x { color }`): that write's
-            // whole-page paint path compares the page's new styles with this tree.
-            if lay.retain_script_unlaid_now.get()
-                && !lay.want_script_unlaid.get()
-                && lay.rule_reads.borrow().as_ref().is_some_and(|ix| ix.reads.invalidation.has_paint_ancestor_class())
-            {
-                lay.want_script_unlaid.set(true);
-            }
             let keep = lay.want_script_unlaid.get() && (lay.retain_script_unlaid_now.get() || forced);
             *lay.script_unlaid.borrow_mut() = keep.then(|| root_box.clone());
             lay.script_unlaid_unpublished.set(keep && forced);

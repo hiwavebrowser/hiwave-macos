@@ -71,14 +71,21 @@ fn a_root_class_that_switches_only_colours_forces_no_layout() {
     );
 }
 
-/// The relayout after the write builds the written root's subtree for its new styles and keeps the
-/// laid-out boxes: a skipped layout, on the script short path, with no tree kept from before.
+/// The relayout after the write builds the page for its new styles and keeps the laid-out boxes: a
+/// skipped layout, on the script short path. The first such write in a document lays out and keeps
+/// its build to compare the next one with (#1825 R2 note: no tree is kept from the load on).
 #[test]
 fn the_relayout_after_it_paints_without_a_layout() {
     let (mut engine, view) = engine_with(COLOUR);
-    let before = stats(&engine, view);
+    let first = stats(&engine, view);
     engine
         .execute_script(view, "document.documentElement.classList.add('alt'); window.__h = document.getElementById('a').offsetWidth;")
+        .unwrap();
+    let before = stats(&engine, view);
+    assert_eq!(before.layouts_skipped - first.layouts_skipped, 0, "the first write lays out");
+    assert_eq!(before.forced_layouts - first.forced_layouts, 0, "and its read still does not");
+    engine
+        .execute_script(view, "document.documentElement.classList.remove('alt'); window.__h = document.getElementById('a').offsetWidth;")
         .unwrap();
     let after = stats(&engine, view);
     assert_eq!(
@@ -118,15 +125,23 @@ fn the_short_path_paints_what_the_full_rebuild_paints() {
 #[test]
 fn a_body_class_that_switches_only_a_colour_forces_no_layout() {
     let (mut engine, view) = engine_with("body{margin:0} .z1{color:rgb(10,20,30)} .dark .z1{color:rgb(0,128,0)}");
-    let before = stats(&engine, view);
-    engine
-        .execute_script(view, "document.body.classList.add('dark'); window.__w = document.getElementById('a').offsetWidth;")
-        .unwrap();
-    assert_eq!(read(&mut engine, view, "window.__w"), "100");
-    let after = stats(&engine, view);
-    assert_eq!(after.forced_layouts - before.forced_layouts, 0);
-    assert_eq!(after.layouts_skipped - before.layouts_skipped, 1, "last miss {:?}", last_restyle_miss_for_test());
-    assert_eq!(read(&mut engine, view, "getComputedStyle(document.getElementById('a')).color"), "rgb(0, 128, 0)");
+    // The first write lays out and keeps its build; the next ones paint without a layout.
+    for (round, colour) in ["rgb(0, 128, 0)", "rgb(10, 20, 30)", "rgb(0, 128, 0)"].into_iter().enumerate() {
+        let before = stats(&engine, view);
+        engine
+            .execute_script(view, "document.body.classList.toggle('dark'); window.__w = document.getElementById('a').offsetWidth;")
+            .unwrap();
+        assert_eq!(read(&mut engine, view, "window.__w"), "100");
+        let after = stats(&engine, view);
+        assert_eq!(after.forced_layouts - before.forced_layouts, 0, "round {round}");
+        assert_eq!(
+            after.layouts_skipped - before.layouts_skipped,
+            u32::from(round > 0),
+            "round {round}, last miss {:?}",
+            last_restyle_miss_for_test()
+        );
+        assert_eq!(read(&mut engine, view, "getComputedStyle(document.getElementById('a')).color"), colour, "round {round}");
+    }
 }
 
 /// Chrome: `80,rgb(200, 0, 0)`. A rule naming the class sets a width: the read lays out.
@@ -202,9 +217,12 @@ fn a_root_class_that_switches_the_body_background_paints_the_canvas() {
     let lists = |on: bool| {
         set_script_restyle_for_test(on);
         let (mut engine, view) = engine_with(css);
-        engine
-            .execute_script(view, "document.documentElement.classList.add('alt'); window.__h = document.getElementById('a').offsetWidth;")
-            .unwrap();
+        // On, off, on: the first write lays out, the next two take the short path.
+        for _ in 0..3 {
+            engine
+                .execute_script(view, "document.documentElement.classList.toggle('alt'); window.__h = document.getElementById('a').offsetWidth;")
+                .unwrap();
+        }
         let skipped = engine.relayout_stats(view).unwrap().layouts_skipped;
         set_script_restyle_for_test(true);
         (format!("{:?}", engine.views[&view].display_list.as_ref().expect("display list").commands), skipped)
@@ -284,6 +302,8 @@ fn a_rule_reading_attr_class_makes_a_colour_class_lay_out() {
 fn the_whole_page_paint_path_compares_styles_not_only_shape() {
     crate::restyle_invalidation::trust_paint_classes_for_test(true);
     let (mut engine, view) = engine_with("body{margin:0} .z3{width:40px} .wide #s{width:90px}");
+    // A first body class write (no rule names it) lays out and keeps its build for the compare.
+    engine.execute_script(view, "document.body.className = 'plain';").unwrap();
     engine.execute_script(view, "document.body.className = 'wide';").unwrap();
     let width = read(&mut engine, view, "document.getElementById('s').offsetWidth");
     crate::restyle_invalidation::trust_paint_classes_for_test(false);

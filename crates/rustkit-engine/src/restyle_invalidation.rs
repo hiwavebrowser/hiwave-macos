@@ -322,14 +322,6 @@ impl InvalidationIndex {
             && self.classes.get(name).copied().unwrap_or(0) & (ANYWHERE | IN_HAS) == 0
     }
 
-    /// #1825 R1: whether a class some rule places as an ancestor (`.dark .x`) is paint only: a
-    /// write of it on the root element or body takes the whole-page paint path, which compares the
-    /// page's styles with the tree the published layout was built from. The build keeps that tree
-    /// from the start for such sheets (`lay_out_document_pass`).
-    pub(crate) fn has_paint_ancestor_class(&self) -> bool {
-        self.classes.iter().any(|(name, flags)| flags & ANCESTOR != 0 && self.paint_only_class(name))
-    }
-
     /// Record one rule's selector (a list).
     pub(crate) fn note_selector(&mut self, selector: &str) {
         for member in SelectorMatcher::split_top_level_commas(selector) {
