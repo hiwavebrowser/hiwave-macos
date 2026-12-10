@@ -35816,11 +35816,6 @@ fn style_box_index(root: &LayoutBox) -> HashMap<usize, (Vec<u32>, bool)> {
     out
 }
 
-/// LAT8: formats one element's computed style of `layout` on its first
-/// read, the rows `geometry_with_root` built for every element: the box's
-/// (or, without a box, the element's boxless style), its own custom
-/// properties, then its pseudo-elements'. The index of boxes is built on
-/// the first read; `layout` gives the layout while it is current.
 /// SVG-CHILD-STYLE-READ-NO-BUILD: answer a forced style read that asked only for inline svgs'
 /// content (`HiddenStyles::svg_wanted`, from `style_hidden_if_unstyled`) with a restyle build of
 /// those svgs: their content's notes go into `lay.boxless_styles` as a full build would leave
@@ -35877,9 +35872,30 @@ fn svg_content_restyle(
     }
     let take = TakeRestyle;
     let _tree = lctx.style_document(building.for_build(), document, sheets, javascript_enabled);
+    let build = RESTYLE_BUILD.with(|build| build.borrow_mut().take());
     drop(take);
     drop(memo_aside);
     baseline.restore(lay);
+    // #1855 R2: as the other restyle caller does, a build that refused or missed a root styled
+    // nothing for it. `style_document` took the svgs off `svg_wanted` at its start, so they go
+    // back on it, and the read takes the full style build.
+    let missed = match &build {
+        None => Some("no restyle build"),
+        Some(build) if build.refused.is_some() => build.refused,
+        Some(build) if roots.iter().any(|root| !build.reached.contains(root)) => Some("an svg the build did not reach"),
+        Some(_) => None,
+    };
+    if let Some(why) = missed {
+        let mut wanted = lay.hidden_styles.svg_wanted.borrow_mut();
+        for svg in &svgs {
+            if !wanted.contains(svg) {
+                wanted.push(*svg);
+            }
+        }
+        drop(wanted);
+        debug!(svgs = svgs.len(), why, "Forced style of svg content: restyle missed, full style build");
+        return None;
+    }
     debug!(
         svgs = svgs.len(),
         ms = started.elapsed().as_secs_f64() * 1000.0,
@@ -35896,6 +35912,11 @@ fn svg_content_restyle(
     })
 }
 
+/// LAT8: formats one element's computed style of `layout` on its first
+/// read, the rows `geometry_with_root` built for every element: the box's
+/// (or, without a box, the element's boxless style), its own custom
+/// properties, then its pseudo-elements'. The index of boxes is built on
+/// the first read; `layout` gives the layout while it is current.
 fn computed_lines_source(
     layout: impl Fn() -> Option<Rc<LayoutBox>> + 'static,
     root_element: Option<usize>,

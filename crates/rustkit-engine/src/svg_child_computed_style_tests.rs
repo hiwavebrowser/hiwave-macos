@@ -82,3 +82,27 @@ fn a_restyle_that_misses_the_svg_falls_back_to_the_full_build() {
     RESTYLE_SKIP_ROOTS.with(|skip| skip.set(false));
     assert_eq!(got.expect("read"), "String(\"rgb(0, 128, 0) 12px\")", "the path's computed style");
 }
+
+/// #1855 R2: an svg in a `<details>` is reached through the slot, not as a restyle root, so the
+/// restyle cannot show it reached it and the read takes the full style build. Chrome
+/// 148.0.7778.216 reads `rgb(0, 128, 0) 12px`, closed or open.
+#[test]
+fn svg_content_in_details_reads_its_style() {
+    for open in ["", " open"] {
+        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        let view = engine
+            .create_headless_view(Bounds { x: 0, y: 0, width: 800, height: 600 })
+            .expect("view");
+        let page = format!(
+            "<!doctype html><style>#t{{color:rgb(0,128,0)}} .s path{{font-size:12px}}</style>{}\
+             <div id=t><details{open}><summary>s</summary><svg class=s width=20 height=20><g>\
+             <path id=p d=\"M0 0h10v10z\"/></g></svg></details></div>",
+            "<p>x</p>".repeat(50)
+        );
+        engine.load_html(view, &page).expect("load");
+        let got = engine
+            .execute_script(view, "var s = getComputedStyle(document.getElementById('p')); s.color + ' ' + s.fontSize")
+            .expect("read");
+        assert_eq!(got, "String(\"rgb(0, 128, 0) 12px\")", "the path's computed style (details{open})");
+    }
+}
