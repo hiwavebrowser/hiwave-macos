@@ -32,7 +32,7 @@ Where it comes from:
 
 On the census elements pages, which hit only 2.2%, the gain is the miss half alone: **about 10% of `build_ms`**. Hits add nearly nothing there, and `LayoutBox::new` still allocates one style per box, because nearly every style is distinct.
 
-This is not the 45% upper bound from the first profile. That figure counted all memory traffic, and box, `Vec` and `String` allocation does not go away. All of the above holds only if the copy-on-write copies stay rare; the next section is about keeping them rare. The figures will be measured against develop before the PR is ready, interleaved, on elements-load-2x and -4x and on wikipedia and github replays.
+This is not the 45% upper bound from the first profile. That figure counted all memory traffic, and box, `Vec` and `String` allocation does not go away. All of the above holds only if the copy-on-write copies stay rare; the next section is about keeping them rare. The figures will be measured against develop before the PR is ready, in the **release profile** (`cargo build --release`, what ships, not `parity`), interleaved with the order alternated and load1 recorded under 10, on elements-load-2x and -4x and on wikipedia and github replays.
 
 ## The change
 
@@ -114,7 +114,7 @@ Each of these is a `make_mut`, so it clones only that box's style, and only when
   - Two siblings sharing a style: an animated one copies once, and the other keeps the shared `Rc` (`Rc::ptr_eq`).
   - TRANS-F's full replacement makes no copy of the old style.
   - A style shared between #1825's kept tree and the laid-out tree. A paint-only class write copies into the laid-out box only, and the kept box's style keeps its old value. The second toggle's comparison then still skips layout.
-- **Measured gate** for every phase: `style_cow_clones` per build on elements-load-2x, wikipedia and github must be at most 2% of the boxes built. That leaves room for animated elements and layout's own writes on anonymous boxes. Above that, the phase stops and reports which sites copy before going on.
+- **Measured gate** for every phase, in the release profile: `style_cow_clones` per build on elements-load-2x, wikipedia and github must be at most 2% of the boxes built. That leaves room for animated elements and layout's own writes on anonymous boxes. Above that, the phase stops and reports which sites copy before going on.
 
 ## Plan
 
