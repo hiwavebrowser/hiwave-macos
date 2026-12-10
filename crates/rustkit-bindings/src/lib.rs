@@ -2902,6 +2902,17 @@ impl DomBindings {
         self.dom_host.borrow_mut().take_submit_requests()
     }
 
+    /// What asked for the requests the last [`Self::take_navigation_requests_with_replace`]
+    /// and [`Self::take_submit_requests`] took (NAV-FORMS): the last navigation's kind
+    /// (`link`, `assign`, `replace`, `reload`, `refresh`) and the page's frames then,
+    /// and the page's frames when the last submission was made. Each once.
+    #[allow(clippy::type_complexity)]
+    pub fn take_navigation_initiators(
+        &self,
+    ) -> (Option<(String, Vec<rustkit_js::ScriptFrame>)>, Option<Vec<rustkit_js::ScriptFrame>>) {
+        self.dom_host.borrow_mut().take_navigation_initiators()
+    }
+
     /// Whether script has asked to navigate to a URL since the requests
     /// were last taken. Takes nothing. A form submitted by script does not
     /// count: the embedder may not follow it (only GET is wired).
