@@ -55,9 +55,6 @@ fn the_wikipedia_portal_search_goes_to_search_redirect() {
 /// The case pages and Chrome's answers.
 const CASES: &str = include_str!("../../../tools/parity_oracle/form_navigation_cases.json");
 
-/// Cases left to POST navigation (PR B): Chrome POSTs, and a POST is not submitted yet.
-const POST_CASES: &[&str] = &["submitter formmethod=post on a GET form"];
-
 /// Load `html` with its `onload` script held back, as the document at `doc_url`, then
 /// run the script and take where the page asked to go.
 fn run_case(html: &str, doc_url: &str) -> (Engine, EngineViewId, Option<ScriptNavigation>) {
@@ -136,16 +133,23 @@ fn form_submissions_and_links_go_where_chrome_goes() {
         // A case with a `click` is the person's click at that point (Chrome's page
         // dispatches a click event with those client coordinates).
         let html = case["html"].as_str().unwrap();
-        let ours = match case["click"].as_array() {
+        // `armed`: the engine holds a POST for the load of the URL it navigates to
+        // (POST-NAVIGATION); Chrome's answer then reads `POST <path>`.
+        let (ours, armed) = match case["click"].as_array() {
             Some(at) => {
                 let (x, y) = (at[0].as_f64().unwrap() as f32, at[1].as_f64().unwrap() as f32);
-                run_click_case(html, &doc_url, x, y)
+                (run_click_case(html, &doc_url, x, y), false)
             }
-            None => landed(run_case(html, &doc_url).2.as_ref()),
+            None => {
+                let (engine, id, nav) = run_case(html, &doc_url);
+                let armed = engine.views.get(&id).is_some_and(|v| v.armed_post.borrow().is_some());
+                (landed(nav.as_ref()), armed)
+            }
         };
-        let want = if POST_CASES.contains(&name) { "stayed" } else { chrome };
-        if ours != want {
-            wrong.push(format!("{name}: {ours} (Chrome {chrome})"));
+        let is_post = chrome.starts_with("POST ");
+        let want = chrome.strip_prefix("POST ").unwrap_or(chrome);
+        if ours != want || armed != is_post {
+            wrong.push(format!("{name}: {ours}{} (Chrome {chrome})", if armed { " armed POST" } else { "" }));
         }
     }
     assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
