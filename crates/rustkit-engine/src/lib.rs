@@ -1122,6 +1122,8 @@ mod focus_pseudo_tests;
 #[cfg(all(test, feature = "headless"))]
 mod form_setter_calls_tests;
 #[cfg(all(test, feature = "headless"))]
+mod document_accessors_tests;
+#[cfg(all(test, feature = "headless"))]
 mod document_title_tests;
 #[cfg(all(test, feature = "headless"))]
 mod template_in_head_tests;
