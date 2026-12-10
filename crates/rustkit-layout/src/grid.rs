@@ -1543,19 +1543,20 @@ impl GridLayout {
             if col >= self.column_count() {
                 return col;
             }
-            if col + col_span <= self.column_count() {
-                // Check if cells are available at this column for the given row range
-                let available = (0..row_span).all(|dr| {
-                    (0..col_span).all(|dc| {
-                        let r = row_start + dr;
-                        let c = col + dc;
-                        r >= occupied.len() || c >= occupied.get(r).map_or(0, |row_vec| row_vec.len()) || !occupied[r][c]
-                    })
-                });
+            // Check if cells are available at this column for the given row range. An item that
+            // runs past the last column is still placed here: the columns past it are implicit
+            // and free (#1824 R1: `grid-row:3; grid-column:span 5` on four columns starts at
+            // column 1, as in Chrome).
+            let available = (0..row_span).all(|dr| {
+                (0..col_span).all(|dc| {
+                    let r = row_start + dr;
+                    let c = col + dc;
+                    r >= occupied.len() || c >= occupied.get(r).map_or(0, |row_vec| row_vec.len()) || !occupied[r][c]
+                })
+            });
 
-                if available {
-                    return col;
-                }
+            if available {
+                return col;
             }
 
             col += 1;
