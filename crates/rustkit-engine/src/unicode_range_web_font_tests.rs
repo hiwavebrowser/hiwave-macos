@@ -12,7 +12,7 @@
 //! The faces here are two files that look nothing alike: Noto Sans (the
 //! subset declared first, cyrillic-ext) and Ahem (latin: every glyph a
 //! solid em square). Pinned Chrome 148 lays "XXXX" at 20px out 80px wide in
-//! Ahem at weight 400, 700 and 600 (the nearest covering weight).
+//! Ahem at weight 400, 700 and 600 (this page has a latin face at both weights).
 
 use super::*;
 use crate::script_net_tests::{serve_byte_routes, Server};
@@ -103,4 +103,42 @@ fn latin_text_uses_the_subset_whose_unicode_range_covers_it() {
         .filter(|&i| rgba[i] < 96)
         .count();
     assert!(dark > 76 * 16 * 9 / 10, "the latin subset's squares are painted: {dark} dark px of {}", 76 * 16);
+}
+
+/// R1 HOLD (review on #1738, blocking item 1): the
+/// weight is matched before the range. With no latin 700 face, weight 700
+/// and 600 text falls to the next family (pinned Chrome 148: 53.36 px
+/// Helvetica Bold for "XXXX" at 20px), not to the latin 400 Ahem face
+/// (80 px, weight 400 only). The fallback family differs per OS, so this
+/// pins what must not happen (Ahem, 80 px) and what Chrome keeps (Ahem at
+/// 400). Run by `cargo test -p rustkit-engine --lib --features headless
+/// unicode_range_web_font`.
+#[test]
+fn a_weight_with_no_covering_subset_falls_to_the_next_family() {
+    const THREE: &str = r#"<!doctype html><html><head><style>
+@font-face { font-family: S; font-weight: 400; src: url(/n.ttf); unicode-range: U+0460-052F; }
+@font-face { font-family: S; font-weight: 400; src: url(/a.ttf); unicode-range: U+0000-00FF; }
+@font-face { font-family: S; font-weight: 700; src: url(/nb.ttf); unicode-range: U+0460-052F; }
+body { margin: 20px; font: 20px/20px S, Helvetica; background: white; color: black; }
+p { margin: 0; white-space: pre; }
+</style></head><body><p>XXXX</p><p style="font-weight: 700">XXXX</p><p style="font-weight: 600">XXXX</p></body></html>"#;
+    let server = serve_byte_routes(vec![
+        ("/", "text/html", THREE.as_bytes().to_vec()),
+        ("/n.ttf", "font/ttf", NOTO.to_vec()),
+        ("/a.ttf", "font/ttf", AHEM.to_vec()),
+        ("/nb.ttf", "font/ttf", NOTO_BOLD.to_vec()),
+    ]);
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 120 }).expect("view");
+    let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
+    rt().block_on(engine.load_url(view, url)).expect("load page");
+    rt().block_on(engine.pump_live(view, 16));
+    let lines = lines(&engine, view);
+    assert_eq!(lines.len(), 3, "three lines of text: {lines:?}");
+    assert_eq!(lines[0].1, "Ahem", "weight 400: the latin 400 subset");
+    assert!((lines[0].2 - 80.0).abs() < 0.5, "weight 400 is 80 px: {}", lines[0].2);
+    for (weight, (_, face, width)) in ["700", "600"].iter().zip(&lines[1..]) {
+        assert_ne!(face, "Ahem", "weight {weight}: the matched set has no latin, so the next family");
+        assert!((width - 80.0).abs() > 1.0, "weight {weight}: not the 80 px Ahem width, ours {width}");
+    }
 }

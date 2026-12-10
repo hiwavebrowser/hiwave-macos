@@ -322,25 +322,35 @@ pub fn parse_unicode_range(value: &str) -> Vec<(u32, u32)> {
 #[cfg_attr(not(any(target_os = "macos", target_os = "linux", windows)), allow(dead_code))]
 const FIRST_AVAILABLE: char = ' ';
 
-/// CSS Fonts 4 §5.2 reduced to what the loader records: among the faces
-/// whose `unicode-range` covers `ch` (a face that declared none covers
-/// everything), an exact italic match beats a mismatched one, then the
-/// nearest weight. When no face covers `ch` the whole family is the
-/// candidate set, as before ranges were kept, so a family declared only for
-/// an icon range still resolves. `desc` gives a face's weight, italic and
-/// ranges.
+/// CSS Fonts 4 §5.2 reduced to what the loader records: the face set is
+/// matched by style first (an exact italic match beats a mismatched one,
+/// then the nearest weight) across ALL of the family's faces, and
+/// `unicode-range` applies only inside that set (a face that declared none
+/// covers everything). When the matched set does not cover `ch` but another
+/// face of the family does, there is no face: the run falls to the next
+/// family, as Chrome does (pinned 148: a family with no latin 700 renders
+/// bold Latin in the fallback family, not in its latin 400 face). Only when
+/// no face of the family covers `ch` at all (an icon family) does the
+/// matched set stand, as before ranges were kept. `desc` gives a face's
+/// weight, italic and ranges.
 #[cfg_attr(not(any(target_os = "macos", target_os = "linux", windows)), allow(dead_code))]
 fn select_by<F>(faces: &[F], weight: u16, italic: bool, ch: char, desc: impl Fn(&F) -> (u16, bool, &[(u32, u32)])) -> Option<&F> {
     let covers = |f: &F| {
         let ranges = desc(f).2;
         ranges.is_empty() || ranges.iter().any(|&(lo, hi)| (lo..=hi).contains(&(ch as u32)))
     };
-    let any_covers = faces.iter().any(&covers);
-    faces.iter().filter(|f| !any_covers || covers(f)).min_by_key(|f| {
+    let penalty = |f: &F| {
         let (w, i, _) = desc(f);
         let style_penalty: u32 = if i == italic { 0 } else { 10_000 };
         style_penalty + (w as i32 - weight as i32).unsigned_abs()
-    })
+    };
+    let best = faces.iter().map(&penalty).min()?;
+    let mut matched = faces.iter().filter(|f| penalty(f) == best);
+    match matched.clone().find(|f| covers(f)) {
+        Some(face) => Some(face),
+        None if faces.iter().any(&covers) => None,
+        None => matched.next(),
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -1380,10 +1390,13 @@ mod tests {
         assert_eq!(install("subsets", &faces), 4);
         let id = |data: &[u8]| content_id(data);
         assert_eq!(face_id("WebfontsTestSubsets, serif", 400, false), id(AHEM), "the latin 400 subset");
-        // 700 asked: the cyrillic 700 face is nearer but covers no space.
-        assert_eq!(face_id("WebfontsTestSubsets", 700, false), id(AHEM), "nearest covering weight");
+        // 700 asked: the weight is matched first (the cyrillic 700 set), and
+        // that set covers no space, so the run falls to the next family as
+        // pinned Chrome 148 does (53.36 px Helvetica Bold, not 80 px Ahem).
+        assert_eq!(face_id("WebfontsTestSubsets", 700, false), 0, "the matched weight does not cover it");
+        assert_eq!(face_id("WebfontsTestSubsets", 600, false), 0, "600 matches the 700 set");
         assert_eq!(face_id("WebfontsTestSubsets", 300, false), id(AHEM_WOFF), "the latin 300 subset");
-        assert_eq!(lookup_descriptor("WebfontsTestSubsets", 800, false), Some((400, false)));
+        assert_eq!(lookup_descriptor("WebfontsTestSubsets", 800, false), None);
 
         // Icons: no face covers U+0020, the family still resolves by weight.
         install(
@@ -1738,5 +1751,41 @@ mod windows_registry_tests {
         let first = interned("view-a", AHEM);
         let second = interned("view-b", AHEM_WOFF2);
         assert_ne!(first, second, "two views' different fonts share a face id");
+    }
+}
+
+/// `select_by` on every platform (the registries' own tests run per OS):
+/// the weight and italic are matched over the family first, `unicode-range`
+/// applies only inside the matched set (CSS Fonts 4 §5.2, pinned Chrome 148:
+/// weight 700 and 600 of a family with no latin 700 fall to the next family,
+/// 53.36 px Helvetica Bold, not the latin 400 face). Run by
+/// `cargo test -p rustkit-text --lib select_by_tests`.
+#[cfg(test)]
+mod select_by_tests {
+    use super::*;
+
+    type F = (u16, bool, Vec<(u32, u32)>);
+    fn pick(faces: &[F], weight: u16, ch: char) -> Option<usize> {
+        select_by(faces, weight, false, ch, |f| (f.0, f.1, f.2.as_slice()))
+            .map(|f| faces.iter().position(|g| std::ptr::eq(g, f)).unwrap())
+    }
+
+    #[test]
+    fn range_applies_inside_the_matched_weight_only() {
+        let (cyr, latin) = (vec![(0x460, 0x52F)], vec![(0, 0xFF)]);
+        let faces: Vec<F> = vec![(400, false, cyr.clone()), (400, false, latin.clone()), (700, false, cyr.clone())];
+        assert_eq!(pick(&faces, 400, ' '), Some(1), "the latin 400 subset");
+        assert_eq!(pick(&faces, 700, ' '), None, "the 700 set has no latin: next family");
+        assert_eq!(pick(&faces, 600, ' '), None, "600 matches the 700 set");
+        assert_eq!(pick(&faces, 700, '\u{470}'), Some(2), "the 700 set covers cyrillic");
+        // Every weight has latin: the covering face of the matched weight.
+        let both: Vec<F> = vec![(400, false, latin.clone()), (700, false, latin)];
+        assert_eq!(pick(&both, 600, ' '), Some(1));
+    }
+
+    #[test]
+    fn a_family_nothing_of_which_covers_the_space_still_resolves() {
+        let icons: Vec<F> = vec![(400, false, vec![(0xE000, 0xF8FF)]), (700, false, vec![(0xE000, 0xF8FF)])];
+        assert_eq!(pick(&icons, 700, ' '), Some(1));
     }
 }
