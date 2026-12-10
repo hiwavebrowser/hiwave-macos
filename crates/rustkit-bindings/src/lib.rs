@@ -525,6 +525,9 @@ pub struct HiddenStyles {
     /// build or an earlier walk a restyle kept. A write inside a hidden
     /// subtree is then not unseen: a read could find the old note.
     pub held: std::cell::Cell<bool>,
+    /// SVG-CHILD-COMPUTED-STYLE: the inline `<svg>` elements (raw NodeIds) whose content a read
+    /// found unstyled: the next build styles those svgs' content alone (and takes them).
+    pub svg_wanted: std::cell::RefCell<Vec<usize>>,
 }
 
 /// Event targets for `window` and `document`, timers on a virtual clock, and

@@ -93,8 +93,12 @@ const TUNE: &str = "var N = document.querySelectorAll('.tile').length; \
                     a.style.display = ''; b.style.display = 'none'; c.style.left = (n * 3 % 700) + 'px';";
 
 /// Every element's computed style (a few properties of each kind), as script reads it.
+/// Every element's computed style, outside svg content (`svg *`) or inside it (`SVG`): svg content
+/// has no boxes and is styled for script on its first read (SVG-CHILD-COMPUTED-STYLE), a build of
+/// its own, so it is read after the rest, which a clean document answers without one.
 const DUMP: &str = "(function () { var out = []; var all = document.querySelectorAll('*'); \
-    for (var i = 0; i < all.length; i++) { var s = getComputedStyle(all[i]); \
+    for (var i = 0; i < all.length; i++) { if (all[i].closest('svg *') !== null !== SVG) continue; \
+    var s = getComputedStyle(all[i]); \
     out.push([all[i].tagName, all[i].id, s.display, s.color, s.fontSize, s.left, s.marginTop, \
     s.backgroundColor, s.width].join('|')); } return out.join('\\n'); })()";
 
@@ -152,12 +156,14 @@ fn run(page: &str, frames: usize, mode: RetainedStyles) -> Run {
         ));
     }
     let before = cascades_for_test();
-    let styles = format!("{:?}", engine.execute_script(view, DUMP).expect("dump"));
+    let html = engine.execute_script(view, &DUMP.replace("SVG", "false")).expect("dump");
     assert_eq!(
         cascades_for_test(),
         before,
         "the read of a clean document built nothing"
     );
+    let svg = engine.execute_script(view, &DUMP.replace("SVG", "true")).expect("dump svg content");
+    let styles = format!("{html:?}\n{svg:?}");
     set_retained_styles_for_test(None);
     forced_reuse::set_mode_for_test(None);
     let (now, miss) = splices_for_test();
@@ -1294,5 +1300,50 @@ fn an_attribute_rule_is_tested_against_the_published_value_across_a_forced_read(
             "var e = document.getElementById('e'); e.style.width = '40px'; e.offsetWidth; \
              e.style.width = n % 2 ? '30px' : '50px';",
         ),
+    );
+}
+
+/// #1840 R2: svg content styled for a read, then more than `HIDDEN_WALK_GRACE_BUILDS` restyle
+/// builds with no read of it (its svg leaves `svg_walked`), then a paint-only theme write on the
+/// svg (`style.color`). The restyle builds the svg again but neither styled its content nor dropped
+/// the old notes: the path read the old black. Chrome 148.0.7778.216 reads `rgb(0, 0, 0)` then
+/// `rgb(255, 0, 0)` (the same page with timers for frames, `--dump-dom`).
+#[test]
+fn svg_content_read_after_a_quiet_spell_follows_a_restyle() {
+    set_retained_styles_for_test(Some(RetainedStyles::On));
+    // 50 filler elements: a restyle build builds a handful, a full build every one. The frames
+    // write paint alone (LPF1's restyle path).
+    let body = format!(
+        "<div id=t><svg width=20 height=20><path id=p d=\"M0 0h10v10z\"/></svg></div><div id=m></div>{}",
+        "<p>x</p>".repeat(50)
+    );
+    let (mut engine, view, _server) = load(&page(
+        "#t{color:rgb(0,0,0)} #t.dark{color:rgb(255,0,0)} #m{position:relative}",
+        &body,
+        "document.getElementById('m').style.backgroundColor = 'rgb(' + n + ',0,0)';",
+    ));
+    let read = |engine: &mut Engine| {
+        engine
+            .execute_script(view, "getComputedStyle(document.getElementById('p')).color")
+            .expect("read")
+    };
+    let before = read(&mut engine);
+    let restyle = |engine: &mut Engine| {
+        let built = built_elements_for_test();
+        frame(engine, view);
+        (1..20).contains(&(built_elements_for_test() - built))
+    };
+    let partial = (0..(HIDDEN_WALK_GRACE_BUILDS as usize + 4)).filter(|_| restyle(&mut engine)).count();
+    engine
+        .execute_script(view, "document.querySelector('svg').style.color = 'rgb(255, 0, 0)'")
+        .expect("svg colour");
+    let restyled = restyle(&mut engine);
+    let after = read(&mut engine);
+    set_retained_styles_for_test(None);
+    assert!(partial > HIDDEN_WALK_GRACE_BUILDS as usize && restyled, "restyle builds: {partial}, theme {restyled}");
+    assert_eq!(
+        (before.as_str(), after.as_str()),
+        ("String(\"rgb(0, 0, 0)\")", "String(\"rgb(255, 0, 0)\")"),
+        "the path's colour before and after the svg's colour write"
     );
 }
