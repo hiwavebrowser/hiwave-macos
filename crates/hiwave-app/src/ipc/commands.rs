@@ -873,11 +873,12 @@ fn handle_execute_command(state: &Arc<Mutex<AppState>>, id: &str) -> IpcResponse
 
     // Return action to be performed by main event loop
     let action = match id {
-        // The new tab page, not about:blank (an empty page, as in Chrome).
-        "new_tab" => Some(serde_json::json!({
-            "action": "navigate",
-            "url": "hiwave://newtab"
-        })),
+        // A new tab on the new tab page, as Cmd+T (#1790 R1): the app syncs
+        // the strip and runs its new-tab arm, which focuses the address bar.
+        "new_tab" => match handle_create_tab(state, None) {
+            IpcResponse::Success { .. } => Some(serde_json::json!({ "action": "new_tab" })),
+            _ => None,
+        },
         "close_tab" => {
             // Close the active tab
             let mut state = state.lock().unwrap();
