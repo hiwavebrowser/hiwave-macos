@@ -1843,8 +1843,53 @@ const MAX_PENDING_INPUTS: usize = 256;
 /// nested-browsing-contexts plan) so that a nested document can own one
 /// too. A pure move: no field changed name, type or meaning, and
 /// `ViewState` derefs to it, so `view.document` reads as before.
+/// HTML §2.4.1 "document base URL": the first `<base>` with an `href`, in tree order,
+/// its `href` parsed against the document's URL; else (none, or it does not parse) the
+/// document's URL. The base for a followed link, a form's action and the document's
+/// resources (NAV-FORMS); script reads the same through `document.baseURI`.
+fn document_base_url(document: &Document, doc_url: Option<&Url>) -> Option<Url> {
+    fn first_base_href(node: &Rc<Node>) -> Option<String> {
+        if let NodeType::Element { tag_name, attributes, .. } = &node.node_type {
+            if tag_name.eq_ignore_ascii_case("base") {
+                if let Some(href) = attributes.get("href") {
+                    return Some(href.clone());
+                }
+            }
+        }
+        node.children().iter().find_map(first_base_href)
+    }
+    let href = first_base_href(document.root());
+    match (href, doc_url) {
+        (Some(href), Some(doc)) => doc.join(href.trim()).ok().or_else(|| Some(doc.clone())),
+        (Some(href), None) => Url::parse(href.trim()).ok(),
+        (None, doc) => doc.cloned(),
+    }
+}
+
+impl DocState {
+    /// The document base URL ([`document_base_url`]), worked out again only after the
+    /// DOM or the document's URL changed.
+    fn base_url(&self) -> Option<Url> {
+        let generation = rustkit_dom::mutation_generation();
+        if let Some((at, url, base)) = self.base_url_cache.borrow().as_ref() {
+            if *at == generation && *url == self.url {
+                return base.clone();
+            }
+        }
+        let base = match &self.document {
+            Some(document) => document_base_url(document, self.url.as_ref()),
+            None => self.url.clone(),
+        };
+        *self.base_url_cache.borrow_mut() = Some((generation, self.url.clone(), base.clone()));
+        base
+    }
+}
+
 struct DocState {
     url: Option<Url>,
+    /// The document base URL as last worked out ([`DocState::base_url`]), with the
+    /// DOM generation and document URL it was worked out for.
+    base_url_cache: std::cell::RefCell<Option<(u64, Option<Url>, Option<Url>)>>,
     title: Option<String>,
     /// The HTTP status the view's document came with; None for a document
     /// that came from no response (`load_html`).
@@ -2126,6 +2171,9 @@ struct ViewState {
     primary_button_down: bool,
     /// The element the press in progress landed on (raw NodeId).
     press_target: Option<usize>,
+    /// The image button the person's click being handled hit, and where in it from
+    /// its padding edge, for the submission's `name.x`/`name.y` (`click_at_point`).
+    image_click: std::cell::Cell<Option<(usize, i32, i32)>>,
     select_drag: Option<selection::SelectDrag>,
     /// Which press of a multi-click the button went down for (1 single,
     /// 2 double...): the release fires `dblclick` after the second.
@@ -4569,6 +4617,32 @@ impl Drop for Engine {
     }
 }
 
+
+/// A navigation the page's script asked for ([`Engine::take_script_navigation_detail`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScriptNavigation {
+    /// Where to, absolute.
+    pub url: String,
+    /// It replaces the current history entry.
+    pub replace: bool,
+    /// What asked: `link`, `form`, `assign`, `replace`, `reload` or `refresh`.
+    pub kind: &'static str,
+    /// The page's innermost frames when it asked (at most three, innermost first), as
+    /// `name@place:line:column` with the place cut to its origin and path.
+    pub frames: Vec<String>,
+}
+
+impl ScriptNavigation {
+    /// For a log line: `kind=assign frames=f@https://site.test/app.js:3:5 < g@...`.
+    pub fn initiator(&self) -> String {
+        if self.frames.is_empty() {
+            format!("kind={}", self.kind)
+        } else {
+            format!("kind={} frames={}", self.kind, self.frames.join(" < "))
+        }
+    }
+}
+
 impl Engine {
     /// Create a new browser engine.
     pub fn new(config: EngineConfig) -> Result<Self, EngineError> {
@@ -4711,6 +4785,7 @@ impl Engine {
             frames: HashMap::new(),
             frames_nav: 0,
             doc: DocState {
+                base_url_cache: std::cell::RefCell::new(None),
                 lay: Rc::default(),
                 url: None,
                 title: None,
@@ -4788,6 +4863,7 @@ impl Engine {
             hover_hit_at: None,
             primary_button_down: false,
             press_target: None,
+            image_click: std::cell::Cell::new(None),
             drag: drag_drop::DragState::default(),
             press_settled_focus: false,
             press_clicks: 1,
@@ -4845,6 +4921,7 @@ impl Engine {
             frames: HashMap::new(),
             frames_nav: 0,
             doc: DocState {
+                base_url_cache: std::cell::RefCell::new(None),
                 lay: Rc::default(),
                 url: None,
                 title: None,
@@ -4922,6 +4999,7 @@ impl Engine {
             hover_hit_at: None,
             primary_button_down: false,
             press_target: None,
+            image_click: std::cell::Cell::new(None),
             drag: drag_drop::DragState::default(),
             press_settled_focus: false,
             press_clicks: 1,
@@ -4996,6 +5074,7 @@ impl Engine {
             frames: HashMap::new(),
             frames_nav: 0,
             doc: DocState {
+                base_url_cache: std::cell::RefCell::new(None),
                 lay: Rc::default(),
                 url: None,
                 title: None,
@@ -5073,6 +5152,7 @@ impl Engine {
             hover_hit_at: None,
             primary_button_down: false,
             press_target: None,
+            image_click: std::cell::Cell::new(None),
             drag: drag_drop::DragState::default(),
             press_settled_focus: false,
             press_clicks: 1,
@@ -5818,7 +5898,8 @@ impl Engine {
         let view = self.views.get(&id)?;
         let hit = Self::hit_at(view, viewport_x, viewport_y)?;
         let href = hit.link_href?;
-        match view.url.as_ref() {
+        // Against the document base URL: a `<base href>` counts (NAV-FORMS).
+        match view.base_url().as_ref() {
             Some(base) => base.join(&href).ok().map(|u| u.to_string()),
             // No base (e.g. loaded HTML with no URL): only absolute hrefs
             // can navigate.
@@ -6618,6 +6699,24 @@ impl Engine {
         Some(node.id.raw())
     }
 
+    /// The `<input type=image>` at a VIEWPORT point, and the point from its padding
+    /// edge in whole CSS pixels (Chrome 148: a click at (15, 10) on a button at the
+    /// origin with a 3px border sends 12 and 7).
+    fn image_click_at(&self, id: EngineViewId, viewport_x: f32, viewport_y: f32) -> Option<(usize, i32, i32)> {
+        let raw = self.element_at_point(id, viewport_x, viewport_y)?;
+        let node = self.node(id, raw)?;
+        let is_image = node.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("input"))
+            && node.get_attribute("type").is_some_and(|t| t.trim().eq_ignore_ascii_case("image"));
+        if !is_image {
+            return None;
+        }
+        let view = self.views.get(&id)?;
+        let pad = box_of_node(view.layout.as_deref()?, raw)?.dimensions.padding_box();
+        let x = viewport_x + view.scroll_offset.0 - pad.x;
+        let y = viewport_y + view.scroll_offset.1 - pad.y;
+        Some((raw, x.floor().max(0.0) as i32, y.floor().max(0.0) as i32))
+    }
+
     /// An element (raw NodeId) and the elements above it, innermost first.
     fn element_chain(&self, id: EngineViewId, raw: usize) -> Vec<usize> {
         let mut chain = Vec::new();
@@ -6754,6 +6853,11 @@ impl Engine {
         // A submit made outside a click (a timer, a callback) has nobody to
         // navigate for it yet; this click must not pick it up.
         self.take_submit_request(id);
+        // An image button this click submits sends where it was hit.
+        let image_click = if elsewhere.is_none() { self.image_click_at(id, viewport_x, viewport_y) } else { None };
+        if let Some(view) = self.views.get(&id) {
+            view.image_click.set(image_click);
+        }
         // A disabled form control takes no click from the user: no event,
         // and no default action for anything around it (HTML §4.10.18.5).
         let not_cancelled = match elsewhere {
@@ -6784,6 +6888,9 @@ impl Engine {
                 .filter(|sub| sub.is_self_target())
                 .map(|sub| sub.url)
         });
+        if let Some(view) = self.views.get(&id) {
+            view.image_click.set(None);
+        }
         let focused = self.focused_tag(id);
         // The listeners may have moved or replaced what is under the point;
         // the default action reads the layout they left behind.
@@ -6985,6 +7092,47 @@ impl Engine {
         self.form_submission(id, &form, submitter)
             .filter(|sub| sub.is_self_target())
             .map(|sub| (sub.url, false))
+    }
+
+    /// [`Self::take_script_navigation_with_replace`], with what asked for it: the kind
+    /// and the page's innermost frames (NAV-FORMS), for the embedder's log.
+    pub fn take_script_navigation_detail(&mut self, id: EngineViewId) -> Option<ScriptNavigation> {
+        let (url, replace) = self.take_script_navigation_with_replace(id)?;
+        let (navigation, submission) = self
+            .views
+            .get(&id)
+            .and_then(|v| v.bindings.as_ref())
+            .map(|b| b.take_navigation_initiators())
+            .unwrap_or_default();
+        // A URL wins over a form (`take_script_navigation_with_replace`): with a
+        // navigation taken, the URL is its.
+        let (kind, frames) = match navigation {
+            Some((kind, frames)) => (
+                match kind.as_str() {
+                    "link" => "link",
+                    "replace" => "replace",
+                    "reload" => "reload",
+                    "refresh" => "refresh",
+                    _ => "assign",
+                },
+                frames,
+            ),
+            None => ("form", submission.unwrap_or_default()),
+        };
+        let frames = frames
+            .iter()
+            .take(3)
+            .map(|f| {
+                format!(
+                    "{}@{}:{}:{}",
+                    f.function.as_deref().unwrap_or("<anonymous>"),
+                    console_log::brief_place(&f.at.path),
+                    f.at.line,
+                    f.at.column
+                )
+            })
+            .collect();
+        Some(ScriptNavigation { url, replace, kind, frames })
     }
 
     /// The last form script asked to submit since the previous call, with
@@ -9379,6 +9527,36 @@ impl Engine {
         not_cancelled
     }
 
+    /// A `<select>`'s `size`, parsed as HTML's non-negative integer (`"3px"` is 3);
+    /// `None` when it is missing or not a number. 0 means the default.
+    fn select_size(node: &Rc<Node>) -> Option<u32> {
+        let raw = node.get_attribute("size")?;
+        let digits: String = raw
+            .trim_start_matches(['\t', '\n', '\x0c', '\r', ' '])
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        digits.parse::<u64>().ok().map(|n| n.min(u32::MAX as u64) as u32).filter(|&n| n > 0)
+    }
+
+    /// An option's text: its descendant text, leaving out what is inside a `script`
+    /// (HTML's or SVG's), as `HTMLOptionElement.text` reads it (Chrome 148).
+    fn option_text(option: &Rc<Node>) -> String {
+        fn walk(node: &Rc<Node>, out: &mut String) {
+            for child in node.children() {
+                match &child.node_type {
+                    NodeType::Text(data) => out.push_str(data),
+                    NodeType::Element { tag_name, .. } if tag_name.eq_ignore_ascii_case("script") => {}
+                    NodeType::Element { .. } => walk(&child, out),
+                    _ => {}
+                }
+            }
+        }
+        let mut out = String::new();
+        walk(option, &mut out);
+        out
+    }
+
     /// Build the submission of `form`. `submitter` is the button that
     /// submitted it (by raw NodeId): its own name and value go with the
     /// form's data, in tree order. The same limits as
@@ -9391,7 +9569,20 @@ impl Engine {
     ) -> Option<rustkit_dom::forms::FormSubmission> {
         use rustkit_dom::forms::{FormDataEntry, FormDataValue, FormState};
 
-        let base = self.views.get(&id)?.url.as_ref()?.to_string();
+        let view = self.views.get(&id)?;
+        // What script set in this turn (a select's option, a field's value) before it
+        // submitted: the writes reach the control states only at the turn's flush,
+        // and the submission is built before it (NAV-FORMS).
+        if let Some(bindings) = view.bindings.as_ref() {
+            Self::apply_script_control_writes(
+                &mut view.lay.edit_states.borrow_mut(),
+                &mut view.lay.checked_states.borrow_mut(),
+                bindings,
+            );
+        }
+        let doc_url = view.url.clone()?;
+        let base = view.base_url().unwrap_or_else(|| doc_url.clone());
+        let document = view.document.clone()?;
         let NodeType::Element {
             attributes: form_attrs,
             ..
@@ -9399,11 +9590,24 @@ impl Engine {
         else {
             return None;
         };
+        // The submitter's `formaction` and `formmethod` win over the form's (HTML
+        // §4.10.21.3 steps 11 and 8).
+        let submitter_node = submitter.and_then(|raw| document.get_node(rustkit_dom::NodeId::new(raw)));
+        let from_submitter = |name: &str| submitter_node.as_ref().and_then(|b| b.get_attribute(name).map(|v| v.to_string()));
 
+        // The action: an empty one is the document's URL, anything else is parsed
+        // against the document base URL (`<base href>`); both are Chrome 148's
+        // (NAV-FORMS). It used to be the document's URL for both.
+        let action = from_submitter("formaction").or_else(|| form_attrs.get("action").cloned()).unwrap_or_default();
+        let action = if action.trim().is_empty() {
+            doc_url.to_string()
+        } else {
+            base.join(action.trim()).map(|u| u.to_string()).unwrap_or(action)
+        };
         let state = FormState::new();
-        state.set_action(form_attrs.get("action").cloned().unwrap_or_default());
-        if let Some(m) = form_attrs.get("method") {
-            state.set_method(rustkit_dom::forms::FormMethod::from_str(m));
+        state.set_action(action);
+        if let Some(m) = from_submitter("formmethod").or_else(|| form_attrs.get("method").cloned()) {
+            state.set_method(rustkit_dom::forms::FormMethod::from_str(&m));
         }
 
         // Only GET is wired; see the doc comment.
@@ -9412,75 +9616,147 @@ impl Engine {
             return None;
         }
 
-        // Collect successful controls in document order.
+        // The form's controls in tree order (HTML "constructing the entry list"): its
+        // form-associated elements, those a `form="id"` names it from anywhere in the
+        // document included, and those naming another form left out (NAV-FORMS).
+        let form_raw = form.id.raw();
+        let owner_of = |node: &Rc<Node>| -> Option<usize> {
+            if let Some(named) = node.get_attribute("form") {
+                return document
+                    .get_element_by_id(named)
+                    .filter(|f| f.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("form")))
+                    .map(|f| f.id.raw());
+            }
+            let mut cur = node.parent()?;
+            loop {
+                if cur.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("form")) {
+                    return Some(cur.id.raw());
+                }
+                cur = cur.parent()?;
+            }
+        };
         let mut entries = Vec::new();
-        fn collect(
-            node: &std::rc::Rc<Node>,
-            engine: &Engine,
-            view_id: EngineViewId,
-            submitter: Option<usize>,
-            out: &mut Vec<FormDataEntry>,
-        ) {
-            if let NodeType::Element {
-                tag_name,
-                attributes,
-                ..
-            } = &node.node_type
-            {
-                let tag = tag_name.to_lowercase();
-                let is_submitter = submitter == Some(node.id.raw());
-                if tag == "button" {
-                    // A button is successful only as the submitter.
+        let mut stack = vec![document.root().clone()];
+        while let Some(node) = stack.pop() {
+            for child in node.children().into_iter().rev() {
+                stack.push(child);
+            }
+            let NodeType::Element { tag_name, attributes, .. } = &node.node_type else {
+                continue;
+            };
+            let tag = tag_name.to_ascii_lowercase();
+            if !matches!(tag.as_str(), "button" | "input" | "textarea" | "select") {
+                continue;
+            }
+            if owner_of(&node) != Some(form_raw) {
+                continue;
+            }
+            let is_submitter = submitter == Some(node.id.raw());
+            // An image button is successful only as the submitter, and sends where it
+            // was clicked, from its padding edge: `name.x` and `name.y`, or `x` and `y`
+            // with no name; (0, 0) for a click that was not a person's at a point
+            // (a key, `click()`, `requestSubmit()`). Chrome 148.
+            if tag == "input" && attributes.get("type").is_some_and(|t| t.trim().eq_ignore_ascii_case("image")) {
+                if is_submitter && !Self::in_disabled_control(node.clone()) {
+                    let (x, y) = view
+                        .image_click
+                        .get()
+                        .filter(|(n, _, _)| *n == node.id.raw())
+                        .map_or((0, 0), |(_, x, y)| (x, y));
                     let name = attributes.get("name").cloned().unwrap_or_default();
-                    if is_submitter && !name.is_empty() && !attributes.contains_key("disabled") {
-                        out.push(FormDataEntry {
-                            name,
-                            value: FormDataValue::String(attributes.get("value").cloned().unwrap_or_default()),
-                        });
-                    }
-                } else if matches!(tag.as_str(), "input" | "textarea") {
-                    // A control without a name is not successful (HTML §4.10),
-                    // and disabled controls never submit.
-                    let name = attributes.get("name").cloned().unwrap_or_default();
-                    let disabled = attributes.contains_key("disabled");
-                    let kind = attributes
-                        .get("type")
-                        .map(|t| t.to_lowercase())
-                        .unwrap_or_else(|| "text".into());
-                    let skip = matches!(kind.as_str(), "button" | "reset" | "file")
-                        || (kind == "submit" && !is_submitter)
-                        || (matches!(kind.as_str(), "checkbox" | "radio")
-                            && !engine.checked_in(view_id, node.id.raw(), attributes));
-                    if !name.is_empty() && !disabled && !skip {
-                        // A button's value is its attribute; edit state
-                        // (seeded on focus) is a text control's.
-                        let value = (kind != "submit")
-                            .then(|| engine.edit_value_in(view_id, node.id.raw()))
-                            .flatten()
-                            .map(|(v, _)| v)
-                            .unwrap_or_else(|| {
-                                if tag == "textarea" {
-                                    node.text_content()
-                                } else {
-                                    attributes.get("value").cloned().unwrap_or_default()
-                                }
-                            });
-                        out.push(FormDataEntry {
-                            name,
-                            value: FormDataValue::String(value),
-                        });
+                    for (axis, at) in [("x", x), ("y", y)] {
+                        let key = if name.is_empty() { axis.to_string() } else { format!("{name}.{axis}") };
+                        entries.push(FormDataEntry { name: key, value: FormDataValue::String(at.to_string()) });
                     }
                 }
+                continue;
             }
-            for child in node.children() {
-                collect(&child, engine, view_id, submitter, out);
+            // A control without a name is not successful (HTML §4.10), and disabled
+            // controls (their own `disabled`, or a disabled fieldset's) never submit.
+            let name = attributes.get("name").cloned().unwrap_or_default();
+            if name.is_empty() || Self::in_disabled_control(node.clone()) {
+                continue;
+            }
+            let string = |value: String| FormDataEntry { name: name.clone(), value: FormDataValue::String(value) };
+            match tag.as_str() {
+                // A button is successful only as the submitter.
+                "button" => {
+                    let kind = attributes.get("type").map(|t| t.to_ascii_lowercase());
+                    if is_submitter && !matches!(kind.as_deref(), Some("button" | "reset")) {
+                        entries.push(string(attributes.get("value").cloned().unwrap_or_default()));
+                    }
+                }
+                // Each selected option. A drop-down (no `multiple`, display size 1) with
+                // none selected submits the one it shows, the first enabled; a list box
+                // (`size` above 1) with none selected submits nothing. An option's value
+                // is its `value`, else its text (Chrome 148).
+                "select" => {
+                    let options = select_popup::options_of(&node);
+                    let live = view.lay.checked_states.borrow();
+                    let selected = |o: &select_popup::SelectOption| live.get(&o.node).copied().unwrap_or(o.default_selected);
+                    let multiple = node.get_attribute("multiple").is_some();
+                    let drop_down = !multiple && Self::select_size(&node).is_none_or(|n| n <= 1);
+                    let picked: Vec<usize> = if multiple {
+                        (0..options.len()).filter(|&i| selected(&options[i])).collect()
+                    } else if drop_down || options.iter().any(selected) {
+                        select_popup::displayed_index(&options, selected).into_iter().collect()
+                    } else {
+                        Vec::new()
+                    };
+                    for i in picked {
+                        let option = &options[i];
+                        if option.disabled {
+                            continue;
+                        }
+                        let Some(option_node) = document.get_node(rustkit_dom::NodeId::new(option.node)) else {
+                            continue;
+                        };
+                        let value = match option_node.get_attribute("value") {
+                            Some(v) => v.to_string(),
+                            None => Self::option_text(&option_node)
+                                .split(|c: char| matches!(c, '\t' | '\n' | '\x0c' | '\r' | ' '))
+                                .filter(|w| !w.is_empty())
+                                .collect::<Vec<_>>()
+                                .join(" "),
+                        };
+                        entries.push(string(value));
+                    }
+                }
+                _ => {
+                    let kind = attributes.get("type").map(|t| t.to_lowercase()).unwrap_or_else(|| "text".into());
+                    let skip = matches!(kind.as_str(), "button" | "reset" | "file" | "image")
+                        || (kind == "submit" && !is_submitter)
+                        || (matches!(kind.as_str(), "checkbox" | "radio")
+                            && !self.checked_in(id, node.id.raw(), attributes));
+                    if skip {
+                        continue;
+                    }
+                    // A button's value is its attribute; edit state (seeded on focus) is
+                    // a text control's.
+                    let value = (kind != "submit")
+                        .then(|| self.edit_value_in(id, node.id.raw()))
+                        .flatten()
+                        .map(|(v, _)| v)
+                        .unwrap_or_else(|| {
+                            if tag == "textarea" {
+                                node.text_content()
+                            } else if kind == "submit" && !attributes.contains_key("value") {
+                                // A submit button with no value sends its label (Chrome 148).
+                                "Submit".into()
+                            } else if matches!(kind.as_str(), "checkbox" | "radio") {
+                                attributes.get("value").cloned().unwrap_or_else(|| "on".into())
+                            } else {
+                                attributes.get("value").cloned().unwrap_or_default()
+                            }
+                        });
+                    entries.push(string(value));
+                }
             }
         }
-        collect(form, self, id, submitter, &mut entries);
 
         // A form with no successful controls still submits (HTML form
         // submission algorithm): a GET goes to `action?`.
-        Some(state.create_submission(&base, &entries))
+        Some(state.create_submission(doc_url.as_str(), &entries))
     }
 
 }
@@ -9541,7 +9817,7 @@ impl layout_ctx::LayoutCtx {
     /// the cache key, the natural size, and the paint lookup together.
     fn resolve_resource_url(&self, raw: &str) -> Option<Url> {
         self.building.borrow().as_ref()?;
-        match self.building_url() {
+        match self.building_base_url() {
             Some(base) => base.join(raw).ok(),
             None => Url::parse(raw).ok(),
         }
@@ -9568,7 +9844,7 @@ impl Engine {
     /// Same, against a named view. Used where the build scope has already
     /// been cleared (display-list assembly runs after the layout build).
     fn resolve_resource_url_in(&self, id: EngineViewId, raw: &str) -> Option<Url> {
-        match self.views.get(&id).and_then(|v| v.url.as_ref()) {
+        match self.views.get(&id).and_then(|v| v.base_url()).as_ref() {
             Some(base) => base.join(raw).ok(),
             None => Url::parse(raw).ok(),
         }
@@ -14686,6 +14962,7 @@ impl Engine {
             id,
             lay: view.map(|v| v.lay.clone()),
             url: view.and_then(|v| v.url.clone()),
+            base_url: view.and_then(|v| v.base_url()),
             viewport: self.view_viewport(id),
             dpr: self.config.device_pixel_ratio,
             focus: view.and_then(|v| v.lay.focused_node.get()),
@@ -22466,7 +22743,7 @@ impl Engine {
             .views
             .get(&id)
             .and_then(|v| v.document.as_ref().map(|d| (v, d)))
-            .map(|(v, d)| self.discover_external_stylesheets(d.as_ref(), v.url.as_ref()))
+            .map(|(v, d)| self.discover_external_stylesheets(d.as_ref(), v.base_url().as_ref()))
             .unwrap_or_default();
         let Some(view) = self.views.get_mut(&id) else {
             return;
@@ -24174,7 +24451,8 @@ impl Engine {
             return Ok((Vec::new(), std::collections::HashMap::new(), Vec::new()));
         };
 
-        let base_url = view.url.as_ref();
+        let base_url = view.base_url();
+        let base_url = base_url.as_ref();
         let links = self.discover_stylesheet_links(document.as_ref(), base_url);
         let mut seen: std::collections::HashSet<Url> = std::collections::HashSet::new();
         let urls: Vec<Url> = links
@@ -24317,11 +24595,11 @@ impl Engine {
         };
         let generation = view.frame_generation;
         let links = match &view.document {
-            Some(document) => self.discover_stylesheet_links(document.as_ref(), view.url.as_ref()),
+            Some(document) => self.discover_stylesheet_links(document.as_ref(), view.base_url().as_ref()),
             None => Vec::new(),
         };
         let preloads = match &view.document {
-            Some(document) => self.discover_style_preloads(document.as_ref(), view.url.as_ref()),
+            Some(document) => self.discover_style_preloads(document.as_ref(), view.base_url().as_ref()),
             None => Vec::new(),
         };
         let inspector = view.inspector.clone();
@@ -24544,7 +24822,8 @@ impl Engine {
             return Ok(None);
         };
 
-        let base_url = view.url.as_ref();
+        let base_url = view.base_url();
+        let base_url = base_url.as_ref();
         let env = image_env_of(&self.config, self.view_viewport(id));
         let mut elements = Self::img_elements(document.as_ref(), base_url, &env);
         // The URLs the document itself shows, when an `<img>` outside it
@@ -25431,8 +25710,9 @@ impl Engine {
         let mut events = Vec::new();
         let mut failed = view.lay.failed_images.borrow_mut();
         let mut loaded = view.lay.loaded_images.borrow_mut();
-        let mut elements = Self::img_elements(document.as_ref(), view.url.as_ref(), &env);
-        let detached = Self::detached_img_elements(document.as_ref(), view.url.as_ref(), &loaded.detached, &elements, &env);
+        let base_url = view.base_url();
+        let mut elements = Self::img_elements(document.as_ref(), base_url.as_ref(), &env);
+        let detached = Self::detached_img_elements(document.as_ref(), base_url.as_ref(), &loaded.detached, &elements, &env);
         elements.extend(detached);
         // The images with something to load now; a detached one not among them (its `src`
         // cleared, empty or no URL) has no load out.
@@ -25485,7 +25765,7 @@ impl Engine {
         }
         // IMG-EMPTY-SRC: an `<img>` whose `src` names nothing hears `error`
         // once for it; it has no load out, so it leaves the detached list.
-        let nothing = Self::img_naming_nothing(document.as_ref(), view.url.as_ref(), &loaded.detached, &env);
+        let nothing = Self::img_naming_nothing(document.as_ref(), base_url.as_ref(), &loaded.detached, &env);
         failed.nothing_heard.retain(|node| nothing.contains(node));
         for node in nothing {
             still_failed.insert(node);

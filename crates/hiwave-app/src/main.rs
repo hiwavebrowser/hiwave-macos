@@ -4525,7 +4525,14 @@ fn main() {
                             if from_user {
                                 info!(url = %crate::page_url_for_log(&url), "Link clicked");
                             } else {
-                                info!(url = %crate::page_url_for_log(&url), "Script navigation");
+                                // NAV-FORMS: what asked (link, form, assign,
+                                // replace, reload, refresh) and the page's
+                                // innermost frames, places cut to origin and path.
+                                info!(
+                                    url = %crate::page_url_for_log(&url),
+                                    initiator = %view.script_navigation_initiator(),
+                                    "Script navigation"
+                                );
                             }
                             let _ = click_proxy.send_event(UserEvent::Navigate(url, NavInitiator::Page));
                         }
