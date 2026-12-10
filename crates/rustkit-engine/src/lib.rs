@@ -20170,6 +20170,11 @@ impl Engine {
         property: &str,
     ) -> bool {
         match property {
+            // The parent's list, recorded and written to the layers (#1813 R1).
+            _ if rustkit_css::background::BackgroundLonghands::records(property) => {
+                style.background_longhands.inherit(property, parent);
+                style.background_longhands.apply(&mut style.background_layers);
+            }
             "color" => style.color = parent.color,
             "opacity" => style.opacity = parent.opacity,
             "font-family" => style.font_family = parent.font_family.clone(),
@@ -20391,6 +20396,17 @@ impl layout_ctx::LayoutCtx {
         // inherit: use the computed value from the parent (already handled by inherit_from)
         // initial: use the property's initial value
         // unset: for inherited properties, acts like inherit; for non-inherited, acts like initial
+        //
+        // A background longhand's keyword here (`inherit` reaches this only with no parent: the
+        // root) is its initial value, written to the layers and recorded, so a later image does
+        // not replay an earlier `cover` (#1813 R1). They used to keep the earlier value.
+        if matches!(value, "inherit" | "initial" | "unset")
+            && rustkit_css::background::BackgroundLonghands::records(property)
+        {
+            style.background_longhands.reset(property);
+            style.background_longhands.apply(&mut style.background_layers);
+            return;
+        }
         match value {
             "inherit" => {
                 // Skip - the property will keep its inherited value

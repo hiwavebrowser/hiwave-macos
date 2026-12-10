@@ -260,6 +260,56 @@ impl BackgroundLonghands {
         };
     }
 
+    /// `initial` or `unset` for one of the four (and `inherit` with no parent): its
+    /// initial value, so a later image does not replay an earlier `cover` (#1813 R1).
+    pub fn reset(&mut self, property: &str) {
+        let initial = crate::BackgroundLayer::default();
+        match property {
+            "background-size" => self.lists().size = Some(vec![initial.size]),
+            "background-position" => self.lists().position = Some(vec![initial.position]),
+            "background-repeat" => self.lists().repeat = Some(vec![initial.repeat]),
+            "background-origin" => self.lists().origin = Some(vec![initial.origin]),
+            _ => {}
+        }
+    }
+
+    /// `inherit` for one of the four: the parent's list (what it recorded, else what its
+    /// layers hold, else the initial value).
+    pub fn inherit(&mut self, property: &str, parent: &crate::ComputedStyle) {
+        let recorded = parent.background_longhands.0.as_deref();
+        let layers = || parent.background_layers.iter().rev();
+        let initial = crate::BackgroundLayer::default();
+        match property {
+            "background-size" => {
+                let v = recorded.and_then(|l| l.size.clone()).unwrap_or_else(|| layers().map(|l| l.size.clone()).collect());
+                self.lists().size = Some(if v.is_empty() { vec![initial.size] } else { v });
+            }
+            "background-position" => {
+                let v = recorded
+                    .and_then(|l| l.position.clone())
+                    .unwrap_or_else(|| layers().map(|l| l.position.clone()).collect());
+                self.lists().position = Some(if v.is_empty() { vec![initial.position] } else { v });
+            }
+            "background-repeat" => {
+                let v = recorded.and_then(|l| l.repeat.clone()).unwrap_or_else(|| layers().map(|l| l.repeat).collect());
+                self.lists().repeat = Some(if v.is_empty() { vec![initial.repeat] } else { v });
+            }
+            "background-origin" => {
+                let v = recorded.and_then(|l| l.origin.clone()).unwrap_or_else(|| layers().map(|l| l.origin).collect());
+                self.lists().origin = Some(if v.is_empty() { vec![initial.origin] } else { v });
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether `property` is one of the four this records.
+    pub fn records(property: &str) -> bool {
+        matches!(
+            property,
+            "background-size" | "background-position" | "background-repeat" | "background-origin"
+        )
+    }
+
     /// Forget them all (`background: initial`).
     pub fn clear(&mut self) {
         self.0 = None;
