@@ -60,3 +60,25 @@ fn a_read_of_svg_content_builds_only_its_svg() {
     assert_eq!(got, "String(\"rgb(0, 128, 0) 12px\")", "the path's computed style");
     assert!(built < 10, "elements built for the read (the page has 56): {built}");
 }
+
+/// #1855 R2: a restyle of svg content whose build misses the svg (here forced: the walk skips its
+/// roots) has styled nothing for it, and `style_document` took the svg off the queue at its start.
+/// The read must still be Chrome 148.0.7778.216's `rgb(0, 128, 0) 12px`: the svg goes back on the
+/// queue and the read takes the full style build.
+#[test]
+fn a_restyle_that_misses_the_svg_falls_back_to_the_full_build() {
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine
+        .create_headless_view(Bounds { x: 0, y: 0, width: 800, height: 600 })
+        .expect("view");
+    let page = format!(
+        "<!doctype html><style>#t{{color:rgb(0,128,0)}} .s path{{font-size:12px}}</style>{}\
+         <div id=t><svg class=s width=20 height=20><g><path id=p d=\"M0 0h10v10z\"/></g></svg></div>",
+        "<p>x</p>".repeat(50)
+    );
+    engine.load_html(view, &page).expect("load");
+    RESTYLE_SKIP_ROOTS.with(|skip| skip.set(true));
+    let got = engine.execute_script(view, "var s = getComputedStyle(document.getElementById('p')); s.color + ' ' + s.fontSize");
+    RESTYLE_SKIP_ROOTS.with(|skip| skip.set(false));
+    assert_eq!(got.expect("read"), "String(\"rgb(0, 128, 0) 12px\")", "the path's computed style");
+}

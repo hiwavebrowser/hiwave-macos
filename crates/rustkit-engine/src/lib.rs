@@ -53891,6 +53891,13 @@ struct RestyleBuild {
     reached: std::collections::HashSet<usize>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// #1855 R2, tests only: a restyle build skips its roots as if its walk had missed them (the
+    /// way a plan's path and the build's walk can differ), to test what the caller does then.
+    static RESTYLE_SKIP_ROOTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 thread_local! {
     /// LPF1, tests only: script style writes take the full rebuild (the cross-check's other arm).
     static SCRIPT_RESTYLE_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -53978,6 +53985,8 @@ fn restyle_child(parent: usize, child: usize) -> RestyleChild {
                 *left = left.saturating_sub(1);
             }
             match build.roots.contains(&child) {
+                #[cfg(test)]
+                true if RESTYLE_SKIP_ROOTS.with(std::cell::Cell::get) => RestyleChild::Skip,
                 true => {
                     build.reached.insert(child);
                     RestyleChild::Root
