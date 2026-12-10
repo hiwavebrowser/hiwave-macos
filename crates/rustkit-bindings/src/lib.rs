@@ -2142,7 +2142,10 @@ impl DomBindings {
     /// [`Self::drop_child`].
     pub fn new_child(&self) -> Result<Self, BindingError> {
         let realm = self.runtime.shared.borrow_mut().create_realm()?;
-        Self::build_in(PageRuntime { shared: Rc::clone(&self.runtime.shared), realm }, false, false, true, Some(self.clock_origin))
+        let child = Self::build_in(PageRuntime { shared: Rc::clone(&self.runtime.shared), realm }, false, false, true, Some(self.clock_origin))?;
+        // A frame's BroadcastChannel partition is its top-level document's, as the engine has it.
+        child.broadcast.set_partition(self.broadcast.partition());
+        Ok(child)
     }
 
     /// Give this page's global a property `name` that is `other`'s global
@@ -2345,6 +2348,7 @@ impl DomBindings {
     pub fn inherit_origin_from(&self, parent: &DomBindings) {
         let origin = parent.origin();
         self.runtime.borrow_mut().set_realm_origin(self.runtime.realm, &origin);
+        self.broadcast.set_origin(&origin);
         *self.inherited_origin.borrow_mut() = Some(origin);
         self.canvases.borrow_mut().origin = parent.canvases.borrow().origin.clone();
     }
@@ -3810,6 +3814,8 @@ impl DomBindings {
         // The origin the blob store keeps for this document: the engine's,
         // not what script can read or write on `location`.
         runtime.set_realm_origin(self.runtime.realm, &location.origin);
+        // BroadcastChannel's keys and senders: the engine's origin, not `location`'s (#1846 R2).
+        self.broadcast.set_origin(&location.origin);
         runtime.evaluate_host_turn(&format!(
             r#"
             if (__rk.locationSync) __rk.locationSync({:?});

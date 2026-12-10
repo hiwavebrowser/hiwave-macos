@@ -1,9 +1,13 @@
 // BroadcastChannel (HTML §9.6), the page side; the hub is broadcast_host.rs.
 //
-// A channel's key is [storage partition, origin, name], the partition being
-// the top-level document's origin (a same-origin frame shares it; a frame of
-// a different top-level page does not, as in Chrome's storage partitioning).
-// An opaque origin ("null") matches nothing outside its own realm.
+// A channel's key is [storage partition, origin, name]. The hub makes it
+// from what the engine set on this realm (its origin, and for a frame the
+// top-level document's), never from `location` or `top`, which page script
+// can redefine here: this side passes only the name. The partition is the
+// top-level document's origin (a same-origin frame shares it; a frame of a
+// different top-level page does not, as in Chrome's storage partitioning).
+// An opaque origin matches nothing outside its own realm. The `origin` on a
+// delivered event is the sender's, from the engine too.
 //
 // postMessage structured-clones the message here (structured_clone.js: a
 // DataCloneError is thrown to the caller, nothing is sent) and hands the
@@ -28,24 +32,14 @@
     // The built-ins used here, held from install: page script that replaces them later does not reach
     // the channel records.
     var uncurry = Function.prototype.bind.bind(Function.prototype.call);
-    var jsonParse = JSON.parse, jsonStringify = JSON.stringify, isArray = Array.isArray, toString = String;
-    var construct = Reflect.construct, random = Math.random, now = Date.now, objCreate = Object.create;
+    var jsonParse = JSON.parse, isArray = Array.isArray, toString = String;
+    var construct = Reflect.construct, objCreate = Object.create;
     var dispatch = uncurry(EventTarget.prototype.dispatchEvent), listen = uncurry(EventTarget.prototype.addEventListener);
     var later = g.setTimeout, wakeSoon = __rk.wakeSoon, reportError = __rk.reportError, DOMExc = g.DOMException;
 
     // Channel state by object, and live channels by hub id (for delivery).
     var STATES = new WeakMap(), getState = uncurry(WeakMap.prototype.get), setState = uncurry(WeakMap.prototype.set);
     var LIVE = objCreate(null);
-    var opaqueKey = null;
-
-    function originOf(w) {
-        try { return toString(w.location.origin); } catch (_) { return 'null'; }
-    }
-    function partition() {
-        var top = g;
-        try { top = g.top || g; } catch (_) {}
-        return originOf(top);
-    }
     function state(self, method) {
         var s = getState(STATES, self);
         if (!s) throw new TypeError("Failed to execute '" + method + "' on 'BroadcastChannel': Illegal invocation");
@@ -60,16 +54,9 @@
             throw new TypeError("Failed to construct 'BroadcastChannel': 1 argument required, but only 0 present.");
         }
         var self = construct(EventTarget, [], new.target);
-        var n = toString(name), origin = originOf(g), key;
-        if (origin === 'null') {
-            // An opaque origin is equal only to itself: this realm's own key.
-            if (opaqueKey === null) opaqueKey = 'opaque:' + random() + ':' + now();
-            key = jsonStringify([opaqueKey, n]);
-        } else {
-            key = jsonStringify([partition(), origin, n]);
-        }
-        var id = open(key);
-        var s = { id: id, name: n, origin: origin, closed: false, onmessage: null, onmessageerror: null, reg: {} };
+        var n = toString(name);
+        var id = open(n);
+        var s = { id: id, name: n, closed: false, onmessage: null, onmessageerror: null, reg: {} };
         setState(STATES, self, s);
         LIVE[id] = self;
         return self;
@@ -94,7 +81,7 @@
             throw new DOMExc("Failed to execute 'postMessage' on 'BroadcastChannel': Channel is closed", 'InvalidStateError');
         }
         var data = sc.serialize(message, [], 'BroadcastChannel');
-        post(s.id, data, s.origin);
+        post(s.id, data);
         // A channel of this realm may be a receiver: its tree gets a turn.
         wakeSoon();
     });

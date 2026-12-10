@@ -2,9 +2,13 @@
 //! message reaches every same-key channel of every page and frame, whichever
 //! view it belongs to.
 //!
-//! A channel's key is chosen by the page side (web_broadcast.js): the storage
-//! partition (the top-level origin), the origin and the channel's name. A
-//! post appends `(channel, data, origin)` to the inbox of every OTHER open
+//! A channel's key is made here, never from anything page script can write:
+//! the storage partition (the top-level document's origin, as the engine set
+//! it on the top page's bindings and handed to each frame's at creation), the
+//! realm's origin (as the engine set it: `set_location`, or the creator's for
+//! about:blank) and the channel's name. An opaque origin is a token of its
+//! realm alone. The sender's origin on the event is the engine's too. A post
+//! appends `(channel, data, origin)` to the inbox of every OTHER open
 //! channel with the sender's key, in channel creation order, and wakes the
 //! live loop. Each realm drains its own inbox from the timer pump
 //! (`__rk.broadcastPump`), so a message is always a task of the receiving
@@ -16,9 +20,10 @@
 
 use rustkit_js::{JsRuntime, JsValue};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashSet, VecDeque};
-use std::rc::Rc;
 use std::cell::RefCell;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// One realm's undelivered messages: `(channel id, data, origin)`.
@@ -39,14 +44,31 @@ struct Channel {
 #[derive(Default)]
 struct Hub {
     next_id: u64,
-    /// Open channels by id: ids grow, so this order is creation order.
-    channels: BTreeMap<u64, Channel>,
+    channels: HashMap<u64, Channel>,
+    /// Open channel ids by key, in creation order (ids only grow and are appended).
+    by_key: HashMap<String, Vec<u64>>,
+}
+
+impl Hub {
+    fn remove(&mut self, id: u64) {
+        if let Some(ch) = self.channels.remove(&id) {
+            if let Some(ids) = self.by_key.get_mut(&ch.key) {
+                ids.retain(|&x| x != id);
+                if ids.is_empty() {
+                    self.by_key.remove(&ch.key);
+                }
+            }
+        }
+    }
 }
 
 fn hub() -> &'static Mutex<Hub> {
     static HUB: OnceLock<Mutex<Hub>> = OnceLock::new();
     HUB.get_or_init(|| Mutex::new(Hub { next_id: 1, ..Hub::default() }))
 }
+
+/// Realm identities, for opaque origins (equal only to themselves).
+static NEXT_REALM: AtomicU64 = AtomicU64::new(1);
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
 
@@ -68,13 +90,32 @@ fn wake() {
     }
 }
 
-/// One realm's channels and inbox.
+/// One realm's channels and inbox, and who it is.
 struct Registry {
     inbox: Inbox,
     open: RefCell<HashSet<u64>>,
+    uid: u64,
+    /// The realm's origin as the engine set it ("null": opaque).
+    origin: RefCell<String>,
+    /// The top-level document's partition, for a frame; `None` on a top-level page (its own).
+    partition: RefCell<Option<String>>,
 }
 
 impl Registry {
+    /// The origin as a key part: an opaque one is this realm's alone.
+    fn origin_key(&self) -> String {
+        let o = self.origin.borrow();
+        if o.as_str() == "null" || o.is_empty() {
+            format!("opaque#{}", self.uid)
+        } else {
+            o.clone()
+        }
+    }
+
+    fn partition(&self) -> String {
+        self.partition.borrow().clone().unwrap_or_else(|| self.origin_key())
+    }
+
     fn close_all(&self) {
         let ids: Vec<u64> = self.open.borrow_mut().drain().collect();
         if ids.is_empty() {
@@ -82,7 +123,7 @@ impl Registry {
         }
         let mut h = hub().lock().unwrap_or_else(|e| e.into_inner());
         for id in ids {
-            h.channels.remove(&id);
+            h.remove(id);
         }
         drop(h);
         self.inbox.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -97,6 +138,22 @@ impl Guard {
     /// Messages waiting for this realm's pump.
     pub fn pending(&self) -> usize {
         self.0.inbox.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+
+    /// The realm's origin, from the engine (`DomBindings::set_location`, `inherit_origin_from`).
+    pub(crate) fn set_origin(&self, origin: &str) {
+        *self.0.origin.borrow_mut() = origin.to_string();
+    }
+
+    /// The storage partition this realm's frames inherit: a top-level page's own origin key,
+    /// or the one it inherited.
+    pub(crate) fn partition(&self) -> String {
+        self.0.partition()
+    }
+
+    /// A frame's partition: its top-level document's ([`Self::partition`] of its parent).
+    pub(crate) fn set_partition(&self, partition: String) {
+        *self.0.partition.borrow_mut() = Some(partition);
     }
 }
 
@@ -128,31 +185,43 @@ fn arg_id(args: &[JsValue], i: usize) -> u64 {
 
 /// Install `__rustkit_bc_*` on a realm's runtime.
 pub fn install(runtime: &mut JsRuntime) -> Result<Guard, rustkit_js::JsError> {
-    let reg = Rc::new(Registry { inbox: Arc::new(Mutex::new(VecDeque::new())), open: RefCell::new(HashSet::new()) });
+    let reg = Rc::new(Registry {
+        inbox: Arc::new(Mutex::new(VecDeque::new())),
+        open: RefCell::new(HashSet::new()),
+        uid: NEXT_REALM.fetch_add(1, Ordering::Relaxed),
+        origin: RefCell::new("null".to_string()),
+        partition: RefCell::new(None),
+    });
 
-    // open(key) -> channel id
+    // open(name) -> channel id. The key's partition and origin are this realm's, as the engine set them.
     let r = reg.clone();
     runtime.register_host_function(
         "__rustkit_bc_open",
         1,
         Box::new(move |args| {
-            let key = arg_str(args, 0);
+            let key = json!([r.partition(), r.origin_key(), arg_str(args, 0)]).to_string();
             let mut h = hub().lock().unwrap_or_else(|e| e.into_inner());
             let id = h.next_id;
             h.next_id += 1;
+            h.by_key.entry(key.clone()).or_default().push(id);
             h.channels.insert(id, Channel { key, inbox: r.inbox.clone() });
             r.open.borrow_mut().insert(id);
             JsValue::Number(id as f64)
         }),
     )?;
 
-    // post(id, data, origin): every other open channel with the sender's key.
+    // post(id, data): every other open channel with the sender's key. The event's origin is the
+    // realm's own, serialized ("null" when opaque).
     let r = reg.clone();
     runtime.register_host_function(
         "__rustkit_bc_post",
-        3,
+        2,
         Box::new(move |args| {
-            let (id, data, origin) = (arg_id(args, 0), arg_str(args, 1), arg_str(args, 2));
+            let (id, data) = (arg_id(args, 0), arg_str(args, 1));
+            let origin = {
+                let o = r.origin.borrow();
+                if o.is_empty() { "null".to_string() } else { o.clone() }
+            };
             if !r.open.borrow().contains(&id) {
                 return JsValue::Undefined;
             }
@@ -162,10 +231,11 @@ pub fn install(runtime: &mut JsRuntime) -> Result<Guard, rustkit_js::JsError> {
                 let Some(key) = h.channels.get(&id).map(|c| c.key.clone()) else {
                     return JsValue::Undefined;
                 };
-                for (&to, ch) in h.channels.iter() {
-                    if to == id || ch.key != key {
+                for &to in h.by_key.get(&key).map(|v| v.as_slice()).unwrap_or(&[]) {
+                    if to == id {
                         continue;
                     }
+                    let Some(ch) = h.channels.get(&to) else { continue };
                     let mut q = ch.inbox.lock().unwrap_or_else(|e| e.into_inner());
                     if q.len() < MAX_INBOX {
                         q.push_back((to, data.clone(), origin.clone()));
@@ -188,7 +258,7 @@ pub fn install(runtime: &mut JsRuntime) -> Result<Guard, rustkit_js::JsError> {
         Box::new(move |args| {
             let id = arg_id(args, 0);
             if r.open.borrow_mut().remove(&id) {
-                hub().lock().unwrap_or_else(|e| e.into_inner()).channels.remove(&id);
+                hub().lock().unwrap_or_else(|e| e.into_inner()).remove(id);
                 // What was queued for it is not delivered (HTML: a closed channel gets no message).
                 r.inbox.lock().unwrap_or_else(|e| e.into_inner()).retain(|(to, _, _)| *to != id);
             }
