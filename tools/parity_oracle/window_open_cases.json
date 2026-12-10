@@ -102,6 +102,36 @@
    "html": "<!doctype html><html><head><base href=\"/one/\"></head><body style=\"margin:0\"><form id=f action=\"s\" target=_blank><input name=q value=x></form><script>onload=function(){document.getElementById('f').requestSubmit()}</script></body></html>",
    "act": "load",
    "chrome": "tabs=none ret=undefined page=stayed"
+  },
+  {
+   "name": "open in mousedown and again in click, one person's click (tabs only)",
+   "html": "<!doctype html><html><head><base href=\"/one/\"></head><body style=\"margin:0\"><button id=b style=\"display:block;margin:0;width:200px;height:40px\" onmousedown=\"window.open('a.html')\" onclick=\"window.open('b.html')\">go</button></body></html>",
+   "act": "click:b",
+   "chrome": "tabs=/one/a.html+opener ret=undefined page=stayed"
+  },
+  {
+   "name": "open in mouseup only, one person's click",
+   "html": "<!doctype html><html><head><base href=\"/one/\"></head><body style=\"margin:0\"><button id=b style=\"display:block;margin:0;width:200px;height:40px\" onmouseup=\"window.__ret = window.open('a.html') === null ? 'null' : 'handle'\">go</button></body></html>",
+   "act": "click:b",
+   "chrome": "tabs=/one/a.html+opener ret=handle page=stayed"
+  },
+  {
+   "name": "open with noopener=foo keeps the handle",
+   "html": "<!doctype html><html><head><base href=\"/one/\"></head><body style=\"margin:0\"><button id=b style=\"display:block;margin:0;width:200px;height:40px\" onclick=\"var w = window.open('rel.html', '_blank', 'noopener=foo'); window.__ret = w === null ? 'null' : 'handle closed=' + w.closed\">go</button></body></html>",
+   "act": "click:b",
+   "chrome": "tabs=/one/rel.html+opener ret=handle closed=false page=stayed"
+  },
+  {
+   "name": "open with noopener=1",
+   "html": "<!doctype html><html><head><base href=\"/one/\"></head><body style=\"margin:0\"><button id=b style=\"display:block;margin:0;width:200px;height:40px\" onclick=\"var w = window.open('rel.html', '_blank', 'noopener=1'); window.__ret = w === null ? 'null' : 'handle closed=' + w.closed\">go</button></body></html>",
+   "act": "click:b",
+   "chrome": "tabs=/one/rel.html ret=null page=stayed"
+  },
+  {
+   "name": "open with noreferrer=yes",
+   "html": "<!doctype html><html><head><base href=\"/one/\"></head><body style=\"margin:0\"><button id=b style=\"display:block;margin:0;width:200px;height:40px\" onclick=\"var w = window.open('rel.html', '_blank', 'noreferrer=yes'); window.__ret = w === null ? 'null' : 'handle closed=' + w.closed\">go</button></body></html>",
+   "act": "click:b",
+   "chrome": "tabs=/one/rel.html ret=null page=stayed"
   }
  ]
 }

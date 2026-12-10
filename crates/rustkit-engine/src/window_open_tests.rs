@@ -39,7 +39,7 @@ fn short(url: &str) -> String {
 }
 
 /// Load the case as the document at `doc_url`, run its script, click what `act` names
-/// as a person would, let 200 ms of the page's timers run, and answer as the probe does:
+/// as a person would (mouse down, then up and click), let 200 ms of the page's timers run, and answer as the probe does:
 /// `tabs=... ret=... page=...`.
 fn run(html: &str, doc_url: &str, act: &str) -> String {
     let open = "<script>onload=function(){";
@@ -75,7 +75,11 @@ fn run(html: &str, doc_url: &str, act: &str) -> String {
             &format!("var r = document.getElementById('{target}').getBoundingClientRect(); (r.left + r.width / 2) + ',' + (r.top + r.height / 2)"),
         );
         let (x, y) = rect.split_once(',').expect("a rect");
-        navigated = engine.click_at_point(id, x.parse().unwrap(), y.parse().unwrap()).navigate;
+        // A person's click is the whole sequence: pointerdown/mousedown, then
+        // pointerup/mouseup and click (R1 on #1850: only the down grants activation).
+        let (x, y): (f32, f32) = (x.parse().unwrap(), y.parse().unwrap());
+        engine.mouse_down_at_point(id, x, y);
+        navigated = engine.click_at_point(id, x, y).navigate;
     }
     rt.block_on(engine.pump_live(id, 200));
     let navigated = navigated.or_else(|| engine.take_script_navigation_detail(id).map(|nav| nav.url));
