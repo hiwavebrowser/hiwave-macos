@@ -193,3 +193,101 @@ fn the_directory_and_file_are_private_to_the_user() {
     assert_eq!(mode(&dir), 0o700);
     assert_eq!(mode(&dir.join("cookies.sqlite")), 0o600);
 }
+
+/// #1844 R2: a file from a newer HiWave (schema 2) is not corrupt. An older
+/// build leaves it exactly as it is, keeps cookies in memory for the run,
+/// and moves nothing aside: running an older build must not wipe logins.
+#[test]
+fn a_newer_schema_leaves_the_file_untouched() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("cookies.sqlite");
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE schema_version (version INTEGER NOT NULL);
+             INSERT INTO schema_version (version) VALUES (2);
+             CREATE TABLE cookies_v2 (anything BLOB);
+             INSERT INTO cookies_v2 VALUES (x'0102');",
+        )
+        .unwrap();
+    }
+    let before = std::fs::read(&path).unwrap();
+    let (jar, profile) = start(dir.path(), &key());
+    assert!(profile.is_none(), "nothing is kept this run");
+    set(&jar, "keep=1; Max-Age=3600");
+    assert_eq!(jar.header_for(&site(), false).as_deref(), Some("keep=1"), "the jar works in memory");
+    assert_eq!(std::fs::read(&path).unwrap(), before, "the newer file is untouched");
+    let names: Vec<String> =
+        std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    assert_eq!(names, ["cookies.sqlite"], "nothing moved aside or added");
+}
+
+/// #1844 R2: a file that cannot be opened (here a directory in its place,
+/// standing for an I/O error) is not corrupt either: left alone.
+#[test]
+fn a_file_that_cannot_be_opened_is_left_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("cookies.sqlite")).unwrap();
+    let (_jar, profile) = start(dir.path(), &key());
+    assert!(profile.is_none());
+    assert!(dir.path().join("cookies.sqlite").is_dir(), "left in place");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "nothing moved aside");
+}
+
+/// #1844 R2 nit: a batch that fails to write makes the flush say so.
+#[test]
+fn a_failed_write_makes_the_flush_fail() {
+    let dir = tempfile::tempdir().unwrap();
+    let (jar, profile) = start(dir.path(), &key());
+    set(&jar, "a=1; Max-Age=3600");
+    flush(&profile);
+    rusqlite::Connection::open(dir.path().join("cookies.sqlite")).unwrap().execute_batch("DROP TABLE cookies").unwrap();
+    set(&jar, "b=1; Max-Age=3600");
+    assert!(!profile.as_ref().unwrap().flush(FLUSH), "the write failed, so the flush did");
+}
+
+/// #1844 R2 nit: rows past the jar's 3,000 cap at restore (the oldest) are
+/// deleted from the file, not left to come back.
+#[test]
+fn rows_past_the_cap_at_restore_are_deleted() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let mut store = crate::Store::open(dir.path(), &[7; 32]).unwrap();
+        let later = std::time::SystemTime::now() + Duration::from_secs(3600);
+        let changes: Vec<_> = (0..3001u64)
+            .map(|i| {
+                rustkit_http::CookieChange::Upsert(rustkit_http::PersistentCookie {
+                    name: format!("c{i}"),
+                    value: "1".into(),
+                    domain: "example.com".into(),
+                    host_only: true,
+                    path: "/".into(),
+                    expires: later,
+                    secure: false,
+                    http_only: false,
+                    created: i + 1,
+                })
+            })
+            .collect();
+        store.apply(&changes).unwrap();
+    }
+    assert_eq!(rows(dir.path()), 3001);
+    let (jar, _profile) = start(dir.path(), &key());
+    assert_eq!(rows(dir.path()), 3000, "the evicted row was deleted");
+    assert!(!jar.header_for(&site(), false).unwrap().split("; ").any(|c| c == "c0=1"));
+}
+
+/// #1844 R2 nit: SQLite's side files are private too.
+#[cfg(unix)]
+#[test]
+fn the_wal_and_shared_memory_files_are_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let (jar, profile) = start(dir.path(), &key());
+    set(&jar, "keep=1; Max-Age=3600");
+    flush(&profile);
+    for side in ["cookies.sqlite-wal", "cookies.sqlite-shm"] {
+        let meta = std::fs::metadata(dir.path().join(side)).unwrap_or_else(|e| panic!("{side}: {e}"));
+        assert_eq!(meta.permissions().mode() & 0o777, 0o600, "{side}");
+    }
+}
