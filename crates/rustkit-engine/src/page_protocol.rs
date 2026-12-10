@@ -305,8 +305,10 @@ pub enum PageInput {
     FormSubmit {
         reply: oneshot::Sender<Option<String>>,
     },
+    /// The page's own navigation: where to, whether it replaces the entry, and
+    /// what asked (`ScriptNavigation::initiator`) for the app's log line.
     TakeNavigation {
-        reply: oneshot::Sender<Option<(String, bool)>>,
+        reply: oneshot::Sender<Option<(String, bool, String)>>,
     },
     HasFocus {
         reply: oneshot::Sender<bool>,
@@ -360,6 +362,9 @@ pub enum PageEvent {
         /// The user activated a link or submitted a form. A script's
         /// `location.href`, `link.click()` or `form.submit()` is false.
         from_user: bool,
+        /// What asked, for the log (`ScriptNavigation::initiator`): empty for the
+        /// user's own (NAV-FORMS).
+        initiator: String,
     },
     Focused(bool),
     /// Whether the focused element is a text field, sent with `Focused`.
@@ -870,6 +875,7 @@ impl EndpointSide {
                         replace: false,
                         nav_id,
                         from_user: true,
+                        initiator: String::new(),
                     });
                     let _ = reply.send(true);
                 } else {
@@ -941,6 +947,7 @@ impl EndpointSide {
                         replace: false,
                         nav_id,
                         from_user: true,
+                        initiator: String::new(),
                     });
                 }
                 let _ = reply.send(outcome);
@@ -980,22 +987,27 @@ impl EndpointSide {
                         replace: false,
                         nav_id,
                         from_user: true,
+                        initiator: String::new(),
                     });
                 }
                 let _ = reply.send(url);
             }
             PageInput::TakeNavigation { reply } => {
-                let taken = engine.take_script_navigation_with_replace(view);
-                if let Some((url, replace)) = taken.clone() {
+                let taken = engine.take_script_navigation_detail(view);
+                if let Some(nav) = taken.clone() {
                     let nav_id = engine.nav_id(view).unwrap_or(0);
                     self.emit(PageEvent::NavigateRequested {
-                        url,
-                        replace,
+                        initiator: nav.initiator(),
+                        url: nav.url,
+                        replace: nav.replace,
                         nav_id,
                         from_user: false,
                     });
                 }
-                let _ = reply.send(taken);
+                let _ = reply.send(taken.map(|nav| {
+                    let initiator = nav.initiator();
+                    (nav.url, nav.replace, initiator)
+                }));
             }
             PageInput::HasFocus { reply } => {
                 let (focused, _) = self.emit_focus(engine);
@@ -1010,6 +1022,7 @@ impl EndpointSide {
                         replace: false,
                         nav_id,
                         from_user: true,
+                        initiator: String::new(),
                     });
                 }
             }
@@ -1334,13 +1347,14 @@ impl EndpointSide {
         if !self.wake_window {
             return;
         }
-        let Some((url, replace)) = engine.take_script_navigation_with_replace(self.view) else {
+        let Some(nav) = engine.take_script_navigation_detail(self.view) else {
             return;
         };
         let nav_id = engine.nav_id(self.view).unwrap_or(0);
         self.emit(PageEvent::NavigateRequested {
-            url,
-            replace,
+            initiator: nav.initiator(),
+            url: nav.url,
+            replace: nav.replace,
             nav_id,
             from_user: false,
         });

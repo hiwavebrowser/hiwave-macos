@@ -1279,6 +1279,29 @@ impl<S: TreeSink> TreeBuilder<S> {
                     return Ok(());
                 }
 
+                // HTML "in body", start tag "option" or "optgroup" (the select parser
+                // Chrome 148 has; a select no longer switches the insertion mode): with
+                // a select in scope, the implied end tags are generated (an open option,
+                // and for an optgroup an open optgroup too); otherwise an option that is
+                // the current node is closed. They used to nest: `<option>A<option>B`
+                // made B a child of A, so a select had one option (NAV-FORMS).
+                if name == "option" || name == "optgroup" {
+                    if self.has_element_in_scope("select") {
+                        while let Some(current) = self.current_node_name() {
+                            let implied = matches!(current, "option" | "p" | "li" | "dd" | "dt" | "rb" | "rp" | "rt" | "rtc")
+                                || (current == "optgroup" && name == "optgroup");
+                            if !implied {
+                                break;
+                            }
+                            let (tag, _) = self.open_elements.pop().expect("a current node");
+                            self.sink.end_element(tag);
+                        }
+                    } else if self.current_node_name() == Some("option") {
+                        let (tag, _) = self.open_elements.pop().expect("a current node");
+                        self.sink.end_element(tag);
+                    }
+                }
+
                 // Close p element if necessary
                 if P_CLOSING_ELEMENTS.contains(&name.as_str()) {
                     self.close_p_element();

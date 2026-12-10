@@ -1926,6 +1926,7 @@ mod tests {
                     replace: flag,
                     nav_id,
                     from_user,
+                    ..
                 } if url.contains(needle) => Some((url.clone(), *flag, *nav_id, *from_user)),
                 _ => None,
             });
@@ -1943,6 +1944,7 @@ mod tests {
                     replace: flag,
                     nav_id: nav,
                     from_user: false,
+                    initiator: String::new(),
                 }],
                 nav + 1,
             );
