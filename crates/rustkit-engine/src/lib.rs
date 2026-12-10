@@ -327,6 +327,7 @@ mod button_background_tests;
 #[cfg(test)]
 mod text_transform_layout_tests;
 mod drag_drop;
+mod tab_focus;
 mod select_popup;
 mod select_popup_engine;
 #[cfg(test)]
@@ -2094,6 +2095,10 @@ struct ViewState {
     /// CH2.E22: the focused button a Space keydown went to; its keyup
     /// clicks it.
     space_armed: Option<usize>,
+    /// MULTI-VIEW-TABS: the keys whose keydown the page heard and whose
+    /// keyup it has not (key code, key), so a tab hidden mid-press hears
+    /// their keyup (`tab_focus.rs`).
+    keys_held: Vec<(u32, String)>,
     /// Where the pointer was at its last move, in viewport coordinates.
     pointer_at: Option<(f32, f32)>,
     /// The frame (`frame_generation`, scroll offset) the hovered chain was
@@ -4764,6 +4769,7 @@ impl Engine {
             scrollbar_pressed: None,
             focus_by_pointer: false,
             space_armed: None,
+            keys_held: Vec::new(),
             pointer_at: None,
             hover_hit_at: None,
             primary_button_down: false,
@@ -4897,6 +4903,7 @@ impl Engine {
             scrollbar_pressed: None,
             focus_by_pointer: false,
             space_armed: None,
+            keys_held: Vec::new(),
             pointer_at: None,
             hover_hit_at: None,
             primary_button_down: false,
@@ -5047,6 +5054,7 @@ impl Engine {
             scrollbar_pressed: None,
             focus_by_pointer: false,
             space_armed: None,
+            keys_held: Vec::new(),
             pointer_at: None,
             hover_hit_at: None,
             primary_button_down: false,
@@ -8976,6 +8984,7 @@ impl Engine {
         if let Some(changed) = self.select_popup_key(id, key_code, key, ctrl, alt) {
             return changed;
         }
+        self.note_key_held(id, key_code, key);
 
         // CH2.E22: Tab and Shift+Tab move the focus once the page let the
         // keydown through (sequential focus navigation).
@@ -9174,6 +9183,7 @@ impl Engine {
         alt: bool,
     ) {
         let _hold = wgate::hold("key_up");
+        self.note_key_released(id, key_code, key);
         let focused = self.views.get(&id).and_then(|v| v.lay.focused_node.get()).map(|n| n.raw());
         let not_cancelled = self.fire_key(id, focused, "keyup", key_code, key, ctrl, shift, alt);
         // The Space a focused button took at its keydown clicks it now

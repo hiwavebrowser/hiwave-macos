@@ -881,9 +881,12 @@ impl RustKitView {
     /// MULTI-VIEW-TABS: show this tab's page view or hide it behind the
     /// shown one. The `NSView` is hidden (no input, no drawing) and the page
     /// hears `SetVisible`. A view with no `NSView` (tests) only hears it.
+    /// Hidden, the page also loses the window's focus: its held input is
+    /// released and it hears `blur` (`PageInput::TabFocus`).
     pub fn set_tab_shown(&self, shown: bool) {
         rustkit_viewhost::set_raw_view_hidden(self.host_view, !shown);
         self.set_page_visible(shown);
+        self.submit(PageCmd::Input(PageInput::TabFocus { focused: shown }));
     }
 
     /// What [`Self::set_page_visible`] last told the page (true until it is called). Tests only.

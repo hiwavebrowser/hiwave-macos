@@ -331,6 +331,10 @@ pub enum PageInput {
     Ime(rustkit_viewhost::ImeInput),
     /// An Edit menu item in the focused text field (CH2.E3).
     Edit(rustkit_dom::forms::EditCommand),
+    /// MULTI-VIEW-TABS: the view's tab was shown (`focused`) or hidden
+    /// behind another tab. Hidden, the page's held input is released and
+    /// the window hears `blur`; shown again, `focus` (`tab_focus.rs`).
+    TabFocus { focused: bool },
 }
 
 /// What the page tells the window.
@@ -842,6 +846,10 @@ impl EndpointSide {
             }
             PageInput::Edit(command) => {
                 engine.run_edit_command(view, &command);
+            }
+            PageInput::TabFocus { focused } => {
+                engine.set_tab_focus(view, focused);
+                self.emit_focus(engine);
             }
             PageInput::KeyUp { key_code, key, ctrl, shift, alt } => {
                 engine.handle_key_up(view, key_code, &key, ctrl, shift, alt);
