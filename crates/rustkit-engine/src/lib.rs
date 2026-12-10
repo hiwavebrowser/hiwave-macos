@@ -10087,10 +10087,21 @@ impl Engine {
         let mut index = 0usize;
         // Inline import maps, for resolving the module graph prefetch.
         let mut import_maps: Vec<String> = Vec::new();
+        // The base URL in force where the parser meets each script: the first `<base
+        // href>` before it in tree order, else the document's address (Chrome 148: a
+        // `<script src>` before the `<base>` is fetched from the address, one after it
+        // from the base; NAV-FORMS-2). This is `document_base_url` frozen at the script.
+        let mut frozen_base: Option<Url> = None;
         document.traverse(|node| {
+            if frozen_base.is_none() && node.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("base")) {
+                if let Some(href) = node.get_attribute("href") {
+                    frozen_base = Some(base.join(href.trim()).unwrap_or_else(|_| base.clone()));
+                }
+            }
             if node.tag_name().map(|t| t.eq_ignore_ascii_case("script")) != Some(true) {
                 return;
             }
+            let script_base = frozen_base.as_ref().unwrap_or(base);
             if node.get_attribute("src").is_none()
                 && node
                     .get_attribute("type")
@@ -10110,11 +10121,11 @@ impl Engine {
             let label = match src {
                 // Not the text itself: what does not parse cannot be reduced
                 // to origin and path, and its query may carry a session.
-                Some(s) => base.join(s).map(|u| u.to_string()).unwrap_or_else(|_| format!("unparseable#{index}")),
+                Some(s) => script_base.join(s).map(|u| u.to_string()).unwrap_or_else(|_| format!("unparseable#{index}")),
                 None => format!("inline#{index}"),
             };
             let entry = timing.and_then(|timing| match src {
-                Some(s) => base
+                Some(s) => script_base
                     .join(s)
                     .map(|u| (timing, Body::External(u)))
                     .map_err(|_| ScriptOutcome::Skipped("unparseable src")),
