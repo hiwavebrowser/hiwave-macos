@@ -6110,29 +6110,6 @@
                 setClass(document.getElementById('loadingIndicator'), 'active', loading);
             },
 
-            // MULTI-VIEW-TABS: the find bar as the shown tab left it (its
-            // query and count), or closed for a tab with none. The input is
-            // not focused: the switch does not move the keyboard.
-            showFindForTab: function(state) {
-                if (!state) {
-                    closeFindModal(true);
-                    return;
-                }
-                if (findModal && !findModalOpen) {
-                    findModalOpen = true;
-                    findModal.classList.add('open');
-                    findModal.setAttribute('aria-hidden', 'false');
-                }
-                if (findInput && typeof state.query === 'string') {
-                    findInput.value = state.query;
-                }
-                findCaseSensitive = !!state.case_sensitive;
-                if (typeof findCaseBtn !== 'undefined' && findCaseBtn) {
-                    findCaseBtn.classList.toggle('active', findCaseSensitive);
-                }
-                updateFindCountText(Number(state.count || 0), Number(state.index ?? -1));
-            },
-
             updateFindState: function(state) {
                 if (!state) {
                     updateFindCountText(0, -1);

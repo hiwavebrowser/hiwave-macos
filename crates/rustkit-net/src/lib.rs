@@ -32,7 +32,6 @@ pub mod intercept;
 pub mod policy;
 pub mod security;
 
-pub use rustkit_http::CookieJar;
 pub use cache::{cache_eligibility, CacheConfig, CacheKey, CacheStats, CachedResponse, Ineligible, MemoryCache, parse_cache_control};
 pub use download::{Download, DownloadEvent, DownloadId, DownloadManager, DownloadState};
 pub use intercept::{BlockReason, InterceptAction, InterceptHandler, RequestInterceptor};
@@ -612,10 +611,6 @@ pub struct LoaderConfig {
     pub cookies_enabled: bool,
     /// Optional replay proxy URL (test-only, for deterministic HAR replay).
     pub replay_proxy: Option<Url>,
-    /// A cookie jar shared with other loaders (MULTI-VIEW-TABS: every tab's
-    /// engine uses the app's one jar). `None`: the loader keeps a jar of its
-    /// own. Ignored with cookies disabled.
-    pub cookie_jar: Option<Arc<CookieJar>>,
 }
 
 impl Default for LoaderConfig {
@@ -627,7 +622,6 @@ impl Default for LoaderConfig {
             max_redirects: 10,
             cookies_enabled: true,
             replay_proxy: None,
-            cookie_jar: None,
         }
     }
 }
@@ -652,16 +646,13 @@ impl ResourceLoader {
         config: LoaderConfig,
         interceptor: Option<RequestInterceptor>,
     ) -> Result<Self, NetError> {
-        let mut client = HttpClient::builder()
+        let client = HttpClient::builder()
             .user_agent(&config.user_agent)
             .timeout(config.default_timeout)
             .redirect(true, config.max_redirects)
             .cookie_store(config.cookies_enabled)
             .build()
             .map_err(|e| NetError::RequestFailed(e.to_string()))?;
-        if let (true, Some(jar)) = (config.cookies_enabled, config.cookie_jar.as_ref()) {
-            client = client.with_cookies(Some(Arc::clone(jar)));
-        }
 
         if interceptor.is_some() {
             info!("ResourceLoader initialized with request interceptor and cache");
@@ -1494,26 +1485,6 @@ mod data_url_tests {
         assert!(decode_data_url("data:;base64,@@@@").is_err(), "bad base64");
         let huge = format!("data:,{}", "a".repeat(MAX_DATA_URL_BYTES + 1));
         assert!(decode_data_url(&huge).is_err(), "over the cap");
-    }
-
-    /// MULTI-VIEW-TABS: loaders given one jar keep and send cookies in it; a
-    /// loader given none keeps a jar of its own; with cookies off, no jar.
-    #[test]
-    fn loaders_given_one_jar_share_it() {
-        let jar = Arc::new(CookieJar::new());
-        let config = LoaderConfig { cookie_jar: Some(Arc::clone(&jar)), ..LoaderConfig::default() };
-        let a = ResourceLoader::new(config.clone()).unwrap();
-        let b = ResourceLoader::new(config).unwrap();
-        assert!(Arc::ptr_eq(&a.cookie_jar().unwrap(), &jar));
-        assert!(Arc::ptr_eq(&b.cookie_jar().unwrap(), &jar));
-        let url = Url::parse("https://example.test/").unwrap();
-        a.cookie_jar().unwrap().set(&url, "sid=1; Path=/", rustkit_http::CookieSource::Http);
-        assert!(b.cookie_jar().unwrap().header_for(&url, false).is_some_and(|h| h.contains("sid=1")));
-
-        let own = ResourceLoader::new(LoaderConfig::default()).unwrap();
-        assert!(!Arc::ptr_eq(&own.cookie_jar().unwrap(), &jar), "no jar given: a jar of its own");
-        let off = LoaderConfig { cookies_enabled: false, cookie_jar: Some(jar), ..LoaderConfig::default() };
-        assert!(ResourceLoader::new(off).unwrap().cookie_jar().is_none(), "cookies off: no jar");
     }
 
     #[test]
