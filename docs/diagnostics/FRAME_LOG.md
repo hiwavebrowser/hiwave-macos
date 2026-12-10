@@ -14,17 +14,18 @@ HIWAVE_FRAME_LOG=1 cargo run -p hiwave-app --features rustkit --release 2>&1 | t
 Browse and scroll as usual, then quit the app. The frame log is written next to the live log:
 
 ```
-~/Library/Logs/hiwave/frames-<YYYYMMDDTHHMMSS>.jsonl
+~/Library/Logs/hiwave/frames-<YYYYMMDDTHHMMSS>-<pid>.jsonl
 ```
 
-The name has the local time the first frame was drawn. The live log also has a line
+The name has the local time the first frame was drawn and the app's process id. No file is
+made until a frame is logged. The live log also has a line
 `Frame log: writing one line per presented frame path=...` with the file's path.
 `HIWAVE_FRAME_LOG_DIR=<dir>` writes the file somewhere else.
 
 ## Read it
 
 ```bash
-python3 tools/frames/summarize.py ~/Library/Logs/hiwave/frames-<stamp>.jsonl
+python3 tools/frames/summarize.py ~/Library/Logs/hiwave/frames-<stamp>-<pid>.jsonl
 ```
 
 It prints:
@@ -86,8 +87,8 @@ When it is on:
   a writer thread over a bounded queue (4096 lines). The drawing thread never waits for the file.
   If the writer falls behind, lines are dropped and counted: a `{"dropped_lines": n}` line in the
   file.
-- The writer opens the file and flushes it every 256 lines and at least once a second, even
-  while lines keep coming. When the app quits (Cmd+Q, or closing its window), it asks the writer
-  to write out the rest and waits for it, at most 200 ms, so a scroll right before quitting is in
-  the file. If the app is killed instead, at most the last second is lost.
+- The writer opens the file with the first line and flushes it whenever it has written
+  everything queued, so the file is up to date within moments of each frame. When the app quits
+  (Cmd+Q, or closing its window), it also asks the writer to write out the rest and waits for
+  it, at most 200 ms. If the app is killed instead, only lines still in flight are lost.
 - The file stops at 512 MB.

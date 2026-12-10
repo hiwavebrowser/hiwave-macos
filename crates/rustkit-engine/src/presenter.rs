@@ -111,10 +111,12 @@ impl FrameCommit {
     }
 
     /// The window has handed this commit to its presenter (drawn, or its inputs counted
-    /// `no_frame`): it hands nothing on to the commit that replaces it. Call it after each present
-    /// in place of [`Self::take_inputs`].
+    /// `no_frame`): it hands nothing on to the commit that replaces it. Its inputs are measured
+    /// and its page work is in the drawn frame's line, so neither rides the next commit
+    /// ([`Self::absorb_undrawn`]). Call it after each present.
     pub fn presented(&mut self) {
         self.take_inputs();
+        self.page_work = None;
     }
 
     /// `older` is being replaced by this commit before the window drew it

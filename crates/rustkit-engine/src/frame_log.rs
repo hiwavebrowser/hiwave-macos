@@ -32,8 +32,8 @@
 //! no file is made. On, the drawing thread formats its line and hands it to a writer thread over a
 //! bounded queue ([`QUEUE_LINES`]); it never waits for the file. A full queue drops the line and
 //! counts it (`{"dropped_lines": n}` in the file, [`dropped_lines`]). The writer opens the file
-//! and flushes every 256 lines and at least once a second; at app exit [`flush_on_exit`] has it
-//! write the rest (waiting at most 200 ms). A process killed loses at most the last second.
+//! with the first line and flushes whenever nothing more is queued; at app exit [`flush_on_exit`]
+//! waits for it (at most 200 ms). A process killed loses at most the lines still in flight.
 //! The file stops at [`MAX_FILE_BYTES`] with a last `truncated` line.
 //! URLs lose their query and fragment, as everywhere devtools writes one.
 
@@ -41,7 +41,9 @@ use std::cell::Cell;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender, TrySendError};
+use std::sync::mpsc::{
+    sync_channel, Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError,
+};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -542,10 +544,10 @@ fn start(path: Option<PathBuf>) -> Option<SyncSender<Msg>> {
         .map(|_| tx)
 }
 
-/// The writer thread: opens the file and writes what comes. It flushes every [`FLUSH_LINES`]
-/// lines, after any line once [`FLUSH_EVERY`] has passed since the last flush, whenever that long
-/// passes with no line, and when asked ([`flush_on_exit`]). Drops are noted as
-/// `{"dropped_lines": n}` lines.
+/// The writer thread: opens the file and writes what comes. Whenever nothing more is queued it
+/// flushes, so a process stopped without [`flush_on_exit`] (a signal, a crash) loses at most the
+/// lines still in flight; a long burst still flushes every [`FLUSH_LINES`] lines and once
+/// [`FLUSH_EVERY`] has passed. Drops are noted as `{"dropped_lines": n}` lines.
 fn writer(rx: Receiver<Msg>, path: Option<PathBuf>) {
     // Without a file the thread ends, and every later line counts as dropped.
     let Some(mut sink) = path.and_then(open) else {
@@ -553,24 +555,33 @@ fn writer(rx: Receiver<Msg>, path: Option<PathBuf>) {
     };
     let mut reported = 0;
     loop {
-        let msg = rx.recv_timeout(FLUSH_EVERY);
-        let dropped = dropped_lines();
-        if dropped != reported {
-            reported = dropped;
-            sink.write(&json!({ "dropped_lines": dropped }).to_string());
-        }
-        match msg {
-            Ok(Msg::Line(line)) => sink.write(&line),
-            Ok(Msg::Flush(done)) => {
-                sink.flush();
-                let _ = done.try_send(());
+        let mut next = rx.recv_timeout(FLUSH_EVERY);
+        loop {
+            let dropped = dropped_lines();
+            if dropped != reported {
+                reported = dropped;
+                sink.write(&json!({ "dropped_lines": dropped }).to_string());
             }
-            Err(RecvTimeoutError::Timeout) => sink.flush(),
-            Err(RecvTimeoutError::Disconnected) => {
-                sink.flush();
-                return;
+            match next {
+                Ok(Msg::Line(line)) => sink.write(&line),
+                Ok(Msg::Flush(done)) => {
+                    sink.flush();
+                    let _ = done.try_send(());
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => {
+                    sink.flush();
+                    return;
+                }
             }
+            next = match rx.try_recv() {
+                Ok(msg) => Ok(msg),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => Err(RecvTimeoutError::Disconnected),
+            };
         }
+        // Nothing more queued: the file holds every line sent so far.
+        sink.flush();
     }
 }
 
@@ -611,13 +622,19 @@ pub fn flush_on_exit() {
     }
 }
 
-/// `~/Library/Logs/hiwave` (or `HIWAVE_FRAME_LOG_DIR`) and the file's name for now.
+/// `~/Library/Logs/hiwave` (or `HIWAVE_FRAME_LOG_DIR`) and the file's name: the time now and the pid.
 fn file_path() -> Option<PathBuf> {
     let dir = match std::env::var_os("HIWAVE_FRAME_LOG_DIR") {
         Some(dir) => PathBuf::from(dir),
         None => PathBuf::from(std::env::var_os("HOME")?).join("Library/Logs/hiwave"),
     };
-    Some(dir.join(format!("frames-{}.jsonl", local_stamp())))
+    // The pid too: two launches in the same second (a test driver's seed launch, then the run)
+    // write two files.
+    Some(dir.join(format!(
+        "frames-{}-{}.jsonl",
+        local_stamp(),
+        std::process::id()
+    )))
 }
 
 /// Local time as `YYYYMMDDTHHMMSS`, as the hand-test logs are named (seconds since the epoch

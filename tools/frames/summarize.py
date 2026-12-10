@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Summarize a HiWave frame log (SCROLL-LAG phase 1).
 
-    python3 tools/frames/summarize.py ~/Library/Logs/hiwave/frames-<stamp>.jsonl [--all] [--worst N]
+    python3 tools/frames/summarize.py ~/Library/Logs/hiwave/frames-<stamp>-<pid>.jsonl [--all] [--worst N]
 
 The log is what `HIWAVE_FRAME_LOG=1` writes (crates/rustkit-engine/src/frame_log.rs): one JSON
 line per presented frame. This prints:
