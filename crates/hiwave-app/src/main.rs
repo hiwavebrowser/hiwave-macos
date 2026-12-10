@@ -4534,7 +4534,10 @@ fn main() {
                         // WINDOW-OPEN: tabs the page asked for (`window.open`, a
                         // link or form with another target), each a new, focused
                         // tab. The content view then shows it; the opener's tab
-                        // reloads from its URL when it is selected again.
+                        // reloads from its URL when it is selected again. That
+                        // is temporary: with a view per tab (MULTI-VIEW-TABS,
+                        // docs/plans/VIEW-PER-TAB.md) this makes the new tab's
+                        // view, linked to this one when `open.opener` is set.
                         for open in view.take_open_requests() {
                             info!(
                                 url = %crate::page_url_for_log(&open.url),
