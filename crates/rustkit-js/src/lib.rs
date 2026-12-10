@@ -1604,6 +1604,18 @@ impl JsRuntime {
         self.embedder_parses
     }
 
+    /// BINDINGS-PARSE-ONCE: distinct sources this runtime's context keeps parsed for its life.
+    pub fn kept_parses(&self) -> usize {
+        #[cfg(feature = "boa")]
+        {
+            self.context.shared_script_count()
+        }
+        #[cfg(not(feature = "boa"))]
+        {
+            0
+        }
+    }
+
     pub fn evaluate_with_host(&mut self, source: &str) -> Result<JsValue, JsError> {
         self.call_with_host(source, &[], false)
     }

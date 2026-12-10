@@ -59,6 +59,33 @@ fn realms_sharing_parsed_bindings_share_no_binding_object() {
     parent.drop_child(child);
 }
 
+/// Only the realm-build installs are kept parsed (Prometheus's R1 HOLD on #1657, 12-05): a host
+/// turn writes its arguments into its source (a timer run's horizon, a pointer's position, a
+/// delivered response), so keeping every turn's source grows the context by a parse tree a turn
+/// for as long as the page stays open. 300 timer runs, 100 pointer moves and 100 page evaluations,
+/// each a distinct source, keep nothing more.
+#[test]
+fn host_turns_and_page_evaluations_keep_no_parse() {
+    let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+    b.set_document(Rc::new(Document::parse_html("<html><body><p id=p>a</p></body></html>").unwrap())).unwrap();
+    let kept = || b.runtime.shared.borrow().kept_parses();
+    let before = kept();
+    assert!(before > 10, "the realm build kept {before} parsed binding sources");
+    for horizon in 0..300u64 {
+        b.run_timers(horizon * 7, 4).unwrap();
+    }
+    let node = b.document().unwrap().get_element_by_id("p").unwrap().id.raw();
+    for i in 0..100 {
+        let data = MouseEventBindingData { client_x: f64::from(i), client_y: f64::from(i) * 2.0, ..Default::default() };
+        b.fire_mouse_event(node, "mousemove", &data).unwrap();
+    }
+    for i in 0..100 {
+        ev(&b, &format!("String({i} + 1)"));
+    }
+    let grew = kept() - before;
+    assert_eq!(grew, 0, "500 host turns and evaluations kept {grew} more parsed sources (the build kept {before})");
+}
+
 /// The cost of one realm build after the first (what a frame or a spare
 /// pays), median of 30, printed. Measurement only: run in release with
 /// `--ignored --nocapture`, with and without `HIWAVE_BINDINGS_PARSE_ONCE=0`.

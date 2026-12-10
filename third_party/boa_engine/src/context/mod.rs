@@ -514,6 +514,13 @@ impl Context {
         self.optimizer_options = optimizer_options;
     }
 
+    /// HIWAVE PATCH (bindings-parse-once): how many distinct sources this context keeps parsed
+    /// (`Script::parse_shared`). Every one stays for the context's life, so this must stay bounded.
+    #[must_use]
+    pub fn shared_script_count(&self) -> usize {
+        self.shared_scripts.len()
+    }
+
     /// Changes the strictness mode of the context.
     #[inline]
     pub fn strict(&mut self, strict: bool) {
