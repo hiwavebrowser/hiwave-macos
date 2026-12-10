@@ -1,0 +1,85 @@
+//! WINDOW-STOP-CANCELS-SCRIPT-NAV: `window.stop()` was a no-op stub, so a page that asks to
+//! leave and then stops (a bot-check, a redirect guard, a "stop the spinner" script) left anyway.
+//! Expected values: Chrome for Testing 148.0.7778.216 with a local server (2026-12-09, the
+//! capture is in the PR). In Chrome `location.href = x; window.stop()` leaves the page where it is
+//! (the request may go out, nothing commits), `form.submit(); window.stop()` sends no request at
+//! all, a `stop()` before the `location.href` does not persist, the script goes on running after
+//! it, markup after the stopping script is never parsed, and an image still in flight is
+//! cancelled (its `load` never fires).
+//!
+//! Run by the engine headless lib suite (`window_stop` filter).
+
+use super::*;
+use crate::script_net_tests::serve_routes;
+
+/// Loads `page` from a local server and returns where the page asked to go, the text of `#r`
+/// afterwards, whether `#late` exists, and how long the load took.
+fn run(page: &str) -> (Option<String>, String, bool, std::time::Duration) {
+    let server = serve_routes(vec![("/", "text/html", page.to_string())]);
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 200, height: 100 }).expect("view");
+    let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let started = std::time::Instant::now();
+    rt.block_on(engine.load_url(view, url)).expect("load_url");
+    let took = started.elapsed();
+    let asked = engine.take_script_navigation(view);
+    let text = engine
+        .execute_script(view, "document.getElementById('r') ? document.getElementById('r').textContent : 'none'")
+        .unwrap();
+    let text = text.trim_start_matches("String(\"").trim_end_matches("\")").to_string();
+    let late = engine.execute_script(view, "String(!!document.getElementById('late'))").unwrap().contains("true");
+    (asked, text, late, took)
+}
+
+#[test]
+fn location_then_stop_does_not_navigate() {
+    let (asked, ..) = run("<p id=r>A1</p><script>location.href='/next'; window.stop();</script>");
+    assert_eq!(asked, None, "Chrome 148 stays on the page");
+}
+
+#[test]
+fn two_assignments_then_stop_do_not_navigate() {
+    let (asked, ..) = run("<p id=r>A8</p><script>location.href='/next'; location.href='/next2'; window.stop();</script>");
+    assert_eq!(asked, None);
+}
+
+#[test]
+fn a_get_form_submitted_then_stop_does_not_navigate() {
+    let (asked, ..) = run(
+        "<p id=r>A2</p><form id=f action=/next><input name=q value=1></form>\
+<script>document.getElementById('f').submit(); window.stop();</script>",
+    );
+    assert_eq!(asked, None, "Chrome 148 sends no request at all");
+}
+
+/// A stop that came first is over: the navigation after it goes ahead.
+#[test]
+fn a_stop_before_the_navigation_does_not_persist() {
+    let (asked, ..) = run("<p id=r>A4</p><script>window.stop(); location.href='/next';</script>");
+    assert!(asked.as_deref().is_some_and(|u| u.ends_with("/next")), "{asked:?}");
+}
+
+#[test]
+fn the_script_goes_on_after_stop() {
+    let (_, text, ..) = run("<p id=r>A9</p><script>window.stop(); document.getElementById('r').textContent='AFTER'</script>");
+    assert_eq!(text, "AFTER");
+}
+
+#[test]
+fn markup_after_the_stopping_script_is_never_parsed() {
+    let (_, _, late, _) = run("<p id=r>A11</p><script>window.stop();</script><p id=late>LATE</p>");
+    assert!(!late, "Chrome 148 never parses what follows");
+}
+
+/// The image is 3 s away; a stop that cancels it ends the load at once. (Wall clock with a wide
+/// margin: the healthy answer is well under a second, the failure waits for the image.)
+#[test]
+fn an_image_in_flight_is_cancelled() {
+    let (_, text, _, took) = run(
+        "<p id=r>A10</p><img src='/slow.png?delay=3000' onload=\"document.getElementById('r').textContent='IMG LOADED'\" \
+onerror=\"document.getElementById('r').textContent='IMG ERROR'\"><script>window.stop();</script>",
+    );
+    assert!(took < std::time::Duration::from_millis(2000), "the load waited {took:?} for the image");
+    assert_eq!(text, "A10", "neither load nor error fires");
+}
