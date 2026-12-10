@@ -500,6 +500,8 @@ mod script_lifecycle_tests;
 #[cfg(all(test, feature = "headless"))]
 mod relayout_cause_engine_tests;
 #[cfg(all(test, feature = "headless"))]
+mod data_attr_write_tests;
+#[cfg(all(test, feature = "headless"))]
 mod decode_pool_tests;
 mod nav_cancel;
 pub use nav_cancel::NavCanceller;
