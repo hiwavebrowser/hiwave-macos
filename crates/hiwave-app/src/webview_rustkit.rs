@@ -533,7 +533,25 @@ impl RustKitView {
     }
 
     /// CLEAR-DATA-COOKIES: forget every cookie the content engine holds.
-    pub fn clear_cookies(&self) {}
+    /// Queued even while an inline load holds the page (its next safe
+    /// point applies it): a clear the user asked for is never dropped.
+    pub fn clear_cookies(&self) {
+        if !self.is_open() {
+            return;
+        }
+        if let Some(thread) = &self.content {
+            thread.enqueue(PageCmd::ClearCookies);
+            return;
+        }
+        let Some(handle) = self.handle.as_ref() else { return };
+        handle.send(PageCmd::ClearCookies);
+        let Ok(mut endpoint) = self.endpoint.as_ref().expect("inline page endpoint").try_borrow_mut() else {
+            return;
+        };
+        endpoint.drain(self.live_runtime.as_ref());
+        drop(endpoint);
+        self.drop_events();
+    }
 
     /// Take what the flag-off page published since the last call.
     fn drop_events(&self) {

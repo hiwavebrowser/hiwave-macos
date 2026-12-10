@@ -96,3 +96,18 @@ fn clearing_cookies_empties_the_jar() {
         assert_eq!(echoed(&view), "none", "content_thread={content_thread}: the jar was cleared");
     }
 }
+
+/// The settings page's message carries the cookies box; an older sender
+/// that has none keeps cookies.
+#[test]
+fn the_clear_message_carries_the_cookies_box() {
+    use crate::ipc::IpcMessage;
+    let with: IpcMessage = serde_json::from_str(
+        r#"{"cmd":"clear_browsing_data","history":false,"downloads":false,"shelf":false,"cookies":true}"#,
+    )
+    .expect("parse");
+    assert!(matches!(with, IpcMessage::ClearBrowsingData { cookies: true, .. }));
+    let without: IpcMessage =
+        serde_json::from_str(r#"{"cmd":"clear_browsing_data","history":true,"downloads":false,"shelf":false}"#).expect("parse");
+    assert!(matches!(without, IpcMessage::ClearBrowsingData { cookies: false, history: true, .. }));
+}
