@@ -85,6 +85,12 @@ impl CookieJar {
         }
     }
 
+    /// Forget every cookie (clearing browsing data).
+    pub fn clear(&self) {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.0.clear();
+    }
+
     /// The `Cookie` header for a request to `url`, or `None` with nothing
     /// to send. `for_script` leaves out `HttpOnly` ones (`document.cookie`).
     pub fn header_for(&self, url: &Url, for_script: bool) -> Option<String> {
@@ -340,5 +346,18 @@ mod tests {
             jar.header_for(&url("https://example.com/shop/x"), false).as_deref(),
             Some("a=1")
         );
+    }
+
+    /// CLEAR-DATA-COOKIES. Suite: `cargo test -p rustkit-http --lib`.
+    #[test]
+    fn clear_forgets_every_cookie() {
+        let jar = CookieJar::new();
+        let u = url("https://example.com/");
+        jar.set(&u, "a=1", CookieSource::Http);
+        jar.set(&u, "h=1; HttpOnly", CookieSource::Http);
+        jar.clear();
+        assert_eq!(jar.header_for(&u, false), None);
+        jar.set(&u, "b=2", CookieSource::Http);
+        assert_eq!(jar.header_for(&u, false).as_deref(), Some("b=2"), "the jar still takes new ones");
     }
 }

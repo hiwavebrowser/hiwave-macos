@@ -105,6 +105,8 @@ pub enum PageCmd {
     SetVisible {
         visible: bool,
     },
+    /// Forget every cookie the engine holds (clearing browsing data).
+    ClearCookies,
     /// Destroy the view.
     Close,
     /// One live-loop turn.
@@ -660,6 +662,9 @@ impl EndpointSide {
             }
             PageCmd::SetVisible { visible } => {
                 self.visible = visible;
+            }
+            PageCmd::ClearCookies => {
+                engine.clear_cookies();
             }
             PageCmd::Close => {
                 if let Err(e) = engine.destroy_view(self.view) {
@@ -1984,6 +1989,7 @@ pub(crate) fn runs_mid_load(cmd: &PageCmd) -> bool {
         | PageCmd::Eval { .. }
         | PageCmd::DevtoolsEval { .. }
         | PageCmd::SetVisible { .. }
+        | PageCmd::ClearCookies
         | PageCmd::Render { .. }
         | PageCmd::NoteInput { .. }
         | PageCmd::GrabKeyboard

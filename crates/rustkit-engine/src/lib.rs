@@ -30121,6 +30121,16 @@ impl Engine {
         self.views.len()
     }
 
+    /// Forget every cookie this engine's requests and `document.cookie`
+    /// use (clearing browsing data, CLEAR-DATA-COOKIES). Whether it has a jar.
+    pub fn clear_cookies(&self) -> bool {
+        let Some(jar) = self.loader.cookie_jar() else {
+            return false;
+        };
+        jar.clear();
+        true
+    }
+
     /// Get the download manager.
     pub fn download_manager(&self) -> Arc<rustkit_net::DownloadManager> {
         self.loader.download_manager()

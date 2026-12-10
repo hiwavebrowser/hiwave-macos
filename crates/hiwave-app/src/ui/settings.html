@@ -749,6 +749,10 @@
                     <input type="checkbox" id="clearShelf">
                     Shelf Items
                 </label>
+                <label class="checkbox-label">
+                    <input type="checkbox" id="clearCookies">
+                    Cookies and site data (signs you out of sites)
+                </label>
             </div>
             <button class="btn btn-danger" id="clearDataBtn" disabled>Clear Selected Data</button>
             <div class="status" id="clearStatus"></div>
@@ -945,6 +949,7 @@
             clearHistory: document.getElementById('clearHistory'),
             clearDownloads: document.getElementById('clearDownloads'),
             clearShelf: document.getElementById('clearShelf'),
+            clearCookies: document.getElementById('clearCookies'),
             clearDataBtn: document.getElementById('clearDataBtn'),
             clearStatus: document.getElementById('clearStatus'),
             cellarList: document.getElementById('cellarList'),
@@ -1248,13 +1253,15 @@
         function updateClearButton() {
             const anyChecked = elements.clearHistory.checked ||
                                elements.clearDownloads.checked ||
-                               elements.clearShelf.checked;
+                               elements.clearShelf.checked ||
+                               elements.clearCookies.checked;
             elements.clearDataBtn.disabled = !anyChecked;
         }
 
         elements.clearHistory.addEventListener('change', updateClearButton);
         elements.clearDownloads.addEventListener('change', updateClearButton);
         elements.clearShelf.addEventListener('change', updateClearButton);
+        elements.clearCookies.addEventListener('change', updateClearButton);
 
         elements.clearDataBtn.addEventListener('click', () => {
             if (!confirm('Are you sure you want to clear the selected data? This cannot be undone.')) {
@@ -1268,7 +1275,8 @@
             sendIpc('clear_browsing_data', {
                 history: elements.clearHistory.checked,
                 downloads: elements.clearDownloads.checked,
-                shelf: elements.clearShelf.checked
+                shelf: elements.clearShelf.checked,
+                cookies: elements.clearCookies.checked
             });
         });
 
@@ -1632,6 +1640,7 @@
                     elements.clearHistory.checked = false;
                     elements.clearDownloads.checked = false;
                     elements.clearShelf.checked = false;
+                    elements.clearCookies.checked = false;
                     updateClearButton();
 
                     const cleared = data.cleared || [];

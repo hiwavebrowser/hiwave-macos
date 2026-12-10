@@ -259,6 +259,9 @@ pub enum IpcMessage {
         history: bool,
         downloads: bool,
         shelf: bool,
+        /// Cookies and site data (CLEAR-DATA-COOKIES). Absent: kept.
+        #[serde(default)]
+        cookies: bool,
     },
 
     // Print

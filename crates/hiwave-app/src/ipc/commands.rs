@@ -184,10 +184,13 @@ pub fn handle_message(state: &Arc<Mutex<AppState>>, message: IpcMessage) -> IpcR
         IpcMessage::ImportData { data, replace } => handle_import_data(state, &data, replace),
 
         // Data cleanup
+        // Cookies live in the content engine: the settings window's own
+        // path (`UserEvent::ClearBrowsingData`) clears them.
         IpcMessage::ClearBrowsingData {
             history,
             downloads,
             shelf,
+            ..
         } => handle_clear_browsing_data(state, history, downloads, shelf),
 
         // Cellar commands
