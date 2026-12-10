@@ -1205,6 +1205,8 @@ mod grid_item_min_max_tests;
 #[cfg(all(test, feature = "headless"))]
 mod grid_justify_content_auto_tests;
 #[cfg(all(test, feature = "headless"))]
+mod grid_sparse_step1_tests;
+#[cfg(all(test, feature = "headless"))]
 mod unitless_zero_tests;
 #[cfg(all(test, feature = "headless"))]
 mod border_medium_tests;
