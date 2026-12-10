@@ -171,6 +171,21 @@ impl Drop for MseAudio {
 #[cfg(not(target_os = "macos"))]
 struct MseAudio;
 
+/// The position the element's sound is heard at: its output's clock, while the output runs,
+/// renders and was last fed for the element's current seek (`seeks`); None otherwise, and
+/// then the page's clock moves the position ([`MediaElements::play_mse`]).
+#[cfg(target_os = "macos")]
+fn audio_position(audio: Option<&MseAudio>, seeks: u64) -> Option<f64> {
+    let a = audio.filter(|a| a.running && a.seeks == seeks)?;
+    let t = a.out.time();
+    (t.is_finite() && a.out.rendering() && !a.out.failed()).then_some(t)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn audio_position(_: Option<&MseAudio>, _: u64) -> Option<f64> {
+    None
+}
+
 /// How far ahead of the position audio is queued, in seconds.
 #[cfg(target_os = "macos")]
 const MSE_AUDIO_AHEAD: f64 = 2.0;
@@ -1190,6 +1205,7 @@ impl MediaElements {
             let Stage::Mse {
                 clock,
                 source_ended,
+                audio,
                 ..
             } = &mut e.stage
             else {
@@ -1199,6 +1215,7 @@ impl MediaElements {
                 *clock = None;
                 continue;
             }
+            let heard = audio_position(audio.as_ref(), e.play.seeks_sent);
             let now = *now_cached.get_or_insert_with(|| page_now.take().map_or(0.0, |f| f()));
             let Some(at) = clock.replace(now) else {
                 // Started (or resumed) now: `timeupdate` counts from here.
@@ -1208,7 +1225,18 @@ impl MediaElements {
             let source_ended = *source_ended;
             let rate = e.play.rate.filter(|r| r.is_finite()).unwrap_or(1.0);
             let t = e.state.current_time;
-            let next = (t + (now - at) * rate).max(0.0);
+            // MSE-AUDIO-CLOCK-FLAKE: while the element's sound plays, the position is what is
+            // heard (the output's clock), as in Chrome, where the audio renderer is the media
+            // clock. The output's clock holds where it was started until the device starts
+            // (70-200 ms, longer on a loaded machine; every start and resync), so on the page's
+            // clock the picture ran that far ahead of the sound, and the drift check below 0.25 s
+            // never pulled it back. The position does not run backwards, and a clock more than
+            // 0.5 s from the page's (a seek not yet flushed into the output) is not taken.
+            let paced = (t + (now - at) * rate).max(0.0);
+            let next = match heard {
+                Some(h) if (h - paced).abs() <= 0.5 => h.max(t),
+                _ => paced,
+            };
             let range_end = e
                 .state
                 .buffered
