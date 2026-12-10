@@ -753,6 +753,12 @@
         if (list === undefined) notPath(member, 'CanvasRenderingContext2D', 1);
         return list.join(';');
     }
+    function isPath(v) { return v !== null && typeof v === 'object' && PATHS.has(v); }
+    // The id of the Path2D `v`; anything else, null and primitives included, is the TypeError.
+    function pathOnly(v, member) {
+        if (!isPath(v)) notPath(member, 'CanvasRenderingContext2D', 1);
+        return givenPath(v, member);
+    }
     // fill(rule) / fill(path, rule), stroke() / stroke(path), clip likewise: with a Path2D, that
     // path in place of the current one, which is left as it was.
     method(P, 'fill', function fill() {
@@ -787,14 +793,16 @@
     method(P, 'isPointInPath', function isPointInPath(a, b) {
         need(2, arguments, 'CanvasRenderingContext2D', 'isPointInPath');
         var d = data(this);
-        var path = arguments.length > 2 ? givenPath(a, 'isPointInPath') : undefined;
+        // Overloads: (path, x, y, rule?) and (x, y, rule?). Three arguments are the path form only
+        // when the first is a Path2D; four are the path form and throw if it is not.
+        var path = arguments.length > 3 || (arguments.length === 3 && isPath(a)) ? pathOnly(a, 'isPointInPath') : undefined;
         if (path === undefined) return call(d, 'isPointInPath', +a, +b, pointRule(arguments[2])) === true;
         return call(d, 'isPointInPath', +b, +arguments[2], pointRule(arguments[3]), path) === true;
     });
     method(P, 'isPointInStroke', function isPointInStroke(a, b) {
         need(2, arguments, 'CanvasRenderingContext2D', 'isPointInStroke');
         var d = data(this);
-        var path = arguments.length > 2 ? givenPath(a, 'isPointInStroke') : undefined;
+        var path = arguments.length > 2 ? pathOnly(a, 'isPointInStroke') : undefined;
         if (path === undefined) return call(d, 'isPointInStroke', +a, +b) === true;
         return call(d, 'isPointInStroke', +b, +arguments[2], path) === true;
     });
