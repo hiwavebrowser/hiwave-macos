@@ -782,8 +782,10 @@
         return givenPath(v, member);
     }
     // fill(rule) / fill(path, rule), stroke() / stroke(path), clip likewise: with a Path2D, that
+    // (strict, so `arguments` is the cheap unmapped kind: CANVAS-SHIM counts the mapped ones)
     // path in place of the current one, which is left as it was.
     method(P, 'fill', function fill() {
+        'use strict';
         var a = arguments[0], b = arguments[1], d = DATA.get(this);
         if (d === undefined) illegalCall();
         var path = givenPath(a, 'fill');
@@ -791,6 +793,7 @@
         else C(d.gen, d.id, 'fill', rule(b), path);
     });
     method(P, 'stroke', function stroke() {
+        'use strict';
         var a = arguments[0], d = DATA.get(this);
         if (d === undefined) illegalCall();
         var path = givenPath(a, 'stroke');
@@ -798,6 +801,7 @@
         else C(d.gen, d.id, 'stroke', path);
     });
     method(P, 'clip', function clip() {
+        'use strict';
         var a = arguments[0], b = arguments[1], d = data(this), path = givenPath(a, 'clip');
         if (path === undefined) call(d, 'clip', rule(a));
         else call(d, 'clip', rule(b), path);
@@ -813,6 +817,7 @@
     // (x, y, rule) on the current path; (path, x, y, rule) on a Path2D. With three or more
     // arguments an object first argument must be a Path2D.
     method(P, 'isPointInPath', function isPointInPath(a, b) {
+        'use strict';
         need(2, arguments, 'CanvasRenderingContext2D', 'isPointInPath');
         var d = data(this);
         // Overloads: (path, x, y, rule?) and (x, y, rule?). Three arguments are the path form only
@@ -822,6 +827,7 @@
         return call(d, 'isPointInPath', +b, +arguments[2], pointRule(arguments[3]), path) === true;
     });
     method(P, 'isPointInStroke', function isPointInStroke(a, b) {
+        'use strict';
         need(2, arguments, 'CanvasRenderingContext2D', 'isPointInStroke');
         var d = data(this);
         var path = arguments.length > 2 ? pathOnly(a, 'isPointInStroke') : undefined;
