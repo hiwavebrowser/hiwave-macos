@@ -3364,6 +3364,9 @@ pub struct ComputedStyle {
     /// Legacy single gradient field - prefer using background_layers.
     /// This is kept for backwards compatibility during migration.
     pub background_gradient: Option<Gradient>,
+    /// The background longhands applied so far, replayed over the layers
+    /// `background-image` makes (YT-POSTER-TILED).
+    pub background_longhands: background::BackgroundLonghands,
     /// `mask-*` layers (CSS Masking 1 §6). Not inherited.
     pub mask: Mask,
 

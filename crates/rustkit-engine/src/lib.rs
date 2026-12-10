@@ -320,6 +320,8 @@ mod text_input;
 pub use text_input::{TextInputCaret, TextInputState};
 #[cfg(test)]
 mod selection_tests;
+#[cfg(test)]
+mod background_longhand_order_tests;
 #[cfg(all(test, feature = "headless"))]
 mod box_splice_style_tests;
 #[cfg(test)]
@@ -809,8 +811,6 @@ pub(crate) mod image_source;
 mod image_source_engine_tests;
 #[cfg(test)]
 mod computed_read_tests;
-#[cfg(test)]
-mod background_longhand_order_tests;
 #[cfg(test)]
 mod style_attr_declaration_tests;
 #[cfg(test)]
@@ -20524,6 +20524,20 @@ impl layout_ctx::LayoutCtx {
                     }
                     style.background_layers.push(layer);
                 }
+                // The image list sets the layer count, and the size, position,
+                // repeat and origin lists are matched to it wherever they come
+                // in the cascade (css-backgrounds-3 §3.1). Those read earlier
+                // wrote into the old layers, so they are replayed over the new
+                // ones: a class rule's `cover` / `no-repeat` reaches an image
+                // the `style` attribute sets later (YT-POSTER-TILED). The
+                // shorthand resets them.
+                if shorthand {
+                    style.background_longhands.clear();
+                } else {
+                    for (property, value) in style.background_longhands.recorded() {
+                        self.apply_style_property(style, property, &value);
+                    }
+                }
             }
             // `mask-*` and the `-webkit-mask-*` aliases (css-masking-1 §6).
             // A value that does not parse leaves the earlier one.
@@ -20531,6 +20545,7 @@ impl layout_ctx::LayoutCtx {
                 style.mask.apply(property, value, &parse_gradient);
             }
             "background-size" => {
+                style.background_longhands.note(property, value);
                 // Can be comma-separated for multiple layers
                 // CSS order: first size applies to first (topmost) layer
                 // Our array: index 0 is bottommost, last index is topmost
@@ -20547,6 +20562,7 @@ impl layout_ctx::LayoutCtx {
                 }
             }
             "background-position" => {
+                style.background_longhands.note(property, value);
                 // Can be comma-separated for multiple layers
                 // Same reversal and repetition as background-size
                 let positions: Vec<&str> = split_by_comma(value);
@@ -20557,6 +20573,7 @@ impl layout_ctx::LayoutCtx {
                 }
             }
             "background-repeat" => {
+                style.background_longhands.note(property, value);
                 // Can be comma-separated for multiple layers
                 // Same reversal and repetition as background-size
                 let repeats: Vec<&str> = split_by_comma(value);
@@ -20567,6 +20584,7 @@ impl layout_ctx::LayoutCtx {
                 }
             }
             "background-origin" => {
+                style.background_longhands.note(property, value);
                 // Same reversal and repetition as background-size
                 let origins: Vec<&str> = split_by_comma(value);
                 let num_layers = style.background_layers.len();
@@ -22052,6 +22070,7 @@ impl layout_ctx::LayoutCtx {
                 style.background_color = rustkit_css::Color::TRANSPARENT;
                 style.background_layers.clear();
                 style.background_gradient = None;
+                style.background_longhands.clear();
             }
             _ if rustkit_css::mask::canonical_mask_property(property).is_some() => {
                 style.mask.reset(property)

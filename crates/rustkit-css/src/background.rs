@@ -204,3 +204,49 @@ pub fn split_top_level_whitespace(value: &str) -> Vec<&str> {
     }
     parts
 }
+
+/// The `background-size`, `-position`, `-repeat` and `-origin` values the
+/// cascade has applied to an element so far, as specified.
+///
+/// `background-image` sets the layer count and every other longhand's list
+/// is matched to it (css-backgrounds-3 §3.1), whichever comes first in the
+/// cascade. The longhands write into the layers that exist when they are
+/// read, so `background-image` replays these over the layers it makes: a
+/// class rule's `background-size: cover` then reaches an image the `style`
+/// attribute sets later (YT-POSTER-TILED). The `background` shorthand
+/// resets every longhand, so it clears them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BackgroundLonghands(Option<Box<[Option<Box<str>>; 4]>>);
+
+impl BackgroundLonghands {
+    const PROPERTIES: [&'static str; 4] = [
+        "background-size",
+        "background-position",
+        "background-repeat",
+        "background-origin",
+    ];
+
+    /// Record `value` for `property`, if it is one of the four.
+    pub fn note(&mut self, property: &str, value: &str) {
+        if let Some(i) = Self::PROPERTIES.iter().position(|p| *p == property) {
+            self.0.get_or_insert_with(Default::default)[i] = Some(value.into());
+        }
+    }
+
+    /// Forget them all (the `background` shorthand resets the longhands).
+    pub fn clear(&mut self) {
+        self.0 = None;
+    }
+
+    /// (property, value) for each recorded longhand.
+    pub fn recorded(&self) -> Vec<(&'static str, Box<str>)> {
+        let Some(values) = &self.0 else {
+            return Vec::new();
+        };
+        Self::PROPERTIES
+            .iter()
+            .zip(values.iter())
+            .filter_map(|(p, v)| v.clone().map(|v| (*p, v)))
+            .collect()
+    }
+}
