@@ -13,8 +13,11 @@
 //   fixtures/media/mse/v64/     64x48 H.264, video only
 //   fixtures/media/mse/v128/    128x96 H.264, video only (the quality switch)
 //   fixtures/media/mse/a/       AAC, audio only (YouTube's split: one buffer each)
+//   fixtures/media/mse/a22s/    AAC, audio only, 22.05 kHz stereo (an audio quality switch:
+//                               another sample rate and channel count than a/)
 //
-// usage: swift tools/media_fixtures/make_mse_fixtures.swift fixtures/media/mse
+// usage: swift tools/media_fixtures/make_mse_fixtures.swift fixtures/media/mse [dir]
+// With [dir] (av, v64, v128, a, a22s) only that rendition is written.
 // The files are committed; rerun only to change them (bytes differ run to run, the
 // decoded frames, sizes and segment times do not).
 import AVFoundation
@@ -92,7 +95,7 @@ final class Segments: NSObject, AVAssetWriterDelegate {
     }
 }
 
-func write(_ dir: URL, video size: (Int, Int)?, audio: Bool) {
+func write(_ dir: URL, video size: (Int, Int)?, audio: Bool, audioRate: Int = 44100, channels: Int = 1) {
     let writer = AVAssetWriter(contentType: UTType(AVFileType.mp4.rawValue)!)
     // CMAF allows one track; the muxed rendition uses Apple's HLS fMP4 profile (the
     // same moof/mdat boxes, both tracks in each fragment).
@@ -117,7 +120,7 @@ func write(_ dir: URL, video size: (Int, Int)?, audio: Bool) {
     var audioInput: AVAssetWriterInput?
     if audio {
         let a = AVAssetWriterInput(mediaType: .audio, outputSettings: [
-            AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44100, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 64000,
+            AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: audioRate, AVNumberOfChannelsKey: channels, AVEncoderBitRateKey: 64000,
         ])
         a.expectsMediaDataInRealTime = false
         writer.add(a)
@@ -163,7 +166,12 @@ func write(_ dir: URL, video size: (Int, Int)?, audio: Bool) {
 }
 
 let out = URL(fileURLWithPath: CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "fixtures/media/mse")
-write(out.appendingPathComponent("av"), video: (64, 48), audio: true)
-write(out.appendingPathComponent("v64"), video: (64, 48), audio: false)
-write(out.appendingPathComponent("v128"), video: (128, 96), audio: false)
-write(out.appendingPathComponent("a"), video: nil, audio: true)
+let only = CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : nil
+let all: [(String, () -> Void)] = [
+    ("av", { write(out.appendingPathComponent("av"), video: (64, 48), audio: true) }),
+    ("v64", { write(out.appendingPathComponent("v64"), video: (64, 48), audio: false) }),
+    ("v128", { write(out.appendingPathComponent("v128"), video: (128, 96), audio: false) }),
+    ("a", { write(out.appendingPathComponent("a"), video: nil, audio: true) }),
+    ("a22s", { write(out.appendingPathComponent("a22s"), video: nil, audio: true, audioRate: 22050, channels: 2) }),
+]
+for (name, make) in all where only == nil || only == name { make() }

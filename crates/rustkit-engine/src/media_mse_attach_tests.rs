@@ -60,10 +60,13 @@ impl Page {
             let path: &'static str = Box::leak(format!("/av/{name}").into_boxed_str());
             routes.push((path, "application/octet-stream", fixture(name)));
         }
-        // The video-only set (64x48), for the cases that corrupt its slices.
-        for name in ["init.mp4", "seg1.m4s", "seg2.m4s", "seg3.m4s", "seg4.m4s"] {
-            let path: &'static str = Box::leak(format!("/v64/{name}").into_boxed_str());
-            routes.push((path, "application/octet-stream", fixture_in("v64", name)));
+        // The video-only sets (64x48 and 128x96, the cases that corrupt slices and the
+        // quality switch), the audio-only sets (44.1 kHz mono, 22.05 kHz stereo).
+        for dir in ["v64", "v128", "a", "a22s"] {
+            for name in ["init.mp4", "seg1.m4s", "seg2.m4s", "seg3.m4s", "seg4.m4s"] {
+                let path: &'static str = Box::leak(format!("/{dir}/{name}").into_boxed_str());
+                routes.push((path, "application/octet-stream", fixture_in(dir, name)));
+            }
         }
         let server = serve_media(routes);
         let mut engine = Engine::new(EngineConfig::default()).expect("engine");

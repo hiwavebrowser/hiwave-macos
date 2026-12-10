@@ -30,6 +30,9 @@ pub struct CodedFrame {
     pub dts: f64,
     pub duration: f64,
     pub sync: bool,
+    /// Which of its track's decoder configurations the frame was coded with: an index
+    /// into the configurations its init segments brought (a quality switch adds one).
+    pub config: u32,
     /// The frame's bytes (boxed: a frame record is 48 bytes, within
     /// [`FRAME_OVERHEAD`] with its allocation).
     pub data: Box<[u8]>,
@@ -72,7 +75,12 @@ pub struct SourceBuffer {
 #[derive(Debug)]
 struct TrackBuffer {
     video: bool,
+    /// The current init segment's codec and decoder configuration.
     codec: Codec,
+    /// Every distinct configuration this track's frames were coded with.
+    configs: Vec<Codec>,
+    /// The current init segment's configuration: its index in `configs`.
+    config: u32,
     /// The current init segment's id, timescale and first edit for this track.
     id: u32,
     timescale: u32,
@@ -197,6 +205,8 @@ impl SourceBuffer {
                 .map(|t| TrackBuffer {
                     video: matches!(t.kind, TrackKind::Video { .. }),
                     codec: t.codec.clone(),
+                    configs: vec![t.codec.clone()],
+                    config: 0,
                     id: t.id,
                     timescale: t.timescale,
                     edit_start: t.edit_start,
@@ -224,6 +234,15 @@ impl SourceBuffer {
                 {
                     (buffer.id, buffer.timescale, buffer.edit_start) =
                         (t.id, t.timescale, t.edit_start);
+                    // Back to an earlier rendition: its configuration again.
+                    let at = match buffer.configs.iter().position(|c| *c == t.codec) {
+                        Some(at) => at,
+                        None => {
+                            buffer.configs.push(t.codec.clone());
+                            buffer.configs.len() - 1
+                        }
+                    };
+                    buffer.config = at as u32;
                     buffer.codec = t.codec.clone();
                 }
             }
@@ -286,11 +305,13 @@ impl SourceBuffer {
                 continue;
             }
             t.need_sync = false;
+            let config = t.config;
             kept[at].push(CodedFrame {
                 pts,
                 dts,
                 duration,
                 sync: f.sync,
+                config,
                 data: buf[f.data].into(),
             });
         }
@@ -470,22 +491,32 @@ impl SourceBuffer {
             .map_or(&[], |t| &t.frames)
     }
 
-    /// The audio track's coded frames starting in [from, to), in presentation order.
-    pub fn audio_frames(&self, from: f64, to: f64) -> Vec<&CodedFrame> {
-        self.frames(false)
-            .iter()
-            .filter(|f| f.pts >= from && f.pts < to)
-            .collect()
+    /// What to feed the audio for [from, to): the configuration the first frame starting
+    /// there was coded with (the current one when none does), and the frames starting in
+    /// [from, to) in presentation order, up to the first coded with another configuration
+    /// (an audio quality switch: the next feed starts there, with the new one). None
+    /// without an audio track.
+    pub fn audio_run(&self, from: f64, to: f64) -> Option<(&Codec, Vec<&CodedFrame>)> {
+        let track = self.tracks.iter().find(|t| !t.video)?;
+        let mut frames = track.frames.iter().filter(|f| f.pts >= from && f.pts < to);
+        let Some(first) = frames.next() else {
+            return Some((&track.codec, Vec::new()));
+        };
+        let run = std::iter::once(first)
+            .chain(frames.take_while(|f| f.config == first.config))
+            .collect();
+        Some((track.configs.get(first.config as usize)?, run))
     }
 
-    /// What shows the video frame at `t`: the coded frames to decode, in decode order,
+    /// What shows the video frame at `t`: the decoder configuration the frame was coded
+    /// with (from its own init segment, not the latest), and the coded frames to decode,
     /// from the last sync frame at or before it through it, and its presentation time.
     /// The frame shown is the last one starting at or before `t`; before the first frame
     /// of a buffered range (a range starts with its media segment's earliest frame of any
     /// track: the fixture's video starts 48 ms after its audio), the range's first frame,
     /// as Chrome 148 shows frame 0 at 0 s (media_mse_frame_cft148 seg1). None when no
     /// buffered range holds `t`.
-    pub fn video_run(&self, t: f64) -> Option<(Vec<&CodedFrame>, f64)> {
+    pub fn video_run(&self, t: f64) -> Option<(&Codec, Vec<&CodedFrame>, f64)> {
         const EPS: f64 = 1e-6;
         let track = self.tracks.iter().find(|t| t.video)?;
         let frames = &track.frames;
@@ -496,11 +527,15 @@ impl SourceBuffer {
             .rev()
             .find(|f| f.pts <= t + EPS && t < f.pts + f.duration.max(EPS) + EPS)
             .or_else(|| frames.iter().find(|f| f.pts > t && f.pts < range.1))?;
-        let mut order: Vec<&CodedFrame> = frames.iter().collect();
+        // The frames coded with the shown frame's configuration (a quality switch's
+        // frames are never a reference for another rendition's).
+        let mut order: Vec<&CodedFrame> =
+            frames.iter().filter(|f| f.config == shown.config).collect();
         order.sort_by(|a, b| a.dts.total_cmp(&b.dts));
         let at = order.iter().position(|f| std::ptr::eq(*f, shown))?;
         let start = order[..=at].iter().rposition(|f| f.sync)?;
-        Some((order[start..=at].to_vec(), shown.pts))
+        let codec = track.configs.get(shown.config as usize)?;
+        Some((codec, order[start..=at].to_vec(), shown.pts))
     }
 }
 
@@ -837,6 +872,26 @@ mod tests {
         assert_eq!(sb.frames(true).len(), 40);
     }
 
+    /// ABR going back and forth (v64, v128, v64, v128, the same init again): one
+    /// configuration per distinct init, and the frames after each switch point at the
+    /// one they were coded with.
+    #[test]
+    fn switching_back_reuses_a_configuration() {
+        let mut sb = fed("v64", &[1]);
+        for (dir, seg) in [("v128", 2), ("v64", 3), ("v128", 4), ("v128", 5)] {
+            sb.append(&fixture(&format!("{dir}/init.mp4"))).unwrap();
+            if seg < 5 {
+                sb.append(&fixture(&format!("{dir}/seg{seg}.m4s"))).unwrap();
+            }
+        }
+        let track = &sb.tracks[0];
+        assert_eq!(track.configs.len(), 2, "one per distinct init");
+        let per_second: Vec<u32> = (0..4)
+            .map(|s| track.frames.iter().find(|f| f.pts >= f64::from(s)).unwrap().config)
+            .collect();
+        assert_eq!(per_second, [0, 1, 0, 1]);
+    }
+
     #[test]
     fn a_corrupt_segment_is_an_error() {
         let mut sb = fed("av", &[]);
@@ -953,12 +1008,15 @@ mod tests {
             dts: pts,
             duration: 1.0,
             sync,
+            config: 0,
             data: Box::default(),
         };
         let mut sb = SourceBuffer::new();
         sb.tracks.push(TrackBuffer {
             video: true,
             codec: Codec::Avc(vec![]),
+            configs: vec![Codec::Avc(vec![])],
+            config: 0,
             id: 1,
             timescale: 1,
             edit_start: 0,
@@ -988,11 +1046,14 @@ mod tests {
             dts,
             duration: 1.0,
             sync,
+            config: 0,
             data: vec![pts as u8].into(),
         };
         sb.tracks.push(TrackBuffer {
             video: true,
             codec: Codec::Avc(vec![]),
+            configs: vec![Codec::Avc(vec![])],
+            config: 0,
             id: 1,
             timescale: 1,
             edit_start: 0,
@@ -1007,8 +1068,8 @@ mod tests {
                 frame(6.0, 6.0, false),
             ],
         });
-        let pts = |run: Option<(Vec<&CodedFrame>, f64)>| {
-            run.map(|(frames, shown)| (frames.iter().map(|f| f.pts).collect::<Vec<_>>(), shown))
+        let pts = |run: Option<(&Codec, Vec<&CodedFrame>, f64)>| {
+            run.map(|(_, frames, shown)| (frames.iter().map(|f| f.pts).collect::<Vec<_>>(), shown))
         };
         assert_eq!(pts(sb.video_run(0.5)), Some((vec![0.0], 0.0)));
         assert_eq!(pts(sb.video_run(1.5)), Some((vec![0.0, 2.0, 1.0], 1.0)));
@@ -1029,6 +1090,8 @@ mod tests {
         sb.tracks.push(TrackBuffer {
             video: true,
             codec: Codec::Avc(vec![]),
+            configs: vec![Codec::Avc(vec![])],
+            config: 0,
             id: 1,
             timescale: 30,
             edit_start: 0,
@@ -1066,6 +1129,8 @@ mod tests {
         sb.tracks.push(TrackBuffer {
             video: true,
             codec: Codec::Avc(vec![]),
+            configs: vec![Codec::Avc(vec![])],
+            config: 0,
             id: 1,
             timescale: 10,
             edit_start: 0,
@@ -1105,9 +1170,9 @@ mod tests {
     fn the_fixtures_video_run_is_one_frame() {
         let sb = fed("av", &[1, 2]);
         // Frame 0 starts at 48 ms, the range at 0 (the audio's start).
-        let (_, first) = sb.video_run(0.0).expect("frame 0");
+        let (_, _, first) = sb.video_run(0.0).expect("frame 0");
         assert!((first - 0.0483).abs() < 0.001, "{first}");
-        let (frames, shown) = sb.video_run(1.55).expect("covered");
+        let (_, frames, shown) = sb.video_run(1.55).expect("covered");
         assert_eq!(frames.len(), 1);
         assert!((shown - 1.5483).abs() < 0.001, "{shown}");
     }

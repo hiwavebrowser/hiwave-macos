@@ -8,6 +8,7 @@ members = [
     "crates/hiwave-shield",
     "crates/hiwave-shield-intercept",
     "crates/hiwave-vault",
+    "crates/hiwave-profile",
     "crates/hiwave-shell",
     "crates/hiwave-analytics",
     "crates/hiwave-app",
@@ -86,6 +87,7 @@ hiwave-core = { path = "crates/hiwave-core" }
 hiwave-shield = { path = "crates/hiwave-shield" }
 hiwave-shield-intercept = { path = "crates/hiwave-shield-intercept" }
 hiwave-vault = { path = "crates/hiwave-vault" }
+hiwave-profile = { path = "crates/hiwave-profile" }
 hiwave-shell = { path = "crates/hiwave-shell" }
 hiwave-analytics = { path = "crates/hiwave-analytics" }
 hiwave-app = { path = "crates/hiwave-app" }

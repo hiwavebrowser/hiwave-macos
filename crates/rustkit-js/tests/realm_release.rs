@@ -58,7 +58,11 @@ fn a_dropped_empty_realm_is_collected() {
     let (realm, probe) = realm_with_token(&mut rt, "1");
     assert!(rt.drop_realm(realm));
     collect();
-    assert_eq!(probe.strong_count(), 0, "the dropped realm is still reachable after a collection");
+    assert_eq!(
+        probe.strong_count(),
+        0,
+        "the dropped realm is still reachable after a collection"
+    );
 }
 
 #[test]
@@ -77,7 +81,11 @@ fn a_dropped_realm_whose_script_ran_is_collected() {
     );
     assert!(rt.drop_realm(realm));
     collect();
-    assert_eq!(probe.strong_count(), 0, "the dropped realm is still reachable after a collection");
+    assert_eq!(
+        probe.strong_count(),
+        0,
+        "the dropped realm is still reachable after a collection"
+    );
 }
 
 #[test]
@@ -104,15 +112,44 @@ fn a_kept_realm_and_a_held_object_survive_a_collection() {
     let (kept, probe) = realm_with_token(&mut rt, "globalThis.n = 7;");
     let other = rt.create_realm().expect("realm");
     let outer = rt.enter_realm(other);
-    rt.evaluate_script("globalThis.made = Object.create({ tag: 'proto-of-dropped' });").expect("script");
+    rt.evaluate_script("globalThis.made = Object.create({ tag: 'proto-of-dropped' });")
+        .expect("script");
     rt.enter_realm(outer);
-    rt.expose_realm_global(RealmId::MAIN, "other", other).expect("expose");
-    rt.evaluate_script("globalThis.held = other.made; delete globalThis.other;").expect("script");
+    rt.expose_realm_global(RealmId::MAIN, "other", other)
+        .expect("expose");
+    rt.evaluate_script("globalThis.held = other.made; delete globalThis.other;")
+        .expect("script");
     assert!(rt.drop_realm(other));
     collect();
-    assert_eq!(probe.strong_count(), 1, "the realm that was not dropped lost its native");
+    assert_eq!(
+        probe.strong_count(),
+        1,
+        "the realm that was not dropped lost its native"
+    );
     rt.enter_realm(kept);
     assert_eq!(text(&mut rt, "String(n)"), "7");
     rt.enter_realm(RealmId::MAIN);
-    assert_eq!(text(&mut rt, "held.tag + ':' + Object.getPrototypeOf(held).tag"), "proto-of-dropped:proto-of-dropped");
+    assert_eq!(
+        text(&mut rt, "held.tag + ':' + Object.getPrototypeOf(held).tag"),
+        "proto-of-dropped:proto-of-dropped"
+    );
+}
+
+#[test]
+fn a_dropped_realm_that_ran_a_host_turn_is_collected() {
+    // IDLE-GROWTH: a host turn's body is compiled once per realm and kept;
+    // the realm's compiled bodies must go with it.
+    let mut rt = JsRuntime::new().expect("runtime");
+    let (realm, probe) = realm_with_token(&mut rt, "1");
+    let outer = rt.enter_realm(realm);
+    rt.evaluate_host_turn("return typeof __realmToken;", &[])
+        .expect("host turn");
+    rt.enter_realm(outer);
+    assert!(rt.drop_realm(realm));
+    collect();
+    assert_eq!(
+        probe.strong_count(),
+        0,
+        "the dropped realm is still reachable after a collection"
+    );
 }
