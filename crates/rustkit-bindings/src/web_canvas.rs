@@ -314,6 +314,7 @@ fn flag(args: &[JsValue], i: usize) -> bool {
 /// the argument, so the method uses the current path.
 fn path_arg(args: &[JsValue], i: usize) -> Option<rustkit_canvas::Path2D> {
     let list = text(args, i)?;
+    PATH_PARSES.with(|n| n.set(n.get() + 1));
     let mut path = rustkit_canvas::Path2D::new();
     for cmd in list.split(';').filter(|c| !c.is_empty()) {
         let mut parts = cmd.split(',');
@@ -335,6 +336,17 @@ fn path_arg(args: &[JsValue], i: usize) -> Option<rustkit_canvas::Path2D> {
         }
     }
     Some(path)
+}
+
+thread_local! {
+    /// How many times this thread turned a Path2D's command text into a path (the cost a chart
+    /// pays for every use of a cached path; PATH2D-NO-REPARSE).
+    static PATH_PARSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The number of Path2D parses on this thread so far.
+pub fn path_parses() -> u64 {
+    PATH_PARSES.with(|n| n.get())
 }
 
 fn dimension(args: &[JsValue], i: usize, default: u32) -> u32 {
