@@ -508,8 +508,15 @@
             if (op === 'M' || op === 'L') out.push(op + ',' + X(0) + ',' + Y(0));
             else if (op === 'Q') out.push('Q,' + X(0) + ',' + Y(0) + ',' + X(2) + ',' + Y(2));
             else if (op === 'C') out.push('C,' + X(0) + ',' + Y(0) + ',' + X(2) + ',' + Y(2) + ',' + X(4) + ',' + Y(4));
-            // arcTo under a transform: its corner, as a line (not drawn round).
-            else if (op === 'T') out.push('L,' + X(0) + ',' + Y(0));
+            // arcTo under a transform that keeps circles circles (a translation, rotation, uniform
+            // scale or flip: the columns are as long as each other and at right angles): the same
+            // arc, its points moved and its radius scaled. Under a skew or a non-uniform scale it
+            // is an ellipse, kept as its corner (as a line).
+            else if (op === 'T') {
+                var la = Math.hypot(m.a, m.b), lc = Math.hypot(m.c, m.d), near = function (u, w) { return Math.abs(u - w) <= 1e-9 * Math.max(1, Math.abs(u), Math.abs(w)); };
+                if (near(la, lc) && near(m.a * m.c + m.b * m.d, 0)) out.push('T,' + X(0) + ',' + Y(0) + ',' + X(2) + ',' + Y(2) + ',' + v[4] * la);
+                else out.push('L,' + X(0) + ',' + Y(0));
+            }
             else if (op === 'R') {
                 var x = v[0], y = v[1], w = v[2], h = v[3];
                 out.push('M,' + (m.a * x + m.c * y + m.e) + ',' + (m.b * x + m.d * y + m.f));
