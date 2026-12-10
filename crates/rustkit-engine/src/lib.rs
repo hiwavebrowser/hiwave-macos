@@ -32020,6 +32020,212 @@ fn parse_gradient_direction(value: &str) -> Option<rustkit_css::GradientDirectio
     }
 }
 
+/// The CSS type a math expression resolves to, as far as a gradient stop
+/// cares (Values 4 §10; a `%` is its own type, as pinned Chrome 148 does not
+/// mix it with an angle).
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum MathTy {
+    Num,
+    Len,
+    Ang,
+    Pct,
+}
+
+const LENGTH_UNITS: [&str; 49] = [
+    "px", "em", "rem", "ex", "rex", "cap", "rcap", "ch", "rch", "ic", "ric", "lh", "rlh", "vw", "vh", "vi", "vb",
+    "vmin", "vmax", "svw", "svh", "svi", "svb", "svmin", "svmax", "lvw", "lvh", "lvi", "lvb", "lvmin", "lvmax",
+    "dvw", "dvh", "dvi", "dvb", "dvmin", "dvmax", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax", "cm", "mm", "q",
+    "in", "pt", "pc",
+];
+
+fn is_length_unit(unit: &str) -> bool {
+    LENGTH_UNITS.contains(&unit)
+}
+
+/// A number, with an exponent (`1e3`), and the text after it (its unit).
+/// `token` is lowercase.
+fn split_dimension(token: &str) -> Option<(f32, &str)> {
+    let b = token.as_bytes();
+    let mut i = usize::from(matches!(b.first(), Some(b'+' | b'-')));
+    let digits_from = i;
+    while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'.') {
+        i += 1;
+    }
+    if i == digits_from {
+        return None;
+    }
+    if i < b.len() && b[i] == b'e' {
+        let mut j = i + 1;
+        if j < b.len() && matches!(b[j], b'+' | b'-') {
+            j += 1;
+        }
+        if j < b.len() && b[j].is_ascii_digit() {
+            while j < b.len() && b[j].is_ascii_digit() {
+                j += 1;
+            }
+            i = j;
+        }
+    }
+    let n = token[..i].parse::<f32>().ok().filter(|n| n.is_finite())?;
+    Some((n, &token[i..]))
+}
+
+/// The type of a gradient stop's math function (`calc(10px * sin(30deg))`),
+/// or `None` when it is invalid or not supported by pinned Chrome 148
+/// (`progress()` is not). The arguments of the functions that return a
+/// different type than they take (sin, cos, tan, asin, acos, atan, atan2,
+/// sign, pow, sqrt, log, exp) are skipped: only the result is typed.
+/// `expr` is lowercase.
+fn gradient_math_type(expr: &str, angular: bool) -> Option<MathTy> {
+    struct P<'a> {
+        b: &'a [u8],
+        i: usize,
+        angular: bool,
+    }
+    fn join(a: MathTy, b: MathTy, angular: bool) -> Option<MathTy> {
+        use MathTy::*;
+        match (a, b) {
+            (Num, Num) => Some(Num),
+            (Pct, Pct) => Some(Pct),
+            (Len, Len) | (Len, Pct) | (Pct, Len) => (!angular).then_some(Len),
+            (Ang, Ang) => Some(Ang),
+            _ => None,
+        }
+    }
+    impl P<'_> {
+        fn ws(&mut self) {
+            while self.i < self.b.len() && self.b[self.i].is_ascii_whitespace() {
+                self.i += 1;
+            }
+        }
+        fn eat(&mut self, c: u8) -> bool {
+            self.ws();
+            let hit = self.b.get(self.i) == Some(&c);
+            self.i += usize::from(hit);
+            hit
+        }
+        /// Skips a balanced `( ... )` whose `(` was just eaten.
+        fn skip_args(&mut self) -> Option<()> {
+            let mut depth = 1;
+            while self.i < self.b.len() {
+                match self.b[self.i] {
+                    b'(' => depth += 1,
+                    b')' => depth -= 1,
+                    _ => {}
+                }
+                self.i += 1;
+                if depth == 0 {
+                    return Some(());
+                }
+            }
+            None
+        }
+        fn sum(&mut self) -> Option<MathTy> {
+            let mut ty = self.term()?;
+            loop {
+                self.ws();
+                match self.b.get(self.i) {
+                    Some(b'+') | Some(b'-') => {
+                        self.i += 1;
+                        let rhs = self.term()?;
+                        ty = join(ty, rhs, self.angular)?;
+                    }
+                    _ => return Some(ty),
+                }
+            }
+        }
+        fn term(&mut self) -> Option<MathTy> {
+            let mut ty = self.factor()?;
+            loop {
+                self.ws();
+                match self.b.get(self.i) {
+                    Some(b'*') => {
+                        self.i += 1;
+                        let rhs = self.factor()?;
+                        ty = match (ty, rhs) {
+                            (MathTy::Num, other) | (other, MathTy::Num) => other,
+                            _ => return None,
+                        };
+                    }
+                    Some(b'/') => {
+                        self.i += 1;
+                        (self.factor()? == MathTy::Num).then_some(())?;
+                    }
+                    _ => return Some(ty),
+                }
+            }
+        }
+        fn factor(&mut self) -> Option<MathTy> {
+            self.ws();
+            if self.eat(b'(') {
+                let ty = self.sum()?;
+                return self.eat(b')').then_some(ty);
+            }
+            let rest = std::str::from_utf8(&self.b[self.i..]).ok()?;
+            if let Some((_, tail)) = split_dimension(rest) {
+                let word = tail.bytes().take_while(|c| c.is_ascii_alphabetic()).count();
+                let (unit, pct) = (&tail[..word], tail.starts_with('%'));
+                let used = rest.len() - tail.len() + if pct { 1 } else { word };
+                self.i += used;
+                return match (unit, pct) {
+                    ("", true) => Some(MathTy::Pct),
+                    ("", false) => Some(MathTy::Num),
+                    ("deg" | "grad" | "rad" | "turn", false) => Some(MathTy::Ang),
+                    (u, false) if is_length_unit(u) => Some(MathTy::Len),
+                    _ => None,
+                };
+            }
+            let start = self.i;
+            while self.i < self.b.len() && (self.b[self.i].is_ascii_alphanumeric() || matches!(self.b[self.i], b'-')) {
+                self.i += 1;
+            }
+            let name = std::str::from_utf8(&self.b[start..self.i]).ok()?;
+            if name.is_empty() {
+                return None;
+            }
+            if !self.eat(b'(') {
+                return matches!(name, "e" | "pi" | "infinity" | "-infinity" | "nan").then_some(MathTy::Num);
+            }
+            match name {
+                "sin" | "cos" | "tan" | "sign" | "pow" | "sqrt" | "log" | "exp" => {
+                    self.skip_args()?;
+                    Some(MathTy::Num)
+                }
+                "asin" | "acos" | "atan" | "atan2" => {
+                    self.skip_args()?;
+                    Some(MathTy::Ang)
+                }
+                "sibling-index" | "sibling-count" => {
+                    self.skip_args()?;
+                    Some(MathTy::Num)
+                }
+                "calc" | "-webkit-calc" | "min" | "max" | "clamp" | "round" | "mod" | "rem" | "abs" | "hypot" => {
+                    // A rounding strategy (`up`) leads `round()`'s arguments.
+                    self.ws();
+                    if name == "round" {
+                        let at = self.i;
+                        let word = self.b[at..].iter().take_while(|c| c.is_ascii_alphabetic() || **c == b'-').count();
+                        if matches!(&self.b[at..at + word], b"nearest" | b"up" | b"down" | b"to-zero") {
+                            self.i += word;
+                            self.eat(b',');
+                        }
+                    }
+                    let mut ty = self.sum()?;
+                    while self.eat(b',') {
+                        ty = join(ty, self.sum()?, self.angular)?;
+                    }
+                    self.eat(b')').then_some(ty)
+                }
+                _ => None,
+            }
+        }
+    }
+    let mut p = P { b: expr.as_bytes(), i: 0, angular };
+    let ty = p.factor()?;
+    p.ws();
+    (p.i == p.b.len()).then_some(ty)
+}
+
 /// One `<color-stop>` list entry, as the stops it stands for. A color with
 /// two positions (`#c4c4c400 70% 100%`) is CSS Images 4's shorthand for two
 /// stops of that color (§3.4.3); until it was read, the whole entry was
@@ -32042,26 +32248,23 @@ fn parse_color_stops(value: &str, angular: bool) -> Option<Vec<rustkit_css::Colo
         Unread,
         Invalid,
     }
-    const MATH: [&str; 22] = [
-        "calc", "-webkit-calc", "min", "max", "clamp", "round", "mod", "rem", "abs", "sign", "sin", "cos", "tan",
-        "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp",
-    ];
     let classify = |token: &str| -> Token {
         let token = token.to_ascii_lowercase();
         let num = |text: &str| text.parse::<f32>().ok().filter(|n| n.is_finite());
         if let Some(p) = token.strip_suffix('%').and_then(num) {
             return Token::Read(StopPosition::Percent(p / 100.0));
         }
-        if let Some(open) = token.find('(') {
-            let math = token.ends_with(')') && MATH.contains(&&token[..open]);
-            return if math { Token::Unread } else { Token::Invalid };
+        if token.contains('(') {
+            let want = if angular { MathTy::Ang } else { MathTy::Len };
+            return match gradient_math_type(&token, angular) {
+                Some(ty) if ty == want || ty == MathTy::Pct => Token::Unread,
+                _ => Token::Invalid,
+            };
         }
         if let Some(n) = num(&token) {
             return if n == 0.0 { Token::Read(StopPosition::Percent(0.0)) } else { Token::Invalid };
         }
-        let split = token.find(|c: char| c.is_ascii_alphabetic()).unwrap_or(token.len());
-        let (digits, unit) = token.split_at(split);
-        let Some(n) = num(digits).filter(|_| !unit.is_empty() && unit.bytes().all(|b| b.is_ascii_alphabetic())) else {
+        let Some((n, unit)) = split_dimension(&token).filter(|(_, u)| !u.is_empty()) else {
             return Token::Invalid;
         };
         match (angular, unit) {
@@ -32071,7 +32274,8 @@ fn parse_color_stops(value: &str, angular: bool) -> Option<Vec<rustkit_css::Colo
             (true, "turn") => Token::Read(StopPosition::Percent(n)),
             (true, _) | (false, "deg" | "grad" | "rad" | "turn") => Token::Invalid,
             (false, "px") => Token::Read(StopPosition::Pixels(n)),
-            (false, _) => Token::Unread,
+            (false, u) if is_length_unit(u) => Token::Unread,
+            (false, _) => Token::Invalid,
         }
     };
     // Top-level tokens: a color like `rgb(0 0 0 / 50%)` holds its own spaces.
