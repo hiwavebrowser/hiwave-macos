@@ -394,6 +394,11 @@ pub(crate) struct DomHost {
     /// uses `:has()` (the engine's rule index), so an inline style write can change which rules
     /// match. `None` until the engine installs it: assumed yes (TREE-REUSE step (2)).
     pub(crate) style_attr_rules: Option<Rc<dyn Fn(&Rc<Node>, Option<&str>, Option<&str>) -> bool>>,
+    /// C2X-ROOT-CLASS-PAINT: whether a change of the class named can switch only paint (every
+    /// rule of the page's sheets naming it declares colours only, no selector reads the `class`
+    /// attribute, no shadow trees: the engine's rule index). `None` until the engine installs
+    /// it: assumed no.
+    pub(crate) paint_classes: Option<Rc<dyn Fn(&str) -> bool>>,
     /// STYLE-PAINT-CHECK: what the uses of a custom property that can see the node read
     /// (`custom_property_reads`): the read bits when every use of `var(--name)` in a sheet or an
     /// inline style that can reach the node or its subtree is in a paint property's value, `None`
@@ -2194,6 +2199,25 @@ fn same_numeric_kind(was: Option<&str>, is: Option<&str>) -> bool {
     }
 }
 
+/// C2X-ROOT-CLASS-PAINT: whether a write of an element's `class` from `old` to `new` (`None`:
+/// removed) changes only classes whose rules declare colours only (`DomHost::paint_classes`), so
+/// no box moves. A write that changes no class is not one (it marks nothing anyway).
+fn paint_class_write(host: &DomHost, old: Option<&str>, new: Option<&str>) -> bool {
+    let Some(paint) = host.paint_classes.as_ref() else {
+        return false;
+    };
+    // Shadow trees' sheets and `:host-context()` are outside the engine's index.
+    if host.document.as_ref().is_none_or(|d| d.has_shadow_roots()) {
+        return false;
+    }
+    fn split(v: Option<&str>) -> std::collections::HashSet<&str> {
+        v.unwrap_or("").split_ascii_whitespace().collect()
+    }
+    let (before, after) = (split(old), split(new));
+    let mut changed = before.symmetric_difference(&after).peekable();
+    changed.peek().is_some() && changed.all(|class| paint(class))
+}
+
 /// Elements a write under or to which may change something outside its
 /// box even when hidden: sheets, metadata, scripts, templates and slots,
 /// what a select or a picture draws from, replaced and embedded content,
@@ -2305,6 +2329,14 @@ fn write_reach(host: &DomHost, args: &[JsValue], dirty: &crate::DirtyMark) -> (R
     let container = if node.is_element() { Some(node.clone()) } else { node.parent() };
     match container {
         Some(c) if under_hidden(host, &c, dirty) => (Reach::Unseen, cause),
+        _ if cause == "class" && is_html_element(&node) => {
+            let new = (op == "setAttr").then(|| string_arg(args, 4).unwrap_or(""));
+            let old = node.get_attribute("class");
+            match paint_class_write(host, old.as_deref(), new) {
+                true => (Reach::Paint(crate::LAYER_PAINT), cause),
+                false => (Reach::Seen, cause),
+            }
+        }
         _ if cause == "style" && is_html_element(&node) => {
             let new = (op == "setAttr").then(|| string_arg(args, 4).unwrap_or(""));
             let old = node.get_attribute("style");

@@ -843,6 +843,10 @@ pub(crate) struct ViewLayout {
     /// such restyle's build went into.
     pub(crate) script_roots: RefCell<Option<Vec<usize>>>,
     pub(crate) script_walked: Cell<Option<usize>>,
+    /// C2X-ROOT-CLASS-PAINT: every element in `script_roots` was written in a way the sheets say
+    /// changes only paint (`restyle_invalidation::PAINT_DECLARED`): the restyle needs no kept
+    /// tree to compare with, and may start at the root element or body.
+    pub(crate) script_roots_declared: Cell<bool>,
     /// REG-TRANS-FASTPATH: a registered custom property's transition runs, so the animation frame
     /// took no paint-only path (`animation_frame`); the elements that animate (raw NodeIds), for
     /// the coming relayout to restyle alone on the LPF1 short path (`Engine::relayout`). Under

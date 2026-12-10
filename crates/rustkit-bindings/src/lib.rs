@@ -3830,6 +3830,14 @@ impl DomBindings {
         self.dom_host.borrow_mut().style_attr_rules = probe;
     }
 
+    /// C2X-ROOT-CLASS-PAINT: whether a change of the class named can switch only paint (every
+    /// rule naming it declares colours only), asked when script writes an element's `class`: if
+    /// every class the write changes is one, no box moves and a geometry read after it answers
+    /// from the published layout. Without a probe the answer is no.
+    pub fn set_paint_classes_probe(&self, probe: Option<std::rc::Rc<dyn Fn(&str) -> bool>>) {
+        self.dom_host.borrow_mut().paint_classes = probe;
+    }
+
     /// REBUILD-AUDIT-READS: whether the page's sheets have an `@container` rule, asked before a
     /// read of computed style alone styles the page without a layout: with one, the read lays
     /// the page out instead (container queries answer with laid-out sizes). Without a probe
