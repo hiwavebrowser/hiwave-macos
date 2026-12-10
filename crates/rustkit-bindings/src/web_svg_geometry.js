@@ -25,7 +25,11 @@
             return o;
         };
     }
-    var rect = valueType('SVGRect', ['x', 'y', 'width', 'height']);
+    var makeRect = valueType('SVGRect', ['x', 'y', 'width', 'height']);
+    // An SVGRect's fields are `float` (Chrome for Testing 148 reads 5.4 back as 5.400000095367432).
+    function rect(values) {
+        return makeRect(values.map(function (v) { return typeof v === 'number' ? Math.fround(v) : v; }));
+    }
     var point = valueType('SVGPoint', ['x', 'y']);
 
     // An absent or unreadable attribute is written `x`: the default.
@@ -88,10 +92,10 @@
     // it has nothing to measure.
     // One call's boxes, by element: a target that nested uses reach by many paths (each group
     // holding two uses of the next) is measured once per call, not once per path (#1835 R2).
-    var MEMO = null;
+    var MEMO = null, OUTER = null;
     function boxOf(el) {
         var top = MEMO === null;
-        if (top) MEMO = new NewWeakMap();
+        if (top) { MEMO = new NewWeakMap(); DISPLAY_NONE = new NewWeakMap(); OUTER = el; }
         try {
             var hit = mapGet(MEMO, el);
             if (hit) return hit.box;
@@ -99,7 +103,7 @@
             mapSet(MEMO, el, { box: box });
             return box;
         } finally {
-            if (top) MEMO = null;
+            if (top) { MEMO = null; DISPLAY_NONE = null; OUTER = null; }
         }
     }
     function boxOfElement(el) {
@@ -115,6 +119,8 @@
         for (var i = 0; i < kids.length; i++) {
             var kid = kids[i];
             if (kid.namespaceURI !== SVG_NS || !(kid instanceof Graphics) || kid.localName === 'defs') continue;
+            // A `display: none` child draws nothing and adds nothing (#1835 R1, o_desc_none).
+            if (displayNone(kid)) continue;
             var b = boxOf(kid);
             if (!b) continue;
             var m = localMatrix(kid);
@@ -203,19 +209,40 @@
         var own = parseLength(target, t, whole);
         return !isFinite(own) ? whole : own < 0 ? 0 : own;
     }
+    // Kept per call with the boxes (`MEMO`): getComputedStyle is the dearest step of a
+    // measurement, and nested reuse asks of one element as a child, a use and a target.
+    var DISPLAY_NONE = null;
     function displayNone(el) {
-        return typeof g.getComputedStyle === 'function' && g.getComputedStyle(el).display === 'none';
+        if (DISPLAY_NONE) {
+            var hit = mapGet(DISPLAY_NONE, el);
+            if (hit !== undefined) return hit;
+        }
+        var none = typeof g.getComputedStyle === 'function' && g.getComputedStyle(el).display === 'none';
+        if (DISPLAY_NONE) mapSet(DISPLAY_NONE, el, none);
+        return none;
     }
     // Not rendered: the element or an ancestor is `display: none`.
     function unrendered(el) {
         for (var n = el; n && n.nodeType === 1; n = n.parentNode) if (displayNone(n)) return true;
         return false;
     }
+    // What getBBox of the measured element itself asks (Chrome for Testing 148): it has no box when
+    // it is `display: none` or its outermost `<svg>` is not rendered (no SVG layout at all); a
+    // `display: none` group between them leaves the geometry (o_anc_none), unlike the client rect.
+    function outerUnrendered(el) {
+        if (displayNone(el)) return true;
+        var root = null;
+        for (var n = el.parentNode; isSvg(n); n = n.parentNode) if (n.localName === 'svg') root = n;
+        return !!root && unrendered(root);
+    }
     function useBox(use) {
         var target = useTarget(use);
         if (!target || USING.indexOf(target) >= 0 || USING.indexOf(use) >= 0) return null;
         // A use that is not rendered, or whose target is `display: none`, draws nothing (#1835 R1).
-        if (unrendered(use) || displayNone(target)) return null;
+        // Only the element being measured looks at its ancestors: a use reached inside a symbol is
+        // measured as the copy under the outer use, so the hidden sprite the symbol sits in does
+        // not matter, only the use's and its target's own display (#1835 R2).
+        if ((use === OUTER ? outerUnrendered(use) : displayNone(use)) || displayNone(target)) return null;
         USING.push(use);
         try {
             var b, kind = target.localName, whole = useViewport(use);
