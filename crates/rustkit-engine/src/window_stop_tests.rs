@@ -264,3 +264,15 @@ fn a_module_stop_suppresses_dom_content_loaded_and_load() {
     let (text, _) = run_served(vec![("/", "text/html", page)], "/never");
     assert_eq!(text, "C rs:interactive rs:complete in:complete");
 }
+
+/// Chrome 148 (c21): a `stop()` from a `DOMContentLoaded` handler also suppresses `load`;
+/// `readyState` is `complete` from there on and never steps back.
+#[test]
+fn a_stop_from_a_dom_content_loaded_handler_suppresses_load() {
+    let page = "<p id=r>C21</p><script>var r=document.getElementById('r'); \
+document.addEventListener('readystatechange',function(){r.textContent+=' rs:'+document.readyState}); \
+window.addEventListener('DOMContentLoaded',function(){r.textContent+=' D'; window.stop(); r.textContent+=' in:'+document.readyState}); \
+window.addEventListener('load',function(){r.textContent+=' L'});</script>";
+    let (_, text, _, _) = run(page);
+    assert_eq!(text, "C21 rs:interactive D rs:complete in:complete");
+}
