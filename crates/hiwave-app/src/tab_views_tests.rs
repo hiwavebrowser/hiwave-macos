@@ -452,6 +452,54 @@ fn mute_goes_to_its_own_tab() {
     }
 }
 
+/// A local server whose page arrives after `delay`, so a load is still in
+/// progress when the test acts.
+fn slow_server(delay: Duration) -> String {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            std::thread::sleep(delay);
+            let body = "<title>slow</title><p>slow</p>";
+            let mut stream = stream;
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    format!("http://127.0.0.1:{port}")
+}
+
+/// R2 note 1 on #1842: an inline page (`HIWAVE_CONTENT_THREAD=0`) whose load
+/// holds its endpoint must still hear that its tab was hidden; dropping the
+/// command left it focused and shown until a later switch.
+#[test]
+fn a_tab_hidden_mid_load_hears_it() {
+    let base = slow_server(Duration::from_millis(400));
+    let content = make(Mode::Inline);
+    load(&content, &page("A"));
+    let view = rk(&content);
+    view.wry_load_url(&format!("{base}/slow")).expect("load");
+    assert!(view.step_load(), "the load is still in progress");
+    view.set_tab_shown(false);
+    let deadline = Instant::now() + WAIT;
+    while view.step_load() {
+        assert!(Instant::now() < deadline, "the page did not load");
+    }
+    assert_eq!(read(&content, "document.title"), "slow");
+    assert_eq!(read(&content, "document.hasFocus()"), "false", "the hidden tab is not focused");
+}
+
 /// R2 on #1828: the app's jar is process-wide, so tests would share it
 /// across parallel tests (cookies ignore the port: every local test server
 /// is `127.0.0.1`). Views a test makes on their own keep their own jar; a
