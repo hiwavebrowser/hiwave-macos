@@ -60,6 +60,10 @@
     var queue = create(null), queued = 0;
     function emptyQueue() { queue = create(null); queued = 0; queuedBody = 0; }
     var pending = create(null);
+    // Requests window.stop() lets go on (sendBeacon's and keepalive fetches': they left the page when
+    // they were asked for, Chrome 148): their callback is settled as aborted, the request is not
+    // recalled.
+    var leaving = create(null);
     // Callbacks set aside because the JavaScript budget was spent before
     // their answer could be delivered. fail_all does not settle them; the
     // engine puts them back when a later turn can run them.
@@ -81,6 +85,7 @@
         var done = pending[id];
         if (!done) return false;
         delete pending[id];
+        delete leaving[id];
         try {
             done(result);
         } catch (e) {
@@ -117,7 +122,7 @@
 
         // `beacon`: sendBeacon's request (NetRequest::beacon). A separate argument, never a
         // descriptor field: only the bindings' own code reaches `__rk.net`.
-        request: function (desc, done, beacon) {
+        request: function (desc, done, beacon, keepalive) {
             if (typeof done !== 'function') throw new TypeErr('a request needs a callback');
             if (queued >= MAX_QUEUED) return 0;
             var body = own(desc, 'body_b64') == null ? null : text(own(desc, 'body_b64'));
@@ -142,6 +147,7 @@
             if (queued >= MAX_QUEUED) { if (body !== null) queuedBody -= body.length; return 0; }
             queue[queued++] = item;
             pending[id] = done;
+            if (beacon === true || keepalive === true) leaving[id] = true;
             return id;
         },
 
@@ -150,6 +156,7 @@
         cancel: function (id) {
             if (FR) FR(6, id, 0);
             delete pending[id];
+            delete leaving[id];
             for (var i = 0; i < queued; i++) {
                 if (queue[i].id === id) {
                     if (queue[i].body_b64 !== null) queuedBody -= queue[i].body_b64.length;
@@ -170,8 +177,9 @@
             var ids = keys(pending);
             for (var i = 0; i < ids.length; i++) {
                 var id = number(ids[i]);
+                var goes = leaving[id] === true;
                 settle(id, bare({ id: id, ok: false, aborted: true, error: 'stopped' }));
-                bridge.cancel(id);
+                if (!goes) bridge.cancel(id);
             }
         },
 
