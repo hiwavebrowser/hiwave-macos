@@ -4908,8 +4908,50 @@ mod tests {
         let bindings = DomBindings::new(runtime).unwrap();
 
         let result = bindings.evaluate("window.navigator.userAgent").unwrap();
-        assert!(matches!(result, JsValue::String(s) if s.contains("RustKit")));
+        assert!(matches!(result, JsValue::String(s) if s == rustkit_common::identity::user_agent()));
     }
+
+    /// A document's navigator reports the network identity the HTTP layer
+    /// sends (docs/NETWORK_IDENTITY.md), with Chromium's derived values
+    /// (Chromium 143, Playwright's build, on macOS: `appVersion` is the UA
+    /// after `Mozilla/`, vendor "Google Inc.", productSub "20030107").
+    #[test]
+    fn navigator_reports_the_network_identity() {
+        use rustkit_common::identity;
+        let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+        let ua = identity::user_agent();
+        assert_eq!(eval_string(&b, "String(navigator.userAgent)"), ua);
+        assert_eq!(eval_string(&b, "String(navigator.appVersion)"), &ua["Mozilla/".len()..]);
+        assert_eq!(eval_string(&b, "String(navigator.vendor)"), "Google Inc.");
+        assert_eq!(eval_string(&b, "String(navigator.product)"), "Gecko");
+        assert_eq!(eval_string(&b, "String(navigator.productSub)"), "20030107");
+        assert_eq!(eval_string(&b, "String(navigator.appName + navigator.appCodeName)"), "NetscapeMozilla");
+        // No Safari claim anywhere on the object.
+        assert_eq!(eval_string(&b, "String(/Version\\/|605\\.1\\.15|Apple Computer/.test(navigator.userAgent + navigator.appVersion + navigator.vendor))"), "false");
+    }
+
+    /// `navigator.userAgentData` (UA-CH) carries the same brands as the
+    /// `Sec-CH-UA` header, in a secure context only, as Chromium exposes it.
+    #[test]
+    fn navigator_user_agent_data_matches_the_client_hints() {
+        use rustkit_common::identity;
+        let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+        // about:blank is not a secure context here: no userAgentData.
+        assert_eq!(eval_string(&b, "String(navigator.userAgentData)"), "undefined");
+        b.set_location(&Url::parse("https://example.test/").unwrap()).unwrap();
+        let brands = eval_string(&b, "navigator.userAgentData.brands.map(function (x) { return '\"' + x.brand + '\";v=\"' + x.version + '\"'; }).join(', ')");
+        assert_eq!(brands, identity::sec_ch_ua());
+        assert_eq!(eval_string(&b, "String(navigator.userAgentData.mobile)"), "false");
+        assert_eq!(eval_string(&b, "String(navigator.userAgentData.platform)"), identity::CH_PLATFORM);
+        assert_eq!(eval_string(&b, "JSON.stringify(navigator.userAgentData.toJSON())"),
+                   eval_string(&b, "JSON.stringify({brands: navigator.userAgentData.brands, mobile: false, platform: navigator.userAgentData.platform})"));
+        b.evaluate("var __hev = null; navigator.userAgentData.getHighEntropyValues(['fullVersionList', 'architecture']).then(function (v) { __hev = v; });").unwrap();
+        b.run_jobs().unwrap();
+        let full = eval_string(&b, "__hev ? __hev.fullVersionList.map(function (x) { return x.brand + ' ' + x.version; }).join(', ') : 'pending'");
+        assert!(full.contains(&format!("HiWave {}", identity::HIWAVE_VERSION)), "{full}");
+        assert!(full.contains("Chromium 148.0.0.0"), "{full}");
+    }
+
 
     #[test]
     fn test_local_storage() {
@@ -5164,9 +5206,10 @@ mod tests {
         // navigator facts.
         assert_eq!(probe("String(navigator.hardwareConcurrency > 0)"), "true");
         assert_eq!(probe("String([navigator.maxTouchPoints, navigator.cookieEnabled, navigator.webdriver].join())"), "0,true,false");
-        // Something defined first wins: the shim never overwrites.
+        // Something defined first wins: the shim never overwrites the
+        // identity installed before it.
         let bindings = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
-        assert_eq!(eval_string(&bindings, "String(navigator.userAgent)"), "RustKit/1.0");
+        assert_eq!(eval_string(&bindings, "String(navigator.userAgent)"), rustkit_common::identity::user_agent());
     }
 
     /// `navigator.platform` names the OS the engine runs on, as Chromium's

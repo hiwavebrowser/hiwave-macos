@@ -1571,6 +1571,29 @@ pub mod blocking {
 mod tests {
     use super::*;
 
+    /// The profile's UA travels with its client hints, right after it, and a
+    /// caller's own copies of either never reach the wire: the header and
+    /// the hints cannot disagree (docs/NETWORK_IDENTITY.md).
+    #[test]
+    fn h2_request_headers_carry_the_profile_client_hints() {
+        let ua = rustkit_common::identity::user_agent();
+        let mut headers = HeaderMap::new();
+        headers.insert("user-agent", HeaderValue::from_static("Spoof/1.0"));
+        headers.insert("sec-ch-ua", HeaderValue::from_static("\"Spoof\";v=\"1\""));
+        let pairs = h2_request_headers(ua, &headers);
+        let names: Vec<&str> = pairs.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(&names[..4], &["user-agent", "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform"]);
+        assert_eq!(pairs[0].1.to_str().unwrap(), ua);
+        assert_eq!(pairs[1].1.to_str().unwrap(), rustkit_common::identity::sec_ch_ua());
+        assert_eq!(pairs[2].1.to_str().unwrap(), "?0");
+        assert_eq!(names.iter().filter(|n| **n == "sec-ch-ua").count(), 1);
+        assert_eq!(names.iter().filter(|n| **n == "user-agent").count(), 1);
+
+        // Any other UA (a test tool's) sends no hints at all.
+        let pairs = h2_request_headers("HiWave/test", &HeaderMap::new());
+        assert!(pairs.iter().all(|(n, _)| !n.as_str().starts_with("sec-ch-ua")));
+    }
+
     #[test]
     fn h2_request_headers_strip_connection_specific_fields() {
         // RFC 9113 §8.1.2: these are illegal on h2. Before the extract they
@@ -1892,6 +1915,44 @@ mod tests {
         enc.finish().unwrap()
     }
 
+    /// HTTP/1.1 to a potentially trustworthy origin (loopback) sends the
+    /// profile's UA once, with its client hints; a caller's `User-Agent`
+    /// is not sent beside it.
+    #[test]
+    fn http1_sends_the_profile_ua_and_client_hints_once() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut buf = [0u8; 1024];
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                match stream.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => request.extend_from_slice(&buf[..n]),
+                }
+            }
+            tx.send(String::from_utf8_lossy(&request).to_string()).unwrap();
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").unwrap();
+        });
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let client = Client::builder().build().unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert("user-agent", HeaderValue::from_static("Spoof/1.0"));
+        rt.block_on(client.request(Method::GET, &format!("http://127.0.0.1:{port}/"), headers, None))
+            .unwrap();
+        let request = rx.recv().unwrap();
+        let lower = request.to_ascii_lowercase();
+        let ua = rustkit_common::identity::user_agent();
+        assert!(request.contains(&format!("\r\nUser-Agent: {ua}\r\n")), "{request}");
+        assert_eq!(lower.matches("\r\nuser-agent:").count(), 1, "{request}");
+        assert!(request.contains(&format!("\r\nSec-Ch-Ua: {}\r\n", rustkit_common::identity::sec_ch_ua())), "{request}");
+        assert!(request.contains("\r\nSec-Ch-Ua-Mobile: ?0\r\n"), "{request}");
+        assert!(lower.contains("\r\nsec-ch-ua-platform: \""), "{request}");
+    }
+
     #[test]
     fn requests_gzip_and_decodes_it() {
         // Serves gzip only to a client that asks for it, as real sites do;
@@ -2114,10 +2175,11 @@ mod tests {
     #[test]
     fn test_default_config() {
         let config = ClientConfig2::default();
-        assert!(config.user_agent.starts_with("Mozilla/5.0 ("));
-        assert!(config.user_agent.contains("HiWave/1.0"));
-        assert!(config.user_agent.contains("RustKit/1.0"));
-        assert!(!config.user_agent.contains("Chrome"), "never Chrome\'s UA");
+        // The one network identity (docs/NETWORK_IDENTITY.md), never a
+        // Safari claim.
+        assert_eq!(config.user_agent, rustkit_common::identity::user_agent());
+        assert!(!config.user_agent.contains("Version/17"));
+        assert!(!config.user_agent.contains("605.1.15"));
         assert_eq!(config.timeout, Duration::from_secs(30));
         assert_eq!(config.max_redirects, 10);
         assert!(config.follow_redirects);
