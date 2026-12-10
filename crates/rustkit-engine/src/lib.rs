@@ -30956,6 +30956,7 @@ fn parse_color_stops(value: &str, angular: bool) -> Vec<rustkit_css::ColorStop> 
     // Up to two trailing positions, last first.
     let mut positions = Vec::new();
     let mut color_end = value.len();
+    let mut dropped_unknown = false;
     for &sp in spaces.iter().rev() {
         if positions.len() == 2 {
             break;
@@ -30968,6 +30969,12 @@ fn parse_color_stops(value: &str, angular: bool) -> Vec<rustkit_css::ColorStop> 
         match position(token) {
             Some(p) => {
                 positions.push(p);
+                color_end = sp;
+            }
+            // `calc()`, `em`, `vw` and the like: not read, so the stop keeps
+            // its colour with an automatic position (once, from the end).
+            None if positions.is_empty() && !dropped_unknown => {
+                dropped_unknown = true;
                 color_end = sp;
             }
             None => break,

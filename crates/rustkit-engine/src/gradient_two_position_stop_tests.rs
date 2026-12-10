@@ -46,3 +46,23 @@ fn a_color_stop_with_two_positions_is_two_stops() {
          480,200:0,0,255 100,360:3,8,25 3,263:196,196,196 196,456:196,196,196"
     );
 }
+
+/// R1 HOLD (review 6272266598): a position the reader does not understand
+/// (`calc()`, `em`, `rem`, `vw`) must not cost the stop its colour. The stop
+/// keeps its colour with an automatic position, as `develop` did; Chrome 148
+/// paints `linear-gradient(calc(1px) red, calc(2px) blue)` red to blue. Run
+/// by `cargo test -p rustkit-engine --features headless gradient_two_position`.
+#[test]
+fn a_position_the_reader_does_not_understand_keeps_the_colour() {
+    let colours = |stop: &str, angular: bool| {
+        parse_color_stops(stop, angular).iter().map(|s| (s.color, s.position)).collect::<Vec<_>>()
+    };
+    let red = parse_color("red").unwrap();
+    let blue = parse_color("blue").unwrap();
+    for stop in ["red calc(10px + 5%)", "red 2em", "red 1.5rem", "red 10vw", "red calc(50% - 1px)"] {
+        assert_eq!(colours(stop, false), vec![(red, None)], "{stop}");
+    }
+    assert_eq!(colours("blue calc(100% - 1px)", true), vec![(blue, None)]);
+    // A known position next to an unknown one still reads as the known one.
+    assert_eq!(parse_color_stops("red 10% calc(20% + 1px)", false).len(), 1);
+}
