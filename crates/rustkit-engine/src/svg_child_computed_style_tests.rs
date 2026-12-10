@@ -1,7 +1,8 @@
 //! SVG-CHILD-COMPUTED-STYLE: getComputedStyle of an inline `<svg>`'s descendants. They have no
 //! box (the `<svg>` is one replaced box) and were never styled, so a read gave no font-size and no
 //! display at all, even for a class rule; scripts that measure SVG (#1835's `<use>` boxes: `em`
-//! lengths, a class-set `display: none`) read nothing. Expected lines:
+//! lengths, a class-set `display: none`) read nothing. The `<svg>` itself reads `inline` (its box
+//! is `inline-block` for layout), and an author's `inline-block` reads as written. Expected lines:
 //! docs/diagnostics/2026-12-10/svg_child_computed_style_cft148.txt, `window.report()` of the page
 //! beside it in Chrome for Testing 148.0.7778.216
 //! (tools/parity_oracle/svg_child_computed_style_log.mjs).
@@ -25,7 +26,7 @@ fn svg_descendants_have_their_computed_style() {
     let got: String = serde_json::from_str(&got).expect("a JSON string");
     let got: Vec<String> = serde_json::from_str(&got).expect("a JSON array");
     let expected: Vec<&str> = CHROME.lines().filter(|l| !l.starts_with('#') && !l.is_empty()).collect();
-    assert_eq!(expected.len(), 8, "the Chrome report has 8 lines");
+    assert_eq!(expected.len(), 10, "the Chrome report has 10 lines");
     let wrong: Vec<String> = expected
         .iter()
         .enumerate()
