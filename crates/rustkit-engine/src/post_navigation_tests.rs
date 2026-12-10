@@ -285,3 +285,106 @@ fn a_post_redirected_by_307_reaches_the_server_as_in_chrome() {
 fn a_post_redirected_by_308_reaches_the_server_as_in_chrome() {
     check("308", CHROME_308);
 }
+
+// ---- An armed POST belongs to the one load it was armed for ---------------------------------
+//
+// The embedder navigates by URL, so the POST waits on the view for the load of exactly that URL.
+// These pin that it cannot ride along on any other load of the same URL: a later reload, a link
+// to it, a second form, a GET form to it, or a load after it expired. Run by the engine headless
+// lib suite (`post_navigation` filter). The 10 s expiry is the bound for a navigation that never
+// came (a cancelled one); a cancel does not clear it, because the embedder cancels the old
+// load as it starts the submission.
+
+struct Armed {
+    engine: Engine,
+    view: EngineViewId,
+    rt: tokio::runtime::Runtime,
+    port: u16,
+    next: Url,
+}
+
+/// Loads `/p/urlenc`, whose click arms a POST to `/echo`, and takes the navigation.
+fn armed() -> Armed {
+    let port = serve();
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 300, height: 200 }).expect("view");
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let mut a = Armed { engine, view, rt, port, next: Url::parse("http://127.0.0.1:1/").unwrap() };
+    a.get("/p/urlenc");
+    a.next = Url::parse(&a.engine.take_script_navigation(view).expect("the click navigates")).unwrap();
+    a
+}
+
+impl Armed {
+    fn get(&mut self, path: &str) {
+        let url = Url::parse(&format!("http://127.0.0.1:{}{path}", self.port)).unwrap();
+        self.load(url);
+    }
+    fn load(&mut self, url: Url) {
+        self.rt.block_on(self.engine.load_url(self.view, url)).expect("loads");
+    }
+    /// The first line of the echo page: `method=GET` or `method=POST`.
+    fn method(&mut self) -> String {
+        let got = self
+            .engine
+            .execute_script(self.view, "(document.getElementById('r') ? document.getElementById('r').textContent : 'none').split('\\n')[0]")
+            .unwrap();
+        got.trim_start_matches("String(\"").trim_end_matches("\")").to_string()
+    }
+}
+
+#[test]
+fn the_armed_post_is_sent_once_and_a_reload_of_its_url_is_a_get() {
+    let mut a = armed();
+    a.load(a.next.clone());
+    assert_eq!(a.method(), "method=POST", "the submission");
+    a.load(a.next.clone());
+    assert_eq!(a.method(), "method=GET", "a reload or a link to the same URL");
+}
+
+#[test]
+fn another_load_discards_the_armed_post() {
+    let mut a = armed();
+    a.get("/after");
+    assert_eq!(a.method(), "method=GET");
+    a.load(a.next.clone());
+    assert_eq!(a.method(), "method=GET", "the POST was for the load after the click, not a later one");
+}
+
+#[test]
+fn a_second_form_replaces_the_first() {
+    let mut a = armed();
+    // Loading the second form's page discards the first POST; its own click arms its own.
+    a.get("/p/multipart");
+    let next = Url::parse(&a.engine.take_script_navigation(a.view).expect("the second click navigates")).unwrap();
+    a.load(next);
+    assert_eq!(a.method(), "method=POST");
+    let got = a.engine.execute_script(a.view, "document.getElementById('r').textContent.split('\\n')[2]").unwrap();
+    assert!(got.contains("content-type=multipart/form-data"), "the second form's own encoding: {got}");
+    a.load(a.next.clone());
+    assert_eq!(a.method(), "method=GET", "and the first form's POST is gone");
+}
+
+#[test]
+fn a_get_submission_to_the_same_url_clears_it() {
+    let mut a = armed();
+    let sub = rustkit_dom::forms::FormSubmission {
+        url: a.next.to_string(),
+        method: rustkit_dom::forms::FormMethod::Get,
+        content_type: None,
+        body: None,
+        target: String::new(),
+    };
+    a.engine.arm_submission(a.view, sub);
+    a.load(a.next.clone());
+    assert_eq!(a.method(), "method=GET");
+}
+
+#[test]
+fn an_armed_post_expires() {
+    let mut a = armed();
+    let old = std::time::Instant::now().checked_sub(ARMED_POST_TTL + std::time::Duration::from_secs(1)).expect("an old instant");
+    a.engine.views.get(&a.view).unwrap().armed_post.borrow_mut().as_mut().expect("armed").armed_at = old;
+    a.load(a.next.clone());
+    assert_eq!(a.method(), "method=GET", "the navigation never came; a later link to the URL is not the submission");
+}
