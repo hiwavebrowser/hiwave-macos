@@ -100,6 +100,11 @@ class Verdicts(unittest.TestCase):
         head = "d437f2df7" + "0" * 31
         self.assertEqual(review.verdicts({"comments": [comment(note)]}), [])
         self.assertFalse(review.r1_ok({"comments": [comment(note)]}, head, lambda s, h: h.startswith(s))[0])
+        # #1808 R1 nit 1: the verdict word comes straight after "R1" (and punctuation, or "Review:"), so
+        # prose between them is not a verdict.
+        for line in ("R1 not yet CLEAR @ a0208361", "Delta R1 request (same reviewer as the HOLD) @ a0208361",
+                     "R1 is waiting on the CLEAR @ a0208361"):
+            self.assertEqual(review.verdicts({"comments": [comment(line)], "reviews": [rev(line, HEAD)]}), [], line)
         for line in ("r1-clear added @ a0208361", "R1-CLEAR @ a0208361", "label r2-pass @ a0208361",
                      "the r1 was clear @ a0208361", "R1: clear @ a0208361"):
             self.assertEqual(review.verdicts({"comments": [comment(line)], "reviews": [rev(line, HEAD)]}), [], line)
