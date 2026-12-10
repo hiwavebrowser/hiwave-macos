@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use hiwave_core::types::TabId;
 use rustkit_viewhost::Bounds;
 
-use crate::tab_views::{apply_page_update, Activation, TabViews};
+use crate::tab_views::{apply_page_update, Activation, FindState, TabViews};
 use crate::webview_rustkit::RustKitView;
 use crate::UnifiedContentWebView;
 
@@ -363,6 +363,67 @@ fn page_a_compose(page_a: &UnifiedContentWebView) {
     view.read_for_test("document.getElementById('f').focus()");
     view.ime_input(rustkit_viewhost::ImeInput::SetMarked("ka".into()));
     assert_eq!(read_until(page_a, "document.getElementById('f').value", |v| v == "ka"), "ka");
+}
+
+fn words(name: &str, text: &str) -> String {
+    format!("<title>{name}</title><body><p>{text}</p></body>")
+}
+
+/// Poll until `tab`'s search has been answered.
+fn answered(views: &mut TabViews, tab: TabId) {
+    let deadline = Instant::now() + WAIT;
+    while !views.poll_finds().contains(&tab) {
+        assert!(Instant::now() < deadline, "the find was not answered");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn found(query: &str, count: i64, index: i64) -> Option<FindState> {
+    Some(FindState { query: query.into(), case_sensitive: false, count, index })
+}
+
+const MARKS: &str = "document.querySelectorAll('.zen-find-match').length";
+
+/// Section 4.4: each tab keeps its own find bar. A search runs in the shown
+/// tab only; switching shows the shown tab's bar (closed for a tab that
+/// never searched) and back again finds "2 of 3" where it was.
+#[test]
+fn find_state_follows_tab() {
+    for mode in MODES {
+        let (a, b) = (TabId(9171), TabId(9172));
+        let mut views = TabViews::new(true, Some(a), make(mode));
+        load(&views.active_content(), &words("A", "apple pear apple plum apple"));
+        views.mark_loaded(a);
+        let page_a = views.active_content();
+        views.find("apple", false, "reset");
+        answered(&mut views, a);
+        views.find("apple", false, "next");
+        answered(&mut views, a);
+        assert_eq!(views.find_state(a).cloned(), found("apple", 3, 1), "{mode:?}");
+
+        assert_eq!(select(&mut views, b, mode, &words("B", "apple tart")), Activation::Shown { load: true }, "{mode:?}");
+        let page_b = views.active_content();
+        assert_eq!(views.find_state(b), None, "{mode:?}: B never searched");
+        assert_eq!(read(&page_b, MARKS), "0", "{mode:?}");
+
+        views.find("apple", false, "reset");
+        answered(&mut views, b);
+        assert_eq!(views.find_state(b).cloned(), found("apple", 1, 0), "{mode:?}");
+        assert_eq!(views.find_state(a).cloned(), found("apple", 3, 1), "{mode:?}: A untouched");
+        assert_eq!(read(&page_a, MARKS), "3", "{mode:?}");
+
+        assert_eq!(views.activate(a, || None), Activation::Shown { load: false }, "{mode:?}");
+        assert_eq!(views.find_state(a).cloned(), found("apple", 3, 1), "{mode:?}: A's bar as it was");
+        // Closing A's bar leaves B's.
+        views.find("", false, "reset");
+        answered(&mut views, a);
+        assert_eq!(views.find_state(a), None, "{mode:?}");
+        assert_eq!(read(&page_a, MARKS), "0", "{mode:?}");
+        assert_eq!(views.find_state(b).cloned(), found("apple", 1, 0), "{mode:?}");
+        // A closed tab's bar goes with it.
+        assert_eq!(views.retain(|tab| tab != b), vec![b], "{mode:?}");
+        assert_eq!(views.find_state(b), None, "{mode:?}");
+    }
 }
 
 /// R2 on #1828: the app's jar is process-wide, so tests would share it

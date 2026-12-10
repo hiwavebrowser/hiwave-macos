@@ -53,6 +53,19 @@ pub(crate) enum Activation {
     Shown { load: bool },
 }
 
+/// MULTI-VIEW-TABS section 4.4: a tab's find bar. Open while the tab has
+/// one; what it searched for and where it is ("2 of 3"). Kept with the tab:
+/// switching away and back shows it again, and another tab's search does
+/// not touch it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct FindState {
+    pub(crate) query: String,
+    pub(crate) case_sensitive: bool,
+    /// Matches on the page, and the current one (-1: none).
+    pub(crate) count: i64,
+    pub(crate) index: i64,
+}
+
 struct Live {
     content: Arc<UnifiedContentWebView>,
     /// Built, never loaded: the first show loads the tab's URL.
@@ -82,6 +95,21 @@ impl TabViews {
             }
         }
         Self { per_tab, live, active, current: content }
+    }
+
+    /// Search the shown tab's page (`direction`: reset, next or prev). An
+    /// empty query closes the tab's find bar and clears the page's marks.
+    /// The answer is read by [`Self::poll_finds`].
+    pub(crate) fn find(&mut self, _query: &str, _case_sensitive: bool, _direction: &str) {}
+
+    /// The tabs whose page answered a search since the last call.
+    pub(crate) fn poll_finds(&mut self) -> Vec<TabId> {
+        Vec::new()
+    }
+
+    /// `tab`'s find bar, `None` when closed.
+    pub(crate) fn find_state(&self, _tab: TabId) -> Option<&FindState> {
+        None
     }
 
     pub(crate) fn per_tab(&self) -> bool {
