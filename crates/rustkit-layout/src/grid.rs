@@ -466,12 +466,15 @@ impl<'a> GridItem<'a> {
             return min_width + margins;
         }
 
-        // Check for explicit width
+        // Check for explicit width. A percentage is a share of the item's
+        // grid AREA, which is what the columns are being sized to find: for
+        // the contribution it behaves as `auto` (css-grid-1 §11.5,
+        // css-sizing-3 §5.2.1), and so does a percentage `min-width` below.
+        // Resolved against the grid container, a `width: 100%` item made its
+        // `3fr` column the whole grid and its neighbour 0 (shopify's
+        // mega-menu list: 1100 wide, Chromium 148 764).
         match &style.width {
             Length::Px(w) => return *w + margins,
-            Length::Percent(p) if container_width > 0.0 => {
-                return container_width * p / 100.0 + margins;
-            }
             l if is_font_or_viewport_relative(l) => {
                 return self.layout_box.length_to_px(l, container_width) + margins;
             }
@@ -481,7 +484,6 @@ impl<'a> GridItem<'a> {
         // Check for min-width
         let min_width = match &style.min_width {
             Length::Px(w) => *w,
-            Length::Percent(p) if container_width > 0.0 => container_width * p / 100.0,
             l if is_font_or_viewport_relative(l) => self.layout_box.length_to_px(l, container_width),
             _ => 0.0,
         };
@@ -1576,67 +1578,17 @@ pub(crate) fn height_is_percent_of_containing_block(style: &ComputedStyle) -> bo
     }
 }
 
-fn layout_grid_container_in(
-    container: &mut LayoutBox,
-    container_width: f32,
-    container_height: f32,
-    percent_resolution: Option<Option<f32>>,
-) {
-    let style = &container.style;
-
-    // Skip if not a grid container
-    if !style.display.is_grid() {
-        return;
-    }
-    // A grid item is a formatting root (css-grid-1 §6): it encloses its
-    // floats. Marked before anything lays an item out.
-    for child in &mut container.children {
-        child.formatting_root = true;
-    }
-    let style = &container.style;
-
-    debug!(
-        "Grid layout: container {}x{}, {} children",
-        container_width,
-        container_height,
-        container.children.len()
-    );
-
-    // A grid with a px (or font- or viewport-relative) `height` has that
-    // height, whatever the caller measured. The block path lays a grid out
-    // BEFORE it resolves the box's height, so what it passes is the height
-    // of the children stacked as blocks: a 300px grid of three one-line
-    // items was laid out as if 60px tall, and `align-content` had no free
-    // space to share, nor `stretch` any to give its rows.
-    // The caller's answer for a percentage height; `None` for any other
-    // height, or when the caller did not resolve it (then style decides).
-    let percent_resolution =
-        percent_resolution.filter(|_| height_is_percent_of_containing_block(style));
-    let definite_height = own_definite_height(container).or(percent_resolution.flatten());
-    let container_height = definite_height.unwrap_or(container_height);
-
-    // Compute gaps
-    // Against the container's own font size and viewport, not a fixed 16px:
-    // `column-gap: 1em` at 20px is 20.
-    let column_gap = container.length_to_px(&style.column_gap, container_width);
-    let row_gap = container.length_to_px(&style.row_gap, container_height);
-
-    // Create grid layout
-    let mut grid = GridLayout::new(
-        &style.grid_template_columns,
-        &style.grid_template_rows,
-        &style.grid_auto_columns,
-        &style.grid_auto_rows,
-        column_gap,
-        row_gap,
-        style.grid_auto_flow,
-    );
-
-    // Set template areas for named area placement
-    grid.set_template_areas(style.grid_template_areas.clone());
-
-    // Expand auto-fill/auto-fit patterns now that we have container size
-    grid.expand_auto_repeats(container_width, container_height, definite_height);
+/// Phases 1-4.5 of `layout_grid_container_in`: the grid items of `children`
+/// with their lines resolved against `grid` (named lines, negative lines,
+/// spans), the explicitly placed ones first and the rest auto-placed in
+/// order-modified document order, the implicit tracks they need added to
+/// `grid`, and empty `auto-fit` tracks collapsed. Moved out unchanged so a
+/// subgrid can place its own items the same way.
+fn place_grid_items<'a>(
+    grid: &mut GridLayout,
+    children: &'a [LayoutBox],
+    style: &ComputedStyle,
+) -> Vec<GridItem<'a>> {
 
     // Negative line numbers count back from the end of the EXPLICIT grid
     // (CSS Grid §8.3): with no explicit columns, `-1` is line 1. Resolve
@@ -1667,8 +1619,7 @@ fn layout_grid_container_in(
 
     // Collect items with placement info
     // Use set_placement_with_grid to resolve named lines
-    let mut items: Vec<GridItem> = container
-        .children
+    let mut items: Vec<GridItem> = children
         .iter()
         .filter(|child| is_grid_item(child))
         .map(|child| {
@@ -1680,7 +1631,7 @@ fn layout_grid_container_in(
                 row_start: explicit_line(&child.style.grid_row_start, explicit_rows),
                 row_end: explicit_line(&child.style.grid_row_end, explicit_rows),
             };
-            item.set_placement_with_grid(&placement, &grid);
+            item.set_placement_with_grid(&placement, grid);
             item
         })
         .collect();
@@ -1871,6 +1822,72 @@ fn layout_grid_container_in(
         grid.collapse_empty_auto_fit_columns(&column_occupied);
         grid.collapse_empty_auto_fit_rows(&row_occupied);
     }
+    items
+}
+
+fn layout_grid_container_in(
+    container: &mut LayoutBox,
+    container_width: f32,
+    container_height: f32,
+    percent_resolution: Option<Option<f32>>,
+) {
+    let style = &container.style;
+
+    // Skip if not a grid container
+    if !style.display.is_grid() {
+        return;
+    }
+    // A grid item is a formatting root (css-grid-1 §6): it encloses its
+    // floats. Marked before anything lays an item out.
+    for child in &mut container.children {
+        child.formatting_root = true;
+    }
+    let style = &container.style;
+
+    debug!(
+        "Grid layout: container {}x{}, {} children",
+        container_width,
+        container_height,
+        container.children.len()
+    );
+
+    // A grid with a px (or font- or viewport-relative) `height` has that
+    // height, whatever the caller measured. The block path lays a grid out
+    // BEFORE it resolves the box's height, so what it passes is the height
+    // of the children stacked as blocks: a 300px grid of three one-line
+    // items was laid out as if 60px tall, and `align-content` had no free
+    // space to share, nor `stretch` any to give its rows.
+    // The caller's answer for a percentage height; `None` for any other
+    // height, or when the caller did not resolve it (then style decides).
+    let percent_resolution =
+        percent_resolution.filter(|_| height_is_percent_of_containing_block(style));
+    let definite_height = own_definite_height(container).or(percent_resolution.flatten());
+    let container_height = definite_height.unwrap_or(container_height);
+
+    // Compute gaps
+    // Against the container's own font size and viewport, not a fixed 16px:
+    // `column-gap: 1em` at 20px is 20.
+    let column_gap = container.length_to_px(&style.column_gap, container_width);
+    let row_gap = container.length_to_px(&style.row_gap, container_height);
+
+    // Create grid layout
+    let mut grid = GridLayout::new(
+        &style.grid_template_columns,
+        &style.grid_template_rows,
+        &style.grid_auto_columns,
+        &style.grid_auto_rows,
+        column_gap,
+        row_gap,
+        style.grid_auto_flow,
+    );
+
+    // Set template areas for named area placement
+    grid.set_template_areas(style.grid_template_areas.clone());
+
+    // Expand auto-fill/auto-fit patterns now that we have container size
+    grid.expand_auto_repeats(container_width, container_height, definite_height);
+    // Phases 1-4.5: resolve, place and auto-place the items (`place_grid_items`).
+    let mut items: Vec<GridItem> = place_grid_items(&mut grid, &container.children, style);
 
     // Phase 5: Size tracks with item contributions
     // Per CSS Grid Level 1, Section 11.5: Resolve intrinsic track sizes
@@ -2296,6 +2313,11 @@ fn layout_grid_container_in(
         }
 
         if !child.children.is_empty() {
+            if !child.style.display.is_grid()
+                && (child.style.display.is_flex() || !item_children_flow_inline(child))
+            {
+                rebase_percent_edges(child);
+            }
             if child.style.display.is_flex() {
                 // Nested flex container. Phase 8 handed it its grid area; the
                 // flex pass sizes an auto-height container by its content and
@@ -2392,9 +2414,23 @@ fn layout_grid_container_in(
                 // overflow. An auto height is the line extent, capped by a
                 // px `max-height`.
                 let area_height = child.dimensions.content.height;
+                // The children's percentage heights resolve against the item
+                // when it is definite, as in the block arm below (GR6): a
+                // height of its own, or stretched to its row. `None` sent
+                // them to the viewport (google's doodle block was 600, not 30).
+                let percent_base = (!matches!(child.style.height, Length::Auto)
+                    || stretches_to_its_row(child, &container_align_items))
+                .then_some(area_height);
+                // The item's first layout, at an auto height, marked its
+                // children's percentages `auto` (`mark_percent_height_bases`);
+                // against a definite base they resolve.
+                if percent_base.is_some() {
+                    let cb = child.dimensions.clone();
+                    child.mark_percent_height_bases(percent_base, &cb);
+                }
                 let mut margins = crate::MarginCollapseContext::new();
                 let mut floats = crate::FloatContext::new();
-                child.layout_block_children_with_collapse(&mut margins, &mut floats, None);
+                child.layout_block_children_with_collapse(&mut margins, &mut floats, percent_base);
                 let cap = match definite_len(child, &child.style.max_height) {
                     Some(max_h) if child.style.box_sizing == BoxSizing::BorderBox => {
                         let pb = child.dimensions.padding.top
@@ -2663,6 +2699,26 @@ fn layout_grid_container_in(
                     // (340,90), its gradient hero still at (60,647) from the
                     // block pre-pass — painted below the fold). Same disease
                     // flex had; same cure (translate_subtree).
+                    // An empty block whose margins collapse through it
+                    // (CSS 2.1 §8.3.1), as block flow treats it: it takes no
+                    // flow space, and all its margins, its children's
+                    // included, stay pending to collapse with the next
+                    // sibling's or the item's end. Banking only its bottom
+                    // after its top was spent made wikipedia's empty
+                    // `#siteNotice { margin: 24px 0 }` item 48 tall (Chrome
+                    // 148: 24), and an empty wrapper lost its children's
+                    // margins (0).
+                    let through_margins = (matches!(
+                        grandchild.box_type,
+                        crate::BoxType::Block | crate::BoxType::AnonymousBlock
+                    ) && grandchild.dimensions.content.height <= 0.0
+                        && grandchild.collapses_through(grid_item_width, crate::FloatSides::default()))
+                    .then(|| {
+                        let mut margins = Vec::new();
+                        grandchild.through_margins(grid_item_width, &mut margins);
+                        margins
+                    });
+
                     let old_x = grandchild.dimensions.content.x;
                     let old_y = grandchild.dimensions.content.y;
                     grandchild.dimensions.content.x = grid_item_x + margin_left + border_left + padding_left;
@@ -2839,6 +2895,12 @@ fn layout_grid_container_in(
                     // bottom and bank margin_bottom in the collapse context,
                     // where the next sibling's margin_top will max against it
                     // instead of stacking on top of it.
+                    if let Some(margins) = through_margins {
+                        for m in margins {
+                            seam_margins.add_margin(m);
+                        }
+                        continue;
+                    }
                     current_y = grandchild.dimensions.content.y + grandchild.dimensions.content.height
                         + grandchild.dimensions.padding.bottom + grandchild.dimensions.border_with_gutter().bottom;
                     seam_margins.reset();
@@ -3930,9 +3992,11 @@ fn min_content_width_impl(layout_box: &LayoutBox, use_own_width: bool) -> f32 {
         return length_min_width_border_box(layout_box).unwrap_or(padding_border);
     }
 
-    // An explicit pixel width fixes the contribution regardless of content.
-    if let (true, Length::Px(w)) = (use_own_width, &style.width) {
-        let w = *w;
+    // An explicit width fixes the contribution regardless of content: `px`,
+    // and the font- and viewport-relative units and `calc()` over them
+    // (`definite_len`); a `width: 11.25rem` card used to fall through to its
+    // text (netflix's Trending Now, Chrome 148: 180).
+    if let Some(w) = use_own_width.then(|| definite_len(layout_box, &style.width)).flatten() {
         return match style.box_sizing {
             BoxSizing::BorderBox => w,
             BoxSizing::ContentBox => w + padding_border,
@@ -4045,7 +4109,12 @@ fn min_content_width_impl(layout_box: &LayoutBox, use_own_width: bool) -> f32 {
             sum += estimate_min_content_width(child) + horizontal_margins(&child.style);
             item_count += 1;
         }
-        return sum + main_gap * item_count.saturating_sub(1) as f32 + padding_border;
+        // Floored at the container's own `min-width`, as the max-content
+        // arm is (wikipedia's page-tools button, `min-width: 32px`). A
+        // percentage `min-width` is not a floor here (R1 nit, left open):
+        // `length_min_width_border_box` resolves lengths only.
+        let content = sum + main_gap * item_count.saturating_sub(1) as f32 + padding_border;
+        return content.max(length_min_width_border_box(layout_box).unwrap_or(0.0));
     }
 
     // Content-derived width. Under white-space that forbids wrapping,
@@ -4302,7 +4371,8 @@ pub(crate) fn own_max_content_width(layout_box: &LayoutBox) -> f32 {
 
     let padding_border = horizontal_padding_border(style);
 
-    if let Length::Px(w) = style.width {
+    // An explicit width, as in `min_content_width_impl`.
+    if let Some(w) = definite_len(layout_box, &style.width) {
         return match style.box_sizing {
             BoxSizing::BorderBox => w,
             BoxSizing::ContentBox => w + padding_border,
@@ -4401,7 +4471,12 @@ pub(crate) fn own_max_content_width(layout_box: &LayoutBox) -> f32 {
         } else {
             widest
         };
-        return content + padding_border;
+        // Floored at the container's own `min-width` (Chrome 148): the
+        // wikipedia page-tools button (`min-width: 32px`, a 20px icon)
+        // contributed 22, and its shrink-to-fit nav came out 2 px wide.
+        // A percentage `min-width` is not floored (R1 nit, left open): it
+        // would resolve against a containing block not known here.
+        return (content + padding_border).max(length_min_width_border_box(layout_box).unwrap_or(0.0));
     }
 
     // One line of max-content: the inline content laid end to end, plus the
@@ -5210,6 +5285,45 @@ fn apply_content_alignment(tracks: &mut [GridTrack], container_size: f32, gap: f
     }
 }
 
+/// Re-resolve the percentage padding and vertical margins of a grid item's
+/// in-flow children against the item's content width, their containing
+/// block's inline size (CSS 2.1 §8.3, §8.4).
+///
+/// The block pre-pass laid the item's subtree out against the whole grid
+/// container, before any track had a size. Phase 9 recomputes a block
+/// child's WIDTH and horizontal edges (`calculate_block_width_based`), but
+/// the vertical edges stayed the pre-pass's, and a flex item's padding is
+/// read straight off `dimensions` by `create_flex_item`. walmart's carousel
+/// card (`height: 0; padding-bottom: 133.108%` in a 434px column of a 1232px
+/// grid) came out 1640 tall, 133% of the grid, where Chrome 148 has 578.
+/// Lengths without a percentage are left as the pre-pass set them.
+fn rebase_percent_edges(item: &mut LayoutBox) {
+    let width = item.dimensions.content.width;
+    for c in item.children.iter_mut() {
+        if matches!(
+            c.style.position,
+            rustkit_css::Position::Absolute | rustkit_css::Position::Fixed
+        ) {
+            continue;
+        }
+        let style = c.style.clone();
+        let rebase = |c: &LayoutBox, l: &Length, v: f32| {
+            if length_has_percent(l) {
+                c.length_to_px(l, width)
+            } else {
+                v
+            }
+        };
+        let d = c.dimensions.clone();
+        c.dimensions.padding.left = rebase(c, &style.padding_left, d.padding.left);
+        c.dimensions.padding.right = rebase(c, &style.padding_right, d.padding.right);
+        c.dimensions.padding.top = rebase(c, &style.padding_top, d.padding.top);
+        c.dimensions.padding.bottom = rebase(c, &style.padding_bottom, d.padding.bottom);
+        c.dimensions.margin.top = rebase(c, &style.margin_top, d.margin.top);
+        c.dimensions.margin.bottom = rebase(c, &style.margin_bottom, d.margin.bottom);
+    }
+}
+
 /// Convert AlignContent to JustifyContent for unified handling.
 /// Both enums have the same values, just different naming conventions.
 fn align_content_to_justify(align: &AlignContent) -> JustifyContent {
@@ -5245,8 +5359,27 @@ fn place_item_in_area(child: &mut LayoutBox, rect: &Rect, container_style: &Comp
     // load-bearing — runs on the area shrunk by the margins, so a
     // stretched item ends up `area - margins` tall rather than
     // swallowing its own margin back into its border box.
-    let (margin_left, margin_right, margin_top, margin_bottom) =
-        item_margins(&child.style);
+    // Percentage margins resolve against the grid area's INLINE size, all
+    // four of them (css-grid-1 §6.5, CSS 2.1 §8.3). `item_margins` serves
+    // the track-sizing estimators, which have no area yet and take them
+    // for 0: a `margin-top: 10%` item in a 200px column sat at 0, Chrome
+    // 148 puts it at 20.
+    let (margin_left, margin_right, margin_top, margin_bottom) = {
+        let (l, r, t, b) = item_margins(&child.style);
+        let pct = |m: &Length, v: f32| {
+            if length_has_percent(m) {
+                child.length_to_px(m, rect.width)
+            } else {
+                v
+            }
+        };
+        (
+            pct(&child.style.margin_left, l),
+            pct(&child.style.margin_right, r),
+            pct(&child.style.margin_top, t),
+            pct(&child.style.margin_bottom, b),
+        )
+    };
     let area = Rect::new(
         rect.x + margin_left,
         rect.y + margin_top,
@@ -5285,10 +5418,15 @@ fn place_item_in_area(child: &mut LayoutBox, rect: &Rect, container_style: &Comp
     // 389).
     // `length_to_px` for the viewport as well: `to_px` took `2vw` for 0.
     let px = |l: &Length, against: f32| child.length_to_px(l, against);
-    let padding_left = px(&child.style.padding_left, border_box_width);
-    let padding_right = px(&child.style.padding_right, border_box_width);
-    let padding_top = px(&child.style.padding_top, border_box_height);
-    let padding_bottom = px(&child.style.padding_bottom, border_box_height);
+    // Percentage padding, like margins, is a share of the grid area's
+    // inline size on all four sides (css-grid-1 §6.5): not the item's
+    // border box, and never its height. Against the height, a
+    // `height: 0; padding-bottom: 50%` card took half of nothing and came
+    // out 0 tall (Chrome 148: 100 in a 200px column).
+    let padding_left = px(&child.style.padding_left, rect.width);
+    let padding_right = px(&child.style.padding_right, rect.width);
+    let padding_top = px(&child.style.padding_top, rect.width);
+    let padding_bottom = px(&child.style.padding_bottom, rect.width);
     let border_left = px(&child.style.border_left_width, border_box_width);
     // CH2.E7: a styled scrollbar's gutter sits inside the border, out of
     // the content box. The content box is derived from the border box

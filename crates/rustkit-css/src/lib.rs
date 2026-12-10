@@ -433,6 +433,108 @@ pub fn set_root_font_px(px: f32) -> f32 {
     ROOT_FONT_PX.with(|r| r.replace(px))
 }
 
+// CQ-UNITS: container query length units (css-contain-3 §8.1). A `cq*` unit
+// is a percentage of the element's query container's content box on one
+// axis: the nearest ancestor with size containment on that axis (`cqw` /
+// `cqi`: `container-type: inline-size` or `size`; `cqh` / `cqb`: `size`
+// only), and the small viewport where there is none. Chrome resolves them
+// to px at computed-value time, from the container's laid-out size. So does
+// the engine: while it cascades a document it installs a resolver here that
+// answers from its `@container` walk (the container sizes of the view's
+// last layout, laid out again while they move), and `parse_length` turns
+// the unit into px. Outside such a build (no resolver) a `cq*` unit has no
+// container to ask and reads as the viewport unit of its axis, exactly the
+// spec's fallback. Horizontal writing modes only: `cqi` is `cqw`, `cqb` is
+// `cqh`.
+
+/// The physical axis a container query length unit measures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CqAxis {
+    /// `cqw`, `cqi`.
+    Width,
+    /// `cqh`, `cqb`.
+    Height,
+}
+
+/// The size of the element-being-styled's query container on an axis, or
+/// the small viewport's when it has none; `None` when no build is styling
+/// (the caller falls back to the viewport unit).
+pub type CqResolver = fn(CqAxis) -> Option<f32>;
+
+thread_local! {
+    static CQ_RESOLVER: std::cell::Cell<Option<CqResolver>> = const { std::cell::Cell::new(None) };
+    static CQ_UNRESOLVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Install (or remove, with `None`) the container query unit resolver on
+/// this thread. Returns the previous one.
+pub fn set_cq_resolver(resolver: Option<CqResolver>) -> Option<CqResolver> {
+    CQ_RESOLVER.with(|r| r.replace(resolver))
+}
+
+/// Whether a `cq*` unit was parsed with no resolver installed since the
+/// last call (which clears it): a build that saw one without the walk
+/// running styles again with it.
+pub fn take_cq_unresolved() -> bool {
+    CQ_UNRESOLVED.with(|f| f.replace(false))
+}
+
+/// Whether a declaration value holds a container query length unit (a
+/// number directly followed by `cqw`, `cqh`, `cqi`, `cqb`, `cqmin` or
+/// `cqmax`). A cheap scan for the build to decide whether to run the walk.
+pub fn value_has_cq_unit(value: &str) -> bool {
+    let b = value.as_bytes();
+    let mut i = 0;
+    while let Some(at) = value[i..].find("cq") {
+        let p = i + at;
+        let after = &b[p + 2..];
+        let digit_before = p > 0 && (b[p - 1].is_ascii_digit() || b[p - 1] == b'.');
+        let unit = matches!(after.first(), Some(b'w' | b'h' | b'i' | b'b'))
+            || after.starts_with(b"min")
+            || after.starts_with(b"max");
+        if digit_before && unit {
+            return true;
+        }
+        i = p + 2;
+    }
+    false
+}
+
+/// `num` of a container query unit as a calc sum: px against the
+/// resolver's container size, or the viewport unit of the axis with no
+/// resolver. `None` for any other unit.
+fn cq_unit_sum(num: f32, unit: &str) -> Option<CalcSum> {
+    let axes: &[CqAxis] = match unit {
+        "cqw" | "cqi" => &[CqAxis::Width],
+        "cqh" | "cqb" => &[CqAxis::Height],
+        "cqmin" | "cqmax" => &[CqAxis::Width, CqAxis::Height],
+        _ => return None,
+    };
+    let mut sum = CalcSum::default();
+    let resolver = CQ_RESOLVER.with(std::cell::Cell::get);
+    let sizes: Option<Vec<f32>> = resolver.and_then(|r| axes.iter().map(|&a| r(a)).collect());
+    match sizes {
+        Some(sizes) => {
+            let size = match unit {
+                "cqmin" => sizes[0].min(sizes[1]),
+                "cqmax" => sizes[0].max(sizes[1]),
+                _ => sizes[0],
+            };
+            sum.px = num / 100.0 * size;
+        }
+        None => {
+            CQ_UNRESOLVED.with(|f| f.set(true));
+            match unit {
+                "cqw" | "cqi" => sum.vw = num,
+                "cqh" | "cqb" => sum.vh = num,
+                "cqmin" => sum.vmin = num,
+                _ => sum.vmax = num,
+            }
+        }
+    }
+    Some(sum)
+}
+
 /// A CSS length value.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum Length {
@@ -1392,6 +1494,10 @@ pub enum FlexBasis {
     Length(f32),
     /// Percentage of container.
     Percent(f32),
+    /// A length the parser cannot fold to px: a `calc()` mixing units, or
+    /// `em`/a viewport unit (needs the item's font size or the viewport).
+    /// Resolved at layout like any `Length::Calc`.
+    Calc(CalcSum),
 }
 
 // ==================== Grid Types ====================
@@ -3089,6 +3195,15 @@ impl ComputedStyle {
         if !self.visibility_collapses(from) {
             self.visibility = from.visibility;
         }
+        // HOVER-FULL-REBUILD: one pair of scrollbar colours for another is
+        // paint; `auto` to a pair (or back) under `scrollbar-width: auto`
+        // turns the `::-webkit-scrollbar` look into the classic bar, of
+        // another thickness, which layout reads.
+        if self.scrollbar_color.is_some() == from.scrollbar_color.is_some()
+            || (self.scrollbar_width != ScrollbarWidth::Auto && self.scrollbar_width == from.scrollbar_width)
+        {
+            self.scrollbar_color = from.scrollbar_color;
+        }
         self.transition_property = from.transition_property.clone();
         self.transition_duration = from.transition_duration;
         self.transition_timing_function = from.transition_timing_function.clone();
@@ -3150,6 +3265,7 @@ impl ComputedStyle {
             && self.box_shadows == other.box_shadows
             && self.outline == other.outline
             && self.visibility == other.visibility
+            && self.scrollbar_color == other.scrollbar_color
             && self.transition_property == other.transition_property
             && self.transition_duration == other.transition_duration
             && self.transition_timing_function == other.transition_timing_function
@@ -4099,6 +4215,8 @@ mod monospace_size_unit_tests;
 mod clip_parse_tests;
 #[cfg(test)]
 mod outline_parse_tests;
+#[cfg(test)]
+mod cq_unit_parse_tests;
 pub mod content;
 pub mod scrollbar;
 pub use scrollbar::{parse_scrollbar_color, parse_scrollbar_width, ScrollbarPart, WebkitScrollbar};
@@ -4471,6 +4589,11 @@ pub fn parse_length(value: &str) -> Option<Length> {
     // suffix arms below would read `100dvh` as `vh` with a number of "100d",
     // fail, and drop the whole declaration (x.com's `min-height: 100dvh`).
     if let Some((num, unit)) = split_number_and_unit(value) {
+        // CQ-UNITS: before the suffix arms, which would read `20cqmin` as
+        // `vmin`-less garbage and `cqw` as nothing.
+        if let Some(sum) = cq_unit_sum(num, unit) {
+            return Some(sum.into_length());
+        }
         let base = viewport_unit_alias(unit);
         if base != unit {
             return Some(match base {
@@ -4613,6 +4736,24 @@ pub fn parse_opacity(value: &str) -> Option<f32> {
     };
     // `1e40` overflows to infinity, and clamps like any other large number.
     Some(opacity.clamp(0.0, 1.0))
+}
+
+/// A `calc()` whose terms are all plain numbers (`calc(10 - 3 + 1)`), as its
+/// number. `None` for anything else, including a unit or a percentage. Callers
+/// that need an `<integer>` round the result (css-values-4 §10.9).
+pub fn parse_calc_number(value: &str) -> Option<f32> {
+    let value = value.trim().to_ascii_lowercase();
+    let inner = value.strip_prefix("calc(")?.strip_suffix(')')?;
+    let inner = inner.replace(['\t', '\n', '\r', '\u{c}'], " ");
+    // `parse_calc_sum` files a bare number under `px`: no unit may reach it.
+    let bare = inner.replace("calc", "");
+    if !bare.chars().all(|c| c.is_ascii_digit() || " .+-*/()e".contains(c))
+        || nesting_depth(&value) > MATH_MAX_NESTING
+    {
+        return None;
+    }
+    let sum = parse_calc_sum(&hold_at_float_max(&inner))?;
+    sum.px.is_finite().then_some(sum.px)
 }
 
 /// Rewrites each number past `f32`'s range as `f32::MAX`, where Chromium holds it
@@ -5068,7 +5209,7 @@ fn parse_calc_unit(input: &str) -> Option<CalcSum> {
         "vh" => sum.vh = num,
         "vmin" => sum.vmin = num,
         "vmax" => sum.vmax = num,
-        _ => return None,
+        unit => return cq_unit_sum(num, unit),
     }
     Some(sum)
 }
@@ -5079,6 +5220,108 @@ fn parse_plain_number(input: &str) -> Option<f32> {
     let s = input.trim();
     match split_number_and_unit(s) {
         Some((num, "")) => Some(num),
+        // A number-valued sub-expression: `(5 - 1)` in ebay's
+        // `calc((100cqw - (var(--n) - 1) * var(--gap)) / var(--n))` once
+        // its variables are in (css-values-4 §10.7: a product may scale by
+        // any calc expression that resolves to a <number>).
+        _ => parse_number_expression(s),
+    }
+}
+
+/// A calc expression of plain numbers only (`(5 - 1)`, `calc(2 * 3)`),
+/// evaluated; `None` when any term has a unit or the grammar fails. One
+/// left-to-right pass (recursive descent), so a long or deeply nested
+/// expression costs its length, never a retry per level.
+fn parse_number_expression(input: &str) -> Option<f32> {
+    let s = input.trim();
+    // Only digits, signs, operators, parentheses, `e` exponents and the
+    // word `calc` can make a number: anything else fails at once.
+    let stripped = s.replace("calc(", "(");
+    if !stripped
+        .bytes()
+        .all(|b| b.is_ascii_digit() || b" .+-*/()eE\t\n\r".contains(&b))
+    {
+        return None;
+    }
+    let mut tokens: Vec<NumTok> = Vec::new();
+    let b = stripped.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        let operand_next = matches!(tokens.last(), None | Some(NumTok::Op(_)) | Some(NumTok::Open));
+        if c.is_ascii_whitespace() {
+            i += 1;
+        } else if c == b'(' {
+            tokens.push(NumTok::Open);
+            i += 1;
+        } else if c == b')' {
+            tokens.push(NumTok::Close);
+            i += 1;
+        } else if c.is_ascii_digit() || c == b'.' || (operand_next && (c == b'-' || c == b'+')) {
+            let start = i;
+            i += 1;
+            while i < b.len()
+                && (b[i].is_ascii_digit()
+                    || b[i] == b'.'
+                    || matches!(b[i], b'e' | b'E')
+                    || (matches!(b[i], b'-' | b'+') && matches!(b[i - 1], b'e' | b'E')))
+            {
+                i += 1;
+            }
+            tokens.push(NumTok::Num(stripped[start..i].parse::<f32>().ok()?));
+        } else {
+            tokens.push(NumTok::Op(c));
+            i += 1;
+        }
+    }
+    let mut at = 0;
+    let value = num_sum(&tokens, &mut at)?;
+    (at == tokens.len() && value.is_finite()).then_some(value)
+}
+
+#[derive(Clone, Copy)]
+enum NumTok {
+    Num(f32),
+    Op(u8),
+    Open,
+    Close,
+}
+
+fn num_sum(t: &[NumTok], at: &mut usize) -> Option<f32> {
+    let mut v = num_product(t, at)?;
+    while let Some(NumTok::Op(op @ (b'+' | b'-'))) = t.get(*at).copied() {
+        *at += 1;
+        let r = num_product(t, at)?;
+        v = if op == b'+' { v + r } else { v - r };
+    }
+    Some(v)
+}
+
+fn num_product(t: &[NumTok], at: &mut usize) -> Option<f32> {
+    let mut v = num_unit(t, at)?;
+    while let Some(NumTok::Op(op @ (b'*' | b'/'))) = t.get(*at).copied() {
+        *at += 1;
+        let r = num_unit(t, at)?;
+        if op == b'/' && r == 0.0 {
+            return None;
+        }
+        v = if op == b'*' { v * r } else { v / r };
+    }
+    Some(v)
+}
+
+fn num_unit(t: &[NumTok], at: &mut usize) -> Option<f32> {
+    match t.get(*at).copied()? {
+        NumTok::Num(n) => {
+            *at += 1;
+            Some(n)
+        }
+        NumTok::Open => {
+            *at += 1;
+            let v = num_sum(t, at)?;
+            matches!(t.get(*at), Some(NumTok::Close)).then(|| *at += 1)?;
+            Some(v)
+        }
         _ => None,
     }
 }
@@ -5902,6 +6145,16 @@ mod tests {
         assert_eq!(parse_length("calc(100% - )"), None);
         assert_eq!(parse_length("calc(100% - 10foo)"), None);
         assert_eq!(parse_length("calc()"), None);
+    }
+
+    #[test]
+    fn a_unitless_calc_is_a_number() {
+        assert_eq!(parse_calc_number("calc(10 - 3 + 1)"), Some(8.0));
+        assert_eq!(parse_calc_number("calc(22 / 2)"), Some(11.0));
+        assert_eq!(parse_calc_number("calc((2 + 1) * 4)"), Some(12.0));
+        assert_eq!(parse_calc_number("calc(8px)"), None);
+        assert_eq!(parse_calc_number("calc(50%)"), None);
+        assert_eq!(parse_calc_number("8"), None);
     }
 
     #[test]

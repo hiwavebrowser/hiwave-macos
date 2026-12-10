@@ -21,7 +21,7 @@
 //! (attributes, text) go through `Document::replace_node_data`, which keeps
 //! the NodeId, so wrappers and the identity cache are untouched by them.
 
-use crate::{inner_text, DomDirty, MutationKind, MutationLog, MutationRecord, ScriptMutations};
+use crate::{inner_text, DomDirty, Gap, MutationKind, MutationLog, MutationRecord, ScriptMutations};
 use rustkit_dom::{Document, Node, NodeId, NodeType, QuerySelector};
 use rustkit_js::{JsError, JsRuntime, JsValue};
 use std::cell::RefCell;
@@ -1198,6 +1198,12 @@ impl DomHost {
         Some((node.get_attribute("src").map(str::to_string), node.get_attribute("srcset").map(str::to_string)))
     }
 
+    /// Whether the bound document's media element `node` was made with a `muted`
+    /// attribute (rustkit-dom `Document::default_muted`): its `muted` starts true.
+    pub(crate) fn default_muted(&self, node: usize) -> bool {
+        self.document.as_ref().is_some_and(|d| d.default_muted(NodeId::new(node)))
+    }
+
     /// The `sandbox` attribute of the bound document's node `node`, as it
     /// is now (`None`: no such attribute, or no such node).
     pub(crate) fn frame_sandbox(&self, node: usize) -> Option<String> {
@@ -1799,6 +1805,7 @@ fn write_record(host: &DomHost, args: &[JsValue]) -> Option<MutationRecord> {
         attr,
         old,
         child: None,
+        gap: None,
     };
     match (string_arg(args, 1)?, &node.node_type) {
         ("setAttr" | "removeAttr", NodeType::Element { .. }) => {
@@ -1836,26 +1843,35 @@ fn mutate_records(host: &DomHost, args: &[JsValue]) -> Vec<MutationRecord> {
     let (Some(parent), Some(node)) = (host.node_at(args, 2), host.node_at(args, 3)) else {
         return Vec::new();
     };
-    let record = |parent: usize, child: usize| MutationRecord {
+    let record = |parent: usize, child: usize, gap: Option<Gap>| MutationRecord {
         node: parent,
         kind: MutationKind::ChildList,
         attr: None,
         old: None,
         child: Some(child),
+        gap,
+    };
+    // Where `node` sits now, as the place it leaves: the element before it.
+    let gap = || {
+        let mut at = node.previous_sibling();
+        while let Some(prev) = at.clone().filter(|p| !p.is_element()) {
+            at = prev.previous_sibling();
+        }
+        Some(Gap { after: at.map(|p| p.id.raw()) })
     };
     match string_arg(args, 1) {
         Some("insert") if matches!(node.node_type, NodeType::DocumentFragment) => node
             .children()
             .iter()
-            .map(|c| record(parent.id.raw(), c.id.raw()))
+            .map(|c| record(parent.id.raw(), c.id.raw(), None))
             .collect(),
         Some("insert") => node
             .parent()
-            .map(|old| record(old.id.raw(), node.id.raw()))
+            .map(|old| record(old.id.raw(), node.id.raw(), gap()))
             .into_iter()
-            .chain([record(parent.id.raw(), node.id.raw())])
+            .chain([record(parent.id.raw(), node.id.raw(), None)])
             .collect(),
-        Some("remove") => vec![record(parent.id.raw(), node.id.raw())],
+        Some("remove") => vec![record(parent.id.raw(), node.id.raw(), gap())],
         _ => Vec::new(),
     }
 }
@@ -2219,6 +2235,7 @@ fn control_record(node: usize, attr: Option<&str>) -> MutationRecord {
         attr: attr.map(str::to_string),
         old: None,
         child: None,
+        gap: None,
     }
 }
 
@@ -2914,6 +2931,32 @@ pub(crate) fn install(
                 }
                 return id_list(all.into_iter().filter(|n| is_connected(n, document)));
             }
+            // A scope the bound document's walk does not reach (a flat frame's document, whose
+            // nodes sit apart from the root's tree) is searched through its own subtree: the
+            // walk below would find the root's elements and drop them all as not under it.
+            // IFRAME-BLANK-DOC-HEAD.
+            if matches!(string_arg(args, 2), Some("tag" | "class")) && !is_connected(&scope, document) {
+                let tag = string_arg(args, 2) == Some("tag");
+                let mut under = Vec::new();
+                let mut stack: Vec<Rc<Node>> = scope.children().into_iter().rev().collect();
+                while let Some(n) = stack.pop() {
+                    stack.extend(n.children().into_iter().rev());
+                    let hit = n.is_element()
+                        && if tag {
+                            arg == "*" || n.tag_name().is_some_and(|t| t.eq_ignore_ascii_case(arg))
+                        } else {
+                            // Every token of `arg` (Chrome: 'x y' needs both; none matches nothing).
+                            let wanted: Vec<&str> = arg.split_whitespace().collect();
+                            !wanted.is_empty()
+                                && n.get_attribute("class")
+                                    .is_some_and(|c| wanted.iter().all(|w| c.split_whitespace().any(|cls| cls == *w)))
+                        };
+                    if hit {
+                        under.push(n);
+                    }
+                }
+                return id_list(under.into_iter());
+            }
             let found = match string_arg(args, 2) {
                 Some("tag") if arg == "*" => {
                     let mut all = Vec::new();
@@ -3205,6 +3248,7 @@ pub(crate) fn install(
                     attr: None,
                     old: None,
                     child: None,
+                    gap: None,
                 });
             }
             JsValue::Undefined
@@ -3955,7 +3999,10 @@ const WRAPPERS_JS: &str = r#"
     var EV_TARGET = SHARED.evTarget || (SHARED.evTarget = new WeakMap()),
         EV_CURRENT = SHARED.evCurrent || (SHARED.evCurrent = new WeakMap()),
         EV_PHASE = SHARED.evPhase || (SHARED.evPhase = new WeakMap()),
-        DISPATCHING = SHARED.dispatching || (SHARED.dispatching = new WeakSet());
+        DISPATCHING = SHARED.dispatching || (SHARED.dispatching = new WeakSet()),
+        // The path of a dispatch that crossed a shadow tree: each node's shadow-adjusted target,
+        // relatedTarget and closed-tree flags (DOM §2.9), what composedPath() and each listener read.
+        PINFO = SHARED.pinfo || (SHARED.pinfo = new WeakMap());
     __rk.isDispatching = function (e) { return setHas(DISPATCHING, e); };
     var mapGet = uncurry(WeakMap.prototype.get), mapSet = uncurry(WeakMap.prototype.set), mapHas = uncurry(WeakMap.prototype.has);
     __rk.keepCtor = function (name, C, parent, fields) {
@@ -4044,6 +4091,7 @@ const WRAPPERS_JS: &str = r#"
             InvalidStateError: 11, SyntaxError: 12, InvalidModificationError: 13, NamespaceError: 14, InvalidAccessError: 15,
             TypeMismatchError: 17, SecurityError: 18, NetworkError: 19, AbortError: 20, URLMismatchError: 21,
             QuotaExceededError: 22, TimeoutError: 23, InvalidNodeTypeError: 24, DataCloneError: 25 };
+        Object.setPrototypeOf(DOM_CODES, null);
         g.DOMException.prototype = Object.create(Error.prototype, {
             constructor: { value: g.DOMException, writable: true, configurable: true },
             code: { get: function () { return DOM_CODES[this.name] || 0; }, configurable: true, enumerable: true }
@@ -4068,7 +4116,7 @@ const WRAPPERS_JS: &str = r#"
     // It inherits from nothing and owns every hook from the start, so a
     // hook nobody installed reads as its own `undefined`.
     var HOOKS = objCreate(null);
-    HOOKS.shadowParent = HOOKS.retarget = HOOKS.hostOf = HOOKS.mutation = HOOKS.scripts = undefined;
+    HOOKS.shadowEvent = HOOKS.shadowParent = HOOKS.retarget = HOOKS.hostOf = HOOKS.mutation = HOOKS.scripts = undefined;
     HOOKS.windowNamed = HOOKS.hasListener = HOOKS.loadSnapshot = HOOKS.loadReplay = HOOKS.nodeId = HOOKS.byTag = HOOKS.hasMatcher = HOOKS.frames = HOOKS.attrs = HOOKS.watched = undefined;
     HOOKS.promote = undefined;
     // On the host object, for the embedder's other scripts.
@@ -4145,8 +4193,23 @@ const WRAPPERS_JS: &str = r#"
     };
 
     function illegal() { throw new TypeError('Illegal constructor'); }
+    // The node interfaces script may construct (DOM §4.5, §4.7, §4.10,
+    // §4.14): their factories, filled in below with the document methods.
+    // Every other interface here throws. A subclass's instance gets its
+    // own prototype.
+    var MAKE = objCreate(null);
     function iface(name, parent) {
-        var ctor = function () { illegal(); };
+        var ctor = function () {
+            var make = MAKE[name];
+            if (!make) illegal();
+            if (!new.target) {
+                throw new TypeError("Failed to construct '" + name + "': Please use the 'new' operator, " +
+                    "this DOM object constructor cannot be called as a function.");
+            }
+            var made = make.apply(null, arguments);
+            if (new.target !== ctor) Object.setPrototypeOf(made, new.target.prototype);
+            return made;
+        };
         Object.defineProperty(ctor, 'name', { value: name });
         if (parent) Object.setPrototypeOf(ctor.prototype, parent.prototype);
         Object.defineProperty(ctor.prototype, Symbol.toStringTag, { value: name });
@@ -4220,8 +4283,12 @@ const WRAPPERS_JS: &str = r#"
         __rk.canvasSlot = function (el) { var s = slotOf(el); return [s.gen, s.id]; };
         // MEDIA-AVF M1.2: the media element's state is the engine's, pushed with each
         // event (`__rk.mediaEvent` below) and read here; `load()` and `canPlayType()`
-        // ask the engine (`__rk.mediaCall`, web_media.rs). Playing, pausing and seeking
-        // come in later steps: `play()` still rejects and `pause()` does nothing.
+        // ask the engine (`__rk.mediaCall`, web_media.rs). M1.4: `play()`, `pause()`, a
+        // `currentTime` write, `volume`, `muted` and `playbackRate` are calls the engine
+        // runs at its next turn (where their events fire, as in Chrome 148,
+        // docs/diagnostics/2026-12-07/media_play_cft148.json). What a call changes at
+        // once (`paused`, `seeking`, `currentTime`) reads from the element's overrides
+        // until the engine's state has seen the call (`seq`).
         var media = HTMLMediaElement.prototype;
         ['HAVE_NOTHING', 'HAVE_METADATA', 'HAVE_CURRENT_DATA', 'HAVE_FUTURE_DATA', 'HAVE_ENOUGH_DATA'].forEach(function (k, i) {
             HTMLMediaElement[k] = media[k] = i;
@@ -4230,18 +4297,137 @@ const WRAPPERS_JS: &str = r#"
             HTMLMediaElement[k] = media[k] = i;
         });
         function mstate(el) { slotOf(el); return mediaStates.get(el) || MEDIA_INITIAL; }
+        function mval(el, k) {
+            var l = mediaLocal.get(el);
+            if (l && l.over && k in l.over) return l.over[k];
+            return mstate(el)[k];
+        }
+        function mcall(el, op, a, b) {
+            var s = slotOf(el), r = __rk.mediaCall(s.gen, s.id, op, a, b);
+            if (r === 'ok') mediaLocalOf(el).seq++;
+            return r;
+        }
+        function mover(el, values) {
+            var l = mediaLocalOf(el);
+            l.over = l.over || {};
+            for (var k in values) l.over[k] = values[k];
+        }
+        // `muted` starts as the element was made: with a `muted` attribute from the parser
+        // or a clone, true (HTML §4.8.11.10). The attribute is never read again: set or
+        // removed by script it changes nothing (Chrome 148, muted_attr_script /
+        // muted_attr_parsed), and the engine reads the same default.
+        function mmuted(el) {
+            var l = mediaLocalOf(el);
+            if (l.muted === null) l.muted = __rk.mediaCall(slotOf(el).gen, slotOf(el).id, 'defaultMuted') === true;
+            return l.muted;
+        }
         function getter(proto, name, read, write) {
             Object.defineProperty(proto, name, { get: read, set: write, enumerable: true, configurable: true });
         }
-        media.load = function load() { var s = slotOf(this); __rk.mediaCall(s.gen, s.id, 'load'); };
-        media.pause = function pause() {};
+        function finite(v, name) {
+            v = Number(v);
+            if (!isFinite(v)) throw new TypeError("Failed to set the '" + name + "' property on 'HTMLMediaElement': The provided double value is non-finite.");
+            return v;
+        }
+        media.load = function load() {
+            var s = slotOf(this);
+            __rk.mediaCall(s.gen, s.id, 'load');
+            // The load algorithm sets playbackRate back to defaultPlaybackRate at once
+            // (Chrome 148, rate_limits); a new `src` does it at the load's `emptied`.
+            var l = mediaLocal.get(this);
+            if (l) l.rate = l.defaultRate;
+        };
         media.canPlayType = function canPlayType(type) {
             if (arguments.length < 1) throw new TypeError("Failed to execute 'canPlayType' on 'HTMLMediaElement': 1 argument required, but only 0 present.");
             return __rk.mediaCall(0, 0, 'canPlayType', String(type));
         };
         media.play = function play() {
-            return Promise.reject(new g.DOMException('The element has no supported sources.', 'NotSupportedError'));
+            var el = this, l = mediaLocalOf(el);
+            if (mstate(el).error === 4) {
+                return Promise.reject(new g.DOMException('The element has no supported sources.', 'NotSupportedError'));
+            }
+            var wasPaused = mval(el, 'paused');
+            // An element attached to a MediaSource plays on the engine's clock, with no
+            // player host (MSE-M2).
+            var r = mcall(el, 'play', mmuted(el), mstate(el).mse != null);
+            if (r === 'none') return Promise.reject(new g.DOMException('The element has no supported sources.', 'NotSupportedError'));
+            if (r === 'blocked') {
+                return Promise.reject(new g.DOMException("play() failed because the user didn't interact with the document first.", 'NotAllowedError'));
+            }
+            var p = new Promise(function (resolve, reject) { l.pending.push([resolve, reject]); });
+            if (!wasPaused && mval(el, 'rs') >= 3) {
+                // Already playing: the promise resolves (HTML §4.8.11.8, play() step 7).
+                var now = l.pending.splice(0);
+                Promise.resolve().then(function () { now.forEach(function (x) { x[0](); }); });
+            }
+            mover(el, { paused: false, ended: false });
+            return p;
         };
+        media.pause = function pause() {
+            if (mcall(this, 'pause') === 'ok') mover(this, { paused: true });
+        };
+        getter(media, 'paused', function () { return mval(this, 'paused') !== false; });
+        getter(media, 'ended', function () { return !!mval(this, 'ended'); });
+        getter(media, 'seeking', function () { return !!mval(this, 'seeking'); });
+        getter(media, 'currentTime', function () { return mval(this, 't') || 0; }, function (v) {
+            v = finite(v, 'currentTime');
+            var st = mstate(this);
+            if (mcall(this, 'seek', v) !== 'ok') return;
+            // Before metadata it is the default playback start position (Chrome 148:
+            // the getter reads it, and the element seeks there once metadata is in).
+            if (st.rs === 0) { mover(this, { t: Math.max(0, v) }); return; }
+            var end = st.duration === null ? v : Math.min(v, st.duration);
+            mover(this, { t: Math.max(0, end), seeking: true, ended: false });
+        });
+        getter(media, 'volume', function () { return mediaLocalOf(this).volume; }, function (v) {
+            v = finite(v, 'volume');
+            if (v < 0 || v > 1) {
+                throw new g.DOMException("Failed to set the 'volume' property on 'HTMLMediaElement': The volume provided (" + v + ") is outside the range [0, 1].", 'IndexSizeError');
+            }
+            var l = mediaLocalOf(this);
+            if (l.volume === v) return;
+            l.volume = v;
+            mcall(this, 'volume', mmuted(this) ? 0 : v, mmuted(this));
+            mcall(this, 'event', 'volumechange');
+        });
+        getter(media, 'muted', function () { return mmuted(this); }, function (v) {
+            v = !!v;
+            var l = mediaLocalOf(this);
+            if (mmuted(this) === v) { l.muted = v; return; }
+            l.muted = v;
+            mcall(this, 'volume', v ? 0 : l.volume, v);
+            mcall(this, 'event', 'volumechange');
+        });
+        getter(media, 'defaultMuted', function () { return this.hasAttribute('muted'); }, function (v) {
+            if (v) this.setAttribute('muted', ''); else this.removeAttribute('muted');
+        });
+        getter(media, 'playbackRate', function () { return mediaLocalOf(this).rate; }, function (v) {
+            v = finite(v, 'playbackRate');
+            // Chrome 148: 0, or [0.0625, 16]; else NotSupportedError, the rate unchanged.
+            if (v !== 0 && (v < 0.0625 || v > 16)) {
+                throw new g.DOMException("Failed to set the 'playbackRate' property on 'HTMLMediaElement': The provided playback rate (" + v + ") is not in the supported playback range.", 'NotSupportedError');
+            }
+            var l = mediaLocalOf(this);
+            if (l.rate === v) return;
+            l.rate = v;
+            mcall(this, 'rate', v);
+            mcall(this, 'event', 'ratechange');
+        });
+        getter(media, 'defaultPlaybackRate', function () { return mediaLocalOf(this).defaultRate; }, function (v) {
+            v = finite(v, 'defaultPlaybackRate');
+            // Chrome 148: a value playbackRate would refuse is ignored, with no error.
+            if (v !== 0 && (v < 0.0625 || v > 16)) return;
+            var l = mediaLocalOf(this);
+            if (l.defaultRate === v) return;
+            l.defaultRate = v;
+            mcall(this, 'defaultRate', v);
+            mcall(this, 'event', 'ratechange');
+        });
+        ['autoplay', 'loop', 'controls'].forEach(function (name) {
+            getter(media, name, function () { return this.hasAttribute(name); }, function (v) {
+                if (v) this.setAttribute(name, ''); else this.removeAttribute(name);
+            });
+        });
         getter(media, 'src', function () {
             var v = this.getAttribute('src');
             if (v === null) return '';
@@ -4272,10 +4458,19 @@ const WRAPPERS_JS: &str = r#"
         getter(media, 'networkState', function () { return mstate(this).ns; });
         getter(media, 'duration', function () { var d = mstate(this).duration; return d === null ? NaN : d; });
         getter(media, 'currentSrc', function () { return mstate(this).src; });
-        getter(media, 'paused', function () { return true; });
-        getter(media, 'ended', function () { return false; });
-        getter(media, 'seeking', function () { return false; });
-        getter(media, 'currentTime', function () { return 0; }, function () {});
+        // srcObject (HTML §4.8.11.2): Chrome 148's MediaProvider is MediaStream or
+        // MediaSourceHandle, neither of which RustKit makes, so only null is taken; a
+        // MediaSource attaches by object URL (media_mse_cft148 src_object).
+        var srcObjects = new WeakMap();
+        getter(media, 'srcObject', function () {
+            var v = srcObjects.get(this);
+            return v === undefined ? null : v;
+        }, function (v) {
+            if (v !== null && v !== undefined && !(typeof g.MediaStream === 'function' && v instanceof g.MediaStream)) {
+                throw new TypeError("Failed to set the 'srcObject' property on 'HTMLMediaElement': The provided value is not of type '(MediaSourceHandle or MediaStream)'.");
+            }
+            srcObjects.set(this, v === undefined ? null : v);
+        });
         getter(media, 'error', function () {
             var st = mstate(this);
             if (st.error === null) return null;
@@ -4304,7 +4499,15 @@ const WRAPPERS_JS: &str = r#"
         getter(TimeRanges.prototype, 'length', function () { var l = rangesOf.get(this); if (!l) throw new TypeError('Illegal invocation'); return l.length; });
         TimeRanges.prototype.start = function start(i) { return rangeAt(this, i, false); };
         TimeRanges.prototype.end = function end(i) { return rangeAt(this, i, true); };
-        getter(media, 'buffered', function () { return ranges(mstate(this).buffered); });
+        // SourceBuffer.buffered (web_mse.js) answers the same interface.
+        __rk.timeRanges = ranges;
+        // An element attached to a MediaSource reads its buffered ranges live (MSE §2.4.4,
+        // as Chrome 148 does at an append's updateend); any other, the engine's state.
+        getter(media, 'buffered', function () {
+            var st = mstate(this);
+            var live = st.mse !== undefined && st.mse !== null && __rk.mseRanges ? __rk.mseRanges(st.mse) : null;
+            return ranges(live || st.buffered);
+        });
         getter(media, 'seekable', function () { return ranges(mstate(this).seekable); });
         var video = made.HTMLVideoElement.prototype;
         getter(video, 'videoWidth', function () { return mstate(this).w; });
@@ -6710,6 +6913,18 @@ const WRAPPERS_JS: &str = r#"
         }
         return wrapNew(r, 11, DocumentFragment.prototype);
     };
+    // `new DocumentFragment()`, `new Text(data)` and `new Comment(data)` make
+    // nodes of the current document, as its factories do; cargurus.com's
+    // header (Radix UI Select) builds its portal in a `new DocumentFragment()`.
+    MAKE.DocumentFragment = function () { return Document.prototype.createDocumentFragment.call(g.document); };
+    MAKE.Text = function (data) { return Document.prototype.createTextNode.call(g.document, data === undefined ? '' : data); };
+    MAKE.Comment = function (data) { return Document.prototype.createComment.call(g.document, data === undefined ? '' : data); };
+    // `new Document()`: a new document with no children.
+    MAKE.Document = function () {
+        var d = new g.DOMParser().parseFromString('<html></html>', 'text/html');
+        while (d.firstChild) d.removeChild(d.firstChild);
+        return d;
+    };
     // DOM Range (DOM §5) and createContextualFragment (DOM Parsing). A new
     // range is collapsed at the start of its document. createContextualFragment
     // parses in the context of the start node (a body, when that node is the
@@ -7662,16 +7877,63 @@ const WRAPPERS_JS: &str = r#"
     // by the HTMLMediaElement getters. `__rk.mediaEvent(id, type, state)` sets it (when
     // `state` is given, as JSON) and then fires `type` (when given): trusted, at the
     // element only, so a handler reads the state as of its own event.
-    var MEDIA_INITIAL = { rs: 0, ns: 0, duration: null, src: '', error: null, w: 0, h: 0, buffered: [], seekable: [] };
+    // M1.4: what a playback call changed at once (`over`), the volume, muted and rate
+    // script set, and the play() promises waiting (HTML §4.8.11.8): resolved when
+    // `playing` fires, rejected when `pause` or a new load's `emptied` (AbortError) or a
+    // source failure (NotSupportedError) does.
+    var MEDIA_INITIAL = { rs: 0, ns: 0, duration: null, src: '', error: null, w: 0, h: 0, buffered: [], seekable: [], paused: true, seeking: false, ended: false, t: 0, seq: 0 };
     var mediaStates = new WeakMap();
+    var mediaLocal = new WeakMap();
+    function mediaLocalOf(el) {
+        var l = mediaLocal.get(el);
+        if (!l) {
+            l = { seq: 0, over: null, volume: 1, muted: null, rate: 1, defaultRate: 1, pending: [] };
+            mediaLocal.set(el, l);
+        }
+        return l;
+    }
     __rk.mediaEvent = function (id, type, state) {
         var target = typeof id === 'number' ? wrap(id) : null;
         if (!target) return;
-        if (state) mediaStates.set(target, JSON.parse(state));
+        if (state) {
+            var st = JSON.parse(state);
+            // JSON has no Infinity: an MSE stream of unknown length sends it as a string.
+            if (st.duration === 'Infinity') st.duration = Infinity;
+            mediaStates.set(target, st);
+            var l = mediaLocal.get(target);
+            if (l && l.over && st.seq >= l.seq) l.over = null;
+        }
         if (!type) return;
+        // A new load (HTML §4.8.11.5): playbackRate is back to defaultPlaybackRate (the
+        // engine fires `ratechange` when that changed it).
+        var reset = mediaLocal.get(target);
+        if (type === 'emptied' && reset) reset.rate = reset.defaultRate;
         var ev = make('Event', type);
         trust(ev);
         dispatchTo(target, ev);
+        var local = mediaLocal.get(target);
+        if (!local || !local.pending.length) return;
+        if (type === 'emptied') {
+            local.pending.splice(0).forEach(function (x) {
+                x[1](new g.DOMException('The play() request was interrupted by a new load request.', 'AbortError'));
+            });
+        } else if (type === 'playing') {
+            local.pending.splice(0).forEach(function (x) { x[0](); });
+        } else if (type === 'pause') {
+            local.pending.splice(0).forEach(function (x) {
+                x[1](new g.DOMException('The play() request was interrupted by a call to pause().', 'AbortError'));
+            });
+        } else if (type === 'error' && mediaStates.get(target).error === 4) {
+            local.pending.splice(0).forEach(function (x) {
+                x[1](new g.DOMException('The element has no supported sources.', 'NotSupportedError'));
+            });
+        }
+    };
+    // MEDIA-AVF M1 step 5: the engine asks for a `controls` media element's controls
+    // (web_media_controls.js builds them).
+    __rk.mediaControls = function (id) {
+        var target = typeof id === 'number' ? wrap(id) : null;
+        if (target && __rk.buildMediaControls) __rk.buildMediaControls(target);
     };
     __rk.imageLoaded = function (id, width, height, url) {
         var target = typeof id === 'number' ? wrap(id) : null;
@@ -7915,7 +8177,9 @@ const WRAPPERS_JS: &str = r#"
     // (the event is trusted) nor replace it. The key arrives as an
     // argument, never in script source (`DomBindings::fire_key_event`).
     __rk.fireKey = function (id, type, init) {
-            var target = typeof id === 'number' ? wrap(id) : g.document.activeElement;
+            // The focused element itself, inside a shadow tree too (not
+            // `document.activeElement`, its host there).
+            var target = typeof id === 'number' ? wrap(id) : (__rk.focusedElement() || g.document.activeElement);
             if (!target) return true;
             init = bare(init);
             init.bubbles = true;
@@ -8318,12 +8582,16 @@ const WRAPPERS_JS: &str = r#"
         Object.defineProperty(g.HTMLBodyElement.prototype, name, desc);
         Object.defineProperty(g.HTMLFrameSetElement.prototype, name, desc);
     });
-    function invoke(t, event, phase, capture) {
+    function invoke(t, event, phase, capture, at) {
         mapSet(EV_CURRENT, event, t);
         mapSet(EV_PHASE, event, phase);
         // A listener sees the target as its own tree sees it: a node inside a
         // shadow tree is the host to a listener outside.
-        if (HOOKS.retarget && event[ORIGIN]) mapSet(EV_TARGET, event, HOOKS.retarget(event[ORIGIN], t));
+        var pinfo = at === undefined ? undefined : mapGet(PINFO, event);
+        if (pinfo) {
+            mapSet(EV_TARGET, event, pinfo.tgt[at]);
+            if (pinfo.rt0) setRelated(event, pinfo.rt[at]);
+        } else if (HOOKS.retarget && event[ORIGIN]) mapSet(EV_TARGET, event, HOOKS.retarget(event[ORIGIN], t));
         var type = evType(event);
         var all = LISTENERS.get(t), list = all && all[type];
         // A replayed `load` (below) reaches only what its record holds.
@@ -8335,7 +8603,7 @@ const WRAPPERS_JS: &str = r#"
         if (legacy && mapHas(EVTYPE, event) && !(list && list.length) && typeof handlerOf(t, type) !== 'function' &&
             ((all && all[legacy] && all[legacy].length) || typeof handlerOf(t, legacy) === 'function')) {
             mapSet(EVTYPE, event, legacy);
-            try { invoke(t, event, phase, capture); } finally { mapSet(EVTYPE, event, type); }
+            try { invoke(t, event, phase, capture, at); } finally { mapSet(EVTYPE, event, type); }
             return;
         }
         if (list) {
@@ -8372,6 +8640,51 @@ const WRAPPERS_JS: &str = r#"
         var p = n.parentNode;
         // A composed event goes on from a shadow root to its host.
         return p || (HOOKS.shadowParent ? HOOKS.shadowParent(n, event) : null);
+    }
+    // The engine's own relatedTarget field is a plain own property: a listener sees the one its tree
+    // sees (DOM §2.9 sets it per node of the path).
+    function setRelated(event, v) {
+        if (hasOwn(event, 'relatedTarget')) { try { event.relatedTarget = v; } catch (_) {} }
+    }
+    // DOM §2.9 "dispatch": the event path through shadow trees, one entry per node, from the target
+    // out: `tgt` the target a listener there sees, `rt` its relatedTarget, `rootClosed` and
+    // `slotClosed` what composedPath() hides. A parent is a node's assigned slot, else its parent;
+    // a shadow root's is its host, unless the event is not composed and the root is the target's own.
+    // The walk stops at the relatedTarget's retargeting: an event between two nodes of one closed
+    // tree never reaches outside it, and an event at a host whose relatedTarget is inside it
+    // reaches no listener at all (an empty path).
+    function shadowPath(t, event) {
+        var SE = HOOKS.shadowEvent, nodes = [];
+        var rt0 = hasOwn(event, 'relatedTarget') ? event.relatedTarget : null;
+        if (rt0 !== null && rt0 !== g && rt0 !== doc && !(typeof rt0 === 'object' && rt0[SLOT])) rt0 = null;
+        var info = { tgt: [], rt: [], adj: [], rootClosed: [], slotClosed: [], shadowed: [], rt0: rt0 };
+        // The parent chain, in one host call; the Window after the document (not for `load`).
+        var chain = t === g || t === doc ? null : SE.path(t, !!event.composed);
+        if (!chain) return null;
+        var n = chain.nodes.length;
+        if (chain.nodes[n - 1] === doc && evType(event) !== 'load') {
+            chain.nodes.push(g); chain.flags.push(0); chain.ids.push(-1); chain.roots.push(-1);
+        }
+        var total = chain.nodes.length;
+        var related = rt0 ? HOOKS.retarget(rt0, t) : null;
+        if (t === related && t !== rt0) return { nodes: nodes, info: info };
+        function add(k, adj, rel, cur) {
+            nodes.push(chain.nodes[k]); info.tgt.push(cur); info.adj.push(adj); info.rt.push(rel);
+            info.shadowed.push((chain.flags[k] & 16) !== 0); info.rootClosed.push((chain.flags[k] & 2) !== 0); info.slotClosed.push((chain.flags[k] & 4) !== 0);
+        }
+        add(0, t, related, t);
+        var cur = t, troot = chain.roots[0], inside = true;
+        // Out of the target's own tree: the next node is the host of the tree's root.
+        if (total > 1 && (chain.flags[1] & 8) && chain.ids[0] === troot) inside = false;
+        for (var k = 1; k < total; k++) {
+            var parent = chain.nodes[k];
+            var rel = rt0 ? HOOKS.retarget(rt0, parent) : null;
+            if (parent === g || inside) add(k, null, rel, cur);
+            else if (parent === rel) break;
+            else { cur = parent; troot = chain.roots[k]; inside = true; add(k, parent, rel, cur); }
+            if (k + 1 < total && (chain.flags[k + 1] & 8) && chain.ids[k] === troot) inside = false;
+        }
+        return { nodes: nodes, info: info };
     }
     // What a `load` dispatched at `target` right now would call: its own
     // listeners and handler, and the capturing listeners above it (`load`
@@ -8439,19 +8752,25 @@ const WRAPPERS_JS: &str = r#"
         // Only the engine's own event, on its one dispatch, is trusted.
         stamp(event);
         if (setHas(UNDISPATCHED, event)) setDrop(UNDISPATCHED, event); else setDrop(TRUSTED, event);
-        var t = thisTarget(this), path = [], i;
-        for (var n = t; n; n = eventParent(n, event)) path.push(n);
+        var t = thisTarget(this), path = [], i, pinfo = null;
+        if (HOOKS.shadowEvent) {
+            var built = shadowPath(t, event);
+            if (built) { path = built.nodes; pinfo = built.info; mapSet(PINFO, event, pinfo); }
+        }
+        if (!pinfo) {
+            for (var n = t; n; n = eventParent(n, event)) path.push(n);
+        }
         mapSet(EV_TARGET, event, t);
         event[ORIGIN] = t;
         event[PATH] = path;
-        var activated = activationFor(t, event);
+        var activated = path.length ? activationFor(t, event) : null;
         setAdd(DISPATCHING, event);
         try {
-            for (i = path.length - 1; i > 0 && !event[STOP]; i--) invoke(path[i], event, 1, true);
-            if (!event[STOP]) invoke(t, event, 2, true);
-            if (!event[STOP]) invoke(t, event, 2, false);
+            for (i = path.length - 1; i > 0 && !event[STOP]; i--) invoke(path[i], event, 1, true, pinfo ? i : undefined);
+            if (path.length && !event[STOP]) invoke(t, event, 2, true, pinfo ? 0 : undefined);
+            if (path.length && !event[STOP]) invoke(t, event, 2, false, pinfo ? 0 : undefined);
             if (event.bubbles) {
-                for (i = 1; i < path.length && !event[STOP]; i++) invoke(path[i], event, 3, false);
+                for (i = 1; i < path.length && !event[STOP]; i++) invoke(path[i], event, 3, false, pinfo ? i : undefined);
             }
         } finally {
             setDrop(DISPATCHING, event);
@@ -8460,7 +8779,20 @@ const WRAPPERS_JS: &str = r#"
             mapSet(EV_PHASE, event, 0);
             // After dispatch the target is the outermost host (the node
             // itself when it is in the document), and there is no path.
-            mapSet(EV_TARGET, event, HOOKS.retarget ? HOOKS.retarget(t, g) : t);
+            if (pinfo) {
+                // The last node with a target of its own: if that target, or its relatedTarget, is in a
+                // shadow tree, both read null once the dispatch is over; an event no listener heard has
+                // no target.
+                var last = -1;
+                for (var j = pinfo.adj.length - 1; j >= 0 && last < 0; j--) if (pinfo.adj[j]) last = j;
+                var SEnd = HOOKS.shadowEvent;
+                if (last < 0) mapSet(EV_TARGET, event, null);
+                else if (pinfo.shadowed[last] || (pinfo.rt[last] && SEnd && SEnd.inShadow(pinfo.rt[last]))) {
+                    mapSet(EV_TARGET, event, null);
+                    if (pinfo.rt0) setRelated(event, null);
+                } else mapSet(EV_TARGET, event, pinfo.adj[last]);
+                mapSet(PINFO, event, null);
+            } else mapSet(EV_TARGET, event, HOOKS.retarget ? HOOKS.retarget(t, g) : t);
             event[ORIGIN] = null;
             event[PATH] = null;
         }
@@ -8581,7 +8913,35 @@ const WRAPPERS_JS: &str = r#"
         enumerable: true, configurable: true
     });
     // The nodes the event is going through, target first; empty outside dispatch.
-    Event.prototype.composedPath = function () { return this[PATH] ? this[PATH].slice() : []; };
+    // DOM §2.2 composedPath(): the path as the current listener may see it. A node inside a closed
+    // tree is hidden from a listener outside it (and a closed tree's slot, from the tree it slots into).
+    Event.prototype.composedPath = function () {
+        var path = this[PATH];
+        if (!path) return [];
+        var pi = mapGet(PINFO, this);
+        if (!pi) return path.slice();
+        var current = mapGet(EV_CURRENT, this);
+        if (!current || !path.length) return [];
+        var out = [current], level = 0, at = 0, idx;
+        for (idx = path.length - 1; idx >= 0; idx--) {
+            if (pi.rootClosed[idx]) level++;
+            if (path[idx] === current) { at = idx; break; }
+            if (pi.slotClosed[idx]) level--;
+        }
+        var now = level, max = level;
+        for (idx = at - 1; idx >= 0; idx--) {
+            if (pi.rootClosed[idx]) now++;
+            if (now <= max) out.unshift(path[idx]);
+            if (pi.slotClosed[idx]) { now--; if (now < max) max = now; }
+        }
+        now = level; max = level;
+        for (idx = at + 1; idx < path.length; idx++) {
+            if (pi.slotClosed[idx]) now++;
+            if (now <= max) out.push(path[idx]);
+            if (pi.rootClosed[idx]) { now--; if (now < max) max = now; }
+        }
+        return out;
+    };
     Event.prototype.stopPropagation = function () { this[STOP] = true; };
     // DOM §2.2: the legacy alias. Reading it is the stop-propagation flag;
     // setting it true is stopPropagation(), setting it false does nothing.
@@ -9375,6 +9735,12 @@ mod tests {
             ]
         );
         assert_eq!(log.records[5].child, Some(outside));
+        // POSITIONAL-REMOVALS: what leaves a parent records its place; what joins one does not. `outside`
+        // was appended after `main`'s own element, which is the one before its gap.
+        assert!(log.records[5].gap.is_some(), "the old side of a move");
+        assert_eq!(log.records[6].gap, None, "the new side of a move");
+        assert!(log.records[7].gap.is_some_and(|g| g.after.is_some()), "a remove");
+        assert!(log.records[9..13].iter().all(|r| r.gap.is_none()), "inserts");
         assert!(b.take_mutation_log().is_empty(), "taking resets it");
         assert_eq!(b.take_dirty(), DomDirty::Style, "the bucket is unchanged by the log");
     }

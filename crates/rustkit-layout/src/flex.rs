@@ -527,6 +527,9 @@ fn layout_flex_container_at_run(
     let style_min_inner_main =
         min_inner_main_size(container).max(percent_min_inner_main.unwrap_or(0.0));
     let style_max_inner_main = max_inner_main_size(container);
+    // A row's cross axis is the height, so the same min/max-height reads are
+    // its line's clamp in §9.4.8 rule 3 (step 5 and step 11b).
+    let row_cross_clamp = (min_inner_main_size(container), max_inner_main_size(container));
 
     let style = &container.style;
 
@@ -861,9 +864,16 @@ fn layout_flex_container_at_run(
     // definite cross size, the line's cross size IS the container's inner
     // cross size. Items align within that, never within a taller
     // content-derived line (oversized content overflows instead).
+    // Rule 3: with no definite cross size, a single line's content-derived
+    // cross size is clamped by the container's min/max cross size, so items
+    // align within a `min-height`. github's header bar (`height: 100%` of an
+    // auto-height header, `min-height: 68px`, `align-items: center`) centred
+    // its logo and menu in a 36px line at the bar's top, 16px above Chrome.
     if wrap == FlexWrap::NoWrap {
         if let (Some(cross), Some(line)) = (definite_inner_cross, lines.first_mut()) {
             line.cross_size = cross;
+        } else if let (Axis::Vertical, Some(line)) = (cross_axis, lines.first_mut()) {
+            line.cross_size = line.cross_size.min(row_cross_clamp.1).max(row_cross_clamp.0);
         }
     }
 
@@ -1324,6 +1334,9 @@ fn layout_flex_container_at_run(
         if wrap == FlexWrap::NoWrap {
             if let Some(cross) = definite_inner_cross {
                 line.cross_size = cross;
+            } else if cross_axis == Axis::Vertical {
+                // Rule 3 again (see step 5).
+                line.cross_size = line.cross_size.min(row_cross_clamp.1).max(row_cross_clamp.0);
             }
         }
     }
@@ -2092,6 +2105,18 @@ fn create_flex_item<'a>(
             get_intrinsic_main_size(layout_box, main_axis, definite_inner_cross) + main_pb
         }
         FlexBasis::Percent(pct) => spec_main_to_border_box(pct / 100.0 * container_main),
+        // A sum with a percentage of an indefinite main size is `content`,
+        // as a plain percentage is.
+        FlexBasis::Calc(sum) if sum.percent != 0.0 && !main_is_definite => {
+            main_size_from_content = content_sized_box;
+            content_basis = true;
+            get_intrinsic_main_size(layout_box, main_axis, definite_inner_cross) + main_pb
+        }
+        FlexBasis::Calc(sum) => spec_main_to_border_box(resolve_length(
+            layout_box,
+            &Length::Calc(Box::new(sum)),
+            container_main,
+        )),
     };
 
     // Get min/max constraints from CSS
@@ -2258,7 +2283,35 @@ fn create_flex_item<'a>(
         Axis::Horizontal => &layout_box.style.height,
         Axis::Vertical => &layout_box.style.width,
     };
+    // css-sizing-3 §3.2: `fit-content`, `max-content` and `min-content` are the
+    // item's own intrinsic sizes, not `auto`: the item does not stretch. On a
+    // column's cross axis (the width) they are measured here; `fit-content`
+    // used to read as 0px (`Length::to_px`), so netflix's FAQ heading box was
+    // 0 wide, and `max-content` (a flag beside an `auto` width) stretched. A
+    // row item's `height: fit-content` is its content height (no stretch).
+    let cross_keyword = match main_axis {
+        Axis::Vertical => {
+            let style = &layout_box.style;
+            matches!(explicit_cross_length, rustkit_css::Length::FitContent)
+                || (matches!(explicit_cross_length, rustkit_css::Length::Auto)
+                    && (style.width_max_content || style.width_min_content))
+        }
+        Axis::Horizontal => matches!(explicit_cross_length, rustkit_css::Length::FitContent),
+    };
     let explicit_cross_size = match explicit_cross_length {
+        _ if cross_keyword && matches!(main_axis, Axis::Horizontal) => None,
+        _ if cross_keyword => {
+            let pb = crate::grid::horizontal_padding_border(&layout_box.style);
+            Some(if layout_box.style.width_max_content {
+                crate::grid::own_max_content_width(layout_box)
+            } else if layout_box.style.width_min_content {
+                crate::grid::own_min_content_width(layout_box)
+            } else {
+                let available =
+                    (container_cross - cross_margin_start - cross_margin_end - pb).max(0.0);
+                crate::shrink_to_fit_content_width(layout_box, available) + pb
+            })
+        }
         rustkit_css::Length::Auto => None,
         // css-sizing-3 §5.1: a percentage resolves against the containing
         // block's corresponding size when that size is DEFINITE, and behaves
@@ -2281,7 +2334,8 @@ fn create_flex_item<'a>(
             container_cross,
         ))),
     };
-    let has_explicit_cross_size = !matches!(explicit_cross_length, rustkit_css::Length::Auto);
+    let has_explicit_cross_size =
+        cross_keyword || !matches!(explicit_cross_length, rustkit_css::Length::Auto);
 
     // An author's `min-height: 0` (or `min-width: 0` in a column) is a
     // minimum too, not the absence of one: the intrinsic floor below is
@@ -3437,13 +3491,31 @@ fn content_suggestion_border_height(b: &LayoutBox) -> f32 {
 fn content_border_height_impl(b: &LayoutBox, ignore_own_height: bool) -> f32 {
     let d = &b.dimensions;
     let pb = d.padding.vertical() + d.border_with_gutter().vertical();
+    // CSS 2.1 §10.7: the height is clamped by `max-height`, then `min-height`
+    // wins. A percentage resolves against the parent's height, which is not
+    // known while its content is measured: `none` (as in Chrome 148). Without
+    // the clamp, netflix's FAQ answers (`overflow: hidden; max-height: 0`)
+    // kept their lines' height in their column flex items.
+    let max = match &b.style.max_height {
+        Length::Auto | Length::FitContent => f32::INFINITY,
+        l if has_percentage(l) => f32::INFINITY,
+        l => spec_height_to_border_box(b, b.length_to_px(l, 0.0)),
+    };
+    let min = match b.style.min_height {
+        Length::Px(h) => spec_height_to_border_box(b, h),
+        ref l if crate::grid::is_font_or_viewport_relative(l) => {
+            spec_height_to_border_box(b, b.length_to_px(l, 0.0))
+        }
+        _ => 0.0,
+    };
+    let clamp = |h: f32| h.min(max).max(min);
     let pct_height = if ignore_own_height {
         // The box's used height is not a content measure here, so an empty
         // extent means no content: never fall back to `content.height`
         // unless the height is `auto` (as `content_border_height` does).
         !matches!(b.style.height, Length::Auto | Length::FitContent)
     } else { match b.style.height {
-        Length::Px(h) => return spec_height_to_border_box(b, h),
+        Length::Px(h) => return clamp(spec_height_to_border_box(b, h)),
         // `fit-content` is content-sized like `auto`. On the `_` arm it read
         // the box's own height, which for a squeezed `flex: 1` item is the 0
         // it was squeezed to: linkedin's hero wrapper (`flex: 1; height:
@@ -3452,15 +3524,8 @@ fn content_border_height_impl(b: &LayoutBox, ignore_own_height: bool) -> f32 {
         Length::Auto | Length::FitContent => false,
         Length::Percent(_) => true,
         // Any other length (vh, em, calc…) is already resolved.
-        _ => return d.content.height + pb,
+        _ => return clamp(d.content.height + pb),
     } };
-    let min = match b.style.min_height {
-        Length::Px(h) => spec_height_to_border_box(b, h),
-        ref l if crate::grid::is_font_or_viewport_relative(l) => {
-            spec_height_to_border_box(b, b.length_to_px(l, 0.0))
-        }
-        _ => 0.0,
-    };
     let in_flow = |c: &&LayoutBox| {
         !matches!(
             c.style.position,
@@ -3528,7 +3593,7 @@ fn content_border_height_impl(b: &LayoutBox, ignore_own_height: bool) -> f32 {
             d.content.height
         }
     };
-    (content.max(0.0) + pb).max(min)
+    clamp(content.max(0.0) + pb)
 }
 
 /// css-flexbox-1 §9.2.3 B / css-sizing-4 §5.1: an item whose flex base size

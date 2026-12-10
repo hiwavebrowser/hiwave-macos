@@ -181,12 +181,15 @@
     });
     // tabIndex: the attribute, else 0 for the elements that are focusable by default, else -1.
     var FOCUSABLE = { a: 1, area: 1, button: 1, input: 1, select: 1, textarea: 1, iframe: 1, summary: 1, details: 0, object: 1, embed: 1 };
+    Object.setPrototypeOf(FOCUSABLE, null);
     [H, SV].forEach(function (C) {
         def(C, 'tabIndex', function () {
             var n = parseInt(this.getAttribute('tabindex'), 10);
             if (!isNaN(n)) return n;
             var t = this.localName;
             if ((t === 'a' || t === 'area') && !this.hasAttribute('href')) return -1;
+            // A media element with controls (Chrome 148: 0).
+            if ((t === 'video' || t === 'audio') && this.hasAttribute('controls')) return 0;
             return FOCUSABLE[t] ? 0 : -1;
         }, function (v) { this.setAttribute('tabindex', String(Math.trunc(+v) || 0)); });
     });
