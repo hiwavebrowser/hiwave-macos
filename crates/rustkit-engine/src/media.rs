@@ -158,6 +158,8 @@ struct MseAudio {
     running: bool,
     /// The (muted, volume) last given to the renderer.
     output: Option<(bool, f32)>,
+    /// The rate the output was last started at: a change restarts it (R2 on #1832).
+    rate: f32,
 }
 
 #[cfg(target_os = "macos")]
@@ -216,6 +218,11 @@ thread_local! {
 pub(crate) fn stall_audio_clock(on: bool) {
     STALLED_AUDIO.with(|s| s.set(if on { StallAudio::Armed } else { StallAudio::Off }));
 }
+
+/// How long an MSE element's position may hold for its sound (the device starting) before the
+/// page's clock moves it, in seconds: above Chrome 148's first-play hold (160-190 ms, R1 on
+/// #1832); later plays start within 7-17 ms there.
+const MSE_AUDIO_HOLD: f64 = 0.4;
 
 /// How far ahead of the position audio is queued, in seconds.
 #[cfg(target_os = "macos")]
@@ -565,6 +572,10 @@ enum Stage {
         /// The wall-clock time ([`MediaElements::wall`]) the position was last moved at
         /// while playing; None when it does not move (paused, seeking, waiting).
         clock: Option<f64>,
+        /// Where the page's clock alone puts the position, independent of the sound: the
+        /// page time, position and rate it counts from, set at every start, resume, seek
+        /// and rate change (R2 on #1832). None while the position does not move.
+        paced_from: Option<(f64, f64, f64)>,
     },
 }
 
@@ -1051,6 +1062,7 @@ impl MediaElements {
                                 seeks,
                                 running: false,
                                 output: None,
+                                rate,
                             });
                         }
                         Err(_) => {
@@ -1079,9 +1091,10 @@ impl MediaElements {
                     a.out.set_volume(output.1);
                     a.output = Some(output);
                 }
-                if !a.running || (a.out.time() - t).abs() > 0.25 {
+                if !a.running || a.rate != rate || (a.out.time() - t).abs() > 0.25 {
                     a.out.set_rate_at(rate, t);
                     a.running = true;
+                    a.rate = rate;
                 }
                 a.last_t = t;
                 a.seeks = seeks;
@@ -1237,6 +1250,7 @@ impl MediaElements {
                 clock,
                 source_ended,
                 audio,
+                paced_from,
                 ..
             } = &mut e.stage
             else {
@@ -1244,29 +1258,40 @@ impl MediaElements {
             };
             if !moving {
                 *clock = None;
+                *paced_from = None;
                 continue;
             }
             let heard = audio_position(audio.as_ref(), e.play.seeks_sent);
             let now = *now_cached.get_or_insert_with(|| page_now.take().map_or(0.0, |f| f()));
-            let Some(at) = clock.replace(now) else {
-                // Started (or resumed) now: `timeupdate` counts from here.
-                e.play.last_update = now;
-                continue;
-            };
-            let source_ended = *source_ended;
             let rate = e.play.rate.filter(|r| r.is_finite()).unwrap_or(1.0);
             let t = e.state.current_time;
+            if clock.replace(now).is_none() {
+                // Started (or resumed) now: `timeupdate` counts from here.
+                e.play.last_update = now;
+                *paced_from = Some((now, t, rate));
+                continue;
+            }
+            // A rate change counts the page's clock afresh from here, at the new rate (the
+            // output is restarted at it: `feed_mse_audio`).
+            let (from_now, from_t, _) = *paced_from
+                .filter(|p| p.2 == rate)
+                .get_or_insert((now, t, rate));
+            *paced_from = Some((from_now, from_t, rate));
+            let source_ended = *source_ended;
             // MSE-AUDIO-CLOCK-FLAKE: while the element's sound plays, the position is what is
             // heard (the output's clock), as in Chrome, where the audio renderer is the media
             // clock. The output's clock holds where it was started until the device starts
             // (70-200 ms, longer on a loaded machine; every start and resync), so on the page's
             // clock the picture ran that far ahead of the sound, and the drift check below 0.25 s
-            // never pulled it back. The position does not run backwards, and a clock more than
-            // 0.5 s from the page's (a seek not yet flushed into the output) is not taken.
-            let paced = (t + (now - at) * rate).max(0.0);
+            // never pulled it back. The position does not run backwards. The sound's clock is
+            // taken while it is at most [`MSE_AUDIO_HOLD`] behind where the page's clock alone
+            // puts the position (counted from the last start, seek or rate change) and not more
+            // than 0.1 s ahead of it; otherwise (a device that does not start or stopped, a
+            // clock at the old rate) the page's clock moves the position (R2 on #1832).
+            let paced = (from_t + (now - from_now) * rate).max(0.0);
             let next = match heard {
-                Some(h) if (h - paced).abs() <= 0.5 => h.max(t),
-                _ => paced,
+                Some(h) if paced - h <= MSE_AUDIO_HOLD && h - paced <= 0.1 => h.max(t),
+                _ => paced.max(t),
             };
             let range_end = e
                 .state
@@ -1638,6 +1663,7 @@ impl MediaElements {
                             presented: false,
                             source_ended: false,
                             clock: None,
+                            paced_from: None,
                         };
                         self.queue(raw, "loadstart");
                         continue;
