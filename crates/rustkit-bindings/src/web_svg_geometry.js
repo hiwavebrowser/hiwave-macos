@@ -86,8 +86,23 @@
 
     // [x, y, width, height] in the element's own user space, or null when
     // it has nothing to measure.
+    // One call's boxes, by element: a target that nested uses reach by many paths (each group
+    // holding two uses of the next) is measured once per call, not once per path (#1835 R2).
+    var MEMO = null;
     function boxOf(el) {
-        if (el.localName === 'use') return useBox(el);
+        var top = MEMO === null;
+        if (top) MEMO = new NewWeakMap();
+        try {
+            var hit = mapGet(MEMO, el);
+            if (hit) return hit.box;
+            var box = el.localName === 'use' ? useBox(el) : boxOfElement(el);
+            mapSet(MEMO, el, { box: box });
+            return box;
+        } finally {
+            if (top) MEMO = null;
+        }
+    }
+    function boxOfElement(el) {
         var own = measure(el);
         if (own) return (el.localName === 'path' || el.localName === 'polyline' || el.localName === 'polygon') &&
             own[2] === 0 && own[3] === 0 && own[4] === 0 ? null : own.slice(0, 4);
@@ -122,10 +137,11 @@
         return [x0, y0, x1 - x0, y1 - y0];
     }
     // C2X-SVG-USE-BOX: a `<use>`'s box is its target's as instantiated (SVG 2 §5.6.2): the target
-    // under its own `transform`; a `<symbol>` (or `<svg>`) target in a viewport of the use's
-    // width and height (100% of the nearest viewport's by default), through its viewBox; then
-    // moved by the use's x and y. The use's own `transform` is `localMatrix`'s, as for any element,
-    // so getBBox leaves it out and getBoundingClientRect counts it (Chrome for Testing 148,
+    // under its own `transform`; a `<symbol>` (or `<svg>`) target through its viewBox in a viewport
+    // of the use's width and height, else the target's own, else 100% of the nearest viewport's (a
+    // zero size leaves the viewBox unmapped); then moved by the use's x and y (a percentage of the
+    // nearest viewport's). The use's own `transform` is `localMatrix`'s, as for any element, so
+    // getBBox leaves it out and getBoundingClientRect counts it (Chrome for Testing 148,
     // docs/diagnostics/2026-12-10/svg_use_box_cft148.txt). A missing target, or one that leads
     // back to a use being measured, has no box.
     var USING = [];
@@ -137,18 +153,28 @@
         var t = scope ? scope.getElementById(ref.slice(1)) : null;
         return isSvg(t) ? t : null;
     }
-    function useLength(use, name, whole) {
-        var v = (use.getAttribute(name) || '').trim();
-        if (/%$/.test(v)) { var p = parseFloat(v); return isFinite(p) ? whole * p / 100 : whole; }
+    // The size percentages on a use resolve against: the nearest viewport's viewBox, else its size.
+    function useViewport(use) {
+        var owner = ownerSvg(use);
+        if (!owner) return [0, 0];
+        var vb = (owner.getAttribute('viewBox') || '').split(/[\s,]+/).filter(function (s) { return s !== ''; }).map(Number);
+        return vb.length === 4 && vb[2] > 0 && vb[3] > 0 ? [vb[2], vb[3]] : viewportSize(owner);
+    }
+    // A length attribute in user units (a percentage of `whole`), or `fallback` when it is absent
+    // or not a length.
+    function lengthOf(el, name, whole, fallback) {
+        var v = (el.getAttribute(name) || '').trim();
+        if (v === '') return fallback;
         var n = parseFloat(v);
-        return isFinite(n) && n >= 0 && v !== '' ? n : whole;
+        if (!isFinite(n)) return fallback;
+        return /%$/.test(v) ? whole * n / 100 : n;
     }
     function useBox(use) {
         var target = useTarget(use);
         if (!target || USING.indexOf(target) >= 0 || USING.indexOf(use) >= 0) return null;
         USING.push(use);
         try {
-            var b, kind = target.localName;
+            var b, kind = target.localName, whole = useViewport(use);
             if (kind === 'symbol' || kind === 'svg') {
                 var kids = null;
                 USING.push(target);
@@ -156,12 +182,12 @@
                     kids = boxOfChildren(target);
                 } finally { USING.pop(); }
                 if (!kids) return null;
-                var owner = ownerSvg(use), whole = [0, 0];
-                if (owner) {
-                    var vb = (owner.getAttribute('viewBox') || '').split(/[\s,]+/).filter(function (s) { return s !== ''; }).map(Number);
-                    whole = vb.length === 4 && vb[2] > 0 && vb[3] > 0 ? [vb[2], vb[3]] : viewportSize(owner);
-                }
-                var size = [useLength(use, 'width', whole[0]), useLength(use, 'height', whole[1])];
+                var size = [0, 1].map(function (i) {
+                    var name = i ? 'height' : 'width';
+                    var own = lengthOf(target, name, whole[i], whole[i]);
+                    var v = lengthOf(use, name, whole[i], own);
+                    return v >= 0 ? v : own;
+                });
                 b = mapBox(viewBoxMatrix(target, size), kids);
             } else {
                 var own = boxOf(target);
@@ -169,7 +195,7 @@
                 var t = transformOf(target);
                 b = t ? mapBox(t, own) : own;
             }
-            return [b[0] + number(use, 'x', 0), b[1] + number(use, 'y', 0), b[2], b[3]];
+            return [b[0] + lengthOf(use, 'x', whole[0], 0), b[1] + lengthOf(use, 'y', whole[1], 0), b[2], b[3]];
         } finally { USING.pop(); }
     }
 
