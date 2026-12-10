@@ -5147,6 +5147,10 @@ impl LayoutBox {
     /// align pass (apply_vertical_align) and seat_atomics_in_inline.
     /// Either extent may be negative (a box shorter than the ascent ends
     /// above the baseline); the strut floors the line box.
+    /// The extents are relative to the parent's own baseline, so a parent
+    /// span that is itself shifted (`vertical-align: super`, `sub`, a length)
+    /// carries its text-top edge with it: seat_atomics_in_inline seats the
+    /// atomics on the span's baseline, as far as the align pass shifts spans.
     fn text_edge_extents(&self, parent: &ComputedStyle) -> Option<(f32, f32)> {
         if !self.is_atomic_line_member() {
             return None;
