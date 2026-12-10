@@ -20,9 +20,10 @@ struct Seen {
     body: String,
 }
 
-/// A server that answers `/redir?code=N` with status N and `Location: /after`, and everything
-/// else with 200. Returns the port and every request it saw, in order.
-async fn serve() -> (u16, Arc<Mutex<Vec<Seen>>>) {
+/// A server that answers `/redir?code=N` with status N and `Location: <to>/after` (`to` is
+/// another server's origin, or empty for the same one), and everything else with 200. Returns the
+/// port and every request it saw, in order.
+async fn serve(to: String) -> (u16, Arc<Mutex<Vec<Seen>>>) {
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = l.local_addr().unwrap().port();
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -30,6 +31,7 @@ async fn serve() -> (u16, Arc<Mutex<Vec<Seen>>>) {
     tokio::spawn(async move {
         while let Ok((mut s, _)) = l.accept().await {
             let log = log.clone();
+            let to = to.clone();
             tokio::spawn(async move {
                 let mut buf = Vec::new();
                 let mut chunk = [0u8; 4096];
@@ -63,7 +65,7 @@ async fn serve() -> (u16, Arc<Mutex<Vec<Seen>>>) {
                 log.lock().unwrap().push(Seen { line, headers, body });
                 let reply = match target.split_once("code=").and_then(|(_, c)| c.parse::<u16>().ok()) {
                     Some(code) => format!(
-                        "HTTP/1.1 {code} Moved\r\nLocation: /after\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        "HTTP/1.1 {code} Moved\r\nLocation: {to}/after\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                     ),
                     None => "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".to_string(),
                 };
@@ -79,7 +81,16 @@ const BODY: &str = "a=x+y&b=%C3%A9%26%3D%3B&h=&t=l1%0D%0Al2&c=on&go=Go";
 /// POST `BODY` to `/redir?code=N` the way a form submission does (Content-Type, Origin, Referer
 /// from the submitting page) and return the server's two requests.
 async fn post_through(code: u16) -> Vec<Seen> {
-    let (port, seen) = serve().await;
+    let (_, seen) = post_across(code, false).await;
+    seen
+}
+
+/// As `post_through`; with `cross` the redirect goes to a second server (another origin), whose
+/// requests come back second.
+async fn post_across(code: u16, cross: bool) -> ((u16, u16), Vec<Seen>) {
+    let (other_port, other_seen) = serve(String::new()).await;
+    let to = if cross { format!("http://127.0.0.1:{other_port}") } else { String::new() };
+    let (port, seen) = serve(to).await;
     let origin = format!("http://127.0.0.1:{port}");
     let mut headers = HeaderMap::new();
     headers.insert("content-type", HeaderValue::from_static("application/x-www-form-urlencoded"));
@@ -94,8 +105,11 @@ async fn post_through(code: u16) -> Vec<Seen> {
     .expect("request hung")
     .expect("request failed");
     assert_eq!(response.status.as_u16(), 200, "the redirect was not followed to /after");
-    let out = seen.lock().unwrap().clone();
-    out
+    let mut out = seen.lock().unwrap().clone();
+    if cross {
+        out.extend(other_seen.lock().unwrap().clone());
+    }
+    ((port, other_port), out)
 }
 
 /// What a 301, 302 or 303 after a POST asks for next: a plain GET (Chrome 148): no body, no
@@ -148,4 +162,32 @@ async fn post_after_307_keeps_method_and_body() {
 #[tokio::test]
 async fn post_after_308_keeps_method_and_body() {
     assert_stayed_post(308, &post_through(308).await);
+}
+
+/// Across origins (Chrome 148, a form on one local port redirected to another): a 307 keeps the
+/// POST, body and Content-Type but the Origin becomes `null` and the Referer shrinks to the
+/// origin alone; a 301 becomes a GET with that Referer and no Origin.
+#[tokio::test]
+async fn post_after_307_to_another_origin_sends_origin_null_and_a_trimmed_referer() {
+    let ((port, _), hops) = post_across(307, true).await;
+    assert_eq!(hops.len(), 2, "{hops:?}");
+    let next = &hops[1];
+    assert_eq!(next.line, "POST /after HTTP/1.1");
+    assert_eq!(next.body, BODY);
+    assert_eq!(next.headers.get("content-type").map(String::as_str), Some("application/x-www-form-urlencoded"));
+    assert_eq!(next.headers.get("origin").map(String::as_str), Some("null"));
+    assert_eq!(next.headers.get("referer"), Some(&format!("http://127.0.0.1:{port}/")), "the Referer is the origin alone across origins");
+}
+
+#[tokio::test]
+async fn post_after_301_to_another_origin_is_a_get_with_a_trimmed_referer() {
+    let ((port, _), hops) = post_across(301, true).await;
+    assert_eq!(hops.len(), 2, "{hops:?}");
+    let next = &hops[1];
+    assert_eq!(next.line, "GET /after HTTP/1.1");
+    assert_eq!(next.body, "");
+    for gone in ["content-type", "content-length", "origin"] {
+        assert!(!next.headers.contains_key(gone), "kept {gone}");
+    }
+    assert_eq!(next.headers.get("referer"), Some(&format!("http://127.0.0.1:{port}/")));
 }
