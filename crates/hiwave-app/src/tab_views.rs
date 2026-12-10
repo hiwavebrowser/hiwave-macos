@@ -82,6 +82,10 @@ pub(crate) struct TabViews {
     /// The shown view. Flag off it is the only one. Flag on it is the
     /// active tab's, or the first view until a tab adopts it.
     current: Arc<UnifiedContentWebView>,
+    /// Each tab's find bar (section 4.4), and the searches whose answer the
+    /// page has not given yet.
+    find: HashMap<TabId, FindState>,
+    finding: Vec<(TabId, FindState, tokio::sync::oneshot::Receiver<Result<String, String>>)>,
 }
 
 impl TabViews {
@@ -94,22 +98,74 @@ impl TabViews {
                 live.insert(tab, Live { content: Arc::clone(&content), fresh: false, last_turn: None });
             }
         }
-        Self { per_tab, live, active, current: content }
+        Self { per_tab, live, active, current: content, find: HashMap::new(), finding: Vec::new() }
     }
 
     /// Search the shown tab's page (`direction`: reset, next or prev). An
     /// empty query closes the tab's find bar and clears the page's marks.
     /// The answer is read by [`Self::poll_finds`].
-    pub(crate) fn find(&mut self, _query: &str, _case_sensitive: bool, _direction: &str) {}
+    pub(crate) fn find(&mut self, query: &str, case_sensitive: bool, direction: &str) {
+        let (Some(tab), UnifiedContentWebView::RustKit(view)) = (self.active, &*self.current) else {
+            return;
+        };
+        let payload = serde_json::json!({
+            "query": query,
+            "case_sensitive": case_sensitive,
+            "direction": direction,
+        });
+        // The answer is "count:index": no quoting to undo.
+        let script = format!(
+            "{}\n(() => {{ const r = window.__hiwaveFind && window.__hiwaveFind.run({payload}); \
+             return r ? r.count + ':' + r.index : '0:-1'; }})()",
+            crate::FIND_IN_PAGE_HELPER
+        );
+        let wanted = FindState { query: query.to_string(), case_sensitive, count: 0, index: -1 };
+        let answer = view.eval_answer(&script);
+        self.finding.push((tab, wanted, answer));
+    }
 
-    /// The tabs whose page answered a search since the last call.
+    /// The tabs whose page answered a search since the last call; their
+    /// [`Self::find_state`] is current.
     pub(crate) fn poll_finds(&mut self) -> Vec<TabId> {
-        Vec::new()
+        let mut answered = Vec::new();
+        let mut waiting = Vec::new();
+        for (tab, mut state, mut answer) in std::mem::take(&mut self.finding) {
+            let raw = match answer.try_recv() {
+                Ok(Ok(raw)) => raw,
+                Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {
+                    waiting.push((tab, state, answer));
+                    continue;
+                }
+                // The page failed or went: the bar shows no matches.
+                _ => String::from("0:-1"),
+            };
+            let raw = raw.strip_prefix("String(").and_then(|r| r.strip_suffix(')')).unwrap_or(&raw);
+            let mut parts = raw.trim_matches('"').split(':').map(|n| n.trim().parse::<i64>().ok());
+            state.count = parts.next().flatten().unwrap_or(0);
+            state.index = parts.next().flatten().unwrap_or(-1);
+            if !self.live.contains_key(&tab) && self.per_tab {
+                continue;
+            }
+            if state.query.is_empty() {
+                self.find.remove(&tab);
+            } else {
+                self.find.insert(tab, state);
+            }
+            answered.push(tab);
+        }
+        self.finding = waiting;
+        answered
     }
 
     /// `tab`'s find bar, `None` when closed.
-    pub(crate) fn find_state(&self, _tab: TabId) -> Option<&FindState> {
-        None
+    pub(crate) fn find_state(&self, tab: TabId) -> Option<&FindState> {
+        self.find.get(&tab)
+    }
+
+    /// Mute or unmute `tab`'s page, shown or not (section 4.3). Whether
+    /// the tab has a page to tell.
+    pub(crate) fn set_muted(&self, _tab: TabId, _muted: bool) -> bool {
+        false
     }
 
     pub(crate) fn per_tab(&self) -> bool {
@@ -214,6 +270,7 @@ impl TabViews {
             .collect();
         for tab in &gone {
             self.live.remove(tab);
+            self.find.remove(tab);
         }
         gone
     }

@@ -114,7 +114,7 @@ const REPORT_HTML: &str = include_str!("ui/report.html");
 const REPORT_URL: &str = "hiwave://report";
 /// The document an `about:blank` navigation shows.
 const BLANK_HTML: &str = "<html><head></head><body></body></html>";
-const FIND_IN_PAGE_HELPER: &str = include_str!("ui/find_in_page.js");
+pub(crate) const FIND_IN_PAGE_HELPER: &str = include_str!("ui/find_in_page.js");
 const CONTEXT_MENU_HELPER: &str = include_str!("ui/context_menu.js");
 const AUDIO_DETECTOR: &str = include_str!("ui/audio_detector.js");
 const AUTOFILL_HELPER: &str = include_str!("ui/autofill.js");
@@ -793,6 +793,31 @@ fn show_live_tab(url: &str, state: &Arc<Mutex<AppState>>, content: &UnifiedConte
         chrome_loading(chrome, view.page_loading());
     }
     sync_shield_to_chrome(state, chrome);
+}
+
+/// MULTI-VIEW-TABS: the find bar's count and query from the shown tab's
+/// answer (`None`: no matches to show).
+#[cfg(all(target_os = "macos", feature = "rustkit"))]
+fn chrome_find_state(chrome: &impl ChromeUi, state: Option<&tab_views::FindState>) {
+    let json = find_state_json(state);
+    let _ = chrome.eval(&format!("if(window.hiwaveChrome) {{ hiwaveChrome.updateFindState({json}); }}"));
+}
+
+/// MULTI-VIEW-TABS: the find bar as the shown tab left it: open with its
+/// query and count, or closed (section 4.4).
+#[cfg(all(target_os = "macos", feature = "rustkit"))]
+fn chrome_find_bar(chrome: &impl ChromeUi, state: Option<&tab_views::FindState>) {
+    let json = find_state_json(state);
+    let _ = chrome.eval(&format!(
+        "if(window.hiwaveChrome && hiwaveChrome.showFindForTab) {{ hiwaveChrome.showFindForTab({json}); }}"
+    ));
+}
+
+#[cfg(all(target_os = "macos", feature = "rustkit"))]
+fn find_state_json(state: Option<&tab_views::FindState>) -> serde_json::Value {
+    state.map_or(serde_json::Value::Null, |s| {
+        serde_json::json!({ "query": s.query, "count": s.count, "index": s.index, "case_sensitive": s.case_sensitive })
+    })
 }
 
 /// MULTI-VIEW-TABS: one turn for a tab's page that is not shown. Its
@@ -4770,6 +4795,15 @@ fn main() {
                         }
                     }
                 }
+                // MULTI-VIEW-TABS: the shown tab's find bar follows its
+                // page's answer; a hidden tab's answer is kept for it.
+                if tab_views.borrow().per_tab() {
+                    let answered = tab_views.borrow_mut().poll_finds();
+                    let views = tab_views.borrow();
+                    if let Some(tab) = views.active_tab().filter(|tab| answered.contains(tab)) {
+                        chrome_find_state(&*chrome_for_events, views.find_state(tab));
+                    }
+                }
                 // MULTI-VIEW-TABS: the tabs not shown keep their pages live.
                 let background = tab_views.borrow().background();
                 if !background.is_empty() {
@@ -4812,6 +4846,12 @@ fn main() {
                             } else {
                                 #[cfg(all(target_os = "macos", feature = "rustkit"))]
                                 show_live_tab(&url, &state_for_events, &content_for_events, &*chrome_for_events);
+                            }
+                            // Each tab's own find bar (section 4.4).
+                            #[cfg(all(target_os = "macos", feature = "rustkit"))]
+                            if tab_views.borrow().per_tab() {
+                                let views = tab_views.borrow();
+                                chrome_find_bar(&*chrome_for_events, views.find_state(hiwave_core::types::TabId(id)));
                             }
                         }
                     }
@@ -5066,6 +5106,13 @@ fn main() {
                         }
                     }
                     UserEvent::FindInPage { query, case_sensitive, direction } => {
+                        // MULTI-VIEW-TABS: the search is the shown tab's; its
+                        // answer comes back through `poll_finds`.
+                        #[cfg(all(target_os = "macos", feature = "rustkit"))]
+                        if tab_views.borrow().per_tab() {
+                            tab_views.borrow_mut().find(&query, case_sensitive, &direction);
+                            return;
+                        }
                         let payload = serde_json::json!({
                             "query": query,
                             "case_sensitive": case_sensitive,

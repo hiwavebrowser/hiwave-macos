@@ -1466,6 +1466,20 @@ impl RustKitView {
         }
     }
 
+    /// Run `script` and hand back its answer on a receiver, on either path:
+    /// the content thread answers after the page's current turn; the inline
+    /// page answers before this returns. A closed receiver: no answer.
+    pub fn eval_answer(&self, script: &str) -> oneshot::Receiver<Result<String, String>> {
+        if let Some(thread) = &self.content {
+            return thread.eval(script);
+        }
+        let (tx, rx) = oneshot::channel();
+        if let Some(answer) = self.ask(|reply| PageCmd::Eval { script: script.to_string(), reply }) {
+            let _ = tx.send(answer);
+        }
+        rx
+    }
+
     /// Execute JavaScript synchronously on the flag-off path. The content
     /// thread queues the script and returns `None` without waiting.
     pub fn execute_script_sync(&self, script: &str) -> Option<String> {
