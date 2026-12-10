@@ -6660,9 +6660,18 @@ impl LayoutBox {
     /// already carried simply lands in the same place.
     pub(crate) fn reanchor_absolute_children(&mut self) {
         let cb = self.abspos_containing_block();
+        // Only a containing block walks down through the static boxes under it, and its walk stops
+        // at the next containing block: each box is walked once (#1765 R1, the deep-page cost). Any
+        // other box re-anchors through static inlines only, as before; its containing block's own
+        // walk, which runs after it, places what is under its static blocks.
+        let deep = self.is_abspos_containing_block();
         for child in &mut self.children {
             child.reanchor_absolute(&cb);
-            child.reanchor_absolute_in_inline(&cb);
+            if deep {
+                child.reanchor_absolute_in_flow(&cb);
+            } else {
+                child.reanchor_absolute_in_inline(&cb);
+            }
         }
         // A flex container's out-of-flow children take their static
         // position as the sole flex item (Flexbox 1 §4.1). Step 13 placed
@@ -6687,22 +6696,51 @@ impl LayoutBox {
         }
     }
 
+    /// An abspos box inside a non-positioned box (an inline, `<a><img
+    /// style="position: absolute; width: 100%">`, or a block, `<div
+    /// style="position: relative"><div><span style="position: absolute;
+    /// left: 16px">`) has the nearest positioned ancestor's containing block,
+    /// not that box's (CSS 2.1 §10.1): re-anchor it against `cb` too. The
+    /// box's own layout anchored it to itself: ebay Live's thumbnails were 0
+    /// wide (Chrome 148 245x375), and a Material text field's floating label
+    /// sat 12px right of where Chrome puts it. A box that is a containing
+    /// block itself (`is_abspos_containing_block`) is left alone: its own
+    /// re-anchor covers what it holds.
+    fn reanchor_absolute_in_flow(&mut self, cb: &Dimensions) {
+        if self.is_abspos_containing_block() || matches!(self.box_type, BoxType::Image { .. }) {
+            return;
+        }
+        for child in &mut self.children {
+            child.reanchor_absolute(cb);
+            child.reanchor_absolute_in_flow(cb);
+        }
+    }
+
     /// An abspos box inside a non-positioned inline (`<a><img style="position:
-    /// absolute; width: 100%">`) has the inline's block ancestor's containing
-    /// block, not the inline: re-anchor it against `cb` too. The inline's own
-    /// layout sized it against the inline's line (ebay Live's thumbnails were
-    /// 0 wide; Chrome 148 245x375). A positioned inline is the containing
-    /// block itself and is left alone.
+    /// absolute; width: 100%">`) under a box that is not a containing block:
+    /// re-anchored against that box's `cb`, as develop did (ebay Live's
+    /// thumbnails). The nearest containing block's `reanchor_absolute_in_flow`
+    /// places it again when its turn comes.
     fn reanchor_absolute_in_inline(&mut self, cb: &Dimensions) {
-        if !matches!(self.box_type, BoxType::Inline)
-            || self.style.position != rustkit_css::Position::Static
-        {
+        if !matches!(self.box_type, BoxType::Inline) || self.is_abspos_containing_block() {
             return;
         }
         for child in &mut self.children {
             child.reanchor_absolute(cb);
             child.reanchor_absolute_in_inline(cb);
         }
+    }
+
+    /// Whether this box is the containing block of its absolutely
+    /// positioned descendants: positioned (by its style; `relative` is laid
+    /// out as `Static`, see `transfer_positioning`), or any box that holds
+    /// fixed boxes (`holds_fixed_boxes`: a transform or the `translate` /
+    /// `rotate` / `scale` properties, `perspective`, `preserve-3d`, a filter,
+    /// `will-change` naming one of those, `contain: layout | paint`; #1765 R1).
+    fn is_abspos_containing_block(&self) -> bool {
+        self.style.position != rustkit_css::Position::Static
+            || !matches!(self.position, Position::Static)
+            || self.holds_fixed_boxes()
     }
 
     /// Apply absolute positioning offsets.
