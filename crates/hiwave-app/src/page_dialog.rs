@@ -1,12 +1,14 @@
-//! The page's alert, confirm and prompt as a native sheet on the browser
-//! window (DIALOGS-ALERT-CONFIRM-PROMPT). The page's script waits on the
+//! The page's alert, confirm and prompt as a native sheet on the view's
+//! window (DIALOGS-ALERT-CONFIRM-PROMPT): the tab's page on the browser
+//! window, a RustKit panel (Settings) on its own window. The page's script waits on the
 //! content thread ([`rustkit_engine::PageEvent::Dialog`]); this side never
 //! waits: the sheet is shown with `beginSheetModalForWindow:completionHandler:`,
 //! its button is read on a later tick, and a dialog the page gave up on
 //! (navigated, stopped, closed) is taken down.
 //!
 //! What the sheet says follows Chrome: "<host> says" ("This page says" for
-//! an opaque origin), the message as plain text, OK (and Cancel for confirm
+//! an opaque origin, "An embedded page at <host> says" for a frame of
+//! another origin), the message as plain text, OK (and Cancel for confirm
 //! and prompt), and a text field with the default for prompt. Logs carry
 //! the kind and lengths only, never the text.
 
@@ -16,7 +18,9 @@ use rustkit_engine::{DialogAnswer, DialogKind, DialogRequest};
 pub(crate) const MAX_MESSAGE_CHARS: usize = 2_000;
 
 /// The sheet's title for a dialog from `origin` (as the engine gave it).
-pub(crate) fn title(origin: &str) -> String {
+/// `embedded`: the dialog comes from a frame of another origin than the
+/// tab's page, which Chrome names "An embedded page at <host> says".
+pub(crate) fn title(origin: &str, embedded: bool) -> String {
     match url::Url::parse(origin).ok().and_then(|u| {
         let host = u.host_str()?.to_string();
         Some(match u.port() {
@@ -24,8 +28,61 @@ pub(crate) fn title(origin: &str) -> String {
             None => host,
         })
     }) {
+        Some(host) if embedded => format!("An embedded page at {host} says"),
         Some(host) => format!("{host} says"),
         None => "This page says".to_string(),
+    }
+}
+
+/// Whether a dialog is from a frame of another origin than `page`, the
+/// tab's page URL.
+pub(crate) fn embedded(request: &DialogRequest, page: Option<&str>) -> bool {
+    let page = page
+        .and_then(|page| url::Url::parse(page).ok())
+        .map(|page| page.origin().ascii_serialization());
+    request.frame && page.as_deref() != Some(request.origin.as_str())
+}
+
+/// The checkbox Chrome offered against a page that keeps showing dialogs.
+pub(crate) const SUPPRESS_LABEL: &str = "Don't allow this page to show more dialogs";
+
+/// One view's dialogs on its current page (#1838 R2): from the second
+/// dialog the sheet offers [`SUPPRESS_LABEL`]; once checked, the page's
+/// further dialogs are cancelled at once without a sheet, until the view
+/// is on another page. A `for (;;) alert(1)` then costs the user two
+/// clicks, not the window.
+#[derive(Debug, Default)]
+pub(crate) struct PageDialogs {
+    page: Option<String>,
+    shown: u32,
+    suppressed: bool,
+}
+
+impl PageDialogs {
+    /// Start over if the view is on another page than last time.
+    pub(crate) fn on_page(&mut self, page: Option<&str>) {
+        if self.page.as_deref() != page {
+            *self = PageDialogs {
+                page: page.map(str::to_string),
+                ..PageDialogs::default()
+            };
+        }
+    }
+
+    /// Whether the page's dialogs are cancelled without a sheet.
+    pub(crate) fn suppressed(&self) -> bool {
+        self.suppressed
+    }
+
+    /// A sheet is shown; whether it offers the checkbox.
+    pub(crate) fn note_shown(&mut self) -> bool {
+        self.shown += 1;
+        self.shown > 1
+    }
+
+    /// The user checked the box.
+    pub(crate) fn suppress(&mut self) {
+        self.suppressed = true;
     }
 }
 
@@ -37,6 +94,20 @@ pub(crate) fn shown_message(message: &str) -> String {
 /// Whether the sheet has a Cancel button.
 pub(crate) fn has_cancel(kind: DialogKind) -> bool {
     kind != DialogKind::Alert
+}
+
+/// What the sheet says: its title, its message, its OK button and its
+/// Cancel button, if any.
+pub(crate) fn texts(
+    request: &DialogRequest,
+    embedded: bool,
+) -> (String, String, &'static str, Option<&'static str>) {
+    (
+        title(&request.origin, embedded),
+        shown_message(&request.message),
+        "OK",
+        has_cancel(request.kind).then_some("Cancel"),
+    )
 }
 
 /// The page's answer for the sheet's button (`first`: OK) and, for a
@@ -56,45 +127,148 @@ pub(crate) use sheet::pump;
 #[cfg(all(target_os = "macos", feature = "rustkit"))]
 mod sheet {
     use super::*;
+    use crate::webview::IWebContent as _;
     use crate::webview_rustkit::RustKitView;
     use cocoa::base::{id, nil};
     use cocoa::foundation::{NSPoint, NSRect, NSSize, NSString};
     use objc::{class, msg_send, sel, sel_impl};
     use rustkit_engine::DialogReply;
     use std::cell::{Cell, RefCell};
+    use std::collections::HashMap;
     use std::rc::Rc;
     use tracing::info;
 
     /// `NSAlertFirstButtonReturn`.
     const FIRST_BUTTON: isize = 1000;
+    /// `NSControlStateValueOn`.
+    const CHECKED: isize = 1;
 
+    /// A sheet on a window. The alert (+1 from `new`) is held until its
+    /// completion handler has run, answered or ended, so AppKit never calls
+    /// into a released alert.
     struct Shown {
+        /// The host view of the RustKit view whose page asked.
+        host: isize,
         kind: DialogKind,
         reply: DialogReply,
         alert: id,
         field: Option<id>,
+        checkbox: bool,
         response: Rc<Cell<Option<isize>>>,
+        /// `endSheet:` was sent: the page gave up on it.
+        ended: bool,
     }
 
     thread_local! {
-        static SHOWN: RefCell<Option<Shown>> = const { RefCell::new(None) };
+        static SHOWN: RefCell<Vec<Shown>> = const { RefCell::new(Vec::new()) };
+        static PAGES: RefCell<HashMap<isize, PageDialogs>> = RefCell::new(HashMap::new());
     }
 
+    /// An NSString the autorelease pool of this event-loop turn frees.
     fn ns(text: &str) -> id {
-        // SAFETY: a new autoreleased NSString on the main thread.
-        unsafe { NSString::alloc(nil).init_str(text) }
+        // SAFETY: main thread, inside the event loop's autorelease pool;
+        // `init_str` returns +1, balanced by the autorelease.
+        unsafe {
+            let string = NSString::alloc(nil).init_str(text);
+            msg_send![string, autorelease]
+        }
     }
 
-    /// Once a tick, on the window thread: finish the shown sheet (answered,
-    /// or the page gave up on it), else show the view's next dialog.
-    /// `wake` posts a loop turn when the sheet is answered.
+    fn read_string(value: id) -> String {
+        // SAFETY: `value` is an NSString or nil.
+        unsafe {
+            if value == nil {
+                return String::new();
+            }
+            let utf8: *const std::os::raw::c_char = msg_send![value, UTF8String];
+            if utf8.is_null() {
+                String::new()
+            } else {
+                std::ffi::CStr::from_ptr(utf8)
+                    .to_string_lossy()
+                    .into_owned()
+            }
+        }
+    }
+
+    /// Once a tick, on the window thread, for each RustKit view that has a
+    /// window (the tab's page and the panels: Settings asks `confirm()`):
+    /// finish every shown sheet (answered, or its page gave up on it: a
+    /// closed tab's too), then show `view`'s next dialog on `view`'s own
+    /// window. `wake` posts a loop turn when a sheet is answered.
     pub(crate) fn pump(view: &RustKitView, wake: &std::sync::Arc<dyn Fn() + Send + Sync>) {
+        finish();
+        let host = view.host_view();
+        if SHOWN.with(|shown| shown.borrow().iter().any(|s| s.host == host)) {
+            return;
+        }
+        let Some((request, reply)) = view.take_dialog() else {
+            return;
+        };
+        let page = view.get_url().map(|url| url.to_string());
+        let checkbox = PAGES.with(|pages| {
+            let mut pages = pages.borrow_mut();
+            let dialogs = pages.entry(host).or_default();
+            dialogs.on_page(page.as_deref());
+            (!dialogs.suppressed()).then(|| dialogs.note_shown())
+        });
+        let Some(checkbox) = checkbox else {
+            info!(kind = ?request.kind, "Dialog cancelled: the user stopped this page's dialogs");
+            reply.answer(DialogAnswer::Dismiss);
+            return;
+        };
+        let embedded = embedded(&request, page.as_deref());
+        // SAFETY: main thread; the view's host view is alive.
+        match unsafe { show(host, &request, embedded, checkbox, wake) } {
+            Some((alert, field, response)) => SHOWN.with(|shown| {
+                shown.borrow_mut().push(Shown {
+                    host,
+                    kind: request.kind,
+                    reply,
+                    alert,
+                    field,
+                    checkbox,
+                    response,
+                    ended: false,
+                })
+            }),
+            None => reply.answer(DialogAnswer::Dismiss),
+        }
+    }
+
+    fn finish() {
         SHOWN.with(|shown| {
-            let mut shown = shown.borrow_mut();
-            if let Some(s) = shown.as_ref() {
-                if s.reply.abandoned() {
+            shown.borrow_mut().retain_mut(|s| {
+                if let Some(code) = s.response.get() {
+                    if !s.ended {
+                        // SAFETY: the alert and its accessory field are alive until the release below.
+                        let text = s
+                            .field
+                            .map(|field| read_string(unsafe { msg_send![field, stringValue] }));
+                        let stop = s.checkbox
+                            && unsafe {
+                                let button: id = msg_send![s.alert, suppressionButton];
+                                let state: isize = msg_send![button, state];
+                                state == CHECKED
+                            };
+                        if stop {
+                            PAGES.with(|pages| {
+                                pages.borrow_mut().entry(s.host).or_default().suppress()
+                            });
+                        }
+                        info!(kind = ?s.kind, ok = code == FIRST_BUTTON, stop, "Dialog answered");
+                        s.reply.answer(answer(s.kind, code == FIRST_BUTTON, text));
+                    }
+                    // SAFETY: balanced with `new` in `show`; the completion handler has run.
+                    unsafe {
+                        let _: () = msg_send![s.alert, release];
+                    }
+                    return false;
+                }
+                if s.reply.abandoned() && !s.ended {
                     info!(kind = ?s.kind, "Dialog taken down: the page stopped waiting");
-                    // SAFETY: the alert is ours and its window is a sheet on the browser window.
+                    s.ended = true;
+                    // SAFETY: the alert is ours and its window is a sheet on a browser window.
                     unsafe {
                         let sheet: id = msg_send![s.alert, window];
                         let parent: id = msg_send![sheet, sheetParent];
@@ -102,70 +276,44 @@ mod sheet {
                             let _: () = msg_send![parent, endSheet: sheet];
                         }
                     }
-                } else if let Some(code) = s.response.get() {
-                    // SAFETY: the field is the alert's accessory view, alive while the alert is.
-                    let text = s.field.map(|field| unsafe {
-                        let value: id = msg_send![field, stringValue];
-                        let utf8: *const std::os::raw::c_char = msg_send![value, UTF8String];
-                        if utf8.is_null() {
-                            String::new()
-                        } else {
-                            std::ffi::CStr::from_ptr(utf8)
-                                .to_string_lossy()
-                                .into_owned()
-                        }
-                    });
-                    let answer = answer(s.kind, code == FIRST_BUTTON, text);
-                    info!(kind = ?s.kind, ok = code == FIRST_BUTTON, "Dialog answered");
-                    s.reply.answer(answer);
-                } else {
-                    return;
                 }
-                if let Some(s) = shown.take() {
-                    // SAFETY: balanced with `new` in `show`.
-                    unsafe {
-                        let _: () = msg_send![s.alert, release];
-                    }
-                }
-            }
-            if let Some((request, reply)) = view.take_dialog() {
-                match unsafe { show(view, &request, wake) } {
-                    Some((alert, field, response)) => {
-                        *shown = Some(Shown {
-                            kind: request.kind,
-                            reply,
-                            alert,
-                            field,
-                            response,
-                        });
-                    }
-                    None => reply.answer(DialogAnswer::Dismiss),
-                }
-            }
+                true
+            })
         });
     }
 
-    /// Build the alert and begin it as a sheet on the view's window.
+    /// Build the alert and begin it as a sheet on `host`'s window.
     ///
     /// # Safety
-    /// Main thread only; `view`'s host view is in a window.
+    /// Main thread only; `host` is a live NSView.
     unsafe fn show(
-        view: &RustKitView,
+        host: isize,
         request: &DialogRequest,
+        embedded: bool,
+        checkbox: bool,
         wake: &std::sync::Arc<dyn Fn() + Send + Sync>,
     ) -> Option<(id, Option<id>, Rc<Cell<Option<isize>>>)> {
-        let host = view.host_view() as id;
+        let host = host as id;
+        if host == nil {
+            return None;
+        }
         let window: id = msg_send![host, window];
         if window == nil {
             info!(kind = ?request.kind, "Dialog not shown: the view has no window");
             return None;
         }
+        let (title, message, ok, cancel) = texts(request, embedded);
         let alert: id = msg_send![class!(NSAlert), new];
-        let _: () = msg_send![alert, setMessageText: ns(&title(&request.origin))];
-        let _: () = msg_send![alert, setInformativeText: ns(&shown_message(&request.message))];
-        let _: id = msg_send![alert, addButtonWithTitle: ns("OK")];
-        if has_cancel(request.kind) {
-            let _: id = msg_send![alert, addButtonWithTitle: ns("Cancel")];
+        let _: () = msg_send![alert, setMessageText: ns(&title)];
+        let _: () = msg_send![alert, setInformativeText: ns(&message)];
+        let _: id = msg_send![alert, addButtonWithTitle: ns(ok)];
+        if let Some(cancel) = cancel {
+            let _: id = msg_send![alert, addButtonWithTitle: ns(cancel)];
+        }
+        if checkbox {
+            let _: () = msg_send![alert, setShowsSuppressionButton: true];
+            let button: id = msg_send![alert, suppressionButton];
+            let _: () = msg_send![button, setTitle: ns(SUPPRESS_LABEL)];
         }
         let field = (request.kind == DialogKind::Prompt).then(|| {
             let field: id = msg_send![class!(NSTextField), alloc];
@@ -188,7 +336,7 @@ mod sheet {
             let sheet: id = msg_send![alert, window];
             let _: bool = msg_send![sheet, makeFirstResponder: field];
         }
-        info!(kind = ?request.kind, message_len = request.message.len(), frame = request.frame, "Dialog shown");
+        info!(kind = ?request.kind, message_len = request.message.len(), frame = request.frame, embedded, checkbox, "Dialog shown");
         Some((alert, field, response))
     }
 }
@@ -201,9 +349,52 @@ mod tests {
     /// "This page".
     #[test]
     fn the_title_names_the_host() {
-        assert_eq!(title("https://example.com"), "example.com says");
-        assert_eq!(title("http://127.0.0.1:8000"), "127.0.0.1:8000 says");
-        assert_eq!(title("null"), "This page says");
+        assert_eq!(title("https://example.com", false), "example.com says");
+        assert_eq!(title("http://127.0.0.1:8000", false), "127.0.0.1:8000 says");
+        assert_eq!(title("null", false), "This page says");
+    }
+
+    /// #1838 R2: Chrome names a frame of another origin "An embedded page
+    /// at <host> says"; a same-origin frame is the page's own host.
+    #[test]
+    fn an_embedded_pages_dialog_says_so() {
+        assert_eq!(
+            title("https://ads.example", true),
+            "An embedded page at ads.example says"
+        );
+        let request = |origin: &str, frame: bool| DialogRequest {
+            kind: DialogKind::Alert,
+            message: String::new(),
+            default: String::new(),
+            origin: origin.to_string(),
+            frame,
+        };
+        let page = Some("https://news.example/a?b=1");
+        assert!(embedded(&request("https://ads.example", true), page));
+        assert!(!embedded(&request("https://news.example", true), page));
+        assert!(!embedded(&request("https://news.example", false), page));
+        assert_eq!(
+            texts(&request("https://ads.example", true), true).0,
+            "An embedded page at ads.example says"
+        );
+    }
+
+    /// #1838 R2: a page that keeps showing dialogs gets the checkbox from
+    /// its second; checked, its dialogs stop until the view is on another
+    /// page.
+    #[test]
+    fn a_page_that_keeps_asking_can_be_stopped() {
+        let mut dialogs = PageDialogs::default();
+        dialogs.on_page(Some("https://loop.example/"));
+        assert!(!dialogs.note_shown(), "the first dialog has no checkbox");
+        dialogs.on_page(Some("https://loop.example/"));
+        assert!(dialogs.note_shown(), "the second has");
+        dialogs.suppress();
+        dialogs.on_page(Some("https://loop.example/"));
+        assert!(dialogs.suppressed());
+        dialogs.on_page(Some("https://other.example/"));
+        assert!(!dialogs.suppressed(), "another page starts over");
+        assert!(!dialogs.note_shown());
     }
 
     #[test]

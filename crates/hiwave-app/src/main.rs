@@ -1064,11 +1064,15 @@ fn pump_rustkit_panel(
     devtools: &mut devtools_panel::Devtools,
     inspector: &dyn ChromeUi,
     click_proxy: &tao::event_loop::EventLoopProxy<UserEvent>,
+    dialog_wake: &Arc<dyn Fn() + Send + Sync>,
 ) -> Option<rustkit_viewhost::ViewId> {
     let PanelView::RustKit(ref view) = *panel else {
         return None;
     };
     view.process_events();
+    // #1838 R2: a panel's alert, confirm or prompt (Settings' "Clear data")
+    // as a sheet on the panel's own window.
+    page_dialog::pump(view, dialog_wake);
     if let Some(id) = view.input_view() {
         for event in rustkit_viewhost::drain_input_view(id) {
             view.note_input(&event);
@@ -4418,6 +4422,7 @@ fn main() {
                         &mut devtools,
                         &*inspector_for_events,
                         &click_proxy,
+                        &dialog_wake,
                     )),
                     inspector_for_events.get().and_then(|inspector| pump_rustkit_panel(
                         inspector,
@@ -4426,6 +4431,7 @@ fn main() {
                         &mut devtools,
                         &*inspector_for_events,
                         &click_proxy,
+                        &dialog_wake,
                     )),
                     match settings_window_for_events.lock().as_deref() {
                         Ok(Some((_, settings))) => pump_rustkit_panel(
@@ -4435,6 +4441,7 @@ fn main() {
                             &mut devtools,
                             &*inspector_for_events,
                             &click_proxy,
+                            &dialog_wake,
                         ),
                         _ => None,
                     },

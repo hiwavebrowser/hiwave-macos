@@ -1627,6 +1627,14 @@ impl RustKitView {
             reply.answer(answer);
             return;
         }
+        // #1838 R2: a view with no window to show the sheet on (a headless
+        // view) cancels at once, as before dialogs were shown; the page never
+        // waits on a dialog nobody can see.
+        if self.host_view == 0 {
+            info!(kind = ?request.kind, "Dialog cancelled: the view has no window");
+            reply.answer(DialogAnswer::Dismiss);
+            return;
+        }
         info!(kind = ?request.kind, message_len = request.message.len(), frame = request.frame, "Dialog waiting for the window");
         *self.dialog.borrow_mut() = Some((request, reply));
     }
@@ -1884,7 +1892,14 @@ fn shown_in_address_bar(url: &Url) -> bool {
 /// dialogs in order, so automation never shows, clicks or dismisses a real
 /// one: a comma list of `accept`, `dismiss` or `accept:<text>` (a prompt's
 /// text; no commas). Past the list, or with an unknown word, `dismiss`.
-/// Unset (the default): `None`, and the window shows the dialog.
+/// Unset (the default): `None`, and the window shows the dialog. Not in
+/// release builds (as the other hooks), where it is always `None`.
+#[cfg(not(any(debug_assertions, feature = "test-hooks")))]
+fn test_dialog_answer() -> Option<DialogAnswer> {
+    None
+}
+
+#[cfg(any(debug_assertions, feature = "test-hooks"))]
 fn test_dialog_answer() -> Option<DialogAnswer> {
     use std::sync::Mutex;
     static ANSWERS: std::sync::OnceLock<Option<Mutex<std::collections::VecDeque<String>>>> = std::sync::OnceLock::new();
@@ -1897,6 +1912,7 @@ fn test_dialog_answer() -> Option<DialogAnswer> {
     Some(parse_dialog_answer(&word))
 }
 
+#[cfg_attr(not(any(debug_assertions, feature = "test-hooks")), allow(dead_code))]
 fn parse_dialog_answer(word: &str) -> DialogAnswer {
     match word.trim() {
         "accept" => DialogAnswer::Accept,
