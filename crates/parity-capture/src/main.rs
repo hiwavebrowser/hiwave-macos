@@ -2949,7 +2949,8 @@ mod tests {
         ("/", "<body style=margin:0><div style=height:111px></div><script>location.replace('/next?tok=1')</script></body>"),
         // 5.3 s: past the load's 5 s timer horizon, so it runs on the live clock, not inside the load.
         ("/late", "<body style=margin:0><div style=height:333px></div><script>setTimeout(function () { location.href = '/next'; }, 5300)</script></body>"),
-        ("/next", "<body style=margin:0><div style=height:222px></div></body>"),
+        // 300k loop back-edges in its own load: a followed hop's work, not the first document's.
+        ("/next", "<body style=margin:0><div style=height:222px></div><script>for (var i = 0; i < 300000; i++) {}</script></body>"),
         // No navigation; a timer past the load's 5 s horizon runs a million loop back-edges (work units).
         ("/busy", "<body style=margin:0><div style=height:444px></div><script>addEventListener('load', function () {\
             setTimeout(function () { for (var i = 0; i < 1000000; i++) {} }, 5300); })</script></body>"),
@@ -2997,16 +2998,15 @@ mod tests {
         assert_eq!(hop_summary(&result), Some(vec![]), "no wait by default");
         assert!(heights.contains(&333), "the first document: {heights:?}");
         let (result, heights) =
-            capture_url("follow-late", &late, &["--follow-script-navigation", "3", "--follow-wait-ms", "1000"]);
+            capture_url("follow-late", &late, &["--follow-script-navigation", "3", "--follow-wait-ms", "6000"]);
         assert_eq!(result.status, "ok", "{:?}", result.error);
         assert!(heights.contains(&222), "a timer's navigation: {heights:?}");
         assert_eq!(hop_summary(&result), Some(vec![(next, Some(200), false)]));
     }
 
     /// NAV-FOLLOW-HOME-SCRIPT-NAV (R2 on #1849): following costs a page that does not navigate
-    /// nothing. The load's work counters are the first document's, read before any follow, and a
-    /// page that asked for nothing gets no extra live window: a timer's million back-edges after the
-    /// load stay out of `work_units`, with the flag as without it. A followed hop's counters are its own.
+    /// nothing, and the load's work counters are the first document's, read before any follow: a
+    /// followed hop's work (`/next`'s 300k back-edges) is in the hop's own counters, not the load's.
     #[test]
     fn following_leaves_a_page_that_does_not_navigate_and_its_counters_alone() {
         let port = serve_pages(FOLLOW_ROUTES);
@@ -3022,9 +3022,12 @@ mod tests {
 
         let root = format!("http://127.0.0.1:{port}/");
         let (followed, _) = capture_url("follow-counters", &root, &["--follow-script-navigation", "3"]);
+        assert_eq!(followed.status, "ok", "{:?}", followed.error);
+        assert!(units(&followed) < 200_000, "the load's counters took in the followed hop: {}", units(&followed));
         let hops = followed.script_navigations.expect("followed");
         assert_eq!(hops.len(), 1);
-        assert!(serde_json::to_value(&hops[0]).unwrap().get("work_units").is_some(), "a hop carries its own counters");
+        let hop_units = serde_json::to_value(&hops[0]).unwrap().get("work_units").and_then(|v| v.as_u64());
+        assert!(hop_units.is_some_and(|u| u >= 300_000), "a hop carries its own counters: {hop_units:?}");
     }
 
     #[test]
