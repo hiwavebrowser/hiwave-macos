@@ -373,7 +373,7 @@ fn handle_close_tab(state: &Arc<Mutex<AppState>>, id: &str) -> IpcResponse {
         .map(|tab| tab.workspace_id.0.to_string());
 
     let was_visible = state.shell.get_active_tab().map(|tab| tab.id) == Some(tab_id);
-    match state.shell.close_tab(tab_id) {
+    match state.close_tab(tab_id) {
         Ok(_) => {
             info!("Closed tab: {:?}", tab_id);
 
@@ -537,7 +537,13 @@ fn handle_delete_workspace(state: &Arc<Mutex<AppState>>, id: &str) -> IpcRespons
         .get_workspace(workspace_id)
         .map(|ws| ws.name.clone());
 
-    match state.shell.delete_workspace(workspace_id) {
+    // #1839 R2: the workspace's tabs close with it, and their sessionStorage.
+    let closing: Vec<u64> = state.shell.list_tabs(Some(workspace_id)).iter().map(|t| t.id.0).collect();
+    let deleted = state.shell.delete_workspace(workspace_id);
+    if deleted.is_ok() {
+        closing.into_iter().for_each(crate::tab_storage_closed);
+    }
+    match deleted {
         Ok(_) => {
             info!("Deleted workspace: {:?}", workspace_id);
             if let Some(name) = workspace_name {
@@ -884,7 +890,7 @@ fn handle_execute_command(state: &Arc<Mutex<AppState>>, id: &str) -> IpcResponse
             let mut state = state.lock().unwrap();
             if let Some(tab) = state.shell.get_active_tab() {
                 let tab_id = tab.id;
-                let _ = state.shell.close_tab(tab_id);
+                let _ = state.close_tab(tab_id);
                 if let Err(e) = state.save_workspace_state() {
                     warn!("Failed to persist workspace state: {}", e);
                 }
@@ -1013,7 +1019,7 @@ fn handle_block_and_close(state: &Arc<Mutex<AppState>>, id: &str) -> IpcResponse
     }
 
     // Close the tab
-    match state.shell.close_tab(tab_id) {
+    match state.close_tab(tab_id) {
         Ok(_) => {
             info!("Blocked domain {} and closed tab {:?}", domain, tab_id);
             if let Err(e) = state.save_workspace_state() {

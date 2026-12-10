@@ -100,3 +100,26 @@ fn two_tabs_on_one_origin_keep_their_own_session_storage() {
     show(&app, &content, a, "/a");
     assert_eq!(read(&content), "v|tab a", "the first tab keeps its own sessionStorage");
 }
+
+/// Closing a tab (the chrome's `close_tab`) drops its `sessionStorage`;
+/// the tab still open keeps its own.
+#[test]
+fn closing_a_tab_drops_its_session_storage() {
+    let origin = server();
+    let app = App::with_tabs(0);
+    app.handle(IpcMessage::CreateTab { url: Some(format!("{origin}/a")) });
+    let a = app.active().expect("tab a");
+    app.handle(IpcMessage::CreateTab { url: Some(format!("{origin}/b")) });
+    let b = app.active().expect("tab b");
+    let content = RustKitView::headless_content(Bounds::new(0, 0, 800, 600));
+
+    show(&app, &content, a, "/a");
+    content.read_for_test("sessionStorage.setItem('s', 'tab a'); 0");
+    show(&app, &content, b, "/b");
+    content.read_for_test("sessionStorage.setItem('s', 'tab b'); 0");
+    assert_eq!((rustkit_engine::storage_tab_session_areas(a), rustkit_engine::storage_tab_session_areas(b)), (1, 1));
+
+    app.handle(IpcMessage::CloseTab { id: a.to_string() });
+    assert_eq!(rustkit_engine::storage_tab_session_areas(a), 0, "the closed tab's sessionStorage is gone");
+    assert_eq!(text(&content, "String(sessionStorage.getItem('s'))"), "tab b", "the open tab keeps its own");
+}

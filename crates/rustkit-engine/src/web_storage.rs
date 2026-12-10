@@ -125,6 +125,42 @@ impl Drop for Tab {
     }
 }
 
+/// The app's tabs share a key space with the views' own [`Tab`]s: an app
+/// tab's key has this bit set (#1839 R2: the app shows every tab in one
+/// content view, so `sessionStorage` is keyed by the app's tab, which it
+/// names with [`crate::Engine::set_storage_tab`]).
+const APP_TAB: u64 = 1 << 63;
+
+/// The store key of the app's tab `app_tab`.
+pub(crate) fn app_tab_key(app_tab: u64) -> u64 {
+    APP_TAB | app_tab
+}
+
+/// The app closed tab `app_tab`: its `sessionStorage` areas go, and it
+/// hears no more events.
+pub(crate) fn close_app_tab(app_tab: u64) {
+    let key = app_tab_key(app_tab);
+    with(|s| {
+        s.tabs.remove(&key);
+        s.session.retain(|(tab, _), _| *tab != key);
+    });
+}
+
+/// The tab no longer shows a document (another tab took its view): it
+/// hears no events until it shows one again.
+pub(crate) fn hide(tab: u64) {
+    with(|s| {
+        s.tabs.remove(&tab);
+    });
+}
+
+/// How many `sessionStorage` areas the store holds for the app's tab
+/// `app_tab` (tests: closing a tab drops them).
+pub(crate) fn session_areas_of_app_tab(app_tab: u64) -> usize {
+    let key = app_tab_key(app_tab);
+    with(|s| s.session.keys().filter(|(tab, _)| *tab == key).count())
+}
+
 /// The tab now shows a document of `origin`: it hears that origin's
 /// events from here on, and any it had not taken are dropped.
 pub(crate) fn show(tab: u64, origin: &str) {

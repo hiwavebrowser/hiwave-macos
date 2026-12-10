@@ -693,6 +693,13 @@ impl RustKitView {
     }
 
     /// Route OS keyboard delivery to the content view (first responder).
+    /// #1839 R2: the next page loaded here is the app's tab `tab`'s
+    /// (`PageCmd::SetStorageTab`), so its `sessionStorage` is that tab's.
+    /// Queued ahead of the load that shows the tab.
+    pub fn set_storage_tab(&self, tab: u64) {
+        self.submit(PageCmd::SetStorageTab { tab });
+    }
+
     pub fn grab_keyboard(&self) {
         if let Some(surface) = &self.surface {
             surface.borrow().grab_keyboard();

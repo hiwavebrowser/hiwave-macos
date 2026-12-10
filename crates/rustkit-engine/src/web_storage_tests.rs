@@ -237,3 +237,43 @@ fn a_tab_in_another_engine_shares_local_storage_and_hears_its_writes() {
     rt.block_on(engine.pump_live(tab, 16));
     assert_eq!(read(&mut engine), "v1|null|k,,v1,/one,local", "the event, at the next live turn");
 }
+
+/// #1839 R2: the app shows every tab in one view and names the tab it is
+/// showing (`Engine::set_storage_tab`): `sessionStorage` is that tab's, so
+/// two tabs on one origin in one view keep their own areas, and the first
+/// tab, shown again, finds its own.
+#[test]
+fn app_tabs_shown_in_one_view_keep_their_own_session_storage() {
+    let (tab_a, tab_b) = (9_100_001, 9_100_002);
+    let mut rig = Rig::new();
+    let view = rig.view();
+    rig.engine.set_storage_tab(view, tab_a);
+    rig.load(view, "127.0.0.1", "/one");
+    rig.run(view, SET);
+    rig.engine.set_storage_tab(view, tab_b);
+    rig.load(view, "127.0.0.1", "/three");
+    assert_eq!(rig.read(view), "v1||1|0", "Chrome 148: a new same-origin tab");
+    rig.run(view, "sessionStorage.setItem('s', 'b'); ''");
+    rig.engine.set_storage_tab(view, tab_a);
+    rig.load(view, "127.0.0.1", "/two");
+    assert_eq!(rig.read(view), "v1|s1|1|1", "tab a's own sessionStorage");
+}
+
+/// #1839 R2: closing the app's tab drops its `sessionStorage`; the other
+/// tab's stays.
+#[test]
+fn closing_an_app_tab_drops_its_session_storage() {
+    let (tab_a, tab_b) = (9_100_011, 9_100_012);
+    let mut rig = Rig::new();
+    let view = rig.view();
+    rig.engine.set_storage_tab(view, tab_a);
+    rig.load(view, "127.0.0.1", "/one");
+    rig.run(view, SET);
+    rig.engine.set_storage_tab(view, tab_b);
+    rig.load(view, "127.0.0.1", "/three");
+    rig.run(view, "sessionStorage.setItem('s', 'b'); ''");
+    assert_eq!((crate::storage_tab_session_areas(tab_a), crate::storage_tab_session_areas(tab_b)), (1, 1));
+    crate::close_storage_tab(tab_a);
+    assert_eq!(crate::storage_tab_session_areas(tab_a), 0, "the closed tab's sessionStorage is gone");
+    assert_eq!(rig.read(view), "v1|b|1|1", "the open tab keeps its own");
+}

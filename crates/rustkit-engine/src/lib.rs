@@ -398,6 +398,16 @@ pub use content_thread::{
 mod wgate;
 pub use wgate::{InputClass, InputMark, VisitTag};
 mod web_storage;
+/// #1839 R2: the app closed tab `app_tab`; its `sessionStorage` goes
+/// (Chrome: a session area ends with its tab).
+pub fn close_storage_tab(app_tab: u64) {
+    web_storage::close_app_tab(app_tab);
+}
+/// The `sessionStorage` areas kept for the app's tab `app_tab` (tests).
+#[doc(hidden)]
+pub fn storage_tab_session_areas(app_tab: u64) -> usize {
+    web_storage::session_areas_of_app_tab(app_tab)
+}
 mod frame_stages;
 pub use frame_stages::{
     frame_stage_line, frame_stage_totals, host_call_rows_line, set_frame_stage_timing, FrameStageTotals,
@@ -2151,6 +2161,10 @@ struct ViewState {
     /// WEB-STORAGE-ORIGIN: the view's browsing context for web storage. It
     /// outlives navigations: `sessionStorage` is the tab's, per origin.
     storage_tab: web_storage::Tab,
+    /// #1839 R2: the app's tab this view shows ([`Engine::set_storage_tab`]).
+    /// The app shows every tab in one view, so `sessionStorage` is keyed by
+    /// this when it is set, and by the view's own tab otherwise.
+    app_storage_tab: Option<u64>,
 }
 
 impl std::ops::Deref for ViewState {
@@ -2167,6 +2181,12 @@ impl std::ops::DerefMut for ViewState {
 }
 
 impl ViewState {
+    /// WEB-STORAGE-ORIGIN: the store key of the tab this view shows: the
+    /// app's tab when the app named one, else the view's own.
+    fn storage_key(&self) -> u64 {
+        self.app_storage_tab.map_or_else(|| self.storage_tab.id(), web_storage::app_tab_key)
+    }
+
     /// `external_stylesheets` and `external_sheet_owners` from the links
     /// and the fetched sheets, in document order, each sheet under its
     /// link's media (CH2.E20). A new `Rc` each time: the build's sheet
@@ -4792,6 +4812,7 @@ impl Engine {
             announced_viewport: None,
             inspector: Inspector::new(&self.config.inspector),
             storage_tab: web_storage::Tab::new(),
+            app_storage_tab: None,
         };
 
         self.views.insert(id, view_state);
@@ -4927,6 +4948,7 @@ impl Engine {
             announced_viewport: None,
             inspector: Inspector::new(&self.config.inspector),
             storage_tab: web_storage::Tab::new(),
+            app_storage_tab: None,
         };
 
         let id = view_state.id;
@@ -5079,6 +5101,7 @@ impl Engine {
             announced_viewport: None,
             inspector: Inspector::new(&self.config.inspector),
             storage_tab: web_storage::Tab::new(),
+            app_storage_tab: None,
         };
 
         self.views.insert(id, view_state);
@@ -11864,7 +11887,7 @@ impl Engine {
             // WEB-STORAGE-ORIGIN: `localStorage` is the origin's, process-wide,
             // and `sessionStorage` this tab's for the origin. A document with
             // an opaque origin keeps its own Maps.
-            if let Some(tab) = self.views.get(&id).map(|v| v.storage_tab.id()) {
+            if let Some(tab) = self.views.get(&id).map(|v| v.storage_key()) {
                 let origin = url.origin();
                 if origin.is_tuple() {
                     let origin = origin.ascii_serialization();
@@ -29377,6 +29400,23 @@ impl Engine {
         Ok(())
     }
 
+    /// #1839 R2: view `id` shows the app's tab `app_tab` from its next
+    /// document on. `sessionStorage` is the tab's: the app, which shows every
+    /// tab in one view, names the tab before it loads that tab's page, so two
+    /// tabs on one origin keep their own areas and a tab shown again finds
+    /// its own. With a view per tab (MULTI-VIEW-TABS) the view's own tab
+    /// serves and the app need not call this.
+    pub fn set_storage_tab(&mut self, id: EngineViewId, app_tab: u64) {
+        let Some(view) = self.views.get_mut(&id) else {
+            return;
+        };
+        if view.app_storage_tab == Some(app_tab) {
+            return;
+        }
+        web_storage::hide(view.storage_key());
+        view.app_storage_tab = Some(app_tab);
+    }
+
     /// Execute JavaScript in a view.
     pub fn execute_script(
         &mut self,
@@ -29486,7 +29526,7 @@ impl Engine {
     /// tab (another tab of its origin changed `localStorage`), then apply
     /// what their listeners wrote.
     fn deliver_storage_events(&mut self, id: EngineViewId) {
-        let Some(tab) = self.views.get(&id).map(|v| v.storage_tab.id()) else {
+        let Some(tab) = self.views.get(&id).map(|v| v.storage_key()) else {
             return;
         };
         if !web_storage::has_events(tab) {

@@ -105,6 +105,12 @@ pub enum PageCmd {
     SetVisible {
         visible: bool,
     },
+    /// #1839 R2: the view shows the app's tab `tab` from its next document
+    /// on ([`crate::Engine::set_storage_tab`]). Not mid-load: it is queued
+    /// ahead of the navigation that shows the tab.
+    SetStorageTab {
+        tab: u64,
+    },
     /// Destroy the view.
     Close,
     /// One live-loop turn.
@@ -660,6 +666,9 @@ impl EndpointSide {
             }
             PageCmd::SetVisible { visible } => {
                 self.visible = visible;
+            }
+            PageCmd::SetStorageTab { tab } => {
+                engine.set_storage_tab(self.view, tab);
             }
             PageCmd::Close => {
                 if let Err(e) = engine.destroy_view(self.view) {
@@ -1992,6 +2001,7 @@ pub(crate) fn runs_mid_load(cmd: &PageCmd) -> bool {
         | PageCmd::AccessibilityNow { .. }
         | PageCmd::Devtools { .. } => true,
         PageCmd::Navigate { .. }
+        | PageCmd::SetStorageTab { .. }
         | PageCmd::LoadHtml { .. }
         | PageCmd::Stop { .. }
         | PageCmd::Reload { .. }

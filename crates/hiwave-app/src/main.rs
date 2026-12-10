@@ -2065,6 +2065,15 @@ fn show_selected_tab(state: &Arc<Mutex<AppState>>, content: &impl ContentWebView
     }
 }
 
+/// #1839 R2: the app closed tab `tab`: its `sessionStorage` goes with it
+/// (Chrome: a session area ends with its tab).
+pub(crate) fn tab_storage_closed(tab: u64) {
+    #[cfg(all(target_os = "macos", feature = "rustkit"))]
+    rustkit_engine::close_storage_tab(tab);
+    #[cfg(not(all(target_os = "macos", feature = "rustkit")))]
+    let _ = tab;
+}
+
 fn load_new_tab(content: &impl ContentWebViewOps) {
     let _ = content.load_html(ABOUT_HTML);
 }
@@ -2720,6 +2729,11 @@ fn navigate_content(
         return NavOutcome::Refused;
     }
     info!("Navigating content to: {}", crate::page_url_for_log(&url));
+    // #1839 R2: the page loaded next is the active tab's, and so is its
+    // `sessionStorage`: the content view is shared by every tab.
+    if let Some(tab) = state.lock().ok().and_then(|s| s.shell.get_active_tab().map(|t| t.id.0)) {
+        content.set_storage_tab(tab);
+    }
     let parsed = url::Url::parse(&url).ok();
     if parsed.as_ref().is_some_and(|u| u.scheme() == "data") {
         // Not the new tab page, and not followed: Chrome does not navigate a
@@ -6163,7 +6177,7 @@ fn main() {
                                             .push(shelf_item);
 
                                         // Close the tab
-                                        let _ = state.shell.close_tab(tab.id);
+                                        let _ = state.close_tab(tab.id);
                                     }
                                 }
                             }

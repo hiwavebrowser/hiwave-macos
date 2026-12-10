@@ -28,6 +28,7 @@ Measured with Chrome for Testing 148.0.7778.216 (`tools/parity_oracle/web_storag
   - `localStorage` is keyed by origin.
   - `sessionStorage` is keyed by (tab, origin).
 - **The tab.** Each `ViewState` owns a `web_storage::Tab`, which outlives navigations. Dropping it drops the tab's session areas and its event queue.
+- **The app's tab (#1839 R2).** The app shows every tab in one content view, so the view is not the tab. Before it loads a tab's page, `navigate_content` names the active tab (`PageCmd::SetStorageTab`, `Engine::set_storage_tab`). From then on the view's session key is that app tab's id, not the view's own. Closing a tab (`AppState::close_tab`, and a workspace delete) calls `rustkit_engine::close_storage_tab`, which drops the tab's session areas and its event queue. With a view per tab (#1828 VT1) the view's own key would serve already; the app's call still names the same tab, so it stays correct.
 - **Per document.** When a document with a tuple origin is bound (`load_url`'s bindings step), the engine installs `DomBindings::set_web_storage`: one host function, `__rustkit_storage(area, op, key, value)`, removed from the global once captured.
   - `Storage.prototype` gets Chrome's methods, which work out their area from `this`.
   - `localStorage` and `sessionStorage` become Proxies whose own properties are the items.
