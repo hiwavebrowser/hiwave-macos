@@ -12768,9 +12768,10 @@ impl Engine {
             }
         } else if script_restyle_enabled() && pointer_restyle.is_none() && !cooling {
             match script_restyle_roots(&causes, dirty.as_ref(), scrolled_in_task) {
-                Ok(roots) => {
+                Ok((roots, declared)) => {
                     if let Some(view) = self.views.get(&id) {
                         view.lay.script_idle.set(0);
+                        view.lay.script_roots_declared.set(declared);
                         *view.lay.script_roots.borrow_mut() = Some(roots);
                     }
                 }
@@ -13490,6 +13491,22 @@ impl Engine {
         if with.size != size {
             return miss("resized");
         }
+        // C2X-ROOT-CLASS-PAINT: the sheets say these writes change only paint. With no kept tree
+        // to build a few elements against, or with the root element or body written (they have
+        // no box of their own to patch), the whole page is built and its paint copied.
+        if view.lay.script_roots_declared.replace(false) {
+            let top = |raw: &usize| {
+                document
+                    .get_node(rustkit_dom::NodeId::new(*raw))
+                    .is_some_and(|n| matches!(n.tag_name(), Some("html" | "body")))
+            };
+            if view.lay.script_unlaid.borrow().is_none()
+                || view.lay.script_unlaid_unpublished.get()
+                || written.iter().any(top)
+            {
+                return self.repaint_declared_paint(id, document, external_stylesheets);
+            }
+        }
         let Some(mut unlaid) = view.lay.script_unlaid.borrow_mut().take() else {
             return miss("no kept tree");
         };
@@ -13638,6 +13655,77 @@ impl Engine {
         }
         self.render(id)?;
         debug!(?id, roots = roots.len(), walked, ms = started.elapsed().as_secs_f64() * 1000.0, "Script restyle without layout");
+        Ok(true)
+    }
+
+    /// C2X-ROOT-CLASS-PAINT: the script short path for writes the sheets say change only paint
+    /// (`PAINT_DECLARED`: a class all of whose rules declare paint properties). The whole page is
+    /// built for its new styles; when the built tree has the laid-out tree's shape, every box's
+    /// paint is copied onto the laid-out boxes and the view is painted without a layout. The tree
+    /// as built is kept for the next script paint write, as a full build keeps it (its styles are
+    /// the new ones). `false`: lay out in full.
+    fn repaint_declared_paint(
+        &mut self,
+        id: EngineViewId,
+        document: &Document,
+        external_stylesheets: &[Stylesheet],
+    ) -> Result<bool, EngineError> {
+        let miss = |why: &str| {
+            debug!(?id, why, "Declared paint restyle needs a full build");
+            LAST_RESTYLE_MISS.with(|last| *last.borrow_mut() = format!("script: {why}"));
+            Ok(false)
+        };
+        let Some(view) = self.views.get(&id) else {
+            return Ok(false);
+        };
+        {
+            let anims = view.lay.animations.borrow();
+            if anims.running() || anims.svg_moving() {
+                return miss("animations run");
+            }
+        }
+        let started = std::time::Instant::now();
+        let fresh = {
+            let _build_time = time_stage(Stage::Build);
+            self.build_layout_for_view(id, document, external_stylesheets)
+        };
+        let images = self.lctx.image_generation();
+        let Some(view) = self.views.get_mut(&id) else {
+            return Ok(false);
+        };
+        view.lay.script_unlaid.borrow_mut().take();
+        view.lay.script_unlaid_unpublished.set(false);
+        let Some(mut laid) = view.layout.take() else {
+            return miss("no layout");
+        };
+        if !same_shape(&laid, &fresh) {
+            view.layout = Some(laid);
+            return miss("layout moved boxes");
+        }
+        copy_all_paint(Rc::make_mut(&mut laid), &fresh);
+        // Kept as `lay_out_document` keeps a build's tree: nothing animates (checked above).
+        if view.lay.want_script_unlaid.get() {
+            view.lay.script_unlaid_animated.set(false);
+            view.lay.script_unlaid_generation.set(view.lay.animated.borrow().generation);
+            view.lay.script_unlaid_images.set(images);
+            *view.lay.script_unlaid.borrow_mut() = Some(fresh);
+        }
+        laid.forget_hit_overflow();
+        let display_list = self.display_list_for(id, &laid);
+        let view = self.views.get_mut(&id).ok_or(EngineError::ViewNotFound(id))?;
+        view.layout = Some(laid);
+        if let (Some(bindings), Some(layout)) = (view.bindings.as_ref(), view.layout.as_ref()) {
+            let _snapshot_time = time_stage(Stage::Snapshot);
+            publish_geometry(bindings, layout, root_element_id(view), view.lay.clone());
+        }
+        view.display_list = Some(Arc::new(display_list));
+        view.frame_generation += 1;
+        view.lay.script_walked.set(Some(0));
+        if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
+            bindings.set_forced_layout(self.forced_layout_for(id));
+        }
+        self.render(id)?;
+        debug!(?id, ms = started.elapsed().as_secs_f64() * 1000.0, "Declared paint restyle without layout");
         Ok(true)
     }
 
@@ -26182,7 +26270,8 @@ impl layout_ctx::LayoutCtx {
             ix.reads.focus.note(rule.selector.trim(), ":focus", FOCUS_MARK);
             ix.reads.focus_within.note(rule.selector.trim(), ":focus-within", FOCUS_WITHIN_MARK);
             ix.reads.focus_visible.note(rule.selector.trim(), ":focus-visible", FOCUS_VISIBLE_MARK);
-            ix.reads.invalidation.note_selector(rule.selector.trim());
+            ix.reads.invalidation
+                .note_rule(rule.selector.trim(), rule.declarations.iter().map(|d| d.property.as_str()));
             let positional = ix.reads.note(&prepared);
             ix.reads.positional.push(positional);
             ix.prepared.push(prepared);
@@ -26258,6 +26347,7 @@ impl layout_ctx::LayoutCtx {
                     self.index_sheet(&mut index, 0, sheet);
                     let part = Rc::new(RuleIndexPart {
                         selectors: sheet.rules.iter().map(|r| r.selector.clone()).collect(),
+                        paint: sheet.rules.iter().map(rule_paints_only).collect(),
                         index,
                     });
                     RULE_INDEX_PARTS.with(|c| c.borrow_mut().insert(key, part.clone()));
@@ -26331,15 +26421,14 @@ impl layout_ctx::LayoutCtx {
         stylesheets: &[Stylesheet],
         fingerprint: Option<SheetsFingerprint>,
     ) -> Rc<RuleIndex> {
-        let same = |built: &[Vec<String>]| {
+        let same = |built: &[Vec<String>], paint: &[Vec<bool>]| {
             built.len() == stylesheets.len()
-                && built.iter().zip(stylesheets).all(|(selectors, sheet)| {
-                    selectors.len() == sheet.rules.len()
-                        && selectors
-                            .iter()
-                            .zip(&sheet.rules)
-                            .all(|(s, rule)| *s == rule.selector)
-                })
+                && paint.len() == stylesheets.len()
+                && built
+                    .iter()
+                    .zip(paint)
+                    .zip(stylesheets)
+                    .all(|((selectors, paint), sheet)| same_rules(selectors, paint, sheet))
         };
         let reused = LAST_RULE_INDEX.with(|c| {
             let mut last = c.borrow_mut();
@@ -26352,7 +26441,7 @@ impl layout_ctx::LayoutCtx {
                 rule_index_reuse_count(0);
                 return Some(last.index.clone());
             }
-            if !same(&last.selectors) {
+            if !same(&last.selectors, &last.paint) {
                 return None;
             }
             rule_index_reuse_count(1);
@@ -26374,9 +26463,11 @@ impl layout_ctx::LayoutCtx {
             .iter()
             .map(|sheet| sheet.rules.iter().map(|r| r.selector.clone()).collect())
             .collect();
+        let paint = stylesheets.iter().map(|sheet| sheet.rules.iter().map(rule_paints_only).collect()).collect();
         LAST_RULE_INDEX.with(|c| {
             *c.borrow_mut() = Some(LastRuleIndex {
                 selectors,
+                paint,
                 fingerprint,
                 index: index.clone(),
             })
@@ -34360,6 +34451,18 @@ fn publish_geometry(
                     })
                 })
                 .unwrap_or(true)
+        })
+    })));
+    // C2X-ROOT-CLASS-PAINT: whether a class change can switch only paint. The same live index;
+    // unknown counts as no (the bindings also refuse a document with shadow trees).
+    let reads = Rc::downgrade(&lay);
+    bindings.set_paint_classes_probe(Some(Rc::new(move |class: &str| {
+        reads.upgrade().is_some_and(|lay| {
+            lay.rule_reads
+                .try_borrow()
+                .ok()
+                .and_then(|index| index.as_ref().map(|ix| ix.reads.invalidation.paint_only_class(class)))
+                .unwrap_or(false)
         })
     })));
     // REBUILD-AUDIT-READS: whether the sheets of the last build, a style-only one included,
@@ -50680,7 +50783,29 @@ impl SheetExtract {
 /// selectors it was built from.
 struct RuleIndexPart {
     selectors: Vec<String>,
+    /// C2X-ROOT-CLASS-PAINT: each rule's [`rule_paints_only`]. The index records which classes
+    /// only paint rules name, so a declaration edit that keeps the selectors needs a new index.
+    paint: Vec<bool>,
     index: RuleIndex,
+}
+
+/// C2X-ROOT-CLASS-PAINT: whether `rule` declares paint properties only
+/// (`restyle_invalidation::PAINT_DECLARATIONS`), as `InvalidationIndex::note_rule` decides it.
+fn rule_paints_only(rule: &rustkit_css::Rule) -> bool {
+    rule.declarations
+        .iter()
+        .all(|d| restyle_invalidation::PAINT_DECLARATIONS.iter().any(|p| d.property.trim().eq_ignore_ascii_case(p)))
+}
+
+/// The rules of `sheet` as an index records them: each selector, and whether the rule paints only.
+fn same_rules(selectors: &[String], paint: &[bool], sheet: &Stylesheet) -> bool {
+    selectors.len() == sheet.rules.len()
+        && paint.len() == sheet.rules.len()
+        && selectors
+            .iter()
+            .zip(paint)
+            .zip(&sheet.rules)
+            .all(|((s, p), rule)| *s == rule.selector && *p == rule_paints_only(rule))
 }
 
 impl RuleIndexPart {
@@ -50697,8 +50822,7 @@ impl RuleIndexPart {
     }
 
     fn indexes(&self, sheet: &Stylesheet) -> bool {
-        self.selectors.len() == sheet.rules.len()
-            && self.selectors.iter().zip(&sheet.rules).all(|(s, rule)| *s == rule.selector)
+        same_rules(&self.selectors, &self.paint, sheet)
     }
 }
 
@@ -50753,6 +50877,8 @@ fn rule_index_parts_enabled() -> bool {
 
 struct LastRuleIndex {
     selectors: Vec<Vec<String>>,
+    /// Each rule's [`rule_paints_only`], per sheet (C2X-ROOT-CLASS-PAINT).
+    paint: Vec<Vec<bool>>,
     fingerprint: Option<SheetsFingerprint>,
     index: Rc<RuleIndex>,
 }
@@ -52844,11 +52970,13 @@ const SCRIPT_RESTYLE_MAX_WRITTEN: usize = 256;
 /// built from the `MutationLog`, is not full (a mark with no log record makes it full:
 /// `unlogged_mark`) and marks its elements for a new style and paint only; no scroll happened in
 /// the task; and there are at most `SCRIPT_RESTYLE_MAX_WRITTEN` of them.
+/// C2X-ROOT-CLASS-PAINT: an element the sheets say changes only paint (`PAINT_DECLARED`) may also
+/// restyle its subtree. With the roots, whether every one of them is such an element.
 fn script_restyle_roots(
     causes: &PendingCauses,
     dirty: Option<&restyle_invalidation::DirtySet>,
     scrolled_in_task: bool,
-) -> Result<Vec<usize>, &'static str> {
+) -> Result<(Vec<usize>, bool), &'static str> {
     if causes.counts.is_empty()
         || !causes
             .counts
@@ -52869,11 +52997,9 @@ fn script_restyle_roots(
     if dirty.nodes.len() > SCRIPT_RESTYLE_MAX_WRITTEN {
         return Err("too_many");
     }
-    if !dirty
-        .nodes
-        .values()
-        .all(|bits| bits & !(restyle_invalidation::STYLE | restyle_invalidation::PAINT) == 0)
-    {
+    use restyle_invalidation::{PAINT, PAINT_DECLARED, STYLE, SUBTREE_STYLE};
+    let declared = |bits: &u8| bits & PAINT_DECLARED != 0 && bits & !(STYLE | SUBTREE_STYLE | PAINT | PAINT_DECLARED) == 0;
+    if !dirty.nodes.values().all(|bits| bits & !(STYLE | PAINT) == 0 || declared(bits)) {
         return Err("not_paint");
     }
     if scrolled_in_task {
@@ -52881,7 +53007,7 @@ fn script_restyle_roots(
     }
     let mut roots: Vec<usize> = dirty.nodes.keys().copied().collect();
     roots.sort_unstable();
-    Ok(roots)
+    Ok((roots, dirty.nodes.values().all(declared)))
 }
 
 /// LPF1, tests only: turn the script-write restyle path off on this thread (`false`) or back on.

@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::restyle_invalidation::{
-    DirtySet, InvalidationIndex, ANCESTOR, ANYWHERE, BOX, IN_HAS, LAYOUT, PAINT, POSITIONAL, SIBLING, STYLE,
+    DirtySet, InvalidationIndex, ANCESTOR, ANYWHERE, BOX, IN_HAS, LAYOUT, PAINT, PAINT_DECLARED, POSITIONAL, SIBLING, STYLE,
     SUBJECT, SUBTREE_STYLE,
 };
 
@@ -662,8 +662,13 @@ fn writes_the_index_cannot_place_are_full() {
     let has = PAGE.replace(".on{color:red}", ".on{color:red} .title:has(+ .hot){color:red}");
     let (set, _) = check(&has, "document.getElementById('p1').classList.add('hot');");
     assert_eq!(set.full, Some("anywhere"));
-    let (set, _) = check(PAGE, "document.body.classList.add('on');");
+    // `.dark .item` also sets `background`, more than paint: the body's class is the full path.
+    let (set, _) = check(PAGE, "document.body.classList.add('dark');");
     assert_eq!(set.full, Some("root_or_body"));
+    // C2X-ROOT-CLASS-PAINT: `.on` sets a colour only, so the body is marked, declared paint.
+    let (set, _) = check(PAGE, "document.body.classList.add('on');");
+    assert_eq!(set.full, None, "{set:?}");
+    assert_eq!(set.nodes.values().copied().collect::<Vec<_>>(), [STYLE | PAINT | PAINT_DECLARED], "the body alone");
     let (set, _) = check(
         PAGE,
         "var s = document.createElement('style'); s.textContent = '.item{color:blue}'; \

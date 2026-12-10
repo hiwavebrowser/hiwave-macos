@@ -176,3 +176,40 @@ fn a_root_class_that_sets_a_custom_property_still_lays_out() {
     assert_eq!(read(&mut engine, view, "window.__w"), "60");
     assert_eq!(stats(&engine, view).forced_layouts - before.forced_layouts, 1);
 }
+
+/// Chrome: `80`. The rule index is reused while the selectors stay the same; a CSSOM edit that
+/// gives a colour-only rule a width keeps its selector, and the class it names switches layout now.
+#[test]
+fn a_declaration_edit_that_adds_a_width_makes_the_class_lay_out() {
+    let (mut engine, view) = engine_with("body{margin:0} .z1{color:rgb(10,20,30)} .alt .z3{color:rgb(200,0,0)}");
+    engine
+        .execute_script(view, "document.styleSheets[0].cssRules[2].style.width = '80px'; window.__w0 = document.getElementById('s').offsetWidth;")
+        .unwrap();
+    let before = stats(&engine, view);
+    engine
+        .execute_script(view, "document.documentElement.classList.add('alt'); window.__w = document.getElementById('s').offsetWidth;")
+        .unwrap();
+    assert_eq!(read(&mut engine, view, "window.__w"), "80");
+    assert_eq!(stats(&engine, view).forced_layouts - before.forced_layouts, 1);
+}
+
+/// The canvas takes the root's or body's background (css-backgrounds-3 §2.11.2): a root class that
+/// switches the body's background colour paints the canvas as the full rebuild does.
+#[test]
+fn a_root_class_that_switches_the_body_background_paints_the_canvas() {
+    let css = "body{margin:0;background-color:rgb(255,255,255)} .alt body{background-color:rgb(20,20,60)} \
+               .alt .z1{color:rgb(240,240,240)}";
+    let lists = |on: bool| {
+        set_script_restyle_for_test(on);
+        let (mut engine, view) = engine_with(css);
+        engine
+            .execute_script(view, "document.documentElement.classList.add('alt'); window.__h = document.getElementById('a').offsetWidth;")
+            .unwrap();
+        let skipped = engine.relayout_stats(view).unwrap().layouts_skipped;
+        set_script_restyle_for_test(true);
+        (format!("{:?}", engine.views[&view].display_list.as_ref().expect("display list").commands), skipped)
+    };
+    let ((short, skipped), (full, _)) = (lists(true), lists(false));
+    assert!(skipped >= 1, "the short path ran");
+    assert!(short == full, "the short path's display list differs from the full rebuild's");
+}

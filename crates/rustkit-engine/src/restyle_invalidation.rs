@@ -112,9 +112,31 @@ pub(crate) struct InvalidationIndex {
     /// Some `:empty` the index cannot place (inside a complex `:is()` member, `:has()`, or an unparsed
     /// selector): every parent may change.
     pub(crate) empty_any: bool,
+    /// C2X-ROOT-CLASS-PAINT: the classes some rule names while declaring more than paint
+    /// ([`PAINT_DECLARATIONS`]), or noted with no declarations to read (`note_selector`). A class
+    /// the sheets name only in rules that declare paint can switch nothing but paint.
+    pub(crate) layout_classes: HashSet<String>,
+    /// Whether the rule being noted declares paint properties only (`note_rule`).
+    paint_rule: bool,
     /// How many complex selectors deep `note_complex` is: 0 for a rule's own members.
     depth: u32,
 }
+
+/// C2X-ROOT-CLASS-PAINT: properties a change of which moves no box and builds no other box (the
+/// colours of the inline style's paint list, `PAINT_STYLE_PROPERTIES` in the bindings, without
+/// `opacity`, which makes a stacking context).
+pub(crate) const PAINT_DECLARATIONS: &[&str] = &[
+    "color",
+    "background-color",
+    "border-color",
+    "border-top-color",
+    "border-right-color",
+    "border-bottom-color",
+    "border-left-color",
+    "outline-color",
+    "text-decoration-color",
+    "caret-color",
+];
 
 /// A compound (tag, classes, id and attributes) parsed once, when the index is built, so a mutation
 /// matches it without parsing.
@@ -234,6 +256,27 @@ impl InvalidationIndex {
             }
         }
         self.empty_any |= part.empty_any;
+        self.layout_classes.extend(part.layout_classes.iter().cloned());
+    }
+
+    /// Record one rule: its selector, and whether its declarations (`properties`, lowercased or
+    /// not) are paint properties only ([`PAINT_DECLARATIONS`]; none at all counts as paint).
+    pub(crate) fn note_rule<'a>(&mut self, selector: &str, properties: impl IntoIterator<Item = &'a str>) {
+        self.paint_rule = properties
+            .into_iter()
+            .all(|p| PAINT_DECLARATIONS.iter().any(|paint| p.trim().eq_ignore_ascii_case(paint)));
+        self.note_selector(selector);
+        self.paint_rule = false;
+    }
+
+    /// C2X-ROOT-CLASS-PAINT: whether a change of class `name` on an element can switch only
+    /// paint: every rule naming it declares paint properties only, no selector reads the `class`
+    /// attribute (`[class*=..]` matches any name), and the index places the class (not inside a
+    /// `:has()` or where it cannot place it).
+    pub(crate) fn paint_only_class(&self, name: &str) -> bool {
+        !self.layout_classes.contains(name)
+            && !self.attributes.contains_key("class")
+            && self.classes.get(name).copied().unwrap_or(0) & (ANYWHERE | IN_HAS) == 0
     }
 
     /// Record one rule's selector (a list).
@@ -326,8 +369,15 @@ impl InvalidationIndex {
                     if name.is_empty() {
                         continue;
                     }
-                    let map = if chars[start - 1] == '.' { &mut self.classes } else { &mut self.ids };
-                    *map.entry(css_ident(&name).into_owned()).or_default() |= flags;
+                    let name = css_ident(&name).into_owned();
+                    if chars[start - 1] == '.' {
+                        if !self.paint_rule {
+                            self.layout_classes.insert(name.clone());
+                        }
+                        *self.classes.entry(name).or_default() |= flags;
+                    } else {
+                        *self.ids.entry(name).or_default() |= flags;
+                    }
                 }
                 '[' => {
                     let start = i + 1;
@@ -560,6 +610,10 @@ pub(crate) const BOX: u8 = 4;
 pub(crate) const LAYOUT: u8 = 8;
 /// A candidate for paint-only: decided after the restyle.
 pub(crate) const PAINT: u8 = 16;
+/// C2X-ROOT-CLASS-PAINT: the sheets say only paint can change here and under `SUBTREE_STYLE`
+/// (a class whose rules declare paint only, [`InvalidationIndex::paint_only_class`]). The root
+/// element and body take it too: the script short path builds without a layout.
+pub(crate) const PAINT_DECLARED: u8 = 32;
 
 /// What one flush of script DOM writes could invalidate, by raw NodeId.
 /// Only connected nodes are kept.
@@ -628,6 +682,38 @@ impl DirtySet {
             return;
         }
         *self.nodes.entry(node.id.raw()).or_default() |= bits;
+    }
+
+    /// C2X-ROOT-CLASS-PAINT: [`DirtySet::mark`] for a change the sheets say is paint only, the
+    /// root element and body included.
+    fn mark_declared(&mut self, node: &Rc<Node>, bits: u8) {
+        if self.full.is_some() {
+            return;
+        }
+        if self.nodes.len() >= MAX_DIRTY_NODES {
+            self.set_full("too_many_nodes");
+            return;
+        }
+        *self.nodes.entry(node.id.raw()).or_default() |= bits | STYLE | PAINT | PAINT_DECLARED;
+    }
+
+    /// [`DirtySet::apply`] for a paint-only class (`flags` without `ANYWHERE` or `IN_HAS`).
+    fn apply_declared(&mut self, node: &Rc<Node>, flags: u8) {
+        if flags & SUBJECT != 0 {
+            self.mark_declared(node, 0);
+        }
+        if flags & ANCESTOR != 0 {
+            self.mark_declared(node, SUBTREE_STYLE);
+        }
+        if flags & SIBLING != 0 {
+            let mut next = node.next_sibling();
+            while let Some(sibling) = next {
+                if sibling.is_element() {
+                    self.mark_declared(&sibling, SUBTREE_STYLE);
+                }
+                next = sibling.next_sibling();
+            }
+        }
     }
 
     /// Restyle what `flags` (an [`InvalidationIndex`] entry) says a change
@@ -722,7 +808,7 @@ impl DirtySet {
                 }
                 MutationKind::Attribute => {
                     let name = record.attr.as_deref().unwrap_or("");
-                    set.attribute(index, &node, name, record.old.as_deref());
+                    set.attribute(index, document, &node, name, record.old.as_deref());
                 }
                 MutationKind::Text => {
                     let Some(parent) = node.parent().filter(|p| p.is_element()) else {
@@ -772,7 +858,7 @@ impl DirtySet {
         set
     }
 
-    fn attribute(&mut self, index: &InvalidationIndex, node: &Rc<Node>, name: &str, old: Option<&str>) {
+    fn attribute(&mut self, index: &InvalidationIndex, document: &Document, node: &Rc<Node>, name: &str, old: Option<&str>) {
         if is_sheet_owner(node) {
             self.set_full("sheet");
             return;
@@ -787,8 +873,18 @@ impl DirtySet {
                     v.unwrap_or("").split_ascii_whitespace().map(str::to_string).collect()
                 };
                 let (before, after) = (split(old), split(node.get_attribute("class")));
+                // C2X-ROOT-CLASS-PAINT: on an HTML element of a document with no shadow trees
+                // (whose sheets the index may not hold), a class whose rules declare paint only.
+                let declared = matches!(&node.node_type, rustkit_dom::NodeType::Element { namespace, .. }
+                        if namespace.is_empty() || namespace == "http://www.w3.org/1999/xhtml")
+                    && !document.has_shadow_roots();
                 for class in before.symmetric_difference(&after) {
-                    self.apply(index, node, read(&index.classes, class));
+                    let flags = read(&index.classes, class);
+                    if declared && index.paint_only_class(class) {
+                        self.apply_declared(node, flags);
+                    } else {
+                        self.apply(index, node, flags);
+                    }
                 }
             }
             "id" => {
