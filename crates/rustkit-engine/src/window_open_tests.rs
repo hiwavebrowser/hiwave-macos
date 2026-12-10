@@ -86,7 +86,10 @@ fn run(html: &str, doc_url: &str, act: &str) -> String {
     let tabs: Vec<String> = engine
         .take_open_requests(id)
         .into_iter()
-        .map(|r| format!("{}{}", short(&r.url), if r.opener { "+opener" } else { "" }))
+        .map(|r| {
+            let post = r.post.as_ref().map(|p| format!("+POST:{}", String::from_utf8_lossy(&p.body))).unwrap_or_default();
+            format!("{}{post}{}", short(&r.url), if r.opener { "+opener" } else { "" })
+        })
         .collect();
     let tabs = if tabs.is_empty() { "none".to_string() } else { tabs.join(",") };
     match navigated {

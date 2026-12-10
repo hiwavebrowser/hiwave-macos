@@ -379,6 +379,9 @@ pub enum PageEvent {
         opener: bool,
         /// What asked, for the log (`OpenRequest::initiator`).
         initiator: String,
+        /// A form POST's body for the new tab (`OpenRequest::post`), already armed on
+        /// this view.
+        post: Option<crate::OpenPost>,
         nav_id: u64,
     },
     Focused(bool),
@@ -1371,7 +1374,7 @@ impl EndpointSide {
         if !opened.is_empty() {
             let nav_id = engine.nav_id(self.view).unwrap_or(0);
             for r in opened {
-                self.emit(PageEvent::OpenTab { url: r.url, opener: r.opener, initiator: r.initiator, nav_id });
+                self.emit(PageEvent::OpenTab { url: r.url, opener: r.opener, initiator: r.initiator, post: r.post, nav_id });
             }
         }
         let Some(nav) = engine.take_script_navigation_detail(self.view) else {

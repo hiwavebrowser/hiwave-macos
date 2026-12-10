@@ -4570,6 +4570,7 @@ fn main() {
                                 url = %crate::page_url_for_log(&open.url),
                                 opener = open.opener,
                                 initiator = %open.initiator,
+                                post = open.post.is_some(),
                                 "Open tab requested"
                             );
                             if open_page_tab(&state_for_events, &open.url) {

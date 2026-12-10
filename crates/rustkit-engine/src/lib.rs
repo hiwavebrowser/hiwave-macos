@@ -2073,6 +2073,9 @@ struct DocState {
     /// not yet loaded. The embedder navigates by URL, so the body waits here and the next load of
     /// exactly that URL sends it ([`Engine::arm_submission`]).
     armed_post: std::cell::RefCell<Option<ArmedPost>>,
+    /// WINDOW-OPEN: the bodies of POST forms aimed at a new tab, by action URL, until
+    /// [`Engine::take_open_requests`] hands them out with their requests.
+    open_posts: std::cell::RefCell<Vec<(String, OpenPost)>>,
     /// Navigations this view has begun (`begin_nav_as`): an armed POST is for the next one only.
     navs_begun: u64,
     /// Causes noted since the last relayout (see `relayout_cause`).
@@ -4721,6 +4724,21 @@ pub struct OpenRequest {
     pub opener: bool,
     /// For the log: `kind=open|link|form frames=...`, as [`ScriptNavigation::initiator`].
     pub initiator: String,
+    /// A form POST aimed at the new tab: the tab's load must send this body, as
+    /// Chrome 148 does, never a GET without it. The engine has already armed it on the
+    /// view that asked (the app's single content view loads the new tab next); an
+    /// embedder that loads the tab in another view arms it there first
+    /// ([`Engine::arm_open_post`]).
+    pub post: Option<OpenPost>,
+}
+
+/// The POST a form sends to the tab it opens ([`OpenRequest::post`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenPost {
+    pub body: Vec<u8>,
+    pub content_type: String,
+    /// The page that submitted the form: the Referer and the Origin.
+    pub from: Url,
 }
 
 /// A target that is not this page: anything but none, `_self`, `_top` and `_parent`
@@ -4921,6 +4939,7 @@ impl Engine {
                 live_inserted: script_net::InsertedScripts::new(),
                 load_tail: None,
                 armed_post: std::cell::RefCell::new(None),
+                open_posts: std::cell::RefCell::new(Vec::new()),
                 navs_begun: 0,
                 relayout_pending: PendingCauses::default(),
                 relayout_stats: RelayoutStats::default(),
@@ -5059,6 +5078,7 @@ impl Engine {
                 live_inserted: script_net::InsertedScripts::new(),
                 load_tail: None,
                 armed_post: std::cell::RefCell::new(None),
+                open_posts: std::cell::RefCell::new(Vec::new()),
                 navs_begun: 0,
                 relayout_pending: PendingCauses::default(),
                 relayout_stats: RelayoutStats::default(),
@@ -5214,6 +5234,7 @@ impl Engine {
                 live_inserted: script_net::InsertedScripts::new(),
                 load_tail: None,
                 armed_post: std::cell::RefCell::new(None),
+                open_posts: std::cell::RefCell::new(Vec::new()),
                 navs_begun: 0,
                 relayout_pending: PendingCauses::default(),
                 relayout_stats: RelayoutStats::default(),
@@ -7260,6 +7281,7 @@ impl Engine {
             return Vec::new();
         };
         let (requests, blocked) = bindings.take_open_requests();
+        let mut posts = self.views.get(&id).map(|v| std::mem::take(&mut *v.open_posts.borrow_mut())).unwrap_or_default();
         for url in blocked {
             info!(?id, url = %console_log::brief_place(&url), "Blocked popup: no user activation");
         }
@@ -7285,7 +7307,11 @@ impl Engine {
                 } else {
                     format!("kind={} frames={}", r.kind, frames.join(" < "))
                 };
-                OpenRequest { url: r.url, opener: r.opener, initiator }
+                let post = (r.kind == "form")
+                    .then(|| posts.iter().position(|(url, _)| *url == r.url))
+                    .flatten()
+                    .map(|at| posts.remove(at).1);
+                OpenRequest { url: r.url, opener: r.opener, initiator, post }
             })
             .collect()
     }
@@ -7298,14 +7324,53 @@ impl Engine {
         if !opens_elsewhere(&sub.target) {
             return Some(self.arm_submission(id, sub));
         }
-        if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
-            if bindings.consume_user_activation() {
-                bindings.request_open(&sub.url, false, "form");
-            } else {
-                bindings.note_blocked_popup(&sub.url);
-            }
+        let Some(view) = self.views.get(&id) else {
+            return None;
+        };
+        let Some(bindings) = view.bindings.as_ref() else {
+            return None;
+        };
+        if !bindings.consume_user_activation() {
+            bindings.note_blocked_popup(&sub.url);
+            return None;
         }
+        // A POST goes to the new tab with its body (Chrome 148), armed on this view: the
+        // app's single content view loads the new tab's URL next. One that cannot be
+        // sent is refused, never turned into a GET without its body.
+        let url = sub.url.clone();
+        if sub.is_post() {
+            let post = match (sub.body.clone(), sub.content_type.clone(), view.url.clone()) {
+                (Some(body), Some(content_type), Some(from)) if Url::parse(&url).is_ok() => {
+                    OpenPost { body, content_type, from }
+                }
+                _ => {
+                    info!(?id, url = %console_log::brief_place(&url), "Form POST to a new tab refused: no body or page address to send it with");
+                    return None;
+                }
+            };
+            view.open_posts.borrow_mut().push((url.clone(), post));
+        }
+        self.arm_submission(id, sub);
+        bindings.request_open(&url, false, "form");
         None
+    }
+
+    /// Arm `post` for the next load of `url` in view `id` (WINDOW-OPEN): for an embedder
+    /// that loads a form's new tab ([`OpenRequest::post`]) in a view other than the one
+    /// that asked. That load sends the body, its Content-Type, Origin and Referer.
+    pub fn arm_open_post(&self, id: EngineViewId, url: &str, post: OpenPost) -> bool {
+        let (Some(view), Ok(url)) = (self.views.get(&id), Url::parse(url)) else {
+            return false;
+        };
+        *view.armed_post.borrow_mut() = Some(ArmedPost {
+            url,
+            body: post.body,
+            content_type: post.content_type,
+            from: post.from,
+            armed_at: std::time::Instant::now(),
+            after_nav: view.navs_begun,
+        });
+        true
     }
 
     /// [`Self::take_script_navigation_with_replace`], with what asked for it: the kind

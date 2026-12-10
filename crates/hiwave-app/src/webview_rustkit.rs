@@ -1647,10 +1647,10 @@ impl RustKitView {
                     *self.script_nav.borrow_mut() = Some((url, replace, from_user, nav_id));
                     *self.harvested_initiator.borrow_mut() = initiator;
                 }
-                PageEvent::OpenTab { url, opener, initiator, nav_id } => {
+                PageEvent::OpenTab { url, opener, initiator, post, nav_id } => {
                     self.open_requests
                         .borrow_mut()
-                        .push((rustkit_engine::OpenRequest { url, opener, initiator }, nav_id));
+                        .push((rustkit_engine::OpenRequest { url, opener, initiator, post }, nav_id));
                 }
                 PageEvent::Focused(focused) => self.page_focused.set(focused),
                 PageEvent::TextFocused(text) => self.page_text_focused.set(text),
