@@ -2567,6 +2567,8 @@ impl DomBindings {
         // history (pushState/replaceState/popstate) and the anchor URL parts;
         // needs the interface objects and window's EventTarget (web_history.js).
         runtime.evaluate_with_host(include_str!("web_history.js"))?;
+        // window.alert / confirm / prompt, over the embedder's dialog handler.
+        web_dialogs::install(runtime)?;
         // window.scrollTo/scrollBy/scrollX/scrollY, Element.scrollTop/scrollIntoView (web_scroll.js).
         let scroll = web_scroll::SharedScroll::default();
         dom_host.borrow_mut().scroll_state = scroll.clone();
@@ -3162,11 +3164,9 @@ impl DomBindings {
                 dispatchEvent: function(event) { return true; },
                 requestAnimationFrame: function(callback) { return 0; },
                 cancelAnimationFrame: function(id) {},
-                getComputedStyle: function(element) { return {}; },
+                getComputedStyle: function(element) { return {}; }
                 // matchMedia is web_match_media.rs's, over the engine's @media evaluator.
-                alert: function(msg) { console.log('[alert]', msg); },
-                confirm: function(msg) { console.log('[confirm]', msg); return false; },
-                prompt: function(msg, def) { console.log('[prompt]', msg); return def || null; }
+                // alert, confirm and prompt are web_dialogs.js's.
             });
 
             // Alias
