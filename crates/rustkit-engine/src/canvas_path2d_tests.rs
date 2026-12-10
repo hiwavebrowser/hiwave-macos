@@ -258,7 +258,7 @@ const SCRIPT_5: &str = r#"(function () {
 var r=[]; function rec(k,f){ try { r.push(k+'='+f()); } catch(e) { r.push(k+'=!'+e.name); } }
 var c=document.createElement('canvas'); c.width=100; c.height=100; var x=c.getContext('2d');
 function hit(p, pts){ return pts.map(function(q){ return x.isPointInPath(p,q[0],q[1])?1:0; }).join(''); }
-var G=[[11,11],[12,16],[16,12],[12,12],[20,12],[12,20],[50,50],[88,12],[88,88],[12,88]];
+var G=[[11,11],[13,17],[17,13],[12,12],[20,12],[12,20],[50,50],[88,12],[88,88],[12,88]];
 rec('e.tl', function(){ var p=new Path2D(); p.roundRect(10,10,80,80,[{x:30,y:5}]); return hit(p,G); });
 rec('e.tall', function(){ var p=new Path2D(); p.roundRect(10,10,80,80,[{x:5,y:30}]); return hit(p,G); });
 rec('e.default', function(){ var p=new Path2D(); p.roundRect(10,10,80,80,[{x:30}]); return hit(p,G); });
@@ -280,7 +280,7 @@ const CHROME_148_5: &[&str] = &[
     "e.tall=0110111000",
     "e.default=1111111111",
     "e.ydefault.only=1111111111",
-    "e.four=0000011000",
+    "e.four=0100011000",
     "e.scaled=011111",
     "e.scaled.y=011111",
     "e.negw=1111111011",

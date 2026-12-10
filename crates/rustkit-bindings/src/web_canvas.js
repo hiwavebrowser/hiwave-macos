@@ -692,10 +692,17 @@
         if (list.length < 1 || list.length > 4) {
             throw new RangeError("Failed to execute 'roundRect' on 'Path2D': " + list.length + ' radii provided. Between one and four radii are necessary.');
         }
-        var r = list.map(function (v) { return v !== null && typeof v === 'object' ? +v.x : +v; });
-        if (!finite(x, y, w, h) || !finite.apply(null, r)) return;
-        r.forEach(function (v) {
-            if (v < 0) throw new RangeError("Failed to execute 'roundRect' on 'Path2D': Radius value " + v + ' is negative.');
+        // A radius is a number (a circle) or a DOMPointInit {x, y} (an ellipse; a missing member is 0).
+        var r = list.map(function (v) {
+            return v !== null && typeof v === 'object' ? { x: +(v.x === undefined ? 0 : v.x), y: +(v.y === undefined ? 0 : v.y) } : { x: +v, y: +v };
+        });
+        var all = [x, y, w, h];
+        r.forEach(function (c) { all.push(c.x, c.y); });
+        if (!finite.apply(null, all)) return;
+        r.forEach(function (c) {
+            [c.x, c.y].forEach(function (v) {
+                if (v < 0) throw new RangeError("Failed to execute 'roundRect' on 'Path2D': Radius value " + v + ' is negative.');
+            });
         });
         var tl = r[0], tr = r.length > 1 ? r[1] : tl, br = r.length > 2 ? r[2] : tl, bl = r.length > 3 ? r[3] : (r.length > 1 ? tr : tl);
         if (r.length === 2) { br = tl; bl = tr; }
@@ -706,22 +713,30 @@
         // (not two) runs the outline the other way round.
         if (w < 0) { x += w; w = -w; t = tl; tl = tr; tr = t; t = bl; bl = br; br = t; }
         if (h < 0) { y += h; h = -h; t = tl; tl = bl; bl = t; t = tr; tr = br; br = t; }
+        // Corners shrink together until the horizontal radii fit the width and the vertical ones the height.
         var ratio = function (room, sum) { return sum === 0 ? Infinity : room / sum; };
-        var k = Math.min(1, ratio(w, tl + tr), ratio(w, bl + br), ratio(h, tl + bl), ratio(h, tr + br));
-        tl *= k; tr *= k; br *= k; bl *= k;
+        var k = Math.min(1, ratio(w, tl.x + tr.x), ratio(w, bl.x + br.x), ratio(h, tl.y + bl.y), ratio(h, tr.y + br.y));
+        tl = { x: tl.x * k, y: tl.y * k }; tr = { x: tr.x * k, y: tr.y * k }; br = { x: br.x * k, y: br.y * k }; bl = { x: bl.x * k, y: bl.y * k };
         var q = Math.PI / 2;
+        // One corner: an arc about (cx, cy) from a0 to a1 (a circle's, or an ellipse's when the
+        // radii differ; a corner with a zero radius is a point, reached by a line).
+        var corner = function (cx, cy, c, a0, a1, ccw) {
+            if (c.x === 0 || c.y === 0) return 'L,' + (cx + c.x * Math.cos(a1)) + ',' + (cy + c.y * Math.sin(a1));
+            if (c.x === c.y) return 'A,' + cx + ',' + cy + ',' + c.x + ',' + a0 + ',' + a1 + ',' + ccw;
+            return 'E,' + cx + ',' + cy + ',' + c.x + ',' + c.y + ',0,' + a0 + ',' + a1 + ',' + ccw;
+        };
         if (reversed) {
-            p.push('M,' + (x + tl) + ',' + y, 'A,' + (x + tl) + ',' + (y + tl) + ',' + tl + ',' + (3 * q) + ',' + (2 * q) + ',1', 'L,' + x + ',' + (y + h - bl),
-                'A,' + (x + bl) + ',' + (y + h - bl) + ',' + bl + ',' + (2 * q) + ',' + q + ',1', 'L,' + (x + w - br) + ',' + (y + h),
-                'A,' + (x + w - br) + ',' + (y + h - br) + ',' + br + ',' + q + ',0,1', 'L,' + (x + w) + ',' + (y + tr),
-                'A,' + (x + w - tr) + ',' + (y + tr) + ',' + tr + ',0,' + (-q) + ',1', 'Z', 'M,' + ox + ',' + oy);
+            p.push('M,' + (x + tl.x) + ',' + y, corner(x + tl.x, y + tl.y, tl, 3 * q, 2 * q, 1), 'L,' + x + ',' + (y + h - bl.y),
+                corner(x + bl.x, y + h - bl.y, bl, 2 * q, q, 1), 'L,' + (x + w - br.x) + ',' + (y + h),
+                corner(x + w - br.x, y + h - br.y, br, q, 0, 1), 'L,' + (x + w) + ',' + (y + tr.y),
+                corner(x + w - tr.x, y + tr.y, tr, 0, -q, 1), 'Z', 'M,' + ox + ',' + oy);
             return;
         }
-        p.push('M,' + (x + tl) + ',' + y, 'L,' + (x + w - tr) + ',' + y,
-            'A,' + (x + w - tr) + ',' + (y + tr) + ',' + tr + ',' + (-q) + ',0,0', 'L,' + (x + w) + ',' + (y + h - br),
-            'A,' + (x + w - br) + ',' + (y + h - br) + ',' + br + ',0,' + q + ',0', 'L,' + (x + bl) + ',' + (y + h),
-            'A,' + (x + bl) + ',' + (y + h - bl) + ',' + bl + ',' + q + ',' + (2 * q) + ',0', 'L,' + x + ',' + (y + tl),
-            'A,' + (x + tl) + ',' + (y + tl) + ',' + tl + ',' + (2 * q) + ',' + (3 * q) + ',0', 'Z', 'M,' + ox + ',' + oy);
+        p.push('M,' + (x + tl.x) + ',' + y, 'L,' + (x + w - tr.x) + ',' + y,
+            corner(x + w - tr.x, y + tr.y, tr, -q, 0, 0), 'L,' + (x + w) + ',' + (y + h - br.y),
+            corner(x + w - br.x, y + h - br.y, br, 0, q, 0), 'L,' + (x + bl.x) + ',' + (y + h),
+            corner(x + bl.x, y + h - bl.y, bl, q, 2 * q, 0), 'L,' + x + ',' + (y + tl.y),
+            corner(x + tl.x, y + tl.y, tl, 2 * q, 3 * q, 0), 'Z', 'M,' + ox + ',' + oy);
     });
     // addPath(path, transform): its commands, through the transform's matrix (a-f, or m11-m42).
     method(PP, 'addPath', function addPath(path) {
