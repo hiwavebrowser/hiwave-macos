@@ -3039,6 +3039,9 @@ pub struct ClickOutcome {
 /// the app has one content loop. Tests leave it unset and call
 /// [`Engine::pump_live`](Engine::pump_live) themselves.
 pub fn set_live_wake(wake: Arc<dyn Fn() + Send + Sync>) {
+    // A BroadcastChannel post wakes the loop the same way: the receiving
+    // pages' timer turns deliver it.
+    rustkit_bindings::set_broadcast_wake(wake.clone());
     script_net::set_live_wake(wake);
 }
 

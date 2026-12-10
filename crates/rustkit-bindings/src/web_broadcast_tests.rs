@@ -138,4 +138,6 @@ fn a_page_that_goes_away_leaves_the_hub() {
     ev(&sender, "new BroadcastChannel('g1').postMessage(1); 0");
     run_tasks(&late);
     assert_eq!(ev(&late, "String(got)"), "1");
+    // `gone`'s channel left with it: only `late`'s and the sender's are open.
+    assert_eq!(crate::broadcast_host::open_channels_with("bc-gone.test"), 2);
 }

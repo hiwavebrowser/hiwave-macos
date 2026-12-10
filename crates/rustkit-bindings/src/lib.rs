@@ -48,6 +48,7 @@ pub(crate) fn note_location(url: &str, replace: bool) {
     hook(url, replace);
 }
 mod net_bridge;
+pub use broadcast_host::set_wake as set_broadcast_wake;
 pub use dom::editing::SharedEditStates;
 pub use net_bridge::{NetDelivery, NetRequest};
 pub use rustkit_js::{FetchedModule, ModuleHandle, ModuleState};
@@ -207,6 +208,7 @@ mod window_frame_element_tests;
 mod host_object_tests;
 #[cfg(test)]
 mod bookkeeping_paths_tests;
+mod broadcast_host;
 mod web_canvas;
 mod web_media;
 mod worker_host;
@@ -594,8 +596,8 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "frames",
     // The frame tree's shared state, which the runtime puts there itself.
     "shared",
-    // Reserved for the workers script (not installed in every realm).
-    "workersPump",
+    // Reserved for the workers and BroadcastChannel scripts (not installed in every realm).
+    "broadcastPump", "workersPump",
 ];
 
 /// Every name the embedder's scripts keep on the frame tree's shared state
@@ -720,7 +722,11 @@ const PAGE_LIFECYCLE_JS: &str = r#"
     // the timers are; an entry calls its own document's pump, which the
     // workers script fills in later.
     var pumps = Q.pumps;
-    function pump() { return typeof __rk.workersPump === 'function' ? __rk.workersPump() : 0; }
+    // BroadcastChannel's messages (web_broadcast.js) come the same way.
+    function pump() {
+        var ran = typeof __rk.workersPump === 'function' ? __rk.workersPump() : 0;
+        return ran + (typeof __rk.broadcastPump === 'function' ? __rk.broadcastPump() : 0);
+    }
     pumps[Q.pumpCount++] = pump;
     function removeAt(i) {
         for (Q.count--; i < Q.count; i++) timers[i] = timers[i + 1];
@@ -2090,6 +2096,8 @@ pub struct DomBindings {
     media: web_media::SharedMedia,
     /// Stops this page's workers when it goes away (see `worker_host`).
     workers: worker_host::Guard,
+    /// Takes this page's BroadcastChannels out of the hub when it goes away (see `broadcast_host`).
+    broadcast: broadcast_host::Guard,
 }
 
 impl DomBindings {
@@ -2588,6 +2596,10 @@ impl DomBindings {
         let workers = worker_host::install(&mut *runtime)?;
         // The structured clone algorithm postMessage uses (structured_clone.js).
         runtime.evaluate_script(include_str!("structured_clone.js"))?;
+        // BroadcastChannel: the process-wide hub and the page side (broadcast_host.rs,
+        // web_broadcast.js). Before web_worker.js, which takes the clone helper off the global.
+        let broadcast = broadcast_host::install(&mut *runtime)?;
+        runtime.evaluate_with_host(include_str!("web_broadcast.js"))?;
         runtime.evaluate_with_host(include_str!("web_worker.js"))?;
         // Script elements script inserts are prepared and run (web_scripts.js).
         runtime.evaluate_with_host(include_str!("web_scripts.js"))?;
@@ -2641,6 +2653,7 @@ impl DomBindings {
             canvases,
             media,
             workers,
+            broadcast,
         })
     }
 
@@ -4791,6 +4804,10 @@ impl DomBindings {
     /// Milliseconds until the page's next timer is due on the virtual clock
     /// (0 when one is overdue). `None` when no timer is set.
     pub fn next_timer_delay(&self) -> Option<u64> {
+        // BroadcastChannel messages wait for this page's timer turn (`__rk.broadcastPump`).
+        if self.broadcast.pending() > 0 {
+            return Some(0);
+        }
         match self
             .runtime
             .borrow_mut()
@@ -4809,6 +4826,9 @@ impl DomBindings {
     /// only: an animation frame lands on the 60 Hz grid, and the loop's whole-millisecond wait
     /// serves it (LINKS-SLOW part 2 R1: an exact wait ends in a blocking tail).
     pub fn next_timer_delay_exact(&self) -> Option<f64> {
+        if self.broadcast.pending() > 0 {
+            return Some(0.0);
+        }
         match self
             .runtime
             .borrow_mut()
