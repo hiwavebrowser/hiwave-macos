@@ -1269,3 +1269,48 @@ fn a_class_or_id_write_above_a_shadow_host_renames_its_flat_tree_like_a_full_bui
         None,
     );
 }
+
+/// #1840 R2: svg content styled for a read, then more than `HIDDEN_WALK_GRACE_BUILDS` restyle
+/// builds with no read of it (its svg leaves `svg_walked`), then a paint-only theme write on the
+/// svg (`style.color`). The restyle builds the svg again but neither styled its content nor dropped
+/// the old notes: the path read the old black. Chrome 148.0.7778.216 reads `rgb(0, 0, 0)` then
+/// `rgb(255, 0, 0)` (the same page with timers for frames, `--dump-dom`).
+#[test]
+fn svg_content_read_after_a_quiet_spell_follows_a_restyle() {
+    set_retained_styles_for_test(Some(RetainedStyles::On));
+    // 50 filler elements: a restyle build builds a handful, a full build every one. The frames
+    // write paint alone (LPF1's restyle path).
+    let body = format!(
+        "<div id=t><svg width=20 height=20><path id=p d=\"M0 0h10v10z\"/></svg></div><div id=m></div>{}",
+        "<p>x</p>".repeat(50)
+    );
+    let (mut engine, view, _server) = load(&page(
+        "#t{color:rgb(0,0,0)} #t.dark{color:rgb(255,0,0)} #m{position:relative}",
+        &body,
+        "document.getElementById('m').style.backgroundColor = 'rgb(' + n + ',0,0)';",
+    ));
+    let read = |engine: &mut Engine| {
+        engine
+            .execute_script(view, "getComputedStyle(document.getElementById('p')).color")
+            .expect("read")
+    };
+    let before = read(&mut engine);
+    let restyle = |engine: &mut Engine| {
+        let built = built_elements_for_test();
+        frame(engine, view);
+        (1..20).contains(&(built_elements_for_test() - built))
+    };
+    let partial = (0..(HIDDEN_WALK_GRACE_BUILDS as usize + 4)).filter(|_| restyle(&mut engine)).count();
+    engine
+        .execute_script(view, "document.querySelector('svg').style.color = 'rgb(255, 0, 0)'")
+        .expect("svg colour");
+    let restyled = restyle(&mut engine);
+    let after = read(&mut engine);
+    set_retained_styles_for_test(None);
+    assert!(partial > HIDDEN_WALK_GRACE_BUILDS as usize && restyled, "restyle builds: {partial}, theme {restyled}");
+    assert_eq!(
+        (before.as_str(), after.as_str()),
+        ("String(\"rgb(0, 0, 0)\")", "String(\"rgb(255, 0, 0)\")"),
+        "the path's colour before and after the svg's colour write"
+    );
+}
