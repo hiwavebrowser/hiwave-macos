@@ -74,3 +74,28 @@ fn a_get_query_uses_the_same_serializer() {
     let sub = state.create_submission("http://127.0.0.1/p", &[entry("q", "a b~"), entry("t", "x\ny")]);
     assert_eq!(sub.url, "http://127.0.0.1/s?q=a+b%7E&t=x%0D%0Ay");
 }
+
+/// POST-NAVIGATION R2 (3), Chrome 148 (a data: page posting to the echo server): a multipart
+/// field name has `"` as %22 and CR and LF as %0D and %0A (after newline normalization), and the
+/// boundary is fresh for every submission and appears nowhere in the content.
+#[test]
+fn multipart_escapes_names_and_uses_a_random_boundary() {
+    let post = |name: &str| {
+        let state = FormState::new();
+        state.set_action("/echo");
+        state.set_method(FormMethod::Post);
+        state.set_enctype(FormEnctype::MultipartFormData);
+        let sub = state.create_submission("http://127.0.0.1/p", &[entry(name, "v")]);
+        let content_type = sub.content_type.expect("a content type");
+        let boundary = content_type.strip_prefix("multipart/form-data; boundary=").expect("a boundary").to_string();
+        (boundary, String::from_utf8(sub.body.expect("a body")).unwrap())
+    };
+    let (b1, body) = post("a\"b\n\rc%d");
+    assert_eq!(
+        body.replace(&b1, "BOUNDARY"),
+        "--BOUNDARY\r\nContent-Disposition: form-data; name=\"a%22b%0D%0A%0D%0Ac%d\"\r\n\r\nv\r\n--BOUNDARY--\r\n"
+    );
+    let (b2, _) = post("x");
+    assert_ne!(b1, b2, "a boundary per submission");
+    assert!(b1.len() >= 20 && !b1.contains("RustKit"), "unguessable, not the fixed one: {b1}");
+}

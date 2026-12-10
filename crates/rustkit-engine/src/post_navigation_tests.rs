@@ -168,6 +168,18 @@ fn answer(mut stream: std::net::TcpStream) {
 /// The page Chrome was given: one form, auto-clicked by its script, to `/echo` for the three
 /// encodings or to `/redir?code=N` for a redirect.
 fn form_page(case: &str) -> String {
+    // The submitter's own formenctype wins over the form's enctype (Chrome 148, measured).
+    if let Some((enctype, formenctype)) = match case {
+        "fencplain" => Some(("", "text/plain")),
+        "fencmulti" => Some((" enctype=\"text/plain\"", "multipart/form-data")),
+        _ => None,
+    } {
+        return format!(
+            "<!doctype html><html><body><form method=\"post\" action=\"/echo\"{enctype}><input name=\"q\" value=\"1\">\
+<input type=\"submit\" id=\"go\" name=\"s\" value=\"S\" formenctype=\"{formenctype}\"></form>\
+<script>document.getElementById('go').click();</script></body></html>"
+        );
+    }
     let enctype = match case {
         "multipart" => " enctype=\"multipart/form-data\"",
         "textplain" => " enctype=\"text/plain\"",
@@ -387,4 +399,44 @@ fn an_armed_post_expires() {
     a.engine.views.get(&a.view).unwrap().armed_post.borrow_mut().as_mut().expect("armed").armed_at = old;
     a.load(a.next.clone());
     assert_eq!(a.method(), "method=GET", "the navigation never came; a later link to the URL is not the submission");
+}
+
+/// Line `n` of the echo page (0: method, 2: content-type) after the page `case` submitted.
+fn echo_line(case: &str, n: usize) -> String {
+    let mut a = Armed { engine: Engine::new(EngineConfig::default()).expect("engine"), view: EngineViewId::new(), rt: tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap(), port: serve(), next: Url::parse("http://127.0.0.1:1/").unwrap() };
+    a.view = a.engine.create_headless_view(Bounds { x: 0, y: 0, width: 300, height: 200 }).expect("view");
+    a.get(&format!("/p/{case}"));
+    a.next = Url::parse(&a.engine.take_script_navigation(a.view).expect("the click navigates")).unwrap();
+    a.load(a.next.clone());
+    let got = a
+        .engine
+        .execute_script(a.view, &format!("document.getElementById('r').textContent.split('\\n')[{n}]"))
+        .unwrap();
+    got.trim_start_matches("String(\"").trim_end_matches("\")").to_string()
+}
+
+/// POST-NAVIGATION R2 (4): a submit button's formenctype overrides the form's enctype.
+#[test]
+fn a_submitters_formenctype_overrides_the_forms_enctype() {
+    assert_eq!(echo_line("fencplain", 2), "content-type=text/plain");
+    assert!(echo_line("fencmulti", 2).starts_with("content-type=multipart/form-data; boundary="), "multipart over text/plain");
+}
+
+/// POST-NAVIGATION R2 (1): the POST is for the very next navigation of the view. One that began
+/// and ended elsewhere (a cancelled load, a tab or about page) leaves it dead, whatever the URL.
+#[test]
+fn a_navigation_that_began_in_between_kills_the_armed_post() {
+    let mut a = armed();
+    a.engine.begin_nav(a.view).expect("a navigation begins and never reaches a load");
+    a.load(a.next.clone());
+    assert_eq!(a.method(), "method=GET", "Back to the URL within 10 s must not resubmit");
+}
+
+/// POST-NAVIGATION R2 (2): about:blank, the new tab page and the about pages load by `load_html`.
+#[test]
+fn a_page_loaded_from_html_kills_the_armed_post() {
+    let mut a = armed();
+    a.engine.load_html(a.view, "<html><body>about:blank</body></html>").expect("loads");
+    a.load(a.next.clone());
+    assert_eq!(a.method(), "method=GET");
 }
