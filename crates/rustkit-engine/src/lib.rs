@@ -583,6 +583,8 @@ mod flex_remeasure_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
 mod emoji_presentation_fallback_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
+mod inline_block_scroll_baseline_tests;
+#[cfg(all(test, feature = "headless", target_os = "macos"))]
 mod inline_content_area_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
 mod inline_flex_baseline_tests;
