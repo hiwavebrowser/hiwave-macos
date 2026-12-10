@@ -63,6 +63,17 @@ class Classify(unittest.TestCase):
         probe = {"reached": True, "target": LINK["href"], "prevented": False, "hrefBefore": "u", "hrefAfter": "u"}
         self.assertEqual(sweep.classify(hop(probe=probe)), "click-did-nothing")
 
+    def test_a_click_run_that_errored_is_a_harness_error_not_a_click_failure(self):
+        # R2 on #1830: e.g. the home failed to reload; the probe is empty, the click never ran.
+        self.assertEqual(sweep.classify(hop(status="error")), "harness-error")
+        h = hop(status="error")
+        h["class"] = sweep.classify(h)
+        h["chrome"] = {"navigated": "none"}
+        self.assertEqual(sweep.vs_chrome(h), "harness-error", "never turned into same-as-chrome")
+
+    def test_a_click_run_skipped_by_the_live_cap_is_its_own_class(self):
+        self.assertEqual(sweep.classify(hop(status="skipped")), "not-run-live-cap")
+
     def test_js_value_unwraps_execute_scripts_string(self):
         self.assertEqual(sweep.js_value('String("{\\"a\\":1}")'), '{"a":1}')
 
@@ -99,6 +110,46 @@ class HomeScriptNav(unittest.TestCase):
         self.assertEqual([c[1] for c in calls], ["http://127.0.0.1:1", None])
         self.assertTrue(all(c[3] == ["--follow-script-navigation", "3"] for c in calls))
         self.assertEqual(res["script_navigations"][0]["status"], 200)
+
+
+class LiveBudgetTest(unittest.TestCase):
+    """R2 on #1830: live traffic to a site is rate-limited by the tool: a minimum gap between live
+    loads to one host, and a cap on live loads per site per run."""
+
+    def test_defaults_are_conservative(self):
+        b = sweep.LiveBudget()
+        self.assertGreaterEqual(b.gap_s, 2.0)
+        self.assertLessEqual(b.cap, 6)
+
+    def test_loads_to_one_host_are_spaced_by_the_gap(self):
+        now, slept = [100.0], []
+        b = sweep.LiveBudget(gap_s=2.0, cap=6, clock=lambda: now[0], sleep=lambda s: (slept.append(s), now.__setitem__(0, now[0] + s)))
+        self.assertTrue(b.take("https://a.test/x"))
+        now[0] += 0.5
+        self.assertTrue(b.take("https://a.test/y"))
+        self.assertEqual(slept, [1.5])
+        self.assertTrue(b.take("https://b.test/"), "another host is not held back")
+        self.assertEqual(slept, [1.5])
+
+    def test_the_cap_counts_live_loads_per_site(self):
+        b = sweep.LiveBudget(gap_s=0, cap=2, clock=lambda: 0.0, sleep=lambda s: None)
+        self.assertTrue(b.take("https://a.test/"))
+        self.assertTrue(b.take("https://a.test/1"))
+        self.assertFalse(b.take("https://a.test/2"))
+        self.assertEqual(b.skipped, 1)
+        b.new_site()
+        self.assertTrue(b.take("https://a.test/"))
+
+    def test_a_capped_capture_is_not_run(self):
+        b = sweep.LiveBudget(gap_s=0, cap=0)
+        real, sweep.LIVE = sweep.LIVE, b
+        try:
+            args = argparse.Namespace(bin="/nonexistent", timeout_ms=1000, max_load=1e9)
+            with tempfile.TemporaryDirectory() as d:
+                res, _ = sweep.capture(args, "https://a.test/", [], d, "t")
+        finally:
+            sweep.LIVE = real
+        self.assertEqual(res["status"], "skipped")
 
 
 LANDED = b"""<body style=margin:0><nav><a href="/one" style="display:block;height:40px">one</a>
@@ -142,9 +193,11 @@ class LoopbackSweep(unittest.TestCase):
             url = "http://127.0.0.1:%d/" % server.server_address[1]
             args = argparse.Namespace(bin=capture_bin(), hops=1, click_live_ms=300, timeout_ms=15000, max_load=1e9,
                                       redirects=redirects, chrome=False, chrome_all=False)
+            real, sweep.LIVE = sweep.LIVE, sweep.LiveBudget(gap_s=0.2, cap=6)
             with tempfile.TemporaryDirectory() as out:
                 return sweep.sweep_site(args, {"id": "loop", "url": url}, None, Path(out))
         finally:
+            sweep.LIVE = real
             server.shutdown()
             server.server_close()
 
