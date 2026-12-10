@@ -2085,3 +2085,58 @@ mod sidebar_switch_tests {
         assert!(sidebar_open_at_startup(true, Some("")));
     }
 }
+
+/// #1814 R2: every shield toggle (the toolbar button, the command palette, as well as
+/// Settings and import in state.rs) writes the switch the content view's interceptor reads,
+/// the app's blocker the toolbar shows, and the saved setting, together. The toolbar and the
+/// palette wrote only the app's blocker, so after Settings turned the shield off the toolbar
+/// could say "on" while every request was allowed.
+#[cfg(test)]
+mod shield_toggle_tests {
+    use super::*;
+    use std::sync::atomic::Ordering;
+
+    /// (interceptor switch, app blocker, saved setting, saved setting after a restart).
+    fn shield(state: &Arc<Mutex<AppState>>, config: &crate::state::AppConfig) -> (bool, bool, bool, bool) {
+        let s = state.lock().unwrap();
+        let restarted = AppState::new(config.clone()).unwrap();
+        (
+            s.shield_switch().load(Ordering::Relaxed),
+            s.shield.is_enabled(),
+            s.user_settings.shield_enabled,
+            restarted.user_settings.shield_enabled,
+        )
+    }
+
+    fn off_in_settings() -> (tempfile::TempDir, crate::state::AppConfig, Arc<Mutex<AppState>>) {
+        let dir = tempfile::tempdir().unwrap();
+        let config = crate::state::AppConfig {
+            data_dir: dir.path().to_path_buf(),
+            download_dir: dir.path().join("downloads"),
+            ..Default::default()
+        };
+        let mut s = AppState::new(config.clone()).unwrap();
+        let off = crate::state::UserSettings { shield_enabled: false, ..Default::default() };
+        s.update_settings(off).unwrap();
+        (dir, config, Arc::new(Mutex::new(s)))
+    }
+
+    #[test]
+    fn the_toolbar_toggle_after_settings_turned_the_shield_off_turns_all_of_it_on() {
+        let (_dir, config, state) = off_in_settings();
+        assert_eq!(shield(&state, &config), (false, false, false, false));
+        let _ = handle_toggle_shield(&state, true);
+        assert_eq!(shield(&state, &config), (true, true, true, true), "toolbar on");
+        let _ = handle_toggle_shield(&state, false);
+        assert_eq!(shield(&state, &config), (false, false, false, false), "toolbar off");
+    }
+
+    #[test]
+    fn the_palette_toggle_after_settings_turned_the_shield_off_turns_all_of_it_on() {
+        let (_dir, config, state) = off_in_settings();
+        let _ = handle_execute_command(&state, "toggle_shield");
+        assert_eq!(shield(&state, &config), (true, true, true, true), "palette on");
+        let _ = handle_execute_command(&state, "toggle_shield");
+        assert_eq!(shield(&state, &config), (false, false, false, false), "palette off");
+    }
+}
