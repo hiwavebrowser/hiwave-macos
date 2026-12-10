@@ -7452,7 +7452,8 @@ impl Engine {
                 .views
                 .get(&id)
                 .and_then(|view| view.bindings.as_ref())
-                .is_some_and(|bindings| bindings.navigation_requested());
+                .is_some_and(|bindings| bindings.navigation_requested())
+            || self.views.get(&id).and_then(|view| view.bindings.as_ref()).is_some_and(|bindings| bindings.stopped());
         if leaving {
             info!(
                 ?id,
@@ -10462,7 +10463,7 @@ impl Engine {
         // Import maps (inline only, as the spec has it) are read before any
         // module is resolved. A map that is not usable is reported and
         // changes nothing.
-        if let Some(document) = view_document {
+        if let Some(document) = view_document.clone() {
             let mut maps: Vec<String> = Vec::new();
             document.traverse(|node| {
                 if node.tag_name().map(|t| t.eq_ignore_ascii_case("script")) == Some(true)
@@ -10847,6 +10848,22 @@ impl Engine {
             // attribute) is this script's in the Inspector; the script log
             // keeps it for the next lifecycle step (`carried`).
             inspector_glue::drain_script_reports(bindings, &inspector, &mut carried, &source);
+            // `window.stop()` in this script: the parser stops where it is. What follows the
+            // script in the document was never parsed (Chrome 148), no later parser script runs.
+            // The page itself goes on: this script, its timers and its handlers are not stopped.
+            if bindings.take_stop_request() {
+                if let Some(script) = view_document.as_ref().and_then(|document| document.get_node(rustkit_dom::NodeId::new(node_id))) {
+                    let mut at = Some(script);
+                    while let Some(node) = at {
+                        while let Some(next) = node.next_sibling() {
+                            next.remove_from_parent();
+                        }
+                        at = node.parent();
+                    }
+                }
+                cancel_rest(feed, &mut rest);
+                break;
+            }
         }
         // The last script (or a promise reaction it queued, drained with
         // it) asked to leave: the same boundary as between two scripts, so
@@ -10977,7 +10994,7 @@ impl Engine {
             // added before `load` delay it, so they are fetched now, not
             // with those the load handler and the timers add.
             let after_load = post_load_live && source != "event:DOMContentLoaded";
-            let leaving = self.config.follows_script_navigation && bindings.navigation_requested();
+            let leaving = (self.config.follows_script_navigation && bindings.navigation_requested()) || bindings.stopped();
             // E54: before the window's `load`, every image that has settled
             // hears its own `load` or `error`. The images of the markup
             // arrived before the scripts ran; what the scripts added is
@@ -12054,7 +12071,8 @@ impl Engine {
                     .views
                     .get(&id)
                     .and_then(|view| view.bindings.as_ref())
-                    .is_some_and(|bindings| bindings.navigation_requested());
+                    .is_some_and(|bindings| bindings.navigation_requested())
+                || self.views.get(&id).and_then(|view| view.bindings.as_ref()).is_some_and(|bindings| bindings.stopped());
             if leaving {
                 info!(?id, "Page asked to navigate: not waiting for images its scripts added");
             }

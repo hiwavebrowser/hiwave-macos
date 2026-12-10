@@ -2889,6 +2889,17 @@ impl DomBindings {
         self.dom_host.borrow().navigation_requested()
     }
 
+    /// Whether `window.stop()` ran since the last call (taken). The engine then stops the load
+    /// the script ran in.
+    pub fn take_stop_request(&self) -> bool {
+        self.dom_host.borrow_mut().take_stop_request()
+    }
+
+    /// Whether `window.stop()` has run in this document. Its load then waits for no more images.
+    pub fn stopped(&self) -> bool {
+        self.dom_host.borrow().stopped()
+    }
+
     /// The absolute URLs script asked to navigate to since the last call
     /// (`location.href = url`, `location.assign/replace`, `link.click()`),
     /// oldest first. Nothing navigates until the embedder does.

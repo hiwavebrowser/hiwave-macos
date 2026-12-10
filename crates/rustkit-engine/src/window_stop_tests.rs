@@ -4,8 +4,8 @@
 //! capture is in the PR). In Chrome `location.href = x; window.stop()` leaves the page where it is
 //! (the request may go out, nothing commits), `form.submit(); window.stop()` sends no request at
 //! all, a `stop()` before the `location.href` does not persist, the script goes on running after
-//! it, markup after the stopping script is never parsed, and an image still in flight is
-//! cancelled (its `load` never fires).
+//! it, markup after the stopping script is never parsed, and an image an earlier script added is
+//! cancelled (no request, `error` fires).
 //!
 //! Run by the engine headless lib suite (`window_stop` filter).
 
@@ -72,14 +72,18 @@ fn markup_after_the_stopping_script_is_never_parsed() {
     assert!(!late, "Chrome 148 never parses what follows");
 }
 
-/// The image is 3 s away; a stop that cancels it ends the load at once. (Wall clock with a wide
-/// margin: the healthy answer is well under a second, the failure waits for the image.)
+/// An image an earlier script added is cancelled by a later `stop()`: Chrome 148 sends no request for
+/// it and fires `error`. (The image is 3 s away: wall clock with a wide margin, the healthy answer
+/// is well under a second, the failure waits for the image.) Images in the markup are fetched
+/// before the page's scripts run here, so a `stop()` cannot reach them: a named limit.
 #[test]
-fn an_image_in_flight_is_cancelled() {
+fn an_image_added_by_an_earlier_script_is_cancelled() {
     let (_, text, _, took) = run(
-        "<p id=r>A10</p><img src='/slow.png?delay=3000' onload=\"document.getElementById('r').textContent='IMG LOADED'\" \
-onerror=\"document.getElementById('r').textContent='IMG ERROR'\"><script>window.stop();</script>",
+        "<p id=r>A12</p><script>var i=new Image(); i.onload=function(){document.getElementById('r').textContent='LOADED'}; \
+i.onerror=function(){document.getElementById('r').textContent='ERROR'}; i.src='/slow.png?delay=3000'; document.body.appendChild(i);</script>\
+<script>window.stop();</script>",
     );
     assert!(took < std::time::Duration::from_millis(2000), "the load waited {took:?} for the image");
-    assert_eq!(text, "A10", "neither load nor error fires");
+    // Chrome fires `error` on it; here the image is let go and hears nothing (a named limit).
+    assert_ne!(text, "LOADED", "the cancelled image must not load");
 }

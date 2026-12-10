@@ -445,6 +445,10 @@ pub(crate) struct DomHost {
     /// (`DomBindings::take_navigation_requests`).
     /// Each with whether it replaces the current history entry.
     navigation_requests: Vec<(String, bool)>,
+    /// `window.stop()` ran since the engine last looked (`DomBindings::take_stop_request`).
+    stop_requested: bool,
+    /// `window.stop()` ran in this document: its load waits for nothing more.
+    stopped: bool,
     /// Script elements script inserted with a `src` (HTML §4.12.1.1
     /// "prepare the script element"), oldest first: the engine fetches and
     /// runs them (`DomBindings::take_inserted_scripts`).
@@ -1119,6 +1123,8 @@ impl DomHost {
         self.checked.clear();
         self.submit_requests.clear();
         self.navigation_requests.clear();
+        self.stop_requested = false;
+        self.stopped = false;
         self.inserted_scripts.clear();
         self.image_writes.get_mut().clear();
         self.generation
@@ -1139,6 +1145,23 @@ impl DomHost {
 
     pub(crate) fn take_submit_requests(&mut self) -> Vec<(usize, Option<usize>)> {
         std::mem::take(&mut self.submit_requests)
+    }
+
+    /// `window.stop()`: every navigation script asked for and the embedder has not taken (a
+    /// `location` write, a submitted form) is dropped, and the engine is told to stop the load.
+    pub(crate) fn stop_script_navigations(&mut self) {
+        self.navigation_requests.clear();
+        self.submit_requests.clear();
+        self.stop_requested = true;
+        self.stopped = true;
+    }
+
+    pub(crate) fn stopped(&self) -> bool {
+        self.stopped
+    }
+
+    pub(crate) fn take_stop_request(&mut self) -> bool {
+        std::mem::take(&mut self.stop_requested)
     }
 
     pub(crate) fn navigation_requested(&self) -> bool {
@@ -3669,6 +3692,17 @@ pub(crate) fn install(
         }),
     )?;
 
+    // `stop()`: window.stop(). Nothing is loading here; the engine takes the flag.
+    let h = host.clone();
+    runtime.register_host_function(
+        "__rustkit_dom_stop",
+        0,
+        Box::new(move |_args| {
+            h.borrow_mut().stop_script_navigations();
+            JsValue::Null
+        }),
+    )?;
+
     // `navigate(url, replace)`: script asked for another document at this
     // absolute URL, replacing the current history entry or not. Nothing
     // navigates here; the embedder takes the request.
@@ -3818,7 +3852,7 @@ const WRAPPERS_JS: &str = r#"
         write: __rustkit_dom_write, matches: __rustkit_dom_matches,
         value: __rustkit_dom_value, resolve: __rustkit_dom_resolve,
         checked: __rustkit_dom_checked, submit: __rustkit_dom_submit,
-        navigate: __rustkit_dom_navigate, insertedScript: __rustkit_dom_inserted_script,
+        navigate: __rustkit_dom_navigate, stop: __rustkit_dom_stop, insertedScript: __rustkit_dom_inserted_script,
         hit: __rustkit_dom_hit, svgHit: __rustkit_dom_svg_hit, noteWheel: __rustkit_dom_note_wheel,
         wheelAttribute: __rustkit_dom_wheel_attribute,
         rangeTextRects: __rustkit_dom_range_text_rects, setAdopted: __rustkit_dom_set_adopted,
@@ -9158,6 +9192,9 @@ const WRAPPERS_JS: &str = r#"
         setImplicitSubmit: function (f) { implicitSubmit = f; },
         setPickOption: function (f) { pickOption = f; }
     };
+    // window.stop(): drops the navigations script has asked for and stops the load (the engine
+    // takes the flag). The script goes on running. Defined over web_platform.js's no-op.
+    Object.defineProperty(g, 'stop', { value: function stop() { N.stop(); }, writable: true, configurable: true, enumerable: true });
     // For web_history.js, which deletes it: script asks for a navigation.
     g.__rkNavInternals = { navigate: function (url, replace) { N.navigate(String(url), !!replace); } };
     // For web_scripts.js, which deletes it: a script element to fetch and run.
