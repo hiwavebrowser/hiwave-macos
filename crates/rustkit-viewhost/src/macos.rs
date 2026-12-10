@@ -1216,6 +1216,9 @@ pub fn raise_raw_view_above(view: isize, below: isize) {
 /// MULTI-VIEW-TABS shows one tab's page view and hides the rest. A hidden
 /// `NSView` takes no mouse or key events and is not drawn.
 #[cfg(target_os = "macos")]
+// objc 0.2's `msg_send!` tests `feature = "cargo-clippy"`, which this
+// toolchain no longer knows; no new gate-0 key for this file.
+#[allow(unexpected_cfgs)]
 pub fn set_raw_view_hidden(view: isize, hidden: bool) {
     if view == 0 {
         return;
