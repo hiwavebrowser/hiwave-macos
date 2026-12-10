@@ -8,7 +8,7 @@ use super::shield_adapter::create_shield_interceptor_with_switch;
 use super::webview::IWebContent;
 use hiwave_core::{HiWaveError, HiWaveResult};
 use rustkit_engine::{
-    connect, content_thread_enabled, ContentThread, EngineBuilder, EngineViewId, FrameCommit,
+    connect, content_thread_enabled, ContentThread, DialogAnswer, DialogReply, DialogRequest, EngineBuilder, EngineViewId, FrameCommit,
     LoadState, PageCmd, PageEndpoint, PageEvent, PageHandle, PageInput, WindowSurface,
 };
 use rustkit_viewhost::Bounds;
@@ -117,6 +117,10 @@ pub struct RustKitView {
     /// What an internal page ([`Self::load_internal_page`]) posted, with
     /// its navigation id, in order.
     internal_reads: RefCell<Vec<(u64, String)>>,
+    /// DIALOGS: the page's alert, confirm or prompt the window has not
+    /// answered (content thread only: the page's script waits on it). One
+    /// at a time: a newer one replaces it, and dropping the reply cancels.
+    dialog: RefCell<Option<(DialogRequest, DialogReply)>>,
     /// CH3.A7: the app owns this view (its chrome, a panel), so the
     /// documents it loads with `load_html_internal` get the app bridge.
     /// A content view never does.
@@ -484,6 +488,7 @@ impl RustKitView {
             chrome_updates: RefCell::new(ChromeUpdates::default()),
             ipc_inbox: RefCell::new(Vec::new()),
             internal_reads: RefCell::new(Vec::new()),
+            dialog: RefCell::new(None),
             app_owned: Cell::new(false),
             zoom_level: RefCell::new(1.0),
             visible: RefCell::new(true),
@@ -1661,9 +1666,36 @@ impl RustKitView {
                 PageEvent::Cursor(_) | PageEvent::Tooltip(_) | PageEvent::ContextMenu { .. } => {
                     self.pointer_event(&event)
                 }
+                PageEvent::Dialog { request, reply } => self.page_dialog(request, reply),
                 PageEvent::Unresponsive | PageEvent::Closed => {}
             }
         }
+    }
+
+    /// DIALOGS: a dialog the page asked for. The test hook answers it at
+    /// once ([`test_dialog_answer`]); otherwise it waits for the window.
+    fn page_dialog(&self, request: DialogRequest, reply: DialogReply) {
+        if let Some(answer) = test_dialog_answer() {
+            info!(kind = ?request.kind, answer = answer_word(&answer), "Dialog auto-answered (test hook)");
+            reply.answer(answer);
+            return;
+        }
+        // #1838 R2: a view with no window to show the sheet on (a headless
+        // view) cancels at once, as before dialogs were shown; the page never
+        // waits on a dialog nobody can see.
+        if self.host_view == 0 {
+            info!(kind = ?request.kind, "Dialog cancelled: the view has no window");
+            reply.answer(DialogAnswer::Dismiss);
+            return;
+        }
+        info!(kind = ?request.kind, message_len = request.message.len(), frame = request.frame, "Dialog waiting for the window");
+        *self.dialog.borrow_mut() = Some((request, reply));
+    }
+
+    /// DIALOGS: the page's dialog the window has not shown, while the page
+    /// still waits on it (one it gave up on is dropped here).
+    pub fn take_dialog(&self) -> Option<(DialogRequest, DialogReply)> {
+        self.dialog.borrow_mut().take().filter(|(_, reply)| !reply.abandoned())
     }
 
     /// CH3.A8: once a turn, keep the page's accessibility tree coming
@@ -1908,6 +1940,49 @@ fn shown_in_address_bar(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https" | "file")
 }
 
+/// DIALOGS test hook, for the real-window checks: with
+/// `HIWAVE_TEST_HOOKS=1`, `HIWAVE_TEST_DIALOG_ANSWERS` answers the page's
+/// dialogs in order, so automation never shows, clicks or dismisses a real
+/// one: a comma list of `accept`, `dismiss` or `accept:<text>` (a prompt's
+/// text; no commas). Past the list, or with an unknown word, `dismiss`.
+/// Unset (the default): `None`, and the window shows the dialog. Not in
+/// release builds (as the other hooks), where it is always `None`.
+#[cfg(not(any(debug_assertions, feature = "test-hooks")))]
+fn test_dialog_answer() -> Option<DialogAnswer> {
+    None
+}
+
+#[cfg(any(debug_assertions, feature = "test-hooks"))]
+fn test_dialog_answer() -> Option<DialogAnswer> {
+    use std::sync::Mutex;
+    static ANSWERS: std::sync::OnceLock<Option<Mutex<std::collections::VecDeque<String>>>> = std::sync::OnceLock::new();
+    let answers = ANSWERS.get_or_init(|| {
+        let hooks = std::env::var("HIWAVE_TEST_HOOKS").is_ok_and(|v| v == "1");
+        let list = std::env::var("HIWAVE_TEST_DIALOG_ANSWERS").ok().filter(|_| hooks)?;
+        Some(Mutex::new(list.split(',').map(str::to_string).collect()))
+    });
+    let word = answers.as_ref()?.lock().ok()?.pop_front().unwrap_or_default();
+    Some(parse_dialog_answer(&word))
+}
+
+#[cfg_attr(not(any(debug_assertions, feature = "test-hooks")), allow(dead_code))]
+fn parse_dialog_answer(word: &str) -> DialogAnswer {
+    match word.trim() {
+        "accept" => DialogAnswer::Accept,
+        w if w.starts_with("accept:") => DialogAnswer::AcceptWith(w["accept:".len()..].to_string()),
+        _ => DialogAnswer::Dismiss,
+    }
+}
+
+/// The answer's kind for a log line (never a prompt's text).
+fn answer_word(answer: &DialogAnswer) -> &'static str {
+    match answer {
+        DialogAnswer::Accept => "accept",
+        DialogAnswer::AcceptWith(_) => "accept-with-text",
+        DialogAnswer::Dismiss => "dismiss",
+    }
+}
+
 fn stale(accepted: u64, event: &PageEvent) -> bool {
     let nav_id = match event {
         PageEvent::Title { nav_id, .. }
@@ -1926,6 +2001,7 @@ fn stale(accepted: u64, event: &PageEvent) -> bool {
         | PageEvent::Cursor(_)
         | PageEvent::Tooltip(_)
         | PageEvent::ContextMenu { .. }
+        | PageEvent::Dialog { .. }
         | PageEvent::Unresponsive
         | PageEvent::Closed => 0,
     };
@@ -2033,6 +2109,44 @@ impl IWebContent for RustKitView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1838 R2: an app page on a content thread (a panel: Settings' "Clear
+    /// data" asks `confirm()`) gets its dialog answered or taken down, never
+    /// left waiting. With no window to show it on (this headless view), the
+    /// answer is a cancel at once.
+    #[test]
+    fn a_panels_confirm_is_answered() {
+        use std::time::{Duration, Instant};
+        let view = RustKitView::headless_content(Bounds::new(0, 0, 400, 300));
+        view.set_app_owned();
+        view.load_html_internal(
+            "<!doctype html><script>setTimeout(function () { \
+               window.ipc.postMessage(JSON.stringify({ cmd: 'answered', value: String(confirm('Delete?')) })); }, 0);</script>",
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut got = Vec::new();
+        while !got.iter().any(|m: &String| m.contains("answered")) {
+            assert!(Instant::now() < deadline, "the panel's confirm() never returned: {got:?}");
+            if !view.step_load() {
+                view.process_events();
+            }
+            got.extend(view.take_ipc_messages());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(got.iter().any(|m| m.contains(r#""value":"false""#)), "{got:?}");
+    }
+
+    /// The real-window test hook's words (`HIWAVE_TEST_DIALOG_ANSWERS`).
+    #[test]
+    fn the_dialog_test_hook_reads_its_words() {
+        assert_eq!(parse_dialog_answer("accept"), DialogAnswer::Accept);
+        assert_eq!(parse_dialog_answer(" dismiss"), DialogAnswer::Dismiss);
+        assert_eq!(parse_dialog_answer("accept:hi there"), DialogAnswer::AcceptWith("hi there".into()));
+        assert_eq!(parse_dialog_answer("accept:"), DialogAnswer::AcceptWith(String::new()));
+        assert_eq!(parse_dialog_answer("ok"), DialogAnswer::Dismiss);
+        assert_eq!(parse_dialog_answer(""), DialogAnswer::Dismiss);
+    }
 
     #[test]
     fn content_views_get_the_live_script_budget() {

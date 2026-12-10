@@ -1523,22 +1523,40 @@ impl GridLayout {
 
     /// Find next available column at a specific row for items with explicit row placement.
     pub fn find_next_column_at_row(&self, row_start: usize, col_span: usize, row_span: usize, occupied: &[Vec<bool>]) -> usize {
-        let mut col = 0;
+        self.find_next_column_at_row_from(0, row_start, col_span, row_span, occupied)
+    }
+
+    /// `find_next_column_at_row`, starting at column `from` (0-based).
+    pub fn find_next_column_at_row_from(
+        &self,
+        from: usize,
+        row_start: usize,
+        col_span: usize,
+        row_span: usize,
+        occupied: &[Vec<bool>],
+    ) -> usize {
+        let mut col = from;
         
         loop {
-            if col + col_span <= self.column_count() {
-                // Check if cells are available at this column for the given row range
-                let available = (0..row_span).all(|dr| {
-                    (0..col_span).all(|dc| {
-                        let r = row_start + dr;
-                        let c = col + dc;
-                        r >= occupied.len() || c >= occupied.get(r).map_or(0, |row_vec| row_vec.len()) || !occupied[r][c]
-                    })
-                });
+            // Past the last column every cell is free: the item starts implicit columns there
+            // (the search used to run on to its safety limit).
+            if col >= self.column_count() {
+                return col;
+            }
+            // Check if cells are available at this column for the given row range. An item that
+            // runs past the last column is still placed here: the columns past it are implicit
+            // and free (#1824 R1: `grid-row:3; grid-column:span 5` on four columns starts at
+            // column 1, as in Chrome).
+            let available = (0..row_span).all(|dr| {
+                (0..col_span).all(|dc| {
+                    let r = row_start + dr;
+                    let c = col + dc;
+                    r >= occupied.len() || c >= occupied.get(r).map_or(0, |row_vec| row_vec.len()) || !occupied[r][c]
+                })
+            });
 
-                if available {
-                    return col;
-                }
+            if available {
+                return col;
             }
 
             col += 1;
@@ -2107,6 +2125,8 @@ fn place_grid_items<'a>(
         .filter(|&i| !items[i].is_fully_placed() && locked(&items[i]))
         .collect();
     order.extend((0..items.len()).filter(|&i| !items[i].is_fully_placed() && !locked(&items[i])));
+    // Per row, the column after the last item step 1 put in it.
+    let mut step1_after: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
     for index in order {
         let item = &mut items[index];
         let is_locked = locked(item);
@@ -2144,7 +2164,19 @@ fn place_grid_items<'a>(
             let col_span = item.column_span.max(1) as usize;
 
             grid.ensure_tracks(grid.column_count(), row_end, &style.grid_auto_columns, &style.grid_auto_rows);
-            let col = grid.find_next_column_at_row(row_start, col_span, row_span, &occupied);
+            // Step 1, sparse: a row-locked item goes past the items step 1 already put in its
+            // row, not into an earlier hole (Chrome 148: on four 50px columns with `x` at
+            // column 2, `a` (span 2) takes 3-4 and `b` the implicit 5th, not column 1). Dense
+            // flow searches from the first column.
+            let from = if is_locked && !grid.auto_flow.is_dense() {
+                step1_after.get(&row_start).copied().unwrap_or(0)
+            } else {
+                0
+            };
+            let col = grid.find_next_column_at_row_from(from, row_start, col_span, row_span, &occupied);
+            if is_locked {
+                step1_after.insert(row_start, col + col_span);
+            }
 
             (col, row_start, col_span, row_span)
         } else {
@@ -2564,8 +2596,79 @@ fn layout_grid_pass(
             open = still_open;
         }
     }
+    // Unstretched (`justify-content` other than `normal`/`stretch`), an `auto` or `max-content`
+    // column still grows toward its items' max-content in maximize tracks (css-grid-1 §12.6):
+    // its growth limit is that max-content. An auto-width item contributes its min-content to
+    // the base size, and the growth limit stayed infinite, which maximize skips: only the
+    // stretch took the column past min-content, so without it the column wrapped every word
+    // (Chromium 148: a `place-content: center` card is its text's max-content, centered).
+    //
+    // Single-span items set the limit; then each spanning item, narrowest span first, hands
+    // what its max-content needs beyond the spanned columns' limits (and gaps) to the measured
+    // columns it spans, in equal shares (§12.5, the max-content maximums). A span over a
+    // flexible column, or over another column whose size this does not measure, is left out.
+    // Chromium 148: a centered `auto auto` under a full-width header is 65:370 with its two
+    // 180px items side by side; skipping the column left both at min-content (#1805 R1/R2).
+    if style.justify_content != JustifyContent::Normal {
+        let measured: Vec<bool> = grid
+            .columns
+            .iter()
+            .map(|t| {
+                t.is_max_content
+                    && !t.is_flexible
+                    && t.fit_content_limit.is_none()
+                    && (t.growth_limit == 0.0 || t.growth_limit == f32::INFINITY)
+            })
+            .collect();
+        let max_content = |item: &GridItem| {
+            (estimate_max_content_width(item.layout_box) + horizontal_margins(&item.layout_box.style))
+                .max(item.get_width_contribution(container_width))
+        };
+        for (column, track) in grid.columns.iter_mut().enumerate() {
+            if !measured[column] {
+                continue;
+            }
+            let own = items
+                .iter()
+                .filter(|item| item.column_span.max(1) == 1 && (item.column_start - 1).max(0) as usize == column)
+                .map(|item| max_content(item))
+                .fold(0.0f32, f32::max);
+            track.growth_limit = own.max(track.base_size);
+        }
+        let mut spanning: Vec<&GridItem> = items.iter().filter(|item| item.column_span > 1).collect();
+        spanning.sort_by_key(|item| item.column_span);
+        for item in spanning {
+            let start = (item.column_start - 1).max(0) as usize;
+            let end = (start + item.column_span as usize).min(grid.columns.len());
+            if start >= end
+                || !measured[start..end].iter().any(|&m| m)
+                || (start..end).any(|i| !measured[i] && !track_is_fixed(&grid.columns[i]))
+            {
+                continue;
+            }
+            let extra = max_content(item)
+                - grid.columns[start..end].iter().map(|t| t.growth_limit).sum::<f32>()
+                - column_gap * (end - start - 1) as f32;
+            if extra <= 0.0 {
+                continue;
+            }
+            let open: Vec<usize> = (start..end).filter(|&i| measured[i]).collect();
+            let share = extra / open.len() as f32;
+            for i in open {
+                grid.columns[i].growth_limit += share;
+            }
+        }
+    }
     // Size tracks (handles percentages, intrinsic sizing, flexible tracks)
-    size_grid_tracks(&mut grid.columns, container_width, column_gap);
+    // The space no column claims goes to the auto columns only under `justify-content: normal`
+    // (or `stretch`), as for rows under `align-content`; any other value keeps them at their
+    // content and places the columns as a group (CSS Grid 1 §12.8).
+    size_grid_tracks_filling(
+        &mut grid.columns,
+        container_width,
+        column_gap,
+        style.justify_content == JustifyContent::Normal,
+    );
     // Apply content alignment (justify-content for columns)
     apply_content_alignment(&mut grid.columns, container_width, column_gap, &style.justify_content);
 
@@ -5558,6 +5661,9 @@ fn distribute_span_contributions(
     }
 }
 
+/// The tests' entry point: `size_grid_tracks_filling` with the free space
+/// shared among the auto tracks (layout calls `size_grid_tracks_filling`).
+#[cfg(test)]
 fn size_grid_tracks(tracks: &mut [GridTrack], container_size: f32, gap: f32) {
     size_grid_tracks_filling(tracks, container_size, gap, true);
 }
@@ -5910,7 +6016,7 @@ fn apply_content_alignment(tracks: &mut [GridTrack], container_size: f32, gap: f
     }
 
     match alignment {
-        JustifyContent::FlexStart => {
+        JustifyContent::Normal | JustifyContent::FlexStart => {
             // Tracks already at start, nothing to do
         }
         JustifyContent::FlexEnd => {

@@ -28,6 +28,13 @@
     var replacing = false;
     // `kind` says what asked, for the engine's log (NAV-FORMS): `link`,
     // `assign`, `replace`, `reload` or `refresh`.
+    // The document base URL (`<base href>`, else the document's URL): what a relative
+    // URL given to the location setters, `pushState` or an anchor's URL parts is parsed
+    // against, as Chrome 148 does (NAV-FORMS-2). They used the document's URL.
+    function docBase() {
+        var b = g.document && g.document.baseURI;
+        return typeof b === 'string' && b ? b : hrefValue;
+    }
     function requestNavigation(target, replace, kind) {
         if (!nav.navigate || (target.protocol !== 'http:' && target.protocol !== 'https:')) return;
         nav.navigate(target.href, !!(replace || replacing || target.href === hrefValue),
@@ -102,7 +109,7 @@
         set: function (v) {
             if (syncing) { hrefValue = String(v); return; }
             var target;
-            try { target = new URL(String(v), hrefValue); } catch (e) { return; }
+            try { target = new URL(String(v), docBase()); } catch (e) { return; }
             go(target);
         },
         enumerable: true, configurable: true
@@ -185,7 +192,7 @@
         var url = loc.href, raw = args[2];
         if (raw !== undefined && raw !== null) {
             var target;
-            try { target = new URL(String(raw), loc.href); } catch (e) { target = null; }
+            try { target = new URL(String(raw), docBase()); } catch (e) { target = null; }
             if (!target || !rewritable(new URL(loc.href), target)) {
                 throw domError("Failed to execute '" + method + "' on 'History': A history state object with URL '" +
                     String(raw) + "' cannot be created in a document with origin '" + loc.origin + "'.", 'SecurityError');
@@ -388,7 +395,7 @@
     function parsed(el) {
         var href = el.getAttribute('href');
         if (href === null) return null;
-        try { return new URL(href, loc.href); } catch (e) { return null; }
+        try { return new URL(href, docBase()); } catch (e) { return null; }
     }
     var PARTS = ['protocol', 'username', 'password', 'host', 'hostname', 'port', 'pathname', 'search', 'hash'];
     [g.HTMLAnchorElement, g.HTMLAreaElement].forEach(function (C) {

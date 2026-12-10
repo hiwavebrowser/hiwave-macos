@@ -421,10 +421,85 @@ pub enum PageEvent {
     /// CH3.A8: the view's accessibility tree, after it changed, while an
     /// assistive client listens ([`PageCmd::SetAccessibility`]).
     Accessibility(Arc<rustkit_a11y::AxSnapshot>),
+    /// DIALOGS: the page asked for an alert, confirm or prompt, and its
+    /// script waits for [`DialogReply::answer`]. Content thread only
+    /// ([`PageEndpoint::enable_dialogs`]). The page gives up on it (and
+    /// reads it as cancelled) when the window stops the page, navigates it
+    /// or closes it, or drops the reply; [`DialogReply::abandoned`] then
+    /// says so, and the window takes the dialog down.
+    Dialog {
+        request: crate::DialogRequest,
+        reply: DialogReply,
+    },
     /// Not produced on this PR. The variant is the protocol's.
     #[allow(dead_code)]
     Unresponsive,
     Closed,
+}
+
+/// DIALOGS: the answer half of a [`PageEvent::Dialog`].
+#[derive(Debug, Clone)]
+pub struct DialogReply {
+    tx: Sender<crate::DialogAnswer>,
+    abandoned: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl DialogReply {
+    /// Close the dialog with `answer`; the page's script goes on.
+    pub fn answer(&self, answer: crate::DialogAnswer) {
+        let _ = self.tx.send(answer);
+    }
+
+    /// Whether the page stopped waiting for this dialog (it was stopped,
+    /// navigated or closed): the window should take it down.
+    pub fn abandoned(&self) -> bool {
+        self.abandoned.load(Ordering::Acquire)
+    }
+}
+
+/// How often a page waiting on a dialog looks at its view's interrupt word.
+const DIALOG_POLL: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// The content thread's dialog handler: publish the request as a
+/// [`PageEvent::Dialog`] and wait for the window's answer. The window
+/// thread never waits on the page for it. A stop (navigation, Stop, Close:
+/// [`rustkit_js::ViewControl::stop_all`]) or a dropped reply ends the wait
+/// as a cancel, so a dialog cannot hold a closing tab.
+fn waiting_dialog_handler(
+    events: Sender<PageEvent>,
+    control: Arc<rustkit_js::ViewControl>,
+    wake_window: bool,
+) -> crate::EngineDialogHandler {
+    std::rc::Rc::new(move |_view, request: &crate::DialogRequest| {
+        let (tx, rx) = mpsc::channel();
+        let abandoned = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let reply = DialogReply { tx, abandoned: abandoned.clone() };
+        tracing::info!(kind = ?request.kind, message_len = request.message.len(), frame = request.frame, "Dialog asked of the window");
+        if events.send(PageEvent::Dialog { request: request.clone(), reply }).is_err() {
+            return crate::DialogAnswer::Dismiss;
+        }
+        if wake_window {
+            crate::script_net::poke_live_turn();
+        }
+        let answer = loop {
+            if control.stops_all() {
+                tracing::info!("Dialog given up: the page was stopped");
+                break None;
+            }
+            match rx.recv_timeout(DIALOG_POLL) {
+                Ok(answer) => break Some(answer),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break None,
+            }
+        };
+        match answer {
+            Some(answer) => answer,
+            None => {
+                abandoned.store(true, Ordering::Release);
+                crate::DialogAnswer::Dismiss
+            }
+        }
+    })
 }
 
 /// The window side of one page.
@@ -1953,6 +2028,17 @@ pub fn after_wake(due: std::time::Instant, woke: std::time::Instant) -> Option<s
 }
 
 impl PageEndpoint {
+    /// DIALOGS: hand the page's alerts, confirms and prompts to the window
+    /// as [`PageEvent::Dialog`] and wait for its answer. Only where the page
+    /// has a thread of its own (the content thread): on the window's thread
+    /// the wait would hold the window, so there the engine keeps no handler
+    /// and no dialog is shown.
+    pub(crate) fn enable_dialogs(&mut self) {
+        let Some(control) = self.engine.view_control(self.side.view) else { return };
+        let handler = waiting_dialog_handler(self.side.events.clone(), control, self.side.wake_window);
+        self.engine.set_dialog_handler(Some(handler));
+    }
+
     /// Apply every command queued so far, on this thread.
     ///
     /// `live` is the runtime the live loop already uses. A navigation builds

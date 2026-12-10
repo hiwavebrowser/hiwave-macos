@@ -48,6 +48,7 @@ pub(crate) fn note_location(url: &str, replace: bool) {
     hook(url, replace);
 }
 mod net_bridge;
+pub use broadcast_host::set_wake as set_broadcast_wake;
 pub use dom::editing::SharedEditStates;
 pub use net_bridge::{NetDelivery, NetRequest};
 pub use rustkit_js::{FetchedModule, ModuleHandle, ModuleState};
@@ -74,6 +75,8 @@ mod web_mse_tests;
 #[cfg(test)]
 mod dnd_tests;
 #[cfg(test)]
+mod web_beacon_tests;
+#[cfg(test)]
 mod web_blob_tests;
 #[cfg(test)]
 mod web_utils_tests;
@@ -81,6 +84,8 @@ mod web_utils_tests;
 mod dom_utils_tests;
 #[cfg(test)]
 mod web_cssom_tests;
+#[cfg(test)]
+mod web_dialogs_tests;
 #[cfg(test)]
 mod inline_style_cost_tests;
 #[cfg(test)]
@@ -209,20 +214,25 @@ mod window_frame_element_tests;
 mod host_object_tests;
 #[cfg(test)]
 mod bookkeeping_paths_tests;
+mod broadcast_host;
 mod web_canvas;
 mod web_media;
 mod web_open;
 mod worker_host;
 #[cfg(test)]
+mod web_broadcast_tests;
+#[cfg(test)]
 mod web_canvas_tests;
 #[cfg(test)]
 mod web_canvas_raster_tests;
 mod web_crypto;
+mod web_dialogs;
 mod web_match_media;
 mod web_scroll;
 mod svg_geometry;
 mod web_url;
 
+pub use dom::{paint_property_reads, var_use_reads};
 pub use dom::{
     AnimatedStyles, BoxGeometry, ControlWrites, CssAnimationControl, ForcedReadProbe, CssAnimationInfo, ElementScrolls,
     ComputedLines, ForcedGeometry, ForcedLayout, GeometrySource, HitTester, TextRects, SelectorMatchFn, SharedAnimatedStyles,
@@ -230,6 +240,7 @@ pub use dom::{
 };
 pub mod events;
 pub use rustkit_canvas as canvas;
+pub use web_dialogs::{DialogAnswer, DialogHandler, DialogKind, DialogRequest};
 pub use web_media::{MediaCall, MediaCanPlay};
 pub use web_open::OpenRequest;
 pub use web_canvas::{CanvasImageLoader, CanvasSnapshot, CanvasSource, CanvasTextExtent, CanvasTextMeasurer};
@@ -526,6 +537,9 @@ pub struct HiddenStyles {
     /// build or an earlier walk a restyle kept. A write inside a hidden
     /// subtree is then not unseen: a read could find the old note.
     pub held: std::cell::Cell<bool>,
+    /// SVG-CHILD-COMPUTED-STYLE: the inline `<svg>` elements (raw NodeIds) whose content a read
+    /// found unstyled: the next build styles those svgs' content alone (and takes them).
+    pub svg_wanted: std::cell::RefCell<Vec<usize>>,
 }
 
 /// Event targets for `window` and `document`, timers on a virtual clock, and
@@ -605,8 +619,8 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "frames",
     // The frame tree's shared state, which the runtime puts there itself.
     "shared",
-    // Reserved for the workers script (not installed in every realm).
-    "workersPump",
+    // Reserved for the workers and BroadcastChannel scripts (not installed in every realm).
+    "broadcastPump", "workersPump",
 ];
 
 /// Every name the embedder's scripts keep on the frame tree's shared state
@@ -731,7 +745,11 @@ const PAGE_LIFECYCLE_JS: &str = r#"
     // the timers are; an entry calls its own document's pump, which the
     // workers script fills in later.
     var pumps = Q.pumps;
-    function pump() { return typeof __rk.workersPump === 'function' ? __rk.workersPump() : 0; }
+    // BroadcastChannel's messages (web_broadcast.js) come the same way.
+    function pump() {
+        var ran = typeof __rk.workersPump === 'function' ? __rk.workersPump() : 0;
+        return ran + (typeof __rk.broadcastPump === 'function' ? __rk.broadcastPump() : 0);
+    }
     pumps[Q.pumpCount++] = pump;
     function removeAt(i) {
         for (Q.count--; i < Q.count; i++) timers[i] = timers[i + 1];
@@ -1557,6 +1575,9 @@ pub(crate) struct DirtyMark {
     /// adopted or disabled, a write or mutation the log does not record, Web Animations' layer, the
     /// embedder's `mark_dirty`). The engine then trusts no dirty set built from the log alone.
     unlogged: Cell<bool>,
+    /// How many unlogged marks there have been (never reset): the forced suffix of the
+    /// `MutationLog` compares it with the count at the last forced build (#2945).
+    unlogged_epoch: Cell<u64>,
     /// REBUILD-AUDIT-READS: a style-only build (`DomHost::force_style`) styled the DOM as it is
     /// now, since the last published layout: a read that needs style alone answers from it. Any
     /// write the computed style can see, and every published layout, clear it.
@@ -1573,14 +1594,14 @@ pub(crate) enum Logged {
 
 /// A layer write of paint properties (`opacity`, `color`,
 /// `background-color`, the border colours): the computed style sees it.
-pub(crate) const LAYER_PAINT: u8 = 1;
+pub const LAYER_PAINT: u8 = 1;
 /// A layer write of `transform` (and `translate`/`rotate`/`scale`): the
 /// computed style, the transformed rects, hit testing and the scroll
 /// extents see it; offset and client boxes do not.
-pub(crate) const LAYER_TRANSFORM: u8 = 2;
+pub const LAYER_TRANSFORM: u8 = 2;
 /// An inline style write of `opacity` (TREE-REUSE step (2)): below 1 it makes a stacking
 /// context, which can reorder what paints above what, so a hit test sees it; no box moves.
-pub(crate) const LAYER_STACKING: u8 = 4;
+pub const LAYER_STACKING: u8 = 4;
 
 impl DirtyMark {
     /// A script write of kind `kind` that invalidated `bucket`.
@@ -1589,7 +1610,7 @@ impl DirtyMark {
             self.beyond_animation_layer.set(true);
             self.other_since_layout.set(true);
             if logged == Logged::No {
-                self.unlogged.set(true);
+                self.note_unlogged();
             }
             self.bump(bucket, kind);
         }
@@ -1598,6 +1619,12 @@ impl DirtyMark {
     /// A mark with no `MutationLog` record behind it (see `unlogged`).
     pub(crate) fn note_unlogged(&self) {
         self.unlogged.set(true);
+        self.unlogged_epoch.set(self.unlogged_epoch.get() + 1);
+    }
+
+    /// How many unlogged marks there have been (see `unlogged_epoch`).
+    pub(crate) fn unlogged_epoch(&self) -> u64 {
+        self.unlogged_epoch.get()
     }
 
     /// Whether the pending bucket holds a mark with no log record (see `unlogged`).
@@ -1656,7 +1683,7 @@ impl DirtyMark {
             self.beyond_animation_layer.set(true);
             self.other_since_layout.set(true);
             if logged == Logged::No {
-                self.unlogged.set(true);
+                self.note_unlogged();
             }
             self.style_fresh.set(false);
             self.bucket.set(self.bucket.get().max(bucket));
@@ -1678,7 +1705,7 @@ impl DirtyMark {
         match read {
             "computed_style" => layer != 0,
             "hit_test" => layer & (LAYER_TRANSFORM | LAYER_STACKING) != 0,
-            "rect" | "scroll_size" | "element_scroll" | "scroll_chain" | "window_scroll" | "scroll_to" => {
+            "rect" | "text_rects" | "scroll_size" | "element_scroll" | "scroll_chain" | "window_scroll" | "scroll_to" => {
                 layer & LAYER_TRANSFORM != 0
             }
             _ => false,
@@ -1695,7 +1722,7 @@ impl DirtyMark {
     pub(crate) fn mark_unseen(&self, bucket: DomDirty, logged: Logged) {
         if bucket != DomDirty::Clean {
             if logged == Logged::No {
-                self.unlogged.set(true);
+                self.note_unlogged();
             }
             self.beyond_animation_layer.set(true);
             self.style_fresh.set(false);
@@ -1823,16 +1850,20 @@ pub enum MutationKind {
     Style,
     /// A form control's value or checkedness.
     FormValue,
+    /// The host's shadow tree was attached, or its tree's `adoptedStyleSheets` set (#2950): the
+    /// host and everything under it in the flat tree style and build again. `node` is the host.
+    Tree,
 }
 
 impl MutationKind {
     /// Every kind, in a fixed order (the order counts are kept and logged in).
-    pub const ALL: [MutationKind; 5] = [
+    pub const ALL: [MutationKind; 6] = [
         MutationKind::Attribute,
         MutationKind::ChildList,
         MutationKind::Text,
         MutationKind::Style,
         MutationKind::FormValue,
+        MutationKind::Tree,
     ];
 
     /// The snake_case name the relayout log uses.
@@ -1843,6 +1874,7 @@ impl MutationKind {
             MutationKind::Text => "text",
             MutationKind::Style => "style",
             MutationKind::FormValue => "form_value",
+            MutationKind::Tree => "tree",
         }
     }
 
@@ -1860,7 +1892,7 @@ pub struct ScriptMutations {
     /// The first dirtying write: its kind and its node as `tag#id` (`tag`
     /// alone without an id; empty for a non-element).
     pub first: Option<(MutationKind, String)>,
-    counts: [u32; 5],
+    counts: [u32; 6],
 }
 
 impl ScriptMutations {
@@ -1901,8 +1933,9 @@ pub struct MutationRecord {
     /// The attribute set or removed (lowercased on an HTML element);
     /// `checked` for a checkedness change.
     pub attr: Option<String>,
-    /// The value before the write, kept for `class` and `id` only (`None`
-    /// also when the attribute was absent).
+    /// The value before the write, kept for `class`, `id` and `style` only
+    /// (`None` also when the attribute was absent, and for an animation's
+    /// restyle record, which has no `attr`).
     pub old: Option<String>,
     /// [`MutationKind::ChildList`]: the node inserted, removed or moved
     /// under `node`. `None` means all of `node`'s children were replaced
@@ -1926,21 +1959,40 @@ pub const MUTATION_LOG_CAP: usize = 4096;
 /// The per-node script DOM writes since the last take, in write order.
 /// Past [`MUTATION_LOG_CAP`] records it gives up: `full` is set, the
 /// records are dropped, and the engine must treat the whole page as dirty.
+///
+/// FORCED-SUBTREE-BUILD (#2945, two cursors): the bindings' own log also keeps the writes since
+/// the last forced build that kept its tree, for the splice into that tree alone. The frame's
+/// view (what [`MutationLog::take_frame`] returns, `records` and `full`) is relative to the
+/// published tree and never changes with a forced build. Once the frame's view is full it needs no
+/// records, and only the forced suffix is kept: after a load burst each forced read can still
+/// splice. The suffix has the same cap.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MutationLog {
     pub records: Vec<MutationRecord>,
     pub full: bool,
+    /// Where the forced suffix starts in `records`.
+    forced_from: usize,
+    /// The forced suffix passed the cap since the last forced build.
+    forced_full: bool,
 }
 
 impl MutationLog {
-    /// Append one record, or overflow into `full`.
+    /// Append one record, or overflow into `full` (and, past the cap since the last forced build,
+    /// into the forced suffix's own `full`).
     pub fn push(&mut self, record: MutationRecord) {
-        if self.full {
+        if self.forced_full {
+            // The forced suffix gave up, so the frame's view has too (it starts no later).
             return;
         }
-        if self.records.len() >= MUTATION_LOG_CAP {
+        if !self.full && self.records.len() >= MUTATION_LOG_CAP {
             self.full = true;
+            self.records.drain(..self.forced_from);
+            self.forced_from = 0;
+        }
+        if self.full && self.records.len() - self.forced_from >= MUTATION_LOG_CAP {
+            self.forced_full = true;
             self.records = Vec::new();
+            self.forced_from = 0;
             return;
         }
         self.records.push(record);
@@ -1948,6 +2000,37 @@ impl MutationLog {
 
     pub fn is_empty(&self) -> bool {
         self.records.is_empty() && !self.full
+    }
+
+    /// The frame's view, which resets the log (forced suffix included: the frame's layout is
+    /// the next forced build's reference).
+    pub fn take_frame(&mut self) -> MutationLog {
+        let taken = std::mem::take(self);
+        MutationLog {
+            records: if taken.full { Vec::new() } else { taken.records },
+            full: taken.full,
+            ..MutationLog::default()
+        }
+    }
+
+    /// The writes since the last forced build that kept its tree (or since the last take), for
+    /// the splice into that tree; `full` when the suffix passed the cap or `unlogged` (a mark with
+    /// no record since then).
+    pub fn forced_since(&self, unlogged: bool) -> MutationLog {
+        if self.forced_full || unlogged {
+            return MutationLog { full: true, ..MutationLog::default() };
+        }
+        MutationLog { records: self.records[self.forced_from..].to_vec(), ..MutationLog::default() }
+    }
+
+    /// A forced build kept its tree: the forced suffix starts here. A full frame view needs no
+    /// records from before.
+    pub fn forced_built(&mut self) {
+        if self.full {
+            self.records.clear();
+        }
+        self.forced_from = self.records.len();
+        self.forced_full = false;
     }
 }
 
@@ -2106,6 +2189,11 @@ pub struct DomBindings {
     workers: worker_host::Guard,
     /// The tabs script asked to open, and the popups it was refused (see `web_open`).
     open: web_open::SharedOpen,
+    /// Takes this page's BroadcastChannels out of the hub when it goes away (see `broadcast_host`).
+    broadcast: broadcast_host::Guard,
+    /// Above 0 while the document is being unloaded: no dialog is shown
+    /// ([`Self::set_unloading`]).
+    unloading: Rc<std::cell::Cell<u32>>,
 }
 
 impl DomBindings {
@@ -2152,6 +2240,8 @@ impl DomBindings {
         let realm = self.runtime.shared.borrow_mut().create_realm()?;
         let child =
             Self::build_in(PageRuntime { shared: Rc::clone(&self.runtime.shared), realm }, false, false, true, Some(self.clock_origin))?;
+        // A frame's BroadcastChannel partition is its top-level document's, as the engine has it.
+        child.broadcast.set_partition(self.broadcast.partition());
         if let Some(ua) = self.user_agent.borrow().as_deref() {
             child.set_user_agent(ua)?;
         }
@@ -2372,6 +2462,7 @@ impl DomBindings {
     pub fn inherit_origin_from(&self, parent: &DomBindings) {
         let origin = parent.origin();
         self.runtime.borrow_mut().set_realm_origin(self.runtime.realm, &origin);
+        self.broadcast.set_origin(&origin);
         *self.inherited_origin.borrow_mut() = Some(origin);
         self.canvases.borrow_mut().origin = parent.canvases.borrow().origin.clone();
     }
@@ -2601,6 +2692,8 @@ impl DomBindings {
         // history (pushState/replaceState/popstate) and the anchor URL parts;
         // needs the interface objects and window's EventTarget (web_history.js).
         runtime.evaluate_with_host(include_str!("web_history.js"))?;
+        // window.alert / confirm / prompt, over the embedder's dialog handler.
+        web_dialogs::install(runtime)?;
         // window.scrollTo/scrollBy/scrollX/scrollY, Element.scrollTop/scrollIntoView (web_scroll.js).
         let scroll = web_scroll::SharedScroll::default();
         dom_host.borrow_mut().scroll_state = scroll.clone();
@@ -2627,6 +2720,10 @@ impl DomBindings {
         let workers = worker_host::install(&mut *runtime)?;
         // The structured clone algorithm postMessage uses (structured_clone.js).
         runtime.evaluate_script(include_str!("structured_clone.js"))?;
+        // BroadcastChannel: the process-wide hub and the page side (broadcast_host.rs,
+        // web_broadcast.js). Before web_worker.js, which takes the clone helper off the global.
+        let broadcast = broadcast_host::install(&mut *runtime)?;
+        runtime.evaluate_with_host(include_str!("web_broadcast.js"))?;
         runtime.evaluate_with_host(include_str!("web_worker.js"))?;
         // Script elements script inserts are prepared and run (web_scripts.js).
         runtime.evaluate_with_host(include_str!("web_scripts.js"))?;
@@ -2682,6 +2779,8 @@ impl DomBindings {
             media,
             workers,
             open,
+            broadcast,
+            unloading: Rc::new(std::cell::Cell::new(0)),
         })
     }
 
@@ -2900,7 +2999,8 @@ impl DomBindings {
     /// `MutationLog`), which are reset. Taken with `take_dirty`; a
     /// `mark_dirty` from the embedder records nothing here.
     pub fn take_mutation_log(&self) -> MutationLog {
-        self.mutation_log.take()
+        self.dom_host.borrow_mut().forced_unlogged_epoch = self.dirty.unlogged_epoch();
+        self.mutation_log.borrow_mut().take_frame()
     }
 
     /// The `<input>`/`<textarea>` values script set since the last call, as
@@ -3234,11 +3334,9 @@ impl DomBindings {
                 dispatchEvent: function(event) { return true; },
                 requestAnimationFrame: function(callback) { return 0; },
                 cancelAnimationFrame: function(id) {},
-                getComputedStyle: function(element) { return {}; },
+                getComputedStyle: function(element) { return {}; }
                 // matchMedia is web_match_media.rs's, over the engine's @media evaluator.
-                alert: function(msg) { console.log('[alert]', msg); },
-                confirm: function(msg) { console.log('[confirm]', msg); return false; },
-                prompt: function(msg, def) { console.log('[prompt]', msg); return def || null; }
+                // alert, confirm and prompt are web_dialogs.js's.
             });
 
             // Alias
@@ -3736,11 +3834,35 @@ impl DomBindings {
         self.dom_host.borrow_mut().has_rules = probe;
     }
 
-    /// Whether some rule of the page's sheets reads the `style` attribute or uses `:has()`,
-    /// asked when an inline style write changes only paint properties: with one, the write can
-    /// change which rules match, and a geometry read after it lays the page out (TREE-REUSE
-    /// step (2)). Without a probe the answer is yes.
-    pub fn set_style_attr_rules_probe(&self, probe: Option<std::rc::Rc<dyn Fn() -> bool>>) {
+    /// IDLE-RELAYOUT F3: whether a sheet of the page uses `:defined` (`DomHost::defined_rules`),
+    /// asked by `customElements.define`. Without a probe the answer is yes.
+    #[allow(clippy::type_complexity)]
+    pub fn set_defined_rules_probe(&self, probe: Option<std::rc::Rc<dyn Fn(&rustkit_dom::Document) -> bool>>) {
+        self.dom_host.borrow_mut().defined_rules = probe;
+    }
+
+    /// Whether an inline style write on the node from the old value to the new one (`None`:
+    /// absent) can change which rules match: a `style` attribute selector of a sheet that can see
+    /// the node (the document's, or a shadow tree's) passes on one side and not the other, or the
+    /// page uses `:has()`. Asked when the write changes only paint properties: with a yes, a
+    /// geometry read after it lays the page out (TREE-REUSE step (2), STYLE-PAINT-CHECK).
+    /// Without a probe the answer is yes.
+    /// STYLE-PAINT-CHECK: what the uses of a custom property that can see the node read, or
+    /// `None` when one may move a box (`DomHost::custom_property_uses`). Without a probe every
+    /// custom property write may move one.
+    #[allow(clippy::type_complexity)]
+    pub fn set_custom_property_uses_probe(
+        &self,
+        probe: Option<std::rc::Rc<dyn Fn(&std::rc::Rc<rustkit_dom::Node>, &str) -> Option<u8>>>,
+    ) {
+        self.dom_host.borrow_mut().custom_property_uses = probe;
+    }
+
+    #[allow(clippy::type_complexity)]
+    pub fn set_style_attr_rules_probe(
+        &self,
+        probe: Option<std::rc::Rc<dyn Fn(&std::rc::Rc<rustkit_dom::Node>, Option<&str>, Option<&str>) -> bool>>,
+    ) {
         self.dom_host.borrow_mut().style_attr_rules = probe;
     }
 
@@ -3880,6 +4002,8 @@ impl DomBindings {
         // The origin the blob store keeps for this document: the engine's,
         // not what script can read or write on `location`.
         runtime.set_realm_origin(self.runtime.realm, &location.origin);
+        // BroadcastChannel's keys and senders: the engine's origin, not `location`'s (#1846 R2).
+        self.broadcast.set_origin(&location.origin);
         runtime.evaluate_host_turn(&format!(
             r#"
             if (__rk.locationSync) __rk.locationSync({:?});
@@ -3991,6 +4115,24 @@ impl DomBindings {
             .borrow_mut()
             .evaluate_script_named(script, path)
             .map_err(Into::into)
+    }
+
+    /// Show this page's alerts, confirms and prompts, and its frames', with
+    /// `handler` (`None`: none is shown, and each is answered as cancelled).
+    /// The handler runs on this thread, and the page's script waits for its
+    /// answer, outside the script budget.
+    pub fn set_dialog_handler(&self, handler: Option<DialogHandler>) {
+        let modal = web_dialogs::modal_handler(handler, self.unloading.clone());
+        self.runtime.borrow_mut().set_modal_handler(Some(modal));
+    }
+
+    /// Mark the document as being unloaded (`true`, once per
+    /// beforeunload/pagehide/unload dispatch) or done with one (`false`):
+    /// meanwhile no dialog is shown and each is answered as cancelled, as
+    /// in Chrome (HTML §8.8.1).
+    pub fn set_unloading(&self, unloading: bool) {
+        let n = self.unloading.get();
+        self.unloading.set(if unloading { n + 1 } else { n.saturating_sub(1) });
     }
 
     /// Hand the page's console calls to `handler`, with their positions
@@ -4876,6 +5018,10 @@ impl DomBindings {
     /// Milliseconds until the page's next timer is due on the virtual clock
     /// (0 when one is overdue). `None` when no timer is set.
     pub fn next_timer_delay(&self) -> Option<u64> {
+        // BroadcastChannel messages wait for this page's timer turn (`__rk.broadcastPump`).
+        if self.broadcast.pending() > 0 {
+            return Some(0);
+        }
         match self
             .runtime
             .borrow_mut()
@@ -4894,6 +5040,9 @@ impl DomBindings {
     /// only: an animation frame lands on the 60 Hz grid, and the loop's whole-millisecond wait
     /// serves it (LINKS-SLOW part 2 R1: an exact wait ends in a blocking tail).
     pub fn next_timer_delay_exact(&self) -> Option<f64> {
+        if self.broadcast.pending() > 0 {
+            return Some(0.0);
+        }
         match self
             .runtime
             .borrow_mut()

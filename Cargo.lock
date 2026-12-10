@@ -2585,6 +2585,7 @@ dependencies = [
 name = "hiwave-app"
 version = "0.1.0"
 dependencies = [
+ "block",
  "cocoa 0.25.0",
  "dirs",
  "hiwave-analytics",
@@ -2641,6 +2642,20 @@ dependencies = [
  "serde_json",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "hiwave-profile"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "rand 0.8.5",
+ "rusqlite",
+ "rustkit-http",
+ "security-framework",
+ "tempfile",
+ "tracing",
+ "url",
 ]
 
 [[package]]
@@ -5449,6 +5464,7 @@ dependencies = [
 name = "rustkit-dom"
 version = "0.1.0"
 dependencies = [
+ "rand 0.8.5",
  "rustkit-html",
  "rustkit-image",
  "string_cache",

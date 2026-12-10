@@ -19,6 +19,7 @@ use std::sync::Arc;
 use rustkit_bindings::{DomBindings, DomDirty};
 // Re-export IpcMessage for external use
 pub use rustkit_bindings::IpcMessage;
+pub use rustkit_bindings::{DialogAnswer, DialogKind, DialogRequest};
 /// The network identity profile (docs/NETWORK_IDENTITY.md).
 pub use rustkit_http::identity;
 /// The clipboard edit commands use (CH2.E1); a platform one plugs in with
@@ -336,6 +337,7 @@ mod select_popup_engine_tests;
 #[cfg(test)]
 mod select_popup_overlay_tests;
 mod restyle_invalidation;
+mod style_paint_check;
 mod incremental_layout;
 mod forced_reuse;
 #[cfg(test)]
@@ -356,7 +358,7 @@ mod transparent_frame_tests;
 pub use presenter::WindowSurface;
 mod page_protocol;
 pub use page_protocol::{
-    connect, content_turn_wait, LiveClock, DevtoolsAnswer, DevtoolsQuery, LoadState, PageCmd, PageEndpoint,
+    connect, content_turn_wait, LiveClock, DevtoolsAnswer, DevtoolsQuery, DialogReply, LoadState, PageCmd, PageEndpoint,
     PageEvent, PageHandle, PageInput, EVAL_CANCELLED,
 };
 mod content_thread;
@@ -421,6 +423,8 @@ pub use diagnostics::{
 };
 #[cfg(all(test, feature = "headless"))]
 mod diagnostics_tests;
+#[cfg(all(test, feature = "headless"))]
+mod dialogs_tests;
 #[cfg(all(test, feature = "headless"))]
 mod nested_body_tests;
 mod inspector_page;
@@ -569,7 +573,11 @@ mod wrapped_span_strut_tests;
 #[cfg(all(test, feature = "headless"))]
 mod ch_font_size_tests;
 #[cfg(all(test, feature = "headless"))]
+mod svg_child_computed_style_tests;
+#[cfg(all(test, feature = "headless"))]
 mod svg_shape_visual_rect_tests;
+#[cfg(all(test, feature = "headless"))]
+mod svg_use_box_tests;
 #[cfg(all(test, feature = "headless"))]
 mod sync_xhr_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -692,6 +700,8 @@ mod forced_layout_cause_tests;
 mod forced_layout_reuse_tests;
 #[cfg(all(test, feature = "headless"))]
 mod flex_item_child_max_height_tests;
+#[cfg(all(test, feature = "headless"))]
+mod forced_subtree_build_tests;
 #[cfg(all(test, feature = "headless"))]
 mod flex_item_paint_order_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -823,6 +833,8 @@ mod style_attr_declaration_tests;
 mod style_string_brace_tests;
 #[cfg(test)]
 mod canvas_context_tests;
+#[cfg(all(test, feature = "headless"))]
+mod canvas_path2d_tests;
 #[cfg(test)]
 mod canvas_pixels_tests;
 #[cfg(all(test, target_os = "macos", feature = "headless"))]
@@ -1040,6 +1052,8 @@ mod cq_units_tests;
 #[cfg(test)]
 mod is_complex_selector_tests;
 #[cfg(all(test, feature = "headless"))]
+mod nav_forms2_tests;
+#[cfg(all(test, feature = "headless"))]
 mod nav_state_reset_tests;
 #[cfg(all(test, feature = "headless"))]
 mod live_turn_budget_tests;
@@ -1091,6 +1105,8 @@ mod microtask_cap_tests;
 mod record_elapsed_tests;
 #[cfg(all(test, feature = "headless"))]
 mod script_nav_image_wait_tests;
+#[cfg(all(test, feature = "headless"))]
+mod post_navigation_tests;
 #[cfg(all(test, feature = "headless"))]
 mod post_onload_requests_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1199,6 +1215,10 @@ mod flex_justify_overflow_tests;
 mod grid_item_lone_text_tests;
 #[cfg(all(test, feature = "headless"))]
 mod grid_item_min_max_tests;
+#[cfg(all(test, feature = "headless"))]
+mod grid_justify_content_auto_tests;
+#[cfg(all(test, feature = "headless"))]
+mod grid_sparse_step1_tests;
 #[cfg(all(test, feature = "headless"))]
 mod unitless_zero_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1317,6 +1337,8 @@ mod snapshot_stage_tests;
 mod feed_fill_paint_tests;
 #[cfg(all(test, feature = "headless"))]
 mod backdrop_filter_tests;
+#[cfg(test)]
+mod beacon_tests;
 #[cfg(all(test, feature = "headless"))]
 mod box_shadow_blur_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -2047,6 +2069,12 @@ struct DocState {
     /// and for a page that inserted nothing: those fire `load` before they
     /// return. A newer document clears it without firing `load`.
     load_tail: Option<u64>,
+    /// POST-NAVIGATION: a form POST handed to the embedder as a navigation to its action URL and
+    /// not yet loaded. The embedder navigates by URL, so the body waits here and the next load of
+    /// exactly that URL sends it ([`Engine::arm_submission`]).
+    armed_post: std::cell::RefCell<Option<ArmedPost>>,
+    /// Navigations this view has begun (`begin_nav_as`): an armed POST is for the next one only.
+    navs_begun: u64,
     /// Causes noted since the last relayout (see `relayout_cause`).
     relayout_pending: PendingCauses,
     /// Relayouts since the current document was committed, by cause.
@@ -2078,6 +2106,23 @@ fn frame_key(node: usize) -> String {
 fn frame_node(key: &str) -> Option<usize> {
     key.strip_prefix("rustkit-frame:").and_then(|n| n.parse().ok())
 }
+
+/// A form POST waiting for its navigation to load (POST-NAVIGATION).
+struct ArmedPost {
+    /// The action URL the embedder was told to navigate to.
+    url: Url,
+    body: Vec<u8>,
+    content_type: String,
+    /// The page that submitted the form: the Referer's source and the Origin's.
+    from: Url,
+    armed_at: std::time::Instant,
+    /// `navs_begun` when armed: the POST goes with navigation `after_nav + 1` and no other.
+    after_nav: u64,
+}
+
+/// How long an armed POST waits for its load. The embedder starts the load in the same turn (a
+/// channel hop); a navigation that never comes must not turn a later typed address into a POST.
+const ARMED_POST_TTL: std::time::Duration = std::time::Duration::from_secs(10);
 
 struct ViewState {
     /// The top-level document's state (see [`DocState`]).
@@ -2264,7 +2309,13 @@ impl ViewState {
             return restyle_invalidation::DirtySet::full("no_document");
         };
         let index = self.lay.rule_reads.borrow();
-        restyle_invalidation::DirtySet::compute(log, document, index.as_deref().map(|ix| &ix.reads.invalidation))
+        let trees = self.lay.tree_styles.borrow();
+        restyle_invalidation::DirtySet::compute_in_trees(
+            log,
+            document,
+            index.as_deref().map(|ix| &ix.reads.invalidation),
+            Some(&*trees as &dyn restyle_invalidation::TreeIndexes),
+        )
     }
 
     /// Log the outgoing document's relayout totals and start counting
@@ -3099,6 +3150,12 @@ pub struct ClickOutcome {
     pub navigate: Option<String>,
 }
 
+/// DIALOGS: what shows a page's alert, confirm or prompt
+/// ([`Engine::set_dialog_handler`]). It runs on the page's thread, inside the
+/// page's script, which waits for its answer: it must not call back into the
+/// engine.
+pub type EngineDialogHandler = Rc<dyn Fn(EngineViewId, &DialogRequest) -> DialogAnswer>;
+
 /// Wake the window thread when an inserted script's fetch finishes.
 ///
 /// `wake` only posts an event the loop already turns into a live pump. The
@@ -3106,6 +3163,9 @@ pub struct ClickOutcome {
 /// the app has one content loop. Tests leave it unset and call
 /// [`Engine::pump_live`](Engine::pump_live) themselves.
 pub fn set_live_wake(wake: Arc<dyn Fn() + Send + Sync>) {
+    // A BroadcastChannel post wakes the loop the same way: the receiving
+    // pages' timer turns deliver it.
+    rustkit_bindings::set_broadcast_wake(wake.clone());
     script_net::set_live_wake(wake);
 }
 
@@ -4297,6 +4357,9 @@ pub struct Engine {
     /// (`docs/design/MEDIA_AVF.md` §3.2). `None` (the default until step 6): media
     /// elements load their metadata and nothing more.
     media_backend: Option<Arc<dyn rustkit_media::host::MediaBackend>>,
+    /// DIALOGS: what shows the pages' alerts, confirms and prompts
+    /// ([`Engine::set_dialog_handler`]); every page's bindings ask it.
+    dialogs: Rc<std::cell::RefCell<Option<EngineDialogHandler>>>,
     /// One navigation sequence, shared with the window handle.
     nav_seq: Arc<AtomicU64>,
     /// `Some` replaces Boa's host re-entry cap for runtimes this engine creates.
@@ -4731,6 +4794,7 @@ impl Engine {
             presenter,
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq,
             host_reentry_override: None,
             clipboard: if system_clipboard {
@@ -4856,6 +4920,8 @@ impl Engine {
                 sheets_checked_for: None,
                 live_inserted: script_net::InsertedScripts::new(),
                 load_tail: None,
+                armed_post: std::cell::RefCell::new(None),
+                navs_begun: 0,
                 relayout_pending: PendingCauses::default(),
                 relayout_stats: RelayoutStats::default(),
             },
@@ -4992,6 +5058,8 @@ impl Engine {
                 sheets_checked_for: None,
                 live_inserted: script_net::InsertedScripts::new(),
                 load_tail: None,
+                armed_post: std::cell::RefCell::new(None),
+                navs_begun: 0,
                 relayout_pending: PendingCauses::default(),
                 relayout_stats: RelayoutStats::default(),
             },
@@ -5145,6 +5213,8 @@ impl Engine {
                 sheets_checked_for: None,
                 live_inserted: script_net::InsertedScripts::new(),
                 load_tail: None,
+                armed_post: std::cell::RefCell::new(None),
+                navs_begun: 0,
                 relayout_pending: PendingCauses::default(),
                 relayout_stats: RelayoutStats::default(),
             },
@@ -6734,10 +6804,14 @@ impl Engine {
         if !is_image {
             return None;
         }
+        // Where the window shows the box: every element scroller above it and the
+        // page scroll moved, unless position:fixed holds it to the window (Chrome 148,
+        // nav_forms2_cases.json). The offset is from the padding box.
         let view = self.views.get(&id)?;
-        let pad = box_of_node(view.layout.as_deref()?, raw)?.dimensions.padding_box();
-        let x = viewport_x + view.scroll_offset.0 - pad.x;
-        let y = viewport_y + view.scroll_offset.1 - pad.y;
+        let (b, border) = select_popup_engine::viewport_rect_of(view.layout.as_deref()?, raw, view.scroll_offset)?;
+        let (outer, pad) = (b.dimensions.border_box(), b.dimensions.padding_box());
+        let x = viewport_x - (border.x + pad.x - outer.x);
+        let y = viewport_y - (border.y + pad.y - outer.y);
         Some((raw, x.floor().max(0.0) as i32, y.floor().max(0.0) as i32))
     }
 
@@ -6792,6 +6866,31 @@ impl Engine {
             return Some((padding_box.x, padding_box.y));
         }
         b.children.iter().find_map(|c| Self::box_origin(c, node))
+    }
+
+    /// DIALOGS: show the pages' alerts, confirms and prompts (their frames'
+    /// too) with `handler`, from now on, in every view. `None` (the default,
+    /// and what a headless capture keeps): none is shown, and each is
+    /// answered as cancelled (confirm false, prompt null).
+    pub fn set_dialog_handler(&mut self, handler: Option<EngineDialogHandler>) {
+        *self.dialogs.borrow_mut() = handler;
+    }
+
+    /// The handler view `id`'s bindings ask: the engine's, at the time of
+    /// the dialog, cloned out of its slot first (a handler that set another
+    /// one would not be holding the slot).
+    fn dialog_forwarder(&self, id: EngineViewId) -> rustkit_bindings::DialogHandler {
+        let slot = self.dialogs.clone();
+        Rc::new(move |request: &DialogRequest| {
+            let handler = slot.borrow().clone();
+            match handler {
+                Some(handler) => handler(id, request),
+                None => {
+                    debug!(kind = ?request.kind, "Dialog not shown: no dialog handler");
+                    DialogAnswer::Dismiss
+                }
+            }
+        })
     }
 
     /// Deliver a primary-button release at VIEWPORT coordinates: `pointerup`,
@@ -7197,7 +7296,7 @@ impl Engine {
     /// one, as Chrome 148 does.
     fn submission_here(&self, id: EngineViewId, sub: rustkit_dom::forms::FormSubmission) -> Option<String> {
         if !opens_elsewhere(&sub.target) {
-            return Some(sub.url);
+            return Some(self.arm_submission(id, sub));
         }
         if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
             if bindings.consume_user_activation() {
@@ -9477,11 +9576,8 @@ impl Engine {
     /// from live edit state where it exists, so a submit carries what the
     /// user actually typed rather than the authored attribute.
     ///
-    /// GET only for now: the loader's public surface takes a URL, so a POST
-    /// body has nowhere to go until `load_url` grows a request variant. That
-    /// is a named follow-up, not a silent omission — a POST form returns
-    /// `None` rather than being submitted as a GET, because quietly changing
-    /// a form's method is worse than not submitting it.
+    /// GET and POST forms (`method=dialog` returns `None`). The submission carries the method, the
+    /// encoded body and its Content-Type; a navigation made from it (`arm_submission`) sends them.
     pub fn form_submission_for_focus(
         &self,
         id: EngineViewId,
@@ -9641,6 +9737,29 @@ impl Engine {
         not_cancelled
     }
 
+    /// The URL a form submission navigates to. A POST also waits, armed on the view, for the load of
+    /// that URL: the embedder navigates by URL, and that load sends the body, its Content-Type, the
+    /// submitting page's Origin and its Referer (POST-NAVIGATION). A GET clears anything armed, so
+    /// the next load is never a stale POST.
+    fn arm_submission(&self, id: EngineViewId, sub: rustkit_dom::forms::FormSubmission) -> String {
+        let Some(view) = self.views.get(&id) else {
+            return sub.url;
+        };
+        let armed = match (sub.is_post(), Url::parse(&sub.url), sub.body, sub.content_type, view.url.clone()) {
+            (true, Ok(url), Some(body), Some(content_type), Some(from)) => Some(ArmedPost {
+                url,
+                body,
+                content_type,
+                from,
+                armed_at: std::time::Instant::now(),
+                after_nav: view.navs_begun,
+            }),
+            _ => None,
+        };
+        *view.armed_post.borrow_mut() = armed;
+        sub.url
+    }
+
     /// A `<select>`'s `size`, parsed as HTML's non-negative integer (`"3px"` is 3);
     /// `None` when it is missing or not a number. 0 means the default.
     fn select_size(node: &Rc<Node>) -> Option<u32> {
@@ -9729,10 +9848,17 @@ impl Engine {
             state.set_target(t);
         }
 
-        // Only GET is wired; see the doc comment.
-        if state.method() != rustkit_dom::forms::FormMethod::Get {
-            debug!(?id, "Form submit skipped: only GET is wired");
+        // GET and POST navigate; `method=dialog` closes a dialog and loads nothing.
+        if !matches!(
+            state.method(),
+            rustkit_dom::forms::FormMethod::Get | rustkit_dom::forms::FormMethod::Post
+        ) {
+            debug!(?id, "Form submit skipped: not a GET or POST form");
             return None;
+        }
+        // The submitter's own `formenctype` overrides the form's enctype (POST-NAVIGATION).
+        if let Some(enctype) = from_submitter("formenctype").or_else(|| form_attrs.get("enctype").cloned()) {
+            state.set_enctype(rustkit_dom::forms::FormEnctype::from_str(&enctype.trim().to_ascii_lowercase()));
         }
 
         // The form's controls in tree order (HTML "constructing the entry list"): its
@@ -10231,10 +10357,21 @@ impl Engine {
         let mut index = 0usize;
         // Inline import maps, for resolving the module graph prefetch.
         let mut import_maps: Vec<String> = Vec::new();
+        // The base URL in force where the parser meets each script: the first `<base
+        // href>` before it in tree order, else the document's address (Chrome 148: a
+        // `<script src>` before the `<base>` is fetched from the address, one after it
+        // from the base; NAV-FORMS-2). This is `document_base_url` frozen at the script.
+        let mut frozen_base: Option<Url> = None;
         document.traverse(|node| {
+            if frozen_base.is_none() && node.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("base")) {
+                if let Some(href) = node.get_attribute("href") {
+                    frozen_base = Some(base.join(href.trim()).unwrap_or_else(|_| base.clone()));
+                }
+            }
             if node.tag_name().map(|t| t.eq_ignore_ascii_case("script")) != Some(true) {
                 return;
             }
+            let script_base = frozen_base.as_ref().unwrap_or(base);
             if node.get_attribute("src").is_none()
                 && node
                     .get_attribute("type")
@@ -10254,11 +10391,11 @@ impl Engine {
             let label = match src {
                 // Not the text itself: what does not parse cannot be reduced
                 // to origin and path, and its query may carry a session.
-                Some(s) => base.join(s).map(|u| u.to_string()).unwrap_or_else(|_| format!("unparseable#{index}")),
+                Some(s) => script_base.join(s).map(|u| u.to_string()).unwrap_or_else(|_| format!("unparseable#{index}")),
                 None => format!("inline#{index}"),
             };
             let entry = timing.and_then(|timing| match src {
-                Some(s) => base
+                Some(s) => script_base
                     .join(s)
                     .map(|u| (timing, Body::External(u)))
                     .map_err(|_| ScriptOutcome::Skipped("unparseable src")),
@@ -11956,11 +12093,38 @@ impl Engine {
         });
 
         // Fetch the URL
-        let request = Request::get(url.clone()).destination(RequestDestination::Document);
+        // A form POST armed for this URL (POST-NAVIGATION) goes out as a POST. Whatever was armed
+        // is taken either way: the next load is the POST or it is not, never a later one.
+        let armed = self
+            .views
+            .get(&id)
+            .and_then(|view| view.armed_post.borrow_mut().take())
+            .filter(|armed| armed.url == url && armed.armed_at.elapsed() < ARMED_POST_TTL);
+        // The next navigation of the view and no other: this one began after the arming, so the
+        // count is one more. Anything that began in between (a cancelled load, a tab or about
+        // page) left it behind, and Back to the URL later is a GET, not a second purchase.
+        let armed = armed.filter(|armed| {
+            self.views.get(&id).is_some_and(|view| view.navs_begun == armed.after_nav + 1)
+        });
+        let method = if armed.is_some() { "POST" } else { "GET" };
+        let request = match armed {
+            Some(armed) => {
+                let mut request = Request::post(url.clone(), bytes::Bytes::from(armed.body));
+                if let Ok(value) = http::HeaderValue::from_str(&armed.content_type) {
+                    request = request.header(http::header::CONTENT_TYPE, value);
+                }
+                if let Ok(value) = http::HeaderValue::from_str(&armed.from.origin().ascii_serialization()) {
+                    request = request.header(http::header::ORIGIN, value);
+                }
+                request.referrer(armed.from)
+            }
+            None => Request::get(url.clone()),
+        }
+        .destination(RequestDestination::Document);
         let view = self.views.get(&id).ok_or(EngineError::ViewNotFound(id))?;
         let guard = view
             .inspector
-            .begin_request(&url, "GET", ResourceType::Document, Some("navigation"))
+            .begin_request(&url, method, ResourceType::Document, Some("navigation"))
             .map(|g| g.dropped_as(FailureStage::Cancelled, "navigation superseded"));
         let doc_fetch = wgate::bucket(wgate::HoldBucket::DocFetch);
         let Some(fetched) = watch.unless_cancelled(self.loader.fetch(request)).await else {
@@ -12231,6 +12395,7 @@ impl Engine {
             bindings.set_canvas_text_measurer(Some(canvas_paint::text_measurer()));
             bindings.set_media_can_play(Some(Box::new(media::can_play_type)));
             bindings.set_media_playback(self.media_backend.is_some());
+            bindings.set_dialog_handler(Some(self.dialog_forwarder(id)));
             bindings.set_canvas_image_loader(Some(canvas_paint::image_loader(self.lctx.image_manager.clone(), self.lctx.canvas_svgs.clone())));
             if self.config.nested_contexts {
                 if let Err(e) = bindings.enable_frames() {
@@ -12761,6 +12926,7 @@ impl Engine {
             bindings.set_canvas_text_measurer(Some(canvas_paint::text_measurer()));
             bindings.set_media_can_play(Some(Box::new(media::can_play_type)));
             bindings.set_media_playback(self.media_backend.is_some());
+            bindings.set_dialog_handler(Some(self.dialog_forwarder(id)));
             bindings.set_canvas_image_loader(Some(canvas_paint::image_loader(self.lctx.image_manager.clone(), self.lctx.canvas_svgs.clone())));
             if self.config.nested_contexts {
                 if let Err(e) = bindings.enable_frames() {
@@ -15541,7 +15707,7 @@ impl layout_ctx::LayoutCtx {
         // it into the tree the last build kept.
         let splice = lay
             .as_ref()
-            .filter(|lay| lay.retain_script_unlaid_now.get())
+            .filter(|lay| lay.retain_script_unlaid_now.get() || lay.keep_forced_tree_now.get())
             .and_then(|lay| lay.splice_roots.borrow_mut().take());
         let root_box = {
             let _build_span = tracing::info_span!("build_layout_tree").entered();
@@ -15989,6 +16155,8 @@ impl layout_ctx::LayoutCtx {
             self.with_building_lay(|lay| {
                 lay.boxless_styles.borrow_mut().clear();
                 lay.pseudo_styles.borrow_mut().clear();
+                // Re-marked at each svg the build reaches; one that left the document drops out.
+                lay.svg_inline_display.borrow_mut().clear();
             });
         }
         // YAHOO-Y1: hidden subtrees and `<head>` are styled only for a page
@@ -16010,6 +16178,18 @@ impl layout_ctx::LayoutCtx {
                 false
             };
             lay.hidden_styles.walked.set(walk);
+            // SVG-CHILD-COMPUTED-STYLE: the svgs whose content this build styles, by the same rule.
+            let asked: Vec<usize> = lay.hidden_styles.svg_wanted.borrow_mut().drain(..).collect();
+            let svg_read = lay.svg_style_reads.replace(0) > 0;
+            if !asked.is_empty() || svg_read {
+                lay.svg_quiet_builds.set(0);
+            } else if !lay.svg_walked.borrow().is_empty() {
+                lay.svg_quiet_builds.set(lay.svg_quiet_builds.get() + 1);
+                if lay.svg_quiet_builds.get() > HIDDEN_WALK_GRACE_BUILDS {
+                    lay.svg_walked.borrow_mut().clear();
+                }
+            }
+            lay.svg_walked.borrow_mut().extend(asked);
             // A restyle that does not walk keeps the hidden notes outside
             // what it restyles (rebuilding them would walk the whole page
             // per write); `held` tells `under_hidden` they exist (#1670 R1).
@@ -17150,6 +17330,7 @@ impl layout_ctx::LayoutCtx {
                         css_vars,
                         ancestors,
                         &styled.style,
+                        false,
                     );
                     // The empty box handed back says `none`, so the parent
                     // drops it even where an empty block is kept (a flex or
@@ -17439,6 +17620,20 @@ impl layout_ctx::LayoutCtx {
                 // subtree failed to parse) the box stays the unpainted
                 // replaced block it was before paint existed.
                 if tag_lower == "svg" {
+                    // SVG-CHILD-COMPUTED-STYLE: its descendants generate no boxes, but script reads
+                    // their computed style (a class's `display: none`, an inherited font size). They
+                    // are styled like a hidden subtree's, for `getComputedStyle` alone, and only for
+                    // an svg whose content a read asked for (`ViewLayout::svg_walked`): a page of a
+                    // thousand icons that reads one styles one. From the svg's style before the
+                    // replaced box's blockification below.
+                    if self.with_building_lay(|lay| lay.svg_walked.borrow().contains(&node.id.raw())) == Some(true) {
+                        self.note_hidden_subtree_styles(node, &tag_lower, attributes, stylesheets, css_vars, ancestors, &style, true);
+                    } else if RESTYLE_BUILD.with(|b| b.borrow().is_some()) {
+                        // #1840 R2: a restyle keeps the notes it does not walk, and these may be
+                        // stale under the svg it built. Forgotten, a read finds paint rows alone and
+                        // asks for the walk again.
+                        self.forget_hidden_notes(node);
+                    }
                     let attr_px = |name: &str| {
                         attributes
                             .get(name)
@@ -17475,9 +17670,18 @@ impl layout_ctx::LayoutCtx {
                             (None, None) => rustkit_css::Length::Px(150.0),
                         };
                     }
-                    if style.display == rustkit_css::Display::Inline {
+                    let promoted = style.display == rustkit_css::Display::Inline;
+                    if promoted {
                         style.display = rustkit_css::Display::InlineBlock;
                     }
+                    self.with_building_lay(|lay| {
+                        let mut set = lay.svg_inline_display.borrow_mut();
+                        if promoted {
+                            set.insert(node.id.raw());
+                        } else {
+                            set.remove(&node.id.raw());
+                        }
+                    });
                     if let Some(svg) = cached {
                         // With a ratio, the natural size IS the ratio: an
                         // auto axis is derived from it in layout_image.
@@ -21515,15 +21719,27 @@ impl layout_ctx::LayoutCtx {
                 };
             }
             "justify-content" => {
-                style.justify_content = match value.trim() {
-                    "flex-start" | "start" => rustkit_css::JustifyContent::FlexStart,
-                    "flex-end" | "end" => rustkit_css::JustifyContent::FlexEnd,
-                    "center" => rustkit_css::JustifyContent::Center,
-                    "space-between" => rustkit_css::JustifyContent::SpaceBetween,
-                    "space-around" => rustkit_css::JustifyContent::SpaceAround,
-                    "space-evenly" => rustkit_css::JustifyContent::SpaceEvenly,
-                    _ => rustkit_css::JustifyContent::FlexStart,
+                // `unsafe` prefixes a position (the positions are unsafe already); `safe X` keeps
+                // the start, which is where it falls back on overflow (there is no safe value yet:
+                // CH2.B19b). `left`/`right` place as start/end here (no writing modes). A CSS-wide
+                // keyword is the initial `normal`; anything else is invalid and dropped, so an
+                // earlier value (or the default) stays: falling back to `flex-start` turned off
+                // the auto-track stretch (#1805 R1).
+                let value = value.trim();
+                let value = if value.split_whitespace().next() == Some("safe") { "start" } else { justify_keyword(value) };
+                let parsed = match value {
+                    "normal" | "stretch" | "initial" | "unset" | "revert" | "revert-layer" => Some(rustkit_css::JustifyContent::Normal),
+                    "flex-start" | "start" | "left" => Some(rustkit_css::JustifyContent::FlexStart),
+                    "flex-end" | "end" | "right" => Some(rustkit_css::JustifyContent::FlexEnd),
+                    "center" => Some(rustkit_css::JustifyContent::Center),
+                    "space-between" => Some(rustkit_css::JustifyContent::SpaceBetween),
+                    "space-around" => Some(rustkit_css::JustifyContent::SpaceAround),
+                    "space-evenly" => Some(rustkit_css::JustifyContent::SpaceEvenly),
+                    _ => None,
                 };
+                if let Some(parsed) = parsed {
+                    style.justify_content = parsed;
+                }
             }
             "align-items" => {
                 style.align_items = match value.trim() {
@@ -22712,6 +22928,8 @@ impl Engine {
     pub fn stop(&mut self, id: EngineViewId) -> bool {
         match self.views.get_mut(&id) {
             Some(view) => {
+                // A submission that was waiting for its navigation is abandoned with the rest.
+                view.armed_post.borrow_mut().take();
                 // A load in progress is cancelled: its running script is
                 // interrupted and none of its later scripts or subresources
                 // reach the document (M3b).
@@ -22834,6 +23052,7 @@ impl Engine {
         self.nav_seq.fetch_max(nav_id, Ordering::AcqRel);
         canceller.cancel_nav(view.control.loading_nav());
         view.nav_id = nav_id;
+        view.navs_begun += 1;
         // The Inspector's outline names a node of the document going away;
         // node ids do not survive a navigation (#785 R1).
         view.devtools_highlight = None;
@@ -26658,6 +26877,7 @@ impl layout_ctx::LayoutCtx {
     /// a rule the matcher would accept. Keys are cached per selector string.
     fn build_rule_index(&self, stylesheets: &[Stylesheet]) -> RuleIndex {
         let mut ix = RuleIndex::empty(RuleIndex::source_of(stylesheets));
+        ix.reads.invalidation.var_uses = sheets_var_uses(stylesheets);
         for (s, sheet) in stylesheets.iter().enumerate() {
             self.index_sheet(&mut ix, s as u32, sheet);
         }
@@ -26693,6 +26913,9 @@ impl layout_ctx::LayoutCtx {
             ix.reads.focus_within.note(rule.selector.trim(), ":focus-within", FOCUS_WITHIN_MARK);
             ix.reads.focus_visible.note(rule.selector.trim(), ":focus-visible", FOCUS_VISIBLE_MARK);
             ix.reads.invalidation.note_selector(rule.selector.trim());
+            if rule.selector.contains(":defined") {
+                ix.reads.invalidation.defined = true;
+            }
             let positional = ix.reads.note(&prepared);
             ix.reads.positional.push(positional);
             ix.prepared.push(prepared);
@@ -26776,6 +26999,9 @@ impl layout_ctx::LayoutCtx {
             };
             ix.append(s as u32, &part.index);
         }
+        // STYLE-PAINT-CHECK: what custom property uses read follows declarations, keyframes and
+        // container preludes, which a part (keyed on its selectors) does not; note it whole.
+        ix.reads.invalidation.var_uses = sheets_var_uses(stylesheets);
         RULE_INDEX_PARTS.with(|c| c.borrow_mut().end_build());
         rule_index_sheets_count(reused, indexed);
         ix
@@ -26823,6 +27049,30 @@ impl layout_ctx::LayoutCtx {
 }
 
 
+/// STYLE-PAINT-CHECK: what each custom property's uses in `stylesheets` read: every rule's
+/// declarations, every `@keyframes` frame and every `@container` prelude.
+fn sheets_var_uses(stylesheets: &[Stylesheet]) -> crate::style_paint_check::VarUses {
+    let mut uses = crate::style_paint_check::VarUses::default();
+    for sheet in stylesheets {
+        for frame in sheet.keyframes.iter().flat_map(|k| &k.frames) {
+            for declaration in &frame.declarations {
+                uses.note_declaration(&declaration.property, &declaration.value);
+            }
+        }
+        for rule in &sheet.rules {
+            for declaration in &rule.declarations {
+                if let rustkit_css::PropertyValue::Specified(value) = &declaration.value {
+                    uses.note_declaration(&declaration.property, value);
+                }
+            }
+            for prelude in &rule.container {
+                uses.note_prelude(prelude);
+            }
+        }
+    }
+    uses
+}
+
 impl layout_ctx::LayoutCtx {
     /// `build_rule_index`, reused while the selectors don't change. A page
     /// load lays out 2-3 times over a freshly extracted copy of the same
@@ -26863,6 +27113,12 @@ impl layout_ctx::LayoutCtx {
                 return Some(last.index.clone());
             }
             if !same(&last.selectors) {
+                return None;
+            }
+            // STYLE-PAINT-CHECK: the index also holds what each custom property's uses read,
+            // which follows the declarations, keyframes and container preludes, not the
+            // selectors (#1779 R2): the same selectors over other declarations build again.
+            if sheets_var_uses(stylesheets) != last.index.reads.invalidation.var_uses {
                 return None;
             }
             rule_index_reuse_count(1);
@@ -30156,6 +30412,7 @@ impl Engine {
             checked: bindings.take_checked_writes(),
             layer_only: false,
             style_only: false,
+            log_since: None,
             probe: Default::default(),
         };
         Self::apply_control_writes(edit_states, checked_states, &mut writes);
@@ -30384,6 +30641,28 @@ impl Engine {
                 lay.want_script_unlaid.set(true);
                 FlagGuard::set(&lay.keep_forced_tree_now)
             });
+            // FORCED-SUBTREE-BUILD: in `boxes` mode the build splices the writes since the tree it
+            // keeps was built (the last forced build in the task, or the published build) into that
+            // tree, when their dirty set is trusted: a log with every write in it, and a set that is
+            // not full. Anything else, and any refusal of the splice itself, builds in full.
+            if keep_tree.is_some() {
+                let roots = writes.log_since.take().filter(|log| !log.full).and_then(|log| {
+                    let index = lay.rule_reads.borrow();
+                    let trees = lay.tree_styles.borrow();
+                    let set = restyle_invalidation::DirtySet::compute_in_trees(
+                        &log,
+                        &document,
+                        index.as_deref().map(|ix| &ix.reads.invalidation),
+                        Some(&*trees as &dyn restyle_invalidation::TreeIndexes),
+                    );
+                    (set.full.is_none() && !set.nodes.is_empty()).then(|| {
+                        let mut roots: Vec<usize> = set.nodes.keys().copied().collect();
+                        roots.sort_unstable();
+                        roots
+                    })
+                });
+                *lay.splice_roots.borrow_mut() = roots;
+            }
             let build_as = building.for_build();
             let unsettled_before = (lay.container_unsettled.get(), lay.scrollbars_unsettled.get());
             let built = lctx.lay_out_document(
@@ -30394,6 +30673,7 @@ impl Engine {
                 bounds,
             );
             drop(keep_tree);
+            lay.splice_roots.borrow_mut().take();
             drop(memo_aside);
             baseline.restore(&lay);
             stamp_element_scrolls(&built, &lay.element_scrolls);
@@ -30430,7 +30710,17 @@ impl Engine {
             let (build_sum, layout_sum) = lay.forced_stage_ms.get();
             lay.forced_stage_ms.set((build_sum + cost.build_ms, layout_sum + cost.layout_ms));
             // CAPTURE-SCRIPT-BUDGET: the script that forced this build is charged for it.
-            FORCED_LAYOUT_ELEMENTS.with(|e| e.set(e.get().wrapping_add(u64::from(cost.elements))));
+            // FORCED-SUBTREE-BUILD: a spliced build styled `cost.elements` but laid out the whole
+            // tree, whose boxes are charged at 1/8 of an element each (layout is about an eighth
+            // of a full forced build: #2925); a full build's charge is its elements, as before.
+            let charged = {
+                fn element_boxes(b: &LayoutBox) -> u64 {
+                    u64::from(b.identity.is_some()) + b.children.iter().map(element_boxes).sum::<u64>()
+                }
+                let elements = u64::from(cost.elements);
+                elements + element_boxes(&built).saturating_sub(elements) / 8
+            };
+            FORCED_LAYOUT_ELEMENTS.with(|e| e.set(e.get().wrapping_add(charged)));
             forced_read_probe(id, &lay, &document, &writes.probe, &why, &cost);
             debug!(?id, ms = cost.took_ms, "Forced layout");
             // The geometry is built on the first read that needs it, as
@@ -34951,10 +35241,11 @@ fn publish_geometry(
                 .unwrap_or(true)
         })
     })));
-    // TREE-REUSE step (2): whether an inline style write can change which rules match (a rule
-    // on the `style` attribute, or a `:has()`). The same live index; unknown counts as yes.
+    // TREE-REUSE step (2), STYLE-PAINT-CHECK: whether an inline style write can change which
+    // rules match (a `style` attribute test that flips, in the document's sheets or a shadow
+    // tree's that sees the node, or a `:has()`). The same live index; unknown counts as yes.
     let reads = Rc::downgrade(&lay);
-    bindings.set_style_attr_rules_probe(Some(Rc::new(move || {
+    bindings.set_style_attr_rules_probe(Some(Rc::new(move |node, old, new| {
         reads.upgrade().is_none_or(|lay| {
             lay.rule_reads
                 .try_borrow()
@@ -34962,11 +35253,32 @@ fn publish_geometry(
                 .and_then(|index| {
                     index.as_ref().map(|ix| {
                         let rules = &ix.reads.invalidation;
-                        rules.has || rules.attributes.contains_key("style")
+                        rules.has
+                            || rules.style_write_rematches(old, new)
+                            || crate::shadow_tree::shadow_sheets_read_style_attribute(node)
                     })
                 })
                 .unwrap_or(true)
         })
+    })));
+    // IDLE-RELAYOUT F3: whether `customElements.define` can change which rules match: a
+    // `:defined` in the document's sheets (the live index) or in a shadow tree's. Unknown is yes.
+    let reads = Rc::downgrade(&lay);
+    bindings.set_defined_rules_probe(Some(Rc::new(move |document| {
+        let Some(lay) = reads.upgrade() else {
+            return true;
+        };
+        let in_index = lay.rule_reads.try_borrow().ok().and_then(|index| index.as_ref().map(|ix| ix.reads.invalidation.defined));
+        in_index.is_none_or(|defined| defined) || shadow_tree::any_tree_names_defined(document)
+    })));
+    // STYLE-PAINT-CHECK: what a custom property write on a node reads, from the uses of the
+    // document's sheets (noted with the same index) and what can reach the node's subtree.
+    let reads = Rc::downgrade(&lay);
+    bindings.set_custom_property_uses_probe(Some(Rc::new(move |node, name| {
+        let lay = reads.upgrade()?;
+        let index = lay.rule_reads.try_borrow().ok()?;
+        let ix = index.as_ref()?;
+        style_paint_check::custom_property_reads(node, name, &ix.reads.invalidation.var_uses)
     })));
     // REBUILD-AUDIT-READS: whether the sheets of the last build, a style-only one included,
     // have an `@container` rule (a style read then lays out). Live; unknown counts as yes.
@@ -35171,6 +35483,7 @@ fn geometry_with_root(
     boxless: &HashMap<usize, layout_ctx::BoxlessStyle>,
     pseudos: &HashMap<(usize, &'static str), ComputedStyle>,
     svg_paint: Option<&svg_computed::SvgPaintSnapshot>,
+    svg_inline_display: &std::collections::HashSet<usize>,
 ) -> (HashMap<usize, rustkit_bindings::BoxGeometry>, HashMap<usize, String>) {
     // `rem` is the root element's font size. The root element has no box of
     // its own here; its style is with the boxless ones.
@@ -35182,6 +35495,12 @@ fn geometry_with_root(
     let mut snapshot = geometry_snapshot(layout);
     if let Some(root) = root_element {
         snapshot.0.entry(root).or_insert_with(|| root_element_geometry(layout));
+    }
+    // An inline svg the build made `inline-block` reads `inline` (`ViewLayout::svg_inline_display`).
+    for node in svg_inline_display {
+        if let Some(lines) = snapshot.1.get_mut(node) {
+            *lines = lines.replacen("display\tinline-block", "display\tinline", 1);
+        }
     }
     for (node, style) in boxless {
         snapshot.1.entry(*node).or_insert_with(|| {
@@ -35273,12 +35592,12 @@ impl layout_ctx::LayoutCtx {
     /// box for the same node wins in `geometry_with_root`. An ad-hoc build
     /// with no view has no script to read it, and notes nothing.
     fn note_boxless_style(&self, box_: &LayoutBox, parent: Option<&ComputedStyle>) {
-        self.note_boxless_style_as(box_, parent, false);
+        self.note_boxless_style_as(box_, parent, false, false);
     }
 
     /// `note_boxless_style`, marking the note as a hidden subtree's
     /// (`BoxlessStyle::hidden`) when `hidden`.
-    fn note_boxless_style_as(&self, box_: &LayoutBox, parent: Option<&ComputedStyle>, hidden: bool) {
+    fn note_boxless_style_as(&self, box_: &LayoutBox, parent: Option<&ComputedStyle>, hidden: bool, svg: bool) {
         let Some(node) = box_.node_id else {
             return;
         };
@@ -35290,7 +35609,7 @@ impl layout_ctx::LayoutCtx {
             noted.node_id = Some(node);
             lay.boxless_styles
                 .borrow_mut()
-                .insert(node, layout_ctx::BoxlessStyle { box_: noted, own_vars, hidden });
+                .insert(node, layout_ctx::BoxlessStyle { box_: noted, own_vars, hidden, svg });
             if hidden {
                 lay.hidden_styles.held.set(true);
             }
@@ -35353,6 +35672,7 @@ impl layout_ctx::LayoutCtx {
             css_vars,
             root_ancestor,
             &styled.style,
+            false,
         );
     }
 
@@ -35394,19 +35714,22 @@ impl layout_ctx::LayoutCtx {
         css_vars: &HashMap<String, String>,
         ancestors: &[Ancestor],
         style: &ComputedStyle,
+        svg: bool,
     ) {
-        match self.with_building_lay(|lay| lay.hidden_styles.walked.get()) {
+        // An svg's content is walked when its svg was asked for (`ViewLayout::svg_walked`, which
+        // the caller checks), whatever the hidden walk does.
+        let walk = match self.with_building_lay(|lay| lay.hidden_styles.walked.get()) {
             None => return,
-            Some(false) => {
-                // A restyle keeps the notes it does not walk: under an
-                // element it built, they may be stale. Forgotten, a read
-                // misses and asks for the walk again.
-                if RESTYLE_BUILD.with(|b| b.borrow().is_some()) {
-                    self.forget_hidden_notes(node);
-                }
-                return;
+            Some(walk) => walk || svg,
+        };
+        if !walk {
+            // A restyle keeps the notes it does not walk: under an
+            // element it built, they may be stale. Forgotten, a read
+            // misses and asks for the walk again.
+            if RESTYLE_BUILD.with(|b| b.borrow().is_some()) {
+                self.forget_hidden_notes(node);
             }
-            Some(true) => {}
+            return;
         }
         let children: Vec<Rc<Node>> = node
             .children()
@@ -35493,7 +35816,7 @@ impl layout_ctx::LayoutCtx {
             }
             let mut noted = LayoutBox::new(BoxType::Block, child_style);
             noted.node_id = Some(child.id.raw());
-            self.note_boxless_style_as(&noted, Some(style), true);
+            self.note_boxless_style_as(&noted, Some(style), true, svg);
             self.note_hidden_subtree_styles(
                 child,
                 &t,
@@ -35502,6 +35825,7 @@ impl layout_ctx::LayoutCtx {
                 css_vars,
                 &chain,
                 &noted.style,
+                svg,
             );
             *type_seen.entry(t.clone()).or_insert(0) += 1;
             let state = ElementState::of(&t, &live);
@@ -35794,6 +36118,9 @@ fn computed_lines_source(
                     b = b.children.get(*i as usize)?;
                 }
                 let mut lines = computed_style_lines(b);
+                if lay.svg_inline_display.borrow().contains(&node) {
+                    lines = lines.replacen("display\tinline-block", "display\tinline", 1);
+                }
                 if *own_vars {
                     lines.push_str(&custom_property_lines(&b.style.custom_properties));
                 }
@@ -35801,7 +36128,9 @@ fn computed_lines_source(
             }
             None => match boxless.get(&node) {
                 Some(style) => {
-                    if style.hidden {
+                    if style.svg {
+                        lay.svg_style_reads.set(lay.svg_style_reads.get().saturating_add(1));
+                    } else if style.hidden {
                         lay.hidden_style_reads.set(lay.hidden_style_reads.get().saturating_add(1));
                     }
                     let mut lines = computed_style_lines(&style.box_);
@@ -37097,6 +37426,7 @@ mod tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -37883,6 +38213,7 @@ mod tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -37956,6 +38287,7 @@ mod tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -38046,6 +38378,7 @@ mod tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -38262,6 +38595,7 @@ mod tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -38358,6 +38692,7 @@ mod tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -38474,6 +38809,7 @@ mod tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -38554,6 +38890,7 @@ mod tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -38628,6 +38965,7 @@ mod tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -38716,6 +39054,7 @@ mod tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -38820,6 +39159,7 @@ mod tests {
                 presenter: Some(Presenter::layout_only(compositor)),
                 page_commits: HashMap::new(),
                 media_backend: None,
+            dialogs: Rc::default(),
                 nav_seq: Arc::new(AtomicU64::new(0)),
                 host_reentry_override: None,
                 clipboard: MemoryClipboard::shared(),
@@ -38925,6 +39265,7 @@ mod tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -39009,6 +39350,7 @@ mod tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -39097,6 +39439,7 @@ mod tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -39182,6 +39525,7 @@ mod tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -39258,6 +39602,7 @@ mod tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -39312,6 +39657,7 @@ mod tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -39506,6 +39852,7 @@ mod tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -39588,6 +39935,7 @@ mod tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -42178,6 +42526,7 @@ mod web_font_tests {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
             clipboard: MemoryClipboard::shared(),
@@ -45335,17 +45684,20 @@ mod form_submit_tests {
 
     #[test]
     #[cfg(all(target_os = "macos", feature = "headless"))]
-    fn a_post_form_is_declined_rather_than_downgraded_to_get() {
-        // Quietly turning a POST into a GET would send form data in a URL —
-        // worse than not submitting. Declining is the honest behavior until
-        // the loader accepts a body.
+    fn a_post_form_submits_a_post_with_its_body() {
+        // Quietly turning a POST into a GET would send form data in a URL, so a POST form
+        // submits a POST: its body, and the Content-Type of its enctype (POST-NAVIGATION).
         let (mut engine, id, doc) = engine_with(
             r#"<html><body><form action="/s" method="post"><input name="q" value="x"></form></body></html>"#,
             "https://example.com/",
         );
         let input = find_by_tag(&doc.root(), "input").expect("input");
         engine.views.get_mut(&id).unwrap().lay.focused_node.set(Some(input.id));
-        assert!(engine.form_submission_for_focus(id).is_none());
+        let sub = engine.form_submission_for_focus(id).expect("a POST form submits");
+        assert!(sub.is_post());
+        assert_eq!(sub.url, "https://example.com/s");
+        assert_eq!(sub.body.as_deref(), Some(&b"q=x"[..]));
+        assert_eq!(sub.content_type.as_deref(), Some("application/x-www-form-urlencoded"));
     }
 
     #[test]
@@ -51971,7 +52323,9 @@ struct StyleShare {
     verify: bool,
     /// The styles computed so far, each with its share id.
     // HASHER-SWAP: the key carries the tag, the inline style and hint strings, so seeded.
-    styles: rustkit_layout::hashers::SeededMap<StyleShareKey, (u64, ComputedStyle)>,
+    /// Boxed: a `ComputedStyle` is ~1.5 KB, and the map's growth moved every one of them
+    /// (C2X-STYLE-SHARE: 8% of elements-load-2x's style build, in `reserve_rehash`).
+    styles: rustkit_layout::hashers::SeededMap<StyleShareKey, (u64, Box<ComputedStyle>)>,
     /// The enclosing elements whose children are being built, innermost
     /// last: the address of the style their children inherit from, and its
     /// share id when it has one.
@@ -52996,7 +53350,7 @@ fn style_share_lookup(parent: &ComputedStyle, key: impl FnOnce() -> StyleShareKe
         let found = share
             .styles
             .get(&key)
-            .map(|(id, style)| (*id, (!share.verify).then(|| Box::new(style.clone()))));
+            .map(|(id, style)| (*id, (!share.verify).then(|| style.clone())));
         match found {
             Some((id, style)) => {
                 share.hits += 1;
@@ -53025,7 +53379,7 @@ fn style_share_store(found: StyleShared, style: &ComputedStyle) {
             StyleShared::Miss(key) => {
                 let id = share.fresh_id();
                 share.last_id = Some(id);
-                share.styles.insert(key, (id, style.clone()));
+                share.styles.insert(key, (id, Box::new(style.clone())));
             }
             StyleShared::Check(key) => {
                 let differs = share
