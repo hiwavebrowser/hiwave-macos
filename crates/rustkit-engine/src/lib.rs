@@ -13491,19 +13491,20 @@ impl Engine {
         if with.size != size {
             return miss("resized");
         }
-        // C2X-ROOT-CLASS-PAINT: the sheets say these writes change only paint. With no kept tree
-        // to build a few elements against, or with the root element or body written (they have
-        // no box of their own to patch), the whole page is built and its paint copied.
+        // C2X-ROOT-CLASS-PAINT: the sheets say these writes change only paint. With the root
+        // element or body written (they have no box of their own to patch), the whole page is
+        // built, compared with the kept tree, and its paint copied. #1825 R1: only against the
+        // tree the published layout was built from; without one, the layout runs.
         if view.lay.script_roots_declared.replace(false) {
             let top = |raw: &usize| {
                 document
                     .get_node(rustkit_dom::NodeId::new(*raw))
                     .is_some_and(|n| matches!(n.tag_name(), Some("html" | "body")))
             };
-            if view.lay.script_unlaid.borrow().is_none()
-                || view.lay.script_unlaid_unpublished.get()
-                || written.iter().any(top)
-            {
+            if written.iter().any(top) {
+                if view.lay.script_unlaid.borrow().is_none() || view.lay.script_unlaid_unpublished.get() {
+                    return miss("no published kept tree for the whole-page paint");
+                }
                 return self.repaint_declared_paint(id, document, external_stylesheets);
             }
         }
@@ -13659,9 +13660,11 @@ impl Engine {
     }
 
     /// C2X-ROOT-CLASS-PAINT: the script short path for writes the sheets say change only paint
-    /// (`PAINT_DECLARED`: a class all of whose rules declare paint properties). The whole page is
-    /// built for its new styles; when the built tree has the laid-out tree's shape, every box's
-    /// paint is copied onto the laid-out boxes and the view is painted without a layout. The tree
+    /// (`PAINT_DECLARED`: a class all of whose rules declare paint properties) on the root element
+    /// or body. The whole page is built for its new styles; when every box of it differs from the
+    /// kept tree (the published layout's build) in paint only, and the built tree has the laid-out
+    /// tree's shape, every box's paint is copied onto the laid-out boxes and the view is painted
+    /// without a layout. The tree
     /// as built is kept for the next script paint write, as a full build keeps it (its styles are
     /// the new ones). `false`: lay out in full.
     fn repaint_declared_paint(
@@ -13693,8 +13696,16 @@ impl Engine {
         let Some(view) = self.views.get_mut(&id) else {
             return Ok(false);
         };
-        view.lay.script_unlaid.borrow_mut().take();
-        view.lay.script_unlaid_unpublished.set(false);
+        let kept = view.lay.script_unlaid.borrow_mut().take();
+        let published = !view.lay.script_unlaid_unpublished.replace(false);
+        // #1825 R1: the styles, not only the shape: every box of the new build may differ from the
+        // tree the published layout was built from in paint only (what the LPF1 path compares).
+        let Some(kept) = kept.filter(|_| published) else {
+            return miss("no published kept tree");
+        };
+        if let Some(why) = declared_restyle_needs_layout(&kept, &fresh) {
+            return miss(&format!("more than paint changed: {why}"));
+        }
         let Some(mut laid) = view.layout.take() else {
             return miss("no layout");
         };
@@ -15189,6 +15200,15 @@ impl layout_ctx::LayoutCtx {
         if let Some(lay) = lay.as_ref() {
             // TREE-REUSE step (1): or a forced layout's own build, in `boxes` mode.
             let forced = lay.keep_forced_tree_now.get();
+            // #1825 R1: a relayout's build keeps its tree from the start when a paint-only class
+            // can be written on the root element or body (`.dark .x { color }`): that write's
+            // whole-page paint path compares the page's new styles with this tree.
+            if lay.retain_script_unlaid_now.get()
+                && !lay.want_script_unlaid.get()
+                && lay.rule_reads.borrow().as_ref().is_some_and(|ix| ix.reads.invalidation.has_paint_ancestor_class())
+            {
+                lay.want_script_unlaid.set(true);
+            }
             let keep = lay.want_script_unlaid.get() && (lay.retain_script_unlaid_now.get() || forced);
             *lay.script_unlaid.borrow_mut() = keep.then(|| root_box.clone());
             lay.script_unlaid_unpublished.set(keep && forced);
@@ -26271,7 +26291,7 @@ impl layout_ctx::LayoutCtx {
             ix.reads.focus_within.note(rule.selector.trim(), ":focus-within", FOCUS_WITHIN_MARK);
             ix.reads.focus_visible.note(rule.selector.trim(), ":focus-visible", FOCUS_VISIBLE_MARK);
             ix.reads.invalidation
-                .note_rule(rule.selector.trim(), rule.declarations.iter().map(|d| d.property.as_str()));
+                .note_rule(rule.selector.trim(), rule.declarations.iter().map(|d| (d.property.as_str(), declaration_text(&d.value))));
             let positional = ix.reads.note(&prepared);
             ix.reads.positional.push(positional);
             ix.prepared.push(prepared);
@@ -26347,7 +26367,7 @@ impl layout_ctx::LayoutCtx {
                     self.index_sheet(&mut index, 0, sheet);
                     let part = Rc::new(RuleIndexPart {
                         selectors: sheet.rules.iter().map(|r| r.selector.clone()).collect(),
-                        paint: sheet.rules.iter().map(rule_paints_only).collect(),
+                        paint: sheet.rules.iter().map(rule_note).collect(),
                         index,
                     });
                     RULE_INDEX_PARTS.with(|c| c.borrow_mut().insert(key, part.clone()));
@@ -26421,7 +26441,7 @@ impl layout_ctx::LayoutCtx {
         stylesheets: &[Stylesheet],
         fingerprint: Option<SheetsFingerprint>,
     ) -> Rc<RuleIndex> {
-        let same = |built: &[Vec<String>], paint: &[Vec<bool>]| {
+        let same = |built: &[Vec<String>], paint: &[Vec<u8>]| {
             built.len() == stylesheets.len()
                 && paint.len() == stylesheets.len()
                 && built
@@ -26463,7 +26483,7 @@ impl layout_ctx::LayoutCtx {
             .iter()
             .map(|sheet| sheet.rules.iter().map(|r| r.selector.clone()).collect())
             .collect();
-        let paint = stylesheets.iter().map(|sheet| sheet.rules.iter().map(rule_paints_only).collect()).collect();
+        let paint = stylesheets.iter().map(|sheet| sheet.rules.iter().map(rule_note).collect()).collect();
         LAST_RULE_INDEX.with(|c| {
             *c.borrow_mut() = Some(LastRuleIndex {
                 selectors,
@@ -50783,29 +50803,44 @@ impl SheetExtract {
 /// selectors it was built from.
 struct RuleIndexPart {
     selectors: Vec<String>,
-    /// C2X-ROOT-CLASS-PAINT: each rule's [`rule_paints_only`]. The index records which classes
+    /// C2X-ROOT-CLASS-PAINT: each rule's [`rule_note`]. The index records which classes
     /// only paint rules name, so a declaration edit that keeps the selectors needs a new index.
-    paint: Vec<bool>,
+    paint: Vec<u8>,
     index: RuleIndex,
 }
 
-/// C2X-ROOT-CLASS-PAINT: whether `rule` declares paint properties only
-/// (`restyle_invalidation::PAINT_DECLARATIONS`), as `InvalidationIndex::note_rule` decides it.
-fn rule_paints_only(rule: &rustkit_css::Rule) -> bool {
-    rule.declarations
+/// C2X-ROOT-CLASS-PAINT: what `InvalidationIndex::note_rule` records of `rule`'s declarations:
+/// 1 when they are paint properties only (`restyle_invalidation::PAINT_DECLARATIONS`), 2 when one
+/// reads the `class` attribute (#1825 R2).
+fn rule_note(rule: &rustkit_css::Rule) -> u8 {
+    let paint = rule
+        .declarations
         .iter()
-        .all(|d| restyle_invalidation::PAINT_DECLARATIONS.iter().any(|p| d.property.trim().eq_ignore_ascii_case(p)))
+        .all(|d| restyle_invalidation::PAINT_DECLARATIONS.iter().any(|p| d.property.trim().eq_ignore_ascii_case(p)));
+    let reads_class = rule
+        .declarations
+        .iter()
+        .any(|d| restyle_invalidation::reads_class_attribute(declaration_text(&d.value)));
+    u8::from(paint) | (u8::from(reads_class) << 1)
+}
+
+/// A declaration's value as written (`""` for a bare `inherit` or `initial`).
+fn declaration_text(value: &rustkit_css::PropertyValue) -> &str {
+    match value {
+        rustkit_css::PropertyValue::Specified(text) => text,
+        _ => "",
+    }
 }
 
 /// The rules of `sheet` as an index records them: each selector, and whether the rule paints only.
-fn same_rules(selectors: &[String], paint: &[bool], sheet: &Stylesheet) -> bool {
+fn same_rules(selectors: &[String], paint: &[u8], sheet: &Stylesheet) -> bool {
     selectors.len() == sheet.rules.len()
         && paint.len() == sheet.rules.len()
         && selectors
             .iter()
             .zip(paint)
             .zip(&sheet.rules)
-            .all(|((s, p), rule)| *s == rule.selector && *p == rule_paints_only(rule))
+            .all(|((s, p), rule)| *s == rule.selector && *p == rule_note(rule))
 }
 
 impl RuleIndexPart {
@@ -50877,8 +50912,8 @@ fn rule_index_parts_enabled() -> bool {
 
 struct LastRuleIndex {
     selectors: Vec<Vec<String>>,
-    /// Each rule's [`rule_paints_only`], per sheet (C2X-ROOT-CLASS-PAINT).
-    paint: Vec<Vec<bool>>,
+    /// Each rule's [`rule_note`], per sheet (C2X-ROOT-CLASS-PAINT).
+    paint: Vec<Vec<u8>>,
     fingerprint: Option<SheetsFingerprint>,
     index: Rc<RuleIndex>,
 }
@@ -52998,8 +53033,13 @@ fn script_restyle_roots(
         return Err("too_many");
     }
     use restyle_invalidation::{PAINT, PAINT_DECLARED, STYLE, SUBTREE_STYLE};
-    let declared = |bits: &u8| bits & PAINT_DECLARED != 0 && bits & !(STYLE | SUBTREE_STYLE | PAINT | PAINT_DECLARED) == 0;
-    if !dirty.nodes.values().all(|bits| bits & !(STYLE | PAINT) == 0 || declared(bits)) {
+    // #1825 R2: an element some other write marked too is not a paint-only write, whatever its bits.
+    let declared = |node: &usize, bits: &u8| {
+        bits & PAINT_DECLARED != 0
+            && bits & !(STYLE | SUBTREE_STYLE | PAINT | PAINT_DECLARED) == 0
+            && !dirty.undeclared.contains(node)
+    };
+    if !dirty.nodes.iter().all(|(node, bits)| bits & !(STYLE | PAINT) == 0 || declared(node, bits)) {
         return Err("not_paint");
     }
     if scrolled_in_task {
@@ -53007,7 +53047,7 @@ fn script_restyle_roots(
     }
     let mut roots: Vec<usize> = dirty.nodes.keys().copied().collect();
     roots.sort_unstable();
-    Ok((roots, dirty.nodes.values().all(declared)))
+    Ok((roots, dirty.nodes.iter().all(|(node, bits)| declared(node, bits))))
 }
 
 /// LPF1, tests only: turn the script-write restyle path off on this thread (`false`) or back on.
@@ -53835,6 +53875,10 @@ fn copy_all_paint(laid: &mut LayoutBox, fresh: &LayoutBox) {
         }
     }
     laid.style.copy_paint_only(&fresh.style);
+    // The class list in the identity's selector (#1825 R1, `declared_restyle_needs_layout`).
+    if laid.identity != fresh.identity {
+        laid.identity = fresh.identity.clone();
+    }
     laid.focused_caret = fresh.focused_caret;
     laid.focused_selection = fresh.focused_selection.clone();
     for (laid, fresh) in laid.children.iter_mut().zip(&fresh.children) {
@@ -53872,6 +53916,29 @@ fn adopt_build_ids(fresh: &mut LayoutBox, kept: &LayoutBox) {
 }
 
 fn built_alike(a: &LayoutBox, b: &LayoutBox) -> bool {
+    built_alike_with(a, b, true)
+}
+
+/// #1825 R1: [`script_restyle_needs_layout`] for the whole-page paint path of a class written on
+/// the root element or body. The boxes' identities name their classes (`html > body.dark`) for
+/// the oracle joins; layout reads none of it, so only the element and the tag must agree
+/// (`copy_all_paint` takes the new identity).
+fn declared_restyle_needs_layout(kept: &LayoutBox, fresh: &LayoutBox) -> Option<String> {
+    if !built_alike_with(kept, fresh, false) {
+        return Some("boxes".to_string());
+    }
+    // Most boxes of a page keep their style: compared in place, with no copy.
+    if kept.style != fresh.style && !script_paint_only(&kept.style, &fresh.style) {
+        return Some(script_restyle_reason(kept, fresh));
+    }
+    kept.children
+        .iter()
+        .zip(&fresh.children)
+        .find_map(|(kept, fresh)| declared_restyle_needs_layout(kept, fresh))
+}
+
+/// [`built_alike`]; with `identity_exact` false the identities' selectors may differ.
+fn built_alike_with(a: &LayoutBox, b: &LayoutBox, identity_exact: bool) -> bool {
     // CH2.E19: an inline svg whose markup changed only in author paint
     // (another key, the same natural size) is the same box: the new icon
     // is a paint change (`copy_changed_paint` takes its key).
@@ -53900,7 +53967,12 @@ fn built_alike(a: &LayoutBox, b: &LayoutBox) -> bool {
         && a.position == b.position
         && a.z_index == b.z_index
         && a.element_id == b.element_id
-        && a.identity == b.identity
+        && match identity_exact {
+            true => a.identity == b.identity,
+            false => {
+                a.identity.as_ref().map(|i| (i.element_id, &i.tag)) == b.identity.as_ref().map(|i| (i.element_id, &i.tag))
+            }
+        }
         && a.link_href == b.link_href
         // The caret and selection of a focused control are painted, not
         // laid out (CH2.E22): `copy_changed_paint` takes them.
