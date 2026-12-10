@@ -3659,6 +3659,13 @@ impl DomBindings {
         self.dom_host.borrow_mut().style_attr_rules = probe;
     }
 
+    /// CNN-REPLAY-30S: whether a rule of the document's sheets can read an attribute (by lowercased
+    /// name), asked when a `data-*` attribute is written: without one the write changes no style
+    /// and a read after it forces no build. Without a probe the answer is yes.
+    pub fn set_attr_rules_probe(&self, probe: Option<std::rc::Rc<dyn Fn(&str) -> bool>>) {
+        self.dom_host.borrow_mut().attr_rules = probe;
+    }
+
     /// REBUILD-AUDIT-READS: whether the page's sheets have an `@container` rule, asked before a
     /// read of computed style alone styles the page without a layout: with one, the read lays
     /// the page out instead (container queries answer with laid-out sizes). Without a probe

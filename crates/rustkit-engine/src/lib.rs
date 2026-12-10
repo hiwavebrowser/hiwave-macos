@@ -15653,6 +15653,15 @@ impl layout_ctx::LayoutCtx {
                         })
                     })
                 });
+                // CNN-REPLAY-30S: `attr()` in a value reads attributes no selector names.
+                let any_attr_function = stylesheets.iter().any(|s| {
+                    s.rules.iter().any(|r| {
+                        r.declarations.iter().any(|d| match &d.value {
+                            rustkit_css::PropertyValue::Specified(v) => v.contains("attr("),
+                            _ => false,
+                        })
+                    }) || s.keyframes.iter().flat_map(|k| &k.frames).any(|f| f.declarations.iter().any(|d| d.value.contains("attr(")))
+                });
                 let container_first_letter = any_container_rule
                     && stylesheets
                         .iter()
@@ -15669,6 +15678,7 @@ impl layout_ctx::LayoutCtx {
                     css_vars,
                     any_container_rule,
                     any_cq_unit,
+                    any_attr_function,
                     container_first_letter,
                 };
                 if let (Some(_), Some(lay)) = (&prepared.from, &lay) {
@@ -15698,6 +15708,7 @@ impl layout_ctx::LayoutCtx {
         let measured_containers = self
             .with_building_lay(|lay| {
                 lay.container_rules.set(walk);
+                lay.attr_function.set(prepared.any_attr_function);
                 lay.container_sizes.borrow().clone()
             })
             .unwrap_or_default();
@@ -34345,6 +34356,20 @@ fn publish_geometry(
                 .unwrap_or(true)
         })
     })));
+    // CNN-REPLAY-30S: whether a rule of the document's sheets can read attribute `name` (lowercased):
+    // a selector names it, or a value uses `attr()`. The same live index; unknown counts as yes.
+    let reads = Rc::downgrade(&lay);
+    bindings.set_attr_rules_probe(Some(Rc::new(move |name: &str| {
+        reads.upgrade().is_none_or(|lay| {
+            lay.attr_function.get()
+                || lay
+                    .rule_reads
+                    .try_borrow()
+                    .ok()
+                    .and_then(|index| index.as_ref().map(|ix| ix.reads.invalidation.attributes.contains_key(name)))
+                    .unwrap_or(true)
+        })
+    })));
     // TREE-REUSE step (2): whether an inline style write can change which rules match (a rule
     // on the `style` attribute, or a `:has()`). The same live index; unknown counts as yes.
     let reads = Rc::downgrade(&lay);
@@ -50799,6 +50824,8 @@ pub(crate) struct PreparedSheets {
     any_container_rule: bool,
     /// CQ-UNITS: some declaration holds a container query length unit.
     any_cq_unit: bool,
+    /// CNN-REPLAY-30S: some declaration uses `attr()`.
+    any_attr_function: bool,
     container_first_letter: bool,
     /// The registered custom properties of these sheets (TRANS-F).
     registry: Option<Arc<rustkit_css::PropertyRegistry>>,

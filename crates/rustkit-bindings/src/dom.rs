@@ -373,6 +373,10 @@ pub(crate) struct DomHost {
     /// uses `:has()` (the engine's rule index), so an inline style write can change which rules
     /// match. `None` until the engine installs it: assumed yes (TREE-REUSE step (2)).
     pub(crate) style_attr_rules: Option<Rc<dyn Fn() -> bool>>,
+    /// CNN-REPLAY-30S: whether a rule of the document's sheets can read an attribute (lowercased
+    /// name): a selector names it, or a value uses `attr()`. `None` until the engine installs it:
+    /// assumed yes.
+    pub(crate) attr_rules: Option<Rc<dyn Fn(&str) -> bool>>,
     /// REBUILD-AUDIT-READS: whether the page's sheets have an `@container` rule (as of the last
     /// build, the style-only ones included). A style-only build answers container queries with
     /// the last layout's container sizes, so with one a read of style alone lays out as before.
@@ -2142,8 +2146,26 @@ fn write_reach(host: &DomHost, args: &[JsValue], dirty: &crate::DirtyMark) -> (R
                 None => (Reach::Seen, cause),
             }
         }
+        _ if cause == "attribute" && unread_data_attribute(host, &node, document, args) => (Reach::Unseen, cause),
         _ => (Reach::Seen, cause),
     }
+}
+
+/// CNN-REPLAY-30S: whether a `data-*` attribute write on `node` changes no style: no rule of the
+/// document's sheets reads the name (`DomHost::attr_rules`). A `data-*` attribute has no
+/// presentational hint and no user-agent rule, so only the page's rules can read it. A document
+/// with shadow roots is left out (a shadow tree's `:host([..])`, `::slotted([..])` or
+/// `:host-context([..])` can read a light-tree element's attribute, and the probe knows the
+/// document's sheets only). cnn marks each article link `data-zion-processed` and then reads its
+/// `innerText`: every write forced a whole-page build.
+fn unread_data_attribute(host: &DomHost, node: &Rc<Node>, document: &Document, args: &[JsValue]) -> bool {
+    let Some(name) = string_arg(args, 3).map(str::to_ascii_lowercase) else {
+        return false;
+    };
+    if !name.starts_with("data-") || !node.is_element() || document.has_shadow_roots() {
+        return false;
+    }
+    host.attr_rules.as_ref().is_some_and(|reads| !reads(&name))
 }
 
 /// `write_reach` for a `mutate` op: an insert of a node from no document

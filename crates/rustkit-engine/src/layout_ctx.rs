@@ -709,6 +709,8 @@ pub(crate) struct ViewLayout {
     /// document a container query length unit (`cq*`): the walk runs and
     /// container sizes are measured.
     pub(crate) container_rules: Cell<bool>,
+    /// CNN-REPLAY-30S: whether the last build's sheets use `attr()` in a value.
+    pub(crate) attr_function: Cell<bool>,
     /// CQ-UNITS: a build of this document parsed a `cq*` unit without the
     /// walk (one in an inline style, which the sheet scan does not see);
     /// its builds run the walk from then on. Cleared with the document.
