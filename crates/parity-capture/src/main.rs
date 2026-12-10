@@ -179,6 +179,15 @@ struct Args {
     #[arg(long)]
     post_load_live: bool,
 
+    /// Follow up to this many script navigations after a `--url` load, as the app does
+    /// (CAPTURE-FOLLOW-SCRIPT-NAV): `location.replace`/`href`, a form `submit()`, a meta refresh. After
+    /// the load, and if the page has not asked yet after a live window of [`FOLLOW_WAIT_MS`], the URL
+    /// the page asked for is loaded in the same view, and the capture goes on from that document.
+    /// Each hop is recorded in `script_navigations`. 0 (the default) follows none, and a capture
+    /// shows the first document, as before; boards do not pass it.
+    #[arg(long, default_value_t = 0)]
+    follow_script_navigation: u32,
+
     /// Run the page's CSS animations and transitions as the app does (the
     /// parity config holds them still so a frame is reproducible). For
     /// `--live-ms` measurements of animation frames; a frame taken with it
@@ -353,6 +362,9 @@ struct CaptureResult {
     script_stats: Option<ScriptStats>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     live_stats: Option<LiveStats>,
+    /// `--follow-script-navigation`: each script navigation followed, in order; absent without the flag.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    script_navigations: Option<Vec<NavHop>>,
     /// P4 work counters for the whole capture (load, settle, live loop, actions), with
     /// `RUSTKIT_WORK_COUNTERS=1`; absent with it off.
     #[serde(skip_serializing_if = "Option::is_none", default)]
@@ -505,6 +517,7 @@ impl CaptureResult {
             layout_stats: None,
             script_stats: None,
             live_stats: None,
+            script_navigations: None,
             work_counters: None,
             work_at_end: None,
             final_live_bytes: None,
@@ -571,6 +584,53 @@ use rustkit_engine::WorkCounters;
 struct NavRequest {
     url: String,
     replace: bool,
+}
+
+/// One script navigation `--follow-script-navigation` followed: where to (origin and path; the
+/// query is left out, as it can carry tokens), the document's HTTP status, and whether the page
+/// asked to replace its history entry (`location.replace`).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+struct NavHop {
+    url: String,
+    status: Option<u16>,
+    replace: bool,
+}
+
+/// How long `--follow-script-navigation` runs the live loop, after a load whose page has not asked
+/// to navigate yet, for a timer or a response handler to ask.
+const FOLLOW_WAIT_MS: u64 = 1000;
+
+/// `--follow-script-navigation`: after a load, load what the page's script asked to navigate to,
+/// up to the flag's count of hops, as the app does (it loads the URL
+/// `Engine::take_script_navigation` gives it). A page that has not asked by the end of its load gets
+/// a live window of [`FOLLOW_WAIT_MS`] to ask (a timer, a response handler). A hop whose load fails
+/// fails the capture, with the hop in the message.
+fn follow_script_navigations(
+    rt: &tokio::runtime::Runtime,
+    engine: &mut rustkit_engine::Engine,
+    view_id: rustkit_engine::EngineViewId,
+    args: &Args,
+) -> Result<Vec<NavHop>, String> {
+    let mut hops = Vec::new();
+    for _ in 0..args.follow_script_navigation {
+        let asked = match engine.take_script_navigation_with_replace(view_id) {
+            Some(asked) => Some(asked),
+            None => {
+                run_live(rt, engine, view_id, FOLLOW_WAIT_MS, LivePacing::of(args));
+                engine.take_script_navigation_with_replace(view_id)
+            }
+        };
+        let Some((target, replace)) = asked else { break };
+        let base = engine.get_url(view_id);
+        let next = Url::parse(&target)
+            .or_else(|_| base.as_ref().ok_or(url::ParseError::RelativeUrlWithoutBase)?.join(&target))
+            .map_err(|e| format!("Script navigation {} is not a URL: {e}", hops.len() + 1))?;
+        let shown = format!("{}{}", next.origin().ascii_serialization(), next.path());
+        rt.block_on(engine.load_url(view_id, next))
+            .map_err(|e| format!("Failed to load script navigation {} ({shown}): {e:?}", hops.len() + 1))?;
+        hops.push(NavHop { url: shown, status: engine.http_status(view_id), replace });
+    }
+    Ok(hops)
 }
 
 /// What the live loop did after the load (`--live-ms`).
@@ -1080,9 +1140,12 @@ fn capture_worker_spec(content_thread: bool) -> (&'static str, usize) {
 }
 
 /// The user agent the shipping RustKit content view sends
-/// (hiwave-app/src/webview_rustkit.rs). Live sites branch on it, so a URL
-/// capture must present as the product does, not as a test tool.
-const PRODUCT_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15 HiWave/1.0";
+/// (hiwave-app/src/webview_rustkit.rs): the network identity profile
+/// (docs/NETWORK_IDENTITY.md). Live sites branch on it, so a URL capture
+/// must present as the product does, not as a test tool.
+fn product_user_agent() -> &'static str {
+    rustkit_engine::identity::user_agent()
+}
 
 /// The capture, then its Inspector event log and summary, whichever way
 /// the capture ended.
@@ -1199,7 +1262,7 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
     // product's. URL mode runs the page's scripts, as the browser does;
     // fixture mode does not (the campaign fixtures are static pages).
     let user_agent = if url.is_some() {
-        PRODUCT_USER_AGENT
+        product_user_agent()
     } else {
         "ParityCapture/1.0"
     };
@@ -1298,7 +1361,14 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
         if let Err(e) = rt.block_on(engine.load_url(view_id, url)) {
             return result.failed("error", format!("Failed to load URL: {:?}", e));
         }
+        // The first document's load: a followed script navigation (and its wait for one) is not in it.
         result.load_ms = Some(load_began.elapsed().as_secs_f64() * 1000.0);
+        if args.follow_script_navigation > 0 {
+            match follow_script_navigations(&rt, &mut engine, view_id, args) {
+                Ok(hops) => result.script_navigations = Some(hops),
+                Err(e) => return result.failed("error", e),
+            }
+        }
         let load_units = rustkit_engine::js_work_units().wrapping_sub(units_before);
         let load_elements = rustkit_engine::forced_layout_elements().wrapping_sub(elements_before);
         // The engine shows a server's error page as the page, which is what
@@ -2657,6 +2727,9 @@ fn capture_config(args: &Args, replay_proxy: Option<Url>) -> EngineConfig {
         config.live_script_stop_ms = Some(rustkit_engine::LIVE_SCRIPT_STOP_MS);
     }
     config.post_load_requests_live = args.post_load_live || args.wpt;
+    // As the app, when the capture follows the page: a load whose scripts asked to leave does not
+    // wait for what they added (CAPTURE-FOLLOW-SCRIPT-NAV).
+    config.follows_script_navigation = args.follow_script_navigation > 0;
     if args.animations {
         config.disable_animations = false;
     }
@@ -2884,28 +2957,17 @@ mod tests {
         });\
         </script></body></html>";
 
-    /// IN-SITE-NAV-SWEEP: what a click does, recorded and not followed. A plain link's click
-    /// reports the link to follow (`navigate`); a link whose handler cancels it and sets
-    /// `location` reports the script's navigation (`navigation_requested`), after a `live` step;
-    /// `eval` steps return what the page script returned; a `--url` load reports `load_ms`.
-    #[test]
-    fn a_click_reports_the_navigation_it_starts_without_following_it() {
+    /// A loopback server for `--url` captures: `routes` maps a path (query dropped) to an HTML body.
+    fn serve_pages(routes: &'static [(&'static str, &'static str)]) -> u16 {
         use std::io::{BufRead, BufReader};
-        let _one_at_a_time = LIVE_WAKE_IS_GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
-        const PAGE: &str = "<body style=margin:0>\
-            <a id=plain href='/next' style='display:block;height:40px'>next</a>\
-            <a id=js href='/ignored' style='display:block;height:40px'>js</a>\
-            <div id=dead style='height:40px'>dead</div>\
-            <script>document.getElementById('js').addEventListener('click', function (e) {\
-              e.preventDefault(); setTimeout(function () { location.href = '/by-script'; }, 50); });</script></body>";
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { continue };
                 std::thread::spawn(move || {
-                    let mut reader = BufReader::new(stream.try_clone().unwrap());
                     let mut line = String::new();
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
                     let _ = reader.read_line(&mut line);
                     loop {
                         let mut header = String::new();
@@ -2913,14 +2975,88 @@ mod tests {
                             break;
                         }
                     }
+                    let path = line.split_whitespace().nth(1).unwrap_or("/");
+                    let path = path.split('?').next().unwrap_or(path);
+                    let (status, body) = match routes.iter().find(|(p, _)| *p == path) {
+                        Some((_, body)) => ("200 OK", *body),
+                        None => ("404 Not Found", "<p>not found</p>"),
+                    };
                     let _ = write!(
                         stream,
-                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{PAGE}",
-                        PAGE.len()
+                        "HTTP/1.1 {status}\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
                     );
                 });
             }
         });
+        port
+    }
+
+    /// CAPTURE-FOLLOW-SCRIPT-NAV: a page whose inline script replaces it (`/`, a 111 px box) and one
+    /// whose timer does (`/late`, 333 px, after 200 ms). Without the flag the capture shows the first
+    /// document; with it, the document the page went to (`/next`, 222 px), and the hop is recorded
+    /// (origin and path only, its status, and that it replaced the entry).
+    const FOLLOW_ROUTES: &[(&str, &str)] = &[
+        ("/", "<body style=margin:0><div style=height:111px></div><script>location.replace('/next?tok=1')</script></body>"),
+        ("/late", "<body style=margin:0><div style=height:333px></div><script>setTimeout(function () { location.href = '/next'; }, 200)</script></body>"),
+        ("/next", "<body style=margin:0><div style=height:222px></div></body>"),
+    ];
+
+    fn capture_url(name: &str, url: &str, extra: &[&str]) -> (CaptureResult, Vec<i64>) {
+        let _one_at_a_time = LIVE_WAKE_IS_GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("parity-capture-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let layout = dir.join("layout.json");
+        let mut argv = vec!["parity-capture", "--url", url, "--dump-layout", layout.to_str().unwrap()];
+        argv.extend_from_slice(extra);
+        let result = run_capture(&Args::try_parse_from(argv).unwrap());
+        let heights = layout_heights(&fs::read_to_string(&layout).unwrap_or_default());
+        let _ = fs::remove_dir_all(&dir);
+        (result, heights)
+    }
+
+    #[test]
+    fn a_capture_follows_script_navigation_only_when_asked() {
+        let port = serve_pages(FOLLOW_ROUTES);
+        let root = format!("http://127.0.0.1:{port}/");
+        let (result, heights) = capture_url("follow-off", &root, &[]);
+        assert_eq!(result.status, "ok", "{:?}", result.error);
+        assert!(heights.contains(&111) && !heights.contains(&222), "without the flag: {heights:?}");
+        assert!(result.script_navigations.is_none());
+
+        let (result, heights) = capture_url("follow-on", &root, &["--follow-script-navigation", "3"]);
+        assert_eq!(result.status, "ok", "{:?}", result.error);
+        assert!(heights.contains(&222) && !heights.contains(&111), "with the flag: {heights:?}");
+        let next = format!("http://127.0.0.1:{port}/next");
+        assert_eq!(
+            result.script_navigations,
+            Some(vec![NavHop { url: next.clone(), status: Some(200), replace: true }])
+        );
+
+        // A timer's navigation, asked after the load: the live window finds it.
+        let late = format!("http://127.0.0.1:{port}/late");
+        let (result, heights) = capture_url("follow-late", &late, &["--follow-script-navigation", "3"]);
+        assert_eq!(result.status, "ok", "{:?}", result.error);
+        assert!(heights.contains(&222), "a timer's navigation: {heights:?}");
+        assert_eq!(result.script_navigations, Some(vec![NavHop { url: next, status: Some(200), replace: false }]));
+    }
+
+    /// IN-SITE-NAV-SWEEP: what a click does, recorded and not followed. A plain link's click
+    /// reports the link to follow (`navigate`); a link whose handler cancels it and sets
+    /// `location` reports the script's navigation (`navigation_requested`), after a `live` step;
+    /// `eval` steps return what the page script returned; a `--url` load reports `load_ms`.
+    #[test]
+    fn a_click_reports_the_navigation_it_starts_without_following_it() {
+        let _one_at_a_time = LIVE_WAKE_IS_GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+        const PAGE: &str = "<body style=margin:0>\
+            <a id=plain href='/next' style='display:block;height:40px'>next</a>\
+            <a id=js href='/ignored' style='display:block;height:40px'>js</a>\
+            <div id=dead style='height:40px'>dead</div>\
+            <script>document.getElementById('js').addEventListener('click', function (e) {\
+              e.preventDefault(); setTimeout(function () { location.href = '/by-script'; }, 50); });</script></body>";
+        const ROUTES: &[(&str, &str)] = &[("/", PAGE)];
+        let port = serve_pages(ROUTES);
         let url = format!("http://127.0.0.1:{port}/");
         let run = |actions: &str| {
             let args = Args::try_parse_from(["parity-capture", "--url", url.as_str(), "--actions", actions]).unwrap();
