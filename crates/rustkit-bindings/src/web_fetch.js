@@ -13,7 +13,8 @@
     var net = __rk.net;
     if (!net || !net.util || typeof g.fetch === 'function') return;
     var U = net.util;
-    var domError = U.domError, utf8 = U.utf8;
+    var domError = U.domError, utf8 = U.utf8, createObject = Object.create;
+    var later = typeof g.queueMicrotask === 'function' ? g.queueMicrotask : function (f) { Promise.resolve().then(f); };
 
     var TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
     var FORBIDDEN_REQUEST = {
@@ -285,7 +286,9 @@
     function Request(input, init) {
         if (!(this instanceof Request)) throw typeError("Failed to construct 'Request': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
         if (arguments.length < 1) throw typeError("Failed to construct 'Request': 1 argument required, but only 0 present.");
-        init = init || {};
+        // No init (undefined or null) is an empty dictionary: nothing is read from a prototype
+        // (Chromium: `Object.prototype.mode = 'no-cors'` does not change `new Request(url)`).
+        init = init == null ? createObject(null) : init;
         var s = { url: '', method: 'GET', mode: 'cors', credentials: 'same-origin', redirect: 'follow', cache: 'default', referrer: 'about:client', referrerPolicy: '', integrity: '', keepalive: false, signal: null };
         var inputBody = null, inputHeaders = null;
         if (input instanceof Request) {
@@ -480,10 +483,14 @@
                 reserved = size;
                 return true;
             }
-            function done() {
+            function done(aborted) {
                 settled = true;
-                keepaliveBytes -= reserved;
+                var freed = reserved;
                 reserved = 0;
+                // Aborted: Chromium frees the bytes once the abort's task is over (a beacon in
+                // the same task still counts them; one from setTimeout(0) does not).
+                if (aborted) later(function () { keepaliveBytes -= freed; });
+                else keepaliveBytes -= freed;
                 if (signal && onAbort) signal.removeEventListener('abort', onAbort);
             }
             if (quoted && !body.ready && !reserve()) { settled = true; reject(typeError('Failed to fetch')); return; }
@@ -491,7 +498,7 @@
             if (signal) {
                 onAbort = function () {
                     if (settled) return;
-                    done();
+                    done(true);
                     if (id) net.cancel(id);
                     reject(abortReason(signal));
                 };
@@ -517,8 +524,7 @@
                 id = net.request({
                     method: s.method, url: s.url, headers: headers,
                     body_b64: body.bytes && body.bytes.length ? U.toBase64(body.bytes) : (body.bytes ? '' : null),
-                    mode: s.mode, credentials: s.credentials, redirect: s.redirect, destination: 'fetch',
-                    beacon: beacon
+                    mode: s.mode, credentials: s.credentials, redirect: s.redirect, destination: 'fetch'
                 }, function (r) {
                     if (settled) return;
                     done();
@@ -531,7 +537,7 @@
                     if (type === 'opaque' || type === 'opaqueredirect') { status = 0; h[H].list = []; bytes = null; }
                     if (NULL_BODY_STATUS[status]) bytes = null;
                     resolve(makeResponse(bytes, type, status, type === 'opaque' || type === 'opaqueredirect' ? '' : (r.status_text || ''), h, type === 'opaque' ? '' : r.url, !!r.redirected));
-                });
+                }, beacon);
                 if (id === 0) { done(); reject(typeError('Failed to fetch')); }
             }, function (e) { if (!settled) { done(); reject(e); } });
         });
