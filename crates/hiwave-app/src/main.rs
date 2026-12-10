@@ -2677,6 +2677,23 @@ mod wheel_burst_tests {
     }
 }
 
+/// WINDOW-OPEN: open a tab the page asked for (`window.open`, a link or form with
+/// another target) as a new, active tab of the active workspace, the way the WebKit
+/// view's new-window handler does. Only `http(s)` and `about:blank`: the browser's own
+/// pages open from its UI only, and `javascript:`/`data:` do not become tabs. The
+/// caller syncs the chrome and navigates the content view there. Whether a tab was made.
+fn open_page_tab(state: &Arc<Mutex<AppState>>, url: &str) -> bool {
+    let allowed = url == "about:blank"
+        || url::Url::parse(url).is_ok_and(|u| matches!(u.scheme(), "http" | "https"));
+    if !allowed {
+        return false;
+    }
+    matches!(
+        ipc::commands::handle_message(state, IpcMessage::CreateTab { url: Some(url.to_string()) }),
+        ipc::IpcResponse::Success { .. }
+    )
+}
+
 fn is_new_tab_url(url: &str) -> bool {
     url == "about:blank" || url == NEW_TAB_URL || url.starts_with("data:text/html")
 }
@@ -4514,6 +4531,23 @@ fn main() {
                         // a submit from a timer. Until 2026-10-06 these were
                         // dropped: only the user's own click on a link or a
                         // submit button went anywhere (hand tests H14, H16).
+                        // WINDOW-OPEN: tabs the page asked for (`window.open`, a
+                        // link or form with another target), each a new, focused
+                        // tab. The content view then shows it; the opener's tab
+                        // reloads from its URL when it is selected again.
+                        for open in view.take_open_requests() {
+                            info!(
+                                url = %crate::page_url_for_log(&open.url),
+                                opener = open.opener,
+                                initiator = %open.initiator,
+                                "Open tab requested"
+                            );
+                            if open_page_tab(&state_for_events, &open.url) {
+                                let _ = click_proxy.send_event(UserEvent::SyncTabs);
+                                let _ = click_proxy.send_event(UserEvent::SyncWorkspaces);
+                                let _ = click_proxy.send_event(UserEvent::Navigate(open.url, NavInitiator::Page));
+                            }
+                        }
                         if let Some((url, from_user)) = view.take_script_navigation() {
                             if from_user {
                                 info!(url = %crate::page_url_for_log(&url), "Link clicked");

@@ -310,6 +310,11 @@ pub enum PageInput {
     TakeNavigation {
         reply: oneshot::Sender<Option<(String, bool, String)>>,
     },
+    /// The tabs the page asked to open since the last ask (WINDOW-OPEN): the
+    /// same-thread window's pull; the content thread sends `PageEvent::OpenTab`.
+    TakeOpenRequests {
+        reply: oneshot::Sender<Vec<crate::OpenRequest>>,
+    },
     HasFocus {
         reply: oneshot::Sender<bool>,
     },
@@ -365,6 +370,16 @@ pub enum PageEvent {
         /// What asked, for the log (`ScriptNavigation::initiator`): empty for the
         /// user's own (NAV-FORMS).
         initiator: String,
+    },
+    /// The page asked for a tab (`window.open`, or a link or form with another target;
+    /// WINDOW-OPEN): the window opens `url` as a new, focused tab.
+    OpenTab {
+        url: String,
+        /// The page asked to be the new page's `window.opener`.
+        opener: bool,
+        /// What asked, for the log (`OpenRequest::initiator`).
+        initiator: String,
+        nav_id: u64,
     },
     Focused(bool),
     /// Whether the focused element is a text field, sent with `Focused`.
@@ -917,6 +932,9 @@ impl EndpointSide {
                 }
                 let _ = reply.send(url);
             }
+            PageInput::TakeOpenRequests { reply } => {
+                let _ = reply.send(engine.take_open_requests(view));
+            }
             PageInput::TakeNavigation { reply } => {
                 let taken = engine.take_script_navigation_detail(view);
                 if let Some(nav) = taken.clone() {
@@ -1271,6 +1289,15 @@ impl EndpointSide {
     fn report_script_navigation(&mut self, engine: &mut Engine) {
         if !self.wake_window {
             return;
+        }
+        // The tabs the page asked for come first: a page may open one and then
+        // navigate itself.
+        let opened = engine.take_open_requests(self.view);
+        if !opened.is_empty() {
+            let nav_id = engine.nav_id(self.view).unwrap_or(0);
+            for r in opened {
+                self.emit(PageEvent::OpenTab { url: r.url, opener: r.opener, initiator: r.initiator, nav_id });
+            }
         }
         let Some(nav) = engine.take_script_navigation_detail(self.view) else {
             return;
