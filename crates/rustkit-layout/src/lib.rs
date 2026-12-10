@@ -4990,17 +4990,31 @@ impl LayoutBox {
             items.sort_by_key(|c| c.style.order);
             items.first().copied()?
         };
-        let line = match &item.box_type {
-            BoxType::Text(_) => item.text_first_line_baseline(),
-            _ => item.first_line_baseline(),
+        Some(item.item_first_baseline_y())
+    }
+
+    /// A flex or grid item's first baseline, as its container's baseline
+    /// and baseline alignment read it (css-flexbox-1 §8.5): its first line,
+    /// clamped to its box when it is a scroll container, else synthesized
+    /// from its border-box bottom. Absolute y.
+    fn item_first_baseline_y(&self) -> f32 {
+        let line = match &self.box_type {
+            BoxType::Text(_) => self.text_first_line_baseline(),
+            _ => self.first_line_baseline(),
         };
         match line {
-            Some(y) => Some(item.clamp_if_scroll_container(y)),
+            Some(y) => self.clamp_if_scroll_container(y),
             None => {
-                let border = item.dimensions.border_box();
-                Some(border.y + border.height)
+                let border = self.dimensions.border_box();
+                border.y + border.height
             }
         }
+    }
+
+    /// A flex item's first baseline below its border-box top, for
+    /// `align-items: baseline` (flex.rs). Independent of where the item is.
+    pub(crate) fn flex_item_baseline_offset(&self) -> f32 {
+        self.item_first_baseline_y() - self.dimensions.border_box().y
     }
 
     /// A y clamped into this box's border box when it is a scroll

@@ -176,6 +176,14 @@ impl<'a> FlexItem<'a> {
             && self.cross_margin_auto == (false, false)
     }
 
+    /// css-flexbox-1 §8.3: the item takes part in baseline alignment
+    /// (`align-self: baseline`, or `auto` under `align-items: baseline`)
+    /// and has no auto cross margin.
+    fn aligns_to_baseline(&self, align_items: AlignItems) -> bool {
+        resolved_align(self.align_self, align_items) == AlignItems::Baseline
+            && self.cross_margin_auto == (false, false)
+    }
+
     /// Give back what the auto margins took. Free space is handed to them
     /// after the sizes are resolved (§9.7 and §9.4 treat an auto margin as
     /// 0), so every pass that sizes again starts from this.
@@ -231,6 +239,10 @@ pub struct FlexLine<'a> {
 
     /// Cross position of the line.
     pub cross_position: f32,
+
+    /// The line's shared baseline, below its cross-start edge, when items
+    /// on it are baseline-aligned (`set_line_baseline`).
+    pub baseline: Option<f32>,
 }
 
 impl<'a> FlexLine<'a> {
@@ -240,6 +252,7 @@ impl<'a> FlexLine<'a> {
             items: Vec::new(),
             cross_size: 0.0,
             cross_position: 0.0,
+            baseline: None,
         }
     }
 
@@ -1329,6 +1342,13 @@ fn layout_flex_container_at_run(
             .iter()
             .map(|i| i.cross_size + i.cross_margin_start + i.cross_margin_end)
             .fold(0.0, f32::max);
+        // §9.4 step 8: with the items laid out, their baselines are known.
+        // A row's baseline-aligned items share one, which can make the line
+        // taller than its tallest item. A column container's items have
+        // their baseline on the wrong axis and align as flex-start (§8.3).
+        if cross_axis == Axis::Vertical {
+            set_line_baseline(line, style.align_items);
+        }
         // §9.4.8 rule 1 again: a definite single-line cross size is never
         // re-derived from content (see step 5).
         if wrap == FlexWrap::NoWrap {
@@ -3278,6 +3298,31 @@ fn distribute_main_axis(
     }
 }
 
+/// css-flexbox-1 §9.4 step 8 for a row line: the baseline its
+/// baseline-aligned items share (`FlexLine::baseline`) is the largest
+/// distance from an item's cross-start margin edge to its first baseline
+/// (`LayoutBox::flex_item_baseline_offset`, FLEX-FIRST-BASELINE's); the
+/// line is at least that plus the largest distance from the baseline to an
+/// item's cross-end margin edge. None without such items. Chrome for
+/// Testing 148: `padding-top: 20px` "a" beside a 30px-line "b" builds a 44px
+/// line, "b" 9 down; RustKit put both at the top of a 38px line.
+fn set_line_baseline(line: &mut FlexLine, align_items: AlignItems) {
+    let (mut above, mut below) = (None::<f32>, 0.0f32);
+    for item in &line.items {
+        if !item.aligns_to_baseline(align_items) {
+            continue;
+        }
+        let b = item.cross_margin_start + item.layout_box.flex_item_baseline_offset();
+        let outer = item.cross_size + item.cross_margin_start + item.cross_margin_end;
+        above = Some(above.map_or(b, |a| a.max(b)));
+        below = below.max(outer - b);
+    }
+    line.baseline = above;
+    if let Some(above) = above {
+        line.cross_size = line.cross_size.max(above + below);
+    }
+}
+
 /// Align items on cross axis within line.
 fn align_cross_axis(line: &mut FlexLine, align_items: AlignItems) {
     for item in &mut line.items {
@@ -3331,7 +3376,14 @@ fn align_cross_axis(line: &mut FlexLine, align_items: AlignItems) {
             AlignItems::FlexStart => item.cross_margin_start,
             AlignItems::FlexEnd => free_space + item.cross_margin_start,
             AlignItems::Center => free_space / 2.0 + item.cross_margin_start,
-            AlignItems::Baseline => item.cross_margin_start, // Simplified
+            // Its first baseline on the line's (set_line_baseline); before
+            // the items are laid out, or in a column, flex-start.
+            AlignItems::Baseline => match line.baseline {
+                Some(baseline) if item.cross_margin_auto == (false, false) => {
+                    baseline - item.layout_box.flex_item_baseline_offset()
+                }
+                _ => item.cross_margin_start,
+            },
             AlignItems::Stretch => item.cross_margin_start,
         };
     }
