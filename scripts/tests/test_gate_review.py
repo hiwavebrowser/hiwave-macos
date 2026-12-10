@@ -37,7 +37,8 @@ class Verdicts(unittest.TestCase):
     def test_the_seats_verdict_lines_are_read(self):
         for line in ("**Prometheus R1: CLEAR WITH NITS** @ `a0208361`", "**Atlas delta R1: CLEAR** @ `a0208361`",
                      "### R1 Review: CLEAR", "**Pollux Delta R1: CLEAR** @ `a0208361` (headRefOid: ...)",
-                     "**R1: HOLD** at the current head (Talos)"):
+                     "**R1: HOLD** at the current head (Talos)", "R1 (independent Claude review) CLEAR @ 6bb7c4356",
+                     "R1 HOLD @ a48217b47"):
             self.assertTrue(review.VERDICT.match(review.first_line(line)), line)
         for line in ("R2-STAMP: PASS @ a0208361", "Thanks, the R1 was right", "**Re: R1 HOLD (dictionary-mode holder).**"):
             self.assertFalse(review.VERDICT.match(review.first_line(line)), line)

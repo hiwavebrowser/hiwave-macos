@@ -7,7 +7,8 @@ first line reads like "**Prometheus R1: CLEAR WITH NITS** @ `abc1234`", "**Atlas
 "### R1 Review: CLEAR", "**R1: HOLD** ..." or "R1: BLOCK"; a review (not a comment) may also open with the
 verdict alone at a sha, "CLEAR WITH NITS @ bb9c5e16c" or "delta CLEAR @ ddeee938e". A review or comment may
 also open with the verdict alone on its own line ("CLEAR WITH NITS", "HOLD") when one of its first five lines
-reads "R1 for head <sha>" (or "Delta R1 for head <sha>"), a 9-character prefix at least; that sha is its head.
+reads "R1 for head <sha>" (or "Delta R1 for head <sha>"), a 9-character prefix at least (a shorter one is
+ignored, deliberately); that sha is its head.
 Any verdict word other than CLEAR fails.
 A review's head is its commit. A PR comment counts only in the anchored form, its verdict and `@ <sha>` (or
 `headRefOid: <sha>`) on its first line, and that sha is its head. "R1" must stand alone and the verdict word be
@@ -22,7 +23,10 @@ import subprocess
 # Case-sensitive (GATE-R1-PARSER-FALSE-VERDICT): "R1" is a token of its own, never part of a label name
 # ("r1-clear", "R1-CLEAR"), and the verdict word is upper case, so a note about a label or a sentence that says
 # "the r1 was clear" is not a verdict.
-VERDICT = re.compile(r"^(?:[A-Za-z]+\s+)?(?:[Dd]elta\s+)?R1(?![-\w])[^\n]{0,40}?\b(CLEAR|HOLD|BLOCK|BLOCKED|FAIL|REJECT|CHANGES)\b")
+# The verdict word comes straight after "R1", its punctuation, "Review:" or one parenthetical ("R1 (independent
+# Claude review) CLEAR @ <sha>", 7 PRs of the last 80) (#1808 R1 nit 1): a 40-character
+# gap read "R1 not yet CLEAR" as CLEAR and "Delta R1 request (... the HOLD)" as HOLD.
+VERDICT = re.compile(r"^(?:[A-Za-z]+\s+)?(?:[Dd]elta\s+)?R1(?![-\w])(?:\s*\([^()\n]{0,60}\))?(?:\s+Review)?\s*[:\u2014-]?\s*(CLEAR|HOLD|BLOCK|BLOCKED|FAIL|REJECT|CHANGES)\b")
 # A REVIEW (not a PR comment) may open with the verdict alone, at a sha: "CLEAR WITH NITS @ bb9c5e16c",
 # "delta CLEAR @ ddeee938e" (Prometheus's GitHub reviews). Without the "@ <sha>" it is not a verdict.
 BARE_VERDICT = re.compile(r"^(?:[Dd]elta\s+)?(CLEAR|HOLD|BLOCK|BLOCKED|FAIL|REJECT)\b[^\n@]{0,20}@\s*`?[0-9a-f]{7,40}\b")
