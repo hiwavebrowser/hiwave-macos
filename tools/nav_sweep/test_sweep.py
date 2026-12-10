@@ -178,6 +178,32 @@ class LiveBudgetTest(unittest.TestCase):
         self.assertEqual(live, 3, "the capture and its two followed hops")
         self.assertEqual(replay, 3, "a replay capture is not live")
 
+    def test_the_gap_counts_from_the_end_of_a_live_load(self):
+        # R1 6283951241: the gap was stamped when a load was granted, so a 3 s capture left the next
+        # load to the host only 1.69 s after the last one ended. The clock advances during capture.
+        now, slept = [1000.0], []
+        b = sweep.LiveBudget(gap_s=2.0, cap=6, clock=lambda: now[0],
+                             sleep=lambda t: (slept.append(t), now.__setitem__(0, now[0] + t)))
+
+        class Done:
+            stdout, stderr, returncode = '{"status": "ok"}\n', "", 0
+
+        def slow_run(cmd, **kw):
+            now[0] += 3.0  # the capture's own load takes 3 s
+            return Done()
+
+        real_live, real_run = sweep.LIVE, sweep.subprocess.run
+        sweep.LIVE, sweep.subprocess.run = b, slow_run
+        try:
+            args = argparse.Namespace(bin="pc", timeout_ms=1000, max_load=1e9)
+            with tempfile.TemporaryDirectory() as d:
+                sweep.capture(args, "https://a.test/", [], d, "one")
+                now[0] += 0.5
+                sweep.capture(args, "https://a.test/next", [], d, "two")
+        finally:
+            sweep.LIVE, sweep.subprocess.run = real_live, real_run
+        self.assertEqual(slept, [1.5], "a full gap after the first load ended")
+
     def test_a_capped_capture_is_not_run(self):
         b = sweep.LiveBudget(gap_s=0, cap=0)
         real, sweep.LIVE = sweep.LIVE, b
