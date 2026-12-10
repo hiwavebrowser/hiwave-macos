@@ -268,6 +268,14 @@ fn live_turn_budget_ms(raw: Option<&str>, marker: Option<&str>) -> u64 {
 }
 
 /// The engine builder for content views, before the shield is attached.
+/// The one cookie jar every content view's engine uses (MULTI-VIEW-TABS,
+/// R2 on #1828): with an engine per tab, a jar per engine would keep a login
+/// in its own tab and lose it on close or discard.
+fn content_cookie_jar() -> Arc<rustkit_net::CookieJar> {
+    static JAR: std::sync::OnceLock<Arc<rustkit_net::CookieJar>> = std::sync::OnceLock::new();
+    Arc::clone(JAR.get_or_init(|| Arc::new(rustkit_net::CookieJar::new())))
+}
+
 fn content_engine_builder() -> EngineBuilder {
     let turn_budget = live_turn_budget_ms(
         std::env::var(STRESS_TURN_BUDGET_ENV).ok().as_deref(),
@@ -290,6 +298,7 @@ fn content_engine_builder() -> EngineBuilder {
         .user_agent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15 HiWave/1.0")
         .javascript_enabled(true)
         .cookies_enabled(true)
+        .cookie_jar(content_cookie_jar())
         .script_budget_ms(LIVE_SCRIPT_BUDGET_MS)
         // No timer or frame runs after `load` ahead of real time
         // (TOPLEVEL-CLOCK-REAL): with the engine's 5 s horizon the app ran

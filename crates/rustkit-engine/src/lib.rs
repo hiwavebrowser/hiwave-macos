@@ -2457,6 +2457,9 @@ pub struct EngineConfig {
     pub frame_spares: bool,
     /// Optional replay proxy URL (test-only, for deterministic HAR replay).
     pub replay_proxy: Option<Url>,
+    /// A cookie jar shared with other engines (MULTI-VIEW-TABS: the app's one
+    /// jar for every tab). `None`: the engine's loader keeps a jar of its own.
+    pub cookie_jar: Option<Arc<rustkit_net::CookieJar>>,
     /// Stop a page script that is still running when `script_budget_ms` is
     /// spent, at its next call into the host (a read or write of the
     /// document: most DOM methods; a property the bindings keep in script
@@ -2553,6 +2556,7 @@ impl Default for EngineConfig {
             webassembly: std::env::var("HIWAVE_WEBASSEMBLY").ok().as_deref() == Some("1"),
             frame_spares: std::env::var("HIWAVE_FRAME_SPARES").ok().as_deref() != Some("0"),
             replay_proxy: None,
+            cookie_jar: None,
             interrupt_scripts_at_budget: false,
             live_turn_budget_ms: 5_000,
             live_script_stop_ms: None,
@@ -4590,6 +4594,7 @@ impl Engine {
             user_agent: config.user_agent.clone(),
             cookies_enabled: config.cookies_enabled,
             replay_proxy: config.replay_proxy.clone(),
+            cookie_jar: config.cookie_jar.clone(),
             ..Default::default()
         };
         let loader = Arc::new(
@@ -30785,6 +30790,13 @@ impl EngineBuilder {
     /// Set an optional replay proxy URL for deterministic testing (test-only).
     pub fn replay_proxy(mut self, proxy: Option<Url>) -> Self {
         self.config.replay_proxy = proxy;
+        self
+    }
+
+    /// Share `jar` with other engines instead of a jar of this engine's own
+    /// (MULTI-VIEW-TABS: one jar for every tab).
+    pub fn cookie_jar(mut self, jar: Arc<rustkit_net::CookieJar>) -> Self {
+        self.config.cookie_jar = Some(jar);
         self
     }
 
