@@ -67,6 +67,18 @@ else:
 PINNED_CHROME_VERSION = "148.0.7778.216"
 
 LOAD_TIMEOUT_MS = 30000
+# NAV-FOLLOW-HOME-SCRIPT-NAV: the RustKit capture follows the page's own script navigations (a JS
+# interstitial that submits a form on DOMContentLoaded, `location.replace`, a meta refresh) up to
+# this many times, as the app does, so the frame, the text and the archived HAR are the page the
+# user lands on, not the interstitial. Only a navigation asked for by the end of the load is
+# followed, with no extra wait (parity-capture's --follow-wait-ms stays 0): a page that asks for
+# none captures as before, and the load's work counters stay the first document's (each followed
+# hop carries its own). The Chrome side needs no flag: page.goto plus CHROME_SETTLE_MS follows any
+# number of script navigations natively, with no cap (its final_url records where it landed).
+FOLLOW_SCRIPT_NAV = realsite_har.FOLLOW_SCRIPT_NAV
+# The board's capture method, in every run's summary.json and site record, so trend and diff tools
+# can tell runs before NAV-FOLLOW-HOME-SCRIPT-NAV (no marker) from runs after it.
+CAPTURE_METHOD = {"follow_script_navigation": FOLLOW_SCRIPT_NAV, "follow_wait_ms": 0}
 BLANK_MIN_FRACTION = 0.02
 # A frame under the floor is blank only if it also has under this share of Chrome's own
 # non-background fraction for the site: a sparse white page (chatgpt: Chrome 3.29 %) sits near
@@ -500,7 +512,7 @@ def capture_flags(archive, app_budget=False):
     """Every flag score_site passes parity-capture (--dump-har only while archiving,
     --script-budget-ms and --interrupt-scripts only with the app-budget arm)."""
     flags = ["--url", "--width", "--height", "--timeout-ms", "--dump-frame",
-             "--dump-display-list", "--dump-scripts"]
+             "--dump-display-list", "--dump-scripts", "--follow-script-navigation"]
     return flags + (["--dump-har"] if archive else []) + (["--script-budget-ms", "--interrupt-scripts"] if app_budget else [])
 
 
@@ -669,13 +681,15 @@ def score_site(site, capture_bin, outdir, width, height, env, app_budget=None):
         # Every flag here is in capture_flags(), which the preflight checks against the binary.
         [str(capture_bin), "--url", url, "--width", str(width), "--height", str(height),
          "--timeout-ms", str(LOAD_TIMEOUT_MS), "--dump-frame", str(rk_frame),
-         "--dump-display-list", str(rk_dl), "--dump-scripts", str(rk_scripts)]
+         "--dump-display-list", str(rk_dl), "--dump-scripts", str(rk_scripts),
+         "--follow-script-navigation", str(FOLLOW_SCRIPT_NAV)]
         + (["--dump-har", str(rustkit_raw)] if archive else []),
         timeout=LOAD_TIMEOUT_MS // 1000 + 15,
     )
     rec["rustkit"] = rk if rk is not None else {"status": "crash", "error": rk_err,
                                                 "exit_code": rk_code}
     rec["rustkit"]["wall_ms"] = int((time.time() - started) * 1000)
+    rec["capture_method"] = dict(CAPTURE_METHOD)
     if archive:
         cap = realsite_har.cap_bytes()
         rec["inputs"] = {
@@ -720,6 +734,7 @@ def score_site(site, capture_bin, outdir, width, height, env, app_budget=None):
             [str(capture_bin), "--url", url, "--width", str(width), "--height", str(height),
              "--timeout-ms", str(LOAD_TIMEOUT_MS), "--dump-frame", str(a_frame),
              "--dump-display-list", str(a_dl), "--dump-scripts", str(ad / "rustkit-scripts.json"),
+             "--follow-script-navigation", str(FOLLOW_SCRIPT_NAV),
              # The app's budget AND its stop: the app stops a script still running at the budget.
              "--script-budget-ms", str(app_budget), "--interrupt-scripts"],
             timeout=LOAD_TIMEOUT_MS // 1000 + 15,
@@ -775,6 +790,7 @@ def summarize(rows, ts, width, height, all_ids, oracle=None):
     summary = {
         "ts": ts,
         "chrome": PINNED_CHROME_VERSION,
+        "capture_method": dict(CAPTURE_METHOD),
         "oracle_headless": headless,
         "oracle_reason": oracle.reason if oracle else "headless (default)",
         "viewport": [width, height],
