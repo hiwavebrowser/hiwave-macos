@@ -17016,6 +17016,12 @@ impl layout_ctx::LayoutCtx {
                 // subtree failed to parse) the box stays the unpainted
                 // replaced block it was before paint existed.
                 if tag_lower == "svg" {
+                    // SVG-CHILD-COMPUTED-STYLE: its descendants generate no boxes, but script reads
+                    // their computed style (a class's `display: none`, an inherited font size). They
+                    // are styled like a hidden subtree's, for `getComputedStyle` alone and only when
+                    // a read asks (`HiddenStyles::wanted`), from the svg's style before the replaced
+                    // box's blockification below.
+                    self.note_hidden_subtree_styles(node, &tag_lower, attributes, stylesheets, css_vars, ancestors, &style);
                     let attr_px = |name: &str| {
                         attributes
                             .get(name)

@@ -214,6 +214,12 @@ pub type GeometrySource =
 /// formats every element's. `None` when the layout has no style for it.
 pub type ComputedLines = Rc<dyn Fn(usize) -> Option<String>>;
 
+/// Whether an element's computed rows are svg content's paint rows alone (`fill`, `stroke`): the
+/// engine has not styled it (SVG-CHILD-COMPUTED-STYLE).
+fn svg_paint_rows_only(lines: &str) -> bool {
+    lines.lines().filter(|l| !l.is_empty()).all(|l| l.starts_with("fill\t") || l.starts_with("stroke\t"))
+}
+
 /// The node under a viewport point, from the layout's hit test. `scroll`
 /// is the view's offset. `None` is a miss.
 pub type HitTester = Rc<dyn Fn(f32, f32, (f32, f32)) -> Option<usize>>;
@@ -976,7 +982,7 @@ impl DomHost {
             });
             if !node.is_element()
                 || metadata
-                || h.style_of(fresh, node.id.raw()).is_some()
+                || h.style_of(fresh, node.id.raw()).is_some_and(|l| !svg_paint_rows_only(&l))
                 || !h.under_unstyled_hidden(&node, fresh)
             {
                 return;
@@ -992,10 +998,11 @@ impl DomHost {
         }
     }
 
-    /// Whether `node` (an element with no published style) is in `<head>`
-    /// or under an element whose published style is `display: none`: the
-    /// first ancestor with a published style decides. Elements of no
-    /// document, or of another document's tree, are not.
+    /// Whether `node` (an element with no published style) is in `<head>`,
+    /// under an element whose published style is `display: none`, or under an
+    /// inline `<svg>` (SVG-CHILD-COMPUTED-STYLE): the first ancestor with a
+    /// published style, other than svg content's paint rows, decides. Elements
+    /// of no document, or of another document's tree, are not.
     fn under_unstyled_hidden(&self, node: &Rc<Node>, fresh: bool) -> bool {
         let Some(document) = self.document.as_ref() else {
             return false;
@@ -1006,7 +1013,15 @@ impl DomHost {
                 return n.parent().is_some_and(|p| document.document_element().is_some_and(|html| Rc::ptr_eq(&p, &html)));
             }
             if let Some(lines) = self.style_of(fresh, n.id.raw()) {
-                if !lines.lines().any(|l| l == "display\tnone") {
+                // SVG-CHILD-COMPUTED-STYLE: svg content not styled yet reads its paint rows alone;
+                // look past it. Under an inline `<svg>` (a replaced box: its descendants have no
+                // boxes) the content is styled the way a hidden subtree is, on demand.
+                if svg_paint_rows_only(&lines) {
+                    up = n.parent();
+                    continue;
+                }
+                let svg = n.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("svg"));
+                if !svg && !lines.lines().any(|l| l == "display\tnone") {
                     return false;
                 }
                 // Hidden: and in this document's tree.
