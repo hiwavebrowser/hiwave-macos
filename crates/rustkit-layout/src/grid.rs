@@ -4480,7 +4480,11 @@ pub(crate) fn own_max_content_width(layout_box: &LayoutBox) -> f32 {
     }
 
     // One line of max-content: the inline content laid end to end, plus the
-    // floats beside it. Floats are summed per side, and a float with `clear`
+    // floats beside it. A forced break (`<br>`, here or inside an inline
+    // box) ends the line: css-sizing-3 §5.1 takes no optional break, but
+    // forced ones still apply, so the width is the widest line between them
+    // (Chrome for Testing 148: `a<br>b<br>c` is 9 wide, not 26), and a float
+    // stays beside the line it starts on. Floats are summed per side, and a float with `clear`
     // starts a new line of floats on the side it clears (Chrome for Testing
     // 148, docs/diagnostics/2026-11-11/cleared_floats_max_content*: two
     // `float: left; clear: left` 100px boxes are 100 wide, not 200; a left
@@ -4500,6 +4504,33 @@ pub(crate) fn own_max_content_width(layout_box: &LayoutBox) -> f32 {
             crate::Position::Absolute | crate::Position::Fixed
         ) {
             continue;
+        }
+        let close_line = |max_contribution: &mut f32, inline_run: &mut f32, floats: [&mut f32; 3]| {
+            let [left, right, widest] = floats;
+            *max_contribution = max_contribution.max(*inline_run + widest.max(*left + *right));
+            *inline_run = 0.0;
+            (*left, *right, *widest) = (0.0, 0.0, 0.0);
+        };
+        if matches!(child.box_type, BoxType::LineBreak) {
+            close_line(
+                &mut max_contribution,
+                &mut inline_run,
+                [&mut floats_left, &mut floats_right, &mut floats_widest],
+            );
+            continue;
+        }
+        if child.float == crate::Float::None {
+            if let Some((before, widest, after)) = inline_break_segments(child) {
+                inline_run += before;
+                close_line(
+                    &mut max_contribution,
+                    &mut inline_run,
+                    [&mut floats_left, &mut floats_right, &mut floats_widest],
+                );
+                max_contribution = max_contribution.max(widest);
+                inline_run = after;
+                continue;
+            }
         }
         let inline_level =
             child.style.display.is_inline_level() || matches!(child.box_type, BoxType::Text(_));
@@ -4542,6 +4573,56 @@ pub(crate) fn own_max_content_width(layout_box: &LayoutBox) -> f32 {
     max_contribution = max_contribution.max(inline_run + floats_widest.max(floats_left + floats_right));
 
     max_contribution + padding_border
+}
+
+/// An inline box's max-content around the forced breaks (`<br>`) inside it,
+/// at any depth of inline boxes: the width before the first break (with the
+/// box's start-side margin, border and padding), the widest whole line
+/// between two breaks, and the width after the last (with its end side).
+/// The parts before and after join the lines of the content around the box.
+/// `None` for a box that is not a non-atomic inline or holds no break.
+fn inline_break_segments(layout_box: &LayoutBox) -> Option<(f32, f32, f32)> {
+    if !matches!(layout_box.box_type, BoxType::Inline) || layout_box.style.display.is_atomic_inline() {
+        return None;
+    }
+    let style = &layout_box.style;
+    let fs = style_font_size_px(style);
+    let start = intrinsic_len_px(&style.margin_left, fs)
+        + intrinsic_len_px(&style.border_left_width, fs)
+        + intrinsic_len_px(&style.padding_left, fs);
+    let end = intrinsic_len_px(&style.margin_right, fs)
+        + intrinsic_len_px(&style.border_right_width, fs)
+        + intrinsic_len_px(&style.padding_right, fs);
+    let mut first: Option<f32> = None;
+    let mut widest = 0.0f32;
+    let mut run = start;
+    for child in &layout_box.children {
+        if child.style.display == Display::None
+            || matches!(child.position, crate::Position::Absolute | crate::Position::Fixed)
+        {
+            continue;
+        }
+        let nested = if matches!(child.box_type, BoxType::LineBreak) {
+            Some((0.0, 0.0, 0.0))
+        } else if child.float == crate::Float::None {
+            inline_break_segments(child)
+        } else {
+            None
+        };
+        match nested {
+            Some((before, inner, after)) => {
+                run += before;
+                match first {
+                    None => first = Some(run),
+                    Some(_) => widest = widest.max(run),
+                }
+                widest = widest.max(inner);
+                run = after;
+            }
+            None => run += estimate_max_content_width(child) + horizontal_margins(&child.style),
+        }
+    }
+    Some((first?, widest, run + end))
 }
 
 /// A replaced box's content-width contribution, or `None` for any other box
