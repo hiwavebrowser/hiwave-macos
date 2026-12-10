@@ -1213,6 +1213,17 @@ impl CanvasRenderingContext2D {
         self.path = Path2D::new();
     }
 
+    /// Run `f` with `path` standing in for the current path, then put the current path back: the
+    /// `Path2D` overloads of fill, stroke, clip, isPointInPath and isPointInStroke (HTML
+    /// §4.12.5.1.14). Like the current path, `path` is in user space and goes through the
+    /// transform at use.
+    pub fn with_path<R>(&mut self, path: Path2D, f: impl FnOnce(&mut Self) -> R) -> R {
+        let kept = std::mem::replace(&mut self.path, path);
+        let out = f(self);
+        self.path = kept;
+        out
+    }
+
     /// Move to.
     pub fn move_to(&mut self, x: f32, y: f32) {
         self.path.move_to(x, y);

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import re
 
-RESULT = re.compile(r"^test result: (ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored")
+# cargo's libtest prints `N passed; M failed; K ignored; ...`; a custom harness (`harness = false`) may stop
+# after `M failed` (GATE-PARSER-SHORT-SUMMARY): its ignored count is then 0.
+RESULT = re.compile(r"^test result: (ok|FAILED)\. (\d+) passed; (\d+) failed(?:; (\d+) ignored|$|[;,.\s])")
 
 
 def passed(text: str) -> int:
@@ -13,7 +15,7 @@ def passed(text: str) -> int:
 
 
 def results(text: str) -> list[tuple[str, int, int, int]]:
-    return [(m.group(1), int(m.group(2)), int(m.group(3)), int(m.group(4)))
+    return [(m.group(1), int(m.group(2)), int(m.group(3)), int(m.group(4) or 0))
             for m in map(RESULT.match, text.splitlines()) if m]
 
 
