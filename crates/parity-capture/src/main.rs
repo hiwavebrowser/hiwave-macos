@@ -404,6 +404,14 @@ struct CaptureResult {
     /// `--live-ms`: milliseconds from the load's start to the window's end.
     #[serde(skip)]
     capture_ms: Option<f64>,
+    /// A `--url` capture: milliseconds the load took, from the request to the document loaded and
+    /// laid out (before any settle, live window or actions): the headless stand-in for time to
+    /// first paint (IN-SITE-NAV-SWEEP).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    load_ms: Option<f64>,
+    /// With `--actions`: the navigation the page's script asked for during them, not followed.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    navigation_requested: Option<NavRequest>,
     /// True when this capture ran on the content thread (`HIWAVE_CONTENT_THREAD`).
     /// Absent means an older capture tool. `false` is the flag-off worker.
     #[serde(default)]
@@ -473,6 +481,13 @@ struct ActionResult {
     selector_used: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     method: Option<String>,
+    /// `eval`: what the script returned, in `execute_script`'s debug form (`String("...")`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    value: Option<String>,
+    /// `click`: the link the click follows (`ClickOutcome::navigate`: an `<a href>` was hit and no
+    /// listener called `preventDefault()`). The capture does not follow it (IN-SITE-NAV-SWEEP).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    navigate: Option<String>,
     elapsed_ms: u64,
 }
 
@@ -508,6 +523,8 @@ impl CaptureResult {
             inspector: None,
             page_report: None,
             capture_ms: None,
+            load_ms: None,
+            navigation_requested: None,
             content_thread: false,
         }
     }
@@ -548,6 +565,13 @@ struct ScriptStats {
 // bindings' own startup script (about 124k ops on develop a6500714, the same on every page):
 // compare a page with itself across builds, not two pages by their totals.
 use rustkit_engine::WorkCounters;
+
+/// A navigation the page asked for (`Engine::take_script_navigation_with_replace`).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+struct NavRequest {
+    url: String,
+    replace: bool,
+}
 
 /// What the live loop did after the load (`--live-ms`).
 #[derive(Serialize, Deserialize, Default)]
@@ -1274,6 +1298,7 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
         if let Err(e) = rt.block_on(engine.load_url(view_id, url)) {
             return result.failed("error", format!("Failed to load URL: {:?}", e));
         }
+        result.load_ms = Some(load_began.elapsed().as_secs_f64() * 1000.0);
         let load_units = rustkit_engine::js_work_units().wrapping_sub(units_before);
         let load_elements = rustkit_engine::forced_layout_elements().wrapping_sub(elements_before);
         // The engine shows a server's error page as the page, which is what
@@ -1425,12 +1450,13 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
                 return result.failed("error", e);
             }
         };
-        execute_actions(
+        execute_actions_live(
             &mut engine,
             view_id,
             &actions,
             args.actions_out_dir.as_deref(),
             &mut result,
+            Some((&rt, LivePacing::of(args))),
         );
         // What the actions left held for a frame, before the settle or the frame (#1361 R1).
         if let Err(e) = engine.run_held_observation_frame(view_id) {
@@ -1439,6 +1465,11 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
         if let Some(live_ms) = args.actions_live_ms {
             run_live(&rt, &mut engine, view_id, live_ms, LivePacing::of(args));
         }
+        // A navigation the page's script asked for during the actions (a click handler's
+        // `location.href = ...`, a form submit). Recorded, not followed (IN-SITE-NAV-SWEEP).
+        result.navigation_requested = engine
+            .take_script_navigation_with_replace(view_id)
+            .map(|(url, replace)| NavRequest { url, replace });
     }
 
     // The page as it stands, with no turn to come: a resize observation held for a frame (an
@@ -1775,6 +1806,18 @@ fn execute_actions(
     actions_out_dir: Option<&str>,
     result: &mut CaptureResult,
 ) {
+    execute_actions_live(engine, view_id, actions, actions_out_dir, result, None)
+}
+
+/// [`execute_actions`], with the capture's runtime for `live` steps.
+fn execute_actions_live(
+    engine: &mut rustkit_engine::Engine,
+    view_id: rustkit_engine::EngineViewId,
+    actions: &[ActionItem],
+    actions_out_dir: Option<&str>,
+    result: &mut CaptureResult,
+    live: Option<(&tokio::runtime::Runtime, LivePacing)>,
+) {
     let mut captures = Vec::new();
     let mut action_results = Vec::new();
 
@@ -1790,6 +1833,8 @@ fn execute_actions(
             label: a.label.clone(),
             selector_used: None,
             method: None,
+            value: None,
+            navigate: None,
             elapsed_ms: 0,
         };
 
@@ -1860,7 +1905,7 @@ fn execute_actions(
                             if let Some((cx, cy)) = parse_point(&eval_res) {
                                 engine.mouse_move_at_point(view_id, cx, cy);
                                 let _ = engine.mouse_down_at_point(view_id, cx, cy);
-                                let _ = engine.click_at_point(view_id, cx, cy);
+                                a_res.navigate = engine.click_at_point(view_id, cx, cy).navigate;
                                 let _ = engine.relayout(view_id);
                                 clicked = true;
                                 a_res.selector_used = Some(s.to_string());
@@ -1887,7 +1932,7 @@ fn execute_actions(
                 } else if let (Some(x), Some(y)) = (a.x, a.y) {
                     engine.mouse_move_at_point(view_id, x, y);
                     let _ = engine.mouse_down_at_point(view_id, x, y);
-                    let _ = engine.click_at_point(view_id, x, y);
+                    a_res.navigate = engine.click_at_point(view_id, x, y).navigate;
                     let _ = engine.relayout(view_id);
                     a_res.method = Some(format!("engine_point({:.1}, {:.1})", x, y));
                 } else {
@@ -2057,6 +2102,31 @@ fn execute_actions(
                     a_res.error = Some("resize requires width and height".to_string());
                 }
             }
+            // IN-SITE-NAV-SWEEP: run `text` as page script and keep what it returned.
+            "eval" => match a.text.as_deref() {
+                Some(js) => match engine.execute_script(view_id, js) {
+                    Ok(v) => a_res.value = Some(v),
+                    Err(e) => {
+                        a_res.status = "error".to_string();
+                        a_res.error = Some(format!("{e:?}"));
+                    }
+                },
+                None => {
+                    a_res.status = "error".to_string();
+                    a_res.error = Some("eval action requires text".to_string());
+                }
+            },
+            // Turn the live loop for `ms` (default 1000) between actions, as `--actions-live-ms` does
+            // after them: what a click's handlers started (fetches, timers) runs before the next step.
+            "live" => match live {
+                Some((rt, pacing)) => {
+                    run_live(rt, engine, view_id, a.ms.unwrap_or(1000), pacing);
+                }
+                None => {
+                    a_res.status = "error".to_string();
+                    a_res.error = Some("live action needs the capture's runtime".to_string());
+                }
+            },
             "capture" => {
                 if let Some(ref frame) = a.frame {
                     let frame_path = match actions_out_dir {
@@ -2813,6 +2883,68 @@ mod tests {
           requestAnimationFrame(f);\
         });\
         </script></body></html>";
+
+    /// IN-SITE-NAV-SWEEP: what a click does, recorded and not followed. A plain link's click
+    /// reports the link to follow (`navigate`); a link whose handler cancels it and sets
+    /// `location` reports the script's navigation (`navigation_requested`), after a `live` step;
+    /// `eval` steps return what the page script returned; a `--url` load reports `load_ms`.
+    #[test]
+    fn a_click_reports_the_navigation_it_starts_without_following_it() {
+        use std::io::{BufRead, BufReader};
+        let _one_at_a_time = LIVE_WAKE_IS_GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+        const PAGE: &str = "<body style=margin:0>\
+            <a id=plain href='/next' style='display:block;height:40px'>next</a>\
+            <a id=js href='/ignored' style='display:block;height:40px'>js</a>\
+            <div id=dead style='height:40px'>dead</div>\
+            <script>document.getElementById('js').addEventListener('click', function (e) {\
+              e.preventDefault(); setTimeout(function () { location.href = '/by-script'; }, 50); });</script></body>";
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                std::thread::spawn(move || {
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut line = String::new();
+                    let _ = reader.read_line(&mut line);
+                    loop {
+                        let mut header = String::new();
+                        if reader.read_line(&mut header).unwrap_or(0) <= 2 {
+                            break;
+                        }
+                    }
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{PAGE}",
+                        PAGE.len()
+                    );
+                });
+            }
+        });
+        let url = format!("http://127.0.0.1:{port}/");
+        let run = |actions: &str| {
+            let args = Args::try_parse_from(["parity-capture", "--url", url.as_str(), "--actions", actions]).unwrap();
+            run_capture(&args)
+        };
+        let result = run(r##"[{"type":"eval","text":"String(document.links.length)"},{"type":"click","selector":"#plain"}]"##);
+        assert_eq!(result.status, "ok", "{:?}", result.error);
+        assert!(result.load_ms.is_some_and(|ms| ms > 0.0));
+        let steps = result.action_results.as_ref().unwrap();
+        assert_eq!(steps[0].value.as_deref(), Some("String(\"2\")"));
+        assert_eq!(steps[1].navigate.as_deref(), Some(format!("http://127.0.0.1:{port}/next").as_str()));
+        assert_eq!(result.navigation_requested, None);
+
+        let result = run(r##"[{"type":"click","selector":"#js"},{"type":"live","ms":400}]"##);
+        let steps = result.action_results.as_ref().unwrap();
+        assert_eq!(steps[0].navigate, None, "the handler cancelled the link");
+        assert_eq!(steps[1].status, "ok", "{:?}", steps[1].error);
+        let asked = result.navigation_requested.expect("the handler's navigation");
+        assert_eq!(asked.url, format!("http://127.0.0.1:{port}/by-script"));
+
+        let result = run(r##"[{"type":"click","selector":"#dead"},{"type":"live","ms":100}]"##);
+        assert_eq!(result.action_results.as_ref().unwrap()[0].navigate, None);
+        assert_eq!(result.navigation_requested, None);
+    }
 
     #[test]
     fn a_live_run_fires_no_timer_or_frame_after_load_ahead_of_real_time() {

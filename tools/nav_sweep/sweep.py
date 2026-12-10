@@ -1,0 +1,373 @@
+#!/usr/bin/env python3
+"""IN-SITE-NAV-SWEEP: can a user go to pages within the first site?
+
+For each board site (websuite/realsite-top25.json), headless, with parity-capture:
+
+1. Discover: load the home page, from the newest board archive's HAR through the loopback replay
+   server (tools/replay/server.py), or live when the archive has no HAR for the site, and list up
+   to --hops same-site links that a click at their centre hits, nav/menu links first, then article
+   and heading links, then the rest, in document order.
+2. Click: for each link, load the home page again and click its centre for real (the engine's
+   mouse down/up/click at the point, not `location`), then turn the live loop (--click-live-ms)
+   for what the click's handlers start. Recorded: whether the click event reached the link, whether
+   a listener called preventDefault(), the link the click follows (`ClickOutcome::navigate`), a
+   navigation the page's script asked for (`navigation_requested`), and a same-document URL change
+   (pushState) with its text change.
+3. Load: a hop whose click started a navigation loads the target LIVE in a fresh capture (no HAR
+   holds the pages a click leads to; cookies from the home load are not carried), and records the
+   final URL and status, whether a document committed, text characters and box count (non-blank),
+   console errors, and `load_ms` (request to document laid out: the headless stand-in for time to
+   first paint).
+
+Each hop gets one class:
+  ok                    navigation started, a non-blank document committed
+  spa-ok                the page changed route in the same document (pushState) and its text changed
+  click-did-nothing     the click event did not reach the link (another element was hit) or reached
+                        it, was not cancelled, and no navigation started
+  script-no-navigation  a listener cancelled the click (or handled it) and nothing navigated
+  blocked-or-refused    the target answered >= 400, or the load was refused or failed
+  loaded-blank          the target committed but shows (almost) nothing
+  crash-or-hang         a capture timed out or exited without a result
+plus `home-failed` for a site whose home page did not load and `no-links` when discovery found none.
+
+Measurement only. Writes OUT/results.json and OUT/report.md (a site x hop table and the failure
+classes with counts and examples). Every capture waits until the 1-minute load average is at or
+under --max-load (default 14).
+
+  python3 tools/nav_sweep/sweep.py --bin target/release/parity-capture --out /tmp/nav-sweep
+"""
+import argparse
+import gzip
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from urllib.parse import urlsplit
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "scripts"))
+from realsite_har import main_document  # noqa: E402
+
+INPUTS = Path.home() / "Library" / "Application Support" / "hiwave" / "realsite-inputs"
+CLASSES = ["ok", "spa-ok", "click-did-nothing", "script-no-navigation", "blocked-or-refused",
+           "loaded-blank", "crash-or-hang"]
+BLANK_TEXT, BLANK_BOXES = 50, 10
+
+# Same site: the last two host labels (three under a two-letter second-level label: co.uk).
+SITE_JS = r"""
+function __site(h) { var p = h.toLowerCase().split('.'); var n = (p.length > 2 && p[p.length - 2].length <= 3 && p[p.length - 1].length == 2) ? 3 : 2; return p.slice(-n).join('.'); }
+"""
+
+DISCOVER_JS = SITE_JS + r"""
+(function () {
+  var here = __site(location.hostname), vw = innerWidth, vh = innerHeight, seen = {}, out = [];
+  var links = document.querySelectorAll('a[href]');
+  for (var i = 0; i < links.length; i++) {
+    var a = links[i], u;
+    try { u = new URL(a.getAttribute('href'), location.href); } catch (e) { continue; }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') continue;
+    if (__site(u.hostname) !== here) continue;
+    var key = u.origin + u.pathname + u.search;
+    if (key === location.origin + location.pathname + location.search) continue;
+    if (seen[key]) continue;
+    var r = a.getBoundingClientRect();
+    if (!(r.width > 2 && r.height > 2)) continue;
+    var x = r.left + Math.min(r.width / 2, 40), y = r.top + r.height / 2;
+    if (x < 1 || y < 1 || x >= vw - 1 || y >= vh - 1) continue;
+    var hit = document.elementFromPoint(x, y);
+    if (!hit || !(hit === a || a.contains(hit))) continue;
+    var score = a.closest('nav,header,[role=navigation],[role=menu],[role=menubar],menu') ? 3
+      : (a.closest('article,main,h1,h2,h3,[role=main]') ? 2 : 1);
+    seen[key] = 1;
+    out.push({ href: u.href, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, score: score, order: i,
+               text: (a.textContent || a.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 40) });
+  }
+  out.sort(function (p, q) { return q.score - p.score || p.order - q.order; });
+  return JSON.stringify({ total: links.length, candidates: out.slice(0, 40) });
+})()
+"""
+
+ARM_JS = r"""
+(function () {
+  var s = window.__navSweep = { reached: false, target: null, prevented: null,
+    href: location.href, history: history.length, text: (document.body ? document.body.innerText || '' : '').length };
+  window.addEventListener('click', function (e) {
+    var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+    s.reached = true; s.target = a ? a.href : (e.target && e.target.tagName) || null;
+  }, true);
+  window.addEventListener('click', function (e) { s.prevented = e.defaultPrevented; }, false);
+  return 'armed';
+})()
+"""
+
+READ_JS = r"""
+(function () {
+  var s = window.__navSweep || {};
+  return JSON.stringify({ reached: !!s.reached, target: s.target, prevented: s.prevented,
+    hrefBefore: s.href, hrefAfter: location.href, historyDelta: history.length - (s.history || 0),
+    textBefore: s.text, textAfter: (document.body ? document.body.innerText || '' : '').length });
+})()
+"""
+
+STATS_JS = r"""
+(function () {
+  var text = (document.body ? document.body.innerText || '' : '').replace(/\s+/g, ' ').trim().length, boxes = 0;
+  var all = document.body ? document.body.getElementsByTagName('*') : [];
+  for (var i = 0; i < all.length && boxes < 100000; i++) { var r = all[i].getBoundingClientRect(); if (r.width > 0 && r.height > 0) boxes++; }
+  return JSON.stringify({ text: text, boxes: boxes, title: document.title.slice(0, 80), href: location.href });
+})()
+"""
+
+
+def wait_for_load(max_load):
+    waited = 0
+    while os.getloadavg()[0] > max_load:
+        time.sleep(5)
+        waited += 5
+    return waited
+
+
+def js_value(raw):
+    """execute_script's debug form (`String("...")`) to the string the script returned."""
+    if raw is None:
+        return None
+    m = re.fullmatch(r'String\((".*")\)', raw.strip(), re.S)
+    return json.loads(m.group(1)) if m else raw
+
+
+def short(url):
+    p = urlsplit(url or "")
+    return (p.netloc + p.path)[:70] if p.netloc else (url or "")[:70]
+
+
+class Replay:
+    """The loopback replay server for one site's HAR, kept for the site's home loads."""
+
+    def __init__(self, har_gz, workdir):
+        self.har = Path(workdir) / "site.har"
+        with gzip.open(har_gz, "rt", encoding="utf-8") as src:
+            text = src.read()
+        self.har.write_text(text, encoding="utf-8")
+        doc = main_document(json.loads(text))
+        self.home = doc[0] if doc else None
+        self.misses = Path(workdir) / "misses.txt"
+        self.log = open(Path(workdir) / "server.log", "w")
+        server = REPO / "tools" / "replay" / "server.py"
+        self.proc = subprocess.Popen(
+            [sys.executable, str(server), str(self.har), "--port", "0", "--time-scale", "0",
+             "--miss-log", str(self.misses), "--no-tls"],
+            stdout=subprocess.PIPE, stderr=self.log, text=True, cwd=str(server.parent))
+        line = self.proc.stdout.readline().strip()
+        m = re.search(r"(http://127\.0\.0\.1:\d+)", line)
+        self.proxy = m.group(1) if m else None
+
+    def miss_count(self):
+        return len([l for l in self.misses.read_text().splitlines() if l.strip()]) if self.misses.exists() else 0
+
+    def close(self):
+        self.proc.terminate()
+        try:
+            self.proc.wait(5)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.wait(5)
+        self.proc.stdout.close()
+        self.log.close()
+
+
+def capture(args, url, actions, workdir, tag, proxy=None, timeout_ms=None):
+    """One parity-capture run; returns (result dict, console errors list)."""
+    timeout_ms = timeout_ms or args.timeout_ms
+    wait_for_load(args.max_load)
+    console = Path(workdir) / ("%s.console.jsonl" % tag)
+    acts = Path(workdir) / ("%s.actions.json" % tag)
+    acts.write_text(json.dumps(actions), encoding="utf-8")
+    cmd = [args.bin, "--url", url, "--width", "1280", "--height", "800", "--timeout-ms", str(timeout_ms),
+           "--actions", str(acts), "--console-log", str(console)]
+    if proxy:
+        cmd += ["--replay-proxy", proxy]
+    started = time.time()
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_ms / 1000 + 30)
+        lines = [l for l in p.stdout.splitlines() if l.strip().startswith("{")]
+        res = json.loads(lines[-1]) if lines else {"status": "crash", "error": "exit %s: %s" % (p.returncode, p.stderr[-300:])}
+    except subprocess.TimeoutExpired:
+        res = {"status": "timeout", "error": "no result after %.0f s" % (time.time() - started)}
+    res["wall_s"] = round(time.time() - started, 1)
+    errors = []
+    if console.exists():
+        for line in console.read_text(errors="replace").splitlines():
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            # console_file.rs: `kind` console / uncaught / unhandled_rejection, `level`, `message`.
+            if str(rec.get("level", "")).lower() == "error" or rec.get("kind") in ("uncaught", "unhandled_rejection"):
+                errors.append(str(rec.get("message") or "")[:160])
+    return res, errors
+
+
+def step_value(res, i):
+    steps = res.get("action_results") or []
+    return js_value(steps[i].get("value")) if len(steps) > i else None
+
+
+def classify(hop):
+    click, load = hop.get("click") or {}, hop.get("load")
+    if click.get("status") in ("timeout", "crash"):
+        return "crash-or-hang"
+    if hop.get("target"):
+        if load is None:
+            return "crash-or-hang"
+        if load.get("status") in ("timeout", "crash"):
+            return "crash-or-hang"
+        if load.get("status") != "ok":
+            return "blocked-or-refused"
+        stats = load.get("stats") or {}
+        if stats.get("text", 0) < BLANK_TEXT and stats.get("boxes", 0) < BLANK_BOXES:
+            return "loaded-blank"
+        return "ok"
+    probe = click.get("probe") or {}
+    if probe.get("hrefAfter") and probe.get("hrefAfter") != probe.get("hrefBefore"):
+        return "spa-ok" if probe.get("textAfter") != probe.get("textBefore") else "script-no-navigation"
+    if not probe.get("reached") or (probe.get("target") or "") != hop["link"]["href"] and not probe.get("prevented"):
+        return "click-did-nothing"
+    if probe.get("prevented"):
+        return "script-no-navigation"
+    return "click-did-nothing"
+
+
+def sweep_site(args, site, inputs_dir, out):
+    sid, work = site["id"], out / site["id"]
+    work.mkdir(parents=True, exist_ok=True)
+    rec = {"site": sid, "url": site["url"], "hops": []}
+    har = inputs_dir / sid / "rustkit.har.gz" if inputs_dir else None
+    replay = None
+    try:
+        if har and har.exists():
+            replay = Replay(har, work)
+            home, proxy, rec["home_source"] = replay.home or site["url"], replay.proxy, "har:%s" % inputs_dir.name
+        else:
+            home, proxy, rec["home_source"] = site["url"], None, "live"
+        rec["home"] = home
+        res, errors = capture(args, home, [{"type": "eval", "text": DISCOVER_JS}], work, "home", proxy)
+        rec["home_status"], rec["home_error"] = res.get("status"), res.get("error")
+        rec["home_load_ms"], rec["home_console_errors"] = res.get("load_ms"), len(errors)
+        if res.get("status") != "ok":
+            rec["outcome"] = "home-failed"
+            return rec
+        found = json.loads(step_value(res, 0) or "{}")
+        cands = found.get("candidates") or []
+        rec["links_on_page"], rec["candidates"] = found.get("total"), len(cands)
+        if not cands:
+            rec["outcome"] = "no-links"
+            return rec
+        for n, link in enumerate(cands[:args.hops], 1):
+            hop = {"n": n, "link": link}
+            actions = [{"type": "eval", "text": ARM_JS},
+                       {"type": "click", "x": link["x"], "y": link["y"]},
+                       {"type": "live", "ms": args.click_live_ms},
+                       {"type": "eval", "text": READ_JS}]
+            misses_before = replay.miss_count() if replay else 0
+            # The click run loads the home page again before it clicks: it gets the home load's
+            # own time on top of the capture timeout, so a slow home is not counted as a hang.
+            home_ms = int(rec.get("home_load_ms") or 0)
+            cres, _ = capture(args, home, actions, work, "hop%d-click" % n, proxy, args.timeout_ms + home_ms + args.click_live_ms)
+            steps = cres.get("action_results") or []
+            probe = json.loads(step_value(cres, 3) or "{}") if cres.get("status") == "ok" else {}
+            nav = steps[1].get("navigate") if len(steps) > 1 else None
+            asked = (cres.get("navigation_requested") or {}).get("url")
+            hop["click"] = {"status": cres.get("status"), "error": cres.get("error"), "probe": probe,
+                            "navigate": nav, "navigation_requested": asked,
+                            "replay_misses": (replay.miss_count() - misses_before) if replay else None}
+            hop["target"] = nav or asked
+            hop["started_by"] = "link" if nav else ("script" if asked else None)
+            if hop["target"]:
+                lres, lerrors = capture(args, hop["target"], [{"type": "eval", "text": STATS_JS}], work, "hop%d-load" % n)
+                stats = json.loads(step_value(lres, 0) or "{}") if lres.get("status") == "ok" else {}
+                hop["load"] = {"status": lres.get("status"), "error": (lres.get("error") or "")[:200] or None,
+                               "load_ms": lres.get("load_ms"), "stats": stats, "final_url": stats.get("href"),
+                               "console_errors": len(lerrors), "console_error_sample": lerrors[:3],
+                               "wall_s": lres.get("wall_s")}
+            hop["class"] = classify(hop)
+            rec["hops"].append(hop)
+            print("  %s hop %d %-22s %s" % (sid, n, hop["class"], short(link["href"])), flush=True)
+        return rec
+    finally:
+        if replay:
+            replay.close()
+
+
+def report(results, args):
+    lines = ["# IN-SITE-NAV-SWEEP", "",
+             "binary `%s`, %d hops per site, click window %d ms, home from the board archive's HAR when "
+             "present (else live), hop targets loaded live." % (args.bin, args.hops, args.click_live_ms), "",
+             "| site | home | " + " | ".join("hop %d" % i for i in range(1, args.hops + 1)) + " |",
+             "|---|---|" + "---|" * args.hops]
+    counts, examples = {}, {}
+    for r in results:
+        cells = []
+        for hop in r.get("hops", []):
+            c = hop["class"]
+            counts[c] = counts.get(c, 0) + 1
+            examples.setdefault(c, []).append((r["site"], hop))
+            extra = ""
+            if hop.get("load"):
+                extra = " %s" % (hop["load"].get("status") if hop["load"].get("status") != "ok" else "%d ms" % (hop["load"].get("load_ms") or 0))
+            cells.append("%s%s" % (c, extra))
+        cells += ["" for _ in range(args.hops - len(cells))]
+        home = r.get("outcome") or ("%s %s" % (r.get("home_source", "").split(":")[0], "%d ms" % (r.get("home_load_ms") or 0)))
+        lines.append("| %s | %s | %s |" % (r["site"], home, " | ".join(cells)))
+        if r.get("outcome"):
+            counts[r["outcome"]] = counts.get(r["outcome"], 0) + 1
+    lines += ["", "## Outcomes", ""] + ["- %s: %d" % (c, counts[c]) for c in sorted(counts, key=lambda c: -counts[c])]
+    lines += ["", "## Failure examples", ""]
+    for c in CLASSES[2:]:
+        for site, hop in examples.get(c, [])[:3]:
+            click = hop.get("click") or {}
+            lines.append("- %s: %s hop %d `%s` (%s): click %s, prevented %s, navigate %s, script nav %s%s" % (
+                c, site, hop["n"], short(hop["link"]["href"]), hop["link"].get("text", "")[:30],
+                "reached" if (click.get("probe") or {}).get("reached") else "not reached",
+                (click.get("probe") or {}).get("prevented"), short(click.get("navigate")) or "-",
+                short(click.get("navigation_requested")) or "-",
+                "; load %s %s" % ((hop.get("load") or {}).get("status"), ((hop.get("load") or {}).get("error") or "")[:100]) if hop.get("load") else ""))
+    return "\n".join(lines) + "\n"
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--bin", required=True, help="parity-capture binary")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--sites-file", default=str(REPO / "websuite" / "realsite-top25.json"))
+    ap.add_argument("--inputs", help="board archive dir (default: the newest under %s)" % INPUTS)
+    ap.add_argument("--only", help="comma-separated site ids")
+    ap.add_argument("--hops", type=int, default=5)
+    ap.add_argument("--click-live-ms", type=int, default=1500)
+    ap.add_argument("--timeout-ms", type=int, default=30000)
+    ap.add_argument("--max-load", type=float, default=14.0)
+    args = ap.parse_args()
+    sites = json.loads(Path(args.sites_file).read_text())["sites"]
+    if args.only:
+        keep = set(args.only.split(","))
+        sites = [s for s in sites if s["id"] in keep]
+    inputs = Path(args.inputs) if args.inputs else (max(INPUTS.iterdir(), key=lambda p: p.stat().st_mtime) if INPUTS.exists() else None)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    results = []
+    for site in sites:
+        print("%s ..." % site["id"], flush=True)
+        try:
+            results.append(sweep_site(args, site, inputs, out))
+        except Exception as e:  # a harness failure is recorded, not fatal to the sweep
+            results.append({"site": site["id"], "outcome": "harness-error", "error": repr(e), "hops": []})
+        (out / "results.json").write_text(json.dumps({"inputs": str(inputs), "results": results}, indent=1))
+    (out / "report.md").write_text(report(results, args))
+    print((out / "report.md").read_text())
+
+
+if __name__ == "__main__":
+    main()
