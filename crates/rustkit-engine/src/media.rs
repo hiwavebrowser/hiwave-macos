@@ -178,12 +178,43 @@ struct MseAudio;
 fn audio_position(audio: Option<&MseAudio>, seeks: u64) -> Option<f64> {
     let a = audio.filter(|a| a.running && a.seeks == seeks)?;
     let t = a.out.time();
+    // A test's audio device that stopped (`stall_audio_clock`): the clock stands where it was.
+    #[cfg(test)]
+    let t = STALLED_AUDIO.with(|s| match s.get() {
+        StallAudio::Off => t,
+        StallAudio::Armed => {
+            s.set(StallAudio::At(t));
+            t
+        }
+        StallAudio::At(at) => at,
+    });
     (t.is_finite() && a.out.rendering() && !a.out.failed()).then_some(t)
 }
 
 #[cfg(not(target_os = "macos"))]
 fn audio_position(_: Option<&MseAudio>, _: u64) -> Option<f64> {
     None
+}
+
+/// A test's stalled audio device (MSE-AUDIO-CLOCK-FLAKE, R2 on #1832): from the next read on,
+/// the output's clock stands where that read found it.
+#[cfg(test)]
+#[derive(Clone, Copy)]
+enum StallAudio {
+    Off,
+    Armed,
+    At(f64),
+}
+
+#[cfg(test)]
+thread_local! {
+    static STALLED_AUDIO: std::cell::Cell<StallAudio> = const { std::cell::Cell::new(StallAudio::Off) };
+}
+
+/// Stall (or resume) this thread's audio output clocks as a device that stops would.
+#[cfg(test)]
+pub(crate) fn stall_audio_clock(on: bool) {
+    STALLED_AUDIO.with(|s| s.set(if on { StallAudio::Armed } else { StallAudio::Off }));
 }
 
 /// How far ahead of the position audio is queued, in seconds.

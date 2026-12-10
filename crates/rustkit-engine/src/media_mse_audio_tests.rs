@@ -144,3 +144,56 @@ fn the_audio_clock_follows_play_pause_and_seek() {
     assert!(t > 3.2, "played on from 3 to {t}");
     heard("after the seek", a, t);
 }
+
+/// Load the rig's audio-and-video stream, ready to play.
+fn ready_page() -> Page {
+    let mut page = Page::open_with(Some(Arc::new(NoPlayers)));
+    page.engine
+        .execute_script(
+            page.view,
+            "window.__ready = false; (async () => { const r = new Rig(); window.__rig = r; \
+             await r.open(); r.add('video/mp4; codecs=\"avc1.42E01E, mp4a.40.2\"'); \
+             for (const s of ['init.mp4', 'seg1.m4s', 'seg2.m4s', 'seg3.m4s', 'seg4.m4s']) \
+             await r.append(0, '/av/' + s); r.ms.endOfStream(); window.__ready = true; })(); 0",
+        )
+        .expect("case");
+    until(&mut page, "window.__ready");
+    page
+}
+
+/// R2 on #1832: an audio device that never starts (or stops: an output switch, sleep, no
+/// device) holds the position for at most the start allowance (400 ms; Chrome 148 holds a
+/// first play 160-190 ms), then the page's clock moves it.
+#[test]
+fn a_stalled_audio_clock_holds_the_position_only_briefly() {
+    let mut page = ready_page();
+    crate::media::stall_audio_clock(true);
+    page.engine
+        .execute_script(page.view, "__rig.v.play(); 0")
+        .expect("play");
+    run(&mut page, 1500);
+    crate::media::stall_audio_clock(false);
+    let t = position(&mut page);
+    assert!(t > 0.9, "the position stood with the stalled sound: {t}");
+}
+
+/// R2 on #1832: a rate change while playing (a speed control) moves the position and the
+/// sound at the new rate.
+#[test]
+fn a_rate_change_while_playing_moves_the_position_and_the_sound() {
+    let mut page = ready_page();
+    page.engine
+        .execute_script(page.view, "__rig.v.play(); 0")
+        .expect("play");
+    run(&mut page, 500);
+    let t0 = position(&mut page);
+    page.engine
+        .execute_script(page.view, "__rig.v.playbackRate = 2; 0")
+        .expect("rate");
+    run(&mut page, 1000);
+    let t1 = position(&mut page);
+    let (a, _) = audio(&page).expect("audio");
+    assert!(t1 - t0 > 1.6, "at rate 2 for 1 s the position moved {:.3}", t1 - t0);
+    heard("at rate 2", a, t1);
+}
+
