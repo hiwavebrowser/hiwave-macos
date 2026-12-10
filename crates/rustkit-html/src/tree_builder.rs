@@ -996,12 +996,17 @@ impl<S: TreeSink> TreeBuilder<S> {
             Token::StartTag {
                 name, attrs, self_closing: _
             } if matches!(name.as_str(), "base" | "basefont" | "bgsound" | "link" | "meta") => {
+                // Whitespace before it is a head text node where it stands (§13.2.6.4.4).
+                self.flush_text();
                 let _node_id = self.sink.start_element(name.clone(), attrs.into_iter().collect(), true);
                 // Void element, no end tag needed
             }
             Token::StartTag {
                 name, attrs, self_closing: _
             } if matches!(name.as_str(), "title" | "style" | "script" | "noframes") => {
+                // Flush first: buffered whitespace otherwise becomes the
+                // first characters of this element's text.
+                self.flush_text();
                 let node_id = self.sink.start_element(name.clone(), attrs.into_iter().collect(), false);
                 self.open_elements.push((name, node_id));
                 // No "text" mode here: `process_token` sends this element's
