@@ -207,3 +207,33 @@ fn a_write_over_quota_throws_and_stores_nothing() {
         var r = stored + ' ' + err + ' ' + localStorage.length; localStorage.clear(); r";
     assert_eq!(rig.run(tab, probe), "4 QuotaExceededError/true/22 4", "Chrome 148");
 }
+
+/// The app runs one engine per content view, some on their own content
+/// thread. A tab in another engine shares the origin's `localStorage`,
+/// not the other tab's `sessionStorage`, and hears the `storage` event at
+/// its next live turn.
+#[test]
+fn a_tab_in_another_engine_shares_local_storage_and_hears_its_writes() {
+    let mut rig = Rig::new();
+    let first = rig.view();
+    rig.load(first, "127.0.0.1", "/one");
+    // A second engine (the store is the process's, whichever thread an engine runs on).
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let tab = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 200 }).expect("view");
+    let url = Url::parse(&format!("http://127.0.0.1:{}/three", rig.port)).unwrap();
+    rt.block_on(engine.load_url(tab, url)).expect("load_url");
+    rig.run(first, "localStorage.setItem('k', 'v1'); sessionStorage.setItem('s', 's1'); ''");
+    let read = |engine: &mut Engine| {
+        let out = engine
+            .execute_script(
+                tab,
+                "[localStorage.getItem('k'), String(sessionStorage.getItem('s')), __events.join(';')].join('|')",
+            )
+            .expect("script");
+        out.trim_start_matches("String(\"").trim_end_matches("\")").to_string()
+    };
+    assert_eq!(read(&mut engine), "v1|null|", "shared, and no event before the other engine's turn");
+    rt.block_on(engine.pump_live(tab, 16));
+    assert_eq!(read(&mut engine), "v1|null|k,,v1,/one,local", "the event, at the next live turn");
+}
