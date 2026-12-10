@@ -734,10 +734,16 @@ fn chrome_html_with_bridge() -> String {
     html_with_bridge(CHROME_HTML, CHROME_OUTSIDE_CLICK)
 }
 
-/// What Cmd+L (the Focus Address Bar menu item) runs in the chrome.
-#[cfg(target_os = "macos")]
+/// What Cmd+L (the Focus Address Bar menu item) and a new tab run in the
+/// chrome.
 const FOCUS_ADDRESS_BAR_JS: &str =
     "document.getElementById('urlInput').focus(); document.getElementById('urlInput').select();";
+
+/// What a tab switch to a page runs in the chrome: the address bar drops
+/// what was typed and lets go of the focus, and shows the page's URL (the
+/// state this turn sent, `updateUrl`, which a focused, edited bar skips).
+const RELEASE_ADDRESS_BAR_JS: &str = "(function () { var u = document.getElementById('urlInput'); \
+     urlInputEdited = false; if (document.activeElement === u) u.blur(); u.value = urlBarPageUrl; })();";
 
 /// Load one of the app's own documents (the chrome, a panel; built with
 /// [`html_with_bridge`]) into `view`, and make it an app-owned view first (CH3.A7): only
@@ -1212,6 +1218,31 @@ fn ipc_log_shape(body: &str, response: &ipc::IpcResponse) -> String {
 /// The chrome's `window.ipc` messages, as the WebKit chrome view hands
 /// them over. A function, not the handler closure, so the RustKit chrome
 /// view (CH3.A2) can feed it the same messages.
+/// What the app does for an `execute_command` answer's `result` (the
+/// command palette, from the chrome or the shelf): the events to send.
+fn command_action_events(result: &serde_json::Value) -> Vec<UserEvent> {
+    let Some(action) = result.get("action").and_then(|a| a.as_str()) else {
+        return Vec::new();
+    };
+    match action {
+        "navigate" => match result.get("url").and_then(|u| u.as_str()) {
+            Some(url) => vec![UserEvent::Navigate(url.to_string(), NavInitiator::Browser)],
+            None => vec![UserEvent::NewTab],
+        },
+        // The command already made the tab (`handle_execute_command`).
+        "new_tab" => vec![UserEvent::SyncTabs, UserEvent::SyncWorkspaces, UserEvent::NewTab],
+        "reload" => vec![UserEvent::Reload],
+        "go_back" => vec![UserEvent::GoBack],
+        "go_forward" => vec![UserEvent::GoForward],
+        // Vault is now accessed via Settings
+        "open_vault" => vec![UserEvent::OpenSettings],
+        _ => {
+            info!("Unhandled action: {}", action);
+            Vec::new()
+        }
+    }
+}
+
 fn handle_chrome_ipc(
     body: &str,
     chrome_proxy: &tao::event_loop::EventLoopProxy<UserEvent>,
@@ -1284,44 +1315,13 @@ fn handle_chrome_ipc(
                     }
                 }
             }
-            IpcMessage::ExecuteCommand { ref id } => {
-                let _cmd_id = id.clone();
+            IpcMessage::ExecuteCommand { .. } => {
                 let response = ipc::commands::handle_message(&chrome_state, msg);
                 info!("Command execution response: {}", ipc_log_shape(body, &response));
-
                 if let ipc::IpcResponse::Success { data } = response {
                     if let Some(result) = data.get("result") {
-                        if let Some(action) = result.get("action").and_then(|a| a.as_str())
-                        {
-                            match action {
-                                "navigate" => {
-                                    if let Some(url) =
-                                        result.get("url").and_then(|u| u.as_str())
-                                    {
-                                        let _ = chrome_proxy.send_event(
-                                            UserEvent::Navigate(url.to_string(), NavInitiator::Browser),
-                                        );
-                                    } else {
-                                        let _ = chrome_proxy.send_event(UserEvent::NewTab);
-                                    }
-                                }
-                                "reload" => {
-                                    let _ = chrome_proxy.send_event(UserEvent::Reload);
-                                }
-                                "go_back" => {
-                                    let _ = chrome_proxy.send_event(UserEvent::GoBack);
-                                }
-                                "go_forward" => {
-                                    let _ = chrome_proxy.send_event(UserEvent::GoForward);
-                                }
-                                "open_vault" => {
-                                    // Vault is now accessed via Settings
-                                    let _ = chrome_proxy.send_event(UserEvent::OpenSettings);
-                                }
-                                _ => {
-                                    info!("Unhandled action: {}", action);
-                                }
-                            }
+                        for event in command_action_events(result) {
+                            let _ = chrome_proxy.send_event(event);
                         }
                     }
                 }
@@ -1655,48 +1655,15 @@ fn handle_shelf_ipc(
                         let _ = shelf_proxy.send_event(UserEvent::ShowCommands(json));
                     }
                 }
-                IpcMessage::ExecuteCommand { ref id } => {
-                    let _cmd_id = id.clone();
+                IpcMessage::ExecuteCommand { .. } => {
                     let response = ipc::commands::handle_message(shelf_state, msg);
                     info!("Command execution response: {}", ipc_log_shape(body, &response));
                     // Close shelf after executing command
                     let _ = shelf_proxy.send_event(UserEvent::CollapseShelf);
-
                     if let ipc::IpcResponse::Success { data } = response {
                         if let Some(result) = data.get("result") {
-                            if let Some(action) =
-                                result.get("action").and_then(|a| a.as_str())
-                            {
-                                match action {
-                                    "navigate" => {
-                                        if let Some(url) =
-                                            result.get("url").and_then(|u| u.as_str())
-                                        {
-                                            let _ = shelf_proxy.send_event(
-                                                UserEvent::Navigate(url.to_string(), NavInitiator::Browser),
-                                            );
-                                        } else {
-                                            let _ =
-                                                shelf_proxy.send_event(UserEvent::NewTab);
-                                        }
-                                    }
-                                    "reload" => {
-                                        let _ = shelf_proxy.send_event(UserEvent::Reload);
-                                    }
-                                    "go_back" => {
-                                        let _ = shelf_proxy.send_event(UserEvent::GoBack);
-                                    }
-                                    "go_forward" => {
-                                        let _ =
-                                            shelf_proxy.send_event(UserEvent::GoForward);
-                                    }
-                                    "open_vault" => {
-                                        // Vault is now accessed via Settings
-                                        let _ =
-                                            shelf_proxy.send_event(UserEvent::OpenSettings);
-                                    }
-                                    _ => {}
-                                }
+                            for event in command_action_events(result) {
+                                let _ = shelf_proxy.send_event(event);
                             }
                         }
                     }
@@ -2058,6 +2025,43 @@ fn sync_history_to_chrome(state: &Arc<Mutex<AppState>>, chrome: &impl ChromeUi) 
         let history = s.visit_history_snapshot();
         let json = serde_json::to_string(&history).unwrap_or_else(|_| "[]".to_string());
         chrome.send_state("history", json);
+    }
+}
+
+/// A new tab (`UserEvent::NewTab`: Cmd+T, the + button, the command
+/// palette): the start page in the content view and an empty address bar
+/// that has the keyboard, as Chrome focuses the new tab's omnibox. Without
+/// the keyboard, a URL typed after Cmd+T went to the start page when the
+/// page had held the keyboard, and nothing loaded (NEWTAB-URL-NO-LOAD).
+fn open_new_tab_page(state: &Arc<Mutex<AppState>>, content: &impl ContentWebViewOps, chrome: &impl ChromeUi) {
+    info!("New tab - navigating to start page");
+    load_new_tab(content);
+    chrome_url(chrome, "");
+    sync_shield_to_chrome(state, chrome);
+    let _ = chrome.eval(FOCUS_ADDRESS_BAR_JS);
+    chrome.take_keyboard();
+}
+
+/// The tab a close or a switch selected (`UserEvent::ShowSelectedTab`):
+/// its page in the content view, and the keyboard where Chrome puts it for
+/// that tab: a new tab page's address bar, else the page, with the bar
+/// showing the page's URL and not what was typed in another tab (#1790 R1).
+fn show_selected_tab(state: &Arc<Mutex<AppState>>, content: &impl ContentWebViewOps, chrome: &impl ChromeUi, id: u64) {
+    // An intervening shortcut or close may already have selected another tab.
+    let url = state.lock().ok().and_then(|mut s| s.take_selected_tab_url(id));
+    let Some(url) = url else {
+        return;
+    };
+    let new_tab_page = url == NEW_TAB_URL;
+    if navigate_content(url, NavInitiator::Browser, state, content, chrome) != NavOutcome::Followed {
+        return;
+    }
+    if new_tab_page {
+        let _ = chrome.eval(FOCUS_ADDRESS_BAR_JS);
+        chrome.take_keyboard();
+    } else {
+        let _ = chrome.eval(RELEASE_ADDRESS_BAR_JS);
+        content.take_keyboard();
     }
 }
 
@@ -3409,7 +3413,10 @@ fn main() {
         use std::sync::atomic::AtomicU64;
         let blocked_counter = Arc::new(AtomicU64::new(0));
         
-        let rustkit_view = RustKitView::with_shield_counter(&window, bounds, Some(blocked_counter))
+        // The Settings "shield" switch, shared with the interceptor so a
+        // saved change reaches this view (SHIELD-SETTING-UNWIRED).
+        let shield_switch = state.lock().unwrap().shield_switch();
+        let rustkit_view = RustKitView::with_shield_counter(&window, bounds, Some((blocked_counter, shield_switch)))
             .expect("Failed to create RustKit view");
         // An inserted script's fetch finishes off this thread. Posting
         // here wakes `MainEventsCleared`, which runs the script. The loop
@@ -4518,7 +4525,14 @@ fn main() {
                             if from_user {
                                 info!(url = %crate::page_url_for_log(&url), "Link clicked");
                             } else {
-                                info!(url = %crate::page_url_for_log(&url), "Script navigation");
+                                // NAV-FORMS: what asked (link, form, assign,
+                                // replace, reload, refresh) and the page's
+                                // innermost frames, places cut to origin and path.
+                                info!(
+                                    url = %crate::page_url_for_log(&url),
+                                    initiator = %view.script_navigation_initiator(),
+                                    "Script navigation"
+                                );
                             }
                             let _ = click_proxy.send_event(UserEvent::Navigate(url, NavInitiator::Page));
                         }
@@ -4572,11 +4586,7 @@ fn main() {
                         navigate_content(url, initiator, &state_for_events, &*content_for_events, &*chrome_for_events);
                     }
                     UserEvent::ShowSelectedTab(id) => {
-                        // An intervening shortcut or close may already have selected another tab.
-                        let url = state_for_events.lock().ok().and_then(|mut s| s.take_selected_tab_url(id));
-                        if let Some(url) = url {
-                            navigate_content(url, NavInitiator::Browser, &state_for_events, &*content_for_events, &*chrome_for_events);
-                        }
+                        show_selected_tab(&state_for_events, &*content_for_events, &chrome_for_events, id);
                     }
                     UserEvent::PersistTabSelection(id) => {
                         if let Ok(s) = state_for_events.lock() {
@@ -4676,13 +4686,7 @@ fn main() {
                         }
                     }
                     UserEvent::NewTab => {
-                        info!("New tab - navigating to start page");
-                        #[cfg(target_os = "macos")]
-                        load_new_tab(&*content_for_events);
-                        #[cfg(not(target_os = "macos"))]
-                        load_new_tab(&*content_for_events);
-                        chrome_url(&*chrome_for_events, "");
-                        sync_shield_to_chrome(&state_for_events, &chrome_for_events);
+                        open_new_tab_page(&state_for_events, &*content_for_events, &chrome_for_events);
                     }
                     UserEvent::UpdateTitle(title) => {
                         let trimmed = title.trim();
@@ -5441,6 +5445,9 @@ fn main() {
                             let mut state = state_for_events.lock().unwrap();
                             save_settings_reply(&mut state, settings_value)
                         }.to_string();
+                        // The shield switch may have changed: the toolbar's
+                        // shield state follows it (SHIELD-SETTING-UNWIRED).
+                        sync_shield_to_chrome(&state_for_events, &chrome_for_events);
 
                         if let Some((_, ref settings_wv)) = *settings_window_for_events.lock().unwrap() {
                             let script = format!("window.postMessage({}, '*');", result_json);

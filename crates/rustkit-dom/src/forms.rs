@@ -1566,7 +1566,7 @@ impl FormState {
         match enctype {
             FormEnctype::UrlEncoded => Self::encode_url(entries),
             FormEnctype::TextPlain => Self::encode_text_plain(entries),
-            FormEnctype::MultipartFormData => Self::encode_multipart(entries, &Self::new_boundary()),
+            FormEnctype::MultipartFormData => Self::encode_multipart_with_boundary(entries).0,
         }
     }
 
@@ -1584,21 +1584,6 @@ impl FormState {
     /// encoding algorithm"; Chrome 148).
     fn escape_multipart(s: &str) -> String {
         s.replace('"', "%22").replace('\r', "%0D").replace('\n', "%0A")
-    }
-
-    /// The `application/x-www-form-urlencoded` serializer (WHATWG URL §5.1): ASCII letters and
-    /// digits and `*-._` stay, a space is `+`, every other byte is `%XX`. (`urlencoding::encode`
-    /// is the percent-encoder of a URL component: it writes `%20`, keeps `~`, encodes `*`.)
-    fn form_urlencode(s: &str) -> String {
-        let mut out = String::with_capacity(s.len());
-        for &b in s.as_bytes() {
-            match b {
-                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'*' | b'-' | b'.' | b'_' => out.push(b as char),
-                b' ' => out.push('+'),
-                _ => out.push_str(&format!("%{b:02X}")),
-            }
-        }
-        out
     }
 
     /// Every lone CR and every lone LF becomes CRLF (HTML "constructing the entry list": names and
@@ -1624,22 +1609,28 @@ impl FormState {
         out
     }
 
+    /// The `application/x-www-form-urlencoded` serializer (WHATWG URL §5.2): a space
+    /// is `+`, and every byte but ASCII alphanumerics and `*-._` is percent-encoded,
+    /// as Chrome 148 sends a form (NAV-FORMS). It used to percent-encode a space as
+    /// `%20` and leave `~` as it was.
     fn encode_url(entries: &[FormDataEntry]) -> Vec<u8> {
-        let parts: Vec<String> = entries
-            .iter()
-            .filter_map(|e| {
-                if let FormDataValue::String(v) = &e.value {
-                    Some(format!(
-                        "{}={}",
-                        Self::form_urlencode(&e.name),
-                        Self::form_urlencode(v)
-                    ))
-                } else {
-                    None
-                }
-            })
-            .collect();
-        parts.join("&").into_bytes()
+        let mut out = url::form_urlencoded::Serializer::new(String::new());
+        for e in entries {
+            if let FormDataValue::String(v) = &e.value {
+                out.append_pair(&Self::crlf(&e.name), &Self::crlf(v));
+            }
+        }
+        out.finish().into_bytes()
+    }
+
+    /// Converting the entry list to name-value pairs normalizes every line break (a
+    /// lone CR, a lone LF, or CRLF) to CRLF (HTML "convert to a list of name-value
+    /// pairs"; Chrome 148 sends a textarea's `a\nb` as `a%0D%0Ab`).
+    fn crlf(text: &str) -> std::borrow::Cow<'_, str> {
+        if !text.contains(['\r', '\n']) {
+            return std::borrow::Cow::Borrowed(text);
+        }
+        std::borrow::Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n").replace('\n', "\r\n"))
     }
 
     fn encode_text_plain(entries: &[FormDataEntry]) -> Vec<u8> {
@@ -1654,6 +1645,22 @@ impl FormState {
             })
             .collect();
         parts.concat().into_bytes()
+    }
+
+    /// The multipart body and the boundary that delimits it. The body is built once, for a
+    /// boundary that occurs in none of its parts (a file's bytes included); a collision is
+    /// vanishingly rare, but a body that contains its own delimiter is a corrupt request.
+    pub fn encode_multipart_with_boundary(entries: &[FormDataEntry]) -> (Vec<u8>, String) {
+        loop {
+            let boundary = Self::new_boundary();
+            let body = Self::encode_multipart(entries, &boundary);
+            let delimiter = format!("--{boundary}");
+            let seen = body.windows(delimiter.len()).filter(|w| *w == delimiter.as_bytes()).count();
+            // One delimiter before each entry and the closing one.
+            if seen == entries.len() + 1 {
+                return (body, boundary);
+            }
+        }
     }
 
     fn encode_multipart(entries: &[FormDataEntry], boundary: &str) -> Vec<u8> {
@@ -1720,18 +1727,22 @@ impl FormState {
             FormMethod::Get => {
                 // Append data to URL as query string
                 let query = String::from_utf8_lossy(&FormState::encode_url(entries)).to_string();
+                // HTML "mutate action URL": the query is replaced by the form's data
+                // (the action's own query goes, as in Chrome 148); a fragment stays.
+                // It used to be appended to the action's query (NAV-FORMS).
                 let final_url = match url::Url::parse(&url) {
-                    // Into the query, ahead of any fragment.
                     Ok(mut parsed) => {
-                        let joined = match parsed.query() {
-                            Some(existing) => format!("{}&{}", existing, query),
-                            None => query,
-                        };
-                        parsed.set_query(Some(&joined));
+                        parsed.set_query(Some(&query));
                         parsed.to_string()
                     }
-                    Err(_) if url.contains('?') => format!("{}&{}", url, query),
-                    Err(_) => format!("{}?{}", url, query),
+                    Err(_) => {
+                        let (rest, fragment) = match url.find('#') {
+                            Some(at) => (&url[..at], &url[at..]),
+                            None => (url.as_str(), ""),
+                        };
+                        let path = rest.split('?').next().unwrap_or(rest);
+                        format!("{}?{}{}", path, query, fragment)
+                    }
                 };
 
                 FormSubmission {
@@ -1749,20 +1760,8 @@ impl FormState {
                         "application/x-www-form-urlencoded".to_string(),
                     ),
                     FormEnctype::MultipartFormData => {
-                        let mut boundary = FormState::new_boundary();
-                        // Not in any value (a file's bytes included): vanishingly rare, cheap to ensure.
-                        while FormState::encode_multipart(entries, &boundary)
-                            .windows(boundary.len() + 2)
-                            .filter(|w| w.starts_with(b"--") && &w[2..] == boundary.as_bytes())
-                            .count()
-                            != entries.len() + 1
-                        {
-                            boundary = FormState::new_boundary();
-                        }
-                        (
-                            FormState::encode_multipart(entries, &boundary),
-                            format!("multipart/form-data; boundary={boundary}"),
-                        )
+                        let (body, boundary) = FormState::encode_multipart_with_boundary(entries);
+                        (body, format!("multipart/form-data; boundary={boundary}"))
                     }
                     FormEnctype::TextPlain => (
                         FormState::encode_form_data(entries, enctype),
@@ -2268,8 +2267,7 @@ mod tests {
 
         let encoded = FormState::encode_form_data(&entries, FormEnctype::UrlEncoded);
         let encoded_str = String::from_utf8(encoded).unwrap();
-        // A form serializes a space as `+` (Chrome 148; see form_encoding_tests).
-        assert!(encoded_str.contains("name=John+Doe"));
+        assert!(encoded_str.contains("name=John+Doe"), "a space is + (Chrome 148)");
         assert!(encoded_str.contains("email=john%40example.com"));
     }
 
@@ -2536,7 +2534,7 @@ mod tests {
 
         let submission = form.create_submission("https://example.com/page", &entries);
         assert!(submission.is_get());
-        assert!(submission.url.contains("/search?q=hello+world"));
+        assert!(submission.url.contains("/search?q=hello+world"), "a space is + (Chrome 148)");
         assert!(submission.body.is_none());
     }
 

@@ -19,6 +19,8 @@ use std::sync::Arc;
 use rustkit_bindings::{DomBindings, DomDirty};
 // Re-export IpcMessage for external use
 pub use rustkit_bindings::IpcMessage;
+/// The network identity profile (docs/NETWORK_IDENTITY.md).
+pub use rustkit_http::identity;
 /// The clipboard edit commands use (CH2.E1); a platform one plugs in with
 /// [`Engine::set_clipboard`].
 pub use rustkit_dom::clipboard::{self, Clipboard, MemoryClipboard, SharedClipboard};
@@ -583,6 +585,8 @@ mod flex_remeasure_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
 mod emoji_presentation_fallback_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
+mod inline_block_scroll_baseline_tests;
+#[cfg(all(test, feature = "headless", target_os = "macos"))]
 mod inline_content_area_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
 mod inline_flex_baseline_tests;
@@ -801,6 +805,8 @@ mod annex_b_tests;
 mod font_family_serialization_tests;
 #[cfg(test)]
 mod match_media_tests;
+#[cfg(all(test, feature = "headless", target_os = "macos"))]
+mod max_content_line_break_tests;
 #[cfg(test)]
 mod computed_content_tests;
 mod computed_read;
@@ -951,7 +957,8 @@ mod media_fetch_tests;
 mod media_host_tests;
 #[cfg(all(test, feature = "headless"))]
 mod media_mse_attach_tests;
-#[cfg(all(test, feature = "headless"))]
+// AAC through AVFoundation (`Media::mse_audio`, `rustkit_media::audio_sync`): macOS only.
+#[cfg(all(test, feature = "headless", target_os = "macos"))]
 mod media_mse_audio_tests;
 #[cfg(all(test, feature = "headless"))]
 mod media_mse_decode_error_tests;
@@ -959,6 +966,9 @@ mod media_mse_decode_error_tests;
 mod media_mse_frame_tests;
 #[cfg(all(test, feature = "headless"))]
 mod media_mse_play_tests;
+// macOS only: it reads the AVFoundation audio output (`mse_audio`, macOS-only).
+#[cfg(all(test, feature = "headless", target_os = "macos"))]
+mod media_mse_switch_tests;
 #[cfg(all(test, feature = "headless"))]
 mod media_play_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1103,6 +1113,8 @@ mod glyph_phase_tests;
 mod text_coverage_tests;
 #[cfg(all(test, feature = "headless"))]
 mod vector_clip_tests;
+#[cfg(all(test, feature = "headless", target_os = "macos"))]
+mod vertical_align_text_top_tests;
 #[cfg(all(test, feature = "headless"))]
 mod form_control_decoration_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1196,6 +1208,8 @@ mod border_shorthand_no_style_tests;
 #[cfg(all(test, feature = "headless"))]
 mod float_percent_height_tests;
 #[cfg(all(test, feature = "headless"))]
+mod abspos_static_block_cb_tests;
+#[cfg(all(test, feature = "headless"))]
 mod abspos_static_margin_tests;
 #[cfg(all(test, feature = "headless"))]
 mod abspos_static_rest_tests;
@@ -1203,10 +1217,14 @@ mod abspos_static_rest_tests;
 mod abspos_inline_line_tests;
 #[cfg(all(test, feature = "headless"))]
 mod flex_basis_calc_tests;
+#[cfg(all(test, feature = "headless"))]
+mod gradient_two_position_stop_tests;
 #[cfg(test)]
 mod grid_in_flex_tests;
 #[cfg(test)]
 mod grid_inline_item_percent_tests;
+#[cfg(all(test, feature = "headless"))]
+mod rotated_clip_tests;
 #[cfg(all(test, feature = "headless"))]
 mod grid_auto_repeat_percent_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1235,6 +1253,8 @@ mod grid_fit_content_tests;
 mod flex_float_tests;
 #[cfg(test)]
 mod nested_layout_matrix_tests;
+#[cfg(test)]
+mod network_identity_tests;
 #[cfg(test)]
 mod zero_font_size_tests;
 #[cfg(test)]
@@ -1827,8 +1847,53 @@ const MAX_PENDING_INPUTS: usize = 256;
 /// nested-browsing-contexts plan) so that a nested document can own one
 /// too. A pure move: no field changed name, type or meaning, and
 /// `ViewState` derefs to it, so `view.document` reads as before.
+/// HTML §2.4.1 "document base URL": the first `<base>` with an `href`, in tree order,
+/// its `href` parsed against the document's URL; else (none, or it does not parse) the
+/// document's URL. The base for a followed link, a form's action and the document's
+/// resources (NAV-FORMS); script reads the same through `document.baseURI`.
+fn document_base_url(document: &Document, doc_url: Option<&Url>) -> Option<Url> {
+    fn first_base_href(node: &Rc<Node>) -> Option<String> {
+        if let NodeType::Element { tag_name, attributes, .. } = &node.node_type {
+            if tag_name.eq_ignore_ascii_case("base") {
+                if let Some(href) = attributes.get("href") {
+                    return Some(href.clone());
+                }
+            }
+        }
+        node.children().iter().find_map(first_base_href)
+    }
+    let href = first_base_href(document.root());
+    match (href, doc_url) {
+        (Some(href), Some(doc)) => doc.join(href.trim()).ok().or_else(|| Some(doc.clone())),
+        (Some(href), None) => Url::parse(href.trim()).ok(),
+        (None, doc) => doc.cloned(),
+    }
+}
+
+impl DocState {
+    /// The document base URL ([`document_base_url`]), worked out again only after the
+    /// DOM or the document's URL changed.
+    fn base_url(&self) -> Option<Url> {
+        let generation = rustkit_dom::mutation_generation();
+        if let Some((at, url, base)) = self.base_url_cache.borrow().as_ref() {
+            if *at == generation && *url == self.url {
+                return base.clone();
+            }
+        }
+        let base = match &self.document {
+            Some(document) => document_base_url(document, self.url.as_ref()),
+            None => self.url.clone(),
+        };
+        *self.base_url_cache.borrow_mut() = Some((generation, self.url.clone(), base.clone()));
+        base
+    }
+}
+
 struct DocState {
     url: Option<Url>,
+    /// The document base URL as last worked out ([`DocState::base_url`]), with the
+    /// DOM generation and document URL it was worked out for.
+    base_url_cache: std::cell::RefCell<Option<(u64, Option<Url>, Option<Url>)>>,
     title: Option<String>,
     /// The HTTP status the view's document came with; None for a document
     /// that came from no response (`load_html`).
@@ -1863,6 +1928,10 @@ struct DocState {
     /// (incremental-restyle PR 1: logged, not acted on). Taken by
     /// `relayout`, which keeps it in `last_dirty`.
     pending_dirty: Option<restyle_invalidation::DirtySet>,
+    /// RETAINED-STYLES-SPLICE cluster B: the elements whose class or id the flushed writes changed,
+    /// and the parents whose children changed: the identity selectors under them may have changed
+    /// with no restyle (`identity_roots`). Taken by `relayout` with `pending_dirty`.
+    pending_identity: Vec<usize>,
     /// TREE-REUSE (a): the per-element styles of this view's last build, kept for the next one
     /// while `RUSTKIT_RETAINED_STYLES` is on (`RetainedStylesScope`).
     retained_styles: Option<StyleMemo>,
@@ -2129,6 +2198,9 @@ struct ViewState {
     primary_button_down: bool,
     /// The element the press in progress landed on (raw NodeId).
     press_target: Option<usize>,
+    /// The image button the person's click being handled hit, and where in it from
+    /// its padding edge, for the submission's `name.x`/`name.y` (`click_at_point`).
+    image_click: std::cell::Cell<Option<(usize, i32, i32)>>,
     select_drag: Option<selection::SelectDrag>,
     /// Which press of a multi-click the button went down for (1 single,
     /// 2 double...): the release fires `dblclick` after the second.
@@ -2313,6 +2385,7 @@ impl ViewState {
         self.lay.focus_visible.set(false);
         self.lay.rule_reads.borrow_mut().take();
         self.pending_dirty = None;
+        self.pending_identity.clear();
         self.retained_styles = None;
         self.last_dirty = None;
         self.pointer_restyle = false;
@@ -2554,7 +2627,8 @@ pub struct EngineConfig {
 impl Default for EngineConfig {
     fn default() -> Self {
         Self {
-            user_agent: "RustKit/1.0 HiWave/1.0".to_string(),
+            // HiWave's one network identity (docs/NETWORK_IDENTITY.md).
+            user_agent: rustkit_http::default_user_agent(),
             javascript_enabled: true,
             cookies_enabled: true,
             background_color: [1.0, 1.0, 1.0, 1.0], // White
@@ -4570,6 +4644,32 @@ impl Drop for Engine {
     }
 }
 
+
+/// A navigation the page's script asked for ([`Engine::take_script_navigation_detail`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScriptNavigation {
+    /// Where to, absolute.
+    pub url: String,
+    /// It replaces the current history entry.
+    pub replace: bool,
+    /// What asked: `link`, `form`, `assign`, `replace`, `reload` or `refresh`.
+    pub kind: &'static str,
+    /// The page's innermost frames when it asked (at most three, innermost first), as
+    /// `name@place:line:column` with the place cut to its origin and path.
+    pub frames: Vec<String>,
+}
+
+impl ScriptNavigation {
+    /// For a log line: `kind=assign frames=f@https://site.test/app.js:3:5 < g@...`.
+    pub fn initiator(&self) -> String {
+        if self.frames.is_empty() {
+            format!("kind={}", self.kind)
+        } else {
+            format!("kind={} frames={}", self.kind, self.frames.join(" < "))
+        }
+    }
+}
+
 impl Engine {
     /// Create a new browser engine.
     pub fn new(config: EngineConfig) -> Result<Self, EngineError> {
@@ -4712,6 +4812,7 @@ impl Engine {
             frames: HashMap::new(),
             frames_nav: 0,
             doc: DocState {
+                base_url_cache: std::cell::RefCell::new(None),
                 lay: Rc::default(),
                 url: None,
                 title: None,
@@ -4725,6 +4826,7 @@ impl Engine {
                 canvas_paints: HashMap::new(),
                 hovered_node: None,
                 pending_dirty: None,
+                pending_identity: Vec::new(),
                 retained_styles: None,
                 title_stale: false,
                 last_dirty: None,
@@ -4790,6 +4892,7 @@ impl Engine {
             hover_hit_at: None,
             primary_button_down: false,
             press_target: None,
+            image_click: std::cell::Cell::new(None),
             drag: drag_drop::DragState::default(),
             press_settled_focus: false,
             press_clicks: 1,
@@ -4847,6 +4950,7 @@ impl Engine {
             frames: HashMap::new(),
             frames_nav: 0,
             doc: DocState {
+                base_url_cache: std::cell::RefCell::new(None),
                 lay: Rc::default(),
                 url: None,
                 title: None,
@@ -4860,6 +4964,7 @@ impl Engine {
                 canvas_paints: HashMap::new(),
                 hovered_node: None,
                 pending_dirty: None,
+                pending_identity: Vec::new(),
                 retained_styles: None,
                 title_stale: false,
                 last_dirty: None,
@@ -4925,6 +5030,7 @@ impl Engine {
             hover_hit_at: None,
             primary_button_down: false,
             press_target: None,
+            image_click: std::cell::Cell::new(None),
             drag: drag_drop::DragState::default(),
             press_settled_focus: false,
             press_clicks: 1,
@@ -4999,6 +5105,7 @@ impl Engine {
             frames: HashMap::new(),
             frames_nav: 0,
             doc: DocState {
+                base_url_cache: std::cell::RefCell::new(None),
                 lay: Rc::default(),
                 url: None,
                 title: None,
@@ -5012,6 +5119,7 @@ impl Engine {
                 canvas_paints: HashMap::new(),
                 hovered_node: None,
                 pending_dirty: None,
+                pending_identity: Vec::new(),
                 retained_styles: None,
                 title_stale: false,
                 last_dirty: None,
@@ -5077,6 +5185,7 @@ impl Engine {
             hover_hit_at: None,
             primary_button_down: false,
             press_target: None,
+            image_click: std::cell::Cell::new(None),
             drag: drag_drop::DragState::default(),
             press_settled_focus: false,
             press_clicks: 1,
@@ -5822,7 +5931,8 @@ impl Engine {
         let view = self.views.get(&id)?;
         let hit = Self::hit_at(view, viewport_x, viewport_y)?;
         let href = hit.link_href?;
-        match view.url.as_ref() {
+        // Against the document base URL: a `<base href>` counts (NAV-FORMS).
+        match view.base_url().as_ref() {
             Some(base) => base.join(&href).ok().map(|u| u.to_string()),
             // No base (e.g. loaded HTML with no URL): only absolute hrefs
             // can navigate.
@@ -6622,6 +6732,24 @@ impl Engine {
         Some(node.id.raw())
     }
 
+    /// The `<input type=image>` at a VIEWPORT point, and the point from its padding
+    /// edge in whole CSS pixels (Chrome 148: a click at (15, 10) on a button at the
+    /// origin with a 3px border sends 12 and 7).
+    fn image_click_at(&self, id: EngineViewId, viewport_x: f32, viewport_y: f32) -> Option<(usize, i32, i32)> {
+        let raw = self.element_at_point(id, viewport_x, viewport_y)?;
+        let node = self.node(id, raw)?;
+        let is_image = node.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("input"))
+            && node.get_attribute("type").is_some_and(|t| t.trim().eq_ignore_ascii_case("image"));
+        if !is_image {
+            return None;
+        }
+        let view = self.views.get(&id)?;
+        let pad = box_of_node(view.layout.as_deref()?, raw)?.dimensions.padding_box();
+        let x = viewport_x + view.scroll_offset.0 - pad.x;
+        let y = viewport_y + view.scroll_offset.1 - pad.y;
+        Some((raw, x.floor().max(0.0) as i32, y.floor().max(0.0) as i32))
+    }
+
     /// An element (raw NodeId) and the elements above it, innermost first.
     fn element_chain(&self, id: EngineViewId, raw: usize) -> Vec<usize> {
         let mut chain = Vec::new();
@@ -6758,6 +6886,11 @@ impl Engine {
         // A submit made outside a click (a timer, a callback) has nobody to
         // navigate for it yet; this click must not pick it up.
         self.take_submit_request(id);
+        // An image button this click submits sends where it was hit.
+        let image_click = if elsewhere.is_none() { self.image_click_at(id, viewport_x, viewport_y) } else { None };
+        if let Some(view) = self.views.get(&id) {
+            view.image_click.set(image_click);
+        }
         // A disabled form control takes no click from the user: no event,
         // and no default action for anything around it (HTML §4.10.18.5).
         let not_cancelled = match elsewhere {
@@ -6788,6 +6921,9 @@ impl Engine {
                 .filter(|sub| sub.is_self_target())
                 .map(|sub| self.arm_submission(id, sub))
         });
+        if let Some(view) = self.views.get(&id) {
+            view.image_click.set(None);
+        }
         let focused = self.focused_tag(id);
         // The listeners may have moved or replaced what is under the point;
         // the default action reads the layout they left behind.
@@ -6989,6 +7125,47 @@ impl Engine {
         self.form_submission(id, &form, submitter)
             .filter(|sub| sub.is_self_target())
             .map(|sub| (self.arm_submission(id, sub), false))
+    }
+
+    /// [`Self::take_script_navigation_with_replace`], with what asked for it: the kind
+    /// and the page's innermost frames (NAV-FORMS), for the embedder's log.
+    pub fn take_script_navigation_detail(&mut self, id: EngineViewId) -> Option<ScriptNavigation> {
+        let (url, replace) = self.take_script_navigation_with_replace(id)?;
+        let (navigation, submission) = self
+            .views
+            .get(&id)
+            .and_then(|v| v.bindings.as_ref())
+            .map(|b| b.take_navigation_initiators())
+            .unwrap_or_default();
+        // A URL wins over a form (`take_script_navigation_with_replace`): with a
+        // navigation taken, the URL is its.
+        let (kind, frames) = match navigation {
+            Some((kind, frames)) => (
+                match kind.as_str() {
+                    "link" => "link",
+                    "replace" => "replace",
+                    "reload" => "reload",
+                    "refresh" => "refresh",
+                    _ => "assign",
+                },
+                frames,
+            ),
+            None => ("form", submission.unwrap_or_default()),
+        };
+        let frames = frames
+            .iter()
+            .take(3)
+            .map(|f| {
+                format!(
+                    "{}@{}:{}:{}",
+                    f.function.as_deref().unwrap_or("<anonymous>"),
+                    console_log::brief_place(&f.at.path),
+                    f.at.line,
+                    f.at.column
+                )
+            })
+            .collect();
+        Some(ScriptNavigation { url, replace, kind, frames })
     }
 
     /// The last form script asked to submit since the previous call, with
@@ -9403,6 +9580,36 @@ impl Engine {
         sub.url
     }
 
+    /// A `<select>`'s `size`, parsed as HTML's non-negative integer (`"3px"` is 3);
+    /// `None` when it is missing or not a number. 0 means the default.
+    fn select_size(node: &Rc<Node>) -> Option<u32> {
+        let raw = node.get_attribute("size")?;
+        let digits: String = raw
+            .trim_start_matches(['\t', '\n', '\x0c', '\r', ' '])
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        digits.parse::<u64>().ok().map(|n| n.min(u32::MAX as u64) as u32).filter(|&n| n > 0)
+    }
+
+    /// An option's text: its descendant text, leaving out what is inside a `script`
+    /// (HTML's or SVG's), as `HTMLOptionElement.text` reads it (Chrome 148).
+    fn option_text(option: &Rc<Node>) -> String {
+        fn walk(node: &Rc<Node>, out: &mut String) {
+            for child in node.children() {
+                match &child.node_type {
+                    NodeType::Text(data) => out.push_str(data),
+                    NodeType::Element { tag_name, .. } if tag_name.eq_ignore_ascii_case("script") => {}
+                    NodeType::Element { .. } => walk(&child, out),
+                    _ => {}
+                }
+            }
+        }
+        let mut out = String::new();
+        walk(option, &mut out);
+        out
+    }
+
     /// Build the submission of `form`. `submitter` is the button that
     /// submitted it (by raw NodeId): its own name and value go with the
     /// form's data, in tree order. The same limits as
@@ -9415,7 +9622,20 @@ impl Engine {
     ) -> Option<rustkit_dom::forms::FormSubmission> {
         use rustkit_dom::forms::{FormDataEntry, FormDataValue, FormState};
 
-        let base = self.views.get(&id)?.url.as_ref()?.to_string();
+        let view = self.views.get(&id)?;
+        // What script set in this turn (a select's option, a field's value) before it
+        // submitted: the writes reach the control states only at the turn's flush,
+        // and the submission is built before it (NAV-FORMS).
+        if let Some(bindings) = view.bindings.as_ref() {
+            Self::apply_script_control_writes(
+                &mut view.lay.edit_states.borrow_mut(),
+                &mut view.lay.checked_states.borrow_mut(),
+                bindings,
+            );
+        }
+        let doc_url = view.url.clone()?;
+        let base = view.base_url().unwrap_or_else(|| doc_url.clone());
+        let document = view.document.clone()?;
         let NodeType::Element {
             attributes: form_attrs,
             ..
@@ -9423,11 +9643,24 @@ impl Engine {
         else {
             return None;
         };
+        // The submitter's `formaction` and `formmethod` win over the form's (HTML
+        // §4.10.21.3 steps 11 and 8).
+        let submitter_node = submitter.and_then(|raw| document.get_node(rustkit_dom::NodeId::new(raw)));
+        let from_submitter = |name: &str| submitter_node.as_ref().and_then(|b| b.get_attribute(name).map(|v| v.to_string()));
 
+        // The action: an empty one is the document's URL, anything else is parsed
+        // against the document base URL (`<base href>`); both are Chrome 148's
+        // (NAV-FORMS). It used to be the document's URL for both.
+        let action = from_submitter("formaction").or_else(|| form_attrs.get("action").cloned()).unwrap_or_default();
+        let action = if action.trim().is_empty() {
+            doc_url.to_string()
+        } else {
+            base.join(action.trim()).map(|u| u.to_string()).unwrap_or(action)
+        };
         let state = FormState::new();
-        state.set_action(form_attrs.get("action").cloned().unwrap_or_default());
-        if let Some(m) = form_attrs.get("method") {
-            state.set_method(rustkit_dom::forms::FormMethod::from_str(m));
+        state.set_action(action);
+        if let Some(m) = from_submitter("formmethod").or_else(|| form_attrs.get("method").cloned()) {
+            state.set_method(rustkit_dom::forms::FormMethod::from_str(&m));
         }
 
         // GET and POST navigate; `method=dialog` closes a dialog and loads nothing.
@@ -9438,97 +9671,152 @@ impl Engine {
             debug!(?id, "Form submit skipped: not a GET or POST form");
             return None;
         }
-        if let Some(enctype) = form_attrs.get("enctype") {
+        // The submitter's own `formenctype` overrides the form's enctype (POST-NAVIGATION).
+        if let Some(enctype) = from_submitter("formenctype").or_else(|| form_attrs.get("enctype").cloned()) {
             state.set_enctype(rustkit_dom::forms::FormEnctype::from_str(&enctype.trim().to_ascii_lowercase()));
         }
 
-        // Collect successful controls in document order.
+        // The form's controls in tree order (HTML "constructing the entry list"): its
+        // form-associated elements, those a `form="id"` names it from anywhere in the
+        // document included, and those naming another form left out (NAV-FORMS).
+        let form_raw = form.id.raw();
+        let owner_of = |node: &Rc<Node>| -> Option<usize> {
+            if let Some(named) = node.get_attribute("form") {
+                return document
+                    .get_element_by_id(named)
+                    .filter(|f| f.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("form")))
+                    .map(|f| f.id.raw());
+            }
+            let mut cur = node.parent()?;
+            loop {
+                if cur.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("form")) {
+                    return Some(cur.id.raw());
+                }
+                cur = cur.parent()?;
+            }
+        };
         let mut entries = Vec::new();
-        fn collect(
-            node: &std::rc::Rc<Node>,
-            engine: &Engine,
-            view_id: EngineViewId,
-            submitter: Option<usize>,
-            out: &mut Vec<FormDataEntry>,
-            formenctype: &mut Option<String>,
-        ) {
-            if let NodeType::Element {
-                tag_name,
-                attributes,
-                ..
-            } = &node.node_type
-            {
-                let tag = tag_name.to_lowercase();
-                let is_submitter = submitter == Some(node.id.raw());
-                if is_submitter {
-                    // The submitter's own formenctype overrides the form's enctype.
-                    if let Some(v) = attributes.get("formenctype") {
-                        *formenctype = Some(v.trim().to_ascii_lowercase());
+        let mut stack = vec![document.root().clone()];
+        while let Some(node) = stack.pop() {
+            for child in node.children().into_iter().rev() {
+                stack.push(child);
+            }
+            let NodeType::Element { tag_name, attributes, .. } = &node.node_type else {
+                continue;
+            };
+            let tag = tag_name.to_ascii_lowercase();
+            if !matches!(tag.as_str(), "button" | "input" | "textarea" | "select") {
+                continue;
+            }
+            if owner_of(&node) != Some(form_raw) {
+                continue;
+            }
+            let is_submitter = submitter == Some(node.id.raw());
+            // An image button is successful only as the submitter, and sends where it
+            // was clicked, from its padding edge: `name.x` and `name.y`, or `x` and `y`
+            // with no name; (0, 0) for a click that was not a person's at a point
+            // (a key, `click()`, `requestSubmit()`). Chrome 148.
+            if tag == "input" && attributes.get("type").is_some_and(|t| t.trim().eq_ignore_ascii_case("image")) {
+                if is_submitter && !Self::in_disabled_control(node.clone()) {
+                    let (x, y) = view
+                        .image_click
+                        .get()
+                        .filter(|(n, _, _)| *n == node.id.raw())
+                        .map_or((0, 0), |(_, x, y)| (x, y));
+                    let name = attributes.get("name").cloned().unwrap_or_default();
+                    for (axis, at) in [("x", x), ("y", y)] {
+                        let key = if name.is_empty() { axis.to_string() } else { format!("{name}.{axis}") };
+                        entries.push(FormDataEntry { name: key, value: FormDataValue::String(at.to_string()) });
                     }
                 }
-                if tag == "button" {
-                    // A button is successful only as the submitter.
-                    let name = attributes.get("name").cloned().unwrap_or_default();
-                    if is_submitter && !name.is_empty() && !attributes.contains_key("disabled") {
-                        out.push(FormDataEntry {
-                            name,
-                            value: FormDataValue::String(attributes.get("value").cloned().unwrap_or_default()),
-                        });
+                continue;
+            }
+            // A control without a name is not successful (HTML §4.10), and disabled
+            // controls (their own `disabled`, or a disabled fieldset's) never submit.
+            let name = attributes.get("name").cloned().unwrap_or_default();
+            if name.is_empty() || Self::in_disabled_control(node.clone()) {
+                continue;
+            }
+            let string = |value: String| FormDataEntry { name: name.clone(), value: FormDataValue::String(value) };
+            match tag.as_str() {
+                // A button is successful only as the submitter.
+                "button" => {
+                    let kind = attributes.get("type").map(|t| t.to_ascii_lowercase());
+                    if is_submitter && !matches!(kind.as_deref(), Some("button" | "reset")) {
+                        entries.push(string(attributes.get("value").cloned().unwrap_or_default()));
                     }
-                } else if matches!(tag.as_str(), "input" | "textarea") {
-                    // A control without a name is not successful (HTML §4.10),
-                    // and disabled controls never submit.
-                    let name = attributes.get("name").cloned().unwrap_or_default();
-                    let disabled = attributes.contains_key("disabled");
-                    let kind = attributes
-                        .get("type")
-                        .map(|t| t.to_lowercase())
-                        .unwrap_or_else(|| "text".into());
-                    let skip = matches!(kind.as_str(), "button" | "reset" | "file")
+                }
+                // Each selected option. A drop-down (no `multiple`, display size 1) with
+                // none selected submits the one it shows, the first enabled; a list box
+                // (`size` above 1) with none selected submits nothing. An option's value
+                // is its `value`, else its text (Chrome 148).
+                "select" => {
+                    let options = select_popup::options_of(&node);
+                    let live = view.lay.checked_states.borrow();
+                    let selected = |o: &select_popup::SelectOption| live.get(&o.node).copied().unwrap_or(o.default_selected);
+                    let multiple = node.get_attribute("multiple").is_some();
+                    let drop_down = !multiple && Self::select_size(&node).is_none_or(|n| n <= 1);
+                    let picked: Vec<usize> = if multiple {
+                        (0..options.len()).filter(|&i| selected(&options[i])).collect()
+                    } else if drop_down || options.iter().any(selected) {
+                        select_popup::displayed_index(&options, selected).into_iter().collect()
+                    } else {
+                        Vec::new()
+                    };
+                    for i in picked {
+                        let option = &options[i];
+                        if option.disabled {
+                            continue;
+                        }
+                        let Some(option_node) = document.get_node(rustkit_dom::NodeId::new(option.node)) else {
+                            continue;
+                        };
+                        let value = match option_node.get_attribute("value") {
+                            Some(v) => v.to_string(),
+                            None => Self::option_text(&option_node)
+                                .split(|c: char| matches!(c, '\t' | '\n' | '\x0c' | '\r' | ' '))
+                                .filter(|w| !w.is_empty())
+                                .collect::<Vec<_>>()
+                                .join(" "),
+                        };
+                        entries.push(string(value));
+                    }
+                }
+                _ => {
+                    let kind = attributes.get("type").map(|t| t.to_lowercase()).unwrap_or_else(|| "text".into());
+                    let skip = matches!(kind.as_str(), "button" | "reset" | "file" | "image")
                         || (kind == "submit" && !is_submitter)
                         || (matches!(kind.as_str(), "checkbox" | "radio")
-                            && !engine.checked_in(view_id, node.id.raw(), attributes));
-                    if !name.is_empty() && !disabled && !skip {
-                        // A button's value is its attribute; edit state
-                        // (seeded on focus) is a text control's.
-                        let value = (kind != "submit")
-                            .then(|| engine.edit_value_in(view_id, node.id.raw()))
-                            .flatten()
-                            .map(|(v, _)| v)
-                            .unwrap_or_else(|| {
-                                if tag == "textarea" {
-                                    node.text_content()
-                                } else {
-                                    // A checkbox or radio with no value attribute submits "on".
-                                    attributes.get("value").cloned().unwrap_or_else(|| {
-                                        if matches!(kind.as_str(), "checkbox" | "radio") {
-                                            "on".to_string()
-                                        } else {
-                                            String::new()
-                                        }
-                                    })
-                                }
-                            });
-                        out.push(FormDataEntry {
-                            name,
-                            value: FormDataValue::String(value),
-                        });
+                            && !self.checked_in(id, node.id.raw(), attributes));
+                    if skip {
+                        continue;
                     }
+                    // A button's value is its attribute; edit state (seeded on focus) is
+                    // a text control's.
+                    let value = (kind != "submit")
+                        .then(|| self.edit_value_in(id, node.id.raw()))
+                        .flatten()
+                        .map(|(v, _)| v)
+                        .unwrap_or_else(|| {
+                            if tag == "textarea" {
+                                node.text_content()
+                            } else if kind == "submit" && !attributes.contains_key("value") {
+                                // A submit button with no value sends its label (Chrome 148).
+                                "Submit".into()
+                            } else if matches!(kind.as_str(), "checkbox" | "radio") {
+                                attributes.get("value").cloned().unwrap_or_else(|| "on".into())
+                            } else {
+                                attributes.get("value").cloned().unwrap_or_default()
+                            }
+                        });
+                    entries.push(string(value));
                 }
             }
-            for child in node.children() {
-                collect(&child, engine, view_id, submitter, out, formenctype);
-            }
-        }
-        let mut formenctype = None;
-        collect(form, self, id, submitter, &mut entries, &mut formenctype);
-        if let Some(enctype) = formenctype {
-            state.set_enctype(rustkit_dom::forms::FormEnctype::from_str(&enctype));
         }
 
         // A form with no successful controls still submits (HTML form
         // submission algorithm): a GET goes to `action?`.
-        Some(state.create_submission(&base, &entries))
+        Some(state.create_submission(doc_url.as_str(), &entries))
     }
 
 }
@@ -9589,7 +9877,7 @@ impl layout_ctx::LayoutCtx {
     /// the cache key, the natural size, and the paint lookup together.
     fn resolve_resource_url(&self, raw: &str) -> Option<Url> {
         self.building.borrow().as_ref()?;
-        match self.building_url() {
+        match self.building_base_url() {
             Some(base) => base.join(raw).ok(),
             None => Url::parse(raw).ok(),
         }
@@ -9616,7 +9904,7 @@ impl Engine {
     /// Same, against a named view. Used where the build scope has already
     /// been cleared (display-list assembly runs after the layout build).
     fn resolve_resource_url_in(&self, id: EngineViewId, raw: &str) -> Option<Url> {
-        match self.views.get(&id).and_then(|v| v.url.as_ref()) {
+        match self.views.get(&id).and_then(|v| v.base_url()).as_ref() {
             Some(base) => base.join(raw).ok(),
             None => Url::parse(raw).ok(),
         }
@@ -11885,6 +12173,13 @@ impl Engine {
 
             let bindings =
                 DomBindings::new(js_runtime).map_err(|e| EngineError::JsError(e.to_string()))?;
+            // navigator reports the identity this engine's requests send
+            // (docs/NETWORK_IDENTITY.md); the profile is already installed.
+            if self.config.user_agent != identity::user_agent() {
+                bindings
+                    .set_user_agent(&self.config.user_agent)
+                    .map_err(|e| EngineError::JsError(e.to_string()))?;
+            }
             // A capture (animations disabled for determinism) reads a page clock with no real time in it.
             bindings.set_deterministic_clock(self.config.deterministic_page_clock);
             bindings.set_grid_frame_stamps(self.config.grid_frame_stamps);
@@ -12409,6 +12704,13 @@ impl Engine {
                 DomBindings::new(js_runtime)
             }
             .map_err(|e| EngineError::JsError(e.to_string()))?;
+            // navigator reports the identity this engine's requests send
+            // (docs/NETWORK_IDENTITY.md); the profile is already installed.
+            if self.config.user_agent != identity::user_agent() {
+                bindings
+                    .set_user_agent(&self.config.user_agent)
+                    .map_err(|e| EngineError::JsError(e.to_string()))?;
+            }
             bindings.set_deterministic_clock(self.config.deterministic_page_clock);
             bindings.set_grid_frame_stamps(self.config.grid_frame_stamps);
             bindings.set_armed_max_job_iterations(armed_microtask_job_cap(&self.config));
@@ -12753,6 +13055,7 @@ impl Engine {
         // A pending pointer restyle is covered by this build, whoever asked.
         let mut pointer_restyle = None;
         let mut dirty = None;
+        let mut identity = Vec::new();
         let mut causes = match self.views.get_mut(&id) {
             Some(view) => {
                 view.restyle_only = restyle_repaint_enabled()
@@ -12760,6 +13063,7 @@ impl Engine {
                     && view.relayout_pending.is_empty();
                 pointer_restyle = view.pointer_restyle.then_some(view.restyle_only);
                 dirty = view.pending_dirty.take();
+                identity = std::mem::take(&mut view.pending_identity);
                 if view.pointer_restyle {
                     view.relayout_pending.note(RelayoutCause::HoverOrFocus);
                 }
@@ -12910,10 +13214,12 @@ impl Engine {
                 }
                 _ => None,
             };
+            *view.lay.splice_identity.borrow_mut() = std::mem::take(&mut identity);
         }
         let layout_skipped = self.relayout_uncounted(id);
         if let Some(view) = self.views.get(&id) {
             view.lay.splice_roots.borrow_mut().take();
+            view.lay.splice_identity.borrow_mut().clear();
         }
         self.leave_retained_styles(id, retained);
         let mut script_walked = None;
@@ -12948,6 +13254,11 @@ impl Engine {
             })
         });
         let mut would = format!("dirty_nodes={} would_path={}", dirty.nodes.len(), dirty.would_path());
+        // RETAINED-STYLES-SPLICE: what the kept-boxes splice did, in `boxes` modes.
+        if retained_styles_mode().keeps_boxes() {
+            let outcome = SPLICE_OUTCOME.with(|o| std::mem::take(&mut *o.borrow_mut()));
+            would.push_str(&format!(" splice={}", if outcome.is_empty() { "-" } else { outcome.as_str() }));
+        }
         if let Some(reason) = dirty.full {
             would.push_str(&format!(" full_reason={reason}"));
         }
@@ -13621,6 +13932,7 @@ impl Engine {
                     dropped: Default::default(),
                     refused: None,
                     walked: 0,
+                    reached: Default::default(),
                 })
             });
             self.build_layout_for_view(id, document, external_stylesheets);
@@ -13942,6 +14254,7 @@ impl Engine {
                     dropped: Default::default(),
                     refused: None,
                     walked: 0,
+                    reached: Default::default(),
                 })
             });
             self.build_layout_for_view(id, document, external_stylesheets);
@@ -14736,6 +15049,7 @@ impl Engine {
             id,
             lay: view.map(|v| v.lay.clone()),
             url: view.and_then(|v| v.url.clone()),
+            base_url: view.and_then(|v| v.base_url()),
             viewport: self.view_viewport(id),
             dpr: self.config.device_pixel_ratio,
             focus: view.and_then(|v| v.lay.focused_node.get()),
@@ -14936,6 +15250,29 @@ impl layout_ctx::LayoutCtx {
     /// among its parent's boxes and one that went is removed, only where the parent's children
     /// are all element boxes at block level, so no anonymous box would have to change. `None`
     /// (the caller builds in full) for anything else; the kept tree is used up either way.
+    /// The kept tree's inline svgs (`Image` boxes keyed `inline-svg:`) whose key is not their
+    /// styled markup's now (`inline_svg_key_for`, through the pre-pass memo).
+    fn stale_inline_svgs(&self, tree: &LayoutBox, document: &Document) -> Vec<usize> {
+        fn walk(lctx: &layout_ctx::LayoutCtx, b: &LayoutBox, document: &Document, out: &mut Vec<usize>) {
+            if let (BoxType::Image { url, .. }, Some(raw)) = (&b.box_type, b.node_id) {
+                if url.starts_with("inline-svg:") {
+                    let stale = document
+                        .get_node(rustkit_dom::NodeId::new(raw))
+                        .is_some_and(|svg| lctx.inline_svg_key_for(&svg) != *url);
+                    if stale {
+                        out.push(raw);
+                    }
+                }
+            }
+            for child in &b.children {
+                walk(lctx, child, document, out);
+            }
+        }
+        let mut out = Vec::new();
+        walk(self, tree, document, &mut out);
+        out
+    }
+
     fn spliced_build(
         &self,
         lay: &layout_ctx::ViewLayout,
@@ -14947,6 +15284,7 @@ impl layout_ctx::LayoutCtx {
         let miss = |why: &str| {
             debug!(why, "Kept box tree: a full build");
             LAST_SPLICE_MISS.with(|last| *last.borrow_mut() = why.to_string());
+            SPLICE_OUTCOME.with(|o| *o.borrow_mut() = format!("miss:{}", why.replace(' ', "_")));
             None
         };
         let Some(mut tree) = lay.script_unlaid.borrow_mut().take() else {
@@ -14974,7 +15312,24 @@ impl layout_ctx::LayoutCtx {
         if self.image_generation() != lay.script_unlaid_images.get() {
             return miss("an image arrived since the kept tree was built");
         }
-        let plan = match restyle_plan(document, written) {
+        // RETAINED-STYLES-SPLICE cluster A: a written element an ancestor's one box draws is built
+        // as that ancestor.
+        let mut drawn_by: Vec<usize> = Vec::with_capacity(written.len());
+        for raw in written {
+            let raw = drawing_ancestor(document, *raw).unwrap_or(*raw);
+            if !drawn_by.contains(&raw) {
+                drawn_by.push(raw);
+            }
+        }
+        // Cluster D: a kept inline svg whose paint moved with no write reaching it (a `:focus` or
+        // `:hover` paint rule, the paint map of another build's element state) is built again: its
+        // kept box holds the key, and so the raster, of its old styled markup.
+        for raw in self.stale_inline_svgs(&tree, document) {
+            if !drawn_by.contains(&raw) {
+                drawn_by.push(raw);
+            }
+        }
+        let plan = match restyle_plan(document, &drawn_by) {
             Ok(plan) => plan,
             Err(why) => return miss(why),
         };
@@ -14995,6 +15350,7 @@ impl layout_ctx::LayoutCtx {
                 dropped: Default::default(),
                 refused: None,
                 walked: 0,
+                reached: Default::default(),
             })
         });
         self.build_layout_from_document(document, external_stylesheets, javascript_enabled);
@@ -15003,6 +15359,11 @@ impl layout_ctx::LayoutCtx {
         };
         if let Some(why) = build.refused {
             return miss(why);
+        }
+        // Backstop for any other way the plan's path and the build's walk differ: a root with a
+        // kept box that the build never reached has no fresh box, and is not one whose box went.
+        if plan.roots.iter().any(|root| !build.reached.contains(root) && box_of_node(&tree, *root).is_some()) {
+            return miss("a root the build did not reach");
         }
         let mut found = build.found;
         // A root whose box its parent's build drops has no box in a full build: it splices as one
@@ -15031,7 +15392,18 @@ impl layout_ctx::LayoutCtx {
         };
         for root in &plan.roots {
             let fresh = found.remove(root).filter(|f| f.node_id.is_some());
-            if fresh.as_ref().is_some_and(|f| f.style.display == rustkit_css::Display::Contents) {
+            // Either side: a contents box's children are boxes of its parent, which the splice of
+            // the root's own box neither adds nor takes away (cluster E, chatgpt: a kept contents
+            // box's children stayed beside the new block).
+            let kept = box_of_node(&tree, *root);
+            let kept_contents = match kept {
+                Some(k) => k.style.display == rustkit_css::Display::Contents,
+                // No box of its own, but its children's boxes kept: it was a contents box.
+                None => document.get_node(rustkit_dom::NodeId::new(*root)).is_some_and(|node| {
+                    node.children().iter().filter(|c| c.is_element()).any(|c| box_of_node(&tree, c.id.raw()).is_some())
+                }),
+            };
+            if kept_contents || fresh.as_ref().is_some_and(|f| f.style.display == rustkit_css::Display::Contents) {
                 return miss("display: contents");
             }
             let had = box_of_node(&tree, *root).is_some();
@@ -15062,7 +15434,7 @@ impl layout_ctx::LayoutCtx {
                     *kept = fresh;
                 }
                 (true, None) => {
-                    let Some(parent) = document.get_node(rustkit_dom::NodeId::new(*root)).and_then(|n| n.parent()) else {
+                    let Some(parent) = document.get_node(rustkit_dom::NodeId::new(*root)).and_then(|n| flat_parent(&n)) else {
                         return miss("no parent");
                     };
                     let Some(parent_box) = box_of_node_mut(&mut tree, parent.id.raw()) else {
@@ -15080,7 +15452,7 @@ impl layout_ctx::LayoutCtx {
                     let Some(node) = document.get_node(rustkit_dom::NodeId::new(*root)) else {
                         return miss("no node");
                     };
-                    let Some(parent) = node.parent() else {
+                    let Some(parent) = flat_parent(&node) else {
                         return miss("no parent");
                     };
                     if !block_level(&fresh) {
@@ -15090,7 +15462,7 @@ impl layout_ctx::LayoutCtx {
                         return miss("a list item came");
                     }
                     // After the box of the nearest earlier sibling that has one.
-                    let siblings = parent.children();
+                    let siblings = parent.flat_children();
                     let before: Vec<usize> = siblings
                         .iter()
                         .take_while(|c| c.id.raw() != *root)
@@ -15112,7 +15484,10 @@ impl layout_ctx::LayoutCtx {
                 }
             }
         }
+        // Cluster B: the kept boxes' identity selectors under a class, id or child-list write.
+        refresh_identities(&mut tree, document, &lay.splice_identity.borrow());
         number_in_document_order(&mut tree);
+        SPLICE_OUTCOME.with(|o| *o.borrow_mut() = "hit".to_string());
         #[cfg(test)]
         SPLICES.with(|c| c.set(c.get() + 1));
         Some(tree)
@@ -22458,7 +22833,7 @@ impl Engine {
             .views
             .get(&id)
             .and_then(|v| v.document.as_ref().map(|d| (v, d)))
-            .map(|(v, d)| self.discover_external_stylesheets(d.as_ref(), v.url.as_ref()))
+            .map(|(v, d)| self.discover_external_stylesheets(d.as_ref(), v.base_url().as_ref()))
             .unwrap_or_default();
         let Some(view) = self.views.get_mut(&id) else {
             return;
@@ -24166,7 +24541,8 @@ impl Engine {
             return Ok((Vec::new(), std::collections::HashMap::new(), Vec::new()));
         };
 
-        let base_url = view.url.as_ref();
+        let base_url = view.base_url();
+        let base_url = base_url.as_ref();
         let links = self.discover_stylesheet_links(document.as_ref(), base_url);
         let mut seen: std::collections::HashSet<Url> = std::collections::HashSet::new();
         let urls: Vec<Url> = links
@@ -24309,11 +24685,11 @@ impl Engine {
         };
         let generation = view.frame_generation;
         let links = match &view.document {
-            Some(document) => self.discover_stylesheet_links(document.as_ref(), view.url.as_ref()),
+            Some(document) => self.discover_stylesheet_links(document.as_ref(), view.base_url().as_ref()),
             None => Vec::new(),
         };
         let preloads = match &view.document {
-            Some(document) => self.discover_style_preloads(document.as_ref(), view.url.as_ref()),
+            Some(document) => self.discover_style_preloads(document.as_ref(), view.base_url().as_ref()),
             None => Vec::new(),
         };
         let inspector = view.inspector.clone();
@@ -24536,7 +24912,8 @@ impl Engine {
             return Ok(None);
         };
 
-        let base_url = view.url.as_ref();
+        let base_url = view.base_url();
+        let base_url = base_url.as_ref();
         let env = image_env_of(&self.config, self.view_viewport(id));
         let mut elements = Self::img_elements(document.as_ref(), base_url, &env);
         // The URLs the document itself shows, when an `<img>` outside it
@@ -25423,8 +25800,9 @@ impl Engine {
         let mut events = Vec::new();
         let mut failed = view.lay.failed_images.borrow_mut();
         let mut loaded = view.lay.loaded_images.borrow_mut();
-        let mut elements = Self::img_elements(document.as_ref(), view.url.as_ref(), &env);
-        let detached = Self::detached_img_elements(document.as_ref(), view.url.as_ref(), &loaded.detached, &elements, &env);
+        let base_url = view.base_url();
+        let mut elements = Self::img_elements(document.as_ref(), base_url.as_ref(), &env);
+        let detached = Self::detached_img_elements(document.as_ref(), base_url.as_ref(), &loaded.detached, &elements, &env);
         elements.extend(detached);
         // The images with something to load now; a detached one not among them (its `src`
         // cleared, empty or no URL) has no load out.
@@ -25477,7 +25855,7 @@ impl Engine {
         }
         // IMG-EMPTY-SRC: an `<img>` whose `src` names nothing hears `error`
         // once for it; it has no load out, so it leaves the detached list.
-        let nothing = Self::img_naming_nothing(document.as_ref(), view.url.as_ref(), &loaded.detached, &env);
+        let nothing = Self::img_naming_nothing(document.as_ref(), base_url.as_ref(), &loaded.detached, &env);
         failed.nothing_heard.retain(|node| nothing.contains(node));
         for node in nothing {
             still_failed.insert(node);
@@ -27858,7 +28236,8 @@ impl SelectorMatcher {
         matches!(tag_name, "input" | "textarea" | "select" | "button")
     }
 
-    /// Match a pseudo-class.
+    /// Match a pseudo-class. A state pseudo-class that reads another attribute here (or an ancestor's) must
+    /// be added to `InvalidationIndex::state_reads` (restyle_invalidation.rs), which lists what each reads.
     fn match_pseudo_class(
         &self,
         name: &str,
@@ -29668,6 +30047,10 @@ impl Engine {
             } else {
                 view.dirty_set(&log)
             });
+            // Assigned with `pending_dirty`, not merged, and for the same reason: both describe
+            // this flush's log. If two flushes ever reach one relayout, merge both or neither, or
+            // the first flush's class and id writes drop out of the identity refresh.
+            view.doc.pending_identity = identity_roots(&log);
         }
         if dirty == DomDirty::Clean {
             // A canvas that drew is listed again over the same boxes.
@@ -30080,6 +30463,8 @@ impl Engine {
                 } else {
                     view.dirty_set(&log)
                 });
+                // With `pending_dirty`: merge both or neither (see the flush above).
+                view.pending_identity = identity_roots(&log);
             }
         }
         let canvas_painted = bindings.take_canvas_painted();
@@ -31010,9 +31395,7 @@ fn parse_linear_gradient(value: &str, repeating: bool) -> Option<rustkit_css::Gr
     // Parse color stops
     let mut stops = Vec::new();
     for part in &parts[stops_start..] {
-        if let Some(stop) = parse_color_stop(part) {
-            stops.push(stop);
-        }
+        stops.extend(parse_color_stops(part, false)?);
     }
 
     if stops.is_empty() {
@@ -31157,9 +31540,7 @@ fn parse_radial_gradient(value: &str, repeating: bool) -> Option<rustkit_css::Gr
     // Parse color stops
     let mut stops = Vec::new();
     for part in &parts[stops_start..] {
-        if let Some(stop) = parse_color_stop(part) {
-            stops.push(stop);
-        }
+        stops.extend(parse_color_stops(part, false)?);
     }
 
     if stops.is_empty() {
@@ -31253,9 +31634,7 @@ fn parse_conic_gradient(value: &str, repeating: bool) -> Option<rustkit_css::Gra
     // Parse color stops
     let mut stops = Vec::new();
     for part in &parts[stops_start..] {
-        if let Some(stop) = parse_color_stop(part) {
-            stops.push(stop);
-        }
+        stops.extend(parse_color_stops(part, true)?);
     }
 
     if stops.is_empty() {
@@ -31287,7 +31666,102 @@ fn parse_gradient_direction(value: &str) -> Option<rustkit_css::GradientDirectio
     }
 }
 
-/// Parse a color stop (color with optional position).
+/// One `<color-stop>` list entry, as the stops it stands for. A color with
+/// two positions (`#c4c4c400 70% 100%`) is CSS Images 4's shorthand for two
+/// stops of that color (§3.4.3); until it was read, the whole entry was
+/// dropped and a two-stop gradient painted as one flat color. `angular`
+/// takes the positions of a conic gradient's `<angular-color-stop>` (`deg`,
+/// `turn`, `rad`, `grad`) as fractions of a turn.
+///
+/// Positions are classified by CSS token type, case-insensitively: a
+/// percentage, `0`, and the units read here are positions; any other
+/// <dimension> of the right kind and a math function are valid CSS this
+/// reader cannot resolve yet, so the stop keeps its colour with an automatic
+/// position. Anything else (an ident, a bare non-zero number, another
+/// function, a length where a conic gradient wants an angle or the reverse,
+/// a third token) is invalid, and `None` invalidates the whole gradient, as
+/// in Chrome 148. An entry whose first token is no colour yields no stops.
+fn parse_color_stops(value: &str, angular: bool) -> Option<Vec<rustkit_css::ColorStop>> {
+    use rustkit_css::StopPosition;
+    enum Token {
+        Read(StopPosition),
+        Unread,
+        Invalid,
+    }
+    const MATH: [&str; 22] = [
+        "calc", "-webkit-calc", "min", "max", "clamp", "round", "mod", "rem", "abs", "sign", "sin", "cos", "tan",
+        "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp",
+    ];
+    let classify = |token: &str| -> Token {
+        let token = token.to_ascii_lowercase();
+        let num = |text: &str| text.parse::<f32>().ok().filter(|n| n.is_finite());
+        if let Some(p) = token.strip_suffix('%').and_then(num) {
+            return Token::Read(StopPosition::Percent(p / 100.0));
+        }
+        if let Some(open) = token.find('(') {
+            let math = token.ends_with(')') && MATH.contains(&&token[..open]);
+            return if math { Token::Unread } else { Token::Invalid };
+        }
+        if let Some(n) = num(&token) {
+            return if n == 0.0 { Token::Read(StopPosition::Percent(0.0)) } else { Token::Invalid };
+        }
+        let split = token.find(|c: char| c.is_ascii_alphabetic()).unwrap_or(token.len());
+        let (digits, unit) = token.split_at(split);
+        let Some(n) = num(digits).filter(|_| !unit.is_empty() && unit.bytes().all(|b| b.is_ascii_alphabetic())) else {
+            return Token::Invalid;
+        };
+        match (angular, unit) {
+            (true, "deg") => Token::Read(StopPosition::Percent(n / 360.0)),
+            (true, "grad") => Token::Read(StopPosition::Percent(n / 400.0)),
+            (true, "rad") => Token::Read(StopPosition::Percent(n / std::f32::consts::TAU)),
+            (true, "turn") => Token::Read(StopPosition::Percent(n)),
+            (true, _) | (false, "deg" | "grad" | "rad" | "turn") => Token::Invalid,
+            (false, "px") => Token::Read(StopPosition::Pixels(n)),
+            (false, _) => Token::Unread,
+        }
+    };
+    // Top-level tokens: a color like `rgb(0 0 0 / 50%)` holds its own spaces.
+    let value = value.trim();
+    let mut depth = 0;
+    let mut tokens = Vec::new();
+    let mut start = None;
+    for (i, ch) in value.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => {}
+        }
+        match (ch.is_whitespace() && depth == 0, start) {
+            (false, None) => start = Some(i),
+            (true, Some(st)) => {
+                tokens.push(&value[st..i]);
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(st) = start {
+        tokens.push(&value[st..]);
+    }
+    let Some(color) = tokens.first().and_then(|t| parse_color(t)) else {
+        return Some(Vec::new());
+    };
+    let mut positions = Vec::new();
+    for token in &tokens[1..] {
+        match classify(token) {
+            Token::Read(p) => positions.push(Some(p)),
+            Token::Unread => positions.push(None),
+            Token::Invalid => return None,
+        }
+    }
+    match positions.len() {
+        0 => Some(vec![rustkit_css::ColorStop { color, position: None }]),
+        1 | 2 => Some(positions.into_iter().map(|position| rustkit_css::ColorStop { color, position }).collect()),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
 fn parse_color_stop(value: &str) -> Option<rustkit_css::ColorStop> {
     let value = value.trim();
 
@@ -53235,6 +53709,9 @@ struct RestyleBuild {
     refused: Option<&'static str>,
     /// The child nodes the build went into.
     walked: usize,
+    /// The roots the build reached (#1791 R1 finding 1: one it did not reach has no fresh box,
+    /// which the splice must not read as "the box went").
+    reached: std::collections::HashSet<usize>,
 }
 
 thread_local! {
@@ -53249,6 +53726,9 @@ thread_local! {
     static RESTYLE_BUILD: std::cell::RefCell<Option<RestyleBuild>> = const { std::cell::RefCell::new(None) };
     /// Why the last relayout that could splice into the kept box tree built in full (PR 3).
     static LAST_SPLICE_MISS: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    /// The relayout line's `splice=` (RETAINED-STYLES-SPLICE): `hit`, `miss:<why>`, or `-` when the
+    /// relayout had no splice roots. Set by `spliced_build`, read and reset by `relayout`.
+    static SPLICE_OUTCOME: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     /// The child nodes the last pointer restyle's two builds went into.
     static LAST_RESTYLE_WALKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Milliseconds of the last pointer restyle without layout: the two
@@ -53321,7 +53801,10 @@ fn restyle_child(parent: usize, child: usize) -> RestyleChild {
                 *left = left.saturating_sub(1);
             }
             match build.roots.contains(&child) {
-                true => RestyleChild::Root,
+                true => {
+                    build.reached.insert(child);
+                    RestyleChild::Root
+                }
                 false => RestyleChild::Walk,
             }
         } else if build.pending.get(&parent).is_some_and(|left| *left > 0)
@@ -53458,6 +53941,151 @@ struct RestylePlan {
     pending: HashMap<usize, usize>,
 }
 
+/// RETAINED-STYLES-SPLICE cluster B: the elements of `log` under which identity selectors may have
+/// changed with no restyle: those whose class or id was written (their own segment, or `#id`), and
+/// parents whose children changed (their children's `:nth-of-type` segments).
+fn identity_roots(log: &rustkit_bindings::MutationLog) -> Vec<usize> {
+    let mut roots = Vec::new();
+    for record in &log.records {
+        let root = match (record.kind, record.attr.as_deref()) {
+            (rustkit_bindings::MutationKind::Attribute, Some(name)) if name.eq_ignore_ascii_case("class") || name.eq_ignore_ascii_case("id") => {
+                record.node
+            }
+            (rustkit_bindings::MutationKind::ChildList, _) => record.node,
+            _ => continue,
+        };
+        if !roots.contains(&root) {
+            roots.push(root);
+        }
+    }
+    roots
+}
+
+/// Cluster B: set the identity selector of every box in `tree` whose element is at or under one of
+/// `roots`, as a full build spells it (`child_selector_segments`, `child_selector_path`,
+/// `reported_selector`, from `body` down the flat tree). Elements outside `body` carry no identity.
+fn refresh_identities(tree: &mut LayoutBox, document: &Document, roots: &[usize]) {
+    if roots.is_empty() {
+        return;
+    }
+    let Some(body) = document.body() else {
+        return;
+    };
+    let mut selectors: HashMap<usize, String> = HashMap::new();
+    fn walk(node: &Rc<Node>, path: &str, foreign: bool, out: &mut HashMap<usize, String>) {
+        let mut children_foreign = foreign;
+        if let NodeType::Element { tag_name, attributes, .. } = &node.node_type {
+            out.insert(node.id.raw(), Engine::reported_selector(path, attributes));
+            children_foreign = foreign || Engine::enters_foreign_content(&tag_name.to_lowercase());
+        }
+        // The flat tree, as the build walks it and spells its paths (#1791 R1 finding 2): a
+        // host's shadow children, a slot's assigned nodes.
+        let children = node.flat_children();
+        let segments = Engine::child_selector_segments(&children, children_foreign);
+        for (i, child) in children.iter().enumerate() {
+            let child_path = Engine::child_selector_path(path, segments.get(i).and_then(|s| s.as_deref()));
+            if !child_path.is_empty() {
+                walk(child, &child_path, children_foreign, out);
+            }
+        }
+    }
+    for root in roots {
+        let Some(node) = document.get_node(rustkit_dom::NodeId::new(*root)) else {
+            continue;
+        };
+        if selectors.contains_key(root) {
+            continue;
+        }
+        // The path from body down to the root, as the build spells it.
+        let mut chain = vec![node.clone()];
+        let mut at = flat_parent(&node);
+        let mut under_body = node.id == body.id;
+        while let Some(p) = at {
+            if p.id == body.id {
+                under_body = true;
+                break;
+            }
+            at = flat_parent(&p);
+            chain.push(p);
+        }
+        if !under_body {
+            continue;
+        }
+        // `foreign`: the children of `parent` are SVG or MathML content.
+        let (mut path, mut foreign, mut parent) = ("body".to_string(), false, body.clone());
+        let mut node_foreign = false;
+        if node.id != body.id {
+            for step in chain.iter().rev() {
+                let children = parent.flat_children();
+                let segments = Engine::child_selector_segments(&children, foreign);
+                let Some(i) = children.iter().position(|c| c.id == step.id) else {
+                    path.clear();
+                    break;
+                };
+                path = Engine::child_selector_path(&path, segments.get(i).and_then(|s| s.as_deref()));
+                if path.is_empty() {
+                    break;
+                }
+                node_foreign = foreign;
+                let tag = step.tag_name().map(|t| t.to_ascii_lowercase()).unwrap_or_default();
+                foreign = foreign || Engine::enters_foreign_content(&tag);
+                parent = step.clone();
+            }
+        }
+        if path.is_empty() {
+            continue;
+        }
+        walk(&node, &path, node_foreign, &mut selectors);
+    }
+    fn set(b: &mut LayoutBox, selectors: &HashMap<usize, String>) {
+        if let (Some(identity), Some(raw)) = (b.identity.as_mut(), b.node_id) {
+            if let Some(selector) = selectors.get(&raw) {
+                if identity.selector != *selector {
+                    identity.selector = selector.clone();
+                }
+            }
+        }
+        for c in b.children.iter_mut() {
+            set(c, selectors);
+        }
+    }
+    set(tree, &selectors);
+}
+
+/// RETAINED-STYLES-SPLICE cluster A: the ancestor whose one box draws the element `raw`, when one
+/// does: the outermost `<svg>` above it (an inline SVG is one image box, keyed by the markup of its
+/// whole subtree, `<foreignObject>` content included), else the `<select>` above an `<option>` or
+/// `<optgroup>` (the select draws their labels). `None`: the element's own box, if any, is it.
+fn drawing_ancestor(document: &Document, raw: usize) -> Option<usize> {
+    let node = document.get_node(rustkit_dom::NodeId::new(raw))?;
+    let mut svg = None;
+    let mut select = None;
+    let mut at = flat_parent(&node);
+    while let Some(p) = at {
+        match p.tag_name().map(|t| t.to_ascii_lowercase()).as_deref() {
+            Some("svg") => svg = Some(p.id.raw()),
+            Some("select") if select.is_none() => select = Some(p.id.raw()),
+            _ => {}
+        }
+        at = flat_parent(&p);
+    }
+    svg.or(select)
+}
+
+/// `node`'s parent in the flat tree (rustkit-dom `flat_children`), the tree the build walks: the
+/// slot it is assigned to, a shadow root's host for the shadow root's children, else its parent.
+/// `None` above the root, and for a host's child no slot takes (it is not drawn).
+fn flat_parent(node: &Rc<Node>) -> Option<Rc<Node>> {
+    let parent = node.parent()?;
+    if parent.is_shadow_root() {
+        return parent.shadow_host();
+    }
+    if parent.shadow_root().is_some() {
+        return node.assigned_slot();
+    }
+    Some(parent)
+}
+
 fn restyle_plan(document: &Document, written: &[usize]) -> Result<RestylePlan, &'static str> {
     let body = document.body().map(|body| body.id.raw());
     let mut above: HashMap<usize, Vec<usize>> = HashMap::new();
@@ -53465,11 +54093,14 @@ fn restyle_plan(document: &Document, written: &[usize]) -> Result<RestylePlan, &
         let Some(node) = document.get_node(rustkit_dom::NodeId::new(*raw)) else {
             return Err("a written element left the document");
         };
+        // Up the flat tree, the one the build walks down (#1791 R1 finding 1: a slotted subtree's
+        // DOM parents lead to the host, and the build goes from the host to its shadow root's
+        // slot, so a plan along them was never reached).
         let mut chain = Vec::new();
-        let mut parent = node.parent();
+        let mut parent = flat_parent(&node);
         while let Some(p) = parent {
             chain.push(p.id.raw());
-            parent = p.parent();
+            parent = flat_parent(&p);
         }
         above.insert(*raw, chain);
     }

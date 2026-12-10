@@ -15,6 +15,16 @@
     var Button = g.HTMLButtonElement.prototype, Label = g.HTMLLabelElement.prototype;
     var FieldSet = g.HTMLFieldSetElement.prototype, Img = g.HTMLImageElement.prototype;
 
+    // The form owner (HTML §4.10.17.3): a `form` attribute names it by id (no
+    // form when that is not a form), else the nearest form ancestor. Every form
+    // association here goes through it; `closest('form')` missed `form="id"`
+    // controls (NAV-FORMS).
+    function formOwner(el) {
+        var id = el.getAttribute('form');
+        if (id === null) return el.closest('form');
+        var f = el.isConnected ? el.ownerDocument.getElementById(id) : null;
+        return f && f.localName === 'form' ? f : null;
+    }
     function getter(proto, name, fn) {
         Object.defineProperty(proto, name, { get: fn, configurable: true, enumerable: true });
     }
@@ -152,7 +162,7 @@
         if (!checkable(el)) {
             // A submit or reset button acts on its form (HTML §4.10.6).
             return function (ok) {
-                var form = ok ? el.closest('form') : null;
+                var form = ok ? formOwner(el) : null;
                 if (!form) return;
                 if (isSubmitButton(el)) submit(form, el); else resetAll(form);
             };
@@ -275,7 +285,7 @@
         }
         states(this, true);
     };
-    getter(Select, 'form', function () { return this.closest('form'); });
+    getter(Select, 'form', function () { return formOwner(this); });
     reflectBool(Select, 'multiple', 'multiple');
     reflectBool(Select, 'disabled', 'disabled');
     reflectBool(Select, 'required', 'required');
@@ -325,7 +335,7 @@
     reflectBool(Button, 'disabled', 'disabled');
     reflectString(Button, 'name', 'name');
     reflectString(Button, 'value', 'value');
-    getter(Button, 'form', function () { return this.closest('form'); });
+    getter(Button, 'form', function () { return formOwner(this); });
 
     var LABELABLE = /^(button|input|meter|output|progress|select|textarea)$/;
     function labelable(el) {
@@ -349,14 +359,39 @@
     reflectBool(FieldSet, 'disabled', 'disabled');
     reflectString(FieldSet, 'name', 'name');
     getter(FieldSet, 'type', function () { return 'fieldset'; });
-    getter(FieldSet, 'form', function () { return this.closest('form'); });
+    getter(FieldSet, 'form', function () { return formOwner(this); });
     getter(FieldSet, 'elements', function () { return collection(descendants(this, LISTED)); });
 
     // ---- form (HTML §4.10.3). Image buttons are not in `elements`.
+    // In tree order: the form's own listed elements and those a `form="id"` ties
+    // to it from anywhere in its tree.
+    // A form's listed controls in tree order: its descendants, and when some control
+    // in the document has a `form` attribute, the document's controls that name it.
+    // Pages read `form.elements` in loops, so the walk is kept until the DOM changes
+    // (the mutation generation), and the whole document is walked only when a
+    // `form` attribute exists (R2 on #1820).
+    var domGen = internals.domGen || function () { return null; };
+    var nativeAnyFormAttr = internals.anyFormAttr || function () { return null; };
+    var listedCache = new WeakMap(), formAttrCache = new WeakMap();
+    function anyFormAttribute(form, doc, gen) {
+        var hit = gen !== null ? formAttrCache.get(doc) : undefined;
+        if (hit && hit.gen === gen) return hit.any;
+        var any = nativeAnyFormAttr(form);
+        if (any === null) any = true;
+        if (gen !== null) formAttrCache.set(doc, { gen: gen, any: any });
+        return any;
+    }
     function listedOf(form) {
-        return descendants(form, LISTED).filter(function (el) {
-            return !(el.localName === 'input' && el.type === 'image') && el.closest('form') === form;
+        var gen = domGen(form);
+        var hit = gen !== null ? listedCache.get(form) : undefined;
+        if (hit && hit.gen === gen) return hit.list.slice();
+        var doc = form.ownerDocument;
+        var root = form.isConnected && form.id && anyFormAttribute(form, doc, gen) ? doc : form;
+        var list = descendants(root, LISTED).filter(function (el) {
+            return !(el.localName === 'input' && el.type === 'image') && formOwner(el) === form;
         });
+        if (gen !== null) listedCache.set(form, { gen: gen, list: list });
+        return list.slice();
     }
     getter(Form, 'elements', function () { return collection(listedOf(this)); });
     getter(Form, 'length', function () { return listedOf(this).length; });
@@ -398,10 +433,10 @@
     // the form's default button, its first submit button. A form with none
     // is submitted as it is. A textarea takes the Enter itself.
     if (internals.setImplicitSubmit) internals.setImplicitSubmit(function (el) {
-        var form = el.localName === 'input' ? el.closest('form') : null;
+        var form = el.localName === 'input' ? formOwner(el) : null;
         if (!form) return;
         var button = descendants(form, /^(button|input)$/).filter(function (b) {
-            return isSubmitButton(b) && b.closest('form') === form;
+            return isSubmitButton(b) && formOwner(b) === form;
         })[0];
         if (!button) return submit(form, null);
         if (!button.hasAttribute('disabled')) button.click();

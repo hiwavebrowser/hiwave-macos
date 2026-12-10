@@ -2343,6 +2343,31 @@ mod node_write_tests {
         }
     }
 
+    /// An `<option>` start tag closes an open option, and an `<optgroup>` an open
+    /// option or optgroup (HTML "in body", the select parser Chrome 148 has):
+    /// Chrome for Testing 148.0.7778.216, `--dump-dom` of each body. They used to
+    /// nest, so `<option>A<option>B` was one option labelled "AB" and a form
+    /// submitted A for a selected B (NAV-FORMS). Runs in `cargo test -p rustkit-dom`.
+    #[test]
+    fn an_option_closes_the_open_option() {
+        for (body, chrome) in [
+            ("<select><option>A<option>B</select>", "select(option('A'),option('B'))"),
+            (
+                "<select><option>A<optgroup label=g><option>B<optgroup label=h><option>C</select>",
+                "select(option('A'),optgroup(option('B')),optgroup(option('C')))",
+            ),
+            // Not through an open <b>: Chrome nests B in it.
+            ("<select><option><b>A<option>B</select>", "select(option(b('A',option('B'))))"),
+            ("<div><option>A<option>B</div>", "div(option('A'),option('B'))"),
+            ("<datalist><option>A<option>B</datalist>", "datalist(option('A'),option('B'))"),
+            ("<select><option>A</option><option>B</option></select>", "select(option('A'),option('B'))"),
+        ] {
+            let doc = Document::parse_html(&format!("<!doctype html><body>{body}")).unwrap();
+            let body_node = doc.body().expect("body");
+            assert_eq!(shape(&body_node.children()[0]), chrome, "{body}");
+        }
+    }
+
     #[test]
     fn a_fragment_parses_as_detached_nodes_of_this_document() {
         let doc = Document::parse_html("<html><body><p>x</p></body></html>").unwrap();
