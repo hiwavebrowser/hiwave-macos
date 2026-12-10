@@ -445,6 +445,14 @@ pub(crate) struct DomHost {
     /// (`DomBindings::take_navigation_requests`).
     /// Each with whether it replaces the current history entry.
     navigation_requests: Vec<(String, bool)>,
+    /// What asked for each of `navigation_requests` (its kind: `link`, `assign`,
+    /// `replace`, `reload`, `refresh`) and the page's frames then (NAV-FORMS).
+    navigation_initiators: Vec<(String, Vec<rustkit_js::ScriptFrame>)>,
+    /// The page's frames when each of `submit_requests` was made.
+    submit_frames: Vec<Vec<rustkit_js::ScriptFrame>>,
+    /// The initiators of the last requests taken: of the last navigation, and of the
+    /// last submission (`DomBindings::take_navigation_initiators`).
+    taken_initiators: (Option<(String, Vec<rustkit_js::ScriptFrame>)>, Option<Vec<rustkit_js::ScriptFrame>>),
     /// Script elements script inserted with a `src` (HTML §4.12.1.1
     /// "prepare the script element"), oldest first: the engine fetches and
     /// runs them (`DomBindings::take_inserted_scripts`).
@@ -1119,6 +1127,9 @@ impl DomHost {
         self.checked.clear();
         self.submit_requests.clear();
         self.navigation_requests.clear();
+        self.navigation_initiators.clear();
+        self.submit_frames.clear();
+        self.taken_initiators = (None, None);
         self.inserted_scripts.clear();
         self.image_writes.get_mut().clear();
         self.generation
@@ -1138,7 +1149,17 @@ impl DomHost {
     }
 
     pub(crate) fn take_submit_requests(&mut self) -> Vec<(usize, Option<usize>)> {
+        if !self.submit_requests.is_empty() {
+            self.taken_initiators.1 = std::mem::take(&mut self.submit_frames).pop();
+        }
         std::mem::take(&mut self.submit_requests)
+    }
+
+    /// The initiators of the requests the last takes took (see `taken_initiators`).
+    pub(crate) fn take_navigation_initiators(
+        &mut self,
+    ) -> (Option<(String, Vec<rustkit_js::ScriptFrame>)>, Option<Vec<rustkit_js::ScriptFrame>>) {
+        std::mem::take(&mut self.taken_initiators)
     }
 
     pub(crate) fn navigation_requested(&self) -> bool {
@@ -1146,6 +1167,9 @@ impl DomHost {
     }
 
     pub(crate) fn take_navigation_requests(&mut self) -> Vec<(String, bool)> {
+        if !self.navigation_requests.is_empty() {
+            self.taken_initiators.0 = std::mem::take(&mut self.navigation_initiators).pop();
+        }
         std::mem::take(&mut self.navigation_requests)
     }
 
@@ -2296,12 +2320,13 @@ fn control_checked(host: &mut DomHost, args: &[JsValue]) -> DomDirty {
 
 /// `submit(gen, form, submitter)`: the form's `submit` event ran and no
 /// listener cancelled it. The engine builds the submission and navigates.
-fn form_submit(host: &mut DomHost, args: &[JsValue]) {
+fn form_submit(host: &mut DomHost, args: &[JsValue], frames: Vec<rustkit_js::ScriptFrame>) {
     let Some(form) = host.node(args) else {
         return;
     };
     let submitter = host.node_at(args, 2).map(|n| n.id.raw());
     host.submit_requests.push((form.id.raw(), submitter));
+    host.submit_frames.push(frames);
 }
 
 /// DOM §4.4 "clone a node": a detached copy with fresh NodeIds, its
@@ -2622,6 +2647,28 @@ fn node_info(
         // web_cssom.js: the lifetime of a <style>'s sheet (new children or
         // a move make a new one); a sheet's `disabled` belongs to one.
         "sheetGen" => JsValue::Number(node.sheet_generation() as f64),
+        // web_forms.js: the DOM's mutation generation (`rustkit_dom::mutation_generation`),
+        // for caches of what a tree walk found.
+        "domGen" => JsValue::Number(rustkit_dom::mutation_generation() as f64),
+        // web_forms.js: whether any element in the node's tree has a `form` attribute
+        // (a control naming its form by id), so `form.elements` walks the document only
+        // then. A native walk: the page's selector matcher is not needed for it.
+        "anyFormAttr" => {
+            let mut root = node.clone();
+            while let Some(parent) = root.parent() {
+                root = parent;
+            }
+            let mut stack = vec![root];
+            let mut any = false;
+            while let Some(n) = stack.pop() {
+                if n.get_attribute("form").is_some() {
+                    any = true;
+                    break;
+                }
+                stack.extend(n.children());
+            }
+            JsValue::Boolean(any)
+        }
         // web_cssom.js: a `<link>`'s loaded sheet (LINK-STYLESHEET-CSSRULES):
         // its number, 0 for none, then its text, null when the sheet is
         // another origin's.
@@ -3659,27 +3706,37 @@ pub(crate) fn install(
         }),
     )?;
 
+    // With the page's frames that made the request, for the embedder's log
+    // (NAV-FORMS): submissions and navigations are rare, so the walk is cheap.
     let h = host.clone();
-    runtime.register_host_function(
+    runtime.register_host_function_with_stack(
         "__rustkit_dom_submit",
         3,
-        Box::new(move |args| {
-            form_submit(&mut h.borrow_mut(), args);
+        Box::new(move |args, frames| {
+            form_submit(&mut h.borrow_mut(), args, frames);
             JsValue::Null
         }),
     )?;
 
-    // `navigate(url, replace)`: script asked for another document at this
-    // absolute URL, replacing the current history entry or not. Nothing
-    // navigates here; the embedder takes the request.
+    // `navigate(url, replace, kind)`: script asked for another document at this
+    // absolute URL, replacing the current history entry or not; `kind` says what
+    // asked (`link`, `assign`, `replace`, `reload`, `refresh`). Nothing navigates
+    // here; the embedder takes the request.
     let h = host.clone();
-    runtime.register_host_function(
+    runtime.register_host_function_with_stack(
         "__rustkit_dom_navigate",
-        2,
-        Box::new(move |args| {
+        3,
+        Box::new(move |args, frames| {
             if let Some(JsValue::String(url)) = args.first() {
                 let replace = matches!(args.get(1), Some(JsValue::Boolean(true)));
-                h.borrow_mut().navigation_requests.push((url.clone(), replace));
+                let kind = match args.get(2) {
+                    Some(JsValue::String(kind)) => kind.clone(),
+                    _ => "assign".to_string(),
+                };
+                let mut host = h.borrow_mut();
+                host.navigation_requests.push((url.clone(), replace));
+                host.navigation_initiators.push((kind, frames));
+                drop(host);
                 crate::note_location(url, replace);
             }
             JsValue::Null
@@ -5325,7 +5382,14 @@ const WRAPPERS_JS: &str = r#"
             accessor(C.prototype, p[0], function () { return this.hasAttribute(p[1]); },
                 function (v) { this.toggleAttribute(p[1], !!v); });
         });
-        getter(C.prototype, 'form', function () { return this.closest('form'); });
+        getter(C.prototype, 'form', function () {
+            // The form owner (HTML §4.10.17.3): a `form` attribute names it by id
+            // (no form when that is not a form), else the nearest form ancestor.
+            var id = this.getAttribute('form');
+            if (id === null) return this.closest('form');
+            var f = this.isConnected ? this.ownerDocument.getElementById(id) : null;
+            return f && f.localName === 'form' ? f : null;
+        });
     });
     // HTML §4.10.21 form reset, for the controls this rung models: each text
     // control drops its dirty value and shows its default again.
@@ -9149,6 +9213,15 @@ const WRAPPERS_JS: &str = r#"
             var s = form != null ? form[SLOT] : undefined, b = submitter != null ? submitter[SLOT] : undefined;
             if (s && s.gen === gen) N.submit(s.gen, s.id, b && b.gen === gen ? b.id : null);
         },
+        // The DOM's mutation generation: equal readings mean no tree changed between.
+        domGen: function (el) {
+            var s = el != null ? el[SLOT] : undefined;
+            return s && s.gen === gen ? N.info(s.gen, s.id, 'domGen') : null;
+        },
+        anyFormAttr: function (el) {
+            var s = el != null ? el[SLOT] : undefined;
+            return s && s.gen === gen ? N.info(s.gen, s.id, 'anyFormAttr') : null;
+        },
         setActivation: function (f) { activation = f; },
         // The engine's own click, reset and dispatch, for the activation
         // behaviours: never the page-visible methods of those names.
@@ -9159,7 +9232,7 @@ const WRAPPERS_JS: &str = r#"
         setPickOption: function (f) { pickOption = f; }
     };
     // For web_history.js, which deletes it: script asks for a navigation.
-    g.__rkNavInternals = { navigate: function (url, replace) { N.navigate(String(url), !!replace); } };
+    g.__rkNavInternals = { navigate: function (url, replace, kind) { N.navigate(String(url), !!replace, String(kind || 'assign')); } };
     // For web_scripts.js, which deletes it: a script element to fetch and run.
     g.__rkScriptInternals = {
         fetch: function (el, url, inOrder) {
