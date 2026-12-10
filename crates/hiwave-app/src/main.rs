@@ -755,13 +755,13 @@ fn last_content_rect() -> Option<Rect> {
 fn build_tab_view(
     window: &tao::window::Window,
     chrome: &ChromeView,
-    blocked: &Arc<std::sync::atomic::AtomicU64>,
+    shield: &(Arc<std::sync::atomic::AtomicU64>, Arc<std::sync::atomic::AtomicBool>),
 ) -> Option<Arc<UnifiedContentWebView>> {
     let rect = last_content_rect()?;
     let at = rect.position.to_logical::<f64>(1.0);
     let size = rect.size.to_logical::<f64>(1.0);
     let bounds = rustkit_viewhost::Bounds::new(at.x as i32, at.y as i32, size.width as u32, size.height as u32);
-    match webview_rustkit::RustKitView::content(window, bounds, Arc::clone(blocked)) {
+    match webview_rustkit::RustKitView::content(window, bounds, shield.clone()) {
         Ok(view) => {
             if let ChromeView::RustKit(ref chrome) = *chrome {
                 rustkit_viewhost::raise_raw_view_above(chrome.host_view_raw(), view.host_view_raw());
@@ -846,7 +846,13 @@ fn pump_background_tab(
     }
     if let Some((url, _)) = view.take_script_navigation() {
         if url.starts_with("http://") || url.starts_with("https://") {
-            info!(?tab, url = %crate::page_url_for_log(&url), "Background tab navigation");
+            // NAV-FORMS: what asked, as for the shown view's script navigations.
+            info!(
+                ?tab,
+                url = %crate::page_url_for_log(&url),
+                initiator = %view.script_navigation_initiator(),
+                "Background tab navigation"
+            );
             let _ = view.wry_load_url(&url);
         } else {
             info!(?tab, url = %crate::page_url_for_log(&url), "Background tab navigation not followed (VT1: web URLs only)");
@@ -3597,10 +3603,14 @@ fn main() {
             .map(|tab| tab.url.to_string())
             .unwrap_or_else(|| NEW_TAB_URL.to_string())
     };
-    // The shield's blocked-request counter, shared by every content view
-    // (one per tab with MULTI-VIEW-TABS).
+    // The shield's blocked-request counter and the Settings "shield" switch
+    // (SHIELD-SETTING-UNWIRED), shared by every content view (one per tab
+    // with MULTI-VIEW-TABS).
     #[cfg(all(target_os = "macos", feature = "rustkit"))]
-    let content_blocked_counter = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let content_shield = (
+        Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        state.lock().unwrap().shield_switch(),
+    );
     // RustKit content webview (macOS with rustkit feature, default)
     #[cfg(all(target_os = "macos", feature = "rustkit"))]
     let content_webview = {
@@ -3615,7 +3625,7 @@ fn main() {
             content_bounds.size.to_logical::<f64>(1.0).height as u32,
         );
         
-        let rustkit_view = RustKitView::content(&window, bounds, Arc::clone(&content_blocked_counter))
+        let rustkit_view = RustKitView::content(&window, bounds, content_shield.clone())
             .expect("Failed to create RustKit view");
         // An inserted script's fetch finishes off this thread. Posting
         // here wakes `MainEventsCleared`, which runs the script. The loop
@@ -4229,7 +4239,7 @@ fn main() {
         let content_for_events = reconcile_tab_views(
             &tab_views,
             &state_for_events,
-            || build_tab_view(&window, &chrome_for_events, &content_blocked_counter),
+            || build_tab_view(&window, &chrome_for_events, &content_shield),
             &*chrome_for_events,
         );
 
@@ -4751,7 +4761,14 @@ fn main() {
                             if from_user {
                                 info!(url = %crate::page_url_for_log(&url), "Link clicked");
                             } else {
-                                info!(url = %crate::page_url_for_log(&url), "Script navigation");
+                                // NAV-FORMS: what asked (link, form, assign,
+                                // replace, reload, refresh) and the page's
+                                // innermost frames, places cut to origin and path.
+                                info!(
+                                    url = %crate::page_url_for_log(&url),
+                                    initiator = %view.script_navigation_initiator(),
+                                    "Script navigation"
+                                );
                             }
                             let _ = click_proxy.send_event(UserEvent::Navigate(url, NavInitiator::Page));
                         }
@@ -5763,6 +5780,9 @@ fn main() {
                             let mut state = state_for_events.lock().unwrap();
                             save_settings_reply(&mut state, settings_value)
                         }.to_string();
+                        // The shield switch may have changed: the toolbar's
+                        // shield state follows it (SHIELD-SETTING-UNWIRED).
+                        sync_shield_to_chrome(&state_for_events, &chrome_for_events);
 
                         if let Some((_, ref settings_wv)) = *settings_window_for_events.lock().unwrap() {
                             let script = format!("window.postMessage({}, '*');", result_json);
