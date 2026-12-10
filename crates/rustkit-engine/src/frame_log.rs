@@ -664,8 +664,9 @@ pub(crate) fn log_frame(
     write_line(&line);
 }
 
-/// Tests: the log on or off for this thread, its lines kept in memory instead of a file.
-#[cfg(test)]
+/// Tests: the log on or off for this thread, its lines kept in memory instead of a file. Only the
+/// headless suite's `frame_log_tests` use it, so a plain test build leaves it out.
+#[cfg(all(test, feature = "headless"))]
 pub(crate) fn capture_for_this_thread(on: bool) -> std::rc::Rc<std::cell::RefCell<Vec<String>>> {
     test_sink::install(on)
 }
@@ -679,6 +680,7 @@ mod test_sink {
         static SINK: RefCell<Option<(bool, Rc<RefCell<Vec<String>>>)>> = const { RefCell::new(None) };
     }
 
+    #[cfg(feature = "headless")]
     pub(super) fn install(on: bool) -> Rc<RefCell<Vec<String>>> {
         let lines = Rc::new(RefCell::new(Vec::new()));
         SINK.with(|s| *s.borrow_mut() = Some((on, lines.clone())));
