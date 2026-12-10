@@ -49,10 +49,17 @@ classes with counts and examples). Every capture waits until the 1-minute load a
 under --max-load (default 14).
 
 Live traffic is rate-limited by the tool, whatever the run: live page loads to one host are at
-least --live-gap-s apart (default 2 s), and a site gets at most --live-cap live loads per run
-(default 6; a live capture with its followed script navigations counts as one; the Chrome side on
-no HAR counts one per hop it clicks). Past the cap, a click run is `not-run-live-cap` and a hop
-target is not loaded. Replay (HAR) loads are not limited. Both settings are in the report header.
+least --live-gap-s apart (default 2 s), and a site gets at most --live-cap live page loads per run
+(default 6), counted in total:
+  - each live RustKit capture is one, plus one for each script navigation it followed (from the
+    capture's `script_navigations`; the page's own redirect chain, followed back to back as a
+    browser does, so not gapped);
+  - each Chrome-side hop is one for the page its click leads to (never in a HAR), plus one for
+    its home load when there is no Chrome HAR; chrome_clicks.mjs spaces its hops by the same gap
+    in both modes.
+Past the cap, a click run is `not-run-live-cap`, a hop target is not loaded and Chrome clicks no
+more hops (`chrome_live_capped`). Replay (HAR) loads are not limited. Both settings are in the
+report header.
 
   python3 tools/nav_sweep/sweep.py --bin target/release/parity-capture --out /tmp/nav-sweep
 """
@@ -153,6 +160,14 @@ class LiveBudget:
 
     def new_site(self):
         self.used, self.skipped = 0, 0
+
+    def reserve(self, n):
+        """Up to `n` units of what the cap leaves, without waiting (a caller that paces its own
+        loads, the Chrome script); returns how many were granted."""
+        got = max(0, min(n, self.cap - self.used))
+        self.used += got
+        self.skipped += n - got
+        return got
 
     def take(self, url):
         """Whether a live load of `url` may go ahead; waits out the host's gap first."""
@@ -259,6 +274,9 @@ def capture(args, url, actions, workdir, tag, proxy=None, timeout_ms=None, extra
     except subprocess.TimeoutExpired:
         res = {"status": "timeout", "error": "no result after %.0f s" % (time.time() - started)}
     res["wall_s"] = round(time.time() - started, 1)
+    if not proxy:
+        # Each followed script navigation was a live page load of its own (R2 6283648005).
+        LIVE.used += len(res.get("script_navigations") or [])
     errors = []
     if console.exists():
         for line in console.read_text(errors="replace").splitlines():
@@ -329,15 +347,15 @@ def chrome_side(args, rec, inputs_dir, work):
     hops = [h for h in rec["hops"] if h["class"] not in ("ok", "spa-ok", "harness-error", "not-run-live-cap")] \
         if not args.chrome_all else rec["hops"]
     src = inputs_dir / rec["site"] / "chrome.har.gz" if inputs_dir else None
-    if not (src and src.exists()):
-        # Live: each hop is one live home load in Chrome; only as many as the cap leaves.
-        allowed = []
-        for h in hops:
-            if not LIVE.take(rec["home"]):
-                break
-            allowed.append(h)
-        rec["chrome_live_capped"] = len(hops) - len(allowed)
-        hops = allowed
+    # Each hop's click target loads live (a HAR never holds it), and so does its home without a
+    # HAR: only as many hops as the cap leaves. chrome_clicks.mjs paces them by the gap itself.
+    per_hop = 1 if (src and src.exists()) else 2
+    want = per_hop * len(hops)
+    granted = LIVE.reserve(want)
+    fits = granted // per_hop
+    LIVE.used -= granted - fits * per_hop  # a half-granted hop's unit goes back
+    rec["chrome_live_capped"] = len(hops) - fits
+    hops = hops[:fits]
     if not hops:
         return
     har = None
@@ -346,7 +364,7 @@ def chrome_side(args, rec, inputs_dir, work):
         with gzip.open(src, "rt", encoding="utf-8") as f:
             har.write_text(f.read(), encoding="utf-8")
     spec = {"home": rec["home"], "har": str(har) if har else None, "width": 1280, "height": 800,
-            "gap_ms": 0 if har else int(LIVE.gap_s * 1000),
+            "gap_ms": int(LIVE.gap_s * 1000),
             "hops": [{"n": h["n"], "href": h["link"]["href"], "x": h["link"]["x"], "y": h["link"]["y"]} for h in hops]}
     (work / "chrome-in.json").write_text(json.dumps(spec))
     wait_for_load(args.max_load)
@@ -388,9 +406,10 @@ def classify(hop):
         return "crash-or-hang"
     if click.get("status") == "skipped":
         return "not-run-live-cap"
-    if click.get("status") != "ok":
+    if click.get("status") != "ok" or (click.get("read_status") or "ok") != "ok":
         # The click run failed before or around the click (the home did not load again, a followed
-        # hop failed): nothing here is about the click (R2 on #1830).
+        # hop failed), or its final read failed so there is no probe: nothing here is about the
+        # click (R2 on #1830).
         return "harness-error"
     if hop.get("target"):
         if load is None:
@@ -455,9 +474,11 @@ def sweep_site(args, site, inputs_dir, out):
                               args.timeout_ms + home_ms + args.click_live_ms, extra=follow_flags(args))
             steps = cres.get("action_results") or []
             probe = json.loads(step_value(cres, 3) or "{}") if cres.get("status") == "ok" else {}
+            read_status = steps[3].get("status") if len(steps) > 3 else "missing"
             nav = steps[1].get("navigate") if len(steps) > 1 else None
             asked = (cres.get("navigation_requested") or {}).get("url")
             hop["click"] = {"status": cres.get("status"), "error": cres.get("error"), "probe": probe,
+                            "read_status": read_status if cres.get("status") == "ok" else None,
                             "navigate": nav, "navigation_requested": asked,
                             "replay_misses": (replay.miss_count() - misses_before) if replay else None}
             hop["target"] = nav or asked
