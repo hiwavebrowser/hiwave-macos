@@ -2075,6 +2075,8 @@ thread_local! {
 }
 
 #[cfg(test)]
+mod form_encoding_tests;
+#[cfg(test)]
 mod svg_name_case_tests;
 #[cfg(test)]
 mod attr_cost_bench;
