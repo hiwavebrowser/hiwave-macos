@@ -102,3 +102,98 @@ fn only_send_beacon_requests_are_marked_beacons() {
     assert!(by("/b").beacon);
     assert!(!by("/f").beacon);
 }
+
+/// #1822 R1 (6273337971): the beacon mark rode on sendBeacon's fetch init,
+/// so a getter the page put on Object.prototype (`signal`, `headers`)
+/// received that init and read the private symbol with
+/// getOwnPropertySymbols; with it a page GET claimed `beacon: true`
+/// (no quota, no load wait, no cancel at teardown). The reviewer's probe:
+/// the page must neither see sendBeacon's init nor forge the mark.
+#[test]
+fn a_page_cannot_reach_sendbeacons_init_or_forge_the_beacon_mark() {
+    let b = bindings();
+    b.evaluate(
+        "var seen = [], sym = null;\
+         ['signal', 'headers', 'body', 'method', 'keepalive', 'mode', 'credentials'].forEach(function (k) {\
+           Object.defineProperty(Object.prototype, k, { configurable: true, get: function () {\
+             seen.push(k); var s = Object.getOwnPropertySymbols(this); if (s.length) sym = s[0]; return undefined; } });\
+         });\
+         navigator.sendBeacon('/b', 'x');\
+         ['signal', 'headers', 'body', 'method', 'keepalive', 'mode', 'credentials'].forEach(function (k) { delete Object.prototype[k]; });\
+         var init = { method: 'GET' }; if (sym) init[sym] = true; fetch('/forged', init);\
+         window.probe = (sym ? 'symbol' : 'none') + ' ' + seen.join(',');",
+    )
+    .unwrap();
+    b.run_jobs().unwrap();
+    let reqs = b.take_net_requests();
+    let forged = reqs.iter().find(|r| r.url.ends_with("/forged")).expect("the page's GET");
+    assert!(!forged.beacon, "a page GET was marked a beacon");
+    assert_eq!(ev(&b, "window.probe"), "none ", "sendBeacon's init reached the page");
+    assert!(reqs.iter().find(|r| r.url.ends_with("/b")).unwrap().beacon);
+}
+
+/// Chromium 143: a FormData body counts toward the quota at its serialized
+/// multipart size. One field of 65,404 chars is a 65,536-byte body (132
+/// bytes of framing with a 38-char boundary): true; 65,405: false. 70,000:
+/// false.
+#[test]
+fn form_data_counts_toward_the_quota_at_its_multipart_size() {
+    for (chars, want) in [(65_404, "true"), (65_405, "false"), (70_000, "false")] {
+        let b = bindings();
+        let got = ev(&b, &format!("var f = new FormData(); f.append('a', 'x'.repeat({chars})); String(navigator.sendBeacon('/fd', f))"));
+        assert_eq!(got, want, "a FormData field of {chars} chars");
+        b.run_jobs().unwrap();
+        assert_eq!(b.take_net_requests().len(), usize::from(want == "true"), "{chars}");
+    }
+}
+
+/// Chromium 143: `sendBeacon(url, new ReadableStream())` throws
+/// "TypeError: Failed to execute 'sendBeacon' on 'Navigator': sendBeacon
+/// cannot have a ReadableStream body." and sends nothing.
+#[test]
+fn a_readable_stream_body_throws() {
+    let b = bindings();
+    let got = ev(&b, "try { String(navigator.sendBeacon('/s', new ReadableStream())) } catch (e) { e.name + ': ' + e.message }");
+    assert_eq!(got, "TypeError: Failed to execute 'sendBeacon' on 'Navigator': sendBeacon cannot have a ReadableStream body.");
+    b.run_jobs().unwrap();
+    assert!(b.take_net_requests().is_empty());
+}
+
+/// Chromium 143: keepalive fetches and beacons share the 64 KiB in-flight
+/// quota. With a 60,000-byte keepalive fetch pending, a 10,000-byte beacon
+/// is refused (false) and a 5,000-byte one is sent; a 70,000-byte
+/// keepalive fetch rejects with "TypeError: Failed to fetch" and is not
+/// sent. When the keepalive fetch is answered its bytes are free again.
+#[test]
+fn keepalive_fetches_share_the_quota() {
+    let b = bindings();
+    let got = ev(
+        &b,
+        "window.R = {};\
+         fetch('/ka', { method: 'POST', body: 'x'.repeat(60000), keepalive: true }).then(function () { R.ka = 'ok'; }, function (e) { R.ka = 'rejected'; });\
+         fetch('/ka70', { method: 'POST', body: 'z'.repeat(70000), keepalive: true }).then(function () { R.ka70 = 'ok'; }, function (e) { R.ka70 = e.name + ': ' + e.message; });\
+         String(navigator.sendBeacon('/b10', 'y'.repeat(10000))) + ' ' + String(navigator.sendBeacon('/b5', 'y'.repeat(5000)))",
+    );
+    assert_eq!(got, "false true");
+    b.run_jobs().unwrap();
+    assert_eq!(ev(&b, "R.ka70"), "TypeError: Failed to fetch");
+    let reqs = b.take_net_requests();
+    let mut paths: Vec<_> = reqs.iter().map(|r| r.url.rsplit('/').next().unwrap().to_string()).collect();
+    paths.sort();
+    assert_eq!(paths, ["b5", "ka"], "{paths:?}");
+    // Answer the keepalive fetch: its 60,000 bytes are free again.
+    let ka = reqs.iter().find(|r| r.url.ends_with("/ka")).unwrap();
+    let answer = crate::net_bridge::NetDelivery::Response {
+        url: "http://site.test/ka".into(),
+        status: 204,
+        status_text: String::new(),
+        headers: Vec::new(),
+        body_b64: String::new(),
+        kind: "basic".into(),
+        redirected: false,
+    };
+    b.deliver_net_response(ka.id, answer).unwrap();
+    b.run_jobs().unwrap();
+    assert_eq!(ev(&b, "R.ka"), "ok");
+    assert_eq!(ev(&b, "String(navigator.sendBeacon('/b50', 'y'.repeat(50000)))"), "true");
+}
