@@ -197,3 +197,79 @@ fn keepalive_fetches_share_the_quota() {
     assert_eq!(ev(&b, "R.ka"), "ok");
     assert_eq!(ev(&b, "String(navigator.sendBeacon('/b50', 'y'.repeat(50000)))"), "true");
 }
+
+/// #1822 R2 (6273475700): the bridge read `desc.beacon`, and XHR's
+/// descriptor has no own `beacon`, so `Object.prototype.beacon = true`
+/// made every XHR a beacon. No internal field of a request may come from a
+/// prototype the page controls. With Object.prototype poisoned for every
+/// field the bridge reads, a `fetch('/f')` (no init: Chromium reads no
+/// dictionary member, so none of the poison applies) and an XHR GET must
+/// leave exactly as they do without the poison.
+const POISON: &str = "var P = { beacon: true, destination: 'worker', mode: 'no-cors', credentials: 'omit', redirect: 'manual', \
+     method: 'PUT', url: 'http://evil.test/x', headers: [['x-poison', '1']], body_b64: 'eA==', keepalive: true };\
+     Object.keys(P).forEach(function (k) { Object.defineProperty(Object.prototype, k, { configurable: true, writable: true, value: P[k] }); });";
+const UNPOISON: &str = "Object.keys(P).forEach(function (k) { delete Object.prototype[k]; });";
+
+#[test]
+fn a_poisoned_object_prototype_supplies_no_request_field_on_fetch_or_xhr() {
+    let b = bindings();
+    let keepalive = ev(
+        &b,
+        &format!(
+            "{POISON} fetch('/f'); var x = new XMLHttpRequest(); x.open('GET', '/x'); x.send();\
+             var k = String(new Request('/r').keepalive) + ' ' + new Request('/r').mode; {UNPOISON} k"
+        ),
+    );
+    assert_eq!(keepalive, "false cors", "a Request with no init read the poisoned prototype");
+    b.run_jobs().unwrap();
+    let reqs = b.take_net_requests();
+    assert_eq!(reqs.len(), 2, "{reqs:?}");
+    for r in &reqs {
+        let (path, destination) = if r.url.ends_with("/f") { ("/f", "fetch") } else { ("/x", "xhr") };
+        assert_eq!(r.url, format!("http://site.test{path}"), "{r:?}");
+        assert!(!r.beacon, "{path}: marked a beacon by the prototype");
+        assert_eq!(r.destination, destination, "{r:?}");
+        assert_eq!(r.method, "GET", "{r:?}");
+        assert_eq!(r.mode, "cors", "{r:?}");
+        assert_eq!(r.credentials, "same-origin", "{r:?}");
+        assert_eq!(r.redirect, "follow", "{r:?}");
+        assert_eq!(r.body_b64, None, "{r:?}");
+        assert!(!r.headers.iter().any(|(n, _)| n == "x-poison"), "{r:?}");
+    }
+}
+
+/// The bridge itself takes no field from a descriptor's prototype: a
+/// descriptor that owns only `url` (as a future caller might pass) gets the
+/// defaults, whatever Object.prototype says.
+#[test]
+fn the_bridge_reads_only_a_descriptors_own_fields() {
+    let b = bindings();
+    b.host_turn(
+        &format!("{POISON} __rk.net.request({{ url: 'http://site.test/own' }}, function () {{}}); {UNPOISON} return '';"),
+        &[],
+    )
+    .unwrap();
+    let r = b.take_net_requests().remove(0);
+    assert!(!r.beacon);
+    assert_eq!((r.method.as_str(), r.mode.as_str(), r.credentials.as_str()), ("GET", "cors", "same-origin"));
+    assert_eq!((r.redirect.as_str(), r.destination.as_str()), ("follow", "fetch"));
+    assert!(r.headers.is_empty() && r.body_b64.is_none(), "{r:?}");
+}
+
+/// Chromium 143 (loopback, 2026-12-09): an aborted keepalive fetch's bytes
+/// stay counted until the abort's task is over. With a 60,000-byte
+/// keepalive fetch aborted, a 10,000-byte beacon in the same task is false;
+/// one from a `setTimeout(0)` (or later) is true.
+#[test]
+fn an_aborted_keepalive_fetch_frees_its_quota_after_the_abort() {
+    let b = bindings();
+    let same_task = ev(
+        &b,
+        "var c = new AbortController();\
+         fetch('/ka', { method: 'POST', body: 'x'.repeat(60000), keepalive: true, signal: c.signal }).catch(function () {});\
+         c.abort(); String(navigator.sendBeacon('/b', 'y'.repeat(10000)))",
+    );
+    assert_eq!(same_task, "false");
+    b.run_jobs().unwrap();
+    assert_eq!(ev(&b, "String(navigator.sendBeacon('/b2', 'y'.repeat(10000)))"), "true");
+}
