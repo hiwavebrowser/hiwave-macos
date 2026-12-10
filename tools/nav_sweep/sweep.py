@@ -6,7 +6,12 @@ For each board site (websuite/realsite-top25.json), headless, with parity-captur
 1. Discover: load the home page, from the newest board archive's HAR through the loopback replay
    server (tools/replay/server.py), or live when the archive has no HAR for the site, and list up
    to --hops same-site links that a click at their centre hits, nav/menu links first, then article
-   and heading links, then the rest, in document order.
+   and heading links, then the rest, in document order. A home whose own script navigates (a JS
+   interstitial that submits a form on DOMContentLoaded, `location.replace`, a meta refresh) is
+   followed up to --redirects times, as the app follows it (parity-capture
+   --follow-script-navigation), and links are discovered on the page it lands on. When the archive's
+   HAR does not hold where the script went (replay answers a miss 404), the home is loaded live
+   instead and marked `home_source: live (script nav)`.
 2. Click: for each link, load the home page again and click its centre for real (the engine's
    mouse down/up/click at the point, not `location`), then turn the live loop (--click-live-ms)
    for what the click's handlers start. Recorded: whether the click event reached the link, whether
@@ -194,7 +199,7 @@ class Replay:
         self.log.close()
 
 
-def capture(args, url, actions, workdir, tag, proxy=None, timeout_ms=None):
+def capture(args, url, actions, workdir, tag, proxy=None, timeout_ms=None, extra=()):
     """One parity-capture run; returns (result dict, console errors list)."""
     timeout_ms = timeout_ms or args.timeout_ms
     wait_for_load(args.max_load)
@@ -205,6 +210,7 @@ def capture(args, url, actions, workdir, tag, proxy=None, timeout_ms=None):
            "--actions", str(acts), "--console-log", str(console)]
     if proxy:
         cmd += ["--replay-proxy", proxy]
+    cmd += list(extra)
     started = time.time()
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_ms / 1000 + 30)
@@ -224,6 +230,36 @@ def capture(args, url, actions, workdir, tag, proxy=None, timeout_ms=None):
             if str(rec.get("level", "")).lower() == "error" or rec.get("kind") in ("uncaught", "unhandled_rejection"):
                 errors.append(str(rec.get("message") or "")[:160])
     return res, errors
+
+
+def follow_flags(args):
+    """parity-capture flags that follow the home page's own script navigations, as the app does."""
+    return ["--follow-script-navigation", str(args.redirects)] if args.redirects > 0 else []
+
+
+def replay_lacks_script_nav(res):
+    """Whether a home capture on the archive's HAR followed a script navigation the HAR does not
+    hold: a followed hop the replay server answered with an error (it answers a miss 404), or a hop
+    whose load failed outright."""
+    if res.get("status") != "ok":
+        return "script navigation" in str(res.get("error") or "")
+    return any((hop.get("status") or 0) >= 400 for hop in res.get("script_navigations") or [])
+
+
+def load_home(args, site, replay, inputs_dir, work):
+    """Load the home page for discovery, following its script navigations: on the archive's HAR
+    when there is one, else (or when the HAR lacks where the script went) live. Returns
+    (home url, proxy, home_source, result, console errors)."""
+    flags, discover = follow_flags(args), [{"type": "eval", "text": ascii_js(DISCOVER_JS)}]
+    if replay:
+        home = replay.home or site["url"]
+        res, errors = capture(args, home, discover, work, "home", replay.proxy, extra=flags)
+        if not replay_lacks_script_nav(res):
+            return home, replay.proxy, "har:%s" % inputs_dir.name, res, errors
+        res, errors = capture(args, site["url"], discover, work, "home-live", extra=flags)
+        return site["url"], None, "live (script nav)", res, errors
+    res, errors = capture(args, site["url"], discover, work, "home", extra=flags)
+    return site["url"], None, "live", res, errors
 
 
 def load_target(args, url, work, tag):
@@ -327,11 +363,12 @@ def sweep_site(args, site, inputs_dir, out):
     try:
         if har and har.exists():
             replay = Replay(har, work)
-            home, proxy, rec["home_source"] = replay.home or site["url"], replay.proxy, "har:%s" % inputs_dir.name
-        else:
-            home, proxy, rec["home_source"] = site["url"], None, "live"
+        home, proxy, rec["home_source"], res, errors = load_home(args, site, replay, inputs_dir, work)
+        if proxy is None and replay:
+            replay.close()
+            replay = None
         rec["home"] = home
-        res, errors = capture(args, home, [{"type": "eval", "text": ascii_js(DISCOVER_JS)}], work, "home", proxy)
+        rec["home_script_navigations"] = res.get("script_navigations") or []
         rec["home_status"], rec["home_error"] = res.get("status"), res.get("error")
         rec["home_load_ms"], rec["home_console_errors"] = res.get("load_ms"), len(errors)
         if res.get("status") != "ok":
@@ -353,7 +390,9 @@ def sweep_site(args, site, inputs_dir, out):
             # The click run loads the home page again before it clicks: it gets the home load's
             # own time on top of the capture timeout, so a slow home is not counted as a hang.
             home_ms = int(rec.get("home_load_ms") or 0)
-            cres, _ = capture(args, home, actions, work, "hop%d-click" % n, proxy, args.timeout_ms + home_ms + args.click_live_ms)
+            # It follows the home's script navigations again, so it clicks on the page discovery saw.
+            cres, _ = capture(args, home, actions, work, "hop%d-click" % n, proxy,
+                              args.timeout_ms + home_ms + args.click_live_ms, extra=follow_flags(args))
             steps = cres.get("action_results") or []
             probe = json.loads(step_value(cres, 3) or "{}") if cres.get("status") == "ok" else {}
             nav = steps[1].get("navigate") if len(steps) > 1 else None
@@ -427,7 +466,8 @@ def main():
     ap.add_argument("--click-live-ms", type=int, default=1500)
     ap.add_argument("--timeout-ms", type=int, default=30000)
     ap.add_argument("--max-load", type=float, default=14.0)
-    ap.add_argument("--redirects", type=int, default=3, help="script redirects a hop's load follows")
+    ap.add_argument("--redirects", type=int, default=3,
+                    help="script navigations followed: the home's (in each capture) and a hop target's")
     ap.add_argument("--chrome", action=argparse.BooleanOptionalAction, default=True,
                     help="click the same links in Chromium (chrome_clicks.mjs) for the hops that failed")
     ap.add_argument("--chrome-all", action="store_true", help="... and for every hop")
