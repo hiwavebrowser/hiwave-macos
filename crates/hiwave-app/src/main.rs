@@ -55,6 +55,8 @@ mod webview;
 mod window_stall;
 
 #[cfg(all(target_os = "macos", feature = "rustkit"))]
+mod page_dialog;
+#[cfg(all(target_os = "macos", feature = "rustkit"))]
 mod webview_rustkit;
 #[cfg(all(target_os = "macos", feature = "rustkit"))]
 use hiwave_shield_intercept as shield_adapter;
@@ -3988,6 +3990,17 @@ fn main() {
     // so the current state has to be carried between them.
     let modifiers = std::rc::Rc::new(std::cell::Cell::new(tao::keyboard::ModifiersState::empty()));
     let click_proxy = proxy.clone();
+    // DIALOGS: a page dialog's sheet, answered, wakes the loop to hand the
+    // answer to the page.
+    #[cfg(all(target_os = "macos", feature = "rustkit"))]
+    let dialog_wake: Arc<dyn Fn() + Send + Sync> = {
+        let proxy = Mutex::new(proxy.clone());
+        Arc::new(move || {
+            if let Ok(proxy) = proxy.lock() {
+                let _ = proxy.send_event(UserEvent::LiveTurn);
+            }
+        })
+    };
     // When the content page's next timer is due. The loop sleeps until
     // input otherwise, and a sleeping loop runs no timers.
     let live_wake = std::rc::Rc::new(std::cell::Cell::new(None::<std::time::Instant>));
@@ -4567,6 +4580,8 @@ fn main() {
                         if let Some((x, y)) = view.take_context_menu() {
                             show_page_context_menu(view, x, y);
                         }
+                        // DIALOGS: the page's alert, confirm or prompt as a sheet.
+                        page_dialog::pump(view, &dialog_wake);
                     }
                 }
             }

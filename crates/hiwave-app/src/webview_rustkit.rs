@@ -1627,32 +1627,14 @@ impl RustKitView {
             reply.answer(answer);
             return;
         }
-        if !WINDOW_SHOWS_DIALOGS {
-            info!(kind = ?request.kind, "Dialog not shown: the window has no dialog UI yet");
-            reply.answer(DialogAnswer::Dismiss);
-            return;
-        }
         info!(kind = ?request.kind, message_len = request.message.len(), frame = request.frame, "Dialog waiting for the window");
         *self.dialog.borrow_mut() = Some((request, reply));
     }
 
-    /// DIALOGS: the page's dialog the window has not answered, while the
-    /// page still waits on it (one it gave up on is dropped here).
-    pub fn pending_dialog(&self) -> Option<(DialogRequest, DialogReply)> {
-        let mut dialog = self.dialog.borrow_mut();
-        if dialog.as_ref().is_some_and(|(_, reply)| reply.abandoned()) {
-            info!("Dialog taken down: the page stopped waiting");
-            *dialog = None;
-        }
-        dialog.clone()
-    }
-
-    /// DIALOGS: close the page's dialog with `answer`.
-    pub fn answer_dialog(&self, answer: DialogAnswer) {
-        if let Some((request, reply)) = self.dialog.borrow_mut().take() {
-            info!(kind = ?request.kind, answer = answer_word(&answer), "Dialog answered");
-            reply.answer(answer);
-        }
+    /// DIALOGS: the page's dialog the window has not shown, while the page
+    /// still waits on it (one it gave up on is dropped here).
+    pub fn take_dialog(&self) -> Option<(DialogRequest, DialogReply)> {
+        self.dialog.borrow_mut().take().filter(|(_, reply)| !reply.abandoned())
     }
 
     /// CH3.A8: once a turn, keep the page's accessibility tree coming
@@ -1896,10 +1878,6 @@ impl RustKitView {
 fn shown_in_address_bar(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https" | "file")
 }
-
-/// DIALOGS: whether the window shows the pages' dialogs (the sheet). Until
-/// it does, a dialog is answered as cancelled at once, as on develop.
-const WINDOW_SHOWS_DIALOGS: bool = false;
 
 /// DIALOGS test hook, for the real-window checks: with
 /// `HIWAVE_TEST_HOOKS=1`, `HIWAVE_TEST_DIALOG_ANSWERS` answers the page's
