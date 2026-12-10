@@ -67,8 +67,11 @@ fn live_engine() -> (Engine, EngineViewId, tokio::runtime::Runtime) {
 }
 
 /// When `/landed` was asked for (the beacon's second hop).
+// The detach test serves through error_page_script_tests, a headless-only module.
+#[cfg(feature = "headless")]
 static LANDED: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
 
+#[cfg(feature = "headless")]
 fn hop_site(path: &str, _: &str) -> (u16, &'static str, Vec<(&'static str, &'static str)>, String) {
     match path {
         "/" => (200, "text/html", vec![], "<script>window.sent = navigator.sendBeacon('/hop', 'x');</script><p>page</p>".into()),
@@ -94,6 +97,7 @@ fn hop_site(path: &str, _: &str) -> (u16, &'static str, Vec<(&'static str, &'sta
 /// answered the first request proved nothing: the server answers whether
 /// or not the page side is still listening.)
 #[test]
+#[cfg(feature = "headless")]
 fn a_beacon_outlives_the_page_it_was_sent_from() {
     *LANDED.lock().unwrap() = None;
     let server = crate::error_page_script_tests::serve(hop_site);
