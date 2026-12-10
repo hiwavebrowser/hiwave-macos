@@ -86,7 +86,7 @@ pub(crate) struct InvalidationIndex {
     /// Some `style` attribute selector these cannot test (a namespace prefix): any write may.
     pub(crate) style_tests_unsure: bool,
     /// STYLE-PAINT-CHECK: what each custom property's uses in these sheets read.
-    pub(crate) var_uses: crate::style_paint_check::VarUses,
+    pub(crate) var_uses: std::rc::Rc<crate::style_paint_check::VarUses>,
     /// IDLE-RELAYOUT F3: some rule names `:defined` (a text test: any mention counts).
     pub(crate) defined: bool,
     /// Lowercased pseudo-class names, without the colon.
@@ -256,7 +256,8 @@ impl InvalidationIndex {
         self.style_tests_unsure |= part.style_tests_unsure;
         self.style_tests.extend(part.style_tests.iter().cloned());
         // `var_uses` is not merged: it follows declarations, which a part (keyed on selectors)
-        // does not, so `rule_index_from_parts` notes it over the whole sheet list.
+        // does not, so `rule_index_from_parts` takes it from its own per-sheet cache, keyed on
+        // declarations (VAR-USES-PER-SHEET).
     }
 
     /// Record one rule's selector (a list).

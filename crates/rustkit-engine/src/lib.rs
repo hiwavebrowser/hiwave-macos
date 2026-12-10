@@ -26153,7 +26153,7 @@ impl layout_ctx::LayoutCtx {
     /// a rule the matcher would accept. Keys are cached per selector string.
     fn build_rule_index(&self, stylesheets: &[Stylesheet]) -> RuleIndex {
         let mut ix = RuleIndex::empty(RuleIndex::source_of(stylesheets));
-        ix.reads.invalidation.var_uses = sheets_var_uses(stylesheets);
+        ix.reads.invalidation.var_uses = Rc::new(sheets_var_uses(stylesheets));
         for (s, sheet) in stylesheets.iter().enumerate() {
             self.index_sheet(&mut ix, s as u32, sheet);
         }
@@ -26276,8 +26276,9 @@ impl layout_ctx::LayoutCtx {
             ix.append(s as u32, &part.index);
         }
         // STYLE-PAINT-CHECK: what custom property uses read follows declarations, keyframes and
-        // container preludes, which a part (keyed on its selectors) does not; note it whole.
-        ix.reads.invalidation.var_uses = sheets_var_uses(stylesheets);
+        // container preludes, which a part (keyed on its selectors) does not: it comes from its
+        // own per-sheet cache, keyed on those (VAR-USES-PER-SHEET).
+        ix.reads.invalidation.var_uses = cached_sheets_var_uses(stylesheets);
         RULE_INDEX_PARTS.with(|c| c.borrow_mut().end_build());
         rule_index_sheets_count(reused, indexed);
         ix
@@ -26328,7 +26329,6 @@ impl layout_ctx::LayoutCtx {
 /// STYLE-PAINT-CHECK: what each custom property's uses in `stylesheets` read: every rule's
 /// declarations, every `@keyframes` frame and every `@container` prelude.
 fn sheets_var_uses(stylesheets: &[Stylesheet]) -> crate::style_paint_check::VarUses {
-    var_uses_sheets_count(0, stylesheets.len());
     let mut uses = crate::style_paint_check::VarUses::default();
     for sheet in stylesheets {
         for frame in sheet.keyframes.iter().flat_map(|k| &k.frames) {
@@ -26350,9 +26350,182 @@ fn sheets_var_uses(stylesheets: &[Stylesheet]) -> crate::style_paint_check::VarU
     uses
 }
 
-/// VAR-USES-PER-SHEET: `sheets_var_uses`, from the per-sheet cache.
+/// VAR-USES-PER-SHEET: what one sheet gives `sheets_var_uses`, in the order it meets them: each
+/// `@keyframes` frame's and each rule's declaration whose value names a custom property (`--`),
+/// with its property, and each `@container` prelude that names one (property `None`). Nothing
+/// else in the sheet changes what its uses read: `note_declaration` and `note_prelude` skip text
+/// without `--`.
+fn var_inputs(sheet: &Stylesheet) -> Vec<(Option<&str>, &str)> {
+    let mut inputs = Vec::new();
+    for frame in sheet.keyframes.iter().flat_map(|k| &k.frames) {
+        for declaration in &frame.declarations {
+            if declaration.value.contains("--") {
+                inputs.push((Some(declaration.property.as_str()), declaration.value.as_str()));
+            }
+        }
+    }
+    for rule in &sheet.rules {
+        for declaration in &rule.declarations {
+            if let rustkit_css::PropertyValue::Specified(value) = &declaration.value {
+                if value.contains("--") {
+                    inputs.push((Some(declaration.property.as_str()), value.as_str()));
+                }
+            }
+        }
+        for prelude in &rule.container {
+            if prelude.contains("--") {
+                inputs.push((None, prelude.as_str()));
+            }
+        }
+    }
+    inputs
+}
+
+/// VAR-USES-PER-SHEET: what one sheet's custom property uses read, with the inputs
+/// (`var_inputs`) it was noted from.
+struct VarUsesPart {
+    inputs: Vec<(Option<String>, String)>,
+    uses: Rc<crate::style_paint_check::VarUses>,
+}
+
+impl VarUsesPart {
+    /// Where [`VarUsesParts`] files a sheet's part: a hash of its inputs, in order. Content only:
+    /// no URL, owner or position.
+    fn key(inputs: &[(Option<&str>, &str)]) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        inputs.hash(&mut h);
+        h.finish()
+    }
+
+    /// Notes `inputs` as `sheets_var_uses` notes the sheet they came from.
+    fn note(inputs: &[(Option<&str>, &str)]) -> Self {
+        let mut uses = crate::style_paint_check::VarUses::default();
+        for (property, value) in inputs {
+            match property {
+                Some(property) => uses.note_declaration(property, value),
+                None => uses.note_prelude(value),
+            }
+        }
+        VarUsesPart {
+            inputs: inputs.iter().map(|(p, v)| (p.map(str::to_string), v.to_string())).collect(),
+            uses: Rc::new(uses),
+        }
+    }
+
+    /// Whether this part was noted from exactly `inputs` (a hash match is checked in full).
+    fn noted_from(&self, inputs: &[(Option<&str>, &str)]) -> bool {
+        self.inputs.len() == inputs.len()
+            && self.inputs.iter().zip(inputs).all(|((p, v), (q, w))| p.as_deref() == *q && v == w)
+    }
+}
+
+/// The per-sheet `var_uses` of this thread's recent builds, by [`VarUsesPart::key`], and the
+/// last merge. Bounded like [`RuleIndexParts`]: past [`VarUsesParts::MAX_INPUTS`], a build
+/// drops every part it did not use.
+#[derive(Default)]
+struct VarUsesParts {
+    /// Each part with the build that last used it.
+    entries: HashMap<u64, Vec<(Rc<VarUsesPart>, u64)>>,
+    inputs: usize,
+    build: u64,
+    /// The parts the last build merged, in order, and what the merge answered: the same parts
+    /// in the same order answer the same.
+    last: Option<(Vec<Rc<VarUsesPart>>, Rc<crate::style_paint_check::VarUses>)>,
+}
+
+impl VarUsesParts {
+    /// Several times the custom property uses of the largest board site's sheets.
+    const MAX_INPUTS: usize = 200_000;
+
+    fn get(&mut self, key: u64, inputs: &[(Option<&str>, &str)]) -> Option<Rc<VarUsesPart>> {
+        let build = self.build;
+        let (part, used) = self.entries.get_mut(&key)?.iter_mut().find(|(part, _)| part.noted_from(inputs))?;
+        *used = build;
+        Some(part.clone())
+    }
+
+    fn insert(&mut self, key: u64, part: Rc<VarUsesPart>) {
+        self.inputs += part.inputs.len();
+        self.entries.entry(key).or_default().push((part, self.build));
+    }
+
+    fn end_build(&mut self) {
+        if self.inputs > Self::MAX_INPUTS {
+            let build = self.build;
+            self.entries.retain(|_, parts| {
+                parts.retain(|(_, used)| *used == build);
+                !parts.is_empty()
+            });
+            self.inputs = self.entries.values().flatten().map(|(part, _)| part.inputs.len()).sum();
+        }
+        self.build += 1;
+    }
+}
+
+thread_local! {
+    /// The per-sheet `var_uses` `cached_sheets_var_uses` merges.
+    static VAR_USES_PARTS: std::cell::RefCell<VarUsesParts> =
+        std::cell::RefCell::new(VarUsesParts::default());
+}
+
+/// VAR-USES-PER-SHEET: `sheets_var_uses`, from one part per sheet, each kept under a hash of
+/// what the sheet says (`var_inputs`) and merged in document order, so a build notes only the
+/// sheets whose content it has not met. Noting YouTube's whole list cost ~5.5 ms of extract per
+/// build (#1779). Any change to a sheet's declarations, keyframes or container preludes (by
+/// CSSOM or new text) is other content, so another part; a disabled or removed sheet is not in
+/// `stylesheets`. The answer is the one `sheets_var_uses` gives (checked on every test build).
 fn cached_sheets_var_uses(stylesheets: &[Stylesheet]) -> Rc<crate::style_paint_check::VarUses> {
-    Rc::new(sheets_var_uses(stylesheets))
+    let merged = VAR_USES_PARTS.with(|c| {
+        let mut cache = c.borrow_mut();
+        let (mut reused, mut noted) = (0, 0);
+        let mut parts = Vec::with_capacity(stylesheets.len());
+        for sheet in stylesheets {
+            let inputs = var_inputs(sheet);
+            // No inputs, no uses: nothing to merge.
+            if inputs.is_empty() {
+                continue;
+            }
+            let key = VarUsesPart::key(&inputs);
+            let part = match cache.get(key, &inputs) {
+                Some(part) => {
+                    reused += 1;
+                    part
+                }
+                None => {
+                    noted += 1;
+                    let part = Rc::new(VarUsesPart::note(&inputs));
+                    cache.insert(key, part.clone());
+                    part
+                }
+            };
+            parts.push(part);
+        }
+        var_uses_sheets_count(reused, noted);
+        let same = |last: &[Rc<VarUsesPart>]| {
+            last.len() == parts.len() && last.iter().zip(&parts).all(|(a, b)| Rc::ptr_eq(a, b))
+        };
+        let merged = match &cache.last {
+            Some((last, uses)) if same(last) => uses.clone(),
+            _ => match parts.as_slice() {
+                [] => Rc::default(),
+                [one] => one.uses.clone(),
+                [first, rest @ ..] => {
+                    let mut uses = (*first.uses).clone();
+                    for part in rest {
+                        uses.append(&part.uses);
+                    }
+                    Rc::new(uses)
+                }
+            },
+        };
+        cache.last = Some((parts, merged.clone()));
+        cache.end_build();
+        merged
+    });
+    #[cfg(test)]
+    assert_eq!(*merged, sheets_var_uses(stylesheets), "VAR-USES-PER-SHEET: the cached answer is the whole-list one");
+    merged
 }
 
 #[cfg(test)]
@@ -26421,7 +26594,10 @@ impl layout_ctx::LayoutCtx {
             // STYLE-PAINT-CHECK: the index also holds what each custom property's uses read,
             // which follows the declarations, keyframes and container preludes, not the
             // selectors (#1779 R2): the same selectors over other declarations build again.
-            if sheets_var_uses(stylesheets) != last.index.reads.invalidation.var_uses {
+            let uses = cached_sheets_var_uses(stylesheets);
+            if !Rc::ptr_eq(&uses, &last.index.reads.invalidation.var_uses)
+                && *uses != *last.index.reads.invalidation.var_uses
+            {
                 return None;
             }
             rule_index_reuse_count(1);
