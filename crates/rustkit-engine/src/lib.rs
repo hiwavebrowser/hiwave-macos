@@ -401,6 +401,7 @@ pub use content_thread::{
 mod wgate;
 pub use wgate::{InputClass, InputMark, VisitTag};
 mod frame_log;
+pub use frame_log::flush_on_exit as flush_frame_log_on_exit;
 mod frame_stages;
 pub use frame_stages::{
     frame_stage_line, frame_stage_totals, host_call_rows_line, set_frame_stage_timing, FrameStageTotals,

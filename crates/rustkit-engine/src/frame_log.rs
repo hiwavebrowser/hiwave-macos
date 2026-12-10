@@ -40,9 +40,9 @@ use std::cell::Cell;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
+use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::OnceLock;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use url::Url;
@@ -468,12 +468,22 @@ pub(crate) fn frame_line(
 /// Lines waiting for the writer thread, at most; past it a line is dropped and counted.
 pub const QUEUE_LINES: usize = 4096;
 
+/// How long [`flush_on_exit`] waits for the writer before it lets the app go.
+pub const EXIT_FLUSH_WAIT: Duration = Duration::from_millis(200);
+
+/// What the writer thread is sent: a line, or a request to flush and say so.
+enum Msg {
+    Line(String),
+    Flush(SyncSender<()>),
+}
+
 /// The open file, on the writer thread.
 struct Sink {
     out: std::io::BufWriter<std::fs::File>,
     held: usize,
     written: u64,
     full: bool,
+    last_flush: Instant,
 }
 
 impl Sink {
@@ -499,6 +509,7 @@ impl Sink {
     fn flush(&mut self) {
         let _ = self.out.flush();
         self.held = 0;
+        self.last_flush = Instant::now();
     }
 }
 
@@ -511,41 +522,89 @@ pub fn dropped_lines() -> u64 {
 }
 
 /// The writer thread's queue, started with the first line. `None` when the thread could not start.
-fn queue() -> Option<&'static SyncSender<String>> {
-    static QUEUE: OnceLock<Option<SyncSender<String>>> = OnceLock::new();
-    QUEUE
-        .get_or_init(|| {
-            let (tx, rx) = sync_channel::<String>(QUEUE_LINES);
-            std::thread::Builder::new()
-                .name("hiwave-frame-log".into())
-                .spawn(move || writer(rx))
-                .map_err(|e| tracing::warn!(error = %e, "Frame log: no writer thread; no frames are logged"))
-                .ok()
-                .map(|_| tx)
-        })
-        .as_ref()
+static QUEUE: OnceLock<Option<SyncSender<Msg>>> = OnceLock::new();
+
+fn queue() -> Option<&'static SyncSender<Msg>> {
+    QUEUE.get_or_init(|| start(file_path())).as_ref()
 }
 
-/// The writer thread: opens the file, writes what comes, flushes every [`FLUSH_LINES`] lines and
-/// whenever a second passes with none, and notes drops as `{"dropped_lines": n}` lines.
-fn writer(rx: Receiver<String>) {
+/// Start a writer thread for the file at `path`; its queue.
+fn start(path: Option<PathBuf>) -> Option<SyncSender<Msg>> {
+    let (tx, rx) = sync_channel::<Msg>(QUEUE_LINES);
+    std::thread::Builder::new()
+        .name("hiwave-frame-log".into())
+        .spawn(move || writer(rx, path))
+        .map_err(
+            |e| tracing::warn!(error = %e, "Frame log: no writer thread; no frames are logged"),
+        )
+        .ok()
+        .map(|_| tx)
+}
+
+/// The writer thread: opens the file and writes what comes. It flushes every [`FLUSH_LINES`]
+/// lines, after any line once [`FLUSH_EVERY`] has passed since the last flush, whenever that long
+/// passes with no line, and when asked ([`flush_on_exit`]). Drops are noted as
+/// `{"dropped_lines": n}` lines.
+fn writer(rx: Receiver<Msg>, path: Option<PathBuf>) {
     // Without a file the thread ends, and every later line counts as dropped.
-    let Some(mut sink) = open() else { return };
+    let Some(mut sink) = path.and_then(open) else {
+        return;
+    };
     let mut reported = 0;
     loop {
-        match rx.recv_timeout(FLUSH_EVERY) {
-            Ok(line) => sink.write(&line),
+        let msg = rx.recv_timeout(FLUSH_EVERY);
+        let dropped = dropped_lines();
+        if dropped != reported {
+            reported = dropped;
+            sink.write(&json!({ "dropped_lines": dropped }).to_string());
+        }
+        match msg {
+            Ok(Msg::Line(line)) => sink.write(&line),
+            // Not yet handled (red test first).
+            Ok(Msg::Flush(_)) => {}
             Err(RecvTimeoutError::Timeout) => sink.flush(),
             Err(RecvTimeoutError::Disconnected) => {
                 sink.flush();
                 return;
             }
         }
-        let dropped = dropped_lines();
-        if dropped != reported {
-            reported = dropped;
-            sink.write(&json!({ "dropped_lines": dropped }).to_string());
+    }
+}
+
+/// Ask the writer behind `queue` to flush everything sent before this call, and wait for it at
+/// most `limit` in all. Whether it did.
+fn flush_and_wait(queue: &SyncSender<Msg>, limit: Duration) -> bool {
+    let deadline = Instant::now() + limit;
+    let (done_tx, done_rx) = sync_channel(1);
+    let mut msg = Msg::Flush(done_tx);
+    loop {
+        match queue.try_send(msg) {
+            Ok(()) => break,
+            Err(TrySendError::Disconnected(_)) => return false,
+            Err(TrySendError::Full(back)) => {
+                if Instant::now() >= deadline {
+                    return false;
+                }
+                msg = back;
+                std::thread::sleep(Duration::from_millis(2));
+            }
         }
+    }
+    done_rx
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .is_ok()
+}
+
+/// At app exit: have the writer put every line sent so far in the file. Waits at most
+/// [`EXIT_FLUSH_WAIT`], so exit never hangs on it; does nothing when the log never started.
+pub fn flush_on_exit() {
+    let Some(Some(queue)) = QUEUE.get() else {
+        return;
+    };
+    if !flush_and_wait(queue, EXIT_FLUSH_WAIT) {
+        tracing::warn!(
+            "Frame log: the writer did not flush in time at exit; its last lines may be lost"
+        );
     }
 }
 
@@ -590,8 +649,7 @@ fn local_stamp() -> String {
     )
 }
 
-fn open() -> Option<Sink> {
-    let path = file_path()?;
+fn open(path: PathBuf) -> Option<Sink> {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
@@ -607,6 +665,7 @@ fn open() -> Option<Sink> {
                 held: 0,
                 written: 0,
                 full: false,
+                last_flush: Instant::now(),
             };
             let header = json!({
                 "frame_log": 1,
@@ -632,7 +691,7 @@ pub(crate) fn write_line(line: &str) {
     if test_sink::take(line) {
         return;
     }
-    let sent = queue().is_some_and(|q| q.try_send(line.to_string()).is_ok());
+    let sent = queue().is_some_and(|q| q.try_send(Msg::Line(line.to_string())).is_ok());
     if !sent {
         DROPPED.fetch_add(1, Ordering::Relaxed);
     }
@@ -700,5 +759,98 @@ mod test_sink {
             }
             None => false,
         })
+    }
+}
+
+/// The writer thread on a real file (SCROLL-LAG, R2 on #1857): Pete's run is "scroll, then quit",
+/// so the tail of a session must reach the file.
+#[cfg(test)]
+mod writer_tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("hiwave-frame-log-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir.join("frames.jsonl")
+    }
+
+    fn line(n: usize) -> Msg {
+        Msg::Line(format!("{{\"n\":{n}}}"))
+    }
+
+    fn read(path: &std::path::Path) -> String {
+        std::fs::read_to_string(path).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_steady_trickle_of_lines_is_flushed_within_about_a_second() {
+        let path = scratch("trickle");
+        let queue = start(Some(path.clone())).expect("a writer thread");
+        // A line every 300 ms, as a view's refresh and the chrome's frames send them: the queue is
+        // never idle for a whole second, and nowhere near 256 lines are sent.
+        for n in 0..8 {
+            queue.try_send(line(n)).expect("room in the queue");
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        // The first line is now over 2 s old; it was due in the file after about 1 s.
+        let text = read(&path);
+        drop(queue);
+        assert!(
+            text.contains("{\"n\":0}"),
+            "a 2 s old line is still unflushed: {text:?}"
+        );
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn lines_sent_just_before_exit_are_in_the_file() {
+        let path = scratch("exit");
+        let queue = start(Some(path.clone())).expect("a writer thread");
+        for n in 0..5 {
+            queue.try_send(line(n)).expect("room in the queue");
+        }
+        // The app's exit waits 200 ms; a loaded test runner gets more room for the same call.
+        assert!(
+            flush_and_wait(&queue, Duration::from_secs(2)),
+            "the writer did not flush when asked"
+        );
+        // The queue stays open, as the app's never closes: only the flush can have written these.
+        let text = read(&path);
+        for n in 0..5 {
+            assert!(
+                text.contains(&format!("{{\"n\":{n}}}")),
+                "line {n} is missing: {text:?}"
+            );
+        }
+        drop(queue);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn the_exit_flush_never_waits_past_its_limit() {
+        // A writer that never reads, its queue already full.
+        let (queue, _stuck) = sync_channel::<Msg>(1);
+        queue.try_send(line(0)).unwrap();
+        let began = Instant::now();
+        assert!(!flush_and_wait(&queue, Duration::from_millis(100)));
+        assert!(
+            began.elapsed() < Duration::from_secs(1),
+            "waited {:?}",
+            began.elapsed()
+        );
+        // And with room in the queue but no answer.
+        let (queue, _stuck) = sync_channel::<Msg>(4);
+        let began = Instant::now();
+        assert!(!flush_and_wait(&queue, Duration::from_millis(100)));
+        assert!(
+            began.elapsed() < Duration::from_secs(1),
+            "waited {:?}",
+            began.elapsed()
+        );
+        // A writer that is gone answers at once.
+        let (queue, gone) = sync_channel::<Msg>(4);
+        drop(gone);
+        assert!(!flush_and_wait(&queue, Duration::from_secs(5)));
     }
 }
