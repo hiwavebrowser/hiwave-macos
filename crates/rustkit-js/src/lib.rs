@@ -779,6 +779,13 @@ impl ExecutionDeadline {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct RealmId(usize);
 
+/// The most host-script bodies kept compiled for one realm (see
+/// `JsRuntime::host_fns`). The engine's fixed bodies are a few dozen; a body
+/// with a value written into it is compiled again for each value, and the
+/// cache starts over when it fills.
+#[cfg(feature = "boa")]
+const HOST_FN_CAP: usize = 256;
+
 impl RealmId {
     /// The realm the runtime was created with.
     pub const MAIN: RealmId = RealmId(0);
@@ -835,6 +842,16 @@ pub struct JsRuntime {
     /// needs its own.
     #[cfg(feature = "boa")]
     realm_hosts: Vec<Option<boa_engine::JsObject>>,
+    /// The host scripts compiled so far (`host_function`: host turns and
+    /// host bookkeeping), by realm index and wrapped source: each is
+    /// compiled once per realm, not once per turn.
+    /// The engine runs the same few bodies on every pump turn, and the parse
+    /// tree, source and bytecode of a script compiled for each turn are
+    /// malloc the collector does not count, so they piled up between its
+    /// collections (IDLE-GROWTH). Capped at `HOST_FN_CAP` bodies a realm
+    /// for callers that write values into the body; dropped with the realm.
+    #[cfg(feature = "boa")]
+    host_fns: std::collections::HashMap<usize, std::collections::HashMap<Box<str>, boa_engine::JsObject>>,
     /// Bytes left for the embedder's scripts to take by key (`__rk.takeBytes`):
     /// a response body crosses into script as one buffer, not as text.
     #[cfg(feature = "boa")]
@@ -993,6 +1010,8 @@ impl JsRuntime {
             #[cfg(feature = "boa")]
             realm_hosts: vec![None],
             #[cfg(feature = "boa")]
+            host_fns: std::collections::HashMap::new(),
+            #[cfg(feature = "boa")]
             byte_stash,
             #[cfg(feature = "boa")]
             pixel_slot,
@@ -1126,6 +1145,8 @@ impl JsRuntime {
             if let Some(host) = self.realm_hosts.get_mut(realm.0) {
                 *host = None;
             }
+            // Its compiled host scripts, which hold it.
+            self.host_fns.remove(&realm.0);
             let dropped = slot.take();
             self.diag.drop_realm(realm.0);
             if let Some(gone) = &dropped {
@@ -1681,6 +1702,32 @@ impl JsRuntime {
         self.call_with_host(source, args, true)
     }
 
+    /// The function `wrapped` (a function expression of one of the
+    /// embedder's own scripts) evaluates to in the realm entered: compiled
+    /// the first time, then the same function (`host_fns`).
+    #[cfg(feature = "boa")]
+    fn host_function(&mut self, wrapped: String, path: Option<&std::path::Path>) -> Result<boa_engine::JsObject, JsError> {
+        if let Some(function) = self.host_fns.get(&self.current_realm.0).and_then(|fns| fns.get(wrapped.as_str())) {
+            return Ok(function.clone());
+        }
+        let source = boa_engine::Source::from_bytes(wrapped.as_bytes());
+        let value = match path {
+            Some(path) => self.context.eval(source.with_path(path)),
+            None => self.context.eval(source),
+        }
+        .map_err(|e| JsError::ExecutionError(e.to_string()))?;
+        let function = value
+            .as_object()
+            .filter(|f| f.is_callable())
+            .ok_or_else(|| JsError::ExecutionError("host script is not a function".into()))?;
+        let fns = self.host_fns.entry(self.current_realm.0).or_default();
+        if fns.len() >= HOST_FN_CAP {
+            fns.clear();
+        }
+        fns.insert(wrapped.into_boxed_str(), function.clone());
+        Ok(function)
+    }
+
     fn call_with_host(&mut self, source: &str, args: &[&str], turn: bool) -> Result<JsValue, JsError> {
         self.realm_gone()?;
         #[cfg(feature = "boa")]
@@ -1690,16 +1737,8 @@ impl JsRuntime {
         }
         #[cfg(feature = "boa")]
         {
-            use boa_engine::Source;
             let wrapped = format!("(function (__rk, __a, __realm) {{\n{source}\n}})");
-            let function = self
-                .context
-                .eval(Source::from_bytes(wrapped.as_bytes()).with_path(std::path::Path::new(diag::EMBEDDER_PATH)))
-                .map_err(|e| JsError::ExecutionError(e.to_string()))?;
-            let function = function
-                .as_object()
-                .filter(|f| f.is_callable())
-                .ok_or_else(|| JsError::ExecutionError("host script is not a function".into()))?;
+            let function = self.host_function(wrapped, Some(std::path::Path::new(diag::EMBEDDER_PATH)))?;
             let host = self.entered_host();
             let host = boa_engine::JsValue::from(host);
             let strings = boa_engine::object::builtins::JsArray::from_iter(
@@ -2214,17 +2253,18 @@ impl JsRuntime {
             let armed = self.deadline.armed.get();
             self.arm(false);
             let wrapped = format!("(function (__rk) {{\n{body}\n}})");
+            let function = match self.host_function(wrapped, None) {
+                Ok(function) => function,
+                Err(err) => {
+                    self.arm(armed);
+                    return Err(err);
+                }
+            };
             // The host object of the realm entered: each document of a
             // frame tree keeps its own entry points.
             let host = self.entered_host();
             let host = boa_engine::JsValue::from(host);
-            let result = self
-                .context
-                .eval(boa_engine::Source::from_bytes(wrapped.as_bytes()))
-                .and_then(|function| match function.as_callable() {
-                    Some(function) => function.call(&boa_engine::JsValue::undefined(), &[host], &mut self.context),
-                    None => Ok(boa_engine::JsValue::undefined()),
-                });
+            let result = function.call(&boa_engine::JsValue::undefined(), &[host], &mut self.context);
             self.arm(armed);
             match result {
                 Ok(value) => Ok(self.convert_boa_value(&value)),
