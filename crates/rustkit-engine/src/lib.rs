@@ -31812,7 +31812,7 @@ fn parse_color_stops(value: &str, angular: bool) -> Option<Vec<rustkit_css::Colo
         if let Some(p) = token.strip_suffix('%').and_then(num) {
             return Token::Read(StopPosition::Percent(p / 100.0));
         }
-        if let Some(open) = token.find('(') {
+        if token.contains('(') {
             let want = if angular { MathTy::Ang } else { MathTy::Len };
             return match gradient_math_type(&token, angular) {
                 Some(ty) if ty == want || ty == MathTy::Pct => Token::Unread,
