@@ -122,7 +122,8 @@
                 credentials: text(desc.credentials || 'same-origin'),
                 redirect: text(desc.redirect || 'follow'),
                 destination: text(desc.destination || 'fetch'),
-                at_ms: clockAt()
+                at_ms: clockAt(),
+                beacon: desc.beacon === true
             });
             // Reading `desc` may have run page script that asked again:
             // the slot is chosen now.

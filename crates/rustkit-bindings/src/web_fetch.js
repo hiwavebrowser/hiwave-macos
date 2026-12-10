@@ -449,7 +449,10 @@
     function abortReason(signal) {
         return signal.reason !== undefined ? signal.reason : domError('signal is aborted without reason', 'AbortError');
     }
+    // sendBeacon's marker on its fetch init: private to this file, so a page cannot set it.
+    var BEACON = typeof Symbol === 'function' ? Symbol('beacon') : '__rkBeacon';
     function fetch(input, init) {
+        var beacon = !!(init && init[BEACON]);
         return new Promise(function (resolve, reject) {
             var req;
             try { req = new Request(input, init); } catch (e) { reject(e); return; }
@@ -491,7 +494,8 @@
                 id = net.request({
                     method: s.method, url: s.url, headers: headers,
                     body_b64: body.bytes && body.bytes.length ? U.toBase64(body.bytes) : (body.bytes ? '' : null),
-                    mode: s.mode, credentials: s.credentials, redirect: s.redirect, destination: 'fetch'
+                    mode: s.mode, credentials: s.credentials, redirect: s.redirect, destination: 'fetch',
+                    beacon: beacon
                 }, function (r) {
                     if (settled) return;
                     done();
@@ -552,8 +556,10 @@
         var mode = type === null || safelisted('content-type', type) ? 'no-cors' : 'cors';
         beaconBytes += size;
         function release() { beaconBytes -= size; }
+        var init = { method: 'POST', body: data, credentials: 'include', keepalive: true, mode: mode };
+        init[BEACON] = true; // fire-and-forget: the load never waits for it (NetRequest::beacon)
         try {
-            fetch(target.href, { method: 'POST', body: data, credentials: 'include', keepalive: true, mode: mode }).then(release, release);
+            fetch(target.href, init).then(release, release);
         } catch (e) {
             release();
             return false;

@@ -88,3 +88,17 @@ fn send_beacon_rejects_bad_calls_as_chromium_does() {
     assert_eq!(throws("navigator.sendBeacon()"), "TypeError");
     assert_eq!(ev(&b, "String(navigator.sendBeacon.length)"), "1");
 }
+
+/// The bridge marks sendBeacon's request as a beacon (fire-and-forget for
+/// the engine); a page's own fetch cannot claim it.
+#[test]
+fn only_send_beacon_requests_are_marked_beacons() {
+    let b = bindings();
+    b.evaluate("navigator.sendBeacon('/b', 'x'); fetch('/f', { method: 'POST', body: 'x', keepalive: true, beacon: true });").unwrap();
+    b.run_jobs().unwrap();
+    let reqs = b.take_net_requests();
+    assert_eq!(reqs.len(), 2, "{reqs:?}");
+    let by = |path: &str| reqs.iter().find(|r| r.url.ends_with(path)).unwrap();
+    assert!(by("/b").beacon);
+    assert!(!by("/f").beacon);
+}
