@@ -150,6 +150,57 @@
    "html": "<!doctype html><style>.t{background:url(b.png) center / cover no-repeat}</style><body><div id=t class=t style=\"background-image:url(a.png)\"></div>",
    "expr": "(s=>[s.backgroundImage.split('url(').length-1,s.backgroundSize,s.backgroundRepeat,s.backgroundPosition,s.backgroundOrigin].join('|'))(getComputedStyle(document.getElementById('t')))",
    "chrome": "1|cover|no-repeat|50% 50%|padding-box"
+  },
+  {
+   "name": "the longhands set to initial after cover / no-repeat / 50%, then the image (image late)",
+   "group": "the longhands set to initial after cover / no-repeat / 50%, then the image",
+   "order": "late",
+   "decls": [
+    "background-size:cover",
+    "background-repeat:no-repeat",
+    "background-position:50%",
+    "background-size:initial",
+    "background-repeat:initial",
+    "background-position:initial",
+    "background-image:url(a.png)"
+   ],
+   "html": "<!doctype html><style>.t{background-size:cover;background-repeat:no-repeat;background-position:50%;background-size:initial;background-repeat:initial;background-position:initial}</style><body><div id=t class=t style=\"background-image:url(a.png)\"></div>",
+   "expr": "(s=>[s.backgroundImage.split('url(').length-1,s.backgroundSize,s.backgroundRepeat,s.backgroundPosition,s.backgroundOrigin].join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": "1|auto|repeat|0% 0%|padding-box"
+  },
+  {
+   "name": "the longhands set to unset after cover / no-repeat / 50%, then the image (image late)",
+   "group": "the longhands set to unset after cover / no-repeat / 50%, then the image",
+   "order": "late",
+   "decls": [
+    "background-size:cover",
+    "background-repeat:no-repeat",
+    "background-position:50%",
+    "background-size:unset",
+    "background-repeat:unset",
+    "background-position:unset",
+    "background-image:url(a.png)"
+   ],
+   "html": "<!doctype html><style>.t{background-size:cover;background-repeat:no-repeat;background-position:50%;background-size:unset;background-repeat:unset;background-position:unset}</style><body><div id=t class=t style=\"background-image:url(a.png)\"></div>",
+   "expr": "(s=>[s.backgroundImage.split('url(').length-1,s.backgroundSize,s.backgroundRepeat,s.backgroundPosition,s.backgroundOrigin].join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": "1|auto|repeat|0% 0%|padding-box"
+  },
+  {
+   "name": "the longhands set to inherit after cover / no-repeat / 50%, then the image (image late)",
+   "group": "the longhands set to inherit after cover / no-repeat / 50%, then the image",
+   "order": "late",
+   "decls": [
+    "background-size:cover",
+    "background-repeat:no-repeat",
+    "background-position:50%",
+    "background-size:inherit",
+    "background-repeat:inherit",
+    "background-position:inherit",
+    "background-image:url(a.png)"
+   ],
+   "html": "<!doctype html><style>.t{background-size:cover;background-repeat:no-repeat;background-position:50%;background-size:inherit;background-repeat:inherit;background-position:inherit}</style><body><div id=t class=t style=\"background-image:url(a.png)\"></div>",
+   "expr": "(s=>[s.backgroundImage.split('url(').length-1,s.backgroundSize,s.backgroundRepeat,s.backgroundPosition,s.backgroundOrigin].join('|'))(getComputedStyle(document.getElementById('t')))",
+   "chrome": "1|auto|repeat|0% 0%|padding-box"
   }
  ]
 }
