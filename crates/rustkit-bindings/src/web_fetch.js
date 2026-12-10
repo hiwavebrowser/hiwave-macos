@@ -337,6 +337,11 @@
         if (hasInitBody) {
             body = newBody(extract(init.body));
             if (body.type && !headers.has('content-type')) headers.append('content-type', body.type);
+            // A Blob is read later, but its type is known now (Fetch §6.2
+            // "extract a body": Content-Type is the Blob's type when not empty).
+            else if (body.ready && typeof g.Blob === 'function' && init.body instanceof g.Blob && init.body.type && !headers.has('content-type')) {
+                headers.append('content-type', init.body.type);
+            }
         } else if (inputBody) {
             body = { bytes: inputBody.bytes, type: inputBody.type, used: false, ready: null, stream: null };
             if (inputBody.ready) {
@@ -509,4 +514,53 @@
     def('Request', Request);
     def('Response', Response);
     def('fetch', fetch);
+
+    // ---- navigator.sendBeacon (Beacon §3.2): a POST with fetch's body
+    // types, the page's credentials and `keepalive`, queued like any fetch
+    // and never read back. True when queued; false past the 64 KiB quota
+    // shared by beacons still in flight (Fetch §4.5 keepalive). Values are
+    // Chromium's (loopback probe, 2026-12-09): no-cors unless the body's
+    // type needs cors, no body and no Content-Type without data. Replaces
+    // web_platform.js's stub, which sent nothing and returned false.
+    var BEACON_QUOTA = 65536, beaconBytes = 0;
+    function sendBeacon(url) {
+        var who = "Failed to execute 'sendBeacon' on 'Navigator': ";
+        if (arguments.length < 1) throw typeError(who + '1 argument required, but only 0 present.');
+        var data = arguments.length > 1 ? arguments[1] : null;
+        var target;
+        try { target = new URL(String(url), g.location && g.location.href); } catch (e) {
+            throw typeError(who + 'The URL argument is ill-formed or unsupported.');
+        }
+        if (target.protocol !== 'http:' && target.protocol !== 'https:') {
+            throw typeError(who + 'Beacons are only supported over HTTP(S).');
+        }
+        var size = 0, type = null;
+        if (data !== null && data !== undefined) {
+            var encoded = U.encodeBody(data);
+            if (encoded && typeof encoded.then === 'function') {
+                // A Blob (or a form holding one): its size is known now.
+                size = typeof data.size === 'number' ? data.size : 0;
+                type = data.type || (typeof g.FormData === 'function' && data instanceof g.FormData ? 'multipart/form-data' : null);
+            } else if (encoded) {
+                size = encoded.bytes ? encoded.bytes.length : 0;
+                type = encoded.type;
+            }
+        } else {
+            data = null;
+        }
+        if (beaconBytes + size > BEACON_QUOTA) return false;
+        var mode = type === null || safelisted('content-type', type) ? 'no-cors' : 'cors';
+        beaconBytes += size;
+        function release() { beaconBytes -= size; }
+        try {
+            fetch(target.href, { method: 'POST', body: data, credentials: 'include', keepalive: true, mode: mode }).then(release, release);
+        } catch (e) {
+            release();
+            return false;
+        }
+        return true;
+    }
+    if (g.navigator && typeof g.document !== 'undefined') {
+        Object.defineProperty(g.navigator, 'sendBeacon', { value: sendBeacon, writable: true, configurable: true, enumerable: true });
+    }
 })(typeof globalThis === 'object' ? globalThis : this);
