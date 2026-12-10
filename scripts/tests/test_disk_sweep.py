@@ -161,6 +161,22 @@ class DiskSweep(unittest.TestCase):
         # Every deletion is logged with its size.
         self.assertRegex(log, r"DELETE .*target .*KB .*old-task/target")
 
+    def test_the_keep_list_is_found_when_run_by_a_relative_path(self):
+        # Found by the first MacBook dry run: the script changed to / before finding its own
+        # folder, so a relative invocation read no keep-list and would have deleted _seed/target.
+        fx = self.fx
+        r = subprocess.run(["bash", "scripts/maint/disk_sweep.sh"], env=fx.env(), capture_output=True, text=True,
+                           timeout=120, cwd=str(REPO))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(fx.seed.exists())
+        self.assertTrue(fx.c2x_kept.exists())
+
+    def test_a_missing_keep_list_is_refused(self):
+        fx = self.fx
+        r = sweep(fx, DISK_SWEEP_KEEP=str(fx.home / "no-such.keep"))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertTrue(fx.seed.exists() and fx.stale.exists(), "nothing deleted")
+
     def test_dry_run_deletes_nothing(self):
         fx = self.fx
         r = sweep(fx, "--dry-run")
