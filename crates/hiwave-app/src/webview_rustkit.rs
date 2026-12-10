@@ -1331,6 +1331,12 @@ impl RustKitView {
         self.pending_load.borrow().is_some()
     }
 
+    /// Whether the page is loading, as the chrome's spinner shows it: a load
+    /// the event loop drives, or one the content thread last reported.
+    pub fn page_loading(&self) -> bool {
+        self.is_loading() || *self.loading.borrow()
+    }
+
     /// Poll the load in progress for at most [`LOAD_SLICE`] (call this in
     /// the event loop). Returns true while the load goes on: the caller
     /// returns to tao and wakes again soon. Always false on the content

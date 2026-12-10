@@ -75,8 +75,6 @@ impl TabViews {
     /// `content` is the view the app built at startup. It shows `active`
     /// (the restored tab), which the app loads itself.
     pub(crate) fn new(per_tab: bool, active: Option<TabId>, content: Arc<UnifiedContentWebView>) -> Self {
-        // VT1 red: the tests first, against develop's single shared view.
-        let per_tab = per_tab && false;
         let mut live = HashMap::new();
         if per_tab {
             if let Some(tab) = active {
@@ -214,7 +212,9 @@ impl TabViews {
 
     /// What every view's page reported since the last call, each with the
     /// tab it belongs to. Flag off, the one view's reports go to the shown
-    /// tab.
+    /// tab. Tests: the event loop takes each view's reports itself, from
+    /// [`Self::background`] and the shown view, with the same pairing.
+    #[cfg(test)]
     pub(crate) fn take_updates(&self) -> Vec<(TabId, ChromeUpdates)> {
         let mut out = Vec::new();
         let mut take = |tab: TabId, content: &UnifiedContentWebView| {
