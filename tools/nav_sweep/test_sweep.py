@@ -10,6 +10,8 @@ import gzip
 import http.server
 import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -192,7 +194,7 @@ class ChromeSideBudget(unittest.TestCase):
     """R2 6283648005: every Chrome click target is a live load (the HAR never holds where a click
     goes), and the home too without a HAR; the script gets the gap in both modes."""
 
-    def run_chrome_side(self, with_har, used_before):
+    def run_chrome_side(self, with_har, used_before, last_live=None, now=1000.0):
         sent, slept = {}, []
 
         def fake_run(cmd, **kw):
@@ -210,8 +212,10 @@ class ChromeSideBudget(unittest.TestCase):
             rec = {"site": "s", "home": "https://a.test/", "hops": [
                 {"n": n, "class": "click-did-nothing", "link": {"href": "https://a.test/%d" % n, "x": 1, "y": 1}}
                 for n in (1, 2, 3)]}
-            budget = sweep.LiveBudget(gap_s=2.0, cap=6, clock=lambda: 1000.0, sleep=slept.append)
+            budget = sweep.LiveBudget(gap_s=2.0, cap=6, clock=lambda: now, sleep=slept.append)
             budget.used = used_before
+            if last_live is not None:
+                budget.last["a.test"] = last_live
             real_live, real_run = sweep.LIVE, sweep.subprocess.run
             sweep.LIVE, sweep.subprocess.run = budget, fake_run
             try:
@@ -234,6 +238,37 @@ class ChromeSideBudget(unittest.TestCase):
         self.assertEqual(budget.used, 6)
         self.assertEqual(sent["gap_ms"], 2000)
         self.assertEqual(slept, [], "no Python-side sleep per hop")
+
+    def test_chromes_first_hop_waits_out_the_last_rustkit_live_load(self):
+        # R2 6283725259 follow-up 2: RustKit's last live load to the host was 0.5 s ago.
+        for with_har in (True, False):
+            _, budget, slept, _ = self.run_chrome_side(with_har, 0, last_live=999.5)
+            self.assertEqual(slept, [1.5], "with_har=%s" % with_har)
+            self.assertIn("a.test", budget.last)
+
+
+@unittest.skipUnless(shutil.which("node"), "no node")
+class ChromePacing(unittest.TestCase):
+    """R2 6283725259 follow-up 1: without a recording, Chrome's click comes a full gap after its
+    home load (both live, same host); with one, the home is not live and 500 ms settles it."""
+
+    def pacing(self, spec):
+        js = ("import {settleAfterHomeMs} from %s; console.log(settleAfterHomeMs(%s));"
+              % (json.dumps((Path(sweep.__file__).with_name("pacing.mjs")).as_uri()), json.dumps(spec)))
+        p = subprocess.run(["node", "--input-type=module", "-e", js], capture_output=True, text=True, timeout=30)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return int(p.stdout.strip())
+
+    def test_live_home_waits_the_full_gap_before_the_click(self):
+        self.assertEqual(self.pacing({"har": None, "gap_ms": 2000}), 2000)
+
+    def test_a_recorded_home_settles_500_ms(self):
+        self.assertEqual(self.pacing({"har": "/x.har", "gap_ms": 2000}), 500)
+        self.assertEqual(self.pacing({"har": None, "gap_ms": 0}), 500)
+
+    def test_chrome_clicks_uses_it(self):
+        src = Path(sweep.__file__).with_name("chrome_clicks.mjs").read_text()
+        self.assertIn("settleAfterHomeMs(input)", src)
 
 
 LANDED = b"""<body style=margin:0><nav><a href="/one" style="display:block;height:40px">one</a>
