@@ -4661,10 +4661,12 @@ impl DomBindings {
         real: bool,
         before_ms: f64,
     ) -> Result<(u32, bool), BindingError> {
-        let ran = self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "return __rk.advanceTimersFramed({}, {}, {}, {}, {})",
-            delta_ms, max_callbacks, frame_ms, real, before_ms
-        ), &[])?;
+        // The values ride in `__a`, so the body is one script, compiled once
+        // (IDLE-GROWTH: a body per value was compiled on every pump turn).
+        let ran = self.runtime.borrow_mut().evaluate_host_turn(
+            "return __rk.advanceTimersFramed(+__a[0], +__a[1], +__a[2], __a[3] === 'true', +__a[4])",
+            &[&delta_ms.to_string(), &max_callbacks.to_string(), &frame_ms.to_string(), &real.to_string(), &before_ms.to_string()],
+        )?;
         Ok(match ran {
             JsValue::Number(n) if n < 0.0 => ((-n) as u32, true),
             JsValue::Number(n) => (n as u32, false),
