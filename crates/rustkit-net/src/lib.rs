@@ -936,6 +936,12 @@ impl ResourceLoader {
             }
         }
 
+        // An unsafe method (a form POST) to a URL makes the cached GET of that URL stale
+        // (RFC 9111 4.4): the page after a submit must not be the one from before it.
+        if !matches!(request.method, Method::GET | Method::HEAD | Method::OPTIONS | Method::TRACE) {
+            self.cache.remove(&CacheKey::new(&request.url));
+        }
+
         // Check cache for GET requests
         let cache_key = if use_cache && request.method == Method::GET && self.cache.enabled() {
             let key = CacheKey::new(&request.url);
@@ -975,9 +981,10 @@ impl ResourceLoader {
         }
 
         // Referer, as the request's policy allows (never the raw referrer
-        // URL, and never a caller-set header that could say more). Redirects
-        // are safe: rustkit-http follows them with fresh headers, so this
-        // value never reaches a redirect target.
+        // URL, and never a caller-set header that could say more). A GET's redirect
+        // is followed with fresh headers; a request with a body (a form POST) carries
+        // this value along, shortened to the origin across origins (rustkit-http's
+        // `redirect_request`).
         headers.remove(HeaderName::from_static("referer"));
         if let Some(value) = request
             .referrer
@@ -1313,12 +1320,10 @@ mod tests {
     #[test]
     fn test_loader_config_default() {
         let config = LoaderConfig::default();
-        // The default is the honest per-platform HiWave UA (network lane);
-        // pin its invariants rather than one platform's exact string.
-        assert!(config.user_agent.starts_with("Mozilla/5.0 ("));
-        assert!(config.user_agent.contains("HiWave/1.0"));
-        assert!(config.user_agent.contains("RustKit/1.0"));
-        assert!(!config.user_agent.contains("Chrome"), "never Chrome's UA");
+        // The default is HiWave's one network identity (docs/NETWORK_IDENTITY.md).
+        assert_eq!(config.user_agent, rustkit_http::default_user_agent());
+        assert!(config.user_agent.contains(" HiWave/"));
+        assert!(!config.user_agent.contains("605.1.15"), "no Safari claim");
         assert!(config.cookies_enabled);
     }
 
@@ -1783,6 +1788,37 @@ mod partial_content_cache_tests {
             let again = loader.fetch(ranged(&url)).await.expect("ranged again");
             assert!(!again.from_cache, "a ranged answer was kept");
             assert_eq!(again.status, http::StatusCode::PARTIAL_CONTENT);
+        });
+    }
+}
+
+/// POST-NAVIGATION R2 (5): a successful unsafe request (POST) to a URL invalidates the cached GET
+/// of it (RFC 9111 4.4), so the page after a submit is not the one from before.
+#[cfg(test)]
+mod unsafe_method_invalidates_cache_tests {
+    use super::*;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[test]
+    fn a_post_drops_the_cached_get_of_its_url() {
+        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path("/page"))
+                .respond_with(ResponseTemplate::new(200).insert_header("cache-control", "max-age=600").set_body_string("before"))
+                .mount(&server)
+                .await;
+            Mock::given(method("POST")).and(path("/page")).respond_with(ResponseTemplate::new(200).set_body_string("done")).mount(&server).await;
+            let loader = ResourceLoader::new(LoaderConfig::default()).unwrap();
+            let url = Url::parse(&format!("{}/page", server.uri())).unwrap();
+            let client = loader.client.clone();
+            loader.fetch_with(Request::get(url.clone()), &client, true).await.expect("first").text().await.unwrap();
+            assert!(loader.fetch_with(Request::get(url.clone()), &client, true).await.expect("second").from_cache, "the premise: a repeat GET is served from the cache");
+            let post = Request::post(url.clone(), bytes::Bytes::from_static(b"a=1"));
+            loader.fetch_with(post, &client, true).await.expect("post");
+            assert!(!loader.fetch_with(Request::get(url.clone()), &client, true).await.expect("after the post").from_cache, "the GET after a POST came from the cache");
         });
     }
 }

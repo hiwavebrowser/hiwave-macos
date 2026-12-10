@@ -34,7 +34,14 @@
     var create = Object.create, keys = Object.keys, stringify = JSON.stringify, parse = JSON.parse,
         setProto = Object.setPrototypeOf, defineOwn = Object.defineProperty, U8 = Uint8Array,
         text = String, number = Number, TypeErr = TypeError,
-        takeBytes = __rk.takeBytes, base64Encode = __rk.base64Encode, floorOf = Math.floor;
+        takeBytes = __rk.takeBytes, base64Encode = __rk.base64Encode, floorOf = Math.floor,
+        hasOwn = Function.prototype.call.bind(Object.prototype.hasOwnProperty);
+    // A descriptor's field, only if the descriptor owns it (#1822 R2): a prototype the page
+    // controls (`Object.prototype.beacon = true`) supplies nothing; a missing field gets the
+    // default.
+    function own(desc, key) {
+        return desc !== null && typeof desc === 'object' && hasOwn(desc, key) ? desc[key] : undefined;
+    }
     // The timers' virtual clock (`__rk.now`), read when a request is made: the load's timer
     // horizon gives a request what is left of it (LOAD-WAITS-ON-TIMER-BEACONS).
     var clockNow = __rk.now;
@@ -94,38 +101,41 @@
             if (typeof netSync !== 'function') return null;
             var item = bare({
                 id: 0,
-                method: text(desc.method || 'GET'),
-                url: text(desc.url),
-                headers: pairs(desc.headers),
-                body_b64: desc.body_b64 == null ? null : text(desc.body_b64),
-                mode: text(desc.mode || 'cors'),
-                credentials: text(desc.credentials || 'same-origin'),
-                redirect: text(desc.redirect || 'follow'),
-                destination: text(desc.destination || 'fetch'),
+                method: text(own(desc, 'method') || 'GET'),
+                url: text(own(desc, 'url')),
+                headers: pairs(own(desc, 'headers')),
+                body_b64: own(desc, 'body_b64') == null ? null : text(own(desc, 'body_b64')),
+                mode: text(own(desc, 'mode') || 'cors'),
+                credentials: text(own(desc, 'credentials') || 'same-origin'),
+                redirect: text(own(desc, 'redirect') || 'follow'),
+                destination: text(own(desc, 'destination') || 'fetch'),
                 at_ms: clockAt()
             });
             var out = netSync(stringify(item));
             return out == null ? null : bare(parse(out));
         },
 
-        request: function (desc, done) {
+        // `beacon`: sendBeacon's request (NetRequest::beacon). A separate argument, never a
+        // descriptor field: only the bindings' own code reaches `__rk.net`.
+        request: function (desc, done, beacon) {
             if (typeof done !== 'function') throw new TypeErr('a request needs a callback');
             if (queued >= MAX_QUEUED) return 0;
-            var body = desc.body_b64 == null ? null : text(desc.body_b64);
+            var body = own(desc, 'body_b64') == null ? null : text(own(desc, 'body_b64'));
             if (body !== null && queuedBody + body.length > MAX_QUEUED_BODY) return 0;
             if (body !== null) queuedBody += body.length;
             var id = nextId++;
             var item = bare({
                 id: id,
-                method: text(desc.method || 'GET'),
-                url: text(desc.url),
-                headers: pairs(desc.headers),
+                method: text(own(desc, 'method') || 'GET'),
+                url: text(own(desc, 'url')),
+                headers: pairs(own(desc, 'headers')),
                 body_b64: body,
-                mode: text(desc.mode || 'cors'),
-                credentials: text(desc.credentials || 'same-origin'),
-                redirect: text(desc.redirect || 'follow'),
-                destination: text(desc.destination || 'fetch'),
-                at_ms: clockAt()
+                mode: text(own(desc, 'mode') || 'cors'),
+                credentials: text(own(desc, 'credentials') || 'same-origin'),
+                redirect: text(own(desc, 'redirect') || 'follow'),
+                destination: text(own(desc, 'destination') || 'fetch'),
+                at_ms: clockAt(),
+                beacon: beacon === true
             });
             // Reading `desc` may have run page script that asked again:
             // the slot is chosen now.

@@ -149,19 +149,25 @@ fn the_new_tab_and_about_pages_still_open() {
 }
 
 /// The command palette's "New Tab" (`execute_command` `new_tab`, from the
-/// shelf's or the chrome's palette) opens the new tab page, as before
-/// about:blank became an empty page (#1373 R1).
+/// shelf's or the chrome's palette) opens a new tab on the new tab page, as
+/// Cmd+T does: the tab it was run from keeps its page (#1790 R1: it used to
+/// navigate the current tab to the new tab page). Before #1373 it was
+/// about:blank.
 #[test]
-fn the_command_palettes_new_tab_opens_the_new_tab_page() {
+fn the_command_palettes_new_tab_opens_a_new_tab() {
     let (state, _dir) = state_with_tab(PAGE);
+    let first = state.lock().unwrap().shell.get_active_tab().map(|t| t.id).expect("a tab");
     let response = ipc::commands::handle_message(&state, IpcMessage::ExecuteCommand { id: "new_tab".to_string() });
     // As main.rs reads it (`handle_chrome_ipc`, `handle_shelf_ipc`).
     let ipc::IpcResponse::Success { data } = response else { panic!("{response:?}") };
     let result = data.get("result").expect("a result");
-    assert_eq!(result.get("action").and_then(|a| a.as_str()), Some("navigate"), "{result}");
-    let url = result.get("url").and_then(|u| u.as_str()).expect("a URL").to_string();
-    let content = Loads::default();
-    navigate_content(url.clone(), NavInitiator::Browser, &state, &content, &Bar::default());
-    assert_eq!(*content.0.borrow(), vec!["new tab page".to_string()], "{url}");
-    assert_ne!(tab_url(&state), "about:blank", "the tab was left at about:blank");
+    assert_eq!(result.get("action").and_then(|a| a.as_str()), Some("new_tab"), "{result}");
+    let s = state.lock().unwrap();
+    let ws = s.shell.get_active_workspace().map(|w| w.id);
+    assert_eq!(s.shell.list_tabs(ws).len(), 2, "a second tab");
+    let active = s.shell.get_active_tab().expect("an active tab");
+    assert_ne!(active.id, first, "the new tab is active");
+    assert_eq!(active.url.as_str(), "hiwave://newtab");
+    let kept = s.shell.get_tab(first).expect("the first tab").url.to_string();
+    assert_eq!(kept, PAGE, "the tab the palette ran from keeps its page");
 }

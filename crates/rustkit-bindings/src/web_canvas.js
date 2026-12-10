@@ -11,7 +11,7 @@
 // (getImageData, putImageData, createImageData, ImageData, drawImage of a
 // canvas or a loaded <img>, createPattern, createRadialGradient). Members
 // not listed are absent, not stubbed: no shadows, globalCompositeOperation,
-// toDataURL is a PNG of the bitmap (no JPEG or WebP encoder). isPointInPath and isPointInStroke answer for the current path. getContext of any other kind is null.
+// toDataURL is a PNG of the bitmap (no JPEG or WebP encoder). isPointInPath and isPointInStroke answer for the current path or a Path2D; Path2D takes SVG path data. No roundRect on the context yet. getContext of any other kind is null.
 (function (g) {
     var C = __rk.canvasCall, slot = __rk.canvasSlot;
     var Canvas = g.HTMLCanvasElement;
@@ -462,33 +462,347 @@
         }
         return v;
     }
-    method(P, 'fill', function fill(r) {
-        var d = DATA.get(this);
+    // ---- Path2D (HTML §4.12.5.1.7): a path a script keeps and hands to fill, stroke, clip,
+    // isPointInPath and isPointInStroke. Its record is the list of its commands, in user space,
+    // as the strings web_canvas.rs reads (`path_arg`); a method that uses one passes the list
+    // joined, and the host runs it in place of the current path. Arguments are checked here as
+    // the context's are: a non-finite one leaves the path as it was, a negative radius throws.
+    var PATHS = ownMap();
+    function pathData(o) {
+        var p = o != null ? PATHS.get(o) : undefined;
+        if (p === undefined) illegalCall();
+        return p;
+    }
+    function finite() {
+        for (var i = 0; i < arguments.length; i++) if (!B.isFinite(arguments[i])) return false;
+        return true;
+    }
+    function negative(member, r) {
+        throw domError('IndexSizeError', "Failed to execute '" + member + "' on 'Path2D': The radius provided (" + r + ') is negative.');
+    }
+    function notPath(member, iface, n) {
+        throw new TypeErrorAtInstall("Failed to execute '" + member + "' on '" + iface + "': parameter " + n + " is not of type 'Path2D'.");
+    }
+    // An ellipse arc as line points, for addPath under a transform that is not a translation.
+    function ellipsePoints(out, x, y, rx, ry, rot, a0, a1, ccw, m) {
+        var tau = 2 * Math.PI, sweep = a1 - a0;
+        if (!ccw && sweep >= tau) sweep = tau;
+        else if (ccw && -sweep >= tau) sweep = -tau;
+        else if (!ccw) { sweep = sweep % tau; if (sweep < 0) sweep += tau; }
+        else { sweep = sweep % tau; if (sweep > 0) sweep -= tau; }
+        var n = Math.max(8, Math.ceil(Math.abs(sweep) / (Math.PI / 32))), cr = Math.cos(rot), sr = Math.sin(rot);
+        for (var i = 0; i <= n; i++) {
+            var t = a0 + sweep * i / n, ex = rx * Math.cos(t), ey = ry * Math.sin(t);
+            var px = x + ex * cr - ey * sr, py = y + ex * sr + ey * cr;
+            out.push('L,' + (m.a * px + m.c * py + m.e) + ',' + (m.b * px + m.d * py + m.f));
+        }
+    }
+    // A command list mapped through the matrix `m` (addPath's transform).
+    function mapped(list, m) {
+        var out = [];
+        for (var i = 0; i < list.length; i++) {
+            var p = list[i].split(','), op = p[0], v = [];
+            for (var k = 1; k < p.length; k++) v.push(+p[k]);
+            var X = function (j) { return m.a * v[j] + m.c * v[j + 1] + m.e; };
+            var Y = function (j) { return m.b * v[j] + m.d * v[j + 1] + m.f; };
+            if (op === 'M' || op === 'L') out.push(op + ',' + X(0) + ',' + Y(0));
+            else if (op === 'Q') out.push('Q,' + X(0) + ',' + Y(0) + ',' + X(2) + ',' + Y(2));
+            else if (op === 'C') out.push('C,' + X(0) + ',' + Y(0) + ',' + X(2) + ',' + Y(2) + ',' + X(4) + ',' + Y(4));
+            // arcTo under a transform: its corner, as a line (not drawn round).
+            else if (op === 'T') out.push('L,' + X(0) + ',' + Y(0));
+            else if (op === 'R') {
+                var x = v[0], y = v[1], w = v[2], h = v[3];
+                out.push('M,' + (m.a * x + m.c * y + m.e) + ',' + (m.b * x + m.d * y + m.f));
+                [[x + w, y], [x + w, y + h], [x, y + h]].forEach(function (q) {
+                    out.push('L,' + (m.a * q[0] + m.c * q[1] + m.e) + ',' + (m.b * q[0] + m.d * q[1] + m.f));
+                });
+                out.push('Z', 'M,' + (m.a * x + m.c * y + m.e) + ',' + (m.b * x + m.d * y + m.f));
+            } else if (op === 'A') ellipsePoints(out, v[0], v[1], v[2], v[2], 0, v[3], v[4], v[5] !== 0, m);
+            else if (op === 'E') ellipsePoints(out, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7] !== 0, m);
+            else out.push(op);
+        }
+        return out;
+    }
+    // SVG path data (SVG 2 §9.3.9) as canvas commands, absolute; reading stops at the first
+    // error and keeps what came before, as Chrome does. Arcs become ellipses (SVG 2 §B.2.4).
+    function svgPath(d, out) {
+        var i = 0, n = d.length, x = 0, y = 0, sx = 0, sy = 0, cx = 0, cy = 0, qx = 0, qy = 0, prev = '';
+        function ws() { while (i < n && ' \t\n\r\f'.indexOf(d[i]) >= 0) i++; }
+        function sep() { ws(); if (d[i] === ',') { i++; ws(); } }
+        function number() {
+            ws();
+            var m = /[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/y;
+            m.lastIndex = i;
+            var r = m.exec(d);
+            if (!r) return NaN;
+            i = m.lastIndex;
+            sep();
+            return +r[0];
+        }
+        function flagArg() {
+            ws();
+            var c = d[i];
+            if (c !== '0' && c !== '1') return NaN;
+            i++;
+            sep();
+            return c === '1' ? 1 : 0;
+        }
+        function hasNumber() { ws(); return i < n && /[0-9.+-]/.test(d[i]); }
+        function arc(rx, ry, phi, fa, fs, x2, y2) {
+            if (x === x2 && y === y2) return;
+            rx = Math.abs(rx); ry = Math.abs(ry);
+            if (rx === 0 || ry === 0) { out.push('L,' + x2 + ',' + y2); return; }
+            phi = phi * Math.PI / 180;
+            var c = Math.cos(phi), s = Math.sin(phi), dx = (x - x2) / 2, dy = (y - y2) / 2;
+            var x1p = c * dx + s * dy, y1p = -s * dx + c * dy;
+            var l = x1p * x1p / (rx * rx) + y1p * y1p / (ry * ry);
+            if (l > 1) { l = Math.sqrt(l); rx *= l; ry *= l; }
+            var num = rx * rx * ry * ry - rx * rx * y1p * y1p - ry * ry * x1p * x1p;
+            var den = rx * rx * y1p * y1p + ry * ry * x1p * x1p;
+            var k = Math.sqrt(Math.max(0, num / den)) * (fa === fs ? -1 : 1);
+            var cxp = k * rx * y1p / ry, cyp = -k * ry * x1p / rx;
+            var ecx = c * cxp - s * cyp + (x + x2) / 2, ecy = s * cxp + c * cyp + (y + y2) / 2;
+            var ang = function (ux, uy, vx, vy) { return Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy); };
+            var t1 = ang(1, 0, (x1p - cxp) / rx, (y1p - cyp) / ry);
+            var dt = ang((x1p - cxp) / rx, (y1p - cyp) / ry, (-x1p - cxp) / rx, (-y1p - cyp) / ry);
+            if (!fs && dt > 0) dt -= 2 * Math.PI;
+            if (fs && dt < 0) dt += 2 * Math.PI;
+            out.push('E,' + ecx + ',' + ecy + ',' + rx + ',' + ry + ',' + phi + ',' + t1 + ',' + (t1 + dt) + ',' + (fs ? 0 : 1));
+        }
+        ws();
+        if (i < n && d[i] !== 'M' && d[i] !== 'm') return;
+        while (i < n) {
+            ws();
+            if (i >= n) break;
+            var cmd = d[i];
+            if ('MmLlHhVvCcSsQqTtAaZz'.indexOf(cmd) < 0) return;
+            i++;
+            var rel = cmd === cmd.toLowerCase(), C = cmd.toUpperCase(), first = true;
+            if (C === 'Z') {
+                out.push('Z'); x = sx; y = sy; prev = 'Z';
+                continue;
+            }
+            do {
+                var ox = rel ? x : 0, oy = rel ? y : 0, a, b, e, f, g2, h, ok = true;
+                if (C === 'M' || C === 'L' || C === 'T') {
+                    a = number(); b = number(); ok = finite(a, b);
+                    if (!ok) return;
+                    a += ox; b += oy;
+                    if (C === 'M' && first) { out.push('M,' + a + ',' + b); sx = a; sy = b; }
+                    else if (C === 'T') {
+                        var tx = prev === 'Q' || prev === 'T' ? 2 * x - qx : x, ty = prev === 'Q' || prev === 'T' ? 2 * y - qy : y;
+                        out.push('Q,' + tx + ',' + ty + ',' + a + ',' + b); qx = tx; qy = ty;
+                    } else out.push('L,' + a + ',' + b);
+                    x = a; y = b;
+                } else if (C === 'H' || C === 'V') {
+                    a = number();
+                    if (!finite(a)) return;
+                    if (C === 'H') x = a + (rel ? x : 0); else y = a + (rel ? y : 0);
+                    out.push('L,' + x + ',' + y);
+                } else if (C === 'C' || C === 'S') {
+                    if (C === 'C') { a = number(); b = number(); } else { a = NaN; b = NaN; }
+                    e = number(); f = number(); g2 = number(); h = number();
+                    if (C === 'S') { a = prev === 'C' || prev === 'S' ? 2 * x - cx : x; b = prev === 'C' || prev === 'S' ? 2 * y - cy : y; }
+                    else { a += ox; b += oy; }
+                    if (!finite(a, b, e, f, g2, h)) return;
+                    e += ox; f += oy; g2 += ox; h += oy;
+                    out.push('C,' + a + ',' + b + ',' + e + ',' + f + ',' + g2 + ',' + h);
+                    cx = e; cy = f; x = g2; y = h;
+                } else if (C === 'Q') {
+                    a = number(); b = number(); e = number(); f = number();
+                    if (!finite(a, b, e, f)) return;
+                    a += ox; b += oy; e += ox; f += oy;
+                    out.push('Q,' + a + ',' + b + ',' + e + ',' + f);
+                    qx = a; qy = b; x = e; y = f;
+                } else if (C === 'A') {
+                    var rx = number(), ry = number(), phi = number(), fa = flagArg(), fs = flagArg();
+                    a = number(); b = number();
+                    if (!finite(rx, ry, phi, fa, fs, a, b)) return;
+                    arc(rx, ry, phi, fa, fs, a + ox, b + oy);
+                    x = a + ox; y = b + oy;
+                }
+                prev = C === 'M' ? 'L' : C;
+                first = false;
+            } while (hasNumber());
+        }
+    }
+    function Path2D() {
+        var init = arguments[0];
+        if (new.target === undefined) {
+            throw new TypeErrorAtInstall("Failed to construct 'Path2D': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+        }
+        var list = [];
+        if (init !== undefined) {
+            var from = init !== null && typeof init === 'object' ? PATHS.get(init) : undefined;
+            if (from !== undefined) list = from.slice();
+            else svgPath(String(init), list);
+        }
+        PATHS.set(this, list);
+    }
+    defineOwn(g, 'Path2D', { value: Path2D, writable: true, configurable: true, enumerable: false });
+    defineOwn(Path2D.prototype, Symbol.toStringTag, { value: 'Path2D', configurable: true });
+    var PP = Path2D.prototype;
+    method(PP, 'closePath', function closePath() { pathData(this).push('Z'); });
+    method(PP, 'moveTo', function moveTo(x, y) {
+        var p = pathData(this); need(2, arguments, 'Path2D', 'moveTo'); x = +x; y = +y;
+        if (finite(x, y)) p.push('M,' + x + ',' + y);
+    });
+    method(PP, 'lineTo', function lineTo(x, y) {
+        var p = pathData(this); need(2, arguments, 'Path2D', 'lineTo'); x = +x; y = +y;
+        if (finite(x, y)) p.push('L,' + x + ',' + y);
+    });
+    method(PP, 'quadraticCurveTo', function quadraticCurveTo(a, b, c, e) {
+        var p = pathData(this); need(4, arguments, 'Path2D', 'quadraticCurveTo'); a = +a; b = +b; c = +c; e = +e;
+        if (finite(a, b, c, e)) p.push('Q,' + a + ',' + b + ',' + c + ',' + e);
+    });
+    method(PP, 'bezierCurveTo', function bezierCurveTo(a, b, c, e, f, h) {
+        var p = pathData(this); need(6, arguments, 'Path2D', 'bezierCurveTo'); a = +a; b = +b; c = +c; e = +e; f = +f; h = +h;
+        if (finite(a, b, c, e, f, h)) p.push('C,' + a + ',' + b + ',' + c + ',' + e + ',' + f + ',' + h);
+    });
+    method(PP, 'arcTo', function arcTo(x1, y1, x2, y2, r) {
+        var p = pathData(this); need(5, arguments, 'Path2D', 'arcTo'); x1 = +x1; y1 = +y1; x2 = +x2; y2 = +y2; r = +r;
+        if (!finite(x1, y1, x2, y2, r)) return;
+        if (r < 0) negative('arcTo', r);
+        p.push('T,' + x1 + ',' + y1 + ',' + x2 + ',' + y2 + ',' + r);
+    });
+    method(PP, 'arc', function arc(x, y, r, a0, a1) {
+        var ccw = arguments[5], p = pathData(this); need(5, arguments, 'Path2D', 'arc'); x = +x; y = +y; r = +r; a0 = +a0; a1 = +a1;
+        if (!finite(x, y, r, a0, a1)) return;
+        if (r < 0) negative('arc', r);
+        p.push('A,' + x + ',' + y + ',' + r + ',' + a0 + ',' + a1 + ',' + (ccw ? 1 : 0));
+    });
+    method(PP, 'ellipse', function ellipse(x, y, rx, ry, rot, a0, a1) {
+        var ccw = arguments[7], p = pathData(this); need(7, arguments, 'Path2D', 'ellipse');
+        x = +x; y = +y; rx = +rx; ry = +ry; rot = +rot; a0 = +a0; a1 = +a1;
+        if (!finite(x, y, rx, ry, rot, a0, a1)) return;
+        if (rx < 0) negative('ellipse', rx);
+        if (ry < 0) negative('ellipse', ry);
+        p.push('E,' + x + ',' + y + ',' + rx + ',' + ry + ',' + rot + ',' + a0 + ',' + a1 + ',' + (ccw ? 1 : 0));
+    });
+    method(PP, 'rect', function rect(x, y, w, h) {
+        var p = pathData(this); need(4, arguments, 'Path2D', 'rect'); x = +x; y = +y; w = +w; h = +h;
+        if (finite(x, y, w, h)) p.push('R,' + x + ',' + y + ',' + w + ',' + h);
+    });
+    // roundRect(x, y, w, h, radii): one radius or a list of 1 to 4 (numbers or {x, y}, of which
+    // the x is used), corners scaled down together when they overlap. A negative width or
+    // height mirrors the rectangle, its corners and (for one of them) the winding, as Chrome does.
+    method(PP, 'roundRect', function roundRect(x, y, w, h) {
+        var radii = arguments[4], p = pathData(this); need(4, arguments, 'Path2D', 'roundRect'); x = +x; y = +y; w = +w; h = +h;
+        var list = radii === undefined ? [0] : (radii !== null && typeof radii === 'object' && typeof radii.length === 'number' ? Array.prototype.slice.call(radii) : [radii]);
+        if (list.length < 1 || list.length > 4) {
+            throw new RangeError("Failed to execute 'roundRect' on 'Path2D': " + list.length + ' radii provided. Between one and four radii are necessary.');
+        }
+        var r = list.map(function (v) { return v !== null && typeof v === 'object' ? +v.x : +v; });
+        if (!finite(x, y, w, h) || !finite.apply(null, r)) return;
+        r.forEach(function (v) {
+            if (v < 0) throw new RangeError("Failed to execute 'roundRect' on 'Path2D': Radius value " + v + ' is negative.');
+        });
+        var tl = r[0], tr = r.length > 1 ? r[1] : tl, br = r.length > 2 ? r[2] : tl, bl = r.length > 3 ? r[3] : (r.length > 1 ? tr : tl);
+        if (r.length === 2) { br = tl; bl = tr; }
+        if (r.length === 3) { bl = tr; }
+        var ox = x, oy = y, t;
+        var reversed = (w < 0) !== (h < 0);
+        // A negative width or height mirrors the rectangle and its corners, and one mirror
+        // (not two) runs the outline the other way round.
+        if (w < 0) { x += w; w = -w; t = tl; tl = tr; tr = t; t = bl; bl = br; br = t; }
+        if (h < 0) { y += h; h = -h; t = tl; tl = bl; bl = t; t = tr; tr = br; br = t; }
+        var ratio = function (room, sum) { return sum === 0 ? Infinity : room / sum; };
+        var k = Math.min(1, ratio(w, tl + tr), ratio(w, bl + br), ratio(h, tl + bl), ratio(h, tr + br));
+        tl *= k; tr *= k; br *= k; bl *= k;
+        var q = Math.PI / 2;
+        if (reversed) {
+            p.push('M,' + (x + tl) + ',' + y, 'A,' + (x + tl) + ',' + (y + tl) + ',' + tl + ',' + (3 * q) + ',' + (2 * q) + ',1', 'L,' + x + ',' + (y + h - bl),
+                'A,' + (x + bl) + ',' + (y + h - bl) + ',' + bl + ',' + (2 * q) + ',' + q + ',1', 'L,' + (x + w - br) + ',' + (y + h),
+                'A,' + (x + w - br) + ',' + (y + h - br) + ',' + br + ',' + q + ',0,1', 'L,' + (x + w) + ',' + (y + tr),
+                'A,' + (x + w - tr) + ',' + (y + tr) + ',' + tr + ',0,' + (-q) + ',1', 'Z', 'M,' + ox + ',' + oy);
+            return;
+        }
+        p.push('M,' + (x + tl) + ',' + y, 'L,' + (x + w - tr) + ',' + y,
+            'A,' + (x + w - tr) + ',' + (y + tr) + ',' + tr + ',' + (-q) + ',0,0', 'L,' + (x + w) + ',' + (y + h - br),
+            'A,' + (x + w - br) + ',' + (y + h - br) + ',' + br + ',0,' + q + ',0', 'L,' + (x + bl) + ',' + (y + h),
+            'A,' + (x + bl) + ',' + (y + h - bl) + ',' + bl + ',' + q + ',' + (2 * q) + ',0', 'L,' + x + ',' + (y + tl),
+            'A,' + (x + tl) + ',' + (y + tl) + ',' + tl + ',' + (2 * q) + ',' + (3 * q) + ',0', 'Z', 'M,' + ox + ',' + oy);
+    });
+    // addPath(path, transform): its commands, through the transform's matrix (a-f, or m11-m42).
+    method(PP, 'addPath', function addPath(path) {
+        var t = arguments[1], p = pathData(this);
+        need(1, arguments, 'Path2D', 'addPath');
+        var from = path !== null && typeof path === 'object' ? PATHS.get(path) : undefined;
+        if (from === undefined) notPath('addPath', 'Path2D', 1);
+        var m = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+        if (t !== undefined && t !== null) {
+            if (typeof t !== 'object') throw new TypeErrorAtInstall("Failed to execute 'addPath' on 'Path2D': parameter 2 ('transform') is not of type 'DOMMatrix2DInit'.");
+            [['a', 'm11'], ['b', 'm12'], ['c', 'm21'], ['d', 'm22'], ['e', 'm41'], ['f', 'm42']].forEach(function (kk) {
+                if (t[kk[0]] !== undefined && t[kk[1]] !== undefined && +t[kk[0]] !== +t[kk[1]]) {
+                    throw new TypeErrorAtInstall("Failed to execute 'addPath' on 'Path2D': The '" + kk[0] + "' and '" + kk[1] + "' members must be equal.");
+                }
+            });
+            var pick = function (k, alt, dflt) { var v = t[k] !== undefined ? t[k] : t[alt]; return v === undefined ? dflt : +v; };
+            m = { a: pick('a', 'm11', 1), b: pick('b', 'm12', 0), c: pick('c', 'm21', 0), d: pick('d', 'm22', 1), e: pick('e', 'm41', 0), f: pick('f', 'm42', 0) };
+            if (!finite(m.a, m.b, m.c, m.d, m.e, m.f)) return;
+        }
+        var plain = m.a === 1 && m.b === 0 && m.c === 0 && m.d === 1 && m.e === 0 && m.f === 0;
+        var list = plain ? from.slice() : mapped(from, m);
+        for (var i = 0; i < list.length; i++) p.push(list[i]);
+    });
+    // The Path2D a context member was given (its commands joined), undefined when the first
+    // argument is not an object; a non-Path2D object throws as Chrome's overload resolution does.
+    function givenPath(v, member) {
+        if (v === null || typeof v !== 'object') return undefined;
+        var list = PATHS.get(v);
+        if (list === undefined) notPath(member, 'CanvasRenderingContext2D', 1);
+        return list.join(';');
+    }
+    // fill(rule) / fill(path, rule), stroke() / stroke(path), clip likewise: with a Path2D, that
+    // (strict, so `arguments` is the cheap unmapped kind: CANVAS-SHIM counts the mapped ones)
+    // path in place of the current one, which is left as it was.
+    method(P, 'fill', function fill() {
+        'use strict';
+        var a = arguments[0], b = arguments[1], d = DATA.get(this);
         if (d === undefined) illegalCall();
-        C(d.gen, d.id, 'fill', r === undefined ? 'nonzero' : rule(r));
+        var path = givenPath(a, 'fill');
+        if (path === undefined) C(d.gen, d.id, 'fill', a === undefined ? 'nonzero' : rule(a));
+        else C(d.gen, d.id, 'fill', rule(b), path);
     });
     method(P, 'stroke', function stroke() {
-        var d = DATA.get(this);
+        'use strict';
+        var a = arguments[0], d = DATA.get(this);
         if (d === undefined) illegalCall();
-        C(d.gen, d.id, 'stroke');
+        var path = givenPath(a, 'stroke');
+        if (path === undefined) C(d.gen, d.id, 'stroke');
+        else C(d.gen, d.id, 'stroke', path);
     });
-    method(P, 'clip', function clip(r) { var d = data(this); call(d, 'clip', rule(r)); });
-    // The current path only: no Path2D exists yet, so the (path, x, y)
-    // overload cannot be called.
-    method(P, 'isPointInPath', function isPointInPath(x, y) {
-        need(2, arguments, 'CanvasRenderingContext2D', 'isPointInPath');
-        var d = data(this), r = arguments[2];
-        if (r !== undefined) {
-            r = String(r);
-            if (r !== 'nonzero' && r !== 'evenodd') {
-                throw new TypeErrorAtInstall("Failed to execute 'isPointInPath' on 'CanvasRenderingContext2D': The provided value '" + r + "' is not a valid enum value of type CanvasFillRule.");
-            }
+    method(P, 'clip', function clip() {
+        'use strict';
+        var a = arguments[0], b = arguments[1], d = data(this), path = givenPath(a, 'clip');
+        if (path === undefined) call(d, 'clip', rule(a));
+        else call(d, 'clip', rule(b), path);
+    });
+    function pointRule(r) {
+        if (r === undefined) return 'nonzero';
+        r = String(r);
+        if (r !== 'nonzero' && r !== 'evenodd') {
+            throw new TypeErrorAtInstall("Failed to execute 'isPointInPath' on 'CanvasRenderingContext2D': The provided value '" + r + "' is not a valid enum value of type CanvasFillRule.");
         }
-        return call(d, 'isPointInPath', +x, +y, r === undefined ? 'nonzero' : r) === true;
+        return r;
+    }
+    // (x, y, rule) on the current path; (path, x, y, rule) on a Path2D. With three or more
+    // arguments an object first argument must be a Path2D.
+    method(P, 'isPointInPath', function isPointInPath(a, b) {
+        'use strict';
+        need(2, arguments, 'CanvasRenderingContext2D', 'isPointInPath');
+        var d = data(this);
+        var path = arguments.length > 2 ? givenPath(a, 'isPointInPath') : undefined;
+        if (path === undefined) return call(d, 'isPointInPath', +a, +b, pointRule(arguments[2])) === true;
+        return call(d, 'isPointInPath', +b, +arguments[2], pointRule(arguments[3]), path) === true;
     });
-    method(P, 'isPointInStroke', function isPointInStroke(x, y) {
+    method(P, 'isPointInStroke', function isPointInStroke(a, b) {
+        'use strict';
         need(2, arguments, 'CanvasRenderingContext2D', 'isPointInStroke');
-        return call(data(this), 'isPointInStroke', +x, +y) === true;
+        var d = data(this);
+        var path = arguments.length > 2 ? givenPath(a, 'isPointInStroke') : undefined;
+        if (path === undefined) return call(d, 'isPointInStroke', +a, +b) === true;
+        return call(d, 'isPointInStroke', +b, +arguments[2], path) === true;
     });
 
     // ---- Pixels: the bitmap rasterized behind the recording (STR-7).
