@@ -303,6 +303,24 @@ fn read_until(content: &UnifiedContentWebView, expr: &str, want: impl Fn(&str) -
     }
 }
 
+/// R2 on #1828: the app's jar is process-wide, so tests would share it
+/// across parallel tests (cookies ignore the port: every local test server
+/// is `127.0.0.1`). Views a test makes on their own keep their own jar; a
+/// test that wants one jar passes it.
+#[test]
+fn each_test_view_has_its_own_jar() {
+    for mode in MODES {
+        let base = cookie_server();
+        let a = make(mode);
+        load_url(&a, &format!("{base}/set"));
+        assert_eq!(read_until(&a, "document.title", |t| t == "set"), "set", "{mode:?}");
+        let b = make(mode);
+        load_url(&b, &format!("{base}/echo"));
+        let sent = read_until(&b, "document.getElementById('c') && document.getElementById('c').textContent", |t| !t.is_empty());
+        assert_eq!(sent, "none", "{mode:?}: a separate test view sent {sent:?}");
+    }
+}
+
 /// R2 on #1828: one engine per tab must not mean one cookie jar per tab. A
 /// login cookie set in tab A is sent by tab B, and by a tab opened after A's
 /// view is gone (closed or discarded), as with develop's one shared view.
