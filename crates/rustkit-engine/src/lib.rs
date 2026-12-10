@@ -336,6 +336,7 @@ mod select_popup_engine_tests;
 #[cfg(test)]
 mod select_popup_overlay_tests;
 mod restyle_invalidation;
+mod style_paint_check;
 mod incremental_layout;
 mod forced_reuse;
 #[cfg(test)]
@@ -2262,7 +2263,13 @@ impl ViewState {
             return restyle_invalidation::DirtySet::full("no_document");
         };
         let index = self.lay.rule_reads.borrow();
-        restyle_invalidation::DirtySet::compute(log, document, index.as_deref().map(|ix| &ix.reads.invalidation))
+        let trees = self.lay.tree_styles.borrow();
+        restyle_invalidation::DirtySet::compute_in_trees(
+            log,
+            document,
+            index.as_deref().map(|ix| &ix.reads.invalidation),
+            Some(&*trees as &dyn restyle_invalidation::TreeIndexes),
+        )
     }
 
     /// Log the outgoing document's relayout totals and start counting
@@ -26541,6 +26548,7 @@ impl layout_ctx::LayoutCtx {
     /// a rule the matcher would accept. Keys are cached per selector string.
     fn build_rule_index(&self, stylesheets: &[Stylesheet]) -> RuleIndex {
         let mut ix = RuleIndex::empty(RuleIndex::source_of(stylesheets));
+        ix.reads.invalidation.var_uses = sheets_var_uses(stylesheets);
         for (s, sheet) in stylesheets.iter().enumerate() {
             self.index_sheet(&mut ix, s as u32, sheet);
         }
@@ -26576,6 +26584,9 @@ impl layout_ctx::LayoutCtx {
             ix.reads.focus_within.note(rule.selector.trim(), ":focus-within", FOCUS_WITHIN_MARK);
             ix.reads.focus_visible.note(rule.selector.trim(), ":focus-visible", FOCUS_VISIBLE_MARK);
             ix.reads.invalidation.note_selector(rule.selector.trim());
+            if rule.selector.contains(":defined") {
+                ix.reads.invalidation.defined = true;
+            }
             let positional = ix.reads.note(&prepared);
             ix.reads.positional.push(positional);
             ix.prepared.push(prepared);
@@ -26659,6 +26670,9 @@ impl layout_ctx::LayoutCtx {
             };
             ix.append(s as u32, &part.index);
         }
+        // STYLE-PAINT-CHECK: what custom property uses read follows declarations, keyframes and
+        // container preludes, which a part (keyed on its selectors) does not; note it whole.
+        ix.reads.invalidation.var_uses = sheets_var_uses(stylesheets);
         RULE_INDEX_PARTS.with(|c| c.borrow_mut().end_build());
         rule_index_sheets_count(reused, indexed);
         ix
@@ -26706,6 +26720,30 @@ impl layout_ctx::LayoutCtx {
 }
 
 
+/// STYLE-PAINT-CHECK: what each custom property's uses in `stylesheets` read: every rule's
+/// declarations, every `@keyframes` frame and every `@container` prelude.
+fn sheets_var_uses(stylesheets: &[Stylesheet]) -> crate::style_paint_check::VarUses {
+    let mut uses = crate::style_paint_check::VarUses::default();
+    for sheet in stylesheets {
+        for frame in sheet.keyframes.iter().flat_map(|k| &k.frames) {
+            for declaration in &frame.declarations {
+                uses.note_declaration(&declaration.property, &declaration.value);
+            }
+        }
+        for rule in &sheet.rules {
+            for declaration in &rule.declarations {
+                if let rustkit_css::PropertyValue::Specified(value) = &declaration.value {
+                    uses.note_declaration(&declaration.property, value);
+                }
+            }
+            for prelude in &rule.container {
+                uses.note_prelude(prelude);
+            }
+        }
+    }
+    uses
+}
+
 impl layout_ctx::LayoutCtx {
     /// `build_rule_index`, reused while the selectors don't change. A page
     /// load lays out 2-3 times over a freshly extracted copy of the same
@@ -26746,6 +26784,12 @@ impl layout_ctx::LayoutCtx {
                 return Some(last.index.clone());
             }
             if !same(&last.selectors) {
+                return None;
+            }
+            // STYLE-PAINT-CHECK: the index also holds what each custom property's uses read,
+            // which follows the declarations, keyframes and container preludes, not the
+            // selectors (#1779 R2): the same selectors over other declarations build again.
+            if sheets_var_uses(stylesheets) != last.index.reads.invalidation.var_uses {
                 return None;
             }
             rule_index_reuse_count(1);
@@ -34834,10 +34878,11 @@ fn publish_geometry(
                 .unwrap_or(true)
         })
     })));
-    // TREE-REUSE step (2): whether an inline style write can change which rules match (a rule
-    // on the `style` attribute, or a `:has()`). The same live index; unknown counts as yes.
+    // TREE-REUSE step (2), STYLE-PAINT-CHECK: whether an inline style write can change which
+    // rules match (a `style` attribute test that flips, in the document's sheets or a shadow
+    // tree's that sees the node, or a `:has()`). The same live index; unknown counts as yes.
     let reads = Rc::downgrade(&lay);
-    bindings.set_style_attr_rules_probe(Some(Rc::new(move || {
+    bindings.set_style_attr_rules_probe(Some(Rc::new(move |node, old, new| {
         reads.upgrade().is_none_or(|lay| {
             lay.rule_reads
                 .try_borrow()
@@ -34845,11 +34890,32 @@ fn publish_geometry(
                 .and_then(|index| {
                     index.as_ref().map(|ix| {
                         let rules = &ix.reads.invalidation;
-                        rules.has || rules.attributes.contains_key("style")
+                        rules.has
+                            || rules.style_write_rematches(old, new)
+                            || crate::shadow_tree::shadow_sheets_read_style_attribute(node)
                     })
                 })
                 .unwrap_or(true)
         })
+    })));
+    // IDLE-RELAYOUT F3: whether `customElements.define` can change which rules match: a
+    // `:defined` in the document's sheets (the live index) or in a shadow tree's. Unknown is yes.
+    let reads = Rc::downgrade(&lay);
+    bindings.set_defined_rules_probe(Some(Rc::new(move |document| {
+        let Some(lay) = reads.upgrade() else {
+            return true;
+        };
+        let in_index = lay.rule_reads.try_borrow().ok().and_then(|index| index.as_ref().map(|ix| ix.reads.invalidation.defined));
+        in_index.is_none_or(|defined| defined) || shadow_tree::any_tree_names_defined(document)
+    })));
+    // STYLE-PAINT-CHECK: what a custom property write on a node reads, from the uses of the
+    // document's sheets (noted with the same index) and what can reach the node's subtree.
+    let reads = Rc::downgrade(&lay);
+    bindings.set_custom_property_uses_probe(Some(Rc::new(move |node, name| {
+        let lay = reads.upgrade()?;
+        let index = lay.rule_reads.try_borrow().ok()?;
+        let ix = index.as_ref()?;
+        style_paint_check::custom_property_reads(node, name, &ix.reads.invalidation.var_uses)
     })));
     // REBUILD-AUDIT-READS: whether the sheets of the last build, a style-only one included,
     // have an `@container` rule (a style read then lays out). Live; unknown counts as yes.
