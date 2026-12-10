@@ -4860,7 +4860,7 @@ impl Engine {
                 live_inserted: script_net::InsertedScripts::new(),
                 load_tail: None,
                 armed_post: std::cell::RefCell::new(None),
-            navs_begun: 0,
+                navs_begun: 0,
                 relayout_pending: PendingCauses::default(),
                 relayout_stats: RelayoutStats::default(),
             },
@@ -4998,7 +4998,7 @@ impl Engine {
                 live_inserted: script_net::InsertedScripts::new(),
                 load_tail: None,
                 armed_post: std::cell::RefCell::new(None),
-            navs_begun: 0,
+                navs_begun: 0,
                 relayout_pending: PendingCauses::default(),
                 relayout_stats: RelayoutStats::default(),
             },
@@ -5153,7 +5153,7 @@ impl Engine {
                 live_inserted: script_net::InsertedScripts::new(),
                 load_tail: None,
                 armed_post: std::cell::RefCell::new(None),
-            navs_begun: 0,
+                navs_begun: 0,
                 relayout_pending: PendingCauses::default(),
                 relayout_stats: RelayoutStats::default(),
             },
@@ -45306,17 +45306,20 @@ mod form_submit_tests {
 
     #[test]
     #[cfg(all(target_os = "macos", feature = "headless"))]
-    fn a_post_form_is_declined_rather_than_downgraded_to_get() {
-        // Quietly turning a POST into a GET would send form data in a URL —
-        // worse than not submitting. Declining is the honest behavior until
-        // the loader accepts a body.
+    fn a_post_form_submits_a_post_with_its_body() {
+        // Quietly turning a POST into a GET would send form data in a URL, so a POST form
+        // submits a POST: its body, and the Content-Type of its enctype (POST-NAVIGATION).
         let (mut engine, id, doc) = engine_with(
             r#"<html><body><form action="/s" method="post"><input name="q" value="x"></form></body></html>"#,
             "https://example.com/",
         );
         let input = find_by_tag(&doc.root(), "input").expect("input");
         engine.views.get_mut(&id).unwrap().lay.focused_node.set(Some(input.id));
-        assert!(engine.form_submission_for_focus(id).is_none());
+        let sub = engine.form_submission_for_focus(id).expect("a POST form submits");
+        assert!(sub.is_post());
+        assert_eq!(sub.url, "https://example.com/s");
+        assert_eq!(sub.body.as_deref(), Some(&b"q=x"[..]));
+        assert_eq!(sub.content_type.as_deref(), Some("application/x-www-form-urlencoded"));
     }
 
     #[test]
