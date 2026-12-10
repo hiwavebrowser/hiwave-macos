@@ -3240,7 +3240,7 @@ impl DomBindings {
         "#;
 
         if app_bridge {
-            runtime.evaluate_script(ipc_js)?;
+            runtime.install_script(ipc_js)?;
         }
 
         // Document object stub
@@ -3313,7 +3313,7 @@ impl DomBindings {
             window.document = document;
         "#;
 
-        runtime.evaluate_script(document_js)?;
+        runtime.install_script(document_js)?;
 
         // HTMLInputElement prototype
         let input_element_js = r#"
@@ -3563,7 +3563,7 @@ impl DomBindings {
             };
         "#;
 
-        runtime.evaluate_script(input_element_js)?;
+        runtime.install_script(input_element_js)?;
         runtime.install_with_host(PAGE_LIFECYCLE_JS)?;
 
         debug!("Global objects injected");

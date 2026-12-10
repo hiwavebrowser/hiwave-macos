@@ -1623,7 +1623,9 @@ impl JsRuntime {
     /// [`evaluate_with_host`](Self::evaluate_with_host) for one of the bindings' own install
     /// scripts, the same text in every realm (BINDINGS-PARSE-ONCE): parsed once per runtime and
     /// kept for its life, each realm analysing and compiling its own copy. Only a `'static` text,
-    /// so a source built per call (a host turn's arguments) cannot be kept by mistake.
+    /// so a source built per call (a host turn's arguments) cannot be kept by mistake. The text must
+    /// also be the same in every realm: a leaked or `OnceLock`-built string that differs per realm
+    /// would be kept once per variant, for the runtime's life.
     pub fn install_with_host(&mut self, source: &'static str) -> Result<JsValue, JsError> {
         self.call_with_host(source, &[], false, true)
     }
@@ -1905,7 +1907,8 @@ impl JsRuntime {
     }
 
     /// [`evaluate_script`](Self::evaluate_script) for one of the bindings' own install scripts
-    /// (BINDINGS-PARSE-ONCE), as [`install_with_host`](Self::install_with_host).
+    /// (BINDINGS-PARSE-ONCE), as [`install_with_host`](Self::install_with_host): a fixed text, the same
+    /// in every realm.
     pub fn install_script(&mut self, source: &'static str) -> Result<JsValue, JsError> {
         self.evaluate(source, None, false, true)
     }

@@ -288,7 +288,7 @@ impl Entry {
             run_due: rt.keep_function("__rk_worker_run_due").ok()?,
             dispatch: rt.keep_function("__rk_worker_dispatch").ok()?,
         };
-        rt.evaluate_script(
+        rt.install_script(
             "delete globalThis.__rk_worker_setup; delete globalThis.__rk_worker_run; delete globalThis.__rk_worker_next; delete globalThis.__rk_worker_run_due; delete globalThis.__rk_worker_dispatch;",
         )
         .ok()?;
