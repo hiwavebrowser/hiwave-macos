@@ -736,6 +736,16 @@ fn checkedness_restyles_state_readers() {
     assert_eq!(set.bits(ids["lab"]) & STYLE, STYLE);
 }
 
+/// HAS-CHECKED-PROPERTY: the dirty set of a bare `checked` write (no read in between) covers the `:has()`
+/// subject above the control, so the next frame restyles it. Run by the headless engine suite.
+#[test]
+fn checkedness_restyles_has_subjects() {
+    let page = "<!DOCTYPE html><html><head><style>#p:has(input:checked){color:red}</style></head><body>\
+        <div id=p><input id=c type=checkbox></div></body></html>";
+    let (set, ids) = check(page, "document.getElementById('c').checked = true;");
+    assert_eq!(set.bits(ids["p"]) & STYLE, STYLE);
+}
+
 /// The synthetic page under `websuite/perf/` is about 5k elements, and one
 /// tick of its timer variant is 4-8 inline style writes, each a single
 /// dirty node.

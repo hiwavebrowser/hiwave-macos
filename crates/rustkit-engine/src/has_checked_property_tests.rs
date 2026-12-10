@@ -2,9 +2,10 @@
 //! through `select.value`, `selectedIndex` or `option.selected`, `form.reset()`, a click) restyles what
 //! `:checked` reaches, and the `:has()` subjects that carry it.
 //!
-//! Not here, and still wrong on develop: `:indeterminate` (the pseudo-class never matches, the IDL property is a
-//! plain script field, and a sibling compound with it is left permissive) and `getComputedStyle` of an
-//! `<option>` (empty). The Chrome rows for those are in the cases file.
+//! Not here, and still wrong on develop: `:default` (always false; no Chrome row yet), `:indeterminate`
+//! (the pseudo-class never matches, the IDL property is a plain script field, and a sibling compound with it is
+//! left permissive) and `getComputedStyle` of an `<option>` (empty). The Chrome rows for the last two are in the
+//! cases file.
 //!
 //! Each case is a page, a script step list, and the colour of one element read after load and after every
 //! step. `on` is `rgb(8, 8, 8)` (the rule applies), `off` is `rgb(0, 0, 0)`. The expected rows are
