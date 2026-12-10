@@ -210,6 +210,47 @@ fn member_lengths_and_mirrored_round_rects_answer_as_chrome() {
     probe(SCRIPT_3, CHROME_148_3);
 }
 
+/// #1817 follow-up (b): overload resolution of `isPointInPath` and `isPointInStroke` when the first
+/// argument is not a Path2D. Three arguments to `isPointInPath` are `(x, y, rule)` (an object
+/// is a number, NaN); four, and any three to `isPointInStroke`, need a Path2D. Chrome 148
+/// answers for each probe (`--dump-dom`, 2026-12-09).
+const SCRIPT_4: &str = r#"(function () {
+var r=[]; function rec(k,f){ try { r.push(k+'='+f()); } catch(e) { r.push(k+'=!'+e.name); } }
+var c=document.createElement('canvas'); c.width=100; c.height=100; var x=c.getContext('2d');
+x.beginPath(); x.rect(0,0,50,50);
+rec('ipp.obj.rule', function(){ return x.isPointInPath({},1,'nonzero'); });
+rec('ipp.obj.evenodd', function(){ return x.isPointInPath({valueOf:function(){return 5;}},5,'evenodd'); });
+rec('ipp.obj.num', function(){ return x.isPointInPath({},1,1); });
+rec('ipp.obj.2', function(){ return x.isPointInPath({},1); });
+rec('ipp.null.rule', function(){ return x.isPointInPath(null,1,'nonzero'); });
+rec('ipp.str.rule', function(){ return x.isPointInPath('5',5,'nonzero'); });
+rec('ipp.obj.4', function(){ return x.isPointInPath({},1,1,'nonzero'); });
+rec('ips.obj.2', function(){ return x.isPointInStroke({},1); });
+rec('ips.obj.3', function(){ return x.isPointInStroke({},1,1); });
+rec('ips.null.3', function(){ return x.isPointInStroke(null,1,1); });
+rec('ipp.p2d.rule', function(){ return x.isPointInPath(new Path2D(),1,'nonzero'); });
+return r.join('|');
+})()"#;
+
+const CHROME_148_4: &[&str] = &[
+    "ipp.obj.rule=false",
+    "ipp.obj.evenodd=true",
+    "ipp.obj.num=!TypeError",
+    "ipp.obj.2=false",
+    "ipp.null.rule=true",
+    "ipp.str.rule=true",
+    "ipp.obj.4=!TypeError",
+    "ips.obj.2=false",
+    "ips.obj.3=!TypeError",
+    "ips.null.3=!TypeError",
+    "ipp.p2d.rule=false",
+];
+
+#[test]
+fn point_tests_pick_their_overload_as_chrome_does() {
+    probe(SCRIPT_4, CHROME_148_4);
+}
+
 /// Runs `script` on a blank page and names each answer that is not Chrome 148's.
 fn probe(script: &str, chrome: &[&str]) {
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");
