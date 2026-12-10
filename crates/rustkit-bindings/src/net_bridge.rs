@@ -30,6 +30,10 @@ pub struct NetRequest {
     /// horizon a timer's request started (LOAD-WAITS-ON-TIMER-BEACONS). 0 outside the timers.
     #[serde(default)]
     pub at_ms: u64,
+    /// `navigator.sendBeacon`'s request: fire-and-forget (Beacon §3.2). The load never waits
+    /// for it, and it is not cancelled when the document goes away.
+    #[serde(default)]
+    pub beacon: bool,
 }
 
 /// The outcome of one request, as the engine hands it back.

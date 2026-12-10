@@ -71,8 +71,16 @@ pub(super) fn install(
                     match document.attach_shadow(&node, init) {
                         Ok(root) => {
                             // The host's children stop rendering, until
-                            // slotted.
-                            d.mark(DomDirty::Style, "shadow", crate::Logged::No);
+                            // slotted. IDLE-RELAYOUT F3: a host not in the
+                            // rendered document (a component's constructor,
+                            // before it is inserted) changes nothing laid
+                            // out; its insert is logged when it comes.
+                            if super::rendered_connected(&node, document) {
+                                // #2950: logged, so a dirty set restyles the host's flat subtree
+                                // instead of the page.
+                                let logged = super::log_tree(&host, &node);
+                                d.mark(DomDirty::Style, "shadow", logged);
+                            }
                             node_id(Some(root))
                         }
                         Err(_) => JsValue::String("NotSupportedError".into()),
@@ -119,7 +127,11 @@ pub(super) fn install(
                     if let Some(name) = string_arg(args, 3) {
                         document.define_custom_element(name);
                         // `:defined` rules now match elements of the name.
-                        d.mark(DomDirty::Style, "shadow", crate::Logged::No);
+                        // IDLE-RELAYOUT F3: only when a sheet has one (the
+                        // upgrade's own writes are logged as they come).
+                        if host.defined_rules.as_ref().is_none_or(|rules| rules(document)) {
+                            d.mark(DomDirty::Style, "shadow", crate::Logged::No);
+                        }
                     }
                     JsValue::Null
                 }

@@ -86,6 +86,36 @@ fn host_turns_and_page_evaluations_keep_no_parse() {
     assert_eq!(grew, 0, "500 host turns and evaluations kept {grew} more parsed sources (the build kept {before})");
 }
 
+/// A binding script added to a realm build must go through `install_script` / `install_with_host`,
+/// the calls that keep it parsed once per runtime. `evaluate_script` / `evaluate_with_host` of a
+/// fixed `include_str!` text still run, and nothing counts their parse, so the counting tests above
+/// stay green while every realm parses the new script again (#1846's `web_broadcast.js` and #1838's
+/// `web_dialogs.js` were added that way). This reads the sources: a non-test line that passes an
+/// `include_str!` text to an evaluate call is the mistake.
+#[test]
+fn a_static_binding_script_is_installed_not_evaluated() {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut offenders = Vec::new();
+    for entry in std::fs::read_dir(&src).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        if !name.ends_with(".rs") || name.ends_with("_tests.rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        for (i, line) in text.lines().enumerate() {
+            let code = line.trim_start();
+            if code.starts_with("//") || !code.contains("include_str!") {
+                continue;
+            }
+            if code.contains(".evaluate_script(") || code.contains(".evaluate_with_host(") {
+                offenders.push(format!("{name}:{}: {}", i + 1, code));
+            }
+        }
+    }
+    assert!(offenders.is_empty(), "install these with install_script / install_with_host:\n{}", offenders.join("\n"));
+}
+
 /// The cost of one realm build after the first (what a frame or a spare
 /// pays), median of 30, printed. Measurement only: run in release with
 /// `--ignored --nocapture`, with and without `HIWAVE_BINDINGS_PARSE_ONCE=0`.

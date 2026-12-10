@@ -867,6 +867,10 @@ pub struct JsRuntime {
     /// (`__rk.netSync`), shared by every realm of this runtime.
     #[cfg(feature = "boa")]
     sync_net: SyncNet,
+    /// DIALOGS: the embedder's handler for an alert, confirm or prompt
+    /// (`__rk.modal`), shared by every realm of this runtime.
+    #[cfg(feature = "boa")]
+    modal: Modal,
     /// What stands behind the page's blob URLs (see `bytes::Blobs`).
     #[cfg(feature = "boa")]
     blobs: bytes::Blobs,
@@ -974,9 +978,10 @@ impl JsRuntime {
         #[cfg(feature = "boa")]
         let pixel_slot = bytes::PixelSlot::default();
         let sync_net = SyncNet::default();
+        let modal = Modal::default();
         let deadline: std::rc::Rc<ExecutionDeadline> = std::rc::Rc::default();
         #[cfg(feature = "boa")]
-        let host = host_object(&diag, &byte_stash, &blobs, &pixel_slot, &sync_net, &deadline, &mut context);
+        let host = host_object(&diag, &byte_stash, &blobs, &pixel_slot, &sync_net, &modal, &deadline, &mut context);
         // One object every realm's host object holds as `shared`:
         // what the documents of a frame tree must agree on (which events
         // are the engine's) is kept there, not once per realm. Like the
@@ -1026,6 +1031,7 @@ impl JsRuntime {
             #[cfg(feature = "boa")]
             pixel_slot,
             sync_net,
+            modal,
             #[cfg(feature = "boa")]
             blobs,
             sources: source_context::ScriptSources::default(),
@@ -1064,7 +1070,7 @@ impl JsRuntime {
             let outer = self.enter_realm(id);
             let console = self.setup_console();
             // The new realm's own host object, made in it.
-            let host = host_object(&self.diag, &self.byte_stash, &self.blobs, &self.pixel_slot, &self.sync_net, &self.deadline, &mut self.context);
+            let host = host_object(&self.diag, &self.byte_stash, &self.blobs, &self.pixel_slot, &self.sync_net, &self.modal, &self.deadline, &mut self.context);
             if let Ok(shared) = self.host.get(boa_engine::js_string!("shared"), &mut self.context) {
                 let _ = host.set(boa_engine::js_string!("shared"), shared, false, &mut self.context);
             }
@@ -2482,6 +2488,20 @@ impl JsRuntime {
             .expect("reentry probe");
     }
 
+    /// DIALOGS: set the handler `__rk.modal(json)` calls for an alert, confirm or prompt, in every
+    /// realm of this runtime: it takes the calling document's origin as the embedder gave it
+    /// ([`Self::set_realm_origin`]; `null` if never given) and web_dialogs.js's request JSON, and
+    /// returns the answer's JSON, blocking, with the wait outside the script budget (as
+    /// `netSync`'s). `None` removes it (`modal` then returns `null`).
+    pub fn set_modal_handler(&mut self, handler: Option<std::rc::Rc<dyn Fn(&str, &str) -> String>>) {
+        #[cfg(feature = "boa")]
+        {
+            *self.modal.borrow_mut() = handler;
+        }
+        #[cfg(not(feature = "boa"))]
+        let _ = handler;
+    }
+
     /// SYNC-XHR: set the handler `__rk.netSync(json)` calls for a synchronous request, in every
     /// realm of this runtime: it takes the bridge's request JSON and returns the answer's JSON,
     /// blocking. `None` removes it (`netSync` then returns `null`).
@@ -3075,6 +3095,30 @@ fn to_boa_value(value: JsValue) -> boa_engine::JsValue {
 #[cfg(feature = "boa")]
 type SyncNet = std::rc::Rc<std::cell::RefCell<Option<std::rc::Rc<dyn Fn(&str) -> String>>>>;
 
+/// Run `wait` (a wait for the embedder, not script): the open turn's watchdog stamp is paused
+/// through it, and the execution's deadline and the engine's charge (`outside_script_us`) are
+/// moved by it.
+#[cfg(feature = "boa")]
+fn outside_script<T>(open: &ExecutionDeadline, wait: impl FnOnce() -> T) -> T {
+    let stamp = open.stamp.borrow().clone();
+    let paused = stamp.as_ref().map_or(0, |stamp| stamp.pause_turn());
+    let began = std::time::Instant::now();
+    let answer = wait();
+    let waited = began.elapsed();
+    if let Some(stamp) = stamp.as_ref() {
+        stamp.resume_turn(paused, waited.as_micros() as u64);
+    }
+    if let Some(at) = open.at.get() {
+        open.at.set(Some(at + waited));
+    }
+    OUTSIDE_SCRIPT_US.with(|total| total.set(total.get().saturating_add(waited.as_micros() as u64)));
+    answer
+}
+
+/// DIALOGS: the slot behind `__rk.modal` (see [`JsRuntime::set_modal_handler`]).
+#[cfg(feature = "boa")]
+type Modal = std::rc::Rc<std::cell::RefCell<Option<std::rc::Rc<dyn Fn(&str, &str) -> String>>>>;
+
 /// The host object [`JsRuntime::evaluate_with_host`] hands the embedder's
 /// scripts: natives that write into `diag`, built here, before any script.
 #[cfg(feature = "boa")]
@@ -3084,6 +3128,7 @@ fn host_object(
     blobs: &bytes::Blobs,
     pixels: &bytes::PixelSlot,
     sync_net: &SyncNet,
+    modal: &Modal,
     deadline: &std::rc::Rc<ExecutionDeadline>,
     context: &mut boa_engine::Context,
 ) -> boa_engine::JsObject {
@@ -3176,8 +3221,6 @@ fn host_object(
     // handler and returns its answer (JSON), blocking until it has one; `null` when no handler is
     // set. The handler is cloned out of the slot first, so a handler that set a new one would not
     // be holding the slot's borrow.
-    // The wait is not script: the open turn's watchdog stamp is paused through it, and the
-    // execution's deadline and the engine's charge (`outside_script_us`) are moved by it.
     let slot = sync_net.clone();
     let open = deadline.clone();
     // SAFETY: the closure holds `Rc`s to plain Rust state (no GC handles).
@@ -3187,22 +3230,32 @@ fn host_object(
                 return Ok(boa_engine::JsValue::null());
             };
             let request = args.first().and_then(boa_engine::JsValue::as_string).map(|s| s.to_std_string_escaped()).unwrap_or_default();
-            let stamp = open.stamp.borrow().clone();
-            let paused = stamp.as_ref().map_or(0, |stamp| stamp.pause_turn());
-            let began = std::time::Instant::now();
-            let answer = handler(&request);
-            let waited = began.elapsed();
-            if let Some(stamp) = stamp.as_ref() {
-                stamp.resume_turn(paused, waited.as_micros() as u64);
-            }
-            if let Some(at) = open.at.get() {
-                open.at.set(Some(at + waited));
-            }
-            OUTSIDE_SCRIPT_US.with(|total| total.set(total.get().saturating_add(waited.as_micros() as u64)));
+            let answer = outside_script(&open, || handler(&request));
+            Ok(boa_engine::JsValue::from(boa_engine::JsString::from(answer.as_str())))
+        })
+    };
+    // DIALOGS: `modal(realm, json)` hands an alert, confirm or prompt (web_dialogs.js's request
+    // JSON) to the embedder's handler with the origin the embedder gave `realm`'s document (never
+    // what the page says it is), and returns the answer (JSON), blocking as `netSync` does;
+    // `null` when no handler is set.
+    let slot = modal.clone();
+    let open = deadline.clone();
+    let origins = blobs.clone();
+    // SAFETY: the closure holds `Rc`s to plain Rust state (no GC handles).
+    let modal_wait = unsafe {
+        NativeFunction::from_closure(move |_this, args, _context| {
+            let Some(handler) = slot.borrow().clone() else {
+                return Ok(boa_engine::JsValue::null());
+            };
+            let realm = args.first().and_then(boa_engine::JsValue::as_number).filter(|n| *n >= 0.0).map_or(usize::MAX, |n| n as usize);
+            let origin = origins.borrow().origin_of(realm).to_string();
+            let request = args.get(1).and_then(boa_engine::JsValue::as_string).map(|s| s.to_std_string_escaped()).unwrap_or_default();
+            let answer = outside_script(&open, || handler(&origin, &request));
             Ok(boa_engine::JsValue::from(boa_engine::JsString::from(answer.as_str())))
         })
     };
     host.function(net_sync, js_string!("netSync"), 1);
+    host.function(modal_wait, js_string!("modal"), 2);
     // FLIGHT-RECORDER: `fr(kind, a, b, now)` records a script-side event (kind: an index into
     // `rustkit_flight::Kind::ALL`; now: the page clock in ms). Present only while the recorder is
     // compiled in and switched on, so a call site guards with `if (__rk.fr)` and costs nothing else.
