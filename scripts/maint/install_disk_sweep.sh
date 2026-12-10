@@ -1,8 +1,12 @@
 #!/bin/bash
 # Install DISK-SWEEP's hourly launchd job on this machine (run by hand; Pete approves it on Aftermath).
 #
-#   scripts/maint/install_disk_sweep.sh --floor-gb 60     # the MacBook
-#   scripts/maint/install_disk_sweep.sh --floor-gb 150    # Aftermath
+#   scripts/maint/install_disk_sweep.sh --floor-gb 60                                        # the MacBook
+#   scripts/maint/install_disk_sweep.sh --floor-gb 150 --queues "$HOME/Repos/gate-state/queue"  # Aftermath
+#
+# --queues: the gate and lane queue roots (colon-separated), spelled as they are on disk; every *.cmd
+# under them except done/ protects the batch it names. Default: $HOME/Repos/gate-state/queue if it
+# exists, else none.
 #
 # 1. Runs the sweep once with --dry-run and stops if it fails.
 # 2. Config receipt: copies any plist already installed, and `launchctl print` of the job, to
@@ -13,8 +17,14 @@
 # Uninstall: launchctl bootout gui/$(id -u)/com.hiwave.disk-sweep; rm the plist.
 set -eu
 FLOOR=""
+QUEUES=""
+[ -d "$HOME/Repos/gate-state/queue" ] && QUEUES="$HOME/Repos/gate-state/queue"
 while [ $# -gt 0 ]; do
-  case "$1" in --floor-gb) FLOOR=$2; shift 2 ;; *) echo "usage: $0 --floor-gb N" >&2; exit 2 ;; esac
+  case "$1" in
+    --floor-gb) FLOOR=$2; shift 2 ;;
+    --queues) QUEUES=$2; shift 2 ;;
+    *) echo "usage: $0 --floor-gb N [--queues DIR[:DIR]]" >&2; exit 2 ;;
+  esac
 done
 [ -n "$FLOOR" ] || { echo "usage: $0 --floor-gb N" >&2; exit 2; }
 SRC=$(cd "$(dirname "$0")" && pwd -P)
@@ -22,7 +32,7 @@ DIR="$HOME/Library/Application Support/hiwave/disk-sweep"
 PLIST="$HOME/Library/LaunchAgents/com.hiwave.disk-sweep.plist"
 LABEL=com.hiwave.disk-sweep
 
-DISK_SWEEP_FLOOR_GB=$FLOOR bash "$SRC/disk_sweep.sh" --dry-run > /dev/null
+DISK_SWEEP_FLOOR_GB=$FLOOR DISK_SWEEP_QUEUES=$QUEUES bash "$SRC/disk_sweep.sh" --dry-run > /dev/null
 
 R="$HOME/Library/Logs/hiwave/disk-sweep-receipts/$(date +%Y%m%dT%H%M%S)"
 mkdir -p "$R"
@@ -32,9 +42,9 @@ echo "receipt: $R"
 
 mkdir -p "$DIR" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs/hiwave"
 cp "$SRC/disk_sweep.sh" "$SRC/disk_sweep.keep" "$DIR/"
-sed -e "s#@HOME@#$HOME#g" -e "s#@DIR@#$DIR#g" -e "s#@FLOOR_GB@#$FLOOR#g" "$SRC/com.hiwave.disk-sweep.plist.in" > "$PLIST"
+sed -e "s#@HOME@#$HOME#g" -e "s#@DIR@#$DIR#g" -e "s#@FLOOR_GB@#$FLOOR#g" -e "s#@QUEUES@#$QUEUES#g" "$SRC/com.hiwave.disk-sweep.plist.in" > "$PLIST"
 plutil -lint "$PLIST"
 cp "$PLIST" "$R/installed.plist"
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
-echo "installed $LABEL (hourly, floor $FLOOR GB); log ~/Library/Logs/hiwave/disk-sweep.log"
+echo "installed $LABEL (hourly, floor $FLOOR GB, queues '${QUEUES:-none}'); log ~/Library/Logs/hiwave/disk-sweep.log"

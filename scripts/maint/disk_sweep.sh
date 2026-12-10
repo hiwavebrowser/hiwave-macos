@@ -1,144 +1,202 @@
 #!/bin/bash
-# DISK-SWEEP: hourly clean-up of build leftovers, so a machine does not fill up with targets, idle
-# worktrees and old gate runs nobody removed (Pete 2026-12-10: Aftermath kept filling up).
+# DISK-SWEEP: hourly clean-up of build leftovers, so a machine does not fill up with cargo targets
+# and old gate runs nobody removed (Pete 2026-12-10: Aftermath kept filling up).
 #
 #   disk_sweep.sh [--dry-run]
 #
-# 1. Build targets: `target*` directories under
+# 1. Cargo targets: `target*` directories holding cargo's CACHEDIR.TAG or .rustc_info.json, under
 #      $DISK_SWEEP_WORKTREES/*/          (default ~/Repos/.worktrees)
 #      $DISK_SWEEP_GROK/**/  depth <= 4  (default ~/grok)
 #      $DISK_SWEEP_C2X/*/                (default ~/c2x)
-#    are deleted when nothing in them (to depth 2) changed for 12 h, unless the folder that holds
+#    are deleted when nothing in them (to depth 3) changed for 12 h, unless the folder that holds
 #    them is on the keep-list (disk_sweep.keep next to this script, or $DISK_SWEEP_KEEP) or busy: a
-#    live process has its cwd (lsof) or a command-line argument (ps) inside it.
-# 2. Worktrees under $DISK_SWEEP_WORKTREES that are clean (`git status --porcelain` empty), hold no
-#    target*, are not kept or busy, and have been idle 7 days are removed with `git worktree
-#    remove`. A dirty one is never touched; it is listed in the log (DIRTY).
+#    live process has its cwd there (lsof), or names it in its command line or environment
+#    (`ps -Eww`, so a build with only CARGO_TARGET_DIR=<it> counts). Busy is checked again, fresh,
+#    right before each deletion. A target* dir without cargo's files is never touched.
+# 2. Worktrees are never removed (R2 on #1852: they free little and hold work). Clean worktrees
+#    idle 7 days with no target, and dirty ones, are listed in the log (report only).
 # 3. Gate store ($HIWAVE_GATE_STORE, default ~/Library/Application Support/hiwave/gate-store):
 #    in runs/<run>/ idle 7 days, the heavy subdirs bins/, rs-pair/, ab/, camp/ and board-*work/ are
-#    deleted; logs, times.txt, state.json, *.toml and results files stay. A run whose batch a queued
-#    or running gate job names ($GATE_QUEUE_DIR/*.cmd, lanes/running/*.cmd) is never touched.
-# 4. Every deletion is logged with its size to $DISK_SWEEP_LOG (default
+#    deleted; logs, times.txt, state.json, *.toml and results files stay. A run whose batch any
+#    queued, held or running job names (every *.cmd under each queue root in $DISK_SWEEP_QUEUES,
+#    colon-separated, done/ excepted) is never touched.
+# 4. Every deletion is logged, with what it freed (from df), to $DISK_SWEEP_LOG (default
 #    ~/Library/Logs/hiwave/disk-sweep.log). When free space is then under $DISK_SWEEP_FLOOR_GB
 #    (default 60; 150 on Aftermath, set in its plist), one exchange alert is posted, at most once a
 #    day ($DISK_SWEEP_ALERT_CMD, default `null exchange broadcast`).
 #
-# Safety: deletes only inside the roots above; refuses to run (exit 2, nothing deleted) when a root
-# resolves to / or the home directory; never follows a symlink; never kills anything.
+# Safety: HOME and every root are checked up front, outside any subshell: unset, empty, relative,
+# / or the home directory itself stops the run (exit 2, nothing deleted). Deletes only inside the
+# roots, never follows a symlink, never kills anything. One sweep at a time: a mkdir lock holding
+# the sweep's PID, taken over only when that PID is dead.
 set -u
 DRY=0
 case "${1:-}" in
   --dry-run) DRY=1 ;;
   "") ;;
-  -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
+  -h|--help) sed -n '2,33p' "$0"; exit 0 ;;
   *) echo "usage: $0 [--dry-run]" >&2; exit 2 ;;
 esac
-# This script's own folder (its keep-list) before leaving the caller's directory: a relative $0
-# would not resolve from / (the first dry run read no keep-list that way).
-HERE=$(cd "$(dirname "$0")" && pwd -P) || exit 2
+die() { echo "disk_sweep: refusing to run: $*" >&2; exit 2; }
+
+# --- HOME and every path, checked here in the main shell (an error inside $(...) would not stop us)
+[ -n "${HOME:-}" ] || die "HOME is unset or empty"
+case "$HOME" in /*) ;; *) die "HOME is not absolute: $HOME" ;; esac
+[ "$HOME" != "/" ] || die "HOME is /"
+[ -d "$HOME" ] || die "HOME is not a directory: $HOME"
+cd "$HOME" || die "cannot enter HOME"
+HOME_REAL=$(pwd -P)
+case "$HOME_REAL" in /?*) ;; *) die "HOME resolves to '$HOME_REAL'" ;; esac
+
+# This script's own folder (its keep-list), before leaving the caller's directory.
+case "$0" in /*) SELF=$0 ;; *) SELF=$OLDPWD/$0 ;; esac
+HERE=$(cd "$(dirname "$SELF")" && pwd -P)
+[ -n "$HERE" ] || die "cannot find this script's folder"
 cd / || exit 2
 
 WT_ROOT=${DISK_SWEEP_WORKTREES:-$HOME/Repos/.worktrees}
 GROK_ROOT=${DISK_SWEEP_GROK:-$HOME/grok}
 C2X_ROOT=${DISK_SWEEP_C2X:-$HOME/c2x}
 STORE=${HIWAVE_GATE_STORE:-$HOME/Library/Application Support/hiwave/gate-store}
-QUEUE=${GATE_QUEUE_DIR:-$HOME/repos/gate-state/queue}
+QUEUES=${DISK_SWEEP_QUEUES:-${GATE_QUEUE_DIR:-$HOME/Repos/gate-state/queue}}
 LOG=${DISK_SWEEP_LOG:-$HOME/Library/Logs/hiwave/disk-sweep.log}
 KEEP_FILE=${DISK_SWEEP_KEEP:-$HERE/disk_sweep.keep}
 FLOOR_GB=${DISK_SWEEP_FLOOR_GB:-60}
 TARGET_IDLE_MIN=720       # 12 h
 WORKTREE_IDLE_MIN=10080   # 7 days
 RUN_IDLE_MIN=10080        # 7 days
+case "$FLOOR_GB" in ''|*[!0-9]*) die "DISK_SWEEP_FLOOR_GB is not a number: $FLOOR_GB" ;; esac
+for v in "$WT_ROOT" "$GROK_ROOT" "$C2X_ROOT" "$STORE" "$LOG" "$KEEP_FILE"; do
+  case "$v" in /?*) ;; *) die "a path is empty or relative: '$v'" ;; esac
+done
 
-mkdir -p "$(dirname "$LOG")" || exit 2
-LOGDIR=$(cd "$(dirname "$LOG")" && pwd -P)
+# Each root: resolved in the main shell; / or HOME (or an empty resolution) stops the run.
+ROOTS=(); GIVEN=()
+WT_REAL=""; GROK_REAL=""; C2X_REAL=""; STORE_REAL=""
+check_root() {  # check_root <var> <path>: sets <var> to the resolved path, or "" if it does not exist
+  local real=""
+  if [ -d "$2" ]; then
+    cd "$2" || die "cannot enter root $2"
+    real=$(pwd -P)
+    cd / || exit 2
+    [ -n "$real" ] && [ "$real" != "/" ] && [ "$real" != "$HOME_REAL" ] || die "root $2 resolves to '$real'"
+    case "$real" in /?*) ;; *) die "root $2 resolves to '$real'" ;; esac
+    ROOTS+=("$real"); GIVEN+=("${2%/}")
+  fi
+  eval "$1=\$real"
+}
+check_root WT_REAL "$WT_ROOT"
+check_root GROK_REAL "$GROK_ROOT"
+check_root C2X_REAL "$C2X_ROOT"
+check_root STORE_REAL "$STORE"
+
+LOGDIR=$(dirname "$LOG")
+mkdir -p "$LOGDIR" || die "cannot create $LOGDIR"
 log() { local line="[$(date '+%F %T')] $*"; echo "$line"; echo "$line" >> "$LOG"; }
 
-# --- roots: resolved, never / or home -----------------------------------------------------------
-HOME_REAL=$(cd "$HOME" 2>/dev/null && pwd -P)
-resolve() { (cd "$1" 2>/dev/null && pwd -P); }
-ROOTS=""
-for r in "$WT_ROOT" "$GROK_ROOT" "$C2X_ROOT" "$STORE"; do
-  real=$(resolve "$r") || continue   # a root that does not exist is skipped
-  [ -n "$real" ] || continue
-  if [ "$real" = "/" ] || [ "$real" = "$HOME_REAL" ]; then
-    echo "disk_sweep: refusing to run: root $r resolves to $real" >&2
-    log "REFUSED root $r resolves to $real; nothing deleted"
-    exit 2
-  fi
-  ROOTS="$ROOTS$real
-"
-done
-WT_REAL=$(resolve "$WT_ROOT"); GROK_REAL=$(resolve "$GROK_ROOT"); C2X_REAL=$(resolve "$C2X_ROOT")
-STORE_REAL=$(resolve "$STORE")
-
-# One sweep at a time (a lock older than 3 h is stale).
+# --- the lock: mkdir is atomic; the PID inside says who holds it; stale only when that PID is dead
 LOCK="$LOGDIR/disk-sweep.lock.d"
-if ! mkdir "$LOCK" 2>/dev/null; then
-  if [ -n "$(find "$LOCK" -maxdepth 0 -mmin +180 2>/dev/null)" ]; then
-    rmdir "$LOCK" 2>/dev/null; mkdir "$LOCK" 2>/dev/null || exit 0
-  else
-    log "another sweep is running ($LOCK); skipped"; exit 0
+take_lock() {
+  if mkdir "$LOCK" 2>/dev/null; then echo $$ > "$LOCK/pid"; return 0; fi
+  local holder
+  holder=$(cat "$LOCK/pid" 2>/dev/null)
+  case "$holder" in ''|*[!0-9]*) log "lock $LOCK has no PID yet (being taken); skipped"; return 1 ;; esac
+  if kill -0 "$holder" 2>/dev/null; then log "another sweep (PID $holder) holds $LOCK; skipped"; return 1; fi
+  # Dead holder: move its lock aside atomically (only one sweep wins the rename), then retry once.
+  if mv "$LOCK" "$LOCK.stale.$$" 2>/dev/null; then
+    rm -rf "$LOCK.stale.$$"
+    log "lock of dead PID $holder removed"
+    mkdir "$LOCK" 2>/dev/null && { echo $$ > "$LOCK/pid"; return 0; }
   fi
-fi
-trap 'rmdir "$LOCK" 2>/dev/null' EXIT
+  log "lock $LOCK taken by another sweep; skipped"; return 1
+}
+take_lock || exit 0
+trap '[ "$(cat "$LOCK/pid" 2>/dev/null)" = "$$" ] && rm -rf "$LOCK"' EXIT
 
-[ -r "$KEEP_FILE" ] || { echo "disk_sweep: refusing to run: no keep-list at $KEEP_FILE" >&2; log "REFUSED no keep-list at $KEEP_FILE"; exit 2; }
+[ -r "$KEEP_FILE" ] || die "no keep-list at $KEEP_FILE"
 KEEP=$(sed -e 's/#.*//' -e 's/[[:space:]]*$//' -e '/^$/d' "$KEEP_FILE")
-[ -n "$KEEP" ] || { echo "disk_sweep: refusing to run: empty keep-list $KEEP_FILE" >&2; exit 2; }
-is_kept() { printf '%s\n' "$KEEP" | grep -qxF -- "$(basename "$1")"; }
+[ -n "$KEEP" ] || die "empty keep-list $KEEP_FILE"
+KEEP_NL="
+$KEEP
+"
+is_kept() { case "$KEEP_NL" in *"
+$(basename "$1")
+"*) return 0 ;; esac; return 1; }
 
-# Live processes: every cwd (lsof) and every command line (ps), taken once.
-BUSY=$( { lsof -nP -d cwd -Fn 2>/dev/null | sed -n 's/^n//p'; ps -axo command= 2>/dev/null; } )
-is_busy() {
-  printf '%s\n' "$BUSY" | awk -v p="$1" '{ l = $0 " "; if (l == p " " || index(l, p "/") || index(l, p " ")) { f = 1; exit } } END { exit !f }'
+# Live processes: every cwd (lsof) and every command line with its environment (ps -Eww).
+snapshot() { BUSY=$( { lsof -nP -d cwd -Fn 2>/dev/null | sed -n 's/^n//p'; ps -Eww -axo command= 2>/dev/null; } ); }
+busy_one() {
+  awk -v p="$1" '{ l = $0 " "; if (index(l, p "/") || index(l, p " ") || index(l, p ":")) { f = 1; exit } } END { exit !f }' <<< "$BUSY"
+}
+is_busy() {  # is_busy <dir>: a live process is in it or names it, by its resolved path or by the
+             # path under the root as configured (an environment names /var/..., not /private/var/...)
+  busy_one "$1" && return 0
+  local i
+  for i in ${ROOTS[@]+"${!ROOTS[@]}"}; do
+    case "$1" in "${ROOTS[$i]}"/*) [ "${GIVEN[$i]}" != "${ROOTS[$i]}" ] && busy_one "${GIVEN[$i]}${1#"${ROOTS[$i]}"}" && return 0 ;; esac
+  done
+  return 1
 }
 
 under_root() {  # the path's parent resolves inside one of the roots (never a root itself)
-  local parent real
-  parent=$(resolve "$(dirname "$1")") || return 1
-  real="$parent/$(basename "$1")"
-  printf '%s' "$ROOTS" | while IFS= read -r r; do
-    [ -n "$r" ] || continue
-    case "$real" in "$r"/*) echo yes; break ;; esac
-  done | grep -q yes
+  local parent r
+  parent=$(cd "$(dirname "$1")" 2>/dev/null && pwd -P) || return 1
+  [ -n "$parent" ] || return 1
+  for r in ${ROOTS[@]+"${ROOTS[@]}"}; do
+    case "$parent/$(basename "$1")" in "$r"/?*) return 0 ;; esac
+  done
+  return 1
 }
 
+free_kb() { df -k "$HOME_REAL" | awk 'NR==2 {print $4}'; }
 FREED_KB=0
-delete() {  # delete <kind> <path>
-  local kind=$1 p=$2 kb
+delete() {  # delete <kind> <path> <owner>: the decision is made; check busy fresh, then remove
+  local kind=$1 p=$2 owner=$3 before after kb
   [ -L "$p" ] && { log "SKIP symlink $p"; return; }
   under_root "$p" || { log "SKIP outside the roots $p"; return; }
-  kb=$(du -sk "$p" 2>/dev/null | awk '{print $1}')
-  kb=${kb:-0}
   if [ $DRY = 1 ]; then
-    log "WOULD-DELETE $kind ${kb}KB $p"
-  else
-    rm -rf -- "$p" && log "DELETE $kind ${kb}KB $p" || log "FAILED $kind $p"
+    kb=$(du -sk "$p" 2>/dev/null | awk '{print $1}')
+    log "WOULD-DELETE $kind ${kb:-0}KB $p"
+    FREED_KB=$((FREED_KB + ${kb:-0}))
+    return
   fi
-  FREED_KB=$((FREED_KB + kb))
+  snapshot
+  if is_busy "$owner" || is_busy "$p"; then log "KEEP (busy at delete time) $p"; return; fi
+  before=$(free_kb)
+  if rm -rf -- "$p"; then
+    after=$(free_kb)
+    kb=$((after - before)); [ "$kb" -lt 0 ] && kb=0
+    FREED_KB=$((FREED_KB + kb))
+    log "DELETE $kind ${kb}KB $p"
+  else
+    log "FAILED $kind $p"
+  fi
 }
 
 recent() { [ -n "$(find "$1" -maxdepth "$2" -mmin "-$3" -print 2>/dev/null | head -1)" ]; }
+is_cargo_target() { [ -f "$1/CACHEDIR.TAG" ] || [ -f "$1/.rustc_info.json" ]; }
 
-log "sweep start$([ $DRY = 1 ] && echo ' (dry run)'): free $(df -k "$HOME" | awk 'NR==2 {printf "%.0f", $4/1048576}') GB"
+snapshot
+log "sweep start$([ $DRY = 1 ] && echo ' (dry run)'): free $(( $(free_kb) / 1048576 )) GB"
 
-# --- 1. build targets ---------------------------------------------------------------------------
+# --- 1. cargo targets ---------------------------------------------------------------------------
 sweep_targets() {  # sweep_targets <root> <maxdepth>
   [ -n "$1" ] && [ -d "$1" ] || return 0
+  local t owner
   while IFS= read -r t; do
     owner=$(dirname "$t")
+    is_cargo_target "$t" || { log "SKIP (not a cargo target) $t"; continue; }
     if is_kept "$owner"; then log "KEEP (keep-list) $t"; continue; fi
-    if is_busy "$owner"; then log "KEEP (busy) $t"; continue; fi
-    if recent "$t" 2 $TARGET_IDLE_MIN; then continue; fi
-    delete target "$t"
+    if is_busy "$owner" || is_busy "$t"; then log "KEEP (busy) $t"; continue; fi
+    recent "$t" 3 $TARGET_IDLE_MIN && continue
+    delete target "$t" "$owner"
   done < <(find "$1" -mindepth 2 -maxdepth "$2" -type d -name 'target*' -prune -print 2>/dev/null)
 }
 sweep_targets "$WT_REAL" 2
 sweep_targets "$GROK_REAL" 4
 sweep_targets "$C2X_REAL" 2
 
-# --- 2. idle clean worktrees --------------------------------------------------------------------
+# --- 2. worktrees: report only ------------------------------------------------------------------
 if [ -n "$WT_REAL" ]; then
   for w in "$WT_REAL"/*/; do
     w=${w%/}
@@ -146,31 +204,32 @@ if [ -n "$WT_REAL" ]; then
     is_kept "$w" && continue
     is_busy "$w" && continue
     recent "$w" 1 $WORKTREE_IDLE_MIN && continue
-    [ -n "$(find "$w" -mindepth 1 -maxdepth 1 -name 'target*' -print 2>/dev/null | head -1)" ] && continue
-    status=$(git -C "$w" status --porcelain 2>/dev/null) || { log "SKIP (git status failed) $w"; continue; }
-    if [ -n "$status" ]; then
-      log "DIRTY (kept) $w: $(printf '%s\n' "$status" | wc -l | tr -d ' ') changed paths"
+    admin=$(git -C "$w" rev-parse --absolute-git-dir 2>/dev/null)
+    if [ -n "$admin" ] && [ -n "$(find "$admin/index" "$admin/HEAD" "$admin/logs/HEAD" -mmin -$WORKTREE_IDLE_MIN 2>/dev/null | head -1)" ]; then
       continue
     fi
-    common=$(cd "$w" && git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || continue
-    kb=$(du -sk "$w" 2>/dev/null | awk '{print $1}')
-    if [ $DRY = 1 ]; then
-      log "WOULD-DELETE worktree ${kb}KB $w"
-    elif git --git-dir="$common" worktree remove "$w" 2>>"$LOG"; then
-      log "DELETE worktree ${kb}KB $w"
+    [ -n "$(find "$w" -mindepth 1 -maxdepth 1 -name 'target*' -print 2>/dev/null | head -1)" ] && continue
+    status=$(git -C "$w" --no-optional-locks status --porcelain 2>/dev/null) || { log "SKIP (git status failed) $w"; continue; }
+    if [ -n "$status" ]; then
+      log "DIRTY (report only) $w: $(printf '%s\n' "$status" | wc -l | tr -d ' ') changed paths"
     else
-      log "FAILED worktree remove $w"
+      log "IDLE-CLEAN (report only) $w"
     fi
-    FREED_KB=$((FREED_KB + ${kb:-0}))
   done
 fi
 
 # --- 3. gate-store runs -------------------------------------------------------------------------
 if [ -n "$STORE_REAL" ] && [ -d "$STORE_REAL/runs" ]; then
-  LIVE_BATCHES=$(cat "$QUEUE"/*.cmd "$QUEUE"/lanes/running/*.cmd "$HOME"/gate-queue/*.cmd 2>/dev/null \
-    | grep -oE 'batch[0-9]+' | sort -u)
+  LIVE_BATCHES=""
+  IFS=: read -r -a QLIST <<< "$QUEUES"
+  for q in ${QLIST[@]+"${QLIST[@]}"}; do
+    [ -n "$q" ] && [ -d "$q" ] || continue
+    LIVE_BATCHES="$LIVE_BATCHES $(find -L "$q" -name done -prune -o -type f -name '*.cmd' -print0 2>/dev/null \
+      | xargs -0 cat 2>/dev/null | grep -oE 'batch[0-9]+' | sort -u | tr '\n' ' ')"
+  done
   for run in "$STORE_REAL"/runs/*/; do
     run=${run%/}
+    [ -d "$run" ] && [ ! -L "$run" ] || continue
     name=$(basename "$run")
     held=""
     for b in $LIVE_BATCHES; do
@@ -179,13 +238,13 @@ if [ -n "$STORE_REAL" ] && [ -d "$STORE_REAL/runs" ]; then
     if [ -n "$held" ]; then log "KEEP (a gate job names $held) $run"; continue; fi
     recent "$run" 2 $RUN_IDLE_MIN && continue
     for sub in "$run"/bins "$run"/rs-pair "$run"/ab "$run"/camp "$run"/board-*work; do
-      [ -d "$sub" ] && delete gate-run "$sub"
+      [ -d "$sub" ] && delete gate-run "$sub" "$run"
     done
   done
 fi
 
 # --- 4. free space ------------------------------------------------------------------------------
-FREE_GB=$(df -k "$HOME" | awk 'NR==2 {printf "%.0f", $4/1048576}')
+FREE_GB=$(( $(free_kb) / 1048576 ))
 log "sweep end: $([ $DRY = 1 ] && echo 'would free' || echo 'freed') $((FREED_KB / 1048576)) GB; free ${FREE_GB} GB (floor ${FLOOR_GB} GB)"
 if [ "$FREE_GB" -lt "$FLOOR_GB" ]; then
   STAMP="$LOGDIR/disk-sweep.alerted"

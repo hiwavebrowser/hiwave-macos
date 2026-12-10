@@ -95,8 +95,11 @@ class Fixture:
         for w in (self.clean_old, self.dirty_old, self.clean_new):
             git("worktree", "add", "-q", "--detach", str(w), cwd=self.main)
         (self.dirty_old / "f.txt").write_text("changed\n")
-        age(self.clean_old, 8 * DAY)
-        age(self.dirty_old, 8 * DAY)
+        # Idle means the checkout and its admin dir (index, HEAD, reflog) are both untouched.
+        for w in (self.clean_old, self.dirty_old):
+            subprocess.run(["git", "status", "--porcelain"], cwd=w, capture_output=True)  # refresh the index now
+            age(w, 8 * DAY)
+            age(self.main / ".git" / "worktrees" / w.name, 8 * DAY)
         # Gate store runs.
         runs = self.store / "runs"
         self.run_old = runs / "batch100"
@@ -143,7 +146,9 @@ class DiskSweep(unittest.TestCase):
         # A live process whose cwd is inside busy-task.
         self.busy_proc = subprocess.Popen(["sleep", "60"], cwd=str(self.fx.wt / "busy-task"))
         # A build that only names the target in its environment (cwd elsewhere).
-        self.env_proc = subprocess.Popen(["sleep", "60"], cwd="/",
+        # (Not /bin/sleep: macOS hides a platform binary's environment from ps; cargo and rustc are not
+        # platform binaries.)
+        self.env_proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], cwd="/",
                                          env={**os.environ, "CARGO_TARGET_DIR": str(self.fx.env_used)})
 
     def tearDown(self):
