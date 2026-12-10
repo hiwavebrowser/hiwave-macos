@@ -46,6 +46,8 @@ thread_local! {
     static REMOVAL_ARMED: Cell<bool> = const { Cell::new(false) };
     /// Counts every change to any tree on this thread (`mutation_generation`).
     static MUTATION_GENERATION: Cell<u64> = const { Cell::new(0) };
+    /// Counts the changes that can move a form control (`form_generation`).
+    static FORM_GENERATION: Cell<u64> = const { Cell::new(0) };
 }
 
 /// A number that changes whenever any DOM tree on this thread changes: a
@@ -64,9 +66,41 @@ pub fn mutation_generation() -> u64 {
 }
 
 /// A number that changes whenever a form's listed elements may have changed
-/// (`form.elements`, NAV-FORMS-2). Not narrowed yet: every mutation.
+/// (`form.elements` in web_forms.js; NAV-FORMS-2 item 5): an element (or a
+/// fragment) inserted or removed anywhere, or an element whose tag or `form`,
+/// `id` or `type` attribute changed. Class, style, value and text writes and text
+/// or comment inserts leave it, so a page that reads `form.elements` in a loop
+/// while it edits the page keeps one walk. Whether an inserted subtree holds a
+/// control is not checked: that would walk it on every insert. One counter per
+/// thread, like [`mutation_generation`].
 pub fn form_generation() -> u64 {
-    mutation_generation()
+    FORM_GENERATION.with(Cell::get)
+}
+
+/// Note a tree change of `node` (inserted or removed) for [`form_generation`].
+fn note_form_tree_change(node: &Node) {
+    let leaf = matches!(
+        node.node_type,
+        NodeType::Text(_) | NodeType::Comment(_) | NodeType::ProcessingInstruction { .. } | NodeType::DocumentType { .. }
+    );
+    if !leaf {
+        FORM_GENERATION.with(|g| g.set(g.get().wrapping_add(1)));
+    }
+}
+
+/// Note a data change from `old` to `new` for [`form_generation`].
+fn note_form_data_change(old: &NodeType, new: &NodeType) {
+    let same = match (old, new) {
+        (
+            NodeType::Element { tag_name: a, attributes: x, .. },
+            NodeType::Element { tag_name: b, attributes: y, .. },
+        ) => a == b && ["form", "id", "type"].iter().all(|k| x.get(*k) == y.get(*k)),
+        (NodeType::Element { .. }, _) | (_, NodeType::Element { .. }) => false,
+        _ => true,
+    };
+    if !same {
+        FORM_GENERATION.with(|g| g.set(g.get().wrapping_add(1)));
+    }
 }
 
 pub(crate) fn note_mutation() {
@@ -556,6 +590,7 @@ impl Node {
     /// Append a child node.
     pub fn append_child(self: &Rc<Self>, child: Rc<Node>) {
         note_mutation();
+        note_form_tree_change(&child);
         self.end_sheet();
         child.moved();
         // An inserted node takes its new parent's document.
@@ -597,6 +632,7 @@ impl Node {
         }
         if let Some(parent) = self.parent() {
             note_mutation();
+            note_form_tree_change(self);
             parent.end_sheet();
             self.moved();
             // Update sibling links
@@ -622,6 +658,7 @@ impl Node {
     /// Insert a child node before a reference node.
     pub fn insert_before(self: &Rc<Self>, new_child: Rc<Node>, reference: Rc<Node>) {
         note_mutation();
+        note_form_tree_change(&new_child);
         // Find the index of the reference node
         let mut children = self.children.borrow_mut();
         let ref_idx = children.iter().position(|c| Rc::ptr_eq(c, &reference));
@@ -1415,6 +1452,7 @@ impl Document {
             return None;
         }
         note_mutation();
+        note_form_data_change(&old.node_type, &node_type);
         let new = Node::new(id, node_type);
         new.event_target.adopt_listeners(&old.event_target);
         *new.adopted_styles.borrow_mut() = std::mem::take(&mut *old.adopted_styles.borrow_mut());

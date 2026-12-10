@@ -367,10 +367,12 @@
     // to it from anywhere in its tree.
     // A form's listed controls in tree order: its descendants, and when some control
     // in the document has a `form` attribute, the document's controls that name it.
-    // Pages read `form.elements` in loops, so the walk is kept until the DOM changes
-    // (the mutation generation), and the whole document is walked only when a
-    // `form` attribute exists (R2 on #1820).
-    var domGen = internals.domGen || function () { return null; };
+    // Pages read `form.elements` in loops, so the walk is kept until a control could
+    // have joined or left a form (the form generation: an element inserted or
+    // removed, or a tag, form, id or type change; class, value and text writes
+    // keep it), and the whole document is walked only when a `form` attribute
+    // exists (R2 on #1820; NAV-FORMS-2 item 5).
+    var formGen = internals.formGen || function () { return null; };
     var nativeAnyFormAttr = internals.anyFormAttr || function () { return null; };
     var listedCache = new WeakMap(), formAttrCache = new WeakMap();
     function anyFormAttribute(form, doc, gen) {
@@ -382,7 +384,7 @@
         return any;
     }
     function listedOf(form) {
-        var gen = domGen(form);
+        var gen = formGen(form);
         var hit = gen !== null ? listedCache.get(form) : undefined;
         if (hit && hit.gen === gen) return hit.list.slice();
         var doc = form.ownerDocument;
