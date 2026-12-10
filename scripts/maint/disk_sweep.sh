@@ -12,14 +12,25 @@
 #    them is on the keep-list (disk_sweep.keep next to this script, or $DISK_SWEEP_KEEP) or busy: a
 #    live process has its cwd there (lsof), or names it in its command line or environment
 #    (`ps -Eww`, so a build with only CARGO_TARGET_DIR=<it> counts). Busy is checked again, fresh,
-#    right before each deletion. A target* dir without cargo's files is never touched.
+#    right before each deletion. A target* dir without cargo's files is never touched, nor is a
+#    symlinked one (logged as SKIP (symlink)).
+#    Busy means busy for a process of the SAME USER: on macOS `ps -E` and `lsof -d cwd` show the
+#    environment and cwd of our own processes only. Builds, gates and agents all run as this user;
+#    a cargo run by another user (or root) is protected only by the 12 h idle rule.
 # 2. Worktrees are never removed (R2 on #1852: they free little and hold work). Clean worktrees
-#    idle 7 days with no target, and dirty ones, are listed in the log (report only).
+#    idle 7 days with no target are listed in the log (report only) as UNPUSHED (a detached HEAD
+#    with commits on no branch or remote ref), DIRTY (changed or untracked files), IGNORED-FILES
+#    (ignored files other than target*) or IDLE-CLEAN (none of those). Symlinks: SKIP (symlink).
 # 3. Gate store ($HIWAVE_GATE_STORE, default ~/Library/Application Support/hiwave/gate-store):
 #    in runs/<run>/ idle 7 days, the heavy subdirs bins/, rs-pair/, ab/, camp/ and board-*work/ are
 #    deleted; logs, times.txt, state.json, *.toml and results files stay. A run whose batch any
-#    queued, held or running job names (every *.cmd under each queue root in $DISK_SWEEP_QUEUES,
-#    colon-separated, done/ excepted) is never touched.
+#    queued, held or running job names (every *.cmd under each queue root, done/ excepted) is never
+#    touched. Queue roots: $DISK_SWEEP_QUEUES (colon-separated), else $GATE_QUEUE_DIR, else
+#    ~/Repos/gate-state/queue and ~/gate-queue; each is resolved through symlinks and read once.
+#    FAIL CLOSED: when no queue root exists, the whole gate-store step is skipped and logged
+#    ("SKIP gate store"), since a running job's batch could not be protected.
+#    Only batchNNN names are matched; runs named otherwise (lane or PR runs) are protected by the
+#    7-day idle rule alone.
 # 4. Every deletion is logged, with what it freed (from df), to $DISK_SWEEP_LOG (default
 #    ~/Library/Logs/hiwave/disk-sweep.log). When free space is then under $DISK_SWEEP_FLOOR_GB
 #    (default 60; 150 on Aftermath, set in its plist), one exchange alert is posted, at most once a
@@ -28,7 +39,9 @@
 # Safety: HOME and every root are checked up front, outside any subshell: unset, empty, relative,
 # / or the home directory itself stops the run (exit 2, nothing deleted). Deletes only inside the
 # roots, never follows a symlink, never kills anything. One sweep at a time: a mkdir lock holding
-# the sweep's PID, taken over only when that PID is dead.
+# the sweep's PID. It is stale only when that PID is dead or is not a disk_sweep (a reused PID), or
+# when it has no PID after 10 minutes; a stale lock is taken over under a second mkdir marker, so
+# two sweeps can't both take it.
 set -u
 DRY=0
 case "${1:-}" in
@@ -58,7 +71,7 @@ WT_ROOT=${DISK_SWEEP_WORKTREES:-$HOME/Repos/.worktrees}
 GROK_ROOT=${DISK_SWEEP_GROK:-$HOME/grok}
 C2X_ROOT=${DISK_SWEEP_C2X:-$HOME/c2x}
 STORE=${HIWAVE_GATE_STORE:-$HOME/Library/Application Support/hiwave/gate-store}
-QUEUES=${DISK_SWEEP_QUEUES:-${GATE_QUEUE_DIR:-$HOME/Repos/gate-state/queue}}
+QUEUES=${DISK_SWEEP_QUEUES:-${GATE_QUEUE_DIR:-$HOME/Repos/gate-state/queue:$HOME/gate-queue}}
 LOG=${DISK_SWEEP_LOG:-$HOME/Library/Logs/hiwave/disk-sweep.log}
 KEEP_FILE=${DISK_SWEEP_KEEP:-$HERE/disk_sweep.keep}
 FLOOR_GB=${DISK_SWEEP_FLOOR_GB:-60}
@@ -96,18 +109,45 @@ log() { local line="[$(date '+%F %T')] $*"; echo "$line"; echo "$line" >> "$LOG"
 
 # --- the lock: mkdir is atomic; the PID inside says who holds it; stale only when that PID is dead
 LOCK="$LOGDIR/disk-sweep.lock.d"
+LOCK_STALE_MIN=10
+older_than() { [ -n "$(find "$1" -maxdepth 0 -mmin +"$2" 2>/dev/null)" ]; }
+# lock_state: prints "live <pid>", "taking" (no PID yet, under 10 min) or "stale <why>".
+lock_state() {
+  local holder cmd
+  holder=$(cat "$LOCK/pid" 2>/dev/null)
+  case "$holder" in
+    ''|*[!0-9]*)
+      if older_than "$LOCK" $LOCK_STALE_MIN; then echo "stale no PID for over $LOCK_STALE_MIN min"; else echo taking; fi
+      return ;;
+  esac
+  kill -0 "$holder" 2>/dev/null || { echo "stale PID $holder is dead"; return; }
+  cmd=$(ps -p "$holder" -o command= 2>/dev/null)
+  case "$cmd" in *disk_sweep*) echo "live $holder" ;; *) echo "stale PID $holder is not a sweep" ;; esac
+}
 take_lock() {
   if mkdir "$LOCK" 2>/dev/null; then echo $$ > "$LOCK/pid"; return 0; fi
-  local holder
-  holder=$(cat "$LOCK/pid" 2>/dev/null)
-  case "$holder" in ''|*[!0-9]*) log "lock $LOCK has no PID yet (being taken); skipped"; return 1 ;; esac
-  if kill -0 "$holder" 2>/dev/null; then log "another sweep (PID $holder) holds $LOCK; skipped"; return 1; fi
-  # Dead holder: move its lock aside atomically (only one sweep wins the rename), then retry once.
-  if mv "$LOCK" "$LOCK.stale.$$" 2>/dev/null; then
-    rm -rf "$LOCK.stale.$$"
-    log "lock of dead PID $holder removed"
-    mkdir "$LOCK" 2>/dev/null && { echo $$ > "$LOCK/pid"; return 0; }
-  fi
+  local st
+  st=$(lock_state)
+  case "$st" in
+    live*) log "another sweep (PID ${st#live }) holds $LOCK; skipped"; return 1 ;;
+    taking) log "lock $LOCK has no PID yet (being taken); skipped"; return 1 ;;
+  esac
+  # Stale. Take it over under a second marker: only the sweep whose mkdir wins may replace the
+  # lock, and it checks again inside, so a lock another sweep has just taken is never removed.
+  # A marker left by a sweep killed mid-takeover is itself stale after 10 minutes.
+  local mark="$LOCK.takeover"
+  if older_than "$mark" $LOCK_STALE_MIN; then rmdir "$mark" 2>/dev/null && log "stale takeover marker removed"; fi
+  mkdir "$mark" 2>/dev/null || { log "lock $LOCK is being taken over by another sweep; skipped"; return 1; }
+  st=$(lock_state)
+  case "$st" in
+    stale*)
+      rm -rf "$LOCK"
+      if mkdir "$LOCK" 2>/dev/null; then
+        echo $$ > "$LOCK/pid"; rmdir "$mark"
+        log "took over lock $LOCK (${st#stale })"; return 0
+      fi ;;
+  esac
+  rmdir "$mark"
   log "lock $LOCK taken by another sweep; skipped"; return 1
 }
 take_lock || exit 0
@@ -191,6 +231,9 @@ sweep_targets() {  # sweep_targets <root> <maxdepth>
     recent "$t" 3 $TARGET_IDLE_MIN && continue
     delete target "$t" "$owner"
   done < <(find "$1" -mindepth 2 -maxdepth "$2" -type d -name 'target*' -prune -print 2>/dev/null)
+  while IFS= read -r t; do
+    log "SKIP (symlink) $t"
+  done < <(find "$1" -mindepth 2 -maxdepth "$2" -type l -name 'target*' -print 2>/dev/null)
 }
 sweep_targets "$WT_REAL" 2
 sweep_targets "$GROK_REAL" 4
@@ -200,7 +243,8 @@ sweep_targets "$C2X_REAL" 2
 if [ -n "$WT_REAL" ]; then
   for w in "$WT_REAL"/*/; do
     w=${w%/}
-    [ -e "$w/.git" ] && [ ! -L "$w" ] || continue
+    if [ -L "$w" ]; then log "SKIP (symlink) $w"; continue; fi
+    [ -e "$w/.git" ] || continue
     is_kept "$w" && continue
     is_busy "$w" && continue
     recent "$w" 1 $WORKTREE_IDLE_MIN && continue
@@ -209,9 +253,25 @@ if [ -n "$WT_REAL" ]; then
       continue
     fi
     [ -n "$(find "$w" -mindepth 1 -maxdepth 1 -name 'target*' -print 2>/dev/null | head -1)" ] && continue
-    status=$(git -C "$w" --no-optional-locks status --porcelain 2>/dev/null) || { log "SKIP (git status failed) $w"; continue; }
-    if [ -n "$status" ]; then
-      log "DIRTY (report only) $w: $(printf '%s\n' "$status" | wc -l | tr -d ' ') changed paths"
+    status=$(git -C "$w" --no-optional-locks status --porcelain --ignored 2>/dev/null) || { log "SKIP (git status failed) $w"; continue; }
+    changed=0; ignored=0
+    while IFS= read -r line; do
+      case "$line" in
+        '') ;;
+        '!! target'*) ;;
+        '!! '*) ignored=$((ignored + 1)) ;;
+        *) changed=$((changed + 1)) ;;
+      esac
+    done <<< "$status"
+    # Commits HEAD reaches that no branch and no remote ref holds: lost if the worktree goes.
+    unpushed=$(git -C "$w" --no-optional-locks rev-list --count HEAD --not --branches --remotes 2>/dev/null) || unpushed="?"
+    detail="$changed changed paths, $ignored ignored (not target*)"
+    if [ "$unpushed" != 0 ]; then
+      log "UNPUSHED (report only) $w: $unpushed commit(s) on no branch or remote; $detail"
+    elif [ "$changed" -gt 0 ]; then
+      log "DIRTY (report only) $w: $detail"
+    elif [ "$ignored" -gt 0 ]; then
+      log "IGNORED-FILES (report only) $w: $detail"
     else
       log "IDLE-CLEAN (report only) $w"
     fi
@@ -219,14 +279,37 @@ if [ -n "$WT_REAL" ]; then
 fi
 
 # --- 3. gate-store runs -------------------------------------------------------------------------
-if [ -n "$STORE_REAL" ] && [ -d "$STORE_REAL/runs" ]; then
+# Queue roots, resolved through symlinks (~/gate-queue is a link to the real queue on Aftermath)
+# and deduplicated by device and inode (aftermath's link resolves to .../repos/..., the real path
+# is .../Repos/...: one folder on a case-insensitive disk). No root at all: fail closed, the gate
+# store is not touched.
+QROOTS_NL="
+"
+QKEYS=" "
+IFS=: read -r -a QLIST <<< "$QUEUES"
+for q in ${QLIST[@]+"${QLIST[@]}"}; do
+  [ -n "$q" ] || continue
+  case "$q" in /?*) ;; *) log "queue path is relative, ignored: '$q'"; continue ;; esac
+  qr=$(cd "$q" 2>/dev/null && pwd -P) || qr=""
+  if [ -z "$qr" ]; then log "queue dir missing: $q"; continue; fi
+  qk=$(stat -f '%d:%i' "$qr" 2>/dev/null) || qk=$qr
+  case "$QKEYS" in *" $qk "*) continue ;; esac
+  QKEYS="$QKEYS$qk "
+  QROOTS_NL="$QROOTS_NL$qr
+"
+done
+if [ -n "$STORE_REAL" ] && [ -d "$STORE_REAL/runs" ] && [ "$QROOTS_NL" = "
+" ]; then
+  log "SKIP gate store: no queue root exists ($QUEUES); a running gate's batch can't be protected, so no run is touched"
+  echo "disk_sweep: SKIP gate store: no queue root exists ($QUEUES)" >&2
+elif [ -n "$STORE_REAL" ] && [ -d "$STORE_REAL/runs" ]; then
   LIVE_BATCHES=""
-  IFS=: read -r -a QLIST <<< "$QUEUES"
-  for q in ${QLIST[@]+"${QLIST[@]}"}; do
-    [ -n "$q" ] && [ -d "$q" ] || continue
+  while IFS= read -r q; do
+    [ -n "$q" ] || continue
+    log "queue root $q"
     LIVE_BATCHES="$LIVE_BATCHES $(find -L "$q" -name done -prune -o -type f -name '*.cmd' -print0 2>/dev/null \
       | xargs -0 cat 2>/dev/null | grep -oE 'batch[0-9]+' | sort -u | tr '\n' ' ')"
-  done
+  done <<< "$QROOTS_NL"
   for run in "$STORE_REAL"/runs/*/; do
     run=${run%/}
     [ -d "$run" ] && [ ! -L "$run" ] || continue

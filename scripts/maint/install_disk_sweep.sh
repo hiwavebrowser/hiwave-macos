@@ -1,12 +1,13 @@
 #!/bin/bash
 # Install DISK-SWEEP's hourly launchd job on this machine (run by hand; Pete approves it on Aftermath).
 #
-#   scripts/maint/install_disk_sweep.sh --floor-gb 60                                        # the MacBook
-#   scripts/maint/install_disk_sweep.sh --floor-gb 150 --queues "$HOME/Repos/gate-state/queue"  # Aftermath
+#   scripts/maint/install_disk_sweep.sh --floor-gb 60    # the MacBook (no gate queue: gate store skipped)
+#   scripts/maint/install_disk_sweep.sh --floor-gb 150   # aftermath (~/gate-queue -> ~/Repos/gate-state/queue)
 #
-# --queues: the gate and lane queue roots (colon-separated), spelled as they are on disk; every *.cmd
-# under them except done/ protects the batch it names. Default: $HOME/Repos/gate-state/queue if it
-# exists, else none.
+# --queues: the gate and lane queue roots (colon-separated); every *.cmd under them except done/
+# protects the batch it names. Default: whichever of ~/Repos/gate-state/queue and ~/gate-queue exist,
+# resolved through symlinks and deduplicated (on aftermath both are the same folder). With none, the
+# sweep never touches the gate store (fail closed), and this installer says so.
 #
 # 1. Runs the sweep once with --dry-run and stops if it fails.
 # 2. Config receipt: copies any plist already installed, and `launchctl print` of the job, to
@@ -18,7 +19,12 @@
 set -eu
 FLOOR=""
 QUEUES=""
-[ -d "$HOME/Repos/gate-state/queue" ] && QUEUES="$HOME/Repos/gate-state/queue"
+QKEYS=" "
+for q in "$HOME/Repos/gate-state/queue" "$HOME/gate-queue"; do
+  qr=$(cd "$q" 2>/dev/null && pwd -P) || continue
+  qk=$(stat -f '%d:%i' "$qr")   # same folder, any spelling or case
+  case "$QKEYS" in *" $qk "*) ;; *) QKEYS="$QKEYS$qk "; QUEUES=${QUEUES:+$QUEUES:}$qr ;; esac
+done
 while [ $# -gt 0 ]; do
   case "$1" in
     --floor-gb) FLOOR=$2; shift 2 ;;
@@ -27,6 +33,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$FLOOR" ] || { echo "usage: $0 --floor-gb N" >&2; exit 2; }
+[ -n "$QUEUES" ] || echo "WARNING: no gate queue folder here; the sweep will skip the gate store entirely" >&2
 SRC=$(cd "$(dirname "$0")" && pwd -P)
 DIR="$HOME/Library/Application Support/hiwave/disk-sweep"
 PLIST="$HOME/Library/LaunchAgents/com.hiwave.disk-sweep.plist"
