@@ -51453,7 +51453,9 @@ struct StyleShare {
     verify: bool,
     /// The styles computed so far, each with its share id.
     // HASHER-SWAP: the key carries the tag, the inline style and hint strings, so seeded.
-    styles: rustkit_layout::hashers::SeededMap<StyleShareKey, (u64, ComputedStyle)>,
+    /// Boxed: a `ComputedStyle` is ~1.5 KB, and the map's growth moved every one of them
+    /// (C2X-STYLE-SHARE: 8% of elements-load-2x's style build, in `reserve_rehash`).
+    styles: rustkit_layout::hashers::SeededMap<StyleShareKey, (u64, Box<ComputedStyle>)>,
     /// The enclosing elements whose children are being built, innermost
     /// last: the address of the style their children inherit from, and its
     /// share id when it has one.
@@ -52478,7 +52480,7 @@ fn style_share_lookup(parent: &ComputedStyle, key: impl FnOnce() -> StyleShareKe
         let found = share
             .styles
             .get(&key)
-            .map(|(id, style)| (*id, (!share.verify).then(|| Box::new(style.clone()))));
+            .map(|(id, style)| (*id, (!share.verify).then(|| style.clone())));
         match found {
             Some((id, style)) => {
                 share.hits += 1;
@@ -52507,7 +52509,7 @@ fn style_share_store(found: StyleShared, style: &ComputedStyle) {
             StyleShared::Miss(key) => {
                 let id = share.fresh_id();
                 share.last_id = Some(id);
-                share.styles.insert(key, (id, style.clone()));
+                share.styles.insert(key, (id, Box::new(style.clone())));
             }
             StyleShared::Check(key) => {
                 let differs = share
