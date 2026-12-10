@@ -55,7 +55,7 @@ fn a_color_stop_with_two_positions_is_two_stops() {
 #[test]
 fn a_position_the_reader_does_not_understand_keeps_the_colour() {
     let colours = |stop: &str, angular: bool| {
-        parse_color_stops(stop, angular).iter().map(|s| (s.color, s.position)).collect::<Vec<_>>()
+        parse_color_stops(stop, angular).unwrap().iter().map(|s| (s.color, s.position)).collect::<Vec<_>>()
     };
     let red = parse_color("red").unwrap();
     let blue = parse_color("blue").unwrap();
@@ -64,5 +64,21 @@ fn a_position_the_reader_does_not_understand_keeps_the_colour() {
     }
     assert_eq!(colours("blue calc(100% - 1px)", true), vec![(blue, None)]);
     // A known position next to an unknown one still reads as the known one.
-    assert_eq!(parse_color_stops("red 10% calc(20% + 1px)", false).len(), 1);
+    assert_eq!(parse_color_stops("red 10% calc(20% + 1px)", false).unwrap().len(), 1);
+}
+
+/// Atlas's must-check on #1753 (seq 3076): a trailing token that is no
+/// length-percentage at all (`red bogus`, `red 10% bogus`, `red 5q5`) makes
+/// the whole gradient invalid, as in Chrome 148 (`linear-gradient(red bogus,
+/// blue)` keeps the previous value). On develop `red bogus` painted; the
+/// first #1753 head also painted `red 10% bogus`, which develop dropped.
+#[test]
+fn a_trailing_token_that_is_no_position_invalidates_the_gradient() {
+    for stop in ["red bogus", "red 10% bogus", "red 5q5", "red calc", "red foo(1)"] {
+        assert!(parse_color_stops(stop, false).is_none(), "{stop}");
+    }
+    for stop in ["red 5q", "red 3vmin", "red -2em", "red CALC(1px + 2%)", "red min(10px, 5%)"] {
+        assert_eq!(parse_color_stops(stop, false).unwrap().len(), 1, "{stop}");
+    }
+    assert!(parse_color_stops("blue 10deg bogus", true).is_none());
 }

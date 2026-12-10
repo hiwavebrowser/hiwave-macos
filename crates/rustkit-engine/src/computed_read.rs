@@ -1233,6 +1233,9 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
         css::FlexBasis::Content => "content".to_string(),
         css::FlexBasis::Length(p) => css_px(p),
         css::FlexBasis::Percent(p) => format!("{}%", numf(p)),
+        css::FlexBasis::Calc(c) => {
+            length(&Length::Calc(Box::new(c)), font_px).unwrap_or_else(|| "auto".to_string())
+        }
     };
     if s.flex_grow != 0.0 {
         row("flex-grow", &numf(s.flex_grow));

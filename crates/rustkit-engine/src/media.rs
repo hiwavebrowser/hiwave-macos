@@ -59,7 +59,9 @@
 
 use rustkit_bindings::MediaCall;
 use rustkit_dom::{Document, Node, NodeType};
+use rustkit_media::fmp4::Codec;
 use rustkit_media::host::{Command, ItemStatus, MediaBackend, PlayerId, RgbaFrame, VideoFrames};
+use rustkit_media::mse::CodedFrame;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -71,6 +73,14 @@ pub(crate) const VIDEO_KEY_PREFIX: &str = "rustkit-video:";
 /// `node`'s video key for its run `player`.
 pub(crate) fn video_key(node: usize, player: PlayerId) -> String {
     format!("{VIDEO_KEY_PREFIX}{node}@{player}")
+}
+
+/// A new video key for `node`'s attached MediaSource: its frames paint under it. Unique
+/// in the process (the frames are posted to one table for every view), as a player's.
+fn mse_video_key(node: usize) -> String {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("{VIDEO_KEY_PREFIX}{node}@mse{n}")
 }
 
 pub(crate) fn is_video_key(key: &str) -> bool {
@@ -94,6 +104,12 @@ fn forget_frame(key: &str) {
     }
 }
 
+/// The keys the frame store holds (tests).
+#[cfg(all(test, feature = "headless"))]
+pub(crate) fn held_frame_keys() -> Vec<String> {
+    FRAMES.lock().map(|f| f.keys().cloned().collect()).unwrap_or_default()
+}
+
 /// Presenter: the frame to upload under `key`: the newest when it is fresh, or when the
 /// presenter holds no texture for it (`has_texture` false). Taking it makes it stale.
 pub(crate) fn frame_to_upload(key: &str, has_texture: bool) -> Option<Arc<RgbaFrame>> {
@@ -104,6 +120,147 @@ pub(crate) fn frame_to_upload(key: &str, has_texture: bool) -> Option<Arc<RgbaFr
     }
     *fresh = false;
     Some(frame.clone())
+}
+
+/// An attached MediaSource's video decoder, kept across frames: a run from the same
+/// sync frame decodes only its new frames, and a new run reuses the session while the
+/// stream's configuration stays the same.
+#[cfg(target_os = "macos")]
+struct MseDecoder {
+    config: Vec<u8>,
+    vt: rustkit_media::vt::VideoDecoder,
+    /// The decode time of the sync frame the frames fed so far start at.
+    sync_dts: f64,
+    /// How many frames of that run were fed.
+    fed: usize,
+    /// Pictures out and not shown yet (presentation time, picture): with frames
+    /// reordered, a picture comes out before the frames shown ahead of it.
+    pictures: Vec<(f64, RgbaFrame)>,
+}
+
+#[cfg(not(target_os = "macos"))]
+struct MseDecoder;
+
+/// An attached MediaSource's sound: its AAC through an `AVSampleBufferAudioRenderer`
+/// under a render synchronizer (`rustkit_media::audio_sync`), fed ahead of the position.
+#[cfg(target_os = "macos")]
+struct MseAudio {
+    out: rustkit_media::audio_sync::AacOutput,
+    /// The AudioSpecificConfig it was made for.
+    asc: Vec<u8>,
+    /// Frames are queued up to here (the end of the last one queued).
+    fed_to: f64,
+    /// The position at the last tick: a seek back is a flush.
+    last_t: f64,
+    /// The element's seek count when it was last fed: any seek since is a flush.
+    seeks: u64,
+    /// The synchronizer's rate is not 0.
+    running: bool,
+    /// The (muted, volume) last given to the renderer.
+    output: Option<(bool, f32)>,
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for MseAudio {
+    fn drop(&mut self) {
+        // No sound after the element lets go of its MediaSource.
+        self.out.set_rate(0.0);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+struct MseAudio;
+
+/// How far ahead of the position audio is queued, in seconds.
+#[cfg(target_os = "macos")]
+const MSE_AUDIO_AHEAD: f64 = 2.0;
+
+/// How many decoded pictures a [`MseDecoder`] keeps ahead of the one shown.
+#[cfg(target_os = "macos")]
+const MSE_PICTURES_KEPT: usize = 16;
+
+/// The stream does not decode: `MEDIA_ERR_DECODE`.
+#[derive(Debug)]
+struct Undecodable;
+
+/// The picture `run` (from a sync frame through the shown frame, in decode order)
+/// shows at `pts`, decoded with `decoder` (made, or remade for a new configuration).
+/// `Ok(None)`: nothing to show (no run, no picture at `pts`); `Err`: the configuration
+/// or a frame does not decode.
+#[cfg(target_os = "macos")]
+fn decode_shown(
+    decoder: &mut Option<MseDecoder>,
+    codec: &Codec,
+    run: &[&CodedFrame],
+    pts: f64,
+) -> Result<Option<RgbaFrame>, Undecodable> {
+    let Codec::Avc(avcc) = codec else {
+        return Ok(None);
+    };
+    let Some(sync_dts) = run.first().map(|f| f.dts) else {
+        return Ok(None);
+    };
+    if decoder.as_ref().is_none_or(|d| d.config != *avcc) {
+        *decoder = None;
+        let vt = rustkit_media::vt::VideoDecoder::h264(avcc).map_err(|_| Undecodable)?;
+        *decoder = Some(MseDecoder {
+            config: avcc.clone(),
+            vt,
+            sync_dts,
+            fed: 0,
+            pictures: Vec::new(),
+        });
+    }
+    let Some(d) = decoder.as_mut() else {
+        return Ok(None);
+    };
+    if d.sync_dts != sync_dts {
+        d.sync_dts = sync_dts;
+        d.fed = 0;
+        d.pictures.clear();
+    }
+    let near = |t: f64| (t - pts).abs() < 1e-3;
+    // Fed already (a seek back within the run): from its sync frame again.
+    if d.fed >= run.len() && !d.pictures.iter().any(|(t, _)| near(*t)) {
+        d.fed = 0;
+        d.pictures.clear();
+    }
+    for frame in &run[d.fed.min(run.len())..] {
+        let out = d.vt.decode(frame);
+        d.fed += 1;
+        match out {
+            Ok(pictures) => d.pictures.extend(pictures),
+            Err(_) => {
+                *decoder = None;
+                return Err(Undecodable);
+            }
+        }
+    }
+    let Some(at) = d
+        .pictures
+        .iter()
+        .position(|(t, _)| near(*t))
+        .or_else(|| (!d.pictures.is_empty()).then(|| d.pictures.len() - 1))
+    else {
+        return Ok(None);
+    };
+    let picture = d.pictures[at].1.clone();
+    // What is behind the shown frame is not shown again going forward.
+    d.pictures.retain(|(t, _)| *t > pts + 1e-3);
+    if d.pictures.len() > MSE_PICTURES_KEPT {
+        d.pictures.drain(..d.pictures.len() - MSE_PICTURES_KEPT);
+    }
+    Ok(Some(picture))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn decode_shown(
+    _: &mut Option<MseDecoder>,
+    _: &Codec,
+    _: &[&CodedFrame],
+    _: f64,
+) -> Result<Option<RgbaFrame>, Undecodable> {
+    Ok(None)
 }
 
 /// `MEDIA_ERR_DECODE`.
@@ -243,6 +400,8 @@ pub(crate) struct MediaState {
     /// How many of the element's script calls the engine has run (the getters drop
     /// their overrides once the state has seen every call, dom.rs `mval`).
     pub(crate) seq: u64,
+    /// MSE-M2: the MediaSource the element is attached to (its buffered is read live).
+    pub(crate) mse: Option<u32>,
 }
 
 impl MediaState {
@@ -262,6 +421,7 @@ impl MediaState {
             ended: false,
             current_time: 0.0,
             seq: 0,
+            mse: None,
         }
     }
 
@@ -269,7 +429,11 @@ impl MediaState {
         serde_json::json!({
             "rs": self.ready_state,
             "ns": self.network_state,
-            "duration": self.duration,
+            // JSON has no Infinity (an MSE stream of unknown length): sent as a string.
+            "duration": match self.duration {
+                Some(d) if d.is_infinite() => serde_json::json!("Infinity"),
+                d => serde_json::json!(d),
+            },
             "src": self.current_src,
             "error": self.error,
             "w": self.width,
@@ -281,6 +445,7 @@ impl MediaState {
             "ended": self.ended,
             "t": self.current_time,
             "seq": self.seq,
+            "mse": self.mse,
         })
         .to_string()
     }
@@ -326,7 +491,51 @@ enum Stage {
     /// Metadata in with no player (no backend), or an error: nothing more until the
     /// resource changes.
     Done,
+    /// MSE-M2: attached to the MediaSource `id` (web_mse.js); the element's state follows
+    /// its SourceBuffers ([`MediaElements::mse_status`]).
+    Mse {
+        id: u32,
+        /// The first init segment came (`loadedmetadata` fired).
+        metadata: bool,
+        /// HAVE_CURRENT_DATA or more was reached (`loadeddata` fired).
+        data: bool,
+        /// The last status changed something: one more turn to see what follows.
+        changed: bool,
+        /// The display-list key its frames are posted under.
+        key: String,
+        /// The presentation time of the frame shown, once one is.
+        shown: Option<f64>,
+        /// A decoded frame was posted (the stream has decoded once).
+        presented: bool,
+        /// The video decoder, once a frame was decoded.
+        decoder: Option<MseDecoder>,
+        /// The audio output, once it played (only with a media host).
+        audio: Option<MseAudio>,
+        /// Making the audio output failed for this stream: not tried again.
+        audio_failed: bool,
+        /// The MediaSource's readyState is "ended" (`endOfStream()`): playback ends at
+        /// the duration.
+        source_ended: bool,
+        /// The wall-clock time ([`MediaElements::wall`]) the position was last moved at
+        /// while playing; None when it does not move (paused, seeking, waiting).
+        clock: Option<f64>,
+    },
 }
+
+/// What the bindings say a load's URL is (MSE §2.4.1): no MediaSource's object URL
+/// (fetched as any URL), that of a MediaSource attached elsewhere (the load fails), or a
+/// MediaSource now attached and open.
+pub(crate) enum MseAttach {
+    NotMse,
+    Refused,
+    Attached(u32),
+}
+
+/// The event kind that stands, in the element's event sequence, for detaching its
+/// MediaSource (MSE §2.4.2): the engine runs the detach there instead of firing an
+/// event, so `removesourcebuffer` and `sourceclose` fall between `abort` and `emptied`
+/// as in Chrome 148 (media_mse_cft148 close).
+pub(crate) const MSE_DETACH: &str = "rustkit-mse-detach";
 
 impl Stage {
     /// The resource's bytes and URL while they are fetched.
@@ -523,6 +732,17 @@ pub(crate) struct MediaElements {
     /// Elements that left the document, for when they come back (#1766 R1: their
     /// `seq` must not restart, or script's overrides never clear).
     departed: HashMap<usize, Departed>,
+    /// The MediaSources to detach, in the order their [`MSE_DETACH`] events were queued.
+    detaches: std::collections::VecDeque<u32>,
+    /// An attached MediaSource's init segment sized a video since the engine last took
+    /// it ([`MediaElements::take_mse_resized`]): its box is laid out again.
+    mse_resized: bool,
+    /// MediaSources whose video failed to decode since the last
+    /// [`MediaElements::take_mse_decode_errors`]: their element's error is not null.
+    mse_decode_errors: Vec<u32>,
+    /// A MediaSource's video posted a frame since the last
+    /// [`MediaElements::take_mse_posted`]: the view is presented again.
+    mse_posted: bool,
 }
 
 /// A ranged fetch to start: `url`'s bytes [start, end) for `node`'s run `serial`.
@@ -532,6 +752,14 @@ pub(crate) struct MediaFetch {
     pub(crate) url: url::Url,
     pub(crate) start: u64,
     pub(crate) end: u64,
+}
+
+/// Two durations alike (NaN, unknown, is like itself).
+fn same_duration(a: Option<f64>, b: Option<f64>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => a == b || (a.is_nan() && b.is_nan()),
+        (a, b) => a.is_none() && b.is_none(),
+    }
 }
 
 fn is_tag(node: &Node, tag: &str) -> bool {
@@ -560,6 +788,474 @@ impl MediaElements {
         std::mem::take(&mut self.events)
     }
 
+    /// The MediaSources to detach, one per [`MSE_DETACH`] event taken.
+    pub(crate) fn take_detaches(&mut self) -> std::collections::VecDeque<u32> {
+        std::mem::take(&mut self.detaches)
+    }
+
+    /// The elements attached to a MediaSource: (node, its id, the playback position).
+    pub(crate) fn mse_attached(&self) -> Vec<(usize, u32, f64)> {
+        self.elements
+            .iter()
+            .filter_map(|(n, e)| match e.stage {
+                Stage::Mse { id, .. } => Some((*n, id, e.state.current_time)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The attached MediaSource's state (`status`, web_mse.js `__rk.mseStatus`), taken
+    /// into the element (HTML §4.8.11.5 and MSE §2.4.4): the first init segment brings
+    /// the metadata (HAVE_METADATA, the duration, the video size: `durationchange`,
+    /// `resize`, `loadedmetadata`); a later duration fires `durationchange`; buffered is
+    /// the MediaSource's; data at the playback position is HAVE_ENOUGH_DATA (`loadeddata`
+    /// the first time, `canplay`, `canplaythrough`), none drops it to HAVE_METADATA.
+    /// Returns whether the video's size came (its box is laid out again).
+    pub(crate) fn mse_status(&mut self, node: usize, status: Option<&str>) -> bool {
+        let Some(status) = status.and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+        else {
+            return false;
+        };
+        let duration = match &status["duration"] {
+            serde_json::Value::String(s) if s == "Infinity" => Some(f64::INFINITY),
+            v => v.as_f64(),
+        };
+        let buffered: Vec<(f64, f64)> = status["buffered"]
+            .as_array()
+            .map(|list| {
+                list.iter()
+                    .filter_map(|r| Some((r.get(0)?.as_f64()?, r.get(1)?.as_f64()?)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let size = status["video"]
+            .as_array()
+            .and_then(|v| Some((v.first()?.as_u64()? as u32, v.get(1)?.as_u64()? as u32)));
+        let init = status["init"].as_bool().unwrap_or(false);
+        let ended = status["state"].as_str() == Some("ended");
+        let Some(e) = self.elements.get_mut(&node) else {
+            return false;
+        };
+        let video = e.video;
+        let Stage::Mse {
+            metadata,
+            data,
+            changed,
+            source_ended,
+            ..
+        } = &mut e.stage
+        else {
+            return false;
+        };
+        *source_ended = ended;
+        let before = (e.state.clone(), *metadata, *data);
+        let mut kinds: Vec<(&'static str, MediaState)> = Vec::new();
+        let mut resized = false;
+        if init && !*metadata {
+            *metadata = true;
+            e.state.ready_state = 1;
+            e.state.duration = duration;
+            kinds.push(("durationchange", e.state.clone()));
+            if let (true, Some((w, h))) = (video, size) {
+                e.state.width = w;
+                e.state.height = h;
+                resized = true;
+                kinds.push(("resize", e.state.clone()));
+            }
+            e.state.buffered = buffered.clone();
+            kinds.push(("loadedmetadata", e.state.clone()));
+        } else if *metadata && !same_duration(e.state.duration, duration) {
+            e.state.duration = duration;
+            kinds.push(("durationchange", e.state.clone()));
+        }
+        let mut seek_done = false;
+        if *metadata {
+            e.state.buffered = buffered.clone();
+            let t = e.state.current_time;
+            // At the end of an ended MediaSource the last frame is all there is to have:
+            // HAVE_ENOUGH_DATA stays (Chrome 148 play_through: rs 4 once ended).
+            let at_end = ended && buffered.last().is_some_and(|r| (t - r.1).abs() < 1e-3);
+            let covered = at_end || buffered.iter().any(|&(s, end)| s <= t + 1e-6 && t < end);
+            if e.state.error.is_some() {
+                // After a decode error the readiness stays where it was.
+            } else if e.state.seeking {
+                // The seek completes once data at its target is buffered (Chrome 148
+                // seek: seg4 alone does not complete a seek to 2.0201, seg3 does).
+                if covered {
+                    seek_done = true;
+                    *data = true;
+                }
+            } else if covered && e.state.ready_state < 4 {
+                e.state.ready_state = 4;
+                if !std::mem::replace(data, true) {
+                    kinds.push(("loadeddata", e.state.clone()));
+                }
+                kinds.push(("canplay", e.state.clone()));
+                // Playing on (after `waiting`): Chrome 148 play_starve.
+                if !e.state.paused {
+                    kinds.push(("playing", e.state.clone()));
+                }
+                kinds.push(("canplaythrough", e.state.clone()));
+                e.play.stalled = false;
+            } else if !covered && e.state.ready_state > 1 && !e.play.stalled {
+                e.state.ready_state = 1;
+            }
+        }
+        self.mse_resized |= resized;
+        *changed = before != (e.state.clone(), *metadata, *data);
+        if *changed && kinds.is_empty() {
+            e.play.dirty = true;
+        }
+        for (kind, state) in kinds {
+            self.events.push(MediaEvent {
+                node,
+                kind,
+                state: state.json(),
+            });
+        }
+        if seek_done {
+            if let Some(e) = self.elements.get_mut(&node) {
+                e.play.ready_before_seek = 4;
+                e.play.stalled = false;
+            }
+            self.seeked(node);
+        }
+        resized
+    }
+
+    /// The first attached element's audio output: its clock and whether it renders.
+    #[cfg(all(test, target_os = "macos"))]
+    pub(crate) fn mse_audio(&self) -> Option<(f64, bool)> {
+        self.elements.values().find_map(|e| match &e.stage {
+            Stage::Mse { audio: Some(a), .. } => Some((a.out.time(), a.out.rendering())),
+            _ => None,
+        })
+    }
+
+    /// MSE-M2 sound: with a media host (the app; a capture or test with none plays no
+    /// sound), each attached element that plays queues its MediaSource's AAC up to
+    /// [`MSE_AUDIO_AHEAD`] past its position (`with_audio(id, from, to, f)` runs `f` over
+    /// the codec and the frames starting in [from, to)) and runs the output's clock at its
+    /// rate from its position: started on play, stopped (rate 0) while paused, seeking or
+    /// waiting, flushed and fed again from the target after a seek, and set to the
+    /// position again if it drifts more than 0.25 s from it. Muted and volume follow the
+    /// element.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn feed_mse_audio(
+        &mut self,
+        with_audio: impl Fn(u32, f64, f64, &mut dyn FnMut(&Codec, &[&CodedFrame])),
+    ) {
+        if self.clock.is_none() {
+            return;
+        }
+        for e in self.elements.values_mut() {
+            let moving = !e.state.paused
+                && !e.state.seeking
+                && !e.play.stalled
+                && e.state.ready_state >= 3
+                && e.state.error.is_none();
+            let t = e.state.current_time;
+            let seeks = e.play.seeks_sent;
+            let rate = e.play.rate.filter(|r| r.is_finite()).unwrap_or(1.0) as f32;
+            let output = (
+                e.play.muted.unwrap_or(false),
+                e.play.volume.unwrap_or(1.0).clamp(0.0, 1.0) as f32,
+            );
+            let Stage::Mse {
+                id,
+                audio,
+                audio_failed,
+                ..
+            } = &mut e.stage
+            else {
+                continue;
+            };
+            if !moving {
+                if let Some(a) = audio.as_mut().filter(|a| a.running) {
+                    a.out.set_rate(0.0);
+                    a.running = false;
+                }
+                continue;
+            }
+            if *audio_failed {
+                continue;
+            }
+            // A seek, a jump back, or past what was queued: flushed, fed again from the
+            // position.
+            let jumped = audio
+                .as_ref()
+                .is_some_and(|a| a.seeks != seeks || t + 0.05 < a.last_t || t > a.fed_to + 0.05);
+            let from = match audio.as_ref() {
+                Some(a) if !jumped => a.fed_to,
+                // The frame that holds `t` (an AAC frame lasts about 23 ms).
+                _ => t - 0.05,
+            };
+            with_audio(*id, from, t + MSE_AUDIO_AHEAD, &mut |codec, frames| {
+                let Codec::Aac(asc) = codec else {
+                    return;
+                };
+                if audio.as_ref().is_none_or(|a| a.asc != *asc) {
+                    match rustkit_media::audio_sync::AacOutput::new(asc) {
+                        Ok(out) => {
+                            *audio = Some(MseAudio {
+                                out,
+                                asc: asc.clone(),
+                                fed_to: from,
+                                last_t: t,
+                                seeks,
+                                running: false,
+                                output: None,
+                            });
+                        }
+                        Err(_) => {
+                            *audio_failed = true;
+                            return;
+                        }
+                    }
+                }
+                let Some(a) = audio.as_mut() else {
+                    return;
+                };
+                if jumped {
+                    a.out.seek(t);
+                    a.fed_to = from;
+                    a.running = false;
+                }
+                let fed_to = a.fed_to;
+                for frame in frames.iter().filter(|f| f.pts >= fed_to - 1e-6) {
+                    if a.out.enqueue(frame).is_err() {
+                        break;
+                    }
+                    a.fed_to = frame.pts + frame.duration;
+                }
+                if a.output != Some(output) {
+                    a.out.set_muted(output.0);
+                    a.out.set_volume(output.1);
+                    a.output = Some(output);
+                }
+                if !a.running || (a.out.time() - t).abs() > 0.25 {
+                    a.out.set_rate_at(rate, t);
+                    a.running = true;
+                }
+                a.last_t = t;
+                a.seeks = seeks;
+            });
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub(crate) fn feed_mse_audio(
+        &mut self,
+        _: impl Fn(u32, f64, f64, &mut dyn FnMut(&Codec, &[&CodedFrame])),
+    ) {
+    }
+
+    /// Whether a MediaSource sized a video since the last call (the box is laid out
+    /// again: the size may have come in a turn that only set the sizes).
+    pub(crate) fn take_mse_resized(&mut self) -> bool {
+        std::mem::take(&mut self.mse_resized)
+    }
+
+    /// An attached video's frame did not decode (HTML §4.8.11.5, "the media data is
+    /// corrupted"): `MEDIA_ERR_DECODE`, NETWORK_IDLE, `error`. Its MediaSource stays
+    /// open (Chrome 148 decode_error) but takes no more appends
+    /// ([`MediaElements::take_mse_decode_errors`]), and the position no longer moves.
+    /// A stream that never decoded a frame never had HAVE_CURRENT_DATA: the readiness
+    /// this turn's status brought is taken back (Chrome reads HAVE_METADATA, with no
+    /// `loadeddata` or `canplay`, its first frame not decoded).
+    fn mse_decode_error(&mut self, node: usize) {
+        let Some(e) = self.elements.get_mut(&node) else {
+            return;
+        };
+        let Stage::Mse {
+            id,
+            presented,
+            data,
+            clock,
+            ..
+        } = &mut e.stage
+        else {
+            return;
+        };
+        let never_decoded = !*presented;
+        if never_decoded {
+            *data = false;
+            e.state.ready_state = e.state.ready_state.min(1);
+        }
+        *clock = None;
+        e.state.error = Some(DECODE);
+        e.state.network_state = 1;
+        self.mse_decode_errors.push(*id);
+        if never_decoded {
+            self.events.retain(|ev| {
+                ev.node != node
+                    || !matches!(
+                        ev.kind,
+                        "loadeddata" | "canplay" | "canplaythrough" | "playing"
+                    )
+            });
+        }
+        self.queue(node, "error");
+    }
+
+    /// Whether a MediaSource's video posted a frame since the last call.
+    pub(crate) fn take_mse_posted(&mut self) -> bool {
+        std::mem::take(&mut self.mse_posted)
+    }
+
+    /// The MediaSources whose element took a decode error since the last call: each is
+    /// told (web_mse.js), so `appendBuffer` throws InvalidStateError.
+    pub(crate) fn take_mse_decode_errors(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.mse_decode_errors)
+    }
+
+    /// MSE-M2 frames: each attached video with data at its playback position
+    /// (HAVE_CURRENT_DATA) shows the frame there: `with_video` runs its argument over
+    /// the MediaSource's coded frames for it (codec, the run to decode,
+    /// [`rustkit_media::mse::SourceBuffer::video_run`], and the shown frame's time),
+    /// decoded here and posted under the element's video key when it is a frame not
+    /// shown yet ([`MediaElements::take_mse_posted`]). A frame that does not decode is a
+    /// decode error ([`MediaElements::mse_decode_error`]).
+    pub(crate) fn show_mse_frames(
+        &mut self,
+        with_video: impl Fn(u32, f64, &mut dyn FnMut(&Codec, &[&CodedFrame], f64)),
+    ) {
+        let mut posted = false;
+        let mut failed = Vec::new();
+        for (node, e) in self.elements.iter_mut() {
+            let Stage::Mse {
+                id,
+                key,
+                shown,
+                presented,
+                decoder,
+                ..
+            } = &mut e.stage
+            else {
+                continue;
+            };
+            if !e.video || e.state.ready_state < 2 || e.state.error.is_some() {
+                continue;
+            }
+            with_video(*id, e.state.current_time, &mut |codec, run, pts| {
+                if *shown == Some(pts) {
+                    return;
+                }
+                *shown = Some(pts);
+                match decode_shown(decoder, codec, run, pts) {
+                    Ok(Some(picture)) => {
+                        post_frame(key, picture);
+                        *presented = true;
+                        posted = true;
+                    }
+                    Ok(None) => {}
+                    Err(Undecodable) => {
+                        tracing::debug!(target: "media_trace", node = *node, pts, "MSE frame did not decode");
+                        failed.push(*node);
+                    }
+                }
+            });
+        }
+        self.mse_posted |= posted;
+        for node in failed {
+            self.mse_decode_error(node);
+        }
+    }
+
+    /// MSE-M2 playback: each attached element that plays moves its position on the
+    /// page's clock (`page_now`, seconds: the clock its timers and `performance.now()`
+    /// read, real time in the app and virtual time in a capture's settle, so a page sees
+    /// the video keep time with it) at its rate, through the buffered range it is in:
+    /// where the range ends it waits (HAVE_CURRENT_DATA, `timeupdate`, `waiting`; Chrome
+    /// 148 play_starve), at the duration of an ended MediaSource it ends (`timeupdate`,
+    /// `pause`, `ended`; play_through), and in between `timeupdate` comes every 250 ms.
+    /// `page_now` is read only when an element plays.
+    pub(crate) fn play_mse(&mut self, page_now: impl FnOnce() -> f64) {
+        const EPS: f64 = 1e-6;
+        let mut page_now = Some(page_now);
+        let mut now_cached: Option<f64> = None;
+        let nodes: Vec<usize> = self
+            .elements
+            .iter()
+            .filter(|(_, e)| matches!(e.stage, Stage::Mse { .. }))
+            .map(|(n, _)| *n)
+            .collect();
+        for node in nodes {
+            let e = self.elements.get_mut(&node).expect("listed");
+            let moving = !e.state.paused
+                && !e.state.seeking
+                && !e.play.stalled
+                && e.state.ready_state >= 3
+                && e.state.error.is_none();
+            let Stage::Mse {
+                clock,
+                source_ended,
+                ..
+            } = &mut e.stage
+            else {
+                continue;
+            };
+            if !moving {
+                *clock = None;
+                continue;
+            }
+            let now = *now_cached.get_or_insert_with(|| page_now.take().map_or(0.0, |f| f()));
+            let Some(at) = clock.replace(now) else {
+                // Started (or resumed) now: `timeupdate` counts from here.
+                e.play.last_update = now;
+                continue;
+            };
+            let source_ended = *source_ended;
+            let rate = e.play.rate.filter(|r| r.is_finite()).unwrap_or(1.0);
+            let t = e.state.current_time;
+            let next = (t + (now - at) * rate).max(0.0);
+            let range_end = e
+                .state
+                .buffered
+                .iter()
+                .find(|&&(s, end)| s <= t + EPS && t < end)
+                .map(|r| r.1);
+            let duration = e.state.duration.filter(|d| d.is_finite());
+            if let (true, Some(d)) = (source_ended, duration) {
+                if next >= d - EPS && range_end.is_none_or(|end| end >= d - 1e-3) {
+                    e.state.current_time = d;
+                    if e.play.looping {
+                        self.seek(node, 0.0);
+                        continue;
+                    }
+                    e.state.paused = true;
+                    e.state.ended = true;
+                    self.queue(node, "timeupdate");
+                    self.queue(node, "pause");
+                    self.queue(node, "ended");
+                    continue;
+                }
+            }
+            match range_end {
+                Some(end) if next < end => {
+                    e.state.current_time = next;
+                    e.play.dirty = true;
+                }
+                _ => {
+                    // The data runs out: the last frame stays, HAVE_CURRENT_DATA.
+                    if let Some(end) = range_end {
+                        e.state.current_time = end;
+                    }
+                    e.play.stalled = true;
+                    e.state.ready_state = 2;
+                    e.play.last_update = now;
+                    self.queue(node, "timeupdate");
+                    self.queue(node, "waiting");
+                    continue;
+                }
+            }
+            if now - e.play.last_update >= TIMEUPDATE_EVERY {
+                e.play.last_update = now;
+                self.queue(node, "timeupdate");
+            }
+        }
+    }
+
     /// Whether the live loop has to keep turning for the media: a load is under way,
     /// or events wait.
     pub(crate) fn busy(&self) -> bool {
@@ -568,6 +1264,9 @@ impl MediaElements {
                 Stage::Loading { .. } => true,
                 Stage::Playing { player, .. } => {
                     player.busy() || !e.state.paused || e.play.seek.is_some()
+                }
+                Stage::Mse { changed, .. } => {
+                    *changed || (!e.state.paused && !e.play.stalled && !e.state.seeking)
                 }
                 _ => false,
             })
@@ -637,6 +1336,7 @@ impl MediaElements {
                         player: PlayerLink { key: Some(key), .. },
                         ..
                     } => key.clone(),
+                    Stage::Mse { key, .. } => key.clone(),
                     _ => format!("{VIDEO_KEY_PREFIX}{n}"),
                 };
                 (*n, (e.state.width, e.state.height, key))
@@ -703,6 +1403,7 @@ impl MediaElements {
         reload: &[usize],
         resolve: &dyn Fn(&str) -> Option<url::Url>,
         can_play: &dyn Fn(&str) -> &'static str,
+        attach: &dyn Fn(&str) -> MseAttach,
     ) {
         let mut alive = std::collections::HashSet::new();
         let connected = media_elements(document);
@@ -778,6 +1479,18 @@ impl MediaElements {
             }
             let entry = self.elements.get_mut(&raw).expect("there");
             let had_data = entry.state.ready_state > 0;
+            // NETWORK_EMPTY: the element never had a resource (put in the document with no
+            // source): the new load fires no `abort`, `emptied` or `timeupdate` (HTML
+            // §4.8.11.5 load step 7; Chrome 148, media_mse_cft148 src_object
+            // second_element).
+            let was_empty = entry.state.network_state == 0;
+            let old_source = match &entry.stage {
+                Stage::Mse { id, key, .. } => {
+                    forget_frame(key);
+                    Some(*id)
+                }
+                _ => None,
+            };
             entry.serial += 1;
             entry.selected = selected.clone();
             entry.stage = Stage::Idle;
@@ -815,14 +1528,22 @@ impl MediaElements {
                 // resource had data, `emptied`, `timeupdate`, `ratechange` when the rate
                 // was reset, at NETWORK_NO_SOURCE and paused; a pending play() is
                 // rejected at `emptied` (dom.rs). Then the new load's events.
-                entry.state.network_state = 3;
-                if had_data {
-                    self.queue(raw, "abort");
-                }
-                self.queue(raw, "emptied");
-                self.queue(raw, "timeupdate");
-                if rate_changed {
-                    self.queue(raw, "ratechange");
+                if !was_empty {
+                    entry.state.network_state = 3;
+                    // An attached MediaSource is a load under way, which aborts even with
+                    // no data yet (Chrome 148, media_mse_cft148 close: `abort` at rs 0).
+                    if had_data || old_source.is_some() {
+                        self.queue(raw, "abort");
+                    }
+                    if let Some(source) = old_source {
+                        self.detaches.push_back(source);
+                        self.queue(raw, MSE_DETACH);
+                    }
+                    self.queue(raw, "emptied");
+                    self.queue(raw, "timeupdate");
+                    if rate_changed {
+                        self.queue(raw, "ratechange");
+                    }
                 }
             }
             let entry = self.elements.get_mut(&raw).expect("there");
@@ -841,6 +1562,35 @@ impl MediaElements {
                 continue;
             }
             entry.state.network_state = 2;
+            if url.starts_with("blob:") {
+                match attach(&url) {
+                    MseAttach::Attached(id) => {
+                        entry.state.mse = Some(id);
+                        entry.stage = Stage::Mse {
+                            id,
+                            metadata: false,
+                            data: false,
+                            changed: true,
+                            key: mse_video_key(raw),
+                            shown: None,
+                            decoder: None,
+                            audio: None,
+                            audio_failed: false,
+                            presented: false,
+                            source_ended: false,
+                            clock: None,
+                        };
+                        self.queue(raw, "loadstart");
+                        continue;
+                    }
+                    MseAttach::Refused => {
+                        self.queue(raw, "loadstart");
+                        self.fail(raw, SRC_NOT_SUPPORTED);
+                        continue;
+                    }
+                    MseAttach::NotMse => {}
+                }
+            }
             match url::Url::parse(&url) {
                 Ok(url) => {
                     let source = rustkit_media::avf::MediaSource::new();
@@ -871,6 +1621,9 @@ impl MediaElements {
         for node in gone {
             self.pause(node);
             let e = self.elements.remove(&node).expect("listed");
+            if let Stage::Mse { key, .. } = &e.stage {
+                forget_frame(key);
+            }
             self.departures += 1;
             self.departed.insert(
                 node,
@@ -1389,7 +2142,13 @@ impl MediaElements {
             e.play.dirty = true;
             return;
         }
-        let end = e.state.duration.unwrap_or(f64::INFINITY);
+        let mut end = e.state.duration.unwrap_or(f64::INFINITY);
+        let mse = matches!(e.stage, Stage::Mse { .. });
+        if mse && end.is_infinite() {
+            // MSE §2.4.4 seekable: with an infinite duration, [0, the highest buffered
+            // end] (Chrome 148 seek: 3.55 is clamped to 2.0201).
+            end = e.state.buffered.iter().map(|r| r.1).fold(0.0, f64::max);
+        }
         let time = time.clamp(0.0, end.max(0.0));
         if e.play.seek.is_none() {
             e.play.ready_before_seek = e.state.ready_state;
@@ -1408,6 +2167,16 @@ impl MediaElements {
         }
         if hosted {
             self.send(node, |player| Command::Seek { player, time });
+        } else if mse {
+            // Completed by the MediaSource's status once its target is buffered.
+            if let Some(MediaElement {
+                stage: Stage::Mse { changed, clock, .. },
+                ..
+            }) = self.elements.get_mut(&node)
+            {
+                *changed = true;
+                *clock = None;
+            }
         } else {
             // No player to seek (metadata only): the position is there at once.
             self.seeked(node);
