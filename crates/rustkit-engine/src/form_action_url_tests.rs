@@ -83,6 +83,34 @@ fn run_case(html: &str, doc_url: &str) -> (Engine, EngineViewId, Option<ScriptNa
     (engine, id, nav)
 }
 
+/// The case's page without its script, clicked at (`x`, `y`) by a person: where the
+/// click navigates, as [`landed`] prints it.
+fn run_click_case(html: &str, doc_url: &str, x: f32, y: f32) -> String {
+    let open = "<script>onload=function(){";
+    let at = html.find(open).expect("a case script");
+    let end = html[at..].find("}</script>").expect("the script's end") + at;
+    let page = format!("{}{}", &html[..at], &html[end + "}</script>".len()..]);
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let id = engine
+        .create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 200 })
+        .expect("view");
+    engine.load_html(id, &page).expect("load_html");
+    let doc = Url::parse(doc_url).unwrap();
+    let view = engine.views.get_mut(&id).expect("view");
+    view.url = Some(doc.clone());
+    view.bindings.as_ref().expect("bindings").set_location(&doc).unwrap();
+    match engine.click_at_point(id, x, y).navigate {
+        None => "stayed".into(),
+        Some(url) => {
+            let url = Url::parse(&url).expect("an absolute URL");
+            match url.query() {
+                Some(q) => format!("{}?{}", url.path(), q),
+                None => url.path().to_string(),
+            }
+        }
+    }
+}
+
 /// What the probe prints: the path and query, or `stayed`.
 fn landed(nav: Option<&ScriptNavigation>) -> String {
     match nav {
@@ -104,8 +132,13 @@ fn form_submissions_and_links_go_where_chrome_goes() {
     for (i, case) in cases["cases"].as_array().expect("cases").iter().enumerate() {
         let name = case["name"].as_str().unwrap();
         let chrome = case["chrome"].as_str().unwrap();
-        let (_, _, nav) = run_case(case["html"].as_str().unwrap(), &format!("http://127.0.0.1:8000/case/{i}"));
-        let ours = landed(nav.as_ref());
+        let doc_url = format!("http://127.0.0.1:8000/case/{i}");
+        // A case with a `click` is the person's click at that point (Chrome's page
+        // dispatches a click event with those client coordinates).
+        let ours = match case["click"].as_array() {
+            Some(at) => run_click_case(case["html"].as_str().unwrap(), &doc_url, at[0].as_f64().unwrap() as f32, at[1].as_f64().unwrap() as f32),
+            None => landed(run_case(case["html"].as_str().unwrap(), &doc_url).2.as_ref()),
+        };
         let want = if POST_CASES.contains(&name) { "stayed" } else { chrome };
         if ours != want {
             wrong.push(format!("{name}: {ours} (Chrome {chrome})"));

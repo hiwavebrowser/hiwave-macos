@@ -154,6 +154,15 @@
    "name": "select: option text leaves out a script child",
    "html": "<!doctype html><html><head></head><body><form id=f action=\"/s\"><select name=s><option>A<script>1</script>B</select></form><script>onload=function(){document.getElementById('f').requestSubmit()}</script></body></html>",
    "chrome": "/s?s=AB"
+  },
+  {
+   "name": "image submitter: a click at (15,10) sends its offset",
+   "html": "<!doctype html><html><head></head><body><form id=f action=\"/s\"><input name=q value=x><input type=image id=b name=go alt=go style=\"position:absolute;left:0;top:0;margin:0;width:40px;height:20px;border:3px solid black;padding:2px;box-sizing:content-box\" src=\"data:image/gif;base64,R0lGODlhAQABAAAAACw=\"></form><script>onload=function(){document.getElementById('b').dispatchEvent(new MouseEvent('click',{clientX:15,clientY:10,bubbles:true,cancelable:true}))}</script></body></html>",
+   "chrome": "/s?q=x&go.x=12&go.y=7",
+   "click": [
+    15,
+    10
+   ]
   }
  ],
  "chrome_version": "Google Chrome for Testing 148.0.7778.216"
