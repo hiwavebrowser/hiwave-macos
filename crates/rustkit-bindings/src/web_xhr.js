@@ -388,6 +388,7 @@
         var encoded = encodeBody(body);
         s.sendFlag = true;
         var token = ++s.token;
+        var ord = net.note();
         var hasBody = encoded !== null;
         fire(x, 'loadstart', 0, 0);
         if (hasBody) fire(s.upload, 'loadstart', 0, 0);
@@ -400,6 +401,7 @@
         }
         Promise.resolve(encoded).then(function (enc) {
             if (s.token !== token) return; // aborted or reopened meanwhile
+            if (net.stopped(ord)) { XMLHttpRequest.prototype.abort.call(x); return; } // window.stop() came first
             if (blobUrl) {
                 // XHR-BLOB-URL: answered from the blob store, never from the network, as fetch
                 // answers it; a URL nothing stands behind (revoked, another origin's) is a network
@@ -421,6 +423,7 @@
             }, function (r) {
                 if (s.token !== token) return;
                 s.id = 0;
+                if (r.aborted) { XMLHttpRequest.prototype.abort.call(x); return; } // window.stop()
                 if (!r.ok) { finish(x, s, 'error', hasBody); return; }
                 deliver(x, s, r, hasBody);
             });

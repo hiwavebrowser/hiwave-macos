@@ -58,6 +58,9 @@
     // engine puts them back when a later turn can run them.
     var shelved = create(null);
     var nextId = 1;
+    // `window.stop()`: every request sent up to `stoppedAt` is aborted, wherever it has got to.
+    // `sends` counts `note()`s, one per fetch or XHR send, taken when the page calls it.
+    var sends = 0, stoppedAt = 0;
 
     function pairs(source) {
         var out = bare([]);
@@ -144,6 +147,21 @@
                     delete queue[queued];
                     break;
                 }
+            }
+        },
+
+        note: function () { return ++sends; },
+        stopped: function (n) { return n <= stoppedAt; },
+        // window.stop(): what is in flight completes with an abort marker (fetch reads it as a
+        // network error, XHR as `abort`), and never leaves the page if it has not left yet.
+        mark: function () { return sends; },
+        stopAll: function (mark) {
+            if (mark > stoppedAt) stoppedAt = mark;
+            var ids = keys(pending);
+            for (var i = 0; i < ids.length; i++) {
+                var id = number(ids[i]);
+                settle(id, bare({ id: id, ok: false, aborted: true, error: 'stopped' }));
+                bridge.cancel(id);
             }
         },
 

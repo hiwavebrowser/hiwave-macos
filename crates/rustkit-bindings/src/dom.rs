@@ -447,6 +447,9 @@ pub(crate) struct DomHost {
     navigation_requests: Vec<(String, bool)>,
     /// `window.stop()` ran since the engine last looked (`DomBindings::take_stop_request`).
     stop_requested: bool,
+    /// `window.stop()` stopped this document's parser (the engine says so): its `DOMContentLoaded`
+    /// and `load` never fire.
+    parser_stopped: bool,
     /// Script elements script inserted with a `src` (HTML §4.12.1.1
     /// "prepare the script element"), oldest first: the engine fetches and
     /// runs them (`DomBindings::take_inserted_scripts`).
@@ -1122,6 +1125,7 @@ impl DomHost {
         self.submit_requests.clear();
         self.navigation_requests.clear();
         self.stop_requested = false;
+        self.parser_stopped = false;
         self.inserted_scripts.clear();
         self.image_writes.get_mut().clear();
         self.generation
@@ -1150,6 +1154,14 @@ impl DomHost {
         self.navigation_requests.clear();
         self.submit_requests.clear();
         self.stop_requested = true;
+    }
+
+    pub(crate) fn mark_parser_stopped(&mut self) {
+        self.parser_stopped = true;
+    }
+
+    pub(crate) fn parser_stopped(&self) -> bool {
+        self.parser_stopped
     }
 
     pub(crate) fn take_stop_request(&mut self) -> bool {
@@ -9186,7 +9198,19 @@ const WRAPPERS_JS: &str = r#"
     };
     // window.stop(): drops the navigations script has asked for and stops the load (the engine
     // takes the flag). The script goes on running. Defined over web_platform.js's no-op.
-    Object.defineProperty(g, 'stop', { value: function stop() { N.stop(); }, writable: true, configurable: true, enumerable: true });
+    Object.defineProperty(g, 'stop', { value: function stop() {
+        N.stop();
+        // Chrome 148: the document is complete inside the stopping script, and readystatechange
+        // fires for it. A script running after the parser (readyState interactive) finds it so.
+        if (doc.readyState === 'loading') {
+            __rk.setDocState(doc, 'readyState', 'complete');
+            __rk.fire('document', 'readystatechange');
+        }
+        // What is in flight is aborted, after this script: a fetch rejects with a TypeError, an
+        // XHR fires abort. What the page starts afterwards is not touched.
+        var mark = __rk.net && __rk.net.mark ? __rk.net.mark() : 0;
+        Promise.resolve().then(function () { if (__rk.net && __rk.net.stopAll) __rk.net.stopAll(mark); });
+    }, writable: true, configurable: true, enumerable: true });
     // For web_history.js, which deletes it: script asks for a navigation.
     g.__rkNavInternals = { navigate: function (url, replace) { N.navigate(String(url), !!replace); } };
     // For web_scripts.js, which deletes it: a script element to fetch and run.

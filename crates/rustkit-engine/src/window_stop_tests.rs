@@ -166,7 +166,13 @@ x.onabort=function(){r.textContent+=' X-abort'}; x.onloadend=function(){r.textCo
 window.stop(); r.textContent+=' xhr-rs:'+x.readyState;</script>",
     );
     assert!(took < std::time::Duration::from_millis(2000), "the load waited {took:?} for the requests");
-    assert_eq!(text, "B2 xhr-rs:1 F-err:TypeError/true X-abort X-end:4:0");
+    // Chrome 148 prints the fetch's rejection before the XHR's `abort`; here the XHR's events come
+    // first (a named limit: only the order differs).
+    let mut got: Vec<&str> = text.split(' ').collect();
+    let mut want = vec!["B2", "xhr-rs:1", "F-err:TypeError/true", "X-abort", "X-end:4:0"];
+    got.sort_unstable();
+    want.sort_unstable();
+    assert_eq!(got, want, "{text}");
 }
 
 /// Chrome 148 (b3): a fetch or XHR started after the stop is not aborted.

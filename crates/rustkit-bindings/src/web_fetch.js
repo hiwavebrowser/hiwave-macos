@@ -453,6 +453,7 @@
             var s = req[R], body = req[B];
             if (body.stream && body.stream.locked) { reject(typeError("Failed to execute 'fetch': body stream is locked")); return; }
             body.used = true;
+            var ord = net.note();
             var settled = false, id = 0, onAbort = null;
             function done() {
                 settled = true;
@@ -469,6 +470,7 @@
             }
             Promise.resolve(body.ready).then(function () {
                 if (settled) return;
+                if (net.stopped(ord)) { done(); reject(typeError('Failed to fetch')); return; } // window.stop() came first
                 if (/^blob:/i.test(s.url)) {
                     // A blob URL is answered from the store, never from the
                     // network (Fetch §4.2 "scheme fetch", blob): GET only,

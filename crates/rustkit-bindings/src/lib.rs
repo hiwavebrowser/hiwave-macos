@@ -2891,6 +2891,16 @@ impl DomBindings {
 
     /// Whether `window.stop()` ran since the last call (taken). The engine then stops the load
     /// the script ran in.
+    /// The engine stopped this document's parser for a `window.stop()`: `DOMContentLoaded` and
+    /// `load` never fire for it.
+    pub fn mark_parser_stopped(&self) {
+        self.dom_host.borrow_mut().mark_parser_stopped();
+    }
+
+    pub fn parser_stopped(&self) -> bool {
+        self.dom_host.borrow().parser_stopped()
+    }
+
     pub fn take_stop_request(&self) -> bool {
         self.dom_host.borrow_mut().take_stop_request()
     }

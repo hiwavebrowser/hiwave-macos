@@ -10863,6 +10863,8 @@ impl Engine {
             // script in the document was never parsed (Chrome 148), no later parser script runs.
             // The page itself goes on: this script, its timers and its handlers are not stopped.
             if bindings.take_stop_request() && parser_blocking {
+                // Chrome 148: a stopped parser never fires DOMContentLoaded or load.
+                bindings.mark_parser_stopped();
                 if let Some(script) = view_document.as_ref().and_then(|document| document.get_node(rustkit_dom::NodeId::new(node_id))) {
                     let mut at = Some(script);
                     while let Some(node) = at {
@@ -10997,6 +10999,9 @@ impl Engine {
         // caught in JS and drained after each step.
         let steps: [(&str, &dyn Fn() -> Result<(), String>); 2] = [
             ("event:DOMContentLoaded", &|| {
+                if bindings.parser_stopped() {
+                    return Ok(());
+                }
                 bindings.set_ready_state("interactive").map_err(strip)?;
                 bindings
                     .fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Document, "DOMContentLoaded")
@@ -11006,6 +11011,9 @@ impl Engine {
                     .map_err(strip)
             }),
             ("event:load", &|| {
+                if bindings.parser_stopped() {
+                    return Ok(());
+                }
                 bindings.set_ready_state("complete").map_err(strip)?;
                 bindings
                     .fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Window, "load")
@@ -12607,6 +12615,9 @@ impl Engine {
 
         let steps: [(&str, &dyn Fn() -> Result<(), String>); 2] = [
             ("event:DOMContentLoaded", &|| {
+                if bindings.parser_stopped() {
+                    return Ok(());
+                }
                 bindings.set_ready_state("interactive").map_err(strip)?;
                 bindings
                     .fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Document, "DOMContentLoaded")
@@ -12616,6 +12627,9 @@ impl Engine {
                     .map_err(strip)
             }),
             ("event:load", &|| {
+                if bindings.parser_stopped() {
+                    return Ok(());
+                }
                 bindings.set_ready_state("complete").map_err(strip)?;
                 bindings
                     .fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Window, "load")
