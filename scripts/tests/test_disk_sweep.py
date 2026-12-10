@@ -245,7 +245,8 @@ class DiskSweep(unittest.TestCase):
         fx = self.fx
         lock = fx.home / "disk-sweep.lock.d"
         lock.mkdir()
-        holder = subprocess.Popen(["sleep", "60"])
+        # A sweep's command line names disk_sweep (R2 6285161361: a reused PID is not a holder).
+        holder = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "disk_sweep.sh"])
         try:
             (lock / "pid").write_text(str(holder.pid))
             r = sweep(fx)
@@ -261,6 +262,51 @@ class DiskSweep(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertFalse(fx.stale.exists(), "a dead PID's lock does not stop a sweep")
         self.assertFalse(lock.exists(), "the sweep removed its own lock")
+
+    def test_a_lock_whose_pid_is_not_a_sweep_is_stale(self):
+        fx = self.fx
+        lock = fx.home / "disk-sweep.lock.d"
+        lock.mkdir()
+        other = subprocess.Popen(["sleep", "60"])  # a live process that reused the PID
+        try:
+            (lock / "pid").write_text(str(other.pid))
+            r = sweep(fx)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertFalse(fx.stale.exists(), "a live PID that is not a sweep does not hold the lock")
+        finally:
+            other.kill()
+            other.wait()
+
+    def test_a_lock_with_no_pid_is_stale_after_10_minutes(self):
+        fx = self.fx
+        lock = fx.home / "disk-sweep.lock.d"
+        lock.mkdir()
+        r = sweep(fx)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(fx.stale.exists(), "a lock with no PID yet may be being taken: skip")
+        age(lock, 11 * 60)
+        r = sweep(fx)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertFalse(fx.stale.exists(), "an empty lock 11 minutes old is stale")
+
+    def test_no_queue_root_leaves_the_gate_store_untouched(self):
+        # R2 6285161361: without a queue to read, a running gate's batch cannot be protected: fail closed.
+        fx = self.fx
+        r = sweep(fx, DISK_SWEEP_QUEUES=str(fx.home / "no-such-queue"))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for sub in ("bins", "rs-pair", "ab", "camp", "board-a-work"):
+            self.assertTrue((fx.run_old / sub).exists(), sub)
+        self.assertIn("SKIP gate store", r.stdout)
+        self.assertFalse(fx.stale.exists(), "the rest of the sweep still runs")
+
+    def test_a_queue_reached_through_a_symlink_is_read_once(self):
+        fx = self.fx
+        link = fx.home / "gate-queue"
+        link.symlink_to(fx.queue)
+        r = sweep(fx, DISK_SWEEP_QUEUES="%s:%s" % (fx.queue, link))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue((fx.run_live / "bins").exists())
+        self.assertEqual(r.stdout.count("queue root "), 1, r.stdout)
 
     def test_free_space_under_the_floor_posts_one_alert(self):
         fx = self.fx
