@@ -4603,7 +4603,8 @@ pub struct ScriptNavigation {
     pub url: String,
     /// It replaces the current history entry.
     pub replace: bool,
-    /// What asked: `link`, `form`, `assign`, `replace`, `reload` or `refresh`.
+    /// What asked: `link`, `form`, `assign`, `replace`, `reload`, `refresh` or `open`
+    /// (`window.open` aimed at this page).
     pub kind: &'static str,
     /// The page's innermost frames when it asked (at most three, innermost first), as
     /// `name@place:line:column` with the place cut to its origin and path.
@@ -4622,15 +4623,22 @@ impl ScriptNavigation {
 }
 
 /// A tab the page asked the embedder to open ([`Engine::take_open_requests`],
-/// WINDOW-OPEN).
+/// WINDOW-OPEN): `window.open`, or a link or form aimed at another target.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OpenRequest {
-    /// Where the tab goes, absolute.
+    /// Where the tab goes, absolute (`about:blank` for `window.open('')`).
     pub url: String,
     /// The page asked for the new tab to have it as `window.opener`.
     pub opener: bool,
-    /// For the log: what asked.
+    /// For the log: `kind=open|link|form frames=...`, as [`ScriptNavigation::initiator`].
     pub initiator: String,
+}
+
+/// A target that is not this page: anything but none, `_self`, `_top` and `_parent`
+/// (a top-level document is its own top and parent).
+fn opens_elsewhere(target: &str) -> bool {
+    let t = target.trim().to_ascii_lowercase();
+    !(t.is_empty() || t == "_self" || t == "_top" || t == "_parent")
 }
 
 impl Engine {
@@ -6872,8 +6880,7 @@ impl Engine {
                 .as_ref()?
                 .get_node(rustkit_dom::NodeId::new(form))?;
             self.form_submission(id, &form, submitter)
-                .filter(|sub| sub.is_self_target())
-                .map(|sub| sub.url)
+                .and_then(|sub| self.submission_here(id, sub))
         });
         if let Some(view) = self.views.get(&id) {
             view.image_click.set(None);
@@ -6957,6 +6964,27 @@ impl Engine {
     /// this document, and a `javascript:` URL runs its script.
     fn follow_link_at_point(&mut self, id: EngineViewId, viewport_x: f32, viewport_y: f32) -> Option<String> {
         if let Some(url) = self.link_at_point(id, viewport_x, viewport_y) {
+            // A link aimed at another target opens a tab (WINDOW-OPEN): it spends the
+            // click's user activation and is queued for `take_open_requests`. A `_blank`
+            // link gives no opener unless `rel=opener`; a named target does, unless
+            // `rel` says noopener or noreferrer (Chrome 148). It used to load here.
+            if let Some((target, rel)) = self.link_target_at_point(id, viewport_x, viewport_y) {
+                if opens_elsewhere(&target) {
+                    let rel = rel.to_ascii_lowercase();
+                    let has = |word: &str| rel.split_ascii_whitespace().any(|r| r == word);
+                    let opener = !has("noopener")
+                        && !has("noreferrer")
+                        && (!target.trim().eq_ignore_ascii_case("_blank") || has("opener"));
+                    if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
+                        if bindings.consume_user_activation() {
+                            bindings.request_open(&url, opener, "link");
+                        } else {
+                            bindings.note_blocked_popup(&url);
+                        }
+                    }
+                    return None;
+                }
+            }
             return match self.fragment_of_this_document(id, &url) {
                 Some(target) => {
                     self.navigate_to_fragment(id, target);
@@ -6971,6 +6999,21 @@ impl Engine {
             }
         }
         None
+    }
+
+    /// The `target` and `rel` of the link (`<a href>` or `<area href>`) at a VIEWPORT
+    /// point, empty when it has none; `None` when the point is on no link element.
+    fn link_target_at_point(&self, id: EngineViewId, viewport_x: f32, viewport_y: f32) -> Option<(String, String)> {
+        let raw = self.element_at_point(id, viewport_x, viewport_y)?;
+        self.element_chain(id, raw).into_iter().find_map(|n| {
+            let node = self.node(id, n)?;
+            let tag = node.tag_name()?;
+            if !(tag.eq_ignore_ascii_case("a") || tag.eq_ignore_ascii_case("area")) || node.get_attribute("href").is_none() {
+                return None;
+            }
+            let attr = |name: &str| node.get_attribute(name).map(str::to_string).unwrap_or_default();
+            Some((attr("target"), attr("rel")))
+        })
     }
 
     /// `url` parsed, when it has a fragment and is otherwise the view's URL.
@@ -7077,13 +7120,64 @@ impl Engine {
             .as_ref()?
             .get_node(rustkit_dom::NodeId::new(form))?;
         self.form_submission(id, &form, submitter)
-            .filter(|sub| sub.is_self_target())
-            .map(|sub| (sub.url, false))
+            .and_then(|sub| self.submission_here(id, sub))
+            .map(|url| (url, false))
     }
 
-    /// The tabs the page asked to open (WINDOW-OPEN). Nothing opens tabs yet.
-    pub fn take_open_requests(&mut self, _id: EngineViewId) -> Vec<OpenRequest> {
-        Vec::new()
+    /// The tabs the page asked to open since the last call, oldest first (WINDOW-OPEN):
+    /// `window.open`, and links and forms aimed at another target. Popups refused for
+    /// want of a user activation are logged here (`Blocked popup`) and not returned.
+    pub fn take_open_requests(&mut self, id: EngineViewId) -> Vec<OpenRequest> {
+        let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) else {
+            return Vec::new();
+        };
+        let (requests, blocked) = bindings.take_open_requests();
+        for url in blocked {
+            info!(?id, url = %console_log::brief_place(&url), "Blocked popup: no user activation");
+        }
+        requests
+            .into_iter()
+            .map(|r| {
+                let frames: Vec<String> = r
+                    .frames
+                    .iter()
+                    .take(3)
+                    .map(|f| {
+                        format!(
+                            "{}@{}:{}:{}",
+                            f.function.as_deref().unwrap_or("<anonymous>"),
+                            console_log::brief_place(&f.at.path),
+                            f.at.line,
+                            f.at.column
+                        )
+                    })
+                    .collect();
+                let initiator = if frames.is_empty() {
+                    format!("kind={}", r.kind)
+                } else {
+                    format!("kind={} frames={}", r.kind, frames.join(" < "))
+                };
+                OpenRequest { url: r.url, opener: r.opener, initiator }
+            })
+            .collect()
+    }
+
+    /// A submission's URL when it navigates this page. One aimed at another target is
+    /// a new tab instead (WINDOW-OPEN): it spends the page's user activation and is
+    /// queued for [`Self::take_open_requests`] with no opener, or is refused without
+    /// one, as Chrome 148 does.
+    fn submission_here(&self, id: EngineViewId, sub: rustkit_dom::forms::FormSubmission) -> Option<String> {
+        if !opens_elsewhere(&sub.target) {
+            return Some(sub.url);
+        }
+        if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
+            if bindings.consume_user_activation() {
+                bindings.request_open(&sub.url, false, "form");
+            } else {
+                bindings.note_blocked_popup(&sub.url);
+            }
+        }
+        None
     }
 
     /// [`Self::take_script_navigation_with_replace`], with what asked for it: the kind
@@ -7105,6 +7199,7 @@ impl Engine {
                     "replace" => "replace",
                     "reload" => "reload",
                     "refresh" => "refresh",
+                    "open" => "open",
                     _ => "assign",
                 },
                 frames,
@@ -9409,8 +9504,7 @@ impl Engine {
         let Some(bindings) = self.views.get(&id)?.bindings.as_ref() else {
             return self
                 .form_submission_for_focus(id)
-                .filter(|sub| sub.is_self_target())
-                .map(|sub| sub.url);
+                .and_then(|sub| self.submission_here(id, sub));
         };
         // A submit made before this key has nobody to navigate for it.
         bindings.take_submit_requests();
@@ -9429,8 +9523,7 @@ impl Engine {
             .as_ref()?
             .get_node(rustkit_dom::NodeId::new(form))?;
         self.form_submission(id, &form, submitter)
-            .filter(|sub| sub.is_self_target())
-            .map(|sub| sub.url)
+            .and_then(|sub| self.submission_here(id, sub))
     }
 
     /// Fire `keydown` or `keyup` for a key at `node` (`None`: the page's
@@ -9600,6 +9693,11 @@ impl Engine {
         state.set_action(action);
         if let Some(m) = from_submitter("formmethod").or_else(|| form_attrs.get("method").cloned()) {
             state.set_method(rustkit_dom::forms::FormMethod::from_str(&m));
+        }
+        // The submitter's `formtarget` wins over the form's `target`: another target is
+        // a new tab ([`Self::submission_here`], WINDOW-OPEN).
+        if let Some(t) = from_submitter("formtarget").or_else(|| form_attrs.get("target").cloned()) {
+            state.set_target(t);
         }
 
         // Only GET is wired; see the doc comment.
