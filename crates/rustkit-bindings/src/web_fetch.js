@@ -193,6 +193,8 @@
         // extracted may be a promise: the body then resolves later.
         var b = { bytes: null, type: null, used: false, ready: null, stream: null };
         if (extracted && typeof extracted.then === 'function') {
+            // The type is known before the bytes (a form's boundary, a Blob's type).
+            b.type = typeof extracted.type === 'string' ? extracted.type : null;
             b.ready = extracted.then(function (e) { b.bytes = e.bytes; b.type = e.type; b.ready = null; });
         } else if (extracted) {
             b.bytes = extracted.bytes; b.type = extracted.type;

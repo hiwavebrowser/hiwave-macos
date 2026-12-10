@@ -438,6 +438,60 @@ mod tests {
         decodes("av", (64, 48));
     }
 
+    /// The picture a time shows, decoded as the engine decodes it (`decode_shown`): the
+    /// run from its sync frame, with the configuration `video_run` gives for that run.
+    fn shown_size(sb: &SourceBuffer, t: f64) -> Result<(u32, u32), String> {
+        let (codec, frames, shown) = sb.video_run(t).ok_or("no run")?;
+        let Codec::Avc(avcc) = codec else {
+            return Err("no H.264 track".into());
+        };
+        let mut decoder = VideoDecoder::h264(avcc).map_err(|e| format!("{e:?}"))?;
+        let mut last = None;
+        for frame in frames {
+            for (pts, picture) in decoder.decode(frame).map_err(|e| format!("{e:?}"))? {
+                if (pts - shown).abs() < 1e-3 {
+                    last = Some((picture.width, picture.height));
+                }
+            }
+        }
+        last.ok_or_else(|| "no picture".into())
+    }
+
+    /// A quality switch (YouTube, real window 12-08: 480p, then a 1080p init segment
+    /// while the position was still in the 480p frames, then MEDIA_ERR_DECODE at the
+    /// next frame shown). The frames buffered before a new init segment were coded with
+    /// the old configuration and must decode with it, and the new ones with the new one.
+    #[test]
+    fn frames_from_before_a_quality_switch_decode_with_their_own_configuration() {
+        let mut sb = SourceBuffer::new();
+        sb.append(&fixture("v64/init.mp4")).unwrap();
+        sb.append(&fixture("v64/seg1.m4s")).unwrap();
+        sb.append(&fixture("v64/seg2.m4s")).unwrap();
+        sb.append(&fixture("v128/init.mp4")).unwrap();
+        sb.append(&fixture("v128/seg3.m4s")).unwrap();
+        sb.append(&fixture("v128/seg4.m4s")).unwrap();
+        assert_eq!(
+            shown_size(&sb, 0.55),
+            Ok((64, 48)),
+            "a v64 frame, before the switch"
+        );
+        assert_eq!(
+            shown_size(&sb, 1.55),
+            Ok((64, 48)),
+            "a v64 frame, before the switch"
+        );
+        assert_eq!(
+            shown_size(&sb, 2.55),
+            Ok((128, 96)),
+            "a v128 frame, after the switch"
+        );
+        assert_eq!(
+            shown_size(&sb, 3.55),
+            Ok((128, 96)),
+            "a v128 frame, after the switch"
+        );
+    }
+
     #[test]
     fn both_video_renditions_decode_at_their_sizes() {
         decodes("v64", (64, 48));

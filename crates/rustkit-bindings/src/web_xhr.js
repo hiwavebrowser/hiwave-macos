@@ -316,7 +316,11 @@
     }
 
     // The request body as bytes (and the Content-Type to default to), or a
-    // promise of them when they are not at hand.
+    // promise of them when they are not at hand. A promise carries its
+    // Content-Type as `type` at once (FETCH-FORMDATA-CONTENT-TYPE): a Blob's
+    // is known, and a form's boundary is chosen before its parts are read, so
+    // a Request or Response shows its type at construction, as in Chromium.
+    function typed(promise, type) { promise.type = type; return promise; }
     function encodeBody(body) {
         if (body === null || body === undefined) return null;
         if (typeof body === 'string') return { bytes: utf8(body), type: 'text/plain;charset=UTF-8' };
@@ -328,7 +332,7 @@
             return { bytes: new Uint8Array(body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength)), type: null };
         }
         if (typeof g.Blob === 'function' && body instanceof g.Blob) {
-            return body.arrayBuffer().then(function (buf) { return { bytes: new Uint8Array(buf), type: body.type || null }; });
+            return typed(body.arrayBuffer().then(function (buf) { return { bytes: new Uint8Array(buf), type: body.type || null }; }), body.type || null);
         }
         if (typeof g.FormData === 'function' && body instanceof g.FormData) return encodeForm(body);
         return { bytes: utf8(String(body)), type: 'text/plain;charset=UTF-8' };
@@ -349,14 +353,14 @@
             }
             return Promise.resolve({ head: '--' + boundary + '\r\nContent-Disposition: form-data; name="' + esc(name) + '"\r\n\r\n', data: utf8(String(value).replace(/\r\n|\r|\n/g, '\r\n')) });
         });
-        return Promise.all(pending).then(function (parts) {
+        return typed(Promise.all(pending).then(function (parts) {
             parts.forEach(function (p) { chunks.push(utf8(p.head), p.data, utf8('\r\n')); });
             chunks.push(utf8('--' + boundary + '--\r\n'));
             var total = 0; chunks.forEach(function (c) { total += c.length; });
             var bytes = new Uint8Array(total), at = 0;
             chunks.forEach(function (c) { bytes.set(c, at); at += c.length; });
             return { bytes: bytes, type: 'multipart/form-data; boundary=' + boundary };
-        });
+        }), 'multipart/form-data; boundary=' + boundary);
     }
 
     function endRequest(s) {
