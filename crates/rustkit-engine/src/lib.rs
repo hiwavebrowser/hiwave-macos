@@ -951,7 +951,8 @@ mod media_fetch_tests;
 mod media_host_tests;
 #[cfg(all(test, feature = "headless"))]
 mod media_mse_attach_tests;
-#[cfg(all(test, feature = "headless"))]
+// AAC through AVFoundation (`Media::mse_audio`, `rustkit_media::audio_sync`): macOS only.
+#[cfg(all(test, feature = "headless", target_os = "macos"))]
 mod media_mse_audio_tests;
 #[cfg(all(test, feature = "headless"))]
 mod media_mse_decode_error_tests;
