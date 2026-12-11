@@ -52,10 +52,13 @@ const FLOW = `<!doctype html><html><head><style>
     #bord { border: 3px solid; border-inline-end-width: 1px }
     #bw { border-width: 4px }
     #cts { display: contents; margin: 8px; padding: 3px; width: 40px }
+    .a { direction: rtl; margin-inline-start: 8px }
+    .a.b { direction: ltr }
+    #vd { --d: rtl; direction: var(--d); margin-inline-start: 6px }
     </style></head><body>
     <div class="hide"><div id="rtl"></div><div id="late"></div><div id="vrl"></div><div id="vlr"></div>
     <div dir="rtl"><div id="kid" style="padding-inline-end: 3px"></div></div>
-    <div id="bord"></div><div id="bw"></div></div>
+    <div id="bord"></div><div id="bw"></div><div id="ab" class="a b"></div><div id="vd"></div></div>
     <div id="cts"></div>
     <div style="direction: rtl"><div id="vrtl" style="margin-inline-start: 10px; height: 5px"></div></div>
     </body></html>`;
@@ -71,6 +74,7 @@ const FLOW_READS = [
   ['bw', 'border-top-width'],
   ['cts', 'margin-top'], ['cts', 'padding-left'], ['cts', 'width'],
   ['vrtl', 'margin-right'], ['vrtl', 'margin-left'], ['vrtl', 'margin-inline-start'],
+  ['ab', 'margin-left'], ['ab', 'margin-right'], ['vd', 'margin-right'], ['vd', 'margin-left'],
 ];
 
 const browser = await chromium.launch({

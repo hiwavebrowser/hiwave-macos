@@ -204,10 +204,13 @@ const FLOW: &str = r#"<!doctype html><html><head><style>
     #bord { border: 3px solid; border-inline-end-width: 1px }
     #bw { border-width: 4px }
     #cts { display: contents; margin: 8px; padding: 3px; width: 40px }
+    .a { direction: rtl; margin-inline-start: 8px }
+    .a.b { direction: ltr }
+    #vd { --d: rtl; direction: var(--d); margin-inline-start: 6px }
     </style></head><body>
     <div class="hide"><div id="rtl"></div><div id="late"></div><div id="vrl"></div><div id="vlr"></div>
     <div dir="rtl"><div id="kid" style="padding-inline-end: 3px"></div></div>
-    <div id="bord"></div><div id="bw"></div></div>
+    <div id="bord"></div><div id="bw"></div><div id="ab" class="a b"></div><div id="vd"></div></div>
     <div id="cts"></div>
     <div style="direction: rtl"><div id="vrtl" style="margin-inline-start: 10px; height: 5px"></div></div>
     </body></html>"#;
@@ -273,6 +276,24 @@ fn hidden_border_widths_and_a_contents_elements_width_read_computed_values() {
             ("cts", "margin-top", "8px"),
             ("cts", "padding-left", "3px"),
             ("cts", "width", "40px"),
+        ],
+    );
+}
+
+/// R2 FAIL on #1877: an element's flow is its final cascaded `direction`, not the one in effect
+/// where the cascade meets a flow-relative property: `.a { direction: rtl; margin-inline-start:
+/// 8px }` then `.a.b { direction: ltr }` puts the margin on the left. A `var()` direction counts.
+#[test]
+fn a_flow_relative_margin_maps_with_the_final_cascaded_direction() {
+    let (mut e, id) = loaded(FLOW);
+    assert_reads(
+        &mut e,
+        id,
+        &[
+            ("ab", "margin-left", "8px"),
+            ("ab", "margin-right", "0px"),
+            ("vd", "margin-right", "6px"),
+            ("vd", "margin-left", "0px"),
         ],
     );
 }
