@@ -526,7 +526,7 @@ pub(crate) fn tiles(b: &Bake, rect: Rect) -> Vec<([f32; 4], [f32; 4], u32, u32, 
 }
 
 /// What makes two gradients bake the same texels: everything but the position, quantised to
-/// what a bake can show (lengths to 1/64 px, stop positions to 1/1024, colours to 8 bits).
+/// what a bake can show (lengths to 1/64 px, percent stop positions and angles to 1/65536, colours to 8 bits).
 pub(crate) fn key(spec: Spec, rect: Rect, stops: &[ColorStop], repeating: bool, border_radius: BorderRadius) -> String {
     let (a, b) = hash_inputs(spec, Some(rect), stops, repeating, border_radius);
     format!("gradient:{a:016x}{b:016x}")
