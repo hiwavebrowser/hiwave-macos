@@ -12,6 +12,8 @@ No browser, no engine: fixture captures and fake parity-capture binaries.
 Run by the script guards (`for t in scripts/tests/test_*.py; do python3 "$t"; done`).
 """
 
+import contextlib
+import io
 import json
 import stat
 import sys
@@ -58,6 +60,29 @@ class ReplayBoardDiff(unittest.TestCase):
         self.assertEqual(verdict, "not_comparable")
         self.assertIn("base settle cut short at 100 virtual ms", why)
         self.assertIn("fell back to the pre-settle frame", why)
+
+    def test_a_cut_on_the_candidate_only_is_a_possible_slowdown_not_quiet(self):
+        with tempfile.TemporaryDirectory() as t:
+            base = replay_dir(Path(t) / "base", "a", 244, FULL)
+            cand = replay_dir(Path(t) / "cand", "a", 244, CUT)
+            verdict, why = realsite_har.compare_dirs(base, cand)
+        self.assertEqual(verdict, "cand_cut")
+        self.assertIn("candidate-only cut (possible slowdown)", why)
+
+    def test_compare_exits_2_when_nothing_could_be_compared(self):
+        with tempfile.TemporaryDirectory() as t:
+            replay_dir(Path(t) / "base", "a", 244, CUT)
+            replay_dir(Path(t) / "cand", "a", 0, FULL)
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                rc = realsite_har.compare_main(Path(t) / "base", Path(t) / "cand", [])
+        self.assertEqual(rc, 2, out.getvalue())
+        self.assertIn("nothing could be compared", out.getvalue())
+
+    def test_a_replay_json_whose_root_is_not_an_object_is_read_as_no_record(self):
+        with tempfile.TemporaryDirectory() as t:
+            for root in ("[]", "null", "3"):
+                (Path(t) / "replay.json").write_text(root)
+                self.assertIsNone(capture_settle.dir_cut_reason(t))
 
     def test_full_settles_on_both_sides_are_compared(self):
         with tempfile.TemporaryDirectory() as t:
@@ -117,6 +142,35 @@ class GateAB(unittest.TestCase):
             self.assertEqual(["--deterministic-clock" in x for x in argv], [False, False, True, True])
 
 
+    def test_a_candidate_only_cut_is_named_even_when_the_pinned_retry_settles(self):
+        with tempfile.TemporaryDirectory() as t:
+            a, b = self.bins(t, "ok-255", "cut-255")
+            line = stages.ab_site(a, b, Path(t), {"id": "alpha", "url": "https://x.test/"}, False)
+            self.assertIn("CANDIDATE-ONLY CUT (possible slowdown)", line)
+            self.assertEqual(parse.ab_cand_only(line), ["alpha"])
+            self.assertEqual(parse.ab_retried(line), ["alpha"])
+            self.assertFalse(parse.ab_rows(line)[0]["mover"], "the pixels match on the pinned retry")
+            summary = stages.ab_summary("ab", False, line, 1)
+            self.assertIn("retried pinned 1 (alpha)", summary)
+            self.assertIn("candidate-only cut 1 (alpha)", summary)
+            notes = stages.ab_cut_notes(line, 19)
+            self.assertTrue(any(n.startswith("NOTE-JUDGE A/B alpha cut on the candidate only") for n in notes), notes)
+            self.assertTrue(any("alpha retried on the pinned clock" in n for n in notes), notes)
+
+    def test_a_base_only_cut_is_retried_without_the_slowdown_mark(self):
+        with tempfile.TemporaryDirectory() as t:
+            a, b = self.bins(t, "cut-255", "ok-255")
+            line = stages.ab_site(a, b, Path(t), {"id": "alpha", "url": "https://x.test/"}, False)
+            self.assertNotIn("CANDIDATE-ONLY", line)
+            self.assertEqual(parse.ab_retried(line), ["alpha"])
+
+    def test_most_sites_not_comparable_is_a_note_judge(self):
+        text = "\n".join("s%d          NOT COMPARABLE (A0 settle cut short at 100 virtual ms)" % i for i in range(10))
+        notes = stages.ab_cut_notes(text, 19)
+        self.assertTrue(any(n.startswith("NOTE-JUDGE A/B 10 of 19 sites NOT COMPARABLE") for n in notes), notes)
+        self.assertFalse(any("of 19 sites" in n for n in stages.ab_cut_notes(text, 25)))
+
+
 class RsPair(unittest.TestCase):
     def rec(self, settle, passed):
         chk = {"pass": passed}
@@ -124,12 +178,21 @@ class RsPair(unittest.TestCase):
         return {"id": "digitalocean", "rustkit": rk, "loads": dict(chk), "readable": dict(chk),
                 "looks_right": dict(chk)}
 
-    def test_a_loss_where_the_candidate_settle_fell_back_is_not_comparable(self):
+    def test_a_base_cut_or_both_cut_is_not_comparable(self):
+        for base, cand in ((CUT, FULL), (CUT, CUT)):
+            res = rs_pair.compare({"digitalocean": self.rec(base, True)}, {"digitalocean": self.rec(cand, False)})
+            self.assertTrue(res["green"], res)
+            self.assertEqual(res["lost"], [])
+            self.assertEqual(res["not_comparable"], ["digitalocean"])
+            self.assertIn("NOT COMPARABLE: base settle cut short", rs_pair.report(res))
+
+    def test_a_cut_on_the_candidate_only_while_the_base_settled_is_lost(self):
+        # R2 on #1871: a candidate slow enough to be cut is what RS-PAIR exists to catch.
         res = rs_pair.compare({"digitalocean": self.rec(FULL, True)}, {"digitalocean": self.rec(CUT, False)})
-        self.assertTrue(res["green"], res)
-        self.assertEqual(res["lost"], [])
-        self.assertEqual(res["not_comparable"], ["digitalocean"])
-        self.assertIn("NOT COMPARABLE: cand settle cut short", rs_pair.report(res))
+        self.assertFalse(res["green"], res)
+        self.assertEqual(res["lost"], ["digitalocean:cut"])
+        self.assertIn("candidate-only cut (possible slowdown)", rs_pair.report(res))
+        self.assertTrue(rs_pair.report(res).endswith("RS-PAIR RED: lost ['digitalocean:cut']"))
 
     def test_a_loss_on_full_settles_is_still_lost(self):
         res = rs_pair.compare({"digitalocean": self.rec(FULL, True)}, {"digitalocean": self.rec(None, False)})
@@ -139,11 +202,17 @@ class RsPair(unittest.TestCase):
 class GateReplay(unittest.TestCase):
     def test_a_cut_replay_is_not_comparable_rather_than_identical_or_a_mover(self):
         frames = {("base", 1): "aaa", ("base", 2): "aaa", ("head", 1): "aaa", ("head", 2): "aaa"}
-        same, line = stages.replay_verdict("digitalocean", frames, {("head", 2): "settle cut short at 100 virtual ms"})
+        same, line = stages.replay_verdict("digitalocean", frames, {("base", 2): "settle cut short at 100 virtual ms"})
         self.assertFalse(same)
         self.assertIn("NOT COMPARABLE", line)
         self.assertNotIn("NOTE-JUDGE", line)
         self.assertTrue(stages.replay_verdict("digitalocean", frames)[0])
+
+    def test_a_replay_cut_on_the_head_only_is_a_note_judge(self):
+        frames = {("base", 1): "aaa", ("base", 2): "aaa", ("head", 1): "aaa", ("head", 2): "aaa"}
+        same, line = stages.replay_verdict("digitalocean", frames, {("head", 1): "settle cut short at 100 virtual ms"})
+        self.assertFalse(same)
+        self.assertTrue(line.startswith("NOTE-JUDGE replay digitalocean: candidate-only cut (possible slowdown)"), line)
 
 
 class CutReason(unittest.TestCase):

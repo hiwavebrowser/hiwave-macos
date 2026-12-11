@@ -87,7 +87,7 @@ def wt(tmp_path):
     (tmp_path / 'websuite' / 'realsite-top20.json').write_text(json.dumps({'sites': SITES}))
     bins = tmp_path / 'bins'
     bins.mkdir()
-    for mode in ('ok-255', 'ok-0', 'timeout', 'urlstall', 'crash', 'cnnonly', 'cut-0', 'cutpin-0'):
+    for mode in ('ok-255', 'ok-0', 'timeout', 'urlstall', 'crash', 'cnnonly', 'cut-0', 'cutpin-0', 'cut-255'):
         p = bins / mode
         p.write_text(FAKE.format(python=sys.executable))
         p.chmod(p.stat().st_mode | stat.S_IXUSR)
@@ -238,10 +238,29 @@ def test_a_settle_still_cut_on_the_pinned_clock_is_not_comparable_never_a_diff(w
     assert line.startswith('alpha        NOT COMPARABLE (B1 settle cut short at 100 virtual ms'), line
     assert 'fell back to the pre-settle frame' in line
     assert 'across' not in line and '%' not in line
-    assert table.strip().splitlines()[-1].endswith('not comparable, settle cut short (1): alpha')
+    footer = table.strip().splitlines()[-1]
+    assert 'not comparable, settle cut short (1): alpha' in footer
+    assert 'candidate-only cut, possible slowdown (1): alpha' in footer
 
 
 def test_a_pinned_run_is_not_retried(wt):
     line = line_for(run_ab(wt, 'ok-255', 'cut-0', 'alpha', extra=('--deterministic-clock',)), 'alpha')
     assert 'across' in line and 'retried' not in line
     assert len((wt / 'bins' / 'cut-0.argv').read_text().splitlines()) == 2
+
+
+def test_a_candidate_only_cut_is_named_and_counted_even_when_the_retry_settles(wt):
+    # R2 on #1871: a slowdown must leave a trace a reader of the footer sees.
+    table = run_ab(wt, 'ok-255', 'cut-255', 'alpha')
+    line = line_for(table, 'alpha')
+    assert 'across 0.00% 0.00% 0.00% 0.00%' in line
+    assert 'CANDIDATE-ONLY CUT (possible slowdown)' in line
+    footer = table.strip().splitlines()[-1]
+    assert 'retried on the pinned clock (1): alpha' in footer
+    assert 'candidate-only cut, possible slowdown (1): alpha' in footer
+
+
+def test_a_base_only_cut_is_retried_and_counted_without_the_slowdown_mark(wt):
+    table = run_ab(wt, 'cut-255', 'ok-255', 'alpha')
+    assert 'CANDIDATE-ONLY' not in table
+    assert 'retried on the pinned clock (1): alpha' in table.strip().splitlines()[-1]
