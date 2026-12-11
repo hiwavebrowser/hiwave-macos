@@ -36888,7 +36888,10 @@ pub(crate) fn snapshot_counters() -> (u64, f64) {
 /// `margin-inline-end` to size a marquee and appended copies until the sum passed the bar,
 /// forever when every margin read 0px. Geometry (offset, client sizes, the bounding rect) is
 /// not here: it stays 0. The root and a dropped empty box are rendered and keep their used
-/// values. A value this cannot write (a viewport unit inside `calc()`) keeps its row.
+/// values. The shorthands and flow-relative names (`margin-inline-end`) follow the computed
+/// sides, as a laid-out box's follow its used ones (`computed_read::edge_rows`). A value
+/// `computed_read::length` cannot write (a viewport unit: the cascade leaves `2vw` unresolved
+/// and no viewport is at hand here) keeps the zero box's row.
 fn boxless_style_lines(note: &layout_ctx::BoxlessStyle) -> String {
     let lines = computed_style_lines(&note.box_);
     let s = &*note.box_.style;
@@ -36901,31 +36904,43 @@ fn boxless_style_lines(note: &layout_ctx::BoxlessStyle) -> String {
         rustkit_css::Length::Px(p) => p,
         _ => 16.0,
     };
-    let mut computed: Vec<(&str, &rustkit_css::Length)> = vec![
-        ("margin-top", &s.margin_top),
-        ("margin-right", &s.margin_right),
-        ("margin-bottom", &s.margin_bottom),
-        ("margin-left", &s.margin_left),
-        ("padding-top", &s.padding_top),
-        ("padding-right", &s.padding_right),
-        ("padding-bottom", &s.padding_bottom),
-        ("padding-left", &s.padding_left),
-    ];
-    if !contents {
-        computed.push(("width", &s.width));
-        computed.push(("height", &s.height));
-    }
-    lines
-        .split('\n')
-        .map(|row| {
-            let name = row.split_once('\t').map_or(row, |(n, _)| n);
-            match computed.iter().find(|(n, _)| *n == name).and_then(|(_, l)| computed_read::length(l, font_px)) {
-                Some(value) => format!("{name}\t{value}"),
-                None => row.to_string(),
+    let value = |l: &rustkit_css::Length| computed_read::length(l, font_px);
+    let mut rows: Vec<(String, String)> = Vec::new();
+    for (edge, sides) in [
+        ("margin", [&s.margin_top, &s.margin_right, &s.margin_bottom, &s.margin_left]),
+        ("padding", [&s.padding_top, &s.padding_right, &s.padding_bottom, &s.padding_left]),
+    ] {
+        let names = ["top", "right", "bottom", "left"].map(|side| format!("{edge}-{side}"));
+        let values = sides.map(|l| value(l));
+        for (name, v) in names.iter().zip(&values) {
+            if let Some(v) = v {
+                rows.push((name.clone(), v.clone()));
             }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+        }
+        // The shorthand and the flow-relative names, as a laid-out box publishes them
+        // (`computed_read::rows`), when all four sides could be written and not all are 0px.
+        if let [Some(t), Some(r), Some(b), Some(l)] = &values {
+            if [t, r, b, l].iter().any(|v| v.as_str() != "0px") {
+                rows.extend(computed_read::edge_rows(edge, t, r, b, l));
+            }
+        }
+    }
+    if !contents {
+        for (name, l) in [("width", &s.width), ("height", &s.height)] {
+            if let Some(v) = value(l) {
+                rows.push((name.to_string(), v));
+            }
+        }
+    }
+    let mut out: Vec<String> = Vec::new();
+    for row in lines.split('\n') {
+        let name = row.split_once('\t').map_or(row, |(n, _)| n);
+        if !rows.iter().any(|(n, _)| n == name) {
+            out.push(row.to_string());
+        }
+    }
+    out.extend(rows.into_iter().map(|(n, v)| format!("{n}\t{v}")));
+    out.join("\n")
 }
 
 /// The computed style of one box as `name\tvalue` lines, for the properties

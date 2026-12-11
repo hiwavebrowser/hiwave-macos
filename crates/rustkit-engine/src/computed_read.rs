@@ -93,6 +93,20 @@ pub(crate) fn length(l: &Length, font_px: f32) -> Option<String> {
     })
 }
 
+/// The rows a box edge (`margin`, `padding`) adds over its four physical sides: the
+/// shorthand and the flow-relative names (horizontal-tb, ltr), from the sides as written.
+pub(crate) fn edge_rows(name: &str, t: &str, r: &str, bt: &str, l: &str) -> [(String, String); 7] {
+    [
+        (name.to_string(), sides(t, r, bt, l)),
+        (format!("{name}-inline"), pair(l, r)),
+        (format!("{name}-block"), pair(t, bt)),
+        (format!("{name}-inline-start"), l.to_string()),
+        (format!("{name}-inline-end"), r.to_string()),
+        (format!("{name}-block-start"), t.to_string()),
+        (format!("{name}-block-end"), bt.to_string()),
+    ]
+}
+
 fn pair(a: &str, b: &str) -> String {
     if a == b {
         a.to_string()
@@ -1094,13 +1108,9 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
             continue;
         }
         let (t, r, bt, l) = edge4(e);
-        row(name, &sides(&t, &r, &bt, &l));
-        row(&format!("{name}-inline"), &pair(&l, &r));
-        row(&format!("{name}-block"), &pair(&t, &bt));
-        row(&format!("{name}-inline-start"), &l);
-        row(&format!("{name}-inline-end"), &r);
-        row(&format!("{name}-block-start"), &t);
-        row(&format!("{name}-block-end"), &bt);
+        for (n, v) in edge_rows(name, &t, &r, &bt, &l) {
+            row(&n, &v);
+        }
     }
     let offset = |l: &Option<Length>, size: f32| match l {
         None | Some(Length::Auto) => "auto".to_string(),
