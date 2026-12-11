@@ -1424,11 +1424,12 @@ impl Renderer {
         if self.reference {
             return false;
         }
-        let Some(bounds) = cull::paint_bounds(cmd) else {
+        let m = self.current_transform();
+        let Some(bounds) = cull::cull_bounds(cmd, m) else {
             return false;
         };
         let (w, h) = (self.viewport_size.0 as f32, self.viewport_size.1 as f32);
-        cull::outside(self.current_transform(), bounds, w, h)
+        cull::outside(m, bounds, w, h)
     }
 
     /// Whether `commands[i]` must wait for a flush to keep paint order
