@@ -948,6 +948,8 @@ mod image_budget_tests;
 #[cfg(all(test, feature = "headless"))]
 mod image_load_event_tests;
 #[cfg(all(test, feature = "headless"))]
+mod scroll_hover_settle_tests;
+#[cfg(all(test, feature = "headless"))]
 mod scroll_paints_first_tests;
 #[cfg(all(test, feature = "headless"))]
 mod scroll_repaint_probe_tests;
