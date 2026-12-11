@@ -1274,6 +1274,8 @@ mod gradient_two_position_stop_tests;
 #[cfg(test)]
 mod grid_in_flex_tests;
 #[cfg(test)]
+mod clear_beside_float_tests;
+#[cfg(test)]
 mod grid_inline_item_percent_tests;
 #[cfg(all(test, feature = "headless"))]
 mod has_checked_property_tests;
