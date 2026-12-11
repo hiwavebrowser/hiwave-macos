@@ -222,8 +222,8 @@ fn a_rate_change_while_playing_moves_the_sound_with_the_picture() {
     assert!(moved > 1.7 * real, "at rate 2 the position moved {moved:.3} s in {real:.3} s");
 }
 
-/// Open the five-segment audio-and-video case and play it past the start wait.
-fn playing(page: &mut Page) {
+/// Open the five-segment audio-and-video case and play it.
+fn play(page: &mut Page) {
     page.engine
         .execute_script(
             page.view,
@@ -237,7 +237,20 @@ fn playing(page: &mut Page) {
     page.engine
         .execute_script(page.view, "__rig.v.play(); 0")
         .expect("play");
-    run(page, 700);
+}
+
+/// Pump until a start wait ended (heard or capped), for up to 5 s: a fixed 0.7 s was
+/// short of the 0.5 s wait's end under load.
+fn until_start_ended(page: &mut Page) {
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(5) {
+        run(page, 20);
+        let (heard, capped) = crate::media::AUDIO_START_ENDS.with(|e| e.get());
+        if heard + capped > 0 {
+            return;
+        }
+    }
+    panic!("the start wait never ended");
 }
 
 /// Step through a speed menu: `rates` set 100 ms apart. Returns how far the position
@@ -264,7 +277,8 @@ fn a_rate_the_output_does_not_play_does_not_hold_the_picture_at_each_step() {
     crate::media::FROZEN_AUDIO_CLOCK.with(|f| f.set(true));
     crate::media::AUDIO_START_ENDS.with(|e| e.set((0, 0)));
     let mut page = Page::open_with(Some(Arc::new(NoPlayers)));
-    playing(&mut page);
+    play(&mut page);
+    until_start_ended(&mut page);
     assert_eq!(crate::media::AUDIO_START_ENDS.with(|e| e.get()), (0, 1), "the start wait ran out");
     let (moved, real) = step_rates(&mut page, &[1.25, 1.5, 1.75, 2.0], 200);
     assert!(
@@ -278,26 +292,28 @@ fn a_rate_the_output_does_not_play_does_not_hold_the_picture_at_each_step() {
     );
 }
 
-/// R2 6296962305 on #1832: rate changes that come faster than the output starts (a speed
-/// menu stepped through) each restarted the wait, so the picture held for the whole run
-/// of changes and a wait after it. The first change's wait covers the run: the picture
-/// holds at most `MSE_AUDIO_START_WAIT` (0.5 s) for all of them.
+/// R2 6296962305 on #1832: rate changes during a wait (a speed menu stepped through as
+/// the sound starts) each restarted it, so the picture held for the whole run of
+/// changes and a full wait after the last. The first wait's clock covers the run: the
+/// picture holds at most `MSE_AUDIO_START_WAIT` (0.5 s) from the play for all of them.
+/// On a stuck output, as a working one is heard within a tick of a change.
 #[test]
 fn back_to_back_rate_changes_hold_the_picture_once() {
+    crate::media::FROZEN_AUDIO_CLOCK.with(|f| f.set(true));
     crate::media::AUDIO_START_ENDS.with(|e| e.set((0, 0)));
     let mut page = Page::open_with(Some(Arc::new(NoPlayers)));
-    playing(&mut page);
-    // Ten changes 100 ms apart, 1.1x to 2x: about 1.2 s of real time with the tail.
+    play(&mut page);
+    // Ten changes 100 ms apart from the play on, 1.1x to 2x, and 0.3 s after: about
+    // 1.3 s of real time, the first 0.5 s of it (or less) held.
     let rates: Vec<f64> = (1..=10).map(|k| 1.0 + 0.1 * k as f64).collect();
-    let (moved, real) = step_rates(&mut page, &rates, 200);
-    // Held at most 0.5 s, then at 1.1x or more for the rest.
+    let (moved, real) = step_rates(&mut page, &rates, 300);
     assert!(
         moved > 1.1 * (real - 0.5) - IN_STEP,
         "ten rate changes: the picture moved {moved:.3} s in {real:.3} s"
     );
-    let (a, _) = audio(&page).expect("an audio output while playing");
-    assert!(
-        (a - position(&mut page)).abs() < 0.25 + IN_STEP,
-        "the sound followed: audio {a}"
+    assert_eq!(
+        crate::media::AUDIO_START_ENDS.with(|e| e.get()),
+        (0, 1),
+        "one wait for the whole run"
     );
 }
