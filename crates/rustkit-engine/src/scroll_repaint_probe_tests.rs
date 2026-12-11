@@ -83,7 +83,16 @@ fn load(url: Option<Url>, page: Option<String>, proxy: Option<Url>) -> Loaded {
         }
         (None, None) => unreachable!(),
     };
-    let config = EngineConfig { replay_proxy: proxy, ..EngineConfig::default() };
+    // A replayed page runs with the app's script stop and turn budget, as parity-capture's `--url`
+    // captures do (REPLAY-INTERRUPT-DEFAULT): a page script that never ends (wordpress, 16 GB) is
+    // stopped instead of holding the probe.
+    let replay = proxy.is_some();
+    let config = EngineConfig {
+        replay_proxy: proxy,
+        interrupt_scripts_at_budget: replay,
+        live_script_stop_ms: replay.then_some(LIVE_SCRIPT_STOP_MS),
+        ..EngineConfig::default()
+    };
     let mut engine = Engine::new(config).expect("engine");
     let view = engine
         .create_headless_view(Bounds { x: 0, y: 0, width: WIDTH, height: HEIGHT })

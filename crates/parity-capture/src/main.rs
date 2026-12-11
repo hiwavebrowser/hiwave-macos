@@ -127,11 +127,22 @@ struct Args {
     #[arg(long, requires = "interrupt_scripts", value_parser = clap::value_parser!(u64).range(1..=MAX_LIVE_TURN_BUDGET_MS))]
     live_turn_budget_ms: Option<u64>,
 
-    /// Stop a script that is still running when the script budget is spent, as the
-    /// live app does (off by default: the board lets a running script finish). A
-    /// capture taken with it is not comparable with the board and must be labelled.
+    /// The app's script budgets, whole: the load's budget in wall-clock time, as the live app
+    /// charges it, and a running script stopped at the app's live stop. For stress runs and the
+    /// board's app-budget arm; a capture taken with it is not comparable with the board and must
+    /// be labelled. A `--url` capture stops a runaway script without it (see
+    /// `--no-interrupt-scripts`).
     #[arg(long)]
     interrupt_scripts: bool,
+
+    /// REPLAY-INTERRUPT-DEFAULT: a `--url` capture (the board, its HAR replays, census, the gate)
+    /// stops a script still running at the app's live stop (`LIVE_SCRIPT_STOP_MS`, 30 s) and
+    /// keeps the app's live turn budget, as the app does, while its load budget stays in units of
+    /// work: a page whose script never ends (wordpress's replay, 16 GB) ends its capture. This
+    /// turns that off and lets a running script run to the loop-iteration limit, as before.
+    /// An `--html-file` capture does not stop scripts unless `--interrupt-scripts`.
+    #[arg(long, conflicts_with = "interrupt_scripts")]
+    no_interrupt_scripts: bool,
 
     /// After the load, turn the live loop as the app does for this many
     /// milliseconds of real time (timers, animation frames, observers,
@@ -734,6 +745,13 @@ const STEPPED_SETTLE_MS: u64 = 5_000;
 /// unit, so the budget is set a little below the Windows median: on a median site it allows about
 /// what 5 s of real time did. The units of one page agree within 0.05% at any speed.
 const SCRIPT_WORK_UNIT_NS: u64 = 500;
+
+/// Whether the capture stops a running script (`EngineConfig::interrupt_scripts_at_budget`):
+/// with `--interrupt-scripts`, and by default for a `--url` capture unless
+/// `--no-interrupt-scripts` (REPLAY-INTERRUPT-DEFAULT).
+fn interrupts_scripts(args: &Args) -> bool {
+    args.interrupt_scripts || (args.url.is_some() && !args.no_interrupt_scripts)
+}
 
 /// The most real time a stepped settle may take: the reference's own wait (5 s of real time). A settle
 /// whose turns are slow (a page that relays itself out on every step, at up to a second a turn) stops
@@ -2663,16 +2681,18 @@ fn capture_config(args: &Args, replay_proxy: Option<Url>) -> EngineConfig {
     // The load's script budget in units of JavaScript work, not real time (CAPTURE-SCRIPT-BUDGET),
     // unless asked for real time: a capture's later scripts then run or not by what the earlier ones
     // did, whatever the machine's speed or load.
-    if !args.script_budget_wall {
+    // An explicit --interrupt-scripts is the app's budget whole: wall-clock time.
+    if !args.script_budget_wall && !args.interrupt_scripts {
         config.script_budget_unit_ns = Some(SCRIPT_WORK_UNIT_NS);
     }
     if let Some(budget) = args.live_turn_budget_ms {
         config.live_turn_budget_ms = budget;
     }
-    config.interrupt_scripts_at_budget = args.interrupt_scripts;
+    let interrupt = interrupts_scripts(args);
+    config.interrupt_scripts_at_budget = interrupt;
     // As the app: a running live script is stopped at 30 s, apart from the
     // turn's allowance (Pete, 2026-11-21).
-    if args.interrupt_scripts {
+    if interrupt {
         config.live_script_stop_ms = Some(rustkit_engine::LIVE_SCRIPT_STOP_MS);
     }
     config.post_load_requests_live = args.post_load_live || args.wpt;

@@ -2544,8 +2544,10 @@ pub struct EngineConfig {
     /// on the work the earlier ones did, not on how fast the machine did it (walmart's offline replay,
     /// 2026-11-26: 3.7 s of script idle, 5.3 to 11 s with the memo off or every core busy, the 5 s
     /// budget in between, and its header scripts ran only in the first). `None`, the default and the
-    /// app's: wall-clock time. Ignored with `interrupt_scripts_at_budget`, whose watchdog stops a
-    /// script on real time. A live turn's budget stays wall-clock time.
+    /// app's: wall-clock time. With `interrupt_scripts_at_budget` too (a capture's default,
+    /// REPLAY-INTERRUPT-DEFAULT), the units still decide whether a later script runs, and the
+    /// watchdog only stops an execution that reaches its stop (`live_script_stop_ms`) in real
+    /// time. A live turn's budget stays wall-clock time.
     pub script_budget_unit_ns: Option<u64>,
     /// With `script_budget_unit_ns`: the units of work charged for each element a layout forced by
     /// script lays out (a geometry read after a write in the same execution, which builds the
@@ -3657,13 +3659,11 @@ pub fn js_bytecode_ops() -> Option<u64> {
 }
 
 /// CAPTURE-SCRIPT-BUDGET: the load budget just installed is charged in units of JavaScript work, as
-/// `config` asks (`EngineConfig::script_budget_unit_ns`); without it, or with the watchdog on, it
-/// stays wall-clock time.
+/// `config` asks (`EngineConfig::script_budget_unit_ns`); without it it stays wall-clock time. With
+/// the watchdog on as well, the watchdog stops an execution at its real-time stop, and the units
+/// decide whether the next one starts (REPLAY-INTERRUPT-DEFAULT).
 fn charge_load_script_js_in_work(config: &EngineConfig) {
     let Some(unit_ns) = config.script_budget_unit_ns.filter(|ns| *ns > 0) else { return };
-    if config.interrupt_scripts_at_budget {
-        return;
-    }
     SCRIPT_JS.with(|js| {
         js.unit_ns.set(unit_ns);
         js.wall_limit_us.set(config.script_budget_wall_backstop_ms.saturating_mul(1000).max(1));
