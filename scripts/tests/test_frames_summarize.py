@@ -74,6 +74,36 @@ class SummarizeTests(unittest.TestCase):
         text = summarize.summarize(summarize.load(self.write(rows)))
         self.assertIn("full-page rebuilds during a scroll: none", text)
 
+    def test_the_acquire_wait_is_reported_apart_and_not_counted_as_work(self):
+        # SCROLL-LAG-2 A4: 15 ms waiting for the drawable, 5 ms of work, at 60 fps.
+        rows = []
+        for i in range(10):
+            f = frame(1000 + i * 16.7, 5.0, "raster", WHEEL)
+            f["interval_ms"] = 16.7
+            f["acquire_wait_ms"] = 15.0
+            rows.append(f)
+        text = summarize.summarize(summarize.load(self.write(rows)))
+        self.assertIn("long frames: 0 over 16.7 ms, 0 over 50 ms", text)
+        self.assertIn("frame time, scroll: n=10 p50=5.0", text)
+        self.assertIn("acquire wait for the drawable (vsync; not in frame time), scroll: n=10 p50=15.0", text)
+        self.assertIn("acquire_wait=15.0ms", text)
+
+    def test_an_older_log_has_its_composite_taken_out_of_frame_time(self):
+        # Logs written before acquire_wait_ms counted the acquire as the "composite" phase, inside
+        # frame_ms and the long marks: summarize reads them the new way.
+        rows = []
+        for i in range(10):
+            f = frame(1000 + i * 16.7, 5.0, "raster", WHEEL)
+            f["phases_ms"]["composite"] = 15.0
+            f["frame_ms"] = 20.0
+            f["over_16ms"] = True
+            rows.append(f)
+        text = summarize.summarize(summarize.load(self.write(rows)))
+        self.assertIn("long frames: 0 over 16.7 ms, 0 over 50 ms", text)
+        self.assertIn("frame time, scroll: n=10 p50=5.0", text)
+        self.assertIn("acquire wait for the drawable (vsync; not in frame time), scroll: n=10 p50=15.0", text)
+        self.assertRegex(text, r"raster\s+frames=10")
+
     def test_percentile_is_nearest_rank(self):
         self.assertEqual(summarize.pct([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 50), 5)
         self.assertEqual(summarize.pct([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 95), 10)

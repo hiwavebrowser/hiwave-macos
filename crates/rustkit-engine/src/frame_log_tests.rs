@@ -129,6 +129,44 @@ fn a_redraw_has_no_page_work() {
     assert_eq!(v["over_16ms"], false);
 }
 
+/// SCROLL-LAG-2 A4: the surface acquire is the wait for the next vsync's drawable, not work. A
+/// frame that waited 15 ms for its drawable and worked 5 ms is a 5 ms frame, not a long one: the
+/// wait is its own field, `acquire_wait_ms`, outside `frame_ms`, the phases and the long marks.
+#[test]
+fn the_acquire_wait_is_not_frame_work() {
+    let mut page = page_work();
+    page.dispatch_ms = 0.0;
+    page.script_ms = 1.0;
+    page.style_ms = 0.0;
+    page.layout_ms = 0.0;
+    page.paint_ms = 1.0;
+    let mut present = present_work();
+    present.composite_ms = 15.0;
+    present.raster_ms = 2.5;
+    present.present_ms = 0.5;
+    let v: serde_json::Value = serde_json::from_str(&frame_log::frame_line(
+        0.0,
+        16.7,
+        1,
+        1,
+        1,
+        true,
+        Some(&page),
+        &present,
+        None,
+    ))
+    .unwrap();
+    assert_eq!(v["acquire_wait_ms"], 15.0);
+    assert_eq!(v["frame_ms"], 5.0, "1 + 1 + 2.5 + 0.5, the wait left out");
+    assert_eq!(v["over_16ms"], false);
+    assert_eq!(v["over_50ms"], false);
+    assert!(
+        v["phases_ms"].get("composite").is_none(),
+        "the wait is not a phase: {}",
+        v["phases_ms"]
+    );
+}
+
 /// Over 50 ms is also over 16.7.
 #[test]
 fn a_long_frame_is_marked_twice() {
