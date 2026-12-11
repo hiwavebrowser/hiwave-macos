@@ -3596,6 +3596,7 @@ impl Renderer {
 
     /// Draw a solid color rectangle using high-precision color.
     /// This is the preferred internal method for gradient rendering.
+    #[cfg(test)]
     fn draw_solid_rect_f32(&mut self, rect: Rect, color: rustkit_css::ColorF32) {
         // Color already in normalized f32 format - no conversion needed
         self.draw_clipped_quad(rect, color.to_array());

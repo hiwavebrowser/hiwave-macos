@@ -511,3 +511,47 @@ fn gradient_bake_clipped_and_rotated_match_the_quads_within_1_lsb() {
         assert!(most <= 1 || n <= bar, "{name}: {n} pixels differ by up to {most}");
     }
 }
+
+#[test]
+fn gradient_bake_zz_diag() {
+    let gpu = gpu_or_skip!();
+    let zorder = vec![
+        fill(0.0, 0.0, 400.0, 300.0, c(255, 255, 255, 1.0)),
+        text("earlier text under the gradient", 30.0, 60.0, c(0, 0, 0, 1.0)),
+        image(50.0, 50.0, 80.0, 80.0),
+        lin(Rect::new(20.0, 20.0, 300.0, 200.0), 135.0, opaque(), false, 0.0),
+        fill(60.0, 60.0, 40.0, 40.0, c(10, 200, 10, 1.0)),
+    ];
+    let cases: Vec<(&str, Vec<DisplayCommand>)> = vec![
+        ("zorder", zorder),
+        ("zorder-grad-only", vec![fill(0.0, 0.0, 400.0, 300.0, c(255, 255, 255, 1.0)), lin(Rect::new(20.0, 20.0, 300.0, 200.0), 135.0, opaque(), false, 0.0)]),
+        ("big", vec![lin(Rect::new(0.0, 0.0, 400.0, 300.0), 135.0, opaque(), false, 0.0)]),
+        ("radial-ell-closest", vec![radial(Rect::new(13.0, 21.0, 301.0, 197.0), RadialShape::Ellipse, RadialSize::ClosestSide, opaque(), false, 0.0)]),
+    ];
+    for (name, list) in cases {
+        let want = reference(&gpu, &list, (0.0, 0.0));
+        let mut r = renderer(&gpu, false);
+        let got = draw(&gpu, &mut r, &list, (0.0, 0.0));
+        let mut bbox = [u32::MAX, u32::MAX, 0, 0];
+        let mut hist = std::collections::BTreeMap::<(usize, i16), usize>::new();
+        let mut shown = 0;
+        for (i, (p, q)) in want.chunks_exact(4).zip(got.chunks_exact(4)).enumerate() {
+            if p != q {
+                let (x, y) = (i as u32 % W, i as u32 / W);
+                bbox = [bbox[0].min(x), bbox[1].min(y), bbox[2].max(x), bbox[3].max(y)];
+                for ch in 0..4 {
+                    if p[ch] != q[ch] {
+                        *hist.entry((ch, q[ch] as i16 - p[ch] as i16)).or_default() += 1;
+                    }
+                }
+                if shown < 6 {
+                    // Is the reference uniform in the pixel's 2x2 neighbourhood?
+                    let at = |xx: u32, yy: u32| &want[((yy * W + xx) * 4) as usize..((yy * W + xx) * 4 + 4) as usize];
+                    println!("diag {name} ({x},{y}) ref {:?} got {:?} ref right {:?} ref below {:?}", p, q, at((x + 1).min(W - 1), y), at(x, (y + 1).min(H - 1)));
+                    shown += 1;
+                }
+            }
+        }
+        println!("diag {name} bbox {:?} hist {:?}", bbox, hist);
+    }
+}

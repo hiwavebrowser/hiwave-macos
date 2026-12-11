@@ -37,6 +37,9 @@ pub(crate) const GRADIENT_COARSE_TEXELS: u64 = 4_096;
 const MAX_CELLS: f32 = 100_000.0;
 /// The largest texture side (wgpu's default `max_texture_dimension_2d`).
 pub(crate) const MAX_TILE: usize = 8192;
+/// How far, in texels, the texture coordinates are moved toward the next texel (`tiles`): past
+/// the 8-bit sub-texel precision a GPU samples with, well short of any real pixel centre.
+const EDGE_BIAS: f32 = 1.0 / 128.0;
 /// Bytes of cached bakes kept between frames.
 const CACHE_BYTES: usize = 64 << 20;
 /// Frames a churn texture is kept after its slot was last drawn.
@@ -494,6 +497,11 @@ pub(crate) fn tiles(b: &Bake, rect: Rect) -> Vec<([f32; 4], [f32; 4], u32, u32, 
             let x1 = if c1 == b.cols { rect.width } else { (c1 as f32 * b.texel_w).min(rect.width) };
             let y1 = if r1 == b.rows { rect.height } else { (r1 as f32 * b.texel_h).min(rect.height) };
             let (tw, th) = ((c1 - c0) as u32, (r1 - r0) as u32);
+            // A pixel centre exactly on a cell edge (an origin at a half pixel) belongs to the
+            // cell below or to the right, by the rasterizer's top-left rule for the quads the
+            // texels replace; the interpolated texture coordinate lands on the edge give or take
+            // its float error, so the whole mapping moves by `EDGE_BIAS` of a texel that way.
+            let (du, dv) = (EDGE_BIAS / tw as f32, EDGE_BIAS / th as f32);
             let u1 = (x1 - x0) / (tw as f32 * b.texel_w);
             let v1 = (y1 - y0) / (th as f32 * b.texel_h);
             let mut px = Vec::with_capacity((tw * th * 4) as usize);
@@ -502,7 +510,7 @@ pub(crate) fn tiles(b: &Bake, rect: Rect) -> Vec<([f32; 4], [f32; 4], u32, u32, 
                 px.extend_from_slice(&b.rgba[start..start + (c1 - c0) * 4]);
             }
             if x1 > x0 && y1 > y0 {
-                out.push(([x0, y0, x1 - x0, y1 - y0], [0.0, 0.0, u1, v1], tw, th, px));
+                out.push(([x0, y0, x1 - x0, y1 - y0], [du, dv, u1 + du, v1 + dv], tw, th, px));
             }
             c0 = c1;
         }
