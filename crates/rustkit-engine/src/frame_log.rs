@@ -16,7 +16,7 @@
 //! - **The presenter's side** (`Presenter::present`): the renderer's execute with its image
 //!   uploads ("raster") and the present, on the thread that draws (the window thread with
 //!   `HIWAVE_CONTENT_THREAD=1`, else the same one); and the surface acquire before them
-//!   (`acquire_wait_ms`), which is the wait for the next vsync's drawable, not work.
+//!   (`acquire_wait_ms`), a wait for a drawable, not work: vsync pacing or GPU backpressure.
 //!
 //! The page side rides the commit to the presenter, which writes the line when it draws it. A
 //! frame drawn again without a new commit (a resize, the one-second refresh) is a line with
@@ -28,9 +28,10 @@
 //! `frame_ms` is the frame's work, the phases summed; `interval_ms` the time since the view's last
 //! presented frame; `input_wait_ms` how long the input waited for its frame (from its arrival to
 //! the commit, less every phase and the handlers' time: latency, not work, outside `frame_ms`);
-//! `acquire_wait_ms` the presenter's wait for its drawable (`get_current_texture` blocks until
-//! the next vsync frees one: a page that keeps up at 60 fps waits most of each 16.7 ms there), also
-//! outside `frame_ms`. Frames over 16.7 ms and over 50 ms of work are marked.
+//! `acquire_wait_ms` the presenter's wait for its drawable, also outside `frame_ms`:
+//! `get_current_texture` blocks until the next vsync frees one (a page that keeps up at 60 fps
+//! waits most of each 16.7 ms there), and on Metal also while earlier frames' GPU work holds every
+//! drawable (GPU backpressure: `summarize.py` flags a wait over one vsync interval). Frames over 16.7 ms and over 50 ms of work are marked.
 //!
 //! Off (the default), every hook is one cached flag test: no clock is read, nothing is formatted,
 //! no file is made. On, the drawing thread formats its line and hands it to a writer thread over a
@@ -144,7 +145,8 @@ impl PageWork {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PresentWork {
     pub thread: String,
-    /// The surface acquire: waiting for the next vsync's drawable. Not work: outside `frame_ms`.
+    /// The surface acquire: waiting for a drawable (vsync pacing or GPU backpressure). Not work:
+    /// outside `frame_ms`.
     pub acquire_wait_ms: f64,
     pub raster_ms: f64,
     pub present_ms: f64,

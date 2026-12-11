@@ -10,7 +10,9 @@ line per presented frame. This prints:
   and over 50 ms), for all new frames and for the frames of a scroll;
 - the interval between presented frames during a scroll (a gesture's first frame left out: its
   interval is the idle gap before it), input-to-present, the input's wait for its frame, and the
-  presenter's wait for its drawable (the vsync wait, `acquire_wait_ms`: not work, not in frame time);
+  presenter's wait for its drawable (`acquire_wait_ms`: vsync pacing or GPU backpressure; not in
+  frame time). A wait over one vsync interval is GPU backpressure (earlier frames' GPU work held
+  every drawable): those frames are counted on their own line and flagged GPU-BACKPRESSURE;
 - the frames grouped by cause: the phase that took most of each frame;
 - the worst N frames (default 20) with their phase breakdown, threads and counters;
 - every full box-tree rebuild during a scroll.
@@ -35,6 +37,13 @@ PHASES = ["dispatch", "script", "style", "layout", "paint", "raster", "present"]
 SCROLL_TAIL_MS = 300.0
 LONG_FRAME_MS = 16.7
 VERY_LONG_FRAME_MS = 50.0
+# One vsync interval at 60 Hz: an acquire wait longer than this is not pacing.
+VSYNC_MS = 16.7
+
+
+def backpressure(frame: dict) -> bool:
+    """The acquire waited longer than one vsync: the GPU, not the display, held the drawable."""
+    return (frame.get("acquire_wait_ms") or 0.0) > VSYNC_MS
 
 
 def upgrade(row: dict) -> dict:
@@ -120,7 +129,8 @@ def describe(f: dict) -> str:
     return (
         f"  t={f['t_ms'] / 1000:.3f}s frame={f['frame_ms']:.1f}ms interval={f.get('interval_ms', 0):.1f}ms "
         f"input_wait={f.get('input_wait_ms') or 0:.1f}ms acquire_wait={f.get('acquire_wait_ms') or 0:.1f}ms "
-        f"cause={dominant(f)} input={what}{' SCROLL' if f.get('_scroll') else ''}\n"
+        f"cause={dominant(f)} input={what}{' SCROLL' if f.get('_scroll') else ''}"
+        f"{' GPU-BACKPRESSURE' if backpressure(f) else ''}\n"
         f"    phases: {phases or '-'}\n"
         f"    threads: page={th.get('page')} present={th.get('present')}\n"
         f"    counters: restyled={c.get('elements_restyled', 0)} laid_out={c.get('boxes_laid_out', 0)} "
@@ -148,6 +158,12 @@ def summarize(frames: list[dict], include_all: bool = False, worst: int = 20) ->
     acquire = [f["acquire_wait_ms"] for f in frames if f.get("acquire_wait_ms") is not None]
     if acquire:
         out.append(stats_line("acquire wait for the drawable (vsync; not in frame time), all", acquire))
+        pressed = [f for f in frames if backpressure(f)]
+        out.append(
+            f"GPU backpressure (acquire wait over {VSYNC_MS} ms): {len(pressed)} frames "
+            f"({sum(1 for f in pressed if f.get('_scroll'))} during a scroll), "
+            f"p95={pct([f['acquire_wait_ms'] for f in pressed], 95):.1f} ms"
+        )
     if scroll:
         out.append(stats_line("frame time, scroll", [f["frame_ms"] for f in scroll]))
         out.append(
