@@ -207,6 +207,7 @@ impl ContentThread {
                     let mut endpoint = adopt(engine, view, cmd_rx, ev_tx);
                     endpoint.set_settle_keys(true);
                     endpoint.set_wake_window(true);
+                    endpoint.enable_dialogs();
                     endpoint.set_command_wake(cmd_wake_for_thread);
                     endpoint.set_accessibility_generation(generation_for_thread);
                     let _ = boot_tx.send(Ok(Boot {
@@ -1925,6 +1926,7 @@ mod tests {
                     replace: flag,
                     nav_id,
                     from_user,
+                    ..
                 } if url.contains(needle) => Some((url.clone(), *flag, *nav_id, *from_user)),
                 _ => None,
             });
@@ -1942,6 +1944,7 @@ mod tests {
                     replace: flag,
                     nav_id: nav,
                     from_user: false,
+                    initiator: String::new(),
                 }],
                 nav + 1,
             );

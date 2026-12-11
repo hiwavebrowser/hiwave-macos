@@ -86,6 +86,7 @@ fn commit_with(list: Arc<rustkit_layout::DisplayList>) -> crate::presenter::Fram
         canvas: [1.0; 4],
         modal_popup: false,
         web_fonts: Default::default(),
+        page_work: None,
     }
 }
 

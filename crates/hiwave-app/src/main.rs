@@ -55,6 +55,8 @@ mod webview;
 mod window_stall;
 
 #[cfg(all(target_os = "macos", feature = "rustkit"))]
+mod page_dialog;
+#[cfg(all(target_os = "macos", feature = "rustkit"))]
 mod webview_rustkit;
 #[cfg(all(target_os = "macos", feature = "rustkit"))]
 use hiwave_shield_intercept as shield_adapter;
@@ -88,6 +90,8 @@ mod content_webview_enum;
 mod chrome_webview_enum;
 mod chrome_state;
 mod tab_shortcuts;
+#[cfg(all(target_os = "macos", feature = "rustkit"))]
+mod tab_views;
 
 use content_webview_trait::ContentWebViewOps;
 #[cfg(target_os = "macos")]
@@ -112,7 +116,7 @@ const REPORT_HTML: &str = include_str!("ui/report.html");
 const REPORT_URL: &str = "hiwave://report";
 /// The document an `about:blank` navigation shows.
 const BLANK_HTML: &str = "<html><head></head><body></body></html>";
-const FIND_IN_PAGE_HELPER: &str = include_str!("ui/find_in_page.js");
+pub(crate) const FIND_IN_PAGE_HELPER: &str = include_str!("ui/find_in_page.js");
 const CONTEXT_MENU_HELPER: &str = include_str!("ui/context_menu.js");
 const AUDIO_DETECTOR: &str = include_str!("ui/audio_detector.js");
 const AUTOFILL_HELPER: &str = include_str!("ui/autofill.js");
@@ -282,6 +286,13 @@ enum UserEvent {
     // An inserted script's fetch finished. The event only wakes the loop;
     // MainEventsCleared runs the script on the live turn.
     LiveTurn,
+    /// MULTI-VIEW-TABS: what a tab's page reported (its title, its committed
+    /// URL), for that tab whether or not it is shown.
+    TabPageUpdate {
+        tab: u64,
+        url: Option<String>,
+        title: Option<String>,
+    },
     // Focus mode events
     EnterFocusMode,
     ExitFocusMode,
@@ -728,16 +739,188 @@ fn sync_page_visibility(window: &tao::window::Window, chrome: &ChromeView, conte
     }
 }
 
+thread_local! {
+    /// The page column's rect from the last `apply_layout`: a tab's view
+    /// built or shown later is placed there (MULTI-VIEW-TABS).
+    static LAST_CONTENT_RECT: std::cell::Cell<Option<Rect>> = const { std::cell::Cell::new(None) };
+}
+
+/// The page column's rect from the last layout, if there was one.
+fn last_content_rect() -> Option<Rect> {
+    LAST_CONTENT_RECT.with(|r| r.get())
+}
+
+/// MULTI-VIEW-TABS: a new tab's own content view, placed in the page column
+/// under the RustKit chrome. `None` when it cannot be built (the caller
+/// falls back to the shown view).
+#[cfg(all(target_os = "macos", feature = "rustkit"))]
+fn build_tab_view(
+    window: &tao::window::Window,
+    chrome: &ChromeView,
+    shield: &(Arc<std::sync::atomic::AtomicU64>, Arc<std::sync::atomic::AtomicBool>),
+) -> Option<Arc<UnifiedContentWebView>> {
+    let rect = last_content_rect()?;
+    let at = rect.position.to_logical::<f64>(1.0);
+    let size = rect.size.to_logical::<f64>(1.0);
+    let bounds = rustkit_viewhost::Bounds::new(at.x as i32, at.y as i32, size.width as u32, size.height as u32);
+    match webview_rustkit::RustKitView::content(window, bounds, shield.clone()) {
+        Ok(view) => {
+            if let ChromeView::RustKit(ref chrome) = *chrome {
+                rustkit_viewhost::raise_raw_view_above(chrome.host_view_raw(), view.host_view_raw());
+            }
+            Some(Arc::new(UnifiedContentWebView::RustKit(Arc::new(view))))
+        }
+        Err(e) => {
+            warn!(error = %e, "Could not build a view for the tab; reusing the shown view");
+            None
+        }
+    }
+}
+
+/// MULTI-VIEW-TABS: the chrome for a tab shown with its live view (no
+/// load): its address, title and back/forward state, as a load would have
+/// left them.
+#[cfg(all(target_os = "macos", feature = "rustkit"))]
+fn show_live_tab(url: &str, state: &Arc<Mutex<AppState>>, content: &UnifiedContentWebView, chrome: &impl ChromeUi) {
+    use crate::webview::IWebContent as _;
+    let shown = if url == NEW_TAB_URL { "" } else { url };
+    info!(url = %crate::page_url_for_log(url), "Showing the tab's live view (no reload)");
+    chrome_url(chrome, shown);
+    let title = state.lock().ok().and_then(|s| s.shell.get_active_tab().and_then(|t| t.title.clone()));
+    if let Some(title) = title {
+        chrome_title(chrome, &title);
+    }
+    if let UnifiedContentWebView::RustKit(ref view) = *content {
+        chrome_nav_state(chrome, view.can_go_back(), view.can_go_forward());
+        chrome_loading(chrome, view.page_loading());
+    }
+    sync_shield_to_chrome(state, chrome);
+}
+
+/// MULTI-VIEW-TABS: the find bar's count and query from the shown tab's
+/// answer (`None`: no matches to show).
+#[cfg(all(target_os = "macos", feature = "rustkit"))]
+fn chrome_find_state(chrome: &impl ChromeUi, state: Option<&tab_views::FindState>) {
+    let json = find_state_json(state);
+    let _ = chrome.eval(&format!("if(window.hiwaveChrome) {{ hiwaveChrome.updateFindState({json}); }}"));
+}
+
+/// MULTI-VIEW-TABS: the find bar as the shown tab left it: open with its
+/// query and count, or closed (section 4.4).
+#[cfg(all(target_os = "macos", feature = "rustkit"))]
+fn chrome_find_bar(chrome: &impl ChromeUi, state: Option<&tab_views::FindState>) {
+    let json = find_state_json(state);
+    let _ = chrome.eval(&format!(
+        "if(window.hiwaveChrome && hiwaveChrome.showFindForTab) {{ hiwaveChrome.showFindForTab({json}); }}"
+    ));
+}
+
+#[cfg(all(target_os = "macos", feature = "rustkit"))]
+fn find_state_json(state: Option<&tab_views::FindState>) -> serde_json::Value {
+    state.map_or(serde_json::Value::Null, |s| {
+        serde_json::json!({ "query": s.query, "count": s.count, "index": s.index, "case_sensitive": s.case_sensitive })
+    })
+}
+
+/// MULTI-VIEW-TABS: one turn for a tab's page that is not shown. Its
+/// reports go to its own tab; a navigation its script starts is followed
+/// for web URLs only (VT1). Nothing is drawn. An inline page
+/// (`HIWAVE_CONTENT_THREAD=0`) loads a slice per wake and runs its timers
+/// once per `BACKGROUND_TURN`; a content-thread page runs itself.
+#[cfg(all(target_os = "macos", feature = "rustkit"))]
+fn pump_background_tab(
+    tab: hiwave_core::types::TabId,
+    view: &webview_rustkit::RustKitView,
+    inline: bool,
+    now: std::time::Instant,
+    views: &std::cell::RefCell<tab_views::TabViews>,
+    proxy: &tao::event_loop::EventLoopProxy<UserEvent>,
+) {
+    if inline {
+        if view.step_load() {
+            return;
+        }
+        if views.borrow_mut().background_turn_due(tab, now) {
+            view.process_events();
+        }
+    } else {
+        view.process_events();
+    }
+    if let Some((url, _)) = view.take_script_navigation() {
+        if url.starts_with("http://") || url.starts_with("https://") {
+            // NAV-FORMS: what asked, as for the shown view's script navigations.
+            info!(
+                ?tab,
+                url = %crate::page_url_for_log(&url),
+                initiator = %view.script_navigation_initiator(),
+                "Background tab navigation"
+            );
+            let _ = view.wry_load_url(&url);
+        } else {
+            info!(?tab, url = %crate::page_url_for_log(&url), "Background tab navigation not followed (VT1: web URLs only)");
+        }
+    }
+    let updates = view.take_chrome_updates();
+    if updates.url.is_some() || updates.title.is_some() {
+        let _ = proxy.send_event(UserEvent::TabPageUpdate { tab: tab.0, url: updates.url, title: updates.title });
+    }
+    if let Some(url) = updates.finished {
+        let _ = proxy.send_event(UserEvent::RecordVisit { url });
+    }
+}
+
+/// MULTI-VIEW-TABS: bring the shown view in line with the shell's active tab
+/// (a new view for a tab seen first, show and hide, drop the views of closed
+/// tabs) and give the view on screen. With the flag off, the one view.
+#[cfg(all(target_os = "macos", feature = "rustkit"))]
+fn reconcile_tab_views(
+    views: &std::cell::RefCell<tab_views::TabViews>,
+    state: &Arc<Mutex<AppState>>,
+    make: impl FnOnce() -> Option<Arc<UnifiedContentWebView>>,
+    chrome: &impl ChromeUi,
+) -> Arc<UnifiedContentWebView> {
+    let mut views = views.borrow_mut();
+    if !views.per_tab() {
+        return views.active_content();
+    }
+    let Ok(s) = state.lock() else {
+        return views.active_content();
+    };
+    let active = s.shell.get_active_tab().map(|tab| tab.id);
+    if let Some(tab) = active {
+        if let tab_views::Activation::Shown { load } = views.activate(tab, make) {
+            let content = views.active_content();
+            if let Some(rect) = last_content_rect() {
+                let _ = content.set_bounds(rect);
+            }
+            chrome.keep_on_top();
+            info!(?tab, load, live = views.live_count(), "Tab view shown");
+        }
+    }
+    let closed = views.retain(|tab| s.shell.get_tab(tab).is_some());
+    drop(s);
+    if !closed.is_empty() {
+        info!(?closed, live = views.live_count(), "Tab views dropped");
+    }
+    views.active_content()
+}
+
 /// The chrome document for a RustKit view: the bridge and the outside-click
 /// helper (CH3.A3), which needs the body, so it runs at the document's end.
 fn chrome_html_with_bridge() -> String {
     html_with_bridge(CHROME_HTML, CHROME_OUTSIDE_CLICK)
 }
 
-/// What Cmd+L (the Focus Address Bar menu item) runs in the chrome.
-#[cfg(target_os = "macos")]
+/// What Cmd+L (the Focus Address Bar menu item) and a new tab run in the
+/// chrome.
 const FOCUS_ADDRESS_BAR_JS: &str =
     "document.getElementById('urlInput').focus(); document.getElementById('urlInput').select();";
+
+/// What a tab switch to a page runs in the chrome: the address bar drops
+/// what was typed and lets go of the focus, and shows the page's URL (the
+/// state this turn sent, `updateUrl`, which a focused, edited bar skips).
+const RELEASE_ADDRESS_BAR_JS: &str = "(function () { var u = document.getElementById('urlInput'); \
+     urlInputEdited = false; if (document.activeElement === u) u.blur(); u.value = urlBarPageUrl; })();";
 
 /// Load one of the app's own documents (the chrome, a panel; built with
 /// [`html_with_bridge`]) into `view`, and make it an app-owned view first (CH3.A7): only
@@ -1056,11 +1239,15 @@ fn pump_rustkit_panel(
     devtools: &mut devtools_panel::Devtools,
     inspector: &dyn ChromeUi,
     click_proxy: &tao::event_loop::EventLoopProxy<UserEvent>,
+    dialog_wake: &Arc<dyn Fn() + Send + Sync>,
 ) -> Option<rustkit_viewhost::ViewId> {
     let PanelView::RustKit(ref view) = *panel else {
         return None;
     };
     view.process_events();
+    // #1838 R2: a panel's alert, confirm or prompt (Settings' "Clear data")
+    // as a sheet on the panel's own window.
+    page_dialog::pump(view, dialog_wake);
     if let Some(id) = view.input_view() {
         for event in rustkit_viewhost::drain_input_view(id) {
             view.note_input(&event);
@@ -1184,6 +1371,7 @@ fn apply_layout(
     // column (page, Inspector, shelf) to the views below it.
     chrome.compose(width, height, (sidebar_width, chrome_height, content_width, (height - chrome_height).max(0.0)));
     let _ = content.set_bounds(content_rect);
+    LAST_CONTENT_RECT.with(|r| r.set(Some(content_rect)));
     // A RustKit panel is built when it first opens (CH3.A4b).
     let build = |rect: Rect, html: &'static str, name: &'static str| rustkit_panel(window, rect, html, name);
     inspector.lay_out(inspector_rect, build);
@@ -1212,6 +1400,31 @@ fn ipc_log_shape(body: &str, response: &ipc::IpcResponse) -> String {
 /// The chrome's `window.ipc` messages, as the WebKit chrome view hands
 /// them over. A function, not the handler closure, so the RustKit chrome
 /// view (CH3.A2) can feed it the same messages.
+/// What the app does for an `execute_command` answer's `result` (the
+/// command palette, from the chrome or the shelf): the events to send.
+fn command_action_events(result: &serde_json::Value) -> Vec<UserEvent> {
+    let Some(action) = result.get("action").and_then(|a| a.as_str()) else {
+        return Vec::new();
+    };
+    match action {
+        "navigate" => match result.get("url").and_then(|u| u.as_str()) {
+            Some(url) => vec![UserEvent::Navigate(url.to_string(), NavInitiator::Browser)],
+            None => vec![UserEvent::NewTab],
+        },
+        // The command already made the tab (`handle_execute_command`).
+        "new_tab" => vec![UserEvent::SyncTabs, UserEvent::SyncWorkspaces, UserEvent::NewTab],
+        "reload" => vec![UserEvent::Reload],
+        "go_back" => vec![UserEvent::GoBack],
+        "go_forward" => vec![UserEvent::GoForward],
+        // Vault is now accessed via Settings
+        "open_vault" => vec![UserEvent::OpenSettings],
+        _ => {
+            info!("Unhandled action: {}", action);
+            Vec::new()
+        }
+    }
+}
+
 fn handle_chrome_ipc(
     body: &str,
     chrome_proxy: &tao::event_loop::EventLoopProxy<UserEvent>,
@@ -1284,44 +1497,13 @@ fn handle_chrome_ipc(
                     }
                 }
             }
-            IpcMessage::ExecuteCommand { ref id } => {
-                let _cmd_id = id.clone();
+            IpcMessage::ExecuteCommand { .. } => {
                 let response = ipc::commands::handle_message(&chrome_state, msg);
                 info!("Command execution response: {}", ipc_log_shape(body, &response));
-
                 if let ipc::IpcResponse::Success { data } = response {
                     if let Some(result) = data.get("result") {
-                        if let Some(action) = result.get("action").and_then(|a| a.as_str())
-                        {
-                            match action {
-                                "navigate" => {
-                                    if let Some(url) =
-                                        result.get("url").and_then(|u| u.as_str())
-                                    {
-                                        let _ = chrome_proxy.send_event(
-                                            UserEvent::Navigate(url.to_string(), NavInitiator::Browser),
-                                        );
-                                    } else {
-                                        let _ = chrome_proxy.send_event(UserEvent::NewTab);
-                                    }
-                                }
-                                "reload" => {
-                                    let _ = chrome_proxy.send_event(UserEvent::Reload);
-                                }
-                                "go_back" => {
-                                    let _ = chrome_proxy.send_event(UserEvent::GoBack);
-                                }
-                                "go_forward" => {
-                                    let _ = chrome_proxy.send_event(UserEvent::GoForward);
-                                }
-                                "open_vault" => {
-                                    // Vault is now accessed via Settings
-                                    let _ = chrome_proxy.send_event(UserEvent::OpenSettings);
-                                }
-                                _ => {
-                                    info!("Unhandled action: {}", action);
-                                }
-                            }
+                        for event in command_action_events(result) {
+                            let _ = chrome_proxy.send_event(event);
                         }
                     }
                 }
@@ -1350,12 +1532,29 @@ fn handle_chrome_ipc(
                 info!("Activate workspace response: {}", ipc_log_shape(body, &response));
                 let _ = chrome_proxy.send_event(UserEvent::SyncWorkspaces);
                 let _ = chrome_proxy.send_event(UserEvent::SyncTabs);
-                let active_url = chrome_state
-                    .lock()
-                    .ok()
-                    .and_then(|s| s.shell.get_active_tab().map(|tab| tab.url.to_string()));
-                if let Some(url) = active_url {
-                    let _ = chrome_proxy.send_event(UserEvent::Navigate(url, NavInitiator::Browser));
+                #[cfg(all(target_os = "macos", feature = "rustkit"))]
+                let per_tab = tab_views::view_per_tab_enabled();
+                #[cfg(not(all(target_os = "macos", feature = "rustkit")))]
+                let per_tab = false;
+                if per_tab {
+                    // MULTI-VIEW-TABS: the workspace's tab is shown as a
+                    // selection, so a tab with a live view does not reload.
+                    let active = chrome_state.lock().ok().and_then(|mut s| {
+                        let id = s.shell.get_active_tab().map(|tab| tab.id)?;
+                        s.tab_to_show = Some(id);
+                        Some(id.0)
+                    });
+                    if let Some(id) = active {
+                        let _ = chrome_proxy.send_event(UserEvent::ShowSelectedTab(id));
+                    }
+                } else {
+                    let active_url = chrome_state
+                        .lock()
+                        .ok()
+                        .and_then(|s| s.shell.get_active_tab().map(|tab| tab.url.to_string()));
+                    if let Some(url) = active_url {
+                        let _ = chrome_proxy.send_event(UserEvent::Navigate(url, NavInitiator::Browser));
+                    }
                 }
             }
             IpcMessage::DeleteWorkspace { .. } => {
@@ -1655,48 +1854,15 @@ fn handle_shelf_ipc(
                         let _ = shelf_proxy.send_event(UserEvent::ShowCommands(json));
                     }
                 }
-                IpcMessage::ExecuteCommand { ref id } => {
-                    let _cmd_id = id.clone();
+                IpcMessage::ExecuteCommand { .. } => {
                     let response = ipc::commands::handle_message(shelf_state, msg);
                     info!("Command execution response: {}", ipc_log_shape(body, &response));
                     // Close shelf after executing command
                     let _ = shelf_proxy.send_event(UserEvent::CollapseShelf);
-
                     if let ipc::IpcResponse::Success { data } = response {
                         if let Some(result) = data.get("result") {
-                            if let Some(action) =
-                                result.get("action").and_then(|a| a.as_str())
-                            {
-                                match action {
-                                    "navigate" => {
-                                        if let Some(url) =
-                                            result.get("url").and_then(|u| u.as_str())
-                                        {
-                                            let _ = shelf_proxy.send_event(
-                                                UserEvent::Navigate(url.to_string(), NavInitiator::Browser),
-                                            );
-                                        } else {
-                                            let _ =
-                                                shelf_proxy.send_event(UserEvent::NewTab);
-                                        }
-                                    }
-                                    "reload" => {
-                                        let _ = shelf_proxy.send_event(UserEvent::Reload);
-                                    }
-                                    "go_back" => {
-                                        let _ = shelf_proxy.send_event(UserEvent::GoBack);
-                                    }
-                                    "go_forward" => {
-                                        let _ =
-                                            shelf_proxy.send_event(UserEvent::GoForward);
-                                    }
-                                    "open_vault" => {
-                                        // Vault is now accessed via Settings
-                                        let _ =
-                                            shelf_proxy.send_event(UserEvent::OpenSettings);
-                                    }
-                                    _ => {}
-                                }
+                            for event in command_action_events(result) {
+                                let _ = shelf_proxy.send_event(event);
                             }
                         }
                     }
@@ -2058,6 +2224,93 @@ fn sync_history_to_chrome(state: &Arc<Mutex<AppState>>, chrome: &impl ChromeUi) 
         let history = s.visit_history_snapshot();
         let json = serde_json::to_string(&history).unwrap_or_else(|_| "[]".to_string());
         chrome.send_state("history", json);
+    }
+}
+
+/// A new tab (`UserEvent::NewTab`: Cmd+T, the + button, the command
+/// palette): the start page in the content view and an empty address bar
+/// that has the keyboard, as Chrome focuses the new tab's omnibox. Without
+/// the keyboard, a URL typed after Cmd+T went to the start page when the
+/// page had held the keyboard, and nothing loaded (NEWTAB-URL-NO-LOAD).
+fn open_new_tab_page(state: &Arc<Mutex<AppState>>, content: &impl ContentWebViewOps, chrome: &impl ChromeUi) {
+    info!("New tab - navigating to start page");
+    load_new_tab(content);
+    chrome_url(chrome, "");
+    sync_shield_to_chrome(state, chrome);
+    let _ = chrome.eval(FOCUS_ADDRESS_BAR_JS);
+    chrome.take_keyboard();
+}
+
+/// `UserEvent::Navigate` as the event loop handles it: the shown tab's view is the one that loads
+/// (MULTI-VIEW-TABS), then the content view navigates. The first one at startup is the restored
+/// session's tab.
+#[cfg(all(target_os = "macos", feature = "rustkit"))]
+fn on_navigate(
+    views: &std::cell::RefCell<tab_views::TabViews>,
+    url: String,
+    initiator: NavInitiator,
+    state: &Arc<Mutex<AppState>>,
+    content: &impl ContentWebViewOps,
+    chrome: &impl ChromeUi,
+) -> NavOutcome {
+    // Bound first: an `if let` scrutinee's `Ref` lives through its block, and `borrow_mut` in
+    // it panicked on the first navigation (the restored tab), flag off or on (#1842 batch 208).
+    let shown = views.borrow().active_tab();
+    if let Some(tab) = shown {
+        views.borrow_mut().mark_loaded(tab);
+    }
+    navigate_content(url, initiator, state, content, chrome)
+}
+
+/// `UserEvent::NewTab` as the event loop handles it: the shown tab's view loads the start page.
+#[cfg(all(target_os = "macos", feature = "rustkit"))]
+fn on_new_tab(
+    views: &std::cell::RefCell<tab_views::TabViews>,
+    state: &Arc<Mutex<AppState>>,
+    content: &impl ContentWebViewOps,
+    chrome: &impl ChromeUi,
+) {
+    // Bound first: an `if let` scrutinee's `Ref` lives through its block, and `borrow_mut` in
+    // it panicked on the first navigation (the restored tab), flag off or on (#1842 batch 208).
+    let shown = views.borrow().active_tab();
+    if let Some(tab) = shown {
+        views.borrow_mut().mark_loaded(tab);
+    }
+    open_new_tab_page(state, content, chrome);
+}
+
+/// The tab a close or a switch selected (`UserEvent::ShowSelectedTab`):
+/// its page in the content view, and the keyboard where Chrome puts it for
+/// that tab: a new tab page's address bar, else the page, with the bar
+/// showing the page's URL and not what was typed in another tab (#1790 R1).
+fn show_selected_tab(state: &Arc<Mutex<AppState>>, content: &impl ContentWebViewOps, chrome: &impl ChromeUi, id: u64) {
+    show_selected_tab_view(state, content, chrome, id, |_| false);
+}
+
+/// [`show_selected_tab`], where `live(url)` shows the tab's own live view as
+/// it was and says so (MULTI-VIEW-TABS); otherwise the tab's URL is loaded.
+pub(crate) fn show_selected_tab_view(
+    state: &Arc<Mutex<AppState>>,
+    content: &impl ContentWebViewOps,
+    chrome: &impl ChromeUi,
+    id: u64,
+    live: impl FnOnce(&str) -> bool,
+) {
+    // An intervening shortcut or close may already have selected another tab.
+    let url = state.lock().ok().and_then(|mut s| s.take_selected_tab_url(id));
+    let Some(url) = url else {
+        return;
+    };
+    let new_tab_page = url == NEW_TAB_URL;
+    if !live(&url) && navigate_content(url, NavInitiator::Browser, state, content, chrome) != NavOutcome::Followed {
+        return;
+    }
+    if new_tab_page {
+        let _ = chrome.eval(FOCUS_ADDRESS_BAR_JS);
+        chrome.take_keyboard();
+    } else {
+        let _ = chrome.eval(RELEASE_ADDRESS_BAR_JS);
+        content.take_keyboard();
     }
 }
 
@@ -2458,6 +2711,11 @@ mod idle_page_tests;
 
 #[cfg(all(test, target_os = "macos", feature = "rustkit"))]
 mod close_tab_tests;
+
+#[cfg(all(test, target_os = "macos", feature = "rustkit"))]
+mod startup_restore_tests;
+#[cfg(all(test, target_os = "macos", feature = "rustkit"))]
+mod tab_views_tests;
 
 #[cfg(all(test, target_os = "macos", feature = "rustkit"))]
 mod report_page_tests;
@@ -3391,6 +3649,14 @@ fn main() {
             .map(|tab| tab.url.to_string())
             .unwrap_or_else(|| NEW_TAB_URL.to_string())
     };
+    // The shield's blocked-request counter and the Settings "shield" switch
+    // (SHIELD-SETTING-UNWIRED), shared by every content view (one per tab
+    // with MULTI-VIEW-TABS).
+    #[cfg(all(target_os = "macos", feature = "rustkit"))]
+    let content_shield = (
+        Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        state.lock().unwrap().shield_switch(),
+    );
     // RustKit content webview (macOS with rustkit feature, default)
     #[cfg(all(target_os = "macos", feature = "rustkit"))]
     let content_webview = {
@@ -3405,11 +3671,7 @@ fn main() {
             content_bounds.size.to_logical::<f64>(1.0).height as u32,
         );
         
-        // Create blocked counter for shield integration
-        use std::sync::atomic::AtomicU64;
-        let blocked_counter = Arc::new(AtomicU64::new(0));
-        
-        let rustkit_view = RustKitView::with_shield_counter(&window, bounds, Some(blocked_counter))
+        let rustkit_view = RustKitView::content(&window, bounds, content_shield.clone())
             .expect("Failed to create RustKit view");
         // An inserted script's fetch finishes off this thread. Posting
         // here wakes `MainEventsCleared`, which runs the script. The loop
@@ -3898,6 +4160,7 @@ fn main() {
     let inspector_webview = Arc::new(inspector_webview);
 
     let chrome_for_events = Arc::clone(&chrome_webview);
+    #[cfg(not(all(target_os = "macos", feature = "rustkit")))]
     let content_for_events = Arc::clone(&content_webview);
     // CH3.A3: the RustKit chrome goes over the page, so its popups can
     // overlap it; it leaves the page column to the page (its region) until
@@ -3925,6 +4188,17 @@ fn main() {
     let shelf_for_events = Arc::clone(&shelf_webview);
     let inspector_for_events = Arc::clone(&inspector_webview);
     let state_for_events = Arc::clone(&state);
+    // MULTI-VIEW-TABS (VT1, `HIWAVE_VIEW_PER_TAB=1`): the content views, one
+    // per tab. It owns the startup view, so the view goes when its tab closes.
+    #[cfg(all(target_os = "macos", feature = "rustkit"))]
+    let tab_views = {
+        let per_tab = tab_views::view_per_tab_enabled();
+        let active = state.lock().ok().and_then(|s| s.shell.get_active_tab().map(|tab| tab.id));
+        if per_tab {
+            info!("One live content view per tab (HIWAVE_VIEW_PER_TAB)");
+        }
+        std::cell::RefCell::new(tab_views::TabViews::new(per_tab, active, content_webview))
+    };
     let chrome_height_for_events = Arc::clone(&chrome_height);
     let shelf_height_for_events = Arc::clone(&shelf_height);
     let inspector_height_for_events = Arc::clone(&inspector_height);
@@ -3984,6 +4258,17 @@ fn main() {
     // so the current state has to be carried between them.
     let modifiers = std::rc::Rc::new(std::cell::Cell::new(tao::keyboard::ModifiersState::empty()));
     let click_proxy = proxy.clone();
+    // DIALOGS: a page dialog's sheet, answered, wakes the loop to hand the
+    // answer to the page.
+    #[cfg(all(target_os = "macos", feature = "rustkit"))]
+    let dialog_wake: Arc<dyn Fn() + Send + Sync> = {
+        let proxy = Mutex::new(proxy.clone());
+        Arc::new(move || {
+            if let Ok(proxy) = proxy.lock() {
+                let _ = proxy.send_event(UserEvent::LiveTurn);
+            }
+        })
+    };
     // When the content page's next timer is due. The loop sleeps until
     // input otherwise, and a sleeping loop runs no timers.
     let live_wake = std::rc::Rc::new(std::cell::Cell::new(None::<std::time::Instant>));
@@ -4005,6 +4290,15 @@ fn main() {
             Some(at) => ControlFlow::WaitUntil(at),
             None => ControlFlow::Wait,
         };
+        // The view on screen for this turn: the active tab's (MULTI-VIEW-TABS)
+        // or the one shared view.
+        #[cfg(all(target_os = "macos", feature = "rustkit"))]
+        let content_for_events = reconcile_tab_views(
+            &tab_views,
+            &state_for_events,
+            || build_tab_view(&window, &chrome_for_events, &content_shield),
+            &*chrome_for_events,
+        );
 
         match event {
             Event::WindowEvent {
@@ -4257,6 +4551,9 @@ fn main() {
                             error!("Failed to persist workspace state: {}", e);
                         }
                     }
+                    // The frame log's last lines (a scroll right before closing); waits at
+                    // most 200 ms.
+                    rustkit_engine::flush_frame_log_on_exit();
                     *control_flow = ControlFlow::Exit;
                 } else {
                     // Secondary window close (settings, vault) - just hide it
@@ -4401,6 +4698,7 @@ fn main() {
                         &mut devtools,
                         &*inspector_for_events,
                         &click_proxy,
+                        &dialog_wake,
                     )),
                     inspector_for_events.get().and_then(|inspector| pump_rustkit_panel(
                         inspector,
@@ -4409,6 +4707,7 @@ fn main() {
                         &mut devtools,
                         &*inspector_for_events,
                         &click_proxy,
+                        &dialog_wake,
                     )),
                     match settings_window_for_events.lock().as_deref() {
                         Ok(Some((_, settings))) => pump_rustkit_panel(
@@ -4418,6 +4717,7 @@ fn main() {
                             &mut devtools,
                             &*inspector_for_events,
                             &click_proxy,
+                            &dialog_wake,
                         ),
                         _ => None,
                     },
@@ -4489,6 +4789,12 @@ fn main() {
                                 }
                                 continue;
                             }
+                            // MULTI-VIEW-TABS: input queued for a tab's view
+                            // that is no longer shown reaches nobody.
+                            if tab_views.borrow().per_tab() && view.input_view().is_some_and(|id| id != event.view) {
+                                trace!("input for a hidden tab's view dropped");
+                                continue;
+                            }
                             // When it arrived, for the W-gate's input-to-present
                             // figure (logged by the presenter with the frame).
                             view.note_input(&event);
@@ -4518,7 +4824,14 @@ fn main() {
                             if from_user {
                                 info!(url = %crate::page_url_for_log(&url), "Link clicked");
                             } else {
-                                info!(url = %crate::page_url_for_log(&url), "Script navigation");
+                                // NAV-FORMS: what asked (link, form, assign,
+                                // replace, reload, refresh) and the page's
+                                // innermost frames, places cut to origin and path.
+                                info!(
+                                    url = %crate::page_url_for_log(&url),
+                                    initiator = %view.script_navigation_initiator(),
+                                    "Script navigation"
+                                );
                             }
                             let _ = click_proxy.send_event(UserEvent::Navigate(url, NavInitiator::Page));
                         }
@@ -4532,15 +4845,28 @@ fn main() {
                         {
                             use crate::webview::IWebContent as _;
                             let updates = view.take_chrome_updates();
+                            // MULTI-VIEW-TABS: the URL and title go to this
+                            // view's own tab, even if another is shown by the
+                            // time the event is handled.
+                            let own_tab = tab_views.borrow().per_tab().then(|| tab_views.borrow().active_tab()).flatten();
+                            if let Some(tab) = own_tab.filter(|_| updates.url.is_some() || updates.title.is_some()) {
+                                let _ = click_proxy.send_event(UserEvent::TabPageUpdate {
+                                    tab: tab.0,
+                                    url: updates.url.clone(),
+                                    title: updates.title.clone(),
+                                });
+                            }
                             if let Some(url) = updates.url {
-                                let _ = click_proxy.send_event(UserEvent::UpdateUrl(url.clone()));
-                                let _ = click_proxy.send_event(UserEvent::UpdateActiveTabUrl(url));
+                                if own_tab.is_none() {
+                                    let _ = click_proxy.send_event(UserEvent::UpdateUrl(url.clone()));
+                                    let _ = click_proxy.send_event(UserEvent::UpdateActiveTabUrl(url));
+                                }
                                 let _ = click_proxy.send_event(UserEvent::NavigationStateChanged {
                                     can_go_back: view.can_go_back(),
                                     can_go_forward: view.can_go_forward(),
                                 });
                             }
-                            if let Some(title) = updates.title {
+                            if let Some(title) = updates.title.filter(|_| own_tab.is_none()) {
                                 let _ = click_proxy.send_event(UserEvent::UpdateTitle(title));
                             }
                             if updates.started {
@@ -4563,20 +4889,92 @@ fn main() {
                         if let Some((x, y)) = view.take_context_menu() {
                             show_page_context_menu(view, x, y);
                         }
+                        // DIALOGS: the page's alert, confirm or prompt as a sheet.
+                        page_dialog::pump(view, &dialog_wake);
+                    }
+                }
+                // MULTI-VIEW-TABS: the shown tab's find bar follows its
+                // page's answer; a hidden tab's answer is kept for it.
+                if tab_views.borrow().per_tab() {
+                    let answered = tab_views.borrow_mut().poll_finds();
+                    let views = tab_views.borrow();
+                    if let Some(tab) = views.active_tab().filter(|tab| answered.contains(tab)) {
+                        chrome_find_state(&*chrome_for_events, views.find_state(tab));
+                    }
+                }
+                // MULTI-VIEW-TABS: the tabs not shown keep their pages live.
+                let background = tab_views.borrow().background();
+                if !background.is_empty() {
+                    let now = std::time::Instant::now();
+                    let inline = !rustkit_engine::content_thread_enabled();
+                    for (tab, content) in background {
+                        if let UnifiedContentWebView::RustKit(ref view) = *content {
+                            pump_background_tab(tab, view, inline, now, &tab_views, &click_proxy);
+                        }
+                    }
+                    if inline {
+                        // An inline background page gets its turn at least
+                        // once a second, so the loop wakes for it.
+                        let next = now + tab_views::BACKGROUND_TURN;
+                        live_wake.set(Some(live_wake.get().map_or(next, |at| at.min(next))));
                     }
                 }
             }
             Event::UserEvent(user_event) => {
                 match user_event {
                     UserEvent::Navigate(url, initiator) => {
+                        #[cfg(all(target_os = "macos", feature = "rustkit"))]
+                        on_navigate(&tab_views, url, initiator, &state_for_events, &*content_for_events, &*chrome_for_events);
+                        #[cfg(not(all(target_os = "macos", feature = "rustkit")))]
                         navigate_content(url, initiator, &state_for_events, &*content_for_events, &*chrome_for_events);
                     }
                     UserEvent::ShowSelectedTab(id) => {
-                        // An intervening shortcut or close may already have selected another tab.
-                        let url = state_for_events.lock().ok().and_then(|mut s| s.take_selected_tab_url(id));
-                        if let Some(url) = url {
-                            navigate_content(url, NavInitiator::Browser, &state_for_events, &*content_for_events, &*chrome_for_events);
+                        // MULTI-VIEW-TABS: a tab with a live view of its own is
+                        // shown as it was; only a new view loads.
+                        #[cfg(all(target_os = "macos", feature = "rustkit"))]
+                        if tab_views.borrow().per_tab() {
+                            show_selected_tab_view(&state_for_events, &*content_for_events, &chrome_for_events, id, |url| {
+                                if tab_views.borrow_mut().take_fresh(hiwave_core::types::TabId(id)) {
+                                    return false;
+                                }
+                                show_live_tab(url, &state_for_events, &content_for_events, &*chrome_for_events);
+                                true
+                            });
+                            // Each tab's own find bar (section 4.4).
+                            let views = tab_views.borrow();
+                            chrome_find_bar(&*chrome_for_events, views.find_state(hiwave_core::types::TabId(id)));
+                        } else {
+                            show_selected_tab(&state_for_events, &*content_for_events, &chrome_for_events, id);
                         }
+                        #[cfg(not(all(target_os = "macos", feature = "rustkit")))]
+                        show_selected_tab(&state_for_events, &*content_for_events, &chrome_for_events, id);
+                    }
+                    UserEvent::TabPageUpdate { tab, url, title } => {
+                        #[cfg(all(target_os = "macos", feature = "rustkit"))]
+                        {
+                            let tab = hiwave_core::types::TabId(tab);
+                            let updates = webview_rustkit::ChromeUpdates { url: url.clone(), title: title.clone(), ..Default::default() };
+                            let active = match state_for_events.lock() {
+                                Ok(mut s) => {
+                                    tab_views::apply_page_update(&mut s, tab, &updates);
+                                    s.shell.get_active_tab().map(|t| t.id) == Some(tab)
+                                }
+                                Err(_) => false,
+                            };
+                            if active {
+                                if let Some(url) = &url {
+                                    chrome_url(&*chrome_for_events, url);
+                                    sync_shield_to_chrome(&state_for_events, &chrome_for_events);
+                                }
+                                if let Some(title) = title.as_deref().filter(|t| !t.trim().is_empty()) {
+                                    chrome_title(&*chrome_for_events, title);
+                                }
+                            }
+                            sync_tabs_to_chrome(&state_for_events, &chrome_for_events);
+                            sync_workspaces_to_chrome(&state_for_events, &chrome_for_events);
+                        }
+                        #[cfg(not(all(target_os = "macos", feature = "rustkit")))]
+                        let _ = (tab, url, title);
                     }
                     UserEvent::PersistTabSelection(id) => {
                         if let Ok(s) = state_for_events.lock() {
@@ -4676,13 +5074,10 @@ fn main() {
                         }
                     }
                     UserEvent::NewTab => {
-                        info!("New tab - navigating to start page");
-                        #[cfg(target_os = "macos")]
-                        load_new_tab(&*content_for_events);
-                        #[cfg(not(target_os = "macos"))]
-                        load_new_tab(&*content_for_events);
-                        chrome_url(&*chrome_for_events, "");
-                        sync_shield_to_chrome(&state_for_events, &chrome_for_events);
+                        #[cfg(all(target_os = "macos", feature = "rustkit"))]
+                        on_new_tab(&tab_views, &state_for_events, &*content_for_events, &chrome_for_events);
+                        #[cfg(not(all(target_os = "macos", feature = "rustkit")))]
+                        open_new_tab_page(&state_for_events, &*content_for_events, &chrome_for_events);
                     }
                     UserEvent::UpdateTitle(title) => {
                         let trimmed = title.trim();
@@ -4798,6 +5193,13 @@ fn main() {
                         }
                     }
                     UserEvent::FindInPage { query, case_sensitive, direction } => {
+                        // MULTI-VIEW-TABS: the search is the shown tab's; its
+                        // answer comes back through `poll_finds`.
+                        #[cfg(all(target_os = "macos", feature = "rustkit"))]
+                        if tab_views.borrow().per_tab() {
+                            tab_views.borrow_mut().find(&query, case_sensitive, &direction);
+                            return;
+                        }
                         let payload = serde_json::json!({
                             "query": query,
                             "case_sensitive": case_sensitive,
@@ -5441,6 +5843,9 @@ fn main() {
                             let mut state = state_for_events.lock().unwrap();
                             save_settings_reply(&mut state, settings_value)
                         }.to_string();
+                        // The shield switch may have changed: the toolbar's
+                        // shield state follows it (SHIELD-SETTING-UNWIRED).
+                        sync_shield_to_chrome(&state_for_events, &chrome_for_events);
 
                         if let Some((_, ref settings_wv)) = *settings_window_for_events.lock().unwrap() {
                             let script = format!("window.postMessage({}, '*');", result_json);
@@ -6280,6 +6685,15 @@ fn main() {
                             .map(|t| t.id.0.to_string() == *id)
                             .unwrap_or(false);
                         drop(s);
+                        // MULTI-VIEW-TABS: the toggled tab's own view, shown or not.
+                        #[cfg(all(target_os = "macos", feature = "rustkit"))]
+                        if tab_views.borrow().per_tab() {
+                            if let Ok(tab) = id.parse::<u64>() {
+                                tab_views.borrow().set_muted(hiwave_core::types::TabId(tab), new_muted);
+                            }
+                            let _ = proxy.send_event(UserEvent::SyncTabs);
+                            return;
+                        }
                         if is_active {
                             let script = if new_muted {
                                 "document.querySelectorAll('video, audio').forEach(el => el.muted = true);"
@@ -6600,6 +7014,9 @@ fn main() {
                     }
                 }
             }
+            // Every exit ends here, Cmd+Q (the app's terminate) included: write out the
+            // frame log's last lines, waiting at most 200 ms (SCROLL-LAG).
+            Event::LoopDestroyed => rustkit_engine::flush_frame_log_on_exit(),
             _ => {}
         }
 

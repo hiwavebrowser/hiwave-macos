@@ -839,3 +839,183 @@ fn a_navigation_ends_the_backoff() {
     engine.load_html(view, "<!doctype html><p>next</p>").unwrap();
     assert_eq!(engine.views[&view].lay.script_cooldown.get(), 0, "the new page inherited {left} cooling relayouts");
 }
+
+/// IDLE-RELAYOUT-FULL-REBUILD F2: workspace.google.com's accordion. A Lit element in the
+/// light DOM sets a custom property on its own inline style every tick (`setProgress`), and only
+/// its shadow tree's progress bar reads it, as a `transform`. Each write took a full build:
+/// the dirty set gave up on any write in a shadow scope (`full=shadow`). No sheet that can see
+/// the host reads its `style` attribute, so the write restyles the host alone: paint only.
+fn shadow_host_page(shadow_css: &str, document_css: &str) -> String {
+    format!(
+        "<!doctype html><style>body{{margin:0}}{document_css}</style>\
+         <x-acc><div slot=heading>Heading</div><p>body text</p></x-acc>\
+         <script>customElements.define('x-acc', class extends HTMLElement {{ constructor() {{ super(); \
+         this.attachShadow({{mode: 'open'}}).innerHTML = '<style>:host{{display:block;position:relative;padding-left:8px}}\
+         .bar{{position:absolute;left:0;top:0;width:3px;height:60px;background:rgb(26,115,232);\
+         transform:scaleY(calc(var(--p) / 100));transform-origin:0 0}}{shadow_css}</style>\
+         <div class=bar></div><slot name=heading></slot><slot></slot>'; }} }}); \
+         var host = document.querySelector('x-acc'), n = 0; \
+         requestAnimationFrame(function f() {{ n++; host.style.setProperty('--p', String(n * 7 % 100)); \
+         requestAnimationFrame(f); }});</script>"
+    )
+}
+
+#[test]
+fn a_custom_property_write_on_a_shadow_host_takes_the_short_path() {
+    let took = cross_check(&shadow_host_page("", ""), 12, "");
+    assert!(took >= 8, "the host's writes took the short path {took} times of 12 (last miss {:?})", last_restyle_miss_for_test());
+}
+
+/// The host's own shadow sheet reads its `style` attribute (`:host([style*=...])`): the write can
+/// change which rules match, so the page restyles in full, and paints what the full rebuild does.
+#[test]
+fn a_host_whose_shadow_sheet_reads_its_style_attribute_restyles_in_full() {
+    let took = cross_check(&shadow_host_page(":host([style*=\"--p: 3\"]) .bar{background:red}", ""), 12, "");
+    assert_eq!(took, 0, "a sheet reads the attribute written");
+}
+
+/// A slotted element's inline style, read by the host's `::slotted([style])`: in full.
+#[test]
+fn a_slotted_element_whose_style_attribute_a_shadow_sheet_reads_restyles_in_full() {
+    let page = "<!doctype html><style>body{margin:0}</style>\
+         <x-s><p id=s>slotted</p></x-s>\
+         <script>customElements.define('x-s', class extends HTMLElement { constructor() { super(); \
+         this.attachShadow({mode: 'open'}).innerHTML = '<style>::slotted([style*=\"red\"]){font-size:30px}</style><slot></slot>'; } }); \
+         var s = document.getElementById('s'), n = 0; \
+         requestAnimationFrame(function f() { n++; s.style.color = n % 2 ? 'red' : 'blue'; requestAnimationFrame(f); });</script>";
+    let took = cross_check(page, 8, "");
+    assert_eq!(took, 0, "the shadow sheet reads the attribute written");
+}
+
+/// A slotted element's paint write, no sheet reading `style`: the short path; the build reaches
+/// it through its slot (the flat tree).
+#[test]
+fn a_paint_write_on_a_slotted_element_takes_the_short_path() {
+    let page = "<!doctype html><style>body{margin:0}</style>\
+         <x-s><p id=s>slotted</p></x-s>\
+         <script>customElements.define('x-s', class extends HTMLElement { constructor() { super(); \
+         this.attachShadow({mode: 'open'}).innerHTML = '<style>::slotted(p){margin:4px}</style><slot></slot>'; } }); \
+         var s = document.getElementById('s'), n = 0; \
+         requestAnimationFrame(function f() { n++; s.style.color = 'rgb(' + (n * 20 % 256) + ',0,0)'; requestAnimationFrame(f); });</script>";
+    let took = cross_check(page, 8, "");
+    assert!(took >= 5, "the slotted element's writes took the short path {took} times of 8 (last miss {:?})", last_restyle_miss_for_test());
+}
+
+/// workspace.google.com's sheet has `.button[style*=--material-icon] ...`: every inline style
+/// write on the page applied the `style` rules (a subtree restyle) and was not paint. A write
+/// that leaves the test as it was takes the short path; one that flips it paints as the full
+/// rebuild.
+#[test]
+fn a_document_style_attribute_rule_the_write_cannot_flip_keeps_the_short_path() {
+    let took = cross_check(&shadow_host_page("", ".btn[style*=--material-icon] .c:after{content:'i'}"), 12, "");
+    assert!(took >= 8, "short path {took} times of 12 (last miss {:?})", last_restyle_miss_for_test());
+}
+
+#[test]
+fn a_write_that_flips_a_document_style_attribute_rule_paints_as_the_full_rebuild() {
+    let page = "<!doctype html><style>body{margin:0} [style*=red] i{display:block;width:40px;height:9px;background:#08f}</style>\
+         <div id=a><i></i></div><script>var a = document.getElementById('a'), n = 0; \
+         requestAnimationFrame(function f() { n++; a.style.color = n % 2 ? 'red' : 'blue'; requestAnimationFrame(f); });</script>";
+    cross_check(page, 8, "");
+}
+
+/// workspace.google.com: the accordion host sits under a div slotted into another custom
+/// element's shadow tree (`gws-accordion-5050-container`). The restyle build walks the flat tree,
+/// so it reaches the host through that slot (it missed "a written element was not reached").
+#[test]
+fn a_write_on_a_host_under_a_slotted_ancestor_takes_the_short_path() {
+    let page = shadow_host_page("", "").replace(
+        "<x-acc><div slot=heading>Heading</div><p>body text</p></x-acc>",
+        "<x-outer><div class=col><x-acc><div slot=heading>Heading</div><p>body text</p></x-acc></div></x-outer>",
+    ).replace(
+        "var host = ",
+        "customElements.define('x-outer', class extends HTMLElement { constructor() { super(); \
+         this.attachShadow({mode: 'open'}).innerHTML = '<div class=frame><slot></slot></div>'; } }); var host = ",
+    );
+    let took = cross_check(&page, 12, "");
+    assert!(took >= 8, "short path {took} times of 12 (last miss {:?})", last_restyle_miss_for_test());
+}
+
+/// A write inside a shadow tree, no sheet reading `style`: the short path, as in the document
+/// (SHADOW-SCOPED-DIRTYSET places it by the tree's own rules), painting as the full rebuild.
+#[test]
+fn a_paint_write_inside_a_shadow_tree_takes_the_short_path() {
+    let page = "<!doctype html><style>body{margin:0}</style><x-i></x-i>\
+         <script>customElements.define('x-i', class extends HTMLElement { constructor() { super(); \
+         this.attachShadow({mode: 'open'}).innerHTML = '<style>.b{width:50px;height:20px}</style><div class=b></div>'; } }); \
+         var b = document.querySelector('x-i').shadowRoot.querySelector('.b'), n = 0; \
+         requestAnimationFrame(function f() { n++; b.style.backgroundColor = 'rgb(0,' + (n * 20 % 256) + ',0)'; requestAnimationFrame(f); });</script>";
+    let took = cross_check(page, 8, "");
+    assert!(took >= 5, "short path {took} times of 8 (last miss {:?})", last_restyle_miss_for_test());
+}
+
+/// A write inside a shadow tree whose own sheet reads `[style]`: in full, painting as the full
+/// rebuild.
+#[test]
+fn a_write_inside_a_shadow_tree_whose_sheet_reads_style_restyles_in_full() {
+    let page = "<!doctype html><style>body{margin:0}</style><x-i></x-i>\
+         <script>customElements.define('x-i', class extends HTMLElement { constructor() { super(); \
+         this.attachShadow({mode: 'open'}).innerHTML = '<style>.b{width:50px;height:20px} .b[style*=red]{width:90px}</style><div class=b></div>'; } }); \
+         var b = document.querySelector('x-i').shadowRoot.querySelector('.b'), n = 0; \
+         requestAnimationFrame(function f() { n++; b.style.backgroundColor = n % 2 ? 'red' : 'blue'; requestAnimationFrame(f); });</script>";
+    assert_eq!(cross_check(page, 8, ""), 0);
+}
+
+/// IDLE-RELAYOUT F3 (youtube): components are built off the document every tick (a constructor
+/// attaches a shadow root before the element is inserted), and `customElements.define` runs for
+/// names no rule asks `:defined` of. Each marked the page without a log record, so the frame's
+/// paint write beside them took the full build (`full=unlogged_mark`).
+fn f3_page(each_frame: &str) -> String {
+    page(
+        200,
+        &format!("{BACKGROUND} if (k == 0) {{ {each_frame} }}"),
+    )
+}
+
+#[test]
+fn a_shadow_root_attached_off_the_document_keeps_the_short_path() {
+    let took = cross_check(
+        &f3_page("var c = document.createElement('div'); c.attachShadow({mode: 'open'}).innerHTML = '<b>x</b>';"),
+        8,
+        "",
+    );
+    assert!(took >= 5, "short path {took} times of 8 (last miss {:?})", last_restyle_miss_for_test());
+}
+
+#[test]
+fn a_definition_no_rule_asks_defined_of_keeps_the_short_path() {
+    let took = cross_check(&f3_page("customElements.define('x-n' + n, class extends HTMLElement {});"), 8, "");
+    assert!(took >= 5, "short path {took} times of 8 (last miss {:?})", last_restyle_miss_for_test());
+}
+
+/// A `:not(:defined)` rule hides the element until its name is defined: the definition restyles
+/// the page, painting as the full rebuild.
+#[test]
+fn a_definition_a_defined_rule_reads_paints_as_the_full_rebuild() {
+    let page = "<!doctype html><style>body{margin:0} x-late{display:block;width:60px;height:20px;background:#0a0} \
+         x-late:not(:defined){display:none}</style><x-late></x-late><div id=t style='width:10px;height:10px;background:#00f'></div>\
+         <script>var n = 0; requestAnimationFrame(function f() { n++; document.getElementById('t').style.backgroundColor = 'rgb(0,0,' + (n * 30 % 256) + ')'; \
+         if (n == 3) customElements.define('x-late', class extends HTMLElement {}); requestAnimationFrame(f); });</script>";
+    cross_check(page, 8, "");
+}
+
+/// The same with the `:defined` rule in a shadow tree's sheet.
+#[test]
+fn a_definition_a_shadow_sheet_reads_paints_as_the_full_rebuild() {
+    let page = "<!doctype html><style>body{margin:0}</style><x-host></x-host><div id=t style='width:10px;height:10px;background:#00f'></div>\
+         <script>var h = document.querySelector('x-host').attachShadow({mode: 'open'}); \
+         h.innerHTML = '<style>x-late{display:block;width:60px;height:20px;background:#0a0} x-late:not(:defined){display:none}</style><x-late></x-late>'; \
+         var n = 0; requestAnimationFrame(function f() { n++; document.getElementById('t').style.backgroundColor = 'rgb(0,0,' + (n * 30 % 256) + ')'; \
+         if (n == 3) customElements.define('x-late', class extends HTMLElement {}); requestAnimationFrame(f); });</script>";
+    cross_check(page, 8, "");
+}
+
+/// A component built off the document and then inserted shows its shadow tree.
+#[test]
+fn a_component_built_off_the_document_then_inserted_paints_as_the_full_rebuild() {
+    let page = "<!doctype html><style>body{margin:0}</style><div id=t style='width:10px;height:10px;background:#00f'></div>\
+         <script>var n = 0, c; requestAnimationFrame(function f() { n++; document.getElementById('t').style.backgroundColor = 'rgb(0,0,' + (n * 30 % 256) + ')'; \
+         if (n == 2) { c = document.createElement('div'); c.attachShadow({mode: 'open'}).innerHTML = '<i style=\"display:block;width:50px;height:9px;background:#a00\"></i>'; } \
+         if (n == 4) document.body.appendChild(c); requestAnimationFrame(f); });</script>";
+    cross_check(page, 8, "");
+}
