@@ -51,6 +51,17 @@ class Compare(unittest.TestCase):
         self.assertFalse(res["green"])
         self.assertEqual(res["lost"], ["wikipedia:readable"])
 
+    def test_a_memory_cut_is_not_comparable_and_never_lost(self):
+        # REPLAY-INTERRUPT-DEFAULT: parity-capture ended the capture at its memory cap.
+        base = site("wordpress")
+        cand = dict(site("wordpress", loads=False, readable=False, rustkit_words=0, looks=False, diff=None),
+                    cut="memory")
+        for b, c in ((base, cand), (cand, base)):
+            res = rs_pair.compare({"wordpress": b}, {"wordpress": c})
+            self.assertTrue(res["green"], res)
+            self.assertEqual(res["lost"], [])
+            self.assertTrue(any("wordpress" in n and "cut: memory" in n for n in res["notes"]), res["notes"])
+
     def test_live_variant_loss_is_settle_on_replay(self):
         base = site("walmart", loads=True)
         cand = site("walmart", loads=False, readable=False, rustkit_words=0, looks=False, diff=None)
