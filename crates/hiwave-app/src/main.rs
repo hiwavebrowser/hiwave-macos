@@ -2259,6 +2259,8 @@ fn on_navigate(
     if let Some(tab) = shown {
         views.borrow_mut().mark_loaded(tab);
     }
+    // A form's POST to the new tab this load is (WINDOW-OPEN, VIEW-PER-TAB).
+    views.borrow_mut().arm_open_post_for(shown, &url);
     navigate_content(url, initiator, state, content, chrome)
 }
 
@@ -2312,6 +2314,15 @@ pub(crate) fn show_selected_tab_view(
         let _ = chrome.eval(RELEASE_ADDRESS_BAR_JS);
         content.take_keyboard();
     }
+}
+
+/// #1839 R2: the app closed tab `tab`: its `sessionStorage` goes with it
+/// (Chrome: a session area ends with its tab).
+pub(crate) fn tab_storage_closed(tab: u64) {
+    #[cfg(all(target_os = "macos", feature = "rustkit"))]
+    rustkit_engine::close_storage_tab(tab);
+    #[cfg(not(all(target_os = "macos", feature = "rustkit")))]
+    let _ = tab;
 }
 
 fn load_new_tab(content: &impl ContentWebViewOps) {
@@ -2935,6 +2946,26 @@ mod wheel_burst_tests {
     }
 }
 
+/// WINDOW-OPEN: open a tab the page asked for (`window.open`, a link or form with
+/// another target) as a new, active tab of the active workspace, the way the WebKit
+/// view's new-window handler does. Only `http(s)` and `about:blank`: the browser's own
+/// pages open from its UI only, and `javascript:`/`data:` do not become tabs. The
+/// caller syncs the chrome and navigates the content view there. The tab made, if one was.
+fn open_page_tab(state: &Arc<Mutex<AppState>>, url: &str) -> Option<hiwave_core::types::TabId> {
+    let allowed = url == "about:blank"
+        || url::Url::parse(url).is_ok_and(|u| matches!(u.scheme(), "http" | "https"));
+    if !allowed {
+        return None;
+    }
+    match ipc::commands::handle_message(state, IpcMessage::CreateTab { url: Some(url.to_string()) }) {
+        ipc::IpcResponse::Success { data } => data["tab_id"]
+            .as_str()
+            .and_then(|id| id.parse().ok())
+            .map(hiwave_core::types::TabId),
+        _ => None,
+    }
+}
+
 fn is_new_tab_url(url: &str) -> bool {
     url == "about:blank" || url == NEW_TAB_URL || url.starts_with("data:text/html")
 }
@@ -2974,6 +3005,11 @@ fn navigate_content(
         return NavOutcome::Refused;
     }
     info!("Navigating content to: {}", crate::page_url_for_log(&url));
+    // #1839 R2: the page loaded next is the active tab's, and so is its
+    // `sessionStorage`: the content view is shared by every tab.
+    if let Some(tab) = state.lock().ok().and_then(|s| s.shell.get_active_tab().map(|t| t.id.0)) {
+        content.set_storage_tab(tab);
+    }
     let parsed = url::Url::parse(&url).ok();
     if parsed.as_ref().is_some_and(|u| u.scheme() == "data") {
         // Not the new tab page, and not followed: Chrome does not navigate a
@@ -4551,6 +4587,9 @@ fn main() {
                             error!("Failed to persist workspace state: {}", e);
                         }
                     }
+                    // The frame log's last lines (a scroll right before closing); waits at
+                    // most 200 ms.
+                    rustkit_engine::flush_frame_log_on_exit();
                     *control_flow = ControlFlow::Exit;
                 } else {
                     // Secondary window close (settings, vault) - just hide it
@@ -4817,6 +4856,29 @@ fn main() {
                         // a submit from a timer. Until 2026-10-06 these were
                         // dropped: only the user's own click on a link or a
                         // submit button went anywhere (hand tests H14, H16).
+                        // WINDOW-OPEN: tabs the page asked for (`window.open`, a
+                        // link or form with another target), each a new, focused
+                        // tab. The content view then shows it; the opener's tab
+                        // reloads from its URL when it is selected again. That
+                        // is temporary: with a view per tab (MULTI-VIEW-TABS,
+                        // docs/plans/VIEW-PER-TAB.md) this makes the new tab's
+                        // view, linked to this one when `open.opener` is set.
+                        for open in view.take_open_requests() {
+                            info!(
+                                url = %crate::page_url_for_log(&open.url),
+                                opener = open.opener,
+                                initiator = %open.initiator,
+                                post = open.post.is_some(),
+                                "Open tab requested"
+                            );
+                            let tab = open_page_tab(&state_for_events, &open.url);
+                            tab_views.borrow_mut().note_open_request(view, &open, tab);
+                            if tab.is_some() {
+                                let _ = click_proxy.send_event(UserEvent::SyncTabs);
+                                let _ = click_proxy.send_event(UserEvent::SyncWorkspaces);
+                                let _ = click_proxy.send_event(UserEvent::Navigate(open.url, NavInitiator::Page));
+                            }
+                        }
                         if let Some((url, from_user)) = view.take_script_navigation() {
                             if from_user {
                                 info!(url = %crate::page_url_for_log(&url), "Link clicked");
@@ -6571,7 +6633,7 @@ fn main() {
                                             .push(shelf_item);
 
                                         // Close the tab
-                                        let _ = state.shell.close_tab(tab.id);
+                                        let _ = state.close_tab(tab.id);
                                     }
                                 }
                             }
@@ -7011,6 +7073,9 @@ fn main() {
                     }
                 }
             }
+            // Every exit ends here, Cmd+Q (the app's terminate) included: write out the
+            // frame log's last lines, waiting at most 200 ms (SCROLL-LAG).
+            Event::LoopDestroyed => rustkit_engine::flush_frame_log_on_exit(),
             _ => {}
         }
 

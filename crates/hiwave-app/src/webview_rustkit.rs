@@ -90,6 +90,9 @@ pub struct RustKitView {
     /// What asked for the navigation the last take returned, for the log
     /// (NAV-FORMS): `kind=... frames=...`, empty for the user's own.
     script_nav_initiator: RefCell<String>,
+    /// The tabs the page asked to open, harvested on the content-thread path with the
+    /// navigation id they came from, until taken (WINDOW-OPEN).
+    open_requests: RefCell<Vec<(rustkit_engine::OpenRequest, u64)>>,
     /// The initiator of the navigation `script_nav` holds, until it is taken.
     harvested_initiator: RefCell<String>,
     /// Newest commit whose navigation is still the one on screen.
@@ -525,6 +528,7 @@ impl RustKitView {
             accepted_nav: Cell::new(0),
             script_nav: RefCell::new(None),
             script_nav_initiator: RefCell::new(String::new()),
+            open_requests: RefCell::new(Vec::new()),
             harvested_initiator: RefCell::new(String::new()),
             latest_commit: RefCell::new(None),
             region: RefCell::new(None),
@@ -758,6 +762,17 @@ impl RustKitView {
             seq: event.seq,
             kind: rustkit_engine::InputClass::of(&event.kind),
         });
+    }
+
+    /// #1839 R2: the next page loaded here is the app's tab `tab`'s
+    /// (`PageCmd::SetStorageTab`), so its `sessionStorage` is that tab's.
+    /// Queued ahead of the load that shows the tab.
+    ///
+    /// Never dropped (#1839 R1): an inline page busy with a load gets it on
+    /// its channel, and [`Self::load_url_blocking`] applies it before the
+    /// tab's own load starts.
+    pub fn set_storage_tab(&self, tab: u64) {
+        self.submit_queued(PageCmd::SetStorageTab { tab });
     }
 
     /// Route OS keyboard delivery to the content view (first responder).
@@ -1003,6 +1018,34 @@ impl RustKitView {
         self.replace_next.set(replace);
         *self.script_nav_initiator.borrow_mut() = initiator;
         Some((url, false))
+    }
+
+    /// The tabs the page asked to open since the last call, oldest first (WINDOW-OPEN:
+    /// `window.open`, a link or form with another target). The caller opens each as a
+    /// new, focused tab. A request from a document the view has since left is dropped.
+    /// WINDOW-OPEN: this view's next load of `url` sends `post` (a form's POST to the new tab
+    /// this view is, VIEW-PER-TAB).
+    pub fn arm_open_post(&self, url: &str, post: rustkit_engine::OpenPost) {
+        self.submit(PageCmd::ArmOpenPost { url: url.to_string(), post });
+    }
+
+    /// WINDOW-OPEN: forget a POST this view armed for `url`: its new tab loads in another view.
+    pub fn disarm_open_post(&self, url: &str) {
+        self.submit(PageCmd::DisarmOpenPost { url: url.to_string() });
+    }
+
+    pub fn take_open_requests(&self) -> Vec<rustkit_engine::OpenRequest> {
+        if self.content.is_some() {
+            self.harvest();
+            let accepted = self.accepted_nav.get();
+            return std::mem::take(&mut *self.open_requests.borrow_mut())
+                .into_iter()
+                .filter(|(_, nav_id)| !stale_nav(accepted, *nav_id))
+                .map(|(r, _)| r)
+                .collect();
+        }
+        self.ask(|reply| PageCmd::Input(PageInput::TakeOpenRequests { reply }))
+            .unwrap_or_default()
     }
 
     /// What asked for the navigation [`Self::take_script_navigation`] last
@@ -1396,6 +1439,15 @@ impl RustKitView {
             return;
         }
         let Some(endpoint) = self.endpoint.as_ref().filter(|_| self.is_open()) else { return };
+        // The load before this one has ended, and with it its hold on the
+        // page: apply what was queued meanwhile (a tab switch's
+        // `SetStorageTab`, #1839 R1) before the new document binds. The new
+        // load takes the endpoint directly and would not read it first.
+        if let Ok(mut idle) = endpoint.try_borrow_mut() {
+            idle.drain(self.live_runtime.as_ref());
+            drop(idle);
+            self.drop_events();
+        }
 
         if self.live_runtime.is_none() {
             // Returns after DOMContentLoaded when an inserted script is still
@@ -1735,6 +1787,11 @@ impl RustKitView {
                     *self.script_nav.borrow_mut() = Some((url, replace, from_user, nav_id));
                     *self.harvested_initiator.borrow_mut() = initiator;
                 }
+                PageEvent::OpenTab { url, opener, initiator, post, nav_id } => {
+                    self.open_requests
+                        .borrow_mut()
+                        .push((rustkit_engine::OpenRequest { url, opener, initiator, post }, nav_id));
+                }
                 PageEvent::Focused(focused) => self.page_focused.set(focused),
                 PageEvent::TextFocused(text) => self.page_text_focused.set(text),
                 PageEvent::Ipc { payload, .. } => self.ipc_inbox.borrow_mut().push(payload),
@@ -1917,7 +1974,7 @@ impl RustKitView {
         // Measured (or counted `no_frame`) by that call: a redraw of this
         // commit (a resize) must not measure its inputs again (LAT1c).
         if let Some(latest) = self.latest_commit.borrow_mut().as_mut() {
-            latest.take_inputs();
+            latest.presented();
         }
         if let Err(error) = presented {
             warn!(%error, "content frame was not presented");
@@ -2072,6 +2129,7 @@ fn stale(accepted: u64, event: &PageEvent) -> bool {
         | PageEvent::Url { nav_id, .. }
         | PageEvent::LoadState { nav_id, .. }
         | PageEvent::NavigateRequested { nav_id, .. }
+        | PageEvent::OpenTab { nav_id, .. }
         | PageEvent::Ipc { nav_id, .. }
         | PageEvent::InternalRead { nav_id, .. } => *nav_id,
         PageEvent::Commit(commit) => commit.nav_generation,
@@ -3320,6 +3378,42 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
             );
             assert!(view.take_script_navigation().is_none(), "{kind}: taken twice");
             assert_eq!(view.script_navigation_initiator(), "", "{kind}: a stale initiator stayed");
+        }
+    }
+
+    /// WINDOW-OPEN: a person's click that calls `window.open`, and one on a
+    /// `target=_blank` link, reach the app as tabs to open, on both paths: the
+    /// same-thread view the app runs by default and the content thread. Neither
+    /// navigates the page itself. Run by
+    /// `cargo test -p hiwave-app --features rustkit --bin hiwave open_request`.
+    #[test]
+    fn an_open_request_reaches_the_app_on_both_paths() {
+        for (kind, view) in [("same thread", view()), ("content thread", content_view())] {
+            let (base, _log) = logging_server(
+                "<body style=\"margin:0\"><button style=\"display:block;width:200px;height:40px\" \
+                 onclick=\"window.open('popup.html')\">open</button>\
+                 <a href=\"next.html\" target=\"_blank\" style=\"display:block;width:200px;height:40px\">next</a></body>",
+            );
+            load_and_settle(&view, &base);
+            for (x, y, want, opener) in [(20.0, 20.0, "/popup.html", true), (20.0, 60.0, "/next.html", false)] {
+                view.mouse_down_at_point(x, y);
+                let outcome = view.click_at_point(x, y);
+                assert!(outcome.navigate.is_none(), "{kind}: the page itself navigated to {:?}", outcome.navigate);
+                let deadline = Instant::now() + Duration::from_secs(5);
+                let opened = loop {
+                    wake(&view);
+                    let opened = view.take_open_requests();
+                    if !opened.is_empty() {
+                        break opened;
+                    }
+                    assert!(Instant::now() < deadline, "{kind}: no tab requested for {want}");
+                    std::thread::sleep(Duration::from_millis(5));
+                };
+                assert_eq!(opened.len(), 1, "{kind}: {opened:?}");
+                assert!(opened[0].url.ends_with(want), "{kind}: {opened:?}");
+                assert_eq!(opened[0].opener, opener, "{kind}: {opened:?}");
+                assert!(view.take_script_navigation().is_none(), "{kind}: the page navigated itself too");
+            }
         }
     }
 

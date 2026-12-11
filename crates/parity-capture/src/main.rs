@@ -86,9 +86,16 @@ struct Args {
     dump_layout: Option<String>,
 
     /// JSON string or path to JSON file defining interaction sequence
-    /// (wait/click/hover/key/resize/capture; `key` takes `modifiers`)
+    /// (wait/click/hover/key/resize/capture; `key` takes `modifiers`).
+    /// An `eval` step runs its text as page script: use trusted actions files only.
     #[arg(long)]
     actions: Option<String>,
+
+    /// Keep the query and fragment in a click's `navigate` and in
+    /// `navigation_requested` (stripped by default: they can carry tokens).
+    /// For a caller that loads them next and keeps its own output local.
+    #[arg(long)]
+    nav_keep_query: bool,
 
     /// Directory for action capture frames
     #[arg(long)]
@@ -424,6 +431,14 @@ struct CaptureResult {
     /// `--live-ms`: milliseconds from the load's start to the window's end.
     #[serde(skip)]
     capture_ms: Option<f64>,
+    /// A `--url` capture: milliseconds the load took, from the request to the document loaded and
+    /// laid out (before any settle, live window or actions): the headless stand-in for time to
+    /// first paint (IN-SITE-NAV-SWEEP).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    load_ms: Option<f64>,
+    /// With `--actions`: the navigation the page's script asked for during them, not followed.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    navigation_requested: Option<NavRequest>,
     /// True when this capture ran on the content thread (`HIWAVE_CONTENT_THREAD`).
     /// Absent means an older capture tool. `false` is the flag-off worker.
     #[serde(default)]
@@ -493,6 +508,13 @@ struct ActionResult {
     selector_used: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     method: Option<String>,
+    /// `eval`: what the script returned, in `execute_script`'s debug form (`String("...")`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    value: Option<String>,
+    /// `click`: the link the click follows (`ClickOutcome::navigate`: an `<a href>` was hit and no
+    /// listener called `preventDefault()`). The capture does not follow it (IN-SITE-NAV-SWEEP).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    navigate: Option<String>,
     elapsed_ms: u64,
 }
 
@@ -529,6 +551,8 @@ impl CaptureResult {
             inspector: None,
             page_report: None,
             capture_ms: None,
+            load_ms: None,
+            navigation_requested: None,
             content_thread: false,
         }
     }
@@ -569,6 +593,39 @@ struct ScriptStats {
 // bindings' own startup script (about 124k ops on develop a6500714, the same on every page):
 // compare a page with itself across builds, not two pages by their totals.
 use rustkit_engine::WorkCounters;
+
+/// A navigation the page asked for (`Engine::take_script_navigation_with_replace`).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+struct NavRequest {
+    url: String,
+    replace: bool,
+}
+
+/// `url` without its query and fragment, as `script_navigations` records hops (they can carry
+/// tokens). Text that is not an absolute URL is cut at the first `?` or `#`.
+fn without_query(url: &str) -> String {
+    match Url::parse(url) {
+        Ok(mut u) => {
+            u.set_query(None);
+            u.set_fragment(None);
+            u.to_string()
+        }
+        Err(_) => url.split(['?', '#']).next().unwrap_or("").to_string(),
+    }
+}
+
+/// Drop the query and fragment from the navigations the actions report (unless
+/// `--nav-keep-query`; R2 6296971239).
+fn strip_nav_queries(result: &mut CaptureResult) {
+    for step in result.action_results.iter_mut().flatten() {
+        if let Some(url) = step.navigate.as_mut() {
+            *url = without_query(url);
+        }
+    }
+    if let Some(asked) = result.navigation_requested.as_mut() {
+        asked.url = without_query(&asked.url);
+    }
+}
 
 /// One script navigation `--follow-script-navigation` followed: where to (origin and path; the
 /// query is left out, as it can carry tokens), the document's HTTP status, whether the page
@@ -1355,6 +1412,8 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
         if let Err(e) = rt.block_on(engine.load_url(view_id, url)) {
             return result.failed("error", format!("Failed to load URL: {:?}", e));
         }
+        // The first document's load: a followed script navigation (and its wait for one) is not in it.
+        result.load_ms = Some(load_began.elapsed().as_secs_f64() * 1000.0);
         // The first document's load counters, read before any followed navigation (each hop carries
         // its own in `script_navigations`).
         let load_units = rustkit_engine::js_work_units().wrapping_sub(units_before);
@@ -1514,12 +1573,13 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
                 return result.failed("error", e);
             }
         };
-        execute_actions(
+        execute_actions_live(
             &mut engine,
             view_id,
             &actions,
             args.actions_out_dir.as_deref(),
             &mut result,
+            Some((&rt, LivePacing::of(args))),
         );
         // What the actions left held for a frame, before the settle or the frame (#1361 R1).
         if let Err(e) = engine.run_held_observation_frame(view_id) {
@@ -1527,6 +1587,14 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
         }
         if let Some(live_ms) = args.actions_live_ms {
             run_live(&rt, &mut engine, view_id, live_ms, LivePacing::of(args));
+        }
+        // A navigation the page's script asked for during the actions (a click handler's
+        // `location.href = ...`, a form submit). Recorded, not followed (IN-SITE-NAV-SWEEP).
+        result.navigation_requested = engine
+            .take_script_navigation_with_replace(view_id)
+            .map(|(url, replace)| NavRequest { url, replace });
+        if !args.nav_keep_query {
+            strip_nav_queries(&mut result);
         }
     }
 
@@ -1864,6 +1932,18 @@ fn execute_actions(
     actions_out_dir: Option<&str>,
     result: &mut CaptureResult,
 ) {
+    execute_actions_live(engine, view_id, actions, actions_out_dir, result, None)
+}
+
+/// [`execute_actions`], with the capture's runtime for `live` steps.
+fn execute_actions_live(
+    engine: &mut rustkit_engine::Engine,
+    view_id: rustkit_engine::EngineViewId,
+    actions: &[ActionItem],
+    actions_out_dir: Option<&str>,
+    result: &mut CaptureResult,
+    live: Option<(&tokio::runtime::Runtime, LivePacing)>,
+) {
     let mut captures = Vec::new();
     let mut action_results = Vec::new();
 
@@ -1879,6 +1959,8 @@ fn execute_actions(
             label: a.label.clone(),
             selector_used: None,
             method: None,
+            value: None,
+            navigate: None,
             elapsed_ms: 0,
         };
 
@@ -1949,7 +2031,7 @@ fn execute_actions(
                             if let Some((cx, cy)) = parse_point(&eval_res) {
                                 engine.mouse_move_at_point(view_id, cx, cy);
                                 let _ = engine.mouse_down_at_point(view_id, cx, cy);
-                                let _ = engine.click_at_point(view_id, cx, cy);
+                                a_res.navigate = engine.click_at_point(view_id, cx, cy).navigate;
                                 let _ = engine.relayout(view_id);
                                 clicked = true;
                                 a_res.selector_used = Some(s.to_string());
@@ -1976,7 +2058,7 @@ fn execute_actions(
                 } else if let (Some(x), Some(y)) = (a.x, a.y) {
                     engine.mouse_move_at_point(view_id, x, y);
                     let _ = engine.mouse_down_at_point(view_id, x, y);
-                    let _ = engine.click_at_point(view_id, x, y);
+                    a_res.navigate = engine.click_at_point(view_id, x, y).navigate;
                     let _ = engine.relayout(view_id);
                     a_res.method = Some(format!("engine_point({:.1}, {:.1})", x, y));
                 } else {
@@ -2146,6 +2228,31 @@ fn execute_actions(
                     a_res.error = Some("resize requires width and height".to_string());
                 }
             }
+            // IN-SITE-NAV-SWEEP: run `text` as page script and keep what it returned.
+            "eval" => match a.text.as_deref() {
+                Some(js) => match engine.execute_script(view_id, js) {
+                    Ok(v) => a_res.value = Some(v),
+                    Err(e) => {
+                        a_res.status = "error".to_string();
+                        a_res.error = Some(format!("{e:?}"));
+                    }
+                },
+                None => {
+                    a_res.status = "error".to_string();
+                    a_res.error = Some("eval action requires text".to_string());
+                }
+            },
+            // Turn the live loop for `ms` (default 1000) between actions, as `--actions-live-ms` does
+            // after them: what a click's handlers started (fetches, timers) runs before the next step.
+            "live" => match live {
+                Some((rt, pacing)) => {
+                    run_live(rt, engine, view_id, a.ms.unwrap_or(1000), pacing);
+                }
+                None => {
+                    a_res.status = "error".to_string();
+                    a_res.error = Some("live action needs the capture's runtime".to_string());
+                }
+            },
             "capture" => {
                 if let Some(ref frame) = a.frame {
                     let frame_path = match actions_out_dir {
@@ -3028,6 +3135,59 @@ mod tests {
         assert_eq!(hops.len(), 1);
         let hop_units = serde_json::to_value(&hops[0]).unwrap().get("work_units").and_then(|v| v.as_u64());
         assert!(hop_units.is_some_and(|u| u >= 300_000), "a hop carries its own counters: {hop_units:?}");
+    }
+
+    /// IN-SITE-NAV-SWEEP: what a click does, recorded and not followed. A plain link's click
+    /// reports the link to follow (`navigate`); a link whose handler cancels it and sets
+    /// `location` reports the script's navigation (`navigation_requested`), after a `live` step;
+    /// `eval` steps return what the page script returned; a `--url` load reports `load_ms`.
+    /// Both URLs lose their query and fragment unless `--nav-keep-query` (R2 6296971239).
+    #[test]
+    fn a_click_reports_the_navigation_it_starts_without_following_it() {
+        let _one_at_a_time = LIVE_WAKE_IS_GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+        const PAGE: &str = "<body style=margin:0>\
+            <a id=plain href='/next?token=t1#top' style='display:block;height:40px'>next</a>\
+            <a id=js href='/ignored' style='display:block;height:40px'>js</a>\
+            <div id=dead style='height:40px'>dead</div>\
+            <script>document.getElementById('js').addEventListener('click', function (e) {\
+              e.preventDefault(); setTimeout(function () { location.href = '/by-script?sid=s1#x'; }, 50); });</script></body>";
+        const ROUTES: &[(&str, &str)] = &[("/", PAGE)];
+        let port = serve_pages(ROUTES);
+        let url = format!("http://127.0.0.1:{port}/");
+        let run_with = |actions: &str, extra: &[&str]| {
+            let mut argv = vec!["parity-capture", "--url", url.as_str(), "--actions", actions];
+            argv.extend_from_slice(extra);
+            let args = Args::try_parse_from(argv).unwrap();
+            run_capture(&args)
+        };
+        let run = |actions: &str| run_with(actions, &[]);
+        let result = run(r##"[{"type":"eval","text":"String(document.links.length)"},{"type":"click","selector":"#plain"}]"##);
+        assert_eq!(result.status, "ok", "{:?}", result.error);
+        assert!(result.load_ms.is_some_and(|ms| ms > 0.0));
+        let steps = result.action_results.as_ref().unwrap();
+        assert_eq!(steps[0].value.as_deref(), Some("String(\"2\")"));
+        assert_eq!(steps[1].navigate.as_deref(), Some(format!("http://127.0.0.1:{port}/next").as_str()));
+        assert_eq!(result.navigation_requested, None);
+
+        let result = run(r##"[{"type":"click","selector":"#js"},{"type":"live","ms":400}]"##);
+        let steps = result.action_results.as_ref().unwrap();
+        assert_eq!(steps[0].navigate, None, "the handler cancelled the link");
+        assert_eq!(steps[1].status, "ok", "{:?}", steps[1].error);
+        let asked = result.navigation_requested.expect("the handler's navigation");
+        assert_eq!(asked.url, format!("http://127.0.0.1:{port}/by-script"));
+
+        // The sweep follows them, so it asks for them whole.
+        let kept = run_with(r##"[{"type":"click","selector":"#plain"}]"##, &["--nav-keep-query"]);
+        assert_eq!(
+            kept.action_results.as_ref().unwrap()[0].navigate.as_deref(),
+            Some(format!("http://127.0.0.1:{port}/next?token=t1#top").as_str())
+        );
+        let kept = run_with(r##"[{"type":"click","selector":"#js"},{"type":"live","ms":400}]"##, &["--nav-keep-query"]);
+        assert_eq!(kept.navigation_requested.expect("asked").url, format!("http://127.0.0.1:{port}/by-script?sid=s1#x"));
+
+        let result = run(r##"[{"type":"click","selector":"#dead"},{"type":"live","ms":100}]"##);
+        assert_eq!(result.action_results.as_ref().unwrap()[0].navigate, None);
+        assert_eq!(result.navigation_requested, None);
     }
 
     #[test]

@@ -1510,6 +1510,9 @@ pub struct FormState {
     enctype: Cell<FormEnctype>,
     /// Target frame/window.
     target: RefCell<String>,
+    /// The form's `rel` (`opener`, `noopener`, `noreferrer`): whether a new tab gets an
+    /// opener.
+    rel: RefCell<String>,
     /// Whether to skip validation.
     novalidate: Cell<bool>,
     /// Form name.
@@ -1551,6 +1554,14 @@ impl FormState {
 
     pub fn set_target(&self, target: impl Into<String>) {
         *self.target.borrow_mut() = target.into();
+    }
+
+    pub fn rel(&self) -> String {
+        self.rel.borrow().clone()
+    }
+
+    pub fn set_rel(&self, rel: impl Into<String>) {
+        *self.rel.borrow_mut() = rel.into();
     }
 
     pub fn novalidate(&self) -> bool {
@@ -1715,6 +1726,7 @@ impl FormState {
         let method = self.method();
         let enctype = self.enctype();
         let target = self.target();
+        let rel = self.rel();
 
         // Resolve action URL relative to base
         let url = if action.is_empty() {
@@ -1751,6 +1763,7 @@ impl FormState {
                     content_type: None,
                     body: None,
                     target,
+                    rel,
                 }
             }
             FormMethod::Post => {
@@ -1775,6 +1788,7 @@ impl FormState {
                     content_type: Some(content_type),
                     body: Some(body),
                     target,
+                    rel,
                 }
             }
             FormMethod::Dialog => {
@@ -1785,6 +1799,7 @@ impl FormState {
                     content_type: None,
                     body: None,
                     target,
+                    rel,
                 }
             }
         }
@@ -1810,6 +1825,8 @@ pub struct FormSubmission {
     pub body: Option<Vec<u8>>,
     /// Target frame/window.
     pub target: String,
+    /// The form's `rel`: whether a new tab gets an opener.
+    pub rel: String,
 }
 
 impl FormSubmission {

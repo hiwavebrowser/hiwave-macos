@@ -481,6 +481,15 @@ pub(crate) struct DomHost {
     /// (`DomBindings::take_navigation_requests`).
     /// Each with whether it replaces the current history entry.
     navigation_requests: Vec<(String, bool)>,
+    /// `window.stop()` ran since the engine last looked (`DomBindings::take_stop_request`).
+    stop_requested: bool,
+    /// `window.stop()` stopped this document's parser (the engine says so): its `DOMContentLoaded`
+    /// and `load` never fire.
+    parser_stopped: bool,
+    /// The `<img>` elements (node ids) whose `src` script had written when `window.stop()` was
+    /// called, moved out of `image_writes` at that moment: what stop let go of. A write after it
+    /// stays in `image_writes` and loads.
+    stopped_writes: Vec<usize>,
     /// What asked for each of `navigation_requests` (its kind: `link`, `assign`,
     /// `replace`, `reload`, `refresh`) and the page's frames then (NAV-FORMS).
     navigation_initiators: Vec<(String, Vec<rustkit_js::ScriptFrame>)>,
@@ -501,6 +510,10 @@ pub(crate) struct DomHost {
     /// and whether or not the value changed: writing either starts the
     /// image's load over (`DomBindings::take_image_writes`).
     pub(crate) image_writes: RefCell<HashSet<usize>>,
+    /// The `<img>` elements whose `src` or `srcset` script wrote and that have not heard `load`,
+    /// `error` or the engine's giving up since: the loads that are out (or queued) however many
+    /// times the engine has taken `image_writes` since. `window.stop()` lets these go.
+    pub(crate) image_loading: RefCell<HashSet<usize>>,
 }
 
 pub(crate) type SharedDomHost = Rc<RefCell<DomHost>>;
@@ -1193,11 +1206,15 @@ impl DomHost {
         self.checked.clear();
         self.submit_requests.clear();
         self.navigation_requests.clear();
+        self.stop_requested = false;
+        self.parser_stopped = false;
+        self.stopped_writes.clear();
         self.navigation_initiators.clear();
         self.submit_frames.clear();
         self.taken_initiators = (None, None);
         self.inserted_scripts.clear();
         self.image_writes.get_mut().clear();
+        self.image_loading.get_mut().clear();
         self.generation
     }
 
@@ -1219,6 +1236,39 @@ impl DomHost {
             self.taken_initiators.1 = std::mem::take(&mut self.submit_frames).pop();
         }
         std::mem::take(&mut self.submit_requests)
+    }
+
+    /// `window.stop()`: every navigation script asked for and the embedder has not taken (a
+    /// `location` write, a submitted form) is dropped, and the engine is told to stop the load.
+    pub(crate) fn stop_script_navigations(&mut self) {
+        self.navigation_requests.clear();
+        self.navigation_initiators.clear();
+        self.submit_requests.clear();
+        self.submit_frames.clear();
+        self.stop_requested = true;
+        // What was written and has not settled: not only what the engine has yet to take (a
+        // `stop()` from a handler or a timer comes turns after the engine took the write).
+        let mut writes: HashSet<usize> = self.image_writes.get_mut().drain().collect();
+        writes.extend(self.image_loading.get_mut().drain());
+        let mut writes: Vec<usize> = writes.into_iter().collect();
+        writes.sort_unstable();
+        self.stopped_writes.extend(writes);
+    }
+
+    pub(crate) fn take_stopped_writes(&mut self) -> Vec<usize> {
+        std::mem::take(&mut self.stopped_writes)
+    }
+
+    pub(crate) fn mark_parser_stopped(&mut self) {
+        self.parser_stopped = true;
+    }
+
+    pub(crate) fn parser_stopped(&self) -> bool {
+        self.parser_stopped
+    }
+
+    pub(crate) fn take_stop_request(&mut self) -> bool {
+        std::mem::take(&mut self.stop_requested)
     }
 
     /// The initiators of the requests the last takes took (see `taken_initiators`).
@@ -1740,6 +1790,7 @@ fn write(host: &DomHost, args: &[JsValue]) -> Result<(JsValue, DomDirty), &'stat
                 let in_template = host.templates.borrow().values().any(|content| Rc::ptr_eq(content, &top));
                 if !in_template {
                     host.image_writes.borrow_mut().insert(node.id.raw());
+                    host.image_loading.borrow_mut().insert(node.id.raw());
                 }
             }
             let mut attributes = attributes.clone();
@@ -3976,6 +4027,17 @@ pub(crate) fn install(
         }),
     )?;
 
+    // `stop()`: window.stop(). Nothing is loading here; the engine takes the flag.
+    let h = host.clone();
+    runtime.register_host_function(
+        "__rustkit_dom_stop",
+        0,
+        Box::new(move |_args| {
+            h.borrow_mut().stop_script_navigations();
+            JsValue::Null
+        }),
+    )?;
+
     // `navigate(url, replace, kind)`: script asked for another document at this
     // absolute URL, replacing the current history entry or not; `kind` says what
     // asked (`link`, `assign`, `replace`, `reload`, `refresh`). Nothing navigates
@@ -4139,7 +4201,7 @@ const WRAPPERS_JS: &str = r#"
         write: __rustkit_dom_write, matches: __rustkit_dom_matches,
         value: __rustkit_dom_value, resolve: __rustkit_dom_resolve,
         checked: __rustkit_dom_checked, indeterminate: __rustkit_dom_indeterminate, submit: __rustkit_dom_submit,
-        navigate: __rustkit_dom_navigate, insertedScript: __rustkit_dom_inserted_script,
+        navigate: __rustkit_dom_navigate, stop: __rustkit_dom_stop, insertedScript: __rustkit_dom_inserted_script,
         hit: __rustkit_dom_hit, svgHit: __rustkit_dom_svg_hit, noteWheel: __rustkit_dom_note_wheel,
         wheelAttribute: __rustkit_dom_wheel_attribute,
         rangeTextRects: __rustkit_dom_range_text_rects, setAdopted: __rustkit_dom_set_adopted,
@@ -4154,7 +4216,7 @@ const WRAPPERS_JS: &str = r#"
     };
     delete g.__rustkit_style_read;
     delete g.__rustkit_style_write;
-    ['root', 'by_id', 'collect', 'info', 'attr', 'mutate', 'write', 'matches', 'value', 'resolve', 'checked', 'indeterminate', 'submit', 'navigate',
+    ['root', 'by_id', 'collect', 'info', 'attr', 'mutate', 'write', 'matches', 'value', 'resolve', 'checked', 'indeterminate', 'submit', 'navigate', 'stop',
         'inserted_script', 'hit', 'svg_hit', 'note_wheel', 'wheel_attribute', 'range_text_rects', 'set_adopted', 'set_sheet_disabled', 'register_property', 'scroll_element', 'animate', 'css_animations', 'css_control', 'animated',
         'handle', 'sweep', 'tree_root', 'note_detached'].forEach(function (n) {
         delete g['__rustkit_dom_' + n];
@@ -9500,6 +9562,21 @@ const WRAPPERS_JS: &str = r#"
         setImplicitSubmit: function (f) { implicitSubmit = f; },
         setPickOption: function (f) { pickOption = f; }
     };
+    // window.stop(): drops the navigations script has asked for and stops the load (the engine
+    // takes the flag). The script goes on running. Defined over web_platform.js's no-op.
+    Object.defineProperty(g, 'stop', { value: function stop() {
+        N.stop();
+        // Chrome 148: the document is complete inside the stopping script, and readystatechange
+        // fires for it, from a classic parser script as from a deferred or module one (c19, c20).
+        if (doc.readyState !== 'complete') {
+            __rk.setDocState(doc, 'readyState', 'complete');
+            __rk.fire('document', 'readystatechange');
+        }
+        // What is in flight is aborted, after this script: a fetch rejects with a TypeError, an
+        // XHR fires abort. What the page starts afterwards is not touched.
+        var mark = __rk.net && __rk.net.mark ? __rk.net.mark() : 0;
+        Promise.resolve().then(function () { if (__rk.net && __rk.net.stopAll) __rk.net.stopAll(mark); });
+    }, writable: true, configurable: true, enumerable: true });
     // For web_history.js, which deletes it: script asks for a navigation.
     g.__rkNavInternals = { navigate: function (url, replace, kind) { N.navigate(String(url), !!replace, String(kind || 'assign')); } };
     // For web_scripts.js, which deletes it: a script element to fetch and run.

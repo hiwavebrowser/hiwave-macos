@@ -323,6 +323,8 @@ mod text_input;
 pub use text_input::{TextInputCaret, TextInputState};
 #[cfg(test)]
 mod selection_tests;
+#[cfg(test)]
+mod background_longhand_order_tests;
 #[cfg(all(test, feature = "headless"))]
 mod box_splice_style_tests;
 #[cfg(test)]
@@ -402,6 +404,19 @@ pub use content_thread::{
 };
 mod wgate;
 pub use wgate::{InputClass, InputMark, VisitTag};
+mod web_storage;
+/// #1839 R2: the app closed tab `app_tab`; its `sessionStorage` goes
+/// (Chrome: a session area ends with its tab).
+pub fn close_storage_tab(app_tab: u64) {
+    web_storage::close_app_tab(app_tab);
+}
+/// The `sessionStorage` areas kept for the app's tab `app_tab` (tests).
+#[doc(hidden)]
+pub fn storage_tab_session_areas(app_tab: u64) -> usize {
+    web_storage::session_areas_of_app_tab(app_tab)
+}
+mod frame_log;
+pub use frame_log::flush_on_exit as flush_frame_log_on_exit;
 mod frame_stages;
 pub use frame_stages::{
     frame_stage_line, frame_stage_totals, host_call_rows_line, set_frame_stage_timing, FrameStageTotals,
@@ -413,6 +428,8 @@ pub use work_counters::{work_counters, work_counters_final_collection, WorkCount
 mod send_bounds_tests;
 #[cfg(all(test, feature = "headless"))]
 mod frame_commit_tests;
+#[cfg(all(test, feature = "headless"))]
+mod frame_log_tests;
 #[cfg(all(test, feature = "headless"))]
 mod wgate_engine_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -590,7 +607,11 @@ mod logical_size_tests;
 #[cfg(all(test, feature = "headless"))]
 mod window_event_path_tests;
 #[cfg(all(test, feature = "headless"))]
+mod window_open_tests;
+#[cfg(all(test, feature = "headless"))]
 mod window_frame_element_tests;
+#[cfg(all(test, feature = "headless"))]
+mod window_stop_tests;
 #[cfg(all(test, feature = "headless"))]
 mod flex_remeasure_tests;
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
@@ -929,11 +950,15 @@ mod image_load_event_tests;
 #[cfg(all(test, feature = "headless"))]
 mod scroll_paints_first_tests;
 #[cfg(all(test, feature = "headless"))]
+mod scroll_repaint_probe_tests;
+#[cfg(all(test, feature = "headless"))]
 mod scroll_after_yielded_load_tests;
 #[cfg(all(test, feature = "headless"))]
 mod feed_reveal_trigger_tests;
 #[cfg(all(test, feature = "headless"))]
 mod web_animations_tests;
+#[cfg(all(test, feature = "headless"))]
+mod web_storage_tests;
 #[cfg(all(test, feature = "headless"))]
 mod css_transitions_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -2005,6 +2030,9 @@ struct DocState {
     /// passes after it looked at, loaded or not. The post-script pass
     /// fetches only what is not in here.
     images_attempted: std::collections::HashSet<Url>,
+    /// The `<img>` elements (node ids) a `window.stop()` let go of: written and not yet fetched when
+    /// it ran. An element written again after it, and any other element with the same URL, loads.
+    stopped_images: std::collections::HashSet<usize>,
     /// The `frame_generation` the live loop last looked for script-added
     /// images at. A layout a live turn did not make itself (a scroll's
     /// observers and listeners, a click, a key) can show images too.
@@ -2082,6 +2110,9 @@ struct DocState {
     /// not yet loaded. The embedder navigates by URL, so the body waits here and the next load of
     /// exactly that URL sends it ([`Engine::arm_submission`]).
     armed_post: std::cell::RefCell<Option<ArmedPost>>,
+    /// WINDOW-OPEN: the bodies of POST forms aimed at a new tab, by action URL, until
+    /// [`Engine::take_open_requests`] hands them out with their requests.
+    open_posts: std::cell::RefCell<Vec<(String, OpenPost)>>,
     /// Navigations this view has begun (`begin_nav_as`): an armed POST is for the next one only.
     navs_begun: u64,
     /// Causes noted since the last relayout (see `relayout_cause`).
@@ -2269,6 +2300,13 @@ struct ViewState {
     announced_viewport: Option<(u32, u32)>,
     /// The view's Inspector record (see `inspector`).
     inspector: Arc<Inspector>,
+    /// WEB-STORAGE-ORIGIN: the view's browsing context for web storage. It
+    /// outlives navigations: `sessionStorage` is the tab's, per origin.
+    storage_tab: web_storage::Tab,
+    /// #1839 R2: the app's tab this view shows ([`Engine::set_storage_tab`]).
+    /// The app shows every tab in one view, so `sessionStorage` is keyed by
+    /// this when it is set, and by the view's own tab otherwise.
+    app_storage_tab: Option<u64>,
 }
 
 impl std::ops::Deref for ViewState {
@@ -2285,6 +2323,12 @@ impl std::ops::DerefMut for ViewState {
 }
 
 impl ViewState {
+    /// WEB-STORAGE-ORIGIN: the store key of the tab this view shows: the
+    /// app's tab when the app named one, else the view's own.
+    fn storage_key(&self) -> u64 {
+        self.app_storage_tab.map_or_else(|| self.storage_tab.id(), web_storage::app_tab_key)
+    }
+
     /// `external_stylesheets` and `external_sheet_owners` from the links
     /// and the fetched sheets, in document order, each sheet under its
     /// link's media (CH2.E20). A new `Rc` each time: the build's sheet
@@ -2482,6 +2526,7 @@ impl ViewState {
         self.lay.prepared_sheets.borrow_mut().take();
         self.initial_layout_deferred = false;
         self.images_attempted.clear();
+        self.stopped_images.clear();
     }
 }
 
@@ -4709,7 +4754,8 @@ pub struct ScriptNavigation {
     pub url: String,
     /// It replaces the current history entry.
     pub replace: bool,
-    /// What asked: `link`, `form`, `assign`, `replace`, `reload` or `refresh`.
+    /// What asked: `link`, `form`, `assign`, `replace`, `reload`, `refresh` or `open`
+    /// (`window.open` aimed at this page).
     pub kind: &'static str,
     /// The page's innermost frames when it asked (at most three, innermost first), as
     /// `name@place:line:column` with the place cut to its origin and path.
@@ -4725,6 +4771,51 @@ impl ScriptNavigation {
             format!("kind={} frames={}", self.kind, self.frames.join(" < "))
         }
     }
+}
+
+/// A tab the page asked the embedder to open ([`Engine::take_open_requests`],
+/// WINDOW-OPEN): `window.open`, or a link or form aimed at another target.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenRequest {
+    /// Where the tab goes, absolute (`about:blank` for `window.open('')`).
+    pub url: String,
+    /// The page asked for the new tab to have it as `window.opener`.
+    pub opener: bool,
+    /// For the log: `kind=open|link|form frames=...`, as [`ScriptNavigation::initiator`].
+    pub initiator: String,
+    /// A form POST aimed at the new tab: the tab's load must send this body, as
+    /// Chrome 148 does, never a GET without it. The engine has already armed it on the
+    /// view that asked (the app's single content view loads the new tab next); an
+    /// embedder that loads the tab in another view arms it there first
+    /// ([`Engine::arm_open_post`]).
+    pub post: Option<OpenPost>,
+}
+
+/// The POST a form sends to the tab it opens ([`OpenRequest::post`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenPost {
+    pub body: Vec<u8>,
+    pub content_type: String,
+    /// The page that submitted the form: the Referer and the Origin.
+    pub from: Url,
+}
+
+/// Whether a tab opened for `target` by a link or form with `rel` gets an opener: none for
+/// `_blank` unless `rel=opener`, one for a named target, and none with `noopener` or
+/// `noreferrer` (Chrome 148, `window_open_cases.json`).
+fn opener_for(target: &str, rel: &str) -> bool {
+    let rel = rel.to_ascii_lowercase();
+    let has = |word: &str| rel.split_ascii_whitespace().any(|r| r == word);
+    !has("noopener")
+        && !has("noreferrer")
+        && (!target.trim().eq_ignore_ascii_case("_blank") || has("opener"))
+}
+
+/// A target that is not this page: anything but none, `_self`, `_top` and `_parent`
+/// (a top-level document is its own top and parent).
+fn opens_elsewhere(target: &str) -> bool {
+    let t = target.trim().to_ascii_lowercase();
+    !(t.is_empty() || t == "_self" || t == "_top" || t == "_parent")
 }
 
 impl Engine {
@@ -4900,6 +4991,7 @@ impl Engine {
                 script_log: Vec::new(),
                 header_referrer_policy: None,
                 images_attempted: std::collections::HashSet::new(),
+                stopped_images: std::collections::HashSet::new(),
                 images_planned_for: 0,
                 script_policy: None,
                 live_requests: Vec::new(),
@@ -4919,6 +5011,7 @@ impl Engine {
                 live_inserted: script_net::InsertedScripts::new(),
                 load_tail: None,
                 armed_post: std::cell::RefCell::new(None),
+                open_posts: std::cell::RefCell::new(Vec::new()),
                 navs_begun: 0,
                 relayout_pending: PendingCauses::default(),
                 relayout_stats: RelayoutStats::default(),
@@ -4965,6 +5058,8 @@ impl Engine {
             pending_resize: None,
             announced_viewport: None,
             inspector: Inspector::new(&self.config.inspector),
+            storage_tab: web_storage::Tab::new(),
+            app_storage_tab: None,
         };
 
         self.views.insert(id, view_state);
@@ -5039,6 +5134,7 @@ impl Engine {
                 script_log: Vec::new(),
                 header_referrer_policy: None,
                 images_attempted: std::collections::HashSet::new(),
+                stopped_images: std::collections::HashSet::new(),
                 images_planned_for: 0,
                 script_policy: None,
                 live_requests: Vec::new(),
@@ -5058,6 +5154,7 @@ impl Engine {
                 live_inserted: script_net::InsertedScripts::new(),
                 load_tail: None,
                 armed_post: std::cell::RefCell::new(None),
+                open_posts: std::cell::RefCell::new(Vec::new()),
                 navs_begun: 0,
                 relayout_pending: PendingCauses::default(),
                 relayout_stats: RelayoutStats::default(),
@@ -5104,6 +5201,8 @@ impl Engine {
             pending_resize: None,
             announced_viewport: None,
             inspector: Inspector::new(&self.config.inspector),
+            storage_tab: web_storage::Tab::new(),
+            app_storage_tab: None,
         };
 
         let id = view_state.id;
@@ -5195,6 +5294,7 @@ impl Engine {
                 script_log: Vec::new(),
                 header_referrer_policy: None,
                 images_attempted: std::collections::HashSet::new(),
+                stopped_images: std::collections::HashSet::new(),
                 images_planned_for: 0,
                 script_policy: None,
                 live_requests: Vec::new(),
@@ -5214,6 +5314,7 @@ impl Engine {
                 live_inserted: script_net::InsertedScripts::new(),
                 load_tail: None,
                 armed_post: std::cell::RefCell::new(None),
+                open_posts: std::cell::RefCell::new(Vec::new()),
                 navs_begun: 0,
                 relayout_pending: PendingCauses::default(),
                 relayout_stats: RelayoutStats::default(),
@@ -5260,6 +5361,8 @@ impl Engine {
             pending_resize: None,
             announced_viewport: None,
             inspector: Inspector::new(&self.config.inspector),
+            storage_tab: web_storage::Tab::new(),
+            app_storage_tab: None,
         };
 
         self.views.insert(id, view_state);
@@ -5498,6 +5601,8 @@ impl Engine {
         delta_y: f32,
     ) -> Result<bool, EngineError> {
         let _hold = wgate::hold("scroll");
+        // The frame log: a scroll with no wheel before it (keys, the scrollbar).
+        let _input_scope = frame_log::note_scroll(delta_x, delta_y);
         let view = self
             .views
             .get_mut(&id)
@@ -5601,6 +5706,8 @@ impl Engine {
         gesture: bool,
         began: bool,
     ) -> Result<bool, EngineError> {
+        // The frame log: the input the next frame answers.
+        let _input_scope = frame_log::note_wheel(delta_x, delta_y, gesture, began);
         // A gesture that begins starts a new scroll sequence: whatever the
         // last one held (its scroller, its first wheel's fate) is let go,
         // however soon this follows it (R1 on #1121).
@@ -7009,8 +7116,7 @@ impl Engine {
                 .as_ref()?
                 .get_node(rustkit_dom::NodeId::new(form))?;
             self.form_submission(id, &form, submitter)
-                .filter(|sub| sub.is_self_target())
-                .map(|sub| self.arm_submission(id, sub))
+                .and_then(|sub| self.submission_here(id, sub))
         });
         if let Some(view) = self.views.get(&id) {
             view.image_click.set(None);
@@ -7094,6 +7200,23 @@ impl Engine {
     /// this document, and a `javascript:` URL runs its script.
     fn follow_link_at_point(&mut self, id: EngineViewId, viewport_x: f32, viewport_y: f32) -> Option<String> {
         if let Some(url) = self.link_at_point(id, viewport_x, viewport_y) {
+            // A link aimed at another target opens a tab (WINDOW-OPEN): it spends the
+            // click's user activation and is queued for `take_open_requests`. A `_blank`
+            // link gives no opener unless `rel=opener`; a named target does, unless
+            // `rel` says noopener or noreferrer (Chrome 148). It used to load here.
+            if let Some((target, rel)) = self.link_target_at_point(id, viewport_x, viewport_y) {
+                if opens_elsewhere(&target) {
+                    let opener = opener_for(&target, &rel);
+                    if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
+                        if bindings.consume_user_activation() {
+                            bindings.request_open(&url, opener, "link");
+                        } else {
+                            bindings.note_blocked_popup(&url);
+                        }
+                    }
+                    return None;
+                }
+            }
             return match self.fragment_of_this_document(id, &url) {
                 Some(target) => {
                     self.navigate_to_fragment(id, target);
@@ -7108,6 +7231,21 @@ impl Engine {
             }
         }
         None
+    }
+
+    /// The `target` and `rel` of the link (`<a href>` or `<area href>`) at a VIEWPORT
+    /// point, empty when it has none; `None` when the point is on no link element.
+    fn link_target_at_point(&self, id: EngineViewId, viewport_x: f32, viewport_y: f32) -> Option<(String, String)> {
+        let raw = self.element_at_point(id, viewport_x, viewport_y)?;
+        self.element_chain(id, raw).into_iter().find_map(|n| {
+            let node = self.node(id, n)?;
+            let tag = node.tag_name()?;
+            if !(tag.eq_ignore_ascii_case("a") || tag.eq_ignore_ascii_case("area")) || node.get_attribute("href").is_none() {
+                return None;
+            }
+            let attr = |name: &str| node.get_attribute(name).map(str::to_string).unwrap_or_default();
+            Some((attr("target"), attr("rel")))
+        })
     }
 
     /// `url` parsed, when it has a fragment and is otherwise the view's URL.
@@ -7214,8 +7352,125 @@ impl Engine {
             .as_ref()?
             .get_node(rustkit_dom::NodeId::new(form))?;
         self.form_submission(id, &form, submitter)
-            .filter(|sub| sub.is_self_target())
-            .map(|sub| (self.arm_submission(id, sub), false))
+            .and_then(|sub| self.submission_here(id, sub))
+            .map(|url| (url, false))
+    }
+
+    /// The tabs the page asked to open since the last call, oldest first (WINDOW-OPEN):
+    /// `window.open`, and links and forms aimed at another target. Popups refused for
+    /// want of a user activation are logged here (`Blocked popup`) and not returned.
+    pub fn take_open_requests(&mut self, id: EngineViewId) -> Vec<OpenRequest> {
+        let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) else {
+            return Vec::new();
+        };
+        let (requests, blocked) = bindings.take_open_requests();
+        let mut posts = self.views.get(&id).map(|v| std::mem::take(&mut *v.open_posts.borrow_mut())).unwrap_or_default();
+        for url in blocked {
+            info!(?id, url = %console_log::brief_place(&url), "Blocked popup: no user activation");
+        }
+        requests
+            .into_iter()
+            .map(|r| {
+                let frames: Vec<String> = r
+                    .frames
+                    .iter()
+                    .take(3)
+                    .map(|f| {
+                        format!(
+                            "{}@{}:{}:{}",
+                            f.function.as_deref().unwrap_or("<anonymous>"),
+                            console_log::brief_place(&f.at.path),
+                            f.at.line,
+                            f.at.column
+                        )
+                    })
+                    .collect();
+                let initiator = if frames.is_empty() {
+                    format!("kind={}", r.kind)
+                } else {
+                    format!("kind={} frames={}", r.kind, frames.join(" < "))
+                };
+                let post = (r.kind == "form")
+                    .then(|| posts.iter().position(|(url, _)| *url == r.url))
+                    .flatten()
+                    .map(|at| posts.remove(at).1);
+                OpenRequest { url: r.url, opener: r.opener, initiator, post }
+            })
+            .collect()
+    }
+
+    /// A submission's URL when it navigates this page. One aimed at another target is
+    /// a new tab instead (WINDOW-OPEN): it spends the page's user activation and is
+    /// queued for [`Self::take_open_requests`], or is refused without one, as Chrome 148
+    /// does. Its opener follows the form's `rel` as a link's does: none for `_blank`
+    /// unless `rel=opener`, one for a named target unless `noopener` or `noreferrer`.
+    fn submission_here(&self, id: EngineViewId, sub: rustkit_dom::forms::FormSubmission) -> Option<String> {
+        if !opens_elsewhere(&sub.target) {
+            return Some(self.arm_submission(id, sub));
+        }
+        let Some(view) = self.views.get(&id) else {
+            return None;
+        };
+        let Some(bindings) = view.bindings.as_ref() else {
+            return None;
+        };
+        if !bindings.consume_user_activation() {
+            bindings.note_blocked_popup(&sub.url);
+            return None;
+        }
+        // A POST goes to the new tab with its body (Chrome 148), armed on this view: the
+        // app's single content view loads the new tab's URL next. One that cannot be
+        // sent is refused, never turned into a GET without its body.
+        let url = sub.url.clone();
+        let opener = opener_for(&sub.target, &sub.rel);
+        if sub.is_post() {
+            let post = match (sub.body.clone(), sub.content_type.clone(), view.url.clone()) {
+                (Some(body), Some(content_type), Some(from)) if Url::parse(&url).is_ok() => {
+                    OpenPost { body, content_type, from }
+                }
+                _ => {
+                    info!(?id, url = %console_log::brief_place(&url), "Form POST to a new tab refused: no body or page address to send it with");
+                    return None;
+                }
+            };
+            view.open_posts.borrow_mut().push((url.clone(), post));
+        }
+        self.arm_submission(id, sub);
+        bindings.request_open(&url, opener, "form");
+        None
+    }
+
+    /// Arm `post` for the next load of `url` in view `id` (WINDOW-OPEN): for an embedder
+    /// that loads a form's new tab ([`OpenRequest::post`]) in a view other than the one
+    /// that asked. That load sends the body, its Content-Type, Origin and Referer.
+    pub fn arm_open_post(&self, id: EngineViewId, url: &str, post: OpenPost) -> bool {
+        let (Some(view), Ok(url)) = (self.views.get(&id), Url::parse(url)) else {
+            return false;
+        };
+        *view.armed_post.borrow_mut() = Some(ArmedPost {
+            url,
+            body: post.body,
+            content_type: post.content_type,
+            from: post.from,
+            armed_at: std::time::Instant::now(),
+            after_nav: view.navs_begun,
+        });
+        true
+    }
+
+    /// Forget the POST armed for the next load of `url` in view `id` ([`Self::arm_open_post`],
+    /// or a form's submission to a new tab): that tab loads in another view (WINDOW-OPEN with a
+    /// view per tab). Whether one was armed for `url`.
+    pub fn disarm_open_post(&self, id: EngineViewId, url: &str) -> bool {
+        let (Some(view), Ok(url)) = (self.views.get(&id), Url::parse(url)) else {
+            return false;
+        };
+        let mut armed = view.armed_post.borrow_mut();
+        if armed.as_ref().is_some_and(|post| post.url == url) {
+            *armed = None;
+            return true;
+        }
+        false
     }
 
     /// [`Self::take_script_navigation_with_replace`], with what asked for it: the kind
@@ -7237,6 +7492,7 @@ impl Engine {
                     "replace" => "replace",
                     "reload" => "reload",
                     "refresh" => "refresh",
+                    "open" => "open",
                     _ => "assign",
                 },
                 frames,
@@ -8450,6 +8706,8 @@ impl Engine {
                 bindings.sweep_nodes();
             }
         }
+        // WEB-STORAGE-ORIGIN: another tab's `localStorage` writes, as this turn's first task.
+        self.deliver_storage_events(id);
         if one_animation_round() {
             // The tree's late rounds are the frames of their turns' time (CLOCK-AT-PRESENT).
             if let Some(bindings) = self.views.get(&id).and_then(|v| v.doc.bindings.as_ref()) {
@@ -9540,8 +9798,7 @@ impl Engine {
         let Some(bindings) = self.views.get(&id)?.bindings.as_ref() else {
             return self
                 .form_submission_for_focus(id)
-                .filter(|sub| sub.is_self_target())
-                .map(|sub| self.arm_submission(id, sub));
+                .and_then(|sub| self.submission_here(id, sub));
         };
         // A submit made before this key has nobody to navigate for it.
         bindings.take_submit_requests();
@@ -9560,8 +9817,7 @@ impl Engine {
             .as_ref()?
             .get_node(rustkit_dom::NodeId::new(form))?;
         self.form_submission(id, &form, submitter)
-            .filter(|sub| sub.is_self_target())
-            .map(|sub| self.arm_submission(id, sub))
+            .and_then(|sub| self.submission_here(id, sub))
     }
 
     /// Fire `keydown` or `keyup` for a key at `node` (`None`: the page's
@@ -9754,6 +10010,15 @@ impl Engine {
         state.set_action(action);
         if let Some(m) = from_submitter("formmethod").or_else(|| form_attrs.get("method").cloned()) {
             state.set_method(rustkit_dom::forms::FormMethod::from_str(&m));
+        }
+        // The submitter's `formtarget` wins over the form's `target`: another target is
+        // a new tab ([`Self::submission_here`], WINDOW-OPEN).
+        if let Some(t) = from_submitter("formtarget").or_else(|| form_attrs.get("target").cloned()) {
+            state.set_target(t);
+        }
+        // `rel` decides whether that tab gets an opener (Chrome 148).
+        if let Some(rel) = form_attrs.get("rel") {
+            state.set_rel(rel.clone());
         }
 
         // GET and POST navigate; `method=dialog` closes a dialog and loads nothing.
@@ -10945,7 +11210,7 @@ impl Engine {
         // Import maps (inline only, as the spec has it) are read before any
         // module is resolved. A map that is not usable is reported and
         // changes nothing.
-        if let Some(document) = view_document {
+        if let Some(document) = view_document.clone() {
             let mut maps: Vec<String> = Vec::new();
             document.traverse(|node| {
                 if node.tag_name().map(|t| t.eq_ignore_ascii_case("script")) == Some(true)
@@ -11055,6 +11320,9 @@ impl Engine {
                 }
             };
             let (label, node_id, result, is_module, facts) = fetched;
+            // Only a parser-blocking script (classic, no `defer`, no `async`) runs while the parser
+            // still has a document to cut: `stop()` from any other finds it finished (Chrome 148).
+            let parser_blocking = !is_module && matches!(&result, Ok((ScriptTiming::Classic, _)));
             let source = match result {
                 Ok((_, text)) => Ok(text),
                 Err(outcome) if is_module => Err(outcome),
@@ -11089,7 +11357,10 @@ impl Engine {
             // them). The DOMContentLoaded step's own update is then a no-op.
             if !parsing_ended && feed.entries[position].2 >= 1 {
                 parsing_ended = true;
-                let _ = bindings.set_ready_state("interactive");
+                // A stop() a handler made before this point has made the document `complete`.
+                if !bindings.consume_stop() {
+                    let _ = bindings.set_ready_state("interactive");
+                }
             }
             let text = match source {
                 Ok(text) => text,
@@ -11287,6 +11558,11 @@ impl Engine {
                 if let Some(event) = event {
                     let _ = bindings.fire_script_event(node_id, event);
                 }
+                // A `stop()` from a module finds the parser finished: nothing to cut.
+                if bindings.take_stop_request() {
+                    bindings.mark_parser_stopped();
+                    self.release_stopped_images(id, bindings.take_stopped_image_writes());
+                }
                 continue;
             }
             info!(source = %label, bytes = text.len(), "Running page script");
@@ -11330,6 +11606,30 @@ impl Engine {
             // attribute) is this script's in the Inspector; the script log
             // keeps it for the next lifecycle step (`carried`).
             inspector_glue::drain_script_reports(bindings, &inspector, &mut carried, &source);
+            // `window.stop()` in this script: the parser stops where it is. What follows the
+            // script in the document was never parsed (Chrome 148), no later parser script runs.
+            // The page itself goes on: this script, its timers and its handlers are not stopped.
+            if bindings.take_stop_request() {
+                // Chrome 148: a stopped document never fires DOMContentLoaded or load.
+                bindings.mark_parser_stopped();
+                // What was in flight AT the stop() call is let go: the images script had written
+                // the `src` of then, which no fetch has started for. A write after the call (the
+                // same script, a timer, a later script) loads.
+                self.release_stopped_images(id, bindings.take_stopped_image_writes());
+                if parser_blocking {
+                    if let Some(script) = view_document.as_ref().and_then(|document| document.get_node(rustkit_dom::NodeId::new(node_id))) {
+                        let mut at = Some(script);
+                        while let Some(node) = at {
+                            while let Some(next) = node.next_sibling() {
+                                next.remove_from_parent();
+                            }
+                            at = node.parent();
+                        }
+                    }
+                    cancel_rest(feed, &mut rest);
+                    break;
+                }
+            }
         }
         // The last script (or a promise reaction it queued, drained with
         // it) asked to leave: the same boundary as between two scripts, so
@@ -11433,6 +11733,9 @@ impl Engine {
         // caught in JS and drained after each step.
         let steps: [(&str, &dyn Fn() -> Result<(), String>); 2] = [
             ("event:DOMContentLoaded", &|| {
+                if bindings.consume_stop() {
+                    return Ok(());
+                }
                 bindings.set_ready_state("interactive").map_err(strip)?;
                 bindings
                     .fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Document, "DOMContentLoaded")
@@ -11442,6 +11745,9 @@ impl Engine {
                     .map_err(strip)
             }),
             ("event:load", &|| {
+                if bindings.consume_stop() {
+                    return Ok(());
+                }
                 bindings.set_ready_state("complete").map_err(strip)?;
                 bindings
                     .fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Window, "load")
@@ -12358,6 +12664,22 @@ impl Engine {
                     )
                     .map_err(|e| EngineError::JsError(e.to_string()))?;
             }
+            // WEB-STORAGE-ORIGIN: `localStorage` is the origin's, process-wide,
+            // and `sessionStorage` this tab's for the origin. A document with
+            // an opaque origin keeps its own Maps.
+            if let Some(tab) = self.views.get(&id).map(|v| v.storage_key()) {
+                let origin = url.origin();
+                if origin.is_tuple() {
+                    let origin = origin.ascii_serialization();
+                    web_storage::show(tab, &origin);
+                    let page_url = url.to_string();
+                    bindings
+                        .set_web_storage(Box::new(move |area, op, key, value| {
+                            storage_call(tab, &origin, &page_url, area, op, key, value)
+                        }))
+                        .map_err(|e| EngineError::JsError(e.to_string()))?;
+                }
+            }
             inspector_glue::attach(&bindings, &inspector, id.raw());
             self.attach_editing(id, &bindings);
 
@@ -13086,6 +13408,9 @@ impl Engine {
 
         let steps: [(&str, &dyn Fn() -> Result<(), String>); 2] = [
             ("event:DOMContentLoaded", &|| {
+                if bindings.consume_stop() {
+                    return Ok(());
+                }
                 bindings.set_ready_state("interactive").map_err(strip)?;
                 bindings
                     .fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Document, "DOMContentLoaded")
@@ -13095,6 +13420,9 @@ impl Engine {
                     .map_err(strip)
             }),
             ("event:load", &|| {
+                if bindings.consume_stop() {
+                    return Ok(());
+                }
                 bindings.set_ready_state("complete").map_err(strip)?;
                 bindings
                     .fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Window, "load")
@@ -15771,6 +16099,7 @@ impl layout_ctx::LayoutCtx {
                 // have gaps a splice cannot know of: the same element read 4 spliced and 5 built,
                 // and what compares numbers between builds saw a different number for one element.
                 let full_build = || {
+                    work_counters::count(|c| c.full_builds += 1);
                     let mut tree = self.build_layout_from_document(document, external_stylesheets, javascript_enabled);
                     if retained_styles_mode().keeps_boxes() {
                         number_in_document_order(&mut tree);
@@ -20943,6 +21272,11 @@ impl Engine {
         property: &str,
     ) -> bool {
         match property {
+            // The parent's list, recorded and written to the layers (#1813 R1).
+            _ if rustkit_css::background::BackgroundLonghands::records(property) => {
+                style.background_longhands.inherit(property, parent);
+                style.background_longhands.apply(&mut style.background_layers);
+            }
             "color" => style.color = parent.color,
             "opacity" => style.opacity = parent.opacity,
             "font-family" => style.font_family = parent.font_family.clone(),
@@ -21164,6 +21498,17 @@ impl layout_ctx::LayoutCtx {
         // inherit: use the computed value from the parent (already handled by inherit_from)
         // initial: use the property's initial value
         // unset: for inherited properties, acts like inherit; for non-inherited, acts like initial
+        //
+        // A background longhand's keyword here (`inherit` reaches this only with no parent: the
+        // root) is its initial value, written to the layers and recorded, so a later image does
+        // not replay an earlier `cover` (#1813 R1). They used to keep the earlier value.
+        if matches!(value, "inherit" | "initial" | "unset")
+            && rustkit_css::background::BackgroundLonghands::records(property)
+        {
+            style.background_longhands.reset(property);
+            style.background_longhands.apply(&mut style.background_layers);
+            return;
+        }
         match value {
             "inherit" => {
                 // Skip - the property will keep its inherited value
@@ -21231,6 +21576,7 @@ impl layout_ctx::LayoutCtx {
                 let shorthand = property == "background";
                 let mut color = None;
                 let mut layers = Vec::new();
+                let mut shorthand_layers = Vec::new();
                 // Process layers in reverse order so index 0 is bottommost
                 for layer_str in layer_strs.iter().rev() {
                     let layer_str = layer_str.trim();
@@ -21248,13 +21594,16 @@ impl layout_ctx::LayoutCtx {
                     // them (`#fff url(a.png) no-repeat center / cover`).
                     // `background-image` is the image alone.
                     let layer = if shorthand {
-                        let Some((c, layer)) = parse_background_shorthand_layer(layer_str) else {
+                        let Some((c, layer)) = shorthand_layer_parts(layer_str) else {
                             return;
                         };
                         if c.is_some() {
                             color = c;
                         }
-                        layer
+                        // Every layer's size, position, repeat and origin are recorded,
+                        // one with no image too (#1813 R2: the lazy-load pattern).
+                        shorthand_layers.push(layer.clone());
+                        (!matches!(layer.image, rustkit_css::BackgroundImage::None)).then_some(layer)
                     } else {
                         match parse_background_layer(layer_str) {
                             // A bad url (`url(a(b.png)`) is an invalid value:
@@ -21297,6 +21646,18 @@ impl layout_ctx::LayoutCtx {
                     }
                     style.background_layers.push(layer);
                 }
+                // The image list sets the layer count, and the size, position,
+                // repeat and origin lists are matched to it wherever they come
+                // in the cascade (css-backgrounds-3 §3.1). Those read earlier
+                // wrote into the old layers, so they are replayed over the new
+                // ones: a class rule's `cover` / `no-repeat` reaches an image
+                // the `style` attribute sets later (YT-POSTER-TILED). The
+                // shorthand resets them.
+                if shorthand {
+                    style.background_longhands.note_shorthand(&shorthand_layers);
+                } else {
+                    style.background_longhands.apply(&mut style.background_layers);
+                }
             }
             // `mask-*` and the `-webkit-mask-*` aliases (css-masking-1 §6).
             // A value that does not parse leaves the earlier one.
@@ -21304,6 +21665,7 @@ impl layout_ctx::LayoutCtx {
                 style.mask.apply(property, value, &parse_gradient);
             }
             "background-size" => {
+                style.background_longhands.note(property, value);
                 // Can be comma-separated for multiple layers
                 // CSS order: first size applies to first (topmost) layer
                 // Our array: index 0 is bottommost, last index is topmost
@@ -21320,6 +21682,7 @@ impl layout_ctx::LayoutCtx {
                 }
             }
             "background-position" => {
+                style.background_longhands.note(property, value);
                 // Can be comma-separated for multiple layers
                 // Same reversal and repetition as background-size
                 let positions: Vec<&str> = split_by_comma(value);
@@ -21330,6 +21693,7 @@ impl layout_ctx::LayoutCtx {
                 }
             }
             "background-repeat" => {
+                style.background_longhands.note(property, value);
                 // Can be comma-separated for multiple layers
                 // Same reversal and repetition as background-size
                 let repeats: Vec<&str> = split_by_comma(value);
@@ -21340,6 +21704,7 @@ impl layout_ctx::LayoutCtx {
                 }
             }
             "background-origin" => {
+                style.background_longhands.note(property, value);
                 // Same reversal and repetition as background-size
                 let origins: Vec<&str> = split_by_comma(value);
                 let num_layers = style.background_layers.len();
@@ -22837,6 +23202,7 @@ impl layout_ctx::LayoutCtx {
                 style.background_color = rustkit_css::Color::TRANSPARENT;
                 style.background_layers.clear();
                 style.background_gradient = None;
+                style.background_longhands.clear();
             }
             _ if rustkit_css::mask::canonical_mask_property(property).is_some() => {
                 style.mask.reset(property)
@@ -25235,6 +25601,9 @@ impl Engine {
         let mut offscreen: std::collections::HashSet<Url> =
             detached.iter().map(|(_, _, url)| url.clone()).filter(|url| !shown.contains(url)).collect();
         elements.extend(detached);
+        if !view.stopped_images.is_empty() {
+            elements.retain(|(node, _, _)| !view.stopped_images.contains(node));
+        }
         // An `<img>` showing a loaded image it has not heard `load` for
         // (E54): events are due. One that has heard costs a map lookup.
         {
@@ -25999,23 +26368,48 @@ impl Engine {
     /// no document tree is remembered, so that its image is fetched.
     /// Returns whether there was a write.
     fn note_image_writes_of(&mut self, id: EngineViewId, bindings: &DomBindings) -> bool {
-        self.note_image_writes_list(id, bindings.take_image_writes())
+        let released = self.release_stopped_images(id, bindings.take_stopped_image_writes());
+        self.note_image_writes_list(id, bindings.take_image_writes()) || released
+    }
+
+    /// The `<img>` elements a `window.stop()` let go of (those script had written the `src` of
+    /// when it was called): they load nothing and hear no event from here on, unless script
+    /// writes them again. Whatever called `stop()` (a parser script, a handler, a timer), this is
+    /// the one place that takes them, before the same turn's later writes are noted.
+    fn release_stopped_images(&mut self, id: EngineViewId, writes: Vec<usize>) -> bool {
+        if writes.is_empty() {
+            return false;
+        }
+        self.note_image_writes_list(id, writes.clone());
+        if let Some(view) = self.views.get_mut(&id) {
+            view.stopped_images.extend(writes);
+        }
+        true
     }
 
     /// [`Self::note_image_writes_of`] with the view's own bindings.
     fn note_image_writes(&mut self, id: EngineViewId) -> bool {
-        let writes = self
+        let (stopped, writes) = self
             .views
             .get(&id)
             .and_then(|view| view.bindings.as_ref())
-            .map(|bindings| bindings.take_image_writes())
+            .map(|bindings| (bindings.take_stopped_image_writes(), bindings.take_image_writes()))
             .unwrap_or_default();
-        self.note_image_writes_list(id, writes)
+        let released = self.release_stopped_images(id, stopped);
+        self.note_image_writes_list(id, writes) || released
     }
 
     fn note_image_writes_list(&mut self, id: EngineViewId, writes: Vec<usize>) -> bool {
         if writes.is_empty() {
             return false;
+        }
+        // An element written again after a `stop()` loads what it names now.
+        if let Some(view) = self.views.get_mut(&id) {
+            if !view.stopped_images.is_empty() {
+                for raw in &writes {
+                    view.stopped_images.remove(raw);
+                }
+            }
         }
         let Some(view) = self.views.get(&id) else {
             return false;
@@ -26112,6 +26506,10 @@ impl Engine {
         let mut elements = Self::img_elements(document.as_ref(), base_url.as_ref(), &env);
         let detached = Self::detached_img_elements(document.as_ref(), base_url.as_ref(), &loaded.detached, &elements, &env);
         elements.extend(detached);
+        // An image a `stop()` let go of hears nothing, whatever a fetch still in flight brings.
+        if !view.stopped_images.is_empty() {
+            elements.retain(|(node, _, _)| !view.stopped_images.contains(node));
+        }
         // The images with something to load now; a detached one not among them (its `src`
         // cleared, empty or no URL) has no load out.
         let active: std::collections::HashSet<usize> = elements.iter().map(|(node, _, _)| *node).collect();
@@ -29942,7 +30340,7 @@ impl Engine {
         // offset). A draw for any other reason (a new surface size, an
         // image that arrived, the one-second refresh) presents the commit
         // the presenter already holds.
-        let (viewhost_id, is_headless, commit) = {
+        let (viewhost_id, is_headless, mut commit, log) = {
             let view = self
                 .views
                 .get_mut(&id)
@@ -29988,8 +30386,11 @@ impl Engine {
                 modal_popup: view.lay.select_popup.borrow().is_some(),
                 // Installed for this view just above.
                 web_fonts: rustkit_layout::webfonts::current(),
+                // Filled below when the commit is a frame to draw.
+                page_work: None,
             };
-            (view.viewhost_id, view.headless_bounds.is_some(), commit)
+            let log = frame_log::enabled().then(|| (view.app_owned, view.url.clone()));
+            (view.viewhost_id, view.headless_bounds.is_some(), commit, log)
         };
         let previous = if self.presenter.is_some() {
             self.presenter
@@ -30033,8 +30434,15 @@ impl Engine {
                 }
                 _ => false,
             };
+        // The frame log (SCROLL-LAG): a frame to draw carries what the page thread spent since its
+        // last one. A frame's document is drawn by its parent's frame, whose commit takes the work.
+        // The log's flag first: with it off nothing else is read (R2 on #1857).
+        if let Some((chrome, url)) = log {
+            if moved && !identical && !self.is_frame_view(id) {
+                commit.page_work = frame_log::take_page_work(id.raw(), chrome, url.as_ref());
+            }
+        }
         if identical {
-            let mut commit = commit;
             // The inputs this commit took moved no frame (LAT1c).
             let n = (std::mem::take(&mut commit.inputs).len() as u32)
                 .saturating_add(std::mem::take(&mut commit.inputs_unpresented));
@@ -30101,6 +30509,23 @@ impl Engine {
             view.frames_presented += 1;
         }
         Ok(())
+    }
+
+    /// #1839 R2: view `id` shows the app's tab `app_tab` from its next
+    /// document on. `sessionStorage` is the tab's: the app, which shows every
+    /// tab in one view, names the tab before it loads that tab's page, so two
+    /// tabs on one origin keep their own areas and a tab shown again finds
+    /// its own. With a view per tab (MULTI-VIEW-TABS) the view's own tab
+    /// serves and the app need not call this.
+    pub fn set_storage_tab(&mut self, id: EngineViewId, app_tab: u64) {
+        let Some(view) = self.views.get_mut(&id) else {
+            return;
+        };
+        if view.app_storage_tab == Some(app_tab) {
+            return;
+        }
+        web_storage::hide(view.storage_key());
+        view.app_storage_tab = Some(app_tab);
     }
 
     /// Execute JavaScript in a view.
@@ -30196,9 +30621,45 @@ impl Engine {
         if let (Some(stopped), Some(view)) = (stopped, self.views.get_mut(&id)) {
             view.script_log.push(stopped);
         }
+        // WEB-STORAGE-ORIGIN: what this script wrote to `localStorage` reaches
+        // this engine's other views of the origin now; views of other engines
+        // take theirs at their next live turn.
+        let others: Vec<EngineViewId> = self.views.keys().copied().filter(|other| *other != id).collect();
+        for other in others {
+            self.deliver_storage_events(other);
+        }
         let result = result.map_err(|e| EngineError::JsError(e.to_string()))?;
 
         Ok(format!("{:?}", result))
+    }
+
+    /// WEB-STORAGE-ORIGIN: fire the `storage` events queued for view `id`'s
+    /// tab (another tab of its origin changed `localStorage`), then apply
+    /// what their listeners wrote.
+    fn deliver_storage_events(&mut self, id: EngineViewId) {
+        let Some(tab) = self.views.get(&id).map(|v| v.storage_key()) else {
+            return;
+        };
+        if !web_storage::has_events(tab) {
+            return;
+        }
+        let events = web_storage::take_events(tab);
+        let Some(bindings) = self.views.get(&id).and_then(|v| v.doc.bindings.as_ref()) else {
+            return;
+        };
+        for event in events {
+            if let Err(e) = bindings.dispatch_storage_event(
+                event.key.as_deref(),
+                event.old_value.as_deref(),
+                event.new_value.as_deref(),
+                &event.url,
+            ) {
+                debug!(error = %e, "a storage event did not dispatch");
+            }
+        }
+        if let Err(e) = self.flush_script_dom_writes(id, None) {
+            debug!(error = %e, "the storage events' DOM writes did not flush");
+        }
     }
 
     /// Apply what script's DOM writes invalidated (the DOM-bindings pin §3
@@ -30437,6 +30898,7 @@ impl Engine {
         if let Some(view) = self.views.get_mut(&id) {
             view.display_list = Some(Arc::new(display_list));
             view.frame_generation += 1;
+            view.relayout_stats.relists = view.relayout_stats.relists.saturating_add(1);
         }
     }
 
@@ -32518,16 +32980,17 @@ fn parse_background_layer(value: &str) -> Option<rustkit_css::BackgroundLayer> {
 /// (css-backgrounds-3 §3.10): an image, a position with an optional
 /// `/ size`, a repeat style, an attachment and up to two boxes, in any
 /// order, and a colour beside them. Returns the colour the layer names and
-/// the layer itself when it has an image.
+/// the layer, with no image too: its size, position, repeat and origin are
+/// the longhands the shorthand sets (`BackgroundLonghands::note_shorthand`,
+/// #1813 R2).
 ///
 /// `None` when a token is none of these: the declaration is invalid and
 /// must be dropped whole, not applied as a reset. An image function Chrome
 /// paints but RustKit does not yet (`image-set()`, `cross-fade()`) is
 /// skipped rather than failing it.
-#[allow(clippy::type_complexity)]
-fn parse_background_shorthand_layer(
+fn shorthand_layer_parts(
     value: &str,
-) -> Option<(Option<rustkit_css::Color>, Option<rustkit_css::BackgroundLayer>)> {
+) -> Option<(Option<rustkit_css::Color>, rustkit_css::BackgroundLayer)> {
     // `center/cover` is one whitespace token: give the slash its own.
     let mut spaced = String::with_capacity(value.len() + 2);
     let mut depth = 0usize;
@@ -32665,8 +33128,7 @@ fn parse_background_shorthand_layer(
         };
     }
 
-    let has_image = !matches!(layer.image, rustkit_css::BackgroundImage::None);
-    Some((color, has_image.then_some(layer)))
+    Some((color, layer))
 }
 
 /// Parse a position value (percentage, keyword, or length).
@@ -32896,6 +33358,31 @@ fn ch_advance_px(style: &ComputedStyle, parent_font_px: f32) -> f32 {
 /// Returns (top, right, bottom, left).
 /// Zero the width of every `none`/`hidden` border side. Runs after the whole
 /// cascade so declaration order between width and style cannot matter.
+/// One Storage operation from a document's script (`DomBindings::set_web_storage`).
+fn storage_call(
+    tab: u64,
+    origin: &str,
+    url: &str,
+    area: &str,
+    op: &str,
+    key: Option<String>,
+    value: Option<String>,
+) -> rustkit_js::JsValue {
+    use rustkit_js::JsValue;
+    let area = match area {
+        "local" => web_storage::Area::Local,
+        "session" => web_storage::Area::Session,
+        _ => return JsValue::Undefined,
+    };
+    match web_storage::call(area, tab, origin, url, op, key.as_deref(), value.as_deref()) {
+        Err(()) => JsValue::Boolean(false),
+        Ok(web_storage::Answer::Value(v)) => v.map_or(JsValue::Null, JsValue::String),
+        Ok(web_storage::Answer::Length(n)) => JsValue::Number(n as f64),
+        Ok(web_storage::Answer::Keys(keys)) => JsValue::String(serde_json::to_string(&keys).unwrap_or_default()),
+        Ok(web_storage::Answer::Done) => JsValue::Boolean(true),
+    }
+}
+
 fn zero_width_of_borderless_sides(style: &mut ComputedStyle) {
     use rustkit_css::{BorderStyle, Length};
     for (side_style, width) in [
@@ -41319,14 +41806,12 @@ mod element_identity_tests {
 
         // The shorthand takes them as position tokens too.
         let (_, layer) =
-            parse_background_shorthand_layer("url(a.png) no-repeat right 5px bottom 10px")
-                .expect("valid");
-        let p = layer.expect("layer").position;
+            shorthand_layer_parts("url(a.png) no-repeat right 5px bottom 10px").expect("valid");
+        let p = layer.position;
         assert_eq!((p.x.to_px(300.0, 100.0), p.y.to_px(200.0, 50.0)), (195.0, 140.0));
         let (_, layer) =
-            parse_background_shorthand_layer("url(a.png) calc(100% - 20px) 50% / 100px no-repeat")
+            shorthand_layer_parts("url(a.png) calc(100% - 20px) 50% / 100px no-repeat")
                 .expect("valid");
-        let layer = layer.expect("layer");
         let p = &layer.position;
         assert_eq!((p.x.to_px(300.0, 100.0), p.y.to_px(200.0, 50.0)), (180.0, 75.0));
         assert_eq!(
@@ -41338,21 +41823,22 @@ mod element_identity_tests {
     #[test]
     fn a_shorthand_layers_url_is_taken_whole() {
         // The url ended at the first `)`, which a data: url may contain.
-        let (color, layer) = parse_background_shorthand_layer(
+        let (color, layer) = shorthand_layer_parts(
             "url(\"data:image/svg+xml,<svg fill='rgb(0,0,0)'/>\") no-repeat #eee",
         )
         .expect("valid");
         assert_eq!(color, Some(rustkit_css::Color::new(238, 238, 238, 1.0)));
-        match layer.expect("layer").image {
+        match layer.image {
             rustkit_css::BackgroundImage::Url(u) => {
                 assert_eq!(u, "data:image/svg+xml,<svg fill='rgb(0,0,0)'/>")
             }
             other => panic!("{other:?}"),
         }
-        // No image, no layer; the colour is still named.
-        let (color, layer) = parse_background_shorthand_layer("none repeat-x red").expect("valid");
+        // No image: the layer still carries its longhands (#1813 R2); the
+        // colour is still named.
+        let (color, layer) = shorthand_layer_parts("none repeat-x red").expect("valid");
         assert_eq!(color, Some(rustkit_css::Color::new(255, 0, 0, 1.0)));
-        assert!(layer.is_none());
+        assert!(matches!(layer.image, rustkit_css::BackgroundImage::None));
     }
 
     #[test]

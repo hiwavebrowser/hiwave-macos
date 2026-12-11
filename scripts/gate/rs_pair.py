@@ -21,6 +21,12 @@ ran a script over the board's 5 s budget is captured again at the app's budget, 
 6. A loss in the app-budget arm (both runs have it, pass -> fail) is LOST as `<site>:app-budget:<check>`:
    that is what a user sees. Rules 1-4 apply to it as to the primary.
 7. An arm in one run only is a note.
+8. A site whose capture settle was cut short (or fell back to its pre-settle frame) in the base run,
+   alone or in both, is NOT COMPARABLE (BOARD-CUTSHORT, scripts/capture_settle.py): how far the settle
+   got depends on the machine's load, so its checks are listed with the reason and neither lost nor
+   gained. Cut in the candidate run only, the base settled, it is LOST as `<site>:cut` (a candidate
+   slow enough to be cut is what this stage catches; R2 on #1871). The board is scored against
+   Chrome's real wait, so it is not retried on the pinned clock.
 
 CLI: python3 scripts/gate/rs_pair.py compare <out-dir> [--base base] [--cand cand] [--flakes a,b]
 reads <out-dir>/<base>/*.json and <out-dir>/<cand>/*.json (realsite_board.py --out dirs; summary.json
@@ -34,6 +40,9 @@ import argparse
 import json
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import capture_settle  # noqa: E402
 
 # Live-variant sites: their live captures change between loads, so a flip there is settled on replay.
 FLAKES = ("walmart", "netflix", "linkedin", "yahoo", "facebook", "youtube", "x", "microsoft")
@@ -110,8 +119,8 @@ def _losses(sid, b, c, flakes, notes, label=""):
 
 
 def compare(base, cand, flakes=FLAKES):
-    """base/cand: {site_id: realsite_board record}. Returns {green, lost, notes, rows}."""
-    lost, notes, rows = [], [], []
+    """base/cand: {site_id: realsite_board record}. Returns {green, lost, notes, rows, not_comparable}."""
+    lost, notes, rows, not_comparable = [], [], [], []
     for sid in sorted(set(base) | set(cand)):
         b, c = base.get(sid), cand.get(sid)
         if b is None:
@@ -123,6 +132,17 @@ def compare(base, cand, flakes=FLAKES):
             else:
                 lost.append("%s:missing" % sid)
                 rows.append("%-12s LOST missing from candidate run" % sid)
+            continue
+        verdict, why = capture_settle.pair_verdict(capture_settle.cut_reason(b), capture_settle.cut_reason(c))
+        if verdict == "not_comparable":
+            # Rule 8: a base cut is load noise; nothing about this site is judged.
+            not_comparable.append(sid)
+            rows.append("%-12s NOT COMPARABLE: %s" % (sid, why))
+            continue
+        if verdict == "cand_cut":
+            # Rule 8: the candidate alone was cut while the base settled: a possible slowdown, lost.
+            lost.append("%s:cut" % sid)
+            rows.append("%-12s LOST %s" % (sid, why))
             continue
         checks, flips = _losses(sid, b, c, flakes, notes)
         arm_c = c.get("app_budget")
@@ -143,7 +163,7 @@ def compare(base, cand, flakes=FLAKES):
         elif arm_b or arm_c:
             notes.append("%s: app budget arm in the %s run only (scripts over budget there)" % (
                 sid, "base" if arm_b else "candidate"))
-    return {"green": not lost, "lost": lost, "notes": notes, "rows": rows}
+    return {"green": not lost, "lost": lost, "notes": notes, "rows": rows, "not_comparable": not_comparable}
 
 
 class RunError(Exception):
@@ -169,6 +189,8 @@ def load_run(d):
 def report(res):
     lines = ["RS-PAIR (base -> cand; P pass, f fail)"] + res["rows"]
     lines += ["NOTE %s" % n for n in res["notes"]]
+    if res.get("not_comparable"):
+        lines.append("RS-PAIR NOT COMPARABLE (settle cut short, rule 8): %s" % res["not_comparable"])
     lines.append("RS-PAIR %s: lost %s" % ("GREEN" if res["green"] else "RED", res["lost"]))
     return "\n".join(lines)
 

@@ -219,6 +219,7 @@ mod bookkeeping_paths_tests;
 mod broadcast_host;
 mod web_canvas;
 mod web_media;
+mod web_open;
 mod worker_host;
 #[cfg(test)]
 mod web_broadcast_tests;
@@ -243,6 +244,7 @@ pub mod events;
 pub use rustkit_canvas as canvas;
 pub use web_dialogs::{DialogAnswer, DialogHandler, DialogKind, DialogRequest};
 pub use web_media::{MediaCall, MediaCanPlay};
+pub use web_open::OpenRequest;
 pub use web_canvas::{CanvasImageLoader, CanvasSnapshot, CanvasSource, CanvasTextExtent, CanvasTextMeasurer};
 #[doc(hidden)]
 pub use web_canvas::path_parses;
@@ -613,7 +615,7 @@ pub(crate) const HOST_SLOTS: &[&str] = &[
     "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaEvent", "mseAttach", "mseDetach", "mseErrored", "mseOpen", "mseRanges", "mseStatus", "net", "newTextEvent", "nextTimer",
     "now", "observersTick", "pendingFrameRound", "perfNow", "pickOption", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
-    "setDocState", "setSheetDisabled", "shadowHost", "sheetGeneration", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timeRanges", "timelineNow", "treeTurn", "trust", "turnFrameAt", "uaShadow", "userEdit",
+    "setDocState", "setSheetDisabled", "shadowHost", "sheetGeneration", "storageEvent", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timeRanges", "timelineNow", "treeTurn", "trust", "turnFrameAt", "uaShadow", "userEdit",
     "userScrolled", "userScrolledElement", "viewFocused", "wakeSoon", "wheelBlocks",
     // Installed only in an app page loaded for its reads (`new_internal_page`).
     "appRead",
@@ -2131,6 +2133,125 @@ pub struct FrameRequest {
     pub prebuilt: bool,
 }
 
+/// The Storage objects over the engine's store (`DomBindings::set_web_storage`).
+/// Methods live on a per-area prototype under `Storage.prototype`; items are
+/// the Proxy's own properties, so `localStorage.foo`, `Object.keys` and
+/// `JSON.stringify` see them (Chrome 148). An assignment to a name the
+/// prototype has (`localStorage.getItem = ...`) makes an own expando, as in
+/// Chrome, not an item.
+const WEB_STORAGE_JS: &str = r#"(function (g) {
+    var host = g.__rustkit_storage;
+    delete g.__rustkit_storage;
+    var Storage = g.Storage;
+    var proto = Storage ? Storage.prototype : Object.prototype;
+    var areas = [];
+    function areaOf(self) {
+        for (var i = 0; i < areas.length; i++) if (areas[i][0] === self) return areas[i][1];
+        throw new TypeError('Illegal invocation');
+    }
+    function quota() {
+        var e;
+        try { e = new DOMException("Setting the value exceeded the quota.", 'QuotaExceededError'); }
+        catch (x) { e = new Error('QuotaExceededError'); e.name = 'QuotaExceededError'; }
+        throw e;
+    }
+    function need(name, n, got) {
+        if (got < n) throw new TypeError("Failed to execute '" + name + "' on 'Storage': " + n + " argument" + (n > 1 ? 's' : '') + " required, but only " + got + " present.");
+    }
+    var methods = {
+        getItem: function getItem(key) {
+            need('getItem', 1, arguments.length);
+            var v = host(areaOf(this), 'get', String(key));
+            return typeof v === 'string' ? v : null;
+        },
+        setItem: function setItem(key, value) {
+            need('setItem', 2, arguments.length);
+            if (host(areaOf(this), 'set', String(key), String(value)) === false) quota();
+        },
+        removeItem: function removeItem(key) {
+            need('removeItem', 1, arguments.length);
+            host(areaOf(this), 'remove', String(key));
+        },
+        clear: function clear() { host(areaOf(this), 'clear'); },
+        key: function key(n) {
+            need('key', 1, arguments.length);
+            var v = host(areaOf(this), 'key', String(n >>> 0));
+            return typeof v === 'string' ? v : null;
+        }
+    };
+    Object.keys(methods).forEach(function (name) {
+        Object.defineProperty(proto, name, { value: methods[name], writable: true, enumerable: true, configurable: true });
+    });
+    Object.defineProperty(proto, 'length', { get: function () { return host(areaOf(this), 'length'); }, enumerable: true, configurable: true });
+    function make(area) {
+        var expando = Object.create(null);
+        var target = Object.create(proto);
+        function keys() { try { return JSON.parse(host(area, 'keys')); } catch (e) { return []; } }
+        function item(p) {
+            if (typeof p !== 'string' || p in expando || p in proto) return null;
+            var v = host(area, 'get', p);
+            return typeof v === 'string' ? v : null;
+        }
+        var proxy = new Proxy(target, {
+            get: function (t, p, r) {
+                if (typeof p === 'string' && p in expando) return expando[p];
+                var v = item(p);
+                return v !== null ? v : Reflect.get(t, p, r);
+            },
+            set: function (t, p, v, r) {
+                if (typeof p !== 'string') return Reflect.set(t, p, v, r);
+                if (p in proto || p in expando) { expando[p] = v; return true; }
+                if (host(area, 'set', p, String(v)) === false) quota();
+                return true;
+            },
+            has: function (t, p) {
+                if (typeof p === 'string' && (p in expando || item(p) !== null)) return true;
+                return Reflect.has(t, p);
+            },
+            deleteProperty: function (t, p) {
+                if (typeof p !== 'string') return Reflect.deleteProperty(t, p);
+                if (p in expando) { delete expando[p]; return true; }
+                if (item(p) !== null) host(area, 'remove', p);
+                return true;
+            },
+            ownKeys: function (t) {
+                var own = Object.keys(expando);
+                keys().forEach(function (k) { if (own.indexOf(k) < 0 && !(k in proto)) own.push(k); });
+                return own.concat(Reflect.ownKeys(t));
+            },
+            getOwnPropertyDescriptor: function (t, p) {
+                if (typeof p === 'string' && p in expando) return { value: expando[p], writable: true, enumerable: true, configurable: true };
+                var v = item(p);
+                if (v !== null) return { value: v, writable: true, enumerable: true, configurable: true };
+                return Reflect.getOwnPropertyDescriptor(t, p);
+            },
+            defineProperty: function (t, p, d) {
+                if (typeof p !== 'string') return Reflect.defineProperty(t, p, d);
+                if (p in proto) { expando[p] = d.value; return true; }
+                if ('value' in d && host(area, 'set', p, String(d.value)) === false) quota();
+                return true;
+            }
+        });
+        areas.push([proxy, area]);
+        return proxy;
+    }
+    var local = make('local'), session = make('session');
+    Object.defineProperty(g, 'localStorage', { get: function () { return local; }, enumerable: true, configurable: true });
+    Object.defineProperty(g, 'sessionStorage', { get: function () { return session; }, enumerable: true, configurable: true });
+    // The engine's hand-off for another tab's write: on the host object,
+    // which page script cannot reach (internal_names_tests).
+    __rk.storageEvent = function (key, oldValue, newValue, url) {
+        var ev;
+        try {
+            ev = new StorageEvent('storage', { key: key, oldValue: oldValue, newValue: newValue, url: url, storageArea: local });
+        } catch (e) {
+            ev = new Event('storage');
+            ev.key = key; ev.oldValue = oldValue; ev.newValue = newValue; ev.url = url; ev.storageArea = local;
+        }
+        g.dispatchEvent(ev);
+    };
+})(globalThis);"#;
+
 pub struct DomBindings {
     runtime: PageRuntime,
     /// The user agent the host configured when it is not the profile's
@@ -2189,6 +2310,11 @@ pub struct DomBindings {
     media: web_media::SharedMedia,
     /// Stops this page's workers when it goes away (see `worker_host`).
     workers: worker_host::Guard,
+    /// The tabs script asked to open, and the popups it was refused (see `web_open`).
+    open: web_open::SharedOpen,
+    /// This press's `pointerdown` activated the page: its compatibility `mousedown`
+    /// does not activate it again (one press is one activation, R1 on #1850).
+    press_activated: std::cell::Cell<bool>,
     /// Takes this page's BroadcastChannels out of the hub when it goes away (see `broadcast_host`).
     broadcast: broadcast_host::Guard,
     /// Above 0 while the document is being unloaded: no dialog is shown
@@ -2685,6 +2811,10 @@ impl DomBindings {
         // rustkit-dom's TextEditState (dom/editing.js); needs InputEvent.
         let edit = Rc::new(dom::editing::EditContext::default());
         dom::editing::install(&mut *runtime, &dom_host, &dirty, &mutations, &mutation_log, &edit)?;
+        // window.open's host side: transient activation, and the tabs it asks for
+        // (web_open.rs); web_history.js takes the functions.
+        let open = web_open::SharedOpen::default();
+        web_open::install(&mut *runtime, &open, &edit)?;
         // history (pushState/replaceState/popstate) and the anchor URL parts;
         // needs the interface objects and window's EventTarget (web_history.js).
         runtime.install_with_host(include_str!("web_history.js"))?;
@@ -2774,6 +2904,8 @@ impl DomBindings {
             canvases,
             media,
             workers,
+            open,
+            press_activated: std::cell::Cell::new(false),
             broadcast,
             unloading: Rc::new(std::cell::Cell::new(0)),
         })
@@ -3038,6 +3170,41 @@ impl DomBindings {
         self.dom_host.borrow().navigation_requested()
     }
 
+    /// Whether `window.stop()` ran since the last call (taken). The engine then stops the load
+    /// the script ran in.
+    /// The engine stopped this document's parser for a `window.stop()`: `DOMContentLoaded` and
+    /// `load` never fire for it.
+    pub fn mark_parser_stopped(&self) {
+        self.dom_host.borrow_mut().mark_parser_stopped();
+    }
+
+    /// The `<img>` elements script had written the `src` of when `window.stop()` was called
+    /// (taken): the ones it lets go of.
+    pub fn take_stopped_image_writes(&self) -> Vec<usize> {
+        self.dom_host.borrow_mut().take_stopped_writes()
+    }
+
+    /// Takes a `window.stop()` the script loop has not (a handler or timer served between
+    /// scripts, a `DOMContentLoaded` listener) and marks the document stopped, so the interactive
+    /// and lifecycle steps leave `readyState` at `complete`. Whether the document is stopped now.
+    /// The images it let go of stay in the host until the next stopping script takes them (ids
+    /// only; they load nothing meanwhile).
+    pub fn consume_stop(&self) -> bool {
+        let mut host = self.dom_host.borrow_mut();
+        if host.take_stop_request() {
+            host.mark_parser_stopped();
+        }
+        host.parser_stopped()
+    }
+
+    pub fn parser_stopped(&self) -> bool {
+        self.dom_host.borrow().parser_stopped()
+    }
+
+    pub fn take_stop_request(&self) -> bool {
+        self.dom_host.borrow_mut().take_stop_request()
+    }
+
     /// The absolute URLs script asked to navigate to since the last call
     /// (`location.href = url`, `location.assign/replace`, `link.click()`),
     /// oldest first. Nothing navigates until the embedder does.
@@ -3104,6 +3271,56 @@ impl DomBindings {
         Ok(())
     }
 
+    /// Back `localStorage` and `sessionStorage` with the engine's store
+    /// (WEB-STORAGE-ORIGIN). `call(area, op, key, value)` answers one Storage
+    /// operation for this document: `area` is `local` or `session`, `op` is
+    /// `get`, `set`, `remove`, `clear`, `key`, `length` or `keys` (a JSON
+    /// array). A `set` over quota answers `false`. Without this, each area is
+    /// the document's own Map (a document with no origin, `load_html`).
+    pub fn set_web_storage(
+        &self,
+        call: Box<dyn Fn(&str, &str, Option<String>, Option<String>) -> JsValue>,
+    ) -> Result<(), BindingError> {
+        let mut runtime = self.runtime.borrow_mut();
+        runtime.register_host_function(
+            "__rustkit_storage",
+            4,
+            Box::new(move |args| {
+                let text = |i: usize| match args.get(i) {
+                    Some(JsValue::String(s)) => Some(s.clone()),
+                    _ => None,
+                };
+                let (Some(area), Some(op)) = (text(0), text(1)) else {
+                    return JsValue::Undefined;
+                };
+                call(&area, &op, text(2), text(3))
+            }),
+        )?;
+        runtime.evaluate_with_host(WEB_STORAGE_JS)?;
+        Ok(())
+    }
+
+    /// Fire `storage` at this document's window: another tab of its origin
+    /// changed `localStorage` (Chrome 148: the writer gets none).
+    pub fn dispatch_storage_event(
+        &self,
+        key: Option<&str>,
+        old_value: Option<&str>,
+        new_value: Option<&str>,
+        url: &str,
+    ) -> Result<(), BindingError> {
+        let js = |v: Option<&str>| v.map_or("null".to_string(), |v| serde_json::to_string(v).unwrap_or_default());
+        let script = format!(
+            "if (typeof __rk.storageEvent === 'function') __rk.storageEvent({}, {}, {}, {});",
+            js(key),
+            js(old_value),
+            js(new_value),
+            js(Some(url)),
+        );
+        self.runtime.borrow_mut().evaluate_with_host(&script)?;
+        Ok(())
+    }
+
     /// Use `clipboard` for this page's edit commands and
     /// `navigator.clipboard` (the engine's platform clipboard).
     pub fn set_clipboard(&self, clipboard: rustkit_dom::clipboard::SharedClipboard) {
@@ -3137,6 +3354,33 @@ impl DomBindings {
     /// Whether the page has transient user activation.
     pub fn has_transient_activation(&self) -> bool {
         self.edit.has_activation()
+    }
+
+    /// Consume the page's transient user activation (HTML "consume user activation"):
+    /// whether it had one. Opening a popup does this, so one click opens one tab.
+    pub fn consume_user_activation(&self) -> bool {
+        let had = self.edit.has_activation();
+        self.edit.activation_until.set(None);
+        had
+    }
+
+    /// The tabs the page asked to open since the last call (`window.open`, a link or
+    /// form with another target, WINDOW-OPEN), oldest first, and the URLs of the popups
+    /// it was refused for want of a user activation.
+    pub fn take_open_requests(&self) -> (Vec<OpenRequest>, Vec<String>) {
+        self.open.borrow_mut().take()
+    }
+
+    /// Queue a tab the engine opens for the page: a person's click on a link with
+    /// another target, or a form submitted to one.
+    pub fn request_open(&self, url: &str, opener: bool, kind: &str) {
+        let mut state = self.open.borrow_mut();
+        state.push(OpenRequest { url: url.to_string(), opener, kind: kind.to_string(), frames: Vec::new() });
+    }
+
+    /// Note a popup refused for want of a user activation.
+    pub fn note_blocked_popup(&self, url: &str) {
+        self.open.borrow_mut().note_blocked(url);
     }
 
     /// Run edit commands on `states` (the engine's edit states for this
@@ -4287,6 +4531,7 @@ impl DomBindings {
     /// bubble). Listener exceptions are queued, see
     /// [`Self::take_reported_errors`].
     pub fn fire_image_error(&self, node: usize) -> Result<(), BindingError> {
+        self.dom_host.borrow().image_loading.borrow_mut().remove(&node);
         self.canvases.borrow_mut().loaded.remove(&node);
         self.runtime.borrow_mut().evaluate_host_turn(&format!(
             "return __rk.imageFailed({node});"
@@ -4302,6 +4547,7 @@ impl DomBindings {
     /// `load` fires at it (it does not bubble). Listener exceptions are
     /// queued, see [`Self::take_reported_errors`].
     pub fn fire_image_load(&self, node: usize, width: u32, height: u32, url: &str) -> Result<(), BindingError> {
+        self.dom_host.borrow().image_loading.borrow_mut().remove(&node);
         // The engine's own record of the element's image, which a canvas
         // draws from (web_canvas.rs): kept before any listener runs.
         if let Some((src, srcset)) = self.dom_host.borrow().img_sources(node) {
@@ -4321,6 +4567,7 @@ impl DomBindings {
     /// slot): no event fires, it still reads as loading, and a `decode()`
     /// waiting on it resolves, as before E54.
     pub fn fire_image_gave_up(&self, node: usize) -> Result<(), BindingError> {
+        self.dom_host.borrow().image_loading.borrow_mut().remove(&node);
         self.runtime.borrow_mut().evaluate_host_turn(&format!("return __rk.imageGaveUp({node});"), &[])?;
         Ok(())
     }
@@ -4349,9 +4596,25 @@ impl DomBindings {
         event_type: &str,
         data: &MouseEventBindingData,
     ) -> Result<bool, BindingError> {
-        // Activation-triggering input events (HTML §6.4.3).
-        if matches!(event_type, "mousedown" | "pointerdown" | "mouseup" | "pointerup") {
-            self.notify_user_activation();
+        // Activation-triggering input events (HTML §6.4.3): for a mouse, the press only,
+        // and once per press. A press fires `pointerdown` then `mousedown`; granting on
+        // both let a page open one tab in each, and on the release let `mousedown` and
+        // `click` each open one (R1 on #1850; Chrome 148 opens one). A `mousedown` with
+        // no `pointerdown` before it (a host that sends mouse events only) activates.
+        // `pointerup` counts for touch and pen, and touch events activate on `touchend`;
+        // the host sends neither.
+        match event_type {
+            "pointerdown" => {
+                self.notify_user_activation();
+                self.press_activated.set(true);
+            }
+            "mousedown" => {
+                if !self.press_activated.replace(false) {
+                    self.notify_user_activation();
+                }
+            }
+            "pointerup" | "mouseup" | "click" => self.press_activated.set(false),
+            _ => {}
         }
         let result = self.runtime.borrow_mut().evaluate_host_turn(&format!(
             "return __rk.fireMouse({node}, {event_type:?}, {{ clientX: {}, clientY: {}, \

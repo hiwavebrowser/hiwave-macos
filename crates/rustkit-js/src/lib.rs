@@ -1635,6 +1635,20 @@ impl JsRuntime {
         self.embedder_parses
     }
 
+    /// Every parse this runtime's context has begun, through any entry point (`parse-count` patch):
+    /// the sound count that `embedder_parses` is the install-path part of. A difference of two reads
+    /// is what ran between them.
+    pub fn total_parses(&self) -> u64 {
+        #[cfg(feature = "boa")]
+        {
+            u64::from(self.context.parses_begun())
+        }
+        #[cfg(not(feature = "boa"))]
+        {
+            0
+        }
+    }
+
     /// BINDINGS-PARSE-ONCE: distinct sources this runtime's context keeps parsed for its life.
     pub fn kept_parses(&self) -> usize {
         #[cfg(feature = "boa")]
