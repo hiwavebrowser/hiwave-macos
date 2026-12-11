@@ -576,8 +576,9 @@ def _cut_note(cuts):
 
 
 def _cand_only(cuts):
-    """True when only the candidate's runs (B1, B3) were cut, none by the memory cap (not a slowdown)."""
-    return any(cuts) and not any(cuts[0::2]) and not any(capture_settle.is_memory_cut(c) for c in cuts)
+    """True when only the candidate's runs (B1, B3) were cut, and not all by the memory cap (not a slowdown)."""
+    real = [c for c in cuts if c]
+    return bool(real) and not any(cuts[0::2]) and not all(capture_settle.is_memory_cut(c) for c in real)
 
 
 AB_CAND_ONLY = "CANDIDATE-ONLY CUT (possible slowdown)"
@@ -866,7 +867,7 @@ def replay_verdict(site: str, frames: dict, cuts: dict | None = None) -> tuple[b
     `cuts` maps (arm, k) to why that capture's settle was cut short (BOARD-CUTSHORT): any makes the replay
     NOT COMPARABLE, neither identical nor a mover."""
     cut = {k: v for k, v in (cuts or {}).items() if v}
-    if cut and all(k[0] != "base" for k in cut) and not any(capture_settle.is_memory_cut(v) for v in cut.values()):
+    if cut and all(k[0] != "base" for k in cut) and not all(capture_settle.is_memory_cut(v) for v in cut.values()):
         return False, "NOTE-JUDGE replay %s: %s (base settled; %s) -> bisect with --member and judge" % (
             site, capture_settle.CAND_ONLY, "; ".join("%s%d %s" % (k[0], k[1], v) for k, v in sorted(cut.items())))
     if cut:

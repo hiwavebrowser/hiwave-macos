@@ -689,8 +689,7 @@ def score_site(site, capture_bin, outdir, width, height, env, app_budget=None):
     rec["rustkit"] = rk if rk is not None else {"status": "crash", "error": rk_err,
                                                 "exit_code": rk_code}
     rec["rustkit"]["wall_ms"] = int((time.time() - started) * 1000)
-    if capture_cut(rec["rustkit"]):
-        rec["cut"] = capture_cut(rec["rustkit"])
+    mark_cut(rec)
     rec["capture_method"] = dict(CAPTURE_METHOD)
     if archive:
         cap = realsite_har.cap_bytes()
@@ -751,6 +750,8 @@ def score_site(site, capture_bin, outdir, width, height, env, app_budget=None):
         arm["readable"] = rustkit_readable(a_loads, a_dl, cw, chrome, width, height)
         arm["looks_right"] = rustkit_looks(a_loads, a_frame, ad / "diff.png", oracle_png, ok_tags, noise_pct, env)
         arm["points"] = int(a_loads) + int(arm["readable"]["pass"]) + int(arm["looks_right"]["pass"])
+        # Its own cut: the arm runs at the app's budget, the likeliest capture to reach the memory cap.
+        mark_cut(arm)
         rec["app_budget"] = arm
 
     rec["points"] = int(loads) + int(readable["pass"]) + int(looks["pass"])
@@ -783,6 +784,13 @@ def capture_cut(rk):
     if isinstance(rk, dict) and rk.get("status") == "cut":
         return rk.get("cut") or "unknown"
     return None
+
+
+def mark_cut(rec):
+    """Set `rec["cut"]` (a site record or its app-budget arm) when its RustKit capture was cut."""
+    why = capture_cut(rec.get("rustkit"))
+    if why:
+        rec["cut"] = why
 
 
 def capture_cuts(rows):
@@ -953,7 +961,7 @@ def main():
     print("SETTLE CUT SHORT %s" % (", ".join(summary["settle_cut_short"]) or "none")
           + ("   (timing-bound: not comparable run to run)" if summary["settle_cut_short"] else ""))
     print("CAPTURE CUT %s" % (", ".join("%s (%s)" % kv for kv in summary["capture_cut"].items()) or "none")
-          + ("   (not comparable, not scorable)" if summary["capture_cut"] else ""))
+          + ("   (not comparable, not scorable; 0/3 in the headline total)" if summary["capture_cut"] else ""))
     print("ORACLE BLOCKED %s" % (
         ", ".join("%s (%s)" % kv for kv in summary["oracle_blocked"].items()) or "none"))
     print("SCORABLE %d/%d on %d sites (%s)   oracle: %s" % (
