@@ -474,6 +474,7 @@
             var s = req[R], body = req[B];
             if (body.stream && body.stream.locked) { reject(typeError("Failed to execute 'fetch': body stream is locked")); return; }
             body.used = true;
+            var ord = net.note();
             var settled = false, id = 0, onAbort = null, reserved = 0;
             // A keepalive fetch's body counts toward the shared quota while it is out; over it,
             // the fetch is a network error ("Failed to fetch", Chromium 143).
@@ -508,6 +509,13 @@
             }
             Promise.resolve(body.ready).then(function () {
                 if (settled) return;
+                // window.stop() came first: a plain fetch is over. A keepalive fetch or a beacon left
+                // the page when it was asked for (Chrome 148): the request goes out, the promise rejects.
+                var late = false;
+                if (net.stopped(ord)) {
+                    if (!s.keepalive && !beacon) { done(); reject(typeError('Failed to fetch')); return; }
+                    late = true;
+                }
                 if (reserveWhenReady && !reserve()) { done(); reject(typeError('Failed to fetch')); return; }
                 if (/^blob:/i.test(s.url)) {
                     // A blob URL is answered from the store, never from the
@@ -539,8 +547,8 @@
                     if (type === 'opaque' || type === 'opaqueredirect') { status = 0; h[H].list = []; bytes = null; }
                     if (NULL_BODY_STATUS[status]) bytes = null;
                     resolve(makeResponse(bytes, type, status, type === 'opaque' || type === 'opaqueredirect' ? '' : (r.status_text || ''), h, type === 'opaque' ? '' : r.url, !!r.redirected));
-                }, beacon);
-                if (id === 0) { done(); reject(typeError('Failed to fetch')); }
+                }, beacon, s.keepalive);
+                if (id === 0 || late) { done(); reject(typeError('Failed to fetch')); }
             }, function (e) { if (!settled) { done(); reject(e); } });
         });
     }

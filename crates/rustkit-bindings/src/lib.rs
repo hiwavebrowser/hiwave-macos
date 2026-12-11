@@ -3038,6 +3038,41 @@ impl DomBindings {
         self.dom_host.borrow().navigation_requested()
     }
 
+    /// Whether `window.stop()` ran since the last call (taken). The engine then stops the load
+    /// the script ran in.
+    /// The engine stopped this document's parser for a `window.stop()`: `DOMContentLoaded` and
+    /// `load` never fire for it.
+    pub fn mark_parser_stopped(&self) {
+        self.dom_host.borrow_mut().mark_parser_stopped();
+    }
+
+    /// The `<img>` elements script had written the `src` of when `window.stop()` was called
+    /// (taken): the ones it lets go of.
+    pub fn take_stopped_image_writes(&self) -> Vec<usize> {
+        self.dom_host.borrow_mut().take_stopped_writes()
+    }
+
+    /// Takes a `window.stop()` the script loop has not (a handler or timer served between
+    /// scripts, a `DOMContentLoaded` listener) and marks the document stopped, so the interactive
+    /// and lifecycle steps leave `readyState` at `complete`. Whether the document is stopped now.
+    /// The images it let go of stay in the host until the next stopping script takes them (ids
+    /// only; they load nothing meanwhile).
+    pub fn consume_stop(&self) -> bool {
+        let mut host = self.dom_host.borrow_mut();
+        if host.take_stop_request() {
+            host.mark_parser_stopped();
+        }
+        host.parser_stopped()
+    }
+
+    pub fn parser_stopped(&self) -> bool {
+        self.dom_host.borrow().parser_stopped()
+    }
+
+    pub fn take_stop_request(&self) -> bool {
+        self.dom_host.borrow_mut().take_stop_request()
+    }
+
     /// The absolute URLs script asked to navigate to since the last call
     /// (`location.href = url`, `location.assign/replace`, `link.click()`),
     /// oldest first. Nothing navigates until the embedder does.
@@ -4287,6 +4322,7 @@ impl DomBindings {
     /// bubble). Listener exceptions are queued, see
     /// [`Self::take_reported_errors`].
     pub fn fire_image_error(&self, node: usize) -> Result<(), BindingError> {
+        self.dom_host.borrow().image_loading.borrow_mut().remove(&node);
         self.canvases.borrow_mut().loaded.remove(&node);
         self.runtime.borrow_mut().evaluate_host_turn(&format!(
             "return __rk.imageFailed({node});"
@@ -4302,6 +4338,7 @@ impl DomBindings {
     /// `load` fires at it (it does not bubble). Listener exceptions are
     /// queued, see [`Self::take_reported_errors`].
     pub fn fire_image_load(&self, node: usize, width: u32, height: u32, url: &str) -> Result<(), BindingError> {
+        self.dom_host.borrow().image_loading.borrow_mut().remove(&node);
         // The engine's own record of the element's image, which a canvas
         // draws from (web_canvas.rs): kept before any listener runs.
         if let Some((src, srcset)) = self.dom_host.borrow().img_sources(node) {
@@ -4321,6 +4358,7 @@ impl DomBindings {
     /// slot): no event fires, it still reads as loading, and a `decode()`
     /// waiting on it resolves, as before E54.
     pub fn fire_image_gave_up(&self, node: usize) -> Result<(), BindingError> {
+        self.dom_host.borrow().image_loading.borrow_mut().remove(&node);
         self.runtime.borrow_mut().evaluate_host_turn(&format!("return __rk.imageGaveUp({node});"), &[])?;
         Ok(())
     }
