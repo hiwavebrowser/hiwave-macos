@@ -330,6 +330,7 @@ mod button_background_tests;
 #[cfg(test)]
 mod text_transform_layout_tests;
 mod drag_drop;
+mod tab_focus;
 mod select_popup;
 mod select_popup_engine;
 #[cfg(test)]
@@ -506,6 +507,8 @@ mod script_lifecycle_tests;
 #[cfg(all(test, feature = "headless"))]
 mod relayout_cause_engine_tests;
 #[cfg(all(test, feature = "headless"))]
+mod data_attr_write_tests;
+#[cfg(all(test, feature = "headless"))]
 mod decode_pool_tests;
 mod nav_cancel;
 pub use nav_cancel::NavCanceller;
@@ -625,6 +628,8 @@ mod spd3_range_rects_tests;
 mod wrapped_inline_align_tests;
 #[cfg(all(test, feature = "headless"))]
 mod ro_hidden_target_tests;
+#[cfg(all(test, feature = "headless"))]
+mod root_class_paint_tests;
 // Menlo: the expected boxes are Chrome's on macOS.
 #[cfg(all(test, feature = "headless", target_os = "macos"))]
 mod root_rem_tests;
@@ -835,6 +840,8 @@ mod style_string_brace_tests;
 mod canvas_context_tests;
 #[cfg(all(test, feature = "headless"))]
 mod canvas_path2d_tests;
+#[cfg(all(test, feature = "headless"))]
+mod canvas_path2d_cost_tests;
 #[cfg(test)]
 mod canvas_pixels_tests;
 #[cfg(all(test, target_os = "macos", feature = "headless"))]
@@ -1243,6 +1250,8 @@ mod gradient_two_position_stop_tests;
 mod grid_in_flex_tests;
 #[cfg(test)]
 mod grid_inline_item_percent_tests;
+#[cfg(all(test, feature = "headless"))]
+mod has_checked_property_tests;
 #[cfg(all(test, feature = "headless"))]
 mod rotated_clip_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -2213,6 +2222,10 @@ struct ViewState {
     /// CH2.E22: the focused button a Space keydown went to; its keyup
     /// clicks it.
     space_armed: Option<usize>,
+    /// MULTI-VIEW-TABS: the keys whose keydown the page heard and whose
+    /// keyup it has not (key code, key), so a tab hidden mid-press hears
+    /// their keyup (`tab_focus.rs`).
+    keys_held: Vec<(u32, String)>,
     /// Where the pointer was at its last move, in viewport coordinates.
     pointer_at: Option<(f32, f32)>,
     /// The frame (`frame_generation`, scroll offset) the hovered chain was
@@ -2586,6 +2599,9 @@ pub struct EngineConfig {
     pub frame_spares: bool,
     /// Optional replay proxy URL (test-only, for deterministic HAR replay).
     pub replay_proxy: Option<Url>,
+    /// A cookie jar shared with other engines (MULTI-VIEW-TABS: the app's one
+    /// jar for every tab). `None`: the engine's loader keeps a jar of its own.
+    pub cookie_jar: Option<Arc<rustkit_net::CookieJar>>,
     /// Stop a page script that is still running when `script_budget_ms` is
     /// spent, at its next call into the host (a read or write of the
     /// document: most DOM methods; a property the bindings keep in script
@@ -2683,6 +2699,7 @@ impl Default for EngineConfig {
             webassembly: std::env::var("HIWAVE_WEBASSEMBLY").ok().as_deref() == Some("1"),
             frame_spares: std::env::var("HIWAVE_FRAME_SPARES").ok().as_deref() != Some("0"),
             replay_proxy: None,
+            cookie_jar: None,
             interrupt_scripts_at_budget: false,
             live_turn_budget_ms: 5_000,
             live_script_stop_ms: None,
@@ -4804,6 +4821,7 @@ impl Engine {
             user_agent: config.user_agent.clone(),
             cookies_enabled: config.cookies_enabled,
             replay_proxy: config.replay_proxy.clone(),
+            cookie_jar: config.cookie_jar.clone(),
             ..Default::default()
         };
         let loader = Arc::new(
@@ -4979,6 +4997,7 @@ impl Engine {
             scrollbar_pressed: None,
             focus_by_pointer: false,
             space_armed: None,
+            keys_held: Vec::new(),
             pointer_at: None,
             hover_hit_at: None,
             primary_button_down: false,
@@ -5118,6 +5137,7 @@ impl Engine {
             scrollbar_pressed: None,
             focus_by_pointer: false,
             space_armed: None,
+            keys_held: Vec::new(),
             pointer_at: None,
             hover_hit_at: None,
             primary_button_down: false,
@@ -5274,6 +5294,7 @@ impl Engine {
             scrollbar_pressed: None,
             focus_by_pointer: false,
             space_armed: None,
+            keys_held: Vec::new(),
             pointer_at: None,
             hover_hit_at: None,
             primary_button_down: false,
@@ -9435,6 +9456,7 @@ impl Engine {
         if let Some(changed) = self.select_popup_key(id, key_code, key, ctrl, alt) {
             return changed;
         }
+        self.note_key_held(id, key_code, key);
 
         // CH2.E22: Tab and Shift+Tab move the focus once the page let the
         // keydown through (sequential focus navigation).
@@ -9633,6 +9655,7 @@ impl Engine {
         alt: bool,
     ) {
         let _hold = wgate::hold("key_up");
+        self.note_key_released(id, key_code, key);
         let focused = self.views.get(&id).and_then(|v| v.lay.focused_node.get()).map(|n| n.raw());
         let not_cancelled = self.fire_key(id, focused, "keyup", key_code, key, ctrl, shift, alt);
         // The Space a focused button took at its keydown clicks it now
@@ -13448,9 +13471,10 @@ impl Engine {
             }
         } else if script_restyle_enabled() && pointer_restyle.is_none() && !cooling {
             match script_restyle_roots(&causes, dirty.as_ref(), scrolled_in_task) {
-                Ok(roots) => {
+                Ok((roots, declared)) => {
                     if let Some(view) = self.views.get(&id) {
                         view.lay.script_idle.set(0);
+                        view.lay.script_roots_declared.set(declared);
                         *view.lay.script_roots.borrow_mut() = Some(roots);
                     }
                 }
@@ -14177,6 +14201,27 @@ impl Engine {
         if with.size != size {
             return miss("resized");
         }
+        // C2X-ROOT-CLASS-PAINT: the sheets say these writes change only paint. With the root
+        // element or body written (they have no box of their own to patch), the whole page is
+        // built, compared with the kept tree, and its paint copied. #1825 R1: only against the
+        // tree the published layout was built from; without one, the layout runs.
+        if view.lay.script_roots_declared.replace(false) {
+            let top = |raw: &usize| {
+                document
+                    .get_node(rustkit_dom::NodeId::new(*raw))
+                    .is_some_and(|n| matches!(n.tag_name(), Some("html" | "body")))
+            };
+            if written.iter().any(top) {
+                // The first such write in a document lays out; its build is kept
+                // (`want_script_unlaid`, set above) for the next one. Keeping a tree from the
+                // load on was a second box tree on every page with a `.dark .x { color }` rule
+                // (#1825 R2 note).
+                if view.lay.script_unlaid.borrow().is_none() || view.lay.script_unlaid_unpublished.get() {
+                    return miss("no published kept tree for the whole-page paint");
+                }
+                return self.repaint_declared_paint(id, document, external_stylesheets);
+            }
+        }
         let Some(mut unlaid) = view.lay.script_unlaid.borrow_mut().take() else {
             return miss("no kept tree");
         };
@@ -14326,6 +14371,103 @@ impl Engine {
         }
         self.render(id)?;
         debug!(?id, roots = roots.len(), walked, ms = started.elapsed().as_secs_f64() * 1000.0, "Script restyle without layout");
+        Ok(true)
+    }
+
+    /// C2X-ROOT-CLASS-PAINT: the script short path for writes the sheets say change only paint
+    /// (`PAINT_DECLARED`: a class all of whose rules declare paint properties) on the root element
+    /// or body. The whole page is built for its new styles; when every box of it differs from the
+    /// kept tree (the published layout's build) in paint only, and the built tree has the laid-out
+    /// tree's shape, every box's paint is copied onto the laid-out boxes and the view is painted
+    /// without a layout. The tree
+    /// as built is kept for the next script paint write, as a full build keeps it (its styles are
+    /// the new ones). `false`: lay out in full.
+    fn repaint_declared_paint(
+        &mut self,
+        id: EngineViewId,
+        document: &Document,
+        external_stylesheets: &[Stylesheet],
+    ) -> Result<bool, EngineError> {
+        let miss = |why: &str| {
+            debug!(?id, why, "Declared paint restyle needs a full build");
+            LAST_RESTYLE_MISS.with(|last| *last.borrow_mut() = format!("script: {why}"));
+            Ok(false)
+        };
+        let Some(view) = self.views.get(&id) else {
+            return Ok(false);
+        };
+        {
+            let anims = view.lay.animations.borrow();
+            if anims.running() || anims.svg_moving() {
+                return miss("animations run");
+            }
+        }
+        let started = std::time::Instant::now();
+        let fresh = {
+            let _build_time = time_stage(Stage::Build);
+            self.build_layout_for_view(id, document, external_stylesheets)
+        };
+        let images = self.lctx.image_generation();
+        let Some(view) = self.views.get_mut(&id) else {
+            return Ok(false);
+        };
+        let kept = view.lay.script_unlaid.borrow_mut().take();
+        let published = !view.lay.script_unlaid_unpublished.replace(false);
+        // #1825 R1: the styles, not only the shape: every box of the new build may differ from the
+        // tree the published layout was built from in paint only (what the LPF1 path compares).
+        let Some(kept) = kept.filter(|_| published) else {
+            return miss("no published kept tree");
+        };
+        let compare_started = std::time::Instant::now();
+        let differs = declared_restyle_needs_layout(&kept, &fresh);
+        let compare_ms = compare_started.elapsed().as_secs_f64() * 1000.0;
+        crate::frame_stages::add_paint_compare(compare_ms);
+        {
+            fn boxes(b: &LayoutBox) -> usize {
+                1 + b.children.iter().map(boxes).sum::<usize>()
+            }
+            let n = boxes(&kept);
+            // Boxes and their styles only; text, images and the other heap parts are not counted.
+            let bytes = n * (std::mem::size_of::<LayoutBox>() + std::mem::size_of::<ComputedStyle>());
+            info!(?id, boxes = n, approx_mb = bytes as f64 / 1048576.0, compare_ms, "Declared paint compare");
+        }
+        // The kept tree is let go before anything else is built or kept (#1825 R1: two whole
+        // trees alive at once on top of the laid-out one).
+        drop(kept);
+        if let Some(why) = differs {
+            return miss(&format!("more than paint changed: {why}"));
+        }
+        let Some(mut laid) = view.layout.take() else {
+            return miss("no layout");
+        };
+        if !same_shape(&laid, &fresh) {
+            view.layout = Some(laid);
+            return miss("layout moved boxes");
+        }
+        copy_all_paint(Rc::make_mut(&mut laid), &fresh);
+        // Kept as `lay_out_document` keeps a build's tree: nothing animates (checked above).
+        if view.lay.want_script_unlaid.get() {
+            view.lay.script_unlaid_animated.set(false);
+            view.lay.script_unlaid_generation.set(view.lay.animated.borrow().generation);
+            view.lay.script_unlaid_images.set(images);
+            *view.lay.script_unlaid.borrow_mut() = Some(fresh);
+        }
+        laid.forget_hit_overflow();
+        let display_list = self.display_list_for(id, &laid);
+        let view = self.views.get_mut(&id).ok_or(EngineError::ViewNotFound(id))?;
+        view.layout = Some(laid);
+        if let (Some(bindings), Some(layout)) = (view.bindings.as_ref(), view.layout.as_ref()) {
+            let _snapshot_time = time_stage(Stage::Snapshot);
+            publish_geometry(bindings, layout, root_element_id(view), view.lay.clone());
+        }
+        view.display_list = Some(Arc::new(display_list));
+        view.frame_generation += 1;
+        view.lay.script_walked.set(Some(0));
+        if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
+            bindings.set_forced_layout(self.forced_layout_for(id));
+        }
+        self.render(id)?;
+        debug!(?id, ms = started.elapsed().as_secs_f64() * 1000.0, "Declared paint restyle without layout");
         Ok(true)
     }
 
@@ -16418,6 +16560,19 @@ impl layout_ctx::LayoutCtx {
                         })
                     })
                 });
+                // CNN-REPLAY-30S: the attributes `attr()` in a value reads (no selector names them).
+                let mut attr_reads = Some(Vec::new());
+                for s in stylesheets.iter() {
+                    let rules = s.rules.iter().flat_map(|r| &r.declarations).filter_map(|d| match &d.value {
+                        rustkit_css::PropertyValue::Specified(v) => Some(v.as_str()),
+                        _ => None,
+                    });
+                    let frames = s.keyframes.iter().flat_map(|k| &k.frames).flat_map(|f| &f.declarations).map(|d| d.value.as_str());
+                    for value in rules.chain(frames) {
+                        note_attr_function_reads(value, &mut attr_reads);
+                    }
+                }
+                let attr_reads = Rc::new(attr_reads);
                 let container_first_letter = any_container_rule
                     && stylesheets
                         .iter()
@@ -16434,6 +16589,7 @@ impl layout_ctx::LayoutCtx {
                     css_vars,
                     any_container_rule,
                     any_cq_unit,
+                    attr_reads,
                     container_first_letter,
                 };
                 if let (Some(_), Some(lay)) = (&prepared.from, &lay) {
@@ -16463,6 +16619,7 @@ impl layout_ctx::LayoutCtx {
         let measured_containers = self
             .with_building_lay(|lay| {
                 lay.container_rules.set(walk);
+                *lay.attr_reads.borrow_mut() = prepared.attr_reads.clone();
                 lay.container_sizes.borrow().clone()
             })
             .unwrap_or_default();
@@ -26990,7 +27147,8 @@ impl layout_ctx::LayoutCtx {
             ix.reads.focus.note(rule.selector.trim(), ":focus", FOCUS_MARK);
             ix.reads.focus_within.note(rule.selector.trim(), ":focus-within", FOCUS_WITHIN_MARK);
             ix.reads.focus_visible.note(rule.selector.trim(), ":focus-visible", FOCUS_VISIBLE_MARK);
-            ix.reads.invalidation.note_selector(rule.selector.trim());
+            ix.reads.invalidation
+                .note_rule(rule.selector.trim(), rule.declarations.iter().map(|d| (d.property.as_str(), declaration_text(&d.value))));
             if rule.selector.contains(":defined") {
                 ix.reads.invalidation.defined = true;
             }
@@ -27069,6 +27227,7 @@ impl layout_ctx::LayoutCtx {
                     self.index_sheet(&mut index, 0, sheet);
                     let part = Rc::new(RuleIndexPart {
                         selectors: sheet.rules.iter().map(|r| r.selector.clone()).collect(),
+                        paint: sheet.rules.iter().map(rule_note).collect(),
                         index,
                     });
                     RULE_INDEX_PARTS.with(|c| c.borrow_mut().insert(key, part.clone()));
@@ -27169,15 +27328,14 @@ impl layout_ctx::LayoutCtx {
         stylesheets: &[Stylesheet],
         fingerprint: Option<SheetsFingerprint>,
     ) -> Rc<RuleIndex> {
-        let same = |built: &[Vec<String>]| {
+        let same = |built: &[Vec<String>], paint: &[Vec<u8>]| {
             built.len() == stylesheets.len()
-                && built.iter().zip(stylesheets).all(|(selectors, sheet)| {
-                    selectors.len() == sheet.rules.len()
-                        && selectors
-                            .iter()
-                            .zip(&sheet.rules)
-                            .all(|(s, rule)| *s == rule.selector)
-                })
+                && paint.len() == stylesheets.len()
+                && built
+                    .iter()
+                    .zip(paint)
+                    .zip(stylesheets)
+                    .all(|((selectors, paint), sheet)| same_rules(selectors, paint, sheet))
         };
         let reused = LAST_RULE_INDEX.with(|c| {
             let mut last = c.borrow_mut();
@@ -27190,7 +27348,7 @@ impl layout_ctx::LayoutCtx {
                 rule_index_reuse_count(0);
                 return Some(last.index.clone());
             }
-            if !same(&last.selectors) {
+            if !same(&last.selectors, &last.paint) {
                 return None;
             }
             // STYLE-PAINT-CHECK: the index also holds what each custom property's uses read,
@@ -27218,9 +27376,11 @@ impl layout_ctx::LayoutCtx {
             .iter()
             .map(|sheet| sheet.rules.iter().map(|r| r.selector.clone()).collect())
             .collect();
+        let paint = stylesheets.iter().map(|sheet| sheet.rules.iter().map(rule_note).collect()).collect();
         LAST_RULE_INDEX.with(|c| {
             *c.borrow_mut() = Some(LastRuleIndex {
                 selectors,
+                paint,
                 fingerprint,
                 index: index.clone(),
             })
@@ -30627,6 +30787,15 @@ impl Engine {
             // `innerText`): the build, with what a build reads prepared as below, and no layout
             // pass. Nothing of it is kept for the end-of-task relayout (FORCED-LAYOUT-REUSE keeps
             // laid-out trees only).
+            // SVG-CHILD-STYLE-READ-NO-BUILD: a read of svg content no build styled, with nothing
+            // written since the published layout: a restyle build of those svgs alone, down the
+            // path to them, styles their content into the view's notes, which the published
+            // layout's computed lines read. Its tree is not kept.
+            if writes.style_only && !built_since_publish.get() {
+                if let Some(geometry) = svg_content_restyle(&lctx, &lay, &document, &building, published.as_ref(), writes, &sheets, javascript_enabled) {
+                    return Some(geometry);
+                }
+            }
             if writes.style_only {
                 let started = std::time::Instant::now();
                 let baseline = AnimationBaseline::save(&lay);
@@ -31675,6 +31844,13 @@ impl EngineBuilder {
         self
     }
 
+    /// Share `jar` with other engines instead of a jar of this engine's own
+    /// (MULTI-VIEW-TABS: one jar for every tab).
+    pub fn cookie_jar(mut self, jar: Arc<rustkit_net::CookieJar>) -> Self {
+        self.config.cookie_jar = Some(jar);
+        self
+    }
+
     /// MEDIA-AVF step 3: media elements play through AVFoundation, on the main-thread
     /// `MediaHost` (`rustkit_media::avf_host`). The main thread's queue has to drain
     /// (AppKit's does in the app).
@@ -32063,6 +32239,212 @@ fn parse_gradient_direction(value: &str) -> Option<rustkit_css::GradientDirectio
     }
 }
 
+/// The CSS type a math expression resolves to, as far as a gradient stop
+/// cares (Values 4 §10; a `%` is its own type, as pinned Chrome 148 does not
+/// mix it with an angle).
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum MathTy {
+    Num,
+    Len,
+    Ang,
+    Pct,
+}
+
+const LENGTH_UNITS: [&str; 49] = [
+    "px", "em", "rem", "ex", "rex", "cap", "rcap", "ch", "rch", "ic", "ric", "lh", "rlh", "vw", "vh", "vi", "vb",
+    "vmin", "vmax", "svw", "svh", "svi", "svb", "svmin", "svmax", "lvw", "lvh", "lvi", "lvb", "lvmin", "lvmax",
+    "dvw", "dvh", "dvi", "dvb", "dvmin", "dvmax", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax", "cm", "mm", "q",
+    "in", "pt", "pc",
+];
+
+fn is_length_unit(unit: &str) -> bool {
+    LENGTH_UNITS.contains(&unit)
+}
+
+/// A number, with an exponent (`1e3`), and the text after it (its unit).
+/// `token` is lowercase.
+fn split_dimension(token: &str) -> Option<(f32, &str)> {
+    let b = token.as_bytes();
+    let mut i = usize::from(matches!(b.first(), Some(b'+' | b'-')));
+    let digits_from = i;
+    while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'.') {
+        i += 1;
+    }
+    if i == digits_from {
+        return None;
+    }
+    if i < b.len() && b[i] == b'e' {
+        let mut j = i + 1;
+        if j < b.len() && matches!(b[j], b'+' | b'-') {
+            j += 1;
+        }
+        if j < b.len() && b[j].is_ascii_digit() {
+            while j < b.len() && b[j].is_ascii_digit() {
+                j += 1;
+            }
+            i = j;
+        }
+    }
+    let n = token[..i].parse::<f32>().ok().filter(|n| n.is_finite())?;
+    Some((n, &token[i..]))
+}
+
+/// The type of a gradient stop's math function (`calc(10px * sin(30deg))`),
+/// or `None` when it is invalid or not supported by pinned Chrome 148
+/// (`progress()` is not). The arguments of the functions that return a
+/// different type than they take (sin, cos, tan, asin, acos, atan, atan2,
+/// sign, pow, sqrt, log, exp) are skipped: only the result is typed.
+/// `expr` is lowercase.
+fn gradient_math_type(expr: &str, angular: bool) -> Option<MathTy> {
+    struct P<'a> {
+        b: &'a [u8],
+        i: usize,
+        angular: bool,
+    }
+    fn join(a: MathTy, b: MathTy, angular: bool) -> Option<MathTy> {
+        use MathTy::*;
+        match (a, b) {
+            (Num, Num) => Some(Num),
+            (Pct, Pct) => Some(Pct),
+            (Len, Len) | (Len, Pct) | (Pct, Len) => (!angular).then_some(Len),
+            (Ang, Ang) => Some(Ang),
+            _ => None,
+        }
+    }
+    impl P<'_> {
+        fn ws(&mut self) {
+            while self.i < self.b.len() && self.b[self.i].is_ascii_whitespace() {
+                self.i += 1;
+            }
+        }
+        fn eat(&mut self, c: u8) -> bool {
+            self.ws();
+            let hit = self.b.get(self.i) == Some(&c);
+            self.i += usize::from(hit);
+            hit
+        }
+        /// Skips a balanced `( ... )` whose `(` was just eaten.
+        fn skip_args(&mut self) -> Option<()> {
+            let mut depth = 1;
+            while self.i < self.b.len() {
+                match self.b[self.i] {
+                    b'(' => depth += 1,
+                    b')' => depth -= 1,
+                    _ => {}
+                }
+                self.i += 1;
+                if depth == 0 {
+                    return Some(());
+                }
+            }
+            None
+        }
+        fn sum(&mut self) -> Option<MathTy> {
+            let mut ty = self.term()?;
+            loop {
+                self.ws();
+                match self.b.get(self.i) {
+                    Some(b'+') | Some(b'-') => {
+                        self.i += 1;
+                        let rhs = self.term()?;
+                        ty = join(ty, rhs, self.angular)?;
+                    }
+                    _ => return Some(ty),
+                }
+            }
+        }
+        fn term(&mut self) -> Option<MathTy> {
+            let mut ty = self.factor()?;
+            loop {
+                self.ws();
+                match self.b.get(self.i) {
+                    Some(b'*') => {
+                        self.i += 1;
+                        let rhs = self.factor()?;
+                        ty = match (ty, rhs) {
+                            (MathTy::Num, other) | (other, MathTy::Num) => other,
+                            _ => return None,
+                        };
+                    }
+                    Some(b'/') => {
+                        self.i += 1;
+                        (self.factor()? == MathTy::Num).then_some(())?;
+                    }
+                    _ => return Some(ty),
+                }
+            }
+        }
+        fn factor(&mut self) -> Option<MathTy> {
+            self.ws();
+            if self.eat(b'(') {
+                let ty = self.sum()?;
+                return self.eat(b')').then_some(ty);
+            }
+            let rest = std::str::from_utf8(&self.b[self.i..]).ok()?;
+            if let Some((_, tail)) = split_dimension(rest) {
+                let word = tail.bytes().take_while(|c| c.is_ascii_alphabetic()).count();
+                let (unit, pct) = (&tail[..word], tail.starts_with('%'));
+                let used = rest.len() - tail.len() + if pct { 1 } else { word };
+                self.i += used;
+                return match (unit, pct) {
+                    ("", true) => Some(MathTy::Pct),
+                    ("", false) => Some(MathTy::Num),
+                    ("deg" | "grad" | "rad" | "turn", false) => Some(MathTy::Ang),
+                    (u, false) if is_length_unit(u) => Some(MathTy::Len),
+                    _ => None,
+                };
+            }
+            let start = self.i;
+            while self.i < self.b.len() && (self.b[self.i].is_ascii_alphanumeric() || matches!(self.b[self.i], b'-')) {
+                self.i += 1;
+            }
+            let name = std::str::from_utf8(&self.b[start..self.i]).ok()?;
+            if name.is_empty() {
+                return None;
+            }
+            if !self.eat(b'(') {
+                return matches!(name, "e" | "pi" | "infinity" | "-infinity" | "nan").then_some(MathTy::Num);
+            }
+            match name {
+                "sin" | "cos" | "tan" | "sign" | "pow" | "sqrt" | "log" | "exp" => {
+                    self.skip_args()?;
+                    Some(MathTy::Num)
+                }
+                "asin" | "acos" | "atan" | "atan2" => {
+                    self.skip_args()?;
+                    Some(MathTy::Ang)
+                }
+                "sibling-index" | "sibling-count" => {
+                    self.skip_args()?;
+                    Some(MathTy::Num)
+                }
+                "calc" | "-webkit-calc" | "min" | "max" | "clamp" | "round" | "mod" | "rem" | "abs" | "hypot" => {
+                    // A rounding strategy (`up`) leads `round()`'s arguments.
+                    self.ws();
+                    if name == "round" {
+                        let at = self.i;
+                        let word = self.b[at..].iter().take_while(|c| c.is_ascii_alphabetic() || **c == b'-').count();
+                        if matches!(&self.b[at..at + word], b"nearest" | b"up" | b"down" | b"to-zero") {
+                            self.i += word;
+                            self.eat(b',');
+                        }
+                    }
+                    let mut ty = self.sum()?;
+                    while self.eat(b',') {
+                        ty = join(ty, self.sum()?, self.angular)?;
+                    }
+                    self.eat(b')').then_some(ty)
+                }
+                _ => None,
+            }
+        }
+    }
+    let mut p = P { b: expr.as_bytes(), i: 0, angular };
+    let ty = p.factor()?;
+    p.ws();
+    (p.i == p.b.len()).then_some(ty)
+}
+
 /// One `<color-stop>` list entry, as the stops it stands for. A color with
 /// two positions (`#c4c4c400 70% 100%`) is CSS Images 4's shorthand for two
 /// stops of that color (§3.4.3); until it was read, the whole entry was
@@ -32085,26 +32467,23 @@ fn parse_color_stops(value: &str, angular: bool) -> Option<Vec<rustkit_css::Colo
         Unread,
         Invalid,
     }
-    const MATH: [&str; 22] = [
-        "calc", "-webkit-calc", "min", "max", "clamp", "round", "mod", "rem", "abs", "sign", "sin", "cos", "tan",
-        "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp",
-    ];
     let classify = |token: &str| -> Token {
         let token = token.to_ascii_lowercase();
         let num = |text: &str| text.parse::<f32>().ok().filter(|n| n.is_finite());
         if let Some(p) = token.strip_suffix('%').and_then(num) {
             return Token::Read(StopPosition::Percent(p / 100.0));
         }
-        if let Some(open) = token.find('(') {
-            let math = token.ends_with(')') && MATH.contains(&&token[..open]);
-            return if math { Token::Unread } else { Token::Invalid };
+        if token.contains('(') {
+            let want = if angular { MathTy::Ang } else { MathTy::Len };
+            return match gradient_math_type(&token, angular) {
+                Some(ty) if ty == want || ty == MathTy::Pct => Token::Unread,
+                _ => Token::Invalid,
+            };
         }
         if let Some(n) = num(&token) {
             return if n == 0.0 { Token::Read(StopPosition::Percent(0.0)) } else { Token::Invalid };
         }
-        let split = token.find(|c: char| c.is_ascii_alphabetic()).unwrap_or(token.len());
-        let (digits, unit) = token.split_at(split);
-        let Some(n) = num(digits).filter(|_| !unit.is_empty() && unit.bytes().all(|b| b.is_ascii_alphabetic())) else {
+        let Some((n, unit)) = split_dimension(&token).filter(|(_, u)| !u.is_empty()) else {
             return Token::Invalid;
         };
         match (angular, unit) {
@@ -32114,7 +32493,8 @@ fn parse_color_stops(value: &str, angular: bool) -> Option<Vec<rustkit_css::Colo
             (true, "turn") => Token::Read(StopPosition::Percent(n)),
             (true, _) | (false, "deg" | "grad" | "rad" | "turn") => Token::Invalid,
             (false, "px") => Token::Read(StopPosition::Pixels(n)),
-            (false, _) => Token::Unread,
+            (false, u) if is_length_unit(u) => Token::Unread,
+            (false, _) => Token::Invalid,
         }
     };
     // Top-level tokens: a color like `rgb(0 0 0 / 50%)` holds its own spaces.
@@ -35319,6 +35699,20 @@ fn publish_geometry(
                 .unwrap_or(true)
         })
     })));
+    // CNN-REPLAY-30S: whether a rule of the document's sheets can read attribute `name` (lowercased):
+    // a selector names it, or a value uses `attr()`. The same live index; unknown counts as yes.
+    let reads = Rc::downgrade(&lay);
+    bindings.set_attr_rules_probe(Some(Rc::new(move |name: &str| {
+        reads.upgrade().is_none_or(|lay| {
+            lay.attr_reads.borrow().as_ref().as_ref().is_none_or(|names| names.iter().any(|n| n == name))
+                || lay
+                    .rule_reads
+                    .try_borrow()
+                    .ok()
+                    .and_then(|index| index.as_ref().map(|ix| ix.reads.invalidation.attributes.contains_key(name)))
+                    .unwrap_or(true)
+        })
+    })));
     // TREE-REUSE step (2), STYLE-PAINT-CHECK: whether an inline style write can change which
     // rules match (a `style` attribute test that flips, in the document's sheets or a shadow
     // tree's that sees the node, or a `:has()`). The same live index; unknown counts as yes.
@@ -35337,6 +35731,18 @@ fn publish_geometry(
                     })
                 })
                 .unwrap_or(true)
+        })
+    })));
+    // C2X-ROOT-CLASS-PAINT: whether a class change can switch only paint. The same live index;
+    // unknown counts as no (the bindings also refuse a document with shadow trees).
+    let reads = Rc::downgrade(&lay);
+    bindings.set_paint_classes_probe(Some(Rc::new(move |class: &str| {
+        reads.upgrade().is_some_and(|lay| {
+            lay.rule_reads
+                .try_borrow()
+                .ok()
+                .and_then(|index| index.as_ref().map(|ix| ix.reads.invalidation.paint_only_class(class)))
+                .unwrap_or(false)
         })
     })));
     // IDLE-RELAYOUT F3: whether `customElements.define` can change which rules match: a
@@ -36150,6 +36556,102 @@ fn style_box_index(root: &LayoutBox) -> HashMap<usize, (Vec<u32>, bool)> {
     let mut out = HashMap::new();
     walk(root, &mut Vec::new(), None, &mut out);
     out
+}
+
+/// SVG-CHILD-STYLE-READ-NO-BUILD: answer a forced style read that asked only for inline svgs'
+/// content (`HiddenStyles::svg_wanted`, from `style_hidden_if_unstyled`) with a restyle build of
+/// those svgs: their content's notes go into `lay.boxless_styles` as a full build would leave
+/// them, and the computed lines are the published layout's. `None` (and the svgs still wanted)
+/// when the read must take the full style build instead: a write, a control value or another
+/// hidden subtree waits for it, no published layout is at hand, or an svg is not in a plan.
+#[allow(clippy::too_many_arguments)]
+fn svg_content_restyle(
+    lctx: &layout_ctx::LayoutCtx,
+    lay: &Rc<layout_ctx::ViewLayout>,
+    document: &Rc<Document>,
+    building: &layout_ctx::BuildView,
+    published: Option<&std::rc::Weak<LayoutBox>>,
+    writes: &rustkit_bindings::ControlWrites,
+    sheets: &Rc<Vec<Stylesheet>>,
+    javascript_enabled: bool,
+) -> Option<rustkit_bindings::ForcedGeometry> {
+    if writes.probe.cause != "hidden_style"
+        || writes.probe.other_write_pending
+        || writes.probe.layout_write_pending
+        || !writes.values.is_empty()
+        || !writes.checked.is_empty()
+        || lay.hidden_styles.wanted.get()
+    {
+        return None;
+    }
+    let svgs: Vec<usize> = lay.hidden_styles.svg_wanted.borrow().clone();
+    if svgs.is_empty() {
+        return None;
+    }
+    let layout = published?.upgrade()?;
+    let RestylePlan { roots, path, pending } = restyle_plan(document, &svgs).ok()?;
+    let started = std::time::Instant::now();
+    let baseline = AnimationBaseline::save(lay);
+    let memo_aside = StyleMemoAside::take();
+    RESTYLE_BUILD.with(|build| {
+        *build.borrow_mut() = Some(RestyleBuild {
+            path,
+            roots: roots.iter().copied().collect(),
+            pending,
+            found: HashMap::new(),
+            dropped: Default::default(),
+            refused: None,
+            walked: 0,
+            reached: Default::default(),
+        })
+    });
+    // Taken whether the build returns or unwinds: a later build must not run as this restyle.
+    struct TakeRestyle;
+    impl Drop for TakeRestyle {
+        fn drop(&mut self) {
+            RESTYLE_BUILD.with(|build| build.borrow_mut().take());
+        }
+    }
+    let take = TakeRestyle;
+    let _tree = lctx.style_document(building.for_build(), document, sheets, javascript_enabled);
+    let build = RESTYLE_BUILD.with(|build| build.borrow_mut().take());
+    drop(take);
+    drop(memo_aside);
+    baseline.restore(lay);
+    // #1855 R2: as the other restyle caller does, a build that refused or missed a root styled
+    // nothing for it. `style_document` took the svgs off `svg_wanted` at its start, so they go
+    // back on it, and the read takes the full style build.
+    let missed = match &build {
+        None => Some("no restyle build"),
+        Some(build) if build.refused.is_some() => build.refused,
+        Some(build) if roots.iter().any(|root| !build.reached.contains(root)) => Some("an svg the build did not reach"),
+        Some(_) => None,
+    };
+    if let Some(why) = missed {
+        let mut wanted = lay.hidden_styles.svg_wanted.borrow_mut();
+        for svg in &svgs {
+            if !wanted.contains(svg) {
+                wanted.push(*svg);
+            }
+        }
+        drop(wanted);
+        debug!(svgs = svgs.len(), why, "Forced style of svg content: restyle missed, full style build");
+        return None;
+    }
+    debug!(
+        svgs = svgs.len(),
+        ms = started.elapsed().as_secs_f64() * 1000.0,
+        "Forced style of svg content (restyle of its svg)"
+    );
+    let root_element = document.document_element().map(|e| e.id.raw());
+    Some(rustkit_bindings::ForcedGeometry {
+        source: Box::new(|| (HashMap::new(), HashMap::new())),
+        text_rects: None,
+        hit_tester: None,
+        computed_lines: Some(computed_lines_source(move || Some(layout.clone()), root_element, lay.clone())),
+        max_scroll: (0.0, 0.0),
+        framed: false,
+    })
 }
 
 /// LAT8: formats one element's computed style of `layout` on its first
@@ -50339,20 +50841,37 @@ fn has_compound_matches(node: &Rc<Node>, compound: &str) -> bool {
     // The hovered and pressed elements carry their marks here as they do
     // in the build (`live_attributes`): `.post:has(.btn:hover)` (LAT3).
     // The focus marks likewise (CH2.E22: `form:has(input:focus)`).
+    let tag = tag_name.to_lowercase();
     let marks = walk_marks(node.id.raw());
+    // The checkedness a click or a script set (`checked_states`) over the control's own attribute, as the
+    // build reads it (`live_attributes`): `.row:has(input:checked)` follows `input.checked = true`.
+    let checked = match tag.as_str() {
+        "input" | "option" => WALK
+            .with(|w| w.borrow().checked.get(&node.id.raw()).copied())
+            .filter(|on| *on != attributes.contains_key(checkedness_attribute(&tag))),
+        _ => None,
+    };
     let marked;
-    let attributes = match marks.is_empty() {
+    let attributes = match marks.is_empty() && checked.is_none() {
         true => attributes,
         false => {
             let mut live = attributes.clone();
             for mark in marks {
                 live.insert(mark.to_string(), String::new());
             }
+            match checked {
+                Some(true) => {
+                    live.insert(checkedness_attribute(&tag).to_string(), String::new());
+                }
+                Some(false) => {
+                    live.remove(checkedness_attribute(&tag));
+                }
+                None => {}
+            }
             marked = live;
             &marked
         }
     };
-    let tag = tag_name.to_lowercase();
     let has_children = Engine::node_has_children(node);
     let sib = match prepared.is_context_free() {
         true => SiblingContext::SOLE.with_children(has_children),
@@ -51716,7 +52235,44 @@ impl SheetExtract {
 /// selectors it was built from.
 struct RuleIndexPart {
     selectors: Vec<String>,
+    /// C2X-ROOT-CLASS-PAINT: each rule's [`rule_note`]. The index records which classes
+    /// only paint rules name, so a declaration edit that keeps the selectors needs a new index.
+    paint: Vec<u8>,
     index: RuleIndex,
+}
+
+/// C2X-ROOT-CLASS-PAINT: what `InvalidationIndex::note_rule` records of `rule`'s declarations:
+/// 1 when they are paint properties only (`restyle_invalidation::PAINT_DECLARATIONS`), 2 when one
+/// reads the `class` attribute (#1825 R2).
+fn rule_note(rule: &rustkit_css::Rule) -> u8 {
+    let paint = rule
+        .declarations
+        .iter()
+        .all(|d| restyle_invalidation::PAINT_DECLARATIONS.iter().any(|p| d.property.trim().eq_ignore_ascii_case(p)));
+    let reads_class = rule
+        .declarations
+        .iter()
+        .any(|d| restyle_invalidation::reads_class_attribute(declaration_text(&d.value)));
+    u8::from(paint) | (u8::from(reads_class) << 1)
+}
+
+/// A declaration's value as written (`""` for a bare `inherit` or `initial`).
+fn declaration_text(value: &rustkit_css::PropertyValue) -> &str {
+    match value {
+        rustkit_css::PropertyValue::Specified(text) => text,
+        _ => "",
+    }
+}
+
+/// The rules of `sheet` as an index records them: each selector, and whether the rule paints only.
+fn same_rules(selectors: &[String], paint: &[u8], sheet: &Stylesheet) -> bool {
+    selectors.len() == sheet.rules.len()
+        && paint.len() == sheet.rules.len()
+        && selectors
+            .iter()
+            .zip(paint)
+            .zip(&sheet.rules)
+            .all(|((s, p), rule)| *s == rule.selector && *p == rule_note(rule))
 }
 
 impl RuleIndexPart {
@@ -51733,8 +52289,7 @@ impl RuleIndexPart {
     }
 
     fn indexes(&self, sheet: &Stylesheet) -> bool {
-        self.selectors.len() == sheet.rules.len()
-            && self.selectors.iter().zip(&sheet.rules).all(|(s, rule)| *s == rule.selector)
+        same_rules(&self.selectors, &self.paint, sheet)
     }
 }
 
@@ -51789,6 +52344,8 @@ fn rule_index_parts_enabled() -> bool {
 
 struct LastRuleIndex {
     selectors: Vec<Vec<String>>,
+    /// Each rule's [`rule_note`], per sheet (C2X-ROOT-CLASS-PAINT).
+    paint: Vec<Vec<u8>>,
     fingerprint: Option<SheetsFingerprint>,
     index: Rc<RuleIndex>,
 }
@@ -51818,6 +52375,35 @@ struct SheetsFingerprint {
     order: Vec<(SheetRef, String)>,
 }
 
+/// CNN-REPLAY-30S: add the attribute names `value`'s `attr()` functions read to `names`, or make it
+/// `None` when a name cannot be told.
+fn note_attr_function_reads(value: &str, names: &mut Option<Vec<String>>) {
+    let lower = value.to_ascii_lowercase();
+    let mut rest = lower.as_str();
+    while let Some(at) = rest.find("attr(") {
+        // Not the tail of another function's name (`xattr(`).
+        let before = rest[..at].chars().last();
+        rest = &rest[at + 5..];
+        if before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+            continue;
+        }
+        let name: String = rest
+            .trim_start()
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '|' | ':'))
+            .collect();
+        let name = name.rsplit('|').next().unwrap_or("").to_string();
+        let Some(list) = names.as_mut() else { return };
+        if name.is_empty() {
+            *names = None;
+            return;
+        }
+        if !list.contains(&name) {
+            list.push(name);
+        }
+    }
+}
+
 /// A build's sheets as the cascade reads them, kept on the view
 /// (`ViewLayout::prepared_sheets`) for the next build made `from` the same
 /// sheets: copies of the `<style>`, `<link>` and adopted sheets with the
@@ -51835,6 +52421,9 @@ pub(crate) struct PreparedSheets {
     any_container_rule: bool,
     /// CQ-UNITS: some declaration holds a container query length unit.
     any_cq_unit: bool,
+    /// CNN-REPLAY-30S: the attribute names `attr()` reads in the sheets' values (lowercased);
+    /// `None` when one cannot be told (`attr(var(--n))`).
+    attr_reads: Rc<Option<Vec<String>>>,
     container_first_letter: bool,
     /// The registered custom properties of these sheets (TRANS-F).
     registry: Option<Arc<rustkit_css::PropertyRegistry>>,
@@ -53882,11 +54471,13 @@ const SCRIPT_RESTYLE_MAX_WRITTEN: usize = 256;
 /// built from the `MutationLog`, is not full (a mark with no log record makes it full:
 /// `unlogged_mark`) and marks its elements for a new style and paint only; no scroll happened in
 /// the task; and there are at most `SCRIPT_RESTYLE_MAX_WRITTEN` of them.
+/// C2X-ROOT-CLASS-PAINT: an element the sheets say changes only paint (`PAINT_DECLARED`) may also
+/// restyle its subtree. With the roots, whether every one of them is such an element.
 fn script_restyle_roots(
     causes: &PendingCauses,
     dirty: Option<&restyle_invalidation::DirtySet>,
     scrolled_in_task: bool,
-) -> Result<Vec<usize>, &'static str> {
+) -> Result<(Vec<usize>, bool), &'static str> {
     if causes.counts.is_empty()
         || !causes
             .counts
@@ -53907,11 +54498,14 @@ fn script_restyle_roots(
     if dirty.nodes.len() > SCRIPT_RESTYLE_MAX_WRITTEN {
         return Err("too_many");
     }
-    if !dirty
-        .nodes
-        .values()
-        .all(|bits| bits & !(restyle_invalidation::STYLE | restyle_invalidation::PAINT) == 0)
-    {
+    use restyle_invalidation::{PAINT, PAINT_DECLARED, STYLE, SUBTREE_STYLE};
+    // #1825 R2: an element some other write marked too is not a paint-only write, whatever its bits.
+    let declared = |node: &usize, bits: &u8| {
+        bits & PAINT_DECLARED != 0
+            && bits & !(STYLE | SUBTREE_STYLE | PAINT | PAINT_DECLARED) == 0
+            && !dirty.undeclared.contains(node)
+    };
+    if !dirty.nodes.iter().all(|(node, bits)| bits & !(STYLE | PAINT) == 0 || declared(node, bits)) {
         return Err("not_paint");
     }
     if scrolled_in_task {
@@ -53919,7 +54513,7 @@ fn script_restyle_roots(
     }
     let mut roots: Vec<usize> = dirty.nodes.keys().copied().collect();
     roots.sort_unstable();
-    Ok(roots)
+    Ok((roots, dirty.nodes.iter().all(|(node, bits)| declared(node, bits))))
 }
 
 /// LPF1, tests only: turn the script-write restyle path off on this thread (`false`) or back on.
@@ -54175,6 +54769,13 @@ struct RestyleBuild {
     reached: std::collections::HashSet<usize>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// #1855 R2, tests only: a restyle build skips its roots as if its walk had missed them (the
+    /// way a plan's path and the build's walk can differ), to test what the caller does then.
+    static RESTYLE_SKIP_ROOTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 thread_local! {
     /// LPF1, tests only: script style writes take the full rebuild (the cross-check's other arm).
     static SCRIPT_RESTYLE_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -54262,6 +54863,8 @@ fn restyle_child(parent: usize, child: usize) -> RestyleChild {
                 *left = left.saturating_sub(1);
             }
             match build.roots.contains(&child) {
+                #[cfg(test)]
+                true if RESTYLE_SKIP_ROOTS.with(std::cell::Cell::get) => RestyleChild::Skip,
                 true => {
                     build.reached.insert(child);
                     RestyleChild::Root
@@ -54904,6 +55507,10 @@ fn copy_all_paint(laid: &mut LayoutBox, fresh: &LayoutBox) {
         }
     }
     laid.style.copy_paint_only(&fresh.style);
+    // The class list in the identity's selector (#1825 R1, `declared_restyle_needs_layout`).
+    if laid.identity != fresh.identity {
+        laid.identity = fresh.identity.clone();
+    }
     laid.focused_caret = fresh.focused_caret;
     laid.focused_selection = fresh.focused_selection.clone();
     for (laid, fresh) in laid.children.iter_mut().zip(&fresh.children) {
@@ -54941,6 +55548,29 @@ fn adopt_build_ids(fresh: &mut LayoutBox, kept: &LayoutBox) {
 }
 
 fn built_alike(a: &LayoutBox, b: &LayoutBox) -> bool {
+    built_alike_with(a, b, true)
+}
+
+/// #1825 R1: [`script_restyle_needs_layout`] for the whole-page paint path of a class written on
+/// the root element or body. The boxes' identities name their classes (`html > body.dark`) for
+/// the oracle joins; layout reads none of it, so only the element and the tag must agree
+/// (`copy_all_paint` takes the new identity).
+fn declared_restyle_needs_layout(kept: &LayoutBox, fresh: &LayoutBox) -> Option<String> {
+    if !built_alike_with(kept, fresh, false) {
+        return Some("boxes".to_string());
+    }
+    // Most boxes of a page keep their style: compared in place, with no copy.
+    if kept.style != fresh.style && !script_paint_only(&kept.style, &fresh.style) {
+        return Some(script_restyle_reason(kept, fresh));
+    }
+    kept.children
+        .iter()
+        .zip(&fresh.children)
+        .find_map(|(kept, fresh)| declared_restyle_needs_layout(kept, fresh))
+}
+
+/// [`built_alike`]; with `identity_exact` false the identities' selectors may differ.
+fn built_alike_with(a: &LayoutBox, b: &LayoutBox, identity_exact: bool) -> bool {
     // CH2.E19: an inline svg whose markup changed only in author paint
     // (another key, the same natural size) is the same box: the new icon
     // is a paint change (`copy_changed_paint` takes its key).
@@ -54969,7 +55599,12 @@ fn built_alike(a: &LayoutBox, b: &LayoutBox) -> bool {
         && a.position == b.position
         && a.z_index == b.z_index
         && a.element_id == b.element_id
-        && a.identity == b.identity
+        && match identity_exact {
+            true => a.identity == b.identity,
+            false => {
+                a.identity.as_ref().map(|i| (i.element_id, &i.tag)) == b.identity.as_ref().map(|i| (i.element_id, &i.tag))
+            }
+        }
         && a.link_href == b.link_href
         // The caret and selection of a focused control are painted, not
         // laid out (CH2.E22): `copy_changed_paint` takes them.

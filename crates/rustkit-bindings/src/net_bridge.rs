@@ -59,14 +59,14 @@ impl DomBindings {
     pub fn enable_net_bridge(&self) -> Result<(), BindingError> {
         self.runtime
             .borrow_mut()
-            .evaluate_with_host(include_str!("web_net_bridge.js"))?;
+            .install_with_host(include_str!("web_net_bridge.js"))?;
         // The surfaces built on the bridge exist only where the bridge does.
         self.runtime
             .borrow_mut()
-            .evaluate_with_host(include_str!("web_xhr.js"))?;
+            .install_with_host(include_str!("web_xhr.js"))?;
         self.runtime
             .borrow_mut()
-            .evaluate_with_host(include_str!("web_fetch.js"))?;
+            .install_with_host(include_str!("web_fetch.js"))?;
         Ok(())
     }
 

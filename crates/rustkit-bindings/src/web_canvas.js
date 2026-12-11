@@ -508,8 +508,15 @@
             if (op === 'M' || op === 'L') out.push(op + ',' + X(0) + ',' + Y(0));
             else if (op === 'Q') out.push('Q,' + X(0) + ',' + Y(0) + ',' + X(2) + ',' + Y(2));
             else if (op === 'C') out.push('C,' + X(0) + ',' + Y(0) + ',' + X(2) + ',' + Y(2) + ',' + X(4) + ',' + Y(4));
-            // arcTo under a transform: its corner, as a line (not drawn round).
-            else if (op === 'T') out.push('L,' + X(0) + ',' + Y(0));
+            // arcTo under a transform that keeps circles circles (a translation, rotation, uniform
+            // scale or flip: the columns are as long as each other and at right angles): the same
+            // arc, its points moved and its radius scaled. Under a skew or a non-uniform scale it
+            // is an ellipse, kept as its corner (as a line).
+            else if (op === 'T') {
+                var la = Math.hypot(m.a, m.b), lc = Math.hypot(m.c, m.d), near = function (u, w) { return Math.abs(u - w) <= 1e-9 * Math.max(1, Math.abs(u), Math.abs(w)); };
+                if (near(la, lc) && near(m.a * m.c + m.b * m.d, 0)) out.push('T,' + X(0) + ',' + Y(0) + ',' + X(2) + ',' + Y(2) + ',' + v[4] * la);
+                else out.push('L,' + X(0) + ',' + Y(0));
+            }
             else if (op === 'R') {
                 var x = v[0], y = v[1], w = v[2], h = v[3];
                 out.push('M,' + (m.a * x + m.c * y + m.e) + ',' + (m.b * x + m.d * y + m.f));
@@ -626,6 +633,7 @@
             } while (hasNumber());
         }
     }
+    var pathIds = 0;
     function Path2D() {
         var init = arguments[0];
         if (new.target === undefined) {
@@ -692,10 +700,17 @@
         if (list.length < 1 || list.length > 4) {
             throw new RangeError("Failed to execute 'roundRect' on 'Path2D': " + list.length + ' radii provided. Between one and four radii are necessary.');
         }
-        var r = list.map(function (v) { return v !== null && typeof v === 'object' ? +v.x : +v; });
-        if (!finite(x, y, w, h) || !finite.apply(null, r)) return;
-        r.forEach(function (v) {
-            if (v < 0) throw new RangeError("Failed to execute 'roundRect' on 'Path2D': Radius value " + v + ' is negative.');
+        // A radius is a number (a circle) or a DOMPointInit {x, y} (an ellipse; a missing member is 0).
+        var r = list.map(function (v) {
+            return v !== null && typeof v === 'object' ? { x: +(v.x === undefined ? 0 : v.x), y: +(v.y === undefined ? 0 : v.y) } : { x: +v, y: +v };
+        });
+        var all = [x, y, w, h];
+        r.forEach(function (c) { all.push(c.x, c.y); });
+        if (!finite.apply(null, all)) return;
+        r.forEach(function (c) {
+            [c.x, c.y].forEach(function (v) {
+                if (v < 0) throw new RangeError("Failed to execute 'roundRect' on 'Path2D': Radius value " + v + ' is negative.');
+            });
         });
         var tl = r[0], tr = r.length > 1 ? r[1] : tl, br = r.length > 2 ? r[2] : tl, bl = r.length > 3 ? r[3] : (r.length > 1 ? tr : tl);
         if (r.length === 2) { br = tl; bl = tr; }
@@ -706,22 +721,30 @@
         // (not two) runs the outline the other way round.
         if (w < 0) { x += w; w = -w; t = tl; tl = tr; tr = t; t = bl; bl = br; br = t; }
         if (h < 0) { y += h; h = -h; t = tl; tl = bl; bl = t; t = tr; tr = br; br = t; }
+        // Corners shrink together until the horizontal radii fit the width and the vertical ones the height.
         var ratio = function (room, sum) { return sum === 0 ? Infinity : room / sum; };
-        var k = Math.min(1, ratio(w, tl + tr), ratio(w, bl + br), ratio(h, tl + bl), ratio(h, tr + br));
-        tl *= k; tr *= k; br *= k; bl *= k;
+        var k = Math.min(1, ratio(w, tl.x + tr.x), ratio(w, bl.x + br.x), ratio(h, tl.y + bl.y), ratio(h, tr.y + br.y));
+        tl = { x: tl.x * k, y: tl.y * k }; tr = { x: tr.x * k, y: tr.y * k }; br = { x: br.x * k, y: br.y * k }; bl = { x: bl.x * k, y: bl.y * k };
         var q = Math.PI / 2;
+        // One corner: an arc about (cx, cy) from a0 to a1 (a circle's, or an ellipse's when the
+        // radii differ; a corner with a zero radius is a point, reached by a line).
+        var corner = function (cx, cy, c, a0, a1, ccw) {
+            if (c.x === 0 || c.y === 0) return 'L,' + (cx + c.x * Math.cos(a1)) + ',' + (cy + c.y * Math.sin(a1));
+            if (c.x === c.y) return 'A,' + cx + ',' + cy + ',' + c.x + ',' + a0 + ',' + a1 + ',' + ccw;
+            return 'E,' + cx + ',' + cy + ',' + c.x + ',' + c.y + ',0,' + a0 + ',' + a1 + ',' + ccw;
+        };
         if (reversed) {
-            p.push('M,' + (x + tl) + ',' + y, 'A,' + (x + tl) + ',' + (y + tl) + ',' + tl + ',' + (3 * q) + ',' + (2 * q) + ',1', 'L,' + x + ',' + (y + h - bl),
-                'A,' + (x + bl) + ',' + (y + h - bl) + ',' + bl + ',' + (2 * q) + ',' + q + ',1', 'L,' + (x + w - br) + ',' + (y + h),
-                'A,' + (x + w - br) + ',' + (y + h - br) + ',' + br + ',' + q + ',0,1', 'L,' + (x + w) + ',' + (y + tr),
-                'A,' + (x + w - tr) + ',' + (y + tr) + ',' + tr + ',0,' + (-q) + ',1', 'Z', 'M,' + ox + ',' + oy);
+            p.push('M,' + (x + tl.x) + ',' + y, corner(x + tl.x, y + tl.y, tl, 3 * q, 2 * q, 1), 'L,' + x + ',' + (y + h - bl.y),
+                corner(x + bl.x, y + h - bl.y, bl, 2 * q, q, 1), 'L,' + (x + w - br.x) + ',' + (y + h),
+                corner(x + w - br.x, y + h - br.y, br, q, 0, 1), 'L,' + (x + w) + ',' + (y + tr.y),
+                corner(x + w - tr.x, y + tr.y, tr, 0, -q, 1), 'Z', 'M,' + ox + ',' + oy);
             return;
         }
-        p.push('M,' + (x + tl) + ',' + y, 'L,' + (x + w - tr) + ',' + y,
-            'A,' + (x + w - tr) + ',' + (y + tr) + ',' + tr + ',' + (-q) + ',0,0', 'L,' + (x + w) + ',' + (y + h - br),
-            'A,' + (x + w - br) + ',' + (y + h - br) + ',' + br + ',0,' + q + ',0', 'L,' + (x + bl) + ',' + (y + h),
-            'A,' + (x + bl) + ',' + (y + h - bl) + ',' + bl + ',' + q + ',' + (2 * q) + ',0', 'L,' + x + ',' + (y + tl),
-            'A,' + (x + tl) + ',' + (y + tl) + ',' + tl + ',' + (2 * q) + ',' + (3 * q) + ',0', 'Z', 'M,' + ox + ',' + oy);
+        p.push('M,' + (x + tl.x) + ',' + y, 'L,' + (x + w - tr.x) + ',' + y,
+            corner(x + w - tr.x, y + tr.y, tr, -q, 0, 0), 'L,' + (x + w) + ',' + (y + h - br.y),
+            corner(x + w - br.x, y + h - br.y, br, 0, q, 0), 'L,' + (x + bl.x) + ',' + (y + h),
+            corner(x + bl.x, y + h - bl.y, bl, q, 2 * q, 0), 'L,' + x + ',' + (y + tl.y),
+            corner(x + tl.x, y + tl.y, tl, 2 * q, 3 * q, 0), 'Z', 'M,' + ox + ',' + oy);
     });
     // addPath(path, transform): its commands, through the transform's matrix (a-f, or m11-m42).
     method(PP, 'addPath', function addPath(path) {
@@ -751,7 +774,17 @@
         if (v === null || typeof v !== 'object') return undefined;
         var list = PATHS.get(v);
         if (list === undefined) notPath(member, 'CanvasRenderingContext2D', 1);
-        return list.join(';');
+        // The host parses a path once, by the id given here and the commands it held then (they
+        // only grow): a use sends the id, and the commands only when the host lacks this version.
+        var id = list.rkId || (list.rkId = ++pathIds);
+        if (C(-1, -1, 'pathHas', id, list.length) !== true) C(-1, -1, 'pathPut', id, list.length, list.join(';'));
+        return id;
+    }
+    function isPath(v) { return v !== null && typeof v === 'object' && PATHS.has(v); }
+    // The id of the Path2D `v`; anything else, null and primitives included, is the TypeError.
+    function pathOnly(v, member) {
+        if (!isPath(v)) notPath(member, 'CanvasRenderingContext2D', 1);
+        return givenPath(v, member);
     }
     // fill(rule) / fill(path, rule), stroke() / stroke(path), clip likewise: with a Path2D, that
     // (strict, so `arguments` is the cheap unmapped kind: CANVAS-SHIM counts the mapped ones)
@@ -792,7 +825,9 @@
         'use strict';
         need(2, arguments, 'CanvasRenderingContext2D', 'isPointInPath');
         var d = data(this);
-        var path = arguments.length > 2 ? givenPath(a, 'isPointInPath') : undefined;
+        // Overloads: (path, x, y, rule?) and (x, y, rule?). Three arguments are the path form only
+        // when the first is a Path2D; four are the path form and throw if it is not.
+        var path = arguments.length > 3 || (arguments.length === 3 && isPath(a)) ? pathOnly(a, 'isPointInPath') : undefined;
         if (path === undefined) return call(d, 'isPointInPath', +a, +b, pointRule(arguments[2])) === true;
         return call(d, 'isPointInPath', +b, +arguments[2], pointRule(arguments[3]), path) === true;
     });
@@ -800,7 +835,7 @@
         'use strict';
         need(2, arguments, 'CanvasRenderingContext2D', 'isPointInStroke');
         var d = data(this);
-        var path = arguments.length > 2 ? givenPath(a, 'isPointInStroke') : undefined;
+        var path = arguments.length > 2 ? pathOnly(a, 'isPointInStroke') : undefined;
         if (path === undefined) return call(d, 'isPointInStroke', +a, +b) === true;
         return call(d, 'isPointInStroke', +b, +arguments[2], path) === true;
     });

@@ -879,6 +879,12 @@ pub struct JsRuntime {
     sources: source_context::ScriptSources,
     /// A test's view of every source handed to the engine (`tap_sources`).
     source_tap: Option<std::rc::Rc<dyn Fn(&str)>>,
+    /// BINDINGS-PARSE-ONCE: embedder sources (the bindings' own scripts, not a page's) this runtime
+    /// parsed from source text so far. A realm build installs the same sources in every realm.
+    embedder_parses: u64,
+    /// BINDINGS-PARSE-ONCE: whether embedder sources are parsed once per runtime (the default) or
+    /// every time (`HIWAVE_BINDINGS_PARSE_ONCE=0`, the rollback switch and the A/B arm).
+    parse_once: bool,
     /// Functions the embedder kept ([`JsRuntime::keep_function`]), called by handle.
     #[cfg(feature = "boa")]
     kept: Vec<boa_engine::JsObject>,
@@ -1030,6 +1036,8 @@ impl JsRuntime {
             blobs,
             sources: source_context::ScriptSources::default(),
             source_tap: None,
+            embedder_parses: 0,
+            parse_once: std::env::var("HIWAVE_BINDINGS_PARSE_ONCE").ok().as_deref() != Some("0"),
             #[cfg(feature = "boa")]
             kept: Vec::new(),
             kept_owner: next_runtime_id(),
@@ -1621,8 +1629,36 @@ impl JsRuntime {
     /// `__rk.unsupported(interface, member)` an unimplemented member. The
     /// object is reachable only from the closures such a script builds, so
     /// page script cannot report, forge or read through it.
+    /// BINDINGS-PARSE-ONCE: embedder sources this runtime has parsed from source text so far
+    /// (`evaluate_with_host`, `evaluate_script`): what a realm build costs in parsing.
+    pub fn embedder_parses(&self) -> u64 {
+        self.embedder_parses
+    }
+
+    /// BINDINGS-PARSE-ONCE: distinct sources this runtime's context keeps parsed for its life.
+    pub fn kept_parses(&self) -> usize {
+        #[cfg(feature = "boa")]
+        {
+            self.context.shared_script_count()
+        }
+        #[cfg(not(feature = "boa"))]
+        {
+            0
+        }
+    }
+
     pub fn evaluate_with_host(&mut self, source: &str) -> Result<JsValue, JsError> {
-        self.call_with_host(source, &[], false)
+        self.call_with_host(source, &[], false, false)
+    }
+
+    /// [`evaluate_with_host`](Self::evaluate_with_host) for one of the bindings' own install
+    /// scripts, the same text in every realm (BINDINGS-PARSE-ONCE): parsed once per runtime and
+    /// kept for its life, each realm analysing and compiling its own copy. Only a `'static` text,
+    /// so a source built per call (a host turn's arguments) cannot be kept by mistake. The text must
+    /// also be the same in every realm: a leaked or `OnceLock`-built string that differs per realm
+    /// would be kept once per variant, for the runtime's life.
+    pub fn install_with_host(&mut self, source: &'static str) -> Result<JsValue, JsError> {
+        self.call_with_host(source, &[], false, true)
     }
 
     /// Give the host object of the realm entered these names as own
@@ -1709,7 +1745,7 @@ impl JsRuntime {
     /// which is compiled, may be quoted in an error and may be captured
     /// for a log.
     pub fn evaluate_host_turn(&mut self, source: &str, args: &[&str]) -> Result<JsValue, JsError> {
-        self.call_with_host(source, args, true)
+        self.call_with_host(source, args, true, false)
     }
 
     /// The function `wrapped` (a function expression of one of the
@@ -1738,7 +1774,30 @@ impl JsRuntime {
         Ok(function)
     }
 
-    fn call_with_host(&mut self, source: &str, args: &[&str], turn: bool) -> Result<JsValue, JsError> {
+    /// One of the bindings' own install scripts (BINDINGS-PARSE-ONCE): parsed once per context
+    /// and given a compiled copy per realm. Not kept in `host_fns`: each realm installs it once.
+    /// Only for the fixed install-time sources; host turns and every other script go through
+    /// [`Self::host_function`] (the per-realm cache), so there is one mechanism for each kind.
+    #[cfg(feature = "boa")]
+    fn install_function(&mut self, wrapped: String) -> Result<boa_engine::JsObject, JsError> {
+        let embedder_path = std::path::Path::new(diag::EMBEDDER_PATH);
+        let value = boa_engine::Script::parse_shared(&wrapped, embedder_path, &mut self.context)
+            .and_then(|(script, parsed)| {
+                if parsed {
+                    self.embedder_parses += 1;
+                }
+                script.evaluate(&mut self.context)
+            })
+            .map_err(|e| JsError::ExecutionError(e.to_string()))?;
+        value
+            .as_object()
+            .filter(|f| f.is_callable())
+            .ok_or_else(|| JsError::ExecutionError("host script is not a function".into()))
+    }
+
+    /// `install`: one of the bindings' own install scripts (`install_with_host`), parsed once per
+    /// runtime; any other source goes through the per-realm function cache.
+    fn call_with_host(&mut self, source: &str, args: &[&str], turn: bool, install: bool) -> Result<JsValue, JsError> {
         self.realm_gone()?;
         #[cfg(feature = "boa")]
         handle::release_collected();
@@ -1748,7 +1807,14 @@ impl JsRuntime {
         #[cfg(feature = "boa")]
         {
             let wrapped = format!("(function (__rk, __a, __realm) {{\n{source}\n}})");
-            let function = self.host_function(wrapped, Some(std::path::Path::new(diag::EMBEDDER_PATH)))?;
+            // BINDINGS-PARSE-ONCE: the install scripts are parsed once per context; everything
+            // else (a host turn carries its arguments in `__a`, the source repeats) is the
+            // per-realm function cache's.
+            let function = if install && self.parse_once {
+                self.install_function(wrapped)?
+            } else {
+                self.host_function(wrapped, Some(std::path::Path::new(diag::EMBEDDER_PATH)))?
+            };
             let host = self.entered_host();
             let host = boa_engine::JsValue::from(host);
             let strings = boa_engine::object::builtins::JsArray::from_iter(
@@ -1901,7 +1967,14 @@ impl JsRuntime {
     /// page's own scripts go through
     /// [`evaluate_script_named`](Self::evaluate_script_named)).
     pub fn evaluate_script(&mut self, source: &str) -> Result<JsValue, JsError> {
-        self.evaluate(source, None, false)
+        self.evaluate(source, None, false, false)
+    }
+
+    /// [`evaluate_script`](Self::evaluate_script) for one of the bindings' own install scripts
+    /// (BINDINGS-PARSE-ONCE), as [`install_with_host`](Self::install_with_host): a fixed text, the same
+    /// in every realm.
+    pub fn install_script(&mut self, source: &'static str) -> Result<JsValue, JsError> {
+        self.evaluate(source, None, false, true)
     }
 
     /// Evaluate JavaScript code as a script of the page's own with no name
@@ -1911,7 +1984,7 @@ impl JsRuntime {
     /// is the document's code, not the embedder's: what it rejects is
     /// announced to the page, and an error raised for its calls is its own.
     pub fn evaluate_document_script(&mut self, source: &str) -> Result<JsValue, JsError> {
-        self.evaluate(source, None, true)
+        self.evaluate(source, None, true, false)
     }
 
     /// Evaluate JavaScript code as the script `path`: error positions,
@@ -1919,7 +1992,7 @@ impl JsRuntime {
     /// as a URL (`inline#3`) leaves dynamic `import()` resolving against the
     /// document, as an unnamed script does.
     pub fn evaluate_script_named(&mut self, source: &str, path: &str) -> Result<JsValue, JsError> {
-        self.evaluate(source, Some(path), false)
+        self.evaluate(source, Some(path), false, false)
     }
 
     /// Hand every source this runtime evaluates from now on to `tap`, the
@@ -1931,7 +2004,7 @@ impl JsRuntime {
         self.source_tap = tap;
     }
 
-    fn evaluate(&mut self, source: &str, path: Option<&str>, documents: bool) -> Result<JsValue, JsError> {
+    fn evaluate(&mut self, source: &str, path: Option<&str>, documents: bool, install: bool) -> Result<JsValue, JsError> {
         self.realm_gone()?;
         #[cfg(feature = "boa")]
         handle::release_collected();
@@ -1963,10 +2036,25 @@ impl JsRuntime {
                 self.sources.remember(path, source);
             }
             let source_path = std::path::Path::new(path.unwrap_or(diag::EMBEDDER_PATH));
+            // BINDINGS-PARSE-ONCE: only an install script (`install_script`) is kept parsed.
+            let embedder = install && self.parse_once;
+            if install && !self.parse_once {
+                self.embedder_parses += 1;
+            }
             let compiled = {
                 let _detail = ErrorDetailScope::enter(detail);
                 script_phase("parse", source.len(), || {
-                    boa_engine::Script::parse(Source::from_bytes(source).with_path(source_path), None, &mut self.context)
+                    if embedder {
+                        // BINDINGS-PARSE-ONCE, as in `call_with_host`.
+                        boa_engine::Script::parse_shared(source, source_path, &mut self.context).map(|(script, parsed)| {
+                            if parsed {
+                                self.embedder_parses += 1;
+                            }
+                            script
+                        })
+                    } else {
+                        boa_engine::Script::parse(Source::from_bytes(source).with_path(source_path), None, &mut self.context)
+                    }
                 }).and_then(|script| {
                     script_phase("compile", source.len(), || script.codeblock(&mut self.context)).map(|_| script)
                 })
