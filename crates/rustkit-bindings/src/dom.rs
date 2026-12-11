@@ -4082,7 +4082,7 @@ pub(crate) fn install(
     )?;
 
     // Its listener and handler errors go to the host natives (`__rk`).
-    runtime.evaluate_with_host(WRAPPERS_JS)?;
+    runtime.install_with_host(WRAPPERS_JS)?;
     shadow::install(runtime, host, dirty)?;
     node_apis::install(runtime, host)
 }

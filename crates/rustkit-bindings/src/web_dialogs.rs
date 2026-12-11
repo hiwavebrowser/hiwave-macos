@@ -65,7 +65,7 @@ struct Wire {
 /// Install `web_dialogs.js` in `runtime`'s current realm.
 pub(crate) fn install(runtime: &mut JsRuntime) -> Result<(), JsError> {
     runtime
-        .evaluate_with_host(include_str!("web_dialogs.js"))
+        .install_with_host(include_str!("web_dialogs.js"))
         .map(|_| ())
 }
 
