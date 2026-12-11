@@ -73,9 +73,11 @@ fn an_endless_allocation_ends_as_a_memory_cut() {
 }
 
 #[test]
-fn the_memory_cap_is_4_gb_unless_set() {
+/// #1879 R2 nit 3: digitalocean's board80 replay, a normal capture, peaks at 2967 MB; a 4 GB cap
+/// left it 1.38x headroom, under the 1.5x asked for. 6 GB gives it 2.07x.
+fn the_memory_cap_is_6_gb_unless_set() {
     let help = Command::new(env!("CARGO_BIN_EXE_parity-capture")).arg("--help").output().unwrap();
     let text = String::from_utf8_lossy(&help.stdout);
     assert!(text.contains("--max-rss-mb"), "{text}");
-    assert!(text.contains("[default: 4096]"), "{text}");
+    assert!(text.contains("[default: 6144]"), "{text}");
 }
