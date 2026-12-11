@@ -935,6 +935,8 @@ mod image_load_event_tests;
 #[cfg(all(test, feature = "headless"))]
 mod scroll_paints_first_tests;
 #[cfg(all(test, feature = "headless"))]
+mod scroll_repaint_probe_tests;
+#[cfg(all(test, feature = "headless"))]
 mod scroll_after_yielded_load_tests;
 #[cfg(all(test, feature = "headless"))]
 mod feed_reveal_trigger_tests;
@@ -30519,6 +30521,7 @@ impl Engine {
         if let Some(view) = self.views.get_mut(&id) {
             view.display_list = Some(Arc::new(display_list));
             view.frame_generation += 1;
+            view.relayout_stats.relists = view.relayout_stats.relists.saturating_add(1);
         }
     }
 
