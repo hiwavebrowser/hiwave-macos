@@ -154,8 +154,9 @@ struct Args {
     /// REPLAY-INTERRUPT-DEFAULT: the capture's memory cap, in MB of resident memory. A capture that
     /// passes it ends at once with `{"status": "cut", "cut": "memory"}` on stdout (and
     /// `settle_stats.cut_short`, as a timeout cut): not comparable, never a loss. wordpress's
-    /// board80 replay grew to 16 GB, the machine's whole memory. 0 turns the cap off.
-    #[arg(long, default_value_t = 4096)]
+    /// board80 replay grew to 16 GB, the machine's whole memory. 0 turns the cap off. 6 GB: the
+    /// heaviest normal capture measured (digitalocean's board80 replay, 2967 MB) keeps 2x headroom.
+    #[arg(long, default_value_t = 6144)]
     max_rss_mb: u64,
 
     /// After the load, turn the live loop as the app does for this many
