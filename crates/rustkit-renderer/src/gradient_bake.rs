@@ -88,28 +88,16 @@ pub(crate) struct Tile {
     pub uv: [f32; 4],
 }
 
-/// 8-bit straight-alpha texel, rounded as the GPU rounds an f32 colour into the target: to
-/// nearest, an exact half down (measured on the Mac's GPU: `v * 255` with a fraction of exactly
-/// 0.5 is written as the lower value, 0.500015 as the upper; a midpoint between two stop colours
-/// lands on a half often).
+/// 8-bit straight-alpha texel, rounded as the GPU rounds an f32 colour into the target: the
+/// exact product `v * 255` to nearest, a half up. Computed in f64 because the f32 product
+/// rounds: `0.16666667 * 255` is 42.500001 exactly but 42.5 in f32, and the GPU writes 43
+/// (measured on the Mac's GPU; midpoints between stop colours land there often).
 fn texel(c: Option<ColorF32>) -> [u8; 4] {
-    #[cfg(test)]
-    DIAG.with(|d| {
-        if let Some(v) = d.borrow_mut().as_mut() {
-            v.push(c.map_or([0.0; 4], |c| [c.r, c.g, c.b, c.a]));
-        }
-    });
-    let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0 - 0.5).ceil().max(0.0) as u8;
+    let q = |v: f32| (v.clamp(0.0, 1.0) as f64 * 255.0).round() as u8;
     match c {
         Some(c) => [q(c.r), q(c.g), q(c.b), q(c.a)],
         None => [0, 0, 0, 0],
     }
-}
-
-#[cfg(test)]
-thread_local! {
-    /// Tests: when set, every texel's f32 colour, in bake order.
-    pub(crate) static DIAG: std::cell::RefCell<Option<Vec<[f32; 4]>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The cell side the CPU path uses for `rect` (1 px up to 100k px), or a coarser one so the
