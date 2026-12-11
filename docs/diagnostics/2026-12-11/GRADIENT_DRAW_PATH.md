@@ -79,16 +79,31 @@ instead of N solid quads.
    `point_in_rounded_rect`. That code moves into a bake function. No WGSL gradient
    math is involved.
 
-### Texture size: the CPU path's own grid
+### Texture size: the CPU path's own grid, the whole rect
 
 The texture size is the CPU path's own grid, so nearest sampling reproduces the CPU
 cells:
 
 | case | texture | texels |
 |---|---|---|
-| axis-aligned linear, no radius | `N x 1` or `1 x N`, one texel per strip | the strip count (CPU: one strip per px) |
+| axis-aligned linear, no radius | `N x 1` or `1 x N`, one texel per strip | the strip count over the **whole rect** |
 | any other gradient | `cols x rows` of the CPU cell grid | at most ~100k (400 KB RGBA8) |
 
+- **The bake never depends on the scroll offset.**
+  - Today the strip path draws only the strips inside the viewport
+    (`visible_strip_range`), and the cell path only the cells inside it
+    (`visible_cell_range`). The bake does not copy either clamp: it covers the whole
+    rect.
+  - Otherwise the texture would change with every scroll step (a cache miss per
+    step). With the offset left out of the key, a hit would return the wrong strips.
+  - A 1-D bake costs at most the rect's length x 4 bytes.
+- **Tiling under `max_texture_dimension_2d` (8192), for every kind.**
+  - Strips longer than 8192 are split into several textures and quads along the
+    axis.
+  - The 2-D grid is split too. Its texel count is bounded (~100k), but not its
+    width. A long, thin diagonal or rounded gradient (1 px tall over a 200k px²
+    area gives 2 px cells, about 100k columns) is cut into tiles of at most 8192
+    texels a side, each drawn as its own quad. The tiles cover the whole rect.
 - **Coverage.** Rounded-corner coverage is baked into the texel alpha (straight
   alpha, as the image pipeline expects: `IMAGE_BLEND`), so a rounded gradient needs
   no rounded clip of its own.
@@ -96,26 +111,79 @@ cells:
   clips images today: rect clips, rounded clips and rotated clips.
 - **Repeating gradients.** The period is already folded into each texel's `t`, the
   same as on the CPU path.
-- **Limits.** Axis-aligned textures longer than `max_texture_dimension_2d` (8192)
-  are split into several quads along the axis.
 - **Sampler.** Nearest filtering at 1:1. Under a scale transform the CPU path also
-  draws blocky cells; linear filtering there is a later improvement, measured against
-  Chrome.
+  draws blocky cells; linear filtering there is a later improvement, measured
+  against Chrome.
 
 ### Cache
 
-- **Shape of the cache.** `GradientCache`, keyed like `shadow_blur::MeshKey`: kind,
-  size (quantised), stops, angle, center and shape, radius, repeating. Position is
-  not part of the key, because the bake is relative to the rect origin (the lesson
-  from #1869's shadow mesh).
-- **Eviction.** LRU with a byte cap, like the clip-mask cache (64 MB), plus a
-  per-frame bake budget like `MeshCache`.
-- **When the budget runs out.** The gradient bakes at a coarser cell size, and a
-  later frame bakes the fine version. It never falls back to the old quad path, so
-  there is still only one path.
-- **Animated gradients.** A gradient whose stops or size change every frame bakes
-  every frame. That costs about what today's per-frame cell loop costs, minus the
-  quad upload, so it is not worse.
+- **Shape of the cache.** `GradientCache` is keyed like `shadow_blur::MeshKey`:
+  kind, size, angle, center and shape, radius, repeating, and the stops. Position is
+  not part of the key, because the bake is relative to the rect origin. That is the
+  lesson from #1869's shadow mesh.
+- **Quantised key.** Raw f32 values from an interpolating transition would give a
+  new key every frame, even when the pixels are the same. The key quantises to the
+  values the bake can actually show:
+  - lengths to 1/64 px, as `MeshKey` does;
+  - stop positions to 1/1024 of the gradient line;
+  - stop colours to 8 bits per channel, and alpha to 1/255.
+- **Eviction.** An LRU with a byte cap, like the clip-mask cache (64 MB). A 2-D
+  bake is about 400 KB at most, so the cap holds about 160 full-size bakes.
+- **Device pixel ratio.** The bake is in CSS px and the key has no device scale, as
+  the CPU cells are today. Moving the window to a display with another DPR changes
+  only the transform: the bake is reused and sampled nearest. When device-px baking
+  arrives (out of scope), the key gains the scale.
+- **Page zoom is layout, not a transform.**
+  - The browser's zoom command runs `document.body.style.zoom = 'N%'` (the zoom
+    handlers in `hiwave-app` `main.rs`).
+  - The engine sizes from `bounds` only. The `scale` passed to `PageCmd::Resize` is
+    marked reserved and is not read.
+  - So a zoom changes the laid-out rect sizes, and with them the keys. Zoomed
+    gradients bake again once, and the old entries age out of the LRU.
+  - If zoom ever becomes a transform, nothing re-bakes and the old bakes are sampled
+    scaled.
+
+### Churn: live resize and animated gradients
+
+A gradient whose key changes on consecutive frames would otherwise:
+- bake every frame;
+- fill the LRU with entries used once, evicting stable ones;
+- once past the budget below, draw coarse for as long as it keeps changing.
+
+The design handles this as follows:
+
+- **Detecting churn.** The renderer remembers each gradient command's key from the
+  previous frame, by its slot in the list. A slot whose key changed last frame and
+  changes again is churning.
+- **Live resize (only the size changed, not the stops).**
+  - The renderer keeps drawing the slot's previous bake, scaled to the new rect,
+    until the size has held for 2 consecutive frames. Only then does it bake the new
+    size into the LRU.
+  - During a drag the gradient is briefly stretched by at most the drag delta.
+  - The content thread already lays out once per turn, however many sizes a drag
+    delivered (H9), so this works per turn, not per OS event.
+- **Animated gradients (stops, angle or center changing).**
+  - These bake every frame, at full detail, into a texture reused from a small pool
+    kept outside the LRU (one per size class), so they never evict static bakes.
+  - This keeps today's quality, since the CPU path draws them fine every frame.
+  - The common animations do not churn at all. Shimmer and skeleton loaders move
+    `background-position`, and the key holds no position.
+
+### Bake budget and the frame log
+
+- **Per-frame cap.**
+  - First-time bakes of static gradients share a per-frame budget, counted in texels
+    baked, like `MeshCache`'s vertex budget.
+  - A page that scrolls several large uncached gradients into view at once bakes
+    what fits. The rest draw at a coarser cell size this frame and bake fine on the
+    next frames.
+  - They never fall back to the old quad path, so there is still only one path.
+  - Churning gradients (above) are not held by the budget, so a transition never
+    sticks at coarse.
+- **Its own phase in the frame log.** Bake work is counted next to raster, as
+  `gradient_bakes` (count) and `gradient_bake_ms`, in the frame stats and the frame
+  log (A4's frame-log work, #1868). A bake spike then shows as itself, not as raster
+  time.
 
 ### Considered and not chosen: a gradient shader
 
@@ -159,6 +227,16 @@ because the flag is hard-wired false.
      against failure modes 1 and 2.
   3. Z-order: a gradient under later text, colour and image, and over earlier
      content, matches the reference. This guards against failure mode 3.
+  4. The bake does not depend on the scroll offset. The same gradient drawn at
+     several scroll offsets bakes once (one cache entry) and matches the reference
+     at each offset. Long thin diagonal and rounded gradients past 8192 texels a
+     side are tiled and cover the whole rect.
+  5. Churn, animated: a transitioning gradient draws at fine detail on every frame,
+     and a static gradient's LRU entry survives 100 frames of it.
+  6. Churn, live resize: the size changes for 10 frames and then holds, with at
+     most 1 LRU insert.
+  7. Budget: several large uncached gradients in one frame stay within the bake
+     budget, and `gradient_bake_ms` is reported.
 - **Parity oracle.** The old quad emitter is kept under `cfg(test)` as the
   reference until A2b lands. Each case is drawn both ways and compared.
 - **Matrix:** linear at 0, 90, 135 and 180 degrees; radial circle and ellipse at the
@@ -170,13 +248,21 @@ because the flag is hard-wired false.
 
 | case | bar against the CPU path |
 |---|---|
-| opaque stops, 1:1, no transform | byte-identical |
+| opaque stops, 1:1, no transform, **rect at whole-pixel positions** | byte-identical |
+| any rect at a fractional position | at most 1 LSB per channel, and judged against Chrome where cell edges move |
 | translucent stops or rounded-edge coverage | at most 1 LSB per channel. The texture holds 8-bit straight alpha, the CPU quad holds an f32 colour, and both round at the blend. |
 | axis-aligned and translucent | may differ by more. The CPU strips are `width + 0.5` and overlap by half a pixel, so translucent strips double-blend there. The baked texture does not. Judged against Chrome: must not move away. |
 | under a scale or rotation | judged against Chrome, not the CPU path |
 
+**Byte-identical parity holds only for rects at whole-pixel positions; everywhere
+else the bar is 1 LSB.** With nearest sampling, a textured quad at a fractional
+origin puts its cell edges where the rasterizer's sample points fall, and that need
+not match the coverage of the CPU's separate quads. The parity matrix pins its
+byte-identical cases to integer origins.
+
 If 1 LSB is not acceptable, bake to `Rgba16Float` instead (twice the memory) and
-expect byte-identical results everywhere except the strip overlap.
+expect byte-identical results at whole-pixel positions, everywhere except the strip
+overlap.
 
 **Page evidence:**
 
@@ -205,9 +291,13 @@ Counters gate the change. Wall-clock time is reported only.
 - **Yahoo time.** The frame-log raster was 14.9 ms for ~69k quads, and the cost
   scales roughly with quads. A1 plus A2b should bring yahoo's raster to about **7-8
   ms**. That is an estimate to check in the frame log, not a gate.
-- **Bake cost.** The bake runs once per key and is then a cache hit while scrolling.
-  It is about the same as one frame of today's cell loop, paid once instead of every
-  frame.
+- **Bake cost.**
+  - A static gradient bakes once per key and is then a cache hit while scrolling:
+    about one frame of today's cell loop, paid once instead of every frame.
+  - An animated gradient pays a bake and a pooled texture upload (up to ~400 KB)
+    every frame, with no LRU churn. That is roughly today's per-frame cell loop plus
+    the upload, so it is not cheaper than today, and this plan does not claim it
+    is.
 - **Gates:**
   - quads and `bytes_uploaded` per step on the probe pages (above);
   - `batch_flushes` not up by more than the number of gradients interleaved with
