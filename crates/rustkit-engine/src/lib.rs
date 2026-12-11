@@ -404,6 +404,17 @@ pub use content_thread::{
 };
 mod wgate;
 pub use wgate::{InputClass, InputMark, VisitTag};
+mod web_storage;
+/// #1839 R2: the app closed tab `app_tab`; its `sessionStorage` goes
+/// (Chrome: a session area ends with its tab).
+pub fn close_storage_tab(app_tab: u64) {
+    web_storage::close_app_tab(app_tab);
+}
+/// The `sessionStorage` areas kept for the app's tab `app_tab` (tests).
+#[doc(hidden)]
+pub fn storage_tab_session_areas(app_tab: u64) -> usize {
+    web_storage::session_areas_of_app_tab(app_tab)
+}
 mod frame_log;
 pub use frame_log::flush_on_exit as flush_frame_log_on_exit;
 mod frame_stages;
@@ -946,6 +957,8 @@ mod scroll_after_yielded_load_tests;
 mod feed_reveal_trigger_tests;
 #[cfg(all(test, feature = "headless"))]
 mod web_animations_tests;
+#[cfg(all(test, feature = "headless"))]
+mod web_storage_tests;
 #[cfg(all(test, feature = "headless"))]
 mod css_transitions_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -2285,6 +2298,13 @@ struct ViewState {
     announced_viewport: Option<(u32, u32)>,
     /// The view's Inspector record (see `inspector`).
     inspector: Arc<Inspector>,
+    /// WEB-STORAGE-ORIGIN: the view's browsing context for web storage. It
+    /// outlives navigations: `sessionStorage` is the tab's, per origin.
+    storage_tab: web_storage::Tab,
+    /// #1839 R2: the app's tab this view shows ([`Engine::set_storage_tab`]).
+    /// The app shows every tab in one view, so `sessionStorage` is keyed by
+    /// this when it is set, and by the view's own tab otherwise.
+    app_storage_tab: Option<u64>,
 }
 
 impl std::ops::Deref for ViewState {
@@ -2301,6 +2321,12 @@ impl std::ops::DerefMut for ViewState {
 }
 
 impl ViewState {
+    /// WEB-STORAGE-ORIGIN: the store key of the tab this view shows: the
+    /// app's tab when the app named one, else the view's own.
+    fn storage_key(&self) -> u64 {
+        self.app_storage_tab.map_or_else(|| self.storage_tab.id(), web_storage::app_tab_key)
+    }
+
     /// `external_stylesheets` and `external_sheet_owners` from the links
     /// and the fetched sheets, in document order, each sheet under its
     /// link's media (CH2.E20). A new `Rc` each time: the build's sheet
@@ -5030,6 +5056,8 @@ impl Engine {
             pending_resize: None,
             announced_viewport: None,
             inspector: Inspector::new(&self.config.inspector),
+            storage_tab: web_storage::Tab::new(),
+            app_storage_tab: None,
         };
 
         self.views.insert(id, view_state);
@@ -5171,6 +5199,8 @@ impl Engine {
             pending_resize: None,
             announced_viewport: None,
             inspector: Inspector::new(&self.config.inspector),
+            storage_tab: web_storage::Tab::new(),
+            app_storage_tab: None,
         };
 
         let id = view_state.id;
@@ -5329,6 +5359,8 @@ impl Engine {
             pending_resize: None,
             announced_viewport: None,
             inspector: Inspector::new(&self.config.inspector),
+            storage_tab: web_storage::Tab::new(),
+            app_storage_tab: None,
         };
 
         self.views.insert(id, view_state);
@@ -8672,6 +8704,8 @@ impl Engine {
                 bindings.sweep_nodes();
             }
         }
+        // WEB-STORAGE-ORIGIN: another tab's `localStorage` writes, as this turn's first task.
+        self.deliver_storage_events(id);
         if one_animation_round() {
             // The tree's late rounds are the frames of their turns' time (CLOCK-AT-PRESENT).
             if let Some(bindings) = self.views.get(&id).and_then(|v| v.doc.bindings.as_ref()) {
@@ -12609,6 +12643,22 @@ impl Engine {
                         Box::new(move |value| jar.set(&write_url, value, rustkit_http::CookieSource::Script)),
                     )
                     .map_err(|e| EngineError::JsError(e.to_string()))?;
+            }
+            // WEB-STORAGE-ORIGIN: `localStorage` is the origin's, process-wide,
+            // and `sessionStorage` this tab's for the origin. A document with
+            // an opaque origin keeps its own Maps.
+            if let Some(tab) = self.views.get(&id).map(|v| v.storage_key()) {
+                let origin = url.origin();
+                if origin.is_tuple() {
+                    let origin = origin.ascii_serialization();
+                    web_storage::show(tab, &origin);
+                    let page_url = url.to_string();
+                    bindings
+                        .set_web_storage(Box::new(move |area, op, key, value| {
+                            storage_call(tab, &origin, &page_url, area, op, key, value)
+                        }))
+                        .map_err(|e| EngineError::JsError(e.to_string()))?;
+                }
             }
             inspector_glue::attach(&bindings, &inspector, id.raw());
             self.attach_editing(id, &bindings);
@@ -30436,6 +30486,23 @@ impl Engine {
         Ok(())
     }
 
+    /// #1839 R2: view `id` shows the app's tab `app_tab` from its next
+    /// document on. `sessionStorage` is the tab's: the app, which shows every
+    /// tab in one view, names the tab before it loads that tab's page, so two
+    /// tabs on one origin keep their own areas and a tab shown again finds
+    /// its own. With a view per tab (MULTI-VIEW-TABS) the view's own tab
+    /// serves and the app need not call this.
+    pub fn set_storage_tab(&mut self, id: EngineViewId, app_tab: u64) {
+        let Some(view) = self.views.get_mut(&id) else {
+            return;
+        };
+        if view.app_storage_tab == Some(app_tab) {
+            return;
+        }
+        web_storage::hide(view.storage_key());
+        view.app_storage_tab = Some(app_tab);
+    }
+
     /// Execute JavaScript in a view.
     pub fn execute_script(
         &mut self,
@@ -30529,9 +30596,45 @@ impl Engine {
         if let (Some(stopped), Some(view)) = (stopped, self.views.get_mut(&id)) {
             view.script_log.push(stopped);
         }
+        // WEB-STORAGE-ORIGIN: what this script wrote to `localStorage` reaches
+        // this engine's other views of the origin now; views of other engines
+        // take theirs at their next live turn.
+        let others: Vec<EngineViewId> = self.views.keys().copied().filter(|other| *other != id).collect();
+        for other in others {
+            self.deliver_storage_events(other);
+        }
         let result = result.map_err(|e| EngineError::JsError(e.to_string()))?;
 
         Ok(format!("{:?}", result))
+    }
+
+    /// WEB-STORAGE-ORIGIN: fire the `storage` events queued for view `id`'s
+    /// tab (another tab of its origin changed `localStorage`), then apply
+    /// what their listeners wrote.
+    fn deliver_storage_events(&mut self, id: EngineViewId) {
+        let Some(tab) = self.views.get(&id).map(|v| v.storage_key()) else {
+            return;
+        };
+        if !web_storage::has_events(tab) {
+            return;
+        }
+        let events = web_storage::take_events(tab);
+        let Some(bindings) = self.views.get(&id).and_then(|v| v.doc.bindings.as_ref()) else {
+            return;
+        };
+        for event in events {
+            if let Err(e) = bindings.dispatch_storage_event(
+                event.key.as_deref(),
+                event.old_value.as_deref(),
+                event.new_value.as_deref(),
+                &event.url,
+            ) {
+                debug!(error = %e, "a storage event did not dispatch");
+            }
+        }
+        if let Err(e) = self.flush_script_dom_writes(id, None) {
+            debug!(error = %e, "the storage events' DOM writes did not flush");
+        }
     }
 
     /// Apply what script's DOM writes invalidated (the DOM-bindings pin §3
@@ -33230,6 +33333,31 @@ fn ch_advance_px(style: &ComputedStyle, parent_font_px: f32) -> f32 {
 /// Returns (top, right, bottom, left).
 /// Zero the width of every `none`/`hidden` border side. Runs after the whole
 /// cascade so declaration order between width and style cannot matter.
+/// One Storage operation from a document's script (`DomBindings::set_web_storage`).
+fn storage_call(
+    tab: u64,
+    origin: &str,
+    url: &str,
+    area: &str,
+    op: &str,
+    key: Option<String>,
+    value: Option<String>,
+) -> rustkit_js::JsValue {
+    use rustkit_js::JsValue;
+    let area = match area {
+        "local" => web_storage::Area::Local,
+        "session" => web_storage::Area::Session,
+        _ => return JsValue::Undefined,
+    };
+    match web_storage::call(area, tab, origin, url, op, key.as_deref(), value.as_deref()) {
+        Err(()) => JsValue::Boolean(false),
+        Ok(web_storage::Answer::Value(v)) => v.map_or(JsValue::Null, JsValue::String),
+        Ok(web_storage::Answer::Length(n)) => JsValue::Number(n as f64),
+        Ok(web_storage::Answer::Keys(keys)) => JsValue::String(serde_json::to_string(&keys).unwrap_or_default()),
+        Ok(web_storage::Answer::Done) => JsValue::Boolean(true),
+    }
+}
+
 fn zero_width_of_borderless_sides(style: &mut ComputedStyle) {
     use rustkit_css::{BorderStyle, Length};
     for (side_style, width) in [
