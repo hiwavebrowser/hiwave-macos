@@ -191,3 +191,88 @@ fn a_hidden_margin_read_between_visible_writes_walks_no_whole_page_per_write() {
     let per_round = (cascades_for_test() - before) / 3;
     assert!(per_round < 200, "a hidden margin read between visible writes ran {per_round} cascades a round (a whole-page walk is ~600)");
 }
+
+/// The oracle's FLOW page: flow-relative sides under rtl and vertical writing modes, border
+/// widths, and a `display: contents` element.
+const FLOW: &str = r#"<!doctype html><html><head><style>
+    body { margin: 0 }
+    .hide { display: none }
+    #rtl { direction: rtl; margin-inline-end: 9px; padding-inline-start: 4px }
+    #late { margin-inline-start: 7px; direction: rtl }
+    #vrl { writing-mode: vertical-rl; margin-inline-end: 11px; margin-block-start: 6px }
+    #vlr { writing-mode: vertical-lr; direction: rtl; margin-inline-start: 5px; padding-block-end: 2px }
+    #bord { border: 3px solid; border-inline-end-width: 1px }
+    #bw { border-width: 4px }
+    #cts { display: contents; margin: 8px; padding: 3px; width: 40px }
+    </style></head><body>
+    <div class="hide"><div id="rtl"></div><div id="late"></div><div id="vrl"></div><div id="vlr"></div>
+    <div dir="rtl"><div id="kid" style="padding-inline-end: 3px"></div></div>
+    <div id="bord"></div><div id="bw"></div></div>
+    <div id="cts"></div>
+    <div style="direction: rtl"><div id="vrtl" style="margin-inline-start: 10px; height: 5px"></div></div>
+    </body></html>"#;
+
+/// R1 HOLD on #1877: a flow-relative margin lands on the physical side the element's
+/// `direction` and `writing-mode` give it, wherever `direction` sits in the rule, and a `dir`
+/// attribute counts as `direction`. The head put rtl `margin-inline-end` on `margin-right`.
+#[test]
+fn a_hidden_rtl_or_vertical_elements_flow_relative_sides_land_on_chromes_physical_sides() {
+    let (mut e, id) = loaded(FLOW);
+    assert_reads(
+        &mut e,
+        id,
+        &[
+            ("rtl", "margin-inline-end", "9px"),
+            ("rtl", "margin-left", "9px"),
+            ("rtl", "margin-right", "0px"),
+            ("rtl", "padding-right", "4px"),
+            ("rtl", "padding-left", "0px"),
+            ("rtl", "padding-inline-start", "4px"),
+            ("late", "margin-right", "7px"),
+            ("late", "margin-left", "0px"),
+            ("vrl", "margin-bottom", "11px"),
+            ("vrl", "margin-right", "6px"),
+            ("vrl", "margin-top", "0px"),
+            ("vrl", "margin-inline-end", "11px"),
+            ("vrl", "margin-block-start", "6px"),
+            ("vlr", "margin-bottom", "5px"),
+            ("vlr", "margin-top", "0px"),
+            ("vlr", "padding-right", "2px"),
+            ("vlr", "margin-inline-start", "5px"),
+            ("kid", "padding-left", "3px"),
+            ("kid", "padding-right", "0px"),
+        ],
+    );
+}
+
+/// The same mapping for a rendered rtl element: `margin-inline-start` is its right margin.
+#[test]
+fn a_visible_rtl_elements_inline_start_margin_is_its_right_margin() {
+    let (mut e, id) = loaded(FLOW);
+    assert_reads(
+        &mut e,
+        id,
+        &[("vrtl", "margin-right", "10px"), ("vrtl", "margin-left", "0px"), ("vrtl", "margin-inline-start", "10px")],
+    );
+}
+
+/// A hidden element's border widths read their computed values (0 where no style is set), and
+/// a `display: contents` element reads its computed box edges and width.
+#[test]
+fn hidden_border_widths_and_a_contents_elements_width_read_computed_values() {
+    let (mut e, id) = loaded(FLOW);
+    assert_reads(
+        &mut e,
+        id,
+        &[
+            ("bord", "border-top-width", "3px"),
+            ("bord", "border-right-width", "1px"),
+            ("bord", "border-left-width", "3px"),
+            ("bord", "border-width", "3px 1px 3px 3px"),
+            ("bw", "border-top-width", "0px"),
+            ("cts", "margin-top", "8px"),
+            ("cts", "padding-left", "3px"),
+            ("cts", "width", "40px"),
+        ],
+    );
+}

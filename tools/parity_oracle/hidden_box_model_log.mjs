@@ -1,6 +1,7 @@
 // REPLAY-DRAW-MEM: what the pinned Chrome reads for margins, paddings and sizes of elements
-// that are not rendered (display: none, or under a display: none ancestor), on the page
-// rustkit-engine's hidden_box_model_tests.rs builds, plus the wordpress logo-bar loop.
+// that are not rendered (display: none, or under a display: none ancestor), on the pages
+// rustkit-engine's hidden_box_model_tests.rs builds (PAGE, and FLOW for rtl and vertical
+// writing modes, border widths and display: contents), plus the wordpress logo-bar loop.
 // Writes docs/diagnostics/2026-12-11/hidden_box_model_cft148.json.
 //   PARITY_CHROME_PATH=<pinned Chrome for Testing> node tools/parity_oracle/hidden_box_model_log.mjs
 import { chromium } from 'playwright';
@@ -40,6 +41,38 @@ const READS = [
   ['pct', 'margin-top'], ['pct', 'margin-right'], ['pct', 'padding-left'], ['pct', 'width'], ['vw', 'margin-left'],
 ];
 
+// hidden_box_model_tests.rs FLOW.
+const FLOW = `<!doctype html><html><head><style>
+    body { margin: 0 }
+    .hide { display: none }
+    #rtl { direction: rtl; margin-inline-end: 9px; padding-inline-start: 4px }
+    #late { margin-inline-start: 7px; direction: rtl }
+    #vrl { writing-mode: vertical-rl; margin-inline-end: 11px; margin-block-start: 6px }
+    #vlr { writing-mode: vertical-lr; direction: rtl; margin-inline-start: 5px; padding-block-end: 2px }
+    #bord { border: 3px solid; border-inline-end-width: 1px }
+    #bw { border-width: 4px }
+    #cts { display: contents; margin: 8px; padding: 3px; width: 40px }
+    </style></head><body>
+    <div class="hide"><div id="rtl"></div><div id="late"></div><div id="vrl"></div><div id="vlr"></div>
+    <div dir="rtl"><div id="kid" style="padding-inline-end: 3px"></div></div>
+    <div id="bord"></div><div id="bw"></div></div>
+    <div id="cts"></div>
+    <div style="direction: rtl"><div id="vrtl" style="margin-inline-start: 10px; height: 5px"></div></div>
+    </body></html>`;
+const FLOW_READS = [
+  ['rtl', 'margin-inline-end'], ['rtl', 'margin-left'], ['rtl', 'margin-right'], ['rtl', 'padding-right'],
+  ['rtl', 'padding-left'], ['rtl', 'padding-inline-start'],
+  ['late', 'margin-right'], ['late', 'margin-left'],
+  ['vrl', 'margin-bottom'], ['vrl', 'margin-right'], ['vrl', 'margin-top'], ['vrl', 'margin-inline-end'],
+  ['vrl', 'margin-block-start'],
+  ['vlr', 'margin-bottom'], ['vlr', 'margin-top'], ['vlr', 'padding-right'], ['vlr', 'margin-inline-start'],
+  ['kid', 'padding-left'], ['kid', 'padding-right'],
+  ['bord', 'border-top-width'], ['bord', 'border-right-width'], ['bord', 'border-left-width'], ['bord', 'border-width'],
+  ['bw', 'border-top-width'],
+  ['cts', 'margin-top'], ['cts', 'padding-left'], ['cts', 'width'],
+  ['vrtl', 'margin-right'], ['vrtl', 'margin-left'], ['vrtl', 'margin-inline-start'],
+];
+
 const browser = await chromium.launch({
   ...getDeterministicLaunchOptions(),
   headless: true,
@@ -73,8 +106,11 @@ const loop = await page.evaluate(() => {
   var s = e, o = 1; for (; (o - 1 - .5) * r <= i && o < 1000;) { s += e; o += 1; }
   return r + ' ' + i + ' ' + o;
 });
+await page.setContent(FLOW);
+const flow = await page.evaluate((reads) => reads.map(([id, p]) =>
+  [id, p, getComputedStyle(document.getElementById(id)).getPropertyValue(p)]), FLOW_READS);
 await browser.close();
-const out = { chrome: PIN, reads, geometry, afterWrites, loop };
+const out = { chrome: PIN, reads, geometry, afterWrites, loop, flow };
 mkdirSync(dirname(RECEIPT), { recursive: true });
 writeFileSync(RECEIPT, JSON.stringify(out, null, 1) + '\n');
 console.log(JSON.stringify(out, null, 1));
