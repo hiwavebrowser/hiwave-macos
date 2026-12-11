@@ -3312,13 +3312,57 @@ mod tests {
         assert_eq!(most.live_turn_budget_ms, 3_600_000);
     }
 
+    /// REPLAY-INTERRUPT-DEFAULT: a `--url` capture (the board, its replays, census, the gate) stops
+    /// a running script as the app does, at the app's live stop and turn budget, unless
+    /// `--no-interrupt-scripts`. Its load budget stays in units of work (CAPTURE-SCRIPT-BUDGET),
+    /// so whether a later script runs does not depend on the machine. An explicit
+    /// `--interrupt-scripts` (stress, the board's app-budget arm) keeps the app's wall-clock load
+    /// budget, as before. An `--html-file` capture does not interrupt unless asked.
     #[test]
-    fn a_running_script_is_stopped_at_the_budget_only_with_the_flag() {
-        assert!(!capture_config(&parsed(&[]), None).interrupt_scripts_at_budget);
-        assert!(!capture_config(&parsed(&["--script-budget-ms", "60000"]), None).interrupt_scripts_at_budget);
-        let config = capture_config(&parsed(&["--interrupt-scripts"]), None);
+    fn a_url_capture_stops_a_running_script_by_default() {
+        let app = EngineConfig::default().live_turn_budget_ms;
+        let config = capture_config(&parsed(&[]), None);
         assert!(config.interrupt_scripts_at_budget);
+        assert_eq!(config.live_script_stop_ms, Some(rustkit_engine::LIVE_SCRIPT_STOP_MS));
+        assert_eq!(config.live_turn_budget_ms, app);
         assert_eq!(config.script_budget_ms, 5_000);
+        assert_eq!(config.script_budget_unit_ns, Some(SCRIPT_WORK_UNIT_NS));
+        assert!(capture_config(&parsed(&["--script-budget-ms", "60000"]), None).interrupt_scripts_at_budget);
+
+        let off = capture_config(&parsed(&["--no-interrupt-scripts"]), None);
+        assert!(!off.interrupt_scripts_at_budget);
+        assert_eq!(off.live_script_stop_ms, None);
+        assert_eq!(off.script_budget_unit_ns, Some(SCRIPT_WORK_UNIT_NS));
+
+        let explicit = capture_config(&parsed(&["--interrupt-scripts"]), None);
+        assert!(explicit.interrupt_scripts_at_budget);
+        assert_eq!(explicit.script_budget_unit_ns, None, "the app's wall-clock load budget");
+
+        let file = Args::try_parse_from(["parity-capture", "--html-file", "a.html"]).unwrap();
+        assert!(!capture_config(&file, None).interrupt_scripts_at_budget);
+        assert!(Args::try_parse_from(["parity-capture", "--url", "http://a/", "--interrupt-scripts", "--no-interrupt-scripts"]).is_err());
+    }
+
+    /// REPLAY-INTERRUPT-DEFAULT (REPLAY-DRAW-MEM): a page whose script never ends (wordpress's
+    /// logo bar under display:none, a loop whose step is 0) ends its capture, bounded by the live
+    /// stop, where it used to run until the capture was killed. Each outer turn is under the
+    /// loop-iteration limit, so nothing else stops it.
+    #[test]
+    fn an_endless_page_loop_ends_bounded() {
+        const PAGE: &str = "<body><p id=before>before</p><script>var n = 0; \
+            for (;;) { for (var i = 0; i < 100000; i++) { n++; } }</script><p>after</p></body>";
+        const ROUTES: &[(&str, &str)] = &[("/", PAGE)];
+        let port = serve_pages(ROUTES);
+        let url = format!("http://127.0.0.1:{port}/");
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let args = Args::try_parse_from(["parity-capture", "--url", url.as_str()]).unwrap();
+            let _ = tx.send(run_capture(&args));
+        });
+        // The live stop (30 s) and the rest of the capture, with room for a loaded machine.
+        let limit = std::time::Duration::from_millis(rustkit_engine::LIVE_SCRIPT_STOP_MS + 60_000);
+        let result = rx.recv_timeout(limit).expect("the capture ended");
+        assert_eq!(result.status, "ok", "{:?}", result.error);
     }
 
     #[test]
