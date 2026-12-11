@@ -320,6 +320,13 @@ pub(crate) fn order_probe(cmd: &DisplayCommand) -> Option<(Batch, Option<Rect>)>
 
 /// True when `bounds`, mapped through the affine `m`, misses the
 /// `width` x `height` target.
+/// The local-space box `outside` tests for `cmd` drawn under `m`:
+/// `paint_bounds`, which is exact in local space for every kind whose
+/// drawing maps its geometry through `m`.
+pub(crate) fn cull_bounds(cmd: &DisplayCommand, _m: [f32; 6]) -> Option<Rect> {
+    paint_bounds(cmd)
+}
+
 pub(crate) fn outside(m: [f32; 6], bounds: Rect, width: f32, height: f32) -> bool {
     let map = |x: f32, y: f32| (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]);
     let corners = [
@@ -462,6 +469,44 @@ mod tests {
         let b = paint_bounds(&border).unwrap();
         assert!(b.y + b.height >= 200.0, "{b:?}");
         assert!(!outside(ID, b, 1024.0, 768.0));
+    }
+
+    /// A stroke is drawn `width * sqrt(|det|)` thick on screen (the
+    /// `Line` arm of `execute`), so under a stretch its reach across the
+    /// line is not the axis scale times `width` (R2 FAIL 6293872309 on
+    /// #1869: CSS `scaleX(1000)` over inline SVG). A line 8 px above the
+    /// viewport paints about 7.8 px into it and must not be culled.
+    #[test]
+    fn a_stroke_under_a_stretch_keeps_its_drawn_width() {
+        let red = Color::new(255, 0, 0, 1.0);
+        let line = |y: f32| DisplayCommand::Line { x1: 0.0, y1: y, x2: 1.0, y2: y, color: red, width: 1.0 };
+        let poly = |y: f32| DisplayCommand::Polyline { points: vec![(0.0, y), (0.5, y), (1.0, y)], color: red, width: 1.0 };
+        let ring = |y: f32| DisplayCommand::StrokePolygon {
+            points: vec![(0.0, y), (1.0, y), (1.0, y - 0.001), (0.0, y - 0.001)],
+            color: red,
+            width: 1.0,
+        };
+        let stretch_x = [1000.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+        for cmd in [line(-8.0), poly(-8.0), ring(-8.0)] {
+            let b = cull_bounds(&cmd, stretch_x).unwrap();
+            assert!(!outside(stretch_x, b, 1024.0, 768.0), "{cmd:?} culled: {b:?}");
+        }
+        // Below the viewport, and the vertical case under scaleY.
+        let b = cull_bounds(&line(776.0), stretch_x).unwrap();
+        assert!(!outside(stretch_x, b, 1024.0, 768.0), "{b:?}");
+        let stretch_y = [1.0, 0.0, 0.0, 1000.0, 0.0, 0.0];
+        let v = DisplayCommand::Line { x1: -8.0, y1: 0.0, x2: -8.0, y2: 0.5, color: red, width: 1.0 };
+        assert!(!outside(stretch_y, cull_bounds(&v, stretch_y).unwrap(), 1024.0, 768.0));
+        // Under a skew the bound never shrinks below the plain one.
+        let skew = [1.0, 0.0, 40.0, 1.0, 0.0, 0.0];
+        let (g, p) = (cull_bounds(&line(-8.0), skew).unwrap(), paint_bounds(&line(-8.0)).unwrap());
+        assert!(g.x <= p.x && g.y <= p.y && g.x + g.width >= p.x + p.width && g.y + g.height >= p.y + p.height);
+        // Far away it is still culled, and an unstretched line keeps
+        // the plain bound (no lost win).
+        assert!(outside(stretch_x, cull_bounds(&line(-100.0), stretch_x).unwrap(), 1024.0, 768.0));
+        assert_eq!(cull_bounds(&line(-8.0), ID), paint_bounds(&line(-8.0)));
+        let rot = [0.0, 1.0, -1.0, 0.0, 0.0, 0.0];
+        assert_eq!(cull_bounds(&line(-8.0), rot), paint_bounds(&line(-8.0)));
     }
 
     #[test]

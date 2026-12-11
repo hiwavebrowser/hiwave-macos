@@ -598,6 +598,54 @@ fn culled_frames_match_unculled_ones_at_every_scroll() {
     }
 }
 
+/// R2 FAIL 6293872309 on #1869: a stroke under a non-uniform transform
+/// (CSS `scaleX(1000)` / `scaleY(1000)` over inline SVG; rustkit-svg applies
+/// a viewBox stretch to the points itself, so this is the way in) is drawn
+/// `width * sqrt(|det|)` thick, about 31.6 px for width 1, while its cull
+/// bound grew only by the axis scale. Lines, polylines and stroked polygons
+/// 8 px outside each edge paint into the viewport and must match the
+/// unculled frame. Run by `cargo test -p rustkit-renderer --lib`.
+#[test]
+fn stretched_strokes_near_the_edges_match_unculled() {
+    let Some(gpu) = gpu() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    let ink = Color::new(20, 20, 160, 1.0);
+    let (w, h) = (VIEW_W as f32, VIEW_H as f32);
+    let mut list = vec![fill(0.0, 0.0, w, 3000.0, Color::new(250, 250, 250, 1.0))];
+    // scaleX(1000): horizontal strokes 8 px above and below the viewport.
+    list.push(DisplayCommand::PushTransform { matrix: [1000.0, 0.0, 0.0, 1.0, 0.0, 0.0], origin: (0.0, 0.0) });
+    for y in [-8.0, h + 8.0] {
+        list.push(DisplayCommand::Line { x1: 0.1, y1: y, x2: 0.5, y2: y, color: ink, width: 1.0 });
+        list.push(DisplayCommand::Polyline { points: vec![(0.55, y), (0.7, y), (0.9, y)], color: ink, width: 1.0 });
+    }
+    list.push(DisplayCommand::StrokePolygon {
+        points: vec![(0.2, -30.0), (0.8, -30.0), (0.8, -8.0), (0.2, -8.0)],
+        color: ink,
+        width: 1.0,
+    });
+    // Far away: still culled.
+    for i in 0..50 {
+        let y = 1500.0 + i as f32 * 20.0;
+        list.push(DisplayCommand::Line { x1: 0.1, y1: y, x2: 0.9, y2: y, color: ink, width: 1.0 });
+    }
+    list.push(DisplayCommand::PopTransform);
+    // scaleY(1000): vertical strokes 8 px left and right of the viewport.
+    list.push(DisplayCommand::PushTransform { matrix: [1.0, 0.0, 0.0, 1000.0, 0.0, 0.0], origin: (0.0, 0.0) });
+    for x in [-8.0, w + 8.0] {
+        list.push(DisplayCommand::Line { x1: x, y1: 0.05, x2: x, y2: 0.6, color: ink, width: 1.0 });
+    }
+    list.push(DisplayCommand::PopTransform);
+    let scroll = (0.0, 0.0);
+    let (want, _) = reference_draw(&gpu, &list, scroll);
+    let (got, stats) = fast_draw(&gpu, &list, scroll);
+    let (no_text, _) = reference_draw(&gpu, &without_text(&list), scroll);
+    assert!(want.chunks_exact(4).any(|p| p[0] < 200), "the edge strokes paint nothing in the reference");
+    assert_culled_matches(&want, &got, &no_text, "stretched strokes");
+    assert!(stats.culled >= 50, "far strokes not culled: {}", stats.culled);
+}
+
 #[test]
 fn paint_order_is_kept_for_interleaved_fills_and_text() {
     let Some(gpu) = gpu() else {
@@ -1279,7 +1327,7 @@ fn fuzz_case(seed: u64) -> FuzzCase {
     while list.len() < n {
         let x = rng.pos(-200.0, VIEW_W as f32 + 200.0);
         let y = rng.pos(-200.0, height);
-        match rng.u(20) {
+        match rng.u(24) {
             0..=3 => {
                 let w = rng.pos(-300.0, 500.0);
                 let h = rng.pos(-100.0, 300.0);
@@ -1423,7 +1471,7 @@ fn fuzz_case(seed: u64) -> FuzzCase {
                 open.push(DisplayCommand::PopClip);
             }
             17 => {
-                let matrix = match rng.u(3) {
+                let matrix = match rng.u(5) {
                     // Sticky-like: content pulled up or down a long way.
                     0 => [
                         1.0,
@@ -1437,10 +1485,28 @@ fn fuzz_case(seed: u64) -> FuzzCase {
                         let s = rng.f(0.1, 2.0);
                         [s, 0.0, 0.0, s, rng.f(-100.0, 100.0), rng.f(-100.0, 100.0)]
                     }
-                    _ => {
+                    2 => {
                         let (sin, cos) = rng.f(0.0, std::f32::consts::TAU).sin_cos();
                         [cos, sin, -sin, cos, 0.0, 0.0]
                     }
+                    // Non-uniform: a stretch up to x1000 on one axis
+                    // (CSS scaleX/scaleY over inline SVG), with a pull so
+                    // the stretched content lands near the viewport.
+                    3 => {
+                        let big = [2.0, 30.0, 1000.0][rng.u(3)];
+                        let small = rng.f(0.2, 1.5);
+                        let (sx, sy) = if rng.chance(0.5) { (big, small) } else { (small, big) };
+                        [sx, 0.0, 0.0, sy, rng.f(-300.0, 300.0), rng.f(-300.0, 300.0)]
+                    }
+                    // A skew with unequal scales.
+                    _ => [
+                        rng.f(0.3, 3.0),
+                        rng.f(-0.5, 0.5),
+                        rng.f(-2.0, 2.0),
+                        rng.f(0.3, 3.0),
+                        0.0,
+                        0.0,
+                    ],
                 };
                 list.push(DisplayCommand::PushTransform {
                     matrix,
@@ -1464,6 +1530,80 @@ fn fuzz_case(seed: u64) -> FuzzCase {
                 list.push(DisplayCommand::PushViewportFixed);
                 open.push(DisplayCommand::PopViewportFixed);
                 fixed = true;
+            }
+            // SCROLL-LAG-2 A1 kinds (R2 FAIL 6293872309 on #1869): strokes,
+            // shapes and CPU gradients, culled since A1.
+            20 => {
+                let pts: Vec<(f32, f32)> = (0..2 + rng.u(4))
+                    .map(|_| (x + rng.f(-150.0, 150.0), y + rng.f(-150.0, 150.0)))
+                    .collect();
+                let width = if rng.chance(0.3) { rng.f(4.0, 30.0) } else { rng.f(0.5, 3.0) };
+                let color = rng.color(true);
+                match rng.u(3) {
+                    0 => list.push(DisplayCommand::Line {
+                        x1: pts[0].0,
+                        y1: pts[0].1,
+                        x2: pts[1].0,
+                        y2: pts[1].1,
+                        color,
+                        width,
+                    }),
+                    1 => list.push(DisplayCommand::Polyline { points: pts, color, width }),
+                    _ => list.push(DisplayCommand::StrokePolygon { points: pts, color, width }),
+                }
+            }
+            21 => {
+                let pts: Vec<(f32, f32)> = (0..3 + rng.u(4))
+                    .map(|_| (x + rng.f(-150.0, 150.0), y + rng.f(-150.0, 150.0)))
+                    .collect();
+                match rng.u(4) {
+                    0 => list.push(DisplayCommand::FillPolygon { points: pts, color: rng.color(true) }),
+                    1 => list.push(DisplayCommand::FillCircle { cx: x, cy: y, radius: rng.f(1.0, 80.0), color: rng.color(true) }),
+                    2 => list.push(DisplayCommand::StrokeCircle {
+                        cx: x,
+                        cy: y,
+                        radius: rng.f(1.0, 80.0),
+                        color: rng.color(true),
+                        width: rng.f(0.5, 12.0),
+                    }),
+                    _ => list.push(DisplayCommand::FillEllipse {
+                        rect: Rect::new(x, y, rng.pos(2.0, 200.0), rng.pos(2.0, 120.0)),
+                        color: rng.color(true),
+                    }),
+                }
+            }
+            22 => {
+                let stops: Vec<rustkit_css::ColorStop> = (0..2 + rng.u(3))
+                    .map(|_| rustkit_css::ColorStop::new(rng.color(true), None))
+                    .collect();
+                let rect = Rect::new(x, y, rng.pos(10.0, 300.0), rng.pos(10.0, 200.0));
+                let radius = rustkit_layout::BorderRadius::uniform(if rng.chance(0.3) { rng.f(0.0, 20.0) } else { 0.0 });
+                match rng.u(3) {
+                    0 => list.push(DisplayCommand::LinearGradient {
+                        rect,
+                        direction: rustkit_css::GradientDirection::Angle(rng.f(0.0, 360.0)),
+                        stops,
+                        repeating: rng.chance(0.2),
+                        border_radius: radius,
+                    }),
+                    1 => list.push(DisplayCommand::RadialGradient {
+                        rect,
+                        shape: rustkit_css::RadialShape::Ellipse,
+                        size: rustkit_css::RadialSize::FarthestCorner,
+                        center: (rng.f(0.0, 1.0), rng.f(0.0, 1.0)),
+                        stops,
+                        repeating: false,
+                        border_radius: radius,
+                    }),
+                    _ => list.push(DisplayCommand::ConicGradient {
+                        rect,
+                        from_angle: rng.f(0.0, 360.0),
+                        center: (0.5, 0.5),
+                        stops,
+                        repeating: false,
+                        border_radius: radius,
+                    }),
+                }
             }
             _ => {
                 if let Some(pop) = open.pop() {
