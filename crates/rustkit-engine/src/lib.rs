@@ -1273,6 +1273,8 @@ mod grid_span_calc_tests;
 #[cfg(all(test, feature = "headless"))]
 mod image_sizing_matrix_tests;
 #[cfg(all(test, feature = "headless"))]
+mod indeterminate_default_pseudo_tests;
+#[cfg(all(test, feature = "headless"))]
 mod grid_maximize_tracks_tests;
 #[cfg(all(test, feature = "headless"))]
 mod grid_fit_content_tests;
