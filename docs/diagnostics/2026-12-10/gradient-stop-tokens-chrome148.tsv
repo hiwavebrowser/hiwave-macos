@@ -1,0 +1,81 @@
+# Chrome for Testing 148.0.7778.216 (puppeteer-core, headless, Windows): d.style.backgroundImage = "<kind>(<stop>, blue)"; VALID = the declaration was kept.
+# kind	stop	result. Linear and radial gave identical results for every stop.
+linear/radial	red 10px	VALID
+linear/radial	red 1e3px	VALID
+linear/radial	red 1.5E-1em	VALID
+linear/radial	red 10s	invalid
+linear/radial	red 1fr	invalid
+linear/radial	red 10foo	invalid
+linear/radial	red 10dpi	invalid
+linear/radial	red calc(1deg)	invalid
+linear/radial	red calc(10px + 1s)	invalid
+linear/radial	red calc(10px + 5%)	VALID
+linear/radial	red calc(10px * sin(30deg))	VALID
+linear/radial	red calc(cos(0.5turn) * 50%)	VALID
+linear/radial	red calc(10px * progress(5px from 0px to 10px))	invalid
+linear/radial	red progress(5px from 0px to 10px)	invalid
+linear/radial	red calc(sibling-index() * 10px)	VALID
+linear/radial	red sibling-count()	invalid
+linear/radial	red sibling-index()	invalid
+linear/radial	red calc(10)	invalid
+linear/radial	red calc(sibling-index())	invalid
+linear/radial	red atan2(10px, 20px)	invalid
+linear/radial	red calc(sign(10px) * 10px)	VALID
+linear/radial	red calc(pow(2, 3) * 1px)	VALID
+linear/radial	red calc(sqrt(4) * 1px)	VALID
+linear/radial	red calc(hypot(3px, 4px))	VALID
+linear/radial	red calc(abs(-5px))	VALID
+linear/radial	red calc(10px * 2)	VALID
+linear/radial	red calc(10px / 2)	VALID
+linear/radial	red calc(10px / 2px)	invalid
+linear/radial	red calc(10px * 2px)	invalid
+linear/radial	red min(10px, 5%)	VALID
+linear/radial	red max(1px, 2deg)	invalid
+linear/radial	red clamp(1px, 5%, 9px)	VALID
+linear/radial	red round(10px, 3px)	VALID
+linear/radial	red round(up, 10px, 3px)	VALID
+linear/radial	red calc(1px + 1)	invalid
+linear/radial	red calc(e * 1px)	VALID
+linear/radial	red calc(pi * 1px)	VALID
+linear/radial	red 10Q	VALID
+linear/radial	red 10cqw	VALID
+linear/radial	red 10PX	VALID
+linear/radial	red round(10px, 5px)	VALID
+linear/radial	red 50	invalid
+linear/radial	red foo	invalid
+linear/radial	red foo 10%	invalid
+linear/radial	red 10% foo	invalid
+linear/radial	red 0	VALID
+conic	red calc(10% + 5%)	VALID
+conic	red calc(10%)	VALID
+conic	red calc(50% * 2)	VALID
+conic	red min(10%, 20%)	VALID
+conic	red min(10deg, 20%)	invalid
+conic	red calc(1turn - 10deg)	VALID
+conic	red calc(10deg + 0.5turn)	VALID
+conic	red calc(1px * 0)	invalid
+conic	red sign(1deg)	invalid
+conic	red calc(abs(10deg))	VALID
+conic	red calc(hypot(3deg, 4deg))	VALID
+conic	red round(10deg, 3deg)	VALID
+conic	red calc(sin(1) * 1deg)	VALID
+conic	red 10deg	VALID
+conic	red 0.5turn	VALID
+conic	red 1e3turn	VALID
+conic	red 10dppx	invalid
+conic	red 2em	invalid
+conic	red calc(10px)	invalid
+conic	red calc(10% + 5deg)	invalid
+conic	red calc(0.5turn)	VALID
+conic	red atan2(10px, 20px)	VALID
+conic	red calc(sign(10px) * 1turn)	VALID
+conic	red calc(progress(5px from 0px to 10px) * 1turn)	invalid
+conic	red calc(10deg * sin(30deg))	VALID
+conic	red calc(1turn * cos(0.5turn))	VALID
+conic	red sibling-count()	invalid
+conic	red calc(sibling-index() * 10deg)	VALID
+conic	red atan(1)	VALID
+conic	red calc(atan2(1px,2px) + 10%)	invalid
+conic	red calc(10)	invalid
+conic	red 25%	VALID
+conic	red calc(1deg + 1px)	invalid

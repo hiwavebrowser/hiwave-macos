@@ -242,6 +242,8 @@ pub use rustkit_canvas as canvas;
 pub use web_dialogs::{DialogAnswer, DialogHandler, DialogKind, DialogRequest};
 pub use web_media::{MediaCall, MediaCanPlay};
 pub use web_canvas::{CanvasImageLoader, CanvasSnapshot, CanvasSource, CanvasTextExtent, CanvasTextMeasurer};
+#[doc(hidden)]
+pub use web_canvas::path_parses;
 
 pub use events::{
     AnimationEventData, DataTransfer, DragEventData, DroppedFile, Event, EventDispatcher,
@@ -3828,6 +3830,21 @@ impl DomBindings {
         probe: Option<std::rc::Rc<dyn Fn(&std::rc::Rc<rustkit_dom::Node>, Option<&str>, Option<&str>) -> bool>>,
     ) {
         self.dom_host.borrow_mut().style_attr_rules = probe;
+    }
+
+    /// C2X-ROOT-CLASS-PAINT: whether a change of the class named can switch only paint (every
+    /// rule naming it declares colours only), asked when script writes an element's `class`: if
+    /// every class the write changes is one, no box moves and a geometry read after it answers
+    /// from the published layout. Without a probe the answer is no.
+    pub fn set_paint_classes_probe(&self, probe: Option<std::rc::Rc<dyn Fn(&str) -> bool>>) {
+        self.dom_host.borrow_mut().paint_classes = probe;
+    }
+
+    /// CNN-REPLAY-30S: whether a rule of the document's sheets can read an attribute (by lowercased
+    /// name), asked when a `data-*` attribute is written: without one the write changes no style
+    /// and a read after it forces no build. Without a probe the answer is yes.
+    pub fn set_attr_rules_probe(&self, probe: Option<std::rc::Rc<dyn Fn(&str) -> bool>>) {
+        self.dom_host.borrow_mut().attr_rules = probe;
     }
 
     /// REBUILD-AUDIT-READS: whether the page's sheets have an `@container` rule, asked before a

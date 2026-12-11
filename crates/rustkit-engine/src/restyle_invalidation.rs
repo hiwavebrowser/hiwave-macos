@@ -107,24 +107,95 @@ pub(crate) struct InvalidationIndex {
     pub(crate) positional_any: bool,
     /// Some rule uses `:has()`: a structure change can restyle ancestors.
     pub(crate) has: bool,
-    /// The compounds that carry a `:has()`, as tag, classes, id and
-    /// attribute selectors only (every pseudo-class dropped: a wider
-    /// match), each with where it sits (`SUBJECT`, `ANCESTOR`, `SIBLING`).
-    /// A write under one of their elements, or to a token an argument
-    /// names, restyles that element as its place says (LAT6).
-    pub(crate) has_subjects: Vec<(String, u8)>,
-    /// Some `:has()` these cannot scope: its argument starts with `+` or
-    /// `~` (the subject is beside an ancestor), or it sits where the index
-    /// places nothing. Every write `has` covers is then full.
+    /// One entry per `:has()` argument: the compound that carries it and
+    /// the tokens that argument names. A write under one of the compound's
+    /// elements, or to a token the argument names, restyles that element
+    /// as its place says (LAT6, HAS-SCOPE).
+    pub(crate) has_subjects: Vec<HasSubject>,
+    /// Some `:has()` the index cannot scope: it sits where the index places
+    /// nothing (inside another `:has()`, or in a shadow pseudo or an
+    /// unparsed selector). Every write `has` covers is then full.
     pub(crate) has_anywhere: bool,
+    /// The compound (plain, and where it sits) whose `:has()` arguments
+    /// `note_compound` is reading; none outside a placeable one.
+    has_compound: Option<(String, u8)>,
+    /// Collects the tokens of the `:has()` argument being read.
+    has_tokens: Option<Vec<(char, String)>>,
     /// The compounds that carry `:empty` (tag, classes, id and attributes only), parsed once: a child-list change
     /// restyles the parent for the `:empty` rules only if the parent matches one (EMPTY-MATCH).
     pub(crate) empty_targets: Vec<Carrier>,
     /// Some `:empty` the index cannot place (inside a complex `:is()` member, `:has()`, or an unparsed
     /// selector): every parent may change.
     pub(crate) empty_any: bool,
+    /// C2X-ROOT-CLASS-PAINT: the classes some rule names while declaring more than paint
+    /// ([`PAINT_DECLARATIONS`]), or noted with no declarations to read (`note_selector`). A class
+    /// the sheets name only in rules that declare paint can switch nothing but paint.
+    pub(crate) layout_classes: HashSet<String>,
+    /// Whether the rule being noted declares paint properties only (`note_rule`).
+    paint_rule: bool,
     /// How many complex selectors deep `note_complex` is: 0 for a rule's own members.
     depth: u32,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: every class is paint only (`paint_only_class`), to reach the frame's style compare
+    /// with a write that is not.
+    static TRUST_PAINT_CLASSES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Tests: [`TRUST_PAINT_CLASSES`] on this thread. Gated as its one caller is
+/// (`root_class_paint_tests`, headless only), so a plain test build has no unused helper.
+#[cfg(all(test, feature = "headless"))]
+pub(crate) fn trust_paint_classes_for_test(on: bool) {
+    TRUST_PAINT_CLASSES.with(|t| t.set(on));
+}
+
+/// #1825 R2: whether a declaration value calls `attr()` on the `class` attribute (`attr(class)`,
+/// `attr( CLASS string)`, any case).
+pub(crate) fn reads_class_attribute(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    lower.match_indices("attr(").any(|(at, call)| {
+        let name: String = lower[at + call.len()..]
+            .trim_start()
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+            .collect();
+        name == "class"
+    })
+}
+
+/// C2X-ROOT-CLASS-PAINT: properties a change of which moves no box and builds no other box (the
+/// colours of the inline style's paint list, `PAINT_STYLE_PROPERTIES` in the bindings, without
+/// `opacity`, which makes a stacking context).
+pub(crate) const PAINT_DECLARATIONS: &[&str] = &[
+    "color",
+    "background-color",
+    "border-color",
+    "border-top-color",
+    "border-right-color",
+    "border-bottom-color",
+    "border-left-color",
+    "outline-color",
+    "text-decoration-color",
+    "caret-color",
+];
+
+/// One `:has()` argument and the compound that carries it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct HasSubject {
+    /// The carrying compound as tag, classes, id and attribute selectors
+    /// only (every pseudo-class dropped: a wider match).
+    pub(crate) compound: String,
+    /// Where the compound sits: `SUBJECT`, `ANCESTOR` or `SIBLING`.
+    pub(crate) at: u8,
+    /// The classes (`.`), ids (`#`), attributes (`[`, lowercased) and
+    /// pseudo-classes (`:`) the argument names.
+    pub(crate) tokens: Vec<(char, String)>,
+    /// The argument starts with `+` or `~`: the subject is an earlier
+    /// sibling of the written node or of one of its ancestors, not an
+    /// ancestor. `'+'` reaches the one before, `'~'` any before.
+    pub(crate) beside: Option<char>,
 }
 
 /// A compound (tag, classes, id and attributes) parsed once, when the index is built, so a mutation
@@ -253,11 +324,48 @@ impl InvalidationIndex {
             }
         }
         self.empty_any |= part.empty_any;
+        self.layout_classes.extend(part.layout_classes.iter().cloned());
         self.defined |= part.defined;
         self.style_tests_unsure |= part.style_tests_unsure;
         self.style_tests.extend(part.style_tests.iter().cloned());
         // `var_uses` is not merged: it follows declarations, which a part (keyed on selectors)
         // does not, so `rule_index_from_parts` notes it over the whole sheet list.
+    }
+
+    /// Record one rule: its selector, and whether its declarations (`(property, value)`, lowercased
+    /// or not) are paint properties only ([`PAINT_DECLARATIONS`]; none at all counts as paint).
+    /// #1825 R2: a declaration that reads the `class` attribute (`content: attr(class)`, or a custom
+    /// property holding it, which the element's subtree inherits) makes the rule's subject read
+    /// `class` as a `[class]` selector would: any class write restyles it, and no class is paint only.
+    pub(crate) fn note_rule<'a>(&mut self, selector: &str, declarations: impl IntoIterator<Item = (&'a str, &'a str)>) {
+        let mut paint = true;
+        let mut reads_class = 0;
+        for (property, value) in declarations {
+            paint &= PAINT_DECLARATIONS.iter().any(|p| property.trim().eq_ignore_ascii_case(p));
+            if reads_class_attribute(value) {
+                reads_class |= if property.trim_start().starts_with("--") { SUBJECT | ANCESTOR } else { SUBJECT };
+            }
+        }
+        self.paint_rule = paint;
+        self.note_selector(selector);
+        self.paint_rule = false;
+        if reads_class != 0 {
+            *self.attributes.entry("class".to_string()).or_default() |= reads_class;
+        }
+    }
+
+    /// C2X-ROOT-CLASS-PAINT: whether a change of class `name` on an element can switch only
+    /// paint: every rule naming it declares paint properties only, no selector reads the `class`
+    /// attribute (`[class*=..]` matches any name), and the index places the class (not inside a
+    /// `:has()` or where it cannot place it).
+    pub(crate) fn paint_only_class(&self, name: &str) -> bool {
+        #[cfg(test)]
+        if TRUST_PAINT_CLASSES.with(std::cell::Cell::get) {
+            return true;
+        }
+        !self.layout_classes.contains(name)
+            && !self.attributes.contains_key("class")
+            && self.classes.get(name).copied().unwrap_or(0) & (ANYWHERE | IN_HAS) == 0
     }
 
     /// Record one rule's selector (a list).
@@ -323,15 +431,18 @@ impl InvalidationIndex {
                 "+" | "~" => SIBLING,
                 _ => ANYWHERE,
             });
-            if compound.to_ascii_lowercase().contains(":has(") {
+            let carries_has = compound.to_ascii_lowercase().contains(":has(");
+            let outer = self.has_compound.take();
+            if carries_has {
                 match forced.is_none() && at != ANYWHERE {
-                    true => self.has_subjects.push((plain_compound(compound), at)),
+                    true => self.has_compound = Some((plain_compound(compound), at)),
                     false => self.has_anywhere = true,
                 }
             }
             self.depth += 1;
             self.note_compound(compound, at, positional);
             self.depth -= 1;
+            self.has_compound = outer;
         }
     }
 
@@ -350,8 +461,17 @@ impl InvalidationIndex {
                     if name.is_empty() {
                         continue;
                     }
-                    let map = if chars[start - 1] == '.' { &mut self.classes } else { &mut self.ids };
-                    *map.entry(css_ident(&name).into_owned()).or_default() |= flags;
+                    let kind = chars[start - 1];
+                    let name = css_ident(&name).into_owned();
+                    self.in_has_argument(at, kind, &name);
+                    if kind == '.' {
+                        if !self.paint_rule {
+                            self.layout_classes.insert(name.clone());
+                        }
+                        *self.classes.entry(name).or_default() |= flags;
+                    } else {
+                        *self.ids.entry(name).or_default() |= flags;
+                    }
                 }
                 '[' => {
                     let start = i + 1;
@@ -369,6 +489,7 @@ impl InvalidationIndex {
                                 self.style_tests.push(inner.trim().to_string());
                             }
                         }
+                        self.in_has_argument(at, '[', &lower);
                         *self.attributes.entry(lower).or_default() |= flags;
                     }
                     i = end + 1;
@@ -412,22 +533,35 @@ impl InvalidationIndex {
                         }
                         ("has", argument) => {
                             self.has = true;
+                            let carrier = self.has_compound.clone();
                             for member in SelectorMatcher::split_top_level_commas(&argument.unwrap_or_default()) {
                                 let member = member.trim();
                                 // `:has(+ .x)` / `:has(~ .x)`: the subject is an
                                 // earlier sibling, not an ancestor.
-                                let place = match member.starts_with(['+', '~']) {
-                                    true => {
-                                        self.has_anywhere = true;
-                                        ANYWHERE
-                                    }
-                                    false => IN_HAS,
-                                };
+                                let beside = member.chars().next().filter(|c| matches!(c, '+' | '~'));
                                 let member = member.trim_start_matches(['>', '+', '~']).trim();
-                                self.note_complex(member, Some(place), false);
+                                // `:has(+ a + b)`: a write to `b` is two or more
+                                // siblings after the subject, so any earlier
+                                // sibling can be it.
+                                let goes_on = SelectorMatcher
+                                    .tokenize_selector(member)
+                                    .iter()
+                                    .any(|(_, combinator)| matches!(combinator.trim(), "+" | "~"));
+                                let beside = if goes_on { beside.map(|_| '~') } else { beside };
+                                self.has_tokens = carrier.is_some().then(Vec::new);
+                                self.note_complex(member, Some(IN_HAS), false);
+                                if let (Some((compound, at)), Some(tokens)) = (&carrier, self.has_tokens.take()) {
+                                    self.has_subjects.push(HasSubject {
+                                        compound: compound.clone(),
+                                        at: *at,
+                                        tokens,
+                                        beside,
+                                    });
+                                }
                             }
                         }
                         ("nth-child" | "nth-last-child", Some(argument)) => {
+                            self.in_has_argument(at, ':', &name);
                             *self.pseudos.entry(name).or_default() |= flags;
                             if let Some((_, of)) = argument.split_once(" of ") {
                                 self.note_selector_anywhere(of);
@@ -439,10 +573,22 @@ impl InvalidationIndex {
                         }
                         // `:lang(en)`, `:dir(rtl)`, `:nth-of-type(2n)`: the
                         // argument is no selector.
-                        _ => *self.pseudos.entry(name).or_default() |= flags,
+                        _ => {
+                            self.in_has_argument(at, ':', &name);
+                            *self.pseudos.entry(name).or_default() |= flags;
+                        }
                     }
                 }
                 _ => i += 1,
+            }
+        }
+    }
+
+    /// A token of a `:has()` argument being read, for the subject it scopes.
+    fn in_has_argument(&mut self, at: u8, kind: char, name: &str) {
+        if at & IN_HAS != 0 {
+            if let Some(tokens) = &mut self.has_tokens {
+                tokens.push((kind, name.to_string()));
             }
         }
     }
@@ -592,12 +738,19 @@ pub(crate) const BOX: u8 = 4;
 pub(crate) const LAYOUT: u8 = 8;
 /// A candidate for paint-only: decided after the restyle.
 pub(crate) const PAINT: u8 = 16;
+/// C2X-ROOT-CLASS-PAINT: the sheets say only paint can change here and under `SUBTREE_STYLE`
+/// (a class whose rules declare paint only, [`InvalidationIndex::paint_only_class`]). The root
+/// element and body take it too: the script short path builds without a layout.
+pub(crate) const PAINT_DECLARED: u8 = 32;
 
 /// What one flush of script DOM writes could invalidate, by raw NodeId.
 /// Only connected nodes are kept.
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DirtySet {
     pub(crate) nodes: HashMap<usize, u8>,
+    /// #1825 R2: the nodes some write marked as [`DirtySet::mark`] does, not as a paint-only class
+    /// write: their `PAINT_DECLARED` does not cover every change to them.
+    pub(crate) undeclared: HashSet<usize>,
     /// Why only a full restyle covers the writes, if so.
     pub(crate) full: Option<&'static str>,
 }
@@ -608,7 +761,7 @@ const MAX_DIRTY_NODES: usize = 1 << 16;
 impl DirtySet {
     /// A set that covers everything, for `reason`.
     pub(crate) fn full(reason: &'static str) -> Self {
-        DirtySet { nodes: HashMap::new(), full: Some(reason) }
+        DirtySet { nodes: HashMap::new(), undeclared: HashSet::new(), full: Some(reason) }
     }
 
     /// `full` or `subtree`: the path an incremental restyle would take.
@@ -660,16 +813,56 @@ impl DirtySet {
             return;
         }
         *self.nodes.entry(node.id.raw()).or_default() |= bits;
+        self.undeclared.insert(node.id.raw());
+    }
+
+    /// C2X-ROOT-CLASS-PAINT: [`DirtySet::mark`] for a change the sheets say is paint only, the
+    /// root element and body included.
+    fn mark_declared(&mut self, node: &Rc<Node>, bits: u8) {
+        if self.full.is_some() {
+            return;
+        }
+        if self.nodes.len() >= MAX_DIRTY_NODES {
+            self.set_full("too_many_nodes");
+            return;
+        }
+        *self.nodes.entry(node.id.raw()).or_default() |= bits | STYLE | PAINT | PAINT_DECLARED;
+    }
+
+    /// [`DirtySet::apply`] for a paint-only class (`flags` without `ANYWHERE` or `IN_HAS`).
+    fn apply_declared(&mut self, node: &Rc<Node>, flags: u8) {
+        if flags & SUBJECT != 0 {
+            self.mark_declared(node, 0);
+        }
+        if flags & ANCESTOR != 0 {
+            self.mark_declared(node, SUBTREE_STYLE);
+        }
+        if flags & SIBLING != 0 {
+            let mut next = node.next_sibling();
+            while let Some(sibling) = next {
+                if sibling.is_element() {
+                    self.mark_declared(&sibling, SUBTREE_STYLE);
+                }
+                next = sibling.next_sibling();
+            }
+        }
     }
 
     /// Restyle what `flags` (an [`InvalidationIndex`] entry) says a change
     /// to a token on `node` can reach.
     fn apply(&mut self, index: &InvalidationIndex, node: &Rc<Node>, flags: u8) {
+        self.apply_token(index, node, flags, None);
+    }
+
+    /// [`Self::apply`] for a write to one named token (`kind` as in
+    /// [`HasSubject::tokens`]): only the `:has()` arguments that name it can
+    /// change. Without one, any argument may.
+    fn apply_token(&mut self, index: &InvalidationIndex, node: &Rc<Node>, flags: u8, token: Option<(char, &str)>) {
         if flags & ANYWHERE != 0 {
             self.set_full("anywhere");
         }
         if flags & IN_HAS != 0 {
-            self.has_subjects_from(index, node.parent());
+            self.has_subjects_from(index, node, token, false);
         }
         if flags & SUBJECT != 0 {
             self.mark(node, STYLE);
@@ -688,33 +881,75 @@ impl DirtySet {
         }
     }
 
-    /// The `:has()` subjects at `from` and above it, restyled as their
-    /// places say: what a change under them (or to a token an argument
-    /// names) can change (LAT6). Root and body are the full path (`mark`).
-    fn has_subjects_from(&mut self, index: &InvalidationIndex, from: Option<Rc<Node>>) {
+    /// The `:has()` subjects a change at `node` can reach, restyled as their
+    /// places say (LAT6, HAS-SCOPE): the ancestors above it (`inside`: from
+    /// `node` itself, whose children were added or taken away) and, for an
+    /// argument that starts with `+` or `~`, the earlier siblings of `node`
+    /// and of each ancestor (`inside`: and `node`'s children). Only the
+    /// arguments that name `token` are read; without one, every argument.
+    /// Root and body are the full path (`mark`).
+    fn has_subjects_from(
+        &mut self,
+        index: &InvalidationIndex,
+        node: &Rc<Node>,
+        token: Option<(char, &str)>,
+        inside: bool,
+    ) {
         if index.has_anywhere {
             self.set_full("has");
             return;
         }
-        let subjects: Vec<(super::AncestorCompound, u8)> = index
-            .has_subjects
-            .iter()
-            .map(|(compound, at)| (super::AncestorCompound::parse(compound), *at))
-            .collect();
-        let mut at = from;
-        while let Some(node) = at {
-            if self.full.is_some() {
-                return;
-            }
-            if let rustkit_dom::NodeType::Element { tag_name, attributes, .. } = &node.node_type {
+        let named = |s: &&HasSubject| {
+            token.map_or(true, |(kind, name)| s.tokens.iter().any(|(k, n)| *k == kind && n == name))
+        };
+        let parse = |s: &HasSubject| (super::AncestorCompound::parse(&s.compound), s.at, s.beside);
+        let (beside, above): (Vec<_>, Vec<_>) =
+            index.has_subjects.iter().filter(named).map(parse).partition(|(_, _, beside)| beside.is_some());
+        // `general` skips the `+` arguments: only the sibling just before reaches them.
+        let restyle = |this: &mut Self, at: &Rc<Node>, subjects: &[Subject], general: bool| {
+            if let rustkit_dom::NodeType::Element { tag_name, attributes, .. } = &at.node_type {
                 let classes = super::element_classes(attributes);
-                for (compound, place) in &subjects {
+                for (compound, place, beside) in subjects {
+                    if general && *beside == Some('+') {
+                        continue;
+                    }
                     if compound.matches_carried(tag_name, &classes, attributes.get("id"), Some(attributes)) {
-                        self.apply(index, &node, *place);
+                        this.apply(index, at, *place);
                     }
                 }
             }
-            at = node.parent();
+        };
+        let mut at = if inside { Some(node.clone()) } else { node.parent() };
+        while let Some(up) = at {
+            if self.full.is_some() {
+                return;
+            }
+            restyle(self, &up, &above, false);
+            at = up.parent();
+        }
+        if beside.is_empty() {
+            return;
+        }
+        if inside {
+            for child in node.children().iter().filter(|c| c.is_element()) {
+                restyle(self, child, &beside, false);
+            }
+        }
+        let mut level = Some(node.clone());
+        while let Some(here) = level {
+            let mut before = here.previous_sibling();
+            let mut nearest = true;
+            while let Some(sibling) = before {
+                if self.full.is_some() {
+                    return;
+                }
+                if sibling.is_element() {
+                    restyle(self, &sibling, &beside, !nearest);
+                    nearest = false;
+                }
+                before = sibling.previous_sibling();
+            }
+            level = here.parent();
         }
     }
 
@@ -779,12 +1014,13 @@ impl DirtySet {
                     // which of them match (an animation's record, no `attr`, has no old value).
                     let new = node.get_attribute("style");
                     if record.attr.is_none() || index.style_write_rematches(record.old.as_deref(), new.as_deref()) {
-                        set.apply(index, &node, index.attributes.get("style").copied().unwrap_or(0));
+                        let style = index.attributes.get("style").copied().unwrap_or(0);
+                        set.apply_token(index, &node, style, Some(('[', "style")));
                     }
                 }
                 MutationKind::Attribute => {
                     let name = record.attr.as_deref().unwrap_or("");
-                    set.attribute(index, &node, name, record.old.as_deref());
+                    set.attribute(index, document, &node, name, record.old.as_deref());
                 }
                 MutationKind::Text => {
                     let Some(parent) = node.parent().filter(|p| p.is_element()) else {
@@ -836,7 +1072,7 @@ impl DirtySet {
         set
     }
 
-    fn attribute(&mut self, index: &InvalidationIndex, node: &Rc<Node>, name: &str, old: Option<&str>) {
+    fn attribute(&mut self, index: &InvalidationIndex, document: &Document, node: &Rc<Node>, name: &str, old: Option<&str>) {
         if is_sheet_owner(node) {
             self.set_full("sheet");
             return;
@@ -844,20 +1080,34 @@ impl DirtySet {
         let read = |map: &HashMap<String, u8>, key: &str| map.get(key).copied().unwrap_or(0);
         // The index holds names lowercased; an SVG attribute keeps its case.
         let name = name.to_ascii_lowercase();
-        self.apply(index, node, read(&index.attributes, &name));
+        self.apply_token(index, node, read(&index.attributes, &name), Some(('[', &name)));
         match name.as_str() {
             "class" => {
                 let split = |v: Option<&str>| -> HashSet<String> {
                     v.unwrap_or("").split_ascii_whitespace().map(str::to_string).collect()
                 };
                 let (before, after) = (split(old), split(node.get_attribute("class")));
-                for class in before.symmetric_difference(&after) {
-                    self.apply(index, node, read(&index.classes, class));
+                // C2X-ROOT-CLASS-PAINT: on an HTML element of a document with no shadow trees
+                // (whose sheets the index may not hold), a class whose rules declare paint only.
+                let declared = matches!(&node.node_type, rustkit_dom::NodeType::Element { namespace, .. }
+                        if namespace.is_empty() || namespace == "http://www.w3.org/1999/xhtml")
+                    && !document.has_shadow_roots();
+                // #1825 R2: one write is paint only when every class it adds or removes is; one
+                // layout class makes the whole write a layout write.
+                let changed: Vec<&String> = before.symmetric_difference(&after).collect();
+                let declared = declared && changed.iter().all(|class| index.paint_only_class(class));
+                for class in changed {
+                    let flags = read(&index.classes, class);
+                    if declared {
+                        self.apply_declared(node, flags);
+                    } else {
+                        self.apply_token(index, node, flags, Some(('.', class)));
+                    }
                 }
             }
             "id" => {
                 for id in [old, node.get_attribute("id")].into_iter().flatten() {
-                    self.apply(index, node, read(&index.ids, id));
+                    self.apply_token(index, node, read(&index.ids, id), Some(('#', id)));
                 }
             }
             // No pseudo-class, presentational hint or box decision reads
@@ -898,7 +1148,7 @@ impl DirtySet {
         // The `:has()` subjects above the parent: an argument can match in
         // what was added or taken away.
         if index.has {
-            self.has_subjects_from(index, Some(parent.clone()));
+            self.has_subjects_from(index, parent, None, true);
         }
         let child = child.and_then(|c| document.get_node(NodeId::new(c)));
         let replaced = child.is_none();
@@ -996,6 +1246,9 @@ impl Placed {
         Self { parent: parent.clone(), added: Vec::new(), gaps: Vec::new(), gone: HashSet::new() }
     }
 }
+
+/// A `:has()` subject to look for: its compound, where it sits, and its argument's lead.
+type Subject = (super::AncestorCompound, u8, Option<char>);
 
 /// A `<style>` or `<link>`: a write to it changes the sheets themselves.
 fn is_sheet_owner(node: &Rc<Node>) -> bool {
