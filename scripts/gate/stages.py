@@ -27,6 +27,9 @@ from pathlib import Path
 import flaky
 import numeq
 import parse
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import capture_settle  # noqa: E402
 from runner import disk_free_gb, hid_idle_s, load1, prune_target
 
 GATE0 = Path("scripts/gate0/warnings.py")
@@ -539,29 +542,55 @@ def ab_passes(batch):
     return {"real": [("ab", False)], "pinned": [("ab", True)], "both": [("ab", False), ("ab-pinned", True)]}[batch.ab_clock]
 
 
+def ab_runs(A, B, X, site, pinned, check=lambda: None):
+    """Capture `site` A, B, A, B into X: [(pixels or None, parity-capture's JSON or None)]."""
+    runs = []
+    for i, binary in enumerate([A, B, A, B]):
+        check()
+        frame = X / ("%s-%d.ppm" % (site["id"], i))
+        frame.unlink(missing_ok=True)
+        p = subprocess.run(ab_capture_cmd(binary, site["url"], frame, pinned), capture_output=True, text=True, timeout=180)
+        runs.append((ppm_pixels(frame) if frame.exists() else None, capture_settle.last_json(p.stdout)))
+    return runs
+
+
+def ab_site(A, B, X, site, pinned, check=lambda: None):
+    """One A/B table line for `site` (BOARD-CUTSHORT): a capture whose settle was cut short is timing, not
+    the change, so on the real clock the site is captured again, all four runs, on the pinned clock; a
+    capture still cut makes the line NOT COMPARABLE, which is never a mover."""
+    runs = ab_runs(A, B, X, site, pinned, check)
+    retried = ""
+    if not pinned and any(capture_settle.cut_reason(j) for _, j in runs):
+        retried = "; ".join("%s%d %s" % ("ABAB"[i], i, capture_settle.cut_reason(j))
+                            for i, (_, j) in enumerate(runs) if capture_settle.cut_reason(j))
+        runs = ab_runs(A, B, X, site, True, check)
+    return ab_line(site["id"], [shot for shot, _ in runs], [capture_settle.cut_reason(j) for _, j in runs], retried)
+
+
+def ab_line(sid, shots, cuts, retried=""):
+    """The table line: NOT COMPARABLE (with each cut run's reason) when any run's settle was cut,
+    else the within/across percentages, and the first pass's cuts when the line comes from a retry."""
+    if any(cuts):
+        return "%-12s NOT COMPARABLE (%s%s)" % (sid, "; ".join(
+            "%s%d %s" % ("ABAB"[i], i, r) for i, r in enumerate(cuts) if r),
+            "; first pass also cut: " + retried if retried else "")
+    fmt = lambda v: "n/a" if v is None else "%.2f" % v  # noqa: E731
+    line = "%-12s within A %s%%  within B %s%%  across %s  failed: %d" % (
+        sid, fmt(pdiff(shots[0], shots[2])), fmt(pdiff(shots[1], shots[3])),
+        " ".join(fmt(pdiff(shots[a], shots[b])) + "%" for a, b in [(0, 1), (0, 3), (2, 1), (2, 3)]),
+        sum(1 for x in shots if x is None))
+    return line + ("  retried on the pinned clock (%s)" % retried if retried else "")
+
+
 def ab_pass(ctx, sites, A, B, name, pinned):
     """Capture every site A, B, A, B into <run>/<name>/ and write <run>/<name>.txt; returns the table path."""
     X = ctx.dir / name
     X.mkdir(exist_ok=True)
     table = ctx.dir / (name + ".txt")
     table.write_text("")
-    fmt = lambda v: "n/a" if v is None else "%.2f" % v
     began = time.time()
     for s in sites:
-        shots, failed = [], 0
-        for i, binary in enumerate([A, B, A, B]):
-            ctx.check_cancel()
-            frame = X / ("%s-%d.ppm" % (s["id"], i))
-            frame.unlink(missing_ok=True)
-            subprocess.run(ab_capture_cmd(binary, s["url"], frame, pinned), capture_output=True, text=True, timeout=180)
-            if frame.exists():
-                shots.append(ppm_pixels(frame))
-            else:
-                shots.append(None)
-                failed += 1
-        line = "%-12s within A %s%%  within B %s%%  across %s  failed: %d" % (
-            s["id"], fmt(pdiff(shots[0], shots[2])), fmt(pdiff(shots[1], shots[3])),
-            " ".join(fmt(pdiff(shots[a], shots[b])) + "%" for a, b in [(0, 1), (0, 3), (2, 1), (2, 3)]), failed)
+        line = ab_site(A, B, X, s, pinned, ctx.check_cancel)
         with open(table, "a") as f:
             f.write(line + "\n")
         ctx.note(line)
@@ -577,9 +606,10 @@ def ab_summary(name, pinned, text, secs):
     """One counted line per A/B pass: its clock, movers (named), failed captures and wall time."""
     rows = parse.ab_rows(text)
     movers = [r["site"] for r in rows if r.get("mover")]
-    return "%s: clock %s, movers %d%s, failed %d, %.0f s" % (
+    cut = [site for site, _ in parse.ab_not_comparable(text)]
+    return "%s: clock %s, movers %d%s, failed %d%s, %.0f s" % (
         name, "pinned" if pinned else "real", len(movers), " (%s)" % ", ".join(movers) if movers else "",
-        sum(r["failed"] for r in rows), secs)
+        sum(r["failed"] for r in rows), ", not comparable %d (%s)" % (len(cut), ", ".join(cut)) if cut else "", secs)
 
 
 def stage_ab(ctx) -> bool:
@@ -590,6 +620,8 @@ def stage_ab(ctx) -> bool:
     tables = [ab_pass(ctx, sites, A, B, name, pinned) for name, pinned in ab_passes(ctx.batch)]
     table = tables[0]
     ok = True
+    for site, why in parse.ab_not_comparable(table.read_text()):
+        ctx.log("NOTE A/B %s NOT COMPARABLE (settle cut short, BOARD-CUTSHORT): %s" % (site, why))
     for r in parse.ab_rows(table.read_text()):
         if not r["scored"] or not r["mover"]:
             continue
@@ -793,8 +825,14 @@ def rw_fail_notes(k: int, result: dict) -> list[str]:
             for a in result.get("assertions") or [] if a.get("status") == "FAIL" and not a.get("blocked_by")]
 
 
-def replay_verdict(site: str, frames: dict) -> tuple[bool, str]:
-    """(identical, the times.txt line) for `gate.py replay`: frames maps (arm, k) to a frame hash or MISSING."""
+def replay_verdict(site: str, frames: dict, cuts: dict | None = None) -> tuple[bool, str]:
+    """(identical, the times.txt line) for `gate.py replay`: frames maps (arm, k) to a frame hash or MISSING;
+    `cuts` maps (arm, k) to why that capture's settle was cut short (BOARD-CUTSHORT): any makes the replay
+    NOT COMPARABLE, neither identical nor a mover."""
+    cut = {k: v for k, v in (cuts or {}).items() if v}
+    if cut:
+        return False, "NOTE replay %s: NOT COMPARABLE (settle cut short: %s) -> rerun the replay on an idle machine" % (
+            site, "; ".join("%s%d %s" % (k[0], k[1], v) for k, v in sorted(cut.items())))
     same = len(set(frames.values())) == 1 and "MISSING" not in frames.values()
     if same:
         return True, "NOTE replay %s: base x2 = head x2 byte-identical (%s) -> a live variant, not a mover" % (site, next(iter(frames.values())))

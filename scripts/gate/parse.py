@@ -69,6 +69,15 @@ def pytest_summary(text: str) -> tuple[int, int]:
 AB_LINE = re.compile(r"(\S+)\s+within A (\S+)%\s+within B (\S+)%\s+across (\S+)% (\S+)% (\S+)% (\S+)%\s+failed: (\d+)")
 
 
+AB_NOT_COMPARABLE = re.compile(r"(\S+)\s+NOT COMPARABLE \((.*)\)\s*$")
+
+
+def ab_not_comparable(text: str) -> list[tuple[str, str]]:
+    """[(site, reason)] for the A/B lines a cut-short settle made NOT COMPARABLE (BOARD-CUTSHORT): never rows,
+    never movers."""
+    return [m.groups() for m in map(AB_NOT_COMPARABLE.match, text.splitlines()) if m]
+
+
 def ab_rows(text: str) -> list[dict]:
     rows = []
     for line in text.splitlines():
