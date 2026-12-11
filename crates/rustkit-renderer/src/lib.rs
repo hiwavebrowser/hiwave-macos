@@ -60,6 +60,11 @@ mod cull;
 mod shadow_blur;
 mod frame_stats;
 mod glyph_grid;
+mod gradient_bake;
+#[cfg(test)]
+use gradient_bake::{GRADIENT_BAKE_BUDGET_TEXELS, GRADIENT_COARSE_TEXELS};
+#[cfg(test)]
+mod gradient_bake_tests;
 #[cfg(test)]
 mod rounded_clip_stretch_tests;
 #[cfg(test)]
@@ -607,6 +612,10 @@ pub struct Renderer {
     /// scan, the reference the fast path is compared against.
     #[cfg(test)]
     reference: bool,
+    /// Tests: draw gradients as the per-cell solid quads they were before A2b, the
+    /// parity oracle the baked texture is compared against.
+    #[cfg(test)]
+    gradient_quads: bool,
     /// Open `PushOpacity` scopes on the paths that fade per command.
     opacity_scopes: OpacityScopes,
     /// Layer textures for opacity and filter groups, by nesting depth, up to
@@ -882,6 +891,8 @@ impl Renderer {
             max_batch_bytes: MAX_BATCH_BYTES,
             #[cfg(test)]
             reference: false,
+            #[cfg(test)]
+            gradient_quads: false,
             opacity_scopes: OpacityScopes::default(),
             layer_slots: Vec::new(),
             clip_masks: Vec::new(),
@@ -1244,6 +1255,24 @@ impl Renderer {
     /// Counters of the last `execute` (see `FrameStats`).
     pub fn last_frame_stats(&self) -> FrameStats {
         self.stats
+    }
+
+    /// Tests: baked gradients held in the cache.
+    #[cfg(test)]
+    pub(crate) fn gradient_cache_len(&self) -> usize {
+        0
+    }
+
+    /// Tests: whether `cmd`'s bake is in the cache.
+    #[cfg(test)]
+    pub(crate) fn gradient_cached(&self, _cmd: &DisplayCommand) -> bool {
+        false
+    }
+
+    /// Tests: bakes inserted into the cache since the renderer was made.
+    #[cfg(test)]
+    pub(crate) fn gradient_inserts(&self) -> u64 {
+        0
     }
 
     /// Measure mode: the last frame's commands by kind (drawn, culled, quads
