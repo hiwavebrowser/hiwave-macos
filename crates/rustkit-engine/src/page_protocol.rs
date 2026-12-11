@@ -137,6 +137,17 @@ pub enum PageCmd {
     SetAppOwned {
         owned: bool,
     },
+    /// WINDOW-OPEN: this view's next load of `url` sends `post` (a form's POST to a new tab
+    /// whose own view this is); see [`crate::Engine::arm_open_post`]. Sent before that load.
+    ArmOpenPost {
+        url: String,
+        post: crate::OpenPost,
+    },
+    /// WINDOW-OPEN: forget a POST armed here for `url` (the new tab loads in another view);
+    /// see [`crate::Engine::disarm_open_post`].
+    DisarmOpenPost {
+        url: String,
+    },
     /// Test hook: the next JavaScript runtime uses this host re-entry cap.
     /// The frame cap and the operand-stack cap are not changed.
     SetHostReentry {
@@ -805,6 +816,12 @@ impl EndpointSide {
             }
             PageCmd::SetAppOwned { owned } => {
                 engine.set_app_owned(self.view, owned);
+            }
+            PageCmd::ArmOpenPost { url, post } => {
+                engine.arm_open_post(self.view, &url, post);
+            }
+            PageCmd::DisarmOpenPost { url } => {
+                engine.disarm_open_post(self.view, &url);
             }
             PageCmd::SetAccessibility { on } => {
                 self.accessibility = on;
@@ -2136,6 +2153,8 @@ pub(crate) fn runs_mid_load(cmd: &PageCmd) -> bool {
         | PageCmd::Close
         | PageCmd::PumpLive { .. }
         | PageCmd::SetAppOwned { .. }
+        | PageCmd::ArmOpenPost { .. }
+        | PageCmd::DisarmOpenPost { .. }
         | PageCmd::AnswerInternalRead { .. }
         | PageCmd::SetHostReentry { .. }
         | PageCmd::InstallReentryProbe { .. } => false,

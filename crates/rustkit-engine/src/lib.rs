@@ -7403,6 +7403,21 @@ impl Engine {
         true
     }
 
+    /// Forget the POST armed for the next load of `url` in view `id` ([`Self::arm_open_post`],
+    /// or a form's submission to a new tab): that tab loads in another view (WINDOW-OPEN with a
+    /// view per tab). Whether one was armed for `url`.
+    pub fn disarm_open_post(&self, id: EngineViewId, url: &str) -> bool {
+        let (Some(view), Ok(url)) = (self.views.get(&id), Url::parse(url)) else {
+            return false;
+        };
+        let mut armed = view.armed_post.borrow_mut();
+        if armed.as_ref().is_some_and(|post| post.url == url) {
+            *armed = None;
+            return true;
+        }
+        false
+    }
+
     /// [`Self::take_script_navigation_with_replace`], with what asked for it: the kind
     /// and the page's innermost frames (NAV-FORMS), for the embedder's log.
     pub fn take_script_navigation_detail(&mut self, id: EngineViewId) -> Option<ScriptNavigation> {

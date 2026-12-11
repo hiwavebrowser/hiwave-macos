@@ -1012,6 +1012,17 @@ impl RustKitView {
     /// The tabs the page asked to open since the last call, oldest first (WINDOW-OPEN:
     /// `window.open`, a link or form with another target). The caller opens each as a
     /// new, focused tab. A request from a document the view has since left is dropped.
+    /// WINDOW-OPEN: this view's next load of `url` sends `post` (a form's POST to the new tab
+    /// this view is, VIEW-PER-TAB).
+    pub fn arm_open_post(&self, url: &str, post: rustkit_engine::OpenPost) {
+        self.submit(PageCmd::ArmOpenPost { url: url.to_string(), post });
+    }
+
+    /// WINDOW-OPEN: forget a POST this view armed for `url`: its new tab loads in another view.
+    pub fn disarm_open_post(&self, url: &str) {
+        self.submit(PageCmd::DisarmOpenPost { url: url.to_string() });
+    }
+
     pub fn take_open_requests(&self) -> Vec<rustkit_engine::OpenRequest> {
         if self.content.is_some() {
             self.harvest();

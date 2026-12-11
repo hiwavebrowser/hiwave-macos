@@ -260,18 +260,32 @@ impl TabViews {
 
     /// WINDOW-OPEN: `opener`'s page asked for a tab (`open`). A form's POST to a new tab is
     /// armed on the view that submitted it, which loads the tab when there is one view
-    /// (flag off).
+    /// (flag off). With a view per tab the new tab's own view loads it: the opener's view
+    /// forgets the POST, and it waits here for [`Self::arm_open_post_for`].
     pub(crate) fn note_open_request(
         &mut self,
         opener: &crate::webview_rustkit::RustKitView,
         open: &rustkit_engine::OpenRequest,
     ) {
-        let _ = (opener, open, &mut self.open_posts);
+        let (true, Some(post)) = (self.per_tab, open.post.as_ref()) else {
+            return;
+        };
+        opener.disarm_open_post(&open.url);
+        // One waiting POST per URL: a later submission to it replaces an unused one.
+        self.open_posts.retain(|(url, _)| *url != open.url);
+        self.open_posts.push((open.url.clone(), post.clone()));
     }
 
-    /// The shown view is about to load `url`: a POST waiting for it is sent with it.
+    /// The shown view is about to load `url`: a POST waiting for it (flag on) is armed there,
+    /// so that load sends it with its body.
     pub(crate) fn arm_open_post_for(&mut self, url: &str) {
-        let _ = url;
+        let Some(at) = self.open_posts.iter().position(|(waiting, _)| waiting == url) else {
+            return;
+        };
+        let (url, post) = self.open_posts.remove(at);
+        if let UnifiedContentWebView::RustKit(view) = &*self.current {
+            view.arm_open_post(&url, post);
+        }
     }
 
     /// The tab's view has a document now: showing it again loads nothing.
