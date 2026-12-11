@@ -215,6 +215,18 @@ class AppBudgetArm(unittest.TestCase):
         self.assertFalse(res["green"])
         self.assertIn("msn:app-budget:loads", res["lost"])
 
+    def test_a_memory_cut_in_either_runs_arm_is_not_comparable_never_lost(self):
+        # #1879 R2 6303499622: the arm runs at the app's budget, the likeliest capture to reach the cap.
+        mem = {"status": "cut", "cut": "memory", "error": "cut: memory (resident 4100 MB over the 4096 MB cap, --max-rss-mb)",
+               "settle_stats": {"cut_short": True, "fell_back": False, "cut": "memory"}}
+        ok, cut = with_app(site("msn")), with_app(site("msn"), **self.BLANK)
+        cut["app_budget"]["rustkit"] = mem
+        for base, cand in ((ok, cut), (cut, ok)):
+            res = rs_pair.compare({"msn": base}, {"msn": cand})
+            self.assertTrue(res["green"], res)
+            self.assertEqual(res["lost"], [])
+            self.assertTrue(any("msn" in n and "app budget" in n and "cut: memory" in n for n in res["notes"]), res["notes"])
+
     def test_a_5s_loss_with_the_arm_also_failing_is_lost(self):
         base = site("msn")
         cand = with_app(site("msn", **self.BLANK), **self.BLANK)

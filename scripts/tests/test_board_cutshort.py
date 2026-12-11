@@ -306,6 +306,15 @@ class GateAB(unittest.TestCase):
             self.assertEqual(parse.ab_cand_only(line), [])
             self.assertEqual(parse.ab_rows(line), [], "never a mover")
 
+    def test_a_memory_cut_beside_a_real_settle_cut_keeps_the_slowdown_mark(self):
+        # #1879 R2 nit 1: only a candidate whose cuts are all the memory cap loses the mark.
+        mem, settle = capture_settle.cut_reason(MEMORY), capture_settle.cut_reason({"settle_stats": CUT})
+        self.assertTrue(stages._cand_only([None, mem, None, settle]))
+        self.assertFalse(stages._cand_only([None, mem, None, mem]))
+        frames = {("base", 1): "a", ("base", 2): "a", ("head", 1): "b", ("head", 2): "a"}
+        same, line = stages.replay_verdict("x", frames, {("head", 1): mem, ("head", 2): settle})
+        self.assertTrue(line.startswith("NOTE-JUDGE"), line)
+
     def test_most_sites_not_comparable_is_a_note_judge(self):
         text = "\n".join("s%d          NOT COMPARABLE (A0 settle cut short at 100 virtual ms)" % i for i in range(10))
         notes = stages.ab_cut_notes(text, 19)

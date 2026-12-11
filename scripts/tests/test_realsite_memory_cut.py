@@ -33,6 +33,15 @@ class MemoryCut(unittest.TestCase):
         self.assertEqual(realsite_board.capture_cuts(rows), {"wordpress": "memory"})
         self.assertEqual(realsite_board.settle_cut_short(rows), ["wordpress"])
 
+    def test_a_cut_is_marked_on_the_record_and_on_the_app_budget_arm(self):
+        # #1879 R2 6303499622: the app-budget arm records its own cut.
+        rec = {"rustkit": dict(CUT)}
+        realsite_board.mark_cut(rec)
+        self.assertEqual(rec["cut"], "memory")
+        ok = {"rustkit": {"status": "ok"}}
+        realsite_board.mark_cut(ok)
+        self.assertNotIn("cut", ok)
+
     def test_loads_says_why(self):
         loads, why, frac = realsite_board.rustkit_loads(CUT, None, Path("/nonexistent.ppm"))
         self.assertFalse(loads)
