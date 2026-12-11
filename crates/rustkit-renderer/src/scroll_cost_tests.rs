@@ -479,33 +479,15 @@ fn reference_draw(gpu: &Gpu, list: &[DisplayCommand], scroll: (f32, f32)) -> (Ve
     let mut r = renderer(gpu);
     upload_images(&mut r);
     r.reference = true;
-    let px = settled_draw(gpu, &mut r, list, scroll);
+    let px = draw(gpu, &mut r, list, scroll);
     (px, r.last_frame_stats())
 }
 
 fn fast_draw(gpu: &Gpu, list: &[DisplayCommand], scroll: (f32, f32)) -> (Vec<u8>, FrameStats) {
     let mut r = renderer(gpu);
     upload_images(&mut r);
-    let px = settled_draw(gpu, &mut r, list, scroll);
+    let px = draw(gpu, &mut r, list, scroll);
     (px, r.last_frame_stats())
-}
-
-/// `draw` repeated until no shadow got a coarse mesh: the frame a page
-/// settles on while it scrolls.
-///
-/// `shadow_blur::MeshCache` builds fine meshes on a per-frame budget, and
-/// shadows past it draw coarse (1 LSB off) until a later frame. The unculled
-/// reference spends that budget on off-screen shadows the culled frame
-/// skips, so their first frames can differ by 1 LSB in a visible shadow
-/// (SCROLL-LAG-2 A1). The settled frames must match byte for byte.
-fn settled_draw(gpu: &Gpu, r: &mut Renderer, list: &[DisplayCommand], scroll: (f32, f32)) -> Vec<u8> {
-    for _ in 0..8 {
-        let px = draw(gpu, r, list, scroll);
-        if r.shadow_meshes.coarse == 0 {
-            return px;
-        }
-    }
-    panic!("shadow meshes still coarse after 8 frames");
 }
 
 /// The list without its `Text` commands: drawn on the reference path, it
