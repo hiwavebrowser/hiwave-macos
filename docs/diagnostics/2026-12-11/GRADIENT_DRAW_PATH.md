@@ -184,7 +184,10 @@ expect byte-identical results everywhere except the strip overlap.
   A2b must be identical outside the cases in the table. The diff against Chrome must
   be no worse than develop's (18.88% at the time of 4c1fc4476; re-measure the
   develop number on the day).
-- **Board80 replay capture diff, as in #1869.** Sites are identical, or each
+- **Board80 replay capture diff, as in #1869, compared with
+  `realsite_har.py compare` (#1871).** A capture whose `settle_stats` has
+  `cut_short` or `fell_back` is a settle fallback, not a full frame, and is not
+  compared (#1869's digitalocean "diff" was one). Sites are identical, or each
   differing site is checked against Chrome and must move toward it. Noisy sites are
   recaptured.
 - **Culling.** The kitchen-sink culled-versus-unculled comparison stays byte-exact.
