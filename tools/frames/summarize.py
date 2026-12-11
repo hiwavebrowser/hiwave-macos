@@ -9,7 +9,8 @@ line per presented frame. This prints:
 - frame time (the frame's work, phases summed) p50/p95/p99 and the long-frame counts (over 16.7 ms
   and over 50 ms), for all new frames and for the frames of a scroll;
 - the interval between presented frames during a scroll (a gesture's first frame left out: its
-  interval is the idle gap before it), input-to-present, and the input's wait for its frame;
+  interval is the idle gap before it), input-to-present, the input's wait for its frame, and the
+  presenter's wait for its drawable (the vsync wait, `acquire_wait_ms`: not work, not in frame time);
 - the frames grouped by cause: the phase that took most of each frame;
 - the worst N frames (default 20) with their phase breakdown, threads and counters;
 - every full box-tree rebuild during a scroll.
@@ -17,6 +18,9 @@ line per presented frame. This prints:
 Only page frames that drew a new commit count unless `--all` (the app's own views and redraws of a
 frame already shown are left out by default). A frame is "during a scroll" when it answered a
 scroll input or came within 300 ms after one on the same view.
+
+Logs written before `acquire_wait_ms` existed counted the acquire as a `composite` phase, inside
+`frame_ms` and the long marks; they are read the new way (the wait taken out).
 """
 
 from __future__ import annotations
@@ -27,8 +31,23 @@ import math
 import sys
 from collections import defaultdict
 
-PHASES = ["dispatch", "script", "style", "layout", "paint", "composite", "raster", "present"]
+PHASES = ["dispatch", "script", "style", "layout", "paint", "raster", "present"]
 SCROLL_TAIL_MS = 300.0
+LONG_FRAME_MS = 16.7
+VERY_LONG_FRAME_MS = 50.0
+
+
+def upgrade(row: dict) -> dict:
+    """An older line's `composite` phase (the surface acquire) becomes `acquire_wait_ms`, out of
+    `frame_ms` and the long marks, as the engine writes it now."""
+    phases = row.get("phases_ms") or {}
+    if "acquire_wait_ms" not in row and "composite" in phases:
+        wait = phases.pop("composite") or 0.0
+        row["acquire_wait_ms"] = wait
+        row["frame_ms"] = round(max(0.0, row["frame_ms"] - wait), 3)
+        row["over_16ms"] = row["frame_ms"] > LONG_FRAME_MS
+        row["over_50ms"] = row["frame_ms"] > VERY_LONG_FRAME_MS
+    return row
 
 
 def load(path: str) -> list[dict]:
@@ -45,7 +64,7 @@ def load(path: str) -> list[dict]:
                 continue
             if "frame_ms" not in row:  # the header, or the `truncated` line
                 continue
-            frames.append(row)
+            frames.append(upgrade(row))
     return frames
 
 
@@ -100,7 +119,7 @@ def describe(f: dict) -> str:
     phases = " ".join(f"{p}={ph.get(p, 0):.1f}" for p in PHASES if ph.get(p, 0) >= 0.05)
     return (
         f"  t={f['t_ms'] / 1000:.3f}s frame={f['frame_ms']:.1f}ms interval={f.get('interval_ms', 0):.1f}ms "
-        f"input_wait={f.get('input_wait_ms') or 0:.1f}ms "
+        f"input_wait={f.get('input_wait_ms') or 0:.1f}ms acquire_wait={f.get('acquire_wait_ms') or 0:.1f}ms "
         f"cause={dominant(f)} input={what}{' SCROLL' if f.get('_scroll') else ''}\n"
         f"    phases: {phases or '-'}\n"
         f"    threads: page={th.get('page')} present={th.get('present')}\n"
@@ -126,6 +145,9 @@ def summarize(frames: list[dict], include_all: bool = False, worst: int = 20) ->
         f"long frames: {sum(1 for f in frames if f.get('over_16ms'))} over 16.7 ms, "
         f"{sum(1 for f in frames if f.get('over_50ms'))} over 50 ms"
     )
+    acquire = [f["acquire_wait_ms"] for f in frames if f.get("acquire_wait_ms") is not None]
+    if acquire:
+        out.append(stats_line("acquire wait for the drawable (vsync; not in frame time), all", acquire))
     if scroll:
         out.append(stats_line("frame time, scroll", [f["frame_ms"] for f in scroll]))
         out.append(
@@ -145,6 +167,9 @@ def summarize(frames: list[dict], include_all: bool = False, worst: int = 20) ->
         queued = [f["input_wait_ms"] for f in scroll if f.get("input_wait_ms") is not None]
         if queued:
             out.append(stats_line("input wait before its frame (not in frame time), scroll", queued))
+        acquire = [f["acquire_wait_ms"] for f in scroll if f.get("acquire_wait_ms") is not None]
+        if acquire:
+            out.append(stats_line("acquire wait for the drawable (vsync; not in frame time), scroll", acquire))
 
     out.append("")
     out.append("by cause (the phase that took most of the frame):")
