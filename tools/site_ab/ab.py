@@ -187,8 +187,10 @@ def site_runs(binaries, site, frames, timeout_ms, pinned, capture_fn=capture):
 
 
 def cand_only_cut(runs):
-    """True when only arm B's runs (the candidate's) were cut: a possible slowdown (R2 on #1871)."""
-    return any(r.get('cut') for r in runs) and not any(r.get('cut') for r in runs[0::2])
+    """True when only arm B's runs (the candidate's) were cut: a possible slowdown (R2 on #1871). A
+    memory cut (parity-capture's cap, REPLAY-INTERRUPT-DEFAULT) is the tool's limit, never one."""
+    return (any(r.get('cut') for r in runs) and not any(r.get('cut') for r in runs[0::2])
+            and not all(capture_settle.is_memory_cut(r['cut']) for r in runs if r.get('cut')))
 
 
 CAND_ONLY = 'CANDIDATE-ONLY CUT (possible slowdown)'
