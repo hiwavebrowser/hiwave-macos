@@ -10061,7 +10061,7 @@ impl layout_ctx::LayoutCtx {
                 &|other, own| {
                     lay.checked_states.borrow().get(&other.id.raw()).copied().unwrap_or_else(|| own.contains_key("checked"))
                 },
-                false,
+                lay.checked_states.borrow().get(&(node_raw | rustkit_bindings::INDETERMINATE_KEY_BIT)) == Some(&true),
             );
             (checked, hovered, active, focus, form_state)
         });
@@ -50831,7 +50831,8 @@ fn has_compound_matches(node: &Rc<Node>, compound: &str) -> bool {
         &|other, own| {
             WALK.with(|w| w.borrow().checked.get(&other.id.raw()).copied()).unwrap_or_else(|| own.contains_key("checked"))
         },
-        false,
+        WALK.with(|w| w.borrow().checked.get(&(node.id.raw() | rustkit_bindings::INDETERMINATE_KEY_BIT)).copied())
+            == Some(true),
     );
     let marked;
     let attributes = match marks.is_empty() && checked.is_none() && form_state == (false, false) {

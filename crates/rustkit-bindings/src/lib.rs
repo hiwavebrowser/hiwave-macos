@@ -233,7 +233,7 @@ mod web_scroll;
 mod svg_geometry;
 mod web_url;
 
-pub use dom::{paint_property_reads, var_use_reads};
+pub use dom::{paint_property_reads, var_use_reads, INDETERMINATE_KEY_BIT};
 pub use dom::{
     AnimatedStyles, BoxGeometry, ControlWrites, CssAnimationControl, ForcedReadProbe, CssAnimationInfo, ElementScrolls,
     ComputedLines, ForcedGeometry, ForcedLayout, GeometrySource, HitTester, TextRects, SelectorMatchFn, SharedAnimatedStyles,

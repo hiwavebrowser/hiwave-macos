@@ -754,6 +754,16 @@ fn checkedness_restyles_has_subjects() {
     assert_eq!(set.bits(ids["p"]) & STYLE, STYLE);
 }
 
+/// INDETERMINATE-DEFAULT-PSEUDO: the dirty set of a bare `indeterminate` write covers the `:has()` subject
+/// above the checkbox. Run by the headless engine suite.
+#[test]
+fn indeterminate_write_restyles_has_subjects() {
+    let page = "<!DOCTYPE html><html><head><style>#p:has(input:indeterminate){color:red}</style></head><body>\
+        <div id=p><input id=c type=checkbox></div></body></html>";
+    let (set, ids) = check(page, "document.getElementById('c').indeterminate = true;");
+    assert_eq!(set.bits(ids["p"]) & STYLE, STYLE);
+}
+
 /// The synthetic page under `websuite/perf/` is about 5k elements, and one
 /// tick of its timer variant is 4-8 inline style writes, each a single
 /// dirty node.
