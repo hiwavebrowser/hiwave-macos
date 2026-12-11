@@ -293,6 +293,26 @@
    "vd",
    "margin-left",
    "0px"
+  ],
+  [
+   "dl",
+   "margin-left",
+   "20px"
+  ],
+  [
+   "dr",
+   "margin-right",
+   "20px"
+  ],
+  [
+   "dr",
+   "margin-left",
+   "0px"
+  ],
+  [
+   "dr",
+   "margin-inline-start",
+   "20px"
   ]
  ]
 }

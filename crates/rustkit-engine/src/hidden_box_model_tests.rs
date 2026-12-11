@@ -207,11 +207,13 @@ const FLOW: &str = r#"<!doctype html><html><head><style>
     .a { direction: rtl; margin-inline-start: 8px }
     .a.b { direction: ltr }
     #vd { --d: rtl; direction: var(--d); margin-inline-start: 6px }
+    .m { margin-inline-start: 20px }
     </style></head><body>
     <div class="hide"><div id="rtl"></div><div id="late"></div><div id="vrl"></div><div id="vlr"></div>
     <div dir="rtl"><div id="kid" style="padding-inline-end: 3px"></div></div>
     <div id="bord"></div><div id="bw"></div><div id="ab" class="a b"></div><div id="vd"></div></div>
     <div id="cts"></div>
+    <div class="row"><p id="dl" class="m">a</p></div><div class="row" dir="rtl"><p id="dr" class="m">b</p></div>
     <div style="direction: rtl"><div id="vrtl" style="margin-inline-start: 10px; height: 5px"></div></div>
     </body></html>"#;
 
@@ -294,6 +296,24 @@ fn a_flow_relative_margin_maps_with_the_final_cascaded_direction() {
             ("ab", "margin-right", "0px"),
             ("vd", "margin-right", "6px"),
             ("vd", "margin-left", "0px"),
+        ],
+    );
+}
+
+/// R1 on #1877: a visible child of a `dir="rtl"` parent (the attribute, not CSS) maps
+/// `margin-inline-start` to its right margin, though an identical `dir`-less row came first
+/// (style sharing must tell the two parents apart).
+#[test]
+fn a_visible_child_of_a_dir_rtl_parent_maps_inline_start_to_the_right() {
+    let (mut e, id) = loaded(FLOW);
+    assert_reads(
+        &mut e,
+        id,
+        &[
+            ("dl", "margin-left", "20px"),
+            ("dr", "margin-right", "20px"),
+            ("dr", "margin-left", "0px"),
+            ("dr", "margin-inline-start", "20px"),
         ],
     );
 }

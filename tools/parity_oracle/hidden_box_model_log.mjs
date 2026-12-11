@@ -55,11 +55,13 @@ const FLOW = `<!doctype html><html><head><style>
     .a { direction: rtl; margin-inline-start: 8px }
     .a.b { direction: ltr }
     #vd { --d: rtl; direction: var(--d); margin-inline-start: 6px }
+    .m { margin-inline-start: 20px }
     </style></head><body>
     <div class="hide"><div id="rtl"></div><div id="late"></div><div id="vrl"></div><div id="vlr"></div>
     <div dir="rtl"><div id="kid" style="padding-inline-end: 3px"></div></div>
     <div id="bord"></div><div id="bw"></div><div id="ab" class="a b"></div><div id="vd"></div></div>
     <div id="cts"></div>
+    <div class="row"><p id="dl" class="m">a</p></div><div class="row" dir="rtl"><p id="dr" class="m">b</p></div>
     <div style="direction: rtl"><div id="vrtl" style="margin-inline-start: 10px; height: 5px"></div></div>
     </body></html>`;
 const FLOW_READS = [
@@ -75,6 +77,7 @@ const FLOW_READS = [
   ['cts', 'margin-top'], ['cts', 'padding-left'], ['cts', 'width'],
   ['vrtl', 'margin-right'], ['vrtl', 'margin-left'], ['vrtl', 'margin-inline-start'],
   ['ab', 'margin-left'], ['ab', 'margin-right'], ['vd', 'margin-right'], ['vd', 'margin-left'],
+  ['dl', 'margin-left'], ['dr', 'margin-right'], ['dr', 'margin-left'], ['dr', 'margin-inline-start'],
 ];
 
 const browser = await chromium.launch({
