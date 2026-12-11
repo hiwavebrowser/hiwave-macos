@@ -153,6 +153,11 @@ pub struct PresentWork {
     pub commands: u64,
     pub culled: u64,
     pub quads: u64,
+    /// Draw calls issued (SCROLL-LAG-2 A2b).
+    pub draws: u64,
+    /// Gradients baked into textures this frame, and the time the bakes took.
+    pub gradient_bakes: u64,
+    pub gradient_bake_ms: f64,
 }
 
 /// `HIWAVE_FRAME_LOG=1` (or true/on/yes), read once per process.
@@ -402,6 +407,9 @@ pub(crate) fn present_done(
         commands: stats.commands,
         culled: stats.culled,
         quads: stats.quads,
+        draws: 0,
+        gradient_bakes: 0,
+        gradient_bake_ms: 0.0,
     }
 }
 
