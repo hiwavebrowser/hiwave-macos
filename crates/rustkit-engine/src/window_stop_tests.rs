@@ -209,7 +209,8 @@ fn run_served(routes: Vec<(&'static str, &'static str, String)>, wait_for: &str)
     rt.block_on(engine.load_url(view, url)).expect("load_url");
     // What a timer starts may come after the load returns: give the live loop turns.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
-    while server.served(wait_for).is_empty() && std::time::Instant::now() < deadline {
+    // `wait_for`: paths, comma separated; all of them have to have been served (or the 4 s are up).
+    while !wait_for.split(',').all(|path| !server.served(path).is_empty()) && std::time::Instant::now() < deadline {
         rt.block_on(async { tokio::time::sleep(std::time::Duration::from_millis(50)).await });
         let _ = engine.execute_script(view, "0");
     }
@@ -294,7 +295,7 @@ window.stop();</script>";
         ("/keep", "text/plain", "ok".to_string()),
         ("/plain", "text/plain", "ok".to_string()),
     ];
-    let (text, served) = run_served(routes, "/keep");
+    let (text, served) = run_served(routes, "/beacon,/keep");
     assert!(served.iter().any(|p| p == "/beacon"), "the beacon was recalled: {served:?}");
     assert!(served.iter().any(|p| p == "/keep"), "the keepalive fetch was recalled: {served:?}");
     assert!(!served.iter().any(|p| p == "/plain"), "a plain fetch went out after stop(): {served:?}");
@@ -316,7 +317,7 @@ navigator.sendBeacon('/beacon','b');</script><script>window.stop();</script>";
         ("/beacon", "text/plain", "ok".to_string()),
         ("/keep", "text/plain", "ok".to_string()),
     ];
-    let (text, served) = run_served(routes, "/keep");
+    let (text, served) = run_served(routes, "/beacon,/keep");
     assert!(served.iter().any(|p| p == "/beacon"), "the beacon was recalled: {served:?}");
     assert!(served.iter().any(|p| p == "/keep"), "the keepalive fetch was recalled: {served:?}");
     assert!(text.contains("K-err:TypeError") && !text.contains("K-ok"), "{text}");
