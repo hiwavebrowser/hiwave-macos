@@ -158,6 +158,8 @@ struct MseAudio {
     running: bool,
     /// The (muted, volume) last given to the renderer.
     output: Option<(bool, f32)>,
+    /// The rate the output was last started at: a change restarts it at once (R2 on #1832).
+    rate: f32,
     /// Started at this position (`set_rate_at`), and when: the synchronizer's clock does
     /// not move until the audio output runs (about 0.15 s, more under load), and the
     /// element's position waits for it ([`MseAudio::start`]).
@@ -1082,6 +1084,7 @@ impl MediaElements {
                                 seeks,
                                 running: false,
                                 output: None,
+                                rate,
                                 starting: None,
                             });
                         }
@@ -1112,7 +1115,9 @@ impl MediaElements {
                     a.out.set_volume(output.1);
                     a.output = Some(output);
                 }
-                if !a.running || (a.out.time() - t).abs() > 0.25 {
+                // A rate change (a speed control) re-anchors at once: the output kept the old
+                // rate until the drift check caught it (R2 on #1832).
+                if !a.running || a.rate != rate || (a.out.time() - t).abs() > 0.25 {
                     #[cfg(all(test, feature = "headless"))]
                     let frozen = FROZEN_AUDIO_CLOCK.with(|f| f.get());
                     #[cfg(not(all(test, feature = "headless")))]
@@ -1127,6 +1132,7 @@ impl MediaElements {
                         a.starting = (rate > 0.0).then(|| (t, std::time::Instant::now()));
                     }
                     a.running = true;
+                    a.rate = rate;
                 }
                 a.last_t = t;
                 a.seeks = seeks;
