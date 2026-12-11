@@ -88,6 +88,24 @@ class SummarizeTests(unittest.TestCase):
         self.assertIn("acquire wait for the drawable (vsync; not in frame time), scroll: n=10 p50=15.0", text)
         self.assertIn("acquire_wait=15.0ms", text)
 
+    def test_an_acquire_wait_over_one_vsync_is_flagged_as_gpu_backpressure(self):
+        # #1868 R2: on Metal the acquire also blocks while earlier frames' GPU work holds every
+        # drawable. A wait longer than one vsync interval is not pacing: a GPU-bound frame.
+        rows = []
+        for i in range(10):
+            f = frame(1000 + i * 16.7, 5.0, "raster", WHEEL)
+            f["acquire_wait_ms"] = 11.0
+            rows.append(f)
+        slow = frame(1200, 6.0, "raster", WHEEL)
+        slow["acquire_wait_ms"] = 30.0
+        rows.append(slow)
+        text = summarize.summarize(summarize.load(self.write(rows)))
+        self.assertIn("long frames: 0 over 16.7 ms, 0 over 50 ms", text)
+        self.assertIn("GPU backpressure (acquire wait over 16.7 ms): 1 frames (1 during a scroll), p95=30.0 ms", text)
+        flagged = [l for l in text.splitlines() if "GPU-BACKPRESSURE" in l]
+        self.assertEqual(len(flagged), 1, text)
+        self.assertIn("acquire_wait=30.0ms", flagged[0])
+
     def test_an_older_log_has_its_composite_taken_out_of_frame_time(self):
         # Logs written before acquire_wait_ms counted the acquire as the "composite" phase, inside
         # frame_ms and the long marks: summarize reads them the new way.
