@@ -13,9 +13,10 @@
 //!   restyled, boxes laid out, display items, layout passes, style builds and full box-tree
 //!   rebuilds. The times are the W-gate stage timers' running totals ([`crate::frame_stages`]), so
 //!   the log adds no clock of its own to the page.
-//! - **The presenter's side** (`Presenter::present`): surface acquire ("composite"), the
-//!   renderer's execute with its image uploads ("raster") and the present, on the thread that
-//!   draws (the window thread with `HIWAVE_CONTENT_THREAD=1`, else the same one).
+//! - **The presenter's side** (`Presenter::present`): the renderer's execute with its image
+//!   uploads ("raster") and the present, on the thread that draws (the window thread with
+//!   `HIWAVE_CONTENT_THREAD=1`, else the same one); and the surface acquire before them
+//!   (`acquire_wait_ms`), a wait for a drawable, not work: vsync pacing or GPU backpressure.
 //!
 //! The page side rides the commit to the presenter, which writes the line when it draws it. A
 //! frame drawn again without a new commit (a resize, the one-second refresh) is a line with
@@ -26,7 +27,11 @@
 //!
 //! `frame_ms` is the frame's work, the phases summed; `interval_ms` the time since the view's last
 //! presented frame; `input_wait_ms` how long the input waited for its frame (from its arrival to
-//! the commit, less every phase and the handlers' time: latency, not work, outside `frame_ms`). Frames over 16.7 ms and over 50 ms of work are marked.
+//! the commit, less every phase and the handlers' time: latency, not work, outside `frame_ms`);
+//! `acquire_wait_ms` the presenter's wait for its drawable, also outside `frame_ms`:
+//! `get_current_texture` blocks until the next vsync frees one (a page that keeps up at 60 fps
+//! waits most of each 16.7 ms there), and on Metal also while earlier frames' GPU work holds every
+//! drawable (GPU backpressure: `summarize.py` flags a wait over one vsync interval). Frames over 16.7 ms and over 50 ms of work are marked.
 //!
 //! Off (the default), every hook is one cached flag test: no clock is read, nothing is formatted,
 //! no file is made. On, the drawing thread formats its line and hands it to a writer thread over a
@@ -140,7 +145,9 @@ impl PageWork {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PresentWork {
     pub thread: String,
-    pub composite_ms: f64,
+    /// The surface acquire: waiting for a drawable (vsync pacing or GPU backpressure). Not work:
+    /// outside `frame_ms`.
+    pub acquire_wait_ms: f64,
     pub raster_ms: f64,
     pub present_ms: f64,
     pub commands: u64,
@@ -202,7 +209,7 @@ thread_local! {
 
 /// The stage time in `d` that is a phase of its own: the page's stages and the presenter's
 /// (which run on this thread with the content thread off, and are logged as the frame's
-/// composite, raster and present).
+/// acquire wait, raster and present).
 fn claimed_ms(d: &FrameStageTotals) -> f64 {
     d.script_ms
         + d.build_ms
@@ -389,7 +396,7 @@ pub(crate) fn present_done(
     let d = frame_stage_totals().since(&start.stages);
     PresentWork {
         thread: thread_name(),
-        composite_ms: d.acquire_ms.max(0.0),
+        acquire_wait_ms: d.acquire_ms.max(0.0),
         raster_ms: d.execute_ms.max(0.0),
         present_ms: d.present_ms.max(0.0),
         commands: stats.commands,
@@ -422,7 +429,6 @@ pub(crate) fn frame_line(
         ("style", p(|w| w.style_ms)),
         ("layout", p(|w| w.layout_ms)),
         ("paint", p(|w| w.paint_ms)),
-        ("composite", present.composite_ms),
         ("raster", present.raster_ms),
         ("present", present.present_ms),
     ];
@@ -446,6 +452,7 @@ pub(crate) fn frame_line(
         })),
         "input_to_present_ms": input_to_present_ms.map_or(Value::Null, |ms| json!(round3(ms))),
         "input_wait_ms": page.and_then(|w| w.input_wait_ms).map_or(Value::Null, |ms| json!(round3(ms))),
+        "acquire_wait_ms": round3(present.acquire_wait_ms),
         "phases_ms": phase_map,
         "threads": {
             "page": page.map_or(Value::Null, |w| json!(w.thread)),

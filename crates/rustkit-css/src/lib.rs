@@ -3198,6 +3198,9 @@ impl ComputedStyle {
         self.webkit_text_fill_color = from.webkit_text_fill_color;
         self.box_shadows = from.box_shadows.clone();
         self.outline = from.outline.clone();
+        // The background longhands the cascade recorded (YT-POSTER-TILED) are not painted: paint
+        // reads the layers, compared on their own below. A hover `background: #eee` records them.
+        self.background_longhands = from.background_longhands.clone();
         // VISIBILITY-PAINT: between `visible` and `hidden`, a box keeps its place and size; only its
         // own painting and hit testing change. `collapse` is laid out on table rows and columns
         // (the row's space goes), so a change to or from it is not paint.
@@ -3373,6 +3376,9 @@ pub struct ComputedStyle {
     /// Legacy single gradient field - prefer using background_layers.
     /// This is kept for backwards compatibility during migration.
     pub background_gradient: Option<Gradient>,
+    /// The background longhands applied so far, replayed over the layers
+    /// `background-image` makes (YT-POSTER-TILED).
+    pub background_longhands: background::BackgroundLonghands,
     /// `mask-*` layers (CSS Masking 1 §6). Not inherited.
     pub mask: Mask,
 

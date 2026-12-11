@@ -45,7 +45,7 @@ fn page_work() -> PageWork {
 fn present_work() -> PresentWork {
     PresentWork {
         thread: "main".to_string(),
-        composite_ms: 0.5,
+        acquire_wait_ms: 0.5,
         raster_ms: 3.0,
         present_ms: 0.25,
         commands: 3000,
@@ -93,7 +93,6 @@ fn a_frame_line_holds_every_phase_its_threads_counters_and_marks() {
         ("style", 6.0),
         ("layout", 5.0),
         ("paint", 2.0),
-        ("composite", 0.5),
         ("raster", 3.0),
         ("present", 0.25),
     ] {
@@ -107,8 +106,10 @@ fn a_frame_line_holds_every_phase_its_threads_counters_and_marks() {
     assert_eq!(v["counters"]["full_rebuild"], true);
     assert_eq!(v["raster"]["commands"], 3000);
     assert_eq!(v["raster"]["culled"], 2500);
-    // 0.25 + 4 + 6 + 5 + 2 + 0.5 + 3 + 0.25
-    assert_eq!(v["frame_ms"], 21.0);
+    // Waiting, not work: not in frame_ms below.
+    assert_eq!(v["acquire_wait_ms"], 0.5);
+    // 0.25 + 4 + 6 + 5 + 2 + 3 + 0.25
+    assert_eq!(v["frame_ms"], 20.5);
     assert_eq!(v["over_16ms"], true);
     assert_eq!(v["over_50ms"], false);
 }
@@ -125,8 +126,46 @@ fn a_redraw_has_no_page_work() {
     assert!(v["url"].is_null());
     assert_eq!(v["phases_ms"]["script"], 0.0);
     assert_eq!(v["counters"]["full_rebuild"], false);
-    assert_eq!(v["frame_ms"], 3.75);
+    assert_eq!(v["frame_ms"], 3.25);
     assert_eq!(v["over_16ms"], false);
+}
+
+/// SCROLL-LAG-2 A4: the surface acquire is the wait for the next vsync's drawable, not work. A
+/// frame that waited 15 ms for its drawable and worked 5 ms is a 5 ms frame, not a long one: the
+/// wait is its own field, `acquire_wait_ms`, outside `frame_ms`, the phases and the long marks.
+#[test]
+fn the_acquire_wait_is_not_frame_work() {
+    let mut page = page_work();
+    page.dispatch_ms = 0.0;
+    page.script_ms = 1.0;
+    page.style_ms = 0.0;
+    page.layout_ms = 0.0;
+    page.paint_ms = 1.0;
+    let mut present = present_work();
+    present.acquire_wait_ms = 15.0;
+    present.raster_ms = 2.5;
+    present.present_ms = 0.5;
+    let v: serde_json::Value = serde_json::from_str(&frame_log::frame_line(
+        0.0,
+        16.7,
+        1,
+        1,
+        1,
+        true,
+        Some(&page),
+        &present,
+        None,
+    ))
+    .unwrap();
+    assert_eq!(v["acquire_wait_ms"], 15.0);
+    assert_eq!(v["frame_ms"], 5.0, "1 + 1 + 2.5 + 0.5, the wait left out");
+    assert_eq!(v["over_16ms"], false);
+    assert_eq!(v["over_50ms"], false);
+    assert!(
+        v["phases_ms"].get("composite").is_none(),
+        "the wait is not a phase: {}",
+        v["phases_ms"]
+    );
 }
 
 /// Over 50 ms is also over 16.7.
