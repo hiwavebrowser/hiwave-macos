@@ -2548,6 +2548,45 @@ pub enum Direction {
     Rtl,
 }
 
+/// A physical box side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PhysicalSide {
+    Top,
+    Right,
+    Bottom,
+    Left,
+}
+
+/// The `writing-mode` and `direction` an element's flow-relative box sides
+/// (`margin-inline-end`, `padding-block-start`, …) map to physical sides with
+/// (css-logical-1 §4, css-writing-modes-4 §6.4). The cascade keeps this
+/// apart from `ComputedStyle::writing_mode` / `direction`, which layout reads
+/// and which stay horizontal-tb ltr: layout does not lay out other modes, and
+/// only the side a flow-relative value lands on changes. Inherited, as both
+/// properties are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LogicalFlow {
+    pub writing_mode: WritingMode,
+    pub direction: Direction,
+}
+
+impl LogicalFlow {
+    /// The physical sides of `[block-start, inline-end, block-end, inline-start]`:
+    /// `[Top, Right, Bottom, Left]` for horizontal-tb ltr.
+    pub fn sides(self) -> [PhysicalSide; 4] {
+        use PhysicalSide::{Bottom, Left, Right, Top};
+        let rtl = self.direction == Direction::Rtl;
+        match (self.writing_mode, rtl) {
+            (WritingMode::HorizontalTb, false) => [Top, Right, Bottom, Left],
+            (WritingMode::HorizontalTb, true) => [Top, Left, Bottom, Right],
+            (WritingMode::VerticalRl, false) => [Right, Bottom, Left, Top],
+            (WritingMode::VerticalRl, true) => [Right, Top, Left, Bottom],
+            (WritingMode::VerticalLr, false) => [Left, Bottom, Right, Top],
+            (WritingMode::VerticalLr, true) => [Left, Top, Right, Bottom],
+        }
+    }
+}
+
 // ==================== Transform Types ====================
 
 /// A single 2D transform operation.
@@ -3554,6 +3593,9 @@ pub struct ComputedStyle {
     /// does not honour it yet, but `@container` treats the box's width as
     /// unknown (its inline size is the physical height). Not inherited.
     pub writing_mode_declared: bool,
+    /// The writing mode and direction flow-relative box sides map with
+    /// (see [`LogicalFlow`]). Inherited.
+    pub logical_flow: LogicalFlow,
     /// `columns` or `column-width` other than `auto` was declared. Layout
     /// does not split into columns for them yet, but `@container` treats a
     /// child's width as unknown. Not inherited.
@@ -3899,6 +3941,7 @@ impl ComputedStyle {
             line_break: parent.line_break,
             direction: parent.direction,
             writing_mode: parent.writing_mode,
+            logical_flow: parent.logical_flow,
             visibility: parent.visibility,
             pointer_events: parent.pointer_events,
             cursor: parent.cursor,
@@ -3954,6 +3997,9 @@ pub struct Rule {
     /// lower loses to higher among normal declarations. Unlayered rules, and
     /// every rule until the order is assigned, are `UNLAYERED`.
     pub layer_order: u32,
+    /// The rule declares `direction` or `writing-mode` (set at parse): the
+    /// cascade walks only such rules to find an element's `logical_flow`.
+    pub declares_flow: bool,
 }
 
 /// `Rule::layer_order` of an unlayered rule: above every layer, since
@@ -4155,6 +4201,9 @@ impl Stylesheet {
             .rules
             .into_iter()
             .map(|r| Rule {
+                declares_flow: r.declarations.iter().any(|d| {
+                    matches!(d.property.as_str(), "direction" | "writing-mode" | "-webkit-writing-mode")
+                }),
                 media: r.media,
                 container: r.container,
                 layer: r.layer,
