@@ -182,6 +182,10 @@ thread_local! {
     /// Tests: how the start waits ended, as (heard: the output's clock moved, capped:
     /// `MSE_AUDIO_START_WAIT` ran out).
     pub(crate) static AUDIO_START_ENDS: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((0, 0)) };
+    /// Tests: the MSE audio output's clock and the element's position, read in the same
+    /// turn (the last feed of a running output). A test that reads the position after a
+    /// turn and the clock later sees the clock run on by the time between, times the rate.
+    pub(crate) static MSE_AUDIO_TURN: std::cell::Cell<Option<(f64, f64)>> = const { std::cell::Cell::new(None) };
 }
 
 /// What an element's audio output says about its position this tick.
@@ -1165,6 +1169,8 @@ impl MediaElements {
                 }
                 a.last_t = t;
                 a.seeks = seeks;
+                #[cfg(all(test, feature = "headless"))]
+                MSE_AUDIO_TURN.with(|s| s.set(Some((a.out.time(), t))));
             });
         }
     }

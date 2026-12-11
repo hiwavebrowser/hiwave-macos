@@ -81,6 +81,13 @@ fn audio(page: &Page) -> Option<(f64, bool)> {
     page.engine.views[&page.view].media.mse_audio()
 }
 
+/// The output's clock and the position, read in the same turn (the last feed): what is
+/// heard against what is shown. The clock read after the turn has run on by the time
+/// since, times the rate (R1 6298912453: 0.086 s at 2x, 43 ms after a turn at load 15).
+fn in_turn() -> (f64, f64) {
+    crate::media::MSE_AUDIO_TURN.with(|s| s.get()).expect("a turn fed a running output")
+}
+
 #[test]
 fn the_audio_clock_follows_play_pause_and_seek() {
     // Thread-locals: fresh on a test's own thread, not under `--test-threads=1`.
@@ -107,7 +114,7 @@ fn the_audio_clock_follows_play_pause_and_seek() {
     until_start_ended(&mut page, 0);
     run(&mut page, 500);
     let t = position(&mut page);
-    let (a, rendering) = audio(&page).expect("an audio output while playing");
+    let (_, rendering) = audio(&page).expect("an audio output while playing");
     assert!(rendering, "the renderer renders");
     assert!(t > 0.45, "played to {t}");
     // Load-independent: the wait ended because the output's clock moved, not because the
@@ -117,7 +124,8 @@ fn the_audio_clock_follows_play_pause_and_seek() {
         (1, 0),
         "(heard, capped) start waits"
     );
-    assert!((a - t).abs() < IN_STEP, "audio {a} vs position {t}");
+    let (a, t) = in_turn();
+    assert!((a - t).abs() < IN_STEP, "audio {a} vs position {t} (in the same turn)");
 
     page.engine
         .execute_script(page.view, "__rig.v.pause(); 0")
@@ -141,11 +149,11 @@ fn the_audio_clock_follows_play_pause_and_seek() {
     until_start_ended(&mut page, 1);
     run(&mut page, 400);
     let t = position(&mut page);
-    let (a, _) = audio(&page).expect("audio");
     assert!(t > 3.2, "played on from 3 to {t}");
+    let (a, t) = in_turn();
     assert!(
         (a - t).abs() < IN_STEP,
-        "after the seek: audio {a} vs position {t}"
+        "after the seek: audio {a} vs position {t} (in the same turn)"
     );
 }
 
@@ -207,11 +215,10 @@ fn a_rate_change_while_playing_moves_the_sound_with_the_picture() {
         .expect("rate");
     for step in 1..=5 {
         run(&mut page, 100);
-        let t = position(&mut page);
-        let (a, _) = audio(&page).expect("an audio output while playing");
+        let (a, t) = in_turn();
         assert!(
             (a - t).abs() < IN_STEP,
-            "{} ms into rate 2: audio {a} vs position {t}",
+            "{} ms into rate 2: audio {a} vs position {t} (in the same turn)",
             step * 100
         );
     }
