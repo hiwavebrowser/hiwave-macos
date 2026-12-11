@@ -136,10 +136,9 @@ struct Args {
     interrupt_scripts: bool,
 
     /// REPLAY-INTERRUPT-DEFAULT: a `--url` capture (the board, its HAR replays, census, the gate)
-    /// stops a script still running at the app's live turn budget (5 s), on the load and in live
-    /// turns, while its load budget stays in units of work: a page whose script never ends
-    /// (wordpress's replay, 16 GB) ends its capture with a frame. The app's own stop (30 s) is
-    /// the board's whole capture timeout. This
+    /// stops a script still running where the app does (`LIVE_SCRIPT_STOP_MS`, 30 s, with the
+    /// app's live turn budget), while its load budget stays in units of work. The machine is
+    /// protected from a runaway's memory by `--max-rss-mb`. This
     /// turns that off and lets a running script run to the loop-iteration limit, as before.
     /// An `--html-file` capture does not stop scripts unless `--interrupt-scripts`.
     #[arg(long, conflicts_with = "interrupt_scripts")]
@@ -2691,14 +2690,11 @@ fn capture_config(args: &Args, replay_proxy: Option<Url>) -> EngineConfig {
     }
     let interrupt = interrupts_scripts(args);
     config.interrupt_scripts_at_budget = interrupt;
-    // With --interrupt-scripts, as the app: a running live script is stopped at 30 s, apart from
-    // the turn's allowance (Pete, 2026-11-21). A --url capture's default stops it at the live
-    // turn's budget (5 s): the app's 30 s is the board's whole capture timeout, so a runaway
-    // stopped there still left no frame (wordpress, 10 GB at 30 s either way).
-    if args.interrupt_scripts {
+    // As the app: a running script is stopped at 30 s, apart from the turn's allowance (Pete,
+    // 2026-11-21). The tool draws no page the app would not: no shorter stop for a capture
+    // (coordinator 12-11; a runaway's memory is --max-rss-mb's).
+    if interrupt {
         config.live_script_stop_ms = Some(rustkit_engine::LIVE_SCRIPT_STOP_MS);
-    } else if interrupt {
-        config.live_script_stop_ms = Some(config.live_turn_budget_ms);
     }
     config.post_load_requests_live = args.post_load_live || args.wpt;
     // As the app, when the capture follows the page: a load whose scripts asked to leave does not
@@ -3338,8 +3334,7 @@ mod tests {
     }
 
     /// REPLAY-INTERRUPT-DEFAULT: a `--url` capture (the board, its replays, census, the gate) stops
-    /// a running script at the app's live turn budget (5 s; the app's 30 s stop is the board's whole
-    /// capture timeout), unless
+    /// a running script where the app does (its 30 s stop and live turn budget), unless
     /// `--no-interrupt-scripts`. Its load budget stays in units of work (CAPTURE-SCRIPT-BUDGET),
     /// so whether a later script runs does not depend on the machine. An explicit
     /// `--interrupt-scripts` (stress, the board's app-budget arm) keeps the app's wall-clock load
@@ -3349,7 +3344,7 @@ mod tests {
         let app = EngineConfig::default().live_turn_budget_ms;
         let config = capture_config(&parsed(&[]), None);
         assert!(config.interrupt_scripts_at_budget);
-        assert_eq!(config.live_script_stop_ms, Some(app));
+        assert_eq!(config.live_script_stop_ms, Some(rustkit_engine::LIVE_SCRIPT_STOP_MS));
         assert_eq!(config.live_turn_budget_ms, app);
         assert_eq!(config.script_budget_ms, 5_000);
         assert_eq!(config.script_budget_unit_ns, Some(SCRIPT_WORK_UNIT_NS));
@@ -3371,8 +3366,8 @@ mod tests {
     }
 
     /// REPLAY-INTERRUPT-DEFAULT (REPLAY-DRAW-MEM): a page whose script never ends (wordpress's
-    /// logo bar under display:none, a loop whose step is 0) ends its capture, bounded by the live
-    /// turn's budget, where it used to run until the capture was killed. Each outer turn is under the
+    /// logo bar under display:none, a loop whose step is 0) ends its capture, bounded by the app's
+    /// stop, where it used to run until the capture was killed. Each outer turn is under the
     /// loop-iteration limit, so nothing else stops it.
     #[test]
     fn an_endless_page_loop_ends_bounded() {
@@ -3386,12 +3381,10 @@ mod tests {
             let args = Args::try_parse_from(["parity-capture", "--url", url.as_str()]).unwrap();
             let _ = tx.send(run_capture(&args));
         });
-        // The stop (the live turn's 5 s) and the rest of the capture, under the board's 30 s
-        // timeout with room for a loaded machine.
-        let started = std::time::Instant::now();
-        let result = rx.recv_timeout(std::time::Duration::from_secs(60)).expect("the capture ended");
+        // The app's stop (30 s) and the rest of the capture, with room for a loaded machine.
+        let limit = std::time::Duration::from_millis(rustkit_engine::LIVE_SCRIPT_STOP_MS + 60_000);
+        let result = rx.recv_timeout(limit).expect("the capture ended");
         assert_eq!(result.status, "ok", "{:?}", result.error);
-        assert!(started.elapsed().as_secs() < 25, "ended after {:?}", started.elapsed());
     }
 
     #[test]
