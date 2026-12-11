@@ -86,6 +86,9 @@ pub(crate) struct TabViews {
     /// page has not given yet.
     find: HashMap<TabId, FindState>,
     finding: Vec<(TabId, FindState, tokio::sync::oneshot::Receiver<Result<String, String>>)>,
+    /// WINDOW-OPEN: forms' POSTs to new tabs, each owned by the tab made for it and waiting for
+    /// that tab's first load ([`Self::note_open_request`], [`Self::arm_open_post_for`]).
+    open_posts: Vec<(TabId, String, rustkit_engine::OpenPost)>,
 }
 
 impl TabViews {
@@ -98,7 +101,15 @@ impl TabViews {
                 live.insert(tab, Live { content: Arc::clone(&content), fresh: false, last_turn: None });
             }
         }
-        Self { per_tab, live, active, current: content, find: HashMap::new(), finding: Vec::new() }
+        Self {
+            per_tab,
+            live,
+            active,
+            current: content,
+            find: HashMap::new(),
+            finding: Vec::new(),
+            open_posts: Vec::new(),
+        }
     }
 
     /// Search the shown tab's page (`direction`: reset, next or prev). An
@@ -247,6 +258,59 @@ impl TabViews {
         Activation::Shown { load }
     }
 
+    /// WINDOW-OPEN: `opener`'s page asked for a tab (`open`), and `tab` is the one the app made
+    /// for it, if any. A form's POST to a new tab is armed on the view that submitted it, which
+    /// loads the tab when there is one view (flag off). With a view per tab the new tab's own
+    /// view loads it: the opener's view forgets the POST, and it waits here for that tab's first
+    /// load ([`Self::arm_open_post_for`]). With no tab made (a `hiwave:` or `file:` action, or
+    /// the tab's creation failed) the POST is dropped in both modes, so no later load of the URL
+    /// resends it (#1850 R2 6293641798).
+    pub(crate) fn note_open_request(
+        &mut self,
+        opener: &crate::webview_rustkit::RustKitView,
+        open: &rustkit_engine::OpenRequest,
+        tab: Option<TabId>,
+    ) {
+        let Some(post) = open.post.as_ref() else {
+            return;
+        };
+        let Some(tab) = tab else {
+            opener.disarm_open_post(&open.url);
+            return;
+        };
+        if !self.per_tab {
+            return;
+        }
+        opener.disarm_open_post(&open.url);
+        self.open_posts.retain(|(owner, _, _)| *owner != tab);
+        self.open_posts.push((tab, open.url.clone(), post.clone()));
+    }
+
+    /// The shown view, `tab`'s, is about to load `url`. A POST waiting for `tab` (flag on) is
+    /// taken: its first load is the one it was made for, which sends it with its body when the
+    /// URL is the form's. Another tab loading that URL sends a GET.
+    pub(crate) fn arm_open_post_for(&mut self, tab: Option<TabId>, url: &str) {
+        let Some(tab) = tab else {
+            return;
+        };
+        let Some(at) = self.open_posts.iter().position(|(owner, _, _)| *owner == tab) else {
+            return;
+        };
+        let (_, waiting, post) = self.open_posts.remove(at);
+        if waiting != url {
+            return;
+        }
+        if let UnifiedContentWebView::RustKit(view) = &*self.current {
+            view.arm_open_post(&waiting, post);
+        }
+    }
+
+    /// POSTs waiting for a tab's view (tests).
+    #[cfg(test)]
+    pub(crate) fn parked_posts(&self) -> usize {
+        self.open_posts.len()
+    }
+
     /// The tab's view has a document now: showing it again loads nothing.
     pub(crate) fn mark_loaded(&mut self, tab: TabId) {
         if let Some(live) = self.live.get_mut(&tab) {
@@ -281,6 +345,8 @@ impl TabViews {
             self.live.remove(tab);
             self.find.remove(tab);
         }
+        // A POST waiting for a tab closed before it loaded goes with the tab.
+        self.open_posts.retain(|(owner, _, _)| Some(*owner) == active || open(*owner));
         gone
     }
 

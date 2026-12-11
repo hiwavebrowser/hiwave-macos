@@ -137,6 +137,17 @@ pub enum PageCmd {
     SetAppOwned {
         owned: bool,
     },
+    /// WINDOW-OPEN: this view's next load of `url` sends `post` (a form's POST to a new tab
+    /// whose own view this is); see [`crate::Engine::arm_open_post`]. Sent before that load.
+    ArmOpenPost {
+        url: String,
+        post: crate::OpenPost,
+    },
+    /// WINDOW-OPEN: forget a POST armed here for `url` (the new tab loads in another view);
+    /// see [`crate::Engine::disarm_open_post`].
+    DisarmOpenPost {
+        url: String,
+    },
     /// Test hook: the next JavaScript runtime uses this host re-entry cap.
     /// The frame cap and the operand-stack cap are not changed.
     SetHostReentry {
@@ -310,6 +321,11 @@ pub enum PageInput {
     TakeNavigation {
         reply: oneshot::Sender<Option<(String, bool, String)>>,
     },
+    /// The tabs the page asked to open since the last ask (WINDOW-OPEN): the
+    /// same-thread window's pull; the content thread sends `PageEvent::OpenTab`.
+    TakeOpenRequests {
+        reply: oneshot::Sender<Vec<crate::OpenRequest>>,
+    },
     HasFocus {
         reply: oneshot::Sender<bool>,
     },
@@ -369,6 +385,19 @@ pub enum PageEvent {
         /// What asked, for the log (`ScriptNavigation::initiator`): empty for the
         /// user's own (NAV-FORMS).
         initiator: String,
+    },
+    /// The page asked for a tab (`window.open`, or a link or form with another target;
+    /// WINDOW-OPEN): the window opens `url` as a new, focused tab.
+    OpenTab {
+        url: String,
+        /// The page asked to be the new page's `window.opener`.
+        opener: bool,
+        /// What asked, for the log (`OpenRequest::initiator`).
+        initiator: String,
+        /// A form POST's body for the new tab (`OpenRequest::post`), already armed on
+        /// this view.
+        post: Option<crate::OpenPost>,
+        nav_id: u64,
     },
     Focused(bool),
     /// Whether the focused element is a text field, sent with `Focused`.
@@ -788,6 +817,12 @@ impl EndpointSide {
             PageCmd::SetAppOwned { owned } => {
                 engine.set_app_owned(self.view, owned);
             }
+            PageCmd::ArmOpenPost { url, post } => {
+                engine.arm_open_post(self.view, &url, post);
+            }
+            PageCmd::DisarmOpenPost { url } => {
+                engine.disarm_open_post(self.view, &url);
+            }
             PageCmd::SetAccessibility { on } => {
                 self.accessibility = on;
                 self.last_accessibility = None;
@@ -999,6 +1034,9 @@ impl EndpointSide {
                     });
                 }
                 let _ = reply.send(url);
+            }
+            PageInput::TakeOpenRequests { reply } => {
+                let _ = reply.send(engine.take_open_requests(view));
             }
             PageInput::TakeNavigation { reply } => {
                 let taken = engine.take_script_navigation_detail(view);
@@ -1354,6 +1392,15 @@ impl EndpointSide {
     fn report_script_navigation(&mut self, engine: &mut Engine) {
         if !self.wake_window {
             return;
+        }
+        // The tabs the page asked for come first: a page may open one and then
+        // navigate itself.
+        let opened = engine.take_open_requests(self.view);
+        if !opened.is_empty() {
+            let nav_id = engine.nav_id(self.view).unwrap_or(0);
+            for r in opened {
+                self.emit(PageEvent::OpenTab { url: r.url, opener: r.opener, initiator: r.initiator, post: r.post, nav_id });
+            }
         }
         let Some(nav) = engine.take_script_navigation_detail(self.view) else {
             return;
@@ -2106,6 +2153,8 @@ pub(crate) fn runs_mid_load(cmd: &PageCmd) -> bool {
         | PageCmd::Close
         | PageCmd::PumpLive { .. }
         | PageCmd::SetAppOwned { .. }
+        | PageCmd::ArmOpenPost { .. }
+        | PageCmd::DisarmOpenPost { .. }
         | PageCmd::AnswerInternalRead { .. }
         | PageCmd::SetHostReentry { .. }
         | PageCmd::InstallReentryProbe { .. } => false,
