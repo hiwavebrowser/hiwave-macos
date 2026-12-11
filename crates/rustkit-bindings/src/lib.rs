@@ -2189,6 +2189,9 @@ pub struct DomBindings {
     workers: worker_host::Guard,
     /// The tabs script asked to open, and the popups it was refused (see `web_open`).
     open: web_open::SharedOpen,
+    /// This press's `pointerdown` activated the page: its compatibility `mousedown`
+    /// does not activate it again (one press is one activation, R1 on #1850).
+    press_activated: std::cell::Cell<bool>,
     /// Takes this page's BroadcastChannels out of the hub when it goes away (see `broadcast_host`).
     broadcast: broadcast_host::Guard,
     /// Above 0 while the document is being unloaded: no dialog is shown
@@ -2779,6 +2782,7 @@ impl DomBindings {
             media,
             workers,
             open,
+            press_activated: std::cell::Cell::new(false),
             broadcast,
             unloading: Rc::new(std::cell::Cell::new(0)),
         })
@@ -4362,11 +4366,25 @@ impl DomBindings {
         event_type: &str,
         data: &MouseEventBindingData,
     ) -> Result<bool, BindingError> {
-        // Activation-triggering input events (HTML §6.4.3): for a mouse, the press only.
-        // `pointerup` counts for touch and pen, which the host does not send; a mouse's
-        // up granting it again let mousedown and click each open a popup (R1 on #1850).
-        if matches!(event_type, "mousedown" | "pointerdown") {
-            self.notify_user_activation();
+        // Activation-triggering input events (HTML §6.4.3): for a mouse, the press only,
+        // and once per press. A press fires `pointerdown` then `mousedown`; granting on
+        // both let a page open one tab in each, and on the release let `mousedown` and
+        // `click` each open one (R1 on #1850; Chrome 148 opens one). A `mousedown` with
+        // no `pointerdown` before it (a host that sends mouse events only) activates.
+        // `pointerup` counts for touch and pen, and touch events activate on `touchend`;
+        // the host sends neither.
+        match event_type {
+            "pointerdown" => {
+                self.notify_user_activation();
+                self.press_activated.set(true);
+            }
+            "mousedown" => {
+                if !self.press_activated.replace(false) {
+                    self.notify_user_activation();
+                }
+            }
+            "pointerup" | "mouseup" | "click" => self.press_activated.set(false),
+            _ => {}
         }
         let result = self.runtime.borrow_mut().evaluate_host_turn(&format!(
             "return __rk.fireMouse({node}, {event_type:?}, {{ clientX: {}, clientY: {}, \

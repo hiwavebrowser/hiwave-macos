@@ -386,6 +386,7 @@ fn a_get_submission_to_the_same_url_clears_it() {
         content_type: None,
         body: None,
         target: String::new(),
+        rel: String::new(),
     };
     a.engine.arm_submission(a.view, sub);
     a.load(a.next.clone());

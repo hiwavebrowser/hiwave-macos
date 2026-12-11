@@ -4741,6 +4741,17 @@ pub struct OpenPost {
     pub from: Url,
 }
 
+/// Whether a tab opened for `target` by a link or form with `rel` gets an opener: none for
+/// `_blank` unless `rel=opener`, one for a named target, and none with `noopener` or
+/// `noreferrer` (Chrome 148, `window_open_cases.json`).
+fn opener_for(target: &str, rel: &str) -> bool {
+    let rel = rel.to_ascii_lowercase();
+    let has = |word: &str| rel.split_ascii_whitespace().any(|r| r == word);
+    !has("noopener")
+        && !has("noreferrer")
+        && (!target.trim().eq_ignore_ascii_case("_blank") || has("opener"))
+}
+
 /// A target that is not this page: anything but none, `_self`, `_top` and `_parent`
 /// (a top-level document is its own top and parent).
 fn opens_elsewhere(target: &str) -> bool {
@@ -7119,11 +7130,7 @@ impl Engine {
             // `rel` says noopener or noreferrer (Chrome 148). It used to load here.
             if let Some((target, rel)) = self.link_target_at_point(id, viewport_x, viewport_y) {
                 if opens_elsewhere(&target) {
-                    let rel = rel.to_ascii_lowercase();
-                    let has = |word: &str| rel.split_ascii_whitespace().any(|r| r == word);
-                    let opener = !has("noopener")
-                        && !has("noreferrer")
-                        && (!target.trim().eq_ignore_ascii_case("_blank") || has("opener"));
+                    let opener = opener_for(&target, &rel);
                     if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
                         if bindings.consume_user_activation() {
                             bindings.request_open(&url, opener, "link");
@@ -7318,8 +7325,9 @@ impl Engine {
 
     /// A submission's URL when it navigates this page. One aimed at another target is
     /// a new tab instead (WINDOW-OPEN): it spends the page's user activation and is
-    /// queued for [`Self::take_open_requests`] with no opener, or is refused without
-    /// one, as Chrome 148 does.
+    /// queued for [`Self::take_open_requests`], or is refused without one, as Chrome 148
+    /// does. Its opener follows the form's `rel` as a link's does: none for `_blank`
+    /// unless `rel=opener`, one for a named target unless `noopener` or `noreferrer`.
     fn submission_here(&self, id: EngineViewId, sub: rustkit_dom::forms::FormSubmission) -> Option<String> {
         if !opens_elsewhere(&sub.target) {
             return Some(self.arm_submission(id, sub));
@@ -7338,6 +7346,7 @@ impl Engine {
         // app's single content view loads the new tab's URL next. One that cannot be
         // sent is refused, never turned into a GET without its body.
         let url = sub.url.clone();
+        let opener = opener_for(&sub.target, &sub.rel);
         if sub.is_post() {
             let post = match (sub.body.clone(), sub.content_type.clone(), view.url.clone()) {
                 (Some(body), Some(content_type), Some(from)) if Url::parse(&url).is_ok() => {
@@ -7351,7 +7360,7 @@ impl Engine {
             view.open_posts.borrow_mut().push((url.clone(), post));
         }
         self.arm_submission(id, sub);
-        bindings.request_open(&url, false, "form");
+        bindings.request_open(&url, opener, "form");
         None
     }
 
@@ -9911,6 +9920,10 @@ impl Engine {
         // a new tab ([`Self::submission_here`], WINDOW-OPEN).
         if let Some(t) = from_submitter("formtarget").or_else(|| form_attrs.get("target").cloned()) {
             state.set_target(t);
+        }
+        // `rel` decides whether that tab gets an opener (Chrome 148).
+        if let Some(rel) = form_attrs.get("rel") {
+            state.set_rel(rel.clone());
         }
 
         // GET and POST navigate; `method=dialog` closes a dialog and loads nothing.

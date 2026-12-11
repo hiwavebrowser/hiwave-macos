@@ -318,7 +318,8 @@
     // it. The app shows one page at a time, so the new tab replaces this page once the
     // app opens it; until then (this script turn) `location` changes where the tab
     // goes and `close()` withdraws it.
-    function openedWindow(id, href) {
+    // `name` is the target it was opened with: "" for `_blank` (Chrome 148).
+    function openedWindow(id, href, name) {
         var closed = false, current = href;
         function retarget(v) {
             var u;
@@ -337,7 +338,8 @@
             focus: function () {},
             blur: function () {},
             postMessage: function () {},
-            opener: g
+            opener: g,
+            name: name
         };
         Object.defineProperty(w, 'closed', { get: function () { return closed; }, enumerable: true });
         Object.defineProperty(w, 'location', { get: function () { return where; }, set: retarget, enumerable: true });
@@ -373,7 +375,7 @@
             if ((kv[0] === 'noopener' || kv[0] === 'noreferrer') && booleanFeature(kv[1])) noopener = true;
         });
         var id = openTab(href, !noopener, 'open');
-        return id === null || noopener ? null : openedWindow(id, href);
+        return id === null || noopener ? null : openedWindow(id, href, name.toLowerCase() === '_blank' ? '' : name);
     };
 
     function History() { throw new TypeError('Illegal constructor'); }
