@@ -20480,6 +20480,12 @@ impl layout_ctx::LayoutCtx {
                     if ua_attrs.contains('1') {
                         h.push(("ua-attributes", ua_attrs));
                     }
+                    // `dir` sets `logical_flow` above: a `dir="rtl"` row must not take
+                    // an identical ltr row's style (its children then mapped
+                    // `margin-inline-start` to the left).
+                    if let Some(dir) = attributes.get("dir") {
+                        h.push(("dir", dir.trim().to_ascii_lowercase()));
+                    }
                     h
                 },
                 ua_hidden: style.display == rustkit_css::Display::None,
