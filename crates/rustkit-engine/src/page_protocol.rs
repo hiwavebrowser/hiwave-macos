@@ -1499,8 +1499,8 @@ impl EndpointSide {
     }
 
     /// Commands waiting: those a load's safe point kept, then the channel,
-    /// with adjacent resizes, renders and live turns collapsed. Clicks and
-    /// keys keep their order.
+    /// with adjacent resizes, renders, live turns, moves and wheel steps
+    /// collapsed. Clicks and keys keep their order.
     pub(crate) fn drain_coalesced(&mut self) -> Vec<PageCmd> {
         let mut batch: Vec<PageCmd> = self.deferred.drain(..).collect();
         for _ in 0..64 {
@@ -2204,10 +2204,25 @@ fn forward_events(
     }
 }
 
+/// A 60 Hz frame, in microseconds: wheel steps whose marks fall in one
+/// merge (`coalesce`).
+const WHEEL_FRAME_US: u128 = 16_667;
+
+/// When the user made a wheel step, from its input mark.
+fn wheel_mark(cmd: &PageCmd) -> Option<std::time::Instant> {
+    match cmd {
+        PageCmd::NoteInput { at, kind: crate::InputClass::Wheel, .. } => Some(*at),
+        _ => None,
+    }
+}
+
 /// Collapse adjacent resizes, renders and live turns. Anything else,
 /// including clicks and keys, stays where it was.
 pub(crate) fn coalesce(batch: Vec<PageCmd>) -> Vec<PageCmd> {
     let mut out = Vec::new();
+    // Wheel steps merge a frame at a time, counted from here (the batch's
+    // first wheel mark).
+    let wheel_frames_from = batch.iter().find_map(wheel_mark);
     for cmd in batch {
         match cmd {
             PageCmd::Resize {
@@ -2252,6 +2267,70 @@ pub(crate) fn coalesce(batch: Vec<PageCmd>) -> Vec<PageCmd> {
                     out.remove(i);
                 }
                 out.push(PageCmd::Input(PageInput::MouseMove { x, y }));
+            }
+            // A wheel step joins an earlier one that only input marks and
+            // renders separate it from, with the deltas summed and the
+            // latest pointer position, as Chromium merges wheel events once
+            // a frame (SCROLL-LAG-2 A3: autotrader's ~31 ms of page work per
+            // trackpad event, ~120 a second, queued into a 3.6 s
+            // input-to-present backlog). What may join:
+            // - only a gesture's steps (a trackpad's, momentum included),
+            //   and only after its start: a step the page may cancel is
+            //   dispatched alone with the platform's delta. That is a
+            //   gesture's start (it also latches the scroller from its own
+            //   delta, WHL3) and every mouse wheel, which the engine lets
+            //   the page cancel each time. Chromium never merges a `Began`
+            //   event (R2 and R1 on #1866: a summed start latched a
+            //   sideways carousel; a cancelled first mouse wheel took the
+            //   nine after it, scrollY 0 where Chrome ends at 180);
+            // - only steps whose marks fall in one 16.7 ms frame, counted
+            //   from the batch's first wheel mark, so a page held busy
+            //   still hears about one `wheel` a frame (Chrome 148: 21 of 40
+            //   sent at once), not one in all. A step with no mark joins.
+            // ScrollAt carries no modifiers; when ctrl+wheel or pinch zoom
+            // adds them, they belong in this key (Chromium merges only
+            // like modifiers). Every mark stays, so input-to-present counts
+            // from the first step.
+            PageCmd::Input(PageInput::ScrollAt { x, y, dx, dy, gesture, began }) => {
+                let frame_of = |at: std::time::Instant| {
+                    wheel_frames_from.map(|from| at.saturating_duration_since(from).as_micros() / WHEEL_FRAME_US)
+                };
+                let earlier = out
+                    .iter()
+                    .rposition(|c| !matches!(c, PageCmd::NoteInput { .. } | PageCmd::Render { .. }))
+                    .filter(|&i| {
+                        gesture
+                            && !began
+                            && matches!(out[i], PageCmd::Input(PageInput::ScrollAt { gesture: true, began: false, .. }))
+                            // The earlier step's group starts at the first
+                            // mark after the command before it; this step's
+                            // mark is the latest one.
+                            && {
+                                let before = out[..i]
+                                    .iter()
+                                    .rposition(|c| !matches!(c, PageCmd::NoteInput { .. } | PageCmd::Render { .. }))
+                                    .map_or(0, |j| j + 1);
+                                let first = out[before..i].iter().find_map(wheel_mark);
+                                let this = out[i..].iter().rev().find_map(wheel_mark);
+                                match (first, this) {
+                                    (Some(first), Some(this)) => frame_of(first) == frame_of(this),
+                                    _ => true,
+                                }
+                            }
+                    });
+                match earlier.map(|i| out.remove(i)) {
+                    Some(PageCmd::Input(PageInput::ScrollAt { dx: before_x, dy: before_y, .. })) => {
+                        out.push(PageCmd::Input(PageInput::ScrollAt {
+                            x,
+                            y,
+                            dx: before_x + dx,
+                            dy: before_y + dy,
+                            gesture,
+                            began: false,
+                        }));
+                    }
+                    _ => out.push(PageCmd::Input(PageInput::ScrollAt { x, y, dx, dy, gesture, began })),
+                }
             }
             PageCmd::PumpLive { elapsed_ms, reply } => {
                 if matches!(out.last(), Some(PageCmd::PumpLive { .. })) {
