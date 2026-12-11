@@ -401,6 +401,9 @@ class ReplayTest(unittest.TestCase):
             proxy = argv[argv.index("--replay-proxy") + 1]
             self.assertRegex(proxy, r"^http://127\.0\.0\.1:\d+$")
             self.assertEqual(argv[argv.index("--url") + 1], "https://a.test/")
+            # NAV-FOLLOW-HOME-SCRIPT-NAV: the replay follows the page's script navigations as the
+            # recording did, so a home behind a JS interstitial replays the page it landed on.
+            self.assertEqual(argv[argv.index("--follow-script-navigation") + 1], "3")
             log = json.loads((d / "server.py.log").read_text())
             self.assertEqual(log["har_entries"], 1, "the server got the decompressed HAR")
             self.assertIn("--miss-log", log["argv"])

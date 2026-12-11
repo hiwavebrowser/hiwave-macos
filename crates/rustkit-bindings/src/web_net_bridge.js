@@ -34,7 +34,14 @@
     var create = Object.create, keys = Object.keys, stringify = JSON.stringify, parse = JSON.parse,
         setProto = Object.setPrototypeOf, defineOwn = Object.defineProperty, U8 = Uint8Array,
         text = String, number = Number, TypeErr = TypeError,
-        takeBytes = __rk.takeBytes, base64Encode = __rk.base64Encode, floorOf = Math.floor;
+        takeBytes = __rk.takeBytes, base64Encode = __rk.base64Encode, floorOf = Math.floor,
+        hasOwn = Function.prototype.call.bind(Object.prototype.hasOwnProperty);
+    // A descriptor's field, only if the descriptor owns it (#1822 R2): a prototype the page
+    // controls (`Object.prototype.beacon = true`) supplies nothing; a missing field gets the
+    // default.
+    function own(desc, key) {
+        return desc !== null && typeof desc === 'object' && hasOwn(desc, key) ? desc[key] : undefined;
+    }
     // The timers' virtual clock (`__rk.now`), read when a request is made: the load's timer
     // horizon gives a request what is left of it (LOAD-WAITS-ON-TIMER-BEACONS).
     var clockNow = __rk.now;
@@ -53,11 +60,18 @@
     var queue = create(null), queued = 0;
     function emptyQueue() { queue = create(null); queued = 0; queuedBody = 0; }
     var pending = create(null);
+    // Requests window.stop() lets go on (sendBeacon's and keepalive fetches': they left the page when
+    // they were asked for, Chrome 148): their callback is settled as aborted, the request is not
+    // recalled.
+    var leaving = create(null);
     // Callbacks set aside because the JavaScript budget was spent before
     // their answer could be delivered. fail_all does not settle them; the
     // engine puts them back when a later turn can run them.
     var shelved = create(null);
     var nextId = 1;
+    // `window.stop()`: every request sent up to `stoppedAt` is aborted, wherever it has got to.
+    // `sends` counts `note()`s, one per fetch or XHR send, taken when the page calls it.
+    var sends = 0, stoppedAt = 0;
 
     function pairs(source) {
         var out = bare([]);
@@ -71,6 +85,7 @@
         var done = pending[id];
         if (!done) return false;
         delete pending[id];
+        delete leaving[id];
         try {
             done(result);
         } catch (e) {
@@ -91,44 +106,48 @@
             if (typeof netSync !== 'function') return null;
             var item = bare({
                 id: 0,
-                method: text(desc.method || 'GET'),
-                url: text(desc.url),
-                headers: pairs(desc.headers),
-                body_b64: desc.body_b64 == null ? null : text(desc.body_b64),
-                mode: text(desc.mode || 'cors'),
-                credentials: text(desc.credentials || 'same-origin'),
-                redirect: text(desc.redirect || 'follow'),
-                destination: text(desc.destination || 'fetch'),
+                method: text(own(desc, 'method') || 'GET'),
+                url: text(own(desc, 'url')),
+                headers: pairs(own(desc, 'headers')),
+                body_b64: own(desc, 'body_b64') == null ? null : text(own(desc, 'body_b64')),
+                mode: text(own(desc, 'mode') || 'cors'),
+                credentials: text(own(desc, 'credentials') || 'same-origin'),
+                redirect: text(own(desc, 'redirect') || 'follow'),
+                destination: text(own(desc, 'destination') || 'fetch'),
                 at_ms: clockAt()
             });
             var out = netSync(stringify(item));
             return out == null ? null : bare(parse(out));
         },
 
-        request: function (desc, done) {
+        // `beacon`: sendBeacon's request (NetRequest::beacon). A separate argument, never a
+        // descriptor field: only the bindings' own code reaches `__rk.net`.
+        request: function (desc, done, beacon, keepalive) {
             if (typeof done !== 'function') throw new TypeErr('a request needs a callback');
             if (queued >= MAX_QUEUED) return 0;
-            var body = desc.body_b64 == null ? null : text(desc.body_b64);
+            var body = own(desc, 'body_b64') == null ? null : text(own(desc, 'body_b64'));
             if (body !== null && queuedBody + body.length > MAX_QUEUED_BODY) return 0;
             if (body !== null) queuedBody += body.length;
             var id = nextId++;
             var item = bare({
                 id: id,
-                method: text(desc.method || 'GET'),
-                url: text(desc.url),
-                headers: pairs(desc.headers),
+                method: text(own(desc, 'method') || 'GET'),
+                url: text(own(desc, 'url')),
+                headers: pairs(own(desc, 'headers')),
                 body_b64: body,
-                mode: text(desc.mode || 'cors'),
-                credentials: text(desc.credentials || 'same-origin'),
-                redirect: text(desc.redirect || 'follow'),
-                destination: text(desc.destination || 'fetch'),
-                at_ms: clockAt()
+                mode: text(own(desc, 'mode') || 'cors'),
+                credentials: text(own(desc, 'credentials') || 'same-origin'),
+                redirect: text(own(desc, 'redirect') || 'follow'),
+                destination: text(own(desc, 'destination') || 'fetch'),
+                at_ms: clockAt(),
+                beacon: beacon === true
             });
             // Reading `desc` may have run page script that asked again:
             // the slot is chosen now.
             if (queued >= MAX_QUEUED) { if (body !== null) queuedBody -= body.length; return 0; }
             queue[queued++] = item;
             pending[id] = done;
+            if (beacon === true || keepalive === true) leaving[id] = true;
             return id;
         },
 
@@ -137,6 +156,7 @@
         cancel: function (id) {
             if (FR) FR(6, id, 0);
             delete pending[id];
+            delete leaving[id];
             for (var i = 0; i < queued; i++) {
                 if (queue[i].id === id) {
                     if (queue[i].body_b64 !== null) queuedBody -= queue[i].body_b64.length;
@@ -144,6 +164,22 @@
                     delete queue[queued];
                     break;
                 }
+            }
+        },
+
+        note: function () { return ++sends; },
+        stopped: function (n) { return n <= stoppedAt; },
+        // window.stop(): what is in flight completes with an abort marker (fetch reads it as a
+        // network error, XHR as `abort`), and never leaves the page if it has not left yet.
+        mark: function () { return sends; },
+        stopAll: function (mark) {
+            if (mark > stoppedAt) stoppedAt = mark;
+            var ids = keys(pending);
+            for (var i = 0; i < ids.length; i++) {
+                var id = number(ids[i]);
+                var goes = leaving[id] === true;
+                settle(id, bare({ id: id, ok: false, aborted: true, error: 'stopped' }));
+                if (!goes) bridge.cancel(id);
             }
         },
 
