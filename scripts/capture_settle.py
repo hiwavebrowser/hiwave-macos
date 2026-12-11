@@ -9,6 +9,12 @@ diff was read as a renderer bug). Every comparison of two captures (board diff, 
 gate replay) asks `cut_reason` of both sides and reports a cut one as NOT COMPARABLE, with the
 reason, never as a pixel diff or a mover.
 
+The sides are not equal (R2 on #1871): a cut on the base side only, or on both, is load noise and
+NOT COMPARABLE; a cut on the candidate side only, while the base settled, may be the change making
+turns slower, so it is never quiet: RS-PAIR counts it lost (`<site>:cut`), and the A/B and the
+replay board diff name it "candidate-only cut (possible slowdown)", even when a pinned retry then
+settles (`pair_verdict`).
+
 A tool that compares our binary with our binary retries a cut capture once on parity-capture's
 pinned page clock (`PINNED`): its settle budget is the capture's whole timeout, so a slow turn
 no longer cuts it. A board scored against Chrome does not retry: the pinned clock would no longer
@@ -49,6 +55,8 @@ def dir_cut_reason(capture_dir) -> str | None:
         res = json.loads(p.read_text(encoding="utf-8", errors="replace"))
     except (OSError, ValueError):
         return None
+    if not isinstance(res, dict):
+        return None
     return res.get("not_comparable") or cut_reason(res)
 
 
@@ -61,6 +69,20 @@ def last_json(stdout: str):
             except ValueError:
                 return None
     return None
+
+
+CAND_ONLY = "candidate-only cut (possible slowdown)"
+
+
+def pair_verdict(base_cut, cand_cut):
+    """('ok' | 'not_comparable' | 'cand_cut', reason) from each side's cut reason (or None): a cut on
+    the base side (alone or with the candidate's) is load noise, NOT COMPARABLE; a cut on the
+    candidate side alone, the base settled, is a possible slowdown and is never quiet."""
+    if base_cut:
+        return "not_comparable", "; ".join("%s %s" % (n, r) for n, r in (("base", base_cut), ("cand", cand_cut)) if r)
+    if cand_cut:
+        return "cand_cut", "%s: cand %s" % (CAND_ONLY, cand_cut)
+    return "ok", ""
 
 
 def pair_reason(a, b, names=("base", "cand")) -> str | None:

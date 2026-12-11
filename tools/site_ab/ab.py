@@ -23,6 +23,9 @@ A capture whose settle was cut short (parity-capture's `settle_stats.cut_short` 
 `fell_back`, BOARD-CUTSHORT) differs for timing alone: on the real clock the site
 is captured again, all four runs, on the pinned clock, and a site still cut reads
 NOT COMPARABLE with the reason (never a diff or a mover); the footer lists them.
+A cut on arm B's runs alone (the candidate's), in either pass, adds
+CANDIDATE-ONLY CUT (possible slowdown) to the line, and the footer lists those
+and the retried sites (R2 on #1871).
 
 This is the batch's scratch ab.py (batch71 copy) moved into the repo, so the
 batch and the lanes run one reviewed copy.
@@ -172,11 +175,23 @@ def site_runs(binaries, site, frames, timeout_ms, pinned, capture_fn=capture):
                 for i, binary in enumerate([binaries[0], binaries[1], binaries[0], binaries[1]])]
     runs = four(pinned)
     cuts = cut_note(runs)
+    cand_only = cand_only_cut(runs)
     if cuts and not pinned:
         runs = four(True)
         for r in runs:
             r['retried'] = cuts
+    # A cut on the candidate's runs alone, in either pass, is named even when the retry settled.
+    for r in runs:
+        r['cand_only'] = cand_only or cand_only_cut(runs)
     return runs
+
+
+def cand_only_cut(runs):
+    """True when only arm B's runs (the candidate's) were cut: a possible slowdown (R2 on #1871)."""
+    return any(r.get('cut') for r in runs) and not any(r.get('cut') for r in runs[0::2])
+
+
+CAND_ONLY = 'CANDIDATE-ONLY CUT (possible slowdown)'
 
 
 def cut_note(runs):
@@ -216,9 +231,11 @@ def site_line(sid, runs, timeout_ms):
     col = lambda k: ','.join(r[k] for r in runs)  # noqa: E731
     pct = lambda v: '—' if v is None else '%.2f%%' % v  # noqa: E731
     kind, n = evidence(runs)
+    tail = '  ' + CAND_ONLY if runs[0].get('cand_only') else ''
     if cut_note(runs):
         retried = runs[0].get('retried')
-        return '%-12s NOT COMPARABLE (%s%s)' % (sid, cut_note(runs), '; first pass also cut: ' + retried if retried else '')
+        return '%-12s NOT COMPARABLE (%s%s)%s' % (
+            sid, cut_note(runs), '; first pass also cut: ' + retried if retried else '', tail)
     rest = ('failed: %d  secs A,B,A,B %s  script records A,B,A,B %s'
             '  elapsed_ms %s  build_ms %s  script_errors %s  script_ms %s') % (
         failed, col('secs'), col('scripts'), col('elapsed'), col('build'), col('errs'), col('sms'))
@@ -231,18 +248,22 @@ def site_line(sid, runs, timeout_ms):
         head += '  PARTIAL %d of 4 cross pairs (%s)' % (n, failure_note(runs, timeout_ms))
     if runs[0].get('retried'):
         head += '  retried on the pinned clock (%s)' % runs[0]['retried']
-    return head + '  ' + rest
+    return head + tail + '  ' + rest
 
 
 def footer(results, timeout_ms):
     """Last table line: every site with no evidence, so a reader of the tail sees it.
     `results` is [(site id, runs)]."""
     none = [(sid, runs) for sid, runs in results if evidence(runs)[0] == 'none' and not cut_note(runs)]
-    cut = [sid for sid, runs in results if cut_note(runs)]
+    extra = ''
+    for label, sites in (('not comparable, settle cut short', [sid for sid, runs in results if cut_note(runs)]),
+                         ('retried on the pinned clock', [sid for sid, runs in results if runs[0].get('retried')]),
+                         ('candidate-only cut, possible slowdown', [sid for sid, runs in results if runs[0].get('cand_only')])):
+        if sites:
+            extra += '; %s (%d): %s' % (label, len(sites), ', '.join(sites))
     return 'no evidence (%d of %d sites): %s' % (
         len(none), len(results),
-        '; '.join('%s (%s)' % (sid, failure_note(runs, timeout_ms)) for sid, runs in none) or 'none') + (
-        '; not comparable, settle cut short (%d): %s' % (len(cut), ', '.join(cut)) if cut else '')
+        '; '.join('%s (%s)' % (sid, failure_note(runs, timeout_ms)) for sid, runs in none) or 'none') + extra
 
 
 def main(argv=None):

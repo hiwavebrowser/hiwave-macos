@@ -557,29 +557,46 @@ def ab_runs(A, B, X, site, pinned, check=lambda: None):
 def ab_site(A, B, X, site, pinned, check=lambda: None):
     """One A/B table line for `site` (BOARD-CUTSHORT): a capture whose settle was cut short is timing, not
     the change, so on the real clock the site is captured again, all four runs, on the pinned clock; a
-    capture still cut makes the line NOT COMPARABLE, which is never a mover."""
+    capture still cut makes the line NOT COMPARABLE, which is never a mover. A cut on the candidate's
+    runs alone (B1, B3), in either pass, is named CANDIDATE-ONLY CUT (possible slowdown), even when the
+    retry then settles (R2 on #1871)."""
     runs = ab_runs(A, B, X, site, pinned, check)
+    first = [capture_settle.cut_reason(j) for _, j in runs]
     retried = ""
-    if not pinned and any(capture_settle.cut_reason(j) for _, j in runs):
-        retried = "; ".join("%s%d %s" % ("ABAB"[i], i, capture_settle.cut_reason(j))
-                            for i, (_, j) in enumerate(runs) if capture_settle.cut_reason(j))
+    if not pinned and any(first):
+        retried = _cut_note(first)
         runs = ab_runs(A, B, X, site, True, check)
-    return ab_line(site["id"], [shot for shot, _ in runs], [capture_settle.cut_reason(j) for _, j in runs], retried)
+    cuts = [capture_settle.cut_reason(j) for _, j in runs]
+    cand_only = any(_cand_only(c) for c in (first, cuts))
+    return ab_line(site["id"], [shot for shot, _ in runs], cuts, retried, cand_only)
 
 
-def ab_line(sid, shots, cuts, retried=""):
+def _cut_note(cuts):
+    return "; ".join("%s%d %s" % ("ABAB"[i], i, r) for i, r in enumerate(cuts) if r)
+
+
+def _cand_only(cuts):
+    """True when only the candidate's runs (B1, B3) were cut."""
+    return any(cuts) and not any(cuts[0::2])
+
+
+AB_CAND_ONLY = "CANDIDATE-ONLY CUT (possible slowdown)"
+
+
+def ab_line(sid, shots, cuts, retried="", cand_only=False):
     """The table line: NOT COMPARABLE (with each cut run's reason) when any run's settle was cut,
-    else the within/across percentages, and the first pass's cuts when the line comes from a retry."""
+    else the within/across percentages, and the first pass's cuts when the line comes from a retry;
+    AB_CAND_ONLY at the end when the cuts were the candidate's alone."""
+    tail = ("  " + AB_CAND_ONLY) if cand_only else ""
     if any(cuts):
-        return "%-12s NOT COMPARABLE (%s%s)" % (sid, "; ".join(
-            "%s%d %s" % ("ABAB"[i], i, r) for i, r in enumerate(cuts) if r),
-            "; first pass also cut: " + retried if retried else "")
+        return "%-12s NOT COMPARABLE (%s%s)%s" % (sid, _cut_note(cuts),
+                                                  "; first pass also cut: " + retried if retried else "", tail)
     fmt = lambda v: "n/a" if v is None else "%.2f" % v  # noqa: E731
     line = "%-12s within A %s%%  within B %s%%  across %s  failed: %d" % (
         sid, fmt(pdiff(shots[0], shots[2])), fmt(pdiff(shots[1], shots[3])),
         " ".join(fmt(pdiff(shots[a], shots[b])) + "%" for a, b in [(0, 1), (0, 3), (2, 1), (2, 3)]),
         sum(1 for x in shots if x is None))
-    return line + ("  retried on the pinned clock (%s)" % retried if retried else "")
+    return line + ("  retried on the pinned clock (%s)" % retried if retried else "") + tail
 
 
 def ab_pass(ctx, sites, A, B, name, pinned):
@@ -606,10 +623,29 @@ def ab_summary(name, pinned, text, secs):
     """One counted line per A/B pass: its clock, movers (named), failed captures and wall time."""
     rows = parse.ab_rows(text)
     movers = [r["site"] for r in rows if r.get("mover")]
-    cut = [site for site, _ in parse.ab_not_comparable(text)]
+    extra = ""
+    for label, sites in (("not comparable", [site for site, _ in parse.ab_not_comparable(text)]),
+                         ("retried pinned", parse.ab_retried(text)),
+                         ("candidate-only cut", parse.ab_cand_only(text))):
+        if sites:
+            extra += ", %s %d (%s)" % (label, len(sites), ", ".join(sites))
     return "%s: clock %s, movers %d%s, failed %d%s, %.0f s" % (
         name, "pinned" if pinned else "real", len(movers), " (%s)" % ", ".join(movers) if movers else "",
-        sum(r["failed"] for r in rows), ", not comparable %d (%s)" % (len(cut), ", ".join(cut)) if cut else "", secs)
+        sum(r["failed"] for r in rows), extra, secs)
+
+
+def ab_cut_notes(text, n_sites):
+    """The gate log lines for an A/B table's cut settles (BOARD-CUTSHORT): a NOTE per NOT COMPARABLE and per
+    pinned retry, a NOTE-JUDGE per candidate-only cut (a possible slowdown, even when the retry settled),
+    and a NOTE-JUDGE when most sites were not comparable (a loaded lane, not evidence)."""
+    out = ["NOTE A/B %s NOT COMPARABLE (settle cut short, BOARD-CUTSHORT): %s" % x for x in parse.ab_not_comparable(text)]
+    out += ["NOTE A/B %s retried on the pinned clock (settle cut short on the real clock)" % s for s in parse.ab_retried(text)]
+    out += ["NOTE-JUDGE A/B %s cut on the candidate only (possible slowdown): compare its settle turns with develop's" % s
+            for s in parse.ab_cand_only(text)]
+    nc = len(parse.ab_not_comparable(text))
+    if n_sites and nc * 2 > n_sites:
+        out.append("NOTE-JUDGE A/B %d of %d sites NOT COMPARABLE: a loaded machine, not evidence; rerun the A/B idle" % (nc, n_sites))
+    return out
 
 
 def stage_ab(ctx) -> bool:
@@ -620,8 +656,8 @@ def stage_ab(ctx) -> bool:
     tables = [ab_pass(ctx, sites, A, B, name, pinned) for name, pinned in ab_passes(ctx.batch)]
     table = tables[0]
     ok = True
-    for site, why in parse.ab_not_comparable(table.read_text()):
-        ctx.log("NOTE A/B %s NOT COMPARABLE (settle cut short, BOARD-CUTSHORT): %s" % (site, why))
+    for line in ab_cut_notes(table.read_text(), len(sites)):
+        ctx.log(line)
     for r in parse.ab_rows(table.read_text()):
         if not r["scored"] or not r["mover"]:
             continue
@@ -830,6 +866,9 @@ def replay_verdict(site: str, frames: dict, cuts: dict | None = None) -> tuple[b
     `cuts` maps (arm, k) to why that capture's settle was cut short (BOARD-CUTSHORT): any makes the replay
     NOT COMPARABLE, neither identical nor a mover."""
     cut = {k: v for k, v in (cuts or {}).items() if v}
+    if cut and all(k[0] != "base" for k in cut):
+        return False, "NOTE-JUDGE replay %s: %s (base settled; %s) -> bisect with --member and judge" % (
+            site, capture_settle.CAND_ONLY, "; ".join("%s%d %s" % (k[0], k[1], v) for k, v in sorted(cut.items())))
     if cut:
         return False, "NOTE replay %s: NOT COMPARABLE (settle cut short: %s) -> rerun the replay on an idle machine" % (
             site, "; ".join("%s%d %s" % (k[0], k[1], v) for k, v in sorted(cut.items())))

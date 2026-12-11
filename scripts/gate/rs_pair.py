@@ -21,10 +21,12 @@ ran a script over the board's 5 s budget is captured again at the app's budget, 
 6. A loss in the app-budget arm (both runs have it, pass -> fail) is LOST as `<site>:app-budget:<check>`:
    that is what a user sees. Rules 1-4 apply to it as to the primary.
 7. An arm in one run only is a note.
-8. A site whose capture settle was cut short (or fell back to its pre-settle frame) in either run is
-   NOT COMPARABLE (BOARD-CUTSHORT, scripts/capture_settle.py): how far the settle got depends on the
-   machine's load, so its checks are listed with the reason and neither lost nor gained. The board is
-   scored against Chrome's real wait, so it is not retried on the pinned clock.
+8. A site whose capture settle was cut short (or fell back to its pre-settle frame) in the base run,
+   alone or in both, is NOT COMPARABLE (BOARD-CUTSHORT, scripts/capture_settle.py): how far the settle
+   got depends on the machine's load, so its checks are listed with the reason and neither lost nor
+   gained. Cut in the candidate run only, the base settled, it is LOST as `<site>:cut` (a candidate
+   slow enough to be cut is what this stage catches; R2 on #1871). The board is scored against
+   Chrome's real wait, so it is not retried on the pinned clock.
 
 CLI: python3 scripts/gate/rs_pair.py compare <out-dir> [--base base] [--cand cand] [--flakes a,b]
 reads <out-dir>/<base>/*.json and <out-dir>/<cand>/*.json (realsite_board.py --out dirs; summary.json
@@ -131,11 +133,16 @@ def compare(base, cand, flakes=FLAKES):
                 lost.append("%s:missing" % sid)
                 rows.append("%-12s LOST missing from candidate run" % sid)
             continue
-        cut = capture_settle.pair_reason(b, c)
-        if cut:
-            # Rule 8: a cut settle is timing, not the change; nothing about this site is judged.
+        verdict, why = capture_settle.pair_verdict(capture_settle.cut_reason(b), capture_settle.cut_reason(c))
+        if verdict == "not_comparable":
+            # Rule 8: a base cut is load noise; nothing about this site is judged.
             not_comparable.append(sid)
-            rows.append("%-12s NOT COMPARABLE: %s" % (sid, cut))
+            rows.append("%-12s NOT COMPARABLE: %s" % (sid, why))
+            continue
+        if verdict == "cand_cut":
+            # Rule 8: the candidate alone was cut while the base settled: a possible slowdown, lost.
+            lost.append("%s:cut" % sid)
+            rows.append("%-12s LOST %s" % (sid, why))
             continue
         checks, flips = _losses(sid, b, c, flakes, notes)
         arm_c = c.get("app_budget")

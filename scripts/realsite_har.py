@@ -50,7 +50,9 @@ Compare two arms' replays with
   python3 scripts/realsite_har.py compare --base ROOT_A --cand ROOT_B [site ...]
 
 (ROOT/<site>/ as written by replay --out): one line per site, IDENTICAL, DIFFER, MISSING or
-NOT COMPARABLE with the reason, never a pixel diff for a cut capture.
+NOT COMPARABLE with the reason (a base-side cut), or CAND CUT (the candidate's alone: a possible
+slowdown), never a pixel diff for a cut capture. Exit 0 all identical, 1 a diff or a candidate cut,
+2 nothing comparable.
 """
 
 import argparse
@@ -298,13 +300,14 @@ def _run_capture(cmd, timeout_ms):
 
 
 def compare_dirs(base_dir, cand_dir):
-    """(verdict, detail) for two replay capture directories (BOARD-CUTSHORT): 'not_comparable' when either
-    side's settle was cut short (with the reason), 'missing' without both frames, else 'identical' or
-    'differ' (pixels that differ). The board diff of two arms reads this, never the frames alone."""
-    cut = ["%s %s" % (n, r) for n, r in (("base", capture_settle.dir_cut_reason(base_dir)),
-                                         ("cand", capture_settle.dir_cut_reason(cand_dir))) if r]
-    if cut:
-        return "not_comparable", "; ".join(cut)
+    """(verdict, detail) for two replay capture directories (BOARD-CUTSHORT): 'not_comparable' when the
+    base side's settle was cut short (with the reason), 'cand_cut' when only the candidate's was (a
+    possible slowdown), 'missing' without both frames, else 'identical' or 'differ' (pixels that
+    differ). The board diff of two arms reads this, never the frames alone."""
+    verdict, why = capture_settle.pair_verdict(capture_settle.dir_cut_reason(base_dir),
+                                               capture_settle.dir_cut_reason(cand_dir))
+    if verdict != "ok":
+        return verdict, why
     a, b = Path(base_dir) / "rustkit.ppm", Path(cand_dir) / "rustkit.ppm"
     if not (a.exists() and b.exists()):
         return "missing", ", ".join(n for n, f in (("base", a), ("cand", b)) if not f.exists())
@@ -416,18 +419,23 @@ def main():
 
 
 def compare_main(base, cand, sites):
-    """One line per site, then the totals. Exit 0 when every comparable site is identical, 1 otherwise;
-    NOT COMPARABLE and MISSING sites are listed, not counted as diffs."""
+    """One line per site, then the totals. Exit 0 when every comparable site is identical, 1 when one
+    differs or was cut on the candidate side only, 2 when no site could be compared; NOT COMPARABLE and
+    MISSING sites are listed, not counted as diffs."""
     sites = sites or sorted(p.name for p in base.iterdir() if p.is_dir() and (cand / p.name).is_dir())
     seen = {}
     for s in sites:
         verdict, detail = compare_dirs(base / s, cand / s)
         seen.setdefault(verdict, []).append(s)
         print("%-16s %s%s" % (s, verdict.upper().replace("_", " "), "  (%s)" % detail if detail else ""))
-    print("BOARD-DIFF sites=%d identical=%d differ=%s not_comparable=%s missing=%s" % (
-        len(sites), len(seen.get("identical", [])), seen.get("differ", []),
+    print("BOARD-DIFF sites=%d identical=%d differ=%s cand_cut=%s not_comparable=%s missing=%s" % (
+        len(sites), len(seen.get("identical", [])), seen.get("differ", []), seen.get("cand_cut", []),
         seen.get("not_comparable", []), seen.get("missing", [])))
-    return 1 if seen.get("differ") else 0
+    compared = sum(len(seen.get(k, [])) for k in ("identical", "differ", "cand_cut"))
+    if compared == 0:
+        print("BOARD-DIFF nothing could be compared")
+        return 2
+    return 1 if seen.get("differ") or seen.get("cand_cut") else 0
 
 
 if __name__ == "__main__":
