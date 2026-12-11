@@ -635,7 +635,7 @@ pub(crate) struct GradientCache {
     transient: HashMap<String, u64>,
     frame: u64,
     budget_left: u64,
-    coarse: u32,
+    pub coarse: u32,
     pub inserts: u64,
 }
 

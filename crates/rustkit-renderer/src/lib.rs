@@ -1357,6 +1357,12 @@ impl Renderer {
         self.gradient_cache.entries.contains_key(&key)
     }
 
+    /// Tests: coarse stand-in bakes drawn in the last frame.
+    #[cfg(test)]
+    pub(crate) fn gradient_coarse_last_frame(&self) -> u32 {
+        self.gradient_cache.coarse
+    }
+
     /// Tests: bakes inserted into the cache since the renderer was made.
     #[cfg(test)]
     pub(crate) fn gradient_inserts(&self) -> u64 {

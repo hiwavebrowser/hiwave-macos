@@ -391,6 +391,49 @@ fn gradient_bake_a_live_resize_inserts_once_it_holds() {
     assert_eq!(r.gradient_inserts() - before, 1, "one insert, for the size it settled at");
 }
 
+#[test]
+fn gradient_bake_a_centred_gradient_resized_over_ten_frames_stays_fine_and_out_of_the_cache() {
+    let gpu = gpu_or_skip!();
+    let mut r = renderer(&gpu, false);
+    // Five centred diagonals of about 90k texels each: past the frame budget together, so the
+    // first frame draws one coarse. A centred box moves as it resizes, so its place is new on
+    // every frame of the drag (#1882 R2).
+    let at = |w: f32| -> Vec<DisplayCommand> {
+        (0..5)
+            .map(|k| lin(Rect::new((400.0 - w) / 2.0, k as f32 * 50.0, w, 270.0), 135.0 + k as f32, opaque(), false, 0.0))
+            .collect()
+    };
+    draw(&gpu, &mut r, &at(300.0), (0.0, 0.0));
+    let before = r.gradient_inserts();
+    for i in 1..=10 {
+        let list = at(300.0 + 7.0 * i as f32);
+        let got = draw(&gpu, &mut r, &list, (0.0, 0.0));
+        assert_eq!(r.gradient_coarse_last_frame(), 0, "resize frame {i}: no low-detail bake past the first frame");
+        let (n, most) = diff(&reference(&gpu, &list, (0.0, 0.0)), &got);
+        assert!(n == 0, "resize frame {i}: {n} pixels differ by up to {most}");
+    }
+    assert_eq!(r.gradient_inserts() - before, 0, "nothing inserted while the size changes frame to frame");
+    for _ in 0..3 {
+        draw(&gpu, &mut r, &at(370.0), (0.0, 0.0));
+    }
+    assert!(r.gradient_inserts() - before <= 5, "one insert per gradient once the size holds ({})", r.gradient_inserts() - before);
+}
+
+#[test]
+fn gradient_bake_a_percent_stop_moving_0_03_percent_on_4096_px_is_a_new_key() {
+    let rect = Rect::new(0.0, 0.0, 4096.0, 40.0);
+    let bar = |p: f32| {
+        vec![
+            ColorStop::new(c(50, 100, 200, 1.0), Some(p)),
+            ColorStop::new(c(220, 220, 220, 1.0), Some(p)),
+        ]
+    };
+    let spec = gradient_bake::Spec::Linear { direction: GradientDirection::Angle(90.0) };
+    let a = gradient_bake::key(spec, rect, &bar(0.5), false, BorderRadius::default());
+    let b = gradient_bake::key(spec, rect, &bar(0.5003), false, BorderRadius::default());
+    assert_ne!(a, b, "the hard stop moved 1.2 px: a bake of the old edge must not be reused");
+}
+
 // ---- 7. Budget ----
 
 #[test]
