@@ -27,9 +27,72 @@ use url::Url;
 mod addr;
 pub mod cookies;
 #[cfg(test)]
+mod cookies_persist_tests;
+#[cfg(test)]
 mod no_body_tests;
-pub use cookies::{CookieJar, CookieSource};
+#[cfg(test)]
+mod redirect_method_tests;
+pub use cookies::{CookieChange, CookieJar, CookieKey, CookieObserver, CookieSource, PersistentCookie};
 pub use addr::{is_local_name, is_public_ip, AddressPolicy, Resolve, ResolveFuture, SystemResolver};
+
+/// The request that follows a redirect (Fetch "HTTP-redirect fetch", step 12), as Chrome 148 sends
+/// it (measured with a form POST, 2026-12-09).
+///
+/// - A GET or HEAD with no body keeps its method (HEAD stays HEAD) and carries nothing else:
+///   the long-standing behaviour for page loads, unchanged here.
+/// - A POST after a 301 or 302, and any method but GET or HEAD after a 303, becomes a GET with
+///   no body, and drops the body's headers (Content-Type, Content-Length, Content-Encoding,
+///   Content-Language, Content-Location) and Origin.
+/// - Anything else (a 307 or 308, or a method the 301/302/303 rule leaves alone) keeps its method,
+///   body and headers.
+/// - The Cookie header is never carried (the jar sends each hop its own). Across origins
+///   Authorization goes too, the Referer shrinks to the origin alone (and goes on an https to
+///   http downgrade), and an Origin that is kept reads `null`.
+fn redirect_request(
+    method: &Method,
+    status: StatusCode,
+    headers: &HeaderMap,
+    body: &Option<Bytes>,
+    from: &Url,
+    to: &Url,
+) -> (Method, HeaderMap, Option<Bytes>) {
+    use http::header::{
+        AUTHORIZATION, CONTENT_ENCODING, CONTENT_LANGUAGE, CONTENT_LENGTH, CONTENT_LOCATION, CONTENT_TYPE, COOKIE,
+        ORIGIN, PROXY_AUTHORIZATION, REFERER,
+    };
+    if (method == Method::GET || method == Method::HEAD) && body.is_none() {
+        let next = if method == Method::HEAD { Method::HEAD } else { Method::GET };
+        return (next, HeaderMap::new(), None);
+    }
+    let code = status.as_u16();
+    let becomes_get = ((code == 301 || code == 302) && method == Method::POST) || code == 303;
+    let mut next = headers.clone();
+    next.remove(COOKIE);
+    let (next_method, next_body) = if becomes_get {
+        for name in [CONTENT_TYPE, CONTENT_LENGTH, CONTENT_ENCODING, CONTENT_LANGUAGE, CONTENT_LOCATION, ORIGIN] {
+            next.remove(name);
+        }
+        (Method::GET, None)
+    } else {
+        (method.clone(), body.clone())
+    };
+    if from.origin() != to.origin() {
+        next.remove(AUTHORIZATION);
+        next.remove(PROXY_AUTHORIZATION);
+        if next.contains_key(ORIGIN) {
+            next.insert(ORIGIN, HeaderValue::from_static("null"));
+        }
+        if let Some(referer) = next.get(REFERER).and_then(|v| v.to_str().ok()).and_then(|v| Url::parse(v).ok()) {
+            let downgrade = referer.scheme() == "https" && to.scheme() == "http";
+            let origin = referer.origin();
+            match HeaderValue::from_str(&format!("{}/", origin.ascii_serialization())) {
+                Ok(value) if !downgrade && origin.is_tuple() => next.insert(REFERER, value),
+                _ => next.remove(REFERER),
+            };
+        }
+    }
+    (next_method, next, next_body)
+}
 
 /// HTTP client errors.
 #[derive(Error, Debug)]
@@ -651,15 +714,18 @@ impl Client {
                     .join(location)
                     .map_err(|e| HttpError::InvalidUrl(e.to_string()))?;
                 debug!(from = %url, to = %redirect_url, "Following redirect");
-                // HEAD stays HEAD on every redirect, as in Chrome; other
-                // methods are replayed as GET here (the governed fetch path
-                // follows hops itself with full method rules). Known gap,
-                // a follow-up row: a 307/308 must keep a POST's method and
-                // body, which this follower does not do yet.
-                let next_method = if method == Method::HEAD { Method::HEAD } else { Method::GET };
-                let mut followed =
-                    Box::pin(self.request_url(next_method, redirect_url, HeaderMap::new(), None, redirect_count + 1))
-                        .await?;
+                // The next hop's method, headers and body (Fetch "HTTP-redirect fetch"): see
+                // `redirect_request`.
+                let (next_method, next_headers, next_body) =
+                    redirect_request(&method, response.status, &headers, &body, &url, &redirect_url);
+                let mut followed = Box::pin(self.request_url(
+                    next_method,
+                    redirect_url,
+                    next_headers,
+                    next_body,
+                    redirect_count + 1,
+                ))
+                .await?;
                 followed.redirect_chain.insert(0, (url, response.status));
                 return Ok(followed);
             }

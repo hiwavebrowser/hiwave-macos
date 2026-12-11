@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::restyle_invalidation::{
-    DirtySet, InvalidationIndex, ANCESTOR, ANYWHERE, BOX, IN_HAS, LAYOUT, PAINT, POSITIONAL, SIBLING, STYLE,
+    DirtySet, HasSubject, InvalidationIndex, ANCESTOR, ANYWHERE, BOX, IN_HAS, LAYOUT, PAINT, PAINT_DECLARED, POSITIONAL, SIBLING, STYLE,
     SUBJECT, SUBTREE_STYLE,
 };
 
@@ -72,7 +72,10 @@ fn index_reads_into_functional_pseudo_classes() {
     assert_eq!(flags(&ix.classes, "i"), SUBJECT);
     assert_eq!(flags(&ix.classes, "j"), IN_HAS, ":has() reaches the subjects above (LAT6)");
     assert!(ix.has);
-    assert_eq!(ix.has_subjects, vec![(".i".to_string(), SUBJECT)]);
+    assert_eq!(
+        ix.has_subjects,
+        vec![HasSubject { compound: ".i".to_string(), at: SUBJECT, tokens: vec![('.', "j".to_string())], beside: None }]
+    );
     assert!(!ix.has_anywhere);
     assert_eq!(flags(&ix.classes, "k") & ANYWHERE, ANYWHERE);
     assert_eq!(flags(&ix.classes, "l") & ANYWHERE, ANYWHERE);
@@ -180,7 +183,7 @@ const PAGE: &str = "<!DOCTYPE html><html><head><style>\
     .card{padding:4px} .card > .title{font-size:20px}\
     </style></head><body>\
     <div id=wrap>\
-      <div id=s1 class=card><div class=title>Title <b>bold</b></div><p id=p1>Para</p></div>\
+      <div id=s1 class=card><div class=title id=t1>Title <b>bold</b></div><p id=p1>Para</p></div>\
       <div id=s2 class=item>Item</div>\
       <div id=theme><span class=item id=i1>a</span><span class=item>b</span></div>\
       <ul id=list><li id=l1>one</li><li id=l2>two</li><li id=l3>three</li><li id=l4>four</li></ul>\
@@ -683,12 +686,17 @@ fn inner_html_restyles_the_new_children() {
 
 #[test]
 fn writes_the_index_cannot_place_are_full() {
-    // A `:has()` whose subject is an earlier sibling (LAT6 scopes the rest).
-    let has = PAGE.replace(".on{color:red}", ".on{color:red} .title:has(+ .hot){color:red}");
+    // A `:has()` inside a `:has()`: the index places nothing there.
+    let has = PAGE.replace(".on{color:red}", ".on{color:red} .card:has(.title:has(.hot)){color:red}");
     let (set, _) = check(&has, "document.getElementById('p1').classList.add('hot');");
-    assert_eq!(set.full, Some("anywhere"));
-    let (set, _) = check(PAGE, "document.body.classList.add('on');");
+    assert!(set.full.is_some(), "{set:?}");
+    // `.dark .item` also sets `background`, more than paint: the body's class is the full path.
+    let (set, _) = check(PAGE, "document.body.classList.add('dark');");
     assert_eq!(set.full, Some("root_or_body"));
+    // C2X-ROOT-CLASS-PAINT: `.on` sets a colour only, so the body is marked, declared paint.
+    let (set, _) = check(PAGE, "document.body.classList.add('on');");
+    assert_eq!(set.full, None, "{set:?}");
+    assert_eq!(set.nodes.values().copied().collect::<Vec<_>>(), [STYLE | PAINT | PAINT_DECLARED], "the body alone");
     let (set, _) = check(
         PAGE,
         "var s = document.createElement('style'); s.textContent = '.item{color:blue}'; \
@@ -734,6 +742,16 @@ fn checkedness_restyles_state_readers() {
         <div id=w><input id=c type=checkbox><label id=lab>L</label></div></body></html>";
     let (set, ids) = check(page, "document.getElementById('c').checked = true;");
     assert_eq!(set.bits(ids["lab"]) & STYLE, STYLE);
+}
+
+/// HAS-CHECKED-PROPERTY: the dirty set of a bare `checked` write (no read in between) covers the `:has()`
+/// subject above the control, so the next frame restyles it. Run by the headless engine suite.
+#[test]
+fn checkedness_restyles_has_subjects() {
+    let page = "<!DOCTYPE html><html><head><style>#p:has(input:checked){color:red}</style></head><body>\
+        <div id=p><input id=c type=checkbox></div></body></html>";
+    let (set, ids) = check(page, "document.getElementById('c').checked = true;");
+    assert_eq!(set.bits(ids["p"]) & STYLE, STYLE);
 }
 
 /// The synthetic page under `websuite/perf/` is about 5k elements, and one
@@ -808,18 +826,104 @@ fn a_has_subject_left_of_a_combinator_restyles_its_subtree() {
 }
 
 /// A relative selector that starts with `+` or `~` names a subject beside
-/// the ancestors: still the full path.
+/// the ancestors, an earlier sibling of the written node or of one of its
+/// ancestors (HAS-SCOPE): those siblings are restyled, not the page.
 #[test]
-fn a_sibling_relative_has_stays_full() {
+fn a_sibling_has_argument_that_goes_on_through_siblings_still_reaches_its_subject() {
+    // `+ li + .hot`: the written node is two siblings after #l1.
+    let has = with_rule("#l1:has(+ li + .hot){color:red}");
+    check(&has, "document.getElementById('l3').classList.add('hot');");
+    let has = with_rule("#l1:has(+ li ~ .hot){color:red}");
+    check(&has, "document.getElementById('l4').classList.add('hot');");
+}
+
+#[test]
+fn a_sibling_relative_has_restyles_the_earlier_siblings() {
     let has = with_rule(".title:has(+ .hot){color:red}");
-    let (set, _) = check(&has, "document.getElementById('p1').classList.add('hot');");
-    assert!(set.full.is_some(), "{set:?}");
+    // `.title` is the sibling just before #p1.
+    let (set, ids) = check(&has, "document.getElementById('p1').classList.add('hot');");
+    assert_eq!(set.full, None, "{set:?}");
+    let title = ids["t1"];
+    assert_eq!(set.bits(title) & STYLE, STYLE, "the title is beside the node that became .hot");
+    // Off a title, nothing a `:has(+ .hot)` reads changed.
+    let (set, _) = check(&has, "document.getElementById('other').classList.add('hot');");
+    assert_eq!(set.full, None, "{set:?}");
+    assert_eq!(set.bits(title), 0, "no .title precedes #other");
+    // An element inserted beside the title makes it match.
+    let (set, _) = check(
+        &has,
+        "var b = document.createElement('b'); b.className = 'hot'; \
+         var s = document.getElementById('s1'); s.insertBefore(b, document.getElementById('p1'));",
+    );
+    assert_eq!(set.full, None, "{set:?}");
+    assert_eq!(set.bits(title) & STYLE, STYLE, "the title now has a .hot next to it");
+    let (set, _) = check_after(
+        &has,
+        "var b = document.createElement('b'); b.className = 'hot'; b.id = 'hot'; \
+         var s = document.getElementById('s1'); s.insertBefore(b, document.getElementById('p1'));",
+        "document.getElementById('hot').remove();",
+    );
+    assert_eq!(set.full, None, "{set:?}");
+    assert_eq!(set.bits(title) & STYLE, STYLE, "and loses it when it goes");
+    // ADD_HOT writes inside #p1: a sibling of an ancestor, still scoped.
     let (set, _) = check(&has, ADD_HOT);
-    assert!(set.full.is_some(), "{set:?}");
-    // And a `:has()` rule like that makes the scoped ones full too.
-    let both = with_rule(".title:has(+ .hot){color:red} .card:has(.hot){color:red}");
-    let (set, _) = check(&both, "document.getElementById('other').classList.add('hot');");
-    assert!(set.full.is_some(), "{set:?}");
+    assert_eq!(set.full, None, "{set:?}");
+    // A `~` argument reaches every earlier sibling.
+    let general = with_rule(".title:has(~ .hot){color:red}");
+    let (set, _) = check(&general, "document.getElementById('p1').classList.add('hot');");
+    assert_eq!(set.full, None, "{set:?}");
+    assert_eq!(set.bits(title) & STYLE, STYLE);
+}
+
+/// A rule's `:has()` is read for its own argument only (HAS-SCOPE): a write to
+/// a token another rule's `:has()` names does not restyle this rule's subjects.
+#[test]
+fn each_has_rule_reads_only_its_own_arguments() {
+    let has = with_rule(".card:has(.hot){color:red} .item:has(.cold){color:blue}");
+    let (set, ids) = check(&has, "document.getElementById('p1').classList.add('cold');");
+    assert_eq!(set.full, None, "{set:?}");
+    assert_eq!(set.bits(ids["s1"]), 0, "the card's :has() reads .hot, not .cold");
+    let (set, ids) = check(&has, "document.getElementById('p1').classList.add('hot');");
+    assert_eq!(set.bits(ids["s1"]) & STYLE, STYLE, "the card's own argument");
+    // The same for attributes and ids.
+    let attr = with_rule(".card:has([data-a]){color:red} .item:has(#only){color:blue}");
+    let (set, ids) = check(&attr, "document.getElementById('p1').setAttribute('data-a', '1');");
+    assert_eq!(set.full, None, "{set:?}");
+    assert_eq!(set.bits(ids["s1"]) & STYLE, STYLE);
+    let (set, ids) = check(&attr, "document.getElementById('p1').id = 'only';");
+    assert_eq!(set.full, None, "{set:?}");
+    assert_eq!(set.bits(ids["s1"]), 0, "the card does not read #only");
+}
+
+/// The #1669 rule: a `:has()` on `.ymp-portal` or `role=dialog` must fire when
+/// the element is added, removed, or comes in (or goes out) inside a subtree.
+#[test]
+fn has_rules_on_portals_and_dialogs_fire_in_inserted_and_removed_subtrees() {
+    for (arg, element) in
+        [(".ymp-portal", "<i class=ymp-portal id=hot></i>"), ("[role=dialog]", "<i role=dialog id=hot></i>")]
+    {
+        let has = with_rule(&format!(".card:has({arg}){{color:red}}"));
+        let wrap = format!("<div id=outer><u>{element}</u></div>");
+        let insert = format!("document.getElementById('p1').insertAdjacentHTML('beforeend', '{wrap}');");
+        let (set, ids) = check(&has, &insert);
+        assert_eq!(set.full, None, "{arg}: {set:?}");
+        assert_eq!(set.bits(ids["s1"]) & STYLE, STYLE, "{arg}: the card gains a match inside an inserted subtree");
+        let (set, ids) = check_after(&has, &insert, "document.getElementById('outer').remove();");
+        assert_eq!(set.full, None, "{arg}: {set:?}");
+        assert_eq!(set.bits(ids["s1"]) & STYLE, STYLE, "{arg}: and loses it inside a removed subtree");
+        // The element itself, added and removed.
+        let add = format!("document.getElementById('p1').insertAdjacentHTML('beforeend', '{element}');");
+        let (set, ids) = check(&has, &add);
+        assert_eq!(set.bits(ids["s1"]) & STYLE, STYLE, "{arg}: added");
+        let (set, ids) = check_after(&has, &add, "document.getElementById('hot').remove();");
+        assert_eq!(set.bits(ids["s1"]) & STYLE, STYLE, "{arg}: removed");
+    }
+    // The class and the attribute written on an element already there.
+    let has = with_rule(".card:has(.ymp-portal){color:red} .card:has([role=dialog]){color:blue}");
+    let (set, ids) = check(&has, "document.getElementById('p1').className = 'ymp-portal';");
+    assert_eq!(set.bits(ids["s1"]) & STYLE, STYLE);
+    let (set, ids) = check(&has, "document.getElementById('p1').setAttribute('role', 'dialog');");
+    assert_eq!(set.bits(ids["s1"]) & STYLE, STYLE);
 }
 
 /// Walmart's shape: a 280 ms timer inserts and removes one badge on one of
@@ -860,4 +964,197 @@ fn a_timer_toggling_one_node_under_a_has_rule_dirties_its_card() {
         assert!(style_bits(&set) <= 2, "tick {tick}: the card and the badge, not the page: {set:?}");
         assert!(colour(&mut engine).contains(want), "tick {tick}: {}", colour(&mut engine));
     }
+}
+
+// SHADOW-SCOPED-DIRTYSET (microsoft: 118 of 121 forced builds went full=shadow; 74% of written
+// and 97% of inserted elements are inside Lit shadow trees). A write inside a shadow tree is
+// placed by that tree's own rules, and the host side (`:host(...)`, `::slotted(...)`) is asked
+// for a write on a host or on an element slotted into one. Slot assignment and parts stay full.
+
+/// The tree's nodes, shadow trees included (a host's shadow tree after its children).
+fn shadow_including(node: &Rc<Node>, out: &mut Vec<Rc<Node>>) {
+    out.push(node.clone());
+    for child in node.children() {
+        shadow_including(&child, out);
+    }
+    if let Some(root) = node.shadow_root() {
+        shadow_including(&root, out);
+    }
+}
+
+/// The flat tree's parent: a slotted node's slot, a shadow tree's top node's host.
+fn flat_parent_of(node: &Rc<Node>) -> Option<Rc<Node>> {
+    let parent = node.parent()?;
+    if parent.shadow_root().is_some() {
+        return node.assigned_slot();
+    }
+    if parent.is_shadow_root() {
+        return parent.shadow_host();
+    }
+    Some(parent)
+}
+
+/// [`check`] for shadow trees: every element whose style changed, shadow trees included, is
+/// covered by the set (marked, under a marked SUBTREE_STYLE ancestor through hosts, or under a
+/// changed parent the set covers, in the flat tree).
+fn check_shadow(page: &str, script: &str) -> (DirtySet, ById) {
+    let (mut engine, view) = load(page);
+    let before = styles(&engine, view);
+    engine.execute_script(view, script).expect("script");
+    let set = engine.views[&view].last_dirty.clone().expect("the relayout logged a set");
+    let after = styles(&engine, view);
+    let document = engine.views[&view].document.clone().expect("document");
+    let mut all = Vec::new();
+    shadow_including(document.root(), &mut all);
+    let differs = |n: &Rc<Node>| {
+        let raw = n.id.raw();
+        match (before.get(&raw), after.get(&raw)) {
+            (Some(a), Some(b)) => !same_computed_style(a, b),
+            (None, None) => false,
+            _ => flat_parent_of(n).is_some_and(|p| before.contains_key(&p.id.raw()) && after.contains_key(&p.id.raw())),
+        }
+    };
+    let changed: Vec<Rc<Node>> = all.iter().filter(|n| n.is_element() && differs(n)).cloned().collect();
+    fn under(set: &DirtySet, node: &Rc<Node>) -> bool {
+        let mut at = node.parent().or_else(|| node.shadow_host());
+        while let Some(p) = at {
+            if set.bits(p.id.raw()) & SUBTREE_STYLE != 0 {
+                return true;
+            }
+            at = p.parent().or_else(|| p.shadow_host());
+        }
+        false
+    }
+    // A changed flat ancestor the set covers carries the change down; one with no box (a slot,
+    // `display: contents`) has no style in the maps, so the walk passes over it.
+    fn covered(set: &DirtySet, node: &Rc<Node>, changed: &[Rc<Node>], boxed: &dyn Fn(&Rc<Node>) -> bool) -> bool {
+        if set.full.is_some() || set.bits(node.id.raw()) & STYLE != 0 || under(set, node) {
+            return true;
+        }
+        let mut up = flat_parent_of(node);
+        while let Some(p) = up {
+            if changed.iter().any(|c| Rc::ptr_eq(c, &p)) {
+                return covered(set, &p, changed, boxed);
+            }
+            if boxed(&p) {
+                return false;
+            }
+            if set.bits(p.id.raw()) & STYLE != 0 {
+                return true;
+            }
+            up = flat_parent_of(&p);
+        }
+        false
+    }
+    let boxed = |n: &Rc<Node>| before.contains_key(&n.id.raw()) || after.contains_key(&n.id.raw());
+    let missed: Vec<String> = changed
+        .iter()
+        .filter(|n| !covered(&set, n, &changed, &boxed))
+        .map(|n| format!("{}#{}", n.tag_name().unwrap_or("?"), n.get_attribute("id").unwrap_or("")))
+        .collect();
+    assert!(missed.is_empty(), "`{script}` restyled {missed:?} outside {set:?}");
+    let mut ids = ById::new();
+    for n in &all {
+        if let Some(id) = n.get_attribute("id") {
+            ids.entry(id.to_string()).or_insert(n.id.raw());
+        }
+    }
+    (set, ids)
+}
+
+const SHADOW_PAGE: &str = "<!DOCTYPE html><html><head><style>body{margin:0} x-card{display:block}</style></head><body>\
+    <div id=wrap><x-card id=card class=plain><span id=sl slot=t>slotted</span><b id=lb>light</b></x-card><p id=after>after</p></div>\
+    <script>var root = document.getElementById('card').attachShadow({mode: 'open'}); root.innerHTML = '<style>\
+    :host{display:block} :host(.big) .t{font-size:30px} .t{color:blue} .t.on{color:red} .row + .row{margin-top:3px} \
+    ::slotted(.hot){color:green} .bx:empty{height:5px} .pad{padding:2px}</style>\
+    <div class=t id=t><slot name=t id=slot></slot></div><div class=row id=r1>1</div><div class=row id=r2>2</div>\
+    <div class=bx id=bx></div><p id=plain>p</p><slot id=rest></slot>';\
+    function $(id) { return document.getElementById('card').shadowRoot.getElementById(id); }</script></body></html>";
+
+fn not_full(set: &DirtySet, what: &str) {
+    assert!(set.full.is_none(), "{what}: {set:?}");
+}
+
+#[test]
+fn a_class_write_inside_a_shadow_tree_restyles_by_the_trees_rules() {
+    let (set, ids) = check_shadow(SHADOW_PAGE, "$('t').classList.add('on');");
+    not_full(&set, "a class the tree's sheet names");
+    assert_eq!(set.bits(ids["t"]) & STYLE, STYLE);
+    let (set, _) = check_shadow(SHADOW_PAGE, "$('plain').classList.add('unused');");
+    not_full(&set, "a class no rule names");
+    assert_eq!(style_bits(&set), 0, "{set:?}");
+    let (set, _) = check_shadow(SHADOW_PAGE, "$('plain').classList.add('pad');");
+    not_full(&set, "pad");
+}
+
+#[test]
+fn inserts_text_and_style_inside_a_shadow_tree_are_placed() {
+    let (set, _) = check_shadow(SHADOW_PAGE, "var d = document.createElement('div'); d.className = 'row'; $('r2').before(d);");
+    not_full(&set, "an insert between the rows");
+    let (set, _) = check_shadow(SHADOW_PAGE, "$('bx').appendChild(document.createTextNode('x'));");
+    not_full(&set, "text into an :empty box");
+    let (set, _) = check_shadow(SHADOW_PAGE, "$('plain').style.color = 'red';");
+    not_full(&set, "an inline style");
+    let (set, _) = check_shadow(SHADOW_PAGE, "$('r1').firstChild.data = 'one';");
+    not_full(&set, "a text write");
+}
+
+#[test]
+fn a_class_write_on_a_host_restyles_through_its_host_rules() {
+    let (set, ids) = check_shadow(SHADOW_PAGE, "document.getElementById('card').classList.add('big');");
+    not_full(&set, ":host(.big)");
+    assert_eq!(set.bits(ids["card"]) & SUBTREE_STYLE, SUBTREE_STYLE);
+    let (set, _) = check_shadow(SHADOW_PAGE, "document.getElementById('card').classList.add('unread');");
+    not_full(&set, "a class neither side reads");
+}
+
+#[test]
+fn a_class_write_on_a_slotted_element_restyles_through_slotted_rules() {
+    let (set, ids) = check_shadow(SHADOW_PAGE, "document.getElementById('sl').classList.add('hot');");
+    not_full(&set, "::slotted(.hot)");
+    assert_eq!(set.bits(ids["sl"]) & STYLE, STYLE);
+}
+
+/// Slot assignment, slots and parts stay on the full path.
+#[test]
+fn slot_assignment_and_parts_stay_full() {
+    for script in [
+        "document.getElementById('sl').setAttribute('slot', 'other');",
+        "document.getElementById('card').appendChild(document.createElement('i'));",
+        "$('slot').setAttribute('name', 'u');",
+        "$('t').appendChild(document.createElement('slot'));",
+        "$('plain').setAttribute('part', 'p');",
+        // All children replaced: what left is unknown (it may have held a slot).
+        "$('bx').textContent = 'x';",
+    ] {
+        let (set, _) = check_shadow(SHADOW_PAGE, script);
+        assert_eq!(set.full, Some("shadow"), "{script}");
+    }
+}
+
+/// R1 3 (#1779): a class write inside a shadow tree, on an ancestor of a nested host whose
+/// sheet has `:host-context()`, restyles the nested host.
+#[test]
+fn a_class_write_above_a_nested_host_reaches_its_host_context_rules() {
+    let page = "<!DOCTYPE html><html><head><style>body{margin:0}</style></head><body><div id=outer></div>\
+        <script>var a = document.getElementById('outer').attachShadow({mode: 'open'}); \
+        a.innerHTML = '<div class=theme id=theme><x-b id=xb>b</x-b></div>'; \
+        a.getElementById('xb').attachShadow({mode: 'open'}).innerHTML = \
+        '<style>:host{display:block;color:rgb(0,0,0)} :host-context(.dark){color:rgb(255,255,255)}</style><slot></slot>'; \
+        function $(id) { return document.getElementById('outer').shadowRoot.getElementById(id); }</script></body></html>";
+    let script = "$('theme').classList.add('dark');";
+    check_shadow(page, script);
+    // What was laid out, not a fresh `getComputedStyle`: a set that misses x-b keeps its old style.
+    let (mut engine, view) = load(page);
+    engine.execute_script(view, script).expect("script");
+    let document = engine.views[&view].document.clone().expect("document");
+    let mut all = Vec::new();
+    shadow_including(document.root(), &mut all);
+    let xb = all.iter().find(|n| n.get_attribute("id").as_deref() == Some("xb")).expect("x-b");
+    let laid = styles(&engine, view);
+    assert_eq!(
+        laid[&xb.id.raw()].color,
+        rustkit_css::Color::from_rgb(255, 255, 255),
+        ":host-context(.dark) applies in the layout after the write"
+    );
 }

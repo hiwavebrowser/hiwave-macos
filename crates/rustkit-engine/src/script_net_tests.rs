@@ -20,6 +20,10 @@ pub(crate) struct Server {
     /// Every request in arrival order: its path, when it arrived, and when
     /// its answer was written.
     pub(crate) requests: Arc<Mutex<Vec<ServedRequest>>>,
+    /// Paths starting with `/gate` are not answered until this is set (`release`): a response a
+    /// test holds in flight for as long as it needs, whatever the speed of the machine.
+    #[cfg_attr(not(feature = "headless"), allow(dead_code))]
+    pub(crate) gate: Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[derive(Debug, Clone)]
@@ -34,6 +38,12 @@ pub(crate) struct ServedRequest {
 }
 
 impl Server {
+    /// Answer the requests held at `/gate...`, now and later.
+    #[cfg_attr(not(feature = "headless"), allow(dead_code))]
+    pub(crate) fn release(&self) {
+        self.gate.store(true, Ordering::SeqCst);
+    }
+
     /// The requests for `path`, in arrival order.
     pub(crate) fn served(&self, path: &str) -> Vec<ServedRequest> {
         self.requests
@@ -47,7 +57,7 @@ impl Server {
 }
 
 /// `/echo` answers with the request body, `/slow*` after 300 ms, `/beacon*`
-/// after 2 s, anything with `delay=<ms>` in its query after that long,
+/// after 2 s, `/gate*` when the test calls `release`, anything with `delay=<ms>` in its query after that long,
 /// anything else with its own path as the body.
 fn serve() -> Server {
     serve_routes(Vec::new())
@@ -74,12 +84,15 @@ pub(crate) fn serve_byte_routes(routes: Vec<(&'static str, &'static str, Vec<u8>
     let counted = hits.clone();
     let requests: Arc<Mutex<Vec<ServedRequest>>> = Arc::new(Mutex::new(Vec::new()));
     let logged = requests.clone();
+    let gate = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let gated = gate.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let Ok(mut stream) = stream else { continue };
             let counted = counted.clone();
             let logged = logged.clone();
             let routes = routes.clone();
+            let gate = gated.clone();
             std::thread::spawn(move || {
                 let mut request = Vec::new();
                 let mut buf = [0u8; 2048];
@@ -118,6 +131,13 @@ pub(crate) fn serve_byte_routes(routes: Vec<(&'static str, &'static str, Vec<u8>
                 // A fixed route can be slow too: `/held...`.
                 if path.starts_with("/held") {
                     std::thread::sleep(Duration::from_millis(300));
+                }
+                // `/gate...` waits for `Server::release` (60 s at most, so a test that dies leaks no thread).
+                if path.starts_with("/gate") {
+                    let held = Instant::now();
+                    while !gate.load(Ordering::SeqCst) && held.elapsed() < Duration::from_secs(60) {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
                 }
                 // Any path with `delay=<ms>` in its query answers that late.
                 if let Some(ms) = path
@@ -165,7 +185,7 @@ pub(crate) fn serve_byte_routes(routes: Vec<(&'static str, &'static str, Vec<u8>
             });
         }
     });
-    Server { port, hits, requests }
+    Server { port, hits, requests, gate }
 }
 
 struct Rig {

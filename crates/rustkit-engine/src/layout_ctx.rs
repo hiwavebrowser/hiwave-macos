@@ -683,6 +683,18 @@ pub(crate) struct ViewLayout {
     /// styled its inline svgs with, for `getComputedStyle(fill / stroke)`
     /// on svg content (`svg_computed`, A2.1).
     pub(crate) svg_paint: RefCell<Option<Rc<crate::svg_computed::SvgPaintSnapshot>>>,
+    /// The inline `<svg>` elements whose `inline` display the build made `inline-block` (a
+    /// replaced box at the inline level): `getComputedStyle` reads `inline`, as in Chrome
+    /// (SVG-CHILD-COMPUTED-STYLE). Each build of an svg adds or drops it; a kept one stays.
+    pub(crate) svg_inline_display: RefCell<std::collections::HashSet<usize>>,
+    /// SVG-CHILD-COMPUTED-STYLE: the inline svgs whose content each build styles for script
+    /// (`HiddenStyles::svg_wanted` taken), kept while the page reads that content
+    /// (`svg_style_reads`) and dropped after `HIDDEN_WALK_GRACE_BUILDS` builds with no read.
+    pub(crate) svg_walked: RefCell<std::collections::HashSet<usize>>,
+    /// Reads of svg content's notes since the last build.
+    pub(crate) svg_style_reads: std::cell::Cell<u32>,
+    /// Builds since the page last read svg content's notes or asked for more.
+    pub(crate) svg_quiet_builds: std::cell::Cell<u32>,
     /// The keys of the engine's `svg_cache` that this view's inline svg
     /// passes parsed for an svg holding a moving svg paint value (A2.2):
     /// one per frame, evicted by this view's next pass that no longer uses
@@ -717,6 +729,9 @@ pub(crate) struct ViewLayout {
     /// document a container query length unit (`cq*`): the walk runs and
     /// container sizes are measured.
     pub(crate) container_rules: Cell<bool>,
+    /// CNN-REPLAY-30S: the attribute names the last build's sheets read through `attr()` in a
+    /// value (`None`: one could not be told).
+    pub(crate) attr_reads: RefCell<Rc<Option<Vec<String>>>>,
     /// CQ-UNITS: a build of this document parsed a `cq*` unit without the
     /// walk (one in an inline style, which the sheet scan does not see);
     /// its builds run the walk from then on. Cleared with the document.
@@ -831,6 +846,10 @@ pub(crate) struct ViewLayout {
     /// such restyle's build went into.
     pub(crate) script_roots: RefCell<Option<Vec<usize>>>,
     pub(crate) script_walked: Cell<Option<usize>>,
+    /// C2X-ROOT-CLASS-PAINT: every element in `script_roots` was written in a way the sheets say
+    /// changes only paint (`restyle_invalidation::PAINT_DECLARED`): the restyle needs no kept
+    /// tree to compare with, and may start at the root element or body.
+    pub(crate) script_roots_declared: Cell<bool>,
     /// REG-TRANS-FASTPATH: a registered custom property's transition runs, so the animation frame
     /// took no paint-only path (`animation_frame`); the elements that animate (raw NodeIds), for
     /// the coming relayout to restyle alone on the LPF1 short path (`Engine::relayout`). Under
@@ -982,6 +1001,9 @@ pub(crate) struct BoxlessStyle {
     /// Styled by `note_hidden_subtree_styles` (under a box-less ancestor):
     /// a read of it counts toward `ViewLayout::hidden_style_reads`.
     pub(crate) hidden: bool,
+    /// Styled as an inline svg's content (SVG-CHILD-COMPUTED-STYLE): a read of it counts toward
+    /// `ViewLayout::svg_style_reads` instead.
+    pub(crate) svg: bool,
 }
 
 #[cfg(test)]

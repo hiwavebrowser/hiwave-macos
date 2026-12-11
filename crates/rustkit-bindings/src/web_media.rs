@@ -439,7 +439,7 @@ pub(crate) fn install(
         "__rk.mediaCall = globalThis.__rustkit_media; delete globalThis.__rustkit_media;",
     )?;
     // MediaSource, SourceBuffer, SourceBufferList, navigator.mediaCapabilities.
-    runtime.evaluate_with_host(include_str!("web_mse.js"))?;
+    runtime.install_with_host(include_str!("web_mse.js"))?;
     Ok(())
 }
 

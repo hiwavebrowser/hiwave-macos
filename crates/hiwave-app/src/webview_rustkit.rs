@@ -8,7 +8,7 @@ use super::shield_adapter::create_shield_interceptor_with_switch;
 use super::webview::IWebContent;
 use hiwave_core::{HiWaveError, HiWaveResult};
 use rustkit_engine::{
-    connect, content_thread_enabled, ContentThread, EngineBuilder, EngineViewId, FrameCommit,
+    connect, content_thread_enabled, ContentThread, DialogAnswer, DialogReply, DialogRequest, EngineBuilder, EngineViewId, FrameCommit,
     LoadState, PageCmd, PageEndpoint, PageEvent, PageHandle, PageInput, WindowSurface,
 };
 use rustkit_viewhost::Bounds;
@@ -114,6 +114,10 @@ pub struct RustKitView {
     /// What an internal page ([`Self::load_internal_page`]) posted, with
     /// its navigation id, in order.
     internal_reads: RefCell<Vec<(u64, String)>>,
+    /// DIALOGS: the page's alert, confirm or prompt the window has not
+    /// answered (content thread only: the page's script waits on it). One
+    /// at a time: a newer one replaces it, and dropping the reply cancels.
+    dialog: RefCell<Option<(DialogRequest, DialogReply)>>,
     /// CH3.A7: the app owns this view (its chrome, a panel), so the
     /// documents it loads with `load_html_internal` get the app bridge.
     /// A content view never does.
@@ -272,6 +276,37 @@ fn live_turn_budget_ms(raw: Option<&str>, marker: Option<&str>) -> u64 {
         .unwrap_or(LIVE_TURN_BUDGET_MS)
 }
 
+/// The one cookie jar every content view's engine uses (MULTI-VIEW-TABS,
+/// R2 on #1828): with an engine per tab, a jar per engine would keep a login
+/// in its own tab and lose it on close or discard.
+#[cfg(not(test))]
+fn content_cookie_jar() -> Arc<rustkit_net::CookieJar> {
+    static JAR: std::sync::OnceLock<Arc<rustkit_net::CookieJar>> = std::sync::OnceLock::new();
+    Arc::clone(JAR.get_or_init(|| Arc::new(rustkit_net::CookieJar::new())))
+}
+
+/// In tests each builder gets a jar of its own: tests run in parallel and
+/// every local test server is `127.0.0.1` (cookies ignore the port). A test
+/// that wants views to share one passes it ([`RustKitView::headless_in_jar`]).
+#[cfg(test)]
+fn content_cookie_jar() -> Arc<rustkit_net::CookieJar> {
+    Arc::new(rustkit_net::CookieJar::new())
+}
+
+/// The builder for an app-owned page (chrome, shelf, Inspector, settings):
+/// no shared cookie jar. Its engine keeps a jar of its own, empty, so a
+/// request from a page with no URL (same-origin by default) never carries
+/// the user's site cookies (R2 on #1842).
+fn app_engine_builder() -> EngineBuilder {
+    content_engine_builder()
+}
+
+/// The builder for a web content view: [`content_engine_builder`] with the
+/// cookie jar every tab shares.
+fn content_view_builder() -> EngineBuilder {
+    content_engine_builder().cookie_jar(content_cookie_jar())
+}
+
 /// The engine builder for content views, before the shield is attached.
 fn content_engine_builder() -> EngineBuilder {
     let turn_budget = live_turn_budget_ms(
@@ -330,18 +365,24 @@ fn render_every_wake() -> bool {
 }
 
 impl RustKitView {
-    /// Create a new RustKit view.
+    /// An app-owned page's view (chrome, shelf, Inspector, settings): no
+    /// shield, no shared cookie jar.
     pub fn new(window: &Window, bounds: Bounds) -> HiWaveResult<Self> {
-        Self::with_shield_counter(window, bounds, None)
+        Self::build(window, bounds, app_engine_builder(), None)
     }
 
-    /// Create a new RustKit view with a shared blocked request counter and
-    /// the Settings "shield" switch, which the interceptor reads on every
-    /// request, so turning it off reaches this view while it is open
-    /// (SHIELD-SETTING-UNWIRED).
-    pub fn with_shield_counter(
+    /// A web content view: the shield, counting into its counter and
+    /// reading the Settings "shield" switch on every request, so turning it
+    /// off reaches this view while it is open (SHIELD-SETTING-UNWIRED), and
+    /// the cookie jar every tab shares.
+    pub fn content(window: &Window, bounds: Bounds, shield: (Arc<AtomicU64>, Arc<AtomicBool>)) -> HiWaveResult<Self> {
+        Self::build(window, bounds, content_view_builder(), Some(shield))
+    }
+
+    fn build(
         window: &Window,
         bounds: Bounds,
+        builder: EngineBuilder,
         shield: Option<(Arc<AtomicU64>, Arc<AtomicBool>)>,
     ) -> HiWaveResult<Self> {
         let blocked_counter = shield.as_ref().map(|(counter, _)| counter.clone());
@@ -352,8 +393,8 @@ impl RustKitView {
             .map_err(|e| HiWaveError::WebView(format!("Failed to get window handle: {}", e)))?
             .as_raw();
 
-        // Create engine builder with shield interceptor if counter provided
-        let mut builder = content_engine_builder();
+        // Add the shield interceptor if a counter is provided.
+        let mut builder = builder;
 
         // Add shield interceptor if counter is provided
         let counter_clone = blocked_counter.clone();
@@ -417,7 +458,7 @@ impl RustKitView {
     /// A flag-off content view with no window (tests).
     #[cfg(test)]
     pub(crate) fn headless(bounds: Bounds) -> Self {
-        let mut engine = content_engine_builder().build().expect("engine (no GPU?)");
+        let mut engine = content_view_builder().build().expect("engine (no GPU?)");
         let view_id = engine.create_headless_view(bounds).expect("headless view");
         let (handle, endpoint) = connect(engine, view_id);
         Self::from_parts(
@@ -435,8 +476,22 @@ impl RustKitView {
     /// is no surface, so nothing is presented.
     #[cfg(test)]
     pub(crate) fn headless_content(bounds: Bounds) -> Self {
-        let thread = ContentThread::spawn(content_engine_builder(), bounds).expect("content thread");
+        let thread = ContentThread::spawn(content_view_builder(), bounds).expect("content thread");
         Self::from_parts(None, None, Some(thread), None, None, None, 0)
+    }
+
+    /// A headless view (content thread or inline) whose engine uses `jar`:
+    /// tests that check one jar across tab views.
+    #[cfg(test)]
+    pub(crate) fn headless_in_jar(bounds: Bounds, jar: Arc<rustkit_net::CookieJar>, content_thread: bool) -> Self {
+        let builder = content_engine_builder().cookie_jar(jar);
+        if content_thread {
+            return Self::headless_content_with(builder, bounds);
+        }
+        let mut engine = builder.build().expect("engine (no GPU?)");
+        let view_id = engine.create_headless_view(bounds).expect("headless view");
+        let (handle, endpoint) = connect(engine, view_id);
+        Self::from_parts(Some(handle), Some(Rc::new(RefCell::new(endpoint))), None, None, Some(view_id), None, 0)
     }
 
     /// [`Self::headless_content`] on `builder`: the app's content builder
@@ -480,6 +535,7 @@ impl RustKitView {
             chrome_updates: RefCell::new(ChromeUpdates::default()),
             ipc_inbox: RefCell::new(Vec::new()),
             internal_reads: RefCell::new(Vec::new()),
+            dialog: RefCell::new(None),
             app_owned: Cell::new(false),
             zoom_level: RefCell::new(1.0),
             visible: RefCell::new(true),
@@ -856,6 +912,44 @@ impl RustKitView {
             self.submit(PageCmd::SetVisible { visible });
         }
         true
+    }
+
+    /// MULTI-VIEW-TABS: show this tab's page view or hide it behind the
+    /// shown one. The `NSView` is hidden (no input, no drawing) and the page
+    /// hears `SetVisible`. A view with no `NSView` (tests) only hears it.
+    /// Hidden, the page also loses the window's focus: its held input is
+    /// released and it hears `blur` (`PageInput::TabFocus`).
+    ///
+    /// Both commands are queued even while an inline load holds the page
+    /// (R2 on #1842): the load's next safe point applies them, where
+    /// [`Self::submit`] would drop them.
+    pub fn set_tab_shown(&self, shown: bool) {
+        rustkit_viewhost::set_raw_view_hidden(self.host_view, !shown);
+        if !self.is_open() {
+            return;
+        }
+        if *self.visible.borrow() != shown {
+            *self.visible.borrow_mut() = shown;
+            self.submit_queued(PageCmd::SetVisible { visible: shown });
+        }
+        self.submit_queued(PageCmd::Input(PageInput::TabFocus { focused: shown }));
+    }
+
+    /// [`Self::submit`] that never drops: an inline page busy with a load
+    /// gets the command on its channel, read at the load's next safe point.
+    fn submit_queued(&self, cmd: PageCmd) {
+        if let Some(thread) = &self.content {
+            thread.enqueue(cmd);
+            return;
+        }
+        let Some(handle) = self.handle.as_ref() else { return };
+        handle.send(cmd);
+        let Ok(mut endpoint) = self.endpoint.as_ref().expect("inline page endpoint").try_borrow_mut() else {
+            return;
+        };
+        endpoint.drain(self.live_runtime.as_ref());
+        drop(endpoint);
+        self.drop_events();
     }
 
     /// What [`Self::set_page_visible`] last told the page (true until it is called). Tests only.
@@ -1348,6 +1442,12 @@ impl RustKitView {
         self.pending_load.borrow().is_some()
     }
 
+    /// Whether the page is loading, as the chrome's spinner shows it: a load
+    /// the event loop drives, or one the content thread last reported.
+    pub fn page_loading(&self) -> bool {
+        self.is_loading() || *self.loading.borrow()
+    }
+
     /// Poll the load in progress for at most [`LOAD_SLICE`] (call this in
     /// the event loop). Returns true while the load goes on: the caller
     /// returns to tao and wakes again soon. Always false on the content
@@ -1440,6 +1540,20 @@ impl RustKitView {
         if let Some(on) = self.pending_attach.take() {
             let _ = self.devtools_ask(rustkit_engine::DevtoolsQuery::Attach(on));
         }
+    }
+
+    /// Run `script` and hand back its answer on a receiver, on either path:
+    /// the content thread answers after the page's current turn; the inline
+    /// page answers before this returns. A closed receiver: no answer.
+    pub fn eval_answer(&self, script: &str) -> oneshot::Receiver<Result<String, String>> {
+        if let Some(thread) = &self.content {
+            return thread.eval(script);
+        }
+        let (tx, rx) = oneshot::channel();
+        if let Some(answer) = self.ask(|reply| PageCmd::Eval { script: script.to_string(), reply }) {
+            let _ = tx.send(answer);
+        }
+        rx
     }
 
     /// Execute JavaScript synchronously on the flag-off path. The content
@@ -1635,9 +1749,36 @@ impl RustKitView {
                 PageEvent::Cursor(_) | PageEvent::Tooltip(_) | PageEvent::ContextMenu { .. } => {
                     self.pointer_event(&event)
                 }
+                PageEvent::Dialog { request, reply } => self.page_dialog(request, reply),
                 PageEvent::Unresponsive | PageEvent::Closed => {}
             }
         }
+    }
+
+    /// DIALOGS: a dialog the page asked for. The test hook answers it at
+    /// once ([`test_dialog_answer`]); otherwise it waits for the window.
+    fn page_dialog(&self, request: DialogRequest, reply: DialogReply) {
+        if let Some(answer) = test_dialog_answer() {
+            info!(kind = ?request.kind, answer = answer_word(&answer), "Dialog auto-answered (test hook)");
+            reply.answer(answer);
+            return;
+        }
+        // #1838 R2: a view with no window to show the sheet on (a headless
+        // view) cancels at once, as before dialogs were shown; the page never
+        // waits on a dialog nobody can see.
+        if self.host_view == 0 {
+            info!(kind = ?request.kind, "Dialog cancelled: the view has no window");
+            reply.answer(DialogAnswer::Dismiss);
+            return;
+        }
+        info!(kind = ?request.kind, message_len = request.message.len(), frame = request.frame, "Dialog waiting for the window");
+        *self.dialog.borrow_mut() = Some((request, reply));
+    }
+
+    /// DIALOGS: the page's dialog the window has not shown, while the page
+    /// still waits on it (one it gave up on is dropped here).
+    pub fn take_dialog(&self) -> Option<(DialogRequest, DialogReply)> {
+        self.dialog.borrow_mut().take().filter(|(_, reply)| !reply.abandoned())
     }
 
     /// CH3.A8: once a turn, keep the page's accessibility tree coming
@@ -1776,7 +1917,7 @@ impl RustKitView {
         // Measured (or counted `no_frame`) by that call: a redraw of this
         // commit (a resize) must not measure its inputs again (LAT1c).
         if let Some(latest) = self.latest_commit.borrow_mut().as_mut() {
-            latest.take_inputs();
+            latest.presented();
         }
         if let Err(error) = presented {
             warn!(%error, "content frame was not presented");
@@ -1882,6 +2023,49 @@ fn shown_in_address_bar(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https" | "file")
 }
 
+/// DIALOGS test hook, for the real-window checks: with
+/// `HIWAVE_TEST_HOOKS=1`, `HIWAVE_TEST_DIALOG_ANSWERS` answers the page's
+/// dialogs in order, so automation never shows, clicks or dismisses a real
+/// one: a comma list of `accept`, `dismiss` or `accept:<text>` (a prompt's
+/// text; no commas). Past the list, or with an unknown word, `dismiss`.
+/// Unset (the default): `None`, and the window shows the dialog. Not in
+/// release builds (as the other hooks), where it is always `None`.
+#[cfg(not(any(debug_assertions, feature = "test-hooks")))]
+fn test_dialog_answer() -> Option<DialogAnswer> {
+    None
+}
+
+#[cfg(any(debug_assertions, feature = "test-hooks"))]
+fn test_dialog_answer() -> Option<DialogAnswer> {
+    use std::sync::Mutex;
+    static ANSWERS: std::sync::OnceLock<Option<Mutex<std::collections::VecDeque<String>>>> = std::sync::OnceLock::new();
+    let answers = ANSWERS.get_or_init(|| {
+        let hooks = std::env::var("HIWAVE_TEST_HOOKS").is_ok_and(|v| v == "1");
+        let list = std::env::var("HIWAVE_TEST_DIALOG_ANSWERS").ok().filter(|_| hooks)?;
+        Some(Mutex::new(list.split(',').map(str::to_string).collect()))
+    });
+    let word = answers.as_ref()?.lock().ok()?.pop_front().unwrap_or_default();
+    Some(parse_dialog_answer(&word))
+}
+
+#[cfg_attr(not(any(debug_assertions, feature = "test-hooks")), allow(dead_code))]
+fn parse_dialog_answer(word: &str) -> DialogAnswer {
+    match word.trim() {
+        "accept" => DialogAnswer::Accept,
+        w if w.starts_with("accept:") => DialogAnswer::AcceptWith(w["accept:".len()..].to_string()),
+        _ => DialogAnswer::Dismiss,
+    }
+}
+
+/// The answer's kind for a log line (never a prompt's text).
+fn answer_word(answer: &DialogAnswer) -> &'static str {
+    match answer {
+        DialogAnswer::Accept => "accept",
+        DialogAnswer::AcceptWith(_) => "accept-with-text",
+        DialogAnswer::Dismiss => "dismiss",
+    }
+}
+
 fn stale(accepted: u64, event: &PageEvent) -> bool {
     let nav_id = match event {
         PageEvent::Title { nav_id, .. }
@@ -1899,6 +2083,7 @@ fn stale(accepted: u64, event: &PageEvent) -> bool {
         | PageEvent::Cursor(_)
         | PageEvent::Tooltip(_)
         | PageEvent::ContextMenu { .. }
+        | PageEvent::Dialog { .. }
         | PageEvent::Unresponsive
         | PageEvent::Closed => 0,
     };
@@ -2007,6 +2192,44 @@ impl IWebContent for RustKitView {
 mod tests {
     use super::*;
 
+    /// #1838 R2: an app page on a content thread (a panel: Settings' "Clear
+    /// data" asks `confirm()`) gets its dialog answered or taken down, never
+    /// left waiting. With no window to show it on (this headless view), the
+    /// answer is a cancel at once.
+    #[test]
+    fn a_panels_confirm_is_answered() {
+        use std::time::{Duration, Instant};
+        let view = RustKitView::headless_content(Bounds::new(0, 0, 400, 300));
+        view.set_app_owned();
+        view.load_html_internal(
+            "<!doctype html><script>setTimeout(function () { \
+               window.ipc.postMessage(JSON.stringify({ cmd: 'answered', value: String(confirm('Delete?')) })); }, 0);</script>",
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut got = Vec::new();
+        while !got.iter().any(|m: &String| m.contains("answered")) {
+            assert!(Instant::now() < deadline, "the panel's confirm() never returned: {got:?}");
+            if !view.step_load() {
+                view.process_events();
+            }
+            got.extend(view.take_ipc_messages());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(got.iter().any(|m| m.contains(r#""value":"false""#)), "{got:?}");
+    }
+
+    /// The real-window test hook's words (`HIWAVE_TEST_DIALOG_ANSWERS`).
+    #[test]
+    fn the_dialog_test_hook_reads_its_words() {
+        assert_eq!(parse_dialog_answer("accept"), DialogAnswer::Accept);
+        assert_eq!(parse_dialog_answer(" dismiss"), DialogAnswer::Dismiss);
+        assert_eq!(parse_dialog_answer("accept:hi there"), DialogAnswer::AcceptWith("hi there".into()));
+        assert_eq!(parse_dialog_answer("accept:"), DialogAnswer::AcceptWith(String::new()));
+        assert_eq!(parse_dialog_answer("ok"), DialogAnswer::Dismiss);
+        assert_eq!(parse_dialog_answer(""), DialogAnswer::Dismiss);
+    }
+
     #[test]
     fn content_views_get_the_live_script_budget() {
         let builder = content_engine_builder();
@@ -2041,6 +2264,17 @@ mod tests {
         for unchanged in ["", "0", "300001", "3600000", "-5", "60s", " 60000", "6e4", "999999999"] {
             assert_eq!(live_turn_budget_ms(Some(unchanged), Some("1")), 5_000, "{unchanged:?}");
         }
+    }
+
+    /// R2 on #1842: an app-owned page (chrome, shelf, Inspector, settings)
+    /// has no URL, so a request from it counts as same-origin; with the
+    /// content jar it would send and store the user's site cookies. App pages
+    /// get none (their engine keeps its own, empty jar); web content views get
+    /// the shared one.
+    #[test]
+    fn app_views_do_not_get_the_content_jar() {
+        assert!(app_engine_builder().config().cookie_jar.is_none(), "an app page has no shared jar");
+        assert!(content_view_builder().config().cookie_jar.is_some(), "a content view has the shared jar");
     }
 
     #[test]

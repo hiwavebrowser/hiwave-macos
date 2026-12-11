@@ -37,7 +37,10 @@ binary and compare the frames (or `node tools/parity_oracle/realsite.mjs diff` a
 archived chrome.png). Requests the HAR does not hold are answered 404 and listed in misses.txt;
 media bodies were not archived, so images replay as misses. The replay starts at the main
 document the recorded redirects led to (`--url` overrides it): the capture follows a redirect
-itself, straight to its target rather than through the replay proxy.
+itself, straight to its target rather than through the replay proxy. Like the board's capture,
+the replay follows the page's own script navigations (--follow-script-navigation
+FOLLOW_SCRIPT_NAV) through the proxy, so a home behind a JS interstitial replays the page the
+recording landed on.
 """
 
 import argparse
@@ -54,6 +57,8 @@ from urllib.parse import urljoin
 from pathlib import Path
 
 DEFAULT_CAP_MB = 50
+# Script navigations the board's capture and its replay follow (NAV-FOLLOW-HOME-SCRIPT-NAV).
+FOLLOW_SCRIPT_NAV = 3
 MEDIA_PREFIXES = ("image/", "video/", "audio/")
 # Small text that drives layout (viewBox-sized icons): kept like fonts, not dropped as media.
 KEPT_MEDIA = ("image/svg+xml",)
@@ -308,7 +313,8 @@ def replay_site(har_gz, url, capture_bin, out_dir, server=None, width=1280, heig
             frame, dl = out / "rustkit.ppm", out / "rustkit-display-list.json"
             cmd = [str(capture_bin), "--url", url, "--replay-proxy", proxy, "--width", str(width),
                    "--height", str(height), "--timeout-ms", str(timeout_ms), "--dump-frame", str(frame),
-                   "--dump-display-list", str(dl), *extra_args]
+                   "--dump-display-list", str(dl), "--follow-script-navigation", str(FOLLOW_SCRIPT_NAV),
+                   *extra_args]
             started = time.time()
             try:
                 p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_ms / 1000 + 15)
