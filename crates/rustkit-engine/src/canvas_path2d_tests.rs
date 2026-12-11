@@ -210,6 +210,129 @@ fn member_lengths_and_mirrored_round_rects_answer_as_chrome() {
     probe(SCRIPT_3, CHROME_148_3);
 }
 
+/// #1817 follow-up (b): overload resolution of `isPointInPath` and `isPointInStroke` when the first
+/// argument is not a Path2D. Three arguments to `isPointInPath` are `(x, y, rule)` (an object
+/// is a number, NaN); four, and any three to `isPointInStroke`, need a Path2D. Chrome 148
+/// answers for each probe (`--dump-dom`, 2026-12-09).
+const SCRIPT_4: &str = r#"(function () {
+var r=[]; function rec(k,f){ try { r.push(k+'='+f()); } catch(e) { r.push(k+'=!'+e.name); } }
+var c=document.createElement('canvas'); c.width=100; c.height=100; var x=c.getContext('2d');
+x.beginPath(); x.rect(0,0,50,50);
+rec('ipp.obj.rule', function(){ return x.isPointInPath({},1,'nonzero'); });
+rec('ipp.obj.evenodd', function(){ return x.isPointInPath({valueOf:function(){return 5;}},5,'evenodd'); });
+rec('ipp.obj.num', function(){ return x.isPointInPath({},1,1); });
+rec('ipp.obj.2', function(){ return x.isPointInPath({},1); });
+rec('ipp.null.rule', function(){ return x.isPointInPath(null,1,'nonzero'); });
+rec('ipp.str.rule', function(){ return x.isPointInPath('5',5,'nonzero'); });
+rec('ipp.obj.4', function(){ return x.isPointInPath({},1,1,'nonzero'); });
+rec('ips.obj.2', function(){ return x.isPointInStroke({},1); });
+rec('ips.obj.3', function(){ return x.isPointInStroke({},1,1); });
+rec('ips.null.3', function(){ return x.isPointInStroke(null,1,1); });
+rec('ipp.p2d.rule', function(){ return x.isPointInPath(new Path2D(),1,'nonzero'); });
+return r.join('|');
+})()"#;
+
+const CHROME_148_4: &[&str] = &[
+    "ipp.obj.rule=false",
+    "ipp.obj.evenodd=true",
+    "ipp.obj.num=!TypeError",
+    "ipp.obj.2=false",
+    "ipp.null.rule=true",
+    "ipp.str.rule=true",
+    "ipp.obj.4=!TypeError",
+    "ips.obj.2=false",
+    "ips.obj.3=!TypeError",
+    "ips.null.3=!TypeError",
+    "ipp.p2d.rule=false",
+];
+
+#[test]
+fn point_tests_pick_their_overload_as_chrome_does() {
+    probe(SCRIPT_4, CHROME_148_4);
+}
+
+/// #1817 R1 nit 3: a `{x, y}` radius is an elliptical corner (a missing member is 0), scaled with
+/// the others (x radii against the width, y radii against the height), mirrored under a negative size.
+/// Chrome 148 answers for each probe (`--dump-dom`, 2026-12-09).
+const SCRIPT_5: &str = r#"(function () {
+var r=[]; function rec(k,f){ try { r.push(k+'='+f()); } catch(e) { r.push(k+'=!'+e.name); } }
+var c=document.createElement('canvas'); c.width=100; c.height=100; var x=c.getContext('2d');
+function hit(p, pts){ return pts.map(function(q){ return x.isPointInPath(p,q[0],q[1])?1:0; }).join(''); }
+var G=[[11,11],[13,17],[17,13],[12,12],[20,12],[12,20],[50,50],[88,12],[88,88],[12,88]];
+rec('e.tl', function(){ var p=new Path2D(); p.roundRect(10,10,80,80,[{x:30,y:5}]); return hit(p,G); });
+rec('e.tall', function(){ var p=new Path2D(); p.roundRect(10,10,80,80,[{x:5,y:30}]); return hit(p,G); });
+rec('e.default', function(){ var p=new Path2D(); p.roundRect(10,10,80,80,[{x:30}]); return hit(p,G); });
+rec('e.ydefault.only', function(){ var p=new Path2D(); p.roundRect(10,10,80,80,[{y:30}]); return hit(p,G); });
+rec('e.four', function(){ var p=new Path2D(); p.roundRect(10,10,80,80,[{x:40,y:10},{x:10,y:40},{x:40,y:10},{x:10,y:40}]); return hit(p,G); });
+rec('e.scaled', function(){ var p=new Path2D(); p.roundRect(10,10,80,80,[{x:100,y:20}]); return hit(p,[[11,11],[50,12],[12,50],[50,50],[12,30],[30,12]]); });
+rec('e.scaled.y', function(){ var p=new Path2D(); p.roundRect(10,10,80,80,[{x:20,y:100}]); return hit(p,[[11,11],[50,12],[12,50],[50,50],[12,30],[30,12]]); });
+rec('e.negw', function(){ var p=new Path2D(); p.roundRect(90,10,-80,80,[{x:30,y:5},0,0,0]); return hit(p,G); });
+rec('e.negh', function(){ var p=new Path2D(); p.roundRect(10,90,80,-80,[{x:30,y:5},0,0,0]); return hit(p,G); });
+rec('e.neg.val', function(){ var p=new Path2D(); p.roundRect(10,10,80,80,[{x:-1,y:5}]); return 'no'; });
+rec('e.neg.y', function(){ var p=new Path2D(); p.roundRect(10,10,80,80,{x:5,y:-1}); return 'no'; });
+rec('e.single.obj', function(){ var p=new Path2D(); p.roundRect(10,10,80,80,{x:30,y:5}); return hit(p,G); });
+rec('e.nan', function(){ var p=new Path2D(); p.roundRect(10,10,80,80,[{x:NaN,y:5}]); return hit(p,[[11,11],[50,50]]); });
+return r.join('|');
+})()"#;
+
+const CHROME_148_5: &[&str] = &[
+    "e.tl=0110111000",
+    "e.tall=0110111000",
+    "e.default=1111111111",
+    "e.ydefault.only=1111111111",
+    "e.four=0100011000",
+    "e.scaled=011111",
+    "e.scaled.y=011111",
+    "e.negw=1111111011",
+    "e.negh=1111111110",
+    "e.neg.val=!RangeError",
+    "e.neg.y=!RangeError",
+    "e.single.obj=0110111000",
+    "e.nan=00",
+];
+
+#[test]
+fn elliptical_round_rect_corners_answer_as_chrome() {
+    probe(SCRIPT_5, CHROME_148_5);
+}
+
+/// #1817 R1 nit 5: an `arcTo` corner stays round when `addPath`'s transform keeps circles circles
+/// (a translation, rotation, uniform scale or flip). A skew or a non-uniform scale makes it an ellipse
+/// and is left as a corner. Chrome 148 answers for each probe (`--dump-dom`, 2026-12-09).
+const SCRIPT_6: &str = r#"(function () {
+var r=[]; function rec(k,f){ try { r.push(k+'='+f()); } catch(e) { r.push(k+'=!'+e.name); } }
+var c=document.createElement('canvas'); c.width=200; c.height=200; var x=c.getContext('2d');
+function hit(p, pts){ return pts.map(function(q){ return x.isPointInPath(p,q[0],q[1])?1:0; }).join(''); }
+function corner(){ var b=new Path2D(); b.moveTo(10,90); b.arcTo(10,10,90,10,40); b.lineTo(90,90); b.closePath(); return b; }
+function through(m){ var a=new Path2D(); a.addPath(corner(), m); return a; }
+var S=Math.sin(Math.PI/6), C=Math.cos(Math.PI/6);
+rec('id', function(){ return hit(through({}),[[11,11],[12,12],[16,16],[60,60]]); });
+rec('translate', function(){ return hit(through({e:20,f:30}),[[31,41],[32,42],[36,46],[80,90]]); });
+rec('scale2', function(){ return hit(through({a:2,d:2}),[[22,22],[24,24],[32,32],[120,120]]); });
+rec('scale.half', function(){ return hit(through({a:.5,d:.5}),[[5.5,5.5],[6,6],[8,8],[30,30]]); });
+rec('rot90', function(){ return hit(through({a:0,b:1,c:-1,d:0,e:100,f:0}),[[89,11],[88,12],[84,16],[50,60]]); });
+rec('rot30', function(){ return hit(through({a:C,b:S,c:-S,d:C,e:50,f:0}),[[50+C*11-S*11,S*11+C*11],[50+C*12-S*12,S*12+C*12],[50+C*16-S*16,S*16+C*16],[50+C*60-S*60,S*60+C*60]]); });
+rec('flipx', function(){ return hit(through({a:-1,e:100}),[[89,11],[88,12],[84,16],[40,60]]); });
+rec('rot.scale', function(){ return hit(through({a:0,b:2,c:-2,d:0,e:200,f:0}),[[178,22],[176,24],[168,32],[100,120]]); });
+return r.join('|');
+})()"#;
+
+const CHROME_148_6: &[&str] = &[
+    "id=0001",
+    "translate=0001",
+    "scale2=0001",
+    "scale.half=0001",
+    "rot90=0001",
+    "rot30=0001",
+    "flipx=0001",
+    "rot.scale=0001",
+];
+
+#[test]
+fn an_arc_to_corner_stays_round_under_a_similarity_transform() {
+    probe(SCRIPT_6, CHROME_148_6);
+}
+
 /// Runs `script` on a blank page and names each answer that is not Chrome 148's.
 fn probe(script: &str, chrome: &[&str]) {
     let mut engine = Engine::new(EngineConfig::default()).expect("engine");

@@ -729,6 +729,9 @@ pub(crate) struct ViewLayout {
     /// document a container query length unit (`cq*`): the walk runs and
     /// container sizes are measured.
     pub(crate) container_rules: Cell<bool>,
+    /// CNN-REPLAY-30S: the attribute names the last build's sheets read through `attr()` in a
+    /// value (`None`: one could not be told).
+    pub(crate) attr_reads: RefCell<Rc<Option<Vec<String>>>>,
     /// CQ-UNITS: a build of this document parsed a `cq*` unit without the
     /// walk (one in an inline style, which the sheet scan does not see);
     /// its builds run the walk from then on. Cleared with the document.
@@ -843,6 +846,10 @@ pub(crate) struct ViewLayout {
     /// such restyle's build went into.
     pub(crate) script_roots: RefCell<Option<Vec<usize>>>,
     pub(crate) script_walked: Cell<Option<usize>>,
+    /// C2X-ROOT-CLASS-PAINT: every element in `script_roots` was written in a way the sheets say
+    /// changes only paint (`restyle_invalidation::PAINT_DECLARED`): the restyle needs no kept
+    /// tree to compare with, and may start at the root element or body.
+    pub(crate) script_roots_declared: Cell<bool>,
     /// REG-TRANS-FASTPATH: a registered custom property's transition runs, so the animation frame
     /// took no paint-only path (`animation_frame`); the elements that animate (raw NodeIds), for
     /// the coming relayout to restyle alone on the LPF1 short path (`Engine::relayout`). Under
