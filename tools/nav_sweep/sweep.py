@@ -45,7 +45,10 @@ Each hop gets one class:
 plus `home-failed` for a site whose home page did not load and `no-links` when discovery found none.
 
 Measurement only. Writes OUT/results.json and OUT/report.md (a site x hop table and the failure
-classes with counts and examples). Every capture waits until the 1-minute load average is at or
+classes with counts and examples). URLs in both lose their query and fragment (they can carry
+session ids and tokens). OUT is local-only: it holds each site's console logs and, while the
+site runs, a copy of its archived HAR (recorded cookies; removed when the site is done), and
+OUT/.gitignore keeps all of it out of git wherever --out points. Every capture waits until the 1-minute load average is at or
 under --max-load (default 14).
 
 Live traffic is rate-limited by the tool, whatever the run: live page loads to one host are at
@@ -74,7 +77,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts"))
@@ -225,6 +228,28 @@ def js_value(raw):
     return json.loads(m.group(1)) if m else raw
 
 
+URL_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://")
+
+
+def without_query(value):
+    """A copy of a results record with every URL's query and fragment dropped."""
+    if isinstance(value, dict):
+        return {k: without_query(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [without_query(v) for v in value]
+    if isinstance(value, str) and URL_RE.match(value):
+        p = urlsplit(value)
+        return urlunsplit((p.scheme, p.netloc, p.path, "", ""))
+    return value
+
+
+def write_results(out, inputs, results):
+    """OUT/results.json with URLs cut to origin and path (R2 6296971239), and OUT/.gitignore so
+    nothing in the local-only out directory is committed if --out lands in a checkout."""
+    (out / ".gitignore").write_text("*\n")
+    (out / "results.json").write_text(json.dumps({"inputs": str(inputs), "results": without_query(results)}, indent=1))
+
+
 def short(url):
     p = urlsplit(url or "")
     return (p.netloc + p.path)[:70] if p.netloc else (url or "")[:70]
@@ -263,6 +288,8 @@ class Replay:
             self.proc.wait(5)
         self.proc.stdout.close()
         self.log.close()
+        # The HAR copy holds the recorded cookies: it does not outlive the site (as chrome.har).
+        self.har.unlink(missing_ok=True)
 
 
 def capture(args, url, actions, workdir, tag, proxy=None, timeout_ms=None, extra=()):
@@ -275,7 +302,9 @@ def capture(args, url, actions, workdir, tag, proxy=None, timeout_ms=None, extra
     acts = Path(workdir) / ("%s.actions.json" % tag)
     acts.write_text(json.dumps(actions), encoding="utf-8")
     cmd = [args.bin, "--url", url, "--width", "1280", "--height", "800", "--timeout-ms", str(timeout_ms),
-           "--actions", str(acts), "--console-log", str(console)]
+           "--actions", str(acts), "--console-log", str(console),
+           # Whole URLs: a hop's target is loaded next. write_results cuts them for the output.
+           "--nav-keep-query"]
     if proxy:
         cmd += ["--replay-proxy", proxy]
     cmd += list(extra)
@@ -591,7 +620,7 @@ def main():
             results.append(sweep_site(args, site, inputs, out))
         except Exception as e:  # a harness failure is recorded, not fatal to the sweep
             results.append({"site": site["id"], "outcome": "harness-error", "error": repr(e), "hops": []})
-        (out / "results.json").write_text(json.dumps({"inputs": str(inputs), "results": results}, indent=1))
+        write_results(out, inputs, results)
     (out / "report.md").write_text(report(results, args))
     print((out / "report.md").read_text())
 

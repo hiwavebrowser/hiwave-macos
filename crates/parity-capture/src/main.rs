@@ -86,9 +86,16 @@ struct Args {
     dump_layout: Option<String>,
 
     /// JSON string or path to JSON file defining interaction sequence
-    /// (wait/click/hover/key/resize/capture; `key` takes `modifiers`)
+    /// (wait/click/hover/key/resize/capture; `key` takes `modifiers`).
+    /// An `eval` step runs its text as page script: use trusted actions files only.
     #[arg(long)]
     actions: Option<String>,
+
+    /// Keep the query and fragment in a click's `navigate` and in
+    /// `navigation_requested` (stripped by default: they can carry tokens).
+    /// For a caller that loads them next and keeps its own output local.
+    #[arg(long)]
+    nav_keep_query: bool,
 
     /// Directory for action capture frames
     #[arg(long)]
@@ -592,6 +599,32 @@ use rustkit_engine::WorkCounters;
 struct NavRequest {
     url: String,
     replace: bool,
+}
+
+/// `url` without its query and fragment, as `script_navigations` records hops (they can carry
+/// tokens). Text that is not an absolute URL is cut at the first `?` or `#`.
+fn without_query(url: &str) -> String {
+    match Url::parse(url) {
+        Ok(mut u) => {
+            u.set_query(None);
+            u.set_fragment(None);
+            u.to_string()
+        }
+        Err(_) => url.split(['?', '#']).next().unwrap_or("").to_string(),
+    }
+}
+
+/// Drop the query and fragment from the navigations the actions report (unless
+/// `--nav-keep-query`; R2 6296971239).
+fn strip_nav_queries(result: &mut CaptureResult) {
+    for step in result.action_results.iter_mut().flatten() {
+        if let Some(url) = step.navigate.as_mut() {
+            *url = without_query(url);
+        }
+    }
+    if let Some(asked) = result.navigation_requested.as_mut() {
+        asked.url = without_query(&asked.url);
+    }
 }
 
 /// One script navigation `--follow-script-navigation` followed: where to (origin and path; the
@@ -1560,6 +1593,9 @@ fn capture(args: &Args, sink: Option<&CollectingSink>, inspector: &mut Option<Ar
         result.navigation_requested = engine
             .take_script_navigation_with_replace(view_id)
             .map(|(url, replace)| NavRequest { url, replace });
+        if !args.nav_keep_query {
+            strip_nav_queries(&mut result);
+        }
     }
 
     // The page as it stands, with no turn to come: a resize observation held for a frame (an
