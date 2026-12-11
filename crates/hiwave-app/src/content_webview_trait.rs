@@ -21,6 +21,9 @@ pub trait ContentWebViewOps {
     /// Route the keyboard to the page (the window's first responder), as a
     /// click on it does. A view that is not RustKit: nothing.
     fn take_keyboard(&self) {}
+    /// #1839 R2: the next page loaded here is the app's tab `tab`'s, so its
+    /// `sessionStorage` is that tab's. A view that is not RustKit: nothing.
+    fn set_storage_tab(&self, _tab: u64) {}
 }
 
 // Implement for WRY WebView
@@ -91,6 +94,10 @@ impl ContentWebViewOps for super::webview_rustkit::RustKitView {
     fn take_keyboard(&self) {
         self.grab_keyboard()
     }
+
+    fn set_storage_tab(&self, tab: u64) {
+        super::webview_rustkit::RustKitView::set_storage_tab(self, tab)
+    }
 }
 
 // Implement for Arc<RustKitView>
@@ -123,6 +130,10 @@ impl ContentWebViewOps for Arc<super::webview_rustkit::RustKitView> {
     fn take_keyboard(&self) {
         self.grab_keyboard()
     }
+
+    fn set_storage_tab(&self, tab: u64) {
+        super::webview_rustkit::RustKitView::set_storage_tab(self, tab)
+    }
 }
 
 // Implement for Arc<ContentWebView>
@@ -154,5 +165,9 @@ impl ContentWebViewOps for Arc<super::content_webview_enum::ContentWebView> {
 
     fn take_keyboard(&self) {
         (**self).take_keyboard()
+    }
+
+    fn set_storage_tab(&self, tab: u64) {
+        (**self).set_storage_tab(tab)
     }
 }

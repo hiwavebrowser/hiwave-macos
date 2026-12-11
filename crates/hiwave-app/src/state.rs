@@ -1029,7 +1029,7 @@ impl AppState {
                     // Close all existing tabs in this workspace
                     let tabs: Vec<_> = self.shell.list_tabs(Some(id)).iter().map(|t| t.id).collect();
                     for tab_id in tabs {
-                        let _ = self.shell.close_tab(tab_id);
+                        let _ = self.close_tab(tab_id);
                     }
                 }
                 id
@@ -1349,6 +1349,14 @@ impl AppState {
             self.next_download_id = 1;
             self.sync_shelf_keys();
         }
+        Ok(())
+    }
+
+    /// Close tab `id` in the shell. Its `sessionStorage` goes with it
+    /// (#1839 R2): every close of a tab comes through here.
+    pub fn close_tab(&mut self, id: TabId) -> HiWaveResult<()> {
+        self.shell.close_tab(id)?;
+        crate::tab_storage_closed(id.0);
         Ok(())
     }
 
@@ -1699,7 +1707,7 @@ impl AppState {
             .entry(workspace_name.clone())
             .or_default()
             .push(item.clone());
-        let _ = self.shell.close_tab(tab_id);
+        let _ = self.close_tab(tab_id);
 
         // Track shelf addition
         if let Ok(parsed_url) = url::Url::parse(&item.url) {
