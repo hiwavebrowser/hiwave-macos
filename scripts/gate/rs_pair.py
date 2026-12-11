@@ -26,7 +26,9 @@ ran a script over the board's 5 s budget is captured again at the app's budget, 
    got depends on the machine's load, so its checks are listed with the reason and neither lost nor
    gained. Cut in the candidate run only, the base settled, it is LOST as `<site>:cut` (a candidate
    slow enough to be cut is what this stage catches; R2 on #1871). The board is scored against
-   Chrome's real wait, so it is not retried on the pinned clock.
+   Chrome's real wait, so it is not retried on the pinned clock. A capture ended by parity-capture's
+   memory cap (`cut: memory`, REPLAY-INTERRUPT-DEFAULT) is NOT COMPARABLE on either side, the
+   candidate's alone included: the cap, not a slowdown, so never lost.
 
 CLI: python3 scripts/gate/rs_pair.py compare <out-dir> [--base base] [--cand cand] [--flakes a,b]
 reads <out-dir>/<base>/*.json and <out-dir>/<cand>/*.json (realsite_board.py --out dirs; summary.json
@@ -190,7 +192,7 @@ def report(res):
     lines = ["RS-PAIR (base -> cand; P pass, f fail)"] + res["rows"]
     lines += ["NOTE %s" % n for n in res["notes"]]
     if res.get("not_comparable"):
-        lines.append("RS-PAIR NOT COMPARABLE (settle cut short, rule 8): %s" % res["not_comparable"])
+        lines.append("RS-PAIR NOT COMPARABLE (settle cut short or memory cut, rule 8): %s" % res["not_comparable"])
     lines.append("RS-PAIR %s: lost %s" % ("GREEN" if res["green"] else "RED", res["lost"]))
     return "\n".join(lines)
 
