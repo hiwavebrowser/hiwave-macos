@@ -343,22 +343,42 @@ fn a_post_form_submitted_then_stop_sends_no_request() {
     );
 }
 
-/// Three `<img>` (no `src`) whose `load` and `error` are logged in `log`; `script` runs inside the
-/// page's own load (so before its `DOMContentLoaded`), `after_load` runs once the load returned.
-/// Live turns then run for 4 s. Returns the log. The images are 1 x 1 PNGs; `?delay=<ms>` makes the
-/// server slow.
-fn image_log(script: &str, after_load: Option<&str>) -> String {
+/// How `image_log` drives the page.
+enum ImageRun {
+    /// No `stop()`: the control.
+    NoStop,
+    /// `stop()` from a timer, once both held images are in flight.
+    TimerStop,
+    /// `stop()` from a `DOMContentLoaded` listener of the page's own script.
+    ListenerStop,
+}
+
+/// Three `<img>` (no `src`) whose `load` and `error` are logged in `log`. c1 and c2 are set to
+/// images the server holds (`/gate...`) until the test releases them, so how fast the machine runs
+/// the page's timers decides nothing: the test says when the stop comes (only after both requests
+/// are in flight, for the timer) and when the held images are answered (after it). c3 is set right
+/// after the stop and answered after 200 ms. Returns the log once the images are all answered.
+fn image_log(run: ImageRun) -> String {
     use crate::image_budget_tests::PNG;
+    const SET_C1_C2: &str = "document.getElementById('c1').src='/gate/s1.png'; \
+document.getElementById('c2').src='/gate/s2.png';";
+    const STOP_AND_SET_C3: &str = "window.stop(); document.getElementById('c3').src='/s3.png?delay=200';";
+    let page_script = match run {
+        ImageRun::ListenerStop => format!(
+            "{SET_C1_C2} document.addEventListener('DOMContentLoaded', function(){{{STOP_AND_SET_C3}}});"
+        ),
+        _ => String::new(),
+    };
     let page = format!(
         "<p id=r>E</p><img id=c1 width=40 height=40><img id=c2 width=40 height=40><img id=c3 width=40 height=40>\
 <script>var log=[]; ['c1','c2','c3'].forEach(function(n){{var e=document.getElementById(n); \
 e.onload=function(){{log.push(n+':load:'+e.naturalWidth)}}; e.onerror=function(){{log.push(n+':error')}}}});</script>\
-<script>{script}</script>"
+<script>{page_script}</script>"
     );
     let routes: Vec<(&'static str, &'static str, Vec<u8>)> = vec![
         ("/", "text/html", page.into_bytes()),
-        ("/s1.png?delay=1000", "image/png", PNG.to_vec()),
-        ("/s2.png?delay=1000", "image/png", PNG.to_vec()),
+        ("/gate/s1.png", "image/png", PNG.to_vec()),
+        ("/gate/s2.png", "image/png", PNG.to_vec()),
         ("/s3.png?delay=200", "image/png", PNG.to_vec()),
     ];
     let server = crate::script_net_tests::serve_byte_routes(routes);
@@ -366,40 +386,80 @@ e.onload=function(){{log.push(n+':load:'+e.naturalWidth)}}; e.onerror=function()
     let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 300 }).expect("view");
     let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    rt.block_on(engine.load_url(view, url)).expect("load_url");
-    if let Some(js) = after_load {
-        engine.execute_script(view, js).unwrap();
+    if matches!(run, ImageRun::ListenerStop) {
+        // The load itself waits on images in flight until its budget is spent, and gives up on
+        // what is still held: so the gate opens by itself 1.5 s into the load. Either way the
+        // test holds: with the fix c1 and c2 are never asked for; without it they are asked for
+        // and answered, early or late, and load.
+        let gate = server.gate.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            gate.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
     }
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    rt.block_on(engine.load_url(view, url)).expect("load_url");
+    // Live turns until `done`, at most 20 s (a machine that slow fails the test, not hides it).
+    let turns_until = |engine: &mut Engine, done: &dyn Fn() -> bool| {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !done() && std::time::Instant::now() < end {
+            rt.block_on(engine.pump_live(view, 16));
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(done(), "the page did not get there within 20 s");
+    };
+    let in_flight = || !server.served("/gate/s1.png").is_empty() && !server.served("/gate/s2.png").is_empty();
+    let c3_asked = || !server.served("/s3.png?delay=200").is_empty();
+    match run {
+        ImageRun::NoStop => {
+            engine
+                .execute_script(view, &format!("{SET_C1_C2} document.getElementById('c3').src='/s3.png?delay=200';"))
+                .unwrap();
+            server.release();
+        }
+        ImageRun::TimerStop => {
+            // The timer waits for `go`, which the test sets once c1 and c2 are in flight.
+            engine
+                .execute_script(
+                    view,
+                    &format!(
+                        "{SET_C1_C2} window.go=false; (function t(){{ if (window.go) {{ {STOP_AND_SET_C3} }} \
+else setTimeout(t, 20); }})();"
+                    ),
+                )
+                .unwrap();
+            turns_until(&mut engine, &in_flight);
+            engine.execute_script(view, "window.go=true").unwrap();
+            turns_until(&mut engine, &c3_asked);
+            server.release();
+        }
+        ImageRun::ListenerStop => {
+            // The stop ran during the load; c3 is asked for after it.
+            turns_until(&mut engine, &c3_asked);
+        }
+    }
+    // The released images arrive (the control: all of them); what the page logged is final soon after.
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(3);
     while std::time::Instant::now() < end {
         rt.block_on(engine.pump_live(view, 16));
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(20));
     }
     let log = engine.execute_script(view, "log.join(' ')").unwrap();
     log.trim_start_matches("String(\"").trim_end_matches("\")").to_string()
 }
 
-const SET_C1_C2: &str = "document.getElementById('c1').src='/s1.png?delay=1000'; \
-document.getElementById('c2').src='/s2.png?delay=1000';";
-
 /// Guard: script-set images load when nothing stops the page.
 #[test]
 fn script_set_images_load_without_a_stop() {
-    let log = image_log("", Some(&format!("{SET_C1_C2} document.getElementById('c3').src='/s3.png?delay=200';")));
+    let log = image_log(ImageRun::NoStop);
     assert!(log.contains("c1:load:1") && log.contains("c2:load:1") && log.contains("c3:load:1"), "{log}");
 }
 
 /// Chrome 148 (R1 #1829, 2026-12-11): a `stop()` from a timer after the load lets go of the images
 /// still in flight (`error`, `naturalWidth` 0); one set after the call loads. Here the two
-/// in-flight images used to load anyway.
+/// in-flight images used to load anyway. Their responses are held until the stop has run.
 #[test]
 fn a_stop_from_a_timer_releases_script_set_images_in_flight() {
-    let log = image_log(
-        "",
-        Some(&format!(
-            "{SET_C1_C2} setTimeout(function(){{window.stop(); document.getElementById('c3').src='/s3.png?delay=200';}}, 300);"
-        )),
-    );
+    let log = image_log(ImageRun::TimerStop);
     assert!(!log.contains("c1:load") && !log.contains("c2:load"), "released images loaded: {log}");
     assert!(log.contains("c3:load:1"), "an image set after the stop must load: {log}");
 }
@@ -408,11 +468,7 @@ fn a_stop_from_a_timer_releases_script_set_images_in_flight() {
 /// images set by a script of the page.
 #[test]
 fn a_stop_from_a_dom_content_loaded_listener_releases_script_set_images() {
-    let script = format!(
-        "{SET_C1_C2} document.addEventListener('DOMContentLoaded', function(){{window.stop(); \
-document.getElementById('c3').src='/s3.png?delay=200';}});"
-    );
-    let log = image_log(&script, None);
+    let log = image_log(ImageRun::ListenerStop);
     assert!(!log.contains("c1:load") && !log.contains("c2:load"), "released images loaded: {log}");
     assert!(log.contains("c3:load:1"), "an image set after the stop must load: {log}");
 }
