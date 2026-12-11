@@ -216,6 +216,55 @@ class LiveBudgetTest(unittest.TestCase):
         self.assertEqual(res["status"], "skipped")
 
 
+class LocalOnlyOutput(unittest.TestCase):
+    """R2 6296971239: query strings can carry tokens and the HAR copy cookies."""
+
+    def test_results_json_drops_queries_and_fragments(self):
+        results = [{"site": "a", "home": "https://a.test/?sid=1", "hops": [
+            {"link": {"href": "https://a.test/p?token=2#f", "text": "keep ? this"},
+             "click": {"navigate": "https://a.test/p?token=2", "navigation_requested": "https://a.test/q#frag"},
+             "target": "https://a.test/p?token=2",
+             "load": {"final_url": "https://b.test/x?y=3", "script_redirects": ["https://b.test/r?z=4"]},
+             "chrome": {"url": "https://a.test/c?w=5#g"}}]}]
+        with tempfile.TemporaryDirectory() as d:
+            sweep.write_results(Path(d), None, results)
+            text = (Path(d) / "results.json").read_text()
+            got = json.loads(text)["results"][0]
+        for needle in ("sid=1", "token=2", "#f", "#frag", "y=3", "z=4", "w=5", "#g"):
+            self.assertNotIn(needle, text)
+        hop = got["hops"][0]
+        self.assertEqual(got["home"], "https://a.test/")
+        self.assertEqual(hop["link"]["href"], "https://a.test/p")
+        self.assertEqual(hop["link"]["text"], "keep ? this", "only URLs are cut")
+        self.assertEqual(hop["load"]["script_redirects"], ["https://b.test/r"])
+        self.assertEqual(results[0]["home"], "https://a.test/?sid=1", "the sweep's own record keeps them")
+
+    def test_the_out_directory_ignores_itself(self):
+        # --out can be anywhere, the repo included: nothing written there is ever committed.
+        with tempfile.TemporaryDirectory() as d:
+            sweep.write_results(Path(d), None, [])
+            self.assertEqual((Path(d) / ".gitignore").read_text().split(), ["*"])
+
+    def test_capture_asks_for_whole_urls_to_follow(self):
+        with tempfile.TemporaryDirectory() as d:
+            stub, argv = Path(d) / "pc", Path(d) / "argv"
+            stub.write_text("#!/bin/sh\necho \"$@\" > %s\necho '{\"status\": \"ok\"}'\n" % argv)
+            stub.chmod(0o755)
+            args = argparse.Namespace(bin=str(stub), timeout_ms=1000, max_load=1e9)
+            sweep.capture(args, "https://a.test/", [], d, "t", proxy="http://127.0.0.1:1")
+            self.assertIn("--nav-keep-query", argv.read_text().split())
+
+    def test_closing_the_replay_removes_its_har_copy(self):
+        with tempfile.TemporaryDirectory() as d:
+            har_gz = Path(d) / "in.har.gz"
+            with gzip.open(har_gz, "wt") as f:
+                json.dump({"log": {"entries": []}}, f)
+            replay = sweep.Replay(har_gz, d)
+            self.assertTrue(replay.har.exists())
+            replay.close()
+            self.assertFalse(replay.har.exists())
+
+
 class ChromeSideBudget(unittest.TestCase):
     """R2 6283648005: every Chrome click target is a live load (the HAR never holds where a click
     goes), and the home too without a HAR; the script gets the gap in both modes."""

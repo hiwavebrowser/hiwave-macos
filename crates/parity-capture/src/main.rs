@@ -3105,22 +3105,26 @@ mod tests {
     /// reports the link to follow (`navigate`); a link whose handler cancels it and sets
     /// `location` reports the script's navigation (`navigation_requested`), after a `live` step;
     /// `eval` steps return what the page script returned; a `--url` load reports `load_ms`.
+    /// Both URLs lose their query and fragment unless `--nav-keep-query` (R2 6296971239).
     #[test]
     fn a_click_reports_the_navigation_it_starts_without_following_it() {
         let _one_at_a_time = LIVE_WAKE_IS_GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
         const PAGE: &str = "<body style=margin:0>\
-            <a id=plain href='/next' style='display:block;height:40px'>next</a>\
+            <a id=plain href='/next?token=t1#top' style='display:block;height:40px'>next</a>\
             <a id=js href='/ignored' style='display:block;height:40px'>js</a>\
             <div id=dead style='height:40px'>dead</div>\
             <script>document.getElementById('js').addEventListener('click', function (e) {\
-              e.preventDefault(); setTimeout(function () { location.href = '/by-script'; }, 50); });</script></body>";
+              e.preventDefault(); setTimeout(function () { location.href = '/by-script?sid=s1#x'; }, 50); });</script></body>";
         const ROUTES: &[(&str, &str)] = &[("/", PAGE)];
         let port = serve_pages(ROUTES);
         let url = format!("http://127.0.0.1:{port}/");
-        let run = |actions: &str| {
-            let args = Args::try_parse_from(["parity-capture", "--url", url.as_str(), "--actions", actions]).unwrap();
+        let run_with = |actions: &str, extra: &[&str]| {
+            let mut argv = vec!["parity-capture", "--url", url.as_str(), "--actions", actions];
+            argv.extend_from_slice(extra);
+            let args = Args::try_parse_from(argv).unwrap();
             run_capture(&args)
         };
+        let run = |actions: &str| run_with(actions, &[]);
         let result = run(r##"[{"type":"eval","text":"String(document.links.length)"},{"type":"click","selector":"#plain"}]"##);
         assert_eq!(result.status, "ok", "{:?}", result.error);
         assert!(result.load_ms.is_some_and(|ms| ms > 0.0));
@@ -3135,6 +3139,15 @@ mod tests {
         assert_eq!(steps[1].status, "ok", "{:?}", steps[1].error);
         let asked = result.navigation_requested.expect("the handler's navigation");
         assert_eq!(asked.url, format!("http://127.0.0.1:{port}/by-script"));
+
+        // The sweep follows them, so it asks for them whole.
+        let kept = run_with(r##"[{"type":"click","selector":"#plain"}]"##, &["--nav-keep-query"]);
+        assert_eq!(
+            kept.action_results.as_ref().unwrap()[0].navigate.as_deref(),
+            Some(format!("http://127.0.0.1:{port}/next?token=t1#top").as_str())
+        );
+        let kept = run_with(r##"[{"type":"click","selector":"#js"},{"type":"live","ms":400}]"##, &["--nav-keep-query"]);
+        assert_eq!(kept.navigation_requested.expect("asked").url, format!("http://127.0.0.1:{port}/by-script?sid=s1#x"));
 
         let result = run(r##"[{"type":"click","selector":"#dead"},{"type":"live","ms":100}]"##);
         assert_eq!(result.action_results.as_ref().unwrap()[0].navigate, None);
