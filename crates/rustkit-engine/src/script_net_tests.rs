@@ -22,6 +22,7 @@ pub(crate) struct Server {
     pub(crate) requests: Arc<Mutex<Vec<ServedRequest>>>,
     /// Paths starting with `/gate` are not answered until this is set (`release`): a response a
     /// test holds in flight for as long as it needs, whatever the speed of the machine.
+    #[cfg_attr(not(feature = "headless"), allow(dead_code))]
     pub(crate) gate: Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -38,6 +39,7 @@ pub(crate) struct ServedRequest {
 
 impl Server {
     /// Answer the requests held at `/gate...`, now and later.
+    #[cfg_attr(not(feature = "headless"), allow(dead_code))]
     pub(crate) fn release(&self) {
         self.gate.store(true, Ordering::SeqCst);
     }
