@@ -689,6 +689,8 @@ def score_site(site, capture_bin, outdir, width, height, env, app_budget=None):
     rec["rustkit"] = rk if rk is not None else {"status": "crash", "error": rk_err,
                                                 "exit_code": rk_code}
     rec["rustkit"]["wall_ms"] = int((time.time() - started) * 1000)
+    if capture_cut(rec["rustkit"]):
+        rec["cut"] = capture_cut(rec["rustkit"])
     rec["capture_method"] = dict(CAPTURE_METHOD)
     if archive:
         cap = realsite_har.cap_bytes()
@@ -775,6 +777,20 @@ def fmt_row(r):
         r["id"], mark(r["loads"]), mark(rd), ratio, mark(lk), diff, noise, r["points"], arm, why[:60])
 
 
+def capture_cut(rk):
+    """Why parity-capture ended the capture early, or None: `"memory"` when it passed its memory cap
+    (`--max-rss-mb`, REPLAY-INTERRUPT-DEFAULT), with `"status": "cut"`."""
+    if isinstance(rk, dict) and rk.get("status") == "cut":
+        return rk.get("cut") or "unknown"
+    return None
+
+
+def capture_cuts(rows):
+    """{site: why} for the sites whose RustKit capture was cut (`capture_cut`). Not comparable and not
+    scorable: named in the summary, left out of the scorable totals, never a loss in RS-PAIR."""
+    return {r["id"]: why for r in rows for why in [capture_cut(r.get("rustkit"))] if why}
+
+
 def settle_cut_short(rows):
     """Sites whose RustKit capture stopped its settle at the real-time budget (parity-capture's
     `settle_stats.cut_short`): how far the page's virtual time got depends on the machine's speed, so
@@ -812,6 +828,7 @@ def summarize(rows, ts, width, height, all_ids, oracle=None):
                     for r in rows if r["access"]["blocked"]},
         "per_site": {r["id"]: r["points"] for r in rows},
         "settle_cut_short": settle_cut_short(rows),
+        "capture_cut": capture_cuts(rows),
         # The app-budget arm's points per site captured again (RS-PAIR-APP-BUDGET-ARM); not in the totals.
         "app_budget": {r["id"]: r["app_budget"]["points"] for r in rows if "app_budget" in r},
     }
@@ -819,7 +836,8 @@ def summarize(rows, ts, width, height, all_ids, oracle=None):
     # neither RustKit's access probe nor Chrome's oracle was blocked.
     # Reported alongside /60, never instead of it.
     scorable = [r for r in rows if not r["access"]["blocked"]
-                and r["id"] not in summary["oracle_blocked"]]
+                and r["id"] not in summary["oracle_blocked"]
+                and r["id"] not in summary["capture_cut"]]
     summary["scorable_sites"] = len(scorable)
     summary["scorable_points"] = sum(r["points"] for r in scorable)
     summary["scorable_max"] = 3 * len(scorable)
@@ -934,6 +952,8 @@ def main():
             "%s %d/3" % kv for kv in summary["app_budget"].items())))
     print("SETTLE CUT SHORT %s" % (", ".join(summary["settle_cut_short"]) or "none")
           + ("   (timing-bound: not comparable run to run)" if summary["settle_cut_short"] else ""))
+    print("CAPTURE CUT %s" % (", ".join("%s (%s)" % kv for kv in summary["capture_cut"].items()) or "none")
+          + ("   (not comparable, not scorable)" if summary["capture_cut"] else ""))
     print("ORACLE BLOCKED %s" % (
         ", ".join("%s (%s)" % kv for kv in summary["oracle_blocked"].items()) or "none"))
     print("SCORABLE %d/%d on %d sites (%s)   oracle: %s" % (

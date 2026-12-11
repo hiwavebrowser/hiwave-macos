@@ -144,6 +144,13 @@ struct Args {
     #[arg(long, conflicts_with = "interrupt_scripts")]
     no_interrupt_scripts: bool,
 
+    /// REPLAY-INTERRUPT-DEFAULT: the capture's memory cap, in MB of resident memory. A capture that
+    /// passes it ends at once with `{"status": "cut", "cut": "memory"}` on stdout (and
+    /// `settle_stats.cut_short`, as a timeout cut): not comparable, never a loss. wordpress's
+    /// board80 replay grew to 16 GB, the machine's whole memory. 0 turns the cap off.
+    #[arg(long, default_value_t = 4096)]
+    max_rss_mb: u64,
+
     /// After the load, turn the live loop as the app does for this many
     /// milliseconds of real time (timers, animation frames, observers,
     /// script requests, relayouts) and report what the turns did as
@@ -746,6 +753,75 @@ const STEPPED_SETTLE_MS: u64 = 5_000;
 /// what 5 s of real time did. The units of one page agree within 0.05% at any speed.
 const SCRIPT_WORK_UNIT_NS: u64 = 500;
 
+/// The process's resident memory in bytes, or None where it cannot be read.
+fn resident_bytes() -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: proc_pidinfo fills at most `size` bytes of `info`, a plain C struct.
+        let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::proc_taskinfo>() as libc::c_int;
+        let filled = unsafe {
+            libc::proc_pidinfo(
+                libc::getpid(),
+                libc::PROC_PIDTASKINFO,
+                0,
+                &mut info as *mut libc::proc_taskinfo as *mut libc::c_void,
+                size,
+            )
+        };
+        (filled == size).then_some(info.pti_resident_size)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
+        let pages: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
+        // SAFETY: sysconf has no preconditions.
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        Some(pages * u64::try_from(page).ok()?)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        None
+    }
+}
+
+/// The line a capture cut at its memory cap prints: a cut, as a timeout cut, so a comparison
+/// reads it as not comparable (`settle_stats.cut_short`) and the board as not scorable.
+fn memory_cut_line(rss_mb: u64, cap_mb: u64) -> String {
+    serde_json::json!({
+        "status": "cut",
+        "cut": "memory",
+        "error": format!("cut: memory (resident {rss_mb} MB over the {cap_mb} MB cap, --max-rss-mb)"),
+        "rss_mb": rss_mb,
+        "max_rss_mb": cap_mb,
+        "settle_stats": { "cut_short": true, "fell_back": false, "cut": "memory" },
+    })
+    .to_string()
+}
+
+/// `--max-rss-mb`: a thread that reads the process's resident memory every 20 ms and, past the
+/// cap, prints [`memory_cut_line`] and ends the process. Whatever grows (a page script, the
+/// renderer), the machine keeps its memory.
+fn start_memory_cap(cap_mb: u64) {
+    if resident_bytes().is_none() {
+        eprintln!("WARNING: --max-rss-mb: this platform's resident memory cannot be read; no cap");
+        return;
+    }
+    let _ = std::thread::Builder::new().name("memory-cap".into()).spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let rss_mb = resident_bytes().unwrap_or(0) / (1024 * 1024);
+        if rss_mb >= cap_mb {
+            use std::io::Write as _;
+            let line = memory_cut_line(rss_mb, cap_mb);
+            eprintln!("parity-capture: cut: memory, resident {rss_mb} MB over the {cap_mb} MB cap");
+            let mut out = std::io::stdout().lock();
+            let _ = writeln!(out, "{line}");
+            let _ = out.flush();
+            std::process::exit(0);
+        }
+    });
+}
+
 /// Whether the capture stops a running script (`EngineConfig::interrupt_scripts_at_budget`):
 /// with `--interrupt-scripts`, and by default for a `--url` capture unless
 /// `--no-interrupt-scripts` (REPLAY-INTERRUPT-DEFAULT).
@@ -1044,6 +1120,9 @@ static FRAME_STAGES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 
 fn main() {
     let args = Args::parse();
+    if args.max_rss_mb > 0 {
+        start_memory_cap(args.max_rss_mb);
+    }
     FRAME_STAGES.store(args.frame_stages, std::sync::atomic::Ordering::Relaxed);
     if let Some(budget) = args.live_turn_budget_ms {
         eprintln!(

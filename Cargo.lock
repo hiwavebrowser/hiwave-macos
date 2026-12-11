@@ -4252,6 +4252,7 @@ dependencies = [
  "base64",
  "clap",
  "hiwave-shield-intercept",
+ "libc",
  "png",
  "rustkit-engine",
  "rustkit-layout",

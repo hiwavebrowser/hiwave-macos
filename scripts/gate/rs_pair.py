@@ -21,6 +21,8 @@ ran a script over the board's 5 s budget is captured again at the app's budget, 
 6. A loss in the app-budget arm (both runs have it, pass -> fail) is LOST as `<site>:app-budget:<check>`:
    that is what a user sees. Rules 1-4 apply to it as to the primary.
 7. An arm in one run only is a note.
+8. A site whose capture was cut in either run (parity-capture's memory cap, `"cut": "memory"`,
+   REPLAY-INTERRUPT-DEFAULT) is not comparable: a note, never lost.
 
 CLI: python3 scripts/gate/rs_pair.py compare <out-dir> [--base base] [--cand cand] [--flakes a,b]
 reads <out-dir>/<base>/*.json and <out-dir>/<cand>/*.json (realsite_board.py --out dirs; summary.json
@@ -123,6 +125,12 @@ def compare(base, cand, flakes=FLAKES):
             else:
                 lost.append("%s:missing" % sid)
                 rows.append("%-12s LOST missing from candidate run" % sid)
+            continue
+        cuts = [(arm, r.get("cut")) for arm, r in (("base", b), ("candidate", c)) if r.get("cut")]
+        if cuts:
+            notes.append("%s: %s, not comparable, not counted" % (
+                sid, "; ".join("cut: %s in the %s run" % (why, arm) for arm, why in cuts)))
+            rows.append("%-12s CUT %s" % (sid, ", ".join("%s %s" % (arm, why) for arm, why in cuts)))
             continue
         checks, flips = _losses(sid, b, c, flakes, notes)
         arm_c = c.get("app_budget")
