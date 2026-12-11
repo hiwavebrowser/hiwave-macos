@@ -201,7 +201,6 @@ fn a_rate_change_while_playing_moves_the_sound_with_the_picture() {
         .expect("play");
     // Past the start wait, in step.
     run(&mut page, 700);
-    let (t0, at) = (position(&mut page), Instant::now());
     page.engine
         .execute_script(page.view, "__rig.v.playbackRate = 2; 0")
         .expect("rate");
@@ -215,7 +214,10 @@ fn a_rate_change_while_playing_moves_the_sound_with_the_picture() {
             step * 100
         );
     }
-    let moved = position(&mut page) - t0;
+    // Past the wait for the sound at the new rate (as at a start), the position moves at 2x.
+    let (t1, at) = (position(&mut page), Instant::now());
+    run(&mut page, 500);
+    let moved = position(&mut page) - t1;
     let real = at.elapsed().as_secs_f64();
     assert!(moved > 1.7 * real, "at rate 2 the position moved {moved:.3} s in {real:.3} s");
 }
