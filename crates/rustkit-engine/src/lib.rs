@@ -35905,7 +35905,7 @@ fn geometry_with_root(
     }
     for (node, style) in boxless {
         snapshot.1.entry(*node).or_insert_with(|| {
-            let mut lines = computed_style_lines(&style.box_);
+            let mut lines = boxless_style_lines(style);
             if style.own_vars {
                 lines.push_str(&custom_property_lines(&style.box_.style.custom_properties));
             }
@@ -36630,7 +36630,7 @@ fn computed_lines_source(
                     } else if style.hidden {
                         lay.hidden_style_reads.set(lay.hidden_style_reads.get().saturating_add(1));
                     }
-                    let mut lines = computed_style_lines(&style.box_);
+                    let mut lines = boxless_style_lines(style);
                     if style.own_vars {
                         lines.push_str(&custom_property_lines(&style.box_.style.custom_properties));
                     }
@@ -36877,6 +36877,55 @@ thread_local! {
 #[cfg(test)]
 pub(crate) fn snapshot_counters() -> (u64, f64) {
     (STYLE_ROWS_FORMATTED.with(|c| c.get()), relayout_cause::snapshot_total_ms())
+}
+
+/// `computed_style_lines` for a boxless note (`ViewLayout::boxless_styles`). An element that is
+/// not rendered (`display: none` or `contents`, or in a hidden subtree, YAHOO-Y1) has no used
+/// box model, so its margins and paddings read their computed values (CSSOM §9, resolved value:
+/// the used value only "if the property applies to the element and the element is rendered"),
+/// as Chrome does, not the zero box the note carries; one that is not `contents` reads its
+/// computed width and height too. REPLAY-DRAW-MEM: wordpress sums its hidden logo items'
+/// `margin-inline-end` to size a marquee and appended copies until the sum passed the bar,
+/// forever when every margin read 0px. Geometry (offset, client sizes, the bounding rect) is
+/// not here: it stays 0. The root and a dropped empty box are rendered and keep their used
+/// values. A value this cannot write (a viewport unit inside `calc()`) keeps its row.
+fn boxless_style_lines(note: &layout_ctx::BoxlessStyle) -> String {
+    let lines = computed_style_lines(&note.box_);
+    let s = &*note.box_.style;
+    let none = s.display == rustkit_css::Display::None;
+    let contents = s.display == rustkit_css::Display::Contents;
+    if !(note.hidden || none || contents) {
+        return lines;
+    }
+    let font_px = match s.font_size {
+        rustkit_css::Length::Px(p) => p,
+        _ => 16.0,
+    };
+    let mut computed: Vec<(&str, &rustkit_css::Length)> = vec![
+        ("margin-top", &s.margin_top),
+        ("margin-right", &s.margin_right),
+        ("margin-bottom", &s.margin_bottom),
+        ("margin-left", &s.margin_left),
+        ("padding-top", &s.padding_top),
+        ("padding-right", &s.padding_right),
+        ("padding-bottom", &s.padding_bottom),
+        ("padding-left", &s.padding_left),
+    ];
+    if !contents {
+        computed.push(("width", &s.width));
+        computed.push(("height", &s.height));
+    }
+    lines
+        .split('\n')
+        .map(|row| {
+            let name = row.split_once('\t').map_or(row, |(n, _)| n);
+            match computed.iter().find(|(n, _)| *n == name).and_then(|(_, l)| computed_read::length(l, font_px)) {
+                Some(value) => format!("{name}\t{value}"),
+                None => row.to_string(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The computed style of one box as `name\tvalue` lines, for the properties
