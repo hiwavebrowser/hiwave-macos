@@ -20573,24 +20573,53 @@ impl layout_ctx::LayoutCtx {
         let mut ch_pending = ChPending::default();
 
         // `direction` and `writing-mode` decide which physical side a flow-relative
-        // box property (`margin-inline-end`) lands on, wherever they sit in the
-        // cascade: Blink resolves them before the other properties. Seed their
-        // cascaded values first; the main pass below sets them again.
-        for important_pass in [false, true] {
-            for (rule, _, _) in rules_for(important_pass) {
-                for decl in &rule.declarations {
-                    if decl.important == important_pass {
+        // box property (`margin-inline-end`) lands on, by their cascaded values:
+        // Blink resolves them before the other properties. Set `logical_flow` from
+        // them here, in cascade order with `var()` resolved and revert-layer
+        // honoured; the main pass below does not touch it. Only an element whose
+        // matched rules (`Rule::declares_flow`, set at parse) or inline style
+        // name one of them pays for the walk.
+        let parent_flow = parent_style.map(|p| p.logical_flow).unwrap_or_default();
+        let inline_flow = inline_decls.iter().any(|d| {
+            d.split_once(':').is_some_and(|(p, _)| is_flow_property(&p.trim().to_ascii_lowercase()))
+        });
+        if inline_flow
+            || rules_for(false).iter().chain(rules_for(true).iter()).any(|(rule, _, _)| rule.declares_flow)
+        {
+            for important_pass in [false, true] {
+                let reverted = reverted_layer_properties(
+                    rules_for(important_pass).iter().map(|r| r.0),
+                    important_pass,
+                );
+                for (rule, _, _) in rules_for(important_pass) {
+                    if !rule.declares_flow {
+                        continue;
+                    }
+                    for decl in &rule.declarations {
+                        if decl.important != important_pass
+                            || !is_flow_property(&decl.property)
+                            || (!reverted.is_empty()
+                                && reverted.contains(&(rule.layer_order, decl.property.as_str())))
+                        {
+                            continue;
+                        }
                         if let rustkit_css::PropertyValue::Specified(v) = &decl.value {
-                            seed_logical_flow(&mut style, &decl.property, v);
+                            let value = self.resolve_css_variables_or_invalid(v, css_vars);
+                            seed_logical_flow(&mut style, parent_flow, &decl.property, value.as_deref());
                         }
                     }
                 }
-            }
-            for declaration in &inline_decls {
-                if let Some((property, value)) = declaration.split_once(':') {
-                    let (value, important) = split_important(value.trim());
-                    if important == important_pass {
-                        seed_logical_flow(&mut style, &property.trim().to_ascii_lowercase(), value);
+                if !inline_flow {
+                    continue;
+                }
+                for declaration in &inline_decls {
+                    if let Some((property, value)) = declaration.split_once(':') {
+                        let property = property.trim().to_ascii_lowercase();
+                        let (value, important) = split_important(value.trim());
+                        if important == important_pass && is_flow_property(&property) {
+                            let value = self.resolve_css_variables_or_invalid(value, css_vars);
+                            seed_logical_flow(&mut style, parent_flow, &property, value.as_deref());
+                        }
                     }
                 }
             }
@@ -22167,9 +22196,7 @@ impl layout_ctx::LayoutCtx {
             }
             "writing-mode" | "-webkit-writing-mode" => {
                 style.writing_mode_declared = !value.eq_ignore_ascii_case("horizontal-tb");
-                seed_logical_flow(style, property, value);
             }
-            "direction" => seed_logical_flow(style, property, value),
             "columns" | "column-width" => {
                 style.columns_declared = !value
                     .split_whitespace()
@@ -33716,21 +33743,34 @@ fn flow_side(property: &'static str, flow: rustkit_css::LogicalFlow) -> std::bor
     std::borrow::Cow::Owned(parts.join("-"))
 }
 
-/// One declaration's part in `style.logical_flow`: a `direction` or `writing-mode` sets it,
-/// anything else (a `var()` value too, which the main pass resolves) leaves it.
-fn seed_logical_flow(style: &mut ComputedStyle, property: &str, value: &str) {
-    match property {
-        "direction" => {
-            if let Some(direction) = flow_direction(value) {
-                style.logical_flow.direction = direction;
-            }
+/// `direction`, `writing-mode` or `-webkit-writing-mode`: the properties `logical_flow` follows.
+pub(crate) fn is_flow_property(property: &str) -> bool {
+    matches!(property, "direction" | "writing-mode" | "-webkit-writing-mode")
+}
+
+/// One cascaded `direction` / `writing-mode` declaration's part in `style.logical_flow`.
+/// `value` is `None` for a `var()` that resolved to nothing, which is `unset`: for these
+/// inherited properties `unset`, `inherit` and `revert` take the parent's value (the main
+/// pass's `reverted` filter already dropped what a `revert-layer` rolls back).
+fn seed_logical_flow(
+    style: &mut ComputedStyle,
+    parent: rustkit_css::LogicalFlow,
+    property: &str,
+    value: Option<&str>,
+) {
+    let from_parent = value.map_or(true, |v| {
+        matches!(v.trim().to_ascii_lowercase().as_str(), "inherit" | "unset" | "revert")
+    });
+    if property == "direction" {
+        if from_parent {
+            style.logical_flow.direction = parent.direction;
+        } else if let Some(direction) = value.and_then(flow_direction) {
+            style.logical_flow.direction = direction;
         }
-        "writing-mode" | "-webkit-writing-mode" => {
-            if let Some(mode) = flow_writing_mode(value) {
-                style.logical_flow.writing_mode = mode;
-            }
-        }
-        _ => {}
+    } else if from_parent {
+        style.logical_flow.writing_mode = parent.writing_mode;
+    } else if let Some(mode) = value.and_then(flow_writing_mode) {
+        style.logical_flow.writing_mode = mode;
     }
 }
 

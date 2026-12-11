@@ -3991,6 +3991,9 @@ pub struct Rule {
     /// lower loses to higher among normal declarations. Unlayered rules, and
     /// every rule until the order is assigned, are `UNLAYERED`.
     pub layer_order: u32,
+    /// The rule declares `direction` or `writing-mode` (set at parse): the
+    /// cascade walks only such rules to find an element's `logical_flow`.
+    pub declares_flow: bool,
 }
 
 /// `Rule::layer_order` of an unlayered rule: above every layer, since
@@ -4192,6 +4195,9 @@ impl Stylesheet {
             .rules
             .into_iter()
             .map(|r| Rule {
+                declares_flow: r.declarations.iter().any(|d| {
+                    matches!(d.property.as_str(), "direction" | "writing-mode" | "-webkit-writing-mode")
+                }),
                 media: r.media,
                 container: r.container,
                 layer: r.layer,
