@@ -341,3 +341,77 @@ fn a_post_form_submitted_then_stop_sends_no_request() {
         "a POST is armed for the stopped submission"
     );
 }
+
+/// Three `<img>` (no `src`) whose `load` and `error` are logged in `log`; `script` runs inside the
+/// page's own load (so before its `DOMContentLoaded`), `after_load` runs once the load returned.
+/// Live turns then run for 4 s. Returns the log. The images are 1 x 1 PNGs; `?delay=<ms>` makes the
+/// server slow.
+fn image_log(script: &str, after_load: Option<&str>) -> String {
+    use crate::image_budget_tests::PNG;
+    let page = format!(
+        "<p id=r>E</p><img id=c1 width=40 height=40><img id=c2 width=40 height=40><img id=c3 width=40 height=40>\
+<script>var log=[]; ['c1','c2','c3'].forEach(function(n){{var e=document.getElementById(n); \
+e.onload=function(){{log.push(n+':load:'+e.naturalWidth)}}; e.onerror=function(){{log.push(n+':error')}}}});</script>\
+<script>{script}</script>"
+    );
+    let routes: Vec<(&'static str, &'static str, Vec<u8>)> = vec![
+        ("/", "text/html", page.into_bytes()),
+        ("/s1.png?delay=1000", "image/png", PNG.to_vec()),
+        ("/s2.png?delay=1000", "image/png", PNG.to_vec()),
+        ("/s3.png?delay=200", "image/png", PNG.to_vec()),
+    ];
+    let server = crate::script_net_tests::serve_byte_routes(routes);
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 300 }).expect("view");
+    let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(engine.load_url(view, url)).expect("load_url");
+    if let Some(js) = after_load {
+        engine.execute_script(view, js).unwrap();
+    }
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    while std::time::Instant::now() < end {
+        rt.block_on(engine.pump_live(view, 16));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let log = engine.execute_script(view, "log.join(' ')").unwrap();
+    log.trim_start_matches("String(\"").trim_end_matches("\")").to_string()
+}
+
+const SET_C1_C2: &str = "document.getElementById('c1').src='/s1.png?delay=1000'; \
+document.getElementById('c2').src='/s2.png?delay=1000';";
+
+/// Guard: script-set images load when nothing stops the page.
+#[test]
+fn script_set_images_load_without_a_stop() {
+    let log = image_log("", Some(&format!("{SET_C1_C2} document.getElementById('c3').src='/s3.png?delay=200';")));
+    assert!(log.contains("c1:load:1") && log.contains("c2:load:1") && log.contains("c3:load:1"), "{log}");
+}
+
+/// Chrome 148 (R1 #1829, 2026-12-11): a `stop()` from a timer after the load lets go of the images
+/// still in flight (`error`, `naturalWidth` 0); one set after the call loads. Here the two
+/// in-flight images used to load anyway.
+#[test]
+fn a_stop_from_a_timer_releases_script_set_images_in_flight() {
+    let log = image_log(
+        "",
+        Some(&format!(
+            "{SET_C1_C2} setTimeout(function(){{window.stop(); document.getElementById('c3').src='/s3.png?delay=200';}}, 300);"
+        )),
+    );
+    assert!(!log.contains("c1:load") && !log.contains("c2:load"), "released images loaded: {log}");
+    assert!(log.contains("c3:load:1"), "an image set after the stop must load: {log}");
+}
+
+/// Chrome 148 (R1 #1829): the same for a `stop()` from a `DOMContentLoaded` listener, with the
+/// images set by a script of the page.
+#[test]
+fn a_stop_from_a_dom_content_loaded_listener_releases_script_set_images() {
+    let script = format!(
+        "{SET_C1_C2} document.addEventListener('DOMContentLoaded', function(){{window.stop(); \
+document.getElementById('c3').src='/s3.png?delay=200';}});"
+    );
+    let log = image_log(&script, None);
+    assert!(!log.contains("c1:load") && !log.contains("c2:load"), "released images loaded: {log}");
+    assert!(log.contains("c3:load:1"), "an image set after the stop must load: {log}");
+}
