@@ -77,7 +77,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts"))
@@ -228,18 +228,20 @@ def js_value(raw):
     return json.loads(m.group(1)) if m else raw
 
 
-URL_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://")
+# A URL's query and fragment, wherever the URL sits in a string (a field that is a URL, or one
+# quoted in an error message or a console line): cut at the first `?` or `#` after the scheme.
+URL_TAIL_RE = re.compile(r"""([a-zA-Z][a-zA-Z0-9+.-]*://[^\s?#"'<>()]*)[?#][^\s"'<>()]*""")
 
 
 def without_query(value):
-    """A copy of a results record with every URL's query and fragment dropped."""
+    """A copy of a results record with every URL's query and fragment dropped, in URL fields and
+    in text that quotes URLs (R2 6296971239, 6297402096)."""
     if isinstance(value, dict):
         return {k: without_query(v) for k, v in value.items()}
     if isinstance(value, list):
         return [without_query(v) for v in value]
-    if isinstance(value, str) and URL_RE.match(value):
-        p = urlsplit(value)
-        return urlunsplit((p.scheme, p.netloc, p.path, "", ""))
+    if isinstance(value, str):
+        return URL_TAIL_RE.sub(r"\1", value)
     return value
 
 
@@ -248,6 +250,22 @@ def write_results(out, inputs, results):
     nothing in the local-only out directory is committed if --out lands in a checkout."""
     (out / ".gitignore").write_text("*\n")
     (out / "results.json").write_text(json.dumps({"inputs": str(inputs), "results": without_query(results)}, indent=1))
+
+
+def write_report(out, results, args):
+    """OUT/report.md, built from the cut results (it is the file that gets shared)."""
+    text = report(without_query(results), args)
+    (out / "report.md").write_text(text)
+    return text
+
+
+def shown_path(path):
+    """A path for the shared report: relative to the repo when inside it, else its file name."""
+    p = Path(path).resolve()
+    try:
+        return str(p.relative_to(REPO))
+    except ValueError:
+        return p.name
 
 
 def short(url):
@@ -421,6 +439,10 @@ def chrome_side(args, rec, inputs_dir, work):
         got = {h["n"]: h for h in json.loads((work / "chrome-out.json").read_text())["hops"]}
     except (subprocess.TimeoutExpired, OSError, ValueError) as e:
         got = {h["n"]: {"error": repr(e)[:200]} for h in hops}
+    finally:
+        # Full URLs (the hops' links, Chrome's answers): removed once read, as chrome.har is.
+        for name in ("chrome-in.json", "chrome-out.json"):
+            (work / name).unlink(missing_ok=True)
     LIVE.mark(rec["home"])
     for h in hops:
         h["chrome"] = got.get(h["n"])
@@ -552,7 +574,7 @@ def report(results, args):
     lines = ["# IN-SITE-NAV-SWEEP", "",
              "binary `%s`, %d hops per site, click window %d ms, home from the board archive's HAR when "
              "present (else live), hop targets loaded live. Live loads: >= %.1f s apart per host, <= %d per "
-             "site." % (args.bin, args.hops, args.click_live_ms, LIVE.gap_s, LIVE.cap), "",
+             "site." % (shown_path(args.bin), args.hops, args.click_live_ms, LIVE.gap_s, LIVE.cap), "",
              "| site | home | " + " | ".join("hop %d" % i for i in range(1, args.hops + 1)) + " |",
              "|---|---|" + "---|" * args.hops]
     counts, examples = {}, {}
@@ -621,8 +643,7 @@ def main():
         except Exception as e:  # a harness failure is recorded, not fatal to the sweep
             results.append({"site": site["id"], "outcome": "harness-error", "error": repr(e), "hops": []})
         write_results(out, inputs, results)
-    (out / "report.md").write_text(report(results, args))
-    print((out / "report.md").read_text())
+    print(write_report(out, results, args))
 
 
 if __name__ == "__main__":
