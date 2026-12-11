@@ -330,6 +330,7 @@ mod button_background_tests;
 #[cfg(test)]
 mod text_transform_layout_tests;
 mod drag_drop;
+mod tab_focus;
 mod select_popup;
 mod select_popup_engine;
 #[cfg(test)]
@@ -2216,6 +2217,10 @@ struct ViewState {
     /// CH2.E22: the focused button a Space keydown went to; its keyup
     /// clicks it.
     space_armed: Option<usize>,
+    /// MULTI-VIEW-TABS: the keys whose keydown the page heard and whose
+    /// keyup it has not (key code, key), so a tab hidden mid-press hears
+    /// their keyup (`tab_focus.rs`).
+    keys_held: Vec<(u32, String)>,
     /// Where the pointer was at its last move, in viewport coordinates.
     pointer_at: Option<(f32, f32)>,
     /// The frame (`frame_generation`, scroll offset) the hovered chain was
@@ -2589,6 +2594,9 @@ pub struct EngineConfig {
     pub frame_spares: bool,
     /// Optional replay proxy URL (test-only, for deterministic HAR replay).
     pub replay_proxy: Option<Url>,
+    /// A cookie jar shared with other engines (MULTI-VIEW-TABS: the app's one
+    /// jar for every tab). `None`: the engine's loader keeps a jar of its own.
+    pub cookie_jar: Option<Arc<rustkit_net::CookieJar>>,
     /// Stop a page script that is still running when `script_budget_ms` is
     /// spent, at its next call into the host (a read or write of the
     /// document: most DOM methods; a property the bindings keep in script
@@ -2686,6 +2694,7 @@ impl Default for EngineConfig {
             webassembly: std::env::var("HIWAVE_WEBASSEMBLY").ok().as_deref() == Some("1"),
             frame_spares: std::env::var("HIWAVE_FRAME_SPARES").ok().as_deref() != Some("0"),
             replay_proxy: None,
+            cookie_jar: None,
             interrupt_scripts_at_budget: false,
             live_turn_budget_ms: 5_000,
             live_script_stop_ms: None,
@@ -4761,6 +4770,7 @@ impl Engine {
             user_agent: config.user_agent.clone(),
             cookies_enabled: config.cookies_enabled,
             replay_proxy: config.replay_proxy.clone(),
+            cookie_jar: config.cookie_jar.clone(),
             ..Default::default()
         };
         let loader = Arc::new(
@@ -4935,6 +4945,7 @@ impl Engine {
             scrollbar_pressed: None,
             focus_by_pointer: false,
             space_armed: None,
+            keys_held: Vec::new(),
             pointer_at: None,
             hover_hit_at: None,
             primary_button_down: false,
@@ -5073,6 +5084,7 @@ impl Engine {
             scrollbar_pressed: None,
             focus_by_pointer: false,
             space_armed: None,
+            keys_held: Vec::new(),
             pointer_at: None,
             hover_hit_at: None,
             primary_button_down: false,
@@ -5228,6 +5240,7 @@ impl Engine {
             scrollbar_pressed: None,
             focus_by_pointer: false,
             space_armed: None,
+            keys_held: Vec::new(),
             pointer_at: None,
             hover_hit_at: None,
             primary_button_down: false,
@@ -9255,6 +9268,7 @@ impl Engine {
         if let Some(changed) = self.select_popup_key(id, key_code, key, ctrl, alt) {
             return changed;
         }
+        self.note_key_held(id, key_code, key);
 
         // CH2.E22: Tab and Shift+Tab move the focus once the page let the
         // keydown through (sequential focus navigation).
@@ -9453,6 +9467,7 @@ impl Engine {
         alt: bool,
     ) {
         let _hold = wgate::hold("key_up");
+        self.note_key_released(id, key_code, key);
         let focused = self.views.get(&id).and_then(|v| v.lay.focused_node.get()).map(|n| n.raw());
         let not_cancelled = self.fire_key(id, focused, "keyup", key_code, key, ctrl, shift, alt);
         // The Space a focused button took at its keydown clicks it now
@@ -31631,6 +31646,13 @@ impl EngineBuilder {
     /// Set an optional replay proxy URL for deterministic testing (test-only).
     pub fn replay_proxy(mut self, proxy: Option<Url>) -> Self {
         self.config.replay_proxy = proxy;
+        self
+    }
+
+    /// Share `jar` with other engines instead of a jar of this engine's own
+    /// (MULTI-VIEW-TABS: one jar for every tab).
+    pub fn cookie_jar(mut self, jar: Arc<rustkit_net::CookieJar>) -> Self {
+        self.config.cookie_jar = Some(jar);
         self
     }
 

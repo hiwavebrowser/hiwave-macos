@@ -1,0 +1,549 @@
+//! MULTI-VIEW-TABS VT1 (`docs/plans/VIEW-PER-TAB.md` section 11): switching
+//! tabs keeps the page (scroll, a form value, script state), each page's
+//! reports reach its own tab, and closing a tab drops its view.
+//!
+//! These drive [`TabViews`] as the event loop does (`activate` on the
+//! selected tab, a load when it asks for one, `retain` after a close), on
+//! headless content views: the content thread (the app's default) and the
+//! inline page (`HIWAVE_CONTENT_THREAD=0`). Run by the app crate's suite
+//! (`cargo test -p hiwave-app --bin hiwave tab_views_tests`), three times in
+//! the batch gate.
+
+use std::sync::{Arc, Weak};
+use std::time::{Duration, Instant};
+
+use hiwave_core::types::TabId;
+use rustkit_viewhost::Bounds;
+
+use crate::tab_views::{apply_page_update, Activation, FindState, TabViews};
+use crate::webview_rustkit::RustKitView;
+use crate::UnifiedContentWebView;
+
+const WAIT: Duration = Duration::from_secs(30);
+
+#[derive(Debug, Clone, Copy)]
+enum Mode {
+    ContentThread,
+    Inline,
+}
+
+const MODES: [Mode; 2] = [Mode::ContentThread, Mode::Inline];
+
+fn make(mode: Mode) -> Arc<UnifiedContentWebView> {
+    let bounds = Bounds::new(0, 0, 800, 600);
+    let view = match mode {
+        Mode::ContentThread => RustKitView::headless_content(bounds),
+        Mode::Inline => RustKitView::headless(bounds),
+    };
+    Arc::new(UnifiedContentWebView::RustKit(Arc::new(view)))
+}
+
+/// [`make`] on a jar the test shares between its views.
+fn make_in(mode: Mode, jar: &Arc<rustkit_net::CookieJar>) -> Arc<UnifiedContentWebView> {
+    let bounds = Bounds::new(0, 0, 800, 600);
+    let view = RustKitView::headless_in_jar(bounds, Arc::clone(jar), matches!(mode, Mode::ContentThread));
+    Arc::new(UnifiedContentWebView::RustKit(Arc::new(view)))
+}
+
+fn rk(content: &UnifiedContentWebView) -> &RustKitView {
+    match content {
+        UnifiedContentWebView::RustKit(view) => view,
+        _ => unreachable!("a RustKit view"),
+    }
+}
+
+/// A tall page with a text field, a script counter and `name` as its title.
+fn page(name: &str) -> String {
+    format!(
+        "<title>{name}</title><body style='margin:0'><input id=f>\
+         <div style='height:5000px'></div><script>window.counter = 0;</script></body>"
+    )
+}
+
+fn load(content: &UnifiedContentWebView, html: &str) {
+    let view = rk(content);
+    view.load_html_internal(html).expect("load");
+    let deadline = Instant::now() + WAIT;
+    while view.step_load() {
+        assert!(Instant::now() < deadline, "the page did not load");
+    }
+}
+
+/// `expr` read as a string, whichever way the view quotes it.
+fn read(content: &UnifiedContentWebView, expr: &str) -> String {
+    let raw = rk(content).read_for_test(&format!("String({expr})"));
+    let raw = raw.strip_prefix("String(").and_then(|r| r.strip_suffix(')')).unwrap_or(&raw);
+    raw.trim_matches('"').to_string()
+}
+
+/// Select `tab` as the event loop does: show it, and load its page when the
+/// activation asks for a load.
+fn select(views: &mut TabViews, tab: TabId, mode: Mode, html: &str) -> Activation {
+    let activation = views.activate(tab, || Some(make(mode)));
+    if activation == (Activation::Shown { load: true }) {
+        load(&views.active_content(), html);
+        views.mark_loaded(tab);
+    }
+    activation
+}
+
+/// Two tabs: `a` shown and loaded with its page, then `b` selected (a new
+/// view, loaded). Returns the views with `b` shown.
+fn two_tabs(mode: Mode, a: TabId, b: TabId) -> TabViews {
+    let mut views = TabViews::new(true, Some(a), make(mode));
+    load(&views.active_content(), &page("A"));
+    views.mark_loaded(a);
+    let a_view = views.active_content();
+    assert_eq!(read(&a_view, "document.title"), "A", "{mode:?}");
+    assert_eq!(select(&mut views, b, mode, &page("B")), Activation::Shown { load: true }, "{mode:?}");
+    views
+}
+
+#[test]
+fn switching_tabs_keeps_scroll_form_value_and_script_state() {
+    for mode in MODES {
+        let (a, b) = (TabId(9101), TabId(9102));
+        let mut views = TabViews::new(true, Some(a), make(mode));
+        load(&views.active_content(), &page("A"));
+        views.mark_loaded(a);
+        let page_a = views.active_content();
+        rk(&page_a).read_for_test(
+            "window.scrollTo(0, 1200); document.getElementById('f').value = 'typed'; window.counter = 41; 'ok'",
+        );
+        assert_eq!(read(&page_a, "window.scrollY"), "1200", "{mode:?}: the page scrolls");
+
+        assert_eq!(select(&mut views, b, mode, &page("B")), Activation::Shown { load: true }, "{mode:?}");
+        assert_eq!(read(&views.active_content(), "document.title"), "B", "{mode:?}");
+
+        assert_eq!(
+            select(&mut views, a, mode, &page("A")),
+            Activation::Shown { load: false },
+            "{mode:?}: tab A's page is still there, nothing to load"
+        );
+        let shown = views.active_content();
+        assert!(Arc::ptr_eq(&shown, &page_a), "{mode:?}: tab A shows its own view again");
+        assert_eq!(read(&shown, "window.scrollY"), "1200", "{mode:?}: scroll kept");
+        assert_eq!(read(&shown, "document.getElementById('f').value"), "typed", "{mode:?}: form value kept");
+        assert_eq!(read(&shown, "++window.counter"), "42", "{mode:?}: script state kept");
+    }
+}
+
+#[test]
+fn only_the_shown_tab_is_visible_to_its_page() {
+    for mode in MODES {
+        let (a, b) = (TabId(9111), TabId(9112));
+        let mut views = two_tabs(mode, a, b);
+        let page_b = views.active_content();
+        assert_eq!(select(&mut views, a, mode, &page("A")), Activation::Shown { load: false }, "{mode:?}");
+        let page_a = views.active_content();
+        assert!(rk(&page_a).page_visible(), "{mode:?}: the shown tab's page is visible");
+        assert!(!rk(&page_b).page_visible(), "{mode:?}: the other tab's page is hidden");
+    }
+}
+
+/// The page's reports (title, URL) go to the tab whose page sent them, not
+/// to whichever tab is shown. Content thread only: the inline page drops
+/// these events today (plan section 1.3).
+#[test]
+fn a_background_pages_title_reaches_its_own_tab() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let config = crate::state::AppConfig {
+        data_dir: dir.path().to_path_buf(),
+        download_dir: dir.path().join("downloads"),
+        ..Default::default()
+    };
+    let mut state = crate::AppState::new(config).expect("app state");
+    let mut tab = |url: &str| {
+        let ws = state.shell.get_active_workspace().map(|w| w.id).expect("workspace");
+        let info = hiwave_core::types::TabInfo {
+            id: TabId::new(),
+            url: url::Url::parse(url).unwrap(),
+            title: None,
+            favicon: None,
+            workspace_id: ws,
+            suspended: false,
+            loading: false,
+            locked: false,
+            last_visited: None,
+        };
+        state.shell.create_tab(info).expect("tab")
+    };
+    let (a, b) = (tab("http://127.0.0.1/a"), tab("http://127.0.0.1/b"));
+
+    let views = two_tabs(Mode::ContentThread, a, b);
+    let _ = views.take_updates();
+    let page_a = views
+        .background()
+        .into_iter()
+        .find(|(tab, _)| *tab == a)
+        .map(|(_, content)| content)
+        .expect("tab A keeps a live view in the background");
+    rk(&page_a).read_for_test("document.title = 'A renamed'; 'ok'");
+
+    let deadline = Instant::now() + WAIT;
+    let updates = loop {
+        let updates = views.take_updates();
+        if updates.iter().any(|(_, u)| u.title.as_deref() == Some("A renamed")) {
+            break updates;
+        }
+        assert!(Instant::now() < deadline, "no title report from tab A's page");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    for (tab, update) in &updates {
+        if update.title.as_deref() == Some("A renamed") {
+            assert_eq!(*tab, a, "the report is tagged with the tab whose page sent it");
+            assert!(apply_page_update(&mut state, *tab, update));
+        }
+    }
+    assert_eq!(state.shell.get_tab(a).and_then(|t| t.title.clone()).as_deref(), Some("A renamed"));
+    assert_ne!(state.shell.get_tab(b).and_then(|t| t.title.clone()).as_deref(), Some("A renamed"));
+}
+
+#[test]
+fn closing_a_tab_drops_its_view() {
+    for mode in MODES {
+        let (a, b) = (TabId(9121), TabId(9122));
+        let mut views = two_tabs(mode, a, b);
+        let page_a: Weak<UnifiedContentWebView> = views
+            .background()
+            .into_iter()
+            .find(|(tab, _)| *tab == a)
+            .map(|(_, content)| Arc::downgrade(&content))
+            .expect("tab A keeps a live view in the background");
+        assert_eq!(views.live_count(), 2, "{mode:?}");
+
+        // Tab A closes (the shell no longer has it).
+        let dropped = views.retain(|tab| tab != a);
+        assert_eq!(dropped, vec![a], "{mode:?}");
+        assert_eq!(views.live_count(), 1, "{mode:?}");
+        assert!(page_a.upgrade().is_none(), "{mode:?}: tab A's view is gone");
+        // The shown tab is untouched.
+        assert_eq!(read(&views.active_content(), "document.title"), "B", "{mode:?}");
+    }
+}
+
+/// The shown view stays while its tab is the active one, even when the
+/// shell no longer lists it (the next tab is shown first, then retained).
+#[test]
+fn the_shown_view_is_never_dropped() {
+    let (a, b) = (TabId(9131), TabId(9132));
+    let mut views = two_tabs(Mode::ContentThread, a, b);
+    let shown = Arc::downgrade(&views.active_content());
+    let dropped = views.retain(|_| false);
+    assert_eq!(dropped, vec![a]);
+    assert!(shown.upgrade().is_some());
+}
+
+/// Flag off (the default until VT7): one shared view, and every switch loads.
+#[test]
+fn with_the_flag_off_every_switch_loads_the_shared_view() {
+    let (a, b) = (TabId(9141), TabId(9142));
+    let first = make(Mode::ContentThread);
+    let mut views = TabViews::new(false, Some(a), Arc::clone(&first));
+    let mut built = 0;
+    assert_eq!(views.activate(b, || { built += 1; None }), Activation::Shown { load: true });
+    assert_eq!(views.activate(a, || { built += 1; None }), Activation::Shown { load: true });
+    assert_eq!(views.activate(a, || { built += 1; None }), Activation::Unchanged);
+    assert_eq!(built, 0, "no view is built with the flag off");
+    assert!(Arc::ptr_eq(&views.active_content(), &first));
+    assert!(views.take_fresh(b));
+}
+
+/// A local server for the cookie test: `/set` answers with a session cookie,
+/// `/echo` answers with the `Cookie` header it got (or "none").
+fn cookie_server() -> String {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut request_line = String::new();
+            if reader.read_line(&mut request_line).is_err() {
+                continue;
+            }
+            let mut cookie = String::from("none");
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some(value) = line.strip_prefix("Cookie: ").or_else(|| line.strip_prefix("cookie: ")) {
+                    cookie = value.trim().to_string();
+                }
+            }
+            let mut stream = stream;
+            let (extra, body) = if request_line.starts_with("GET /set") {
+                ("Set-Cookie: sid=tab-a-login; Path=/\r\n", "<title>set</title><p id=c>set</p>".to_string())
+            } else {
+                ("", format!("<title>echo</title><p id=c>{cookie}</p>"))
+            };
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    format!("http://127.0.0.1:{port}")
+}
+
+fn load_url(content: &UnifiedContentWebView, url: &str) {
+    let view = rk(content);
+    view.wry_load_url(url).expect("load");
+    let deadline = Instant::now() + WAIT;
+    while view.step_load() {
+        assert!(Instant::now() < deadline, "the page did not load");
+    }
+}
+
+/// `expr` once it reads `want` (a content-thread page answers between its
+/// own turns, so the first read can come before the load ends).
+fn read_until(content: &UnifiedContentWebView, expr: &str, want: impl Fn(&str) -> bool) -> String {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let value = read(content, expr);
+        if want(&value) || Instant::now() >= deadline {
+            return value;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Section 3 step 4: a tab hidden mid-gesture does not keep it. The press
+/// is cancelled (`pointercancel`), a held key hears its `keyup`, an open
+/// composition is committed, and the window hears `blur` with
+/// `document.hasFocus()` false. Shown again, it hears `focus`.
+#[test]
+fn switch_releases_held_input() {
+    const HELD: &str = "<title>A</title><body style='margin:0'><input id=f>\
+         <div id=box style='width:400px;height:300px'></div><script>\
+         window.log = [];\
+         ['pointerdown', 'pointercancel', 'keydown', 'keyup', 'compositionend'].forEach(function (t) {\
+           document.addEventListener(t, function (e) { log.push(t + (e.key ? ':' + e.key : '')); }, true);\
+         });\
+         window.addEventListener('blur', function () { log.push('blur:' + document.hasFocus()); });\
+         window.addEventListener('focus', function () { log.push('focus:' + document.hasFocus()); });\
+         </script></body>";
+    for mode in MODES {
+        let (a, b) = (TabId(9161), TabId(9162));
+        let mut views = TabViews::new(true, Some(a), make(mode));
+        load(&views.active_content(), HELD);
+        views.mark_loaded(a);
+        let page_a = views.active_content();
+        let view_a = rk(&page_a);
+        view_a.handle_text_key(0x4A, "j", false, false, false);
+        view_a.mouse_down_at_point(100.0, 100.0);
+        assert_eq!(read_until(&page_a, "log.join(' ')", |l| l.contains("pointerdown")), "keydown:j pointerdown", "{mode:?}");
+
+        assert_eq!(select(&mut views, b, mode, &page("B")), Activation::Shown { load: true }, "{mode:?}");
+        let log = read_until(&page_a, "log.join(' ')", |l| l.contains("blur"));
+        assert_eq!(log, "keydown:j pointerdown pointercancel keyup:j blur:false", "{mode:?}: hidden tab A");
+        assert_eq!(read(&page_a, "document.hasFocus()"), "false", "{mode:?}");
+        // The shown tab has the focus.
+        assert_eq!(read(&views.active_content(), "document.hasFocus()"), "true", "{mode:?}");
+
+        assert_eq!(views.activate(a, || None), Activation::Shown { load: false }, "{mode:?}");
+        let log = read_until(&page_a, "log.join(' ')", |l| l.contains("focus:"));
+        assert!(log.ends_with("blur:false focus:true"), "{mode:?}: tab A shown again heard {log:?}");
+
+        // An open composition is committed as it stands.
+        page_a_compose(&page_a);
+        assert_eq!(views.activate(b, || None), Activation::Shown { load: false }, "{mode:?}");
+        let log = read_until(&page_a, "log.join(' ')", |l| l.matches("blur").count() == 2);
+        assert!(log.contains("compositionend"), "{mode:?}: {log:?}");
+        assert_eq!(read(&page_a, "document.getElementById('f').value"), "ka", "{mode:?}");
+        // Released once: nothing was held the second time.
+        assert_eq!(log.matches("keyup").count() + log.matches("pointercancel").count(), 2, "{mode:?}: {log:?}");
+    }
+}
+
+fn page_a_compose(page_a: &UnifiedContentWebView) {
+    let view = rk(page_a);
+    view.read_for_test("document.getElementById('f').focus()");
+    view.ime_input(rustkit_viewhost::ImeInput::SetMarked("ka".into()));
+    assert_eq!(read_until(page_a, "document.getElementById('f').value", |v| v == "ka"), "ka");
+}
+
+fn words(name: &str, text: &str) -> String {
+    format!("<title>{name}</title><body><p>{text}</p></body>")
+}
+
+/// Poll until `tab`'s search has been answered.
+fn answered(views: &mut TabViews, tab: TabId) {
+    let deadline = Instant::now() + WAIT;
+    while !views.poll_finds().contains(&tab) {
+        assert!(Instant::now() < deadline, "the find was not answered");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn found(query: &str, count: i64, index: i64) -> Option<FindState> {
+    Some(FindState { query: query.into(), case_sensitive: false, count, index })
+}
+
+const MARKS: &str = "document.querySelectorAll('.zen-find-match').length";
+
+/// Section 4.4: each tab keeps its own find bar. A search runs in the shown
+/// tab only; switching shows the shown tab's bar (closed for a tab that
+/// never searched) and back again finds "2 of 3" where it was.
+#[test]
+fn find_state_follows_tab() {
+    for mode in MODES {
+        let (a, b) = (TabId(9171), TabId(9172));
+        let mut views = TabViews::new(true, Some(a), make(mode));
+        load(&views.active_content(), &words("A", "apple pear apple plum apple"));
+        views.mark_loaded(a);
+        let page_a = views.active_content();
+        views.find("apple", false, "reset");
+        answered(&mut views, a);
+        views.find("apple", false, "next");
+        answered(&mut views, a);
+        assert_eq!(views.find_state(a).cloned(), found("apple", 3, 1), "{mode:?}");
+
+        assert_eq!(select(&mut views, b, mode, &words("B", "apple tart")), Activation::Shown { load: true }, "{mode:?}");
+        let page_b = views.active_content();
+        assert_eq!(views.find_state(b), None, "{mode:?}: B never searched");
+        assert_eq!(read(&page_b, MARKS), "0", "{mode:?}");
+
+        views.find("apple", false, "reset");
+        answered(&mut views, b);
+        assert_eq!(views.find_state(b).cloned(), found("apple", 1, 0), "{mode:?}");
+        assert_eq!(views.find_state(a).cloned(), found("apple", 3, 1), "{mode:?}: A untouched");
+        assert_eq!(read(&page_a, MARKS), "3", "{mode:?}");
+
+        assert_eq!(views.activate(a, || None), Activation::Shown { load: false }, "{mode:?}");
+        assert_eq!(views.find_state(a).cloned(), found("apple", 3, 1), "{mode:?}: A's bar as it was");
+        // Closing A's bar leaves B's.
+        views.find("", false, "reset");
+        answered(&mut views, a);
+        assert_eq!(views.find_state(a), None, "{mode:?}");
+        assert_eq!(read(&page_a, MARKS), "0", "{mode:?}");
+        assert_eq!(views.find_state(b).cloned(), found("apple", 1, 0), "{mode:?}");
+        // A closed tab's bar goes with it.
+        assert_eq!(views.retain(|tab| tab != b), vec![b], "{mode:?}");
+        assert_eq!(views.find_state(b), None, "{mode:?}");
+    }
+}
+
+/// Section 4.3: the mute button on a tab mutes that tab's page, shown or
+/// not, and no other.
+#[test]
+fn mute_goes_to_its_own_tab() {
+    let media = |name: &str| format!("<title>{name}</title><body><audio id=s></audio><video id=v></video></body>");
+    const MUTED: &str = "[document.getElementById('s').muted, document.getElementById('v').muted].join(',')";
+    for mode in MODES {
+        let (a, b) = (TabId(9181), TabId(9182));
+        let mut views = TabViews::new(true, Some(a), make(mode));
+        load(&views.active_content(), &media("A"));
+        views.mark_loaded(a);
+        let page_a = views.active_content();
+        assert_eq!(select(&mut views, b, mode, &media("B")), Activation::Shown { load: true }, "{mode:?}");
+        let page_b = views.active_content();
+
+        // A is hidden: its own page is muted, the shown one is not.
+        assert!(views.set_muted(a, true), "{mode:?}");
+        assert_eq!(read_until(&page_a, MUTED, |m| m == "true,true"), "true,true", "{mode:?}");
+        assert_eq!(read(&page_b, MUTED), "false,false", "{mode:?}");
+        assert!(views.set_muted(a, false), "{mode:?}");
+        assert_eq!(read_until(&page_a, MUTED, |m| m == "false,false"), "false,false", "{mode:?}");
+        // A tab with no page has nothing to tell.
+        assert!(!views.set_muted(TabId(9189), true), "{mode:?}");
+    }
+}
+
+/// A local server whose page arrives after `delay`, so a load is still in
+/// progress when the test acts.
+fn slow_server(delay: Duration) -> String {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            std::thread::sleep(delay);
+            let body = "<title>slow</title><p>slow</p>";
+            let mut stream = stream;
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    format!("http://127.0.0.1:{port}")
+}
+
+/// R2 note 1 on #1842: an inline page (`HIWAVE_CONTENT_THREAD=0`) whose load
+/// holds its endpoint must still hear that its tab was hidden; dropping the
+/// command left it focused and shown until a later switch.
+#[test]
+fn a_tab_hidden_mid_load_hears_it() {
+    let base = slow_server(Duration::from_millis(400));
+    let content = make(Mode::Inline);
+    load(&content, &page("A"));
+    let view = rk(&content);
+    view.wry_load_url(&format!("{base}/slow")).expect("load");
+    assert!(view.step_load(), "the load is still in progress");
+    view.set_tab_shown(false);
+    let deadline = Instant::now() + WAIT;
+    while view.step_load() {
+        assert!(Instant::now() < deadline, "the page did not load");
+    }
+    assert_eq!(read(&content, "document.title"), "slow");
+    assert_eq!(read(&content, "document.hasFocus()"), "false", "the hidden tab is not focused");
+}
+
+/// R2 on #1828: the app's jar is process-wide, so tests would share it
+/// across parallel tests (cookies ignore the port: every local test server
+/// is `127.0.0.1`). Views a test makes on their own keep their own jar; a
+/// test that wants one jar passes it.
+#[test]
+fn each_test_view_has_its_own_jar() {
+    for mode in MODES {
+        let base = cookie_server();
+        let a = make(mode);
+        load_url(&a, &format!("{base}/set"));
+        assert_eq!(read_until(&a, "document.title", |t| t == "set"), "set", "{mode:?}");
+        let b = make(mode);
+        load_url(&b, &format!("{base}/echo"));
+        let sent = read_until(&b, "document.getElementById('c') && document.getElementById('c').textContent", |t| !t.is_empty());
+        assert_eq!(sent, "none", "{mode:?}: a separate test view sent {sent:?}");
+    }
+}
+
+/// R2 on #1828: one engine per tab must not mean one cookie jar per tab. A
+/// login cookie set in tab A is sent by tab B, and by a tab opened after A's
+/// view is gone (closed or discarded), as with develop's one shared view.
+#[test]
+fn cookies_are_shared_across_tab_views() {
+    for mode in MODES {
+        let base = cookie_server();
+        let jar = Arc::new(rustkit_net::CookieJar::new());
+        let (a, b, c) = (TabId(9151), TabId(9152), TabId(9153));
+        let mut views = TabViews::new(true, Some(a), make_in(mode, &jar));
+        load_url(&views.active_content(), &format!("{base}/set"));
+        let page_a = views.active_content();
+        assert_eq!(read_until(&page_a, "document.title", |t| t == "set"), "set", "{mode:?}");
+
+        assert_eq!(views.activate(b, || Some(make_in(mode, &jar))), Activation::Shown { load: true }, "{mode:?}");
+        load_url(&views.active_content(), &format!("{base}/echo"));
+        views.mark_loaded(b);
+        let sent = read_until(&views.active_content(), "document.getElementById('c') && document.getElementById('c').textContent", |t| t.contains("sid="));
+        assert!(sent.contains("sid=tab-a-login"), "{mode:?}: tab B sent {sent:?}, not tab A's cookie");
+
+        // Tab A goes (closed or discarded); a later tab still has the cookie.
+        assert_eq!(views.retain(|tab| tab != a), vec![a], "{mode:?}");
+        drop(page_a);
+        assert_eq!(views.activate(c, || Some(make_in(mode, &jar))), Activation::Shown { load: true }, "{mode:?}");
+        load_url(&views.active_content(), &format!("{base}/echo"));
+        let sent = read_until(&views.active_content(), "document.getElementById('c') && document.getElementById('c').textContent", |t| t.contains("sid="));
+        assert!(sent.contains("sid=tab-a-login"), "{mode:?}: tab C sent {sent:?} after tab A's view was dropped");
+    }
+}

@@ -186,3 +186,36 @@ fn switching_to_a_new_tab_page_gives_its_bar_the_keyboard() {
     assert!(app.chrome.keyboard_taken.get() >= 1, "the chrome was given the window's keyboard");
     assert_eq!(content.keyboard_taken.get(), 0, "the page was not");
 }
+
+/// [`answer_selection`] where every selected tab is shown from its own
+/// live view (MULTI-VIEW-TABS, flag on): nothing loads.
+fn answer_selection_live(app: &App) -> RecordingContent {
+    let content = RecordingContent::default();
+    for msg in app.chrome.take_posted() {
+        let response = ipc::commands::handle_message(&app.state, msg);
+        crate::sync_tabs_to_chrome(&app.state, &app.chrome);
+        if let ipc::IpcResponse::Success { data } = response {
+            if let Some(id) = data["next_tab"].as_u64() {
+                crate::show_selected_tab_view(&app.state, &content, &app.chrome, id, |_| true);
+            }
+        }
+    }
+    app.end_turn();
+    content
+}
+
+/// MULTI-VIEW-TABS (R2 note 4 on #1842): with a view per tab, switching
+/// (Cmd+1 or Ctrl+Tab) to a tab whose page is live loads nothing, and its
+/// page gets the keyboard as a loaded one does; otherwise keys go nowhere
+/// until a click.
+#[test]
+fn switching_to_a_live_tab_gives_its_page_the_keyboard() {
+    let app = app_with_the_page_focused();
+    new_tab(&app);
+    type_keys(&app, "exa");
+    select_tab(&app.state, &app.chrome, TabShortcut::Nth(1));
+    let content = answer_selection_live(&app);
+    assert!(content.loads.borrow().is_empty(), "the live page is shown, not loaded");
+    assert!(!bar_focused(&app), "the address bar let go of the focus");
+    assert!(content.keyboard_taken.get() >= 1, "the page was given the window's keyboard");
+}
