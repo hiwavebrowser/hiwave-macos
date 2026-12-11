@@ -1117,7 +1117,8 @@ impl MediaElements {
                 }
                 // A rate change (a speed control) re-anchors at once: the output kept the old
                 // rate until the drift check caught it (R2 on #1832).
-                if !a.running || a.rate != rate || (a.out.time() - t).abs() > 0.25 {
+                let rate_changed = a.running && a.rate != rate;
+                if !a.running || rate_changed || (a.out.time() - t).abs() > 0.25 {
                     #[cfg(all(test, feature = "headless"))]
                     let frozen = FROZEN_AUDIO_CLOCK.with(|f| f.get());
                     #[cfg(not(all(test, feature = "headless")))]
@@ -1125,10 +1126,12 @@ impl MediaElements {
                     if !frozen {
                         a.out.set_rate_at(rate, t);
                     }
-                    // Only a start waits for the output (`MseAudio::start`): a running
-                    // output's clock moves at once after a re-anchor, and a stuck one
-                    // was waited for when it started.
-                    if !a.running {
+                    // A start waits for the output (`MseAudio::start`), and so does a rate
+                    // change: the synchronizer holds its clock at the new anchor for a
+                    // moment after `set_rate_at`, and the picture at the new rate would run
+                    // ahead of the sound meanwhile. A drift re-anchor does not wait: a stuck
+                    // output was waited for when it started.
+                    if !a.running || rate_changed {
                         a.starting = (rate > 0.0).then(|| (t, std::time::Instant::now()));
                     }
                     a.running = true;
