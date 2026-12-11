@@ -221,3 +221,83 @@ fn a_rate_change_while_playing_moves_the_sound_with_the_picture() {
     let real = at.elapsed().as_secs_f64();
     assert!(moved > 1.7 * real, "at rate 2 the position moved {moved:.3} s in {real:.3} s");
 }
+
+/// Open the five-segment audio-and-video case and play it past the start wait.
+fn playing(page: &mut Page) {
+    page.engine
+        .execute_script(
+            page.view,
+            "window.__ready = false; (async () => { const r = new Rig(); window.__rig = r; \
+             await r.open(); r.add('video/mp4; codecs=\"avc1.42E01E, mp4a.40.2\"'); \
+             for (const s of ['init.mp4', 'seg1.m4s', 'seg2.m4s', 'seg3.m4s', 'seg4.m4s']) \
+             await r.append(0, '/av/' + s); r.ms.endOfStream(); window.__ready = true; })(); 0",
+        )
+        .expect("case");
+    until(page, "window.__ready");
+    page.engine
+        .execute_script(page.view, "__rig.v.play(); 0")
+        .expect("play");
+    run(page, 700);
+}
+
+/// Step through a speed menu: `rates` set 100 ms apart. Returns how far the position
+/// moved and the real time it took, from just before the first step to `tail_ms` after
+/// the last.
+fn step_rates(page: &mut Page, rates: &[f64], tail_ms: u64) -> (f64, f64) {
+    let (from, at) = (position(page), Instant::now());
+    for r in rates {
+        page.engine
+            .execute_script(page.view, &format!("__rig.v.playbackRate = {r}; 0"))
+            .expect("rate");
+        run(page, 100);
+    }
+    run(page, tail_ms);
+    (position(page) - from, at.elapsed().as_secs_f64())
+}
+
+/// R2 6296962305 on #1832: an output that does not run at a rate (no device, a speed it
+/// does not play at) held the picture for the full start wait (0.5 s) at every rate
+/// change, so stepping through a speed menu froze it at each step. Once a wait ran out
+/// unheard, a rate change does not wait for that output again until it is heard.
+#[test]
+fn a_rate_the_output_does_not_play_does_not_hold_the_picture_at_each_step() {
+    crate::media::FROZEN_AUDIO_CLOCK.with(|f| f.set(true));
+    crate::media::AUDIO_START_ENDS.with(|e| e.set((0, 0)));
+    let mut page = Page::open_with(Some(Arc::new(NoPlayers)));
+    playing(&mut page);
+    assert_eq!(crate::media::AUDIO_START_ENDS.with(|e| e.get()), (0, 1), "the start wait ran out");
+    let (moved, real) = step_rates(&mut page, &[1.25, 1.5, 1.75, 2.0], 200);
+    assert!(
+        moved > 1.0 * real,
+        "stepping 1.25x to 2x the picture moved {moved:.3} s in {real:.3} s"
+    );
+    assert_eq!(
+        crate::media::AUDIO_START_ENDS.with(|e| e.get()),
+        (0, 1),
+        "no rate change waited for the stuck output"
+    );
+}
+
+/// R2 6296962305 on #1832: rate changes that come faster than the output starts (a speed
+/// menu stepped through) each restarted the wait, so the picture held for the whole run
+/// of changes and a wait after it. The first change's wait covers the run: the picture
+/// holds at most `MSE_AUDIO_START_WAIT` (0.5 s) for all of them.
+#[test]
+fn back_to_back_rate_changes_hold_the_picture_once() {
+    crate::media::AUDIO_START_ENDS.with(|e| e.set((0, 0)));
+    let mut page = Page::open_with(Some(Arc::new(NoPlayers)));
+    playing(&mut page);
+    // Ten changes 100 ms apart, 1.1x to 2x: about 1.2 s of real time with the tail.
+    let rates: Vec<f64> = (1..=10).map(|k| 1.0 + 0.1 * k as f64).collect();
+    let (moved, real) = step_rates(&mut page, &rates, 200);
+    // Held at most 0.5 s, then at 1.1x or more for the rest.
+    assert!(
+        moved > 1.1 * (real - 0.5) - IN_STEP,
+        "ten rate changes: the picture moved {moved:.3} s in {real:.3} s"
+    );
+    let (a, _) = audio(&page).expect("an audio output while playing");
+    assert!(
+        (a - position(&mut page)).abs() < 0.25 + IN_STEP,
+        "the sound followed: audio {a}"
+    );
+}
