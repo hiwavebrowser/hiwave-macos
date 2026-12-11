@@ -15,8 +15,11 @@
 //!   evicted only at the start of a frame, least recently used first, past `CACHE_BYTES`. An
 //!   entry drawn this frame is never evicted before this frame's flush.
 //! - **Churn.** A gradient whose key changed since the last frame at the same place on screen (an
-//!   animated stop, a live resize) bakes at full detail into a texture of its own outside the
-//!   cache, so it never evicts static bakes; once its key holds for a frame it is cached.
+//!   animated stop, a live resize in place), or whose look (`style`: everything but size and
+//!   sub-pixel phase) was drawn last frame at another size (a centred or right-anchored box
+//!   resizing, which moves as it resizes), bakes at full detail into a texture of its own
+//!   outside the cache, so it never evicts static bakes; once its key holds for a frame it is
+//!   cached.
 //! - **Budget.** First-time static bakes share `GRADIENT_BAKE_BUDGET_TEXELS` a frame; past it a
 //!   gradient draws from a coarse bake this frame and bakes fine on a later one.
 
@@ -525,8 +528,29 @@ pub(crate) fn tiles(b: &Bake, rect: Rect) -> Vec<([f32; 4], [f32; 4], u32, u32, 
 /// What makes two gradients bake the same texels: everything but the position, quantised to
 /// what a bake can show (lengths to 1/64 px, stop positions to 1/1024, colours to 8 bits).
 pub(crate) fn key(spec: Spec, rect: Rect, stops: &[ColorStop], repeating: bool, border_radius: BorderRadius) -> String {
+    let (a, b) = hash_inputs(spec, Some(rect), stops, repeating, border_radius);
+    format!("gradient:{a:016x}{b:016x}")
+}
+
+/// A gradient's look without its size or sub-pixel phase: the same element resized keeps it
+/// (`GradientCache::plan`'s resize guard).
+pub(crate) fn style(spec: Spec, stops: &[ColorStop], repeating: bool, border_radius: BorderRadius) -> u64 {
+    hash_inputs(spec, None, stops, repeating, border_radius).0
+}
+
+/// The rect's size as the key quantises it.
+pub(crate) fn size_of(rect: Rect) -> (i64, i64) {
+    ((rect.width * 64.0).round() as i64, (rect.height * 64.0).round() as i64)
+}
+
+fn hash_inputs(
+    spec: Spec,
+    rect: Option<Rect>,
+    stops: &[ColorStop],
+    repeating: bool,
+    border_radius: BorderRadius,
+) -> (u64, u64) {
     let len = |v: f32| (v * 64.0).round() as i64;
-    let frac = |v: f32| (v * 1024.0).round() as i64;
     let fine = |v: f32| (v * 65536.0).round() as i64;
     let mut h = DefaultHasher::new();
     let mut h2 = DefaultHasher::new();
@@ -562,11 +586,13 @@ pub(crate) fn key(spec: Spec, rect: Rect, stops: &[ColorStop], repeating: bool, 
             feed(fine(center.1));
         }
     }
-    feed(len(rect.width));
-    feed(len(rect.height));
-    // The sub-pixel phase of the origin moves the cell grid's float sums; keep it in the key.
-    feed(len(rect.x.fract()));
-    feed(len(rect.y.fract()));
+    if let Some(rect) = rect {
+        feed(len(rect.width));
+        feed(len(rect.height));
+        // The sub-pixel phase of the origin moves the cell grid's float sums; keep it in the key.
+        feed(len(rect.x.fract()));
+        feed(len(rect.y.fract()));
+    }
     feed(repeating as i64);
     for corner in [border_radius.top_left, border_radius.top_right, border_radius.bottom_right, border_radius.bottom_left] {
         feed(len(corner.h));
@@ -581,8 +607,10 @@ pub(crate) fn key(spec: Spec, rect: Rect, stops: &[ColorStop], repeating: bool, 
         match s.position {
             None => feed(-1),
             Some(StopPosition::Percent(p)) => {
+                // 1/65536 of the gradient: a 4096 px gradient's stop moving 0.03 % (1.2 px) is a
+                // new key. Coarser buckets drew an animated hard stop from a stale bake.
                 feed(0);
-                feed(frac(p));
+                feed(fine(p));
             }
             Some(StopPosition::Pixels(p)) => {
                 feed(1);
@@ -590,7 +618,7 @@ pub(crate) fn key(spec: Spec, rect: Rect, stops: &[ColorStop], repeating: bool, 
             }
         }
     }
-    format!("gradient:{:016x}{:016x}", h.finish(), h2.finish())
+    (h.finish(), h2.finish())
 }
 
 /// A cached bake.
@@ -624,6 +652,17 @@ struct SlotState {
     churn: bool,
 }
 
+/// The sizes one gradient style was drawn at in its last two frames.
+#[derive(Default)]
+struct StyleSizes {
+    frame: u64,
+    now: Vec<(i64, i64)>,
+    before: Vec<(i64, i64)>,
+}
+
+/// Distinct sizes kept per style a frame (a page of same-style buttons in many widths).
+const STYLE_SIZES: usize = 64;
+
 /// The renderer's baked gradients (see the module doc).
 #[derive(Default)]
 pub(crate) struct GradientCache {
@@ -633,6 +672,8 @@ pub(crate) struct GradientCache {
     at: HashMap<(u8, i32, i32), u32>,
     /// Churn and coarse textures (outside the cache), by texture key: last frame drawn.
     transient: HashMap<String, u64>,
+    /// By `style`: the sizes it was drawn at this frame and the frame before (the resize guard).
+    styles: HashMap<u64, StyleSizes>,
     frame: u64,
     budget_left: u64,
     pub coarse: u32,
@@ -677,6 +718,7 @@ impl GradientCache {
             }
         }
         self.slots.retain(|_, s| s.seen + CHURN_KEEP_FRAMES >= frame);
+        self.styles.retain(|_, s| s.frame + CHURN_KEEP_FRAMES >= frame);
         self.transient.retain(|k, used| {
             let keep = *used + CHURN_KEEP_FRAMES >= frame;
             if !keep {
@@ -687,10 +729,32 @@ impl GradientCache {
         gone
     }
 
-    /// The path for a gradient of `kind` with `key`, drawn at `origin` (screen px), whose bake
-    /// would have `texels`.
-    pub fn plan(&mut self, kind: u8, origin: (f32, f32), key: &str, texels: u64) -> Plan {
+    /// A walk of the frame's list starts (the glyph atlas can make a frame walk again): slots
+    /// count from 0 again, so a second walk finds the first walk's choices.
+    pub fn begin_walk(&mut self) {
+        self.at.clear();
+    }
+
+    /// The path for a gradient of `kind` with `key` (and `style`, at `size`: `style`,
+    /// `size_of`), drawn at `origin` (screen px), whose bake would have `texels`.
+    pub fn plan(&mut self, kind: u8, origin: (f32, f32), key: &str, style: u64, size: (i64, i64), texels: u64) -> Plan {
         let frame = self.frame;
+        // The resize guard, by look rather than place: a style drawn last frame, but not at this
+        // size, is an element being resized (a centred or right-anchored box moves as it
+        // resizes, so its place is new every frame). A same-style gradient first seen at a new
+        // size costs one churn bake before it is cached.
+        let resized = {
+            let s = self.styles.entry(style).or_default();
+            if s.frame != frame {
+                s.before = if s.frame + 1 == frame { std::mem::take(&mut s.now) } else { Vec::new() };
+                s.now.clear();
+                s.frame = frame;
+            }
+            if !s.now.contains(&size) && s.now.len() < STYLE_SIZES {
+                s.now.push(size);
+            }
+            !s.before.is_empty() && !s.before.contains(&size)
+        };
         let (x, y) = (origin.0.round() as i32, origin.1.round() as i32);
         let n = self.at.entry((kind, x, y)).or_insert(0);
         let slot = Slot { kind, x, y, n: *n };
@@ -706,8 +770,9 @@ impl GradientCache {
             } else {
                 Plan::Insert
             }
-        } else if prev.is_some_and(|p| p.key != key && p.seen + 1 >= frame) {
-            // Changed since the last frame at this place: an animation or a live resize.
+        } else if resized || prev.is_some_and(|p| p.key != key && p.seen + 1 >= frame) {
+            // Changed since the last frame at this place (an animation, a live resize in place),
+            // or this look was drawn last frame at another size (a resize that moves the box).
             Plan::Churn(format!("gradient-churn:{}", slot.name()))
         } else if texels <= self.budget_left || self.budget_left == GRADIENT_BAKE_BUDGET_TEXELS {
             self.budget_left = self.budget_left.saturating_sub(texels);

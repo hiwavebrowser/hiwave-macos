@@ -1638,6 +1638,8 @@ impl Renderer {
         target: &wgpu::TextureView,
     ) -> Result<(), RendererError> {
         self.begin_frame_state();
+        // Baked gradients: this walk's slots count from 0 (the glyph atlas can walk a frame twice).
+        self.gradient_cache.begin_walk();
 
         // A `backdrop-filter` reads what is drawn under it, so the frame
         // is drawn into a texture the renderer can sample (the target may
@@ -4572,7 +4574,9 @@ impl Renderer {
         let key = gradient_bake::key(spec, rect, stops, repeating, border_radius);
         let origin = self.transform_point(rect.x, rect.y);
         let texels = gradient_bake::texel_count(spec, rect, border_radius);
-        let mut plan = self.gradient_cache.plan(spec.kind(), origin, &key, texels);
+        let style = gradient_bake::style(spec, stops, repeating, border_radius);
+        let size = gradient_bake::size_of(rect);
+        let mut plan = self.gradient_cache.plan(spec.kind(), origin, &key, style, size, texels);
         if let Plan::Cached(tiles) = &plan {
             // A cached bake whose texture went (`texture_cache()` is public) would be pushed and
             // never drawn: bake it again instead.
