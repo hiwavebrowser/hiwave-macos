@@ -11,6 +11,10 @@ fn parses(b: &DomBindings) -> u64 {
     b.runtime.shared.borrow().embedder_parses()
 }
 
+fn total_parses(b: &DomBindings) -> u64 {
+    b.runtime.shared.borrow().total_parses()
+}
+
 fn ev(b: &DomBindings, script: &str) -> String {
     match b.evaluate(script) {
         Ok(JsValue::String(s)) => s,
@@ -32,6 +36,38 @@ fn a_later_realm_in_a_runtime_parses_no_binding_source_again() {
     let child = parent.new_child().unwrap();
     let again = parses(&parent) - before;
     assert_eq!(again, 0, "a later realm parsed {again} binding sources again (the first realm parsed {first})");
+    parent.drop_child(child);
+    parent.drop_child(warm);
+}
+
+/// The sound form of the test above: it counts every parse a realm build begins, whichever call
+/// made it, not only the ones through `install_script` and `install_with_host`. A binding script
+/// added to the build by any other call (`evaluate_script` of a text bound apart from its
+/// `include_str!`, a call split over two lines, `evaluate_script_named`, a file under `src/dom/`)
+/// parses again in every realm and raises this number; a source scan cannot promise that.
+///
+/// A later realm build begins 6 parses (measured at develop bca52dacc, `parse-count` patch):
+/// - three one-line host functions, `__rk.likelySubtags`, `__rk.canvasCall` and `__rk.mediaCall`
+///   (115 to 137 bytes each: `web_intl_likely.rs`, `web_canvas.rs`, `web_media.rs`);
+/// - the navigator identity script (4 KB, its text depends on the user agent, so it cannot be kept);
+/// - the script that hides the embedder's globals (299 bytes);
+/// - `__rustkit_lazy_sources` (206 KB, lazy builds): the same text in every realm of a runtime and
+///   the one real cost left here; row BINDINGS-LAZY-SOURCES-PARSE.
+/// A change that adds a parse to the build must say what it is here; one that removes a parse
+/// lowers the number.
+#[test]
+fn a_second_realm_build_parses_only_what_it_has_to() {
+    const PARSES_OF_A_LATER_REALM: u64 = 6;
+    let parent = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+    let warm = parent.new_child().unwrap();
+    let before = total_parses(&parent);
+    let child = parent.new_child().unwrap();
+    let begun = total_parses(&parent) - before;
+    assert_eq!(
+        begun, PARSES_OF_A_LATER_REALM,
+        "a later realm's build began {begun} parses, expected {PARSES_OF_A_LATER_REALM}: a binding script that reaches \
+         the realm by any call but install_script / install_with_host is parsed again in every realm"
+    );
     parent.drop_child(child);
     parent.drop_child(warm);
 }
