@@ -33,6 +33,10 @@ import rs_pair  # noqa: E402
 import stages  # noqa: E402
 
 CUT = {"turns": 8, "wall_ms": 5775, "max_turn_ms": 2984, "virtual_ms": 100, "cut_short": True, "fell_back": True}
+# parity-capture's line when its memory cap ended the capture (--max-rss-mb, REPLAY-INTERRUPT-DEFAULT).
+MEMORY = {"status": "cut", "cut": "memory", "rss_mb": 4200, "max_rss_mb": 4096,
+          "error": "cut: memory (resident 4200 MB over the 4096 MB cap, --max-rss-mb)",
+          "settle_stats": {"cut_short": True, "fell_back": False, "cut": "memory"}}
 FULL = {"turns": 108, "wall_ms": 2780, "max_turn_ms": 1917, "virtual_ms": 5000, "cut_short": False, "fell_back": False}
 
 
@@ -93,6 +97,18 @@ class ReplayBoardDiff(unittest.TestCase):
             verdict, why = realsite_har.compare_dirs(base, cand)
         self.assertEqual(verdict, "cand_cut")
         self.assertIn("candidate-only cut (possible slowdown)", why)
+
+    def test_a_memory_cut_on_the_candidate_only_is_not_comparable_not_a_slowdown(self):
+        # REPLAY-INTERRUPT-DEFAULT: the memory cap is the tool's limit, not the candidate's speed.
+        with tempfile.TemporaryDirectory() as t:
+            base = replay_dir(Path(t) / "base", "wordpress", 244, FULL)
+            cand = replay_dir(Path(t) / "cand", "wordpress", 244, None)
+            (cand / "replay.json").write_text(json.dumps({"status": "cut", "capture": MEMORY,
+                                                          "not_comparable": capture_settle.cut_reason(MEMORY)}))
+            for b, c in ((base, cand), (cand, base)):
+                verdict, why = realsite_har.compare_dirs(b, c)
+                self.assertEqual(verdict, "not_comparable", why)
+                self.assertIn("cut: memory", why)
 
     def test_compare_exits_2_when_nothing_could_be_compared(self):
         with tempfile.TemporaryDirectory() as t:
@@ -219,7 +235,9 @@ class GateAB(unittest.TestCase):
         mode, level = pathlib.Path(sys.argv[0]).name.split('-')
         pathlib.Path(args[args.index('--dump-frame') + 1]).write_bytes(b'P6\\n4 4\\n255\\n' + bytes([int(level)]) * 48)
         out = {{'status': 'ok'}}
-        if mode == 'cutpin' or (mode == 'cut' and '--deterministic-clock' not in args):
+        if mode == 'mem':
+            out = {mem}
+        elif mode == 'cutpin' or (mode == 'cut' and '--deterministic-clock' not in args):
             out['settle_stats'] = {cut}
         print(json.dumps(out))
         """)
@@ -228,7 +246,7 @@ class GateAB(unittest.TestCase):
         out = []
         for n in names:
             p = Path(t) / n
-            p.write_text(self.FAKE.format(python=sys.executable, cut=repr(CUT)))
+            p.write_text(self.FAKE.format(python=sys.executable, cut=repr(CUT), mem=repr(MEMORY)))
             p.chmod(p.stat().st_mode | stat.S_IXUSR)
             out.append(p)
         return out
@@ -278,6 +296,25 @@ class GateAB(unittest.TestCase):
             self.assertNotIn("CANDIDATE-ONLY", line)
             self.assertEqual(parse.ab_retried(line), ["alpha"])
 
+    def test_a_memory_cut_on_the_candidate_only_is_not_comparable_without_the_slowdown_mark(self):
+        with tempfile.TemporaryDirectory() as t:
+            a, b = self.bins(t, "ok-255", "mem-255")
+            line = stages.ab_site(a, b, Path(t), {"id": "wordpress", "url": "https://x.test/"}, False)
+            self.assertIn("NOT COMPARABLE", line)
+            self.assertIn("cut: memory", line)
+            self.assertNotIn("CANDIDATE-ONLY", line)
+            self.assertEqual(parse.ab_cand_only(line), [])
+            self.assertEqual(parse.ab_rows(line), [], "never a mover")
+
+    def test_a_memory_cut_beside_a_real_settle_cut_keeps_the_slowdown_mark(self):
+        # #1879 R2 nit 1: only a candidate whose cuts are all the memory cap loses the mark.
+        mem, settle = capture_settle.cut_reason(MEMORY), capture_settle.cut_reason({"settle_stats": CUT})
+        self.assertTrue(stages._cand_only([None, mem, None, settle]))
+        self.assertFalse(stages._cand_only([None, mem, None, mem]))
+        frames = {("base", 1): "a", ("base", 2): "a", ("head", 1): "b", ("head", 2): "a"}
+        same, line = stages.replay_verdict("x", frames, {("head", 1): mem, ("head", 2): settle})
+        self.assertTrue(line.startswith("NOTE-JUDGE"), line)
+
     def test_most_sites_not_comparable_is_a_note_judge(self):
         text = "\n".join("s%d          NOT COMPARABLE (A0 settle cut short at 100 virtual ms)" % i for i in range(10))
         notes = stages.ab_cut_notes(text, 19)
@@ -308,6 +345,16 @@ class RsPair(unittest.TestCase):
         self.assertIn("candidate-only cut (possible slowdown)", rs_pair.report(res))
         self.assertTrue(rs_pair.report(res).endswith("RS-PAIR RED: lost ['digitalocean:cut']"))
 
+    def test_a_memory_cut_on_either_side_is_not_comparable_never_lost(self):
+        # REPLAY-INTERRUPT-DEFAULT: a candidate-only memory cut is the tool's cap, not a slowdown.
+        mem = dict(self.rec(None, False), rustkit=dict(MEMORY), cut="memory")
+        for base, cand in ((self.rec(FULL, True), mem), (mem, self.rec(FULL, False))):
+            res = rs_pair.compare({"digitalocean": base}, {"digitalocean": cand})
+            self.assertTrue(res["green"], res)
+            self.assertEqual(res["lost"], [])
+            self.assertEqual(res["not_comparable"], ["digitalocean"])
+            self.assertIn("cut: memory", rs_pair.report(res))
+
     def test_a_loss_on_full_settles_is_still_lost(self):
         res = rs_pair.compare({"digitalocean": self.rec(FULL, True)}, {"digitalocean": self.rec(None, False)})
         self.assertFalse(res["green"])
@@ -329,6 +376,15 @@ class GateReplay(unittest.TestCase):
         self.assertTrue(line.startswith("NOTE-JUDGE replay digitalocean: candidate-only cut (possible slowdown)"), line)
 
 
+    def test_a_memory_cut_on_the_head_only_is_not_comparable_not_a_note_judge(self):
+        frames = {("base", 1): "aaa", ("base", 2): "aaa", ("head", 1): "MISSING", ("head", 2): "aaa"}
+        same, line = stages.replay_verdict("wordpress", frames, {("head", 1): capture_settle.cut_reason(MEMORY)})
+        self.assertFalse(same)
+        self.assertIn("NOT COMPARABLE", line)
+        self.assertIn("cut: memory", line)
+        self.assertNotIn("NOTE-JUDGE", line)
+
+
 class CutReason(unittest.TestCase):
     def test_reads_a_capture_a_replay_record_and_a_board_record(self):
         self.assertIsNone(capture_settle.cut_reason({"status": "ok"}))
@@ -336,6 +392,15 @@ class CutReason(unittest.TestCase):
         self.assertIn("cut short", capture_settle.cut_reason({"settle_stats": {"cut_short": True}}))
         self.assertIn("fell back", capture_settle.cut_reason({"capture": {"settle_stats": CUT}}))
         self.assertIn("fell back", capture_settle.cut_reason({"rustkit": {"settle_stats": CUT}}))
+
+    def test_a_memory_cut_reads_as_cut_memory_and_pairs_not_comparable_on_either_side(self):
+        why = capture_settle.cut_reason(MEMORY)
+        self.assertTrue(why.startswith("cut: memory"), why)
+        self.assertEqual(capture_settle.cut_reason({"rustkit": MEMORY}), why)
+        self.assertEqual(capture_settle.cut_reason({"status": "cut", "cut": "memory"}), "cut: memory")
+        for base, cand in ((None, why), (why, None), (why, why)):
+            self.assertEqual(capture_settle.pair_verdict(base, cand)[0], "not_comparable")
+        self.assertEqual(capture_settle.pair_verdict(None, capture_settle.cut_reason({"settle_stats": CUT}))[0], "cand_cut")
 
 
 if __name__ == "__main__":

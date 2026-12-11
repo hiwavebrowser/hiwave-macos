@@ -30,6 +30,7 @@ AB = HERE.parent / 'ab.py'
 #   cut-<byte>   like ok-<byte>, but its settle was cut short and fell back (BOARD-CUTSHORT)
 #                unless it runs with --deterministic-clock
 #   cutpin-<byte> cut short even on the pinned clock
+#   mem-<byte>   like ok-<byte>, but parity-capture's memory cap ended it (REPLAY-INTERRUPT-DEFAULT)
 # Every call appends its arguments, one JSON list a line, to <its own path>.argv.
 FAKE = textwrap.dedent("""\
     #!{python}
@@ -44,6 +45,9 @@ FAKE = textwrap.dedent("""\
     if mode == 'cnnonly':
         mode = 'timeout' if 'cnn' in arg('--url') else 'ok-255'
     cut = None
+    mem = mode.startswith('mem-')
+    if mem:
+        mode = 'ok-' + mode.split('-')[1]
     if mode.startswith('cut-') or mode.startswith('cutpin-'):
         if mode.startswith('cutpin-') or '--deterministic-clock' not in args:
             cut = {{'turns': 8, 'virtual_ms': 100, 'max_turn_ms': 2984, 'cut_short': True, 'fell_back': True}}
@@ -55,6 +59,9 @@ FAKE = textwrap.dedent("""\
         out = {{'status': 'ok', 'elapsed_ms': 1200, 'script_stats': {{'threw': 0, 'elapsed_ms': 300}}}}
         if cut:
             out['settle_stats'] = cut
+        if mem:
+            out.update({{'status': 'cut', 'cut': 'memory', 'error': 'cut: memory (resident 4200 MB over the 4096 MB cap, --max-rss-mb)',
+                        'settle_stats': {{'cut_short': True, 'fell_back': False, 'cut': 'memory'}}}})
         print(json.dumps(out))
         sys.exit(0)
     if mode in ('timeout', 'urlstall'):
@@ -87,7 +94,7 @@ def wt(tmp_path):
     (tmp_path / 'websuite' / 'realsite-top20.json').write_text(json.dumps({'sites': SITES}))
     bins = tmp_path / 'bins'
     bins.mkdir()
-    for mode in ('ok-255', 'ok-0', 'timeout', 'urlstall', 'crash', 'cnnonly', 'cut-0', 'cutpin-0', 'cut-255'):
+    for mode in ('ok-255', 'ok-0', 'timeout', 'urlstall', 'crash', 'cnnonly', 'cut-0', 'cutpin-0', 'cut-255', 'mem-255'):
         p = bins / mode
         p.write_text(FAKE.format(python=sys.executable))
         p.chmod(p.stat().st_mode | stat.S_IXUSR)
@@ -258,6 +265,15 @@ def test_a_candidate_only_cut_is_named_and_counted_even_when_the_retry_settles(w
     footer = table.strip().splitlines()[-1]
     assert 'retried on the pinned clock (1): alpha' in footer
     assert 'candidate-only cut, possible slowdown (1): alpha' in footer
+
+
+def test_a_memory_cut_on_the_candidate_only_is_not_comparable_without_the_slowdown_mark(wt):
+    # REPLAY-INTERRUPT-DEFAULT: the memory cap is the tool's limit, not the candidate's speed.
+    table = run_ab(wt, 'ok-255', 'mem-255', 'alpha')
+    line = line_for(table, 'alpha')
+    assert 'NOT COMPARABLE' in line and 'cut: memory' in line, line
+    assert 'CANDIDATE-ONLY' not in table
+    assert 'candidate-only cut' not in table.strip().splitlines()[-1]
 
 
 def test_a_base_only_cut_is_retried_and_counted_without_the_slowdown_mark(wt):
