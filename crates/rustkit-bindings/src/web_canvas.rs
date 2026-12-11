@@ -1006,5 +1006,5 @@ pub(crate) fn install(
     if !script {
         return Ok(());
     }
-    runtime.evaluate_with_host(SCRIPT).map(|_| ())
+    runtime.install_with_host(SCRIPT).map(|_| ())
 }
