@@ -40,7 +40,7 @@ nul
 .ai/logs/
 .ai/*
 
-# Tools (ignore all except parity_oracle, real_window, element_diff, inspector, latency, stress, media_fixtures, replay, site_ab, flight, frames and work_counters)
+# Tools (ignore all except parity_oracle, real_window, element_diff, inspector, latency, stress, media_fixtures, replay, site_ab, flight, frames, work_counters and nav_sweep)
 tools/*
 !tools/flight/
 !tools/frames/
@@ -54,6 +54,8 @@ tools/*
 !tools/replay/
 !tools/site_ab/
 !tools/work_counters/
+!tools/nav_sweep/
+tools/nav_sweep/__pycache__/
 tools/element_diff/out/
 tools/inspector/out/
 tools/real_window/out/
