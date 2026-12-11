@@ -19686,6 +19686,12 @@ impl layout_ctx::LayoutCtx {
             // css-tables: both inherit.
             style.border_spacing = parent.border_spacing;
             style.border_collapse = parent.border_collapse;
+            style.logical_flow = parent.logical_flow;
+        }
+        // The UA sheet's `[dir=rtl] { direction: rtl }` and `[dir=ltr]`
+        // (HTML §15.3.1), for the sides flow-relative properties map to.
+        if let Some(direction) = attributes.get("dir").and_then(|d| flow_direction(d)) {
+            style.logical_flow.direction = direction;
         }
 
         // Apply tag-specific default styles (user-agent stylesheet)
@@ -20566,6 +20572,30 @@ impl layout_ctx::LayoutCtx {
         // until the whole cascade has run — collect, then replay below.
         let mut ch_pending = ChPending::default();
 
+        // `direction` and `writing-mode` decide which physical side a flow-relative
+        // box property (`margin-inline-end`) lands on, wherever they sit in the
+        // cascade: Blink resolves them before the other properties. Seed their
+        // cascaded values first; the main pass below sets them again.
+        for important_pass in [false, true] {
+            for (rule, _, _) in rules_for(important_pass) {
+                for decl in &rule.declarations {
+                    if decl.important == important_pass {
+                        if let rustkit_css::PropertyValue::Specified(v) = &decl.value {
+                            seed_logical_flow(&mut style, &decl.property, v);
+                        }
+                    }
+                }
+            }
+            for declaration in &inline_decls {
+                if let Some((property, value)) = declaration.split_once(':') {
+                    let (value, important) = split_important(value.trim());
+                    if important == important_pass {
+                        seed_logical_flow(&mut style, &property.trim().to_ascii_lowercase(), value);
+                    }
+                }
+            }
+        }
+
         // CSS Cascade 4 §6.1: importance outranks specificity. Author normal
         // rules, then the inline style's normal declarations, then author
         // `!important` rules (same specificity order among themselves), then
@@ -21129,12 +21159,17 @@ impl layout_ctx::LayoutCtx {
 
         // Logical properties (css-logical-1) had no arms, so Tailwind's
         // `ms-*`/`px-*`/`start-*` utilities and `margin-inline: auto`
-        // centering were dropped. Map them onto the physical sides for
-        // horizontal-tb, ltr (the only writing mode RustKit lays out). A
-        // two-value shorthand is `start end`; one value sets both.
+        // centering were dropped. Map them onto the physical sides the
+        // element's writing mode and direction give (`flow_side`; layout
+        // itself lays out horizontal-tb ltr). A two-value shorthand is
+        // `start end`; one value sets both.
         if let Some(physical) = logical_to_physical(property) {
+            // The sides land where the element's writing mode and direction put them
+            // (css-logical-1 §4): in rtl `margin-inline-end` is `margin-left`.
+            let flow = style.logical_flow;
+            let side = |p: &'static str| flow_side(p, flow);
             match physical {
-                LogicalMapping::Side(p) => self.apply_style_property(style, p, value),
+                LogicalMapping::Side(p) => self.apply_style_property(style, &side(p), value),
                 LogicalMapping::Pair(start, end) => {
                     // Split at top-level whitespace: one value may be
                     // `rgb(1, 2, 3)` or `calc(1px + 2px)`.
@@ -21144,12 +21179,12 @@ impl layout_ctx::LayoutCtx {
                         [a, b] => (*a, *b),
                         _ => return,
                     };
-                    self.apply_style_property(style, start, a);
-                    self.apply_style_property(style, end, b);
+                    self.apply_style_property(style, &side(start), a);
+                    self.apply_style_property(style, &side(end), b);
                 }
                 LogicalMapping::Both(start, end) => {
-                    self.apply_style_property(style, start, value);
-                    self.apply_style_property(style, end, value);
+                    self.apply_style_property(style, &side(start), value);
+                    self.apply_style_property(style, &side(end), value);
                 }
             }
             return;
@@ -22132,7 +22167,9 @@ impl layout_ctx::LayoutCtx {
             }
             "writing-mode" | "-webkit-writing-mode" => {
                 style.writing_mode_declared = !value.eq_ignore_ascii_case("horizontal-tb");
+                seed_logical_flow(style, property, value);
             }
+            "direction" => seed_logical_flow(style, property, value),
             "columns" | "column-width" => {
                 style.columns_declared = !value
                     .split_whitespace()
@@ -33651,6 +33688,72 @@ fn logical_to_physical(property: &str) -> Option<LogicalMapping> {
     })
 }
 
+/// `property`, a physical name from [`logical_to_physical`] (horizontal-tb ltr: `left` is
+/// inline-start, `right` inline-end, `top` block-start, `bottom` block-end), with its side
+/// moved to where `flow` puts that flow-relative side. Sizes keep their names.
+fn flow_side(property: &'static str, flow: rustkit_css::LogicalFlow) -> std::borrow::Cow<'static, str> {
+    use rustkit_css::PhysicalSide;
+    if flow == rustkit_css::LogicalFlow::default() {
+        return std::borrow::Cow::Borrowed(property);
+    }
+    let [block_start, inline_end, block_end, inline_start] = flow.sides();
+    let name = |side: PhysicalSide| match side {
+        PhysicalSide::Top => "top",
+        PhysicalSide::Right => "right",
+        PhysicalSide::Bottom => "bottom",
+        PhysicalSide::Left => "left",
+    };
+    let parts: Vec<&str> = property
+        .split('-')
+        .map(|part| match part {
+            "left" => name(inline_start),
+            "right" => name(inline_end),
+            "top" => name(block_start),
+            "bottom" => name(block_end),
+            other => other,
+        })
+        .collect();
+    std::borrow::Cow::Owned(parts.join("-"))
+}
+
+/// One declaration's part in `style.logical_flow`: a `direction` or `writing-mode` sets it,
+/// anything else (a `var()` value too, which the main pass resolves) leaves it.
+fn seed_logical_flow(style: &mut ComputedStyle, property: &str, value: &str) {
+    match property {
+        "direction" => {
+            if let Some(direction) = flow_direction(value) {
+                style.logical_flow.direction = direction;
+            }
+        }
+        "writing-mode" | "-webkit-writing-mode" => {
+            if let Some(mode) = flow_writing_mode(value) {
+                style.logical_flow.writing_mode = mode;
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A `writing-mode` value's mode, `None` for a value the cascade leaves as it was.
+fn flow_writing_mode(value: &str) -> Option<rustkit_css::WritingMode> {
+    use rustkit_css::WritingMode::{HorizontalTb, VerticalLr, VerticalRl};
+    Some(match value.trim().to_ascii_lowercase().as_str() {
+        "horizontal-tb" | "initial" | "lr" | "lr-tb" | "rl" | "rl-tb" => HorizontalTb,
+        "vertical-rl" | "tb-rl" | "tb" | "sideways-rl" => VerticalRl,
+        "vertical-lr" => VerticalLr,
+        _ => return None,
+    })
+}
+
+/// A `direction` value (or `dir` attribute), `None` for anything else.
+fn flow_direction(value: &str) -> Option<rustkit_css::Direction> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "ltr" | "initial" => Some(rustkit_css::Direction::Ltr),
+        "rtl" => Some(rustkit_css::Direction::Rtl),
+        _ => None,
+    }
+}
+
 /// Check if a CSS property is inherited by default.
 fn is_inherited_property(property: &str) -> bool {
     matches!(
@@ -36883,13 +36986,14 @@ pub(crate) fn snapshot_counters() -> (u64, f64) {
 /// not rendered (`display: none` or `contents`, or in a hidden subtree, YAHOO-Y1) has no used
 /// box model, so its margins and paddings read their computed values (CSSOM §9, resolved value:
 /// the used value only "if the property applies to the element and the element is rendered"),
-/// as Chrome does, not the zero box the note carries; one that is not `contents` reads its
-/// computed width and height too. REPLAY-DRAW-MEM: wordpress sums its hidden logo items'
+/// as Chrome does, not the zero box the note carries; so do its border widths, width and
+/// height. REPLAY-DRAW-MEM: wordpress sums its hidden logo items'
 /// `margin-inline-end` to size a marquee and appended copies until the sum passed the bar,
 /// forever when every margin read 0px. Geometry (offset, client sizes, the bounding rect) is
 /// not here: it stays 0. The root and a dropped empty box are rendered and keep their used
 /// values. The shorthands and flow-relative names (`margin-inline-end`) follow the computed
-/// sides, as a laid-out box's follow its used ones (`computed_read::edge_rows`). A value
+/// sides, as a laid-out box's follow its used ones (`computed_read::edge_rows`), placed by the
+/// element's writing mode and direction (`ComputedStyle::logical_flow`). A value
 /// `computed_read::length` cannot write (a viewport unit: the cascade leaves `2vw` unresolved
 /// and no viewport is at hand here) keeps the zero box's row.
 fn boxless_style_lines(note: &layout_ctx::BoxlessStyle) -> String {
@@ -36921,15 +37025,34 @@ fn boxless_style_lines(note: &layout_ctx::BoxlessStyle) -> String {
         // (`computed_read::rows`), when all four sides could be written and not all are 0px.
         if let [Some(t), Some(r), Some(b), Some(l)] = &values {
             if [t, r, b, l].iter().any(|v| v.as_str() != "0px") {
-                rows.extend(computed_read::edge_rows(edge, t, r, b, l));
+                rows.extend(computed_read::edge_rows(edge, s.logical_flow, t, r, b, l));
             }
         }
     }
-    if !contents {
-        for (name, l) in [("width", &s.width), ("height", &s.height)] {
-            if let Some(v) = value(l) {
-                rows.push((name.to_string(), v));
-            }
+    // Border widths: the cascade already zeroed a side with no style.
+    let borders = [
+        (&s.border_top_width, s.border_top_style),
+        (&s.border_right_width, s.border_right_style),
+        (&s.border_bottom_width, s.border_bottom_style),
+        (&s.border_left_width, s.border_left_style),
+    ]
+    .map(|(w, style)| match style {
+        rustkit_css::BorderStyle::None => Some("0px".to_string()),
+        _ => value(w),
+    });
+    for (side, v) in ["top", "right", "bottom", "left"].iter().zip(&borders) {
+        if let Some(v) = v {
+            rows.push((format!("border-{side}-width"), v.clone()));
+        }
+    }
+    if let [Some(t), Some(r), Some(b), Some(l)] = &borders {
+        if [t, r, b, l].iter().any(|v| v.as_str() != "0px") {
+            rows.push(("border-width".to_string(), computed_read::sides(t, r, b, l)));
+        }
+    }
+    for (name, l) in [("width", &s.width), ("height", &s.height)] {
+        if let Some(v) = value(l) {
+            rows.push((name.to_string(), v));
         }
     }
     let mut out: Vec<String> = Vec::new();
