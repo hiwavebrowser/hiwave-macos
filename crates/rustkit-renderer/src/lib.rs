@@ -3985,6 +3985,7 @@ impl Renderer {
             m,
             self.clip_stack.last(),
             rect,
+            self.target_rows(),
             &mut pieces,
         );
 
@@ -7540,6 +7541,14 @@ impl Renderer {
         self.push_clip_rounded(rect, rustkit_layout::BorderRadius::default());
     }
 
+    /// The rows of the target a screen-space piece can reach, `[0, height)`:
+    /// a rounded clip's per-row pieces outside them would draw nothing
+    /// (`clip_quad_to_rounded`). Every target (the frame, a layer slot) is
+    /// the viewport's size.
+    fn target_rows(&self) -> (f32, f32) {
+        (0.0, self.viewport_size.1 as f32)
+    }
+
     /// Push a clipping rectangle whose corners may be rounded.
     ///
     /// The rect half intersects as it always did. The rounded half accumulates:
@@ -7580,6 +7589,7 @@ impl Renderer {
             self.clip_stack.last(),
             rect,
             tex,
+            self.target_rows(),
             &mut pieces,
         );
         pieces
@@ -8712,14 +8722,15 @@ fn clip_quad_under(
     m: [f32; 6],
     clip: Option<&ClipEntry>,
     rect: Rect,
+    rows: (f32, f32),
     out: &mut Vec<(Rect, f32)>,
 ) -> QuadSpace {
     if m == IDENTITY_2D {
-        collect_clipped_pieces(clip, rect, out);
+        collect_clipped_pieces(clip, rect, rows, out);
         return QuadSpace::Screen;
     }
     if let Some(screen) = map_rect_axis_aligned(m, rect) {
-        collect_clipped_pieces(clip, screen, out);
+        collect_clipped_pieces(clip, screen, rows, out);
         return QuadSpace::Screen;
     }
     match clip {
@@ -8730,7 +8741,8 @@ fn clip_quad_under(
                     rect: map_rect_bounds(inv, entry.rect),
                     ..ClipEntry::default()
                 };
-                collect_clipped_pieces(Some(&fallback), rect, out);
+                // Document space: no rounded part, so no rows to bound.
+                collect_clipped_pieces(Some(&fallback), rect, EVERY_ROW, out);
             }
             // A singular transform paints nothing visible.
         }
@@ -8988,7 +9000,11 @@ fn clip_textured_rect(
 /// as `clip_entry_for`: a rule inside a `Renderer` method cannot be
 /// mutation-checked on a machine without a GPU, and a guard that cannot fail is
 /// not a guard.
-fn collect_clipped_pieces(clip: Option<&ClipEntry>, rect: Rect, out: &mut Vec<(Rect, f32)>) {
+/// Rows without a bound: document-space pieces, and tests of the geometry.
+const EVERY_ROW: (f32, f32) = (f32::NEG_INFINITY, f32::INFINITY);
+
+/// `rows`: the target rows a piece can reach (`clip_quad_to_rounded`).
+fn collect_clipped_pieces(clip: Option<&ClipEntry>, rect: Rect, rows: (f32, f32), out: &mut Vec<(Rect, f32)>) {
     let rect = match clip {
         Some(entry) => match rect.intersect(&entry.rect) {
             Some(clipped) => clipped,
@@ -9002,7 +9018,7 @@ fn collect_clipped_pieces(clip: Option<&ClipEntry>, rect: Rect, out: &mut Vec<(R
         out.push((rect, 1.0));
         return;
     }
-    out.extend(clip_quad_to_rounded(rect, rounded));
+    out.extend(clip_quad_to_rounded(rect, rounded, rows));
 }
 
 /// How far inside the ellipse with semi-axes `(h, v)` the point `(dx, dy)`
@@ -9278,6 +9294,7 @@ fn cell_range_for_viewport(
 fn clip_quad_to_rounded(
     quad: Rect,
     rounded: &[(Rect, rustkit_layout::BorderRadius)],
+    rows: (f32, f32),
 ) -> Vec<(Rect, f32)> {
     if quad.width <= 0.0 || quad.height <= 0.0 {
         return Vec::new();
@@ -9302,9 +9319,20 @@ fn clip_quad_to_rounded(
     }
 
     let mut out = Vec::new();
+    // RENDER-STRETCH-MEM: only the rows inside `rows` (the target's) are
+    // emitted. A corner band is one piece per row of its SCREEN height, and
+    // under `scaleY(1000)` a 25px radius is 25,000 rows a quad, past the
+    // target and without bound (seed 269 of the culling fuzz: 45 GB in 8 s,
+    // an inset shadow's cells under a rounded clip, all but a few hundred
+    // rows off screen). The skipped rows are whole steps of the same 1px
+    // grid from `from`, so every row that is emitted is the row it was.
     let emit_rows = |out: &mut Vec<(Rect, f32)>, from: f32, to: f32| {
         let mut y = from;
-        while y < to {
+        if rows.0 > y {
+            y += (rows.0 - y).floor();
+        }
+        let end = to.min(rows.1);
+        while y < end {
             let height = 1.0_f32.min(to - y);
             let centre = y + height * 0.5;
             let mut left = quad.x;
@@ -9331,6 +9359,9 @@ fn clip_quad_to_rounded(
             }
             if inside {
                 push_row_pieces(out, left, right, y, height, left_cut, right_cut);
+            }
+            if y + height <= y {
+                break; // past f32's whole numbers: a step no longer moves
             }
             y += height;
         }
@@ -9385,6 +9416,7 @@ fn clip_textured_pieces_under(
     clip: Option<&ClipEntry>,
     rect: Rect,
     tex: [f32; 4],
+    rows: (f32, f32),
     out: &mut Vec<(Rect, [f32; 4], f32)>,
 ) -> QuadSpace {
     let Some((quad, tex, space)) = clip_textured_under(m, clip.map(|entry| entry.rect), rect, tex)
@@ -9402,7 +9434,7 @@ fn clip_textured_pieces_under(
 
     let u_per_px = (tex[2] - tex[0]) / quad.width;
     let v_per_px = (tex[3] - tex[1]) / quad.height;
-    for (piece, coverage) in clip_quad_to_rounded(quad, rounded) {
+    for (piece, coverage) in clip_quad_to_rounded(quad, rounded, rows) {
         // An antialiased end cell is a whole pixel and can start before the
         // quad does; a piece only has texels where the quad is.
         let Some(piece) = piece.intersect(&quad) else {
@@ -9852,7 +9884,7 @@ mod tests {
 
     fn pieces_under(clip: Option<&ClipEntry>, rect: Rect) -> Vec<(Rect, f32)> {
         let mut out = Vec::new();
-        collect_clipped_pieces(clip, rect, &mut out);
+        collect_clipped_pieces(clip, rect, EVERY_ROW, &mut out);
         out
     }
 
@@ -9951,7 +9983,7 @@ mod tests {
 
     fn quad_pieces_under(m: [f32; 6], clip: Option<&ClipEntry>, rect: Rect) -> (Vec<(Rect, f32)>, QuadSpace) {
         let mut out = Vec::new();
-        let space = clip_quad_under(m, clip, rect, &mut out);
+        let space = clip_quad_under(m, clip, rect, EVERY_ROW, &mut out);
         (out, space)
     }
 
@@ -10132,7 +10164,7 @@ mod tests {
         tex: [f32; 4],
     ) -> Vec<(Rect, [f32; 4], f32)> {
         let mut out = Vec::new();
-        clip_textured_pieces_under(IDENTITY_2D, clip, rect, tex, &mut out);
+        clip_textured_pieces_under(IDENTITY_2D, clip, rect, tex, EVERY_ROW, &mut out);
         out
     }
 
@@ -10230,9 +10262,41 @@ mod tests {
     }
 
     #[test]
+    fn windowed_rows_are_the_rows_the_target_shows() {
+        // RENDER-STRETCH-MEM: a corner band cut only on the target's rows
+        // gives exactly the pieces the whole cut gives on those rows, so a
+        // frame does not change; the rows past the target are not cut.
+        let clip = Rect::new(100.3, -5000.25, 400.0, 100_000.0);
+        let radius = rustkit_layout::BorderRadius {
+            top_left: rustkit_layout::CornerRadius { h: 20.0, v: 20_000.0 },
+            top_right: rustkit_layout::CornerRadius { h: 20.0, v: 20_000.0 },
+            bottom_right: rustkit_layout::CornerRadius { h: 20.0, v: 20_000.0 },
+            bottom_left: rustkit_layout::CornerRadius { h: 20.0, v: 20_000.0 },
+        };
+        let quad = Rect::new(90.0, -6000.6, 420.0, 30_000.0);
+        let whole = clip_quad_to_rounded(quad, &[(clip, radius)], EVERY_ROW);
+        let rows = (0.0, 768.0);
+        let windowed = clip_quad_to_rounded(quad, &[(clip, radius)], rows);
+        let shown: Vec<_> = whole
+            .iter()
+            .filter(|(r, _)| r.y + r.height > rows.0 && r.y < rows.1)
+            .cloned()
+            .collect();
+        assert!(whole.len() > 20 * shown.len(), "{} pieces, {} shown", whole.len(), shown.len());
+        // The middle band (whole height, one piece) is kept as it was.
+        let windowed_shown: Vec<_> = windowed
+            .iter()
+            .filter(|(r, _)| r.y + r.height > rows.0 && r.y < rows.1)
+            .cloned()
+            .collect();
+        assert_eq!(windowed_shown, shown);
+        assert!(windowed.len() <= shown.len() + 2, "{} pieces kept", windowed.len());
+    }
+
+    #[test]
     fn no_rounded_constraint_passes_the_quad_through_untouched() {
         let quad = Rect::new(10.0, 10.0, 100.0, 50.0);
-        let pieces = clip_quad_to_rounded(quad, &[]);
+        let pieces = clip_quad_to_rounded(quad, &[], EVERY_ROW);
         assert_eq!(pieces.len(), 1);
         assert_eq!(pieces[0].1, 1.0);
         assert_eq!(pieces[0].0.width, 100.0);
@@ -10245,7 +10309,7 @@ mod tests {
         // Before rounded clipping the child painted the full square and the
         // notch carried the child's fill — Gate B's `missing_clip`.
         let clip = Rect::new(0.0, 0.0, 200.0, 200.0);
-        let pieces = clip_quad_to_rounded(clip, &[(clip, radius(12.0))]);
+        let pieces = clip_quad_to_rounded(clip, &[(clip, radius(12.0))], EVERY_ROW);
 
         // (1,1) is deep inside the top-left arc: 12 - sqrt(12^2 - 11^2) ~= 7.2,
         // so x must be >= ~7.2 at that row. Nothing may paint there.
@@ -10272,7 +10336,7 @@ mod tests {
         // The other half of the failure mode: a clip that eats paint it should
         // have kept is worse than no clip at all.
         let clip = Rect::new(0.0, 0.0, 200.0, 200.0);
-        let pieces = clip_quad_to_rounded(clip, &[(clip, radius(12.0))]);
+        let pieces = clip_quad_to_rounded(clip, &[(clip, radius(12.0))], EVERY_ROW);
 
         for (x, y) in [
             (100.0, 100.0), // centre
@@ -10308,7 +10372,7 @@ mod tests {
         // A row inside the top arc band (y < 20), but an x-span the arc at
         // that row does not reach: the corner only bites the first ~20px.
         let tile = Rect::new(100.3, 4.0, TILE_W, 1.0);
-        let pieces = clip_quad_to_rounded(tile, &[(clip, radius(20.0))]);
+        let pieces = clip_quad_to_rounded(tile, &[(clip, radius(20.0))], EVERY_ROW);
 
         assert_eq!(
             pieces.len(),
@@ -10333,8 +10397,8 @@ mod tests {
         let a = Rect::new(100.3, 4.0, TILE_W, 1.0);
         let b = Rect::new(100.3 + TILE_W, 4.0, TILE_W, 1.0);
 
-        let mut pieces = clip_quad_to_rounded(a, &[(clip, radius(20.0))]);
-        pieces.extend(clip_quad_to_rounded(b, &[(clip, radius(20.0))]));
+        let mut pieces = clip_quad_to_rounded(a, &[(clip, radius(20.0))], EVERY_ROW);
+        pieces.extend(clip_quad_to_rounded(b, &[(clip, radius(20.0))], EVERY_ROW));
 
         assert!(
             pieces.iter().all(|(_, cov)| *cov == 1.0),
@@ -10360,7 +10424,7 @@ mod tests {
         // right end's. This campaign's recurring survivor shape: the guard
         // written against the example rather than against the rule.
         let clip = Rect::new(0.0, 0.0, 200.0, 200.0);
-        let pieces = clip_quad_to_rounded(Rect::new(0.0, 4.0, 200.0, 1.0), &[(clip, radius(20.0))]);
+        let pieces = clip_quad_to_rounded(Rect::new(0.0, 4.0, 200.0, 1.0), &[(clip, radius(20.0))], EVERY_ROW);
 
         let (left, right) =
             rounded_row_span(clip, radius(20.0), 4.5).expect("row crosses the rounded rect");
@@ -10386,7 +10450,7 @@ mod tests {
         // it, and the notch tests alone would not say which.
         let clip = Rect::new(0.0, 0.0, 200.0, 120.0);
         let r = 20.0_f32;
-        let pieces = clip_quad_to_rounded(clip, &[(clip, radius(r))]);
+        let pieces = clip_quad_to_rounded(clip, &[(clip, radius(r))], EVERY_ROW);
 
         let expected = 200.0 * 120.0 - (4.0 - std::f32::consts::PI) * r * r;
         let actual = covered_area(&pieces);
@@ -10420,7 +10484,7 @@ mod tests {
         // one quad per scanline for its whole height.
         let clip = Rect::new(0.0, 0.0, 200.0, 600.0);
         let quad = Rect::new(0.0, 100.0, 200.0, 400.0);
-        let pieces = clip_quad_to_rounded(quad, &[(clip, radius(12.0))]);
+        let pieces = clip_quad_to_rounded(quad, &[(clip, radius(12.0))], EVERY_ROW);
         assert_eq!(
             pieces.len(),
             1,
@@ -10439,6 +10503,7 @@ mod tests {
         let pieces = clip_quad_to_rounded(
             inner,
             &[(outer, radius(20.0)), (inner, radius(0.0))],
+            EVERY_ROW,
         );
         assert!(
             !painted_at(&pieces, 1.0, 1.0, 0.0),
@@ -10451,7 +10516,7 @@ mod tests {
         // A row that clears no span must emit no pieces, not a zero-width one.
         let clip = Rect::new(0.0, 0.0, 40.0, 40.0);
         let quad = Rect::new(0.0, 0.0, 2.0, 2.0);
-        let pieces = clip_quad_to_rounded(quad, &[(clip, radius(20.0))]);
+        let pieces = clip_quad_to_rounded(quad, &[(clip, radius(20.0))], EVERY_ROW);
         assert!(
             covered_area(&pieces) < 0.5,
             "the corner of a pill should be empty, covered {}",
@@ -10463,7 +10528,7 @@ mod tests {
     fn radii_are_clamped_so_opposite_corners_cannot_overlap() {
         // 100px radius on a 40px-tall box is a pill, not a negative span.
         let clip = Rect::new(0.0, 0.0, 200.0, 40.0);
-        let pieces = clip_quad_to_rounded(clip, &[(clip, radius(100.0))]);
+        let pieces = clip_quad_to_rounded(clip, &[(clip, radius(100.0))], EVERY_ROW);
         assert!(
             painted_at(&pieces, 100.0, 20.0, 0.999),
             "the middle of a pill must still be painted"
@@ -10497,7 +10562,7 @@ mod tests {
             top_right: rustkit_layout::CornerRadius::circular(40.0),
             ..Default::default()
         };
-        let pieces = clip_quad_to_rounded(clip, &[(clip, tab)]);
+        let pieces = clip_quad_to_rounded(clip, &[(clip, tab)], EVERY_ROW);
         let expected = 200.0 * 40.0 - (2.0 - std::f32::consts::FRAC_PI_2) * 40.0 * 40.0;
         assert!(
             (covered_area(&pieces) - expected).abs() < 2.0,
@@ -10524,7 +10589,7 @@ mod tests {
         assert!((left - 13.397).abs() < 0.01, "left {left}");
         assert!((right - 186.603).abs() < 0.01, "right {right}");
 
-        let pieces = clip_quad_to_rounded(clip, &[(clip, ellipse(100.0, 50.0))]);
+        let pieces = clip_quad_to_rounded(clip, &[(clip, ellipse(100.0, 50.0))], EVERY_ROW);
         // One sample per row: the rows nearest the flat top and bottom are
         // where the span changes fastest, so allow them a few px^2.
         let expected = std::f32::consts::PI * 100.0 * 50.0;
@@ -10549,7 +10614,7 @@ mod tests {
     fn an_elliptical_corner_loses_its_own_area_to_the_clip() {
         // Each corner loses (1 - pi/4) * h * v.
         let clip = Rect::new(0.0, 0.0, 200.0, 120.0);
-        let pieces = clip_quad_to_rounded(clip, &[(clip, ellipse(60.0, 30.0))]);
+        let pieces = clip_quad_to_rounded(clip, &[(clip, ellipse(60.0, 30.0))], EVERY_ROW);
         let expected = 200.0 * 120.0 - (4.0 - std::f32::consts::PI) * 60.0 * 30.0;
         assert!(
             (covered_area(&pieces) - expected).abs() < 6.0,
@@ -10746,7 +10811,7 @@ mod tests {
         // is a hard staircase while a painted rounded corner next to it is
         // smooth, and the two disagree along every shared edge.
         let clip = Rect::new(0.0, 0.0, 200.0, 200.0);
-        let pieces = clip_quad_to_rounded(clip, &[(clip, radius(12.0))]);
+        let pieces = clip_quad_to_rounded(clip, &[(clip, radius(12.0))], EVERY_ROW);
         let partial = pieces.iter().filter(|(_, c)| *c > 0.0 && *c < 1.0).count();
         assert!(
             partial >= 8,
