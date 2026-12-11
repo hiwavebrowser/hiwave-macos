@@ -447,6 +447,17 @@ fn kitchen_sink(n: usize) -> Vec<DisplayCommand> {
         }
         y += 400.0;
     }
+    // SCROLL-LAG-2 A1: gradients, shadows and vector shapes, which cull too
+    // now: a column of cards down the page, one hanging off the right edge,
+    // and three things just outside the first screen that still paint into
+    // it (a shadow's blur, a wide line, a stroked circle).
+    let mut y = 30.0;
+    while y < height {
+        list.extend(shape_card(560.0, y));
+        list.extend(shape_card(VIEW_W as f32 - 90.0, y + 200.0));
+        y += 900.0;
+    }
+    list.extend(edge_shapes());
     // A fixed header, drawn last so it is on top.
     list.extend([
         DisplayCommand::PushViewportFixed,
@@ -1577,4 +1588,171 @@ fn culling_matches_unculled_on_random_lists() {
         failures.len()
     );
     assert!(failures.is_empty(), "failing (seed, scroll): {failures:?}");
+}
+
+// ---- SCROLL-LAG-2 A1: gradients, box shadows and vector shapes are culled ----
+
+/// A feed card (200 x 160 at `x`, `y`) made of the kinds the cull did not
+/// bound before A1: an outer and an inset blurred shadow, a rounded
+/// diagonal gradient, a radial and a conic gradient, and every vector shape.
+fn shape_card(x: f32, y: f32) -> Vec<DisplayCommand> {
+    use rustkit_css::{ColorStop, GradientDirection, RadialShape, RadialSize};
+    let stops = |a: Color, b: Color| vec![ColorStop::new(a, None), ColorStop::new(b, None)];
+    let blue = Color::new(40, 90, 200, 1.0);
+    let sky = Color::new(150, 200, 255, 1.0);
+    let ink = Color::new(30, 30, 30, 1.0);
+    let red = Color::new(200, 40, 40, 1.0);
+    let radius = rustkit_layout::BorderRadius::uniform(8.0);
+    vec![
+        DisplayCommand::BoxShadow {
+            offset_x: 0.0,
+            offset_y: 2.0,
+            blur_radius: 8.0,
+            spread_radius: 1.0,
+            color: Color::new(0, 0, 0, 0.35),
+            rect: Rect::new(x, y, 200.0, 160.0),
+            border_radius: radius,
+            inset: false,
+        },
+        DisplayCommand::RoundedRect {
+            rect: Rect::new(x, y, 200.0, 160.0),
+            color: Color::new(255, 255, 255, 1.0),
+            radius,
+        },
+        DisplayCommand::LinearGradient {
+            rect: Rect::new(x, y, 100.0, 30.0),
+            direction: GradientDirection::Angle(135.0),
+            stops: stops(blue, sky),
+            repeating: false,
+            border_radius: radius,
+        },
+        DisplayCommand::RadialGradient {
+            rect: Rect::new(x + 150.0, y + 40.0, 40.0, 40.0),
+            shape: RadialShape::Circle,
+            size: RadialSize::FarthestSide,
+            center: (0.5, 0.5),
+            stops: stops(red, sky),
+            repeating: false,
+            border_radius: rustkit_layout::BorderRadius::default(),
+        },
+        DisplayCommand::ConicGradient {
+            rect: Rect::new(x + 100.0, y + 40.0, 40.0, 40.0),
+            from_angle: 0.0,
+            center: (0.5, 0.5),
+            stops: stops(blue, red),
+            repeating: false,
+            border_radius: rustkit_layout::BorderRadius::default(),
+        },
+        DisplayCommand::BoxShadow {
+            offset_x: 2.0,
+            offset_y: 2.0,
+            blur_radius: 6.0,
+            spread_radius: 0.0,
+            color: Color::new(0, 0, 0, 0.5),
+            rect: Rect::new(x + 10.0, y + 120.0, 60.0, 30.0),
+            border_radius: rustkit_layout::BorderRadius::default(),
+            inset: true,
+        },
+        DisplayCommand::FillPolygon {
+            points: vec![(x + 10.0, y + 90.0), (x + 40.0, y + 50.0), (x + 70.0, y + 90.0)],
+            color: blue,
+        },
+        DisplayCommand::GradientPolygon {
+            points: vec![(x + 80.0, y + 90.0), (x + 120.0, y + 90.0), (x + 120.0, y + 110.0), (x + 80.0, y + 110.0)],
+            colors: vec![blue, sky, sky, blue],
+        },
+        DisplayCommand::Polyline {
+            points: vec![(x + 10.0, y + 100.0), (x + 50.0, y + 112.0), (x + 70.0, y + 100.0)],
+            color: ink,
+            width: 2.0,
+        },
+        DisplayCommand::Line { x1: x + 80.0, y1: y + 150.0, x2: x + 190.0, y2: y + 150.0, color: ink, width: 3.0 },
+        DisplayCommand::FillCircle { cx: x + 170.0, cy: y + 110.0, radius: 10.0, color: red },
+        DisplayCommand::StrokeCircle { cx: x + 145.0, cy: y + 110.0, radius: 9.0, color: ink, width: 2.0 },
+        DisplayCommand::FillEllipse { rect: Rect::new(x + 125.0, y + 125.0, 30.0, 16.0), color: sky },
+        DisplayCommand::FillRect { rect: Rect::new(x + 160.0, y + 125.0, 14.0, 14.0), color: blue },
+        DisplayCommand::StrokeRect { rect: Rect::new(x + 178.0, y + 125.0, 14.0, 14.0), color: ink, width: 2.0 },
+        DisplayCommand::StrokePolygon {
+            points: vec![(x + 110.0, y + 5.0), (x + 190.0, y + 5.0), (x + 150.0, y + 30.0)],
+            color: red,
+            width: 2.0,
+        },
+    ]
+}
+
+/// Things just outside the first screen at scroll 0 that paint into it: a
+/// box below the viewport whose blur reaches up into it, a wide line above
+/// the top edge, a stroked circle whose stroke crosses the top edge.
+fn edge_shapes() -> Vec<DisplayCommand> {
+    let ink = Color::new(30, 30, 30, 1.0);
+    vec![
+        DisplayCommand::BoxShadow {
+            offset_x: 0.0,
+            offset_y: -10.0,
+            blur_radius: 30.0,
+            spread_radius: 0.0,
+            color: Color::new(0, 0, 0, 0.8),
+            rect: Rect::new(100.0, VIEW_H as f32 + 5.0, 300.0, 50.0),
+            border_radius: rustkit_layout::BorderRadius::default(),
+            inset: false,
+        },
+        DisplayCommand::Line { x1: 420.0, y1: -6.0, x2: 600.0, y2: -6.0, color: ink, width: 16.0 },
+        DisplayCommand::StrokeCircle { cx: 700.0, cy: -21.0, radius: 20.0, color: ink, width: 6.0 },
+    ]
+}
+
+/// The card grid: `rows` x 3 cards, 200 px apart, under a page background.
+fn card_page(rows: usize) -> (Vec<DisplayCommand>, Vec<(f32, Vec<DisplayCommand>)>) {
+    let height = rows as f32 * 200.0 + 40.0;
+    let page = fill(0.0, 0.0, VIEW_W as f32, height, Color::new(245, 245, 245, 1.0));
+    let mut cards = Vec::new();
+    for row in 0..rows {
+        for col in 0..3 {
+            let y = 20.0 + row as f32 * 200.0;
+            cards.push((y, shape_card(20.0 + col as f32 * 240.0, y)));
+        }
+    }
+    let mut list = vec![page];
+    for (_, card) in &cards {
+        list.extend(card.iter().cloned());
+    }
+    (list, cards)
+}
+
+#[test]
+fn off_screen_gradients_shadows_and_shapes_cost_no_quads() {
+    let Some(gpu) = gpu() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    // SCROLL-LAG-2 (a): yahoo's gradients were 46.6k of its 69k quads a
+    // frame and 87% of autotrader's 102k were off screen, because these
+    // kinds had no bounds and were drawn wherever they were. A frame of the
+    // whole page must now cost what its cards near the viewport cost.
+    let (list, cards) = card_page(40);
+    let end = page_height(&list) - VIEW_H as f32;
+    for scroll_y in [0.0, 3_000.5, end] {
+        // A card's paint reaches at most 2 + 1 + 1.5 x 8 px past it; take 40.
+        let near: Vec<DisplayCommand> = std::iter::once(list[0].clone())
+            .chain(
+                cards
+                    .iter()
+                    .filter(|(y, _)| y + 160.0 + 40.0 > scroll_y && y - 40.0 < scroll_y + VIEW_H as f32)
+                    .flat_map(|(_, card)| card.iter().cloned()),
+            )
+            .collect();
+        let (_, all) = fast_draw(&gpu, &list, (0.0, scroll_y));
+        let (_, only) = fast_draw(&gpu, &near, (0.0, scroll_y));
+        assert_eq!(
+            all.quads, only.quads,
+            "at {scroll_y}: the whole page drew {} quads, its cards near the viewport {}",
+            all.quads, only.quads
+        );
+        assert!(
+            all.culled as usize >= list.len() - near.len(),
+            "at {scroll_y}: {} culled of {} off-screen commands",
+            all.culled,
+            list.len() - near.len()
+        );
+    }
 }
