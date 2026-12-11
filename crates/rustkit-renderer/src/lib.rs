@@ -72,7 +72,7 @@ mod clip_mask_cache_tests;
 mod face_cache_tests;
 #[cfg(all(test, target_os = "macos"))]
 mod text_input_caret_tests;
-pub use frame_stats::FrameStats;
+pub use frame_stats::{FrameStats, KindStats};
 mod glyph;
 mod pipeline;
 pub mod screenshot;
@@ -570,6 +570,13 @@ pub struct Renderer {
     /// Counters of the frame being drawn (see `FrameStats`).
     stats: FrameStats,
     submits: frame_stats::SubmitCounter,
+    /// Bytes pushed into the draw arena this frame (`FrameStats::bytes_uploaded`).
+    arena_bytes: frame_stats::SubmitCounter,
+    /// Measure mode: per command kind, what the last frame drew, culled and emitted.
+    kind_stats: std::collections::BTreeMap<&'static str, KindStats>,
+    /// Inside a measured `process_command`: a command it splits into others
+    /// (a `Polyline` into `Line`s) is counted once, as itself.
+    kind_nested: bool,
     /// The frame's command encoder (LAT13): every pass `execute` draws, the
     /// flushes, layer clears, layer composites and backdrop filters, is
     /// recorded into it in paint order and it is submitted once at the end
@@ -938,6 +945,9 @@ impl Renderer {
             last_list: (0, 0),
             stats: FrameStats::default(),
             submits: Default::default(),
+            arena_bytes: Default::default(),
+            kind_stats: Default::default(),
+            kind_nested: false,
             frame_encoder: std::sync::Mutex::new(None),
             arena: std::sync::Mutex::new(DrawArena::default()),
             #[cfg(test)]
@@ -1236,6 +1246,7 @@ impl Renderer {
     /// `bytes` in the frame's draw arena (at most `max_buffer_bytes` a
     /// buffer; `split_draws` keeps each push under it).
     fn arena_push(&self, bytes: &[u8]) -> ArenaSlice {
+        self.arena_bytes.add(bytes.len() as u64);
         lock_arena(&self.arena).push(&self.device, bytes, self.max_buffer_bytes)
     }
 
@@ -1375,6 +1386,21 @@ impl Renderer {
         self.stats
     }
 
+    /// Measure mode: the last frame's commands by kind (drawn, culled, quads
+    /// emitted). Empty when `set_measure` is off.
+    pub fn last_kind_stats(&self) -> Vec<(&'static str, KindStats)> {
+        self.kind_stats.iter().map(|(k, v)| (*k, *v)).collect()
+    }
+
+    /// The quads in the batches now (measure mode's per-kind count).
+    fn batched_quads(&self) -> u64 {
+        ((self.color_vertices.len()
+            + self.texture_vertices.len()
+            + self.color_glyph_vertices.len()
+            + self.image_vertices.len())
+            / 4) as u64
+    }
+
     /// Turn on the costlier counters of `FrameStats` (overlap time,
     /// off-screen quads). Off by default.
     pub fn set_measure(&mut self, on: bool) {
@@ -1386,6 +1412,9 @@ impl Renderer {
     fn culled(&mut self, cmd: &DisplayCommand) -> bool {
         let out = self.off_screen(cmd);
         self.stats.culled += out as u64;
+        if out && self.measure {
+            self.kind_stats.entry(command_kind(cmd)).or_default().culled += 1;
+        }
         out
     }
 
@@ -1521,6 +1550,8 @@ impl Renderer {
         };
         self.stats = fresh_stats(0, false);
         self.submits.take();
+        self.arena_bytes.take();
+        self.kind_stats.clear();
         let before = self.glyph_cache.resets();
         let drawn = self.execute_once(commands, target);
         let resets = self.glyph_cache.resets() - before;
@@ -1543,6 +1574,8 @@ impl Renderer {
         if resets == 1 {
             self.stats = fresh_stats(1, false);
             self.submits.take();
+            self.arena_bytes.take();
+            self.kind_stats.clear();
             let before = self.glyph_cache.resets();
             let drawn = self.execute_once(commands, target);
             if drawn.is_err() || self.glyph_cache.resets() == before {
@@ -1572,6 +1605,7 @@ impl Renderer {
     fn finish_frame(&mut self, drawn: Result<(), RendererError>) -> Result<(), RendererError> {
         self.submit_frame();
         self.stats.submits = self.submits.take();
+        self.stats.bytes_uploaded = self.arena_bytes.take();
         self.trim_layer_slots();
         drawn
     }
@@ -3312,6 +3346,23 @@ impl Renderer {
 
     /// Process a single display command.
     fn process_command(&mut self, cmd: &DisplayCommand) {
+        if self.measure && !self.kind_nested {
+            self.kind_nested = true;
+            let before = self.batched_quads();
+            self.process_command_inner(cmd);
+            self.kind_nested = false;
+            // A flush inside the command empties the batches; what it added
+            // after that is still counted, what it added before is lost (rare).
+            let added = self.batched_quads().saturating_sub(before);
+            let k = self.kind_stats.entry(command_kind(cmd)).or_default();
+            k.drawn += 1;
+            k.quads += added;
+            return;
+        }
+        self.process_command_inner(cmd);
+    }
+
+    fn process_command_inner(&mut self, cmd: &DisplayCommand) {
         // The vector primitives push their triangles straight into the
         // color batch, so the clip in force is applied to what they pushed
         // (CB1a: the Mode select's arrow, a `Polyline`, painted over the
@@ -8055,6 +8106,21 @@ struct Draw {
 struct ArenaSlice {
     chunk: usize,
     range: std::ops::Range<u64>,
+}
+
+/// The variant name of `cmd` (measure mode only: it formats the command).
+fn command_kind(cmd: &DisplayCommand) -> &'static str {
+    let s = format!("{cmd:?}");
+    let name = s.split(|c: char| !c.is_ascii_alphanumeric()).next().unwrap_or("");
+    // Interned: a few dozen variant names at most.
+    static NAMES: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+    let mut names = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(n) = names.iter().find(|n| **n == name) {
+        return n;
+    }
+    let n: &'static str = Box::leak(name.to_string().into_boxed_str());
+    names.push(n);
+    n
 }
 
 /// The vertex and index bytes of a frame's draws (LAT13), uploaded in as
