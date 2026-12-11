@@ -32642,24 +32642,14 @@ fn parse_background_layer(value: &str) -> Option<rustkit_css::BackgroundLayer> {
 /// (css-backgrounds-3 §3.10): an image, a position with an optional
 /// `/ size`, a repeat style, an attachment and up to two boxes, in any
 /// order, and a colour beside them. Returns the colour the layer names and
-/// the layer itself when it has an image.
+/// the layer, with no image too: its size, position, repeat and origin are
+/// the longhands the shorthand sets (`BackgroundLonghands::note_shorthand`,
+/// #1813 R2).
 ///
 /// `None` when a token is none of these: the declaration is invalid and
 /// must be dropped whole, not applied as a reset. An image function Chrome
 /// paints but RustKit does not yet (`image-set()`, `cross-fade()`) is
 /// skipped rather than failing it.
-#[allow(clippy::type_complexity)]
-fn parse_background_shorthand_layer(
-    value: &str,
-) -> Option<(Option<rustkit_css::Color>, Option<rustkit_css::BackgroundLayer>)> {
-    let (color, layer) = shorthand_layer_parts(value)?;
-    let has_image = !matches!(layer.image, rustkit_css::BackgroundImage::None);
-    Some((color, has_image.then_some(layer)))
-}
-
-/// One layer of the `background` shorthand, with no image too: its size, position,
-/// repeat and origin are the longhands the shorthand sets
-/// (`BackgroundLonghands::note_shorthand`, #1813 R2).
 fn shorthand_layer_parts(
     value: &str,
 ) -> Option<(Option<rustkit_css::Color>, rustkit_css::BackgroundLayer)> {
@@ -41453,14 +41443,12 @@ mod element_identity_tests {
 
         // The shorthand takes them as position tokens too.
         let (_, layer) =
-            parse_background_shorthand_layer("url(a.png) no-repeat right 5px bottom 10px")
-                .expect("valid");
-        let p = layer.expect("layer").position;
+            shorthand_layer_parts("url(a.png) no-repeat right 5px bottom 10px").expect("valid");
+        let p = layer.position;
         assert_eq!((p.x.to_px(300.0, 100.0), p.y.to_px(200.0, 50.0)), (195.0, 140.0));
         let (_, layer) =
-            parse_background_shorthand_layer("url(a.png) calc(100% - 20px) 50% / 100px no-repeat")
+            shorthand_layer_parts("url(a.png) calc(100% - 20px) 50% / 100px no-repeat")
                 .expect("valid");
-        let layer = layer.expect("layer");
         let p = &layer.position;
         assert_eq!((p.x.to_px(300.0, 100.0), p.y.to_px(200.0, 50.0)), (180.0, 75.0));
         assert_eq!(
@@ -41472,21 +41460,22 @@ mod element_identity_tests {
     #[test]
     fn a_shorthand_layers_url_is_taken_whole() {
         // The url ended at the first `)`, which a data: url may contain.
-        let (color, layer) = parse_background_shorthand_layer(
+        let (color, layer) = shorthand_layer_parts(
             "url(\"data:image/svg+xml,<svg fill='rgb(0,0,0)'/>\") no-repeat #eee",
         )
         .expect("valid");
         assert_eq!(color, Some(rustkit_css::Color::new(238, 238, 238, 1.0)));
-        match layer.expect("layer").image {
+        match layer.image {
             rustkit_css::BackgroundImage::Url(u) => {
                 assert_eq!(u, "data:image/svg+xml,<svg fill='rgb(0,0,0)'/>")
             }
             other => panic!("{other:?}"),
         }
-        // No image, no layer; the colour is still named.
-        let (color, layer) = parse_background_shorthand_layer("none repeat-x red").expect("valid");
+        // No image: the layer still carries its longhands (#1813 R2); the
+        // colour is still named.
+        let (color, layer) = shorthand_layer_parts("none repeat-x red").expect("valid");
         assert_eq!(color, Some(rustkit_css::Color::new(255, 0, 0, 1.0)));
-        assert!(layer.is_none());
+        assert!(matches!(layer.image, rustkit_css::BackgroundImage::None));
     }
 
     #[test]
