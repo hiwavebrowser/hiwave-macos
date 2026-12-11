@@ -174,5 +174,55 @@
 "steps": [
 "a.type='button'"
 ]
+},
+{
+"name": "ind_far_sibling_descendant",
+"html": "<input id=i type=checkbox><div id=d><span id=s></span></div>",
+"css": "#i:indeterminate ~ #d span{color:rgb(8,8,8)}",
+"target": "s",
+"steps": [
+"i.indeterminate=true",
+"i.indeterminate=false"
+]
+},
+{
+"name": "ind_far_sibling_child",
+"html": "<input id=i type=checkbox><div id=d><span id=s></span></div>",
+"css": "#i:indeterminate ~ #d > span{color:rgb(8,8,8)}",
+"target": "s",
+"steps": [
+"i.indeterminate=true",
+"i.indeterminate=false"
+]
+},
+{
+"name": "def_far_sibling",
+"html": "<form id=f><button id=a></button><div id=d><span id=s></span></div></form>",
+"css": "#a:default ~ #d span{color:rgb(8,8,8)}",
+"target": "s",
+"steps": []
+},
+{
+"name": "def_button_form_missing",
+"html": "<div id=p><form id=f><button id=a form=nope></button></form></div>",
+"css": "#p:has(#a:default){color:rgb(8,8,8)}",
+"target": "p",
+"steps": []
+},
+{
+"name": "def_button_form_other",
+"html": "<div id=p><form id=f><button id=a form=g></button><button id=b></button></form></div><form id=g></form>",
+"css": "#p:has(#b:default){color:rgb(8,8,8)}",
+"target": "p",
+"steps": []
+},
+{
+"name": "ind_radio_outside_member",
+"html": "<div id=p><form id=f><input id=a type=radio name=g></form></div><input id=b type=radio name=g form=f checked>",
+"css": "#p:has(#a:indeterminate){color:rgb(8,8,8)}",
+"target": "p",
+"steps": [
+"b.checked=false"
+]
 }
 ]

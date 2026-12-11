@@ -10,6 +10,7 @@
 //! (`cargo test -p rustkit-engine --lib --features headless indeterminate_default_pseudo`).
 
 use super::has_checked_property_tests::run;
+use super::*;
 
 /// (name, markup, css, target id, steps, Chrome 148 colours: at load, then after each step)
 type Case = (&'static str, &'static str, &'static str, &'static str, &'static [&'static str], &'static str);
@@ -166,6 +167,54 @@ const CASES: &[Case] = &[
         "off on",
     ),
     (
+        "ind_far_sibling_descendant",
+        "<input id=i type=checkbox><div id=d><span id=s></span></div>",
+        css!("#i:indeterminate ~ #d span"),
+        "s",
+        &["i.indeterminate=true", "i.indeterminate=false"],
+        "off on off",
+    ),
+    (
+        "ind_far_sibling_child",
+        "<input id=i type=checkbox><div id=d><span id=s></span></div>",
+        css!("#i:indeterminate ~ #d > span"),
+        "s",
+        &["i.indeterminate=true", "i.indeterminate=false"],
+        "off on off",
+    ),
+    (
+        "def_far_sibling",
+        "<form id=f><button id=a></button><div id=d><span id=s></span></div></form>",
+        css!("#a:default ~ #d span"),
+        "s",
+        &[],
+        "on",
+    ),
+    (
+        "def_button_form_missing",
+        "<div id=p><form id=f><button id=a form=nope></button></form></div>",
+        css!("#p:has(#a:default)"),
+        "p",
+        &[],
+        "off",
+    ),
+    (
+        "def_button_form_other",
+        "<div id=p><form id=f><button id=a form=g></button><button id=b></button></form></div><form id=g></form>",
+        css!("#p:has(#b:default)"),
+        "p",
+        &[],
+        "on",
+    ),
+    (
+        "ind_radio_outside_member",
+        "<div id=p><form id=f><input id=a type=radio name=g></form></div><input id=b type=radio name=g form=f checked>",
+        css!("#p:has(#a:indeterminate)"),
+        "p",
+        &["b.checked=false"],
+        "off on",
+    ),
+    (
         "def_text_checked",
         "<input id=i checked><span id=s></span>",
         css!("input:default+span"),
@@ -185,4 +234,22 @@ fn indeterminate_and_default_match_and_restyle_as_chrome_148() {
         })
         .collect();
     assert!(bad.is_empty(), "{} of {} cases differ from Chrome 148:\n{}", bad.len(), CASES.len(), bad.join("\n"));
+}
+
+/// A script `matches()` of a sibling compound with `:indeterminate` follows the property, with and without a
+/// style read in between (Chrome 148: false, true, true).
+#[test]
+fn script_matches_follows_the_indeterminate_property() {
+    let html = "<!doctype html><html><head><style>#i:indeterminate+span{color:rgb(8,8,8)}</style></head><body>\
+                <input id=i type=checkbox><span id=s></span></body></html>";
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine.create_headless_view(Bounds::new(0, 0, 400, 300)).expect("headless view");
+    engine.load_html(view, html).expect("load_html");
+    let ask = "document.getElementById('s').matches('#i:indeterminate+span')";
+    let mut seen = Vec::new();
+    let mut read = |engine: &mut Engine, script: &str| seen.push(engine.execute_script(view, script).expect("script"));
+    read(&mut engine, ask);
+    read(&mut engine, &format!("document.getElementById('i').indeterminate = true; {ask}"));
+    read(&mut engine, &format!("getComputedStyle(document.getElementById('s')).color; {ask}"));
+    assert_eq!(seen, ["Boolean(false)", "Boolean(true)", "Boolean(true)"], "Chrome 148: false true true");
 }
