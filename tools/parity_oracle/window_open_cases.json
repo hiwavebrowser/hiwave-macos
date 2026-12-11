@@ -150,6 +150,42 @@
    "html": "<!doctype html><html><head><base href=\"/one/\"></head><body style=\"margin:0\"><form id=f method=post action=\"s\" target=_blank><input name=q value=x></form><script>onload=function(){document.getElementById('f').requestSubmit()}</script></body></html>",
    "act": "load",
    "chrome": "tabs=none ret=undefined page=stayed"
+  },
+  {
+   "name": "open in pointerdown and again in click, one person's click",
+   "html": "<!doctype html><html><head><base href=\"/one/\"></head><body style=\"margin:0\"><button id=b style=\"display:block;margin:0;width:200px;height:40px\" onpointerdown=\"window.open('a.html')\" onclick=\"window.open('b.html')\">go</button></body></html>",
+   "act": "click:b",
+   "chrome": "tabs=/one/a.html+opener ret=undefined page=stayed"
+  },
+  {
+   "name": "window.open with a name: the handle's name",
+   "html": "<!doctype html><html><head><base href=\"/one/\"></head><body style=\"margin:0\"><button id=b style=\"display:block;margin:0;width:200px;height:40px\" onclick=\"var w = window.open('rel.html', 'win1'); window.__ret = w === null ? 'null' : 'name=' + w.name\">go</button></body></html>",
+   "act": "click:b",
+   "chrome": "tabs=/one/rel.html+opener ret=name=win1 page=stayed"
+  },
+  {
+   "name": "window.open _blank: the handle's name",
+   "html": "<!doctype html><html><head><base href=\"/one/\"></head><body style=\"margin:0\"><button id=b style=\"display:block;margin:0;width:200px;height:40px\" onclick=\"var w = window.open('rel.html'); window.__ret = w === null ? 'null' : 'name=' + JSON.stringify(w.name)\">go</button></body></html>",
+   "act": "click:b",
+   "chrome": "tabs=/one/rel.html+opener ret=name=\"\" page=stayed"
+  },
+  {
+   "name": "form target=_blank rel=opener, a person's click",
+   "html": "<!doctype html><html><head><base href=\"/one/\"></head><body style=\"margin:0\"><form action=\"s\" target=_blank rel=opener><input type=hidden name=q value=x><button id=b style=\"display:block;margin:0;width:200px;height:40px\">go</button></form></body></html>",
+   "act": "click:b",
+   "chrome": "tabs=/one/s?q=x+opener ret=undefined page=stayed"
+  },
+  {
+   "name": "form target=_blank rel=\"opener noopener\", a person's click",
+   "html": "<!doctype html><html><head><base href=\"/one/\"></head><body style=\"margin:0\"><form action=\"s\" target=_blank rel=\"opener noopener\"><input type=hidden name=q value=x><button id=b style=\"display:block;margin:0;width:200px;height:40px\">go</button></form></body></html>",
+   "act": "click:b",
+   "chrome": "tabs=/one/s?q=x ret=undefined page=stayed"
+  },
+  {
+   "name": "form with a named target, a person's click",
+   "html": "<!doctype html><html><head><base href=\"/one/\"></head><body style=\"margin:0\"><form action=\"s\" target=win2><input type=hidden name=q value=x><button id=b style=\"display:block;margin:0;width:200px;height:40px\">go</button></form></body></html>",
+   "act": "click:b",
+   "chrome": "tabs=/one/s?q=x+opener ret=undefined page=stayed"
   }
  ]
 }
