@@ -206,10 +206,20 @@ fn a_post_form_aimed_at_a_new_tab_sends_its_body_there() {
         .expect("view");
     rt.block_on(engine.load_url(id, Url::parse(&format!("http://127.0.0.1:{port}/p")).unwrap()))
         .expect("the form page loads");
+    // The button sits below the two inputs' line: click its centre, as the case table does.
+    let rect = eval(
+        &engine,
+        id,
+        "var r = document.getElementById('b').getBoundingClientRect(); (r.left + r.width / 2) + ',' + (r.top + r.height / 2)",
+    );
+    let (x, y) = rect.split_once(',').expect("a rect");
+    let (x, y): (f32, f32) = (x.parse().unwrap(), y.parse().unwrap());
     // A person's click: the press grants activation, then the click submits (R1 on #1850).
-    engine.mouse_down_at_point(id, 100.0, 20.0);
-    let outcome = engine.click_at_point(id, 100.0, 20.0);
+    engine.mouse_down_at_point(id, x, y);
+    let outcome = engine.click_at_point(id, x, y);
     assert_eq!(outcome.navigate, None, "a form aimed at _blank leaves this page alone");
+    // Let the page's tasks run, as the case table does.
+    rt.block_on(engine.pump_live(id, 200));
     let opened = engine.take_open_requests(id);
     assert_eq!(opened.len(), 1, "one tab: {opened:?}");
     rt.block_on(engine.load_url(id, Url::parse(&opened[0].url).unwrap())).expect("the new tab loads");
