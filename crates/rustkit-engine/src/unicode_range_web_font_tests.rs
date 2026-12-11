@@ -142,3 +142,55 @@ p { margin: 0; white-space: pre; }
         assert!((width - 80.0).abs() > 1.0, "weight {weight}: not the 80 px Ahem width, ours {width}");
     }
 }
+
+/// R1 HOLD 6292996167 (#1738): CJK-only text stays in the subset that covers it. The family has a Latin
+/// subset (Ahem, `U+0000-00FF`) and a CJK subset declared first (`CjkSquare.ttf`: only 漢 and 字, each a
+/// square on a 1.5 em advance, `U+4E00-9FFF`); the run's face comes from its first non-space character, not
+/// from U+0020, so a CJK run is 4 x 30 = 120 px at 20px, as pinned Chrome 148 measures it (page 1 at 400;
+/// page 2, which also has the CJK subset at 700 and no Latin 700, at 400 and 700: 120 px, with "XXXX" at 700
+/// falling to the next family, 53.36 px Helvetica Bold). Mixed runs differ from Chrome both before and after
+/// (a follow-up row). Run by `cargo test -p rustkit-engine --lib --features headless unicode_range_web_font`.
+#[test]
+fn cjk_only_text_stays_in_the_subset_that_covers_it() {
+    const CJK: &[u8] = include_bytes!("../../rustkit-text/tests/fixtures/CjkSquare.ttf");
+    let sheet = |bold_cjk: bool| {
+        format!(
+            "@font-face {{ font-family: S; font-weight: 400; src: url(/c.ttf); unicode-range: U+4E00-9FFF; }}\n\
+             @font-face {{ font-family: S; font-weight: 400; src: url(/a.ttf); unicode-range: U+0000-00FF; }}\n{}\
+             body {{ margin: 20px; font: 20px/20px S, Helvetica; background: white; color: black; }}\n\
+             p {{ margin: 0; white-space: pre; }}",
+            if bold_cjk {
+                "@font-face { font-family: S; font-weight: 700; src: url(/c.ttf); unicode-range: U+4E00-9FFF; }\n"
+            } else {
+                ""
+            }
+        )
+    };
+    let widths = |bold_cjk: bool, weight: u16| -> Vec<(String, f32)> {
+        let html = format!(
+            "<!doctype html><html><head><style>{}</style></head><body style=\"font-weight: {weight}\">\
+             <p>XXXX</p><p>\u{6F22}\u{5B57}\u{6F22}\u{5B57}</p></body></html>",
+            sheet(bold_cjk)
+        );
+        let server = serve_byte_routes(vec![
+            ("/", "text/html", html.into_bytes()),
+            ("/c.ttf", "font/ttf", CJK.to_vec()),
+            ("/a.ttf", "font/ttf", AHEM.to_vec()),
+        ]);
+        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 400, height: 120 }).expect("view");
+        let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
+        rt().block_on(engine.load_url(view, url)).expect("load page");
+        rt().block_on(engine.pump_live(view, 16));
+        lines(&engine, view).into_iter().map(|(text, _, width)| (text, width)).collect()
+    };
+    let near = |got: f32, want: f32| (got - want).abs() < 0.5;
+    let p1 = widths(false, 400);
+    assert!(near(p1[0].1, 80.0), "page 1, XXXX at 400: Chrome 80.00 (the Latin subset), ours {p1:?}");
+    assert!(near(p1[1].1, 120.0), "page 1, CJK only at 400: Chrome 120.00 (the CJK subset), ours {p1:?}");
+    let p2 = widths(true, 400);
+    assert!(near(p2[1].1, 120.0), "page 2, CJK only at 400: Chrome 120.00, ours {p2:?}");
+    let p2b = widths(true, 700);
+    assert!(near(p2b[0].1, 53.36), "page 2, XXXX at 700: Chrome 53.36 (Helvetica Bold), ours {p2b:?}");
+    assert!(near(p2b[1].1, 120.0), "page 2, CJK only at 700: Chrome 120.00 (the CJK 700 subset), ours {p2b:?}");
+}
