@@ -299,6 +299,10 @@ pub(crate) fn downscale_rgba_to_fit(width: u32, height: u32, data: &[u8], limit:
 pub struct TextureCache {
     textures: HashMap<String, CachedTexture>,
     sampler: wgpu::Sampler,
+    /// Nearest filtering, for baked gradients (SCROLL-LAG-2 A2b): a texel is one CPU strip or
+    /// cell and must land on exactly the pixels that strip or cell covered, not blend into its
+    /// neighbours as images do.
+    nearest_sampler: wgpu::Sampler,
     bind_group_layout: wgpu::BindGroupLayout,
 }
 
@@ -315,11 +319,74 @@ impl TextureCache {
             ..Default::default()
         });
 
+        let nearest_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Nearest,
+            min_filter: wgpu::FilterMode::Nearest,
+            mipmap_filter: wgpu::FilterMode::Nearest,
+            ..Default::default()
+        });
+
         Self {
             textures: HashMap::new(),
             sampler,
+            nearest_sampler,
             bind_group_layout,
         }
+    }
+
+    /// Put `data` under `key` sampled nearest (a baked gradient tile, at most the device's
+    /// texture side): written into the texture already there when the size is the same, else a
+    /// new texture.
+    pub(crate) fn put_nearest(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        key: &str,
+        width: u32,
+        height: u32,
+        data: &[u8],
+    ) {
+        let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
+        let same = self.textures.get(key).is_some_and(|t| t.width == width && t.height == height);
+        if !same {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(key),
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                layout: &self.bind_group_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.nearest_sampler) },
+                ],
+                label: Some("gradient_bind_group"),
+            });
+            self.textures.insert(
+                key.to_string(),
+                CachedTexture { texture, view, bind_group, width, height, premultiplied: false },
+            );
+        }
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.textures[key].texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            data,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * width), rows_per_image: Some(height) },
+            size,
+        );
     }
 
     /// Get or create a texture from RGBA data.
@@ -616,6 +683,11 @@ pub struct Renderer {
     /// parity oracle the baked texture is compared against.
     #[cfg(test)]
     gradient_quads: bool,
+    /// Baked gradients (SCROLL-LAG-2 A2b): their keys and tiles; the textures are in
+    /// `texture_cache`.
+    gradient_cache: gradient_bake::GradientCache,
+    /// Draw calls recorded this frame (`FrameStats::draws`).
+    draw_counter: frame_stats::SubmitCounter,
     /// Open `PushOpacity` scopes on the paths that fade per command.
     opacity_scopes: OpacityScopes,
     /// Layer textures for opacity and filter groups, by nesting depth, up to
@@ -893,6 +965,8 @@ impl Renderer {
             reference: false,
             #[cfg(test)]
             gradient_quads: false,
+            gradient_cache: Default::default(),
+            draw_counter: Default::default(),
             opacity_scopes: OpacityScopes::default(),
             layer_slots: Vec::new(),
             clip_masks: Vec::new(),
@@ -1205,6 +1279,7 @@ impl Renderer {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
+            self.draw_counter.add(draws.len() as u64);
             for draw in draws {
                 match &draw.kind {
                     DrawKind::Color => pass.set_pipeline(&self.color_pipeline),
@@ -1260,19 +1335,32 @@ impl Renderer {
     /// Tests: baked gradients held in the cache.
     #[cfg(test)]
     pub(crate) fn gradient_cache_len(&self) -> usize {
-        0
+        self.gradient_cache.entries.len()
     }
 
     /// Tests: whether `cmd`'s bake is in the cache.
     #[cfg(test)]
-    pub(crate) fn gradient_cached(&self, _cmd: &DisplayCommand) -> bool {
-        false
+    pub(crate) fn gradient_cached(&self, cmd: &DisplayCommand) -> bool {
+        use gradient_bake::Spec;
+        let key = match cmd {
+            DisplayCommand::LinearGradient { rect, direction, stops, repeating, border_radius } => {
+                gradient_bake::key(Spec::Linear { direction: *direction }, *rect, stops, *repeating, *border_radius)
+            }
+            DisplayCommand::RadialGradient { rect, shape, size, center, stops, repeating, border_radius } => {
+                gradient_bake::key(Spec::Radial { shape: *shape, size: *size, center: *center }, *rect, stops, *repeating, *border_radius)
+            }
+            DisplayCommand::ConicGradient { rect, from_angle, center, stops, repeating, border_radius } => {
+                gradient_bake::key(Spec::Conic { from_angle: *from_angle, center: *center }, *rect, stops, *repeating, *border_radius)
+            }
+            _ => return false,
+        };
+        self.gradient_cache.entries.contains_key(&key)
     }
 
     /// Tests: bakes inserted into the cache since the renderer was made.
     #[cfg(test)]
     pub(crate) fn gradient_inserts(&self) -> u64 {
-        0
+        self.gradient_cache.inserts
     }
 
     /// Measure mode: the last frame's commands by kind (drawn, culled, quads
@@ -1428,6 +1516,12 @@ impl Renderer {
         self.shadow_meshes.begin_frame();
         // And the sizes text was drawn at move back a frame.
         self.size_history.begin_frame();
+        // Baked gradients: the bake budget starts over; bakes past the cache's bytes go, before
+        // anything of this frame is drawn from them.
+        for key in self.gradient_cache.begin_frame() {
+            self.texture_cache.remove(&key);
+        }
+        self.draw_counter.take();
         #[cfg(test)]
         {
             self.glyph_grid.scan_only = self.reference;
@@ -1496,6 +1590,7 @@ impl Renderer {
         self.submit_frame();
         self.stats.submits = self.submits.take();
         self.stats.bytes_uploaded = self.arena_bytes.take();
+        self.stats.draws = self.draw_counter.take();
         self.trim_layer_slots();
         drawn
     }
@@ -4399,8 +4494,153 @@ impl Renderer {
         .collect()
     }
 
-    /// Draw a linear gradient with optional border-radius clipping.
+    /// Draw a linear gradient: baked once into a texture and drawn as a textured quad in the
+    /// image batch (SCROLL-LAG-2 A2b, `gradient_bake`).
     fn draw_linear_gradient(
+        &mut self,
+        rect: Rect,
+        direction: rustkit_css::GradientDirection,
+        stops: &[rustkit_css::ColorStop],
+        repeating: bool,
+        border_radius: rustkit_layout::BorderRadius,
+    ) {
+        #[cfg(test)]
+        if self.gradient_quads {
+            return self.draw_linear_gradient_quads(rect, direction, stops, repeating, border_radius);
+        }
+        self.draw_gradient(gradient_bake::Spec::Linear { direction }, rect, stops, repeating, border_radius);
+    }
+
+    /// Draw a radial gradient (see `draw_linear_gradient`).
+    #[allow(clippy::too_many_arguments)]
+    fn draw_radial_gradient(
+        &mut self,
+        rect: Rect,
+        shape: rustkit_css::RadialShape,
+        size: rustkit_css::RadialSize,
+        center: (f32, f32),
+        stops: &[rustkit_css::ColorStop],
+        repeating: bool,
+        border_radius: rustkit_layout::BorderRadius,
+    ) {
+        #[cfg(test)]
+        if self.gradient_quads {
+            return self.draw_radial_gradient_quads(rect, shape, size, center, stops, repeating, border_radius);
+        }
+        self.draw_gradient(gradient_bake::Spec::Radial { shape, size, center }, rect, stops, repeating, border_radius);
+    }
+
+    /// Draw a conic gradient (see `draw_linear_gradient`).
+    fn draw_conic_gradient(
+        &mut self,
+        rect: Rect,
+        from_angle: f32,
+        center: (f32, f32),
+        stops: &[rustkit_css::ColorStop],
+        repeating: bool,
+        border_radius: rustkit_layout::BorderRadius,
+    ) {
+        #[cfg(test)]
+        if self.gradient_quads {
+            return self.draw_conic_gradient_quads(rect, from_angle, center, stops, repeating, border_radius);
+        }
+        self.draw_gradient(gradient_bake::Spec::Conic { from_angle, center }, rect, stops, repeating, border_radius);
+    }
+
+    /// A gradient as textured quads: its bake from the cache, or baked now (see
+    /// `gradient_bake::GradientCache::plan`), one quad per tile and clip piece, pushed into the
+    /// image batch at the command's place in the list.
+    fn draw_gradient(
+        &mut self,
+        spec: gradient_bake::Spec,
+        rect: Rect,
+        stops: &[rustkit_css::ColorStop],
+        repeating: bool,
+        border_radius: rustkit_layout::BorderRadius,
+    ) {
+        use gradient_bake::Plan;
+        if stops.is_empty() || rect.width <= 0.0 || rect.height <= 0.0 {
+            return;
+        }
+        let key = gradient_bake::key(spec, rect, stops, repeating, border_radius);
+        let origin = self.transform_point(rect.x, rect.y);
+        let texels = gradient_bake::texel_count(spec, rect, border_radius);
+        let mut plan = self.gradient_cache.plan(spec.kind(), origin, &key, texels);
+        if let Plan::Cached(tiles) = &plan {
+            // A cached bake whose texture went (`texture_cache()` is public) would be pushed and
+            // never drawn: bake it again instead.
+            if !tiles.iter().all(|t| self.texture_cache.contains(&t.key)) {
+                self.gradient_cache.entries.remove(&key);
+                plan = Plan::Insert;
+            }
+        }
+        let tiles = match plan {
+            Plan::Cached(tiles) => tiles,
+            Plan::Insert => {
+                let (tiles, bytes) = self.bake_gradient(spec, rect, stops, repeating, border_radius, None, &key);
+                self.gradient_cache.insert(key, tiles.clone(), bytes);
+                tiles
+            }
+            Plan::Churn(prefix) => {
+                let (tiles, _) = self.bake_gradient(spec, rect, stops, repeating, border_radius, None, &prefix);
+                tiles.iter().for_each(|t| self.gradient_cache.touch_transient(&t.key));
+                tiles
+            }
+            Plan::Coarse(prefix) => {
+                let cap = Some(gradient_bake::GRADIENT_COARSE_TEXELS);
+                let (tiles, _) = self.bake_gradient(spec, rect, stops, repeating, border_radius, cap, &prefix);
+                tiles.iter().for_each(|t| self.gradient_cache.touch_transient(&t.key));
+                tiles
+            }
+        };
+        for tile in tiles {
+            let tile_rect = Rect::new(rect.x + tile.rect[0], rect.y + tile.rect[1], tile.rect[2], tile.rect[3]);
+            for (p, [l, t, r, b], coverage) in self.textured_pieces(tile_rect, tile.uv) {
+                let color = [1.0, 1.0, 1.0, coverage];
+                self.push_image_quad(
+                    &tile.key,
+                    [
+                        TextureVertex { position: p[0], tex_coords: [l, t], color },
+                        TextureVertex { position: p[1], tex_coords: [r, t], color },
+                        TextureVertex { position: p[2], tex_coords: [r, b], color },
+                        TextureVertex { position: p[3], tex_coords: [l, b], color },
+                    ],
+                );
+            }
+        }
+    }
+
+    /// Bake a gradient and upload its tiles under `prefix#i`: (the tiles, their bytes).
+    #[allow(clippy::too_many_arguments)]
+    fn bake_gradient(
+        &mut self,
+        spec: gradient_bake::Spec,
+        rect: Rect,
+        stops: &[rustkit_css::ColorStop],
+        repeating: bool,
+        border_radius: rustkit_layout::BorderRadius,
+        cap: Option<u64>,
+        prefix: &str,
+    ) -> (Vec<gradient_bake::Tile>, usize) {
+        let started = std::time::Instant::now();
+        let bake = gradient_bake::bake(spec, rect, stops, repeating, border_radius, cap);
+        let mut tiles = Vec::new();
+        let mut bytes = 0;
+        for (i, (r, uv, w, h, px)) in gradient_bake::tiles(&bake, rect).into_iter().enumerate() {
+            let key = format!("{prefix}#{i}");
+            self.texture_cache.put_nearest(&self.device, &self.queue, &key, w, h, &px);
+            bytes += px.len();
+            tiles.push(gradient_bake::Tile { key, rect: r, uv });
+        }
+        self.stats.gradient_bakes += 1;
+        self.stats.gradient_bake_texels += bake.texels();
+        self.stats.gradient_bake_ns += (started.elapsed().as_nanos() as u64).max(1);
+        (tiles, bytes)
+    }
+
+    /// The per-cell solid quads every gradient was drawn as before A2b: the parity oracle.
+    #[cfg(test)]
+    fn draw_linear_gradient_quads(
         &mut self,
         rect: Rect,
         direction: rustkit_css::GradientDirection,
@@ -4623,8 +4863,10 @@ impl Renderer {
         }
     }
     
-    /// Draw a radial gradient with optional border-radius clipping.
-    fn draw_radial_gradient(
+    /// The radial gradient's quads before A2b (see `draw_linear_gradient_quads`).
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    fn draw_radial_gradient_quads(
         &mut self,
         rect: Rect,
         shape: rustkit_css::RadialShape,
@@ -4814,8 +5056,9 @@ impl Renderer {
         }
     }
 
-    /// Draw a conic gradient with optional border-radius clipping.
-    fn draw_conic_gradient(
+    /// The conic gradient's quads before A2b (see `draw_linear_gradient_quads`).
+    #[cfg(test)]
+    fn draw_conic_gradient_quads(
         &mut self,
         rect: Rect,
         from_angle: f32,
@@ -6691,6 +6934,7 @@ impl Renderer {
     /// FULL rect — a per-element cap that composes into millions of quads on
     /// a long page of offscreen gradient cards, dying with BufferTooLarge
     /// every frame (2026-09-08, autotrader smoke).
+    #[cfg(test)]
     fn visible_cell_range(
         &self,
         axis_start: f32,
@@ -6708,6 +6952,7 @@ impl Renderer {
         )
     }
 
+    #[cfg(test)]
     fn visible_strip_range(
         &self,
         axis_start: f32,
@@ -8256,6 +8501,7 @@ fn push_row_pieces(
 /// Grid-aligned cell-index window along one axis that can reach the viewport
 /// `[0, viewport_extent)`. Free function so the math is testable without a GPU
 /// device; `Renderer::visible_cell_range` supplies the transform guard.
+#[cfg(test)]
 fn cell_range_for_viewport(
     axis_start: f32,
     cell_size: f32,
