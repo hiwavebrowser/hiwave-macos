@@ -4551,6 +4551,9 @@ fn main() {
                             error!("Failed to persist workspace state: {}", e);
                         }
                     }
+                    // The frame log's last lines (a scroll right before closing); waits at
+                    // most 200 ms.
+                    rustkit_engine::flush_frame_log_on_exit();
                     *control_flow = ControlFlow::Exit;
                 } else {
                     // Secondary window close (settings, vault) - just hide it
@@ -7011,6 +7014,9 @@ fn main() {
                     }
                 }
             }
+            // Every exit ends here, Cmd+Q (the app's terminate) included: write out the
+            // frame log's last lines, waiting at most 200 ms (SCROLL-LAG).
+            Event::LoopDestroyed => rustkit_engine::flush_frame_log_on_exit(),
             _ => {}
         }
 
