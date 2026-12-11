@@ -83,6 +83,9 @@ fn audio(page: &Page) -> Option<(f64, bool)> {
 
 #[test]
 fn the_audio_clock_follows_play_pause_and_seek() {
+    // Thread-locals: fresh on a test's own thread, not under `--test-threads=1`.
+    crate::media::FROZEN_AUDIO_CLOCK.with(|f| f.set(false));
+    crate::media::AUDIO_START_ENDS.with(|e| e.set((0, 0)));
     let mut page = Page::open_with(Some(Arc::new(NoPlayers)));
     page.engine
         .execute_script(
@@ -98,12 +101,14 @@ fn the_audio_clock_follows_play_pause_and_seek() {
     page.engine
         .execute_script(page.view, "__rig.v.play(); 0")
         .expect("play");
-    run(&mut page, 1000);
+    // The position waits for the output to start (up to 0.5 s, `MSE_AUDIO_START_WAIT`;
+    // 0.44 s seen at load 34), then moves at 1x. The wait begins when the element can
+    // play, up to 0.7 s after `play()` under load: counted from its end, not from `play()`.
+    until_start_ended(&mut page, 0);
+    run(&mut page, 500);
     let t = position(&mut page);
     let (a, rendering) = audio(&page).expect("an audio output while playing");
     assert!(rendering, "the renderer renders");
-    // The position waits for the output to start (up to 0.5 s, `MSE_AUDIO_START_WAIT`;
-    // 0.44 s seen at load 34), then moves at 1x.
     assert!(t > 0.45, "played to {t}");
     // Load-independent: the wait ended because the output's clock moved, not because the
     // cap ran out (after which the output would be re-anchored, its sound jumping).
@@ -133,7 +138,8 @@ fn the_audio_clock_follows_play_pause_and_seek() {
     page.engine
         .execute_script(page.view, "__rig.v.play(); 0")
         .expect("play");
-    run(&mut page, 500);
+    until_start_ended(&mut page, 1);
+    run(&mut page, 400);
     let t = position(&mut page);
     let (a, _) = audio(&page).expect("audio");
     assert!(t > 3.2, "played on from 3 to {t}");
@@ -151,6 +157,7 @@ fn the_audio_clock_follows_play_pause_and_seek() {
 #[test]
 fn a_stuck_audio_clock_does_not_slow_the_picture() {
     crate::media::FROZEN_AUDIO_CLOCK.with(|f| f.set(true));
+    crate::media::AUDIO_START_ENDS.with(|e| e.set((0, 0)));
     let mut page = Page::open_with(Some(Arc::new(NoPlayers)));
     page.engine
         .execute_script(
@@ -165,8 +172,11 @@ fn a_stuck_audio_clock_does_not_slow_the_picture() {
     page.engine
         .execute_script(page.view, "__rig.v.play(); 0")
         .expect("play");
-    // Past the one wait.
-    run(&mut page, 700);
+    // Past the one wait. It begins when the element can play, up to 0.7 s after `play()`
+    // under load: a fixed 0.7 s left it inside the measured window (moved 1.017 s in
+    // 1.509 s, the 0.5 s wait short).
+    until_start_ended(&mut page, 0);
+    assert_eq!(crate::media::AUDIO_START_ENDS.with(|e| e.get()), (0, 1), "the start wait ran out");
     let (from, at) = (position(&mut page), Instant::now());
     run(&mut page, 1500);
     let moved = position(&mut page) - from;
@@ -185,22 +195,13 @@ fn a_stuck_audio_clock_does_not_slow_the_picture() {
 /// picture every 0.1 s.
 #[test]
 fn a_rate_change_while_playing_moves_the_sound_with_the_picture() {
+    crate::media::FROZEN_AUDIO_CLOCK.with(|f| f.set(false));
+    crate::media::AUDIO_START_ENDS.with(|e| e.set((0, 0)));
     let mut page = Page::open_with(Some(Arc::new(NoPlayers)));
-    page.engine
-        .execute_script(
-            page.view,
-            "window.__ready = false; (async () => { const r = new Rig(); window.__rig = r; \
-             await r.open(); r.add('video/mp4; codecs=\"avc1.42E01E, mp4a.40.2\"'); \
-             for (const s of ['init.mp4', 'seg1.m4s', 'seg2.m4s', 'seg3.m4s', 'seg4.m4s']) \
-             await r.append(0, '/av/' + s); r.ms.endOfStream(); window.__ready = true; })(); 0",
-        )
-        .expect("case");
-    until(&mut page, "window.__ready");
-    page.engine
-        .execute_script(page.view, "__rig.v.play(); 0")
-        .expect("play");
-    // Past the start wait, in step.
-    run(&mut page, 700);
+    play(&mut page);
+    // Past the start wait (it begins when the element can play: not a fixed time), in step.
+    until_start_ended(&mut page, 0);
+    run(&mut page, 200);
     page.engine
         .execute_script(page.view, "__rig.v.playbackRate = 2; 0")
         .expect("rate");
@@ -239,14 +240,15 @@ fn play(page: &mut Page) {
         .expect("play");
 }
 
-/// Pump until a start wait ended (heard or capped), for up to 5 s: a fixed 0.7 s was
-/// short of the 0.5 s wait's end under load.
-fn until_start_ended(page: &mut Page) {
+/// Pump until more than `before` start waits ended (heard or capped), for up to 5 s. A
+/// wait begins when the element can play, which under load is up to 0.7 s after
+/// `play()`: a fixed pump from `play()` can end inside the 0.5 s wait.
+fn until_start_ended(page: &mut Page, before: u32) {
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(5) {
         run(page, 20);
         let (heard, capped) = crate::media::AUDIO_START_ENDS.with(|e| e.get());
-        if heard + capped > 0 {
+        if heard + capped > before {
             return;
         }
     }
@@ -278,7 +280,7 @@ fn a_rate_the_output_does_not_play_does_not_hold_the_picture_at_each_step() {
     crate::media::AUDIO_START_ENDS.with(|e| e.set((0, 0)));
     let mut page = Page::open_with(Some(Arc::new(NoPlayers)));
     play(&mut page);
-    until_start_ended(&mut page);
+    until_start_ended(&mut page, 0);
     assert_eq!(crate::media::AUDIO_START_ENDS.with(|e| e.get()), (0, 1), "the start wait ran out");
     let (moved, real) = step_rates(&mut page, &[1.25, 1.5, 1.75, 2.0], 200);
     assert!(
