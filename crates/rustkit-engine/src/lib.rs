@@ -2177,6 +2177,8 @@ struct ViewState {
     frames_nav: u64,
     /// What the last wheel moved, while a run of wheels holds to it.
     wheel_gesture: Option<WheelGesture>,
+    /// SCROLL-LAG-4: until when a wheel scroll holds `:hover` where it was (`HOVER_SETTLE_*`).
+    hover_hold: Option<std::time::Instant>,
     /// CH2.E7: a styled scrollbar's thumb being dragged, from the press to
     /// the release.
     scrollbar_drag: Option<ScrollbarDrag>,
@@ -5039,6 +5041,7 @@ impl Engine {
             nav_event_rx: nav_rx,
             compat_mouse_suppressed: false,
             wheel_gesture: None,
+            hover_hold: None,
             scrollbar_drag: None,
             scrollbar_hover: None,
             scrollbar_pressed: None,
@@ -5182,6 +5185,7 @@ impl Engine {
             nav_event_rx: nav_rx,
             compat_mouse_suppressed: false,
             wheel_gesture: None,
+            hover_hold: None,
             scrollbar_drag: None,
             scrollbar_hover: None,
             scrollbar_pressed: None,
@@ -5342,6 +5346,7 @@ impl Engine {
             nav_event_rx: nav_rx,
             compat_mouse_suppressed: false,
             wheel_gesture: None,
+            hover_hold: None,
             scrollbar_drag: None,
             scrollbar_hover: None,
             scrollbar_pressed: None,
@@ -5789,7 +5794,13 @@ impl Engine {
             WheelTarget::Element(node) => self.wheel_element(id, node, delta_x, delta_y, rest)?,
         };
         if let Some(view) = self.views.get_mut(&id) {
-            view.wheel_gesture = Some(WheelGesture { target, last: std::time::Instant::now(), rest, gesture });
+            let now = std::time::Instant::now();
+            view.wheel_gesture = Some(WheelGesture { target, last: now, rest, gesture });
+            // SCROLL-LAG-4: the content moved under a still pointer; `:hover` follows once the
+            // scroll settles, not on every step (Chromium; `HOVER_SETTLE_GESTURE`).
+            if changed {
+                view.hover_hold = Some(now + if gesture { HOVER_SETTLE_GESTURE } else { HOVER_SETTLE_MOUSE_WHEEL });
+            }
         }
         Ok(changed)
     }
@@ -6832,8 +6843,45 @@ impl Engine {
         if self.select_popup_open(id) {
             return;
         }
+        // SCROLL-LAG-4: a wheel scroll still going holds `:hover` (and the boundary events)
+        // until it settles; the live loop wakes for that (`hover_settle_wake`).
+        if self.hover_held(id) {
+            return;
+        }
         let _hold = wgate::hold("hover_after_layout");
         self.pointer_moved(id, x, y, true, true);
+    }
+
+    /// Whether a wheel scroll that has not settled holds the view's `:hover` (clears the hold
+    /// once it has).
+    fn hover_held(&mut self, id: EngineViewId) -> bool {
+        let Some(view) = self.views.get_mut(&id) else {
+            return false;
+        };
+        match view.hover_hold {
+            Some(until) if std::time::Instant::now() < until => true,
+            Some(_) => {
+                view.hover_hold = None;
+                false
+            }
+            None => false,
+        }
+    }
+
+    /// A live turn that leaves `:hover` held by a wheel scroll wakes the loop when the scroll
+    /// settles, so the hover update runs on a page with no timers of its own.
+    fn hover_settle_wake(&self, id: EngineViewId, mut out: LivePump) -> LivePump {
+        let Some(until) = self.views.get(&id).and_then(|v| v.hover_hold) else {
+            return out;
+        };
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        let ms = left.as_micros().div_ceil(1000) as u64;
+        if out.next_timer_ms.is_none_or(|t| ms < t) {
+            // Sooner than the page's own timer: the wait is this one, in whole milliseconds.
+            out.next_timer_ms = Some(ms);
+            out.next_timer_exact_us = None;
+        }
+        out
     }
 
     /// A node of the view's document, by raw NodeId.
@@ -8086,7 +8134,8 @@ impl Engine {
     /// and what it sets counts from its own due time. The app's loops, whose `elapsed_ms` is real time
     /// that has passed, use [`Self::pump_live_real`].
     pub async fn pump_live(&mut self, id: EngineViewId, elapsed_ms: u64) -> LivePump {
-        self.pump_live_on(id, elapsed_ms, false).await
+        let out = self.pump_live_on(id, elapsed_ms, false).await;
+        self.hover_settle_wake(id, out)
     }
 
     /// One live turn after `elapsed_ms` of real time: a timer due inside it was held back (a long
@@ -8094,7 +8143,8 @@ impl Engine {
     /// run) counts from the turn's time, as in Chrome, not from the due time it was held back from
     /// (CLOCK3: a 10 ms chain replayed every link it had missed in one turn).
     pub async fn pump_live_real(&mut self, id: EngineViewId, elapsed_ms: u64) -> LivePump {
-        self.pump_live_on(id, elapsed_ms, true).await
+        let out = self.pump_live_on(id, elapsed_ms, true).await;
+        self.hover_settle_wake(id, out)
     }
 
     /// [`Self::pump_live_real`] for a turn whose clock kept `fraction_ms` of real time it did not
@@ -8104,7 +8154,7 @@ impl Engine {
         LIVE_FRACTION_MS.with(|f| f.set(if fraction_ms.is_finite() && fraction_ms > 0.0 { fraction_ms } else { 0.0 }));
         let out = self.pump_live_on(id, elapsed_ms, true).await;
         LIVE_FRACTION_MS.with(|f| f.set(0.0));
-        out
+        self.hover_settle_wake(id, out)
     }
 
     /// Nested browsing contexts, Stage 2: take what this view's document
@@ -36295,6 +36345,20 @@ fn input_size_attribute(value: Option<&str>) -> u32 {
 /// Which wheels are steps of a gesture is the platform's to say (macOS
 /// marks them with a phase; `PendingScroll::gesture`).
 const WHEEL_GESTURE_HOLD: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// SCROLL-LAG-4: how long after a trackpad gesture's last step `:hover` waits to follow the
+/// content that moved under a still pointer. Chromium recomputes hover only when a scroll
+/// finishes (`ScrollableArea::OnScrollFinished` marks it dirty, the next `BeginMainFrame` runs
+/// `RecomputeMouseHoverStateIfNeeded`), and not while it is latched to a gesture
+/// (`PaintLayerScrollableArea::ProcessDeferredScrollEvents`). A trackpad gesture ends with its
+/// phase-ended event, after which Chromium waits up to 100 ms for momentum
+/// (`MouseWheelPhaseHandler::max_time_between_phase_ended_and_momentum_phase_began_`); the
+/// engine is not told the phase-ended event, so it waits that long after the last step.
+const HOVER_SETTLE_GESTURE: std::time::Duration = std::time::Duration::from_millis(100);
+/// SCROLL-LAG-4: the same for a wheel without phases (a mouse): Chromium ends its scroll
+/// `kDefaultMouseWheelLatchingTransaction` (500 ms) after its last event
+/// (`content/browser/renderer_host/input/mouse_wheel_phase_handler.h`).
+const HOVER_SETTLE_MOUSE_WHEEL: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// CH2.E7: a thumb drag in progress. The scroll follows the pointer's
 /// travel along the bar from where the press was.
