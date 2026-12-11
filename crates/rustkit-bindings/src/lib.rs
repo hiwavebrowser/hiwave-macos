@@ -213,6 +213,8 @@ mod window_frame_element_tests;
 #[cfg(test)]
 mod host_object_tests;
 #[cfg(test)]
+mod binding_parse_once_tests;
+#[cfg(test)]
 mod bookkeeping_paths_tests;
 mod broadcast_host;
 mod web_canvas;
@@ -2356,7 +2358,7 @@ impl DomBindings {
                 }
             }),
         )?;
-        runtime.evaluate_with_host(include_str!("web_frames.js"))?;
+        runtime.install_with_host(include_str!("web_frames.js"))?;
         Ok(())
     }
 
@@ -2610,7 +2612,7 @@ impl DomBindings {
         }
 
         // ECMAScript members Boa lacks and pages call unguarded (substr, Set methods, ...).
-        runtime.evaluate_script(include_str!("web_legacy.js"))?;
+        runtime.install_script(include_str!("web_legacy.js"))?;
         // Inject global objects
         let clock_origin = Self::inject_globals(&mut *runtime, app_bridge, lazy, tree_clock)?;
         let read_queue = Rc::new(RefCell::new(Vec::new()));
@@ -2629,7 +2631,7 @@ impl DomBindings {
                     JsValue::Undefined
                 }),
             )?;
-            runtime.evaluate_with_host(INTERNAL_READS_JS)?;
+            runtime.install_with_host(INTERNAL_READS_JS)?;
         }
         let dom_host = dom::SharedDomHost::default();
         let dirty = Rc::new(DirtyMark::default());
@@ -2638,54 +2640,54 @@ impl DomBindings {
         dom::install(&mut *runtime, &dom_host, &dirty, &mutations, &mutation_log)?;
         // Event subclasses, geometry types and interface objects pages test with
         // instanceof/typeof; needs the wrappers dom::install just made (web_interfaces.js).
-        runtime.evaluate_with_host(include_str!("web_interfaces.js"))?;
+        runtime.install_with_host(include_str!("web_interfaces.js"))?;
         // getBBox, getTotalLength, getPointAtLength on SVG shapes (svg_geometry.rs,
         // web_svg_geometry.js); needs the SVG interfaces node_apis.js made.
         svg_geometry::install(runtime)?;
         // XMLSerializer (web_xml_serializer.js).
-        runtime.evaluate_script(include_str!("web_xml_serializer.js"))?;
+        runtime.install_script(include_str!("web_xml_serializer.js"))?;
         // FileReader over web_blob.js's Blob (web_file_reader.js); an EventTarget.
-        runtime.evaluate_script(include_str!("web_file_reader.js"))?;
+        runtime.install_script(include_str!("web_file_reader.js"))?;
         // A constructible DataTransfer and the drag data store the engine's drag and
         // drop drives (web_dnd.js); replaces web_interfaces.js's interface-only one.
-        runtime.evaluate_with_host(include_str!("web_dnd.js"))?;
+        runtime.install_with_host(include_str!("web_dnd.js"))?;
         // Named access on the Window object: `<div id=x>` makes bare `x` the
         // element, through a WindowProperties object on the prototype chain
         // that asks the document when read (web_named_access.js).
-        runtime.evaluate_with_host(include_str!("web_named_access.js"))?;
+        runtime.install_with_host(include_str!("web_named_access.js"))?;
         // window.matchMedia over the engine's @media evaluator, MediaQueryList with
         // change events after a resize (web_match_media.js); needs MediaQueryList and
         // MediaQueryListEvent from web_interfaces.js.
         web_match_media::install(&mut *runtime)?;
         // customElements and a constructible HTMLElement (web_components.js); wraps the
         // tree and attribute mutators the DOM install just defined.
-        runtime.evaluate_with_host(include_str!("web_components.js"))?;
+        runtime.install_with_host(include_str!("web_components.js"))?;
         // attachShadow, ShadowRoot, slots, event retargeting (web_shadow.js).
-        runtime.evaluate_with_host(include_str!("web_shadow.js"))?;
+        runtime.install_with_host(include_str!("web_shadow.js"))?;
         // Reflected IDL attributes: link.href, script.type, img.alt, a.target, el.tabIndex, ... (web_reflect.js).
-        runtime.evaluate_with_host(include_str!("web_reflect.js"))?;
+        runtime.install_with_host(include_str!("web_reflect.js"))?;
         // NodeFilter, TreeWalker, NodeIterator, createTreeWalker/createNodeIterator (web_traversal.js).
-        runtime.evaluate_script(include_str!("web_traversal.js"))?;
+        runtime.install_script(include_str!("web_traversal.js"))?;
         // document.location/fonts/forms/visibilityState/..., FontFace (web_document.js) and
         // DOMMatrix (web_dommatrix.js): members pages read without feature-testing.
         // `document.write` in a frame runs its scripts through this, in this
         // realm (JETSTREAM-IFRAME-SYNC); web_document.js takes it off the
         // window.
         runtime.register_script_runner("__rustkit_run_written")?;
-        runtime.evaluate_with_host(include_str!("web_document.js"))?;
-        runtime.evaluate_script(include_str!("web_dommatrix.js"))?;
+        runtime.install_with_host(include_str!("web_document.js"))?;
+        runtime.install_script(include_str!("web_dommatrix.js"))?;
         // document.styleSheets, CSSStyleSheet, CSS.supports/escape (web_cssom.js);
         // insertRule writes into the <style>'s text, which the engine restyles from.
-        runtime.evaluate_with_host(include_str!("web_cssom.js"))?;
+        runtime.install_with_host(include_str!("web_cssom.js"))?;
         // Checkedness, selectedness, form/button/label state, Image and Option (web_forms.js).
-        runtime.evaluate_with_host(include_str!("web_forms.js"))?;
+        runtime.install_with_host(include_str!("web_forms.js"))?;
         // execCommand, navigator.clipboard and the user's edit commands over
         // rustkit-dom's TextEditState (dom/editing.js); needs InputEvent.
         let edit = Rc::new(dom::editing::EditContext::default());
         dom::editing::install(&mut *runtime, &dom_host, &dirty, &mutations, &mutation_log, &edit)?;
         // history (pushState/replaceState/popstate) and the anchor URL parts;
         // needs the interface objects and window's EventTarget (web_history.js).
-        runtime.evaluate_with_host(include_str!("web_history.js"))?;
+        runtime.install_with_host(include_str!("web_history.js"))?;
         // window.alert / confirm / prompt, over the embedder's dialog handler.
         web_dialogs::install(runtime)?;
         // window.scrollTo/scrollBy/scrollX/scrollY, Element.scrollTop/scrollIntoView (web_scroll.js).
@@ -2701,26 +2703,26 @@ impl DomBindings {
         web_media::install(&mut *runtime, &media, &dom_host)?;
         // `<video controls>` / `<audio controls>`: the controls' user-agent shadow tree,
         // built when the engine asks (web_media_controls.js, MEDIA-AVF M1 step 5).
-        runtime.evaluate_with_host(include_str!("web_media_controls.js"))?;
+        runtime.install_with_host(include_str!("web_media_controls.js"))?;
         // IntersectionObserver and ResizeObserver that report, over the geometry and
         // scroll state (web_observers_live.js); replace the inert stubs.
-        runtime.evaluate_with_host(include_str!("web_observers_live.js"))?;
+        runtime.install_with_host(include_str!("web_observers_live.js"))?;
         // MutationObserver that records every DOM write and delivers in a microtask; replaces
         // the inert stub through the dom.rs write hook (web_mutation_observer.js).
-        runtime.evaluate_with_host(include_str!("web_mutation_observer.js"))?;
+        runtime.install_with_host(include_str!("web_mutation_observer.js"))?;
         // postMessage, MessageChannel/MessagePort, MessageEvent, requestIdleCallback (web_messaging.js).
-        runtime.evaluate_with_host(include_str!("web_messaging.js"))?;
+        runtime.install_with_host(include_str!("web_messaging.js"))?;
         // Dedicated workers: a thread and a runtime each (worker_host.rs, web_worker.js).
         let workers = worker_host::install(&mut *runtime)?;
         // The structured clone algorithm postMessage uses (structured_clone.js).
-        runtime.evaluate_script(include_str!("structured_clone.js"))?;
+        runtime.install_script(include_str!("structured_clone.js"))?;
         // BroadcastChannel: the process-wide hub and the page side (broadcast_host.rs,
         // web_broadcast.js). Before web_worker.js, which takes the clone helper off the global.
         let broadcast = broadcast_host::install(&mut *runtime)?;
-        runtime.evaluate_with_host(include_str!("web_broadcast.js"))?;
-        runtime.evaluate_with_host(include_str!("web_worker.js"))?;
+        runtime.install_with_host(include_str!("web_broadcast.js"))?;
+        runtime.install_with_host(include_str!("web_worker.js"))?;
         // Script elements script inserts are prepared and run (web_scripts.js).
-        runtime.evaluate_with_host(include_str!("web_scripts.js"))?;
+        runtime.install_with_host(include_str!("web_scripts.js"))?;
         // Element.animate(), Animation, KeyframeEffect, document.timeline, getAnimations()
         // over the animation-frame clock; the values go into the inline style (web_animations.js).
         if lazy {
@@ -2734,9 +2736,9 @@ impl DomBindings {
             runtime.evaluate_script(&format!(
                 "Object.defineProperty(globalThis, '__rustkit_lazy_sources', {{ value: {sources}, configurable: true }});"
             ))?;
-            runtime.evaluate_with_host(include_str!("web_lazy.js"))?;
+            runtime.install_with_host(include_str!("web_lazy.js"))?;
         } else {
-            runtime.evaluate_with_host(include_str!("web_animations.js"))?;
+            runtime.install_with_host(include_str!("web_animations.js"))?;
         }
         // CH3.A7: the engine's own globals (`__rustkit_*`, `__rk*`) stay
         // out of `Object.keys(window)` and for-in, which list none of them
@@ -3344,7 +3346,11 @@ impl DomBindings {
             var self = window;
         "#;
 
-        runtime.evaluate_script(&window_js.replace("__NAVIGATOR_PLATFORM__", NAVIGATOR_PLATFORM))?;
+        // BINDINGS-PARSE-ONCE: the same text in every realm, built once.
+        static WINDOW_JS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        let window_js: &'static str =
+            WINDOW_JS.get_or_init(|| window_js.replace("__NAVIGATOR_PLATFORM__", NAVIGATOR_PLATFORM));
+        runtime.install_script(window_js)?;
         // navigator's identity, before web_platform.js's fallbacks: the
         // network identity profile, the one the HTTP layer sends
         // (docs/NETWORK_IDENTITY.md). A host with another UA re-applies it
@@ -3369,13 +3375,13 @@ impl DomBindings {
 
         // The screen, performance and navigator facts, and the window
         // geometry, that pages read without feature-testing (web_platform.js).
-        runtime.evaluate_script(include_str!("web_platform.js"))?;
+        runtime.install_script(include_str!("web_platform.js"))?;
 
         // Blob, File, FormData, AbortController/AbortSignal, structuredClone (web_blob.js).
-        runtime.evaluate_script(include_str!("web_blob.js"))?;
+        runtime.install_script(include_str!("web_blob.js"))?;
 
         // The observer interfaces and requestIdleCallback (web_observers.js).
-        runtime.evaluate_script(include_str!("web_observers.js"))?;
+        runtime.install_script(include_str!("web_observers.js"))?;
 
         // `URL` and `URLSearchParams` (parsing is the `url` crate's).
         web_url::install(runtime)?;
@@ -3384,7 +3390,7 @@ impl DomBindings {
         web_crypto::install(runtime)?;
 
         // btoa/atob, escape/unescape, TextEncoder/TextDecoder (web_encoding.js).
-        runtime.evaluate_with_host(include_str!("web_encoding.js"))?;
+        runtime.install_with_host(include_str!("web_encoding.js"))?;
 
         // ReadableStream, WritableStream, TransformStream and strategies
         // (web_streams.js), and Intl (en-US only) with the toLocale*String
@@ -3393,8 +3399,8 @@ impl DomBindings {
         // scripts on first use (web_lazy.js); the lookup is there for it.
         web_intl_likely::install(runtime)?;
         if !lazy {
-            runtime.evaluate_with_host(include_str!("web_streams.js"))?;
-            runtime.evaluate_with_host(include_str!("web_intl.js"))?;
+            runtime.install_with_host(include_str!("web_streams.js"))?;
+            runtime.install_with_host(include_str!("web_intl.js"))?;
         }
 
         // IPC bridge for communication with Rust: the app's own documents
@@ -3418,7 +3424,7 @@ impl DomBindings {
         "#;
 
         if app_bridge {
-            runtime.evaluate_script(ipc_js)?;
+            runtime.install_script(ipc_js)?;
         }
 
         // Document object stub
@@ -3491,7 +3497,7 @@ impl DomBindings {
             window.document = document;
         "#;
 
-        runtime.evaluate_script(document_js)?;
+        runtime.install_script(document_js)?;
 
         // HTMLInputElement prototype
         let input_element_js = r#"
@@ -3741,8 +3747,8 @@ impl DomBindings {
             };
         "#;
 
-        runtime.evaluate_script(input_element_js)?;
-        runtime.evaluate_with_host(PAGE_LIFECYCLE_JS)?;
+        runtime.install_script(input_element_js)?;
+        runtime.install_with_host(PAGE_LIFECYCLE_JS)?;
 
         debug!("Global objects injected");
         Ok(time_origin)
