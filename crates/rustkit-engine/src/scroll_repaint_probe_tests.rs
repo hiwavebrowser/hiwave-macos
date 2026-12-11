@@ -210,6 +210,14 @@ fn report(name: &str, max: f32, steps: &[Step], out: &mut Option<std::fs::File>)
         m(&|s| s.stats.submits as f64),
         m(&|s| s.draw_ms),
     );
+    println!(
+        "   bake: median draws {} | mean quads {:.0} | totals gradient_bakes {} texels {} bake {:.2} ms",
+        m(&|s| s.stats.draws as f64),
+        steps.iter().map(|s| s.stats.quads as f64).sum::<f64>() / steps.len() as f64,
+        steps.iter().map(|s| s.stats.gradient_bakes).sum::<u64>(),
+        steps.iter().map(|s| s.stats.gradient_bake_texels).sum::<u64>(),
+        steps.iter().map(|s| s.stats.gradient_bake_ns).sum::<u64>() as f64 / 1e6,
+    );
     // Quads by command kind, summed over the steps, largest first.
     let mut kinds: std::collections::BTreeMap<&str, rustkit_renderer::KindStats> = Default::default();
     for s in steps {

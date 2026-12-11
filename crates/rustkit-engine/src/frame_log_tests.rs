@@ -51,6 +51,9 @@ fn present_work() -> PresentWork {
         commands: 3000,
         culled: 2500,
         quads: 800,
+        draws: 12,
+        gradient_bakes: 2,
+        gradient_bake_ms: 0.75,
     }
 }
 
@@ -106,6 +109,10 @@ fn a_frame_line_holds_every_phase_its_threads_counters_and_marks() {
     assert_eq!(v["counters"]["full_rebuild"], true);
     assert_eq!(v["raster"]["commands"], 3000);
     assert_eq!(v["raster"]["culled"], 2500);
+    // SCROLL-LAG-2 A2b: the draws issued and the gradients baked this frame, and the bake time.
+    assert_eq!(v["raster"]["draws"], 12);
+    assert_eq!(v["raster"]["gradient_bakes"], 2);
+    assert_eq!(v["raster"]["gradient_bake_ms"], 0.75);
     // Waiting, not work: not in frame_ms below.
     assert_eq!(v["acquire_wait_ms"], 0.5);
     // 0.25 + 4 + 6 + 5 + 2 + 3 + 0.25
