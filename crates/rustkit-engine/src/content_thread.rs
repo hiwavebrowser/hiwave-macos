@@ -1964,6 +1964,36 @@ mod tests {
         let _ = page.poll();
     }
 
+    /// R1 on #1866 (`chrome_wheel_probe.mjs`, Chrome for Testing
+    /// 148.0.7778.216): mouse wheels to a busy page. A carousel that
+    /// cancels every wheel and steps once per event gets 21 of 40 wheels
+    /// sent at once behind a 300 ms script (40 of 40 idle); a page that
+    /// cancels every wheel ends at scrollY 0. Each mouse wheel is one the
+    /// page may cancel, so none is merged: the carousel hears all forty.
+    /// Engine suite.
+    #[test]
+    fn a_busy_carousel_hears_every_mouse_wheel_and_cancels_them_all() {
+        let page = page();
+        let mut loaded = page.load_html(
+            "<body style=\"margin:0;height:20000px\"><script>\
+             window.wheels = 0; window.idx = 0;\
+             addEventListener('wheel', function (e) { wheels += 1; idx += Math.sign(e.deltaY); e.preventDefault(); }, { passive: false });\
+             </script></body>",
+        );
+        assert!(wait_recv(&mut loaded, Duration::from_secs(10)).expect("load reply").is_ok());
+        let mut busy = page.eval("var t = Date.now(); while (Date.now() - t < 300) {} 'held'");
+        std::thread::sleep(Duration::from_millis(50));
+        for _ in 0..40 {
+            page.input(PageInput::ScrollAt { x: 100.0, y: 100.0, dx: 0.0, dy: -20.0, gesture: false, began: false });
+        }
+        assert!(wait_recv(&mut busy, Duration::from_secs(10)).is_some(), "the held script never returned");
+        std::thread::sleep(Duration::from_millis(100));
+        let mut read = page.eval("[scrollY, wheels, idx].join(',')");
+        let seen = wait_recv(&mut read, Duration::from_secs(10)).expect("eval reply").expect("eval");
+        assert!(seen.contains("\"0,40,40\""), "scrollY, wheels heard (Chrome: 21 or more), carousel steps: {seen}");
+        let _ = page.poll();
+    }
+
     /// R1 on #1866: a carousel that steps once per `wheel` event, on a
     /// busy page. Chrome for Testing 148.0.7778.216 delivers 21 of 40
     /// wheels sent at once; merged into one, the carousel moved one step.
