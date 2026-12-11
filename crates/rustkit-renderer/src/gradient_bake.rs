@@ -93,11 +93,23 @@ pub(crate) struct Tile {
 /// 0.5 is written as the lower value, 0.500015 as the upper; a midpoint between two stop colours
 /// lands on a half often).
 fn texel(c: Option<ColorF32>) -> [u8; 4] {
+    #[cfg(test)]
+    DIAG.with(|d| {
+        if let Some(v) = d.borrow_mut().as_mut() {
+            v.push(c.map_or([0.0; 4], |c| [c.r, c.g, c.b, c.a]));
+        }
+    });
     let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0 - 0.5).ceil().max(0.0) as u8;
     match c {
         Some(c) => [q(c.r), q(c.g), q(c.b), q(c.a)],
         None => [0, 0, 0, 0],
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: when set, every texel's f32 colour, in bake order.
+    pub(crate) static DIAG: std::cell::RefCell<Option<Vec<[f32; 4]>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The cell side the CPU path uses for `rect` (1 px up to 100k px), or a coarser one so the

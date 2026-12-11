@@ -552,3 +552,98 @@ fn gradient_bake_clipped_and_rotated_match_the_quads_within_1_lsb() {
         assert!(over_inside <= bar, "{name}: {over_inside} pixels past 1 LSB off the clip's arc");
     }
 }
+
+#[test]
+fn gradient_bake_zz_diag() {
+    let gpu = gpu_or_skip!();
+    let white = || fill(0.0, 0.0, 400.0, 300.0, c(255, 255, 255, 1.0));
+    let zg = lin(Rect::new(20.0, 20.0, 300.0, 200.0), 135.0, opaque(), false, 0.0);
+    let zorder = vec![
+        white(),
+        text("earlier text under the gradient", 30.0, 60.0, c(0, 0, 0, 1.0)),
+        image(50.0, 50.0, 80.0, 80.0),
+        zg.clone(),
+        fill(60.0, 60.0, 40.0, 40.0, c(10, 200, 10, 1.0)),
+        image(150.0, 100.0, 60.0, 60.0),
+        text("later text over it", 40.0, 180.0, c(255, 255, 255, 1.0)),
+        fill(250.0, 150.0, 30.0, 30.0, c(10, 10, 200, 0.5)),
+    ];
+    let mut zprefix = Vec::new();
+    let mut cases: Vec<(String, Vec<DisplayCommand>, Option<Rect>)> = Vec::new();
+    for (i, cmd) in zorder.iter().enumerate() {
+        zprefix.push(cmd.clone());
+        if i >= 3 {
+            cases.push((format!("zorder prefix {}", i + 1), zprefix.clone(), Some(Rect::new(20.0, 20.0, 300.0, 200.0))));
+        }
+    }
+    cases.push(("zorder grad alone".into(), vec![zg.clone()], Some(Rect::new(20.0, 20.0, 300.0, 200.0))));
+    cases.push(("zorder white+grad".into(), vec![white(), zg.clone()], Some(Rect::new(20.0, 20.0, 300.0, 200.0))));
+    cases.push(("resize 307".into(), vec![lin(Rect::new(0.0, 0.0, 307.0, 200.0), 135.0, opaque(), false, 0.0)], Some(Rect::new(0.0, 0.0, 307.0, 200.0))));
+    let v = 6u8;
+    cases.push((
+        "animated f3".into(),
+        vec![radial(Rect::new(0.0, 120.0, 400.0, 180.0), RadialShape::Circle, RadialSize::FarthestSide, two(c(v, 40, 200 - v, 1.0), c(250, v, 60, 1.0)), false, 0.0)],
+        None,
+    ));
+    let rect = Rect::new(13.0, 21.0, 301.0, 197.0);
+    let pct = vec![ColorStop::new(c(200, 30, 40, 1.0), Some(0.0)), ColorStop::new(c(20, 60, 190, 1.0), Some(0.2))];
+    cases.push(("radial ell fc whole".into(), vec![white(), radial(rect, RadialShape::Ellipse, RadialSize::FarthestCorner, opaque(), false, 0.0)], Some(rect)));
+    cases.push(("conic rep whole".into(), vec![white(), conic(rect, pct, true)], Some(rect)));
+    for (name, list, grect) in cases {
+        let want = reference(&gpu, &list, (0.0, 0.0));
+        gradient_bake::DIAG.with(|d| *d.borrow_mut() = Some(Vec::new()));
+        let mut r = renderer(&gpu, false);
+        let got = draw(&gpu, &mut r, &list, (0.0, 0.0));
+        let texels = gradient_bake::DIAG.with(|d| d.borrow_mut().take().unwrap());
+        let mut hist = std::collections::BTreeMap::<(usize, i16), usize>::new();
+        let mut bbox = [u32::MAX, u32::MAX, 0, 0];
+        let mut n = 0;
+        let mut classes = std::collections::BTreeMap::<&str, usize>::new();
+        let mut shown = 0;
+        for (i, (p, q)) in want.chunks_exact(4).zip(got.chunks_exact(4)).enumerate() {
+            if p == q {
+                continue;
+            }
+            n += 1;
+            let (x, y) = (i as u32 % W, i as u32 / W);
+            bbox = [bbox[0].min(x), bbox[1].min(y), bbox[2].max(x), bbox[3].max(y)];
+            for ch in 0..4 {
+                if p[ch] != q[ch] {
+                    *hist.entry((ch, q[ch] as i16 - p[ch] as i16)).or_default() += 1;
+                }
+            }
+            if let Some(gr) = grect {
+                if (x as f32) >= gr.x && (y as f32) >= gr.y && (x as f32) < gr.x + gr.width && (y as f32) < gr.y + gr.height {
+                    let cols = gr.width.ceil() as usize;
+                    let idx = (y as f32 - gr.y) as usize * cols + (x as f32 - gr.x) as usize;
+                    if let Some(t) = texels.get(idx) {
+                        for (ch, val) in [(2usize, t[0]), (1, t[1]), (0, t[2])] {
+                            if p[ch] == q[ch] {
+                                continue;
+                            }
+                            let s32 = val * 255.0;
+                            let s64 = val as f64 * 255.0;
+                            let f32f = s32 - s32.floor();
+                            let f64f = s64 - s64.floor();
+                            let cls = if f64f == 0.5 {
+                                "exact64 half"
+                            } else if f32f == 0.5 {
+                                "f32 half, f64 not"
+                            } else if (f64f - 0.5).abs() < 1e-4 {
+                                "near half"
+                            } else {
+                                "far from half"
+                            };
+                            *classes.entry(cls).or_default() += 1;
+                            if shown < 8 {
+                                println!("diag {name} ({x},{y}) ch{ch} want {} got {} v {val:e} s32 {s32:.7} s64 {s64:.9}", p[ch], q[ch]);
+                                shown += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        println!("diag {name}: n {n} bbox {bbox:?} hist {hist:?} classes {classes:?} texels {}", texels.len());
+    }
+}
