@@ -11262,11 +11262,7 @@ impl Engine {
                 // A `stop()` from a module finds the parser finished: nothing to cut.
                 if bindings.take_stop_request() {
                     bindings.mark_parser_stopped();
-                    let writes = bindings.take_stopped_image_writes();
-                    self.note_image_writes_list(id, writes.clone());
-                    if let Some(view) = self.views.get_mut(&id) {
-                        view.stopped_images.extend(writes);
-                    }
+                    self.release_stopped_images(id, bindings.take_stopped_image_writes());
                 }
                 continue;
             }
@@ -11320,11 +11316,7 @@ impl Engine {
                 // What was in flight AT the stop() call is let go: the images script had written
                 // the `src` of then, which no fetch has started for. A write after the call (the
                 // same script, a timer, a later script) loads.
-                let writes = bindings.take_stopped_image_writes();
-                self.note_image_writes_list(id, writes.clone());
-                if let Some(view) = self.views.get_mut(&id) {
-                    view.stopped_images.extend(writes);
-                }
+                self.release_stopped_images(id, bindings.take_stopped_image_writes());
                 if parser_blocking {
                     if let Some(script) = view_document.as_ref().and_then(|document| document.get_node(rustkit_dom::NodeId::new(node_id))) {
                         let mut at = Some(script);
@@ -25889,18 +25881,35 @@ impl Engine {
     /// no document tree is remembered, so that its image is fetched.
     /// Returns whether there was a write.
     fn note_image_writes_of(&mut self, id: EngineViewId, bindings: &DomBindings) -> bool {
-        self.note_image_writes_list(id, bindings.take_image_writes())
+        let released = self.release_stopped_images(id, bindings.take_stopped_image_writes());
+        self.note_image_writes_list(id, bindings.take_image_writes()) || released
+    }
+
+    /// The `<img>` elements a `window.stop()` let go of (those script had written the `src` of
+    /// when it was called): they load nothing and hear no event from here on, unless script
+    /// writes them again. Whatever called `stop()` (a parser script, a handler, a timer), this is
+    /// the one place that takes them, before the same turn's later writes are noted.
+    fn release_stopped_images(&mut self, id: EngineViewId, writes: Vec<usize>) -> bool {
+        if writes.is_empty() {
+            return false;
+        }
+        self.note_image_writes_list(id, writes.clone());
+        if let Some(view) = self.views.get_mut(&id) {
+            view.stopped_images.extend(writes);
+        }
+        true
     }
 
     /// [`Self::note_image_writes_of`] with the view's own bindings.
     fn note_image_writes(&mut self, id: EngineViewId) -> bool {
-        let writes = self
+        let (stopped, writes) = self
             .views
             .get(&id)
             .and_then(|view| view.bindings.as_ref())
-            .map(|bindings| bindings.take_image_writes())
+            .map(|bindings| (bindings.take_stopped_image_writes(), bindings.take_image_writes()))
             .unwrap_or_default();
-        self.note_image_writes_list(id, writes)
+        let released = self.release_stopped_images(id, stopped);
+        self.note_image_writes_list(id, writes) || released
     }
 
     fn note_image_writes_list(&mut self, id: EngineViewId, writes: Vec<usize>) -> bool {
@@ -26010,6 +26019,10 @@ impl Engine {
         let mut elements = Self::img_elements(document.as_ref(), base_url.as_ref(), &env);
         let detached = Self::detached_img_elements(document.as_ref(), base_url.as_ref(), &loaded.detached, &elements, &env);
         elements.extend(detached);
+        // An image a `stop()` let go of hears nothing, whatever a fetch still in flight brings.
+        if !view.stopped_images.is_empty() {
+            elements.retain(|(node, _, _)| !view.stopped_images.contains(node));
+        }
         // The images with something to load now; a detached one not among them (its `src`
         // cleared, empty or no URL) has no load out.
         let active: std::collections::HashSet<usize> = elements.iter().map(|(node, _, _)| *node).collect();

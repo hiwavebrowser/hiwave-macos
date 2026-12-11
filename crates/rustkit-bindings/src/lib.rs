@@ -4299,6 +4299,7 @@ impl DomBindings {
     /// bubble). Listener exceptions are queued, see
     /// [`Self::take_reported_errors`].
     pub fn fire_image_error(&self, node: usize) -> Result<(), BindingError> {
+        self.dom_host.borrow().image_loading.borrow_mut().remove(&node);
         self.canvases.borrow_mut().loaded.remove(&node);
         self.runtime.borrow_mut().evaluate_host_turn(&format!(
             "return __rk.imageFailed({node});"
@@ -4314,6 +4315,7 @@ impl DomBindings {
     /// `load` fires at it (it does not bubble). Listener exceptions are
     /// queued, see [`Self::take_reported_errors`].
     pub fn fire_image_load(&self, node: usize, width: u32, height: u32, url: &str) -> Result<(), BindingError> {
+        self.dom_host.borrow().image_loading.borrow_mut().remove(&node);
         // The engine's own record of the element's image, which a canvas
         // draws from (web_canvas.rs): kept before any listener runs.
         if let Some((src, srcset)) = self.dom_host.borrow().img_sources(node) {
@@ -4333,6 +4335,7 @@ impl DomBindings {
     /// slot): no event fires, it still reads as loading, and a `decode()`
     /// waiting on it resolves, as before E54.
     pub fn fire_image_gave_up(&self, node: usize) -> Result<(), BindingError> {
+        self.dom_host.borrow().image_loading.borrow_mut().remove(&node);
         self.runtime.borrow_mut().evaluate_host_turn(&format!("return __rk.imageGaveUp({node});"), &[])?;
         Ok(())
     }

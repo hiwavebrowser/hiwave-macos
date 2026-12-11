@@ -501,6 +501,10 @@ pub(crate) struct DomHost {
     /// and whether or not the value changed: writing either starts the
     /// image's load over (`DomBindings::take_image_writes`).
     pub(crate) image_writes: RefCell<HashSet<usize>>,
+    /// The `<img>` elements whose `src` or `srcset` script wrote and that have not heard `load`,
+    /// `error` or the engine's giving up since: the loads that are out (or queued) however many
+    /// times the engine has taken `image_writes` since. `window.stop()` lets these go.
+    pub(crate) image_loading: RefCell<HashSet<usize>>,
 }
 
 pub(crate) type SharedDomHost = Rc<RefCell<DomHost>>;
@@ -1197,6 +1201,7 @@ impl DomHost {
         self.taken_initiators = (None, None);
         self.inserted_scripts.clear();
         self.image_writes.get_mut().clear();
+        self.image_loading.get_mut().clear();
         self.generation
     }
 
@@ -1228,7 +1233,12 @@ impl DomHost {
         self.submit_requests.clear();
         self.submit_frames.clear();
         self.stop_requested = true;
-        let writes: Vec<usize> = self.image_writes.get_mut().drain().collect();
+        // What was written and has not settled: not only what the engine has yet to take (a
+        // `stop()` from a handler or a timer comes turns after the engine took the write).
+        let mut writes: HashSet<usize> = self.image_writes.get_mut().drain().collect();
+        writes.extend(self.image_loading.get_mut().drain());
+        let mut writes: Vec<usize> = writes.into_iter().collect();
+        writes.sort_unstable();
         self.stopped_writes.extend(writes);
     }
 
@@ -1767,6 +1777,7 @@ fn write(host: &DomHost, args: &[JsValue]) -> Result<(JsValue, DomDirty), &'stat
                 let in_template = host.templates.borrow().values().any(|content| Rc::ptr_eq(content, &top));
                 if !in_template {
                     host.image_writes.borrow_mut().insert(node.id.raw());
+                    host.image_loading.borrow_mut().insert(node.id.raw());
                 }
             }
             let mut attributes = attributes.clone();
