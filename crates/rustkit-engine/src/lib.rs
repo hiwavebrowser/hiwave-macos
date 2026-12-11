@@ -16798,10 +16798,14 @@ impl layout_ctx::LayoutCtx {
         // styles from the memo and skips building it; a node the recording
         // missed still cascades correctly, by the unindexed scan.
         let retained_replay = STYLE_MEMO.with(|m| m.borrow().as_ref().is_some_and(|memo| memo.retained));
+        let mut form_state_used = false;
         let _rule_index = match style_memo.as_ref().is_some_and(StyleMemoBuild::replays) && !retained_replay {
             true => None,
             false => {
                 let index = self.shared_rule_index(&stylesheets, fingerprint);
+                // `:indeterminate` / `:default` marks are computed only for a document whose sheets name them.
+                let pseudos = &index.reads.invalidation.pseudos;
+                form_state_used = pseudos.contains_key("indeterminate") || pseudos.contains_key("default");
                 if let Some(lay) = self.building_lay() {
                     *lay.rule_reads.borrow_mut() = Some(index.clone());
                 }
@@ -16817,6 +16821,7 @@ impl layout_ctx::LayoutCtx {
         });
         // `:has()` answers for this build's DOM.
         let _has_memo = HasMemoScope::install();
+        let _form_state = FormStateScope::enter(form_state_used);
 
         let walk_started = mark();
 
@@ -27843,6 +27848,22 @@ impl SelectorMatcher {
                 marked.insert(mark.to_string(), String::new());
             }
         }
+        // `:indeterminate` and `:default` on the element itself, for a query whose selector names them.
+        let _form_state = FormStateScope::enter(FORM_STATE_ON.with(|f| f.get()) || mentions_form_state(selector));
+        let query_checked = |other: &Node, own: &rustkit_dom::AttrMap| {
+            checked.get(&other.id.raw()).copied().unwrap_or_else(|| own.contains_key("checked"))
+        };
+        let scripted = checked.get(&(node.id.raw() | rustkit_bindings::INDETERMINATE_KEY_BIT)) == Some(&true);
+        let (indeterminate, default) = form_state_marks(node, &tag, attributes, &query_checked, scripted);
+        if indeterminate || default {
+            let marked = live_own.get_or_insert_with(|| attributes.clone());
+            if indeterminate {
+                marked.insert(INDETERMINATE_MARK.to_string(), String::new());
+            }
+            if default {
+                marked.insert(DEFAULT_MARK.to_string(), String::new());
+            }
+        }
         let attributes = live_own.as_ref().unwrap_or(attributes);
         let _relational = RelationalNodeScope::enter(Some(node.clone()));
         // A selector that reads neither the ancestors nor the siblings (`.a`,
@@ -28854,9 +28875,6 @@ impl SelectorMatcher {
                     // keeps them off the element itself).
                     let known = SelectorMatcher::pseudo_class_is_supported(&name_l)
                         || matches!(name_l.as_str(), "before" | "after");
-                    if matches!(name_l.as_str(), "indeterminate" | "default") {
-                        FORM_STATE_PSEUDOS_SEEN.store(true, std::sync::atomic::Ordering::Relaxed);
-                    }
                     if !known && forgiving_depth == 0 {
                         return false;
                     }
@@ -50647,30 +50665,45 @@ const FOCUS_VISIBLE_MARK: &str = "\u{1}focus-visible";
 /// tree and the control's live state (`form_state_marks`), because the matcher sees an element's attributes only.
 const INDETERMINATE_MARK: &str = "\u{1}indeterminate";
 const DEFAULT_MARK: &str = "\u{1}default";
-/// Set once a selector names `:indeterminate` or `:default`, so a page that never does pays for no tree walks.
-static FORM_STATE_PSEUDOS_SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-fn nearest_form(node: &Rc<Node>) -> Option<Rc<Node>> {
-    let mut up = node.parent();
-    while let Some(n) = up {
-        if n.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("form")) {
-            return Some(n);
-        }
-        up = n.parent();
-    }
-    None
+thread_local! {
+    /// Whether the build (or script query) running on this thread reads `:indeterminate` or `:default`:
+    /// the tree walks behind their marks run only then (`FormStateScope`), and only for that document.
+    static FORM_STATE_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// One [`FormScan`] per tree root for one build (installed with [`HAS_MEMO`]).
+    static FORM_SCANS: std::cell::RefCell<Option<HashMap<usize, Rc<FormScan>>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
-/// Every element under `root` (not `root`), in tree order, until `visit` returns true.
-fn find_in_tree_order(root: &Rc<Node>, visit: &mut dyn FnMut(&Rc<Node>) -> bool) -> bool {
-    let mut stack: Vec<Rc<Node>> = root.children().into_iter().rev().collect();
-    while let Some(n) = stack.pop() {
-        if n.is_element() && visit(&n) {
-            return true;
-        }
-        stack.extend(n.children().into_iter().rev());
+#[cfg(test)]
+thread_local! {
+    /// Elements visited by [`FormScan::build`] and the scans built, for the test that bounds them.
+    static FORM_SCAN_COUNTS: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
+}
+
+/// Turns the `:indeterminate` / `:default` marks on for its lifetime (or off), then puts the previous
+/// setting back.
+struct FormStateScope(bool);
+
+impl FormStateScope {
+    fn enter(on: bool) -> Self {
+        FormStateScope(FORM_STATE_ON.with(|f| f.replace(on)))
     }
-    false
+}
+
+impl Drop for FormStateScope {
+    fn drop(&mut self) {
+        FORM_STATE_ON.with(|f| f.set(self.0));
+    }
+}
+
+/// Whether `selector` names `:indeterminate` or `:default` (ASCII case-insensitive; no allocation, it is asked
+/// of every node a query visits).
+fn mentions_form_state(selector: &str) -> bool {
+    let bytes = selector.as_bytes();
+    ["indeterminate", "default"].iter().any(|name| {
+        let n = name.len() + 1;
+        bytes.windows(n).any(|w| w[0] == b':' && w[1..].eq_ignore_ascii_case(name.as_bytes()))
+    })
 }
 
 fn element_attributes(node: &Node) -> Option<&rustkit_dom::AttrMap> {
@@ -50678,6 +50711,10 @@ fn element_attributes(node: &Node) -> Option<&rustkit_dom::AttrMap> {
         NodeType::Element { attributes, .. } => Some(attributes),
         _ => None,
     }
+}
+
+fn node_addr(node: &Rc<Node>) -> usize {
+    Rc::as_ptr(node) as usize
 }
 
 /// A submit button by tag and `type` (HTML 4.10.18.3): `<button>` unless typed `button` or `reset`; an `<input>`
@@ -50691,66 +50728,113 @@ fn is_submit_button(tag: &str, attributes: &rustkit_dom::AttrMap) -> bool {
     }
 }
 
-/// Whether `node` is the first submit button, in tree order, under its form (the form's default button).
-/// The `form` attribute (a control outside its form) is not read.
-fn is_default_button(node: &Rc<Node>) -> bool {
-    let Some(form) = nearest_form(node) else {
-        return false;
-    };
-    let mut first = None;
-    find_in_tree_order(&form, &mut |n| {
-        let tag = n.tag_name().unwrap_or_default().to_ascii_lowercase();
-        let hit = element_attributes(n).is_some_and(|a| is_submit_button(&tag, a));
-        if hit {
-            first = Some(n.clone());
-        }
-        hit
-    });
-    first.is_some_and(|f| Rc::ptr_eq(&f, node))
+/// What one pass over a tree says about its forms, for one build: the first submit button of each form (its
+/// default button) and, per form owner and name, whether any radio button of the group is checked. Built once
+/// per tree and build, so a lookup per element is O(1) and a page costs O(elements), not O(elements x form).
+struct FormScan {
+    /// The first element carrying each id, with whether it is a `<form>` (a `form` attribute names its owner by id).
+    ids: HashMap<String, (usize, bool)>,
+    /// Form address -> the address of its first submit button in tree order.
+    first_button: HashMap<usize, usize>,
+    /// (form address or 0, lowercased name) -> some radio button of the group is checked.
+    radios: HashMap<(usize, String), bool>,
 }
 
-/// A radio button with no checked button in its group (`checked_of` is the live checkedness). A button
-/// with no name is its own group, which Chrome 148 reports indeterminate whether it is checked or not.
-/// The group is the buttons of the same name (ASCII case-insensitive) under the same form owner, or in the same
-/// tree with none.
-fn radio_group_has_none_checked(
-    node: &Rc<Node>,
-    own: &rustkit_dom::AttrMap,
-    checked_of: &dyn Fn(&Node, &rustkit_dom::AttrMap) -> bool,
-) -> bool {
-    let name = own.get("name").map(String::as_str).unwrap_or_default();
-    if name.is_empty() {
-        return true;
-    }
-    let form = nearest_form(node);
-    let root = form.clone().unwrap_or_else(|| {
-        let mut top = node.clone();
-        while let Some(up) = top.parent() {
-            top = up;
+fn for_each_element(root: &Rc<Node>, visit: &mut dyn FnMut(&Rc<Node>)) {
+    let mut stack: Vec<Rc<Node>> = root.children().into_iter().rev().collect();
+    while let Some(n) = stack.pop() {
+        if n.is_element() {
+            visit(&n);
         }
-        top
-    });
-    let mut any_checked = false;
-    find_in_tree_order(&root, &mut |n| {
-        let Some(attrs) = element_attributes(n) else {
-            return false;
-        };
-        let same_group = n.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("input"))
-            && attrs.get("type").is_some_and(|t| t.trim().eq_ignore_ascii_case("radio"))
-            && attrs.get("name").is_some_and(|o| o.eq_ignore_ascii_case(name))
-            && match (&form, nearest_form(n)) {
-                (Some(f), Some(g)) => Rc::ptr_eq(f, &g),
-                (None, None) => true,
-                _ => false,
+        stack.extend(n.children().into_iter().rev());
+    }
+}
+
+impl FormScan {
+    fn build(root: &Rc<Node>, checked_of: &dyn Fn(&Node, &rustkit_dom::AttrMap) -> bool) -> FormScan {
+        let mut scan = FormScan { ids: HashMap::new(), first_button: HashMap::new(), radios: HashMap::new() };
+        for_each_element(root, &mut |n| {
+            #[cfg(test)]
+            FORM_SCAN_COUNTS.with(|c| c.set((c.get().0 + 1, c.get().1)));
+            if let Some(id) = element_attributes(n).and_then(|a| a.get("id")).filter(|id| !id.is_empty()) {
+                let is_form = n.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("form"));
+                scan.ids.entry(id.clone()).or_insert((node_addr(n), is_form));
+            }
+        });
+        let mut found: Vec<(usize, String, bool)> = Vec::new();
+        let mut buttons: Vec<(usize, usize)> = Vec::new();
+        for_each_element(root, &mut |n| {
+            #[cfg(test)]
+            FORM_SCAN_COUNTS.with(|c| c.set((c.get().0 + 1, c.get().1)));
+            let Some(attrs) = element_attributes(n) else {
+                return;
             };
-        any_checked = same_group && checked_of(n, attrs);
-        any_checked
+            let tag = n.tag_name().unwrap_or_default().to_ascii_lowercase();
+            if is_submit_button(&tag, attrs) {
+                let owner = scan.owner_of(n);
+                if owner != 0 {
+                    buttons.push((owner, node_addr(n)));
+                }
+            } else if tag == "input" && attrs.get("type").is_some_and(|t| t.trim().eq_ignore_ascii_case("radio")) {
+                let name = attrs.get("name").map(String::as_str).unwrap_or_default();
+                if !name.is_empty() {
+                    found.push((scan.owner_of(n), name.to_ascii_lowercase(), checked_of(n, attrs)));
+                }
+            }
+        });
+        for (owner, button) in buttons {
+            scan.first_button.entry(owner).or_insert(button);
+        }
+        for (owner, name, checked) in found {
+            *scan.radios.entry((owner, name)).or_default() |= checked;
+        }
+        #[cfg(test)]
+        FORM_SCAN_COUNTS.with(|c| c.set((c.get().0, c.get().1 + 1)));
+        scan
+    }
+
+    /// The address of `node`'s form owner, 0 for none (HTML 4.10.18.3): a `form` attribute names it by id (and
+    /// no form when the id is missing or not a form's); else the nearest form ancestor.
+    fn owner_of(&self, node: &Rc<Node>) -> usize {
+        if let Some(id) = element_attributes(node).and_then(|a| a.get("form")) {
+            return match self.ids.get(id.as_str()) {
+                Some((addr, true)) => *addr,
+                _ => 0,
+            };
+        }
+        let mut up = node.parent();
+        while let Some(n) = up {
+            if n.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("form")) {
+                return node_addr(&n);
+            }
+            up = n.parent();
+        }
+        0
+    }
+}
+
+/// The scan of `node`'s tree for this build (kept in [`FORM_SCANS`] while a build runs; built fresh for a
+/// script query outside one).
+fn form_scan(node: &Rc<Node>, checked_of: &dyn Fn(&Node, &rustkit_dom::AttrMap) -> bool) -> Rc<FormScan> {
+    let mut root = node.clone();
+    while let Some(up) = root.parent() {
+        root = up;
+    }
+    let key = node_addr(&root);
+    if let Some(hit) = FORM_SCANS.with(|m| m.borrow().as_ref().and_then(|m| m.get(&key).cloned())) {
+        return hit;
+    }
+    let scan = Rc::new(FormScan::build(&root, checked_of));
+    FORM_SCANS.with(|m| {
+        if let Some(m) = m.borrow_mut().as_mut() {
+            m.insert(key, scan.clone());
+        }
     });
-    !any_checked
+    scan
 }
 
 /// (`:indeterminate`, `:default`) for `node`, from its own attributes `own` (not the live overlay: `:default` reads
-/// the content attribute) and the tree. Chrome 148: a checkbox is indeterminate when script says so, a radio
+/// the content attribute) and its tree. Chrome 148: a checkbox is indeterminate when script says so, a radio
 /// button when its group has none checked, a `<progress>` without a `value`; `:default` is a checkbox or radio with
 /// `checked`, an `<option>` with `selected`, a form's first submit button.
 fn form_state_marks(
@@ -50760,18 +50844,31 @@ fn form_state_marks(
     checked_of: &dyn Fn(&Node, &rustkit_dom::AttrMap) -> bool,
     scripted_indeterminate: bool,
 ) -> (bool, bool) {
-    if !FORM_STATE_PSEUDOS_SEEN.load(std::sync::atomic::Ordering::Relaxed) {
+    if !FORM_STATE_ON.with(|f| f.get()) {
         return (false, false);
     }
     let kind = || own.get("type").map(|t| t.trim().to_ascii_lowercase()).unwrap_or_default();
     match tag {
         "progress" => (!own.contains_key("value"), false),
         "option" => (false, own.contains_key("selected")),
-        "button" => (false, is_submit_button(tag, own) && is_default_button(node)),
+        "button" | "input" if is_submit_button(tag, own) => {
+            let scan = form_scan(node, checked_of);
+            let owner = scan.owner_of(node);
+            (false, owner != 0 && scan.first_button.get(&owner) == Some(&node_addr(node)))
+        }
         "input" => match kind().as_str() {
             "checkbox" => (scripted_indeterminate, own.contains_key("checked")),
-            "radio" => (radio_group_has_none_checked(node, own, checked_of), own.contains_key("checked")),
-            "submit" | "image" => (false, is_default_button(node)),
+            "radio" => {
+                let name = own.get("name").map(String::as_str).unwrap_or_default();
+                let indeterminate = name.is_empty() || {
+                    // An unnamed radio button is its own group, which Chrome 148 reports indeterminate
+                    // whether it is checked or not.
+                    let scan = form_scan(node, checked_of);
+                    let checked = scan.radios.get(&(scan.owner_of(node), name.to_ascii_lowercase()));
+                    !checked.copied().unwrap_or(false)
+                };
+                (indeterminate, own.contains_key("checked"))
+            }
             _ => (false, false),
         },
         _ => (false, false),
@@ -51038,7 +51135,7 @@ fn dom_sibling_key(node: &Rc<Node>) -> Option<SiblingKey> {
     };
     let tag = lower_tag(tag_name).into_owned();
     let live = WALK.with(|w| w.borrow().checked.get(&node.id.raw()).copied());
-    let state = match live {
+    let mut state = match live {
         Some(on) if tag == "input" && on != attributes.contains_key("checked") => {
             let mut attributes = attributes.clone();
             if on {
@@ -51050,6 +51147,13 @@ fn dom_sibling_key(node: &Rc<Node>) -> Option<SiblingKey> {
         }
         _ => ElementState::of(&tag, attributes),
     };
+    // `:indeterminate` and `:default` of an earlier sibling read from the DOM, as the build marks them.
+    let checked_of = |other: &Node, own: &rustkit_dom::AttrMap| {
+        WALK.with(|w| w.borrow().checked.get(&other.id.raw()).copied()).unwrap_or_else(|| own.contains_key("checked"))
+    };
+    let scripted_key = node.id.raw() | rustkit_bindings::INDETERMINATE_KEY_BIT;
+    let scripted = WALK.with(|w| w.borrow().checked.get(&scripted_key).copied()) == Some(true);
+    (state.indeterminate, state.default) = form_state_marks(node, &tag, attributes, &checked_of, scripted);
     let mut classes = element_classes(attributes);
     for mark in walk_marks(node.id.raw()) {
         if !classes.iter().any(|c| c == mark) {
@@ -51105,6 +51209,7 @@ impl HasMemoScope {
             if fresh {
                 *m = Some(Default::default());
                 STRUCTURAL_CONTEXT.with(|c| *c.borrow_mut() = Some(Default::default()));
+                FORM_SCANS.with(|c| *c.borrow_mut() = Some(Default::default()));
             }
             fresh
         }))
@@ -51116,6 +51221,7 @@ impl Drop for HasMemoScope {
         if self.0 {
             HAS_MEMO.with(|m| *m.borrow_mut() = None);
             STRUCTURAL_CONTEXT.with(|c| *c.borrow_mut() = None);
+            FORM_SCANS.with(|c| *c.borrow_mut() = None);
         }
     }
 }
@@ -51628,7 +51734,12 @@ impl SiblingKeys {
             *seen += 1;
             at.insert(Rc::as_ptr(&c) as usize, keys.len());
             let live = query_live_attributes(c.id.raw(), attributes, attr, checked);
-            let state = ElementState::of(&t, live.as_ref().unwrap_or(attributes));
+            let mut state = ElementState::of(&t, live.as_ref().unwrap_or(attributes));
+            let checked_of = |other: &Node, own: &rustkit_dom::AttrMap| {
+                checked.get(&other.id.raw()).copied().unwrap_or_else(|| own.contains_key("checked"))
+            };
+            let scripted = checked.get(&(c.id.raw() | rustkit_bindings::INDETERMINATE_KEY_BIT)) == Some(&true);
+            (state.indeterminate, state.default) = form_state_marks(&c, &t, attributes, &checked_of, scripted);
             keys.push((t, query_marked_classes(c.id.raw(), attributes), attributes.get("id").cloned(), state));
         }
         let type_count = keys.iter().map(|k| per_tag[&k.0]).collect();

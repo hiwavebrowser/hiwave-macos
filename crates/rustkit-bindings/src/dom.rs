@@ -2601,6 +2601,8 @@ fn control_indeterminate(host: &mut DomHost, args: &[JsValue]) -> DomDirty {
     };
     let on = matches!(args.get(2), Some(JsValue::Boolean(true)));
     host.checked_writes.push((node.id.raw() | INDETERMINATE_KEY_BIT, Some(on)));
+    // Script queries (`matches`, `querySelector`) read the same table.
+    host.checked.insert(node.id.raw() | INDETERMINATE_KEY_BIT, on);
     DomDirty::Style
 }
 

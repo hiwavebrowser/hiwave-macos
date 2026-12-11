@@ -253,3 +253,46 @@ fn script_matches_follows_the_indeterminate_property() {
     read(&mut engine, &format!("getComputedStyle(document.getElementById('s')).color; {ask}"));
     assert_eq!(seen, ["Boolean(false)", "Boolean(true)", "Boolean(true)"], "Chrome 148: false true true");
 }
+
+/// R1 HOLD 6294379928 / seq 3202 (#1867): the cost. N radio buttons (one group each) and M submit buttons in
+/// one form cost one pass over the tree per style build (two visits per element), not a walk of the form per
+/// element, so doubling N and M doubles the visits per build; and a document whose sheets never name the
+/// pseudo-classes costs none, even after a document that did on the same thread. Run by the headless engine
+/// suite (`cargo test -p rustkit-engine --lib --features headless indeterminate_default_pseudo`).
+#[test]
+fn form_state_costs_one_pass_per_build_and_only_for_the_document_that_names_it() {
+    let page = |n: usize, m: usize, style: &str| {
+        let mut body = String::from("<form id=f>");
+        for i in 0..n {
+            body.push_str(&format!("<input type=radio name=g{i}>"));
+        }
+        for _ in 0..m {
+            body.push_str("<button></button>");
+        }
+        body.push_str("</form>");
+        format!("<!doctype html><html><head><style>{style}</style></head><body>{body}</body></html>")
+    };
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let view = engine.create_headless_view(Bounds::new(0, 0, 400, 300)).expect("headless view");
+    let mut per_build = |engine: &mut Engine, n: usize, m: usize, style: &str| -> (usize, usize) {
+        FORM_SCAN_COUNTS.with(|c| c.set((0, 0)));
+        engine.load_html(view, &page(n, m, style)).expect("load_html");
+        FORM_SCAN_COUNTS.with(|c| c.get())
+    };
+    let named = "input:indeterminate{color:red} button:default{color:red}";
+    let (small_visits, small_scans) = per_build(&mut engine, 60, 20, named);
+    assert!(small_scans >= 1, "the pseudo-classes are named: a scan ran");
+    let elements = 60 + 20 + 6;
+    assert!(
+        small_visits <= small_scans * 2 * elements,
+        "{small_visits} visits in {small_scans} scans of ~{elements} elements"
+    );
+    let (big_visits, big_scans) = per_build(&mut engine, 120, 40, named);
+    let (small_rate, big_rate) = (small_visits as f64 / small_scans as f64, big_visits as f64 / big_scans as f64);
+    assert!(
+        big_rate < small_rate * 2.5,
+        "twice the controls, {small_rate} -> {big_rate} visits per scan: not quadratic"
+    );
+    let (quiet_visits, quiet_scans) = per_build(&mut engine, 120, 40, "p{color:red}");
+    assert_eq!((quiet_visits, quiet_scans), (0, 0), "a document that never names them pays nothing");
+}
