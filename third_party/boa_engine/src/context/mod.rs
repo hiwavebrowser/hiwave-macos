@@ -521,6 +521,15 @@ impl Context {
         self.shared_scripts.len()
     }
 
+    /// HIWAVE PATCH (parse-count): how many times this context has begun a parse: every script,
+    /// module, `eval` and `Function` source (each takes a parser identifier), the shared ones
+    /// (`Script::parse_shared`) only when they are not already kept. A difference of two reads is
+    /// what ran between them, whichever entry point it came through.
+    #[must_use]
+    pub fn parses_begun(&self) -> u32 {
+        self.parser_identifier
+    }
+
     /// Changes the strictness mode of the context.
     #[inline]
     pub fn strict(&mut self, strict: bool) {
