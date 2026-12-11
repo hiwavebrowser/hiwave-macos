@@ -1424,6 +1424,9 @@ unsafe fn directwrite_face_for(factory: &IDWriteFactory, key: &GlyphKey) -> Opti
         let style = if key.font_style == 1 { rustkit_css::FontStyle::Italic } else { rustkit_css::FontStyle::Normal };
         // A recorded text fallback is the SYSTEM face layout measured (Segoe UI Symbol from the
         // system collection): never a document's web face of that name.
+        // The face is chosen for the glyph's own character, as layout chose it for the run's first one
+        // (R1 HOLD 6292996167, #1738).
+        let _probe = rustkit_text::webfonts::ProbeScope::for_text(key.codepoint.encode_utf8(&mut [0u8; 4]));
         let resolved = if system_face_only(key) {
             None
         } else {

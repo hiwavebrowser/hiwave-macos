@@ -2008,6 +2008,8 @@ impl TextShaper {
         stretch: FontStretch,
         size: f32,
     ) -> Result<ShapedRun, TextError> {
+        // The face is chosen for the text's first non-space character (R1 HOLD 6292996167, #1738).
+        let _probe = rustkit_text::webfonts::ProbeScope::for_text(text);
         if text.is_empty() {
             return Ok(ShapedRun {
                 text: String::new(),
@@ -2883,6 +2885,8 @@ impl TextShaper {
         stretch: FontStretch,
         size: f32,
     ) -> Result<ShapedRun, TextError> {
+        // The face is chosen for the text's first non-space character (R1 HOLD 6292996167, #1738).
+        let _probe = rustkit_text::webfonts::ProbeScope::for_text(text);
         #[cfg(test)]
         font_resolve_tests::SHAPES.with(|n| n.set(n.get() + 1));
         #[cfg(test)]
@@ -3355,7 +3359,7 @@ impl TextShaper {
     ) -> Result<core_text::font::CTFont, TextError> {
         use std::cell::RefCell;
 
-        type Key = (String, u32, u16, bool);
+        type Key = (String, u32, u16, bool, char);
         struct Resolved {
             generation: u64,
             fonts: HashMap<Key, Option<core_text::font::CTFont>>,
@@ -3371,7 +3375,7 @@ impl TextShaper {
         }
 
         let generation = rustkit_text::webfonts::generation();
-        let key: Key = (family.to_string(), size.to_bits(), weight, italic);
+        let key: Key = (family.to_string(), size.to_bits(), weight, italic, rustkit_text::webfonts::probe_char());
         let cached = RESOLVED.with(|r| {
             let mut r = r.borrow_mut();
             if r.generation != generation {

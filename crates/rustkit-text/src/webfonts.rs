@@ -316,11 +316,39 @@ pub fn parse_unicode_range(value: &str) -> Vec<(u32, u32)> {
         .collect()
 }
 
-/// The character a run-level selection is made for: the CSS "first available
-/// font" of a family is its first face whose `unicode-range` includes U+0020
-/// (CSS Fonts 4 §5.4), and that face is what a run is shaped in.
+/// The character a run-level selection is made for when none is named: the CSS "first available
+/// font" of a family is its first face whose `unicode-range` includes U+0020 (CSS Fonts 4 §5.4).
 #[cfg_attr(not(any(target_os = "macos", target_os = "linux", windows)), allow(dead_code))]
 const FIRST_AVAILABLE: char = ' ';
+
+thread_local! {
+    static PROBE: std::cell::Cell<char> = const { std::cell::Cell::new(FIRST_AVAILABLE) };
+}
+
+/// The character the face lookups on this thread select for: U+0020 outside a [`ProbeScope`].
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux", windows)), allow(dead_code))]
+pub fn probe_char() -> char {
+    PROBE.with(|p| p.get())
+}
+
+/// Face lookups (`lookup`, `face_id`, `lookup_descriptor`) made while this is alive select for the first
+/// non-space character of the text being shaped, so a run of CJK text in a family served as a Latin
+/// subset and a CJK subset resolves to the subset that covers it (R1 HOLD 6292996167 on #1738).
+/// Per-character choice inside a mixed run is a follow-up row.
+pub struct ProbeScope(char);
+
+impl ProbeScope {
+    pub fn for_text(text: &str) -> Self {
+        let ch = text.chars().find(|c| !c.is_whitespace()).unwrap_or(FIRST_AVAILABLE);
+        ProbeScope(PROBE.with(|p| p.replace(ch)))
+    }
+}
+
+impl Drop for ProbeScope {
+    fn drop(&mut self) {
+        PROBE.with(|p| p.set(self.0));
+    }
+}
 
 /// CSS Fonts 4 §5.2 reduced to what the loader records: the face set is
 /// matched by style first (an exact italic match beats a mismatched one,
@@ -454,11 +482,11 @@ mod imp {
     }
 
     /// The face a run of `family` is shaped in: `super::select_by` for the
-    /// family's first available font (U+0020), so a family served as
+    /// run's probe character (`super::ProbeScope`; U+0020 outside one), so a family served as
     /// unicode-range subsets resolves to the subset holding Latin text, not
     /// to whichever subset was declared first.
     fn select<'a>(faces: &'a [Face], weight: u16, italic: bool) -> Option<&'a Face> {
-        super::select_by(faces, weight, italic, super::FIRST_AVAILABLE, |f| (f.weight, f.italic, f.ranges.as_slice()))
+        super::select_by(faces, weight, italic, super::probe_char(), |f| (f.weight, f.italic, f.ranges.as_slice()))
     }
 
     /// The registered face of `family` closest to the requested style.
@@ -782,11 +810,11 @@ mod imp {
     }
 
     /// The face a run of `family` is shaped in: `super::select_by` for the
-    /// family's first available font (U+0020), so a family served as
+    /// run's probe character (`super::ProbeScope`; U+0020 outside one), so a family served as
     /// unicode-range subsets resolves to the subset holding Latin text, not
     /// to whichever subset was declared first.
     fn select<'a>(faces: &'a [Face], weight: u16, italic: bool) -> Option<&'a Face> {
-        super::select_by(faces, weight, italic, super::FIRST_AVAILABLE, |f| (f.weight, f.italic, f.ranges.as_slice()))
+        super::select_by(faces, weight, italic, super::probe_char(), |f| (f.weight, f.italic, f.ranges.as_slice()))
     }
 
     /// The registered face of `family` closest to the requested style.
@@ -930,11 +958,11 @@ mod imp {
     }
 
     /// The face a run of `family` is shaped in: `super::select_by` for the
-    /// family's first available font (U+0020), so a family served as
+    /// run's probe character (`super::ProbeScope`; U+0020 outside one), so a family served as
     /// unicode-range subsets resolves to the subset holding Latin text, not
     /// to whichever subset was declared first.
     fn select<'a>(faces: &'a [Face], weight: u16, italic: bool) -> Option<&'a Face> {
-        super::select_by(faces, weight, italic, super::FIRST_AVAILABLE, |f| (f.weight, f.italic, f.ranges.as_slice()))
+        super::select_by(faces, weight, italic, super::probe_char(), |f| (f.weight, f.italic, f.ranges.as_slice()))
     }
 
     /// The bytes of this thread's registered face of `family` closest to the requested style.
@@ -1781,6 +1809,30 @@ mod select_by_tests {
         // Every weight has latin: the covering face of the matched weight.
         let both: Vec<F> = vec![(400, false, latin.clone()), (700, false, latin)];
         assert_eq!(pick(&both, 600, ' '), Some(1));
+    }
+
+    #[test]
+    fn a_cjk_run_resolves_to_the_cjk_subset_not_the_latin_one() {
+        let (cjk, latin) = (vec![(0x4E00, 0x9FFF)], vec![(0, 0xFF)]);
+        let faces: Vec<F> = vec![(400, false, cjk.clone()), (400, false, latin), (700, false, cjk)];
+        assert_eq!(pick(&faces, 400, '\u{6F22}'), Some(0), "the CJK 400 subset");
+        assert_eq!(pick(&faces, 700, '\u{6F22}'), Some(2), "the CJK 700 subset");
+        assert_eq!(pick(&faces, 400, 'X'), Some(1), "the Latin subset");
+    }
+
+    #[test]
+    fn the_probe_is_the_first_non_space_character_of_the_scope() {
+        assert_eq!(probe_char(), ' ');
+        {
+            let _outer = ProbeScope::for_text("  \u{6F22}\u{5B57}");
+            assert_eq!(probe_char(), '\u{6F22}');
+            {
+                let _blank = ProbeScope::for_text("   ");
+                assert_eq!(probe_char(), ' ', "no non-space character: U+0020");
+            }
+            assert_eq!(probe_char(), '\u{6F22}', "the outer scope is restored");
+        }
+        assert_eq!(probe_char(), ' ');
     }
 
     #[test]
