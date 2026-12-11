@@ -164,6 +164,14 @@ struct MseAudio {
     /// not move until the audio output runs (about 0.15 s, more under load), and the
     /// element's position waits for it ([`MseAudio::start`]).
     starting: Option<(f64, std::time::Instant)>,
+    /// The last wait ran out unheard (no device, a rate the output does not run at): a
+    /// rate change does not wait for this output until its clock is seen moving again,
+    /// so stepping through a speed menu does not hold the picture at each step
+    /// (R2 6296962305 on #1832).
+    unheard: bool,
+    /// The position the output was last anchored at (`set_rate_at`): its clock past it
+    /// means the output plays.
+    anchored: f64,
 }
 
 #[cfg(all(test, feature = "headless"))]
@@ -207,6 +215,7 @@ impl MseAudio {
         }
         if since.elapsed() >= MSE_AUDIO_START_WAIT {
             self.starting = None;
+            self.unheard = true;
             #[cfg(all(test, feature = "headless"))]
             AUDIO_START_ENDS.with(|e| e.set((e.get().0, e.get().1 + 1)));
             return AudioStart::Free;
@@ -1046,6 +1055,8 @@ impl MediaElements {
                 if let Some(a) = audio.as_mut().filter(|a| a.running) {
                     a.out.set_rate(0.0);
                     a.running = false;
+                    // The restart on play sets its own wait (R2 6296962305, nit 1).
+                    a.starting = None;
                 }
                 continue;
             }
@@ -1086,6 +1097,8 @@ impl MediaElements {
                                 output: None,
                                 rate,
                                 starting: None,
+                                unheard: false,
+                                anchored: t,
                             });
                         }
                         Err(_) => {
@@ -1118,6 +1131,9 @@ impl MediaElements {
                 // A rate change (a speed control) re-anchors at once: the output kept the old
                 // rate until the drift check caught it (R2 on #1832).
                 let rate_changed = a.running && a.rate != rate;
+                if a.unheard && a.running && a.starting.is_none() && a.out.time() > a.anchored + 1e-3 {
+                    a.unheard = false;
+                }
                 if !a.running || rate_changed || (a.out.time() - t).abs() > 0.25 {
                     #[cfg(all(test, feature = "headless"))]
                     let frozen = FROZEN_AUDIO_CLOCK.with(|f| f.get());
@@ -1126,13 +1142,23 @@ impl MediaElements {
                     if !frozen {
                         a.out.set_rate_at(rate, t);
                     }
+                    a.anchored = t;
                     // A start waits for the output (`MseAudio::start`), and so does a rate
                     // change: the synchronizer holds its clock at the new anchor for a
                     // moment after `set_rate_at`, and the picture at the new rate would run
                     // ahead of the sound meanwhile. A drift re-anchor does not wait: a stuck
-                    // output was waited for when it started.
-                    if !a.running || rate_changed {
+                    // output was waited for when it started. A rate change does not wait for
+                    // an output whose last wait ran out unheard, and one during a wait keeps
+                    // that wait's clock: a run of changes (a speed menu stepped through)
+                    // holds the picture once, for at most `MSE_AUDIO_START_WAIT`
+                    // (R2 6296962305). One clock owner still: only `play_mse` moves the
+                    // position, this only anchors the output.
+                    if !a.running {
                         a.starting = (rate > 0.0).then(|| (t, std::time::Instant::now()));
+                    } else if rate_changed {
+                        let since = a.starting.map(|(_, since)| since);
+                        a.starting = (rate > 0.0 && (since.is_some() || !a.unheard))
+                            .then(|| (t, since.unwrap_or_else(std::time::Instant::now)));
                     }
                     a.running = true;
                     a.rate = rate;
