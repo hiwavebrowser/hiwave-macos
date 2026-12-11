@@ -61,6 +61,8 @@ mod shadow_blur;
 mod frame_stats;
 mod glyph_grid;
 #[cfg(test)]
+mod rounded_clip_stretch_tests;
+#[cfg(test)]
 mod scroll_cost_tests;
 #[cfg(test)]
 mod image_update_tests;
