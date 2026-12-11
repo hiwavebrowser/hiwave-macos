@@ -266,7 +266,11 @@ fn scroll_repaint_probe() {
     probe("article", load(None, Some(article()), None), &mut out);
     probe("feed", load(None, Some(feed()), None), &mut out);
     if let Ok(urls) = std::env::var("SCROLL_PROBE_URL") {
-        let proxy = std::env::var("SCROLL_PROBE_PROXY").ok().map(|p| Url::parse(&p).expect("proxy url"));
+        // Unset or empty: no proxy (an empty value is how a job leaves it off).
+        let proxy = std::env::var("SCROLL_PROBE_PROXY")
+            .ok()
+            .filter(|p| !p.trim().is_empty())
+            .map(|p| Url::parse(&p).expect("proxy url"));
         for url in urls.split_whitespace() {
             let url = Url::parse(url).expect("url");
             probe(url.as_str(), load(Some(url.clone()), None, proxy.clone()), &mut out);
