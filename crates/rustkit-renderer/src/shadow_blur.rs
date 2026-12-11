@@ -70,6 +70,15 @@ impl Shape {
         Self { rect, radius }
     }
 
+    /// The shape moved so `origin` is at (0, 0); its radii unchanged.
+    fn moved_by(&self, (ox, oy): (f32, f32)) -> Self {
+        let r = self.rect;
+        Self {
+            rect: Rect::new(r.x - ox, r.y - oy, r.width, r.height),
+            radius: self.radius,
+        }
+    }
+
     fn corners(&self) -> [CornerRadius; 4] {
         let r = self.radius;
         [r.top_left, r.top_right, r.bottom_right, r.bottom_left]
@@ -419,14 +428,10 @@ pub(crate) fn build_mesh(
     origin: (f32, f32),
     detail: Detail,
 ) -> Mesh {
-    let (xs, ys) = knots_of(shape, other, sigma, inset, detail);
-    let values = mesh_values(shape, sigma, inset, &xs, &ys);
-    let (ox, oy) = origin;
-    Mesh {
-        xs: xs.into_iter().map(|x| x - ox).collect(),
-        ys: ys.into_iter().map(|y| y - oy).collect(),
-        values,
-    }
+    let (shape, other) = (shape.moved_by(origin), other.moved_by(origin));
+    let (xs, ys) = knots_of(&shape, &other, sigma, inset, detail);
+    let values = mesh_values(&shape, sigma, inset, &xs, &ys);
+    Mesh { xs, ys, values }
 }
 
 fn mesh_values(shape: &Shape, sigma: f32, inset: bool, xs: &[f32], ys: &[f32]) -> Vec<f32> {
@@ -574,18 +579,16 @@ impl MeshCache {
             *used_frame = frame;
             return mesh.clone();
         }
-        let (xs, ys) = knots_of(shape, other, sigma, inset, Detail::Fine);
+        // Built relative to the origin, like the key, so the mesh is the
+        // same whichever box builds it first.
+        let (rel, rel_other) = (shape.moved_by(origin), other.moved_by(origin));
+        let (xs, ys) = knots_of(&rel, &rel_other, sigma, inset, Detail::Fine);
         let cost = xs.len() * ys.len();
         if self.affordable(cost) && self.make_room() {
             self.spent += cost;
             self.builds += 1;
-            let values = mesh_values(shape, sigma, inset, &xs, &ys);
-            let (ox, oy) = origin;
-            let mesh = Arc::new(Mesh {
-                xs: xs.into_iter().map(|x| x - ox).collect(),
-                ys: ys.into_iter().map(|y| y - oy).collect(),
-                values,
-            });
+            let values = mesh_values(&rel, sigma, inset, &xs, &ys);
+            let mesh = Arc::new(Mesh { xs, ys, values });
             self.coarse_meshes.remove(&key);
             self.meshes.insert(key, (mesh.clone(), tick, frame));
             return mesh;
