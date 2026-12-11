@@ -2585,6 +2585,7 @@ dependencies = [
 name = "hiwave-app"
 version = "0.1.0"
 dependencies = [
+ "block",
  "cocoa 0.25.0",
  "dirs",
  "hiwave-analytics",
@@ -2624,6 +2625,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "log",
+ "rustkit-common",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -2640,6 +2642,20 @@ dependencies = [
  "serde_json",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "hiwave-profile"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "rand 0.8.5",
+ "rusqlite",
+ "rustkit-http",
+ "security-framework",
+ "tempfile",
+ "tracing",
+ "url",
 ]
 
 [[package]]
@@ -5448,6 +5464,7 @@ dependencies = [
 name = "rustkit-dom"
 version = "0.1.0"
 dependencies = [
+ "rand 0.8.5",
  "rustkit-html",
  "rustkit-image",
  "string_cache",
@@ -5455,7 +5472,6 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
- "urlencoding",
 ]
 
 [[package]]
@@ -5526,6 +5542,7 @@ dependencies = [
  "httpdate",
  "native-tls",
  "psl",
+ "rustkit-common",
  "rustls",
  "rustls-native-certs",
  "thiserror 1.0.69",

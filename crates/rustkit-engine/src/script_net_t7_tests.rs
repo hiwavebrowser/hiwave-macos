@@ -50,6 +50,7 @@ impl Rig {
             redirect: "follow".into(),
             destination: "fetch".into(),
             at_ms: 0,
+            beacon: false,
         };
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         start_live(Arc::clone(&self.policy), Arc::clone(&self.loader), request, deadline, Arc::clone(&self.inspector), out)
@@ -252,6 +253,7 @@ fn mirror_lines_from_the_network_runtime_carry_the_pages_nav_and_no_query() {
         redirect: "follow".into(),
         destination: "fetch".into(),
         at_ms: 0,
+        beacon: false,
     };
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     let live = start_live(
@@ -362,6 +364,7 @@ fn leaving_request(rig: &Rig, id: u64, path: &str) -> NetRequest {
         redirect: "follow".into(),
         destination: "fetch".into(),
         at_ms: 0,
+        beacon: false,
     }
 }
 
