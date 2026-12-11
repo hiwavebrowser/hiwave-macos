@@ -60,7 +60,8 @@ class Compare(unittest.TestCase):
             res = rs_pair.compare({"wordpress": b}, {"wordpress": c})
             self.assertTrue(res["green"], res)
             self.assertEqual(res["lost"], [])
-            self.assertTrue(any("wordpress" in n and "cut: memory" in n for n in res["notes"]), res["notes"])
+            self.assertEqual(res["not_comparable"], ["wordpress"])
+            self.assertIn("cut: memory", rs_pair.report(res))
 
     def test_live_variant_loss_is_settle_on_replay(self):
         base = site("walmart", loads=True)
