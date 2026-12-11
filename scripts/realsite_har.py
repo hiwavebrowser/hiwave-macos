@@ -41,6 +41,18 @@ itself, straight to its target rather than through the replay proxy. Like the bo
 the replay follows the page's own script navigations (--follow-script-navigation
 FOLLOW_SCRIPT_NAV) through the proxy, so a home behind a JS interstitial replays the page the
 recording landed on.
+
+A replay whose settle was cut short (parity-capture's `settle_stats.cut_short` / `fell_back`) is
+captured once more on the pinned page clock (`--deterministic-clock`, BOARD-CUTSHORT); replay.json
+keeps the first pass's reason under `settle_retry`, and `not_comparable` when the retry was cut too.
+Compare two arms' replays with
+
+  python3 scripts/realsite_har.py compare --base ROOT_A --cand ROOT_B [site ...]
+
+(ROOT/<site>/ as written by replay --out): one line per site, IDENTICAL, DIFFER, MISSING or
+NOT COMPARABLE with the reason (a base-side cut), or CAND CUT (the candidate's alone: a possible
+slowdown), never a pixel diff for a cut capture. Exit 0 all identical, 1 a diff or a candidate cut,
+2 nothing comparable.
 """
 
 import argparse
@@ -55,6 +67,9 @@ import tempfile
 import time
 from urllib.parse import urljoin
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import capture_settle  # noqa: E402
 
 DEFAULT_CAP_MB = 50
 # Script navigations the board's capture and its replay follow (NAV-FOLLOW-HOME-SCRIPT-NAV).
@@ -275,6 +290,54 @@ def archive_inputs(site_dir, side, raw_har, cap_bytes, keep_images=None):
 # ---------------------------------------------------------------- replay
 
 
+def _run_capture(cmd, timeout_ms):
+    """parity-capture's JSON for one run of `cmd` ({"status": "timeout"} or "crash" without one)."""
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_ms / 1000 + 15)
+    except subprocess.TimeoutExpired:
+        return {"status": "timeout"}
+    return capture_settle.last_json(p.stdout) or {"status": "crash", "stderr": p.stderr[-500:]}
+
+
+def compare_dirs(base_dir, cand_dir):
+    """(verdict, detail) for two replay capture directories (BOARD-CUTSHORT): 'not_comparable' when the
+    base side's settle was cut short (with the reason), 'cand_cut' when only the candidate's was (a
+    possible slowdown), 'missing' without both frames or when a side's capture did not end ok, else
+    'identical' or 'differ' (pixels that differ). The board diff of two arms reads this, never the
+    frames alone.
+
+    The candidate's first pass counts: cut on the real clock while the base's first pass was not,
+    it is a candidate-only cut even when its pinned retry settled (the A/B's rule, R1 HOLD 1 on
+    #1871). A base whose first pass was cut too makes both retries load noise, compared as usual."""
+    base_cut, cand_cut = capture_settle.dir_cut_reason(base_dir), capture_settle.dir_cut_reason(cand_dir)
+    if not (base_cut or cand_cut):
+        cand_first = capture_settle.dir_first_cut(cand_dir)
+        if cand_first and not capture_settle.dir_first_cut(base_dir):
+            cand_cut = "%s on the real clock (the pinned retry settled)" % cand_first
+    verdict, why = capture_settle.pair_verdict(base_cut, cand_cut)
+    if verdict != "ok":
+        return verdict, why
+    gone = []
+    for name, d in (("base", base_dir), ("cand", cand_dir)):
+        rec = capture_settle.dir_record(d)
+        if not (Path(d) / "rustkit.ppm").exists():
+            gone.append(name)
+        elif rec is not None and rec.get("status") != "ok":
+            gone.append("%s %s" % (name, rec.get("status") or "without a status"))
+    if gone:
+        return "missing", ", ".join(gone)
+    a, b = Path(base_dir) / "rustkit.ppm", Path(cand_dir) / "rustkit.ppm"
+    pa, pb = a.read_bytes(), b.read_bytes()
+    if pa == pb:
+        return "identical", ""
+    ha, hb = pa.split(b"\n", 3), pb.split(b"\n", 3)
+    if len(ha) < 4 or len(hb) < 4 or ha[:3] != hb[:3]:
+        return "differ", "frame sizes differ"
+    da, db = ha[3], hb[3]
+    n = sum(1 for i in range(0, min(len(da), len(db)) - 2, 3) if da[i:i + 3] != db[i:i + 3])
+    return "differ", "%d pixels" % n
+
+
 def replay_site(har_gz, url, capture_bin, out_dir, server=None, width=1280, height=800,
                 timeout_ms=30000, extra_args=()):
     """Load `url` with `capture_bin` through the loopback replay server serving `har_gz`."""
@@ -283,6 +346,7 @@ def replay_site(har_gz, url, capture_bin, out_dir, server=None, width=1280, heig
     server = Path(server or os.environ.get("REALSITE_REPLAY_SERVER") or DEFAULT_SERVER)
     if not server.exists():
         return {"status": "error", "error": "no replay server at %s" % server}
+    retry = None
     with tempfile.TemporaryDirectory() as td:
         har_path = Path(td) / "site.har"
         opener = gzip.open if str(har_gz).endswith(".gz") else open
@@ -316,12 +380,19 @@ def replay_site(har_gz, url, capture_bin, out_dir, server=None, width=1280, heig
                    "--dump-display-list", str(dl), "--follow-script-navigation", str(FOLLOW_SCRIPT_NAV),
                    *extra_args]
             started = time.time()
-            try:
-                p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_ms / 1000 + 15)
-                lines = [l for l in p.stdout.splitlines() if l.strip().startswith("{")]
-                capture = json.loads(lines[-1]) if lines else {"status": "crash", "stderr": p.stderr[-500:]}
-            except subprocess.TimeoutExpired:
-                capture = {"status": "timeout"}
+            # Each run starts with no frame: a run that crashes must not leave an earlier frame
+            # (a previous replay's, or the cut first pass's) to be compared as its own.
+            frame.unlink(missing_ok=True)
+            dl.unlink(missing_ok=True)
+            capture = _run_capture(cmd, timeout_ms)
+            # BOARD-CUTSHORT: a settle cut short is timing, not the page; capture once more on the
+            # pinned page clock, whose settle budget is the whole timeout.
+            first_cut = capture_settle.cut_reason(capture)
+            if first_cut and capture_settle.PINNED not in cmd:
+                retry = {"first": first_cut, "clock": "pinned"}
+                frame.unlink(missing_ok=True)
+                dl.unlink(missing_ok=True)
+                capture = _run_capture(cmd + [capture_settle.PINNED], timeout_ms)
         finally:
             srv.terminate()
             try:
@@ -334,6 +405,11 @@ def replay_site(har_gz, url, capture_bin, out_dir, server=None, width=1280, heig
     missed = [l for l in misses.read_text().splitlines() if l.strip()] if misses.exists() else []
     res = {"status": capture.get("status", "error"), "proxy": proxy, "misses": len(missed),
            "wall_s": round(time.time() - started, 1), "capture": capture}
+    if retry:
+        res["settle_retry"] = retry
+    cut = capture_settle.cut_reason(capture)
+    if cut:
+        res["not_comparable"] = cut
     (out / "replay.json").write_text(json.dumps(res, indent=1), encoding="utf-8")
     return res
 
@@ -351,10 +427,38 @@ def main():
     r.add_argument("--width", type=int, default=1280)
     r.add_argument("--height", type=int, default=800)
     r.add_argument("--timeout-ms", type=int, default=30000)
+    c = sub.add_parser("compare", help="board diff of two arms' replay captures, site by site "
+                                       "(BOARD-CUTSHORT: a cut settle is NOT COMPARABLE, never a diff)")
+    c.add_argument("--base", required=True, help="the base arm's root: <root>/<site>/ from replay --out")
+    c.add_argument("--cand", required=True)
+    c.add_argument("sites", nargs="*", help="default: every site directory in both roots")
     a = ap.parse_args()
+    if a.cmd == "compare":
+        return compare_main(Path(a.base), Path(a.cand), a.sites)
     res = replay_site(a.har, a.url, a.capture_bin, a.out, a.server, a.width, a.height, a.timeout_ms)
     print(json.dumps({k: v for k, v in res.items() if k != "capture"}))
     return 0 if res["status"] == "ok" else 1
+
+
+def compare_main(base, cand, sites):
+    """One line per site, then the totals. Exit 0 when every comparable site is identical, 1 when one
+    differs or was cut on the candidate side only, 2 when no site could be compared; NOT COMPARABLE and
+    MISSING sites are listed, not counted as diffs."""
+    # A site in one root only is listed MISSING, not left out (#1871 R1 nit).
+    sites = sites or sorted({p.name for root in (base, cand) if root.is_dir() for p in root.iterdir() if p.is_dir()})
+    seen = {}
+    for s in sites:
+        verdict, detail = compare_dirs(base / s, cand / s)
+        seen.setdefault(verdict, []).append(s)
+        print("%-16s %s%s" % (s, verdict.upper().replace("_", " "), "  (%s)" % detail if detail else ""))
+    print("BOARD-DIFF sites=%d identical=%d differ=%s cand_cut=%s not_comparable=%s missing=%s" % (
+        len(sites), len(seen.get("identical", [])), seen.get("differ", []), seen.get("cand_cut", []),
+        seen.get("not_comparable", []), seen.get("missing", [])))
+    compared = sum(len(seen.get(k, [])) for k in ("identical", "differ", "cand_cut"))
+    if compared == 0:
+        print("BOARD-DIFF nothing could be compared")
+        return 2
+    return 1 if seen.get("differ") or seen.get("cand_cut") else 0
 
 
 if __name__ == "__main__":

@@ -713,8 +713,7 @@ impl Engine {
                 .as_ref()?
                 .get_node(rustkit_dom::NodeId::new(form))?;
             self.form_submission(id, &form, submitter)
-                .filter(|sub| sub.is_self_target())
-                .map(|sub| sub.url)
+                .and_then(|sub| self.submission_here(id, sub))
         });
         self.settle_pointer_restyle(id);
         ClickOutcome {

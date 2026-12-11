@@ -30,7 +30,7 @@ python3 tools/frames/summarize.py ~/Library/Logs/hiwave/frames-<stamp>-<pid>.jso
 
 It prints:
 
-- frame time p50, p95 and p99 (the frame's work; waiting is reported apart, as `input_wait_ms`);
+- frame time p50, p95 and p99 (the frame's work; waiting is reported apart, as `input_wait_ms` and `acquire_wait_ms`);
 - the number of long frames (over 16.7 ms and over 50 ms), overall and during a scroll;
 - the interval between scroll frames (a gesture's first frame is left out: its interval is the idle
   gap before the gesture), the time from input to present, and the input's wait for its frame;
@@ -54,7 +54,8 @@ There is one JSON object per presented frame, after a header line. The format is
 | `input` | the scroll input the frame answers: `kind` (`trackpad`, `wheel`, `scroll` for keys or the scrollbar), `dx`/`dy` summed over `events` steps, `phase` (`began`, `changed`, `none`); `null` for none |
 | `input_to_present_ms` | from the oldest input's native event time to this present |
 | `input_wait_ms` | how long the input waited for its frame: from its arrival to the frame's commit, less every phase and the input handlers' own time. Latency, not work: not in `frame_ms` |
-| `phases_ms` | `dispatch` (time inside input handlers no other phase claims), `script`, `style`, `layout`, `paint` (the page side); `composite` (surface acquire), `raster` (the renderer's draw, with image uploads), `present` |
+| `acquire_wait_ms` | the presenter's surface acquire, `get_current_texture`, waiting for a drawable: vsync pacing or GPU backpressure. A page that keeps up at 60 fps waits most of each 16.7 ms here (pacing). On Metal it also blocks while earlier frames' GPU work holds every drawable, so a GPU-bound page reads as short frames and long acquire waits: `summarize.py` counts a wait over one vsync interval (16.7 ms) as GPU backpressure, on its own line, and flags those frames `GPU-BACKPRESSURE`. Waiting, not work: not in `frame_ms` or the long marks |
+| `phases_ms` | `dispatch` (time inside input handlers no other phase claims), `script`, `style`, `layout`, `paint` (the page side); `raster` (the renderer's draw, with image uploads), `present`. Logs from before `acquire_wait_ms` had a `composite` phase (the acquire) inside `frame_ms`; `summarize.py` takes it out |
 | `threads` | `page`: the thread that did the page phases (`main` unless `HIWAVE_CONTENT_THREAD=1`); `present`: the thread that drew |
 | `counters` | `elements_restyled`, `boxes_laid_out`, `display_items` (what was painted), `layout_passes`, `style_builds`, `full_rebuilds` and `full_rebuild` (the whole box tree was rebuilt) |
 | `raster` | display-list commands, how many were culled as off-screen, and GPU quads |

@@ -219,6 +219,7 @@ mod bookkeeping_paths_tests;
 mod broadcast_host;
 mod web_canvas;
 mod web_media;
+mod web_open;
 mod worker_host;
 #[cfg(test)]
 mod web_broadcast_tests;
@@ -243,6 +244,7 @@ pub mod events;
 pub use rustkit_canvas as canvas;
 pub use web_dialogs::{DialogAnswer, DialogHandler, DialogKind, DialogRequest};
 pub use web_media::{MediaCall, MediaCanPlay};
+pub use web_open::OpenRequest;
 pub use web_canvas::{CanvasImageLoader, CanvasSnapshot, CanvasSource, CanvasTextExtent, CanvasTextMeasurer};
 #[doc(hidden)]
 pub use web_canvas::path_parses;
@@ -2189,6 +2191,11 @@ pub struct DomBindings {
     media: web_media::SharedMedia,
     /// Stops this page's workers when it goes away (see `worker_host`).
     workers: worker_host::Guard,
+    /// The tabs script asked to open, and the popups it was refused (see `web_open`).
+    open: web_open::SharedOpen,
+    /// This press's `pointerdown` activated the page: its compatibility `mousedown`
+    /// does not activate it again (one press is one activation, R1 on #1850).
+    press_activated: std::cell::Cell<bool>,
     /// Takes this page's BroadcastChannels out of the hub when it goes away (see `broadcast_host`).
     broadcast: broadcast_host::Guard,
     /// Above 0 while the document is being unloaded: no dialog is shown
@@ -2685,6 +2692,10 @@ impl DomBindings {
         // rustkit-dom's TextEditState (dom/editing.js); needs InputEvent.
         let edit = Rc::new(dom::editing::EditContext::default());
         dom::editing::install(&mut *runtime, &dom_host, &dirty, &mutations, &mutation_log, &edit)?;
+        // window.open's host side: transient activation, and the tabs it asks for
+        // (web_open.rs); web_history.js takes the functions.
+        let open = web_open::SharedOpen::default();
+        web_open::install(&mut *runtime, &open, &edit)?;
         // history (pushState/replaceState/popstate) and the anchor URL parts;
         // needs the interface objects and window's EventTarget (web_history.js).
         runtime.install_with_host(include_str!("web_history.js"))?;
@@ -2774,6 +2785,8 @@ impl DomBindings {
             canvases,
             media,
             workers,
+            open,
+            press_activated: std::cell::Cell::new(false),
             broadcast,
             unloading: Rc::new(std::cell::Cell::new(0)),
         })
@@ -3172,6 +3185,33 @@ impl DomBindings {
     /// Whether the page has transient user activation.
     pub fn has_transient_activation(&self) -> bool {
         self.edit.has_activation()
+    }
+
+    /// Consume the page's transient user activation (HTML "consume user activation"):
+    /// whether it had one. Opening a popup does this, so one click opens one tab.
+    pub fn consume_user_activation(&self) -> bool {
+        let had = self.edit.has_activation();
+        self.edit.activation_until.set(None);
+        had
+    }
+
+    /// The tabs the page asked to open since the last call (`window.open`, a link or
+    /// form with another target, WINDOW-OPEN), oldest first, and the URLs of the popups
+    /// it was refused for want of a user activation.
+    pub fn take_open_requests(&self) -> (Vec<OpenRequest>, Vec<String>) {
+        self.open.borrow_mut().take()
+    }
+
+    /// Queue a tab the engine opens for the page: a person's click on a link with
+    /// another target, or a form submitted to one.
+    pub fn request_open(&self, url: &str, opener: bool, kind: &str) {
+        let mut state = self.open.borrow_mut();
+        state.push(OpenRequest { url: url.to_string(), opener, kind: kind.to_string(), frames: Vec::new() });
+    }
+
+    /// Note a popup refused for want of a user activation.
+    pub fn note_blocked_popup(&self, url: &str) {
+        self.open.borrow_mut().note_blocked(url);
     }
 
     /// Run edit commands on `states` (the engine's edit states for this
@@ -4387,9 +4427,25 @@ impl DomBindings {
         event_type: &str,
         data: &MouseEventBindingData,
     ) -> Result<bool, BindingError> {
-        // Activation-triggering input events (HTML §6.4.3).
-        if matches!(event_type, "mousedown" | "pointerdown" | "mouseup" | "pointerup") {
-            self.notify_user_activation();
+        // Activation-triggering input events (HTML §6.4.3): for a mouse, the press only,
+        // and once per press. A press fires `pointerdown` then `mousedown`; granting on
+        // both let a page open one tab in each, and on the release let `mousedown` and
+        // `click` each open one (R1 on #1850; Chrome 148 opens one). A `mousedown` with
+        // no `pointerdown` before it (a host that sends mouse events only) activates.
+        // `pointerup` counts for touch and pen, and touch events activate on `touchend`;
+        // the host sends neither.
+        match event_type {
+            "pointerdown" => {
+                self.notify_user_activation();
+                self.press_activated.set(true);
+            }
+            "mousedown" => {
+                if !self.press_activated.replace(false) {
+                    self.notify_user_activation();
+                }
+            }
+            "pointerup" | "mouseup" | "click" => self.press_activated.set(false),
+            _ => {}
         }
         let result = self.runtime.borrow_mut().evaluate_host_turn(&format!(
             "return __rk.fireMouse({node}, {event_type:?}, {{ clientX: {}, clientY: {}, \

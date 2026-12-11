@@ -323,6 +323,8 @@ mod text_input;
 pub use text_input::{TextInputCaret, TextInputState};
 #[cfg(test)]
 mod selection_tests;
+#[cfg(test)]
+mod background_longhand_order_tests;
 #[cfg(all(test, feature = "headless"))]
 mod box_splice_style_tests;
 #[cfg(test)]
@@ -593,6 +595,8 @@ mod inline_mid_line_tests;
 mod logical_size_tests;
 #[cfg(all(test, feature = "headless"))]
 mod window_event_path_tests;
+#[cfg(all(test, feature = "headless"))]
+mod window_open_tests;
 #[cfg(all(test, feature = "headless"))]
 mod window_frame_element_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -2091,6 +2095,9 @@ struct DocState {
     /// not yet loaded. The embedder navigates by URL, so the body waits here and the next load of
     /// exactly that URL sends it ([`Engine::arm_submission`]).
     armed_post: std::cell::RefCell<Option<ArmedPost>>,
+    /// WINDOW-OPEN: the bodies of POST forms aimed at a new tab, by action URL, until
+    /// [`Engine::take_open_requests`] hands them out with their requests.
+    open_posts: std::cell::RefCell<Vec<(String, OpenPost)>>,
     /// Navigations this view has begun (`begin_nav_as`): an armed POST is for the next one only.
     navs_begun: u64,
     /// Causes noted since the last relayout (see `relayout_cause`).
@@ -4719,7 +4726,8 @@ pub struct ScriptNavigation {
     pub url: String,
     /// It replaces the current history entry.
     pub replace: bool,
-    /// What asked: `link`, `form`, `assign`, `replace`, `reload` or `refresh`.
+    /// What asked: `link`, `form`, `assign`, `replace`, `reload`, `refresh` or `open`
+    /// (`window.open` aimed at this page).
     pub kind: &'static str,
     /// The page's innermost frames when it asked (at most three, innermost first), as
     /// `name@place:line:column` with the place cut to its origin and path.
@@ -4735,6 +4743,51 @@ impl ScriptNavigation {
             format!("kind={} frames={}", self.kind, self.frames.join(" < "))
         }
     }
+}
+
+/// A tab the page asked the embedder to open ([`Engine::take_open_requests`],
+/// WINDOW-OPEN): `window.open`, or a link or form aimed at another target.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenRequest {
+    /// Where the tab goes, absolute (`about:blank` for `window.open('')`).
+    pub url: String,
+    /// The page asked for the new tab to have it as `window.opener`.
+    pub opener: bool,
+    /// For the log: `kind=open|link|form frames=...`, as [`ScriptNavigation::initiator`].
+    pub initiator: String,
+    /// A form POST aimed at the new tab: the tab's load must send this body, as
+    /// Chrome 148 does, never a GET without it. The engine has already armed it on the
+    /// view that asked (the app's single content view loads the new tab next); an
+    /// embedder that loads the tab in another view arms it there first
+    /// ([`Engine::arm_open_post`]).
+    pub post: Option<OpenPost>,
+}
+
+/// The POST a form sends to the tab it opens ([`OpenRequest::post`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpenPost {
+    pub body: Vec<u8>,
+    pub content_type: String,
+    /// The page that submitted the form: the Referer and the Origin.
+    pub from: Url,
+}
+
+/// Whether a tab opened for `target` by a link or form with `rel` gets an opener: none for
+/// `_blank` unless `rel=opener`, one for a named target, and none with `noopener` or
+/// `noreferrer` (Chrome 148, `window_open_cases.json`).
+fn opener_for(target: &str, rel: &str) -> bool {
+    let rel = rel.to_ascii_lowercase();
+    let has = |word: &str| rel.split_ascii_whitespace().any(|r| r == word);
+    !has("noopener")
+        && !has("noreferrer")
+        && (!target.trim().eq_ignore_ascii_case("_blank") || has("opener"))
+}
+
+/// A target that is not this page: anything but none, `_self`, `_top` and `_parent`
+/// (a top-level document is its own top and parent).
+fn opens_elsewhere(target: &str) -> bool {
+    let t = target.trim().to_ascii_lowercase();
+    !(t.is_empty() || t == "_self" || t == "_top" || t == "_parent")
 }
 
 impl Engine {
@@ -4930,6 +4983,7 @@ impl Engine {
                 live_inserted: script_net::InsertedScripts::new(),
                 load_tail: None,
                 armed_post: std::cell::RefCell::new(None),
+                open_posts: std::cell::RefCell::new(Vec::new()),
                 navs_begun: 0,
                 relayout_pending: PendingCauses::default(),
                 relayout_stats: RelayoutStats::default(),
@@ -5070,6 +5124,7 @@ impl Engine {
                 live_inserted: script_net::InsertedScripts::new(),
                 load_tail: None,
                 armed_post: std::cell::RefCell::new(None),
+                open_posts: std::cell::RefCell::new(Vec::new()),
                 navs_begun: 0,
                 relayout_pending: PendingCauses::default(),
                 relayout_stats: RelayoutStats::default(),
@@ -5227,6 +5282,7 @@ impl Engine {
                 live_inserted: script_net::InsertedScripts::new(),
                 load_tail: None,
                 armed_post: std::cell::RefCell::new(None),
+                open_posts: std::cell::RefCell::new(Vec::new()),
                 navs_begun: 0,
                 relayout_pending: PendingCauses::default(),
                 relayout_stats: RelayoutStats::default(),
@@ -7026,8 +7082,7 @@ impl Engine {
                 .as_ref()?
                 .get_node(rustkit_dom::NodeId::new(form))?;
             self.form_submission(id, &form, submitter)
-                .filter(|sub| sub.is_self_target())
-                .map(|sub| self.arm_submission(id, sub))
+                .and_then(|sub| self.submission_here(id, sub))
         });
         if let Some(view) = self.views.get(&id) {
             view.image_click.set(None);
@@ -7111,6 +7166,23 @@ impl Engine {
     /// this document, and a `javascript:` URL runs its script.
     fn follow_link_at_point(&mut self, id: EngineViewId, viewport_x: f32, viewport_y: f32) -> Option<String> {
         if let Some(url) = self.link_at_point(id, viewport_x, viewport_y) {
+            // A link aimed at another target opens a tab (WINDOW-OPEN): it spends the
+            // click's user activation and is queued for `take_open_requests`. A `_blank`
+            // link gives no opener unless `rel=opener`; a named target does, unless
+            // `rel` says noopener or noreferrer (Chrome 148). It used to load here.
+            if let Some((target, rel)) = self.link_target_at_point(id, viewport_x, viewport_y) {
+                if opens_elsewhere(&target) {
+                    let opener = opener_for(&target, &rel);
+                    if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
+                        if bindings.consume_user_activation() {
+                            bindings.request_open(&url, opener, "link");
+                        } else {
+                            bindings.note_blocked_popup(&url);
+                        }
+                    }
+                    return None;
+                }
+            }
             return match self.fragment_of_this_document(id, &url) {
                 Some(target) => {
                     self.navigate_to_fragment(id, target);
@@ -7125,6 +7197,21 @@ impl Engine {
             }
         }
         None
+    }
+
+    /// The `target` and `rel` of the link (`<a href>` or `<area href>`) at a VIEWPORT
+    /// point, empty when it has none; `None` when the point is on no link element.
+    fn link_target_at_point(&self, id: EngineViewId, viewport_x: f32, viewport_y: f32) -> Option<(String, String)> {
+        let raw = self.element_at_point(id, viewport_x, viewport_y)?;
+        self.element_chain(id, raw).into_iter().find_map(|n| {
+            let node = self.node(id, n)?;
+            let tag = node.tag_name()?;
+            if !(tag.eq_ignore_ascii_case("a") || tag.eq_ignore_ascii_case("area")) || node.get_attribute("href").is_none() {
+                return None;
+            }
+            let attr = |name: &str| node.get_attribute(name).map(str::to_string).unwrap_or_default();
+            Some((attr("target"), attr("rel")))
+        })
     }
 
     /// `url` parsed, when it has a fragment and is otherwise the view's URL.
@@ -7231,8 +7318,125 @@ impl Engine {
             .as_ref()?
             .get_node(rustkit_dom::NodeId::new(form))?;
         self.form_submission(id, &form, submitter)
-            .filter(|sub| sub.is_self_target())
-            .map(|sub| (self.arm_submission(id, sub), false))
+            .and_then(|sub| self.submission_here(id, sub))
+            .map(|url| (url, false))
+    }
+
+    /// The tabs the page asked to open since the last call, oldest first (WINDOW-OPEN):
+    /// `window.open`, and links and forms aimed at another target. Popups refused for
+    /// want of a user activation are logged here (`Blocked popup`) and not returned.
+    pub fn take_open_requests(&mut self, id: EngineViewId) -> Vec<OpenRequest> {
+        let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) else {
+            return Vec::new();
+        };
+        let (requests, blocked) = bindings.take_open_requests();
+        let mut posts = self.views.get(&id).map(|v| std::mem::take(&mut *v.open_posts.borrow_mut())).unwrap_or_default();
+        for url in blocked {
+            info!(?id, url = %console_log::brief_place(&url), "Blocked popup: no user activation");
+        }
+        requests
+            .into_iter()
+            .map(|r| {
+                let frames: Vec<String> = r
+                    .frames
+                    .iter()
+                    .take(3)
+                    .map(|f| {
+                        format!(
+                            "{}@{}:{}:{}",
+                            f.function.as_deref().unwrap_or("<anonymous>"),
+                            console_log::brief_place(&f.at.path),
+                            f.at.line,
+                            f.at.column
+                        )
+                    })
+                    .collect();
+                let initiator = if frames.is_empty() {
+                    format!("kind={}", r.kind)
+                } else {
+                    format!("kind={} frames={}", r.kind, frames.join(" < "))
+                };
+                let post = (r.kind == "form")
+                    .then(|| posts.iter().position(|(url, _)| *url == r.url))
+                    .flatten()
+                    .map(|at| posts.remove(at).1);
+                OpenRequest { url: r.url, opener: r.opener, initiator, post }
+            })
+            .collect()
+    }
+
+    /// A submission's URL when it navigates this page. One aimed at another target is
+    /// a new tab instead (WINDOW-OPEN): it spends the page's user activation and is
+    /// queued for [`Self::take_open_requests`], or is refused without one, as Chrome 148
+    /// does. Its opener follows the form's `rel` as a link's does: none for `_blank`
+    /// unless `rel=opener`, one for a named target unless `noopener` or `noreferrer`.
+    fn submission_here(&self, id: EngineViewId, sub: rustkit_dom::forms::FormSubmission) -> Option<String> {
+        if !opens_elsewhere(&sub.target) {
+            return Some(self.arm_submission(id, sub));
+        }
+        let Some(view) = self.views.get(&id) else {
+            return None;
+        };
+        let Some(bindings) = view.bindings.as_ref() else {
+            return None;
+        };
+        if !bindings.consume_user_activation() {
+            bindings.note_blocked_popup(&sub.url);
+            return None;
+        }
+        // A POST goes to the new tab with its body (Chrome 148), armed on this view: the
+        // app's single content view loads the new tab's URL next. One that cannot be
+        // sent is refused, never turned into a GET without its body.
+        let url = sub.url.clone();
+        let opener = opener_for(&sub.target, &sub.rel);
+        if sub.is_post() {
+            let post = match (sub.body.clone(), sub.content_type.clone(), view.url.clone()) {
+                (Some(body), Some(content_type), Some(from)) if Url::parse(&url).is_ok() => {
+                    OpenPost { body, content_type, from }
+                }
+                _ => {
+                    info!(?id, url = %console_log::brief_place(&url), "Form POST to a new tab refused: no body or page address to send it with");
+                    return None;
+                }
+            };
+            view.open_posts.borrow_mut().push((url.clone(), post));
+        }
+        self.arm_submission(id, sub);
+        bindings.request_open(&url, opener, "form");
+        None
+    }
+
+    /// Arm `post` for the next load of `url` in view `id` (WINDOW-OPEN): for an embedder
+    /// that loads a form's new tab ([`OpenRequest::post`]) in a view other than the one
+    /// that asked. That load sends the body, its Content-Type, Origin and Referer.
+    pub fn arm_open_post(&self, id: EngineViewId, url: &str, post: OpenPost) -> bool {
+        let (Some(view), Ok(url)) = (self.views.get(&id), Url::parse(url)) else {
+            return false;
+        };
+        *view.armed_post.borrow_mut() = Some(ArmedPost {
+            url,
+            body: post.body,
+            content_type: post.content_type,
+            from: post.from,
+            armed_at: std::time::Instant::now(),
+            after_nav: view.navs_begun,
+        });
+        true
+    }
+
+    /// Forget the POST armed for the next load of `url` in view `id` ([`Self::arm_open_post`],
+    /// or a form's submission to a new tab): that tab loads in another view (WINDOW-OPEN with a
+    /// view per tab). Whether one was armed for `url`.
+    pub fn disarm_open_post(&self, id: EngineViewId, url: &str) -> bool {
+        let (Some(view), Ok(url)) = (self.views.get(&id), Url::parse(url)) else {
+            return false;
+        };
+        let mut armed = view.armed_post.borrow_mut();
+        if armed.as_ref().is_some_and(|post| post.url == url) {
+            *armed = None;
+            return true;
+        }
+        false
     }
 
     /// [`Self::take_script_navigation_with_replace`], with what asked for it: the kind
@@ -7254,6 +7458,7 @@ impl Engine {
                     "replace" => "replace",
                     "reload" => "reload",
                     "refresh" => "refresh",
+                    "open" => "open",
                     _ => "assign",
                 },
                 frames,
@@ -9557,8 +9762,7 @@ impl Engine {
         let Some(bindings) = self.views.get(&id)?.bindings.as_ref() else {
             return self
                 .form_submission_for_focus(id)
-                .filter(|sub| sub.is_self_target())
-                .map(|sub| self.arm_submission(id, sub));
+                .and_then(|sub| self.submission_here(id, sub));
         };
         // A submit made before this key has nobody to navigate for it.
         bindings.take_submit_requests();
@@ -9577,8 +9781,7 @@ impl Engine {
             .as_ref()?
             .get_node(rustkit_dom::NodeId::new(form))?;
         self.form_submission(id, &form, submitter)
-            .filter(|sub| sub.is_self_target())
-            .map(|sub| self.arm_submission(id, sub))
+            .and_then(|sub| self.submission_here(id, sub))
     }
 
     /// Fire `keydown` or `keyup` for a key at `node` (`None`: the page's
@@ -9771,6 +9974,15 @@ impl Engine {
         state.set_action(action);
         if let Some(m) = from_submitter("formmethod").or_else(|| form_attrs.get("method").cloned()) {
             state.set_method(rustkit_dom::forms::FormMethod::from_str(&m));
+        }
+        // The submitter's `formtarget` wins over the form's `target`: another target is
+        // a new tab ([`Self::submission_here`], WINDOW-OPEN).
+        if let Some(t) = from_submitter("formtarget").or_else(|| form_attrs.get("target").cloned()) {
+            state.set_target(t);
+        }
+        // `rel` decides whether that tab gets an opener (Chrome 148).
+        if let Some(rel) = form_attrs.get("rel") {
+            state.set_rel(rel.clone());
         }
 
         // GET and POST navigate; `method=dialog` closes a dialog and loads nothing.
@@ -20990,6 +21202,11 @@ impl Engine {
         property: &str,
     ) -> bool {
         match property {
+            // The parent's list, recorded and written to the layers (#1813 R1).
+            _ if rustkit_css::background::BackgroundLonghands::records(property) => {
+                style.background_longhands.inherit(property, parent);
+                style.background_longhands.apply(&mut style.background_layers);
+            }
             "color" => style.color = parent.color,
             "opacity" => style.opacity = parent.opacity,
             "font-family" => style.font_family = parent.font_family.clone(),
@@ -21211,6 +21428,17 @@ impl layout_ctx::LayoutCtx {
         // inherit: use the computed value from the parent (already handled by inherit_from)
         // initial: use the property's initial value
         // unset: for inherited properties, acts like inherit; for non-inherited, acts like initial
+        //
+        // A background longhand's keyword here (`inherit` reaches this only with no parent: the
+        // root) is its initial value, written to the layers and recorded, so a later image does
+        // not replay an earlier `cover` (#1813 R1). They used to keep the earlier value.
+        if matches!(value, "inherit" | "initial" | "unset")
+            && rustkit_css::background::BackgroundLonghands::records(property)
+        {
+            style.background_longhands.reset(property);
+            style.background_longhands.apply(&mut style.background_layers);
+            return;
+        }
         match value {
             "inherit" => {
                 // Skip - the property will keep its inherited value
@@ -21278,6 +21506,7 @@ impl layout_ctx::LayoutCtx {
                 let shorthand = property == "background";
                 let mut color = None;
                 let mut layers = Vec::new();
+                let mut shorthand_layers = Vec::new();
                 // Process layers in reverse order so index 0 is bottommost
                 for layer_str in layer_strs.iter().rev() {
                     let layer_str = layer_str.trim();
@@ -21295,13 +21524,16 @@ impl layout_ctx::LayoutCtx {
                     // them (`#fff url(a.png) no-repeat center / cover`).
                     // `background-image` is the image alone.
                     let layer = if shorthand {
-                        let Some((c, layer)) = parse_background_shorthand_layer(layer_str) else {
+                        let Some((c, layer)) = shorthand_layer_parts(layer_str) else {
                             return;
                         };
                         if c.is_some() {
                             color = c;
                         }
-                        layer
+                        // Every layer's size, position, repeat and origin are recorded,
+                        // one with no image too (#1813 R2: the lazy-load pattern).
+                        shorthand_layers.push(layer.clone());
+                        (!matches!(layer.image, rustkit_css::BackgroundImage::None)).then_some(layer)
                     } else {
                         match parse_background_layer(layer_str) {
                             // A bad url (`url(a(b.png)`) is an invalid value:
@@ -21344,6 +21576,18 @@ impl layout_ctx::LayoutCtx {
                     }
                     style.background_layers.push(layer);
                 }
+                // The image list sets the layer count, and the size, position,
+                // repeat and origin lists are matched to it wherever they come
+                // in the cascade (css-backgrounds-3 §3.1). Those read earlier
+                // wrote into the old layers, so they are replayed over the new
+                // ones: a class rule's `cover` / `no-repeat` reaches an image
+                // the `style` attribute sets later (YT-POSTER-TILED). The
+                // shorthand resets them.
+                if shorthand {
+                    style.background_longhands.note_shorthand(&shorthand_layers);
+                } else {
+                    style.background_longhands.apply(&mut style.background_layers);
+                }
             }
             // `mask-*` and the `-webkit-mask-*` aliases (css-masking-1 §6).
             // A value that does not parse leaves the earlier one.
@@ -21351,6 +21595,7 @@ impl layout_ctx::LayoutCtx {
                 style.mask.apply(property, value, &parse_gradient);
             }
             "background-size" => {
+                style.background_longhands.note(property, value);
                 // Can be comma-separated for multiple layers
                 // CSS order: first size applies to first (topmost) layer
                 // Our array: index 0 is bottommost, last index is topmost
@@ -21367,6 +21612,7 @@ impl layout_ctx::LayoutCtx {
                 }
             }
             "background-position" => {
+                style.background_longhands.note(property, value);
                 // Can be comma-separated for multiple layers
                 // Same reversal and repetition as background-size
                 let positions: Vec<&str> = split_by_comma(value);
@@ -21377,6 +21623,7 @@ impl layout_ctx::LayoutCtx {
                 }
             }
             "background-repeat" => {
+                style.background_longhands.note(property, value);
                 // Can be comma-separated for multiple layers
                 // Same reversal and repetition as background-size
                 let repeats: Vec<&str> = split_by_comma(value);
@@ -21387,6 +21634,7 @@ impl layout_ctx::LayoutCtx {
                 }
             }
             "background-origin" => {
+                style.background_longhands.note(property, value);
                 // Same reversal and repetition as background-size
                 let origins: Vec<&str> = split_by_comma(value);
                 let num_layers = style.background_layers.len();
@@ -22884,6 +23132,7 @@ impl layout_ctx::LayoutCtx {
                 style.background_color = rustkit_css::Color::TRANSPARENT;
                 style.background_layers.clear();
                 style.background_gradient = None;
+                style.background_longhands.clear();
             }
             _ if rustkit_css::mask::canonical_mask_property(property).is_some() => {
                 style.mask.reset(property)
@@ -32603,16 +32852,17 @@ fn parse_background_layer(value: &str) -> Option<rustkit_css::BackgroundLayer> {
 /// (css-backgrounds-3 §3.10): an image, a position with an optional
 /// `/ size`, a repeat style, an attachment and up to two boxes, in any
 /// order, and a colour beside them. Returns the colour the layer names and
-/// the layer itself when it has an image.
+/// the layer, with no image too: its size, position, repeat and origin are
+/// the longhands the shorthand sets (`BackgroundLonghands::note_shorthand`,
+/// #1813 R2).
 ///
 /// `None` when a token is none of these: the declaration is invalid and
 /// must be dropped whole, not applied as a reset. An image function Chrome
 /// paints but RustKit does not yet (`image-set()`, `cross-fade()`) is
 /// skipped rather than failing it.
-#[allow(clippy::type_complexity)]
-fn parse_background_shorthand_layer(
+fn shorthand_layer_parts(
     value: &str,
-) -> Option<(Option<rustkit_css::Color>, Option<rustkit_css::BackgroundLayer>)> {
+) -> Option<(Option<rustkit_css::Color>, rustkit_css::BackgroundLayer)> {
     // `center/cover` is one whitespace token: give the slash its own.
     let mut spaced = String::with_capacity(value.len() + 2);
     let mut depth = 0usize;
@@ -32750,8 +33000,7 @@ fn parse_background_shorthand_layer(
         };
     }
 
-    let has_image = !matches!(layer.image, rustkit_css::BackgroundImage::None);
-    Some((color, has_image.then_some(layer)))
+    Some((color, layer))
 }
 
 /// Parse a position value (percentage, keyword, or length).
@@ -41404,14 +41653,12 @@ mod element_identity_tests {
 
         // The shorthand takes them as position tokens too.
         let (_, layer) =
-            parse_background_shorthand_layer("url(a.png) no-repeat right 5px bottom 10px")
-                .expect("valid");
-        let p = layer.expect("layer").position;
+            shorthand_layer_parts("url(a.png) no-repeat right 5px bottom 10px").expect("valid");
+        let p = layer.position;
         assert_eq!((p.x.to_px(300.0, 100.0), p.y.to_px(200.0, 50.0)), (195.0, 140.0));
         let (_, layer) =
-            parse_background_shorthand_layer("url(a.png) calc(100% - 20px) 50% / 100px no-repeat")
+            shorthand_layer_parts("url(a.png) calc(100% - 20px) 50% / 100px no-repeat")
                 .expect("valid");
-        let layer = layer.expect("layer");
         let p = &layer.position;
         assert_eq!((p.x.to_px(300.0, 100.0), p.y.to_px(200.0, 50.0)), (180.0, 75.0));
         assert_eq!(
@@ -41423,21 +41670,22 @@ mod element_identity_tests {
     #[test]
     fn a_shorthand_layers_url_is_taken_whole() {
         // The url ended at the first `)`, which a data: url may contain.
-        let (color, layer) = parse_background_shorthand_layer(
+        let (color, layer) = shorthand_layer_parts(
             "url(\"data:image/svg+xml,<svg fill='rgb(0,0,0)'/>\") no-repeat #eee",
         )
         .expect("valid");
         assert_eq!(color, Some(rustkit_css::Color::new(238, 238, 238, 1.0)));
-        match layer.expect("layer").image {
+        match layer.image {
             rustkit_css::BackgroundImage::Url(u) => {
                 assert_eq!(u, "data:image/svg+xml,<svg fill='rgb(0,0,0)'/>")
             }
             other => panic!("{other:?}"),
         }
-        // No image, no layer; the colour is still named.
-        let (color, layer) = parse_background_shorthand_layer("none repeat-x red").expect("valid");
+        // No image: the layer still carries its longhands (#1813 R2); the
+        // colour is still named.
+        let (color, layer) = shorthand_layer_parts("none repeat-x red").expect("valid");
         assert_eq!(color, Some(rustkit_css::Color::new(255, 0, 0, 1.0)));
-        assert!(layer.is_none());
+        assert!(matches!(layer.image, rustkit_css::BackgroundImage::None));
     }
 
     #[test]
