@@ -10024,10 +10024,11 @@ impl layout_ctx::LayoutCtx {
     /// what makes them follow a click and the pointer.
     fn live_attributes<'a>(
         &self,
-        node_raw: usize,
+        node: &Rc<Node>,
         tag_lower: &str,
         attributes: &'a rustkit_dom::AttrMap,
     ) -> std::borrow::Cow<'a, rustkit_dom::AttrMap> {
+        let node_raw = node.id.raw();
         let read = self.with_building_lay(|lay| {
             let checked = match tag_lower {
                 "input" | "option" => lay
@@ -10052,12 +10053,22 @@ impl layout_ctx::LayoutCtx {
                     },
                 }
             };
-            (checked, hovered, active, focus)
+            // INDETERMINATE-DEFAULT-PSEUDO: `:indeterminate` and `:default` from the tree and the live state.
+            let form_state = form_state_marks(
+                node,
+                tag_lower,
+                attributes,
+                &|other, own| {
+                    lay.checked_states.borrow().get(&other.id.raw()).copied().unwrap_or_else(|| own.contains_key("checked"))
+                },
+                false,
+            );
+            (checked, hovered, active, focus, form_state)
         });
-        let Some((checked, hovered, active, focus)) = read else {
+        let Some((checked, hovered, active, focus, form_state)) = read else {
             return std::borrow::Cow::Borrowed(attributes);
         };
-        if checked.is_none() && !hovered && !active && !focus.within {
+        if checked.is_none() && !hovered && !active && !focus.within && form_state == (false, false) {
             return std::borrow::Cow::Borrowed(attributes);
         }
         let mut attributes = attributes.clone();
@@ -10069,6 +10080,12 @@ impl layout_ctx::LayoutCtx {
                 attributes.remove(checkedness_attribute(tag_lower));
             }
             None => {}
+        }
+        if form_state.0 {
+            attributes.insert(INDETERMINATE_MARK.to_string(), String::new());
+        }
+        if form_state.1 {
+            attributes.insert(DEFAULT_MARK.to_string(), String::new());
         }
         if hovered {
             attributes.insert(HOVER_MARK.to_string(), String::new());
@@ -17277,7 +17294,7 @@ impl layout_ctx::LayoutCtx {
                 // A checkbox or radio button is styled and painted from its
                 // live checkedness, not from its `checked` attribute; the
                 // elements under the pointer are styled as hovered.
-                let live = self.live_attributes(node.id.raw(), &tag_lower, attributes);
+                let live = self.live_attributes(node, &tag_lower, attributes);
                 let attributes = &*live;
                 // `:has()` reads this element's subtree and siblings.
                 let _relational = RelationalNodeScope::enter(Some(node.clone()));
@@ -18323,7 +18340,7 @@ impl layout_ctx::LayoutCtx {
                         if let NodeType::Element { tag_name, attributes, .. } = &child.node_type {
                             let t = lower_tag(tag_name);
                             *type_seen.entry(t.clone()).or_insert(0) += 1;
-                            let live = self.live_attributes(child.id.raw(), &t, attributes);
+                            let live = self.live_attributes(child, &t, attributes);
                             let child_classes = element_classes(&live);
                             let state = ElementState::of(&t, &live);
                             preceding_siblings.push((
@@ -18389,7 +18406,7 @@ impl layout_ctx::LayoutCtx {
                     {
                         let t = lower_tag(tag_name);
                         *type_seen.entry(t.clone()).or_insert(0) += 1;
-                        let live = self.live_attributes(child.id.raw(), &t, attributes);
+                        let live = self.live_attributes(child, &t, attributes);
                         let child_classes = element_classes(&live);
                         let state = ElementState::of(&t, &live);
                         preceding_siblings.push((
@@ -28438,6 +28455,9 @@ impl SelectorMatcher {
                     // keeps them off the element itself).
                     let known = SelectorMatcher::pseudo_class_is_supported(&name_l)
                         || matches!(name_l.as_str(), "before" | "after");
+                    if matches!(name_l.as_str(), "indeterminate" | "default") {
+                        FORM_STATE_PSEUDOS_SEEN.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
                     if !known && forgiving_depth == 0 {
                         return false;
                     }
@@ -28643,7 +28663,9 @@ impl SelectorMatcher {
                 s.control && !s.disabled
             }
             "checked" => ElementState::of(tag, attributes).checked,
-            "indeterminate" | "default" | "autofill" | "user-valid" | "user-invalid" => false,
+            "indeterminate" => attributes.contains_key(INDETERMINATE_MARK),
+            "default" => attributes.contains_key(DEFAULT_MARK),
+            "autofill" | "user-valid" | "user-invalid" => false,
             "required" => is_control && attributes.contains_key("required"),
             "optional" => is_control && !attributes.contains_key("required"),
             "read-write" => {
@@ -36056,7 +36078,7 @@ impl layout_ctx::LayoutCtx {
                 continue;
             };
             let t = lower_tag(tag_name).into_owned();
-            let live = self.live_attributes(child.id.raw(), &t, attributes);
+            let live = self.live_attributes(child, &t, attributes);
             // Metadata elements read `display: none` from the no-style
             // fallback, as in Chrome; a site's `<head>` holds hundreds, and
             // styling them would cost every build. They still count as
@@ -50134,8 +50156,151 @@ const FOCUS_MARK: &str = "\u{1}focus";
 const FOCUS_WITHIN_MARK: &str = "\u{1}focus-within";
 /// CH2.E22: the focused element when it matches `:focus-visible`.
 const FOCUS_VISIBLE_MARK: &str = "\u{1}focus-visible";
+/// INDETERMINATE-DEFAULT-PSEUDO: the element matches `:indeterminate` / `:default`. Decided by the build from the
+/// tree and the control's live state (`form_state_marks`), because the matcher sees an element's attributes only.
+const INDETERMINATE_MARK: &str = "\u{1}indeterminate";
+const DEFAULT_MARK: &str = "\u{1}default";
+/// Set once a selector names `:indeterminate` or `:default`, so a page that never does pays for no tree walks.
+static FORM_STATE_PSEUDOS_SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn nearest_form(node: &Rc<Node>) -> Option<Rc<Node>> {
+    let mut up = node.parent();
+    while let Some(n) = up {
+        if n.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("form")) {
+            return Some(n);
+        }
+        up = n.parent();
+    }
+    None
+}
+
+/// Every element under `root` (not `root`), in tree order, until `visit` returns true.
+fn find_in_tree_order(root: &Rc<Node>, visit: &mut dyn FnMut(&Rc<Node>) -> bool) -> bool {
+    let mut stack: Vec<Rc<Node>> = root.children().into_iter().rev().collect();
+    while let Some(n) = stack.pop() {
+        if n.is_element() && visit(&n) {
+            return true;
+        }
+        stack.extend(n.children().into_iter().rev());
+    }
+    false
+}
+
+fn element_attributes(node: &Node) -> Option<&rustkit_dom::AttrMap> {
+    match &node.node_type {
+        NodeType::Element { attributes, .. } => Some(attributes),
+        _ => None,
+    }
+}
+
+/// A submit button by tag and `type` (HTML 4.10.18.3): `<button>` unless typed `button` or `reset`; an `<input>`
+/// typed `submit` or `image`.
+fn is_submit_button(tag: &str, attributes: &rustkit_dom::AttrMap) -> bool {
+    let kind = attributes.get("type").map(|t| t.trim().to_ascii_lowercase()).unwrap_or_default();
+    match tag {
+        "button" => !matches!(kind.as_str(), "button" | "reset"),
+        "input" => matches!(kind.as_str(), "submit" | "image"),
+        _ => false,
+    }
+}
+
+/// Whether `node` is the first submit button, in tree order, under its form (the form's default button).
+/// The `form` attribute (a control outside its form) is not read.
+fn is_default_button(node: &Rc<Node>) -> bool {
+    let Some(form) = nearest_form(node) else {
+        return false;
+    };
+    let mut first = None;
+    find_in_tree_order(&form, &mut |n| {
+        let tag = n.tag_name().unwrap_or_default().to_ascii_lowercase();
+        let hit = element_attributes(n).is_some_and(|a| is_submit_button(&tag, a));
+        if hit {
+            first = Some(n.clone());
+        }
+        hit
+    });
+    first.is_some_and(|f| Rc::ptr_eq(&f, node))
+}
+
+/// A radio button with no checked button in its group (`checked_of` is the live checkedness). A button
+/// with no name is its own group, which Chrome 148 reports indeterminate whether it is checked or not.
+/// The group is the buttons of the same name (ASCII case-insensitive) under the same form owner, or in the same
+/// tree with none.
+fn radio_group_has_none_checked(
+    node: &Rc<Node>,
+    own: &rustkit_dom::AttrMap,
+    checked_of: &dyn Fn(&Node, &rustkit_dom::AttrMap) -> bool,
+) -> bool {
+    let name = own.get("name").map(String::as_str).unwrap_or_default();
+    if name.is_empty() {
+        return true;
+    }
+    let form = nearest_form(node);
+    let root = form.clone().unwrap_or_else(|| {
+        let mut top = node.clone();
+        while let Some(up) = top.parent() {
+            top = up;
+        }
+        top
+    });
+    let mut any_checked = false;
+    find_in_tree_order(&root, &mut |n| {
+        let Some(attrs) = element_attributes(n) else {
+            return false;
+        };
+        let same_group = n.tag_name().is_some_and(|t| t.eq_ignore_ascii_case("input"))
+            && attrs.get("type").is_some_and(|t| t.trim().eq_ignore_ascii_case("radio"))
+            && attrs.get("name").is_some_and(|o| o.eq_ignore_ascii_case(name))
+            && match (&form, nearest_form(n)) {
+                (Some(f), Some(g)) => Rc::ptr_eq(f, &g),
+                (None, None) => true,
+                _ => false,
+            };
+        any_checked = same_group && checked_of(n, attrs);
+        any_checked
+    });
+    !any_checked
+}
+
+/// (`:indeterminate`, `:default`) for `node`, from its own attributes `own` (not the live overlay: `:default` reads
+/// the content attribute) and the tree. Chrome 148: a checkbox is indeterminate when script says so, a radio
+/// button when its group has none checked, a `<progress>` without a `value`; `:default` is a checkbox or radio with
+/// `checked`, an `<option>` with `selected`, a form's first submit button.
+fn form_state_marks(
+    node: &Rc<Node>,
+    tag: &str,
+    own: &rustkit_dom::AttrMap,
+    checked_of: &dyn Fn(&Node, &rustkit_dom::AttrMap) -> bool,
+    scripted_indeterminate: bool,
+) -> (bool, bool) {
+    if !FORM_STATE_PSEUDOS_SEEN.load(std::sync::atomic::Ordering::Relaxed) {
+        return (false, false);
+    }
+    let kind = || own.get("type").map(|t| t.trim().to_ascii_lowercase()).unwrap_or_default();
+    match tag {
+        "progress" => (!own.contains_key("value"), false),
+        "option" => (false, own.contains_key("selected")),
+        "button" => (false, is_submit_button(tag, own) && is_default_button(node)),
+        "input" => match kind().as_str() {
+            "checkbox" => (scripted_indeterminate, own.contains_key("checked")),
+            "radio" => (radio_group_has_none_checked(node, own, checked_of), own.contains_key("checked")),
+            "submit" | "image" => (false, is_default_button(node)),
+            _ => (false, false),
+        },
+        _ => (false, false),
+    }
+}
+
 /// Every element-state mark.
-const STATE_MARKS: [&str; 5] = [HOVER_MARK, ACTIVE_MARK, FOCUS_MARK, FOCUS_WITHIN_MARK, FOCUS_VISIBLE_MARK];
+const STATE_MARKS: [&str; 7] = [
+    HOVER_MARK,
+    ACTIVE_MARK,
+    FOCUS_MARK,
+    FOCUS_WITHIN_MARK,
+    FOCUS_VISIBLE_MARK,
+    INDETERMINATE_MARK,
+    DEFAULT_MARK,
+];
 
 thread_local! {
     /// The DOM element the compound under test is matched against, for
@@ -50658,13 +50823,29 @@ fn has_compound_matches(node: &Rc<Node>, compound: &str) -> bool {
             .filter(|on| *on != attributes.contains_key(checkedness_attribute(&tag))),
         _ => None,
     };
+    // `:indeterminate` and `:default`, from the tree and the same live checkedness.
+    let form_state = form_state_marks(
+        node,
+        &tag,
+        attributes,
+        &|other, own| {
+            WALK.with(|w| w.borrow().checked.get(&other.id.raw()).copied()).unwrap_or_else(|| own.contains_key("checked"))
+        },
+        false,
+    );
     let marked;
-    let attributes = match marks.is_empty() && checked.is_none() {
+    let attributes = match marks.is_empty() && checked.is_none() && form_state == (false, false) {
         true => attributes,
         false => {
             let mut live = attributes.clone();
             for mark in marks {
                 live.insert(mark.to_string(), String::new());
+            }
+            if form_state.0 {
+                live.insert(INDETERMINATE_MARK.to_string(), String::new());
+            }
+            if form_state.1 {
+                live.insert(DEFAULT_MARK.to_string(), String::new());
             }
             match checked {
                 Some(true) => {
@@ -51006,6 +51187,8 @@ struct ElementState {
     checked: bool,
     control: bool,
     disabled: bool,
+    indeterminate: bool,
+    default: bool,
 }
 
 impl ElementState {
@@ -51018,6 +51201,8 @@ impl ElementState {
                 || (tag_lower == "option" && attributes.contains_key("selected")),
             control: SelectorMatcher::is_form_control_tag(tag_lower),
             disabled: attributes.contains_key("disabled"),
+            indeterminate: attributes.contains_key(INDETERMINATE_MARK),
+            default: attributes.contains_key(DEFAULT_MARK),
         }
     }
 }
@@ -51026,8 +51211,10 @@ impl ElementState {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum StatePseudo {
     Checked,
+    Default,
     Disabled,
     Enabled,
+    Indeterminate,
 }
 
 /// What a compound left of a combinator requires of an ancestor or earlier
@@ -51179,6 +51366,14 @@ impl AncestorCompound {
                                 out.state.push(StatePseudo::Checked);
                                 out.undecided = true;
                             }
+                            ("default", None) => {
+                                out.state.push(StatePseudo::Default);
+                                out.undecided = true;
+                            }
+                            ("indeterminate", None) => {
+                                out.state.push(StatePseudo::Indeterminate);
+                                out.undecided = true;
+                            }
                             ("disabled", None) => {
                                 out.state.push(StatePseudo::Disabled);
                                 out.undecided = true;
@@ -51210,6 +51405,8 @@ impl AncestorCompound {
                                 for member in SelectorMatcher::split_top_level_commas(a) {
                                     let lone_state = match member.trim().to_ascii_lowercase().as_str() {
                                         ":checked" => Some(StatePseudo::Checked),
+                                        ":default" => Some(StatePseudo::Default),
+                                        ":indeterminate" => Some(StatePseudo::Indeterminate),
                                         ":disabled" => Some(StatePseudo::Disabled),
                                         ":enabled" => Some(StatePseudo::Enabled),
                                         _ => None,
@@ -51485,6 +51682,8 @@ impl AncestorCompound {
     fn matches_sibling(&self, (tag, classes, id, state): &SiblingKey) -> bool {
         let holds = |want: &StatePseudo| match want {
             StatePseudo::Checked => state.checked,
+            StatePseudo::Default => state.default,
+            StatePseudo::Indeterminate => state.indeterminate,
             StatePseudo::Disabled => state.control && state.disabled,
             StatePseudo::Enabled => state.control && !state.disabled,
         };
