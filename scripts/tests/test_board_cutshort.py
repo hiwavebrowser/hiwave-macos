@@ -40,13 +40,38 @@ def ppm(level, n=16):
     return b"P6\n4 4\n255\n" + bytes([level]) * 48
 
 
-def replay_dir(root, site, level, settle):
+def replay_dir(root, site, level, settle, first=None, status="ok"):
+    """A replay capture directory as realsite_har.py replay leaves it. `first`: the first pass's cut
+    reason when it was retried pinned (`settle_retry`); `status`: the final run's."""
     d = Path(root) / site
     d.mkdir(parents=True)
     (d / "rustkit.ppm").write_bytes(ppm(level))
-    capture = {"status": "ok", "settle_stats": settle} if settle else {"status": "ok"}
-    (d / "replay.json").write_text(json.dumps({"status": "ok", "capture": capture}))
+    capture = {"status": status, "settle_stats": settle} if settle else {"status": status}
+    rec = {"status": status, "capture": capture}
+    if first:
+        rec["settle_retry"] = {"first": first, "clock": "pinned"}
+    (d / "replay.json").write_text(json.dumps(rec))
     return d
+
+
+FIRST_CUT = capture_settle.cut_reason({"settle_stats": CUT})
+
+# A fake parity-capture: cut on the real clock; on the pinned clock it settles, or crashes when
+# PINNED_CRASH is set (no JSON, no frame).
+FAKE_REPLAY_CAPTURE = textwrap.dedent(
+    """
+    import json, os, sys
+    from pathlib import Path
+    a = sys.argv[1:]
+    pinned = "--deterministic-clock" in a
+    if pinned and os.environ.get("PINNED_CRASH"):
+        sys.exit(101)
+    Path(a[a.index("--dump-frame") + 1]).write_bytes(b"P6\\n1 1\\n255\\n\\0\\0\\0")
+    stats = %s if pinned else %s
+    print(json.dumps({"status": "ok", "settle_stats": stats}))
+    """
+) % (json.dumps(FULL).replace("false", "False").replace("true", "True"),
+     json.dumps(CUT).replace("false", "False").replace("true", "True"))
 
 
 class ReplayBoardDiff(unittest.TestCase):
@@ -91,6 +116,95 @@ class ReplayBoardDiff(unittest.TestCase):
             self.assertEqual(realsite_har.compare_dirs(base, cand), ("differ", "16 pixels"))
             same = replay_dir(Path(t) / "same", "a", 244, FULL)
             self.assertEqual(realsite_har.compare_dirs(base, same), ("identical", ""))
+
+
+    def test_a_candidate_cut_on_the_real_clock_is_named_even_when_its_pinned_retry_settled(self):
+        # #1871 R1 HOLD 1: dir_cut_reason ignored settle_retry, so this read IDENTICAL, exit 0.
+        with tempfile.TemporaryDirectory() as t:
+            replay_dir(Path(t) / "base", "a", 244, FULL)
+            cand = replay_dir(Path(t) / "cand", "a", 244, FULL, first=FIRST_CUT)
+            verdict, why = realsite_har.compare_dirs(Path(t) / "base" / "a", cand)
+            self.assertEqual(verdict, "cand_cut")
+            self.assertIn("candidate-only cut (possible slowdown)", why)
+            self.assertIn("pinned retry settled", why)
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                rc = realsite_har.compare_main(Path(t) / "base", Path(t) / "cand", [])
+        self.assertEqual(rc, 1, out.getvalue())
+        self.assertIn("cand_cut=['a']", out.getvalue())
+
+    def test_first_passes_cut_on_the_base_too_are_load_noise_and_compared(self):
+        with tempfile.TemporaryDirectory() as t:
+            for base_first in (FIRST_CUT, None):
+                root = Path(t) / str(bool(base_first))
+                base = replay_dir(root / "base", "a", 244, FULL, first=base_first)
+                cand = replay_dir(root / "cand", "a", 244, FULL, first=FIRST_CUT if base_first else None)
+                self.assertEqual(realsite_har.compare_dirs(base, cand), ("identical", ""))
+            # The base's first pass cut alone: no slowdown on the candidate.
+            base = replay_dir(Path(t) / "b2", "a", 244, FULL, first=FIRST_CUT)
+            cand = replay_dir(Path(t) / "c2", "a", 244, FULL)
+            self.assertEqual(realsite_har.compare_dirs(base, cand), ("identical", ""))
+
+    def test_a_cut_capture_whose_pinned_retry_crashed_is_never_compared_as_a_frame(self):
+        # #1871 R1 HOLD 2: the cut first pass's frame stayed and read DIFFER (or IDENTICAL).
+        with tempfile.TemporaryDirectory() as t:
+            ok = replay_dir(Path(t) / "ok", "a", 244, FULL)
+            crashed = replay_dir(Path(t) / "crashed", "a", 244, None, first=FIRST_CUT, status="crash")
+            verdict, why = realsite_har.compare_dirs(ok, crashed)
+            self.assertEqual(verdict, "cand_cut")
+            self.assertIn("pinned retry ended crash", why)
+            verdict, why = realsite_har.compare_dirs(crashed, ok)
+            self.assertEqual(verdict, "not_comparable")
+            self.assertIn("pinned retry ended crash", why)
+
+    def test_a_capture_that_did_not_end_ok_is_missing_not_a_frame(self):
+        with tempfile.TemporaryDirectory() as t:
+            ok = replay_dir(Path(t) / "ok", "a", 244, FULL)
+            timed_out = replay_dir(Path(t) / "to", "a", 244, None, status="timeout")
+            self.assertEqual(realsite_har.compare_dirs(ok, timed_out), ("missing", "cand timeout"))
+
+    def test_replay_removes_the_cut_frame_before_the_pinned_retry(self):
+        # The retry crashes: no frame is left behind, and the directory reads cut.
+        sys.path.insert(0, str(REPO / "scripts" / "tests"))
+        from test_realsite_archive_inputs import STUB_SERVER, entry, har
+        import gzip
+        import os
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            (d / "server.py").write_text(STUB_SERVER)
+            (d / "capture.py").write_text(FAKE_REPLAY_CAPTURE)
+            capture = d / "capture.sh"
+            capture.write_text("#!/bin/sh\nexec %s %s \"$@\"\n" % (sys.executable, d / "capture.py"))
+            capture.chmod(capture.stat().st_mode | stat.S_IEXEC)
+            with gzip.open(d / "rustkit.har.gz", "wt", encoding="utf-8") as f:
+                json.dump(har(entry("https://a.test/", text="<html>x</html>")), f)
+            for crash in ("1", ""):
+                out = d / ("crash" if crash else "settled")
+                os.environ["PINNED_CRASH"] = crash
+                try:
+                    res = realsite_har.replay_site(d / "rustkit.har.gz", "https://a.test/", str(capture), out,
+                                                   server=d / "server.py", width=4, height=4, timeout_ms=5000)
+                finally:
+                    os.environ.pop("PINNED_CRASH", None)
+                self.assertEqual(res["settle_retry"]["first"], FIRST_CUT)
+                if crash:
+                    self.assertEqual(res["status"], "crash")
+                    self.assertFalse((out / "rustkit.ppm").exists(), "the cut first pass's frame was left")
+                    self.assertIn("pinned retry ended crash", capture_settle.dir_cut_reason(out))
+                else:
+                    self.assertEqual(res["status"], "ok")
+                    self.assertTrue((out / "rustkit.ppm").exists())
+                    self.assertIsNone(capture_settle.dir_cut_reason(out))
+                    self.assertEqual(capture_settle.dir_first_cut(out), FIRST_CUT)
+
+    def test_a_site_in_one_root_only_is_missing_not_left_out(self):
+        with tempfile.TemporaryDirectory() as t:
+            replay_dir(Path(t) / "base", "a", 244, FULL)
+            replay_dir(Path(t) / "cand", "a", 244, FULL)
+            replay_dir(Path(t) / "base", "b", 244, FULL)
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                rc = realsite_har.compare_main(Path(t) / "base", Path(t) / "cand", [])
+        self.assertIn("missing=['b']", out.getvalue())
+        self.assertEqual(rc, 0, out.getvalue())
 
 
 class GateAB(unittest.TestCase):

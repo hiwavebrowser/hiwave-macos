@@ -302,15 +302,31 @@ def _run_capture(cmd, timeout_ms):
 def compare_dirs(base_dir, cand_dir):
     """(verdict, detail) for two replay capture directories (BOARD-CUTSHORT): 'not_comparable' when the
     base side's settle was cut short (with the reason), 'cand_cut' when only the candidate's was (a
-    possible slowdown), 'missing' without both frames, else 'identical' or 'differ' (pixels that
-    differ). The board diff of two arms reads this, never the frames alone."""
-    verdict, why = capture_settle.pair_verdict(capture_settle.dir_cut_reason(base_dir),
-                                               capture_settle.dir_cut_reason(cand_dir))
+    possible slowdown), 'missing' without both frames or when a side's capture did not end ok, else
+    'identical' or 'differ' (pixels that differ). The board diff of two arms reads this, never the
+    frames alone.
+
+    The candidate's first pass counts: cut on the real clock while the base's first pass was not,
+    it is a candidate-only cut even when its pinned retry settled (the A/B's rule, R1 HOLD 1 on
+    #1871). A base whose first pass was cut too makes both retries load noise, compared as usual."""
+    base_cut, cand_cut = capture_settle.dir_cut_reason(base_dir), capture_settle.dir_cut_reason(cand_dir)
+    if not (base_cut or cand_cut):
+        cand_first = capture_settle.dir_first_cut(cand_dir)
+        if cand_first and not capture_settle.dir_first_cut(base_dir):
+            cand_cut = "%s on the real clock (the pinned retry settled)" % cand_first
+    verdict, why = capture_settle.pair_verdict(base_cut, cand_cut)
     if verdict != "ok":
         return verdict, why
+    gone = []
+    for name, d in (("base", base_dir), ("cand", cand_dir)):
+        rec = capture_settle.dir_record(d)
+        if not (Path(d) / "rustkit.ppm").exists():
+            gone.append(name)
+        elif rec is not None and rec.get("status") != "ok":
+            gone.append("%s %s" % (name, rec.get("status") or "without a status"))
+    if gone:
+        return "missing", ", ".join(gone)
     a, b = Path(base_dir) / "rustkit.ppm", Path(cand_dir) / "rustkit.ppm"
-    if not (a.exists() and b.exists()):
-        return "missing", ", ".join(n for n, f in (("base", a), ("cand", b)) if not f.exists())
     pa, pb = a.read_bytes(), b.read_bytes()
     if pa == pb:
         return "identical", ""
@@ -364,12 +380,18 @@ def replay_site(har_gz, url, capture_bin, out_dir, server=None, width=1280, heig
                    "--dump-display-list", str(dl), "--follow-script-navigation", str(FOLLOW_SCRIPT_NAV),
                    *extra_args]
             started = time.time()
+            # Each run starts with no frame: a run that crashes must not leave an earlier frame
+            # (a previous replay's, or the cut first pass's) to be compared as its own.
+            frame.unlink(missing_ok=True)
+            dl.unlink(missing_ok=True)
             capture = _run_capture(cmd, timeout_ms)
             # BOARD-CUTSHORT: a settle cut short is timing, not the page; capture once more on the
             # pinned page clock, whose settle budget is the whole timeout.
             first_cut = capture_settle.cut_reason(capture)
             if first_cut and capture_settle.PINNED not in cmd:
                 retry = {"first": first_cut, "clock": "pinned"}
+                frame.unlink(missing_ok=True)
+                dl.unlink(missing_ok=True)
                 capture = _run_capture(cmd + [capture_settle.PINNED], timeout_ms)
         finally:
             srv.terminate()
@@ -422,7 +444,8 @@ def compare_main(base, cand, sites):
     """One line per site, then the totals. Exit 0 when every comparable site is identical, 1 when one
     differs or was cut on the candidate side only, 2 when no site could be compared; NOT COMPARABLE and
     MISSING sites are listed, not counted as diffs."""
-    sites = sites or sorted(p.name for p in base.iterdir() if p.is_dir() and (cand / p.name).is_dir())
+    # A site in one root only is listed MISSING, not left out (#1871 R1 nit).
+    sites = sites or sorted({p.name for root in (base, cand) if root.is_dir() for p in root.iterdir() if p.is_dir()})
     seen = {}
     for s in sites:
         verdict, detail = compare_dirs(base / s, cand / s)

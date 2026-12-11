@@ -48,16 +48,41 @@ def cut_reason(capture) -> str | None:
     return why
 
 
-def dir_cut_reason(capture_dir) -> str | None:
-    """`cut_reason` of a capture directory's replay.json (realsite_har.py replay); None without one."""
+def dir_record(capture_dir) -> dict | None:
+    """A capture directory's replay.json (realsite_har.py replay) when its root is an object, else None."""
     p = Path(capture_dir) / "replay.json"
     try:
         res = json.loads(p.read_text(encoding="utf-8", errors="replace"))
     except (OSError, ValueError):
         return None
-    if not isinstance(res, dict):
+    return res if isinstance(res, dict) else None
+
+
+def dir_cut_reason(capture_dir) -> str | None:
+    """`cut_reason` of a capture directory's replay.json; None without one. A first pass that was cut
+    and whose pinned retry then failed (crash, timeout) is still cut: the retry left no frame to
+    compare (R1 HOLD 2 on #1871)."""
+    res = dir_record(capture_dir)
+    if res is None:
         return None
-    return res.get("not_comparable") or cut_reason(res)
+    why = res.get("not_comparable") or cut_reason(res)
+    if why:
+        return why
+    retry = res.get("settle_retry")
+    if isinstance(retry, dict) and res.get("status") != "ok":
+        return "%s; the pinned retry ended %s" % (retry.get("first") or "first pass cut", res.get("status") or "without a status")
+    return None
+
+
+def dir_first_cut(capture_dir) -> str | None:
+    """Why the directory's FIRST capture (on the real clock) was cut, even when its pinned retry then
+    settled (`settle_retry.first`), else `dir_cut_reason`. A cut on the candidate's real clock alone is
+    the possible slowdown the replay board diff must name (R1 HOLD 1 on #1871)."""
+    res = dir_record(capture_dir)
+    retry = res.get("settle_retry") if res else None
+    if isinstance(retry, dict) and retry.get("first"):
+        return str(retry["first"])
+    return dir_cut_reason(capture_dir)
 
 
 def last_json(stdout: str):
