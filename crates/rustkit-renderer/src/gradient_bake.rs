@@ -39,7 +39,7 @@ const MAX_CELLS: f32 = 100_000.0;
 pub(crate) const MAX_TILE: usize = 8192;
 /// How far, in texels, the texture coordinates are moved toward the next texel (`tiles`): past
 /// the 8-bit sub-texel precision a GPU samples with, well short of any real pixel centre.
-const EDGE_BIAS: f32 = 1.0 / 128.0;
+const EDGE_BIAS: f32 = 1.0 / 1024.0;
 /// Bytes of cached bakes kept between frames.
 const CACHE_BYTES: usize = 64 << 20;
 /// Frames a churn texture is kept after its slot was last drawn.
@@ -90,11 +90,23 @@ pub(crate) struct Tile {
 
 /// 8-bit straight-alpha texel, rounded as the GPU rounds an f32 colour into the target.
 fn texel(c: Option<ColorF32>) -> [u8; 4] {
+    #[cfg(test)]
+    DIAG.with(|d| {
+        if let Some(v) = d.borrow_mut().as_mut() {
+            v.push(c.map_or([0.0; 4], |c| [c.r, c.g, c.b, c.a]));
+        }
+    });
     let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     match c {
         Some(c) => [q(c.r), q(c.g), q(c.b), q(c.a)],
         None => [0, 0, 0, 0],
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: when set, every texel's f32 colour, in bake order.
+    pub(crate) static DIAG: std::cell::RefCell<Option<Vec<[f32; 4]>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The cell side the CPU path uses for `rect` (1 px up to 100k px), or a coarser one so the
