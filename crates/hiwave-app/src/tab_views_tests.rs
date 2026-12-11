@@ -601,6 +601,36 @@ fn post_server() -> String {
     format!("http://127.0.0.1:{port}")
 }
 
+const LANDED: &str = "document.getElementById('landed') ? document.getElementById('landed').textContent : 'none'";
+
+/// Load the POST form page (`post_server`'s `/p`) in `form`, click its button as a person does,
+/// and take the one tab the page asks for, with its POST.
+fn click_post_form(form: &Arc<UnifiedContentWebView>, base: &str, case: &str) -> rustkit_engine::OpenRequest {
+    load_url(form, &format!("{base}/p"));
+    assert_eq!(read_until(form, "document.title", |t| t == "form"), "form", "{case}");
+    let rect = read(
+        form,
+        "(function(){var r = document.getElementById('b').getBoundingClientRect(); \
+         return (r.left + r.width / 2) + ',' + (r.top + r.height / 2);})()",
+    );
+    let (x, y) = rect.split_once(',').expect("a rect");
+    let (x, y): (f32, f32) = (x.parse().unwrap(), y.parse().unwrap());
+    rk(form).mouse_down_at_point(x, y);
+    rk(form).click_at_point(x, y);
+    let deadline = Instant::now() + WAIT;
+    let mut opened = loop {
+        let opened = rk(form).take_open_requests();
+        if !opened.is_empty() || Instant::now() >= deadline {
+            break opened;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(opened.len(), 1, "{case}: one tab: {opened:?}");
+    let open = opened.remove(0);
+    assert!(open.post.is_some(), "{case}: the request carries the POST");
+    open
+}
+
 /// WINDOW-OPEN x VIEW-PER-TAB (R2 on #1850): a person's click on a `method=post
 /// target=_blank` form opens a tab, and the view that loads that tab sends the POST with its
 /// body. Flag off that is the one shared view the form was on; flag on it is the new tab's own
@@ -609,7 +639,6 @@ fn post_server() -> String {
 /// `arm_open_post_for` before the shown view loads it (`on_navigate`).
 #[test]
 fn a_post_form_aimed_at_a_new_tab_posts_from_the_view_that_loads_it() {
-    let landed = "document.getElementById('landed') ? document.getElementById('landed').textContent : 'none'";
     for mode in MODES {
         for per_tab in [false, true] {
             let case = format!("{mode:?} per_tab={per_tab}");
@@ -617,46 +646,80 @@ fn a_post_form_aimed_at_a_new_tab_posts_from_the_view_that_loads_it() {
             let (a, b) = (TabId(9161), TabId(9162));
             let mut views = TabViews::new(per_tab, Some(a), make(mode));
             let form = views.active_content();
-            load_url(&form, &format!("{base}/p"));
             views.mark_loaded(a);
-            assert_eq!(read_until(&form, "document.title", |t| t == "form"), "form", "{case}");
-            let rect = read(
-                &form,
-                "(function(){var r = document.getElementById('b').getBoundingClientRect(); \
-                 return (r.left + r.width / 2) + ',' + (r.top + r.height / 2);})()",
-            );
-            let (x, y) = rect.split_once(',').expect("a rect");
-            let (x, y): (f32, f32) = (x.parse().unwrap(), y.parse().unwrap());
-            rk(&form).mouse_down_at_point(x, y);
-            rk(&form).click_at_point(x, y);
-            let deadline = Instant::now() + WAIT;
-            let opened = loop {
-                let opened = rk(&form).take_open_requests();
-                if !opened.is_empty() || Instant::now() >= deadline {
-                    break opened;
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            };
-            assert_eq!(opened.len(), 1, "{case}: one tab: {opened:?}");
-            let open = &opened[0];
-            assert!(open.post.is_some(), "{case}: the request carries the POST");
-            views.note_open_request(rk(&form), open);
+            let opened = click_post_form(&form, &base, &case);
+            let open = &opened;
+            views.note_open_request(rk(&form), open, Some(b));
 
             // The event loop: the new tab is selected, then the shown view loads its URL.
             assert_eq!(views.activate(b, || Some(make(mode))), Activation::Shown { load: true }, "{case}");
             let shown = views.active_content();
             assert_eq!(Arc::ptr_eq(&shown, &form), !per_tab, "{case}: which view shows the tab");
-            views.arm_open_post_for(&open.url);
+            views.arm_open_post_for(Some(b), &open.url);
             load_url(&shown, &open.url);
             views.mark_loaded(b);
-            let got = read_until(&shown, landed, |t| t != "none");
+            let got = read_until(&shown, LANDED, |t| t != "none");
             assert_eq!(got, "POST /s q=x", "{case}: what the new tab's server saw");
 
             if per_tab {
                 // The form's own view no longer has the POST armed.
                 load_url(&form, &open.url);
-                let got = read_until(&form, landed, |t| t != "none");
+                let got = read_until(&form, LANDED, |t| t != "none");
                 assert_eq!(got, "GET /s ", "{case}: the form's view sent a stale POST");
+            }
+        }
+    }
+}
+
+/// #1850 R2 6293641798: a form's POST to a new tab belongs to the tab made for it. When no tab
+/// is made (a `hiwave:` or `file:` action, which `open_page_tab` refuses, or the tab's creation
+/// failed), it is dropped: the form's view no longer has it armed, and nothing waits for a view.
+/// And a waiting POST goes only to its own tab's first load: another tab loading that URL first
+/// sends a GET. Either way a later load of the URL is never a silent resubmission.
+#[test]
+fn a_post_whose_tab_was_not_made_or_is_another_is_never_resent() {
+    for mode in MODES {
+        for per_tab in [false, true] {
+            let case = format!("{mode:?} per_tab={per_tab}");
+            let base = post_server();
+            let (a, b, c) = (TabId(9171), TabId(9172), TabId(9173));
+
+            // No tab made: the open request's outcome is None.
+            let mut views = TabViews::new(per_tab, Some(a), make(mode));
+            let form = views.active_content();
+            views.mark_loaded(a);
+            let open = click_post_form(&form, &base, &case);
+            views.note_open_request(rk(&form), &open, None);
+            assert_eq!(views.parked_posts(), 0, "{case}: a POST with no tab is not kept");
+            // A later load of the URL, in the form's view or (flag on) another tab's.
+            assert_eq!(views.activate(c, || Some(make(mode))), Activation::Shown { load: true }, "{case}");
+            let later = views.active_content();
+            views.arm_open_post_for(Some(c), &open.url);
+            load_url(&later, &open.url);
+            let got = read_until(&later, LANDED, |t| t != "none");
+            assert_eq!(got, "GET /s ", "{case}: a later load after a failed open resent the POST");
+
+            if per_tab {
+                // A tab made (b), but another (c) loads the URL first: a GET. Then b's own load
+                // still sends its POST.
+                let mut views = TabViews::new(per_tab, Some(a), make(mode));
+                let form = views.active_content();
+                views.mark_loaded(a);
+                let open = click_post_form(&form, &base, &case);
+                views.note_open_request(rk(&form), &open, Some(b));
+                assert_eq!(views.activate(c, || Some(make(mode))), Activation::Shown { load: true }, "{case}");
+                let other = views.active_content();
+                views.arm_open_post_for(Some(c), &open.url);
+                load_url(&other, &open.url);
+                let got = read_until(&other, LANDED, |t| t != "none");
+                assert_eq!(got, "GET /s ", "{case}: another tab's load took b's POST");
+                assert_eq!(views.activate(b, || Some(make(mode))), Activation::Shown { load: true }, "{case}");
+                let own = views.active_content();
+                views.arm_open_post_for(Some(b), &open.url);
+                load_url(&own, &open.url);
+                let got = read_until(&own, LANDED, |t| t != "none");
+                assert_eq!(got, "POST /s q=x", "{case}: the tab made for the POST");
+                assert_eq!(views.parked_posts(), 0, "{case}");
             }
         }
     }

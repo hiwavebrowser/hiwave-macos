@@ -266,6 +266,7 @@ impl TabViews {
         &mut self,
         opener: &crate::webview_rustkit::RustKitView,
         open: &rustkit_engine::OpenRequest,
+        _tab: Option<TabId>,
     ) {
         let (true, Some(post)) = (self.per_tab, open.post.as_ref()) else {
             return;
@@ -278,7 +279,7 @@ impl TabViews {
 
     /// The shown view is about to load `url`: a POST waiting for it (flag on) is armed there,
     /// so that load sends it with its body.
-    pub(crate) fn arm_open_post_for(&mut self, url: &str) {
+    pub(crate) fn arm_open_post_for(&mut self, _tab: Option<TabId>, url: &str) {
         let Some(at) = self.open_posts.iter().position(|(waiting, _)| waiting == url) else {
             return;
         };
@@ -286,6 +287,12 @@ impl TabViews {
         if let UnifiedContentWebView::RustKit(view) = &*self.current {
             view.arm_open_post(&url, post);
         }
+    }
+
+    /// POSTs waiting for a tab's view (tests).
+    #[cfg(test)]
+    pub(crate) fn parked_posts(&self) -> usize {
+        self.open_posts.len()
     }
 
     /// The tab's view has a document now: showing it again loads nothing.

@@ -2260,7 +2260,7 @@ fn on_navigate(
         views.borrow_mut().mark_loaded(tab);
     }
     // A form's POST to the new tab this load is (WINDOW-OPEN, VIEW-PER-TAB).
-    views.borrow_mut().arm_open_post_for(&url);
+    views.borrow_mut().arm_open_post_for(shown, &url);
     navigate_content(url, initiator, state, content, chrome)
 }
 
@@ -2941,17 +2941,20 @@ mod wheel_burst_tests {
 /// another target) as a new, active tab of the active workspace, the way the WebKit
 /// view's new-window handler does. Only `http(s)` and `about:blank`: the browser's own
 /// pages open from its UI only, and `javascript:`/`data:` do not become tabs. The
-/// caller syncs the chrome and navigates the content view there. Whether a tab was made.
-fn open_page_tab(state: &Arc<Mutex<AppState>>, url: &str) -> bool {
+/// caller syncs the chrome and navigates the content view there. The tab made, if one was.
+fn open_page_tab(state: &Arc<Mutex<AppState>>, url: &str) -> Option<hiwave_core::types::TabId> {
     let allowed = url == "about:blank"
         || url::Url::parse(url).is_ok_and(|u| matches!(u.scheme(), "http" | "https"));
     if !allowed {
-        return false;
+        return None;
     }
-    matches!(
-        ipc::commands::handle_message(state, IpcMessage::CreateTab { url: Some(url.to_string()) }),
-        ipc::IpcResponse::Success { .. }
-    )
+    match ipc::commands::handle_message(state, IpcMessage::CreateTab { url: Some(url.to_string()) }) {
+        ipc::IpcResponse::Success { data } => data["tab_id"]
+            .as_str()
+            .and_then(|id| id.parse().ok())
+            .map(hiwave_core::types::TabId),
+        _ => None,
+    }
 }
 
 fn is_new_tab_url(url: &str) -> bool {
@@ -4851,8 +4854,9 @@ fn main() {
                                 post = open.post.is_some(),
                                 "Open tab requested"
                             );
-                            tab_views.borrow_mut().note_open_request(view, &open);
-                            if open_page_tab(&state_for_events, &open.url) {
+                            let tab = open_page_tab(&state_for_events, &open.url);
+                            tab_views.borrow_mut().note_open_request(view, &open, tab);
+                            if tab.is_some() {
                                 let _ = click_proxy.send_event(UserEvent::SyncTabs);
                                 let _ = click_proxy.send_event(UserEvent::SyncWorkspaces);
                                 let _ = click_proxy.send_event(UserEvent::Navigate(open.url, NavInitiator::Page));
