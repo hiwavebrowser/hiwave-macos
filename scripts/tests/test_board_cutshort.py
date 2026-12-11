@@ -338,5 +338,26 @@ class CutReason(unittest.TestCase):
         self.assertIn("fell back", capture_settle.cut_reason({"rustkit": {"settle_stats": CUT}}))
 
 
+
+class PixelDiff(unittest.TestCase):
+    """stages.pdiff reads the same without numpy (the hosted CI runner has none) as with it."""
+
+    def test_the_pure_python_diff_matches_numpy(self):
+        a = bytes([10, 20, 30] * 16)
+        b = bytearray(a)
+        b[0:3] = bytes([19, 20, 30])  # one channel off by 9: moved
+        b[3:6] = bytes([18, 20, 30])  # off by 8: not moved
+        b = bytes(b)
+        raw = stages.pdiff(stages.RawPixels(4, 4, a), stages.RawPixels(4, 4, b))
+        self.assertEqual(raw, 100 / 16)
+        self.assertEqual(stages.pdiff(stages.RawPixels(4, 4, a), stages.RawPixels(4, 3, a[:36])), 100.0)
+        try:
+            import numpy as np
+        except ImportError:
+            return
+        arr = lambda px: np.frombuffer(px, dtype=np.uint8).astype(np.int16).reshape(4, 4, 3)
+        self.assertEqual(stages.pdiff(arr(a), arr(b)), raw)
+
+
 if __name__ == "__main__":
     unittest.main()
