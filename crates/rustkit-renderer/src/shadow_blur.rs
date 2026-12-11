@@ -783,6 +783,32 @@ mod tests {
         }
     }
 
+    /// A mesh is a function of its key alone: the same shape built at two
+    /// page positions gives the same mesh, so a cached mesh does not depend
+    /// on which box built it first (SCROLL-LAG-2 A1: culling changes that
+    /// box). Run by `cargo test -p rustkit-renderer --lib`.
+    #[test]
+    fn a_mesh_does_not_depend_on_where_its_shape_was_built() {
+        let at = |x: f32, y: f32| {
+            let p = pill(200.0, 40.0);
+            Shape::new(Rect::new(x + 0.3, y + 0.7, p.rect.width, p.rect.height), p.radius)
+        };
+        for inset in [false, true] {
+            for detail in [Detail::Fine, Detail::Coarse] {
+                let build = |x: f32, y: f32| {
+                    let s = at(x, y);
+                    build_mesh(&s, &s, 4.0, inset, (s.rect.x, s.rect.y), detail)
+                };
+                let (a, b) = (build(0.0, 0.0), build(933.0, 12_131.0));
+                assert_eq!(
+                    (&a.xs, &a.ys, &a.values),
+                    (&b.xs, &b.ys, &b.values),
+                    "inset {inset} {detail:?}"
+                );
+            }
+        }
+    }
+
     /// An infinite or NaN blur draws finite positions.
     #[test]
     fn an_infinite_blur_is_clamped() {
