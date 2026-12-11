@@ -1248,6 +1248,8 @@ mod grid_in_flex_tests;
 #[cfg(test)]
 mod grid_inline_item_percent_tests;
 #[cfg(all(test, feature = "headless"))]
+mod has_checked_property_tests;
+#[cfg(all(test, feature = "headless"))]
 mod rotated_clip_tests;
 #[cfg(all(test, feature = "headless"))]
 mod grid_auto_repeat_percent_tests;
@@ -50622,20 +50624,37 @@ fn has_compound_matches(node: &Rc<Node>, compound: &str) -> bool {
     // The hovered and pressed elements carry their marks here as they do
     // in the build (`live_attributes`): `.post:has(.btn:hover)` (LAT3).
     // The focus marks likewise (CH2.E22: `form:has(input:focus)`).
+    let tag = tag_name.to_lowercase();
     let marks = walk_marks(node.id.raw());
+    // The checkedness a click or a script set (`checked_states`) over the control's own attribute, as the
+    // build reads it (`live_attributes`): `.row:has(input:checked)` follows `input.checked = true`.
+    let checked = match tag.as_str() {
+        "input" | "option" => WALK
+            .with(|w| w.borrow().checked.get(&node.id.raw()).copied())
+            .filter(|on| *on != attributes.contains_key(checkedness_attribute(&tag))),
+        _ => None,
+    };
     let marked;
-    let attributes = match marks.is_empty() {
+    let attributes = match marks.is_empty() && checked.is_none() {
         true => attributes,
         false => {
             let mut live = attributes.clone();
             for mark in marks {
                 live.insert(mark.to_string(), String::new());
             }
+            match checked {
+                Some(true) => {
+                    live.insert(checkedness_attribute(&tag).to_string(), String::new());
+                }
+                Some(false) => {
+                    live.remove(checkedness_attribute(&tag));
+                }
+                None => {}
+            }
             marked = live;
             &marked
         }
     };
-    let tag = tag_name.to_lowercase();
     let has_children = Engine::node_has_children(node);
     let sib = match prepared.is_context_free() {
         true => SiblingContext::SOLE.with_children(has_children),
