@@ -299,6 +299,19 @@ pub(crate) fn order_probe(cmd: &DisplayCommand) -> Option<(Batch, Option<Rect>)>
         | C::LinearGradient { rect, .. }
         | C::RadialGradient { rect, .. }
         | C::ConicGradient { rect, .. } => (Batch::Image, Some(grown(rect, FRINGE))),
+        // The vector shapes keep counting everything batched above them, as
+        // before they had cull bounds (SCROLL-LAG-2 A1 changes what is
+        // culled, not when a frame flushes).
+        C::FillRect { .. }
+        | C::StrokeRect { .. }
+        | C::FillCircle { .. }
+        | C::StrokeCircle { .. }
+        | C::FillEllipse { .. }
+        | C::Line { .. }
+        | C::Polyline { .. }
+        | C::FillPolygon { .. }
+        | C::GradientPolygon { .. }
+        | C::StrokePolygon { .. } => (Batch::Image, None),
         // Borders are bounded; form controls, canvas shapes and gradient
         // text are not.
         _ => (Batch::Image, paint_bounds(cmd)),
