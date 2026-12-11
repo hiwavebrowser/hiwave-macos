@@ -9,9 +9,11 @@
 //! the frame failed.
 //!
 //! Only commands whose paint is bounded by their own fields are culled,
-//! with a margin for antialiasing and glyph overhang; everything else
-//! (state pushes and pops, shadows, filters, gradients, form controls,
-//! ...) is always processed, so the clip, transform, opacity and stacking
+//! with a margin for antialiasing and glyph overhang: fills, borders, text
+//! with advances, decorations, images and, since SCROLL-LAG-2 A1, the
+//! gradients, box shadows (with their blur's reach) and vector shapes.
+//! Everything else (state pushes and pops, filters, background images, form
+//! controls, ...) is always processed, so the clip, transform, opacity and stacking
 //! stacks are exactly what they were. Fixed content needs nothing special:
 //! `PushViewportFixed` undoes the scroll in the transform stack, and the
 //! cull tests the command where the current transform puts it. A clip only
@@ -131,6 +133,57 @@ pub(crate) fn paint_bounds(cmd: &DisplayCommand) -> Option<Rect> {
         }
         // `ObjectFit::paint_quad` clips the image to its content box.
         DisplayCommand::Image { content_box, .. } => *content_box,
+        // SCROLL-LAG-2 A1. A gradient paints inside its own box (its cells
+        // and strips are clamped to it).
+        DisplayCommand::LinearGradient { rect, .. }
+        | DisplayCommand::RadialGradient { rect, .. }
+        | DisplayCommand::ConicGradient { rect, .. } => *rect,
+        // An inset shadow is clipped to the padding box it sits in. An outer
+        // one is the box moved by its offset, grown by the spread and by the
+        // blur's reach (`shadow_blur::reach_of`: three sigmas, 1.5 x the
+        // blur radius); twice the radius, as `order_probe` takes it.
+        DisplayCommand::BoxShadow {
+            rect,
+            offset_x,
+            offset_y,
+            blur_radius,
+            spread_radius,
+            inset,
+            ..
+        } => {
+            if !*inset {
+                reach = offset_x.abs().max(offset_y.abs()) + spread_radius.abs() + 2.0 * blur_radius.abs();
+            }
+            *rect
+        }
+        // The vector shapes: their own geometry, a stroke reaching its whole
+        // width past it (half is enough for the line itself; the rest covers
+        // joins and caps).
+        DisplayCommand::FillRect { rect, .. } | DisplayCommand::FillEllipse { rect, .. } => *rect,
+        DisplayCommand::StrokeRect { rect, width, .. } => {
+            reach = width.abs();
+            *rect
+        }
+        DisplayCommand::FillCircle { cx, cy, radius, .. } => {
+            let r = radius.abs();
+            Rect::new(cx - r, cy - r, 2.0 * r, 2.0 * r)
+        }
+        DisplayCommand::StrokeCircle { cx, cy, radius, width, .. } => {
+            reach = width.abs();
+            let r = radius.abs();
+            Rect::new(cx - r, cy - r, 2.0 * r, 2.0 * r)
+        }
+        DisplayCommand::Line { x1, y1, x2, y2, width, .. } => {
+            reach = width.abs();
+            Rect::new(x1.min(*x2), y1.min(*y2), (x2 - x1).abs(), (y2 - y1).abs())
+        }
+        DisplayCommand::Polyline { points, width, .. } | DisplayCommand::StrokePolygon { points, width, .. } => {
+            reach = width.abs();
+            points_box(points)?
+        }
+        DisplayCommand::FillPolygon { points, .. } | DisplayCommand::GradientPolygon { points, .. } => {
+            points_box(points)?
+        }
         _ => return None,
     };
     let finite = rect.x.is_finite()
@@ -150,6 +203,19 @@ pub(crate) fn paint_bounds(cmd: &DisplayCommand) -> Option<Rect> {
             rect.height.abs() + 2.0 * pad,
         )
     })
+}
+
+/// The box around `points`; `None` for no points (nothing to bound).
+fn points_box(points: &[(f32, f32)]) -> Option<Rect> {
+    let (first, rest) = points.split_first()?;
+    let (mut x0, mut y0, mut x1, mut y1) = (first.0, first.1, first.0, first.1);
+    for (x, y) in rest {
+        x0 = x0.min(*x);
+        y0 = y0.min(*y);
+        x1 = x1.max(*x);
+        y1 = y1.max(*y);
+    }
+    Some(Rect::new(x0, y0, x1 - x0, y1 - y0))
 }
 
 /// What the fast path's paint-order check needs to know about `cmd`
