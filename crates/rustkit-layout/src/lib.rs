@@ -7386,7 +7386,21 @@ impl LayoutBox {
             return;
         }
         let width = cb.content.width;
-        let (left, right) = floats.available_width(cursor_y, width);
+        // A box with `clear` is laid out below the floats it clears
+        // (`apply_clearance` moves it after its layout): the band beside
+        // it is the one at that level, not at the cursor. Narrowed at the
+        // cursor, a `clear: both; display: flex` box after a 180px float
+        // sat under it at x 180, 620 wide (Chrome: 0, 800).
+        let bottoms = |v: &Vec<FloatExclusion>| v.iter().map(|f| f.rect.bottom()).fold(0.0, f32::max);
+        let y = match child.clear {
+            Clear::None => cursor_y,
+            Clear::Left => cursor_y.max(bottoms(&floats.left_floats)),
+            Clear::Right => cursor_y.max(bottoms(&floats.right_floats)),
+            _ => cursor_y
+                .max(bottoms(&floats.left_floats))
+                .max(bottoms(&floats.right_floats)),
+        };
+        let (left, right) = floats.available_width(y, width);
         if left > 0.0 || right < width {
             // The box's own margins may lie over the floats: only the part of a
             // float that reaches past a margin narrows it (Chrome 148: margin-left
