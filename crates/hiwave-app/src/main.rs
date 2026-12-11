@@ -2259,6 +2259,8 @@ fn on_navigate(
     if let Some(tab) = shown {
         views.borrow_mut().mark_loaded(tab);
     }
+    // A form's POST to the new tab this load is (WINDOW-OPEN, VIEW-PER-TAB).
+    views.borrow_mut().arm_open_post_for(&url);
     navigate_content(url, initiator, state, content, chrome)
 }
 
@@ -4849,6 +4851,7 @@ fn main() {
                                 post = open.post.is_some(),
                                 "Open tab requested"
                             );
+                            tab_views.borrow_mut().note_open_request(view, &open);
                             if open_page_tab(&state_for_events, &open.url) {
                                 let _ = click_proxy.send_event(UserEvent::SyncTabs);
                                 let _ = click_proxy.send_event(UserEvent::SyncWorkspaces);

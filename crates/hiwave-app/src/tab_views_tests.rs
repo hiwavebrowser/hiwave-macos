@@ -547,3 +547,117 @@ fn cookies_are_shared_across_tab_views() {
         assert!(sent.contains("sid=tab-a-login"), "{mode:?}: tab C sent {sent:?} after tab A's view was dropped");
     }
 }
+
+/// A server for a POST form aimed at a new tab: `/p` is the form, and any other path answers
+/// with the request's method, path and body in `#landed`.
+fn post_server() -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut request = Vec::new();
+            let mut buf = [0u8; 4096];
+            let end = loop {
+                match stream.read(&mut buf) {
+                    Ok(0) | Err(_) => break None,
+                    Ok(n) => request.extend_from_slice(&buf[..n]),
+                }
+                if let Some(i) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break Some(i + 4);
+                }
+            };
+            let Some(end) = end else { continue };
+            let head = String::from_utf8_lossy(&request[..end]).to_string();
+            let length: usize = head
+                .lines()
+                .find_map(|l| l.split_once(':').filter(|(n, _)| n.eq_ignore_ascii_case("content-length")))
+                .and_then(|(_, v)| v.trim().parse().ok())
+                .unwrap_or(0);
+            while request.len() < end + length {
+                match stream.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => request.extend_from_slice(&buf[..n]),
+                }
+            }
+            let mut first = head.lines().next().unwrap_or("").split(' ');
+            let (method, path) = (first.next().unwrap_or(""), first.next().unwrap_or("/"));
+            let body = if path == "/p" {
+                "<!doctype html><title>form</title><body style='margin:0'>\
+                 <form method=post action='/s' target=_blank><input type=hidden name=q value=x>\
+                 <button id=b style='display:block;margin:0;width:200px;height:40px'>go</button></form></body>"
+                    .to_string()
+            } else {
+                let sent = String::from_utf8_lossy(&request[end..]);
+                format!("<!doctype html><title>landed</title><pre id=landed>{method} {path} {sent}</pre>")
+            };
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    format!("http://127.0.0.1:{port}")
+}
+
+/// WINDOW-OPEN x VIEW-PER-TAB (R2 on #1850): a person's click on a `method=post
+/// target=_blank` form opens a tab, and the view that loads that tab sends the POST with its
+/// body. Flag off that is the one shared view the form was on; flag on it is the new tab's own
+/// view, and the form's view forgets the POST (its own later load of that URL is a GET). This
+/// makes the event loop's calls: `note_open_request` for each tab the page asked for, then
+/// `arm_open_post_for` before the shown view loads it (`on_navigate`).
+#[test]
+fn a_post_form_aimed_at_a_new_tab_posts_from_the_view_that_loads_it() {
+    let landed = "document.getElementById('landed') ? document.getElementById('landed').textContent : 'none'";
+    for mode in MODES {
+        for per_tab in [false, true] {
+            let case = format!("{mode:?} per_tab={per_tab}");
+            let base = post_server();
+            let (a, b) = (TabId(9161), TabId(9162));
+            let mut views = TabViews::new(per_tab, Some(a), make(mode));
+            let form = views.active_content();
+            load_url(&form, &format!("{base}/p"));
+            views.mark_loaded(a);
+            assert_eq!(read_until(&form, "document.title", |t| t == "form"), "form", "{case}");
+            let rect = read(
+                &form,
+                "(function(){var r = document.getElementById('b').getBoundingClientRect(); \
+                 return (r.left + r.width / 2) + ',' + (r.top + r.height / 2);})()",
+            );
+            let (x, y) = rect.split_once(',').expect("a rect");
+            let (x, y): (f32, f32) = (x.parse().unwrap(), y.parse().unwrap());
+            rk(&form).mouse_down_at_point(x, y);
+            rk(&form).click_at_point(x, y);
+            let deadline = Instant::now() + WAIT;
+            let opened = loop {
+                let opened = rk(&form).take_open_requests();
+                if !opened.is_empty() || Instant::now() >= deadline {
+                    break opened;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            };
+            assert_eq!(opened.len(), 1, "{case}: one tab: {opened:?}");
+            let open = &opened[0];
+            assert!(open.post.is_some(), "{case}: the request carries the POST");
+            views.note_open_request(rk(&form), open);
+
+            // The event loop: the new tab is selected, then the shown view loads its URL.
+            assert_eq!(views.activate(b, || Some(make(mode))), Activation::Shown { load: true }, "{case}");
+            let shown = views.active_content();
+            assert_eq!(Arc::ptr_eq(&shown, &form), !per_tab, "{case}: which view shows the tab");
+            views.arm_open_post_for(&open.url);
+            load_url(&shown, &open.url);
+            views.mark_loaded(b);
+            let got = read_until(&shown, landed, |t| t != "none");
+            assert_eq!(got, "POST /s q=x", "{case}: what the new tab's server saw");
+
+            if per_tab {
+                // The form's own view no longer has the POST armed.
+                load_url(&form, &open.url);
+                let got = read_until(&form, landed, |t| t != "none");
+                assert_eq!(got, "GET /s ", "{case}: the form's view sent a stale POST");
+            }
+        }
+    }
+}

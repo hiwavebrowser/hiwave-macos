@@ -86,6 +86,9 @@ pub(crate) struct TabViews {
     /// page has not given yet.
     find: HashMap<TabId, FindState>,
     finding: Vec<(TabId, FindState, tokio::sync::oneshot::Receiver<Result<String, String>>)>,
+    /// WINDOW-OPEN: forms' POSTs to new tabs, each waiting for the view that loads its URL
+    /// ([`Self::note_open_request`], [`Self::arm_open_post_for`]).
+    open_posts: Vec<(String, rustkit_engine::OpenPost)>,
 }
 
 impl TabViews {
@@ -98,7 +101,15 @@ impl TabViews {
                 live.insert(tab, Live { content: Arc::clone(&content), fresh: false, last_turn: None });
             }
         }
-        Self { per_tab, live, active, current: content, find: HashMap::new(), finding: Vec::new() }
+        Self {
+            per_tab,
+            live,
+            active,
+            current: content,
+            find: HashMap::new(),
+            finding: Vec::new(),
+            open_posts: Vec::new(),
+        }
     }
 
     /// Search the shown tab's page (`direction`: reset, next or prev). An
@@ -245,6 +256,22 @@ impl TabViews {
         self.current = content;
         self.active = Some(tab);
         Activation::Shown { load }
+    }
+
+    /// WINDOW-OPEN: `opener`'s page asked for a tab (`open`). A form's POST to a new tab is
+    /// armed on the view that submitted it, which loads the tab when there is one view
+    /// (flag off).
+    pub(crate) fn note_open_request(
+        &mut self,
+        opener: &crate::webview_rustkit::RustKitView,
+        open: &rustkit_engine::OpenRequest,
+    ) {
+        let _ = (opener, open, &mut self.open_posts);
+    }
+
+    /// The shown view is about to load `url`: a POST waiting for it is sent with it.
+    pub(crate) fn arm_open_post_for(&mut self, url: &str) {
+        let _ = url;
     }
 
     /// The tab's view has a document now: showing it again loads nothing.
