@@ -178,3 +178,44 @@ fn a_stuck_audio_clock_does_not_slow_the_picture() {
         "the picture moved {moved:.3} s in {real:.3} s of play"
     );
 }
+
+/// R2 on #1832: a rate change while playing (a speed control) restarts the sound at the
+/// new rate at once. The output kept its old rate until the 0.25 s drift check
+/// re-anchored it, so for the first half second at 2x the sound fell 0.05 s behind the
+/// picture every 0.1 s.
+#[test]
+fn a_rate_change_while_playing_moves_the_sound_with_the_picture() {
+    let mut page = Page::open_with(Some(Arc::new(NoPlayers)));
+    page.engine
+        .execute_script(
+            page.view,
+            "window.__ready = false; (async () => { const r = new Rig(); window.__rig = r; \
+             await r.open(); r.add('video/mp4; codecs=\"avc1.42E01E, mp4a.40.2\"'); \
+             for (const s of ['init.mp4', 'seg1.m4s', 'seg2.m4s', 'seg3.m4s', 'seg4.m4s']) \
+             await r.append(0, '/av/' + s); r.ms.endOfStream(); window.__ready = true; })(); 0",
+        )
+        .expect("case");
+    until(&mut page, "window.__ready");
+    page.engine
+        .execute_script(page.view, "__rig.v.play(); 0")
+        .expect("play");
+    // Past the start wait, in step.
+    run(&mut page, 700);
+    let (t0, at) = (position(&mut page), Instant::now());
+    page.engine
+        .execute_script(page.view, "__rig.v.playbackRate = 2; 0")
+        .expect("rate");
+    for step in 1..=5 {
+        run(&mut page, 100);
+        let t = position(&mut page);
+        let (a, _) = audio(&page).expect("an audio output while playing");
+        assert!(
+            (a - t).abs() < IN_STEP,
+            "{} ms into rate 2: audio {a} vs position {t}",
+            step * 100
+        );
+    }
+    let moved = position(&mut page) - t0;
+    let real = at.elapsed().as_secs_f64();
+    assert!(moved > 1.7 * real, "at rate 2 the position moved {moved:.3} s in {real:.3} s");
+}
