@@ -1499,8 +1499,8 @@ impl EndpointSide {
     }
 
     /// Commands waiting: those a load's safe point kept, then the channel,
-    /// with adjacent resizes, renders and live turns collapsed. Clicks and
-    /// keys keep their order.
+    /// with adjacent resizes, renders, live turns, moves and wheel steps
+    /// collapsed. Clicks and keys keep their order.
     pub(crate) fn drain_coalesced(&mut self) -> Vec<PageCmd> {
         let mut batch: Vec<PageCmd> = self.deferred.drain(..).collect();
         for _ in 0..64 {
@@ -2252,6 +2252,41 @@ pub(crate) fn coalesce(batch: Vec<PageCmd>) -> Vec<PageCmd> {
                     out.remove(i);
                 }
                 out.push(PageCmd::Input(PageInput::MouseMove { x, y }));
+            }
+            // A wheel step joins an earlier one that only input marks and
+            // renders separate it from, with the deltas summed and the
+            // latest pointer position: the page scrolls once and hears one
+            // `wheel` and one `scroll` for what queued while its thread was
+            // busy, as Chromium merges wheel events once a frame (SCROLL-
+            // LAG-2 A3: autotrader's ~31 ms of page work per trackpad event,
+            // ~120 a second, queued into a 3.6 s input-to-present backlog).
+            // Only steps of one kind merge (a gesture's with a gesture's, a
+            // mouse wheel's with a mouse wheel's), and a step the platform
+            // says begins a gesture starts its own: the first wheel of a
+            // sequence is the one a page may cancel (WHL3) and picks the
+            // scroller. Momentum steps continue their gesture and merge.
+            // Every mark stays, so input-to-present counts from the first.
+            PageCmd::Input(PageInput::ScrollAt { x, y, dx, dy, gesture, began }) => {
+                let earlier = out
+                    .iter()
+                    .rposition(|c| !matches!(c, PageCmd::NoteInput { .. } | PageCmd::Render { .. }))
+                    .filter(|&i| {
+                        !began
+                            && matches!(out[i], PageCmd::Input(PageInput::ScrollAt { gesture: kind, .. }) if kind == gesture)
+                    });
+                match earlier.map(|i| out.remove(i)) {
+                    Some(PageCmd::Input(PageInput::ScrollAt { dx: before_x, dy: before_y, began: first, .. })) => {
+                        out.push(PageCmd::Input(PageInput::ScrollAt {
+                            x,
+                            y,
+                            dx: before_x + dx,
+                            dy: before_y + dy,
+                            gesture,
+                            began: first,
+                        }));
+                    }
+                    _ => out.push(PageCmd::Input(PageInput::ScrollAt { x, y, dx, dy, gesture, began })),
+                }
             }
             PageCmd::PumpLive { elapsed_ms, reply } => {
                 if matches!(out.last(), Some(PageCmd::PumpLive { .. })) {
