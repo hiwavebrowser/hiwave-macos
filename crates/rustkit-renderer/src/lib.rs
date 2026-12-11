@@ -510,13 +510,6 @@ pub struct Renderer {
     // Backdrop filter pipelines (compute shaders for blur + color filters)
     backdrop_filter_pipelines: pipeline::BackdropFilterPipelines,
 
-    // GPU gradient pipeline
-    gradient_pipeline: pipeline::GradientPipeline,
-
-    /// Enable GPU gradient rendering (controlled by RUSTKIT_GPU_GRADIENTS env var)
-    /// When disabled, uses cell-by-cell rendering for gradients
-    gpu_gradients_enabled: bool,
-
     // Uniform buffer
     uniform_buffer: wgpu::Buffer,
     uniform_bind_group: wgpu::BindGroup,
@@ -542,11 +535,6 @@ pub struct Renderer {
     shadow_meshes: shadow_blur::MeshCache,
     /// The glyph-key size each text draw takes (`glyph::SizeHistory`).
     size_history: crate::glyph::SizeHistory,
-
-    // GPU gradient queues for batched rendering
-    gradient_queue: Vec<QueuedLinearGradient>,
-    radial_gradient_queue: Vec<QueuedRadialGradient>,
-    conic_gradient_queue: Vec<QueuedConicGradient>,
 
     // State stacks
     clip_stack: Vec<ClipEntry>,
@@ -689,45 +677,6 @@ pub struct StackingContext {
     pub rect: Rect,
 }
 
-/// A queued linear gradient to be rendered with the GPU shader.
-/// Enable GPU gradients via RUSTKIT_GPU_GRADIENTS=1 environment variable.
-#[derive(Debug, Clone)]
-struct QueuedLinearGradient {
-    rect: Rect,
-    angle_rad: f32,
-    stops: Vec<(f32, rustkit_css::ColorF32)>,
-    repeating: bool,
-    border_radius: rustkit_layout::BorderRadius,
-}
-
-/// A queued radial gradient to be rendered with the GPU shader.
-#[derive(Debug, Clone)]
-struct QueuedRadialGradient {
-    rect: Rect,
-    /// X radius in pixels
-    rx: f32,
-    /// Y radius in pixels
-    ry: f32,
-    /// Center position (0-1 normalized within rect)
-    center: (f32, f32),
-    stops: Vec<(f32, rustkit_css::ColorF32)>,
-    repeating: bool,
-    border_radius: rustkit_layout::BorderRadius,
-}
-
-/// A queued conic gradient to be rendered with the GPU shader.
-#[derive(Debug, Clone)]
-struct QueuedConicGradient {
-    rect: Rect,
-    /// Starting angle in radians
-    from_angle_rad: f32,
-    /// Center position (0-1 normalized within rect)
-    center: (f32, f32),
-    stops: Vec<(f32, rustkit_css::ColorF32)>,
-    repeating: bool,
-    border_radius: rustkit_layout::BorderRadius,
-}
-
 impl Renderer {
     /// Create a new renderer.
     pub fn new(
@@ -860,13 +809,6 @@ impl Renderer {
         // Create backdrop filter pipelines (compute shaders for blur + color filters)
         let backdrop_filter_pipelines = pipeline::create_backdrop_filter_pipelines(&device);
 
-        // Create GPU gradient pipeline
-        let gradient_pipeline = pipeline::create_gradient_pipeline(
-            &device,
-            surface_format,
-            &uniform_bind_group_layout,
-        );
-
         // Create caches
         let texture_cache = TextureCache::new(&device, texture_bind_group_layout.clone());
         let glyph_cache = GlyphCache::new(&device, &queue, texture_bind_group_layout.clone())?;
@@ -882,27 +824,6 @@ impl Renderer {
             ..Default::default()
         });
 
-        // GPU gradients: the flag is READ but the path is NOT IMPLEMENTED.
-        //
-        // The queues below are pushed to and cleared, never drained:
-        // `render_linear_gradient_gpu` has zero callers, and draw_linear_gradient
-        // does `push(...); return;` — skipping the CPU path. Honouring this flag
-        // therefore DELETED EVERY GRADIENT ON THE PAGE, silently, with the CPU
-        // renderer bypassed and nothing drawn in its place.
-        //
-        // Forced off until the queues are actually drained. The flag still logs
-        // loudly so an operator who sets it learns it did nothing, rather than
-        // debugging vanished gradients. Do NOT flip this to `is_ok()` without
-        // first wiring flush_to to consume the three queues.
-        let gpu_gradients_requested = std::env::var("RUSTKIT_GPU_GRADIENTS").is_ok();
-        if gpu_gradients_requested {
-            tracing::warn!(
-                "RUSTKIT_GPU_GRADIENTS is set but GPU gradient rendering is NOT implemented \
-                 (the queues are never drained). Ignoring the flag and using the CPU path. \
-                 Honouring it would render no gradients at all."
-            );
-        }
-        let gpu_gradients_enabled = false;
         let max_buffer_bytes = device.limits().max_buffer_size.min(MAX_BUFFER_SIZE);
 
         Ok(Self {
@@ -917,8 +838,6 @@ impl Renderer {
             clip_mask_pipeline,
             image_pipeline,
             backdrop_filter_pipelines,
-            gradient_pipeline,
-            gpu_gradients_enabled,
             uniform_buffer,
             uniform_bind_group,
             viewport_size: (800, 600),
@@ -933,9 +852,6 @@ impl Renderer {
             image_runs: Vec::with_capacity(64),
             shadow_meshes: shadow_blur::MeshCache::default(),
             size_history: crate::glyph::SizeHistory::default(),
-            gradient_queue: Vec::with_capacity(64),
-            radial_gradient_queue: Vec::with_capacity(16),
-            conic_gradient_queue: Vec::with_capacity(16),
             clip_stack: Vec::new(),
             clip_pieces: Vec::new(),
             stacking_contexts: Vec::new(),
@@ -1306,64 +1222,6 @@ impl Renderer {
         self.recorded();
     }
 
-    /// Flush batched vertices before rendering a GPU gradient.
-    /// This ensures correct z-order: batched content renders before the gradient.
-    fn flush_batches_for_gradient(&mut self, target: &wgpu::TextureView, clear: bool) -> Result<(), RendererError> {
-        self.settle_opacity();
-        self.tally_flush();
-        if self.color_vertices.is_empty()
-            && self.texture_vertices.is_empty()
-            && self.image_vertices.is_empty()
-        {
-            // Nothing to flush, but if this is the first call we still need to clear
-            if clear {
-                let mut slot = frame_slot(&self.frame_encoder, &self.device);
-                let encoder = slot.as_mut().expect("frame encoder");
-                {
-                    let _render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                        label: Some("Clear Pass"),
-                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            view: target,
-                            resolve_target: None,
-                            ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(self.first_clear()),
-                                store: wgpu::StoreOp::Store,
-                            },
-                        })],
-                        depth_stencil_attachment: None,
-                        timestamp_writes: None,
-                        occlusion_query_set: None,
-                    });
-                }
-                drop(slot);
-                self.recorded();
-            }
-            return Ok(());
-        }
-
-        let load = if clear {
-            wgpu::LoadOp::Clear(self.first_clear())
-        } else {
-            wgpu::LoadOp::Load
-        };
-        let draws = self.batch_draws();
-        self.record_pass(target, load, &draws);
-
-        // Clear batches after flushing
-        self.color_vertices.clear();
-        self.color_indices.clear();
-        self.texture_vertices.clear();
-        self.texture_indices.clear();
-        self.color_glyph_vertices.clear();
-        self.color_glyph_indices.clear();
-        self.glyph_grid.clear();
-        self.image_vertices.clear();
-        self.image_indices.clear();
-        self.image_runs.clear();
-        self.opacity_scopes.rebase();
-        Ok(())
-    }
-
     /// Draw the lists that follow scrolled by `offset`: the list stays in
     /// document coordinates and the whole of it is drawn inside one
     /// translate by `-offset`, except a `position: fixed` run
@@ -1635,9 +1493,6 @@ impl Renderer {
         self.image_vertices.clear();
         self.image_indices.clear();
         self.image_runs.clear();
-        self.gradient_queue.clear();
-        self.radial_gradient_queue.clear();
-        self.conic_gradient_queue.clear();
         self.clip_stack.clear();
         self.stacking_contexts.clear();
         self.transform_stack.clear();
@@ -1661,26 +1516,13 @@ impl Renderer {
             .iter()
             .any(|cmd| matches!(cmd, DisplayCommand::BackdropFilter { .. }));
 
-        // Check if there are any GPU gradients that need z-order aware rendering
-        let has_gpu_gradients = self.gpu_gradients_enabled && commands.iter().any(|cmd| {
-            matches!(cmd,
-                DisplayCommand::LinearGradient { .. } |
-                DisplayCommand::RadialGradient { .. } |
-                DisplayCommand::ConicGradient { .. }
-            )
-        });
-
-        if has_gpu_gradients && !has_backdrop {
-            // Use GPU gradient path - flush batches before each gradient for correct z-order
-            self.execute_with_gpu_gradients(commands, target)?;
-        } else {
-            // Fast path - no backdrop blur or GPU gradients, process normally.
+        {
             // One z-order hazard remains: the batch flush draws ALL color
             // quads before ALL glyph quads, so a solid fill that arrives
             // AFTER glyphs are batched — e.g. a positioned box's background
             // painting above in-flow text per CSS 2.1 Appendix E — would be
             // drawn UNDER that text. Flush first so paint follows command
-            // order (same discipline as the GPU-gradient path).
+            // order.
             //
             // An opacity scope is drawn into a layer of its own and the
             // layer is laid over what is under it, faded: the group is
@@ -1919,369 +1761,6 @@ impl Renderer {
             self.image_indices.len() * size_of::<u32>(),
         ];
         bytes.iter().any(|&b| b as u64 >= self.max_batch_bytes)
-    }
-
-    /// Execute commands with GPU gradient support for correct z-order.
-    ///
-    /// This method flushes batched content BEFORE each gradient to ensure
-    /// parent gradients render behind child content (correct DOM z-order).
-    fn execute_with_gpu_gradients(
-        &mut self,
-        commands: &[DisplayCommand],
-        target: &wgpu::TextureView,
-    ) -> Result<(), RendererError> {
-        let mut is_first_flush = true;
-
-        for (i, cmd) in commands.iter().enumerate() {
-            // Check if this is a GPU gradient command
-            let is_gpu_gradient = matches!(cmd,
-                DisplayCommand::LinearGradient { .. } |
-                DisplayCommand::RadialGradient { .. } |
-                DisplayCommand::ConicGradient { .. }
-            );
-
-            if is_gpu_gradient {
-                // Flush batched content FIRST (before gradient)
-                // This ensures children render before their parent's gradient
-                self.flush_batches_for_gradient(target, is_first_flush)?;
-                is_first_flush = false;
-
-                // Render the gradient directly (inline, not queued)
-                self.render_gpu_gradient_inline(cmd, target);
-            } else {
-                // Process command normally (batched), ordered as in the
-                // blur path.
-                let culled = self.culled(cmd);
-                if self.order_flush_needed(commands, i, culled) {
-                    self.stats.overlap_flushes += 1;
-                    self.flush_batches_for_gradient(target, is_first_flush)?;
-                    is_first_flush = false;
-                } else if !culled && self.batches_full() && !is_decoration(cmd) {
-                    self.flush_batches_for_gradient(target, is_first_flush)?;
-                    is_first_flush = false;
-                }
-                if !culled {
-                    self.process_command(cmd);
-                }
-            }
-        }
-        self.end_scroll_translate();
-
-        // Flush any remaining batched content
-        if !self.color_vertices.is_empty()
-            || !self.texture_vertices.is_empty()
-            || !self.image_vertices.is_empty()
-        {
-            self.flush_batches_for_gradient(target, is_first_flush)?;
-        }
-
-        Ok(())
-    }
-
-    /// Render a GPU gradient inline (immediately, not queued).
-    /// Called from execute_with_gpu_gradients() for correct z-order.
-    fn render_gpu_gradient_inline(&mut self, cmd: &DisplayCommand, target: &wgpu::TextureView) {
-        match cmd {
-            DisplayCommand::LinearGradient { rect, direction, stops, repeating, border_radius } => {
-                self.render_linear_gradient_inline(*rect, *direction, stops, *repeating, *border_radius, target);
-            }
-            DisplayCommand::RadialGradient { rect, shape, size, center, stops, repeating, border_radius } => {
-                self.render_radial_gradient_inline(*rect, *shape, *size, *center, stops, *repeating, *border_radius, target);
-            }
-            DisplayCommand::ConicGradient { rect, from_angle, center, stops, repeating, border_radius } => {
-                self.render_conic_gradient_inline(*rect, *from_angle, *center, stops, *repeating, *border_radius, target);
-            }
-            _ => {}
-        }
-    }
-
-    /// Render a linear gradient directly to the target (inline GPU path).
-    fn render_linear_gradient_inline(
-        &self,
-        rect: Rect,
-        direction: rustkit_css::GradientDirection,
-        stops: &[rustkit_css::ColorStop],
-        repeating: bool,
-        border_radius: rustkit_layout::BorderRadius,
-        target: &wgpu::TextureView,
-    ) {
-        if stops.is_empty() || rect.width <= 0.0 || rect.height <= 0.0 {
-            return;
-        }
-
-        // Convert direction to angle in radians
-        let angle_deg = direction.to_degrees();
-        let angle_rad = angle_deg.to_radians();
-
-        // Calculate gradient geometry
-        let (sin_a, cos_a) = (angle_rad.sin(), angle_rad.cos());
-        let half_width = rect.width / 2.0;
-        let half_height = rect.height / 2.0;
-        let gradient_half_length = (half_width * sin_a.abs() + half_height * cos_a.abs()).max(0.001);
-
-        // Check if any stop uses pixel positions
-        let has_pixel_positions = stops.iter().any(|s| {
-            s.position.as_ref().map(|p| p.is_pixels()).unwrap_or(false)
-        });
-
-        // Calculate repeat length for pixel-based repeating gradients
-        let repeat_length_pixels = if repeating && has_pixel_positions {
-            stops.last()
-                .and_then(|s| s.position.as_ref())
-                .map(|p| match p {
-                    rustkit_css::StopPosition::Pixels(px) => *px,
-                    rustkit_css::StopPosition::Percent(pct) => *pct * gradient_half_length * 2.0,
-                })
-                .unwrap_or(gradient_half_length * 2.0)
-                .max(0.001)
-        } else {
-            gradient_half_length * 2.0
-        };
-
-        // Normalize stops
-        let normalized_stops: Vec<(f32, rustkit_css::ColorF32)> = stops.iter().enumerate()
-            .map(|(i, stop)| {
-                let pos = match &stop.position {
-                    Some(p) => {
-                        if has_pixel_positions && repeating {
-                            match p {
-                                rustkit_css::StopPosition::Pixels(px) => *px / repeat_length_pixels,
-                                rustkit_css::StopPosition::Percent(pct) => *pct,
-                            }
-                        } else {
-                            match p {
-                                rustkit_css::StopPosition::Percent(pct) => *pct,
-                                rustkit_css::StopPosition::Pixels(px) => *px / (gradient_half_length * 2.0),
-                            }
-                        }
-                    }
-                    None => {
-                        if stops.len() == 1 { 0.5 } else { i as f32 / (stops.len() - 1) as f32 }
-                    }
-                };
-                (pos, rustkit_css::ColorF32::from_color(stop.color))
-            })
-            .collect();
-
-        // Render using GPU
-        self.render_linear_gradient_gpu_with_clear(
-            target,
-            rect,
-            angle_rad,
-            &normalized_stops,
-            repeating,
-            border_radius,
-            None, // LoadOp::Load to preserve previous content
-        );
-    }
-
-    /// Render a radial gradient directly to the target (inline GPU path).
-    fn render_radial_gradient_inline(
-        &self,
-        rect: Rect,
-        shape: rustkit_css::RadialShape,
-        size: rustkit_css::RadialSize,
-        center: (f32, f32),
-        stops: &[rustkit_css::ColorStop],
-        repeating: bool,
-        border_radius: rustkit_layout::BorderRadius,
-        target: &wgpu::TextureView,
-    ) {
-        if stops.is_empty() || rect.width <= 0.0 || rect.height <= 0.0 {
-            return;
-        }
-
-        // Calculate radii based on shape and size
-        let (rx, ry) = self.calculate_radial_radii(rect, shape, size, center);
-
-        // Check if any stop uses pixel positions
-        let has_pixel_positions = stops.iter().any(|s| {
-            s.position.as_ref().map(|p| p.is_pixels()).unwrap_or(false)
-        });
-
-        // Calculate repeat length for pixel-based repeating gradients
-        let repeat_length_pixels = if repeating && has_pixel_positions {
-            stops.last()
-                .and_then(|s| s.position.as_ref())
-                .map(|p| match p {
-                    rustkit_css::StopPosition::Pixels(px) => *px,
-                    rustkit_css::StopPosition::Percent(pct) => *pct * rx.max(ry),
-                })
-                .unwrap_or(rx.max(ry))
-                .max(0.001)
-        } else {
-            rx.max(ry)
-        };
-
-        // Normalize stops
-        let normalized_stops: Vec<(f32, rustkit_css::ColorF32)> = stops.iter().enumerate()
-            .map(|(i, stop)| {
-                let pos = match &stop.position {
-                    Some(p) => {
-                        if has_pixel_positions && repeating {
-                            match p {
-                                rustkit_css::StopPosition::Pixels(px) => *px / repeat_length_pixels,
-                                rustkit_css::StopPosition::Percent(pct) => *pct,
-                            }
-                        } else {
-                            match p {
-                                rustkit_css::StopPosition::Percent(pct) => *pct,
-                                rustkit_css::StopPosition::Pixels(px) => *px / rx.max(ry).max(0.001),
-                            }
-                        }
-                    }
-                    None => {
-                        if stops.len() == 1 { 0.5 } else { i as f32 / (stops.len() - 1) as f32 }
-                    }
-                };
-                (pos, rustkit_css::ColorF32::from_color(stop.color))
-            })
-            .collect();
-
-        // Render using GPU
-        self.render_radial_gradient_gpu(
-            target,
-            rect,
-            rx, ry,
-            center,
-            &normalized_stops,
-            repeating,
-            border_radius,
-        );
-    }
-
-    /// Render a conic gradient directly to the target (inline GPU path).
-    fn render_conic_gradient_inline(
-        &self,
-        rect: Rect,
-        from_angle: f32,
-        center: (f32, f32),
-        stops: &[rustkit_css::ColorStop],
-        repeating: bool,
-        border_radius: rustkit_layout::BorderRadius,
-        target: &wgpu::TextureView,
-    ) {
-        if stops.is_empty() || rect.width <= 0.0 || rect.height <= 0.0 {
-            return;
-        }
-
-        // Conic gradients use angular positions (0-360 degrees or 0-1 normalized)
-        let normalized_stops: Vec<(f32, rustkit_css::ColorF32)> = stops.iter().enumerate()
-            .map(|(i, stop)| {
-                let pos = match &stop.position {
-                    Some(p) => match p {
-                        rustkit_css::StopPosition::Percent(pct) => *pct,
-                        rustkit_css::StopPosition::Pixels(deg) => *deg / 360.0, // Degrees to 0-1
-                    },
-                    None => {
-                        if stops.len() == 1 { 0.5 } else { i as f32 / (stops.len() - 1) as f32 }
-                    }
-                };
-                (pos, rustkit_css::ColorF32::from_color(stop.color))
-            })
-            .collect();
-
-        // Convert from_angle to radians
-        let from_rad = from_angle.to_radians();
-
-        // Render using GPU
-        self.render_conic_gradient_gpu(
-            target,
-            rect,
-            from_rad,
-            center,
-            &normalized_stops,
-            repeating,
-            border_radius,
-        );
-    }
-
-    /// Calculate radial gradient radii based on shape and size.
-    fn calculate_radial_radii(
-        &self,
-        rect: Rect,
-        shape: rustkit_css::RadialShape,
-        size: rustkit_css::RadialSize,
-        center: (f32, f32),
-    ) -> (f32, f32) {
-        let cx = rect.x + rect.width * center.0;
-        let cy = rect.y + rect.height * center.1;
-
-        // Distances to each edge from center
-        let dist_left = (cx - rect.x).abs();
-        let dist_right = (rect.x + rect.width - cx).abs();
-        let dist_top = (cy - rect.y).abs();
-        let dist_bottom = (rect.y + rect.height - cy).abs();
-
-        // Distances to corners
-        let corner_tl = ((cx - rect.x).powi(2) + (cy - rect.y).powi(2)).sqrt();
-        let corner_tr = ((rect.x + rect.width - cx).powi(2) + (cy - rect.y).powi(2)).sqrt();
-        let corner_bl = ((cx - rect.x).powi(2) + (rect.y + rect.height - cy).powi(2)).sqrt();
-        let corner_br = ((rect.x + rect.width - cx).powi(2) + (rect.y + rect.height - cy).powi(2)).sqrt();
-
-        let (rx, ry) = match size {
-            rustkit_css::RadialSize::ClosestSide => {
-                let dx = dist_left.min(dist_right);
-                let dy = dist_top.min(dist_bottom);
-                match shape {
-                    rustkit_css::RadialShape::Circle => {
-                        let r = dx.min(dy);
-                        (r, r)
-                    }
-                    rustkit_css::RadialShape::Ellipse => (dx, dy),
-                }
-            }
-            rustkit_css::RadialSize::FarthestSide => {
-                let dx = dist_left.max(dist_right);
-                let dy = dist_top.max(dist_bottom);
-                match shape {
-                    rustkit_css::RadialShape::Circle => {
-                        let r = dx.max(dy);
-                        (r, r)
-                    }
-                    rustkit_css::RadialShape::Ellipse => (dx, dy),
-                }
-            }
-            rustkit_css::RadialSize::ClosestCorner => {
-                let min_corner = corner_tl.min(corner_tr).min(corner_bl).min(corner_br);
-                match shape {
-                    rustkit_css::RadialShape::Circle => (min_corner, min_corner),
-                    rustkit_css::RadialShape::Ellipse => {
-                        // css-images-3 §3.3.3: the corner ellipse has the
-                        // SAME ASPECT as the closest-side ellipse and passes
-                        // through the closest corner — exactly the per-axis
-                        // side distances scaled by sqrt(2). (Was: Euclidean
-                        // corner distance as rx with ry from the box aspect,
-                        // which made every corner-sized ellipse too small.)
-                        let dx = dist_left.min(dist_right);
-                        let dy = dist_top.min(dist_bottom);
-                        (dx * std::f32::consts::SQRT_2, dy * std::f32::consts::SQRT_2)
-                    }
-                }
-            }
-            rustkit_css::RadialSize::FarthestCorner => {
-                let max_corner = corner_tl.max(corner_tr).max(corner_bl).max(corner_br);
-                match shape {
-                    rustkit_css::RadialShape::Circle => (max_corner, max_corner),
-                    rustkit_css::RadialShape::Ellipse => {
-                        // css-images-3 §3.3.3 — see ClosestCorner. Verified
-                        // against Chrome 148: 150x100 box, center position,
-                        // Chrome's ramp gives rx = 106.1 = 75·sqrt(2).
-                        let dx = dist_left.max(dist_right);
-                        let dy = dist_top.max(dist_bottom);
-                        (dx * std::f32::consts::SQRT_2, dy * std::f32::consts::SQRT_2)
-                    }
-                }
-            }
-            rustkit_css::RadialSize::Explicit(w, h) => {
-                match shape {
-                    rustkit_css::RadialShape::Circle => (w, w),
-                    rustkit_css::RadialShape::Ellipse => (w, h),
-                }
-            }
-        };
-
-        (rx.max(0.001), ry.max(0.001))
     }
 
     fn has_batched(&self) -> bool {
@@ -4891,552 +4370,6 @@ impl Renderer {
         .collect()
     }
 
-    /// Render a linear gradient using the GPU shader.
-    /// This method renders the gradient immediately using a separate render pass.
-    /// Note: This may cause z-ordering issues with other content.
-    /// Enable via RUSTKIT_GPU_GRADIENTS=1 environment variable.
-    fn render_linear_gradient_gpu(
-        &self,
-        target: &wgpu::TextureView,
-        rect: Rect,
-        angle_rad: f32,
-        stops: &[(f32, rustkit_css::ColorF32)],
-        repeating: bool,
-        border_radius: rustkit_layout::BorderRadius,
-    ) {
-        if stops.is_empty() || rect.width <= 0.0 || rect.height <= 0.0 {
-            return;
-        }
-
-        // Calculate repeat length for repeating gradients
-        let repeat_length = if repeating && !stops.is_empty() {
-            stops.last().map(|(pos, _)| *pos).unwrap_or(1.0).max(0.001)
-        } else {
-            1.0
-        };
-
-        // Update gradient parameters uniform buffer
-        let params = pipeline::GradientParams {
-            rect_x: rect.x,
-            rect_y: rect.y,
-            rect_width: rect.width,
-            rect_height: rect.height,
-            param0: angle_rad,  // linear gradient uses angle in radians
-            param1: 0.0,
-            param2: 0.5,
-            param3: 0.5,
-            gradient_type: 0,  // 0 = linear
-            repeating: if repeating { 1 } else { 0 },
-            repeat_length,
-            num_stops: stops.len().min(self.gradient_pipeline.max_stops) as u32,
-            radius_tl: border_radius.top_left.h,
-            radius_tr: border_radius.top_right.h,
-            radius_br: border_radius.bottom_right.h,
-            radius_bl: border_radius.bottom_left.h,
-            debug_mode: std::env::var("RUSTKIT_GPU_DEBUG")
-                .ok()
-                .and_then(|s| s.parse::<u32>().ok())
-                .unwrap_or(0),
-            _padding0: 0,
-            _padding1: 0,
-            _padding2: 0,
-        };
-
-        self.queue.write_buffer(
-            &self.gradient_pipeline.uniform_buffer,
-            0,
-            bytemuck::cast_slice(&[params]),
-        );
-
-        // Update color stops storage buffer
-        let gpu_stops: Vec<pipeline::GradientColorStop> = stops
-            .iter()
-            .take(self.gradient_pipeline.max_stops)
-            .map(|(pos, color)| pipeline::GradientColorStop {
-                position: *pos,
-                r: color.r,
-                g: color.g,
-                b: color.b,
-                a: color.a,
-            })
-            .collect();
-
-        if !gpu_stops.is_empty() {
-            self.queue.write_buffer(
-                &self.gradient_pipeline.stops_buffer,
-                0,
-                bytemuck::cast_slice(&gpu_stops),
-            );
-        }
-
-        // Create vertices for the gradient quad
-        // We use ColorVertex but the fragment shader ignores the color
-        let dummy_color = [0.0f32, 0.0, 0.0, 1.0];
-        let vertices = [
-            ColorVertex { position: [rect.x, rect.y], color: dummy_color },
-            ColorVertex { position: [rect.x + rect.width, rect.y], color: dummy_color },
-            ColorVertex { position: [rect.x + rect.width, rect.y + rect.height], color: dummy_color },
-            ColorVertex { position: [rect.x, rect.y + rect.height], color: dummy_color },
-        ];
-        let indices: [u32; 6] = [0, 1, 2, 0, 2, 3];
-
-        let vertex_buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Gradient Vertex Buffer"),
-            contents: bytemuck::cast_slice(&vertices),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
-
-        let index_buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Gradient Index Buffer"),
-            contents: bytemuck::cast_slice(&indices),
-            usage: wgpu::BufferUsages::INDEX,
-        });
-
-        // Create command encoder and render pass
-        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("GPU Gradient Encoder"),
-        });
-
-        {
-            let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("GPU Gradient Render Pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,  // Don't clear, preserve existing content
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-
-            render_pass.set_pipeline(&self.gradient_pipeline.pipeline);
-            render_pass.set_bind_group(0, &self.uniform_bind_group, &[]);
-            render_pass.set_bind_group(1, &self.gradient_pipeline.bind_group, &[]);
-            render_pass.set_vertex_buffer(0, vertex_buffer.slice(..));
-            render_pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-            render_pass.draw_indexed(0..6, 0, 0..1);
-        }
-
-        self.submit(encoder);
-    }
-
-    /// Render a linear gradient using the GPU shader with optional clear.
-    /// When clear_color is Some, the target is cleared before rendering.
-    /// When clear_color is None, existing content is preserved (LoadOp::Load).
-    fn render_linear_gradient_gpu_with_clear(
-        &self,
-        target: &wgpu::TextureView,
-        rect: Rect,
-        angle_rad: f32,
-        stops: &[(f32, rustkit_css::ColorF32)],
-        repeating: bool,
-        border_radius: rustkit_layout::BorderRadius,
-        clear_color: Option<wgpu::Color>,
-    ) {
-        if stops.is_empty() || rect.width <= 0.0 || rect.height <= 0.0 {
-            return;
-        }
-
-        // Calculate repeat length for repeating gradients
-        let repeat_length = if repeating && !stops.is_empty() {
-            stops.last().map(|(pos, _)| *pos).unwrap_or(1.0).max(0.001)
-        } else {
-            1.0
-        };
-
-        // Update gradient parameters uniform buffer
-        let params = pipeline::GradientParams {
-            rect_x: rect.x,
-            rect_y: rect.y,
-            rect_width: rect.width,
-            rect_height: rect.height,
-            param0: angle_rad,
-            param1: 0.0,
-            param2: 0.5,
-            param3: 0.5,
-            gradient_type: 0,  // 0 = linear
-            repeating: if repeating { 1 } else { 0 },
-            repeat_length,
-            num_stops: stops.len().min(self.gradient_pipeline.max_stops) as u32,
-            radius_tl: border_radius.top_left.h,
-            radius_tr: border_radius.top_right.h,
-            radius_br: border_radius.bottom_right.h,
-            radius_bl: border_radius.bottom_left.h,
-            // Debug mode: 0=normal, 1=t-value, 2=direction, 3=position, 4=coverage, 5=raw-t
-            //            6=first-stop, 7=num-stops, 8=interp-color
-            // Set via RUSTKIT_GPU_DEBUG=N environment variable
-            debug_mode: std::env::var("RUSTKIT_GPU_DEBUG")
-                .ok()
-                .and_then(|s| s.parse::<u32>().ok())
-                .unwrap_or(0),
-            _padding0: 0,
-            _padding1: 0,
-            _padding2: 0,
-        };
-
-        // Debug output for GPU gradient parameters
-        if std::env::var("RUSTKIT_GPU_TRACE").is_ok() {
-            eprintln!("GPU Gradient (with_clear): rect=({:.1}, {:.1}, {:.1}, {:.1}), angle={:.2}rad, num_stops={}, repeating={}",
-                params.rect_x, params.rect_y, params.rect_width, params.rect_height,
-                params.param0, params.num_stops, params.repeating);
-            for (i, (pos, color)) in stops.iter().enumerate() {
-                eprintln!("  Stop {}: pos={:.3}, RGBA=({:.3}, {:.3}, {:.3}, {:.3})",
-                    i, pos, color.r, color.g, color.b, color.a);
-            }
-        }
-
-        self.queue.write_buffer(
-            &self.gradient_pipeline.uniform_buffer,
-            0,
-            bytemuck::cast_slice(&[params]),
-        );
-
-        // Update color stops storage buffer
-        let gpu_stops: Vec<pipeline::GradientColorStop> = stops
-            .iter()
-            .take(self.gradient_pipeline.max_stops)
-            .map(|(pos, color)| pipeline::GradientColorStop {
-                position: *pos,
-                r: color.r,
-                g: color.g,
-                b: color.b,
-                a: color.a,
-            })
-            .collect();
-
-        if !gpu_stops.is_empty() {
-            self.queue.write_buffer(
-                &self.gradient_pipeline.stops_buffer,
-                0,
-                bytemuck::cast_slice(&gpu_stops),
-            );
-        }
-
-        // Create vertices for the gradient quad
-        let dummy_color = [0.0f32, 0.0, 0.0, 1.0];
-
-        let vertices = [
-            ColorVertex { position: [rect.x, rect.y], color: dummy_color },
-            ColorVertex { position: [rect.x + rect.width, rect.y], color: dummy_color },
-            ColorVertex { position: [rect.x + rect.width, rect.y + rect.height], color: dummy_color },
-            ColorVertex { position: [rect.x, rect.y + rect.height], color: dummy_color },
-        ];
-        let indices: [u32; 6] = [0, 1, 2, 0, 2, 3];
-
-        let vertex_buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Gradient Vertex Buffer"),
-            contents: bytemuck::cast_slice(&vertices),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
-
-        let index_buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Gradient Index Buffer"),
-            contents: bytemuck::cast_slice(&indices),
-            usage: wgpu::BufferUsages::INDEX,
-        });
-
-        // Create command encoder and render pass
-        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("GPU Gradient Encoder (with_clear)"),
-        });
-
-        let load_op = match clear_color {
-            Some(color) => wgpu::LoadOp::Clear(color),
-            None => wgpu::LoadOp::Load,
-        };
-
-        {
-            let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("GPU Gradient Render Pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: load_op,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-
-            render_pass.set_pipeline(&self.gradient_pipeline.pipeline);
-            render_pass.set_bind_group(0, &self.uniform_bind_group, &[]);
-            render_pass.set_bind_group(1, &self.gradient_pipeline.bind_group, &[]);
-            render_pass.set_vertex_buffer(0, vertex_buffer.slice(..));
-            render_pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-            render_pass.draw_indexed(0..6, 0, 0..1);
-        }
-
-        self.submit(encoder);
-    }
-
-    /// Render a radial gradient using the GPU shader.
-    fn render_radial_gradient_gpu(
-        &self,
-        target: &wgpu::TextureView,
-        rect: Rect,
-        rx: f32,
-        ry: f32,
-        center: (f32, f32),
-        stops: &[(f32, rustkit_css::ColorF32)],
-        repeating: bool,
-        border_radius: rustkit_layout::BorderRadius,
-    ) {
-        if stops.is_empty() || rect.width <= 0.0 || rect.height <= 0.0 {
-            return;
-        }
-
-        // Calculate repeat length for repeating gradients
-        let repeat_length = if repeating && !stops.is_empty() {
-            stops.last().map(|(pos, _)| *pos).unwrap_or(1.0).max(0.001)
-        } else {
-            1.0
-        };
-
-        // Update gradient parameters uniform buffer
-        let params = pipeline::GradientParams {
-            rect_x: rect.x,
-            rect_y: rect.y,
-            rect_width: rect.width,
-            rect_height: rect.height,
-            param0: rx,  // radial: x radius in pixels
-            param1: ry,  // radial: y radius in pixels
-            param2: center.0,  // radial: center x (0-1)
-            param3: center.1,  // radial: center y (0-1)
-            gradient_type: 1,  // 1 = radial
-            repeating: if repeating { 1 } else { 0 },
-            repeat_length,
-            num_stops: stops.len().min(self.gradient_pipeline.max_stops) as u32,
-            radius_tl: border_radius.top_left.h,
-            radius_tr: border_radius.top_right.h,
-            radius_br: border_radius.bottom_right.h,
-            radius_bl: border_radius.bottom_left.h,
-            debug_mode: std::env::var("RUSTKIT_GPU_DEBUG")
-                .ok()
-                .and_then(|s| s.parse::<u32>().ok())
-                .unwrap_or(0),
-            _padding0: 0,
-            _padding1: 0,
-            _padding2: 0,
-        };
-
-        self.queue.write_buffer(
-            &self.gradient_pipeline.uniform_buffer,
-            0,
-            bytemuck::cast_slice(&[params]),
-        );
-
-        // Update color stops storage buffer
-        let gpu_stops: Vec<pipeline::GradientColorStop> = stops
-            .iter()
-            .take(self.gradient_pipeline.max_stops)
-            .map(|(pos, color)| pipeline::GradientColorStop {
-                position: *pos,
-                r: color.r,
-                g: color.g,
-                b: color.b,
-                a: color.a,
-            })
-            .collect();
-
-        if !gpu_stops.is_empty() {
-            self.queue.write_buffer(
-                &self.gradient_pipeline.stops_buffer,
-                0,
-                bytemuck::cast_slice(&gpu_stops),
-            );
-        }
-
-        // Create vertices for the gradient quad
-        let dummy_color = [0.0f32, 0.0, 0.0, 1.0];
-        let vertices = [
-            ColorVertex { position: [rect.x, rect.y], color: dummy_color },
-            ColorVertex { position: [rect.x + rect.width, rect.y], color: dummy_color },
-            ColorVertex { position: [rect.x + rect.width, rect.y + rect.height], color: dummy_color },
-            ColorVertex { position: [rect.x, rect.y + rect.height], color: dummy_color },
-        ];
-        let indices: [u32; 6] = [0, 1, 2, 0, 2, 3];
-
-        let vertex_buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Radial Gradient Vertex Buffer"),
-            contents: bytemuck::cast_slice(&vertices),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
-
-        let index_buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Radial Gradient Index Buffer"),
-            contents: bytemuck::cast_slice(&indices),
-            usage: wgpu::BufferUsages::INDEX,
-        });
-
-        // Create command encoder and render pass (LoadOp::Load to preserve existing content)
-        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("GPU Radial Gradient Encoder"),
-        });
-
-        {
-            let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("GPU Radial Gradient Render Pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-
-            render_pass.set_pipeline(&self.gradient_pipeline.pipeline);
-            render_pass.set_bind_group(0, &self.uniform_bind_group, &[]);
-            render_pass.set_bind_group(1, &self.gradient_pipeline.bind_group, &[]);
-            render_pass.set_vertex_buffer(0, vertex_buffer.slice(..));
-            render_pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-            render_pass.draw_indexed(0..6, 0, 0..1);
-        }
-
-        self.submit(encoder);
-    }
-
-    /// Render a conic gradient using the GPU shader.
-    fn render_conic_gradient_gpu(
-        &self,
-        target: &wgpu::TextureView,
-        rect: Rect,
-        from_angle_rad: f32,
-        center: (f32, f32),
-        stops: &[(f32, rustkit_css::ColorF32)],
-        repeating: bool,
-        border_radius: rustkit_layout::BorderRadius,
-    ) {
-        if stops.is_empty() || rect.width <= 0.0 || rect.height <= 0.0 {
-            return;
-        }
-
-        // Calculate repeat length for repeating gradients
-        let repeat_length = if repeating && !stops.is_empty() {
-            stops.last().map(|(pos, _)| *pos).unwrap_or(1.0).max(0.001)
-        } else {
-            1.0
-        };
-
-        // Update gradient parameters uniform buffer
-        let params = pipeline::GradientParams {
-            rect_x: rect.x,
-            rect_y: rect.y,
-            rect_width: rect.width,
-            rect_height: rect.height,
-            param0: from_angle_rad,  // conic: starting angle in radians
-            param1: 0.0,
-            param2: center.0,  // conic: center x (0-1)
-            param3: center.1,  // conic: center y (0-1)
-            gradient_type: 2,  // 2 = conic
-            repeating: if repeating { 1 } else { 0 },
-            repeat_length,
-            num_stops: stops.len().min(self.gradient_pipeline.max_stops) as u32,
-            radius_tl: border_radius.top_left.h,
-            radius_tr: border_radius.top_right.h,
-            radius_br: border_radius.bottom_right.h,
-            radius_bl: border_radius.bottom_left.h,
-            debug_mode: std::env::var("RUSTKIT_GPU_DEBUG")
-                .ok()
-                .and_then(|s| s.parse::<u32>().ok())
-                .unwrap_or(0),
-            _padding0: 0,
-            _padding1: 0,
-            _padding2: 0,
-        };
-
-        self.queue.write_buffer(
-            &self.gradient_pipeline.uniform_buffer,
-            0,
-            bytemuck::cast_slice(&[params]),
-        );
-
-        // Update color stops storage buffer
-        let gpu_stops: Vec<pipeline::GradientColorStop> = stops
-            .iter()
-            .take(self.gradient_pipeline.max_stops)
-            .map(|(pos, color)| pipeline::GradientColorStop {
-                position: *pos,
-                r: color.r,
-                g: color.g,
-                b: color.b,
-                a: color.a,
-            })
-            .collect();
-
-        if !gpu_stops.is_empty() {
-            self.queue.write_buffer(
-                &self.gradient_pipeline.stops_buffer,
-                0,
-                bytemuck::cast_slice(&gpu_stops),
-            );
-        }
-
-        // Create vertices for the gradient quad
-        let dummy_color = [0.0f32, 0.0, 0.0, 1.0];
-        let vertices = [
-            ColorVertex { position: [rect.x, rect.y], color: dummy_color },
-            ColorVertex { position: [rect.x + rect.width, rect.y], color: dummy_color },
-            ColorVertex { position: [rect.x + rect.width, rect.y + rect.height], color: dummy_color },
-            ColorVertex { position: [rect.x, rect.y + rect.height], color: dummy_color },
-        ];
-        let indices: [u32; 6] = [0, 1, 2, 0, 2, 3];
-
-        let vertex_buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Conic Gradient Vertex Buffer"),
-            contents: bytemuck::cast_slice(&vertices),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
-
-        let index_buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Conic Gradient Index Buffer"),
-            contents: bytemuck::cast_slice(&indices),
-            usage: wgpu::BufferUsages::INDEX,
-        });
-
-        // Create command encoder and render pass (LoadOp::Load to preserve existing content)
-        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("GPU Conic Gradient Encoder"),
-        });
-
-        {
-            let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("GPU Conic Gradient Render Pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-
-            render_pass.set_pipeline(&self.gradient_pipeline.pipeline);
-            render_pass.set_bind_group(0, &self.uniform_bind_group, &[]);
-            render_pass.set_bind_group(1, &self.gradient_pipeline.bind_group, &[]);
-            render_pass.set_vertex_buffer(0, vertex_buffer.slice(..));
-            render_pass.set_index_buffer(index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-            render_pass.draw_indexed(0..6, 0, 0..1);
-        }
-
-        self.submit(encoder);
-    }
-
     /// Draw a linear gradient with optional border-radius clipping.
     fn draw_linear_gradient(
         &mut self,
@@ -5520,19 +4453,6 @@ impl Renderer {
         } else {
             normalized_stops.last().map(|(pos, _)| *pos).unwrap_or(1.0).max(0.001)
         };
-
-        // GPU gradient path: queue for deferred rendering
-        // Enable via RUSTKIT_GPU_GRADIENTS=1 environment variable
-        if self.gpu_gradients_enabled {
-            self.gradient_queue.push(QueuedLinearGradient {
-                rect,
-                angle_rad,
-                stops: normalized_stops,
-                repeating,
-                border_radius,
-            });
-            return; // GPU will render during flush_to
-        }
 
         // CPU path: cell-by-cell rendering (default)
 
@@ -5797,20 +4717,6 @@ impl Renderer {
             1.0
         };
 
-        // GPU radial gradient path: queue for deferred rendering
-        if self.gpu_gradients_enabled {
-            self.radial_gradient_queue.push(QueuedRadialGradient {
-                rect,
-                rx,
-                ry,
-                center,
-                stops: normalized_stops,
-                repeating,
-                border_radius,
-            });
-            return; // GPU will render during flush_to
-        }
-
         // CPU path: cell-by-cell rendering
 
         // Adaptive step sizing to prevent GPU buffer overflow for large gradients
@@ -5927,19 +4833,6 @@ impl Renderer {
         } else {
             1.0
         };
-
-        // GPU conic gradient path: queue for deferred rendering
-        if self.gpu_gradients_enabled {
-            self.conic_gradient_queue.push(QueuedConicGradient {
-                rect,
-                from_angle_rad: from_rad,
-                center,
-                stops: normalized_stops,
-                repeating,
-                border_radius,
-            });
-            return; // GPU will render during flush_to
-        }
 
         // CPU path: cell-by-cell rendering
 
@@ -7960,12 +6853,6 @@ impl Renderer {
             self.clear_color
         };
 
-        // Clear gradient queues (safety measure - they should already be empty)
-        // GPU gradients are now rendered inline via execute_with_gpu_gradients() for correct z-order
-        self.gradient_queue.clear();
-        self.radial_gradient_queue.clear();
-        self.conic_gradient_queue.clear();
-
         self.settle_opacity();
         self.tally_flush();
 
@@ -7997,9 +6884,6 @@ impl Renderer {
         // Render batched content; always clear on first pass
         let draws = self.batch_draws();
         self.record_pass(target, wgpu::LoadOp::Clear(clear_color), &draws);
-
-        // Note: GPU gradients are now rendered inline via execute_with_gpu_gradients()
-        // for correct z-order (gradients render in DOM order, not all-at-end)
 
         Ok(())
     }
@@ -11021,28 +9905,6 @@ mod tests {
         assert!((t - 1.0).abs() < 0.01, "Right center t: expected 1.0, got {}", t);
     }
 
-    /// Test GradientParams struct size matches what GPU expects.
-    #[test]
-    fn test_gradient_params_size() {
-        // GradientParams should be 80 bytes (20 x 4-byte values)
-        assert_eq!(
-            std::mem::size_of::<crate::pipeline::GradientParams>(),
-            80,
-            "GradientParams size mismatch"
-        );
-    }
-
-    /// Test GradientColorStop struct size matches what GPU expects.
-    #[test]
-    fn test_gradient_color_stop_size() {
-        // GradientColorStop should be 20 bytes (5 f32 values)
-        assert_eq!(
-            std::mem::size_of::<crate::pipeline::GradientColorStop>(),
-            20,
-            "GradientColorStop size mismatch"
-        );
-    }
-
     /// Test buffer size validation logic (unit test without GPU).
     #[test]
     fn test_buffer_size_validation_logic() {
@@ -11074,7 +9936,7 @@ mod tests {
 
         // Test pathological gradient scenario (10K stops)
         let pathological_stops = 10_000;
-        let stop_size = std::mem::size_of::<crate::pipeline::GradientColorStop>() as u64; // 20 bytes
+        let stop_size: u64 = 20; // one gradient stop: offset + RGBA as f32
         let total_size = pathological_stops * stop_size;
         // 10K stops = 200KB, well within limits
         assert!(validate(total_size).is_ok(), "10K gradient stops should fit in buffer");

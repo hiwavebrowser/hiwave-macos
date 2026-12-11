@@ -1282,7 +1282,6 @@ struct FuzzCase {
     list: Vec<DisplayCommand>,
     scrolls: Vec<(f32, f32)>,
     batch_bytes: u64,
-    gpu_gradients: bool,
 }
 
 /// The randomized differential from R1 HOLD @ 5c529151: 20-240 commands
@@ -1299,7 +1298,9 @@ fn fuzz_case(seed: u64) -> FuzzCase {
     let mut rng = Rng::new(seed);
     let height = rng.f(1500.0, 8000.0).round();
     let blur = rng.chance(0.25);
-    let gpu_gradients = rng.chance(0.25);
+    // Draws linear gradients (once the dead GPU gradient path's flag;
+    // kept as the same draw so earlier seeds keep their lists).
+    let gradients = rng.chance(0.25);
     let batch_bytes = if rng.chance(0.3) {
         [512, 2048, 16 * 1024][rng.u(3)]
     } else {
@@ -1445,7 +1446,7 @@ fn fuzz_case(seed: u64) -> FuzzCase {
                 steps: vec![rustkit_layout::FilterStep::Blur(rng.f(1.0, 12.0))],
                 own_groups: 0,
             }),
-            15 if gpu_gradients => {
+            15 if gradients => {
                 let stops = (0..2 + rng.u(3))
                     .map(|_| rustkit_css::ColorStop::new(rng.color(true), None))
                     .collect();
@@ -1631,7 +1632,6 @@ fn fuzz_case(seed: u64) -> FuzzCase {
         list,
         scrolls,
         batch_bytes,
-        gpu_gradients,
     }
 }
 
@@ -1661,7 +1661,6 @@ fn fuzz_draw(
         .collect();
     r.upload_image("checker.png", 16, 16, &checker).unwrap();
     r.max_batch_bytes = case.batch_bytes;
-    r.gpu_gradients_enabled = case.gpu_gradients;
     // Warm the glyph atlas the same way for both paths: draw the full list
     // on the reference path first. Atlas packing then no longer depends on
     // which glyphs culling skipped, so culled and unculled must match byte
