@@ -323,8 +323,45 @@ pub(crate) fn order_probe(cmd: &DisplayCommand) -> Option<(Batch, Option<Rect>)>
 /// The local-space box `outside` tests for `cmd` drawn under `m`:
 /// `paint_bounds`, which is exact in local space for every kind whose
 /// drawing maps its geometry through `m`.
-pub(crate) fn cull_bounds(cmd: &DisplayCommand, _m: [f32; 6]) -> Option<Rect> {
-    paint_bounds(cmd)
+///
+/// Strokes are the exception: `execute` draws a `Line` (and so each
+/// segment of a `Polyline` or `StrokePolygon`) `width * sqrt(|det|)` thick
+/// in screen space. A screen distance `d` is at most `d / s_min` in local
+/// space (`s_min` the matrix's smaller singular value), so the stroke
+/// reaches `width * sqrt(|det|) / s_min = width * s_max / sqrt(|det|)`
+/// locally: `width` for a similarity (rotation, uniform scale), more under
+/// a stretch or skew (R2 FAIL 6293872309 on #1869). A singular matrix is
+/// not culled.
+pub(crate) fn cull_bounds(cmd: &DisplayCommand, m: [f32; 6]) -> Option<Rect> {
+    let bounds = paint_bounds(cmd)?;
+    let width = match cmd {
+        DisplayCommand::Line { width, .. }
+        | DisplayCommand::Polyline { width, .. }
+        | DisplayCommand::StrokePolygon { width, .. } => width.abs(),
+        _ => return Some(bounds),
+    };
+    let [a, b, c, d, _, _] = m;
+    let det = (a * d - b * c).abs();
+    if !(det > 0.0 && det.is_finite()) {
+        return None;
+    }
+    // s_max^2 = (S + sqrt(S^2 - 4 det^2)) / 2, S the sum of squares.
+    let sum = a * a + b * b + c * c + d * d;
+    let s_max = ((sum + (sum * sum - 4.0 * det * det).max(0.0).sqrt()) / 2.0).sqrt();
+    let extra = width * s_max / det.sqrt() - width;
+    if !extra.is_finite() {
+        return None;
+    }
+    // A similarity gives extra == 0 up to rounding: keep the plain bound.
+    if extra <= width * 1e-4 {
+        return Some(bounds);
+    }
+    Some(Rect::new(
+        bounds.x - extra,
+        bounds.y - extra,
+        bounds.width + 2.0 * extra,
+        bounds.height + 2.0 * extra,
+    ))
 }
 
 pub(crate) fn outside(m: [f32; 6], bounds: Rect, width: f32, height: f32) -> bool {
