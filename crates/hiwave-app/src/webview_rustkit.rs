@@ -1917,7 +1917,7 @@ impl RustKitView {
         // Measured (or counted `no_frame`) by that call: a redraw of this
         // commit (a resize) must not measure its inputs again (LAT1c).
         if let Some(latest) = self.latest_commit.borrow_mut().as_mut() {
-            latest.take_inputs();
+            latest.presented();
         }
         if let Err(error) = presented {
             warn!(%error, "content frame was not presented");
