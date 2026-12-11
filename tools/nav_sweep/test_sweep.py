@@ -239,6 +239,46 @@ class LocalOnlyOutput(unittest.TestCase):
         self.assertEqual(hop["load"]["script_redirects"], ["https://b.test/r"])
         self.assertEqual(results[0]["home"], "https://a.test/?sid=1", "the sweep's own record keeps them")
 
+    def test_urls_inside_text_lose_their_query_in_results_and_report(self):
+        # R2 6297402096: error messages and console samples quote URLs too, and report.md is shared.
+        err = "load failed: https://a.test/p?token=9#f refused (see https://b.test/x?sid=8)"
+        results = [{"site": "a", "home": "https://a.test/", "home_source": "live", "home_load_ms": 5,
+                    "hops": [{"n": 1, "link": {"href": "https://a.test/p", "text": "p"}, "class": "harness-error",
+                              "click": {"status": "error", "error": err},
+                              "load": {"status": "error", "error": err, "console_error_sample": [err]}}]}]
+        args = argparse.Namespace(bin=str(sweep.REPO / "target" / "release" / "parity-capture"), hops=1,
+                                  click_live_ms=1500)
+        with tempfile.TemporaryDirectory() as d:
+            sweep.write_results(Path(d), None, results)
+            sweep.write_report(Path(d), results, args)
+            text = (Path(d) / "results.json").read_text()
+            md = (Path(d) / "report.md").read_text()
+        for out in (text, md):
+            for needle in ("token=9", "#f", "sid=8"):
+                self.assertNotIn(needle, out)
+        self.assertIn("https://a.test/p refused (see https://b.test/x)", text)
+        self.assertNotIn(str(Path.home()), md, "no home directory in the shared report")
+
+    def test_the_chrome_side_removes_its_spec_and_answer(self):
+        # R2 6297402096: chrome-in.json and chrome-out.json hold full URLs, as chrome.har is removed.
+        with tempfile.TemporaryDirectory() as d:
+            work = Path(d)
+            rec = {"site": "a", "home": "https://a.test/?sid=1",
+                   "hops": [{"n": 1, "class": "click-did-nothing", "link": {"href": "https://a.test/p?t=2", "x": 1, "y": 1}}]}
+
+            def fake_node(cmd, **kw):
+                Path(cmd[3]).write_text(json.dumps({"hops": [{"n": 1, "navigated": "none"}]}))
+
+            args = argparse.Namespace(chrome_all=False, max_load=1e9)
+            real_live, real_run = sweep.LIVE, sweep.subprocess.run
+            sweep.LIVE, sweep.subprocess.run = sweep.LiveBudget(gap_s=0, cap=6), fake_node
+            try:
+                sweep.chrome_side(args, rec, None, work)
+            finally:
+                sweep.LIVE, sweep.subprocess.run = real_live, real_run
+            self.assertEqual(rec["hops"][0]["chrome"], {"n": 1, "navigated": "none"})
+            self.assertEqual(sorted(p.name for p in work.iterdir()), [])
+
     def test_the_out_directory_ignores_itself(self):
         # --out can be anywhere, the repo included: nothing written there is ever committed.
         with tempfile.TemporaryDirectory() as d:
