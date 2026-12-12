@@ -18627,24 +18627,6 @@ impl layout_ctx::LayoutCtx {
                     }
                 }
 
-                // Build ancestors list for child elements with class and ID info
-                // Insert at beginning so ancestors[0] is always the immediate parent
-                let classes = element_classes(attributes);
-                let id = attributes.get("id").cloned();
-                let mut child_ancestors: Vec<Ancestor> = Vec::with_capacity(ancestors.len() + 1);
-                // With the attributes an ancestor compound reads, so that
-                // `[data-x] > .y` and `.a:not([hidden]) .y` are tested
-                // against this element and not passed by every parent.
-                // Only the document's index filters: a shadow tree's
-                // elements keep all their attributes for the chains other
-                // trees read (`:host-context()`, slotted nodes).
-                let carried = match document_rule_index(stylesheets) {
-                    Some(ix) => ix.reads.ancestor_entry_attributes(attributes),
-                    None => attributes.clone(),
-                };
-                child_ancestors.push(Rc::new((tag_lower.to_string(), classes, id, Some(Rc::new(carried)))));
-                child_ancestors.extend(ancestors.iter().cloned());
-
                 // The element's descendants and its own pseudo-elements ask
                 // `@container` queries of it and its ancestors.
                 let _container_scope =
@@ -18725,6 +18707,29 @@ impl layout_ctx::LayoutCtx {
                 // from a chain that starts at the shadow root; a slot's
                 // assigned nodes against their host's tree's.
                 let child_nodes = node.flat_children();
+                let child_element_count = child_nodes
+                    .iter()
+                    .filter(|c| matches!(c.node_type, NodeType::Element { .. }))
+                    .count();
+                // Text and comments never match selectors. A shadow host still
+                // needs its light chain for :host-context() and assigned nodes.
+                let mut child_ancestors = Vec::new();
+                if child_element_count != 0 || node.shadow_root().is_some() {
+                    // Only the document's index filters. Shadow tree elements
+                    // keep all attributes for the chains other trees read.
+                    let carried = match document_rule_index(stylesheets) {
+                        Some(ix) => ix.reads.ancestor_entry_attributes(attributes),
+                        None => attributes.clone(),
+                    };
+                    child_ancestors.reserve_exact(ancestors.len() + 1);
+                    child_ancestors.push(Rc::new((
+                        tag_lower.to_string(),
+                        element_classes(attributes),
+                        attributes.get("id").cloned(),
+                        Some(Rc::new(carried)),
+                    )));
+                    child_ancestors.extend(ancestors.iter().cloned());
+                }
                 let host_scope =
                     shadow_tree::HostScope::enter(node, &tag_lower, attributes, sib, &child_ancestors);
                 // LAT22: the tree's own rules are indexed once per build
@@ -18755,10 +18760,6 @@ impl layout_ctx::LayoutCtx {
                         (None, Some(sheets), Some(chain)) => (sheets, chain),
                         _ => (stylesheets, &child_ancestors),
                     };
-                let child_element_count = child_nodes
-                    .iter()
-                    .filter(|c| matches!(c.node_type, NodeType::Element { .. }))
-                    .count();
                 let mut preceding_siblings: Vec<SiblingKey> =
                     Vec::with_capacity(child_element_count);
                 let children_are_foreign =
@@ -19025,6 +19026,12 @@ impl layout_ctx::LayoutCtx {
                         } else {
                             &mut layout_box.children
                         };
+                        // Vec's first push usually reserves four boxes. Most
+                        // text parents keep only one, and this buffer now
+                        // survives the text join. Reserve only on inclusion.
+                        if into.is_empty() && child_nodes.len() < 4 {
+                            into.reserve_exact(child_nodes.len());
+                        }
                         Engine::push_child_hoisting_line_breaks(into, child_box);
                     } else {
                         // A box the tree drops (an empty block with nothing
@@ -19116,27 +19123,16 @@ impl layout_ctx::LayoutCtx {
                 // text hoisted out of a `display: contents` element: it
                 // carries that element's style and `link_href`, so it only
                 // joins a neighbour with the same style and href.
-                let mut joined: Vec<LayoutBox> = Vec::with_capacity(layout_box.children.len());
-                for child in layout_box.children.drain(..) {
-                    let joins_previous = matches!(child.box_type, BoxType::Text(_))
-                        && joined.last().is_some_and(|last| {
-                            matches!(last.box_type, BoxType::Text(_))
-                                && last.link_href == child.link_href
-                                && last.style == child.style
-                        });
-                    if !joins_previous {
-                        joined.push(child);
-                        continue;
+                // Merge into the previous retained box in place. Most parents
+                // have no adjacent text runs and need no moves or allocation.
+                layout_box.children.dedup_by(|child, last| {
+                    let (BoxType::Text(next), BoxType::Text(run)) = (&child.box_type, &mut last.box_type) else {
+                        return false;
+                    };
+                    if last.link_href != child.link_href || last.style != child.style {
+                        return false;
                     }
-                    let next_sources = child.text_sources;
-                    let BoxType::Text(next) = child.box_type else {
-                        unreachable!("joins_previous requires a text box");
-                    };
-                    let last = joined.last_mut().expect("joins_previous requires a previous box");
-                    let at = match &last.box_type {
-                        BoxType::Text(run) => run.chars().count(),
-                        _ => 0,
-                    };
+                    let at = run.chars().count();
                     let collapsible = !matches!(
                         last.style.white_space,
                         rustkit_css::WhiteSpace::Pre
@@ -19144,18 +19140,12 @@ impl layout_ctx::LayoutCtx {
                             | rustkit_css::WhiteSpace::PreLine
                             | rustkit_css::WhiteSpace::BreakSpaces
                     );
-                    let mut dropped = 0;
-                    if let BoxType::Text(ref mut run) = last.box_type {
-                        if collapsible && run.ends_with(' ') && next.starts_with(' ') {
-                            run.push_str(&next[1..]);
-                            dropped = 1;
-                        } else {
-                            run.push_str(&next);
-                        }
-                    }
-                    last.append_text_sources(&next_sources, at, next.chars().count(), dropped);
-                }
-                layout_box.children = joined;
+                    let dropped = usize::from(collapsible && run.ends_with(' ') && next.starts_with(' '));
+                    run.push_str(&next[dropped..]);
+                    last.append_text_sources(&child.text_sources, at, next.chars().count(), dropped);
+                    true
+                });
+                layout_box.children.shrink_to_fit();
 
                 // css-text §4.2 phase 2: collapsed spaces at segment
                 // boundaries do not render. A text child's leading space is
@@ -19351,7 +19341,9 @@ impl layout_ctx::LayoutCtx {
                     // Kept raw when the transform changes the character count
                     // (ß → SS): `text_sources` maps run characters 1:1 to the
                     // DOM text, and paint still transforms such a run.
-                    let content = {
+                    let content = if style.text_transform == rustkit_css::TextTransform::None {
+                        content
+                    } else {
                         let transformed =
                             rustkit_layout::apply_text_transform(&content, style.text_transform);
                         if transformed.chars().count() == len {
@@ -28218,7 +28210,9 @@ impl SelectorMatcher {
                 });
             }
             PreparedSelector::Complex { tokens, compounds, subject, ancestor_keys } => {
-                if !ancestor_keys.is_empty() && !ancestor_filter_admits(ancestors, ancestor_keys) {
+                // A compound such as :is(.a *) has no required keys of its
+                // own, but its members can query suffixes during the walk.
+                if tokens.len() > 1 && !ancestor_filter_admits(ancestors, ancestor_keys) {
                     #[cfg(test)]
                     ANCESTOR_FILTER_REJECTS.with(|n| n.set(n.get() + 1));
                     return false;
@@ -47754,9 +47748,8 @@ mod pseudo_list_base_tests {
     }
 }
 
-// Real Engine (Compositor wants a device) — macOS only, like
-// element_identity_tests.
-#[cfg(all(test, target_os = "macos"))]
+// The cascade tests use a real Engine, also available in headless builds.
+#[cfg(all(test, any(target_os = "macos", feature = "headless")))]
 mod rule_prefilter_tests {
     use super::*;
 
@@ -47858,6 +47851,27 @@ mod rule_prefilter_tests {
         assert!(ancestor_filter_admits(&chain, &[ancestor_key_hash(b'<', "SECTION")]));
     }
 
+    #[test]
+    fn simple_selectors_leave_the_ancestor_filter_unbuilt() {
+        let chain = [ancestor("main", &["page"], None)];
+        let _scope = AncestorFilterScope::install(&chain);
+        let initialized = || ANCESTOR_FILTER.with(|c| c.borrow().as_ref().unwrap().filter.get().is_some());
+        let attributes = attrs(&[("class", "title")]);
+        let matches = |s| SelectorMatcher.selector_matches(s, "p", &attributes, &chain, &[], SiblingContext::SOLE);
+        assert!(matches("p.title"));
+        assert!(!matches(".other"));
+        assert!(!initialized());
+        assert!(matches(".page .title"));
+        assert!(initialized());
+        {
+            let _nested = AncestorFilterScope::install(&[]);
+            assert!(!initialized());
+            assert!(!ancestor_filter_admits(&[], &[ancestor_key_hash(b'.', "page")]));
+        }
+        assert!(initialized());
+        assert!(matches(".page .title"));
+    }
+
     // The filter answers for a suffix of the chain it was built from (its
     // key set is a subset), which is the chain a complex `:is()` member is
     // matched against. Not for a prefix, nor for a disjoint slice.
@@ -47871,6 +47885,9 @@ mod rule_prefilter_tests {
         let missing = [ancestor_key_hash(b'.', "missing")];
         let card = [ancestor_key_hash(b'.', "card")];
         let _scope = AncestorFilterScope::install(&chain);
+        // An early suffix query cannot seed the full filter without .card.
+        assert!(ancestor_filter_admits(&chain[1..], &missing));
+        assert!(ancestor_filter_admits(&chain, &card));
         assert!(!ancestor_filter_admits(&chain[1..], &missing));
         assert!(!ancestor_filter_admits(&chain[2..], &missing));
         assert!(!ancestor_filter_admits(&chain[3..], &missing));
@@ -50873,10 +50890,15 @@ impl AncestorFilter {
     }
 }
 
+struct CascadeAncestors {
+    base: usize,
+    len: usize,
+    filter: std::cell::OnceCell<AncestorFilter>,
+}
+
 thread_local! {
-    /// The filter for the element being styled, with the address and length
-    /// of the ancestor slice it was built from.
-    static ANCESTOR_FILTER: std::cell::RefCell<Option<(usize, usize, AncestorFilter)>> =
+    /// The chain being styled. Most simple rules never query the filter.
+    static ANCESTOR_FILTER: std::cell::RefCell<Option<CascadeAncestors>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -50884,11 +50906,15 @@ thread_local! {
 /// is styled. Dropping it (also on unwind) restores the previous one. The
 /// filter only answers for that slice and its suffixes, which are borrowed
 /// for the scope's whole life, so it can't describe a different chain.
-struct AncestorFilterScope(Option<(usize, usize, AncestorFilter)>);
+struct AncestorFilterScope(Option<CascadeAncestors>);
 
 impl AncestorFilterScope {
     fn install(ancestors: &[Ancestor]) -> Self {
-        let entry = (ancestors.as_ptr() as usize, ancestors.len(), AncestorFilter::of(ancestors));
+        let entry = CascadeAncestors {
+            base: ancestors.as_ptr() as usize,
+            len: ancestors.len(),
+            filter: Default::default(),
+        };
         AncestorFilterScope(ANCESTOR_FILTER.with(|c| c.replace(Some(entry))))
     }
 }
@@ -50909,15 +50935,21 @@ impl Drop for AncestorFilterScope {
 /// any other slice it always says true.
 fn ancestor_filter_admits(ancestors: &[Ancestor], keys: &[u32]) -> bool {
     ANCESTOR_FILTER.with(|c| match &*c.borrow() {
-        Some((base, len, f)) => {
+        Some(chain) => {
             let stride = std::mem::size_of::<Ancestor>();
-            let end = base + len * stride;
+            let end = chain.base + chain.len * stride;
             let ptr = ancestors.as_ptr() as usize;
-            if ptr >= *base && ptr + ancestors.len() * stride == end {
-                keys.iter().all(|&k| f.may_contain(k))
-            } else {
-                true
+            if ptr < chain.base || ptr + ancestors.len() * stride != end {
+                return true;
             }
+            // Only the full slice can seed the filter. A nested selector
+            // asking about a suffix first must take the ordinary walk.
+            let filter = if ptr == chain.base {
+                Some(chain.filter.get_or_init(|| AncestorFilter::of(ancestors)))
+            } else {
+                chain.filter.get()
+            };
+            filter.is_none_or(|f| keys.iter().all(|&k| f.may_contain(k)))
         }
         None => true,
     })
@@ -52741,15 +52773,17 @@ impl RuleBuckets {
     /// Candidate global rule indices for an element, ascending, no repeats.
     fn candidates(&self, tag_name: &str, attributes: &rustkit_dom::AttrMap) -> Vec<u32> {
         let mut out: Vec<u32> = self.universal.clone();
-        if let Some(id) = attributes.get("id") {
-            if let Some(v) = self.by_id.get(id.as_str()) {
+        if !self.by_id.is_empty() {
+            if let Some(v) = attributes.get("id").and_then(|id| self.by_id.get(id)) {
                 out.extend_from_slice(v);
             }
         }
-        if let Some(classes) = attributes.get("class") {
-            for c in classes.split_whitespace() {
-                if let Some(v) = self.by_class.get(c) {
-                    out.extend_from_slice(v);
+        if !self.by_class.is_empty() {
+            if let Some(classes) = attributes.get("class") {
+                for c in classes.split_whitespace() {
+                    if let Some(v) = self.by_class.get(c) {
+                        out.extend_from_slice(v);
+                    }
                 }
             }
         }
@@ -52760,8 +52794,17 @@ impl RuleBuckets {
                 }
             }
         }
-        if let Some(v) = self.by_tag.get(tag_name.to_ascii_lowercase().as_str()) {
-            out.extend_from_slice(v);
+        if !self.by_tag.is_empty() {
+            let folded;
+            let tag = if tag_name.bytes().any(|b| b.is_ascii_uppercase()) {
+                folded = tag_name.to_ascii_lowercase();
+                &folded[..]
+            } else {
+                tag_name
+            };
+            if let Some(v) = self.by_tag.get(tag) {
+                out.extend_from_slice(v);
+            }
         }
         out.sort_unstable();
         out.dedup();
@@ -59322,6 +59365,19 @@ mod windows_a_leg_pins {
         let body = &layout.children[0];
         let row = &body.children[0];
         assert_eq!(row.children.len(), 2, "row should have exactly two element children, got {}", row.children.len());
+    }
+
+    #[test]
+    fn joining_three_text_nodes_keeps_character_offsets_and_the_next_element() {
+        let e = engine();
+        let layout = layout_of(&e, "<body><div>é <!--a--> two <!--b--> 三<b>end</b></div></body>");
+        let row = &layout.children[0].children[0];
+        assert_eq!(row.children.len(), 2);
+        let run = &row.children[0];
+        assert!(matches!(&run.box_type, BoxType::Text(text) if text == "é two 三"));
+        let sources: Vec<_> = run.text_sources.iter().map(|s| (s.at, s.skip, s.len)).collect();
+        assert_eq!(sources, [(0, 0, 2), (2, 1, 4), (6, 1, 1)]);
+        assert!(matches!(&row.children[1].children[0].box_type, BoxType::Text(text) if text == "end"));
     }
 }
 
