@@ -65,6 +65,10 @@ pub struct FrameCommit {
     pub nav_generation: u64,
     /// `None` before the view's first layout: the background is drawn.
     pub list: Option<Arc<DisplayList>>,
+    /// Root scrollbar commands, drawn after the shared page in the same pass.
+    pub root_scrollbar: Option<Arc<[rustkit_layout::DisplayCommand]>>,
+    /// Routing and acknowledgements for window-thread trackpad scrolling.
+    pub wheel: crate::WheelFrame,
     /// The scroll offset the frame is drawn at, in CSS pixels.
     pub scroll_offset: (f32, f32),
     /// The largest offset the page allows (`ViewState::max_scroll_offset`),
@@ -597,6 +601,8 @@ impl Presenter {
             generation: 0,
             nav_generation: 0,
             list: None,
+            root_scrollbar: None,
+            wheel: Default::default(),
             scroll_offset: (0.0, 0.0),
             max_scroll_offset: (0.0, 0.0),
             laid_out_for: (0, 0),
@@ -618,7 +624,8 @@ impl Presenter {
         let display_list: Option<&DisplayList> = commit.list.as_deref();
         let generation = commit.generation;
         let scroll_offset = commit.scroll_offset;
-        let cmd_count = display_list.map(|dl| dl.commands.len()).unwrap_or(0);
+        let overlay = commit.root_scrollbar.as_deref().unwrap_or_default();
+        let cmd_count = display_list.map(|dl| dl.commands.len()).unwrap_or(0) + overlay.len();
 
         trace!(
             ?id,
@@ -671,7 +678,7 @@ impl Presenter {
             let _execute_span = tracing::info_span!("renderer_execute", cmd_count).entered();
             if let Some(renderer) = &mut self.renderer {
                 // A headless view is drawn unscrolled, as it always was.
-                Self::execute(renderer, display_list, (0.0, 0.0), &texture_view, canvas, transparent)?;
+                Self::execute(renderer, display_list, overlay, (0.0, 0.0), &texture_view, canvas, transparent)?;
             } else {
                 // Fallback to compositor solid color
                 self.compositor
@@ -702,7 +709,7 @@ impl Presenter {
             {
                 let _execute_span = tracing::info_span!("renderer_execute", cmd_count).entered();
                 if let Some(renderer) = &mut self.renderer {
-                    Self::execute(renderer, display_list, scroll_offset, &texture_view, canvas, transparent)?;
+                    Self::execute(renderer, display_list, overlay, scroll_offset, &texture_view, canvas, transparent)?;
                 } else {
                     // Fallback to compositor solid color (shouldn't normally happen)
                     drop(output); // Release the texture
@@ -734,6 +741,7 @@ impl Presenter {
     fn execute(
         renderer: &mut Renderer,
         display_list: Option<&DisplayList>,
+        overlay: &[rustkit_layout::DisplayCommand],
         scroll_offset: (f32, f32),
         target: &wgpu::TextureView,
         canvas: [f64; 4],
@@ -744,7 +752,7 @@ impl Presenter {
         renderer.set_clear_color(canvas);
         renderer.set_transparent(transparent);
         let drawn = renderer
-            .execute(commands, target)
+            .execute_with_overlay(commands, overlay, target)
             .map_err(|e| EngineError::RenderError(e.to_string()));
         renderer.set_scroll_offset((0.0, 0.0));
         drawn
@@ -774,6 +782,7 @@ impl Presenter {
                 Self::execute(
                     renderer,
                     Some(display_list),
+                    &[],
                     scroll_offset,
                     &target,
                     [1.0, 1.0, 1.0, 1.0],
@@ -1214,6 +1223,8 @@ mod present_choice_tests {
             generation,
             nav_generation: nav,
             list: laid_out.then(|| Arc::new(DisplayList::new())),
+            root_scrollbar: None,
+            wheel: Default::default(),
             scroll_offset: (0.0, 0.0),
             max_scroll_offset: (0.0, 0.0),
             laid_out_for: if laid_out { (800, 600) } else { (0, 0) },

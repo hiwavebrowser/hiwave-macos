@@ -347,6 +347,8 @@ mod forced_reuse;
 mod restyle_invalidation_tests;
 #[cfg(all(test, feature = "headless"))]
 mod incremental_layout_tests;
+mod window_scroll;
+pub use window_scroll::{WheelFrame, WheelStep, WindowScroll};
 mod presenter;
 pub use presenter::FrameCommit;
 mod painted_region;
@@ -917,6 +919,8 @@ mod abspos_percent_height_image_tests;
 mod accessibility_tests;
 #[cfg(test)]
 mod flex_abspos_static_position_tests;
+#[cfg(all(test, feature = "headless"))]
+mod offscreen_animation_frame_tests;
 #[cfg(test)]
 mod offset_parent_tests;
 #[cfg(test)]
@@ -1877,6 +1881,7 @@ fn same_frame(
         && previous.laid_out_for == next.laid_out_for
         && previous.canvas == next.canvas
         && previous.modal_popup == next.modal_popup
+        && previous.root_scrollbar == next.root_scrollbar
         && previous.web_fonts.same_as(&next.web_fonts)
         && !shown.missing_images.iter().any(|url| arrived(url))
         && !new.commands.iter().any(names_live_content)
@@ -2004,6 +2009,10 @@ struct DocState {
     /// pointer restyle asked for it, so it may keep the laid-out tree
     /// (`Engine::repaint_restyled`).
     restyle_only: bool,
+    /// IDLE-RELAYOUT F1: paint-only animation frames out of view moved the
+    /// laid-out boxes but built no display list, so `display_list` paints an
+    /// older frame of them. The next render builds the list first.
+    animation_list_behind: bool,
     /// What the last full layout was built with: the chains and the view's
     /// size (`Engine::repaint_restyled`).
     laid_with: Option<LaidWith>,
@@ -2377,6 +2386,39 @@ impl ViewState {
         )
     }
 
+    /// An empty selector invalidation set alone is insufficient. Only skip a
+    /// complete batch of unobserved HTML data attributes. No structural
+    /// writes, lost records, shadow selectors, inline styles or forced tree
+    /// can ride along. The caller still runs observers and follows focus.
+    fn only_unread_data(&self, log: &rustkit_bindings::MutationLog) -> bool {
+        if log.full || log.records.is_empty()
+            || !log.records.iter().all(|r| r.kind == rustkit_bindings::MutationKind::Attribute
+                && r.attr.as_deref().is_some_and(|name| name.starts_with("data-")))
+            || self.layout.is_none() || self.display_list.is_none()
+            || self.pending_dirty.is_some() || !self.relayout_pending.is_empty()
+            || self.pointer_restyle || self.lay.forced_tree.borrow().is_some()
+            || incremental_layout::mode() != incremental_layout::Mode::Off || !retained_styles_off()
+            || forced_reuse::animations_refuse(&self.lay).is_some()
+        {
+            return false;
+        }
+        let Some(document) = self.document.as_deref() else { return false };
+        if document.has_shadow_roots() {
+            return false;
+        }
+        let reads = self.lay.attr_reads.borrow();
+        let Some(names) = reads.as_ref() else { return false };
+        log.records.iter().all(|r| {
+            !names.iter().any(|name| Some(name) == r.attr.as_ref())
+                && document.get_node(rustkit_dom::NodeId::new(r.node)).is_some_and(|node| {
+                    matches!(&node.node_type, NodeType::Element { namespace, .. }
+                        if namespace.is_empty() || namespace == "http://www.w3.org/1999/xhtml")
+                        && node.get_attribute("style").is_none()
+                        && drawing_ancestor(document, r.node).is_none()
+                })
+        })
+    }
+
     /// Log the outgoing document's relayout totals and start counting
     /// afresh. Both load paths call this before they store the new URL.
     fn summarize_relayouts_for_navigation(&mut self) {
@@ -2462,6 +2504,7 @@ impl ViewState {
         // old node's id painted the old page's animated values.
         *self.lay.animated.borrow_mut() = rustkit_bindings::AnimatedStyles::default();
         self.wheel_gesture = None;
+        self.animation_list_behind = false;
         self.scrollbar_drag = None;
         self.scrollbar_hover = None;
         self.scrollbar_pressed = None;
@@ -4984,6 +5027,7 @@ impl Engine {
                 last_dirty: None,
                 pointer_restyle: false,
                 restyle_only: false,
+                animation_list_behind: false,
                 laid_with: None,
                 doc_selection: None,
                 scroll_offset: (0.0, 0.0),
@@ -5127,6 +5171,7 @@ impl Engine {
                 last_dirty: None,
                 pointer_restyle: false,
                 restyle_only: false,
+                animation_list_behind: false,
                 laid_with: None,
                 doc_selection: None,
                 scroll_offset: (0.0, 0.0),
@@ -5287,6 +5332,7 @@ impl Engine {
                 last_dirty: None,
                 pointer_restyle: false,
                 restyle_only: false,
+                animation_list_behind: false,
                 laid_with: None,
                 doc_selection: None,
                 scroll_offset: (0.0, 0.0),
@@ -5602,6 +5648,19 @@ impl Engine {
         delta_x: f32,
         delta_y: f32,
     ) -> Result<bool, EngineError> {
+        self.scroll_view_with_commit(id, delta_x, delta_y, None, |_| {})
+    }
+
+    /// On a content thread, render queues the frame on the engine's own
+    /// channel. Let the endpoint forward it before any scroll script runs.
+    fn scroll_view_with_commit(
+        &mut self,
+        id: EngineViewId,
+        delta_x: f32,
+        delta_y: f32,
+        step: Option<WheelStep>,
+        publish: impl FnOnce(&mut Self),
+    ) -> Result<bool, EngineError> {
         let _hold = wgate::hold("scroll");
         // The frame log: a scroll with no wheel before it (keys, the scrollbar).
         let _input_scope = frame_log::note_scroll(delta_x, delta_y);
@@ -5620,7 +5679,10 @@ impl Engine {
             .max(0.0)
             .min(view.max_scroll_offset.1);
 
-        view.scroll_offset = (new_x, new_y);
+        view.scroll_offset = match step.and_then(|s| s.position) {
+            Some((x, y)) => (x.min(view.max_scroll_offset.0), y.min(view.max_scroll_offset.1)),
+            None => (new_x, new_y),
+        };
 
         if view.scroll_offset == old_offset {
             return Ok(false);
@@ -5637,8 +5699,10 @@ impl Engine {
         // eBay search) before anything moved. A failed draw is not the
         // scroll's failure: the frame on record is stale, so the next wake
         // draws it (`render_changed_views`).
-        if let Err(e) = self.render(id) {
+        if let Err(e) = self.render_step(id, step) {
             debug!(?id, ?e, "Render at the new scroll offset failed; the next wake draws it");
+        } else if self.presenter.is_none() {
+            publish(self);
         }
         if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
             bindings.set_scroll_state(offset, max);
@@ -5708,6 +5772,22 @@ impl Engine {
         gesture: bool,
         began: bool,
     ) -> Result<bool, EngineError> {
+        self.wheel_with_commit(id, x, y, delta_x, delta_y, gesture, began, None, |_| {})
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn wheel_with_commit(
+        &mut self,
+        id: EngineViewId,
+        x: f32,
+        y: f32,
+        delta_x: f32,
+        delta_y: f32,
+        gesture: bool,
+        began: bool,
+        step: Option<WheelStep>,
+        publish: impl FnOnce(&mut Self),
+    ) -> Result<bool, EngineError> {
         // The frame log: the input the next frame answers.
         let _input_scope = frame_log::note_wheel(delta_x, delta_y, gesture, began);
         // A gesture that begins starts a new scroll sequence: whatever the
@@ -5732,8 +5812,29 @@ impl Engine {
                 .and_then(|v| v.bindings.as_ref())
                 .map_or((false, false), |bindings| (bindings.wants_wheel(), bindings.wheel_blocking()))
         };
+        // The window already showed this step. Use the absolute position
+        // even if the page was blocked longer than the gesture hold time.
+        if let Some(request) = step.filter(WheelStep::moved) {
+            let current = self.page_commits.get(&id).is_some_and(|frame| request.current(frame));
+            let changed = if current && !self.select_popup_open(id) {
+                let changed = self.scroll_view_with_commit(id, delta_x, delta_y, step, publish)?;
+                if let Some(view) = self.views.get_mut(&id) {
+                    view.wheel_gesture = Some(WheelGesture {
+                        target: WheelTarget::Window, last: std::time::Instant::now(), rest: (0.0, 0.0), gesture,
+                    });
+                }
+                changed
+            } else {
+                // A script scroll superseded positions still in the queue.
+                false
+            };
+            if listening {
+                self.fire_wheel(id, x, y, delta_x, delta_y, false);
+            }
+            return Ok(changed);
+        }
         if !listening {
-            return self.scroll_by_wheel(id, x, y, delta_x, delta_y, gesture);
+            return self.scroll_by_wheel(id, x, y, delta_x, delta_y, gesture, step, publish);
         }
         // WHL3: only the first wheel of a scroll sequence can be cancelled
         // (Chrome): a later step of a gesture whose first step was not
@@ -5752,7 +5853,7 @@ impl Engine {
         if cancelable && !self.fire_wheel(id, x, y, delta_x, delta_y, true) {
             return Ok(false);
         }
-        let changed = self.scroll_by_wheel(id, x, y, delta_x, delta_y, gesture)?;
+        let changed = self.scroll_by_wheel(id, x, y, delta_x, delta_y, gesture, step, publish)?;
         if !cancelable {
             self.fire_wheel(id, x, y, delta_x, delta_y, false);
         }
@@ -5760,6 +5861,7 @@ impl Engine {
     }
 
     /// `scroll_at` without the page's `wheel` event.
+    #[allow(clippy::too_many_arguments)]
     fn scroll_by_wheel(
         &mut self,
         id: EngineViewId,
@@ -5768,6 +5870,8 @@ impl Engine {
         delta_x: f32,
         delta_y: f32,
         gesture: bool,
+        step: Option<WheelStep>,
+        publish: impl FnOnce(&mut Self),
     ) -> Result<bool, EngineError> {
         // An open `<select>` drop-down takes the wheel.
         if let Some(moved) = self.select_popup_wheel(id, x, y, delta_y) {
@@ -5783,7 +5887,7 @@ impl Engine {
         let target = held_target.unwrap_or_else(|| Self::wheel_target_at(view, x, y, delta_x, delta_y));
         let rest = recent.filter(|g| g.target == target).map_or((0.0, 0.0), |g| g.rest);
         let (changed, rest) = match target {
-            WheelTarget::Window => (self.scroll_view(id, delta_x, delta_y)?, (0.0, 0.0)),
+            WheelTarget::Window => (self.scroll_view_with_commit(id, delta_x, delta_y, step, publish)?, (0.0, 0.0)),
             WheelTarget::Element(node) => self.wheel_element(id, node, delta_x, delta_y, rest)?,
         };
         if let Some(view) = self.views.get_mut(&id) {
@@ -8672,6 +8776,7 @@ impl Engine {
         let display_list = self.display_list_for(id, &laid);
         let view = self.views.get_mut(&id).ok_or(EngineError::ViewNotFound(id))?;
         view.display_list = Some(Arc::new(display_list));
+        view.animation_list_behind = false;
         // The images this list paints are the ones laid out, as for an animation frame.
         let planned = view.images_planned_for == view.frame_generation;
         view.frame_generation += 1;
@@ -14089,6 +14194,7 @@ impl Engine {
             publish_geometry(bindings, layout, root_element_id(view), view.lay.clone());
         }
         view.display_list = Some(Arc::new(display_list));
+        view.animation_list_behind = false;
         view.frame_generation += 1;
         view.max_scroll_offset = (0.0, max_scroll_y); // Update max scroll
         // Re-clamp: a relayout can shrink the document (or a navigation can
@@ -14501,6 +14607,7 @@ impl Engine {
             publish_geometry(bindings, layout, root_element_id(view), view.lay.clone());
         }
         view.display_list = Some(Arc::new(display_list));
+        view.animation_list_behind = false;
         view.frame_generation += 1;
         view.lay.script_walked.set(Some(walked));
         if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
@@ -14598,6 +14705,7 @@ impl Engine {
             publish_geometry(bindings, layout, root_element_id(view), view.lay.clone());
         }
         view.display_list = Some(Arc::new(display_list));
+        view.animation_list_behind = false;
         view.frame_generation += 1;
         view.lay.script_walked.set(Some(0));
         if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
@@ -14871,6 +14979,7 @@ impl Engine {
             publish_geometry(bindings, layout, root_element_id(view), view.lay.clone());
         }
         view.display_list = Some(Arc::new(display_list));
+        view.animation_list_behind = false;
         view.frame_generation += 1;
         if let Some(bindings) = self.views.get(&id).and_then(|v| v.bindings.as_ref()) {
             bindings.set_forced_layout(self.forced_layout_for(id));
@@ -15519,6 +15628,7 @@ impl Engine {
             return miss("resized");
         }
         let started = std::time::Instant::now();
+        let mut out_of_view = false;
         let changes = match self.lctx.animation_frame(self.build_view(id)) {
             Ok(changes) => changes,
             Err(why) => return miss(&why),
@@ -15530,23 +15640,41 @@ impl Engine {
             if let Err(why) = check_frame_over(layout, &document, &changes, &by_node) {
                 return miss(&why);
             }
+            // A parent paints its child frame's list directly into its own list.
+            let top_level = !self.is_frame_view(id);
             let view = self.views.get_mut(&id).ok_or(EngineError::ViewNotFound(id))?;
             let Some(mut laid) = view.layout.take() else {
                 return Ok(false);
             };
+            // IDLE-RELAYOUT F1: where the changed boxes painted last frame
+            // and where they paint now; out of view both times, nothing
+            // on screen changes.
+            let viewport = (view.scroll_offset.0, view.scroll_offset.1, size.0 as f32, size.1 as f32);
+            let was_out = top_level && frame_out_of_view(&laid, &by_node, viewport);
             apply_animation_frame(Rc::make_mut(&mut laid), &by_node);
             // A frame can move a box (a transform) with no layout.
             laid.forget_hit_overflow();
             apply_pseudo_frame(&view.lay, &changes);
-            let display_list = self.display_list_for(id, &laid);
-            let view = self.views.get_mut(&id).ok_or(EngineError::ViewNotFound(id))?;
-            view.layout = Some(laid);
-            view.display_list = Some(Arc::new(display_list));
-            // The images a frame paints are the ones laid out.
-            let planned = view.images_planned_for == view.frame_generation;
-            view.frame_generation += 1;
-            if planned {
-                view.images_planned_for = view.frame_generation;
+            // Colour and opacity alone cannot move the bounds.
+            let moves = changes.iter().any(|change| change.props.iter().any(|(index, _, _)| {
+                matches!(animations::prop_name(*index), "transform" | "translate" | "rotate" | "scale")
+            }));
+            out_of_view = was_out && (!moves || frame_out_of_view(&laid, &by_node, viewport));
+            if out_of_view {
+                view.layout = Some(laid);
+                view.animation_list_behind = true;
+            } else {
+                let display_list = self.display_list_for(id, &laid);
+                let view = self.views.get_mut(&id).ok_or(EngineError::ViewNotFound(id))?;
+                view.layout = Some(laid);
+                view.display_list = Some(Arc::new(display_list));
+                view.animation_list_behind = false;
+                // The images a frame paints are the ones laid out.
+                let planned = view.images_planned_for == view.frame_generation;
+                view.frame_generation += 1;
+                if planned {
+                    view.images_planned_for = view.frame_generation;
+                }
             }
         }
         let view = self.views.get_mut(&id).ok_or(EngineError::ViewNotFound(id))?;
@@ -15569,7 +15697,7 @@ impl Engine {
         // The frame's own cost: restyle, patch, display list. The commit
         // below is the presenter's (on the window thread in the app).
         let took_ms = started.elapsed().as_secs_f64() * 1000.0;
-        if !changes.is_empty() {
+        if !changes.is_empty() && !out_of_view {
             self.render(id)?;
         }
         if let Some(view) = self.views.get_mut(&id) {
@@ -29673,12 +29801,35 @@ impl Engine {
         self.presenter.as_ref().unwrap().read_headless_rgba(viewhost_id)
     }
 
+    /// Bring deferred offscreen animation paint up to date before a
+    /// scroll, capture, popup or display-list export can expose it.
+    fn catch_up_animation_list(&mut self, id: EngineViewId) {
+        if !self.views.get(&id).is_some_and(|view| view.animation_list_behind) {
+            return;
+        }
+        let Some(laid) = self.views.get(&id).and_then(|view| view.layout.clone()) else {
+            return;
+        };
+        let display_list = self.display_list_for(id, &laid);
+        if let Some(view) = self.views.get_mut(&id) {
+            view.display_list = Some(Arc::new(display_list));
+            view.animation_list_behind = false;
+            // The images a frame paints are the ones laid out.
+            let planned = view.images_planned_for == view.frame_generation;
+            view.frame_generation += 1;
+            if planned {
+                view.images_planned_for = view.frame_generation;
+            }
+        }
+    }
+
     /// Capture a frame from a view to a PPM file.
     ///
     /// This renders the current display list to an offscreen texture and saves it.
     /// This is useful for deterministic testing and visual debugging.
     /// The output is a PPM file (simple portable format).
     pub fn capture_frame(&mut self, id: EngineViewId, path: &str) -> Result<(), EngineError> {
+        self.catch_up_animation_list(id);
         let view = self.views.get(&id).ok_or(EngineError::ViewNotFound(id))?;
         let viewhost_id = view.viewhost_id;
         let display_list = view.display_list.clone();
@@ -29764,12 +29915,13 @@ impl Engine {
     /// or flattened into a lie: an agent can still read the value, and the
     /// `modelled` flag says plainly that the shape is not a stable contract.
     pub fn export_display_list_json(
-        &self,
+        &mut self,
         id: EngineViewId,
         path: &str,
     ) -> Result<(), EngineError> {
         use rustkit_layout::DisplayCommand as Cmd;
 
+        self.catch_up_animation_list(id);
         let view = self.views.get(&id).ok_or(EngineError::ViewNotFound(id))?;
 
         let display_list = view.display_list.as_ref().ok_or_else(|| {
@@ -30342,6 +30494,7 @@ impl Engine {
         id: EngineViewId,
         output_path: &std::path::Path,
     ) -> Result<ScreenshotMetadata, EngineError> {
+        self.catch_up_animation_list(id);
         let view = self.views.get(&id).ok_or(EngineError::ViewNotFound(id))?;
         let display_list = view.display_list.as_deref();
         let viewhost_id = view.viewhost_id;
@@ -30377,12 +30530,20 @@ impl Engine {
     /// Render a view (internal).
     #[tracing::instrument(skip(self), fields(view_id = ?id))]
     fn render(&mut self, id: EngineViewId) -> Result<(), EngineError> {
+        self.render_step(id, None)
+    }
+
+    fn render_step(&mut self, id: EngineViewId, step: Option<WheelStep>) -> Result<(), EngineError> {
         let _span = tracing::info_span!("render", ?id).entered();
         let _render_time = time_stage(Stage::Render);
 
         // Glyph rasterization resolves family names too; another view may
         // have laid out since this one did.
         self.install_web_fonts(id);
+
+        // IDLE-RELAYOUT F1: what is drawn now (a scroll, a resize) shows the
+        // boxes animation frames out of view moved.
+        self.catch_up_animation_list(id);
 
         // The page side's part of a frame: a commit, when its frame moved
         // since the presenter's newest one (a new display list or scroll
@@ -30409,12 +30570,17 @@ impl Engine {
             let commit = FrameCommit {
                 generation: view.frame_generation,
                 nav_generation: view.nav_id,
-                list: with_root_scrollbar(
-                    devtools::with_highlight(
-                        view.display_list.clone(),
-                        view.layout.as_deref(),
-                        view.devtools_highlight,
-                    ),
+                list: devtools::with_highlight(
+                    view.display_list.clone(),
+                    view.layout.as_deref(),
+                    view.devtools_highlight,
+                ),
+                wheel: if self.presenter.is_none() && !view.app_owned && WindowScroll::enabled() {
+                    WheelFrame::for_page(view, self.page_commits.get(&id), step)
+                } else {
+                    WheelFrame::default()
+                },
+                root_scrollbar: root_scrollbar_overlay(
                     view.layout.as_deref(),
                     view.laid_with.as_ref().map_or((0, 0), |w| w.size),
                     view.scroll_offset,
@@ -30905,11 +31071,18 @@ impl Engine {
         }
         if dirty != DomDirty::Clean {
             // A mark with no log record behind it: the set from the log is not the whole.
-            view.doc.pending_dirty = Some(if unlogged {
+            let set = if unlogged {
                 restyle_invalidation::DirtySet::full("unlogged_mark")
             } else {
                 view.dirty_set(&log)
-            });
+            };
+            if set.full.is_none() && set.nodes.is_empty() && !scrolled && !element_scrolled
+                && !canvas_painted && view.only_unread_data(&log)
+            {
+                bindings.take_script_mutations();
+                return Ok(false);
+            }
+            view.doc.pending_dirty = Some(set);
             // Assigned with `pending_dirty`, not merged, and for the same reason: both describe
             // this flush's log. If two flushes ever reach one relayout, merge both or neither, or
             // the first flush's class and id writes drop out of the identity refresh.
@@ -30946,6 +31119,7 @@ impl Engine {
         let display_list = self.display_list_for(id, &layout);
         if let Some(view) = self.views.get_mut(&id) {
             view.display_list = Some(Arc::new(display_list));
+            view.animation_list_behind = false;
             view.frame_generation += 1;
             view.relayout_stats.relists = view.relayout_stats.relists.saturating_add(1);
         }
@@ -54645,6 +54819,124 @@ fn animation_key_of(b: &LayoutBox) -> Option<usize> {
     b.node_id.or(b.pseudo_animation_key)
 }
 
+/// Extra space around the viewport for glyph overhang and pixel rounding.
+const OUT_OF_VIEW_SLACK: f32 = 64.0;
+
+/// Whether every box an animation frame changes (`by_node`) paints wholly
+/// outside `viewport` (scroll x, scroll y, width, height), so the frame
+/// changes nothing on screen. A box inside an ancestor that clips its
+/// overflow is bounded by that ancestor's border box (railway's marquees).
+/// Conservative: a changed element with no box, a box under a transform or a
+/// fixed or sticky box (outside any clip), a positioned box under a clip, or
+/// a box whose subtree has a shadow or a filter, counts as in view.
+fn frame_out_of_view(
+    root: &LayoutBox,
+    by_node: &HashMap<usize, &layout_ctx::FrameChange>,
+    viewport: (f32, f32, f32, f32),
+) -> bool {
+    use rustkit_layout::Position;
+    let (vx, vy, vw, vh) = viewport;
+    let view = rustkit_layout::Rect::new(
+        vx - OUT_OF_VIEW_SLACK,
+        vy - OUT_OF_VIEW_SLACK,
+        vw + 2.0 * OUT_OF_VIEW_SLACK,
+        vh + 2.0 * OUT_OF_VIEW_SLACK,
+    );
+    // The subtree's border boxes, or `None` when something in it can paint
+    // past them or somewhere else.
+    fn subtree_bounds(b: &LayoutBox) -> Option<(f32, f32, f32, f32)> {
+        if matches!(b.position, Position::Fixed | Position::Sticky)
+            || b.style.outline.style != rustkit_css::OutlineStyle::None
+            || !b.style.box_shadows.is_empty()
+            || !b.style.filter.is_empty()
+            || !b.style.backdrop_filter.is_empty()
+        {
+            return None;
+        }
+        let r = b.dimensions.border_box();
+        if ![r.x, r.y, r.width, r.height].iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        let mut out = (r.x, r.y, r.x + r.width, r.y + r.height);
+        for child in &b.children {
+            if !child.style.effective_transform().is_identity() {
+                return None;
+            }
+            let c = subtree_bounds(child)?;
+            out = (out.0.min(c.0), out.1.min(c.1), out.2.max(c.2), out.3.max(c.3));
+        }
+        Some(out)
+    }
+    // The bounds after the box's own translation.
+    fn painted_bounds(b: &LayoutBox) -> Option<(f32, f32, f32, f32)> {
+        let bounds = subtree_bounds(b)?;
+        let transform = b.style.effective_transform();
+        if transform.is_identity() {
+            return Some(bounds);
+        }
+        let border = b.dimensions.border_box();
+        let m = transform.to_matrix(border.width, border.height);
+        // Translations preserve the overhang allowance. Scaling, skew or
+        // rotation can magnify ink beyond it, so leave these to the painter.
+        if m[..4] != [1.0, 0.0, 0.0, 1.0] || !m[4].is_finite() || !m[5].is_finite() {
+            return None;
+        }
+        Some((bounds.0 + m[4], bounds.1 + m[5], bounds.2 + m[4], bounds.3 + m[5]))
+    }
+    // Every changed box. `unknown`: an ancestor moves it where its laid-out
+    // place does not say (a transform, fixed or sticky). `clip`: the border
+    // box of the nearest ancestor that clips its overflow, which bounds where
+    // anything in it paints however it is scrolled or transformed (unless it
+    // is positioned and may escape the clip).
+    fn walk(
+        b: &LayoutBox,
+        by_node: &HashMap<usize, &layout_ctx::FrameChange>,
+        unknown: bool,
+        clip: Option<(f32, f32, f32, f32)>,
+        view: &rustkit_layout::Rect,
+        found: &mut std::collections::HashSet<usize>,
+    ) -> bool {
+        let in_view = |(x0, y0, x1, y1): (f32, f32, f32, f32)| {
+            x1 > view.x && x0 < view.x + view.width && y1 > view.y && y0 < view.y + view.height
+        };
+        if let Some(key) = animation_key_of(b).filter(|key| by_node.contains_key(key)) {
+            found.insert(key);
+            let bounds = match clip {
+                Some(clip) => Some(clip),
+                None if unknown => None,
+                None => painted_bounds(b),
+            };
+            match bounds {
+                Some(bounds) if [bounds.0, bounds.1, bounds.2, bounds.3].iter().all(|v| v.is_finite()) && !in_view(bounds) => {}
+                _ => return false,
+            }
+        }
+        let transformed = !b.style.effective_transform().is_identity();
+        let clips = b.style.overflow_x.clips_content() && b.style.overflow_y.clips_content();
+        let (unknown, clip) = match clip {
+            // Under a clip, only a box that may escape it (positioned) loses the bound.
+            Some(_) => (unknown, clip),
+            None => (unknown || transformed || !b.style.filter.is_empty()
+                || matches!(b.position, Position::Fixed | Position::Sticky), clip),
+        };
+        // This box's own clip, when its border box is where it paints.
+        let clip = match clip {
+            None if clips && !unknown => {
+                let r = b.dimensions.border_box();
+                Some((r.x, r.y, r.x + r.width, r.y + r.height))
+            }
+            clip => clip,
+        };
+        b.children.iter().all(|child| {
+            let escapes = clip.is_some() && matches!(child.position, Position::Absolute | Position::Fixed | Position::Sticky);
+            let (unknown, clip) = if escapes { (true, None) } else { (unknown, clip) };
+            walk(child, by_node, unknown, clip, view, found)
+        })
+    }
+    let mut found = std::collections::HashSet::new();
+    walk(root, by_node, false, None, &view, &mut found) && by_node.keys().all(|key| found.contains(key))
+}
+
 /// Whether a box is an element's own (not a text run, an anonymous box or
 /// the box of another element).
 fn element_box_of_other(b: &LayoutBox, node: usize) -> bool {
@@ -55492,35 +55784,30 @@ fn root_scrollbar_bars(
     rustkit_layout::scroll::bar_geometry(port, (width, 0.0), (0.0, max.1), scroll)
 }
 
-/// The frame's list with the viewport's styled scrollbar over it, held
-/// against the window's scroll. A frame without one is the list as is.
-fn with_root_scrollbar(
-    list: Option<Arc<DisplayList>>,
+/// Only the thumb moves on a scroll. Keep the page's Arc intact and
+/// paint the viewport bars last, outside the page's scroll translation.
+fn root_scrollbar_overlay(
     layout: Option<&LayoutBox>,
     viewport: (u32, u32),
     scroll: (f32, f32),
     max: (f32, f32),
-) -> Option<Arc<DisplayList>> {
-    let (Some(base), Some(root)) = (list.as_ref(), layout) else {
-        return list;
-    };
-    let Some(look) = rustkit_layout::scroll::ScrollbarLook::of(&root.style) else {
-        return list;
-    };
+) -> Option<Arc<[rustkit_layout::DisplayCommand]>> {
+    use rustkit_layout::DisplayCommand;
+    let root = layout?;
+    let look = rustkit_layout::scroll::ScrollbarLook::of(&root.style)?;
     let bars = root_scrollbar_bars(root, viewport, scroll, max);
     if bars.is_empty() {
-        return list;
+        return None;
     }
-    let mut combined = DisplayList::clone(base);
-    combined.commands.push(rustkit_layout::DisplayCommand::PushViewportFixed);
-    combined.commands.extend(rustkit_layout::scroll::paint_bars(
+    let mut commands = rustkit_layout::scroll::paint_bars(
         look,
         &bars,
         root.scrollbar_thumb_hovered.get(),
         16.0,
-    ));
-    combined.commands.push(rustkit_layout::DisplayCommand::PopViewportFixed);
-    Some(Arc::new(combined))
+    );
+    commands.insert(0, DisplayCommand::PushViewportFixed);
+    commands.push(DisplayCommand::PopViewportFixed);
+    Some(commands.into())
 }
 
 /// The build a set of written elements needs: the topmost of them (`roots`), the elements above

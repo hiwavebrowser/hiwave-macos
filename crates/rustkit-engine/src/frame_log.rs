@@ -383,6 +383,24 @@ pub(crate) fn take_page_work(
     }))
 }
 
+/// Window-only draws must not appear as extra page-thread work in scroll traces.
+pub(crate) fn window_scroll(frame: &mut crate::FrameCommit, (dx, dy): (f32, f32), began: bool, at: Instant) {
+    if !enabled() {
+        return;
+    }
+    let _scope = note_wheel(dx, dy, true, began);
+    if let Some(mut work) = take_page_work(frame.visit.view, false, None) {
+        let w = std::sync::Arc::make_mut(&mut work);
+        w.role = "window-scroll";
+        w.url = frame.visit.host.to_string();
+        w.input_wait_ms = Some(at.elapsed().as_secs_f64() * 1000.0);
+        if let Some(older) = frame.page_work.take() {
+            w.absorb(&older);
+        }
+        frame.page_work = Some(work);
+    }
+}
+
 /// The presenter's clock and stage totals before a draw; [`present_done`] takes the difference.
 pub(crate) struct PresentStart {
     stages: FrameStageTotals,
