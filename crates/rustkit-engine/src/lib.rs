@@ -14049,16 +14049,7 @@ impl Engine {
         let reuse = forced.and_then(|forced| {
             let building = self.build_view(id);
             let view = self.views.get(&id)?;
-            let outcome = forced_reuse::animations_refuse(&view.lay).unwrap_or_else(|| {
-                let now = forced_reuse::Stamp::take(
-                    &self.lctx,
-                    &view.lay,
-                    &document,
-                    &building,
-                    (bounds.width, bounds.height),
-                );
-                forced.stamp.first_difference(&now)
-            });
+            let outcome = forced.reuse_outcome(&self.lctx, &view.lay, &document, &building, (bounds.width, bounds.height));
             forced_reuse::note(outcome);
             (outcome == "hit").then_some(forced.tree)
         });
@@ -31284,7 +31275,7 @@ impl Engine {
         // the bindings' `since_layout`; a later layer-only read must not be
         // answered from the painted boxes, which would give the old width
         // with the new transform. Until the next publish installs a new
-        // closure (and a fresh flag), every read takes the full build.
+        // closure (and a fresh flag), reads cannot use the painted boxes.
         let built_since_publish = Rc::new(Cell::new(false));
         Some(Rc::new(move |writes: &mut rustkit_bindings::ControlWrites| {
             let restyling = RESTYLE_BUILD.with(|b| b.try_borrow().map_or(true, |b| b.is_some()));
@@ -31302,16 +31293,21 @@ impl Engine {
             // `innerText`): the build, with what a build reads prepared as below, and no layout
             // pass. Nothing of it is kept for the end-of-task relayout (FORCED-LAYOUT-REUSE keeps
             // laid-out trees only).
-            // SVG-CHILD-STYLE-READ-NO-BUILD: a read of svg content no build styled, with nothing
-            // written since the published layout: a restyle build of those svgs alone, down the
-            // path to them, styles their content into the view's notes, which the published
-            // layout's computed lines read. Its tree is not kept.
-            if writes.style_only && !built_since_publish.get() {
-                if let Some(geometry) = svg_content_restyle(&lctx, &lay, &document, &building, published.as_ref(), writes, &sheets, javascript_enabled) {
+            if writes.style_only {
+                // A geometry read can already have laid out the task's writes. The painted
+                // boxes are stale then, but the forced tree can still supply computed lines
+                // while we style just the requested SVG. Check its stamp only on demand.
+                let current_layout = || {
+                    if !built_since_publish.get() {
+                        return if writes.probe.other_write_pending { None } else { published.as_ref()?.upgrade() };
+                    }
+                    let saved = lay.forced_tree.borrow();
+                    let forced = saved.as_ref()?;
+                    (forced.reuse_outcome(&lctx, &lay, &document, &building, bounds) == "hit").then(|| forced.tree.clone())
+                };
+                if let Some(geometry) = svg_content_restyle(&lctx, &lay, &document, &building, current_layout, writes, &sheets, javascript_enabled) {
                     return Some(geometry);
                 }
-            }
-            if writes.style_only {
                 let started = std::time::Instant::now();
                 let baseline = AnimationBaseline::save(&lay);
                 built_since_publish.set(true);
@@ -37180,22 +37176,21 @@ fn style_box_index(root: &LayoutBox) -> HashMap<usize, (Vec<u32>, bool)> {
 /// SVG-CHILD-STYLE-READ-NO-BUILD: answer a forced style read that asked only for inline svgs'
 /// content (`HiddenStyles::svg_wanted`, from `style_hidden_if_unstyled`) with a restyle build of
 /// those svgs: their content's notes go into `lay.boxless_styles` as a full build would leave
-/// them, and the computed lines are the published layout's. `None` (and the svgs still wanted)
+/// them, and the computed lines are the current layout's. `None` (and the svgs still wanted)
 /// when the read must take the full style build instead: a write, a control value or another
-/// hidden subtree waits for it, no published layout is at hand, or an svg is not in a plan.
+/// hidden subtree waits for it, no current layout is at hand, or an svg is not in a plan.
 #[allow(clippy::too_many_arguments)]
 fn svg_content_restyle(
     lctx: &layout_ctx::LayoutCtx,
     lay: &Rc<layout_ctx::ViewLayout>,
     document: &Rc<Document>,
     building: &layout_ctx::BuildView,
-    published: Option<&std::rc::Weak<LayoutBox>>,
+    current_layout: impl FnOnce() -> Option<Rc<LayoutBox>>,
     writes: &rustkit_bindings::ControlWrites,
     sheets: &Rc<Vec<Stylesheet>>,
     javascript_enabled: bool,
 ) -> Option<rustkit_bindings::ForcedGeometry> {
     if writes.probe.cause != "hidden_style"
-        || writes.probe.other_write_pending
         || writes.probe.layout_write_pending
         || !writes.values.is_empty()
         || !writes.checked.is_empty()
@@ -37207,7 +37202,7 @@ fn svg_content_restyle(
     if svgs.is_empty() {
         return None;
     }
-    let layout = published?.upgrade()?;
+    let layout = current_layout()?;
     let RestylePlan { roots, path, pending } = restyle_plan(document, &svgs).ok()?;
     let started = std::time::Instant::now();
     let baseline = AnimationBaseline::save(lay);
@@ -53687,9 +53682,42 @@ enum StyleShared {
     Check(StyleShareKey),
 }
 
+/// Cache keys, ancestor chains and cloned styles cost more than they save on
+/// heterogeneous trees. Sample each cache independently so a run of unique
+/// elements can still be followed by a long list of identical rows.
+#[derive(Default)]
+struct ShareWindow {
+    probes: usize,
+    initial_hits: usize,
+    remaining_skip: usize,
+}
+
+impl ShareWindow {
+    /// After a window with fewer than one hit in eight, bypass the next
+    /// four windows. Verification always probes the complete tree.
+    fn bypass(&mut self, hits: usize) -> bool {
+        const WINDOW: usize = 512;
+        if self.probes == WINDOW {
+            if hits - self.initial_hits < WINDOW / 8 {
+                self.remaining_skip = 4 * WINDOW;
+            }
+            self.initial_hits = hits;
+            self.probes = 0;
+        }
+        if self.remaining_skip > 0 {
+            self.remaining_skip -= 1;
+            true
+        } else {
+            self.probes += 1;
+            false
+        }
+    }
+}
+
 /// One build's shared styles.
 struct StyleShare {
     verify: bool,
+    window: ShareWindow,
     /// The styles computed so far, each with its share id.
     // HASHER-SWAP: the key carries the tag, the inline style and hint strings, so seeded.
     /// Boxed: a `ComputedStyle` is ~1.5 KB, and the map's growth moved every one of them
@@ -53772,6 +53800,7 @@ enum MatchShared {
 /// One build's shared matches.
 struct MatchShare {
     verify: bool,
+    window: ShareWindow,
     /// `RuleIndex::source` of the index the entries' rule numbers belong to.
     source: Option<(usize, usize, usize)>,
     entries: HashMap<MatchShareKey, Rc<MatchShareEntry>>,
@@ -54425,7 +54454,9 @@ impl MatchShareChain {
             // to (its rest is unknown): its own id.
             share.next_chain += 1;
             let fresh = share.next_chain;
-            let id = match rest.filter(|_| child_chain.len() == parent_chain.len() + 1) {
+            // A skipped parent still gets a unique chain id. Its children may
+            // start probing again while the parent is on the stack.
+            let id = match rest.filter(|_| share.window.remaining_skip == 0 && child_chain.len() == parent_chain.len() + 1) {
                 Some(rest) => {
                     let (tag, classes, id, attributes) = &**nearest;
                     let named = id.clone().filter(|id| ix.reads.ids.contains(id));
@@ -54482,6 +54513,10 @@ fn match_share_lookup(
                 return MatchShared::Untracked;
             }
         };
+        if !share.verify && share.window.bypass(share.hits) {
+            share.untracked += 1;
+            return MatchShared::Untracked;
+        }
         let key = ix.reads.key(chain, tag_name, attributes);
         match share.entries.get(&key) {
             Some(entry) => {
@@ -54566,6 +54601,7 @@ impl StyleShareScope {
         }
         let share = StyleShare {
             verify: mode == StyleShareMode::Verify,
+            window: ShareWindow::default(),
             styles: Default::default(),
             parents: Vec::new(),
             parent_styles: Default::default(),
@@ -54578,6 +54614,7 @@ impl StyleShareScope {
             parent_mismatches: 0,
             matches: (mode != StyleShareMode::StyleOnly).then(|| MatchShare {
                 verify: mode == StyleShareMode::Verify,
+                window: ShareWindow::default(),
                 source: None,
                 entries: HashMap::new(),
                 chain_ids: HashMap::new(),
@@ -54714,6 +54751,13 @@ fn style_share_lookup(parent: &ComputedStyle, key: impl FnOnce() -> StyleShareKe
                 return StyleShared::Untracked;
             }
         };
+        // As with an unknown parent, give this style its own id so a
+        // descendant can resume sharing without conflating inherited styles.
+        if !share.verify && share.window.bypass(share.hits) {
+            share.untracked += 1;
+            share.last_id = Some(share.fresh_id());
+            return StyleShared::Untracked;
+        }
         let mut key = key();
         key.parent = parent_id;
         let found = share
@@ -57539,6 +57583,30 @@ mod style_share_tests {
         assert!(!stored(&plain), "an id a rule names tells the chains apart");
         assert!(stored(&other), "an id no rule names does not");
         assert!(matches!(match_share_lookup(&ix, "li", &none, &top), MatchShared::Untracked));
+    }
+
+    #[test]
+    fn sharing_resumes_for_repeated_children_after_a_run_of_unique_elements() {
+        let e = engine();
+        let mut page = String::from("<!doctype html><style>.red span { color: red } .blue span { color: blue }</style>");
+        for i in 0..2100 {
+            page.push_str(&format!("<div class='v{i}' style='width:{i}px'></div>"));
+        }
+        // The first parent's children cross the end of the bypass window.
+        for class in ["red", "blue"] {
+            page.push_str(&format!("<div class='{class}'>"));
+            page.push_str(&"<span>x</span>".repeat(800));
+            page.push_str("</div>");
+        }
+        let (full, _) = paint_page(&e, &page, StyleShareMode::Off);
+        let (shared, (hits, misses, _, _)) = paint_page(&e, &page, StyleShareMode::Share);
+        let (match_hits, match_misses, _) = match_share_last();
+        assert!(hits > 1000 && misses < 600, "styles: {hits} hits, {misses} misses");
+        assert!(match_hits > 1000 && match_misses < 600, "matches: {match_hits} hits, {match_misses} misses");
+        assert_eq!(shared, full);
+        let (_, (_, misses, mismatches, parents)) = paint_page(&e, &page, StyleShareMode::Verify);
+        assert!(misses >= 2100 && match_share_last().1 >= 2100, "verify must check the whole tree");
+        assert_eq!((mismatches, parents, match_share_last().2), (0, 0, 0));
     }
 
     #[test]
