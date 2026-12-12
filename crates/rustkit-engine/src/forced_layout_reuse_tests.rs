@@ -523,3 +523,63 @@ fn svg_style_after_append_does_not_build_the_page_twice() {
         }
     }
 }
+
+fn large_forced_page() -> (Engine, EngineViewId) {
+    let page = format!(
+        "<!doctype html><style>#rows > p:first-child {{ width: 73px }}</style>\
+         <div style='display:contents'><p>before</p></div>\
+         <div id=rows><p id=first>gone</p><p id=next>next</p></div>\
+         <div id=edit>{}</div><div id=tail></div>",
+        "<span>old </span>".repeat(1100)
+    );
+    let (mut engine, view) = engine_with(&page);
+    assert_eq!(run(&mut engine, view,
+        "document.getElementById('tail').appendChild(document.createElement('div')); document.body.offsetHeight"
+    ), HIT);
+    assert!(lay(&engine, view).forced_splice_stamp.borrow().is_some());
+    (engine, view)
+}
+
+const TEXT_BATCH: &str = "var spans = document.getElementById('edit').children;
+    for (var i = 0; i < 10; i++) spans[i].firstChild.data = 'longer text ';
+    document.body.offsetHeight";
+
+#[test]
+fn a_large_forced_tree_serves_later_text_edits_and_a_removal() {
+    let (mut engine, view) = large_forced_page();
+    let before = built_elements_for_test();
+    assert_eq!(run(&mut engine, view, TEXT_BATCH), HIT);
+    let built = built_elements_for_test() - before;
+    assert!((10..30).contains(&built), "text parents and their ancestors: {built}");
+    let before = built_elements_for_test();
+    assert_eq!(run(&mut engine, view, "document.getElementById('first').remove(); document.body.offsetHeight"), HIT);
+    let built = built_elements_for_test() - before;
+    assert!(built < 20, "removal in the rows subtree: {built}");
+    assert_eq!(width(&mut engine, view, "next"), 73.0);
+    assert!(lay(&engine, view).forced_splice_stamp.borrow().is_none());
+}
+
+#[test]
+fn forced_subtrees_match_a_full_layout_including_wrapping_and_structural_selectors() {
+    for edit in [TEXT_BATCH, "document.getElementById('first').remove(); document.body.offsetHeight"] {
+        let (mut engine, view) = large_forced_page();
+        let before = splices_for_test().0;
+        forced_reuse::set_mode_for_test(Some(forced_reuse::Mode::Verify));
+        let outcome = run(&mut engine, view, edit);
+        forced_reuse::set_mode_for_test(None);
+        assert_eq!(splices_for_test().0, before + 1);
+        assert_eq!(outcome, (0, "verify:same"));
+    }
+}
+
+#[test]
+fn an_extra_dom_write_denies_a_forced_subtree_build() {
+    let (mut engine, view) = large_forced_page();
+    // Outside the bindings' mutation log. A log-only check would miss it.
+    let doc = engine.views[&view].document.clone().unwrap();
+    doc.root().set_adopted_styles(vec!["#next { width: 92px }".into()]);
+    let before = built_elements_for_test();
+    run(&mut engine, view, TEXT_BATCH);
+    assert!(built_elements_for_test() - before > 1000);
+    assert_eq!(width(&mut engine, view, "next"), 92.0);
+}

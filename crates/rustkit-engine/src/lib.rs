@@ -304,7 +304,7 @@ use rustkit_image::ImageManager;
 use rustkit_js::JsRuntime;
 use rustkit_layout::{
     FontLoader,
-    BoxType, Dimensions, DisplayList, ElementIdentity, LayoutBox, Position, Rect,
+    BoxType, Dimensions, DisplayList, ElementIdentity, LayoutBox, LayoutStyle, Position, Rect,
 };
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -2001,7 +2001,7 @@ struct DocState {
     /// Script wrote to the DOM since the title was last compared with the
     /// document's (`Engine::follow_script_title`).
     title_stale: bool,
-    /// The set the last relayout logged.
+    /// The most recent dirty set, including a flush that proved no relayout was needed.
     last_dirty: Option<restyle_invalidation::DirtySet>,
     /// A chain a sheet reads has changed since the last build.
     pointer_restyle: bool,
@@ -16064,6 +16064,20 @@ impl layout_ctx::LayoutCtx {
                 && block_level(b)
                 && b.children.iter().all(|c| c.node_id.is_some() && block_level(c) && !list_item(c))
         };
+        // Count the kept tree once for a batch of inline edits. Each root
+        // used to scan the whole page looking for split inline fragments.
+        let mut counts = None;
+        for root in &plan.roots {
+            // An inline split around a block or <br> has pieces outside
+            // its first box. Check against the original tree before editing it.
+            if found.get(root).is_some_and(|b| b.node_id.is_some())
+                && box_of_node(&tree, *root).is_some_and(|k| matches!(k.box_type, BoxType::Inline))
+                && kept_boxes_outside_the_root(&tree, document, *root, &mut counts)
+            {
+                return miss("an inline the kept tree split around a block or a line break");
+            }
+        }
+        let mut numbering = lay.forced_numbering.borrow_mut();
         for root in &plan.roots {
             let fresh = found.remove(root).filter(|f| f.node_id.is_some());
             // Either side: a contents box's children are boxes of its parent, which the splice of
@@ -16080,19 +16094,13 @@ impl layout_ctx::LayoutCtx {
             if kept_contents || fresh.as_ref().is_some_and(|f| f.style.display == rustkit_css::Display::Contents) {
                 return miss("display: contents");
             }
-            let had = box_of_node(&tree, *root).is_some();
+            let had = kept.is_some();
+            if numbering.is_some() && (!had || fresh.is_none()) {
+                return miss("a numbered edit changed box presence");
+            }
             match (had, fresh) {
                 (false, None) => {}
                 (true, Some(mut fresh)) => {
-                    // An inline the kept tree split (`push_child_hoisting_line_breaks`) is several
-                    // boxes there: its pieces and the blocks or `<br>`s between them. The splice
-                    // replaces one box, so it would leave the rest (#1611 R1: a dropdown closed
-                    // kept its items painted). A fresh box that splits is refused in the build.
-                    if box_of_node(&tree, *root).is_some_and(|k| matches!(k.box_type, BoxType::Inline))
-                        && kept_boxes_outside_the_root(&tree, document, *root)
-                    {
-                        return miss("an inline the kept tree split around a block or a line break");
-                    }
                     let Some(kept) = box_of_node_mut(&mut tree, *root) else {
                         return miss("no kept box");
                     };
@@ -16104,7 +16112,13 @@ impl layout_ctx::LayoutCtx {
                     if list_item(kept) != list_item(&fresh) {
                         return miss("a box became or stopped being a list item");
                     }
-                    number_spliced_boxes(&mut fresh, Some(kept), &mut next_id);
+                    if let Some(numbers) = numbering.as_mut() {
+                        if numbers.replace(*root, kept, &mut fresh).is_none() {
+                            return miss("changed element numbering");
+                        }
+                    } else {
+                        number_spliced_boxes(&mut fresh, Some(kept), &mut next_id);
+                    }
                     *kept = fresh;
                 }
                 (true, None) => {
@@ -16160,7 +16174,11 @@ impl layout_ctx::LayoutCtx {
         }
         // Cluster B: the kept boxes' identity selectors under a class, id or child-list write.
         refresh_identities(&mut tree, document, &lay.splice_identity.borrow());
-        number_in_document_order(&mut tree);
+        if let Some(numbers) = numbering.as_mut() {
+            numbers.finish(&mut tree);
+        } else {
+            number_in_document_order(&mut tree);
+        }
         SPLICE_OUTCOME.with(|o| *o.borrow_mut() = "hit".to_string());
         #[cfg(test)]
         SPLICES.with(|c| c.set(c.get() + 1));
@@ -16181,10 +16199,8 @@ impl layout_ctx::LayoutCtx {
         // Build layout tree from DOM with tracing
         // PR 3: the relayout's own build may build only what its script writes reached and splice
         // it into the tree the last build kept.
-        let splice = lay
-            .as_ref()
-            .filter(|lay| lay.retain_script_unlaid_now.get() || lay.keep_forced_tree_now.get())
-            .and_then(|lay| lay.splice_roots.borrow_mut().take());
+        // A removal may consume the saved tree without retaining a new one.
+        let splice = lay.as_ref().and_then(|lay| lay.splice_roots.borrow_mut().take());
         let root_box = {
             let _build_span = tracing::info_span!("build_layout_tree").entered();
             let _build_time = time_stage(Stage::Build);
@@ -16249,9 +16265,10 @@ impl layout_ctx::LayoutCtx {
         // LPF1: the tree as built, before layout writes into it, for script paint writes to
         // compare their elements with; dropped when no such writes asked for it.
         if let Some(lay) = lay.as_ref() {
-            // TREE-REUSE step (1): or a forced layout's own build, in `boxes` mode.
+            // A forced layout can also keep the tree for the next localized edit.
             let forced = lay.keep_forced_tree_now.get();
-            let keep = lay.want_script_unlaid.get() && (lay.retain_script_unlaid_now.get() || forced);
+            lay.forced_splice_stamp.borrow_mut().take();
+            let keep = forced || (lay.want_script_unlaid.get() && lay.retain_script_unlaid_now.get());
             *lay.script_unlaid.borrow_mut() = keep.then(|| root_box.clone());
             lay.script_unlaid_unpublished.set(keep && forced);
             lay.script_unlaid_animated
@@ -18816,6 +18833,7 @@ impl layout_ctx::LayoutCtx {
                         }
                         _ => SiblingContext::SOLE,
                     };
+                    let first_id = element_ids.get();
                     let mut child_box = match restyle {
                         RestyleChild::Skip => unreachable!("skipped above"),
                         _ => self.build_layout_from_parent_style_and_path(
@@ -18837,6 +18855,15 @@ impl layout_ctx::LayoutCtx {
                         ..
                     } = &child.node_type
                     {
+                        // A path ancestor was only partly walked. Keep its original
+                        // span, including the siblings the restyle skipped.
+                        if !matches!(restyle, RestyleChild::Walk) {
+                            self.with_building_lay(|lay| {
+                                if let Some(numbers) = lay.forced_numbering.borrow_mut().as_mut() {
+                                    numbers.current.insert(child.id.raw(), element_ids.get() - first_id);
+                                }
+                            });
+                        }
                         let t = lower_tag(tag_name);
                         *type_seen.entry(t.clone()).or_insert(0) += 1;
                         let live = self.live_attributes(child.id.raw(), &t, attributes);
@@ -31071,6 +31098,9 @@ impl Engine {
                 && !canvas_painted && view.only_unread_data(&log)
             {
                 bindings.take_script_mutations();
+                // A skipped relayout would otherwise leave the preceding build's
+                // dirty set in the diagnostics for this mutation.
+                view.doc.last_dirty = Some(set);
                 return Ok(false);
             }
             view.doc.pending_dirty = Some(set);
@@ -31395,15 +31425,42 @@ impl Engine {
             // TREE-REUSE step (1): in `boxes` mode the build keeps its tree for the end-of-task
             // relayout to splice the task's writes into (`ViewLayout::keep_forced_tree_now`). The
             // guard clears the flag after the build, also if the build unwinds.
-            let keep_tree = retained_styles_mode().keeps_boxes().then(|| {
+            let boxes = retained_styles_mode().keeps_boxes();
+            if boxes {
                 lay.want_script_unlaid.set(true);
-                FlagGuard::set(&lay.keep_forced_tree_now)
+            }
+            // A large geometry read after insertion or editing can seed the next
+            // localized edit. Keep only one pre-layout tree, in the existing slot.
+            // Avoid paying for it on small pages and on unrelated reads.
+            let previous = lay.forced_splice_stamp.borrow_mut().take()
+                .filter(|_| lay.script_unlaid_unpublished.get() && lay.script_unlaid.borrow().is_some());
+            let eligible = forced_reuse::keeps_trees()
+                && forced_reuse::animations_refuse(&lay).is_none()
+                && lay.container_sizes.borrow().is_empty()
+                && !document.has_shadow_roots()
+                && !lay.hidden_styles.wanted.get()
+                && lay.hidden_styles.svg_wanted.borrow().is_empty()
+                && writes.log_since.as_ref().is_some_and(|log| !log.full && !log.records.is_empty());
+            let seed = eligible
+                && matches!(writes.probe.cause, "insert" | "text")
+                && (previous.is_some() || lay.last_build_elements.get() >= 1024);
+            let spans = previous.filter(|_| eligible).and_then(|(stamp, spans)| {
+                let now = forced_reuse::Stamp::take(&lctx, &lay, &document, &building, bounds);
+                stamp.covers_edits(&now, writes.log_since.as_ref()?).then_some(spans)
             });
+            let splice = spans.is_some();
+            *lay.forced_numbering.borrow_mut() = (seed || splice).then(|| forced_reuse::Numbering {
+                previous: spans.unwrap_or_default(),
+                terminal: !seed,
+                ..Default::default()
+            });
+            debug!(eligible, seed, splice, "Forced subtree decision");
+            let keep_tree = (boxes || seed).then(|| FlagGuard::set(&lay.keep_forced_tree_now));
             // FORCED-SUBTREE-BUILD: in `boxes` mode the build splices the writes since the tree it
             // keeps was built (the last forced build in the task, or the published build) into that
             // tree, when their dirty set is trusted: a log with every write in it, and a set that is
             // not full. Anything else, and any refusal of the splice itself, builds in full.
-            if keep_tree.is_some() {
+            if boxes || splice {
                 let roots = writes.log_since.take().filter(|log| !log.full).and_then(|log| {
                     let index = lay.rule_reads.borrow();
                     let trees = lay.tree_styles.borrow();
@@ -31431,6 +31488,7 @@ impl Engine {
                 bounds,
             );
             drop(keep_tree);
+            let numbering = lay.forced_numbering.borrow_mut().take();
             lay.splice_roots.borrow_mut().take();
             drop(memo_aside);
             baseline.restore(&lay);
@@ -31444,9 +31502,8 @@ impl Engine {
             incremental_layout::adopt(&lay, &built);
             // FORCED-LAYOUT-REUSE: the end-of-task relayout paints this tree when nothing this
             // build read has changed by then (`forced_reuse`).
-            *lay.forced_tree.borrow_mut() = forced_reuse::keeps_trees().then(|| forced_reuse::ForcedTree {
-                tree: built.clone(),
-                stamp: forced_reuse::Stamp::take(&lctx, &lay, &document, &build_as, bounds).unsettled(
+            *lay.forced_tree.borrow_mut() = forced_reuse::keeps_trees().then(|| {
+                let stamp = forced_reuse::Stamp::take(&lctx, &lay, &document, &build_as, bounds).unsettled(
                     if lay.container_unsettled.get() != unsettled_before.0 {
                         Some("miss:containers_unsettled")
                     } else if lay.scrollbars_unsettled.get() != unsettled_before.1 {
@@ -31454,7 +31511,11 @@ impl Engine {
                     } else {
                         None
                     },
-                ),
+                );
+                if let Some(numbers) = numbering.filter(|_| seed) {
+                    *lay.forced_splice_stamp.borrow_mut() = Some((stamp.clone(), numbers.current));
+                }
+                forced_reuse::ForcedTree { tree: built.clone(), stamp }
             });
             let stages = relayout_cause::stage_ms_so_far();
             let cost = ForcedBuildCost {
@@ -56069,7 +56130,7 @@ fn first_box_difference(a: &LayoutBox, b: &LayoutBox, path: &mut Vec<usize>) -> 
     let shallow = |x: &LayoutBox| {
         let mut x = x.clone();
         x.children.clear();
-        x.style = Box::new(ComputedStyle::new());
+        x.style = ComputedStyle::new().into();
         format!("{x:?}")
     };
     let (sa, sb) = (shallow(a), shallow(b));
@@ -56227,7 +56288,20 @@ fn number_spliced_boxes(fresh: &mut LayoutBox, kept: Option<&LayoutBox>, next: &
 /// Whether the kept tree has boxes of `root`'s element or its DOM descendants outside the first box
 /// of `root` (`box_of_node`): the pieces of an inline split around a block or a `<br>`, and the boxes
 /// hoisted between them. A node the document no longer has answers true (no splice).
-fn kept_boxes_outside_the_root(tree: &LayoutBox, document: &Document, root: usize) -> bool {
+fn kept_boxes_outside_the_root(
+    tree: &LayoutBox,
+    document: &Document,
+    root: usize,
+    counts: &mut Option<rustkit_layout::hashers::FxHashMap<usize, usize>>,
+) -> bool {
+    fn index(b: &LayoutBox, counts: &mut rustkit_layout::hashers::FxHashMap<usize, usize>) {
+        if let Some(raw) = b.node_id {
+            *counts.entry(raw).or_default() += 1;
+        }
+        for child in &b.children {
+            index(child, counts);
+        }
+    }
     fn collect(node: &rustkit_dom::Node, ids: &mut std::collections::HashSet<usize>) {
         ids.insert(node.id.raw());
         for child in node.children() {
@@ -56241,10 +56315,15 @@ fn kept_boxes_outside_the_root(tree: &LayoutBox, document: &Document, root: usiz
     let Some(node) = document.get_node(rustkit_dom::NodeId::new(root)) else {
         return true;
     };
+    let counts = counts.get_or_insert_with(|| {
+        let mut counts = Default::default();
+        index(tree, &mut counts);
+        counts
+    });
     let mut ids = std::collections::HashSet::new();
     collect(&node, &mut ids);
     let inside = box_of_node(tree, root).map_or(0, |k| count(k, &ids));
-    count(tree, &ids) != inside
+    ids.iter().filter_map(|id| counts.get(id)).sum::<usize>() != inside
 }
 
 fn box_of_node(tree: &LayoutBox, raw: usize) -> Option<&LayoutBox> {
@@ -56647,7 +56726,7 @@ struct StyleMemo {
     /// Boxed: a `ComputedStyle` is ~1.5 KB, and unboxed tables of them cost
     /// the recording build more in fresh pages and rehash copies than the
     /// replay saves (wikipedia: ~11k entries).
-    styles: HashMap<rustkit_dom::NodeId, Box<ComputedStyle>>,
+    styles: HashMap<rustkit_dom::NodeId, LayoutStyle>,
     /// `::before`/`::after` cascades; None records that no rule matched.
     pseudos: HashMap<(rustkit_dom::NodeId, Pseudo), Option<Box<ComputedStyle>>>,
     in_build: Option<MemoUse>,
@@ -56987,12 +57066,11 @@ fn absolutize_root_font_size(style: &mut ComputedStyle, viewport: Option<(f32, f
 
 /// The cascade for `node`, through the memo when the build in progress has
 /// one. `compute` is the full cascade; it runs outside the memo's borrow.
-/// Boxed, because that is what a `LayoutBox` holds: a replayed style is
-/// cloned once, straight into the box it ends up in.
+/// Share the memo entry with its layout box until a style write separates them.
 fn memoized_style(
     node: rustkit_dom::NodeId,
     compute: impl FnOnce() -> ComputedStyle,
-) -> Box<ComputedStyle> {
+) -> LayoutStyle {
     memoized_element_style(node, None, compute)
 }
 
@@ -57004,7 +57082,7 @@ fn memoized_element_style(
     node: rustkit_dom::NodeId,
     dom_parent: Option<rustkit_dom::NodeId>,
     compute: impl FnOnce() -> ComputedStyle,
-) -> Box<ComputedStyle> {
+) -> LayoutStyle {
     // In a retained build: Some(true) replays, Some(false) cascades and keeps.
     let retained = STYLE_MEMO.with(|m| {
         let slot = m.borrow();
@@ -57034,10 +57112,10 @@ fn memoized_element_style(
                 memo.hits += 1;
                 memo.styles.get(&node).cloned()
             });
-            hit.unwrap_or_else(|| Box::new(compute()))
+            hit.unwrap_or_else(|| LayoutStyle::from(compute()))
         }
         Some((false, serves)) => {
-            let fresh = Box::new(compute());
+            let fresh = LayoutStyle::from(compute());
             STYLE_MEMO.with(|m| {
                 if let Some(memo) = m.borrow_mut().as_mut() {
                     memo.stale.remove(&node);
@@ -57112,14 +57190,14 @@ impl Drop for RetainParent {
 fn memoized_style_through_memo(
     node: rustkit_dom::NodeId,
     compute: impl FnOnce() -> ComputedStyle,
-) -> Box<ComputedStyle> {
+) -> LayoutStyle {
     through_memo(
         |m| &mut m.styles,
         node,
         |s| s.clone(),
         |b| b.clone(),
         |b, s| same_computed_style(b, s),
-        || Box::new(compute()),
+        || LayoutStyle::from(compute()),
     )
 }
 

@@ -2018,6 +2018,43 @@ fn is_zero_length(l: &Length) -> bool {
     }
 }
 
+/// Layout snapshots share the large computed style until a pass actually
+/// changes it. The saved pre-layout tree must never observe those writes.
+#[derive(Clone, PartialEq)]
+pub struct LayoutStyle(std::sync::Arc<ComputedStyle>);
+
+impl From<ComputedStyle> for LayoutStyle {
+    fn from(style: ComputedStyle) -> Self {
+        Self(std::sync::Arc::new(style))
+    }
+}
+
+impl From<Box<ComputedStyle>> for LayoutStyle {
+    fn from(style: Box<ComputedStyle>) -> Self {
+        Self(style.into())
+    }
+}
+
+impl std::ops::Deref for LayoutStyle {
+    type Target = ComputedStyle;
+
+    fn deref(&self) -> &ComputedStyle {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for LayoutStyle {
+    fn deref_mut(&mut self) -> &mut ComputedStyle {
+        std::sync::Arc::make_mut(&mut self.0)
+    }
+}
+
+impl std::fmt::Debug for LayoutStyle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.0, f)
+    }
+}
+
 /// A layout box in the layout tree.
 #[derive(Debug, Clone)]
 pub struct LayoutBox {
@@ -2025,10 +2062,8 @@ pub struct LayoutBox {
     pub box_type: BoxType,
     /// Computed dimensions.
     pub dimensions: Dimensions,
-    /// Computed style. Boxed: a style is ~1.5 KB, and a layout box is moved
-    /// by value many times while the tree is built (returns, `Vec` pushes
-    /// and regrowth), so an inline style made every move a ~2 KB copy.
-    pub style: Box<ComputedStyle>,
+    /// Shared across snapshots, copied on the first write.
+    pub style: LayoutStyle,
     /// Child boxes.
     pub children: Vec<LayoutBox>,
     /// CSS position property.
@@ -2351,7 +2386,7 @@ enum LineBaseline {
 
 impl LayoutBox {
     /// Create a new layout box.
-    pub fn new(box_type: BoxType, style: impl Into<Box<ComputedStyle>>) -> Self {
+    pub fn new(box_type: BoxType, style: impl Into<LayoutStyle>) -> Self {
         Self {
             box_type,
             dimensions: Dimensions::default(),
@@ -18617,6 +18652,17 @@ mod tests {
         let mb = d.margin_box();
         assert_eq!(mb.width, 132.0);
         assert_eq!(mb.height, 82.0);
+    }
+
+    #[test]
+    fn cloning_a_tree_shares_styles_until_a_box_is_edited() {
+        let mut original = LayoutBox::new(BoxType::Block, ComputedStyle::new());
+        original.children.push(LayoutBox::new(BoxType::Block, ComputedStyle::new()));
+        let mut copy = original.clone();
+        assert!(std::ptr::eq(&*original.children[0].style, &*copy.children[0].style));
+        copy.children[0].style.width = Length::Px(80.0);
+        assert_ne!(original.children[0].style.width, copy.children[0].style.width);
+        assert!(std::ptr::eq(&*original.style, &*copy.style));
     }
 
     #[test]
