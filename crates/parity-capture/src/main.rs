@@ -134,11 +134,30 @@ struct Args {
     #[arg(long, requires = "interrupt_scripts", value_parser = clap::value_parser!(u64).range(1..=MAX_LIVE_TURN_BUDGET_MS))]
     live_turn_budget_ms: Option<u64>,
 
-    /// Stop a script that is still running when the script budget is spent, as the
-    /// live app does (off by default: the board lets a running script finish). A
-    /// capture taken with it is not comparable with the board and must be labelled.
+    /// The app's script budgets, whole: the load's budget in wall-clock time, as the live app
+    /// charges it, and a running script stopped at the app's live stop. For stress runs and the
+    /// board's app-budget arm; a capture taken with it is not comparable with the board and must
+    /// be labelled. A `--url` capture stops a runaway script without it (see
+    /// `--no-interrupt-scripts`).
     #[arg(long)]
     interrupt_scripts: bool,
+
+    /// REPLAY-INTERRUPT-DEFAULT: a `--url` capture (the board, its HAR replays, census, the gate)
+    /// stops a script still running where the app does (`LIVE_SCRIPT_STOP_MS`, 30 s, with the
+    /// app's live turn budget), while its load budget stays in units of work. The machine is
+    /// protected from a runaway's memory by `--max-rss-mb`. This
+    /// turns that off and lets a running script run to the loop-iteration limit, as before.
+    /// An `--html-file` capture does not stop scripts unless `--interrupt-scripts`.
+    #[arg(long, conflicts_with = "interrupt_scripts")]
+    no_interrupt_scripts: bool,
+
+    /// REPLAY-INTERRUPT-DEFAULT: the capture's memory cap, in MB of resident memory. A capture that
+    /// passes it ends at once with `{"status": "cut", "cut": "memory"}` on stdout (and
+    /// `settle_stats.cut_short`, as a timeout cut): not comparable, never a loss. wordpress's
+    /// board80 replay grew to 16 GB, the machine's whole memory. 0 turns the cap off. 6 GB: the
+    /// heaviest normal capture measured (digitalocean's board80 replay, 2967 MB) keeps 2x headroom.
+    #[arg(long, default_value_t = 6144)]
+    max_rss_mb: u64,
 
     /// After the load, turn the live loop as the app does for this many
     /// milliseconds of real time (timers, animation frames, observers,
@@ -792,6 +811,82 @@ const STEPPED_SETTLE_MS: u64 = 5_000;
 /// what 5 s of real time did. The units of one page agree within 0.05% at any speed.
 const SCRIPT_WORK_UNIT_NS: u64 = 500;
 
+/// The process's resident memory in bytes, or None where it cannot be read.
+fn resident_bytes() -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: proc_pidinfo fills at most `size` bytes of `info`, a plain C struct.
+        let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::proc_taskinfo>() as libc::c_int;
+        let filled = unsafe {
+            libc::proc_pidinfo(
+                libc::getpid(),
+                libc::PROC_PIDTASKINFO,
+                0,
+                &mut info as *mut libc::proc_taskinfo as *mut libc::c_void,
+                size,
+            )
+        };
+        (filled == size).then_some(info.pti_resident_size)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
+        let pages: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
+        // SAFETY: sysconf has no preconditions.
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        Some(pages * u64::try_from(page).ok()?)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        None
+    }
+}
+
+/// The line a capture cut at its memory cap prints: a cut, as a timeout cut, so a comparison
+/// reads it as not comparable (`settle_stats.cut_short`) and the board as not scorable.
+fn memory_cut_line(rss_mb: u64, cap_mb: u64) -> String {
+    serde_json::json!({
+        "status": "cut",
+        "cut": "memory",
+        "error": format!("cut: memory (resident {rss_mb} MB over the {cap_mb} MB cap, --max-rss-mb)"),
+        "rss_mb": rss_mb,
+        "max_rss_mb": cap_mb,
+        "settle_stats": { "cut_short": true, "fell_back": false, "cut": "memory" },
+    })
+    .to_string()
+}
+
+/// `--max-rss-mb`: a thread that reads the process's resident memory every 20 ms and, past the
+/// cap, prints [`memory_cut_line`] and ends the process. Whatever grows (a page script, the
+/// renderer), the machine keeps its memory.
+fn start_memory_cap(cap_mb: u64) {
+    if resident_bytes().is_none() {
+        eprintln!("WARNING: --max-rss-mb: this platform's resident memory cannot be read; no cap");
+        return;
+    }
+    let _ = std::thread::Builder::new().name("memory-cap".into()).spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let rss_mb = resident_bytes().unwrap_or(0) / (1024 * 1024);
+        if rss_mb >= cap_mb {
+            use std::io::Write as _;
+            let line = memory_cut_line(rss_mb, cap_mb);
+            eprintln!("parity-capture: cut: memory, resident {rss_mb} MB over the {cap_mb} MB cap");
+            let mut out = std::io::stdout().lock();
+            let _ = writeln!(out, "{line}");
+            let _ = out.flush();
+            std::process::exit(0);
+        }
+    });
+}
+
+/// Whether the capture stops a running script (`EngineConfig::interrupt_scripts_at_budget`):
+/// with `--interrupt-scripts`, and by default for a `--url` capture unless
+/// `--no-interrupt-scripts` (REPLAY-INTERRUPT-DEFAULT).
+fn interrupts_scripts(args: &Args) -> bool {
+    args.interrupt_scripts || (args.url.is_some() && !args.no_interrupt_scripts)
+}
+
 /// The most real time a stepped settle may take: the reference's own wait (5 s of real time). A settle
 /// whose turns are slow (a page that relays itself out on every step, at up to a second a turn) stops
 /// between turns once this is spent, and reports how far its virtual time got (batch 74's A/B: github's
@@ -1083,6 +1178,9 @@ static FRAME_STAGES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 
 fn main() {
     let args = Args::parse();
+    if args.max_rss_mb > 0 {
+        start_memory_cap(args.max_rss_mb);
+    }
     FRAME_STAGES.store(args.frame_stages, std::sync::atomic::Ordering::Relaxed);
     if let Some(budget) = args.live_turn_budget_ms {
         eprintln!(
@@ -2770,16 +2868,19 @@ fn capture_config(args: &Args, replay_proxy: Option<Url>) -> EngineConfig {
     // The load's script budget in units of JavaScript work, not real time (CAPTURE-SCRIPT-BUDGET),
     // unless asked for real time: a capture's later scripts then run or not by what the earlier ones
     // did, whatever the machine's speed or load.
-    if !args.script_budget_wall {
+    // An explicit --interrupt-scripts is the app's budget whole: wall-clock time.
+    if !args.script_budget_wall && !args.interrupt_scripts {
         config.script_budget_unit_ns = Some(SCRIPT_WORK_UNIT_NS);
     }
     if let Some(budget) = args.live_turn_budget_ms {
         config.live_turn_budget_ms = budget;
     }
-    config.interrupt_scripts_at_budget = args.interrupt_scripts;
-    // As the app: a running live script is stopped at 30 s, apart from the
-    // turn's allowance (Pete, 2026-11-21).
-    if args.interrupt_scripts {
+    let interrupt = interrupts_scripts(args);
+    config.interrupt_scripts_at_budget = interrupt;
+    // As the app: a running script is stopped at 30 s, apart from the turn's allowance (Pete,
+    // 2026-11-21). The tool draws no page the app would not: no shorter stop for a capture
+    // (coordinator 12-11; a runaway's memory is --max-rss-mb's).
+    if interrupt {
         config.live_script_stop_ms = Some(rustkit_engine::LIVE_SCRIPT_STOP_MS);
     }
     config.post_load_requests_live = args.post_load_live || args.wpt;
@@ -3472,13 +3573,58 @@ mod tests {
         assert_eq!(most.live_turn_budget_ms, 3_600_000);
     }
 
+    /// REPLAY-INTERRUPT-DEFAULT: a `--url` capture (the board, its replays, census, the gate) stops
+    /// a running script where the app does (its 30 s stop and live turn budget), unless
+    /// `--no-interrupt-scripts`. Its load budget stays in units of work (CAPTURE-SCRIPT-BUDGET),
+    /// so whether a later script runs does not depend on the machine. An explicit
+    /// `--interrupt-scripts` (stress, the board's app-budget arm) keeps the app's wall-clock load
+    /// budget, as before. An `--html-file` capture does not interrupt unless asked.
     #[test]
-    fn a_running_script_is_stopped_at_the_budget_only_with_the_flag() {
-        assert!(!capture_config(&parsed(&[]), None).interrupt_scripts_at_budget);
-        assert!(!capture_config(&parsed(&["--script-budget-ms", "60000"]), None).interrupt_scripts_at_budget);
-        let config = capture_config(&parsed(&["--interrupt-scripts"]), None);
+    fn a_url_capture_stops_a_running_script_by_default() {
+        let app = EngineConfig::default().live_turn_budget_ms;
+        let config = capture_config(&parsed(&[]), None);
         assert!(config.interrupt_scripts_at_budget);
+        assert_eq!(config.live_script_stop_ms, Some(rustkit_engine::LIVE_SCRIPT_STOP_MS));
+        assert_eq!(config.live_turn_budget_ms, app);
         assert_eq!(config.script_budget_ms, 5_000);
+        assert_eq!(config.script_budget_unit_ns, Some(SCRIPT_WORK_UNIT_NS));
+        assert!(capture_config(&parsed(&["--script-budget-ms", "60000"]), None).interrupt_scripts_at_budget);
+
+        let off = capture_config(&parsed(&["--no-interrupt-scripts"]), None);
+        assert!(!off.interrupt_scripts_at_budget);
+        assert_eq!(off.live_script_stop_ms, None);
+        assert_eq!(off.script_budget_unit_ns, Some(SCRIPT_WORK_UNIT_NS));
+
+        let explicit = capture_config(&parsed(&["--interrupt-scripts"]), None);
+        assert!(explicit.interrupt_scripts_at_budget);
+        assert_eq!(explicit.script_budget_unit_ns, None, "the app's wall-clock load budget");
+        assert_eq!(explicit.live_script_stop_ms, Some(rustkit_engine::LIVE_SCRIPT_STOP_MS), "the app's stop");
+
+        let file = Args::try_parse_from(["parity-capture", "--html-file", "a.html"]).unwrap();
+        assert!(!capture_config(&file, None).interrupt_scripts_at_budget);
+        assert!(Args::try_parse_from(["parity-capture", "--url", "http://a/", "--interrupt-scripts", "--no-interrupt-scripts"]).is_err());
+    }
+
+    /// REPLAY-INTERRUPT-DEFAULT (REPLAY-DRAW-MEM): a page whose script never ends (wordpress's
+    /// logo bar under display:none, a loop whose step is 0) ends its capture, bounded by the app's
+    /// stop, where it used to run until the capture was killed. Each outer turn is under the
+    /// loop-iteration limit, so nothing else stops it.
+    #[test]
+    fn an_endless_page_loop_ends_bounded() {
+        const PAGE: &str = "<body><p id=before>before</p><script>var n = 0; \
+            for (;;) { for (var i = 0; i < 100000; i++) { n++; } }</script><p>after</p></body>";
+        const ROUTES: &[(&str, &str)] = &[("/", PAGE)];
+        let port = serve_pages(ROUTES);
+        let url = format!("http://127.0.0.1:{port}/");
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let args = Args::try_parse_from(["parity-capture", "--url", url.as_str()]).unwrap();
+            let _ = tx.send(run_capture(&args));
+        });
+        // The app's stop (30 s) and the rest of the capture, with room for a loaded machine.
+        let limit = std::time::Duration::from_millis(rustkit_engine::LIVE_SCRIPT_STOP_MS + 60_000);
+        let result = rx.recv_timeout(limit).expect("the capture ended");
+        assert_eq!(result.status, "ok", "{:?}", result.error);
     }
 
     #[test]

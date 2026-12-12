@@ -83,7 +83,16 @@ fn load(url: Option<Url>, page: Option<String>, proxy: Option<Url>) -> Loaded {
         }
         (None, None) => unreachable!(),
     };
-    let config = EngineConfig { replay_proxy: proxy, ..EngineConfig::default() };
+    // A replayed page's running script is stopped where the app stops it (30 s), as parity-capture's `--url`
+    // captures do (REPLAY-INTERRUPT-DEFAULT): a page script that never ends (wordpress, 16 GB) is
+    // stopped instead of holding the probe.
+    let replay = proxy.is_some();
+    let config = EngineConfig {
+        replay_proxy: proxy,
+        interrupt_scripts_at_budget: replay,
+        live_script_stop_ms: replay.then_some(LIVE_SCRIPT_STOP_MS),
+        ..EngineConfig::default()
+    };
     let mut engine = Engine::new(config).expect("engine");
     let view = engine
         .create_headless_view(Bounds { x: 0, y: 0, width: WIDTH, height: HEIGHT })
@@ -200,6 +209,14 @@ fn report(name: &str, max: f32, steps: &[Step], out: &mut Option<std::fs::File>)
         m(&|s| s.stats.batch_flushes as f64),
         m(&|s| s.stats.submits as f64),
         m(&|s| s.draw_ms),
+    );
+    println!(
+        "   bake: median draws {} | mean quads {:.0} | totals gradient_bakes {} texels {} bake {:.2} ms",
+        m(&|s| s.stats.draws as f64),
+        steps.iter().map(|s| s.stats.quads as f64).sum::<f64>() / steps.len() as f64,
+        steps.iter().map(|s| s.stats.gradient_bakes).sum::<u64>(),
+        steps.iter().map(|s| s.stats.gradient_bake_texels).sum::<u64>(),
+        steps.iter().map(|s| s.stats.gradient_bake_ns).sum::<u64>() as f64 / 1e6,
     );
     // Quads by command kind, summed over the steps, largest first.
     let mut kinds: std::collections::BTreeMap<&str, rustkit_renderer::KindStats> = Default::default();
