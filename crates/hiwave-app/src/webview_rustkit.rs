@@ -97,6 +97,8 @@ pub struct RustKitView {
     harvested_initiator: RefCell<String>,
     /// Newest commit whose navigation is still the one on screen.
     latest_commit: RefCell<Option<FrameCommit>>,
+    window_scroll: RefCell<rustkit_engine::WindowScroll>,
+    wheel_mark: Cell<Option<rustkit_engine::InputMark>>,
     /// The view's region when it is stacked over another view (CH3.A3b,
     /// the RustKit chrome over the page): `None` for every other view.
     region: RefCell<Option<rustkit_viewhost::FrameRegion>>,
@@ -531,6 +533,8 @@ impl RustKitView {
             open_requests: RefCell::new(Vec::new()),
             harvested_initiator: RefCell::new(String::new()),
             latest_commit: RefCell::new(None),
+            window_scroll: RefCell::default(),
+            wheel_mark: Cell::new(None),
             region: RefCell::new(None),
             transparent: Cell::new(false),
             view_id,
@@ -757,11 +761,13 @@ impl RustKitView {
     /// latency, from the native event's time). Called before the event
     /// is delivered.
     pub fn note_input(&self, event: &rustkit_viewhost::InputEvent) {
-        self.submit(PageCmd::NoteInput {
-            at: event.at,
-            seq: event.seq,
-            kind: rustkit_engine::InputClass::of(&event.kind),
-        });
+        let kind = rustkit_engine::InputClass::of(&event.kind);
+        if self.content.is_some() && !self.app_owned.get() && kind == rustkit_engine::InputClass::Wheel {
+            // scroll_at gives the mark to exactly one presenter.
+            self.wheel_mark.set(Some(rustkit_engine::InputMark { at: event.at, seq: event.seq, kind }));
+        } else {
+            self.submit(PageCmd::NoteInput { at: event.at, seq: event.seq, kind });
+        }
     }
 
     /// #1839 R2: the next page loaded here is the app's tab `tab`'s
@@ -1199,7 +1205,32 @@ impl RustKitView {
     /// platform says a gesture begins here (a new scroll sequence).
     pub fn scroll_at(&self, x: f32, y: f32, delta_x: f32, delta_y: f32, gesture: bool, began: bool) -> bool {
         if self.content.is_some() {
-            self.submit(PageCmd::Input(PageInput::ScrollAt { x, y, dx: delta_x, dy: delta_y, gesture, began }));
+            self.harvest();
+            let mark = self.wheel_mark.take();
+            let window = if gesture && !self.app_owned.get() && self.surface.is_some() && rustkit_engine::WindowScroll::enabled() {
+                self.latest_commit.borrow_mut().as_mut()
+                    .filter(|frame| !stale_nav(self.accepted_nav.get(), frame.nav_generation))
+                    .map(|frame| self.window_scroll.borrow_mut().step(
+                        frame, (x, y), (delta_x, delta_y), began, mark,
+                    ))
+            } else {
+                self.window_scroll.borrow_mut().end();
+                None
+            };
+            let moved = window.is_some_and(|s| s.moved());
+            if !moved {
+                if let Some(mark) = mark {
+                    self.submit(PageCmd::NoteInput { at: mark.at, seq: mark.seq, kind: mark.kind });
+                }
+            }
+            // Queue adoption ahead of the next click. Drawing uses the
+            // list already held here, even when the page is stuck in JS.
+            self.submit(PageCmd::Input(PageInput::ScrollAt {
+                x, y, dx: delta_x, dy: delta_y, gesture, began, window,
+            }));
+            if moved {
+                self.present_latest();
+            }
             return true;
         }
         self.scroll_by(delta_x, delta_y)
@@ -1747,6 +1778,7 @@ impl RustKitView {
                     if let Some(older) = latest.as_mut() {
                         commit.absorb_undrawn(older);
                     }
+                    self.window_scroll.borrow_mut().reconcile(&mut commit);
                     *latest = Some(commit);
                 }
                 PageEvent::Title { text, .. } => {

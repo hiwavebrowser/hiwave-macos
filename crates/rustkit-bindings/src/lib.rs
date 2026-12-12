@@ -4744,6 +4744,12 @@ impl DomBindings {
         self.dom_host.borrow().wheel_blocking()
     }
 
+    /// The window must see a new blocking listener even when adding it did
+    /// not trigger paint. Each new document starts with a fresh flag.
+    pub fn wheel_blocking_flag(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+        self.dom_host.borrow().wheel_blocking_flag()
+    }
+
     /// Whether a wheel at an element (by node id) can be cancelled: a
     /// listener on its way up is not passive. Then the event goes out
     /// before the scroll; otherwise after it.

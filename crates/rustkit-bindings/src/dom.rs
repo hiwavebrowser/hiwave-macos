@@ -451,7 +451,7 @@ pub(crate) struct DomHost {
     /// One of those can cancel it: a listener that is not passive, or a
     /// handler (never passive). Without one the engine does not ask which
     /// listeners are on the path; the wheel goes after the scroll.
-    wheel_blocking: std::cell::Cell<bool>,
+    wheel_blocking: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// A wheel handler attribute (`onwheel`, `onmousewheel`) was parsed or
     /// written in this document: it can hear and cancel the wheel.
     wheel_handler_attribute: std::cell::Cell<bool>,
@@ -1153,7 +1153,11 @@ impl DomHost {
     }
 
     pub(crate) fn wheel_blocking(&self) -> bool {
-        self.wheel_blocking.get()
+        self.wheel_blocking.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub(crate) fn wheel_blocking_flag(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+        self.wheel_blocking.clone()
     }
 
     /// A wheel handler attribute was written or parsed: something can hear
@@ -1162,7 +1166,7 @@ impl DomHost {
         if name.eq_ignore_ascii_case("onwheel") || name.eq_ignore_ascii_case("onmousewheel") {
             self.wheel_handler_attribute.set(true);
             self.wants_wheel.set(true);
-            self.wheel_blocking.set(true);
+            self.wheel_blocking.store(true, std::sync::atomic::Ordering::Release);
         }
     }
 
@@ -1175,7 +1179,7 @@ impl DomHost {
         // A new document: what can hear the wheel is learned again, from
         // its handler attributes now and its listeners as they come.
         self.wants_wheel.set(false);
-        self.wheel_blocking.set(false);
+        self.wheel_blocking = Default::default();
         self.wheel_handler_attribute.set(false);
         let mut pending = vec![document.root().clone()];
         while let Some(node) = pending.pop() {
@@ -3661,7 +3665,7 @@ pub(crate) fn install(
             let host = h.borrow();
             let attribute = host.wheel_handler_attribute.get();
             host.wants_wheel.set(matches!(args.first(), Some(JsValue::Boolean(true))) || attribute);
-            host.wheel_blocking.set(matches!(args.get(1), Some(JsValue::Boolean(true))) || attribute);
+            host.wheel_blocking.store(matches!(args.get(1), Some(JsValue::Boolean(true))) || attribute, std::sync::atomic::Ordering::Release);
             JsValue::Null
         }),
     )?;

@@ -491,3 +491,35 @@ fn a_forced_layout_stopped_with_styled_scrollbars_still_appearing_is_built_again
     assert_eq!(run(&mut engine, view, grow), (0, "miss:scrollbars_unsettled"));
     assert_eq!(number(&mut engine, view, last_top), 10.0, "#l3's bar wraps #l4's blocks");
 }
+
+/// Census2x appends an SVG, reads geometry, then needs style from a path with no
+/// box. The style read must see the forced layout's new ancestor styles too.
+#[test]
+fn svg_style_after_append_does_not_build_the_page_twice() {
+    let page = format!(
+        "<!doctype html><style>.new {{color:green}} .later {{color:blue}}</style>{}<div id=t></div>",
+        "<p>x</p>".repeat(50)
+    );
+    for (intervening, expected) in [("", "rgb(0, 128, 0)"), ("t.className = 'later';", "rgb(0, 0, 255)")] {
+        let (mut engine, view) = engine_with(&page);
+        let before = built_elements_for_test();
+        let script = format!(
+            "var t = document.getElementById('t'); t.className = 'new';
+             var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+             var path = document.createElementNS(svg.namespaceURI, 'path');
+             svg.appendChild(path); t.appendChild(svg);
+             document.body.offsetHeight;
+             {intervening}
+             getComputedStyle(path).color + ' / ' + getComputedStyle(t).color"
+        );
+        let got = engine.execute_script(view, &script).expect("read");
+        assert_eq!(got, format!("String(\"{expected} / {expected}\")"));
+        let built = built_elements_for_test() - before;
+        if intervening.is_empty() {
+            assert_eq!(reuses(&engine, view), 1);
+            assert!((50..75).contains(&built), "one layout and a local SVG restyle, built {built}");
+        } else {
+            assert_eq!(reuses(&engine, view), 0);
+        }
+    }
+}

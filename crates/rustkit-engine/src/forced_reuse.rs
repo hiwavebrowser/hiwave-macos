@@ -380,3 +380,20 @@ pub(crate) struct ForcedTree {
     pub(crate) tree: Rc<LayoutBox>,
     pub(crate) stamp: Stamp,
 }
+
+impl ForcedTree {
+    /// Both paint and SVG style reads need the exact inputs of the forced layout.
+    pub(crate) fn reuse_outcome(
+        &self,
+        lctx: &LayoutCtx,
+        lay: &ViewLayout,
+        document: &Rc<Document>,
+        building: &BuildView,
+        bounds: (u32, u32),
+    ) -> &'static str {
+        animations_refuse(lay).unwrap_or_else(|| {
+            let now = Stamp::take(lctx, lay, document, building, bounds);
+            self.stamp.first_difference(&now)
+        })
+    }
+}
