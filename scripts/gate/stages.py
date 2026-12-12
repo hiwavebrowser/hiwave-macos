@@ -513,20 +513,39 @@ def stage_board(ctx) -> bool:
 
 # ------------------------------------------------------------------ 19-site A/B (A,B,A,B per site)
 
+class RawPixels:
+    """A PPM's RGB bytes, for `pdiff` without numpy (the hosted CI runner has none)."""
+
+    def __init__(self, w, h, rgb):
+        self.shape, self.rgb = (h, w, 3), rgb
+
+
 def ppm_pixels(path: Path):
-    import numpy as np
     data = path.read_bytes()
     _, w, h, rest = data.split(maxsplit=3)
     w, h = int(w), int(h)
-    px = rest[len(rest.split(maxsplit=1)[0]) + 1:]
-    return np.frombuffer(px[:w * h * 3], dtype=np.uint8).astype(np.int16).reshape(h, w, 3)
+    px = rest[len(rest.split(maxsplit=1)[0]) + 1:][:w * h * 3]
+    try:
+        import numpy as np
+    except ImportError:
+        return RawPixels(w, h, px)
+    return np.frombuffer(px, dtype=np.uint8).astype(np.int16).reshape(h, w, 3)
 
 
 def pdiff(a, b):
+    """Percent of pixels whose largest channel difference is over 8."""
     if a is None or b is None:
         return None
     if a.shape != b.shape:
         return 100.0
+    if isinstance(a, RawPixels):  # both are: one process reads every frame the same way
+        ra, rb = a.rgb, b.rgb
+        n = min(len(ra), len(rb)) // 3
+        if n == 0:
+            return 0.0
+        moved = sum(1 for i in range(0, n * 3, 3)
+                    if max(abs(ra[i] - rb[i]), abs(ra[i + 1] - rb[i + 1]), abs(ra[i + 2] - rb[i + 2])) > 8)
+        return float(moved / n * 100)
     return float((abs(a - b).max(axis=2) > 8).mean() * 100)
 
 
@@ -576,8 +595,9 @@ def _cut_note(cuts):
 
 
 def _cand_only(cuts):
-    """True when only the candidate's runs (B1, B3) were cut."""
-    return any(cuts) and not any(cuts[0::2])
+    """True when only the candidate's runs (B1, B3) were cut, and not all by the memory cap (not a slowdown)."""
+    real = [c for c in cuts if c]
+    return bool(real) and not any(cuts[0::2]) and not all(capture_settle.is_memory_cut(c) for c in real)
 
 
 AB_CAND_ONLY = "CANDIDATE-ONLY CUT (possible slowdown)"
@@ -866,7 +886,7 @@ def replay_verdict(site: str, frames: dict, cuts: dict | None = None) -> tuple[b
     `cuts` maps (arm, k) to why that capture's settle was cut short (BOARD-CUTSHORT): any makes the replay
     NOT COMPARABLE, neither identical nor a mover."""
     cut = {k: v for k, v in (cuts or {}).items() if v}
-    if cut and all(k[0] != "base" for k in cut):
+    if cut and all(k[0] != "base" for k in cut) and not all(capture_settle.is_memory_cut(v) for v in cut.values()):
         return False, "NOTE-JUDGE replay %s: %s (base settled; %s) -> bisect with --member and judge" % (
             site, capture_settle.CAND_ONLY, "; ".join("%s%d %s" % (k[0], k[1], v) for k, v in sorted(cut.items())))
     if cut:

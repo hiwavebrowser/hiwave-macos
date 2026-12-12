@@ -30,11 +30,28 @@ from pathlib import Path
 PINNED = "--deterministic-clock"
 
 
+MEMORY_CUT = "cut: memory"
+
+
+def is_memory_cut(why) -> bool:
+    """True when a cut reason is parity-capture's memory cap (`--max-rss-mb`, REPLAY-INTERRUPT-DEFAULT):
+    the tool's limit, not the page's timing or the candidate's speed, so never a possible slowdown."""
+    return bool(why) and MEMORY_CUT in str(why)
+
+
 def cut_reason(capture) -> str | None:
     """Why `capture` (parity-capture's JSON, or a record holding it under `capture` or `rustkit`)
-    is not comparable, or None. Older captures without `settle_stats` are comparable."""
+    is not comparable, or None. Older captures without `settle_stats` are comparable. A capture
+    ended by the memory cap (`"cut": "memory"`) reads `cut: memory ...` (`is_memory_cut`)."""
     if not isinstance(capture, dict):
         return None
+    stats = capture.get("settle_stats")
+    if capture.get("cut") == "memory" or (isinstance(stats, dict) and stats.get("cut") == "memory"):
+        err = capture.get("error")
+        if not (isinstance(err, str) and err.startswith(MEMORY_CUT)):
+            inner = [capture[k] for k in ("rustkit", "capture") if isinstance(capture.get(k), dict)]
+            return cut_reason(inner[0]) if inner and is_memory_cut(cut_reason(inner[0])) else MEMORY_CUT
+        return err
     for key in ("capture", "rustkit"):
         if isinstance(capture.get(key), dict) and "settle_stats" not in capture:
             return cut_reason(capture[key])
@@ -102,8 +119,9 @@ CAND_ONLY = "candidate-only cut (possible slowdown)"
 def pair_verdict(base_cut, cand_cut):
     """('ok' | 'not_comparable' | 'cand_cut', reason) from each side's cut reason (or None): a cut on
     the base side (alone or with the candidate's) is load noise, NOT COMPARABLE; a cut on the
-    candidate side alone, the base settled, is a possible slowdown and is never quiet."""
-    if base_cut:
+    candidate side alone, the base settled, is a possible slowdown and is never quiet. A memory cut
+    (`is_memory_cut`) on either side is NOT COMPARABLE: the cap, not a slowdown."""
+    if base_cut or is_memory_cut(cand_cut):
         return "not_comparable", "; ".join("%s %s" % (n, r) for n, r in (("base", base_cut), ("cand", cand_cut)) if r)
     if cand_cut:
         return "cand_cut", "%s: cand %s" % (CAND_ONLY, cand_cut)

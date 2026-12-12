@@ -11,7 +11,7 @@
 #    are deleted when nothing in them (to depth 3) changed for 12 h, unless the folder that holds
 #    them is on the keep-list (disk_sweep.keep next to this script, or $DISK_SWEEP_KEEP) or busy: a
 #    live process has its cwd there (lsof), or names it in its command line or environment
-#    (`ps -Eww`, so a build with only CARGO_TARGET_DIR=<it> counts). Busy is checked again, fresh,
+#    (`ps -Eww`, /proc/<pid>/environ on Linux, so a build with only CARGO_TARGET_DIR=<it> counts). Busy is checked again, fresh,
 #    right before each deletion. A target* dir without cargo's files is never touched, nor is a
 #    symlinked one (logged as SKIP (symlink)).
 #    Busy means busy for a process of the SAME USER: on macOS `ps -E` and `lsof -d cwd` show the
@@ -163,8 +163,11 @@ is_kept() { case "$KEEP_NL" in *"
 $(basename "$1")
 "*) return 0 ;; esac; return 1; }
 
-# Live processes: every cwd (lsof) and every command line with its environment (ps -Eww).
-snapshot() { BUSY=$( { lsof -nP -d cwd -Fn 2>/dev/null | sed -n 's/^n//p'; ps -Eww -axo command= 2>/dev/null; } ); }
+# Live processes: every cwd (lsof) and every command line with its environment (ps -Eww). Linux's
+# procps has no `ps -E`: there the environments come from /proc/<pid>/environ (our own processes'
+# are the readable ones, as with macOS `ps -E`).
+snapshot() { BUSY=$( { lsof -nP -d cwd -Fn 2>/dev/null | sed -n 's/^n//p'; { ps -Eww -axo command= 2>/dev/null || ps -ww -axo command= 2>/dev/null; }
+  if [ -r /proc/self/environ ]; then for e in /proc/[0-9]*/environ; do tr '\0' '\n' < "$e" 2>/dev/null; done; fi; } ); }
 busy_one() {
   awk -v p="$1" '{ l = $0 " "; if (index(l, p "/") || index(l, p " ") || index(l, p ":")) { f = 1; exit } } END { exit !f }' <<< "$BUSY"
 }

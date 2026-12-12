@@ -26,7 +26,10 @@ ran a script over the board's 5 s budget is captured again at the app's budget, 
    got depends on the machine's load, so its checks are listed with the reason and neither lost nor
    gained. Cut in the candidate run only, the base settled, it is LOST as `<site>:cut` (a candidate
    slow enough to be cut is what this stage catches; R2 on #1871). The board is scored against
-   Chrome's real wait, so it is not retried on the pinned clock.
+   Chrome's real wait, so it is not retried on the pinned clock. A capture ended by parity-capture's
+   memory cap (`cut: memory`, REPLAY-INTERRUPT-DEFAULT) is NOT COMPARABLE on either side, the
+   candidate's alone included: the cap, not a slowdown, so never lost. The same holds for the
+   app-budget arm: a memory cut on either run's arm leaves the arm's rows out, as a note.
 
 CLI: python3 scripts/gate/rs_pair.py compare <out-dir> [--base base] [--cand cand] [--flakes a,b]
 reads <out-dir>/<base>/*.json and <out-dir>/<cand>/*.json (realsite_board.py --out dirs; summary.json
@@ -156,7 +159,13 @@ def compare(base, cand, flakes=FLAKES):
             sid, "  ".join(flips), _words(b, "chrome_words"), _words(c, "chrome_words"),
             _words(b, "rustkit_words"), _words(c, "rustkit_words")))
         arm_b = b.get("app_budget")
-        if arm_b and arm_c:
+        arm_cuts = [(n, capture_settle.cut_reason(a)) for n, a in (("base", arm_b), ("candidate", arm_c)) if a]
+        arm_mem = [(n, why) for n, why in arm_cuts if capture_settle.is_memory_cut(why)]
+        if arm_mem:
+            # Rule 8 for the app-budget arm: its memory cut is the cap, not the page; not comparable.
+            notes.append("%s: app budget arm %s, not comparable, not counted" % (
+                sid, "; ".join("%s in the %s run" % (why, n) for n, why in arm_mem)))
+        elif arm_b and arm_c:
             arm_lost, arm_flips = _losses(sid, arm_b, arm_c, flakes, notes, label="app-budget ")
             lost += ["%s:app-budget:%s" % (sid, check) for check in arm_lost]
             rows.append("%-12s %s  (app budget %s ms)" % (sid, "  ".join(arm_flips), arm_c.get("budget_ms")))
@@ -190,7 +199,7 @@ def report(res):
     lines = ["RS-PAIR (base -> cand; P pass, f fail)"] + res["rows"]
     lines += ["NOTE %s" % n for n in res["notes"]]
     if res.get("not_comparable"):
-        lines.append("RS-PAIR NOT COMPARABLE (settle cut short, rule 8): %s" % res["not_comparable"])
+        lines.append("RS-PAIR NOT COMPARABLE (settle cut short or memory cut, rule 8): %s" % res["not_comparable"])
     lines.append("RS-PAIR %s: lost %s" % ("GREEN" if res["green"] else "RED", res["lost"]))
     return "\n".join(lines)
 

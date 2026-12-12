@@ -46,6 +46,12 @@ pub struct FrameStats {
     /// Vertex and index bytes the frame's batched draws uploaded (the draw
     /// arena). Glyph-atlas, image and clip-mask texture writes are not in it.
     pub bytes_uploaded: u64,
+    /// Draw calls issued (each batch run, each layer composite): a gradient is its own image run.
+    pub draws: u64,
+    /// Gradients baked into textures this frame (SCROLL-LAG-2 A2b), and the texels and time it took.
+    pub gradient_bakes: u64,
+    pub gradient_bake_texels: u64,
+    pub gradient_bake_ns: u64,
 }
 
 /// What one kind of display command cost the last measured frame
