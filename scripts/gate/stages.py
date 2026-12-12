@@ -513,20 +513,39 @@ def stage_board(ctx) -> bool:
 
 # ------------------------------------------------------------------ 19-site A/B (A,B,A,B per site)
 
+class RawPixels:
+    """A PPM's RGB bytes, for `pdiff` without numpy (the hosted CI runner has none)."""
+
+    def __init__(self, w, h, rgb):
+        self.shape, self.rgb = (h, w, 3), rgb
+
+
 def ppm_pixels(path: Path):
-    import numpy as np
     data = path.read_bytes()
     _, w, h, rest = data.split(maxsplit=3)
     w, h = int(w), int(h)
-    px = rest[len(rest.split(maxsplit=1)[0]) + 1:]
-    return np.frombuffer(px[:w * h * 3], dtype=np.uint8).astype(np.int16).reshape(h, w, 3)
+    px = rest[len(rest.split(maxsplit=1)[0]) + 1:][:w * h * 3]
+    try:
+        import numpy as np
+    except ImportError:
+        return RawPixels(w, h, px)
+    return np.frombuffer(px, dtype=np.uint8).astype(np.int16).reshape(h, w, 3)
 
 
 def pdiff(a, b):
+    """Percent of pixels whose largest channel difference is over 8."""
     if a is None or b is None:
         return None
     if a.shape != b.shape:
         return 100.0
+    if isinstance(a, RawPixels):  # both are: one process reads every frame the same way
+        ra, rb = a.rgb, b.rgb
+        n = min(len(ra), len(rb)) // 3
+        if n == 0:
+            return 0.0
+        moved = sum(1 for i in range(0, n * 3, 3)
+                    if max(abs(ra[i] - rb[i]), abs(ra[i + 1] - rb[i + 1]), abs(ra[i + 2] - rb[i + 2])) > 8)
+        return float(moved / n * 100)
     return float((abs(a - b).max(axis=2) > 8).mean() * 100)
 
 
