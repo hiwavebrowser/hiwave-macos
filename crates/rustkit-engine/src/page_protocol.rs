@@ -318,6 +318,8 @@ pub enum PageInput {
         gesture: bool,
         /// The platform says a gesture begins here: a new scroll sequence.
         began: bool,
+        /// Window-side routing, if this came from a content surface.
+        window: Option<crate::WheelStep>,
     },
     FormSubmit {
         reply: oneshot::Sender<Option<String>>,
@@ -932,7 +934,7 @@ impl EndpointSide {
                         .handle_text_key(view, key_code, &key, ctrl, shift, alt);
                     if self.settle_keys && !consumed && focused_before.is_none() {
                         if let Some(dy) = scroll_dy_for_unhandled_key(key_code, &key) {
-                            let _ = engine.scroll_view(view, 0.0, dy);
+                            let _ = engine.scroll_view_with_commit(view, 0.0, dy, None, |e| self.translate_engine_events(e));
                         }
                     }
                     let _ = reply.send(consumed || self.settle_keys);
@@ -1014,7 +1016,7 @@ impl EndpointSide {
                 let _ = reply.send(url);
             }
             PageInput::Scroll { dx, dy, reply } => {
-                let changed = match engine.scroll_view(view, dx, dy) {
+                let changed = match engine.scroll_view_with_commit(view, dx, dy, None, |e| self.translate_engine_events(e)) {
                     Ok(changed) => changed,
                     Err(e) => {
                         tracing::debug!(error = %e, "scroll_by failed");
@@ -1024,8 +1026,15 @@ impl EndpointSide {
                 let _ = reply.send(changed);
                 self.publish_commit(engine);
             }
-            PageInput::ScrollAt { x, y, dx, dy, gesture, began } => {
-                if let Err(e) = engine.wheel_phase_at(view, x, y, dx, dy, gesture, began) {
+            PageInput::ScrollAt { x, y, dx, dy, gesture, began, window } => {
+                if window.is_some_and(|s| engine.nav_id(view) != Some(s.nav)) {
+                    return;
+                }
+                // Drain in order through the normal commit deduplicator. A
+                // subsequent listener mutation can still publish a newer frame.
+                if let Err(e) = engine.wheel_with_commit(view, x, y, dx, dy, gesture, began, window, |e| {
+                    self.translate_engine_events(e);
+                }) {
                     tracing::debug!(error = %e, "scroll_at failed");
                 }
                 self.publish_commit(engine);
@@ -2271,6 +2280,7 @@ const WHEEL_FRAME_US: u128 = 16_667;
 fn wheel_mark(cmd: &PageCmd) -> Option<std::time::Instant> {
     match cmd {
         PageCmd::NoteInput { at, kind: crate::InputClass::Wheel, .. } => Some(*at),
+        PageCmd::Input(PageInput::ScrollAt { window: Some(step), .. }) => Some(step.at),
         _ => None,
     }
 }
@@ -2350,7 +2360,7 @@ pub(crate) fn coalesce(batch: Vec<PageCmd>) -> Vec<PageCmd> {
             // adds them, they belong in this key (Chromium merges only
             // like modifiers). Every mark stays, so input-to-present counts
             // from the first step.
-            PageCmd::Input(PageInput::ScrollAt { x, y, dx, dy, gesture, began }) => {
+            PageCmd::Input(PageInput::ScrollAt { x, y, dx, dy, gesture, began, window }) => {
                 let frame_of = |at: std::time::Instant| {
                     wheel_frames_from.map(|from| at.saturating_duration_since(from).as_micros() / WHEEL_FRAME_US)
                 };
@@ -2360,7 +2370,12 @@ pub(crate) fn coalesce(batch: Vec<PageCmd>) -> Vec<PageCmd> {
                     .filter(|&i| {
                         gesture
                             && !began
-                            && matches!(out[i], PageCmd::Input(PageInput::ScrollAt { gesture: true, began: false, .. }))
+                            && matches!(out[i], PageCmd::Input(PageInput::ScrollAt { gesture: true, began: false, window: prior, .. })
+                                if match (prior, window) {
+                                    (Some(a), Some(b)) => a.joins(&b) && frame_of(a.at) == frame_of(b.at),
+                                    (None, None) => true,
+                                    _ => false,
+                                })
                             // The earlier step's group starts at the first
                             // mark after the command before it; this step's
                             // mark is the latest one.
@@ -2384,11 +2399,13 @@ pub(crate) fn coalesce(batch: Vec<PageCmd>) -> Vec<PageCmd> {
                             y,
                             dx: before_x + dx,
                             dy: before_y + dy,
+                            // Keep the newest absolute offset, even through a reversal.
+                            window,
                             gesture,
                             began: false,
                         }));
                     }
-                    _ => out.push(PageCmd::Input(PageInput::ScrollAt { x, y, dx, dy, gesture, began })),
+                    _ => out.push(PageCmd::Input(PageInput::ScrollAt { x, y, dx, dy, gesture, began, window })),
                 }
             }
             PageCmd::PumpLive { elapsed_ms, reply } => {
