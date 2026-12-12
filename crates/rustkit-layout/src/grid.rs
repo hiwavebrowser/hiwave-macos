@@ -5035,7 +5035,7 @@ fn collapsed_space_width(style: &ComputedStyle) -> f32 {
 }
 
 /// Width of `text` on one line in `style`, `letter-spacing` and
-/// `word-spacing` included, as line layout measures it (`shape_line`).
+/// `word-spacing` included, as line layout measures it (`shape_line_advances`).
 ///
 /// The intrinsic widths left the spacing out, so a shrink-to-fit box around
 /// spaced text was narrower than its text: new_tab's "HIWAVE" logo (48px,

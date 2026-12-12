@@ -13501,9 +13501,20 @@ impl DisplayList {
         // children taken in when this box is a stacking context (`LayoutBox::stack_entries`, which the
         // hit test reads too, so the picture and the hit agree).
         *layer += layout_box.children.len() as u32;
-        let order = layout_box.paint_stack_order(self.stack_gen.0, lifts, reached);
-        let boxes = order.boxes(layout_box);
-        let (negative_z, normal_flow, positive_z) = order.entries(&boxes);
+        // No sorting or child order allocation for a single ordinary
+        // text leaf. The parent's clip, ellipsis and scroll are open.
+        // Hit testing can still compute an order on demand.
+        let (negative_z, normal_flow, positive_z) = match layout_box.children.as_slice() {
+            [] => Default::default(),
+            [child] if Self::plain_text_leaf(child) => {
+                self.render_box_content(child);
+                Default::default()
+            }
+            _ => {
+                let order = layout_box.paint_stack_order(self.stack_gen.0, lifts, reached);
+                order.entries(&order.boxes(layout_box))
+            }
+        };
         let passes_lift = lifts || reached;
 
         let items_paint_as_units = matches!(
@@ -13910,6 +13921,24 @@ impl DisplayList {
             None
         };
         Some(std::mem::replace(&mut self.ellipsis, scope))
+    }
+
+    /// Text has no outline, backdrop, shape clip or group opacity of its
+    /// own. Pseudo-element text can still carry transforms and filters.
+    fn plain_text_leaf(b: &LayoutBox) -> bool {
+        matches!(b.box_type, BoxType::Text(_))
+            && b.children.is_empty()
+            && b.position == Position::Static
+            && b.float == Float::None
+            && b.sticky_rule.get().is_none()
+            && b.stacking_context.is_none()
+            && b.style.filter.is_empty()
+            && b.style.transform.ops.is_empty()
+            && b.style.translate.is_none()
+            && b.style.rotate.is_none()
+            && b.style.scale.is_none()
+            && b.style.overflow_x == rustkit_css::Overflow::Visible
+            && b.style.overflow_y == rustkit_css::Overflow::Visible
     }
 
     /// Render a layout box's own content (shadows, background, borders, text, images).
@@ -15240,97 +15269,67 @@ impl DisplayList {
                     }
                 }
             }
-            let mut line_index = 0usize;
-            let render_lines: Vec<(String, f32, f32, f32, f32, f32)> = match &layout_box.text_lines {
-                Some(lines) => lines
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, l)| !l.text.is_empty())
-                    .map(|(i, l)| {
-                        // ONE definition of where a fragment sits, shared with
-                        // the layout export's inline union (TextLine::
-                        // fragment_rect). `x`/`content_y` are this box's
-                        // content origin, which is what that rule takes.
-                        let frag = l.fragment_rect(
-                            i,
-                            x,
-                            content_y,
-                            line_height,
-                            layout_box.text_line_pitch.unwrap_or(line_height),
-                        );
-                        (
-                            apply_text_transform(&l.text, style.text_transform),
-                            frag.x,
-                            frag.y + half_leading,
-                            frag.width,
-                            frag.y,
-                            l.justify_space,
-                        )
-                    })
-                    .collect(),
-                None => vec![(
-                    text.clone(),
-                    x,
-                    content_y + half_leading,
-                    text_width,
-                    content_y,
-                    0.0,
-                )],
-            };
+            // Stream fragments directly into the command buffer. An
+            // unwrapped run can give its transformed string to the command.
+            let single = layout_box.text_lines.is_none().then_some((
+                text, x, content_y + half_leading, text_width, content_y, 0.0,
+            ));
+            let fragments = layout_box
+                .text_lines
+                .iter()
+                .flatten()
+                .enumerate()
+                .filter(|(_, l)| !l.text.is_empty())
+                .map(|(i, l)| {
+                    // ONE definition of where a fragment sits, shared with
+                    // the layout export's inline union (TextLine::
+                    // fragment_rect). `x`/`content_y` are this box's
+                    // content origin, which is what that rule takes.
+                    let frag = l.fragment_rect(
+                        i,
+                        x,
+                        content_y,
+                        line_height,
+                        layout_box.text_line_pitch.unwrap_or(line_height),
+                    );
+                    (
+                        apply_text_transform(&l.text, style.text_transform),
+                        frag.x,
+                        frag.y + half_leading,
+                        frag.width,
+                        frag.y,
+                        l.justify_space,
+                    )
+                });
 
             // PAINT-0 seating probe (RUSTKIT_PAINT_PROBE=1): log the layout
             // half of the glyph seating chain so flat-1.2 vs metrics-normal
             // builds can be diffed line-by-line (forensics 2026-07-16 §4.2).
-            if paint0_probe() {
-                for (t, _lx, ly, _lw, _top, _js) in &render_lines {
+            for (line_index, (text, x, y, text_width, line_top, justify_space)) in
+                fragments.chain(single).enumerate()
+            {
+                if paint0_probe() {
                     eprintln!(
                         "PAINT0 layout text={:?} fs={} lh={} asc={} desc={} half={} content_y={} y_cmd={}",
-                        t.chars().take(16).collect::<String>(),
+                        text.chars().take(16).collect::<String>(),
                         font_size,
                         line_height,
                         seat_ascent,
                         seat_descent,
                         half_leading,
                         content_y,
-                        ly
+                        y
                     );
                 }
-            }
-
-            for (text, x, y, text_width, line_top, justify_space) in render_lines {
                 let line_start = line_starts.get(line_index).copied().unwrap_or(0);
-                line_index += 1;
                 // ADVANCE CONTRACT: ONE shape call feeds BOTH command types —
                 // layout's per-char advances and ascent ride the command so
                 // paint places glyphs exactly where layout measured them.
                 // (GradientText was skipped by the old continue-before-shape
                 // and re-owned pitch + baseline in paint — the last dual
                 // text path.)
-                let shaped = shape_line(&text, style, font_size);
-                let mut advances = shaped.as_ref().and_then(char_advances_of);
-                // FACE CONTRACT: the face each character was measured in
-                // rides with its advance; paint draws from it (see
-                // `DisplayCommand::Text::faces`).
-                let faces = shaped.as_ref().and_then(char_faces_of);
-                // SHAPED-RUN CONTRACT (S0): the same shape call, frozen with
-                // the justification slack in it. `advances` above is its
-                // projection onto characters and stays for the old path.
-                let line_run = shaped
-                    .as_ref()
-                    .and_then(|shaped| GlyphRun::freeze(shaped, justify_space));
-                // A justified line widens each word separator by the slack
-                // layout distributed (TextLine::justify_space). Only the
-                // per-char advance path can carry it: when shaping fell back
-                // (ligature clusters) the line paints at natural spacing.
-                if justify_space > 0.0 {
-                    if let Some(adv) = advances.as_mut() {
-                        for (a, c) in adv.iter_mut().zip(text.chars()) {
-                            if TextLine::is_word_separator(c) {
-                                *a += justify_space;
-                            }
-                        }
-                    }
-                }
+                let PaintedLine { advances, faces, run: line_run, .. } =
+                    paint_line(&text, style, font_size, justify_space).unwrap_or_default();
 
                 // The document selection, behind this line's glyphs: from
                 // the advance of the characters before it to the advance
@@ -15412,7 +15411,7 @@ impl DisplayList {
                                 // the kept glyphs, then the ellipsis shaped
                                 // alone in the same face (as its advance was).
                                 let kept = advances.len().saturating_sub(1);
-                                let ellipsis = shape_line("\u{2026}", style, font_size);
+                                let ellipsis = paint_line("\u{2026}", style, font_size, 0.0);
                                 // The faces are cut the same way; the
                                 // ellipsis carries the face it was shaped in.
                                 let faces = faces.map(|f| {
@@ -15420,7 +15419,7 @@ impl DisplayList {
                                     cut.push(
                                         ellipsis
                                             .as_ref()
-                                            .and_then(|e| e.glyphs.first().map(|g| g.face))
+                                            .and_then(|e| e.first_face)
                                             .unwrap_or(rustkit_text::GlyphFace::Primary),
                                     );
                                     cut
@@ -15428,8 +15427,9 @@ impl DisplayList {
                                 let line_run = line_run.and_then(|run| {
                                     ellipsis
                                         .as_ref()
-                                        .and_then(|tail| GlyphRun::freeze(tail, 0.0))
-                                        .and_then(|tail| run.cut_with_tail(kept, &tail))
+                                        .and_then(|tail| tail.run.as_deref())
+                                        .and_then(|tail| run.cut_with_tail(kept, tail))
+                                        .map(std::sync::Arc::new)
                                 });
                                 (text, Some(advances), faces, width, line_run)
                             }
@@ -15447,7 +15447,7 @@ impl DisplayList {
                     // Emit gradient text command
                     if let Some(gradient) = &style.background_gradient {
                         self.commands.push(DisplayCommand::GradientText {
-                            text: text.clone(),
+                            text,
                             x,
                             y,
                             font_size,
@@ -15468,8 +15468,21 @@ impl DisplayList {
                     }
                 }
 
+                let decoration_line = style.text_decoration_line;
+                let decorated = decoration_line.underline
+                    || decoration_line.overline
+                    || decoration_line.line_through;
+                let decoration_metrics = decorated.then(|| {
+                    measure_text_advanced(
+                        &text,
+                        &style.font_family,
+                        font_size,
+                        style.font_weight,
+                        style.font_style,
+                    )
+                });
                 self.commands.push(DisplayCommand::Text {
-                    text: text.clone(),
+                    text,
                     x,
                     y,
                     color: style.color,
@@ -15483,17 +15496,13 @@ impl DisplayList {
                     },
                     advances,
                     ascent: Some(seat_ascent),
-                    run: line_run.map(std::sync::Arc::new),
+                    run: line_run,
                     faces,
                     undilated: !style.text_dilated(),
                 });
 
                 // Draw text decorations
-                let decoration_line = style.text_decoration_line;
-                if decoration_line.underline
-                    || decoration_line.overline
-                    || decoration_line.line_through
-                {
+                if let Some(metrics) = decoration_metrics {
                     let decoration_color = style.text_decoration_color.unwrap_or(style.color);
                     let decoration_style = match style.text_decoration_style {
                         rustkit_css::TextDecorationStyle::Solid => TextDecorationStyleValue::Solid,
@@ -15508,15 +15517,6 @@ impl DisplayList {
                         }
                         rustkit_css::TextDecorationStyle::Wavy => TextDecorationStyleValue::Wavy,
                     };
-
-                    // Get actual font metrics for accurate decoration positioning
-                    let metrics = measure_text_advanced(
-                        &text,
-                        &style.font_family,
-                        font_size,
-                        style.font_weight,
-                        style.font_style,
-                    );
 
                     // Calculate thickness from style or font metrics
                     let thickness = match style.text_decoration_thickness {
@@ -16271,7 +16271,52 @@ fn style_spacing_px(style: &rustkit_css::ComputedStyle, font_size: f32) -> (f32,
     (px(&style.letter_spacing), px(&style.word_spacing))
 }
 
-/// `shape_line`'s whole input and the web-font generation.
+/// The position-independent part of a text command. Retain this instead
+/// of the shaper's temporary glyphs. Placement, selection, ellipsis,
+/// decoration and colour still come from the current display list.
+#[derive(Clone, Debug, Default)]
+struct PaintedLine {
+    advances: Option<Vec<f32>>,
+    faces: Option<Vec<rustkit_text::GlyphFace>>,
+    run: Option<std::sync::Arc<GlyphRun>>,
+    // Ellipsis uses the first glyph even when there is no 1:1 projection.
+    first_face: Option<rustkit_text::GlyphFace>,
+}
+
+impl PaintedLine {
+    fn new(text: &str, shaped: &ShapedRun, justify_space: f32) -> Self {
+        let mut advances = char_advances_of(shaped);
+        if justify_space > 0.0 {
+            if let Some(adv) = advances.as_mut() {
+                for (a, c) in adv.iter_mut().zip(text.chars()) {
+                    if TextLine::is_word_separator(c) {
+                        *a += justify_space;
+                    }
+                }
+            }
+        }
+        Self {
+            advances,
+            faces: char_faces_of(shaped),
+            run: GlyphRun::freeze(shaped, justify_space).map(std::sync::Arc::new),
+            first_face: shaped.glyphs.first().map(|g| g.face),
+        }
+    }
+
+    fn heap_bytes(&self) -> usize {
+        use std::mem::size_of;
+        self.advances.as_ref().map_or(0, |v| v.capacity() * size_of::<f32>())
+            + self.faces.as_ref().map_or(0, |v| v.capacity() * size_of::<rustkit_text::GlyphFace>())
+            + self.run.as_ref().map_or(0, |r| {
+                size_of::<GlyphRun>() + 2 * size_of::<usize>() + r.face.postscript_name.capacity()
+                    + r.glyphs.capacity() * size_of::<RunGlyph>()
+                    + r.variations.capacity() * size_of::<(u32, f32)>()
+                    + r.language.as_ref().map_or(0, String::capacity)
+            })
+    }
+}
+
+/// `paint_line`'s whole input and the web-font generation.
 struct LineRunKey {
     text: String,
     family: String,
@@ -16281,11 +16326,12 @@ struct LineRunKey {
     size: u32,
     letter_spacing: u32,
     word_spacing: u32,
+    justify_space: u32,
     generation: u64,
 }
 
 thread_local! {
-    pub(crate) static LINE_RUN_MEMO: std::cell::RefCell<pass_memo::PassMemo<LineRunKey, ShapedRun>> =
+    pub(crate) static LINE_RUN_MEMO: std::cell::RefCell<pass_memo::PassMemo<LineRunKey, PaintedLine>> =
         std::cell::RefCell::new(pass_memo::PassMemo::new(&text::TEXT_PASS_MEMO_BUDGET));
 }
 
@@ -16318,13 +16364,18 @@ pub fn line_run_memo_counts() -> (u64, u64) {
 /// single shape call behind `shape_line_advances` and `shape_line_run`.
 /// Kept between display lists (PASS-MEMO, TEXT-RELAYOUT): a line a relayout
 /// did not change is not shaped again; the key is compared in full.
-fn shape_line(
+fn paint_line(
     text: &str,
     style: &rustkit_css::ComputedStyle,
     font_size: f32,
-) -> Option<ShapedRun> {
+    justify_space: f32,
+) -> Option<PaintedLine> {
+    let fresh = || {
+        shape_line_uncached(text, style, font_size)
+            .map(|s| PaintedLine::new(text, &s, justify_space))
+    };
     if !text::pass_memo_on() {
-        return shape_line_uncached(text, style, font_size);
+        return fresh();
     }
     use std::hash::{Hash, Hasher};
     let (letter_spacing, word_spacing) = style_spacing_px(style, font_size);
@@ -16338,6 +16389,7 @@ fn shape_line(
     font_size.to_bits().hash(&mut h);
     letter_spacing.to_bits().hash(&mut h);
     word_spacing.to_bits().hash(&mut h);
+    justify_space.to_bits().hash(&mut h);
     generation.hash(&mut h);
     let hash = h.finish();
     let matches = |k: &LineRunKey| {
@@ -16349,11 +16401,12 @@ fn shape_line(
             && k.size == font_size.to_bits()
             && k.letter_spacing == letter_spacing.to_bits()
             && k.word_spacing == word_spacing.to_bits()
+            && k.justify_space == justify_space.to_bits()
             && k.generation == generation
     };
     if let Some(run) = LINE_RUN_MEMO.with(|m| m.borrow_mut().get(hash, matches)) {
         if text::pass_memo_mode() == text::PassMemoMode::Verify {
-            match shape_line_uncached(text, style, font_size) {
+            match fresh() {
                 Some(fresh) => text::verify_pass_memo_hit("line-run", text, &run, &fresh),
                 None => panic!(
                     "PASS-MEMO verify: the line-run memo answered {text:?} but the uncached shape \
@@ -16363,12 +16416,11 @@ fn shape_line(
         }
         return Some(run);
     }
-    let run = shape_line_uncached(text, style, font_size)?;
+    let run = fresh()?;
     if rustkit_text::webfonts::generation() == generation {
         use std::mem::size_of;
-        let bytes = size_of::<LineRunKey>() + 2 * text.len() + style.font_family.len() + 64
-            + size_of::<ShapedRun>() + run.font_family.capacity()
-            + run.glyphs.capacity() * size_of::<PositionedGlyph>();
+        let bytes = size_of::<LineRunKey>() + text.len() + style.font_family.len() + 64
+            + size_of::<PaintedLine>() + run.heap_bytes();
         let key = LineRunKey {
             text: text.to_owned(),
             family: style.font_family.clone(),
@@ -16378,6 +16430,7 @@ fn shape_line(
             size: font_size.to_bits(),
             letter_spacing: letter_spacing.to_bits(),
             word_spacing: word_spacing.to_bits(),
+            justify_space: justify_space.to_bits(),
             generation,
         };
         if text::pass_memo_room(bytes) {
@@ -16436,9 +16489,7 @@ pub fn shape_line_advances(
     style: &rustkit_css::ComputedStyle,
     font_size: f32,
 ) -> Option<Vec<f32>> {
-    shape_line(text, style, font_size)
-        .as_ref()
-        .and_then(char_advances_of)
+    paint_line(text, style, font_size, 0.0)?.advances
 }
 
 /// The frozen run for one line of `text` in `style` (SHAPED-RUN CONTRACT,
@@ -16452,9 +16503,9 @@ pub fn shape_line_run(
     font_size: f32,
     justify_space: f32,
 ) -> Option<GlyphRun> {
-    shape_line(text, style, font_size)
-        .as_ref()
-        .and_then(|run| GlyphRun::freeze(run, justify_space))
+    paint_line(text, style, font_size, justify_space)?
+        .run
+        .map(std::sync::Arc::unwrap_or_clone)
 }
 
 /// Simple text measurement (fallback when shaping is unavailable).
