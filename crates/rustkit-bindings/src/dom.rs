@@ -521,6 +521,10 @@ pub(crate) type SharedDomHost = Rc<RefCell<DomHost>>;
 /// How many elements' inline declarations `DomHost::style_decls` keeps (then it starts again).
 const STYLE_DECLS_KEPT: usize = 4096;
 
+/// A node id with this bit set, in the checkedness writes (`DomBindings::take_checked_writes`) and the engine's
+/// `checked_states`, is a checkbox's `indeterminate` flag, not its checkedness. Raw NodeIds are small counters.
+pub const INDETERMINATE_KEY_BIT: usize = 1 << 62;
+
 impl DomHost {
     /// The inline declarations of element `node` whose `style` attribute is `text`: parsed once per
     /// text, then kept (NATIVE-SETPROPERTY; `inline_style::parse_decls`).
@@ -2588,6 +2592,20 @@ fn control_checked(host: &mut DomHost, args: &[JsValue]) -> DomDirty {
     DomDirty::Style
 }
 
+/// `indeterminate(gen, id, v)`: a checkbox's `indeterminate` property became `v` (HTML §4.10.5.1.15). Script keeps
+/// the state. The engine takes it with the checkedness writes, under [`INDETERMINATE_KEY_BIT`] so one side table
+/// (its fingerprint, snapshots and per-document clear) carries both.
+fn control_indeterminate(host: &mut DomHost, args: &[JsValue]) -> DomDirty {
+    let Some(node) = host.node(args) else {
+        return DomDirty::Clean;
+    };
+    let on = matches!(args.get(2), Some(JsValue::Boolean(true)));
+    host.checked_writes.push((node.id.raw() | INDETERMINATE_KEY_BIT, Some(on)));
+    // Script queries (`matches`, `querySelector`) read the same table.
+    host.checked.insert(node.id.raw() | INDETERMINATE_KEY_BIT, on);
+    DomDirty::Style
+}
+
 /// `submit(gen, form, submitter)`: the form's `submit` event ran and no
 /// listener cancelled it. The engine builds the submission and navigates.
 fn form_submit(host: &mut DomHost, args: &[JsValue], frames: Vec<rustkit_js::ScriptFrame>) {
@@ -3960,6 +3978,28 @@ pub(crate) fn install(
     let m = mutations.clone();
     let l = log.clone();
     runtime.register_host_function(
+        "__rustkit_dom_indeterminate",
+        3,
+        Box::new(move |args| {
+            let bucket = control_indeterminate(&mut h.borrow_mut(), args);
+            let mut logged = crate::Logged::No;
+            if let Some(node) = h.borrow().node(args).filter(|_| bucket != DomDirty::Clean) {
+                l.borrow_mut().push(control_record(node.id.raw(), Some("indeterminate")));
+                logged = crate::Logged::Yes;
+            }
+            note_mutation(&m, bucket, MutationKind::FormValue, || {
+                node_label(&h.borrow(), args, 1)
+            });
+            d.mark(bucket, "form", logged);
+            JsValue::Null
+        }),
+    )?;
+
+    let h = host.clone();
+    let d = dirty.clone();
+    let m = mutations.clone();
+    let l = log.clone();
+    runtime.register_host_function(
         "__rustkit_dom_checked",
         3,
         Box::new(move |args| {
@@ -4162,7 +4202,7 @@ const WRAPPERS_JS: &str = r#"
         attr: __rustkit_dom_attr, mutate: __rustkit_dom_mutate,
         write: __rustkit_dom_write, matches: __rustkit_dom_matches,
         value: __rustkit_dom_value, resolve: __rustkit_dom_resolve,
-        checked: __rustkit_dom_checked, submit: __rustkit_dom_submit,
+        checked: __rustkit_dom_checked, indeterminate: __rustkit_dom_indeterminate, submit: __rustkit_dom_submit,
         navigate: __rustkit_dom_navigate, stop: __rustkit_dom_stop, insertedScript: __rustkit_dom_inserted_script,
         hit: __rustkit_dom_hit, svgHit: __rustkit_dom_svg_hit, noteWheel: __rustkit_dom_note_wheel,
         wheelAttribute: __rustkit_dom_wheel_attribute,
@@ -4178,7 +4218,7 @@ const WRAPPERS_JS: &str = r#"
     };
     delete g.__rustkit_style_read;
     delete g.__rustkit_style_write;
-    ['root', 'by_id', 'collect', 'info', 'attr', 'mutate', 'write', 'matches', 'value', 'resolve', 'checked', 'submit', 'navigate', 'stop',
+    ['root', 'by_id', 'collect', 'info', 'attr', 'mutate', 'write', 'matches', 'value', 'resolve', 'checked', 'indeterminate', 'submit', 'navigate', 'stop',
         'inserted_script', 'hit', 'svg_hit', 'note_wheel', 'wheel_attribute', 'range_text_rects', 'set_adopted', 'set_sheet_disabled', 'register_property', 'scroll_element', 'animate', 'css_animations', 'css_control', 'animated',
         'handle', 'sweep', 'tree_root', 'note_detached'].forEach(function (n) {
         delete g['__rustkit_dom_' + n];
@@ -9496,6 +9536,10 @@ const WRAPPERS_JS: &str = r#"
         noteChecked: function (el, v) {
             var s = el != null ? el[SLOT] : undefined;
             if (s && s.gen === gen) N.checked(s.gen, s.id, v);
+        },
+        noteIndeterminate: function (el, v) {
+            var s = el != null ? el[SLOT] : undefined;
+            if (s && s.gen === gen) N.indeterminate(s.gen, s.id, !!v);
         },
         noteSubmit: function (form, submitter) {
             var s = form != null ? form[SLOT] : undefined, b = submitter != null ? submitter[SLOT] : undefined;
