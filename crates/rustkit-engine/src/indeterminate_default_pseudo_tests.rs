@@ -62,13 +62,31 @@ const CASES: &[Case] = &[
         &["a.checked=false", "b.checked=true"],
         "off on off",
     ),
+    // An unnamed radio button is its own group: indeterminate while unchecked (R1 nit 2 on #1867). Chrome 148
+    // does not restyle the sibling combinator after the write ("on on"), so the sibling row takes no step.
     (
         "ind_radio_unnamed",
         "<input id=a type=radio><span id=s></span>",
         css!("#a:indeterminate~span"),
         "s",
+        &[],
+        "on",
+    ),
+    (
+        "ind_radio_unnamed_checked_at_load",
+        "<input id=a type=radio checked>",
+        css!("#a:indeterminate"),
+        "a",
+        &["a.checked=false", "a.checked=true"],
+        "off on off",
+    ),
+    (
+        "ind_radio_unnamed_subject",
+        "<input id=a type=radio>",
+        css!("#a:indeterminate"),
+        "a",
         &["a.checked=true"],
-        "on on",
+        "on off",
     ),
     (
         "ind_progress",
