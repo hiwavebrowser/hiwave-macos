@@ -30,9 +30,16 @@ ran a script over the board's 5 s budget is captured again at the app's budget, 
    memory cap (`cut: memory`, REPLAY-INTERRUPT-DEFAULT) is NOT COMPARABLE on either side, the
    candidate's alone included: the cap, not a slowdown, so never lost. The same holds for the
    app-budget arm: a memory cut on either run's arm leaves the arm's rows out, as a note.
+9. Given both binaries (`--base-bin`, `--cand-bin`), a site cut in the candidate run only is captured
+   again before it is judged: RECHECK_RUNS runs per arm, alternating base and candidate, with
+   realsite_board.py --app-budget-arm --site (the batch leads' rs215x-rs217x recipe). It is lost as
+   `<site>:cut` only if the candidate's cut rate is higher than the base's; otherwise it is live
+   variance (the site drew its slow live variant in either arm), reported, not lost. A recheck run that
+   leaves no site JSON counts as cut. The tally is printed as
+   `RS-PAIR RECHECK <site>: base cut b/n, cand cut c/n: lost | variance, not lost`.
 
 CLI: python3 scripts/gate/rs_pair.py compare <out-dir> [--base base] [--cand cand] [--flakes a,b]
-reads <out-dir>/<base>/*.json and <out-dir>/<cand>/*.json (realsite_board.py --out dirs; summary.json
+[--base-bin B --cand-bin C [--recheck-runs N]] reads <out-dir>/<base>/*.json and <out-dir>/<cand>/*.json (realsite_board.py --out dirs; summary.json
 is skipped), prints the report and ends with `RS-PAIR GREEN|RED: lost [...]`. Exit 0 GREEN, 1 RED,
 2 usage error (missing run directory, an arm with no site JSON, malformed JSON).
 Pure Python standard library.
@@ -41,6 +48,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -53,6 +62,8 @@ CHECKS = ("loads", "readable", "looks_right")
 CHROME_WORDS_UNSTABLE = 0.15  # rule 1: Chrome's words moved more than this share of the larger arm
 RUSTKIT_WORDS_STEADY = 0.05   # rule 2: RustKit's words within this share of the larger arm
 CHROME_WORDS_MOVED = 0.05     # rule 2: ...while Chrome's moved by more than this share of the larger arm
+RECHECK_RUNS = 3              # rule 9: recheck captures per arm of a candidate-only cut
+REPO = Path(__file__).resolve().parents[2]
 
 
 def _rel_diff(a, b):
@@ -121,9 +132,47 @@ def _losses(sid, b, c, flakes, notes, label=""):
     return lost, flips
 
 
-def compare(base, cand, flakes=FLAKES):
-    """base/cand: {site_id: realsite_board record}. Returns {green, lost, notes, rows, not_comparable}."""
-    lost, notes, rows, not_comparable = [], [], [], []
+def recheck_line(sid, tally):
+    """(lost, the RS-PAIR RECHECK line) for rule 9's tally {"base": [cut...], "cand": [cut...]}: lost only
+    when the candidate's cut rate is higher than the base's."""
+    b, c = tally["base"], tally["cand"]
+    rate = lambda cuts: sum(1 for x in cuts if x) / len(cuts) if cuts else 0.0
+    lost = bool(c) and rate(c) > rate(b)
+    return lost, "RS-PAIR RECHECK %s: base cut %d/%d, cand cut %d/%d: %s" % (
+        sid, sum(1 for x in b if x), len(b), sum(1 for x in c if x), len(c),
+        "lost" if lost else "variance, not lost")
+
+
+def make_recheck(out_dir, base_bin, cand_bin, runs=RECHECK_RUNS, board=None, env=None):
+    """Rule 9's recheck: a function site_id -> {"base": [cut...], "cand": [cut...]} that captures the site
+    `runs` times per arm, alternating base and candidate, into <out_dir>/recheck-<site>/<arm><i>."""
+    board = Path(board) if board else REPO / "scripts" / "realsite_board.py"
+
+    def recheck(sid):
+        tally = {"base": [], "cand": []}
+        for i in range(1, runs + 1):
+            for arm, binary in (("base", base_bin), ("cand", cand_bin)):
+                d = Path(out_dir) / ("recheck-%s" % sid) / ("%s%d" % (arm, i))
+                d.mkdir(parents=True, exist_ok=True)
+                with open(d.parent / ("%s%d.log" % (arm, i)), "w") as log:
+                    subprocess.run([sys.executable, str(board), "--app-budget-arm", "--site", sid,
+                                    "--capture-bin", str(binary), "--out", str(d)],
+                                   stdout=log, stderr=subprocess.STDOUT, cwd=str(REPO),
+                                   env={**os.environ, **(env or {})})
+                try:
+                    rec = json.loads((d / ("%s.json" % sid)).read_text(encoding="utf-8", errors="replace"))
+                    cut = capture_settle.cut_reason(rec) is not None
+                except (OSError, json.JSONDecodeError):
+                    cut = True  # no capture to read: as bad as a cut
+                tally[arm].append(cut)
+        return tally
+    return recheck
+
+
+def compare(base, cand, flakes=FLAKES, recheck=None):
+    """base/cand: {site_id: realsite_board record}. `recheck`: rule 9's site_id -> tally function (None:
+    a candidate-only cut is lost). Returns {green, lost, notes, rows, not_comparable, rechecks}."""
+    lost, notes, rows, not_comparable, rechecks = [], [], [], [], []
     for sid in sorted(set(base) | set(cand)):
         b, c = base.get(sid), cand.get(sid)
         if b is None:
@@ -143,7 +192,14 @@ def compare(base, cand, flakes=FLAKES):
             rows.append("%-12s NOT COMPARABLE: %s" % (sid, why))
             continue
         if verdict == "cand_cut":
-            # Rule 8: the candidate alone was cut while the base settled: a possible slowdown, lost.
+            # Rule 8: the candidate alone was cut while the base settled: a possible slowdown, lost,
+            # unless rule 9's recheck finds the base cut as often.
+            if recheck is not None:
+                cut_lost, line = recheck_line(sid, recheck(sid))
+                rechecks.append(line)
+                if not cut_lost:
+                    rows.append("%-12s NOT LOST (recheck: variance) %s" % (sid, why))
+                    continue
             lost.append("%s:cut" % sid)
             rows.append("%-12s LOST %s" % (sid, why))
             continue
@@ -172,7 +228,8 @@ def compare(base, cand, flakes=FLAKES):
         elif arm_b or arm_c:
             notes.append("%s: app budget arm in the %s run only (scripts over budget there)" % (
                 sid, "base" if arm_b else "candidate"))
-    return {"green": not lost, "lost": lost, "notes": notes, "rows": rows, "not_comparable": not_comparable}
+    return {"green": not lost, "lost": lost, "notes": notes, "rows": rows, "not_comparable": not_comparable,
+            "rechecks": rechecks}
 
 
 class RunError(Exception):
@@ -200,6 +257,7 @@ def report(res):
     lines += ["NOTE %s" % n for n in res["notes"]]
     if res.get("not_comparable"):
         lines.append("RS-PAIR NOT COMPARABLE (settle cut short or memory cut, rule 8): %s" % res["not_comparable"])
+    lines += res.get("rechecks") or []
     lines.append("RS-PAIR %s: lost %s" % ("GREEN" if res["green"] else "RED", res["lost"]))
     return "\n".join(lines)
 
@@ -212,7 +270,13 @@ def main(argv=None):
     cp.add_argument("--base", default="base", help="base arm's subdirectory (default base)")
     cp.add_argument("--cand", default="cand", help="candidate arm's subdirectory (default cand)")
     cp.add_argument("--flakes", help="comma-separated live-variant site ids (default %s)" % ",".join(FLAKES))
+    cp.add_argument("--base-bin", help="base parity-capture: with --cand-bin, a candidate-only cut is rechecked (rule 9)")
+    cp.add_argument("--cand-bin", help="candidate parity-capture (rule 9)")
+    cp.add_argument("--recheck-runs", type=int, default=RECHECK_RUNS, help="recheck runs per arm (default %d)" % RECHECK_RUNS)
     a = ap.parse_args(argv)
+    if bool(a.base_bin) != bool(a.cand_bin):
+        print("rs_pair: --base-bin and --cand-bin go together", file=sys.stderr)
+        return 2
     bd, cd = Path(a.out_dir) / a.base, Path(a.out_dir) / a.cand
     for d in (bd, cd):
         if not d.is_dir():
@@ -224,7 +288,8 @@ def main(argv=None):
     except RunError as e:
         print("rs_pair: %s" % e, file=sys.stderr)
         return 2
-    res = compare(base, cand, flakes)
+    recheck = make_recheck(Path(a.out_dir), a.base_bin, a.cand_bin, a.recheck_runs) if a.base_bin else None
+    res = compare(base, cand, flakes, recheck)
     print(report(res))
     return 0 if res["green"] else 1
 

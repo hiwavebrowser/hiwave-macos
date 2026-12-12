@@ -253,5 +253,103 @@ class AppBudgetArm(unittest.TestCase):
         res = rs_pair.compare({"msn": site("msn")}, {"msn": site("msn", **self.BLANK)})
         self.assertEqual(res["lost"], ["msn:loads", "msn:readable", "msn:looks_right"])
 
+
+SETTLED = {"cut_short": False, "fell_back": False, "virtual_ms": 5000, "max_turn_ms": 5}
+CUT_SETTLE = {"cut_short": True, "fell_back": False, "virtual_ms": 550, "max_turn_ms": 1568}
+
+
+def settle_site(sid, cut):
+    rec = site(sid)
+    rec["rustkit"] = {"settle_stats": CUT_SETTLE if cut else SETTLED}
+    return rec
+
+
+def fake_recheck(base_cuts, cand_cuts, calls=None):
+    """A recheck that reports these cut flags per arm (what make_recheck's captures would)."""
+    def recheck(sid):
+        if calls is not None:
+            calls.append(sid)
+        return {"base": list(base_cuts), "cand": list(cand_cuts)}
+    return recheck
+
+
+# A fake realsite_board.py: writes <out>/<site>.json, cut or settled by the plan in $FAKE_PLAN for its
+# binary's arm (the bin's file name), the i-th run of that arm taking the i-th flag; logs each run.
+FAKE_BOARD = """import json, os, sys
+a = sys.argv[1:]
+site, binary, out = a[a.index("--site") + 1], a[a.index("--capture-bin") + 1], a[a.index("--out") + 1]
+assert "--app-budget-arm" in a
+arm = os.path.basename(binary)
+log = os.environ["FAKE_LOG"]
+n = sum(1 for line in open(log) if line.split()[0] == arm) if os.path.exists(log) else 0
+open(log, "a").write("%s %s\\n" % (arm, site))
+cut = json.loads(os.environ["FAKE_PLAN"])[arm][n]
+os.makedirs(out, exist_ok=True)
+stats = {"cut_short": cut, "fell_back": False, "virtual_ms": 550 if cut else 5000, "max_turn_ms": 9}
+json.dump({"id": site, "loads": {"pass": True}, "rustkit": {"settle_stats": stats}}, open(os.path.join(out, site + ".json"), "w"))
+"""
+
+
+class CandOnlyCutRecheck(unittest.TestCase):
+    """RS-PAIR rule 8 recheck (batches 214-217: candidate-only yahoo / linkedin cuts were live variance, each
+    settled by a hand-run 3x-per-arm recheck): a site cut on the candidate only is captured again, 3 runs per
+    arm, alternating base and candidate, and is lost only if the candidate's cut rate is higher."""
+
+    def test_candidate_cut_1_of_3_against_base_2_of_3_is_not_a_loss(self):
+        calls = []
+        res = rs_pair.compare({"yahoo": settle_site("yahoo", False)}, {"yahoo": settle_site("yahoo", True)},
+                              recheck=fake_recheck([True, True, False], [False, True, False], calls))
+        self.assertEqual(calls, ["yahoo"])
+        self.assertTrue(res["green"], res)
+        self.assertEqual(res["lost"], [])
+        self.assertIn("RS-PAIR RECHECK yahoo: base cut 2/3, cand cut 1/3: variance, not lost", rs_pair.report(res))
+
+    def test_candidate_cut_3_of_3_against_base_0_of_3_is_a_loss(self):
+        res = rs_pair.compare({"yahoo": settle_site("yahoo", False)}, {"yahoo": settle_site("yahoo", True)},
+                              recheck=fake_recheck([False] * 3, [True] * 3))
+        self.assertFalse(res["green"])
+        self.assertEqual(res["lost"], ["yahoo:cut"])
+        self.assertIn("RS-PAIR RECHECK yahoo: base cut 0/3, cand cut 3/3: lost", rs_pair.report(res))
+
+    def test_equal_cut_rates_are_not_a_loss(self):
+        res = rs_pair.compare({"linkedin": settle_site("linkedin", False)}, {"linkedin": settle_site("linkedin", True)},
+                              recheck=fake_recheck([True, False, False], [False, False, True]))
+        self.assertTrue(res["green"], res)
+
+    def test_only_a_candidate_only_cut_is_rechecked(self):
+        calls = []
+        rs_pair.compare({"a": settle_site("a", True), "b": settle_site("b", False)},
+                        {"a": settle_site("a", True), "b": settle_site("b", False)},
+                        recheck=fake_recheck([], [], calls))
+        self.assertEqual(calls, [])
+
+    def test_without_a_recheck_a_candidate_only_cut_is_lost_as_before(self):
+        res = rs_pair.compare({"yahoo": settle_site("yahoo", False)}, {"yahoo": settle_site("yahoo", True)})
+        self.assertEqual(res["lost"], ["yahoo:cut"])
+
+    def test_make_recheck_alternates_arms_with_the_given_bins(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            board = t / "fake_board.py"
+            board.write_text(FAKE_BOARD)
+            log = t / "runs.log"
+            plan = {"base-bin": [True, True, False], "cand-bin": [False, True, False]}
+            env = {"FAKE_LOG": str(log), "FAKE_PLAN": json.dumps(plan)}
+            recheck = rs_pair.make_recheck(t / "out", t / "base-bin", t / "cand-bin", runs=3, board=board, env=env)
+            tally = recheck("yahoo")
+            self.assertEqual(tally, {"base": [True, True, False], "cand": [False, True, False]})
+            self.assertEqual([line.split()[0] for line in log.read_text().splitlines()],
+                             ["base-bin", "cand-bin"] * 3)
+            self.assertTrue((t / "out" / "recheck-yahoo" / "cand3" / "yahoo.json").exists())
+
+    def test_a_recheck_run_with_no_site_json_counts_as_cut(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            board = t / "fake_board.py"
+            board.write_text("import sys\nsys.exit(3)\n")
+            recheck = rs_pair.make_recheck(t / "out", t / "base-bin", t / "cand-bin", runs=2, board=board)
+            self.assertEqual(recheck("yahoo"), {"base": [True, True], "cand": [True, True]})
+
+
 if __name__ == "__main__":
     unittest.main()
