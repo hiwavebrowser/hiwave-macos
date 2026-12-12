@@ -805,12 +805,17 @@ pub(crate) struct ViewLayout {
     /// a script relayout can run before it; the kept tree holds the image's natural size as of its
     /// build, so once any image has arrived since, the kept tree is not spliced into (BOXES-DIFF).
     pub(crate) script_unlaid_images: Cell<u64>,
-    /// TREE-REUSE step (1): set by a forced layout (a geometry read after a write) for its own
-    /// build while `RUSTKIT_RETAINED_STYLES=boxes`: that build keeps its tree, built from the DOM as
+    /// Set while a forced layout saves a pre-layout tree for later edits. In
+    /// `RUSTKIT_RETAINED_STYLES=boxes` that build keeps its tree, built from the DOM as
     /// it was at the read, so the end-of-task relayout splices the task's writes into it instead of
     /// building the whole document a second time. Its dirty set holds every write of the task, those
     /// before the read too, so building them again over the forced tree is exact.
     pub(crate) keep_forced_tree_now: Cell<bool>,
+    /// Inputs of the pre-layout tree in `script_unlaid` when saved by a large forced
+    /// layout. Taken on the next layout, independently of the tree used for paint.
+    pub(crate) forced_splice_stamp: RefCell<Option<(crate::forced_reuse::Stamp, crate::forced_reuse::Spans)>>,
+    /// Element counts for a forced build, including boxes the parent drops.
+    pub(crate) forced_numbering: RefCell<Option<crate::forced_reuse::Numbering>>,
     /// The kept tree is a forced layout's, not the one the view laid out and published. LPF1's short
     /// path compares written boxes with the kept tree and patches the published tree to match, which
     /// is right only when the two are the same tree: it does not take a forced read's.
@@ -818,7 +823,7 @@ pub(crate) struct ViewLayout {
     /// Set by `Engine::relayout_uncounted` for its own build only: the tree a relayout builds and
     /// publishes is the one kept. Any other build (a forced layout for a geometry read) drops the
     /// kept tree, since the published boxes were not laid out from it, except a forced layout's
-    /// in `boxes` mode (`keep_forced_tree_now`).
+    /// with `keep_forced_tree_now` set.
     pub(crate) retain_script_unlaid_now: Cell<bool>,
     /// FORCED-LAYOUT-REUSE: the tree the view's last forced layout built and laid out, and what
     /// that build read (`forced_reuse::Stamp`). The next relayout takes it, and paints it instead
@@ -879,6 +884,7 @@ impl ViewLayout {
         self.script_unlaid.borrow_mut().take();
         self.script_unlaid_animated.set(false);
         self.forced_tree.borrow_mut().take();
+        self.forced_splice_stamp.borrow_mut().take();
         self.script_unlaid_unpublished.set(false);
         self.want_script_unlaid.set(false);
         self.script_cooldown.set(0);

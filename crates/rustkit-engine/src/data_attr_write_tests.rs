@@ -35,6 +35,50 @@ const LOOP: &str = "var out = []; document.querySelectorAll('a').forEach(functio
     a.setAttribute('data-p', '1'); out.push(a.innerText); }); window.__t = out.join('|');";
 
 #[test]
+fn unread_data_writes_reuse_the_published_frame() {
+    let (mut engine, view) = engine_with(&page(""));
+    let before = engine.views[&view].frame_generation;
+    let layouts = engine.relayout_stats(view).unwrap().relayouts;
+    engine.execute_script(view, LOOP).unwrap();
+    assert_eq!(engine.relayout_stats(view).unwrap().relayouts, layouts);
+    assert_eq!(engine.views[&view].frame_generation, before);
+    assert_eq!(read(&mut engine, view, "document.querySelector('a').dataset.p"), "1");
+}
+
+#[test]
+fn an_unread_write_still_delivers_observers() {
+    let (mut engine, view) = engine_with("<div id=t>hello</div>");
+    let before = engine.views[&view].frame_generation;
+    engine.execute_script(view, "
+        var t = document.getElementById('t'), reported = false;
+        new ResizeObserver(function () { reported = true; }).observe(t);
+        t.setAttribute('data-tick', '1');
+    ").unwrap();
+    assert_eq!(engine.views[&view].frame_generation, before);
+    assert_eq!(read(&mut engine, view, "reported"), "true");
+}
+
+#[test]
+fn unread_writes_do_not_swallow_other_changes() {
+    for action in [
+        "t.innerHTML = '<b>new content</b>'; void t.offsetHeight;",
+        "t.style.backgroundColor = 'blue';",
+        "document.getElementById('s').scrollTop = 40;",
+        "document.getElementById('c').getContext('2d').fillRect(0, 0, 20, 20);",
+    ] {
+        let (mut engine, view) = engine_with(
+            "<div id=s style='height:50px;overflow:auto'><div style='height:500px'></div></div>
+             <canvas id=c width=50 height=50></canvas><p id=t>old</p>"
+        );
+        let before = engine.views[&view].frame_generation;
+        engine.execute_script(view, &format!(
+            "var t = document.getElementById('t'); {action} t.setAttribute('data-tick', '1');"
+        )).unwrap();
+        assert!(engine.views[&view].frame_generation > before, "{action}");
+    }
+}
+
+#[test]
 fn a_data_attribute_no_rule_reads_forces_no_build() {
     let (mut engine, view) = engine_with(&page(""));
     let before = forced(&engine, view);

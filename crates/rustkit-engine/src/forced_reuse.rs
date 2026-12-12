@@ -249,6 +249,28 @@ impl Stamp {
         self
     }
 
+    /// Only text data replacements and single removals are eligible. Each advances
+    /// the DOM generation exactly once. Reject a missing write even if the log
+    /// appears complete, and check all the other inputs as for paint reuse.
+    pub(crate) fn covers_edits(mut self, now: &Stamp, log: &rustkit_bindings::MutationLog) -> bool {
+        use rustkit_bindings::MutationKind;
+        if log.full || log.records.is_empty() || log.records.len() > 256 {
+            return false;
+        }
+        let removal = log.records.len() == 1
+            && log.records[0].kind == MutationKind::ChildList
+            && log.records[0].child.is_some()
+            && log.records[0].gap.is_some();
+        if !removal && !log.records.iter().all(|r| r.kind == MutationKind::Text) {
+            return false;
+        }
+        let writes = now.dom.wrapping_sub(self.dom);
+        self.dom = self.dom.wrapping_add(log.records.len() as u64);
+        let outcome = self.first_difference(now);
+        tracing::debug!(writes, records = log.records.len(), outcome, "Forced subtree inputs");
+        outcome == "hit"
+    }
+
     /// The first field that differs from `other`, for the log line.
     pub(crate) fn first_difference(&self, other: &Stamp) -> &'static str {
         if let Some(why) = self.unsettled {
@@ -379,4 +401,87 @@ pub(crate) fn animations_refuse(lay: &ViewLayout) -> Option<&'static str> {
 pub(crate) struct ForcedTree {
     pub(crate) tree: Rc<LayoutBox>,
     pub(crate) stamp: Stamp,
+}
+
+impl ForcedTree {
+    /// Both paint and SVG style reads need the exact inputs of the forced layout.
+    pub(crate) fn reuse_outcome(
+        &self,
+        lctx: &LayoutCtx,
+        lay: &ViewLayout,
+        document: &Rc<Document>,
+        building: &BuildView,
+        bounds: (u32, u32),
+    ) -> &'static str {
+        animations_refuse(lay).unwrap_or_else(|| {
+            let now = Stamp::take(lctx, lay, document, building, bounds);
+            self.stamp.first_difference(&now)
+        })
+    }
+}
+
+/// A full build numbers an element before its parent decides whether to keep
+/// its box. Preserve those gaps across edits, including empty blocks and
+/// display:contents wrappers. Indexed by DOM node, not by layout box.
+pub(crate) type Spans = rustkit_layout::hashers::FxHashMap<usize, usize>;
+
+#[derive(Default)]
+pub(crate) struct Numbering {
+    pub(crate) previous: Spans,
+    pub(crate) current: Spans,
+    /// Only a terminal removal may shrink a numbered interval. A retained
+    /// tree would also need its ancestors' spans adjusted for the next edit.
+    pub(crate) terminal: bool,
+    pub(crate) shrink: Option<(usize, usize)>,
+}
+
+impl Numbering {
+    pub(crate) fn replace(&mut self, node: usize, kept: &LayoutBox, fresh: &mut LayoutBox) -> Option<()> {
+        let old = *self.previous.get(&node)?;
+        let new = *self.current.get(&node)?;
+        let start = kept.identity.as_ref()?.element_id;
+        let from = fresh.identity.as_ref()?.element_id;
+        if old != new {
+            if !self.terminal || new > old || self.shrink.is_some() {
+                return None;
+            }
+            self.shrink = Some((start + old, old - new));
+        }
+        fn align(b: &mut LayoutBox, from: usize, start: usize, len: usize) -> Option<()> {
+            if let Some(identity) = b.identity.as_mut() {
+                let offset = identity.element_id.checked_sub(from)?;
+                if offset >= len {
+                    return None;
+                }
+                identity.element_id = start + offset;
+                b.element_id = Some(identity.element_id);
+            }
+            for child in &mut b.children {
+                align(child, from, start, len)?;
+            }
+            Some(())
+        }
+        align(fresh, from, start, new)
+    }
+
+    pub(crate) fn finish(&mut self, tree: &mut LayoutBox) {
+        fn shift(b: &mut LayoutBox, end: usize, delta: usize) {
+            if let Some(identity) = b.identity.as_mut() {
+                if identity.element_id >= end {
+                    identity.element_id -= delta;
+                    b.element_id = Some(identity.element_id);
+                }
+            }
+            for child in &mut b.children {
+                shift(child, end, delta);
+            }
+        }
+        if let Some((end, delta)) = self.shrink {
+            shift(tree, end, delta);
+        }
+        if !self.terminal {
+            self.previous.extend(self.current.drain());
+            self.current = std::mem::take(&mut self.previous);
+        }
+    }
 }
