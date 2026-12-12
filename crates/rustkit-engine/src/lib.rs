@@ -13729,6 +13729,7 @@ impl Engine {
                         if idle >= SCRIPT_RESTYLE_IDLE {
                             view.lay.want_script_unlaid.set(false);
                             view.lay.script_unlaid.borrow_mut().take();
+                            view.lay.forced_splice_stamp.borrow_mut().take();
                             // ... and the run of misses has ended (LPF3).
                             view.lay.script_last_cooldown.set(None);
                         }
@@ -14070,13 +14071,35 @@ impl Engine {
                 // build, also if the build unwinds.
                 let retaining = self.views.get(&id).map(|view| view.lay.clone());
                 let retain = retaining.as_ref().map(|lay| FlagGuard::set(&lay.retain_script_unlaid_now));
+                // A whole-page paint miss already saves a pre-layout tree.
+                // Record its inputs and element spans so the next geometry
+                // read can use it without another snapshot of the page.
+                let building = self.build_view(id);
+                let tracking = retaining.as_ref().filter(|lay| {
+                    lay.want_script_unlaid.get() && lay.last_build_elements.get() >= 1024
+                        && forced_reuse::keeps_trees() && !document.has_shadow_roots()
+                        && forced_reuse::animations_refuse(lay).is_none()
+                });
+                let before = tracking.map(|lay| {
+                    *lay.forced_numbering.borrow_mut() = Some(Default::default());
+                    (lay.container_unsettled.get(), lay.scrollbars_unsettled.get())
+                });
                 let built = self.lctx.lay_out_document(
-                    self.build_view(id),
+                    building.clone(),
                     &document,
                     &external_stylesheets,
                     javascript_enabled,
                     (bounds.width, bounds.height),
                 );
+                if let Some(lay) = tracking {
+                    let numbers = lay.forced_numbering.borrow_mut().take();
+                    if before == Some((lay.container_unsettled.get(), lay.scrollbars_unsettled.get()))
+                        && forced_reuse::animations_refuse(lay).is_none() && lay.script_unlaid.borrow().is_some()
+                    {
+                        let stamp = forced_reuse::Stamp::take(&self.lctx, lay, &document, &building, (bounds.width, bounds.height));
+                        *lay.forced_splice_stamp.borrow_mut() = numbers.map(|n| (stamp, n.current));
+                    }
+                }
                 drop(retain);
                 // Verify: the tree that would have been painted, against the full build.
                 if let (Some(kept), Some(view)) = (reuse, self.views.get(&id)) {
@@ -14647,6 +14670,7 @@ impl Engine {
             return Ok(false);
         };
         let kept = view.lay.script_unlaid.borrow_mut().take();
+        view.lay.forced_splice_stamp.borrow_mut().take();
         let published = !view.lay.script_unlaid_unpublished.replace(false);
         // #1825 R1: the styles, not only the shape: every box of the new build may differ from the
         // tree the published layout was built from in paint only (what the LPF1 path compares).
@@ -15160,7 +15184,7 @@ impl Engine {
                      mut piece: LayoutBox,
                      after: bool,
                      before: bool,
-                     identity: &mut Option<Box<rustkit_layout::ElementIdentity>>| {
+                     identity: &mut Option<Arc<rustkit_layout::ElementIdentity>>| {
             if before {
                 Self::drop_inline_edge(&mut piece, false);
             }
@@ -16095,6 +16119,14 @@ impl layout_ctx::LayoutCtx {
                 return miss("display: contents");
             }
             let had = kept.is_some();
+            if let Some(numbers) = numbering.as_mut().filter(|n| n.append.is_some()) {
+                if had || numbers.append != Some(*root) || plan.roots.len() != 1
+                    || fresh.and_then(|b| numbers.append_child(document, &mut tree, *root, b, next_id - 1)).is_none()
+                {
+                    return miss("append changed the existing boxes");
+                }
+                continue;
+            }
             if numbering.is_some() && (!had || fresh.is_none()) {
                 return miss("a numbered edit changed box presence");
             }
@@ -31433,7 +31465,7 @@ impl Engine {
             // localized edit. Keep only one pre-layout tree, in the existing slot.
             // Avoid paying for it on small pages and on unrelated reads.
             let previous = lay.forced_splice_stamp.borrow_mut().take()
-                .filter(|_| lay.script_unlaid_unpublished.get() && lay.script_unlaid.borrow().is_some());
+                .filter(|_| lay.script_unlaid.borrow().is_some());
             let eligible = forced_reuse::keeps_trees()
                 && forced_reuse::animations_refuse(&lay).is_none()
                 && lay.container_sizes.borrow().is_empty()
@@ -31444,13 +31476,23 @@ impl Engine {
             let seed = eligible
                 && matches!(writes.probe.cause, "insert" | "text")
                 && (previous.is_some() || lay.last_build_elements.get() >= 1024);
+            let mut append = None;
             let spans = previous.filter(|_| eligible).and_then(|(stamp, spans)| {
                 let now = forced_reuse::Stamp::take(&lctx, &lay, &document, &building, bounds);
-                stamp.covers_edits(&now, writes.log_since.as_ref()?).then_some(spans)
+                if let forced_reuse::Edit::Append(child) = stamp.edits(&now, writes.log_since.as_ref()?)? {
+                    let index = lay.rule_reads.borrow();
+                    let rules = &index.as_ref()?.reads.invalidation;
+                    if rules.positional || rules.has {
+                        return None;
+                    }
+                    append = Some(child);
+                }
+                Some(spans)
             });
             let splice = spans.is_some();
             *lay.forced_numbering.borrow_mut() = (seed || splice).then(|| forced_reuse::Numbering {
                 previous: spans.unwrap_or_default(),
+                append,
                 terminal: !seed,
                 ..Default::default()
             });
@@ -31470,11 +31512,15 @@ impl Engine {
                         index.as_deref().map(|ix| &ix.reads.invalidation),
                         Some(&*trees as &dyn restyle_invalidation::TreeIndexes),
                     );
-                    (set.full.is_none() && !set.nodes.is_empty()).then(|| {
-                        let mut roots: Vec<usize> = set.nodes.keys().copied().collect();
-                        roots.sort_unstable();
-                        roots
-                    })
+                    if set.full.is_some() || set.nodes.is_empty() {
+                        return None;
+                    }
+                    if let Some(child) = append {
+                        return forced_reuse::append_is_local(&document, child, &set).then(|| vec![child]);
+                    }
+                    let mut roots: Vec<usize> = set.nodes.keys().copied().collect();
+                    roots.sort_unstable();
+                    Some(roots)
                 });
                 *lay.splice_roots.borrow_mut() = roots;
             }
@@ -56025,7 +56071,7 @@ fn refresh_identities(tree: &mut LayoutBox, document: &Document, roots: &[usize]
         if let (Some(identity), Some(raw)) = (b.identity.as_mut(), b.node_id) {
             if let Some(selector) = selectors.get(&raw) {
                 if identity.selector != *selector {
-                    identity.selector = selector.clone();
+                    Arc::make_mut(identity).selector = selector.clone();
                 }
             }
         }
@@ -56234,11 +56280,10 @@ fn differing_fields(a: &str, b: &str) -> String {
 /// renumbered, they read what a full build would give them. boxes-verify compares them.
 fn number_in_document_order(tree: &mut LayoutBox) {
     fn walk(b: &mut LayoutBox, seen: &mut HashMap<usize, usize>) {
-        if let Some(identity) = b.identity.as_mut() {
+        if let Some(identity) = b.identity() {
             let next = seen.len() + 1;
             let number = *seen.entry(identity.element_id).or_insert(next);
-            identity.element_id = number;
-            b.element_id = Some(number);
+            b.renumber(number);
         }
         for c in b.children.iter_mut() {
             walk(c, seen);
@@ -56260,19 +56305,13 @@ fn max_element_id(tree: &LayoutBox) -> usize {
 /// tree has.
 fn number_spliced_boxes(fresh: &mut LayoutBox, kept: Option<&LayoutBox>, next: &mut usize) {
     fn mark(b: &mut LayoutBox) {
-        if let Some(identity) = b.identity.as_mut() {
-            identity.element_id = usize::MAX;
-            b.element_id = Some(usize::MAX);
-        }
+        b.renumber(usize::MAX);
         b.children.iter_mut().for_each(mark);
     }
     fn fill(b: &mut LayoutBox, next: &mut usize) {
-        if let Some(identity) = b.identity.as_mut() {
-            if identity.element_id == usize::MAX {
-                identity.element_id = *next;
-                b.element_id = Some(*next);
-                *next += 1;
-            }
+        if b.identity().is_some_and(|identity| identity.element_id == usize::MAX) {
+            b.renumber(*next);
+            *next += 1;
         }
         for c in b.children.iter_mut() {
             fill(c, next);
@@ -56475,8 +56514,8 @@ fn adopt_build_ids(fresh: &mut LayoutBox, kept: &LayoutBox) {
         return;
     }
     fresh.element_id = kept.element_id;
-    if let (Some(f), Some(k)) = (fresh.identity.as_mut(), kept.identity.as_ref()) {
-        f.element_id = k.element_id;
+    if let Some(k) = kept.identity() {
+        fresh.renumber(k.element_id);
     }
     if fresh.children.len() == kept.children.len() {
         for (f, k) in fresh.children.iter_mut().zip(&kept.children) {

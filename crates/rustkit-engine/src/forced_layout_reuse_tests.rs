@@ -583,3 +583,65 @@ fn an_extra_dom_write_denies_a_forced_subtree_build() {
     assert!(built_elements_for_test() - before > 1000);
     assert_eq!(width(&mut engine, view, "next"), 92.0);
 }
+
+/// As on the elements workload, the first paint-only root class change
+/// leaves a pre-layout tree. The last block contains a large existing subtree.
+fn append_page(css: &str, after: &str) -> (Engine, EngineViewId) {
+    let page = format!(
+        "<!doctype html><style>.alt .row {{color:green}} {css}</style>\
+         <main id=target><section id=prefix class=row><div style='display:contents'>{}</div></section></main>{after}",
+        "<span>x</span>".repeat(1100)
+    );
+    let (mut engine, view) = engine_with(&page);
+    engine.execute_script(view, "document.documentElement.className = 'alt'; document.body.offsetHeight").unwrap();
+    assert!(lay(&engine, view).forced_splice_stamp.borrow().is_some());
+    (engine, view)
+}
+
+const APPEND_FRAGMENT: &str = "
+    var target = document.getElementById('target');
+    var part = document.createDocumentFragment(), item = document.createElement('span');
+    item.className = 'row';
+    item.appendChild(document.createTextNode('new'));
+    part.appendChild(item); target.appendChild(part);
+    document.body.offsetHeight";
+
+#[test]
+fn appending_a_fragment_after_a_large_block_builds_only_the_new_branch() {
+    let (mut engine, view) = append_page("", "");
+    let before = built_elements_for_test();
+    assert_eq!(run(&mut engine, view, APPEND_FRAGMENT), HIT);
+    let built = built_elements_for_test() - before;
+    assert!((1..10).contains(&built), "append visited {built} elements");
+    let colour = engine.execute_script(view, "getComputedStyle(item).color").unwrap();
+    assert_eq!(colour, "String(\"rgb(0, 128, 0)\")");
+}
+
+#[test]
+fn append_numbering_includes_boxes_dropped_before_the_new_branch() {
+    let (mut engine, view) = append_page("", "");
+    let before = splices_for_test().0;
+    forced_reuse::set_mode_for_test(Some(forced_reuse::Mode::Verify));
+    let outcome = run(&mut engine, view, APPEND_FRAGMENT);
+    forced_reuse::set_mode_for_test(None);
+    assert_eq!(splices_for_test().0, before + 1);
+    assert_eq!(outcome, (0, "verify:same"));
+}
+
+#[test]
+fn append_rebuilds_when_the_prefix_or_later_boxes_can_change() {
+    for (css, after, script) in [
+        ("#prefix:last-child { width: 40px }", "", APPEND_FRAGMENT),
+        ("main:has(.row) { width: 100px }", "", APPEND_FRAGMENT),
+        ("", "<p>later</p>", APPEND_FRAGMENT),
+        ("", "", "document.getElementById('prefix').style.width='72px';\
+                   document.getElementById('target').appendChild(document.createElement('p')); document.body.offsetHeight"),
+        ("", "", "var section = document.createElement('section'); section.textContent = 'two';\
+                   document.getElementById('target').appendChild(section); document.body.offsetHeight"),
+    ] {
+        let (mut engine, view) = append_page(css, after);
+        let before = built_elements_for_test();
+        run(&mut engine, view, script);
+        assert!(built_elements_for_test() - before > 1000, "{css} {after} {script}");
+    }
+}

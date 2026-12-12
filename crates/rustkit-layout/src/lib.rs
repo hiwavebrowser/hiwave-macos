@@ -2091,7 +2091,8 @@ pub struct LayoutBox {
     /// Identity of the originating DOM element, or `None` for anonymous and
     /// text boxes (which have no element and are excluded from oracle joins).
     /// Kept in lockstep with `element_id`; see `ElementIdentity`.
-    pub identity: Option<Box<ElementIdentity>>,
+    /// Tree snapshots share the selector path and tag until a rename or renumber.
+    pub identity: Option<std::sync::Arc<ElementIdentity>>,
     /// Resolved `href` when this box came from an `<a href>`. Hit testing
     /// reports the nearest such ancestor so a click on a link's text (or on
     /// an image inside it) navigates, without the hit path needing DOM
@@ -2748,7 +2749,18 @@ impl LayoutBox {
     /// has neither. Callers must NOT call this for anonymous or text boxes.
     pub fn set_identity(&mut self, identity: ElementIdentity) {
         self.element_id = Some(identity.element_id);
-        self.identity = Some(Box::new(identity));
+        self.identity = Some(std::sync::Arc::new(identity));
+    }
+
+    /// Renumber one element without changing an earlier snapshot. Anonymous
+    /// boxes retain their lack of an identity.
+    pub fn renumber(&mut self, number: usize) {
+        if let Some(identity) = &mut self.identity {
+            if identity.element_id != number {
+                std::sync::Arc::make_mut(identity).element_id = number;
+            }
+            self.element_id = Some(number);
+        }
     }
 
     /// Get the originating element's identity, if this box came from an element.
@@ -18056,7 +18068,7 @@ mod tests {
         // propagates to the viewport instead — `body { overflow: hidden }`
         // must not cut the page at body's padding box.
         let mut body = rounded_overflow_parent(0.0, true);
-        body.identity = Some(Box::new(ElementIdentity {
+        body.identity = Some(std::sync::Arc::new(ElementIdentity {
             element_id: 1,
             tag: "body".to_string(),
             selector: "body".to_string(),
@@ -18069,7 +18081,7 @@ mod tests {
 
         // But with the root's overflow non-visible, body keeps its own.
         let mut body = rounded_overflow_parent(0.0, true);
-        body.identity = Some(Box::new(ElementIdentity {
+        body.identity = Some(std::sync::Arc::new(ElementIdentity {
             element_id: 1,
             tag: "body".to_string(),
             selector: "body".to_string(),
@@ -18652,6 +18664,19 @@ mod tests {
         let mb = d.margin_box();
         assert_eq!(mb.width, 132.0);
         assert_eq!(mb.height, 82.0);
+    }
+
+    #[test]
+    fn snapshot_identity_is_shared_until_renumbered() {
+        let mut original = LayoutBox::new(BoxType::Block, ComputedStyle::new());
+        original.set_identity(ElementIdentity { element_id: 8, tag: "div".into(), selector: "body > div".into() });
+        let mut snapshot = original.clone();
+        snapshot.renumber(8);
+        assert!(std::ptr::eq(snapshot.identity().unwrap(), original.identity().unwrap()));
+        snapshot.renumber(12);
+        assert_eq!(original.identity().unwrap().element_id, 8);
+        assert_eq!(snapshot.identity().unwrap().element_id, 12);
+        assert_eq!(snapshot.element_id(), Some(12));
     }
 
     #[test]

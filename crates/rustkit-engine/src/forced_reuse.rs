@@ -249,26 +249,23 @@ impl Stamp {
         self
     }
 
-    /// Only text data replacements and single removals are eligible. Each advances
-    /// the DOM generation exactly once. Reject a missing write even if the log
-    /// appears complete, and check all the other inputs as for paint reuse.
-    pub(crate) fn covers_edits(mut self, now: &Stamp, log: &rustkit_bindings::MutationLog) -> bool {
+    /// Reject a missing write even if the log appears complete. For an append
+    /// the earlier records must belong to the new subtree alone.
+    pub(crate) fn edits(mut self, now: &Stamp, log: &rustkit_bindings::MutationLog) -> Option<Edit> {
         use rustkit_bindings::MutationKind;
         if log.full || log.records.is_empty() || log.records.len() > 256 {
-            return false;
+            return None;
         }
-        let removal = log.records.len() == 1
-            && log.records[0].kind == MutationKind::ChildList
-            && log.records[0].child.is_some()
-            && log.records[0].gap.is_some();
-        if !removal && !log.records.iter().all(|r| r.kind == MutationKind::Text) {
-            return false;
-        }
+        let (edit, extra) = match log.records.as_slice() {
+            [r] if r.kind == MutationKind::ChildList && r.child.is_some() && r.gap.is_some() => (Edit::Local, 0),
+            records if records.iter().all(|r| r.kind == MutationKind::Text) => (Edit::Local, 0),
+            records => append_edit(&self.document.0, records)?,
+        };
         let writes = now.dom.wrapping_sub(self.dom);
-        self.dom = self.dom.wrapping_add(log.records.len() as u64);
+        self.dom = self.dom.wrapping_add(log.records.len() as u64 + extra);
         let outcome = self.first_difference(now);
-        tracing::debug!(writes, records = log.records.len(), outcome, "Forced subtree inputs");
-        outcome == "hit"
+        tracing::debug!(writes, records = log.records.len(), extra, outcome, "Forced subtree inputs");
+        (outcome == "hit").then_some(edit)
     }
 
     /// The first field that differs from `other`, for the log line.
@@ -420,6 +417,86 @@ impl ForcedTree {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Edit {
+    Local,
+    Append(usize),
+}
+
+/// Only one live child-list change, at the end of a nonempty block.
+/// An explicit move from another parent would carry a removal record.
+fn append_edit(document: &Document, records: &[rustkit_bindings::MutationRecord]) -> Option<(Edit, u64)> {
+    use rustkit_bindings::MutationKind;
+    use rustkit_dom::{NodeId, NodeType};
+
+    let (last, earlier) = records.split_last()?;
+    if last.kind != MutationKind::ChildList || last.gap.is_some() {
+        return None;
+    }
+    let child = last.child?;
+    let root = document.get_node(NodeId::new(child))?;
+    let parent = root.parent()?;
+    let html = |node: &rustkit_dom::Node| matches!(&node.node_type, NodeType::Element { namespace, .. }
+        if namespace.is_empty() || namespace == "http://www.w3.org/1999/xhtml");
+    if !html(&root) || !html(&parent) || parent.id.raw() != last.node || !matches!(parent.tag_name(), Some("div" | "section" | "main" | "article"))
+        || root.next_sibling().is_some() || !root.previous_sibling()?.is_element()
+        || !matches!(root.tag_name(), Some("div" | "span" | "section" | "p" | "article"))
+    {
+        return None;
+    }
+    // The first sibling of a formerly unique type gains an :nth-of-type
+    // segment in its reported selector. Leave that case to a full build.
+    if parent.children().iter().filter(|c| c.tag_name() == root.tag_name()).count() == 2 {
+        return None;
+    }
+    let mut fragment = false;
+    for record in earlier {
+        if record.gap.is_some() || !matches!(record.kind, MutationKind::Attribute | MutationKind::Style
+            | MutationKind::Text | MutationKind::ChildList)
+        {
+            return None;
+        }
+        let mut node = document.get_node(NodeId::new(record.node))?;
+        if !fragment && record.child == Some(child) && matches!(node.node_type, NodeType::DocumentFragment) {
+            // Inserting a fragment drains it. The log records insertion
+            // into the destination, but the unlink also advances the DOM.
+            fragment = true;
+            continue;
+        }
+        while node.id.raw() != child {
+            node = node.parent()?;
+        }
+    }
+    Some((Edit::Append(child), u64::from(fragment)))
+}
+
+/// Invalidation can reach nodes that no script directly wrote. Only the
+/// parent's child list and the new branch may be dirty for a tail append.
+pub(crate) fn append_is_local(
+    document: &Document,
+    child: usize,
+    set: &crate::restyle_invalidation::DirtySet,
+) -> bool {
+    use crate::restyle_invalidation::{BOX, LAYOUT};
+    use rustkit_dom::NodeId;
+    let Some(parent) = document.get_node(NodeId::new(child)).and_then(|node| node.parent()) else {
+        return false;
+    };
+    set.nodes.iter().all(|(&id, &bits)| {
+        if id == parent.id.raw() {
+            return bits == (BOX | LAYOUT);
+        }
+        let mut at = document.get_node(NodeId::new(id));
+        while let Some(node) = at {
+            if node.id.raw() == child {
+                return true;
+            }
+            at = node.parent();
+        }
+        false
+    })
+}
+
 /// A full build numbers an element before its parent decides whether to keep
 /// its box. Preserve those gaps across edits, including empty blocks and
 /// display:contents wrappers. Indexed by DOM node, not by layout box.
@@ -432,6 +509,7 @@ pub(crate) struct Numbering {
     /// Only a terminal removal may shrink a numbered interval. A retained
     /// tree would also need its ancestors' spans adjusted for the next edit.
     pub(crate) terminal: bool,
+    pub(crate) append: Option<usize>,
     pub(crate) shrink: Option<(usize, usize)>,
 }
 
@@ -447,29 +525,76 @@ impl Numbering {
             }
             self.shrink = Some((start + old, old - new));
         }
-        fn align(b: &mut LayoutBox, from: usize, start: usize, len: usize) -> Option<()> {
-            if let Some(identity) = b.identity.as_mut() {
-                let offset = identity.element_id.checked_sub(from)?;
-                if offset >= len {
-                    return None;
-                }
-                identity.element_id = start + offset;
-                b.element_id = Some(identity.element_id);
-            }
-            for child in &mut b.children {
-                align(child, from, start, len)?;
-            }
-            Some(())
+        Self::align(fresh, from, start, new)
+    }
+
+    /// The new subtree follows all numbered boxes, including any dropped
+    /// children counted in the parent's span. No existing number moves.
+    pub(crate) fn append_child(
+        &mut self,
+        document: &Document,
+        tree: &mut LayoutBox,
+        child: usize,
+        mut fresh: LayoutBox,
+        max_id: usize,
+    ) -> Option<()> {
+        use rustkit_layout::BoxType;
+        let node = document.get_node(rustkit_dom::NodeId::new(child))?;
+        let parent = node.parent()?;
+        let raw = parent.id.raw();
+        let kept = crate::box_of_node_mut(tree, raw)?;
+        let children = parent.children();
+        // Reusing the prefix is safe only if child assembly cannot change
+        // its whitespace, anonymous boxes, pseudo-elements or list markers.
+        if !matches!(kept.box_type, BoxType::Block) || kept.style.display != rustkit_css::Display::Block
+            || kept.children.len() + 1 != children.len()
+            || !kept.children.iter().zip(&children).all(|(b, n)| {
+                b.node_id == Some(n.id.raw()) && matches!(b.box_type, BoxType::Block)
+                    && b.style.display == rustkit_css::Display::Block
+            })
+            || fresh.style.display_modifier == rustkit_css::DisplayModifier::ListItem
+            || !matches!(fresh.box_type, BoxType::Block | BoxType::Inline)
+            || !matches!(fresh.style.display, rustkit_css::Display::Block | rustkit_css::Display::Inline | rustkit_css::Display::InlineBlock)
+        {
+            return None;
         }
-        align(fresh, from, start, new)
+        let start = kept.identity.as_ref()?.element_id + *self.previous.get(&raw)?;
+        if start <= max_id {
+            return None;
+        }
+        let len = *self.current.get(&child)?;
+        let from = fresh.identity.as_ref()?.element_id;
+        Self::align(&mut fresh, from, start, len)?;
+        kept.children.push(fresh);
+        let mut at = Some(parent);
+        while let Some(n) = at {
+            if let Some(size) = self.previous.get_mut(&n.id.raw()) {
+                *size += len;
+            }
+            at = n.parent();
+        }
+        Some(())
+    }
+
+    fn align(b: &mut LayoutBox, from: usize, start: usize, len: usize) -> Option<()> {
+        if let Some(identity) = b.identity() {
+            let offset = identity.element_id.checked_sub(from)?;
+            if offset >= len {
+                return None;
+            }
+            b.renumber(start + offset);
+        }
+        for child in &mut b.children {
+            Self::align(child, from, start, len)?;
+        }
+        Some(())
     }
 
     pub(crate) fn finish(&mut self, tree: &mut LayoutBox) {
         fn shift(b: &mut LayoutBox, end: usize, delta: usize) {
-            if let Some(identity) = b.identity.as_mut() {
+            if let Some(identity) = b.identity() {
                 if identity.element_id >= end {
-                    identity.element_id -= delta;
-                    b.element_id = Some(identity.element_id);
+                    b.renumber(identity.element_id - delta);
                 }
             }
             for child in &mut b.children {
