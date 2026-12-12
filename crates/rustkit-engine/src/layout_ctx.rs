@@ -113,8 +113,11 @@ pub(crate) struct BuildView {
     pub(crate) id: EngineViewId,
     /// `None` when the view is not (or no longer) in the engine.
     pub(crate) lay: Option<Rc<ViewLayout>>,
-    /// The document's URL: relative resource URLs and the font partition.
+    /// The document's URL: the font partition.
     pub(crate) url: Option<Url>,
+    /// The document base URL (`<base href>`, else the document's URL): relative
+    /// resource URLs (NAV-FORMS).
+    pub(crate) base_url: Option<Url>,
     /// The viewport in CSS px: the headless bounds, else the host surface.
     pub(crate) viewport: Option<(f32, f32)>,
     /// The device pixel ratio an `<img>`'s `srcset` is selected for (E54b).
@@ -560,6 +563,11 @@ impl LayoutCtx {
     pub(crate) fn building_url(&self) -> Option<Url> {
         self.building.borrow().as_ref().and_then(|b| b.url.clone())
     }
+
+    /// The document base URL of the view being built.
+    pub(crate) fn building_base_url(&self) -> Option<Url> {
+        self.building.borrow().as_ref().and_then(|b| b.base_url.clone())
+    }
 }
 
 /// What the build reads and writes of one view, shared the same way
@@ -641,6 +649,9 @@ pub(crate) struct ViewLayout {
     /// viewport then takes html's, and a body with its own is a scroller
     /// that clips what it holds (see `scrollable_bottom`).
     pub(crate) html_clips: Cell<bool>,
+    /// ROOT-REM: `<html>`'s computed font-size (px) at the last build: what `rem` is in this view
+    /// (`rustkit_css::root_font_px`, set from it before each layout of the view).
+    pub(crate) root_font_px: Cell<Option<f32>>,
     /// The computed styles of this view's elements that have no layout
     /// box: `display: contents` (hoisted out of the tree), `display: none`,
     /// an empty block or inline the box tree dropped, and the root, which
@@ -651,6 +662,19 @@ pub(crate) struct ViewLayout {
     /// build replaces the map; a restyle keeps the entries it does not
     /// walk.
     pub(crate) boxless_styles: RefCell<HashMap<usize, BoxlessStyle>>,
+    /// YAHOO-Y1: whether script wants the hidden subtrees (under
+    /// `display: none`, `<head>`) styled, and whether the last build styled
+    /// them. Shared with the bindings (`DomBindings::set_hidden_styles`).
+    pub(crate) hidden_styles: std::rc::Rc<rustkit_bindings::HiddenStyles>,
+    /// Reads answered from a hidden subtree's style since the last build:
+    /// the page reads them, so the next build styles them again.
+    pub(crate) hidden_style_reads: std::cell::Cell<u32>,
+    /// RO-TICK-FORCED-LAYOUT: builds in a row that walked the hidden
+    /// subtrees with no read of them since the one before. A page that
+    /// reads them on some turns and not others (a ResizeObserver poll that
+    /// waits a frame) keeps the walk for a grace of builds instead of
+    /// forcing one on the next read.
+    pub(crate) hidden_quiet_builds: std::cell::Cell<u32>,
     /// The cascaded `::before`/`::after` styles of this view's elements, by
     /// raw NodeId and pseudo name, for `getComputedStyle(el, pseudo)`. Kept
     /// like `boxless_styles`.
@@ -659,6 +683,18 @@ pub(crate) struct ViewLayout {
     /// styled its inline svgs with, for `getComputedStyle(fill / stroke)`
     /// on svg content (`svg_computed`, A2.1).
     pub(crate) svg_paint: RefCell<Option<Rc<crate::svg_computed::SvgPaintSnapshot>>>,
+    /// The inline `<svg>` elements whose `inline` display the build made `inline-block` (a
+    /// replaced box at the inline level): `getComputedStyle` reads `inline`, as in Chrome
+    /// (SVG-CHILD-COMPUTED-STYLE). Each build of an svg adds or drops it; a kept one stays.
+    pub(crate) svg_inline_display: RefCell<std::collections::HashSet<usize>>,
+    /// SVG-CHILD-COMPUTED-STYLE: the inline svgs whose content each build styles for script
+    /// (`HiddenStyles::svg_wanted` taken), kept while the page reads that content
+    /// (`svg_style_reads`) and dropped after `HIDDEN_WALK_GRACE_BUILDS` builds with no read.
+    pub(crate) svg_walked: RefCell<std::collections::HashSet<usize>>,
+    /// Reads of svg content's notes since the last build.
+    pub(crate) svg_style_reads: std::cell::Cell<u32>,
+    /// Builds since the page last read svg content's notes or asked for more.
+    pub(crate) svg_quiet_builds: std::cell::Cell<u32>,
     /// The keys of the engine's `svg_cache` that this view's inline svg
     /// passes parsed for an svg holding a moving svg paint value (A2.2):
     /// one per frame, evicted by this view's next pass that no longer uses
@@ -689,8 +725,17 @@ pub(crate) struct ViewLayout {
     /// `lay_out_document` lays out again while they move. Cleared with the
     /// document.
     pub(crate) container_sizes: RefCell<crate::container_query::MeasuredContainers>,
-    /// Whether the last build's sheets had any `@container` rule.
+    /// Whether the last build's sheets had any `@container` rule, or the
+    /// document a container query length unit (`cq*`): the walk runs and
+    /// container sizes are measured.
     pub(crate) container_rules: Cell<bool>,
+    /// CNN-REPLAY-30S: the attribute names the last build's sheets read through `attr()` in a
+    /// value (`None`: one could not be told).
+    pub(crate) attr_reads: RefCell<Rc<Option<Vec<String>>>>,
+    /// CQ-UNITS: a build of this document parsed a `cq*` unit without the
+    /// walk (one in an inline style, which the sheet scan does not see);
+    /// its builds run the walk from then on. Cleared with the document.
+    pub(crate) cq_units_seen: Cell<bool>,
     /// The extra build-and-layout passes container sizes have cost this
     /// view, and the layouts that hit the pass cap still moving (#1070 R1).
     /// What the last walk left: the size containers `container_sizes`
@@ -713,6 +758,10 @@ pub(crate) struct ViewLayout {
     /// LAT22: the document's shadow tree styles across builds.
     pub(crate) tree_styles: Rc<RefCell<crate::shadow_tree::ViewTreeStyles>>,
     pub(crate) container_unsettled: Cell<u32>,
+    /// Layouts of this view whose styled scrollbar passes (CH2.E7) stopped at their cap with a
+    /// bar still appearing: the marks stored for the next layout were not laid out with
+    /// (FORCED-LAYOUT-REUSE refuses such a forced tree).
+    pub(crate) scrollbars_unsettled: Cell<u32>,
     /// Builds of this view that told the walk they replay memoized styles
     /// (`container_query::note_replaying`); read by the wiring test.
     pub(crate) container_replays: Cell<u32>,
@@ -739,6 +788,9 @@ pub(crate) struct ViewLayout {
     /// build them alone and splice them into `script_unlaid` (`Engine::relayout` sets it while
     /// `RUSTKIT_RETAINED_STYLES=boxes`; the relayout's own build takes it).
     pub(crate) splice_roots: RefCell<Option<Vec<usize>>>,
+    /// RETAINED-STYLES-SPLICE cluster B: the elements under which this relayout's splice sets the
+    /// kept boxes' identity selectors again (`Engine::relayout` sets it beside `splice_roots`).
+    pub(crate) splice_identity: RefCell<Vec<usize>>,
     /// A transition or animation was moving when the kept tree (`script_unlaid`) was built, so
     /// boxes no later write reaches may hold a value it has moved on from, or that went when it
     /// ended: the kept tree is not spliced into (#1247 R1 item 2).
@@ -753,12 +805,17 @@ pub(crate) struct ViewLayout {
     /// a script relayout can run before it; the kept tree holds the image's natural size as of its
     /// build, so once any image has arrived since, the kept tree is not spliced into (BOXES-DIFF).
     pub(crate) script_unlaid_images: Cell<u64>,
-    /// TREE-REUSE step (1): set by a forced layout (a geometry read after a write) for its own
-    /// build while `RUSTKIT_RETAINED_STYLES=boxes`: that build keeps its tree, built from the DOM as
+    /// Set while a forced layout saves a pre-layout tree for later edits. In
+    /// `RUSTKIT_RETAINED_STYLES=boxes` that build keeps its tree, built from the DOM as
     /// it was at the read, so the end-of-task relayout splices the task's writes into it instead of
     /// building the whole document a second time. Its dirty set holds every write of the task, those
     /// before the read too, so building them again over the forced tree is exact.
     pub(crate) keep_forced_tree_now: Cell<bool>,
+    /// Inputs of the pre-layout tree in `script_unlaid` when saved by a large forced
+    /// layout. Taken on the next layout, independently of the tree used for paint.
+    pub(crate) forced_splice_stamp: RefCell<Option<(crate::forced_reuse::Stamp, crate::forced_reuse::Spans)>>,
+    /// Element counts for a forced build, including boxes the parent drops.
+    pub(crate) forced_numbering: RefCell<Option<crate::forced_reuse::Numbering>>,
     /// The kept tree is a forced layout's, not the one the view laid out and published. LPF1's short
     /// path compares written boxes with the kept tree and patches the published tree to match, which
     /// is right only when the two are the same tree: it does not take a forced read's.
@@ -766,8 +823,14 @@ pub(crate) struct ViewLayout {
     /// Set by `Engine::relayout_uncounted` for its own build only: the tree a relayout builds and
     /// publishes is the one kept. Any other build (a forced layout for a geometry read) drops the
     /// kept tree, since the published boxes were not laid out from it, except a forced layout's
-    /// in `boxes` mode (`keep_forced_tree_now`).
+    /// with `keep_forced_tree_now` set.
     pub(crate) retain_script_unlaid_now: Cell<bool>,
+    /// FORCED-LAYOUT-REUSE: the tree the view's last forced layout built and laid out, and what
+    /// that build read (`forced_reuse::Stamp`). The next relayout takes it, and paints it instead
+    /// of building when nothing it read has changed (`Engine::relayout_uncounted`).
+    pub(crate) forced_tree: RefCell<Option<crate::forced_reuse::ForcedTree>>,
+    /// Relayouts that painted a forced layout's tree (tests read it).
+    pub(crate) forced_reuses: Cell<u32>,
     /// After a script write that changed more than paint, the relayouts the short path sits out
     /// (no kept tree, no attempt) before it tries again: a page that keeps changing layout does
     /// not pay for a kept copy of its tree every frame.
@@ -788,6 +851,10 @@ pub(crate) struct ViewLayout {
     /// such restyle's build went into.
     pub(crate) script_roots: RefCell<Option<Vec<usize>>>,
     pub(crate) script_walked: Cell<Option<usize>>,
+    /// C2X-ROOT-CLASS-PAINT: every element in `script_roots` was written in a way the sheets say
+    /// changes only paint (`restyle_invalidation::PAINT_DECLARED`): the restyle needs no kept
+    /// tree to compare with, and may start at the root element or body.
+    pub(crate) script_roots_declared: Cell<bool>,
     /// REG-TRANS-FASTPATH: a registered custom property's transition runs, so the animation frame
     /// took no paint-only path (`animation_frame`); the elements that animate (raw NodeIds), for
     /// the coming relayout to restyle alone on the LPF1 short path (`Engine::relayout`). Under
@@ -816,6 +883,8 @@ impl ViewLayout {
     pub(crate) fn forget_script_restyle(&self) {
         self.script_unlaid.borrow_mut().take();
         self.script_unlaid_animated.set(false);
+        self.forced_tree.borrow_mut().take();
+        self.forced_splice_stamp.borrow_mut().take();
         self.script_unlaid_unpublished.set(false);
         self.want_script_unlaid.set(false);
         self.script_cooldown.set(0);
@@ -898,6 +967,10 @@ pub(crate) struct FailedImages {
     /// The failed URL each `<img>` (raw NodeId) has heard `error` for. An
     /// element whose `src` moves on is dropped, so it hears the next one.
     pub(crate) heard: HashMap<usize, String>,
+    /// IMG-EMPTY-SRC: the `<img>` elements (raw NodeIds) that have heard
+    /// `error` for a `src` naming nothing (empty, only spaces, or no URL).
+    /// A `src` or `srcset` write drops one, so it hears the next.
+    pub(crate) nothing_heard: std::collections::HashSet<usize>,
 }
 
 /// An `<img>`'s `src` and the image it painted last ([`ViewLayout::shown_images`]).
@@ -931,6 +1004,12 @@ pub(crate) struct BoxlessStyle {
     /// Whether the element's custom-property set is its own rather than
     /// its parent's (`Arc`), so the read publishes the set with it.
     pub(crate) own_vars: bool,
+    /// Styled by `note_hidden_subtree_styles` (under a box-less ancestor):
+    /// a read of it counts toward `ViewLayout::hidden_style_reads`.
+    pub(crate) hidden: bool,
+    /// Styled as an inline svg's content (SVG-CHILD-COMPUTED-STYLE): a read of it counts toward
+    /// `ViewLayout::svg_style_reads` instead.
+    pub(crate) svg: bool,
 }
 
 #[cfg(test)]
@@ -951,6 +1030,7 @@ mod tests {
             id: EngineViewId::new(),
             lay: Some(lay.clone()),
             url: None,
+            base_url: None,
             dpr: 1.0,
             viewport: None,
             focus: None,

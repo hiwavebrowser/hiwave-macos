@@ -12,6 +12,8 @@ import subprocess
 import sys
 import threading
 import urllib.request
+
+import pytest
 from http.server import ThreadingHTTPServer
 
 HERE = pathlib.Path(__file__).resolve().parents[1]
@@ -20,10 +22,16 @@ sys.path.insert(0, str(HERE))
 import run  # noqa: E402
 
 
-def record(tmp, suite, label, score, n, status="ok", partial=False, load=2.0, budget=None):
+def record(tmp, suite, label, score, n, status="ok", partial=False, load=2.0, budget=None, low_fps=None, complexity=None):
     r = {"schema": 1, "suite": suite, "engine": "hiwave", "label": label, "status": status, "score": score,
          "partial": partial, "binary_sha1": label * 5, "suite_sha": "0" * 40, "wall_s": 60.0,
-         "load_avg_before": [load, 2.0, 2.0], "sub_scores": {}, "live_turn_budget_ms": budget}
+         "load_avg_before": [load, 2.0, 2.0], "sub_scores": {}, "live_turn_budget_ms": budget,
+         # An app record from after TOPLEVEL-CLOCK-REAL (run.timer_horizon_ms).
+         "timer_horizon_ms": 0}
+    if low_fps is not None:
+        # reporter.js's MotionMark frames: the ramp's complexity steps, lowest first.
+        r["frames"] = {"Multiply": {"steps": [{"from": 1, "to": 5, "fps": low_fps}, {"from": 5, "to": 40, "fps": low_fps - 5}]}}
+        r["complexity"] = complexity
     (tmp / ("%s_%s_%d.json" % (suite, label, n))).write_text(json.dumps(r))
 
 
@@ -77,10 +85,36 @@ def test_a_run_started_under_load_keeps_its_record_but_not_its_score(tmp_path):
 
 
 def test_nothing_starts_at_or_above_the_load_limit(monkeypatch):
-    monkeypatch.setattr(run.os, "getloadavg", lambda: (6.5, 6.0, 6.0))
+    monkeypatch.setattr(run, "load_avg", lambda: (6.5, 6.0, 6.0))
     assert run.wait_for_load(run.START_LOAD, 0) is False
-    monkeypatch.setattr(run.os, "getloadavg", lambda: (2.9, 6.0, 6.0))
+    monkeypatch.setattr(run, "load_avg", lambda: (2.9, 6.0, 6.0))
     assert run.wait_for_load(run.SCORE_LOAD, 0) is True
+
+
+def test_the_load_is_read_on_every_platform():
+    # STRESS-WINDOWS: macOS / Linux read the load average; Windows has none and reads the
+    # processors' use times the CPU count. Either way three finite numbers.
+    load = run.load_avg()
+    assert len(load) == 3 and all(0 <= x < float("inf") for x in load), load
+
+
+def test_windows_netstat_lines_read_as_lsof_names():
+    # STRESS-WINDOWS: `netstat -ano` stands in for `lsof -i`: this process's TCP connections,
+    # listening sockets and other processes left out.
+    text = "\n".join([
+        "Active Connections",
+        "  Proto  Local Address          Foreign Address        State           PID",
+        "  TCP    0.0.0.0:135            0.0.0.0:0              LISTENING       123",
+        "  TCP    127.0.0.1:5000         127.0.0.1:6000         ESTABLISHED     123",
+        "  TCP    192.168.1.5:50000      203.0.113.7:443        ESTABLISHED     123",
+        "  TCP    192.168.1.5:50001      198.51.100.9:443       ESTABLISHED     999",
+        "  TCP    [::1]:7000             [::1]:7001             ESTABLISHED     123",
+        "  UDP    0.0.0.0:5353           *:*                                    123",
+    ])
+    names = run.parse_netstat(text, 123)
+    assert names.splitlines() == ["n127.0.0.1:5000->127.0.0.1:6000", "n192.168.1.5:50000->203.0.113.7:443",
+                                  "n[::1]:7000->[::1]:7001"], names
+    assert run.off_machine_peers(names) == {"203.0.113.7:443"}
 
 
 def test_the_server_adds_the_reporter_and_takes_the_result(tmp_path):
@@ -112,6 +146,59 @@ def test_jetstream_score_is_the_geomean_of_its_report():
         "b": {"metrics": {"Score": {"current": [9.0]}}, "tests": {}}}}}
     score, sub, _ = run.scores("jetstream", rec)
     assert abs(score - 6.0) < 1e-9 and sub == {"a": 4.0, "b": 9.0}
+
+
+# ── JetStream without WSL (--skip) ─────────────────────────────────────────
+
+class Args:
+    def __init__(self, suite, skip=(), only=None, trace=False):
+        self.suite, self.skip, self.only, self.trace = suite, list(skip), only, trace
+
+
+def test_the_runner_page_gets_a_test_list_only_when_tests_are_skipped():
+    plain = run.runner_inject(Args("jetstream"))
+    assert "testList" not in plain and "/__stress/reporter.js" in plain
+    skipping = run.runner_inject(Args("jetstream", ["WSL"]))
+    assert skipping.startswith(plain) and 'defineProperty(window, "testList"' in skipping
+    assert '(["WSL"])' in skipping
+
+
+# The driver's own shape, as JetStreamDriver.js at the pin has it: `let` switches and a test map
+# declared before it reads `testList`, group names accepted in that list. A stub, so this runs without
+# the suite checkout; the real driver is exercised by a run (the PR names it).
+DRIVER_STUB = """
+let testsByGroup = new Map([[Symbol.for("ARES"), ["Air", "Basic"]], [Symbol.for("Octane"), ["richards"]],
+  [Symbol.for("Wasm"), ["tsf-wasm"]], [Symbol.for("WSL"), ["WSL"]], [Symbol.for("WTB"), ["typescript"]]]);
+let runARES = true, runCDJS = true, runCodeLoad = true, runOctane = true, runRexBench = true,
+    runSeaMonster = true, runSimple = true, runSunSpider = true, runWasm = false, runWorkerTests = true,
+    runWSL = true, runWTB = true;
+console.log(JSON.stringify(typeof testList !== "undefined" ? testList : null));
+"""
+
+
+@pytest.mark.skipif(not __import__("shutil").which("node"), reason="node is not installed")
+def test_the_skip_list_is_the_drivers_default_order_less_the_skipped(tmp_path):
+    def listed(skip):
+        page = tmp_path / ("p%d.js" % len(skip))
+        script = run.JETSTREAM_SKIP_JS % json.dumps(skip)
+        # A browser's window is the global object; the driver's `let`s are global lexical bindings.
+        page.write_text("var window = globalThis;\n" + script + "\n" + DRIVER_STUB)
+        out = subprocess.run(["node", str(page)], capture_output=True, text=True, timeout=30)
+        assert out.returncode == 0, out.stderr
+        return json.loads(out.stdout)
+    # Nothing skipped: the default groups, in order, under the driver's switches (no Wasm here).
+    assert listed([]) == ["Air", "Basic", "richards", "WSL", "typescript"]
+    # A test or a whole group can be left out.
+    assert listed(["WSL"]) == ["Air", "Basic", "richards", "typescript"]
+    assert listed(["ARES", "typescript"]) == ["richards", "WSL"]
+
+
+def test_skip_is_for_a_whole_jetstream_run_and_makes_it_partial(monkeypatch, tmp_path):
+    for argv in (["--suite", "speedometer", "--skip", "WSL"], ["--suite", "jetstream", "--only", "Air", "--skip", "WSL"]):
+        monkeypatch.setattr(sys, "argv", ["run.py", "--engine", "hiwave-headless", "--binary", "x", *argv])
+        with pytest.raises(SystemExit) as e:
+            run.main()
+        assert "--skip is for a jetstream run" in str(e.value)
 
 
 # ── R1 on #1083 ────────────────────────────────────────────────────────────
@@ -330,6 +417,7 @@ def test_the_pin_check_does_not_read_a_git_failure_as_clean(monkeypatch, tmp_pat
 
 # ── delta R1 on #1083 ──────────────────────────────────────────────────────
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="needs macOS's sandbox-exec (the run's sandbox is macOS-only)")
 def test_the_sandbox_lets_loopback_through_and_refuses_everything_else(tmp_path):
     import socket
     listener = socket.socket()
@@ -431,6 +519,33 @@ def test_the_turn_budget_is_raised_only_when_its_variable_is_set(monkeypatch, tm
             pass
 
 
+def test_a_raised_turn_budget_raises_the_job_queue_budget_with_it(tmp_path):
+    # A promise job's drain is capped by --script-budget-ms (rustkit-js executor: "Job queue execution
+    # timeout"), a second limit next to the live-turn watchdog. JetStream runs each benchmark from an
+    # async function, so with only the turn budget raised UniPoker still stopped at 15 s (batch 151's
+    # parity-capture, --skip WSL, HIWAVE_STRESS_TURN_BUDGET_MS=600000). A raised run raises both.
+    def budget(argv):
+        return int(argv[argv.index("--script-budget-ms") + 1])
+    assert budget(run.headless_argv(pathlib.Path("pc"), "http://127.0.0.1:1/", tmp_path, 60, None)) == 15000
+    assert budget(run.headless_argv(pathlib.Path("pc"), "http://127.0.0.1:1/", tmp_path, 60, 600000)) == 600000
+    # Never below the default.
+    assert budget(run.headless_argv(pathlib.Path("pc"), "http://127.0.0.1:1/", tmp_path, 60, 5000)) == 15000
+
+
+def test_a_headless_run_runs_no_timer_ahead_of_real_time_and_its_record_says_so(monkeypatch, tmp_path):
+    # TOPLEVEL-CLOCK-REAL (docs/diagnostics/2026-12-03/toplevel_clock_real): after `load` the engine ran up
+    # to 5 s of a top-level page's timers and animation frames in about 0 ms of real time (its timer
+    # horizon), and performance.now() jumped with them: a 1000 ms deadline loop, 60 frames and a 500 ms
+    # timeout all finished in 1-2 ms of real time. A stress or Census2x run times its page on that clock,
+    # so the headless engine runs with no horizon: every timer waits for real time, as in an iframe and in
+    # Chrome. The record says which horizon a score was taken with; one without the field is from before.
+    # Runs in: python3 -m pytest tools/stress/tests -q (CI: scripts/tests/test_stress_tool.py).
+    argv = run.headless_argv(pathlib.Path("pc"), "http://127.0.0.1:1/", tmp_path, 60, None)
+    assert argv[argv.index("--timer-horizon-ms") + 1] == "0", argv
+    code, rec = run_with_fake_engine(monkeypatch, tmp_path / "h0", "")
+    assert code == 0 and rec["timer_horizon_ms"] == 0, rec
+
+
 def test_a_raised_budget_run_never_enters_a_default_comparison(tmp_path):
     # Same suite, engine and label: a raised-budget run is still not folded into the default median.
     record(tmp_path, "motionmark", "base", 100.0, 0)
@@ -444,6 +559,63 @@ def test_a_raised_budget_run_never_enters_a_default_comparison(tmp_path):
                        capture_output=True, text=True)
     rows = json.loads(p.stdout)
     assert [(r["label"], r["n"], r["median"]) for r in rows] == [("cand", 2, 5000.0)], rows
+
+
+def test_a_headless_score_from_before_the_clock_fix_is_labelled_and_never_compared_with_one_after(tmp_path):
+    # TOPLEVEL-CLOCK-REAL: a hiwave-headless record without `timer_horizon_ms` was taken with the engine's
+    # 5 s load horizon, whose top-level page clock jumped at the load. Its scores are reported under the
+    # label with " (pre-fix clock)" after it, apart from runs with the field, and a comparison never
+    # mixes the two. Chrome's records are untouched (the app's: the next test).
+    # Runs in: python3 -m pytest tools/stress/tests -q (CI: scripts/tests/test_stress_tool.py).
+    def headless(label, score, n, horizon):
+        record(tmp_path, "jetstream", label, score, n)
+        f = tmp_path / ("jetstream_%s_%d.json" % (label, n))
+        r = json.loads(f.read_text())
+        r["engine"] = "hiwave-headless"
+        r.pop("timer_horizon_ms")
+        if horizon is not None:
+            r["timer_horizon_ms"] = horizon
+        f.write_text(json.dumps(r))
+    headless("base", 100.0, 0, None)
+    headless("base", 100.0, 1, None)
+    headless("cand", 50.0, 2, 0)
+    code, rows = compare(tmp_path)
+    assert code == 1 and rows["jetstream"]["base"]["n"] == 0, rows
+    p = subprocess.run([sys.executable, str(HERE / "report.py"), "--json", str(tmp_path)], capture_output=True, text=True)
+    got = sorted((r["label"], r["n"]) for r in json.loads(p.stdout))
+    assert got == [("base (pre-fix clock)", 2), ("cand", 1)], got
+    # Chrome's records have no such field and keep their label.
+    record(tmp_path, "speedometer", "base", 10.0, 3)
+    f = tmp_path / "speedometer_base_3.json"
+    r = json.loads(f.read_text())
+    r["engine"] = "chrome"
+    r.pop("timer_horizon_ms")
+    f.write_text(json.dumps(r))
+    p = subprocess.run([sys.executable, str(HERE / "report.py"), "--json", str(tmp_path)], capture_output=True, text=True)
+    assert ("base", "speedometer") in [(r["label"], r["suite"]) for r in json.loads(p.stdout)]
+
+
+def test_an_app_record_carries_its_clock_and_one_from_before_the_clock_fix_is_labelled(tmp_path):
+    # CLOCK-FOLLOWUP (#1634 R1, nit 2): the app's webview runs on the engine's live horizon, 0 since
+    # TOPLEVEL-CLOCK-REAL (#1637); before it the app's top-level page clock ran 5 s ahead at the load as the
+    # headless engine's did, and its records said nothing. An app record states its horizon now, and one
+    # without it is reported pre-fix and never compared with one that has it, as a headless record is.
+    # Runs in: python3 -m pytest tools/stress/tests -q (CI: scripts/tests/test_stress_tool.py).
+    assert run.timer_horizon_ms("hiwave") == run.APP_TIMER_HORIZON_MS == 0
+    assert run.timer_horizon_ms("hiwave-headless") == run.HEADLESS_TIMER_HORIZON_MS == 0
+    assert run.timer_horizon_ms("chrome") is None
+    for n in (0, 1):
+        record(tmp_path, "speedometer", "base", 100.0, n)
+        f = tmp_path / ("speedometer_base_%d.json" % n)
+        r = json.loads(f.read_text())
+        r.pop("timer_horizon_ms")
+        f.write_text(json.dumps(r))
+    record(tmp_path, "speedometer", "cand", 50.0, 2)
+    code, rows = compare(tmp_path)
+    assert code == 1 and rows["speedometer"]["base"]["n"] == 0, rows
+    p = subprocess.run([sys.executable, str(HERE / "report.py"), "--json", str(tmp_path)], capture_output=True, text=True)
+    got = sorted((r["label"], r["n"]) for r in json.loads(p.stdout))
+    assert got == [("base (pre-fix clock)", 2), ("cand", 1)], got
 
 
 def test_the_turn_budget_takes_plain_digits_up_to_an_hour(monkeypatch):
@@ -556,11 +728,15 @@ def test_a_raised_budget_run_says_so_and_records_it(monkeypatch, tmp_path, capsy
     assert "TURN BUDGET RAISED" not in cap.err + cap.out, cap
 
 
-def test_motionmark_is_given_the_frames_flag_and_the_other_suites_are_not():
-    # MotionMark's runner loads each test in an iframe and waits for its load event; the engine makes
-    # no request for a frame unless HIWAVE_NESTED_CONTEXTS=1, so without it the suite never starts.
-    assert run.suite_env("motionmark", {}) == {"HIWAVE_NESTED_CONTEXTS": "1"}
-    for other in ("speedometer", "jetstream", "control"):
+def test_the_suites_that_run_in_frames_are_given_the_frames_flag_and_the_others_are_not():
+    # MotionMark's and Speedometer's runners load each test in an iframe and wait for its load event;
+    # the engine makes no request for a frame unless HIWAVE_NESTED_CONTEXTS=1, so without it neither
+    # suite starts. Speedometer (HEADLESS-SPEEDO-LINUX, 2026-11-30): on a Linux lane machine, without the flag, a
+    # headless run reported client-ready and then idled to its timeout every time; with it, TodoMVC-ES5
+    # scored. The batch gate passed the flag itself, which is why the Mac never saw it.
+    for framed in ("motionmark", "speedometer"):
+        assert run.suite_env(framed, {}) == {"HIWAVE_NESTED_CONTEXTS": "1"}, framed
+    for other in ("jetstream", "control"):
         assert run.suite_env(other, {}) == {}, other
     # The caller's --env is applied over the suite's (a run that looks at the suite without frames) ...
     assert run.suite_env("motionmark", {"HIWAVE_NESTED_CONTEXTS": "0", "KEEP": "me"}) == \
@@ -602,11 +778,18 @@ def test_a_motionmark_run_starts_the_engine_with_the_frames_flag_and_records_it(
     assert code == 0 and rec["status"] == "ok", outcome(code, rec)
     assert rec["engine_flags"]["HIWAVE_NESTED_CONTEXTS"] == "1", rec["engine_flags"]
     assert engine_saw(tmp_path / "mm") == ["fake engine sees nested=1"]
-    # another suite: not set, and the record says so by not listing it.
+    # speedometer (its runner frames every workload too, HEADLESS-SPEEDO-LINUX): on as well. The suites
+    # that are not framed get nothing (suite_env's test above).
     code, rec = run_with_fake_engine(monkeypatch, tmp_path / "sp", FLAG_ECHO, more_argv=("--keep",))
     assert code == 0 and rec["status"] == "ok", outcome(code, rec)
+    assert rec["engine_flags"]["HIWAVE_NESTED_CONTEXTS"] == "1" and rec["engine_flags"]["HIWAVE_RUSTKIT_CHROME"] == "1", rec
+    assert engine_saw(tmp_path / "sp") == ["fake engine sees nested=1"]
+    # a suite that is not framed (jetstream): not set, and the record says so by not listing it
+    # (Prometheus's #1548 nit: the end-to-end test keeps a run without the flag).
+    code, rec = run_with_fake_engine(monkeypatch, tmp_path / "js", FLAG_ECHO, suite_name="jetstream", more_argv=("--keep",))
+    assert code == 0 and rec["status"] == "ok", outcome(code, rec)
     assert "HIWAVE_NESTED_CONTEXTS" not in rec["engine_flags"] and rec["engine_flags"]["HIWAVE_RUSTKIT_CHROME"] == "1", rec
-    assert engine_saw(tmp_path / "sp") == ["fake engine sees nested=unset"]
+    assert engine_saw(tmp_path / "js") == ["fake engine sees nested=unset"]
     # motionmark with the flag switched off by the caller: off, and recorded as off.
     code, rec = run_with_fake_engine(monkeypatch, tmp_path / "off", FLAG_ECHO, suite_name="motionmark",
                                      more_argv=("--keep", "--env", "HIWAVE_NESTED_CONTEXTS=0"))
@@ -929,3 +1112,131 @@ def test_the_chrome_reader_splits_main_thread_self_time_and_counts_other_threads
     assert s["main_other"] == 1.1  # BeginMainFrame's own time: 5.0 - 3.9
     assert (s["compositor"], s["gpu_main"]) == (0.8, 0.3), out  # whole tasks, children once
     assert out["frame_interval_ms"] == 16.0 and out["frames"] >= 4
+
+
+def test_an_unreadable_load_is_null_in_the_record():
+    # Prometheus's R1 nit on #1445: json.dumps writes inf as Infinity, which strict readers reject.
+    assert run.finite_load((float("inf"), 1.234, 2.0)) == [None, 1.23, 2.0]
+    assert json.loads(json.dumps(run.finite_load((float("inf"),) * 3))) == [None, None, None]
+
+
+def test_the_real_window_arm_is_refused_off_macos(monkeypatch):
+    # Prometheus's R1 nit on #1445: off macOS there is no ioreg; the run is refused, not a traceback.
+    monkeypatch.setattr(run.sys, "platform", "win32")
+    try:
+        run.hid_idle_seconds()
+    except SystemExit as e:
+        assert "needs macOS" in str(e)
+    else:
+        raise AssertionError("hid_idle_seconds did not refuse off macOS")
+
+
+def test_frame_spares_read_the_engines_last_running_total(tmp_path):
+    # SPARE-COST: the engine logs running totals per spare built; the record keeps the last.
+    log = tmp_path / "app.log"
+    log.write_text(
+        "2026-11-26T02:00:00.000Z  INFO rustkit_engine: frames spare built: total 1 in 134.2 ms\n"
+        "2026-11-26T02:00:01.000Z  INFO rustkit_engine: frames spare built: total 2 in 270.04 ms\n"
+        "2026-11-26T02:00:02.000Z  INFO rustkit_engine: something else\n")
+    assert run.log_spares(log) == {"built": 2, "ms": 270.0}
+    none = tmp_path / "quiet.log"
+    none.write_text("no spares here\n")
+    assert run.log_spares(none) == {"built": 0, "ms": 0.0}
+    assert run.log_spares(tmp_path / "missing.log") is None
+
+
+# FRAME-FLOOR-HEADLESS: MotionMark's ramp score is the knee of a frame-time-vs-complexity fit around the
+# 60 fps target. When the ramp's lowest-complexity samples (reporter.js's first complexity bin) are already
+# below the target, the fit has no at-target segment, and the score lands at either end (1 or ~220 on the
+# same binary). Such a run is not a score.
+def test_a_motionmark_ramp_below_target_fps_is_not_a_score(tmp_path):
+    for i, s in enumerate([1.0, 223.0, 210.0]):
+        record(tmp_path, "motionmark", "base", s, i, low_fps=45.7)
+    for i, s in enumerate([220.0, 221.0, 222.0]):
+        record(tmp_path, "motionmark", "cand", s, i, low_fps=45.0)
+    code, rows = compare(tmp_path)
+    r = rows["motionmark"]
+    assert code == 1 and r["verdict"].startswith("NOT AT TARGET FPS"), rows
+    assert r["base"]["not_at_target"] == 3 and "median" not in r["base"], rows
+
+
+def test_a_motionmark_ramp_at_target_fps_still_compares(tmp_path):
+    for i, s in enumerate([220.0, 221.0, 222.0]):
+        record(tmp_path, "motionmark", "base", s, i, low_fps=59.5)
+        record(tmp_path, "motionmark", "cand", s, i + 10, low_fps=60.0)
+    code, rows = compare(tmp_path)
+    assert code == 0 and rows["motionmark"]["verdict"] == "within noise", rows
+
+
+def test_a_fixed_complexity_motionmark_run_is_not_flagged(tmp_path):
+    for i, s in enumerate([30.0, 30.5, 31.0]):
+        record(tmp_path, "motionmark", "base", s, i, low_fps=30.0, complexity=100)
+        record(tmp_path, "motionmark", "cand", s, i + 10, low_fps=30.0, complexity=100)
+    code, rows = compare(tmp_path)
+    assert code == 0 and rows["motionmark"]["verdict"] == "within noise", rows
+
+
+def test_the_table_says_not_at_target_fps_instead_of_a_score(tmp_path):
+    for i, s in enumerate([1.0, 223.0, 150.0]):
+        record(tmp_path, "motionmark", "base", s, i, low_fps=19.0)
+    p = subprocess.run([sys.executable, str(HERE / "report.py"), str(tmp_path)], capture_output=True, text=True)
+    line = [l for l in p.stdout.splitlines() if l.startswith("motionmark")][0]
+    assert "not at target fps" in line and "223" not in line, p.stdout
+
+
+def test_the_server_takes_a_burst_of_parallel_connects_without_refusing():
+    """Speedometer's main.mjs fetches six modules at once; socketserver's default listen backlog of 5 refused
+    the sixth on Aftermath (M5 Max) and the run hung. The server's backlog leaves room for a burst."""
+    import socket
+    from http.server import SimpleHTTPRequestHandler
+    assert run.Server.request_queue_size >= 64
+    srv = run.Server(("127.0.0.1", 0), SimpleHTTPRequestHandler)
+    socks = []
+    try:
+        # no accept loop running: every connect must still be queued by the kernel (the default backlog stops at 5)
+        for _ in range(32):
+            s = socket.create_connection(srv.server_address, timeout=2)
+            socks.append(s)
+        assert len(socks) == 32
+    finally:
+        for s in socks:
+            s.close()
+        srv.server_close()
+
+
+def _ab(monkeypatch, tmp_path, rounds, page_sets=None):
+    """run.main() with census2x --ab on two stand-in binaries; each arm's run writes a result whose page set is
+    the next of `page_sets` (one per run, in order)."""
+    for b in ("base-bin", "head-bin"):
+        (tmp_path / b).write_bytes(b.encode())
+    out = tmp_path / "out"
+    calls = []
+
+    def fake_run(cmd, *a, **k):
+        n = len(calls)
+        calls.append(cmd)
+        ps, tree = (page_sets or [])[n] if page_sets else ("p" * 64, "t" * 40)
+        (out / ("census2x_hiwave-headless_%02d.json" % n)).write_text(json.dumps(
+            {"summary": {"page_set": ps, "page_set_tree": tree, "score": None, "totals": {}, "status": {}, "broken": []}}))
+        return subprocess.CompletedProcess(cmd, 0)
+    monkeypatch.setattr(run.subprocess, "run", fake_run)
+    monkeypatch.setattr(sys, "argv", ["run.py", "--suite", "census2x", "--engine", "hiwave-headless", "--out", str(out),
+                                      "--ab", str(tmp_path / "base-bin"), str(tmp_path / "head-bin"),
+                                      "--rounds", str(rounds)])
+    return run.main(), calls
+
+
+def test_census2x_ab_refuses_fewer_than_one_round(monkeypatch, tmp_path, capsys):
+    # --rounds 0 ran one round and recorded 0. Runs in: python3 -m pytest tools/stress/tests -q.
+    rc, calls = _ab(monkeypatch, tmp_path, 0)
+    assert rc == 2 and calls == [] and "at least 1" in capsys.readouterr().err
+
+
+def test_census2x_ab_refuses_arms_or_rounds_on_other_pages(monkeypatch, tmp_path, capsys):
+    # Every arm and round must run one page set from one source tree, or the delta is the pages'.
+    # Runs in: python3 -m pytest tools/stress/tests -q.
+    same = ("p" * 64, "t" * 40)
+    rc, calls = _ab(monkeypatch, tmp_path, 2, [same, same, same, ("p" * 64, "u" * 40)])
+    err = capsys.readouterr().err
+    assert rc == 2 and len(calls) == 4 and "page_set_tree" in err and "not compared" in err, err
+    assert not list((tmp_path / "out").glob("census2x_ab_*.json"))

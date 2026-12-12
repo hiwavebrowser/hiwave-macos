@@ -19,9 +19,10 @@
 
     var OldHTMLElement = g.HTMLElement;
     var names = [];                 // defined names, in definition order
-    var byName = {};                // name -> definition
+    // No prototype on either table: a name is page text (`constructor`, `__proto__`).
+    var byName = Object.create(null);  // name -> definition
     var byCtor = typeof Map === 'function' ? new Map() : null;
-    var pending = {};               // name -> [resolve] for whenDefined
+    var pending = Object.create(null); // name -> [resolve] for whenDefined
     var state = typeof WeakMap === 'function' ? new WeakMap() : new Map();
     var stack = [];                 // upgrade/construct in progress
     var rawCreateElement = null;    // the DOM's own createElement, below
@@ -184,20 +185,10 @@
     // (HTML §4.13.4 define, step "upgrade candidates"): a host's shadow
     // tree, closed ones too, comes before the host's children.
     function upgradeCandidates(name) {
-        var light = Array.prototype.slice.call(document.getElementsByTagName(name));
-        if (!shadowHost || !shadowHost.call('any', document)) return light;
-        var out = [];
-        (function walk(node) {
-            var kids = node.children;
-            for (var i = 0; i < kids.length; i++) {
-                var el = kids[i];
-                if (String(el.localName).toLowerCase() === name) out.push(el);
-                var root = shadowHost.node('root', el);
-                if (root) walk(root);
-                walk(el);
-            }
-        })(document);
-        return out;
+        // One host call walks the document and every shadow tree (DEFINE-UPGRADE-SCAN): the walk this
+        // replaced made three host calls per element for every define on a page with a shadow root.
+        if (shadowHost) return shadowHost.nodes('named', document, name);
+        return Array.prototype.slice.call(document.getElementsByTagName(name));
     }
 
     // ---- the registry

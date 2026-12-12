@@ -600,6 +600,10 @@ fn own_inputs_equal(a: &LayoutBox, b: &LayoutBox) -> bool {
         // (`abspos_cb_hint`); never an input from the tree.
         children_laid_at: _,
         abspos_cb_hint: _,
+        // INLINE-MID-LINE: the line a parent hands an inline just before
+        // laying it out (taken by that layout), and what the layout left.
+        inline_flow: _,
+        inline_flow_end: _,
         root_element_height,
         table_span,
         table_caption_shift,
@@ -837,7 +841,30 @@ fn column_item_holds(c: &LayoutBox, n: &LayoutBox) -> bool {
         .map(|x| x.dimensions.margin_box().height)
         .sum::<f32>()
         + gap * items.len().saturating_sub(1) as f32;
-    sum <= c.dimensions.content.height + 0.5
+    let height = c.dimensions.content.height;
+    if sum < height - 0.5 {
+        // Space left over: nothing shrank.
+        return true;
+    }
+    if sum > height + 0.5 {
+        return false;
+    }
+    // The items fill the container: an exact fit, a grow, or a shrink to fit. A shrink reads each
+    // item's automatic minimum (its content), so it holds only when every item is laid out at
+    // least as tall as its own length height, which no shrink leaves it (300px items shrunk to
+    // 300/200 in a 500px body fill it as 40+32 rows fill a 72px one).
+    items.iter().all(|x| {
+        let s = &x.style;
+        if !fixed(&s.height) {
+            return false;
+        }
+        let frame = if s.box_sizing == rustkit_css::BoxSizing::BorderBox {
+            x.dimensions.padding.vertical() + x.dimensions.border_with_gutter().vertical()
+        } else {
+            0.0
+        };
+        x.dimensions.content.height + 0.5 >= x.length_to_px(&s.height, 0.0) - frame
+    })
 }
 
 /// Whether the box at a root's path can be laid out alone: `l` laid out,

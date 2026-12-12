@@ -260,6 +260,13 @@ pub fn generation() -> u64 {
     EPOCH.load(Ordering::Acquire) + LOCAL_GENERATION.with(std::cell::Cell::get)
 }
 
+/// The process-wide part of [`generation`]: changes only when process-wide face state is reset,
+/// not when a thread installs its own set. Anything cached across threads for system families
+/// keys on this.
+pub fn epoch() -> u64 {
+    EPOCH.load(Ordering::Acquire)
+}
+
 /// Invalidate every thread's family-name resolutions.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn bump_generation() {
@@ -929,6 +936,15 @@ pub struct FaceSet(Option<Arc<(String, Vec<WebFontFace>)>>);
 impl FaceSet {
     pub fn is_empty(&self) -> bool {
         self.0.as_ref().map_or(true, |set| set.1.is_empty())
+    }
+
+    /// The same handed-over set (one `Arc`, or both empty). A set built again with equal faces is not
+    /// the same: false, never a wrong true.
+    pub fn same_as(&self, other: &FaceSet) -> bool {
+        match (&self.0, &other.0) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b) || (self.is_empty() && other.is_empty()),
+            _ => self.is_empty() && other.is_empty(),
+        }
     }
 }
 

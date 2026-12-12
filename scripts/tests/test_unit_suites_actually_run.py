@@ -22,6 +22,10 @@ it:
    exists to end — a did-not-run wearing a green check.
 3. A red suite is reported RED.
 4. It runs on macos-15, and F1's whole-workspace compile falsifier survives.
+   Since 2026-12-02 `runs-on` may be the PR routing expression instead
+   of the bare label: its fallback must still be macos-15, and its other
+   branch (a self-hosted macOS arm64 runner, so still CoreText) must be behind
+   the conditions batch_runner_routing.py names. Nothing else passes.
 
 Property 4 is static (there is nothing to execute); 1-3 are behavioural.
 
@@ -36,6 +40,7 @@ from pathlib import Path
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from batch_runner_routing import github_hosted_runner, lane_run_steps  # noqa: E402
 from posix_bash import posix_bash  # noqa: E402
 
 
@@ -80,7 +85,9 @@ def _lane():
 
 
 def _lane_step():
-    steps = [s for s in _lane()["steps"] if "run" in s]
+    # One run step, the self-hosted runner's target-dir step aside (matched
+    # exactly in batch_runner_routing.py, so nothing else is excused).
+    steps = lane_run_steps(_lane())
     assert len(steps) == 1, f"expected one run step in unit-suites, got {len(steps)}"
     return steps[0]
 
@@ -197,7 +204,10 @@ def test_the_lane_is_blocking():
 
 
 def test_the_lane_runs_where_coretext_is():
-    assert _lane()["runs-on"] == "macos-15", (
+    # github_hosted_runner returns a plain label as it is; for the batch-PR
+    # routing expression it returns the fallback, and fails unless the
+    # self-hosted branch is behind the four routing conditions.
+    assert github_hosted_runner(_lane()["runs-on"], "unit-suites") == "macos-15", (
         "the unit suites must run on macos-15: two of #199's justify tests are "
         "green on CoreText and red on a Linux font stack (measured 09-17), so "
         "a ubuntu lane would red-lock on font substitution"

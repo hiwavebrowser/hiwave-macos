@@ -2,7 +2,8 @@
 
 Batch 44 (develop 28c79bff) failed both checks seven times, and none of
 the seven was the engine's: the headless pins in `webview_rustkit.rs`
-(`content_thread_a_load_script_that_never_ends_is_stopped_at_the_15_s_budget_and_logged`
+(`content_thread_a_load_script_that_never_ends_is_stopped_at_the_15_s_budget_and_logged`, now
+`..._at_the_30_s_live_stop_and_logged` since #1612,
 and the `content_thread_after_a_budget_stop_*` ones) pass on that tree.
 
 - h19_spin waited for `Navigation finished` after the page's script
@@ -102,25 +103,25 @@ def status(d, check, name):
 
 # The order batch 44's h19_spin.app.log has: the content page's script
 # starts, the chrome's own load finishes beside it, and the page's stop
-# and load end come 15 s later.
+# and load end come 15 s later (30 s since #1612: the values below).
 H19_LOG = """\
 INFO rustkit_engine: Root box built total_children=1
 INFO rustkit_engine: Running page script source=inline#1 bytes=205
 INFO rustkit_engine: Running inline script of an HTML load source=inline#1 bytes=4954
 INFO rustkit_core: Navigation finished navigation_id=NavigationId(1) elapsed_ms=164
 WARN rustkit_engine::wgate: Content thread hold entry=load_html ms=164
-WARN rustkit_js::control: Watchdog: a script turn ran past its budget; interrupting it turn=1 ran_ms=15010 budget_ms=15000
-WARN rustkit_engine: Script stopped at the script budget source=inline#1 elapsed_ms=15010 late_ms=0
-INFO rustkit_core: Navigation finished navigation_id=NavigationId(2) elapsed_ms=16222
+WARN rustkit_js::control: Watchdog: a script turn ran past its budget; interrupting it turn=1 ran_ms=30010 budget_ms=30000
+WARN rustkit_engine: Script stopped at the live stop source=inline#1 elapsed_ms=30010 late_ms=0
+INFO rustkit_core: Navigation finished navigation_id=NavigationId(2) elapsed_ms=31222
 """
 
 
 def test_h19_reads_the_page_s_stop_not_the_chrome_s_load(tmp_path, monkeypatch):
     d = driver_at(tmp_path, monkeypatch, H19_LOG)
     d.h19_spin()
-    for name in ("the load finished within 45 s of the script's start",
-                 "the script was given its budget before it was stopped",
-                 "the window was not held much past the 15 s budget",
+    for name in ("the load finished within 60 s of the script's start",
+                 "the script ran to the live stop before it was stopped",
+                 "the page thread was not held much past the 30 s stop",
                  "the app log names the stopped script and how long it ran"):
         assert status(d, "h19_spin", name)[0] == "PASS", (name, status(d, "h19_spin", name))
 
@@ -129,20 +130,20 @@ def test_h19_still_fails_a_load_that_was_never_stopped(tmp_path, monkeypatch):
     log = H19_LOG.split("WARN rustkit_js::control")[0]
     d = driver_at(tmp_path, monkeypatch, log)
     d.h19_spin()
-    assert status(d, "h19_spin", "the load finished within 45 s of the script's start")[0] == "FAIL"
+    assert status(d, "h19_spin", "the load finished within 60 s of the script's start")[0] == "FAIL"
 
 
 def test_h19_still_fails_a_stop_before_the_budget(tmp_path, monkeypatch):
-    d = driver_at(tmp_path, monkeypatch, H19_LOG.replace("elapsed_ms=15010", "elapsed_ms=900"))
+    d = driver_at(tmp_path, monkeypatch, H19_LOG.replace("elapsed_ms=30010", "elapsed_ms=900"))
     d.h19_spin()
-    assert status(d, "h19_spin", "the script was given its budget before it was stopped")[0] == "FAIL"
+    assert status(d, "h19_spin", "the script ran to the live stop before it was stopped")[0] == "FAIL"
 
 
 I0A_LOG = """\
 INFO hiwave: Window thread stall log on
 INFO rustkit_engine: Root box built total_children=1
 INFO hiwave: New tab - navigating to start page
-WARN rustkit_engine: Script stopped at the script budget source=timers elapsed_ms=5000 late_ms=0
+WARN rustkit_engine: Script stopped at the script budget source=timers elapsed_ms=30000 late_ms=0
 """
 
 
@@ -166,7 +167,7 @@ def test_i0a_script_reads_the_content_thread_s_stop(tmp_path, monkeypatch):
 
     monkeypatch.setattr(LogApp, "wait_log", wait_log)
     d.i0a_script()
-    assert status(d, "i0a_script", "the hold ended within 10 s of the script's start")[0] == "PASS"
+    assert status(d, "i0a_script", "the hold ended within 35 s of the script's start")[0] == "PASS"
     assert status(d, "i0a_script", "the page ticks again afterwards")[0] == "PASS"
 
 

@@ -4,17 +4,17 @@
 //! It wraps `rustkit_engine::Engine` and provides a WRY-like interface.
 
 
-use super::shield_adapter::create_shield_interceptor_with_counter;
+use super::shield_adapter::create_shield_interceptor_with_switch;
 use super::webview::IWebContent;
 use hiwave_core::{HiWaveError, HiWaveResult};
 use rustkit_engine::{
-    connect, content_thread_enabled, ContentThread, EngineBuilder, EngineViewId, FrameCommit,
+    connect, content_thread_enabled, ContentThread, DialogAnswer, DialogReply, DialogRequest, EngineBuilder, EngineViewId, FrameCommit,
     LoadState, PageCmd, PageEndpoint, PageEvent, PageHandle, PageInput, WindowSurface,
 };
 use rustkit_viewhost::Bounds;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tao::window::Window;
@@ -87,8 +87,18 @@ pub struct RustKitView {
     /// older than [`Self::accepted_nav`]: harvest pulls the event out of
     /// the queue, so [`stale`] never sees it again.
     script_nav: RefCell<Option<(String, bool, bool, u64)>>,
+    /// What asked for the navigation the last take returned, for the log
+    /// (NAV-FORMS): `kind=... frames=...`, empty for the user's own.
+    script_nav_initiator: RefCell<String>,
+    /// The tabs the page asked to open, harvested on the content-thread path with the
+    /// navigation id they came from, until taken (WINDOW-OPEN).
+    open_requests: RefCell<Vec<(rustkit_engine::OpenRequest, u64)>>,
+    /// The initiator of the navigation `script_nav` holds, until it is taken.
+    harvested_initiator: RefCell<String>,
     /// Newest commit whose navigation is still the one on screen.
     latest_commit: RefCell<Option<FrameCommit>>,
+    window_scroll: RefCell<rustkit_engine::WindowScroll>,
+    wheel_mark: Cell<Option<rustkit_engine::InputMark>>,
     /// The view's region when it is stacked over another view (CH3.A3b,
     /// the RustKit chrome over the page): `None` for every other view.
     region: RefCell<Option<rustkit_viewhost::FrameRegion>>,
@@ -109,6 +119,10 @@ pub struct RustKitView {
     /// What an internal page ([`Self::load_internal_page`]) posted, with
     /// its navigation id, in order.
     internal_reads: RefCell<Vec<(u64, String)>>,
+    /// DIALOGS: the page's alert, confirm or prompt the window has not
+    /// answered (content thread only: the page's script waits on it). One
+    /// at a time: a newer one replaces it, and dropping the reply cancels.
+    dialog: RefCell<Option<(DialogRequest, DialogReply)>>,
     /// CH3.A7: the app owns this view (its chrome, a panel), so the
     /// documents it loads with `load_html_internal` get the app bridge.
     /// A content view never does.
@@ -169,6 +183,10 @@ pub struct RustKitView {
     /// both live as long as the view, so a console read needs no borrow of
     /// the endpoint a load is holding.
     devtools_page: Option<(Arc<rustkit_engine::Inspector>, Arc<rustkit_engine::DevtoolsCounters>)>,
+    /// CH3.A8: the page sends its accessibility tree (an assistive client
+    /// asked the view within the listen window), and the newest one.
+    accessibility_on: Cell<bool>,
+    accessibility: RefCell<Option<Arc<rustkit_viewhost::AxSnapshot>>>,
     /// Events the flag-off page published, kept for the tests.
     #[cfg(test)]
     seen_events: RefCell<Vec<PageEvent>>,
@@ -224,13 +242,20 @@ const LIVE_SCRIPT_BUDGET_MS: u64 = 15_000;
 /// 5 s is the figure the thread-ownership design recommends (its open
 /// question 2); it is Pete's to set. It bounds the freeze and does not
 /// remove it: the script still runs on the window's thread.
+///
+/// Since 2026-11-21 it is the turn's **allowance** only (how much script a
+/// turn runs before it yields to rendering: frame pacing, unchanged). A
+/// script still running is stopped at [`rustkit_engine::LIVE_SCRIPT_STOP_MS`]
+/// (30 s, Pete's decision of that day; a Chrome-style "page unresponsive"
+/// prompt is a later row), not here.
 const LIVE_TURN_BUDGET_MS: u64 = 5_000;
 
 /// The stress harness's variable for a longer budget (tools/stress/run.py,
 /// which starts the app with it for a suite run and records it in the run's
 /// `engine_flags`). Chrome has no such stop, and a benchmark's long
-/// end-of-test computation dies at 5 s; a run that wants to see what comes
-/// after it raises the budget, and its score says so.
+/// end-of-test computation used to die at 5 s (now the 30 s stop); a run
+/// that wants to see what comes after it raises the budget, which raises the
+/// stop with it, and its score says so.
 ///
 /// It is honoured only together with the console log switch
 /// ([`STRESS_MARKER_ENV`], which the harness always starts the app with and
@@ -256,6 +281,37 @@ fn live_turn_budget_ms(raw: Option<&str>, marker: Option<&str>) -> u64 {
         .unwrap_or(LIVE_TURN_BUDGET_MS)
 }
 
+/// The one cookie jar every content view's engine uses (MULTI-VIEW-TABS,
+/// R2 on #1828): with an engine per tab, a jar per engine would keep a login
+/// in its own tab and lose it on close or discard.
+#[cfg(not(test))]
+fn content_cookie_jar() -> Arc<rustkit_net::CookieJar> {
+    static JAR: std::sync::OnceLock<Arc<rustkit_net::CookieJar>> = std::sync::OnceLock::new();
+    Arc::clone(JAR.get_or_init(|| Arc::new(rustkit_net::CookieJar::new())))
+}
+
+/// In tests each builder gets a jar of its own: tests run in parallel and
+/// every local test server is `127.0.0.1` (cookies ignore the port). A test
+/// that wants views to share one passes it ([`RustKitView::headless_in_jar`]).
+#[cfg(test)]
+fn content_cookie_jar() -> Arc<rustkit_net::CookieJar> {
+    Arc::new(rustkit_net::CookieJar::new())
+}
+
+/// The builder for an app-owned page (chrome, shelf, Inspector, settings):
+/// no shared cookie jar. Its engine keeps a jar of its own, empty, so a
+/// request from a page with no URL (same-origin by default) never carries
+/// the user's site cookies (R2 on #1842).
+fn app_engine_builder() -> EngineBuilder {
+    content_engine_builder()
+}
+
+/// The builder for a web content view: [`content_engine_builder`] with the
+/// cookie jar every tab shares.
+fn content_view_builder() -> EngineBuilder {
+    content_engine_builder().cookie_jar(content_cookie_jar())
+}
+
 /// The engine builder for content views, before the shield is attached.
 fn content_engine_builder() -> EngineBuilder {
     let turn_budget = live_turn_budget_ms(
@@ -265,26 +321,34 @@ fn content_engine_builder() -> EngineBuilder {
     if turn_budget != LIVE_TURN_BUDGET_MS {
         warn!(budget_ms = turn_budget, default_ms = LIVE_TURN_BUDGET_MS, "Live turn budget raised for a stress run");
     }
-    // Browser-plausible UA. "HiWave/1.0 RustKit/1.0" alone got us
-    // instantly rate-limited as a scraper even by Wikimedia (HTTP 429 on
-    // every thumbnail, 2026-08-05 live session) — servers gate on the
-    // Mozilla/AppleWebKit shape. Platform is reported honestly; HiWave
-    // stays visible as the product token.
+    // HiWave's one network identity (docs/NETWORK_IDENTITY.md): a
+    // Chromium-family compatibility UA naming the pinned Chrome major, with
+    // HiWave as the product token, the same on the wire (with its client
+    // hints) and on `navigator`. A bare "HiWave/1.0 RustKit/1.0" got us
+    // rate-limited as a scraper even by Wikimedia (2026-08-05), and the
+    // Safari 17.4 claim before this did not match how we connect.
     let builder = EngineBuilder::new();
     // MEDIA-AVF step 3: media players on the main-thread host (AppKit's main thread
     // drains its queue).
     #[cfg(all(target_os = "macos", feature = "media-avf"))]
     let builder = builder.avfoundation_media(true);
     builder
-        .user_agent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15 HiWave/1.0")
+        .user_agent(rustkit_engine::identity::user_agent())
         .javascript_enabled(true)
         .cookies_enabled(true)
         .script_budget_ms(LIVE_SCRIPT_BUDGET_MS)
+        // No timer or frame runs after `load` ahead of real time
+        // (TOPLEVEL-CLOCK-REAL): with the engine's 5 s horizon the app ran
+        // up to 5 s of a page's timers at once and its clock jumped.
+        .timer_horizon_ms(rustkit_engine::LIVE_TIMER_HORIZON_MS)
         // A script still running at the budget is stopped: scripts run on
         // the window's thread, and ebay.com's module graph held it for
         // minutes (Pete had to kill the app, 2026-10-08).
         .interrupt_scripts_at_budget(true)
         .live_turn_budget_ms(turn_budget)
+        // A running script is stopped at 30 s, apart from the allowance
+        // above (never below it: a raised stress budget raises the stop).
+        .live_script_stop_ms(rustkit_engine::LIVE_SCRIPT_STOP_MS)
         // The event loop loads what a page's script asks for
         // (`take_script_navigation`), so a page that has asked to leave is
         // not kept waiting for images its scripts added.
@@ -306,17 +370,27 @@ fn render_every_wake() -> bool {
 }
 
 impl RustKitView {
-    /// Create a new RustKit view.
+    /// An app-owned page's view (chrome, shelf, Inspector, settings): no
+    /// shield, no shared cookie jar.
     pub fn new(window: &Window, bounds: Bounds) -> HiWaveResult<Self> {
-        Self::with_shield_counter(window, bounds, None)
+        Self::build(window, bounds, app_engine_builder(), None)
     }
 
-    /// Create a new RustKit view with a shared blocked request counter.
-    pub fn with_shield_counter(
+    /// A web content view: the shield, counting into its counter and
+    /// reading the Settings "shield" switch on every request, so turning it
+    /// off reaches this view while it is open (SHIELD-SETTING-UNWIRED), and
+    /// the cookie jar every tab shares.
+    pub fn content(window: &Window, bounds: Bounds, shield: (Arc<AtomicU64>, Arc<AtomicBool>)) -> HiWaveResult<Self> {
+        Self::build(window, bounds, content_view_builder(), Some(shield))
+    }
+
+    fn build(
         window: &Window,
         bounds: Bounds,
-        blocked_counter: Option<Arc<AtomicU64>>,
+        builder: EngineBuilder,
+        shield: Option<(Arc<AtomicU64>, Arc<AtomicBool>)>,
     ) -> HiWaveResult<Self> {
+        let blocked_counter = shield.as_ref().map(|(counter, _)| counter.clone());
         info!("Creating RustKit view");
 
         // Get raw window handle from TAO window
@@ -324,14 +398,14 @@ impl RustKitView {
             .map_err(|e| HiWaveError::WebView(format!("Failed to get window handle: {}", e)))?
             .as_raw();
 
-        // Create engine builder with shield interceptor if counter provided
-        let mut builder = content_engine_builder();
+        // Add the shield interceptor if a counter is provided.
+        let mut builder = builder;
 
         // Add shield interceptor if counter is provided
         let counter_clone = blocked_counter.clone();
-        if let Some(counter) = blocked_counter.clone() {
+        if let Some((counter, switch)) = shield {
             info!("RustKit engine with shield ad-blocking enabled");
-            let interceptor = create_shield_interceptor_with_counter(counter);
+            let interceptor = create_shield_interceptor_with_switch(counter, switch);
             builder = builder.request_interceptor(interceptor);
         }
 
@@ -389,7 +463,7 @@ impl RustKitView {
     /// A flag-off content view with no window (tests).
     #[cfg(test)]
     pub(crate) fn headless(bounds: Bounds) -> Self {
-        let mut engine = content_engine_builder().build().expect("engine (no GPU?)");
+        let mut engine = content_view_builder().build().expect("engine (no GPU?)");
         let view_id = engine.create_headless_view(bounds).expect("headless view");
         let (handle, endpoint) = connect(engine, view_id);
         Self::from_parts(
@@ -407,7 +481,30 @@ impl RustKitView {
     /// is no surface, so nothing is presented.
     #[cfg(test)]
     pub(crate) fn headless_content(bounds: Bounds) -> Self {
-        let thread = ContentThread::spawn(content_engine_builder(), bounds).expect("content thread");
+        let thread = ContentThread::spawn(content_view_builder(), bounds).expect("content thread");
+        Self::from_parts(None, None, Some(thread), None, None, None, 0)
+    }
+
+    /// A headless view (content thread or inline) whose engine uses `jar`:
+    /// tests that check one jar across tab views.
+    #[cfg(test)]
+    pub(crate) fn headless_in_jar(bounds: Bounds, jar: Arc<rustkit_net::CookieJar>, content_thread: bool) -> Self {
+        let builder = content_engine_builder().cookie_jar(jar);
+        if content_thread {
+            return Self::headless_content_with(builder, bounds);
+        }
+        let mut engine = builder.build().expect("engine (no GPU?)");
+        let view_id = engine.create_headless_view(bounds).expect("headless view");
+        let (handle, endpoint) = connect(engine, view_id);
+        Self::from_parts(Some(handle), Some(Rc::new(RefCell::new(endpoint))), None, None, Some(view_id), None, 0)
+    }
+
+    /// [`Self::headless_content`] on `builder`: the app's content builder
+    /// with a test's own budget and stop (#1612: the H19 pins check the stop
+    /// logic at 2 s, not the wall-clock 30 s).
+    #[cfg(test)]
+    pub(crate) fn headless_content_with(builder: EngineBuilder, bounds: Bounds) -> Self {
+        let thread = ContentThread::spawn(builder, bounds).expect("content thread");
         Self::from_parts(None, None, Some(thread), None, None, None, 0)
     }
 
@@ -432,7 +529,12 @@ impl RustKitView {
             surface,
             accepted_nav: Cell::new(0),
             script_nav: RefCell::new(None),
+            script_nav_initiator: RefCell::new(String::new()),
+            open_requests: RefCell::new(Vec::new()),
+            harvested_initiator: RefCell::new(String::new()),
             latest_commit: RefCell::new(None),
+            window_scroll: RefCell::default(),
+            wheel_mark: Cell::new(None),
             region: RefCell::new(None),
             transparent: Cell::new(false),
             view_id,
@@ -441,6 +543,7 @@ impl RustKitView {
             chrome_updates: RefCell::new(ChromeUpdates::default()),
             ipc_inbox: RefCell::new(Vec::new()),
             internal_reads: RefCell::new(Vec::new()),
+            dialog: RefCell::new(None),
             app_owned: Cell::new(false),
             zoom_level: RefCell::new(1.0),
             visible: RefCell::new(true),
@@ -464,6 +567,8 @@ impl RustKitView {
             pending_load: RefCell::new(None),
             pending_bounds: Cell::new(None),
             pending_attach: Cell::new(None),
+            accessibility_on: Cell::new(false),
+            accessibility: RefCell::new(None),
             #[cfg(test)]
             seen_events: RefCell::new(Vec::new()),
         }
@@ -656,11 +761,24 @@ impl RustKitView {
     /// latency, from the native event's time). Called before the event
     /// is delivered.
     pub fn note_input(&self, event: &rustkit_viewhost::InputEvent) {
-        self.submit(PageCmd::NoteInput {
-            at: event.at,
-            seq: event.seq,
-            kind: rustkit_engine::InputClass::of(&event.kind),
-        });
+        let kind = rustkit_engine::InputClass::of(&event.kind);
+        if self.content.is_some() && !self.app_owned.get() && kind == rustkit_engine::InputClass::Wheel {
+            // scroll_at gives the mark to exactly one presenter.
+            self.wheel_mark.set(Some(rustkit_engine::InputMark { at: event.at, seq: event.seq, kind }));
+        } else {
+            self.submit(PageCmd::NoteInput { at: event.at, seq: event.seq, kind });
+        }
+    }
+
+    /// #1839 R2: the next page loaded here is the app's tab `tab`'s
+    /// (`PageCmd::SetStorageTab`), so its `sessionStorage` is that tab's.
+    /// Queued ahead of the load that shows the tab.
+    ///
+    /// Never dropped (#1839 R1): an inline page busy with a load gets it on
+    /// its channel, and [`Self::load_url_blocking`] applies it before the
+    /// tab's own load starts.
+    pub fn set_storage_tab(&self, tab: u64) {
+        self.submit_queued(PageCmd::SetStorageTab { tab });
     }
 
     /// Route OS keyboard delivery to the content view (first responder).
@@ -782,6 +900,18 @@ impl RustKitView {
     /// before the first load. A web content view is never marked.
     pub fn set_app_owned(&self) {
         self.app_owned.set(true);
+        // CH3.A8: the app's own pages serve an accessibility tree, and a
+        // client's question is answered from one the page builds for it
+        // (the first question has no tree sent yet to answer from).
+        if let Some(id) = self.input_view() {
+            rustkit_viewhost::enable_accessibility(id);
+            if let Some(thread) = &self.content {
+                rustkit_viewhost::set_accessibility_source(
+                    id,
+                    Some(Box::new(thread.accessibility_source())),
+                );
+            }
+        }
         if let Some(thread) = &self.content {
             thread.set_app_owned(true);
         } else {
@@ -803,6 +933,44 @@ impl RustKitView {
             self.submit(PageCmd::SetVisible { visible });
         }
         true
+    }
+
+    /// MULTI-VIEW-TABS: show this tab's page view or hide it behind the
+    /// shown one. The `NSView` is hidden (no input, no drawing) and the page
+    /// hears `SetVisible`. A view with no `NSView` (tests) only hears it.
+    /// Hidden, the page also loses the window's focus: its held input is
+    /// released and it hears `blur` (`PageInput::TabFocus`).
+    ///
+    /// Both commands are queued even while an inline load holds the page
+    /// (R2 on #1842): the load's next safe point applies them, where
+    /// [`Self::submit`] would drop them.
+    pub fn set_tab_shown(&self, shown: bool) {
+        rustkit_viewhost::set_raw_view_hidden(self.host_view, !shown);
+        if !self.is_open() {
+            return;
+        }
+        if *self.visible.borrow() != shown {
+            *self.visible.borrow_mut() = shown;
+            self.submit_queued(PageCmd::SetVisible { visible: shown });
+        }
+        self.submit_queued(PageCmd::Input(PageInput::TabFocus { focused: shown }));
+    }
+
+    /// [`Self::submit`] that never drops: an inline page busy with a load
+    /// gets the command on its channel, read at the load's next safe point.
+    fn submit_queued(&self, cmd: PageCmd) {
+        if let Some(thread) = &self.content {
+            thread.enqueue(cmd);
+            return;
+        }
+        let Some(handle) = self.handle.as_ref() else { return };
+        handle.send(cmd);
+        let Ok(mut endpoint) = self.endpoint.as_ref().expect("inline page endpoint").try_borrow_mut() else {
+            return;
+        };
+        endpoint.drain(self.live_runtime.as_ref());
+        drop(endpoint);
+        self.drop_events();
     }
 
     /// What [`Self::set_page_visible`] last told the page (true until it is called). Tests only.
@@ -835,9 +1003,12 @@ impl RustKitView {
     /// The URL, and whether the user activated the navigation (a click or
     /// a form submit) rather than the page's script.
     pub fn take_script_navigation(&self) -> Option<(String, bool)> {
+        // A take that finds nothing leaves no older navigation's initiator behind.
+        self.script_nav_initiator.borrow_mut().clear();
         if self.content.is_some() {
             self.harvest();
             let (url, replace, from_user, nav_id) = self.script_nav.borrow_mut().take()?;
+            let initiator = std::mem::take(&mut *self.harvested_initiator.borrow_mut());
             // The event loop harvests before it takes (`process_events`,
             // `render`). A URL-bar load or New Tab can start in between and
             // only then is this copy older than the navigation on screen.
@@ -845,12 +1016,50 @@ impl RustKitView {
                 return None;
             }
             self.replace_next.set(replace);
+            *self.script_nav_initiator.borrow_mut() = initiator;
             return Some((url, from_user));
         }
-        let (url, replace) =
+        let (url, replace, initiator) =
             self.ask(|reply| PageCmd::Input(PageInput::TakeNavigation { reply }))??;
         self.replace_next.set(replace);
+        *self.script_nav_initiator.borrow_mut() = initiator;
         Some((url, false))
+    }
+
+    /// The tabs the page asked to open since the last call, oldest first (WINDOW-OPEN:
+    /// `window.open`, a link or form with another target). The caller opens each as a
+    /// new, focused tab. A request from a document the view has since left is dropped.
+    /// WINDOW-OPEN: this view's next load of `url` sends `post` (a form's POST to the new tab
+    /// this view is, VIEW-PER-TAB).
+    pub fn arm_open_post(&self, url: &str, post: rustkit_engine::OpenPost) {
+        self.submit(PageCmd::ArmOpenPost { url: url.to_string(), post });
+    }
+
+    /// WINDOW-OPEN: forget a POST this view armed for `url`: its new tab loads in another view.
+    pub fn disarm_open_post(&self, url: &str) {
+        self.submit(PageCmd::DisarmOpenPost { url: url.to_string() });
+    }
+
+    pub fn take_open_requests(&self) -> Vec<rustkit_engine::OpenRequest> {
+        if self.content.is_some() {
+            self.harvest();
+            let accepted = self.accepted_nav.get();
+            return std::mem::take(&mut *self.open_requests.borrow_mut())
+                .into_iter()
+                .filter(|(_, nav_id)| !stale_nav(accepted, *nav_id))
+                .map(|(r, _)| r)
+                .collect();
+        }
+        self.ask(|reply| PageCmd::Input(PageInput::TakeOpenRequests { reply }))
+            .unwrap_or_default()
+    }
+
+    /// What asked for the navigation [`Self::take_script_navigation`] last
+    /// returned, for the log: `kind=... frames=...` (NAV-FORMS), on both the
+    /// same-thread and the content-thread path; empty for the user's own and
+    /// after a take that returned nothing.
+    pub fn script_navigation_initiator(&self) -> String {
+        self.script_nav_initiator.borrow().clone()
     }
 
     /// Whether a content element currently holds focus.
@@ -996,7 +1205,32 @@ impl RustKitView {
     /// platform says a gesture begins here (a new scroll sequence).
     pub fn scroll_at(&self, x: f32, y: f32, delta_x: f32, delta_y: f32, gesture: bool, began: bool) -> bool {
         if self.content.is_some() {
-            self.submit(PageCmd::Input(PageInput::ScrollAt { x, y, dx: delta_x, dy: delta_y, gesture, began }));
+            self.harvest();
+            let mark = self.wheel_mark.take();
+            let window = if gesture && !self.app_owned.get() && self.surface.is_some() && rustkit_engine::WindowScroll::enabled() {
+                self.latest_commit.borrow_mut().as_mut()
+                    .filter(|frame| !stale_nav(self.accepted_nav.get(), frame.nav_generation))
+                    .map(|frame| self.window_scroll.borrow_mut().step(
+                        frame, (x, y), (delta_x, delta_y), began, mark,
+                    ))
+            } else {
+                self.window_scroll.borrow_mut().end();
+                None
+            };
+            let moved = window.is_some_and(|s| s.moved());
+            if !moved {
+                if let Some(mark) = mark {
+                    self.submit(PageCmd::NoteInput { at: mark.at, seq: mark.seq, kind: mark.kind });
+                }
+            }
+            // Queue adoption ahead of the next click. Drawing uses the
+            // list already held here, even when the page is stuck in JS.
+            self.submit(PageCmd::Input(PageInput::ScrollAt {
+                x, y, dx: delta_x, dy: delta_y, gesture, began, window,
+            }));
+            if moved {
+                self.present_latest();
+            }
             return true;
         }
         self.scroll_by(delta_x, delta_y)
@@ -1236,6 +1470,15 @@ impl RustKitView {
             return;
         }
         let Some(endpoint) = self.endpoint.as_ref().filter(|_| self.is_open()) else { return };
+        // The load before this one has ended, and with it its hold on the
+        // page: apply what was queued meanwhile (a tab switch's
+        // `SetStorageTab`, #1839 R1) before the new document binds. The new
+        // load takes the endpoint directly and would not read it first.
+        if let Ok(mut idle) = endpoint.try_borrow_mut() {
+            idle.drain(self.live_runtime.as_ref());
+            drop(idle);
+            self.drop_events();
+        }
 
         if self.live_runtime.is_none() {
             // Returns after DOMContentLoaded when an inserted script is still
@@ -1280,6 +1523,12 @@ impl RustKitView {
     /// Whether a load is in progress on this thread (flag off).
     pub fn is_loading(&self) -> bool {
         self.pending_load.borrow().is_some()
+    }
+
+    /// Whether the page is loading, as the chrome's spinner shows it: a load
+    /// the event loop drives, or one the content thread last reported.
+    pub fn page_loading(&self) -> bool {
+        self.is_loading() || *self.loading.borrow()
     }
 
     /// Poll the load in progress for at most [`LOAD_SLICE`] (call this in
@@ -1374,6 +1623,20 @@ impl RustKitView {
         if let Some(on) = self.pending_attach.take() {
             let _ = self.devtools_ask(rustkit_engine::DevtoolsQuery::Attach(on));
         }
+    }
+
+    /// Run `script` and hand back its answer on a receiver, on either path:
+    /// the content thread answers after the page's current turn; the inline
+    /// page answers before this returns. A closed receiver: no answer.
+    pub fn eval_answer(&self, script: &str) -> oneshot::Receiver<Result<String, String>> {
+        if let Some(thread) = &self.content {
+            return thread.eval(script);
+        }
+        let (tx, rx) = oneshot::channel();
+        if let Some(answer) = self.ask(|reply| PageCmd::Eval { script: script.to_string(), reply }) {
+            let _ = tx.send(answer);
+        }
+        rx
     }
 
     /// Execute JavaScript synchronously on the flag-off path. The content
@@ -1475,6 +1738,9 @@ impl Drop for RustKitView {
         if self.closed.replace(true) {
             return;
         }
+        if let Some(id) = self.input_view() {
+            rustkit_viewhost::retire_accessibility(id);
+        }
         if let Some(thread) = &self.content {
             thread.shutdown();
             self.view_id = None;
@@ -1512,6 +1778,7 @@ impl RustKitView {
                     if let Some(older) = latest.as_mut() {
                         commit.absorb_undrawn(older);
                     }
+                    self.window_scroll.borrow_mut().reconcile(&mut commit);
                     *latest = Some(commit);
                 }
                 PageEvent::Title { text, .. } => {
@@ -1547,8 +1814,15 @@ impl RustKitView {
                     replace,
                     from_user,
                     nav_id,
+                    initiator,
                 } => {
                     *self.script_nav.borrow_mut() = Some((url, replace, from_user, nav_id));
+                    *self.harvested_initiator.borrow_mut() = initiator;
+                }
+                PageEvent::OpenTab { url, opener, initiator, post, nav_id } => {
+                    self.open_requests
+                        .borrow_mut()
+                        .push((rustkit_engine::OpenRequest { url, opener, initiator, post }, nav_id));
                 }
                 PageEvent::Focused(focused) => self.page_focused.set(focused),
                 PageEvent::TextFocused(text) => self.page_text_focused.set(text),
@@ -1560,12 +1834,120 @@ impl RustKitView {
                     rustkit_viewhost::finish_key_equivalent(token, claimed);
                 }
                 PageEvent::TextInput(state) => self.mirror_text_input(state),
+                PageEvent::Accessibility(tree) => self.keep_accessibility(tree),
                 PageEvent::Cursor(_) | PageEvent::Tooltip(_) | PageEvent::ContextMenu { .. } => {
                     self.pointer_event(&event)
                 }
+                PageEvent::Dialog { request, reply } => self.page_dialog(request, reply),
                 PageEvent::Unresponsive | PageEvent::Closed => {}
             }
         }
+    }
+
+    /// DIALOGS: a dialog the page asked for. The test hook answers it at
+    /// once ([`test_dialog_answer`]); otherwise it waits for the window.
+    fn page_dialog(&self, request: DialogRequest, reply: DialogReply) {
+        if let Some(answer) = test_dialog_answer() {
+            info!(kind = ?request.kind, answer = answer_word(&answer), "Dialog auto-answered (test hook)");
+            reply.answer(answer);
+            return;
+        }
+        // #1838 R2: a view with no window to show the sheet on (a headless
+        // view) cancels at once, as before dialogs were shown; the page never
+        // waits on a dialog nobody can see.
+        if self.host_view == 0 {
+            info!(kind = ?request.kind, "Dialog cancelled: the view has no window");
+            reply.answer(DialogAnswer::Dismiss);
+            return;
+        }
+        info!(kind = ?request.kind, message_len = request.message.len(), frame = request.frame, "Dialog waiting for the window");
+        *self.dialog.borrow_mut() = Some((request, reply));
+    }
+
+    /// DIALOGS: the page's dialog the window has not shown, while the page
+    /// still waits on it (one it gave up on is dropped here).
+    pub fn take_dialog(&self) -> Option<(DialogRequest, DialogReply)> {
+        self.dialog.borrow_mut().take().filter(|(_, reply)| !reply.abandoned())
+    }
+
+    /// CH3.A8: once a turn, keep the page's accessibility tree coming
+    /// while an assistive client listens to this view, and stop it once the
+    /// client has been quiet for the listen window. With nobody listening
+    /// this is one map lookup; the page builds nothing.
+    pub fn sync_accessibility(&self) {
+        let Some(id) = self.input_view() else { return };
+        self.set_accessibility(rustkit_viewhost::accessibility_wanted(id));
+    }
+
+    /// Start (`on`) or stop the page's accessibility trees. Stopping drops
+    /// the tree the view answers from: an answer from a stale tree would
+    /// be wrong, an empty view is only late.
+    pub fn set_accessibility(&self, on: bool) {
+        if self.accessibility_on.get() == on || !self.is_open() {
+            return;
+        }
+        self.accessibility_on.set(on);
+        self.submit(PageCmd::SetAccessibility { on });
+        if !on {
+            self.accessibility.borrow_mut().take();
+            if let Some(id) = self.input_view() {
+                rustkit_viewhost::set_accessibility_tree(id, None);
+            }
+        }
+    }
+
+    /// The newest accessibility tree the page sent (the tests read it; the
+    /// window hands it to the view host as it arrives).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn accessibility_tree(&self) -> Option<Arc<rustkit_viewhost::AxSnapshot>> {
+        self.harvest();
+        self.accessibility.borrow().clone()
+    }
+
+    /// The tree to answer a client's question from now, waiting at most
+    /// `wait`: one the page builds for it, else the newest one it sent.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn accessibility_tree_now(&self, wait: Duration) -> Option<Arc<rustkit_viewhost::AxSnapshot>> {
+        use rustkit_viewhost::AccessibilitySource;
+        let built = self
+            .content
+            .as_ref()
+            .and_then(|thread| thread.accessibility_source().build(wait));
+        built.or_else(|| self.accessibility.borrow().clone())
+    }
+
+    /// The page's accessibility generation now (the tests read it).
+    #[cfg(test)]
+    pub fn accessibility_generation(&self) -> Option<u64> {
+        use rustkit_viewhost::AccessibilitySource;
+        self.content
+            .as_ref()
+            .map(|thread| thread.accessibility_source().generation())
+    }
+
+    /// Do what an assistive client asked of a node (CH3.A8): through the
+    /// page's own activation and focus paths, so its listeners run.
+    pub fn accessibility_action(&self, action: rustkit_viewhost::AxAction) {
+        self.submit(PageCmd::Input(PageInput::Accessibility(action)));
+    }
+
+    fn keep_accessibility(&self, tree: Arc<rustkit_viewhost::AxSnapshot>) {
+        if !self.accessibility_on.get() {
+            return;
+        }
+        // Never an older tree over a newer one (the view host drops it too).
+        if self
+            .accessibility
+            .borrow()
+            .as_ref()
+            .is_some_and(|held| tree.generation < held.generation)
+        {
+            return;
+        }
+        if let Some(id) = self.input_view() {
+            rustkit_viewhost::set_accessibility_tree(id, Some(tree.clone()));
+        }
+        *self.accessibility.borrow_mut() = Some(tree);
     }
 
     /// Keep the page's text-input state where the content view's input
@@ -1624,7 +2006,7 @@ impl RustKitView {
         // Measured (or counted `no_frame`) by that call: a redraw of this
         // commit (a resize) must not measure its inputs again (LAT1c).
         if let Some(latest) = self.latest_commit.borrow_mut().as_mut() {
-            latest.take_inputs();
+            latest.presented();
         }
         if let Err(error) = presented {
             warn!(%error, "content frame was not presented");
@@ -1730,12 +2112,56 @@ fn shown_in_address_bar(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https" | "file")
 }
 
+/// DIALOGS test hook, for the real-window checks: with
+/// `HIWAVE_TEST_HOOKS=1`, `HIWAVE_TEST_DIALOG_ANSWERS` answers the page's
+/// dialogs in order, so automation never shows, clicks or dismisses a real
+/// one: a comma list of `accept`, `dismiss` or `accept:<text>` (a prompt's
+/// text; no commas). Past the list, or with an unknown word, `dismiss`.
+/// Unset (the default): `None`, and the window shows the dialog. Not in
+/// release builds (as the other hooks), where it is always `None`.
+#[cfg(not(any(debug_assertions, feature = "test-hooks")))]
+fn test_dialog_answer() -> Option<DialogAnswer> {
+    None
+}
+
+#[cfg(any(debug_assertions, feature = "test-hooks"))]
+fn test_dialog_answer() -> Option<DialogAnswer> {
+    use std::sync::Mutex;
+    static ANSWERS: std::sync::OnceLock<Option<Mutex<std::collections::VecDeque<String>>>> = std::sync::OnceLock::new();
+    let answers = ANSWERS.get_or_init(|| {
+        let hooks = std::env::var("HIWAVE_TEST_HOOKS").is_ok_and(|v| v == "1");
+        let list = std::env::var("HIWAVE_TEST_DIALOG_ANSWERS").ok().filter(|_| hooks)?;
+        Some(Mutex::new(list.split(',').map(str::to_string).collect()))
+    });
+    let word = answers.as_ref()?.lock().ok()?.pop_front().unwrap_or_default();
+    Some(parse_dialog_answer(&word))
+}
+
+#[cfg_attr(not(any(debug_assertions, feature = "test-hooks")), allow(dead_code))]
+fn parse_dialog_answer(word: &str) -> DialogAnswer {
+    match word.trim() {
+        "accept" => DialogAnswer::Accept,
+        w if w.starts_with("accept:") => DialogAnswer::AcceptWith(w["accept:".len()..].to_string()),
+        _ => DialogAnswer::Dismiss,
+    }
+}
+
+/// The answer's kind for a log line (never a prompt's text).
+fn answer_word(answer: &DialogAnswer) -> &'static str {
+    match answer {
+        DialogAnswer::Accept => "accept",
+        DialogAnswer::AcceptWith(_) => "accept-with-text",
+        DialogAnswer::Dismiss => "dismiss",
+    }
+}
+
 fn stale(accepted: u64, event: &PageEvent) -> bool {
     let nav_id = match event {
         PageEvent::Title { nav_id, .. }
         | PageEvent::Url { nav_id, .. }
         | PageEvent::LoadState { nav_id, .. }
         | PageEvent::NavigateRequested { nav_id, .. }
+        | PageEvent::OpenTab { nav_id, .. }
         | PageEvent::Ipc { nav_id, .. }
         | PageEvent::InternalRead { nav_id, .. } => *nav_id,
         PageEvent::Commit(commit) => commit.nav_generation,
@@ -1743,9 +2169,11 @@ fn stale(accepted: u64, event: &PageEvent) -> bool {
         | PageEvent::TextFocused(_)
         | PageEvent::KeyEquivalentDone { .. }
         | PageEvent::TextInput(_)
+        | PageEvent::Accessibility(_)
         | PageEvent::Cursor(_)
         | PageEvent::Tooltip(_)
         | PageEvent::ContextMenu { .. }
+        | PageEvent::Dialog { .. }
         | PageEvent::Unresponsive
         | PageEvent::Closed => 0,
     };
@@ -1854,13 +2282,57 @@ impl IWebContent for RustKitView {
 mod tests {
     use super::*;
 
+    /// #1838 R2: an app page on a content thread (a panel: Settings' "Clear
+    /// data" asks `confirm()`) gets its dialog answered or taken down, never
+    /// left waiting. With no window to show it on (this headless view), the
+    /// answer is a cancel at once.
+    #[test]
+    fn a_panels_confirm_is_answered() {
+        use std::time::{Duration, Instant};
+        let view = RustKitView::headless_content(Bounds::new(0, 0, 400, 300));
+        view.set_app_owned();
+        view.load_html_internal(
+            "<!doctype html><script>setTimeout(function () { \
+               window.ipc.postMessage(JSON.stringify({ cmd: 'answered', value: String(confirm('Delete?')) })); }, 0);</script>",
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut got = Vec::new();
+        while !got.iter().any(|m: &String| m.contains("answered")) {
+            assert!(Instant::now() < deadline, "the panel's confirm() never returned: {got:?}");
+            if !view.step_load() {
+                view.process_events();
+            }
+            got.extend(view.take_ipc_messages());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(got.iter().any(|m| m.contains(r#""value":"false""#)), "{got:?}");
+    }
+
+    /// The real-window test hook's words (`HIWAVE_TEST_DIALOG_ANSWERS`).
+    #[test]
+    fn the_dialog_test_hook_reads_its_words() {
+        assert_eq!(parse_dialog_answer("accept"), DialogAnswer::Accept);
+        assert_eq!(parse_dialog_answer(" dismiss"), DialogAnswer::Dismiss);
+        assert_eq!(parse_dialog_answer("accept:hi there"), DialogAnswer::AcceptWith("hi there".into()));
+        assert_eq!(parse_dialog_answer("accept:"), DialogAnswer::AcceptWith(String::new()));
+        assert_eq!(parse_dialog_answer("ok"), DialogAnswer::Dismiss);
+        assert_eq!(parse_dialog_answer(""), DialogAnswer::Dismiss);
+    }
+
     #[test]
     fn content_views_get_the_live_script_budget() {
         let builder = content_engine_builder();
         assert_eq!(builder.config().script_budget_ms, 15_000);
-        // Only the script budget is raised: the virtual timer clock and
-        // the engine's own default (parity-capture, the board) stay at 5 s.
-        assert_eq!(builder.config().timer_horizon_ms, 5_000);
+        // A content view runs no timer ahead of real time after `load`
+        // (TOPLEVEL-CLOCK-REAL): with the engine's 5 s horizon, 2.5 s of a
+        // top-level page's timed work after `load` ran in 1 ms of real time
+        // in the app and performance.now() jumped with it, where Chrome
+        // waits each timer out. Captures keep the 5 s horizon (the board's
+        // settle; `EngineConfig::for_parity_testing`).
+        assert_eq!(builder.config().timer_horizon_ms, rustkit_engine::LIVE_TIMER_HORIZON_MS);
+        assert_eq!(rustkit_engine::LIVE_TIMER_HORIZON_MS, 0);
+        assert_eq!(rustkit_engine::EngineConfig::for_parity_testing().timer_horizon_ms, 5_000);
         assert_eq!(rustkit_engine::EngineConfig::default().script_budget_ms, 5_000);
     }
 
@@ -1884,11 +2356,25 @@ mod tests {
         }
     }
 
+    /// R2 on #1842: an app-owned page (chrome, shelf, Inspector, settings)
+    /// has no URL, so a request from it counts as same-origin; with the
+    /// content jar it would send and store the user's site cookies. App pages
+    /// get none (their engine keeps its own, empty jar); web content views get
+    /// the shared one.
+    #[test]
+    fn app_views_do_not_get_the_content_jar() {
+        assert!(app_engine_builder().config().cookie_jar.is_none(), "an app page has no shared jar");
+        assert!(content_view_builder().config().cookie_jar.is_some(), "a content view has the shared jar");
+    }
+
     #[test]
     fn content_views_get_a_budget_for_script_after_the_load() {
         let config = content_engine_builder().config().clone();
         assert!(config.interrupt_scripts_at_budget);
+        // The turn's allowance (frame pacing) is unchanged; a running script
+        // is stopped at 30 s (Pete, 2026-11-21).
         assert_eq!(config.live_turn_budget_ms, 5_000);
+        assert_eq!(config.live_script_stop_ms, Some(30_000));
     }
 
     #[test]
@@ -2272,7 +2758,7 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
     /// #727 Atlas hold, item 3: a click that comes after a live turn the
     /// watchdog stopped (cnn's Agree landed in a 5.03 s turn) reaches its
     /// listener.
-    /// The spin calls `spin()`: Boa's loop limit (row JS1) counts per call frame, so the turn budget, not the iteration cap, stops it.
+    /// The spin calls `spin()`: Boa's loop limit (row JS1) counts per call frame, so the live stop, not the iteration cap, ends it.
     #[test]
     fn a_click_after_a_stopped_live_turn_reaches_its_listener() {
         let url = slow_server(
@@ -2578,26 +3064,50 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
 
     /// Wake the view until its load has ended (either path).
     fn load_and_settle(view: &RustKitView, url: &str) {
+        let mark = log_mark();
         view.wry_load_url(url).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let started = Instant::now();
+        let deadline = started + Duration::from_secs(20);
         loop {
             wake(view);
             let loading = if view.content.is_some() { *view.loading.borrow() } else { view.is_loading() };
-            if !loading && (view.content.is_none() || view.latest_commit.borrow().is_some()) {
+            let committed = view.latest_commit.borrow().is_some();
+            if !loading && (view.content.is_none() || committed) {
                 return;
             }
-            assert!(Instant::now() < deadline, "the load never ended");
+            if Instant::now() >= deadline {
+                // Say where it stalled: the path, the two load flags, and every thread's log since
+                // the load began (the page thread may never have been built, so no thread filter).
+                let lines: Vec<String> = captured_log().lock().unwrap().get(mark..).unwrap_or_default()
+                    .iter().map(|(thread, line)| format!("{thread:?} {line}")).collect();
+                let tail = lines.len().saturating_sub(60);
+                panic!(
+                    "the load never ended: {} path, loading={loading}, committed={committed}, after {:?}; \
+                     {} log lines since the load began, last {}:\n{}",
+                    if view.content.is_some() { "content-thread" } else { "in-process" },
+                    started.elapsed(),
+                    lines.len(),
+                    lines.len() - tail,
+                    lines[tail..].concat()
+                );
+            }
             std::thread::sleep(Duration::from_millis(2));
         }
     }
 
     /// The page's answer to `script`, on either path.
     fn read(view: &RustKitView, script: &str) -> String {
+        read_within(view, script, Duration::from_secs(10))
+    }
+
+    /// `read`, waiting up to `wait` for the answer (a page that is still
+    /// spinning answers only once the live stop ends the spin).
+    fn read_within(view: &RustKitView, script: &str, wait: Duration) -> String {
         let Some(thread) = &view.content else {
             return view.execute_script_sync(script).unwrap_or_default();
         };
         let mut rx = thread.eval(script);
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + wait;
         loop {
             if let Ok(answer) = rx.try_recv() {
                 return answer.unwrap_or_default();
@@ -2627,7 +3137,7 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
     fn a_url_bar_navigation_lands_within_100_ms_while_a_page_script_spins(view: RustKitView) {
         let (base, log) = logging_server(SPIN_PAGE);
         load_and_settle(&view, &base);
-        // A timer the page set spins until the turn budget stops it (5 s).
+        // A timer the page set spins until the live stop ends it (30 s).
         let _ = read(&view, "setTimeout(function () { while (true) {} }, 30); 'armed'");
         let at = Instant::now() + Duration::from_millis(250);
         let late = wake_until(&view, at);
@@ -2651,7 +3161,7 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
     /// M4 acceptance: with a page script spinning, a click is taken by the
     /// window within 100 ms, and the page hears it once the spin is
     /// stopped: queued, never dropped.
-    /// The spin calls `spin()`: Boa's loop limit (row JS1) counts per call frame, so the turn budget, not the iteration cap, stops it.
+    /// The spin calls `spin()`: Boa's loop limit (row JS1) counts per call frame, so the live stop, not the iteration cap, ends it.
     fn a_click_is_taken_within_100_ms_while_a_page_script_spins_and_is_not_dropped(view: RustKitView) {
         let (base, _log) = logging_server(SPIN_PAGE);
         load_and_settle(&view, &base);
@@ -2666,17 +3176,19 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
             late < Duration::from_millis(100) && taken < Duration::from_millis(100),
             "window free {late:?} late, click taken at {taken:?}"
         );
-        // The turn budget (5 s) stops the spin; then the listener runs.
-        let deadline = Instant::now() + Duration::from_secs(15);
+        // The live stop (30 s, LIVE_SCRIPT_STOP_MS) ends the spin; then the
+        // listener runs. The read queues behind the spin, so it waits past it.
+        let deadline = Instant::now() + Duration::from_secs(45);
         loop {
             wake(&view);
-            if read(&view, "String(window.clicks)").contains('1') {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if read_within(&view, "String(window.clicks)", left).contains('1') {
                 break;
             }
             assert!(Instant::now() < deadline, "the click was dropped");
             std::thread::sleep(Duration::from_millis(20));
         }
-        // Heard only once the budget stopped the spin: it was spinning.
+        // Heard only once the live stop ended the spin: it was spinning.
         let heard = at.elapsed();
         assert!(heard > Duration::from_secs(1), "the page was not spinning: heard at {heard:?}");
     }
@@ -2869,6 +3381,74 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
         );
     }
 
+    /// NAV-FORMS (R1 on #1820): the "Script navigation" log line names what
+    /// asked, on both paths: the same-thread view the app runs by default
+    /// (no HIWAVE_CONTENT_THREAD) and the content thread. A take that finds
+    /// nothing leaves no older navigation's initiator behind. Run by
+    /// `cargo test -p hiwave-app --features rustkit --bin hiwave initiator`.
+    #[test]
+    fn a_script_navigation_names_its_initiator_on_both_paths() {
+        for (kind, view) in [("same thread", view()), ("content thread", content_view())] {
+            let (base, _log) =
+                logging_server("<body><script>function goElsewhere(){ location.href = 'elsewhere'; }</script></body>");
+            load_and_settle(&view, &base);
+            let _ = read(&view, "goElsewhere(); 'sent'");
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let url = loop {
+                wake(&view);
+                if let Some((url, _)) = view.take_script_navigation() {
+                    break url;
+                }
+                assert!(Instant::now() < deadline, "{kind}: the page never asked to navigate");
+                std::thread::sleep(Duration::from_millis(5));
+            };
+            assert!(url.ends_with("/elsewhere"), "{kind}: {url}");
+            let initiator = view.script_navigation_initiator();
+            assert!(
+                initiator.starts_with("kind=assign frames=goElsewhere@"),
+                "{kind}: initiator {initiator:?}"
+            );
+            assert!(view.take_script_navigation().is_none(), "{kind}: taken twice");
+            assert_eq!(view.script_navigation_initiator(), "", "{kind}: a stale initiator stayed");
+        }
+    }
+
+    /// WINDOW-OPEN: a person's click that calls `window.open`, and one on a
+    /// `target=_blank` link, reach the app as tabs to open, on both paths: the
+    /// same-thread view the app runs by default and the content thread. Neither
+    /// navigates the page itself. Run by
+    /// `cargo test -p hiwave-app --features rustkit --bin hiwave open_request`.
+    #[test]
+    fn an_open_request_reaches_the_app_on_both_paths() {
+        for (kind, view) in [("same thread", view()), ("content thread", content_view())] {
+            let (base, _log) = logging_server(
+                "<body style=\"margin:0\"><button style=\"display:block;width:200px;height:40px\" \
+                 onclick=\"window.open('popup.html')\">open</button>\
+                 <a href=\"next.html\" target=\"_blank\" style=\"display:block;width:200px;height:40px\">next</a></body>",
+            );
+            load_and_settle(&view, &base);
+            for (x, y, want, opener) in [(20.0, 20.0, "/popup.html", true), (20.0, 60.0, "/next.html", false)] {
+                view.mouse_down_at_point(x, y);
+                let outcome = view.click_at_point(x, y);
+                assert!(outcome.navigate.is_none(), "{kind}: the page itself navigated to {:?}", outcome.navigate);
+                let deadline = Instant::now() + Duration::from_secs(5);
+                let opened = loop {
+                    wake(&view);
+                    let opened = view.take_open_requests();
+                    if !opened.is_empty() {
+                        break opened;
+                    }
+                    assert!(Instant::now() < deadline, "{kind}: no tab requested for {want}");
+                    std::thread::sleep(Duration::from_millis(5));
+                };
+                assert_eq!(opened.len(), 1, "{kind}: {opened:?}");
+                assert!(opened[0].url.ends_with(want), "{kind}: {opened:?}");
+                assert_eq!(opened[0].opener, opener, "{kind}: {opened:?}");
+                assert!(view.take_script_navigation().is_none(), "{kind}: the page navigated itself too");
+            }
+        }
+    }
+
     #[test]
     fn a_buffered_navigation_is_stale_once_a_newer_id_is_accepted() {
         assert!(!stale_nav(4, 4), "the document on screen is still current");
@@ -2997,29 +3577,56 @@ row.forEach(function () { row.forEach(function () { spun++; if (spun % 4096 === 
 row.forEach(function () { row.forEach(function () { spun++; }); });</script>\
 <script>window.after = true;</script></body>";
 
-    /// Load `page` on a production content view and wake it until the load
-    /// has ended. Returns the view, how long the load took and the log it
-    /// wrote.
+    /// The H19 pins' load budget and live stop (#1612): the app's content
+    /// builder with a 500 ms budget and a 2 s stop. The pins check the stop
+    /// logic, not the 30 s: at 30 s each pin cost 30 s of the gate's app
+    /// stage, and in parallel debug runs a bare `while (true)` reached the 1G
+    /// loop-iteration limit (~28 s) before the stop. One pin keeps the real
+    /// 30 s, run alone (`content_thread_the_real_30_s_live_stop_...`).
+    const PIN_BUDGET_MS: u64 = 500;
+    const PIN_STOP_MS: u64 = 2_000;
+
+    fn short_stop_view() -> RustKitView {
+        RustKitView::headless_content_with(
+            content_engine_builder().script_budget_ms(PIN_BUDGET_MS).live_script_stop_ms(PIN_STOP_MS),
+            Bounds::new(0, 0, 400, 300),
+        )
+    }
+
+    /// Load `page` on a content view with the pins' short stop
+    /// ([`short_stop_view`]) and wake it until the load has ended.
     fn load_spin(page: &'static str) -> (RustKitView, Duration, String) {
+        // The subscriber is in place before the content thread starts.
+        let _ = captured_log();
+        load_spin_on(short_stop_view(), page)
+    }
+
+    /// Load `page` on `view` and wake it until the load has ended. Returns
+    /// the view, how long the load took and the log it wrote.
+    fn load_spin_on(view: RustKitView, page: &'static str) -> (RustKitView, Duration, String) {
         let _ = captured_log();
         let mark = log_mark();
-        let view = content_view();
         let (base, _log) = logging_server(page);
         let started = Instant::now();
         view.wry_load_url(&base).unwrap();
         // `loading` is set by the thread's first event; give it a moment.
         let _ = wake_while(&view, Duration::from_millis(300), |_| false);
-        let ended = wake_while(&view, Duration::from_secs(40), |v| !loading(v));
+        let ended = wake_while(&view, Duration::from_secs(60), |v| !loading(v));
         assert!(ended.is_some(), "the load never ended: {}", view_log(&view, mark));
         let log = view_log(&view, mark);
         (view, started.elapsed(), log)
     }
 
-    /// `Script stopped at the script budget source=… elapsed_ms=…`: the
-    /// line the real-window driver reads.
+    /// `Script stopped at the live stop source=… elapsed_ms=…` (or `… at the
+    /// stop grace`, `… at the script budget`: the engine names the stop since
+    /// #1612): the line the real-window driver reads.
     fn budget_stops(log: &str) -> Vec<(String, u64)> {
         log.lines()
-            .filter(|line| line.contains("Script stopped at the script budget"))
+            .filter(|line| {
+                ["live stop", "stop grace", "script budget"]
+                    .iter()
+                    .any(|kind| line.contains(&format!("Script stopped at the {kind} ")))
+            })
             .map(|line| {
                 let field = |name: &str| {
                     line.split_whitespace()
@@ -3032,48 +3639,113 @@ row.forEach(function () { row.forEach(function () { spun++; }); });</script>\
             .collect()
     }
 
+    /// [`budget_stops`] of the page's scripts only. Once a load script has
+    /// been stopped, every lifecycle step after it (`event:*`, the load's
+    /// `timers`) runs with the 50 ms stop grace (#1612: a load pays the 30 s
+    /// live stop once), and one the page
+    /// thread is held in past that (heavy machine load: #1015, #1034) logs
+    /// a stop of its own. That is a claim about the step, not the script
+    /// (T44).
+    fn script_stops(log: &str) -> Vec<(String, u64)> {
+        budget_stops(log)
+            .into_iter()
+            .filter(|(source, _)| !source.starts_with("event:") && source != "timers")
+            .collect()
+    }
+
     /// Stage 1 (watchdog): h19_spin.html's script, during the load, on the
-    /// content thread with the app's builder. Stopped at the 15 s load
-    /// budget, and the log names it and how long it ran.
+    /// content thread with the app's builder. A started load script is
+    /// stopped at the live stop, not at the load budget (load budget fix B,
+    /// Pete 2026-12-02, #1612), and the log names it and how long it ran.
+    /// The pins' 2 s stop past a 500 ms budget ([`short_stop_view`]).
     #[test]
-    fn content_thread_a_load_script_that_never_ends_is_stopped_at_the_15_s_budget_and_logged() {
+    fn content_thread_a_load_script_that_never_ends_is_stopped_at_the_live_stop_and_logged() {
         let (_view, took, log) = load_spin(H19_PAGE);
-        let stops = budget_stops(&log);
+        let stops = script_stops(&log);
         assert_eq!(stops.len(), 1, "{log}");
         assert_eq!(stops[0].0, "inline#1", "{log}");
-        assert!((15_000..16_000).contains(&stops[0].1), "stopped after {} ms", stops[0].1);
-        assert!(took < Duration::from_secs(25), "the load took {took:?}");
+        assert!((PIN_STOP_MS..PIN_STOP_MS + 3_000).contains(&stops[0].1), "stopped after {} ms", stops[0].1);
+        assert!(log.contains("Script stopped at the live stop source=inline#1"), "{log}");
+        assert!(took < Duration::from_secs(20), "the load took {took:?}");
+    }
+
+    /// The same, at the app's real 30 s live stop past its 15 s budget. Run
+    /// alone, not in the parallel app stage (30 s of wall clock):
+    /// `cargo test -p hiwave-app --features rustkit -- --ignored content_thread_the_real_30_s_live_stop`.
+    /// H19_PAGE's spin makes host calls and has no loop statement, so the
+    /// loop-iteration limit cannot end it first.
+    #[test]
+    #[ignore = "the real 30 s live stop: run alone with --ignored (#1612)"]
+    fn content_thread_the_real_30_s_live_stop_ends_a_load_script_that_never_ends() {
+        let _ = captured_log();
+        let (_view, took, log) = load_spin_on(content_view(), H19_PAGE);
+        let stops = script_stops(&log);
+        assert_eq!(stops.len(), 1, "{log}");
+        assert_eq!(stops[0].0, "inline#1", "{log}");
+        assert!((30_000..32_000).contains(&stops[0].1), "stopped after {} ms", stops[0].1);
+        assert!(took < Duration::from_secs(45), "the load took {took:?}");
     }
 
     /// Stage 1: pure JavaScript, no host call and no loop statement (so
     /// neither the deadline's host-call check nor the loop limit can end
-    /// it): the watchdog stops it at the 15 s budget.
+    /// it): the watchdog stops it at the live stop (#1612; the pins' 2 s).
     #[test]
-    fn content_thread_a_pure_js_spin_with_no_host_call_is_stopped_at_the_15_s_budget() {
+    fn content_thread_a_pure_js_spin_with_no_host_call_is_stopped_at_the_live_stop() {
         let (view, took, log) = load_spin(PURE_CALLBACK_SPIN_PAGE);
-        let stops = budget_stops(&log);
+        let stops = script_stops(&log);
         assert_eq!(stops.len(), 1, "{log}");
-        assert!((15_000..16_000).contains(&stops[0].1), "stopped after {} ms", stops[0].1);
-        assert!(took < Duration::from_secs(25), "the load took {took:?}");
+        assert!((PIN_STOP_MS..PIN_STOP_MS + 3_000).contains(&stops[0].1), "stopped after {} ms", stops[0].1);
+        assert!(took < Duration::from_secs(20), "the load took {took:?}");
         // The page still runs script once the load is over.
         assert_eq!(read(&view, "String(typeof window.spun)"), r#"String("number")"#);
     }
 
     /// Stage 1: a bare `while (true) {}`. The 10M loop-iteration count that
     /// used to end it first is gone (JS1: the limit is now a 1G backstop), so
-    /// the load-script budget (about 15 s) ends it, and the log says so
+    /// the live stop (the pins' 2 s; 30 s in the app, #1612) ends it, and the log says so
     /// (until H19 nothing in the log said why the load just took longer).
     #[test]
     fn content_thread_a_bare_while_true_in_a_load_script_is_stopped_and_the_log_says_why() {
-        let (view, took, log) = load_spin(PURE_SPIN_PAGE);
-        assert!(took < Duration::from_secs(25), "the load took {took:?}");
-        let why: Vec<&str> = log
-            .lines()
-            .filter(|line| line.contains("Script stopped at the script budget"))
-            .collect();
-        assert_eq!(why.len(), 1, "no line says why the script ended:\n{log}");
-        assert!(why[0].contains("source=inline#1"), "{}", why[0]);
+        let _ = assert_bare_spin_stopped_and_said(PURE_SPIN_PAGE, "inline#1");
+    }
+
+    /// T44: the same bare loop, with a `load` listener that outlives the
+    /// 50 ms stop grace (`rustkit_js::control::STOP_GRACE`) a lifecycle step
+    /// gets once the loop has been stopped (a load pays the 30 s live stop
+    /// once, #1612). The step's own stop line
+    /// (`source=event:load`) is the one a page thread held past 50 ms in
+    /// that step writes under heavy machine load (#1015 at load ~20, #1034
+    /// at 29): it is not a second line about the loop.
+    #[test]
+    fn content_thread_a_bare_while_true_is_logged_once_when_a_lifecycle_step_is_stopped_too() {
+        let log = assert_bare_spin_stopped_and_said(PURE_SPIN_THEN_HELD_LOAD_PAGE, "inline#2");
+        // The fixture did hold the step: its own line is there.
+        let steps = budget_stops(&log);
+        assert!(steps.iter().any(|(source, _)| source == "event:load"), "{log}");
+    }
+
+    /// [`PURE_SPIN_PAGE`] after a script that holds `load` for 200 ms.
+    const PURE_SPIN_THEN_HELD_LOAD_PAGE: &str = "<body style='margin:0'><p id=p>spin</p>\
+<script>addEventListener('load', function () { var t = Date.now(); while (Date.now() - t < 200) {} });</script>\
+<script>window.first = true; while (true) {}</script>\
+<script>window.after = true;</script></body>";
+
+    /// Loads `page`, whose script `source` is a bare `while (true) {}`, and
+    /// checks the budget ended it and exactly one log line says so. The line
+    /// is written on the page thread before the load ends, so it is waited
+    /// for (bounded) rather than read once; a lifecycle step's own stop is
+    /// not a line about the script ([`script_stops`]).
+    fn assert_bare_spin_stopped_and_said(page: &'static str, source: &str) -> String {
+        let mark = log_mark();
+        let (view, took, _) = load_spin(page);
+        assert!(took < Duration::from_secs(20), "the load took {took:?}");
+        let _ = wake_while(&view, Duration::from_secs(10), |v| !script_stops(&view_log(v, mark)).is_empty());
+        let log = view_log(&view, mark);
+        let why = script_stops(&log);
+        assert_eq!(why.len(), 1, "not one line says why the script ended:\n{log}");
+        assert_eq!(why[0].0, source, "{log}");
         assert_eq!(read(&view, "String(window.first)"), r#"String("true")"#);
+        log
     }
 
     /// Stage 1, after the load: a timer's bare `while (true) {}` is ended,
@@ -3083,9 +3755,10 @@ row.forEach(function () { row.forEach(function () { spun++; }); });</script>\
         let (view, _took, _log) = load_spin(SPIN_PAGE);
         let mark = log_mark();
         let _ = read(&view, "setTimeout(function () { while (true) {} }, 30); 'armed'");
-        let said = wake_while(&view, Duration::from_secs(20), |v| {
+        // The live stop is 30 s (Pete, 2026-11-21).
+        let said = wake_while(&view, Duration::from_secs(45), |v| {
             let log = view_log(v, mark);
-            log.contains("Script stopped at the loop-iteration limit") || log.contains("Script stopped at the script budget")
+            log.contains("Script stopped at the loop-iteration limit") || !budget_stops(&log).is_empty()
         });
         assert!(said.is_some(), "no line says why the timer ended:\n{}", view_log(&view, mark));
     }
@@ -3093,7 +3766,7 @@ row.forEach(function () { row.forEach(function () { spun++; }); });</script>\
     /// i0a_spin.html on the content thread, without the driver's Cmd+T (the
     /// new tab is loaded into the same content view, so the page it was
     /// measuring is gone). The page ticks; a timer then starts a spin the
-    /// live turn budget (5 s) stops, and a timer due in the same turn asks
+    /// live stop (30 s) stops, and a timer due in the same turn asks
     /// for `/asked`.
     const RECOVERY_PAGE: &str = "<body style='margin:0;background:#fff'><p id=p>alive</p>\
 <div style='width:200px;height:100px;background:#00ff00'></div>\
@@ -3109,7 +3782,7 @@ window.go = function () {\
 </script></body>";
 
     /// Loads [`RECOVERY_PAGE`], starts the spin and wakes the view until the
-    /// live turn budget has stopped it. Returns the view, the log mark at the
+    /// live stop has stopped it. Returns the view, the log mark at the
     /// stop and the green frame it showed before.
     fn spin_and_stop() -> (RustKitView, Arc<std::sync::Mutex<Vec<(String, Instant)>>>, usize) {
         let _ = captured_log();
@@ -3121,7 +3794,8 @@ window.go = function () {\
         assert!(ticking.is_some(), "the loaded page never ticked");
         assert!(green_frame(&view), "the page's frame is not green before the spin");
         let _ = read(&view, "window.go(); 'armed'");
-        let stopped = wake_while(&view, Duration::from_secs(20), |v| {
+        // The live stop is 30 s (Pete, 2026-11-21).
+        let stopped = wake_while(&view, Duration::from_secs(45), |v| {
             budget_stops(&view_log(v, mark)).iter().any(|(source, _)| source == "timers")
         });
         assert!(stopped.is_some(), "the spin was never stopped:\n{}", view_log(&view, mark));

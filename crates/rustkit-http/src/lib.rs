@@ -26,8 +26,73 @@ use url::Url;
 
 mod addr;
 pub mod cookies;
-pub use cookies::{CookieJar, CookieSource};
+#[cfg(test)]
+mod cookies_persist_tests;
+#[cfg(test)]
+mod no_body_tests;
+#[cfg(test)]
+mod redirect_method_tests;
+pub use cookies::{CookieChange, CookieJar, CookieKey, CookieObserver, CookieSource, PersistentCookie};
 pub use addr::{is_local_name, is_public_ip, AddressPolicy, Resolve, ResolveFuture, SystemResolver};
+
+/// The request that follows a redirect (Fetch "HTTP-redirect fetch", step 12), as Chrome 148 sends
+/// it (measured with a form POST, 2026-12-09).
+///
+/// - A GET or HEAD with no body keeps its method (HEAD stays HEAD) and carries nothing else:
+///   the long-standing behaviour for page loads, unchanged here.
+/// - A POST after a 301 or 302, and any method but GET or HEAD after a 303, becomes a GET with
+///   no body, and drops the body's headers (Content-Type, Content-Length, Content-Encoding,
+///   Content-Language, Content-Location) and Origin.
+/// - Anything else (a 307 or 308, or a method the 301/302/303 rule leaves alone) keeps its method,
+///   body and headers.
+/// - The Cookie header is never carried (the jar sends each hop its own). Across origins
+///   Authorization goes too, the Referer shrinks to the origin alone (and goes on an https to
+///   http downgrade), and an Origin that is kept reads `null`.
+fn redirect_request(
+    method: &Method,
+    status: StatusCode,
+    headers: &HeaderMap,
+    body: &Option<Bytes>,
+    from: &Url,
+    to: &Url,
+) -> (Method, HeaderMap, Option<Bytes>) {
+    use http::header::{
+        AUTHORIZATION, CONTENT_ENCODING, CONTENT_LANGUAGE, CONTENT_LENGTH, CONTENT_LOCATION, CONTENT_TYPE, COOKIE,
+        ORIGIN, PROXY_AUTHORIZATION, REFERER,
+    };
+    if (method == Method::GET || method == Method::HEAD) && body.is_none() {
+        let next = if method == Method::HEAD { Method::HEAD } else { Method::GET };
+        return (next, HeaderMap::new(), None);
+    }
+    let code = status.as_u16();
+    let becomes_get = ((code == 301 || code == 302) && method == Method::POST) || code == 303;
+    let mut next = headers.clone();
+    next.remove(COOKIE);
+    let (next_method, next_body) = if becomes_get {
+        for name in [CONTENT_TYPE, CONTENT_LENGTH, CONTENT_ENCODING, CONTENT_LANGUAGE, CONTENT_LOCATION, ORIGIN] {
+            next.remove(name);
+        }
+        (Method::GET, None)
+    } else {
+        (method.clone(), body.clone())
+    };
+    if from.origin() != to.origin() {
+        next.remove(AUTHORIZATION);
+        next.remove(PROXY_AUTHORIZATION);
+        if next.contains_key(ORIGIN) {
+            next.insert(ORIGIN, HeaderValue::from_static("null"));
+        }
+        if let Some(referer) = next.get(REFERER).and_then(|v| v.to_str().ok()).and_then(|v| Url::parse(v).ok()) {
+            let downgrade = referer.scheme() == "https" && to.scheme() == "http";
+            let origin = referer.origin();
+            match HeaderValue::from_str(&format!("{}/", origin.ascii_serialization())) {
+                Ok(value) if !downgrade && origin.is_tuple() => next.insert(REFERER, value),
+                _ => next.remove(REFERER),
+            };
+        }
+    }
+    (next_method, next, next_body)
+}
 
 /// HTTP client errors.
 #[derive(Error, Debug)]
@@ -117,21 +182,19 @@ impl Response {
     }
 }
 
-/// The honest HiWave user agent: real product, real engine, real platform.
+pub use rustkit_common::identity;
+
+/// HiWave's user agent: the one network identity profile
+/// (docs/NETWORK_IDENTITY.md, `rustkit_common::identity`).
 ///
-/// NEVER Chrome's UA — the network lane's constitution. The Mozilla/5.0
-/// prefix is the universal compatibility token every shipping browser keeps;
-/// everything after it says exactly what we are. amazon's WAF measurably
-/// scores UA/TLS coherence (diagnosis, exchange #276), so this string ships
-/// in the same change as the rustls profile, never separately.
+/// A Chromium-family compatibility string naming the pinned Chrome major,
+/// with HiWave as the product token, and the same identity everywhere: this
+/// header, its `Sec-CH-UA` client hints and the page's `navigator`. amazon's
+/// WAF measurably scores UA/TLS coherence (diagnosis, exchange #276), and the
+/// Safari 17.4 claim this replaced was incoherent with a rustls + h2 client
+/// and with a navigator that said "RustKit/1.0".
 pub fn default_user_agent() -> String {
-    #[cfg(target_os = "macos")]
-    let platform = "Macintosh; Intel Mac OS X 10_15_7";
-    #[cfg(target_os = "windows")]
-    let platform = "Windows NT 10.0; Win64; x64";
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let platform = "X11; Linux x86_64";
-    format!("Mozilla/5.0 ({platform}) HiWave/1.0 RustKit/1.0")
+    identity::user_agent().to_string()
 }
 
 
@@ -147,59 +210,187 @@ pub fn default_user_agent() -> String {
 /// its first scar. Approach and measurements from Atlas's
 /// rs-tls-roots-once (307fc8e), rebuilt here against post-#355 develop —
 /// #355 already removed the second (per-connection) load site.
+///
+/// NET-LAZY-TLS: asked for on a client's first https connection, never when it is built. The
+/// platform read runs on tokio's blocking pool, so the connecting runtime (the content thread's
+/// current-thread one) keeps running; see [`RootsCell`] for the retries and the failure hold.
 #[cfg(not(feature = "native-tls"))]
-fn platform_roots() -> Result<Arc<tokio_rustls::rustls::RootCertStore>, HttpError> {
-    static ROOTS: RootsCache = std::sync::Mutex::new(None);
-    roots_cached(&ROOTS, || {
-        let mut roots = tokio_rustls::rustls::RootCertStore::empty();
-        let loaded = rustls_native_certs::load_native_certs();
-        let mut rejected = 0usize;
-        for cert in loaded.certs {
-            // A single unparseable platform cert must not kill the store.
-            if roots.add(cert).is_err() {
-                rejected += 1;
-            }
-        }
-        let mut diagnostics = String::new();
-        if !loaded.errors.is_empty() || rejected > 0 {
-            diagnostics = format!(
-                "{} load errors, {} rejected certs, accepted {}",
-                loaded.errors.len(),
-                rejected,
-                roots.len()
-            );
-            if let Some(first) = loaded.errors.first() {
-                diagnostics.push_str(&format!(", first error: {first}"));
-            }
-            warn!(target: "rustkit_http::roots", "platform root load: {diagnostics}");
-        }
-        (roots, diagnostics)
-    })
+async fn platform_roots() -> Result<Arc<RootStore>, HttpError> {
+    static ROOTS: std::sync::LazyLock<RootsCell> = std::sync::LazyLock::new(RootsCell::default);
+    #[cfg(any(test, feature = "test-hooks"))]
+    if let Some((cell, load)) = ROOTS_OVERRIDE.with(|o| o.borrow().as_ref().map(|(c, l, _)| (c.clone(), l.clone()))) {
+        return cell.get(load, ROOT_LOAD_FAILURE_HOLD).await;
+    }
+    ROOTS.get(Arc::new(load_platform_roots), ROOT_LOAD_FAILURE_HOLD).await
 }
 
-type RootsCache = std::sync::Mutex<Option<Arc<tokio_rustls::rustls::RootCertStore>>>;
-
-fn roots_cached(
-    cache: &RootsCache,
-    load: impl FnOnce() -> (tokio_rustls::rustls::RootCertStore, String),
-) -> Result<Arc<tokio_rustls::rustls::RootCertStore>, HttpError> {
-    let mut slot = cache.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(roots) = slot.as_ref() {
-        return Ok(roots.clone());
+/// One read of the platform's roots (blocking: the macOS keychain).
+#[cfg(not(feature = "native-tls"))]
+fn load_platform_roots() -> (RootStore, String) {
+    let mut roots = RootStore::empty();
+    let loaded = rustls_native_certs::load_native_certs();
+    let mut rejected = 0usize;
+    for cert in loaded.certs {
+        // A single unparseable platform cert must not kill the store.
+        if roots.add(cert).is_err() {
+            rejected += 1;
+        }
     }
-    // Only a usable store is cached: a transient platform failure (keychain
-    // busy under load) must not turn every later handshake into an error.
-    let (roots, diagnostics) = load();
-    let roots = Arc::new(roots);
-    if roots.is_empty() {
-        return Err(HttpError::TlsError(if diagnostics.is_empty() {
-            "no usable platform root certificates".into()
+    let mut diagnostics = String::new();
+    if !loaded.errors.is_empty() || rejected > 0 {
+        diagnostics = format!(
+            "{} load errors, {} rejected certs, accepted {}",
+            loaded.errors.len(),
+            rejected,
+            roots.len()
+        );
+        if let Some(first) = loaded.errors.first() {
+            diagnostics.push_str(&format!(", first error: {first}"));
+        }
+        warn!(target: "rustkit_http::roots", "platform root load: {diagnostics}");
+    }
+    (roots, diagnostics)
+}
+
+#[cfg_attr(feature = "native-tls", allow(dead_code))] // the rustls path's (`platform_roots`)
+type RootStore = tokio_rustls::rustls::RootCertStore;
+/// One blocking read of a root store and why it is empty, if it is.
+#[cfg_attr(feature = "native-tls", allow(dead_code))] // the rustls path's (`platform_roots`)
+type RootsLoad = Arc<dyn Fn() -> (RootStore, String) + Send + Sync>;
+
+/// NET-LAZY-TLS: how many times one load asks the platform before it fails, and the pauses
+/// between: the macOS keychain read behind the roots fails now and then under load
+/// ("failed to load user trust settings: I/O error") and answers on a second try.
+#[cfg_attr(feature = "native-tls", allow(dead_code))] // the rustls path's (`platform_roots`)
+const ROOT_LOAD_ATTEMPTS: usize = 3;
+#[cfg_attr(feature = "native-tls", allow(dead_code))] // the rustls path's (`platform_roots`)
+const ROOT_LOAD_RETRY_PAUSE: Duration = Duration::from_millis(50);
+/// NET-LAZY-TLS (R1 on #1413): how long a failed load is the answer before the platform is asked
+/// again, so K connections after a failure do not each pay the retries.
+#[cfg_attr(feature = "native-tls", allow(dead_code))] // the rustls path's (`platform_roots`)
+const ROOT_LOAD_FAILURE_HOLD: Duration = Duration::from_secs(1);
+
+/// A root store: loaded once and kept for the process, or a failed load kept for a moment.
+///
+/// `state` is only ever locked for a read or a write, never across a load or a pause; `loading`
+/// lets one load run at a time, and whoever waited for it takes its answer. A load asks the
+/// platform up to [`ROOT_LOAD_ATTEMPTS`] times on the blocking pool, pausing with tokio's timer.
+/// Only a usable store is kept: a transient platform failure (keychain busy under load) must not
+/// turn every later handshake into an error, so a failure is the answer only for `hold`.
+#[derive(Default)]
+#[cfg_attr(feature = "native-tls", allow(dead_code))] // the rustls path's (`platform_roots`)
+struct RootsCell {
+    state: std::sync::Mutex<RootsState>,
+    loading: tokio::sync::Mutex<()>,
+}
+
+#[derive(Default)]
+#[cfg_attr(feature = "native-tls", allow(dead_code))] // the rustls path's (`platform_roots`)
+struct RootsState {
+    roots: Option<Arc<RootStore>>,
+    failed: Option<(std::time::Instant, String)>,
+}
+
+#[cfg_attr(feature = "native-tls", allow(dead_code))] // the rustls path's (`platform_roots`)
+impl RootsCell {
+    fn known(&self, hold: Duration) -> Option<Result<Arc<RootStore>, HttpError>> {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(roots) = &state.roots {
+            return Some(Ok(roots.clone()));
+        }
+        match &state.failed {
+            Some((at, why)) if at.elapsed() < hold => Some(Err(HttpError::TlsError(why.clone()))),
+            _ => None,
+        }
+    }
+
+    async fn get(&self, load: RootsLoad, hold: Duration) -> Result<Arc<RootStore>, HttpError> {
+        if let Some(known) = self.known(hold) {
+            return known;
+        }
+        let _one_load = self.loading.lock().await;
+        if let Some(known) = self.known(hold) {
+            return known;
+        }
+        let mut diagnostics = String::new();
+        for attempt in 0..ROOT_LOAD_ATTEMPTS {
+            if attempt > 0 {
+                tokio::time::sleep(ROOT_LOAD_RETRY_PAUSE * attempt as u32).await;
+            }
+            let load = load.clone();
+            let (roots, why) = tokio::task::spawn_blocking(move || load())
+                .await
+                .map_err(|e| HttpError::TlsError(format!("platform root load did not finish: {e}")))?;
+            if !roots.is_empty() {
+                let roots = Arc::new(roots);
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                state.roots = Some(roots.clone());
+                state.failed = None;
+                return Ok(roots);
+            }
+            diagnostics = why;
+        }
+        let why = if diagnostics.is_empty() {
+            "no usable platform root certificates".to_string()
         } else {
             format!("no usable platform root certificates ({diagnostics})")
-        }));
+        };
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).failed = Some((std::time::Instant::now(), why.clone()));
+        Err(HttpError::TlsError(why))
     }
-    *slot = Some(roots.clone());
-    Ok(roots)
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+type RootsOverride = Option<(Arc<RootsCell>, RootsLoad, Arc<std::sync::atomic::AtomicUsize>)>;
+
+#[cfg(any(test, feature = "test-hooks"))]
+thread_local! {
+    /// NET-LAZY-TLS test seam: on this thread, loading the platform roots fails with this reason
+    /// and counts the attempts (`fail_platform_roots_on_this_thread`).
+    static ROOTS_OVERRIDE: std::cell::RefCell<RootsOverride> = const { std::cell::RefCell::new(None) };
+}
+
+/// The attempts to load the platform roots on this thread since
+/// [`fail_platform_roots_on_this_thread`]; the override ends when this is dropped.
+#[cfg(any(test, feature = "test-hooks"))]
+#[doc(hidden)]
+pub struct PlatformRootsProbe {
+    loads: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+impl PlatformRootsProbe {
+    /// How many times the platform roots were loaded for this thread's connections.
+    pub fn loads(&self) -> usize {
+        self.loads.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+impl Drop for PlatformRootsProbe {
+    fn drop(&mut self) {
+        ROOTS_OVERRIDE.with(|o| *o.borrow_mut() = None);
+    }
+}
+
+/// Test seam (NET-LAZY-TLS; the `test-hooks` feature, never in a shipped build): until the
+/// returned probe is dropped, every load of the platform roots for a connection made ON THIS
+/// THREAD finds none and fails with `reason` (the keychain read that flakes under load), and is
+/// counted. Its own store and failure hold, outside the process cache. The override is read on
+/// the connecting thread: a connection made on another thread (a multi-thread runtime's worker)
+/// does not see it, and `loads() == 0` would then hold for the wrong reason, so use it with a
+/// current-thread runtime.
+#[cfg(any(test, feature = "test-hooks"))]
+#[doc(hidden)]
+pub fn fail_platform_roots_on_this_thread(reason: &str) -> PlatformRootsProbe {
+    let loads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (counted, reason) = (loads.clone(), reason.to_string());
+    let load: RootsLoad = Arc::new(move || {
+        counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        (RootStore::empty(), reason.clone())
+    });
+    ROOTS_OVERRIDE.with(|o| *o.borrow_mut() = Some((Arc::new(RootsCell::default()), load, loads.clone())));
+    PlatformRootsProbe { loads }
 }
 
 /// ALPN outcome of a TLS handshake.
@@ -243,8 +434,11 @@ pub struct Client {
     /// Where `Set-Cookie` goes and `Cookie` comes from, at every hop; `None`
     /// sends and keeps no cookies.
     cookies: Option<Arc<CookieJar>>,
+    /// NET-LAZY-TLS: built on the first https connection (`tls_connector`), shared by the
+    /// client's clones: a client that never speaks TLS (data:, blob:, file:, about:, plain http)
+    /// never reads the platform roots.
     #[cfg(not(feature = "native-tls"))]
-    tls_connector: TlsConnector,
+    tls_connector: Arc<std::sync::Mutex<Option<TlsConnector>>>,
     #[cfg(feature = "native-tls")]
     tls_connector: tokio_native_tls::TlsConnector,
 }
@@ -309,7 +503,26 @@ impl Client {
         // currently keep speaking HTTP/1.1 only when the peer permits it —
         // see `connect_tls`, which records the negotiated protocol so the
         // caller can refuse mismatches loudly instead of desyncing.
-        let roots = platform_roots()?;
+        Ok(Self {
+            config,
+            address_policy: AddressPolicy::default(),
+            resolver: Arc::new(SystemResolver),
+            max_body: None,
+            cookies: None,
+            tls_connector: Arc::new(std::sync::Mutex::new(None)),
+        })
+    }
+
+    /// NET-LAZY-TLS: the client's TLS connector, built on first use from the platform roots
+    /// (loaded once per process, `platform_roots`). A failed load is this connection's error and
+    /// is not kept: the next https connection tries again.
+    #[cfg(not(feature = "native-tls"))]
+    async fn tls_connector(&self) -> Result<TlsConnector, HttpError> {
+        // The slot is locked for a look or a store only, never across the load.
+        if let Some(connector) = self.tls_connector.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            return Ok(connector.clone());
+        }
+        let roots = platform_roots().await?;
 
         // When multiple crypto providers (e.g. aws-lc-rs from rustkit-http and ring from
         // reqwest in the workspace) are active, rustls requires an explicit default provider
@@ -326,16 +539,10 @@ impl Client {
         // a silent protocol desync.
         tls_config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
 
-        let tls_connector = TlsConnector::from(Arc::new(tls_config));
-
-        Ok(Self {
-            config,
-            address_policy: AddressPolicy::default(),
-            resolver: Arc::new(SystemResolver),
-            max_body: None,
-            cookies: None,
-            tls_connector,
-        })
+        let connector = TlsConnector::from(Arc::new(tls_config));
+        let mut slot = self.tls_connector.lock().unwrap_or_else(|e| e.into_inner());
+        // Two connections that built at once keep the first; both are the same configuration.
+        Ok(slot.get_or_insert(connector).clone())
     }
 
     /// Open a TLS connection and report the ALPN-negotiated protocol.
@@ -356,7 +563,8 @@ impl Client {
             .map_err(|e| HttpError::TlsError(format!("invalid server name: {e}")))?;
 
         let tls_stream = self
-            .tls_connector
+            .tls_connector()
+            .await?
             .connect(server_name, stream)
             .await
             .map_err(|e| HttpError::TlsError(e.to_string()))?;
@@ -383,6 +591,11 @@ impl Client {
     pub fn with_resolver(mut self, resolver: Arc<dyn Resolve>) -> Self {
         self.resolver = resolver;
         self
+    }
+
+    /// Whether this client follows redirects itself.
+    pub fn follows_redirects(&self) -> bool {
+        self.config.follow_redirects
     }
 
     /// The same client, following redirects or not. With `false` a 3xx comes
@@ -501,9 +714,18 @@ impl Client {
                     .join(location)
                     .map_err(|e| HttpError::InvalidUrl(e.to_string()))?;
                 debug!(from = %url, to = %redirect_url, "Following redirect");
-                let mut followed =
-                    Box::pin(self.request_url(Method::GET, redirect_url, HeaderMap::new(), None, redirect_count + 1))
-                        .await?;
+                // The next hop's method, headers and body (Fetch "HTTP-redirect fetch"): see
+                // `redirect_request`.
+                let (next_method, next_headers, next_body) =
+                    redirect_request(&method, response.status, &headers, &body, &url, &redirect_url);
+                let mut followed = Box::pin(self.request_url(
+                    next_method,
+                    redirect_url,
+                    next_headers,
+                    next_body,
+                    redirect_count + 1,
+                ))
+                .await?;
                 followed.redirect_chain.insert(0, (url, response.status));
                 return Ok(followed);
             }
@@ -569,7 +791,8 @@ impl Client {
     where
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
     {
-        let (mut send_request, connection) = h2::client::handshake(stream)
+        let (mut send_request, connection) = h2_client_builder()
+            .handshake(stream)
             .await
             .map_err(|e| HttpError::ConnectionFailed(format!("h2 handshake: {e}")))?;
 
@@ -694,6 +917,13 @@ impl Client {
         writeln!(request, "Host: {}\r", host_header)?;
         writeln!(request, "Connection: keep-alive\r")?;
         writeln!(request, "User-Agent: {}\r", self.config.user_agent)?;
+        if identity::sends_client_hints(url.scheme(), host) {
+            for (name, value) in identity::client_hint_headers(&self.config.user_agent).into_iter().flatten() {
+                // Lowercase, as Chromium writes these on HTTP/1.1 (measured:
+                // Chromium 143 to a loopback server).
+                writeln!(request, "{}: {}\r", name, value)?;
+            }
+        }
 
         let canonical = |name: &str| -> String {
             // HTTP/1.1 browser casing: Title-Case per hyphenated segment,
@@ -745,7 +975,7 @@ image/avif,image/webp,*/*;q=0.8",
 
         // Remaining caller headers, canonical casing, after the known set.
         for (name, value) in headers.iter() {
-            if name.as_str() == "host" || written.contains(&name.as_str()) {
+            if name.as_str() == "host" || written.contains(&name.as_str()) || is_identity_header(name.as_str()) {
                 continue;
             }
             if let Ok(v) = value.to_str() {
@@ -770,36 +1000,54 @@ image/avif,image/webp,*/*;q=0.8",
 
         writer.flush().await?;
 
-        // Read response status line
-        let mut status_line = String::new();
-        reader.read_line(&mut status_line).await?;
+        // Read the status line and headers. Interim 1xx responses (100
+        // Continue, 103 Early Hints) come ahead of the final one on the same
+        // connection and are discarded with their headers (RFC 9110 §15.2);
+        // 101 Switching Protocols is final.
+        let (version, status, response_headers) = loop {
+            let mut status_line = String::new();
+            reader.read_line(&mut status_line).await?;
+            let (version, status) = parse_status_line(&status_line)?;
 
-        let (version, status) = parse_status_line(&status_line)?;
+            let mut response_headers = HeaderMap::new();
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).await?;
+                let line = line.trim();
+                if line.is_empty() {
+                    break;
+                }
 
-        // Read headers
-        let mut response_headers = HeaderMap::new();
-        loop {
-            let mut line = String::new();
-            reader.read_line(&mut line).await?;
-            let line = line.trim();
-            if line.is_empty() {
-                break;
-            }
-
-            if let Some((name, value)) = line.split_once(':') {
-                if let (Ok(n), Ok(v)) = (
-                    HeaderName::try_from(name.trim()),
-                    HeaderValue::try_from(value.trim()),
-                ) {
-                    response_headers.insert(n, v);
+                if let Some((name, value)) = line.split_once(':') {
+                    if let (Ok(n), Ok(v)) = (
+                        HeaderName::try_from(name.trim()),
+                        HeaderValue::try_from(value.trim()),
+                    ) {
+                        response_headers.insert(n, v);
+                    }
                 }
             }
-        }
 
-        // Read body
-        let body = read_body(&mut reader, &response_headers, self.max_body).await?;
-        let encoded_len = body.len() as u64;
-        let body = decode_content_encoding_capped(body, &mut response_headers, self.max_body)?;
+            if status.is_informational() && status != StatusCode::SWITCHING_PROTOCOLS {
+                trace!(status = %status, "Interim response skipped");
+                continue;
+            }
+            break (version, status, response_headers);
+        };
+        let mut response_headers = response_headers;
+
+        // Read body. A response to HEAD, and any 1xx/204/304, ends at the
+        // blank line whatever its Content-Length or Transfer-Encoding says
+        // (RFC 9112 §6.3): reading on would wait forever on a keep-alive
+        // connection (vk's adblock HEAD probe: 301 + chunked, no body).
+        // Its headers are kept as sent, so no decoding either.
+        let (body, encoded_len) = if response_has_no_body(method, status) {
+            (Bytes::new(), 0)
+        } else {
+            let body = read_body(&mut reader, &response_headers, self.max_body).await?;
+            let encoded_len = body.len() as u64;
+            (decode_content_encoding_capped(body, &mut response_headers, self.max_body)?, encoded_len)
+        };
 
         trace!(status = %status, body_len = body.len(), "Response received");
 
@@ -932,6 +1180,40 @@ fn is_h2_illegal_request_header(name: &str) -> bool {
     )
 }
 
+/// SETTINGS_INITIAL_WINDOW_SIZE the h2 client advertises: how many body bytes
+/// one stream may receive before it must send WINDOW_UPDATE. The protocol
+/// default is 65,535, which turned a 2.26 MB download into ~35 round trips
+/// (H2-WINDOW-SIZE). Chrome advertises 6 MiB (6,291,456); we match it.
+const H2_INITIAL_STREAM_WINDOW: u32 = 6 * 1024 * 1024;
+
+/// Connection-level receive window, sent as a WINDOW_UPDATE on stream 0 right
+/// after the preface (the connection window cannot be set via SETTINGS).
+/// Chrome uses 15 MiB (15,728,640); we match it.
+const H2_INITIAL_CONNECTION_WINDOW: u32 = 15 * 1024 * 1024;
+
+/// The one h2 client configuration every h2 connection uses. Only the flow
+/// control windows differ from h2's defaults. Max frame size stays at the
+/// 16,384 default, which is also what Chrome advertises. Chrome's header table
+/// size (65,536) and max header list size (262,144) are not mirrored: each h2
+/// connection carries one request today, so a larger HPACK table buys nothing.
+/// Capacity is released per received chunk in `send_request_h2`, so the window
+/// refills as the body is read.
+fn h2_client_builder() -> h2::client::Builder {
+    let mut builder = h2::client::Builder::new();
+    builder
+        .initial_window_size(H2_INITIAL_STREAM_WINDOW)
+        .initial_connection_window_size(H2_INITIAL_CONNECTION_WINDOW);
+    builder
+}
+
+/// Headers the client's identity owns (`User-Agent` and the UA client
+/// hints): a caller's copy is never sent, so a document's identity is the
+/// one its client was built with (docs/NETWORK_IDENTITY.md, frozen per
+/// document).
+fn is_identity_header(name: &str) -> bool {
+    name.eq_ignore_ascii_case("user-agent") || name.to_ascii_lowercase().starts_with("sec-ch-ua")
+}
+
 /// Header pairs `send_request_h2` writes onto the request, in emission order.
 /// Caller headers that are connection-specific, already emitted, or the
 /// user-agent (set from config) are dropped.
@@ -960,6 +1242,14 @@ image/avif,image/webp,*/*;q=0.8",
         HeaderName::from_static("user-agent"),
         HeaderValue::from_str(user_agent).unwrap_or_else(|_| HeaderValue::from_static("")),
     ));
+    // h2 here is always TLS: a potentially trustworthy origin, so the
+    // profile's low-entropy client hints ride with its UA.
+    for (name, value) in identity::client_hint_headers(user_agent).into_iter().flatten() {
+        out.push((
+            HeaderName::from_static(name),
+            HeaderValue::from_str(&value).unwrap_or_else(|_| HeaderValue::from_static("")),
+        ));
+    }
     let mut written: Vec<&str> = vec![];
     for (name, default) in ORDERED_H2 {
         // Same as before the extract: a non-UTF-8 caller value falls through
@@ -979,7 +1269,7 @@ image/avif,image/webp,*/*;q=0.8",
     }
     for (name, value) in headers.iter() {
         let n = name.as_str();
-        if written.contains(&n) || is_h2_illegal_request_header(n) || n == "user-agent" {
+        if written.contains(&n) || is_h2_illegal_request_header(n) || is_identity_header(n) {
             continue;
         }
         out.push((name.clone(), value.clone()));
@@ -1054,6 +1344,14 @@ fn decode_content_encoding_capped(
     headers.remove("content-encoding");
     headers.remove("content-length");
     Ok(Bytes::from(out))
+}
+
+/// RFC 9112 §6.3: these responses carry no body regardless of framing headers.
+fn response_has_no_body(method: &Method, status: StatusCode) -> bool {
+    *method == Method::HEAD
+        || status.is_informational()
+        || status == StatusCode::NO_CONTENT
+        || status == StatusCode::NOT_MODIFIED
 }
 
 /// Read response body based on headers.
@@ -1253,9 +1551,17 @@ impl Client {
         };
         let path = if path.is_empty() { "/" } else { &path };
 
+        // The same identity as every other request: UA, then its client
+        // hints to a potentially trustworthy origin.
+        let mut hints = String::new();
+        if identity::sends_client_hints(url.scheme(), host) {
+            for (name, value) in identity::client_hint_headers(&self.config.user_agent).into_iter().flatten() {
+                hints.push_str(&format!("{name}: {value}\r\n"));
+            }
+        }
         let request = format!(
-            "GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {}\r\nAccept: */*\r\nConnection: close\r\n\r\n",
-            path, host, self.config.user_agent
+            "GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {}\r\n{}Accept: */*\r\nConnection: close\r\n\r\n",
+            path, host, self.config.user_agent, hints
         );
 
         stream.write_all(request.as_bytes()).await?;
@@ -1360,6 +1666,29 @@ pub mod blocking {
 mod tests {
     use super::*;
 
+    /// The profile's UA travels with its client hints, right after it, and a
+    /// caller's own copies of either never reach the wire: the header and
+    /// the hints cannot disagree (docs/NETWORK_IDENTITY.md).
+    #[test]
+    fn h2_request_headers_carry_the_profile_client_hints() {
+        let ua = rustkit_common::identity::user_agent();
+        let mut headers = HeaderMap::new();
+        headers.insert("user-agent", HeaderValue::from_static("Spoof/1.0"));
+        headers.insert("sec-ch-ua", HeaderValue::from_static("\"Spoof\";v=\"1\""));
+        let pairs = h2_request_headers(ua, &headers);
+        let names: Vec<&str> = pairs.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(&names[..4], &["user-agent", "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform"]);
+        assert_eq!(pairs[0].1.to_str().unwrap(), ua);
+        assert_eq!(pairs[1].1.to_str().unwrap(), rustkit_common::identity::sec_ch_ua());
+        assert_eq!(pairs[2].1.to_str().unwrap(), "?0");
+        assert_eq!(names.iter().filter(|n| **n == "sec-ch-ua").count(), 1);
+        assert_eq!(names.iter().filter(|n| **n == "user-agent").count(), 1);
+
+        // Any other UA (a test tool's) sends no hints at all.
+        let pairs = h2_request_headers("HiWave/test", &HeaderMap::new());
+        assert!(pairs.iter().all(|(n, _)| !n.as_str().starts_with("sec-ch-ua")));
+    }
+
     #[test]
     fn h2_request_headers_strip_connection_specific_fields() {
         // RFC 9113 §8.1.2: these are illegal on h2. Before the extract they
@@ -1441,52 +1770,169 @@ mod tests {
 
     #[test]
     fn an_empty_platform_root_load_is_not_cached_for_the_life_of_the_process() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let loads = Arc::new(AtomicUsize::new(0));
+        let cell = RootsCell::default();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        // A hold of zero: the failure is not kept at all, so the next load asks again.
+        assert!(rt.block_on(cell.get(counting(&loads, false), Duration::ZERO)).is_err(), "an empty load is an error");
+        let got = rt.block_on(cell.get(counting(&loads, true), Duration::ZERO));
+        assert!(got.is_ok(), "a later successful load must be used, not the earlier empty one");
+        // The failing call asked the platform ROOT_LOAD_ATTEMPTS times (NET-LAZY-TLS).
+        assert_eq!(loads.load(Ordering::SeqCst), ROOT_LOAD_ATTEMPTS + 1);
+        assert!(rt.block_on(cell.get(counting(&loads, false), Duration::ZERO)).is_ok());
+        assert_eq!(loads.load(Ordering::SeqCst), ROOT_LOAD_ATTEMPTS + 1, "a good store is cached and not reloaded");
+    }
+
+    /// A load that counts itself and finds one anchor (`usable`) or none.
+    fn counting(loads: &Arc<std::sync::atomic::AtomicUsize>, usable: bool) -> RootsLoad {
+        let loads = loads.clone();
+        Arc::new(move || {
+            loads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            (if usable { one_anchor() } else { RootStore::empty() }, String::new())
+        })
+    }
+
+    fn one_anchor() -> RootStore {
         use tokio_rustls::rustls::pki_types::{Der, TrustAnchor};
-        use tokio_rustls::rustls::RootCertStore;
-        let one_anchor = || RootCertStore {
+        RootStore {
             roots: vec![TrustAnchor {
                 subject: Der::from_slice(b"subject"),
                 subject_public_key_info: Der::from_slice(b"spki"),
                 name_constraints: None,
             }],
-        };
-        let cache: RootsCache = std::sync::Mutex::new(None);
-        let mut loads = 0;
-        assert!(
-            roots_cached(&cache, || {
-                loads += 1;
-                (RootCertStore::empty(), String::new())
-            })
-            .is_err(),
-            "an empty load is an error"
-        );
-        let got = roots_cached(&cache, || {
-            loads += 1;
-            (one_anchor(), String::new())
-        });
-        assert!(got.is_ok(), "a later successful load must be used, not the earlier empty one");
-        assert_eq!(loads, 2);
-        assert!(
-            roots_cached(&cache, || {
-                loads += 1;
-                (RootCertStore::empty(), String::new())
-            })
-            .is_ok()
-        );
-        assert_eq!(loads, 2, "a good store is cached and not reloaded");
+        }
     }
 
     #[test]
     fn an_empty_platform_root_error_says_why() {
-        use tokio_rustls::rustls::RootCertStore;
-        let cache: RootsCache = std::sync::Mutex::new(None);
-        let err = roots_cached(&cache, || {
-            (RootCertStore::empty(), "2 load errors, first: keychain busy".to_string())
-        })
-        .unwrap_err()
-        .to_string();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let load: RootsLoad = Arc::new(|| (RootStore::empty(), "2 load errors, first: keychain busy".to_string()));
+        let err = rt.block_on(RootsCell::default().get(load, ROOT_LOAD_FAILURE_HOLD)).unwrap_err().to_string();
         assert!(err.contains("keychain busy"), "the platform's reason must reach the caller: {err}");
         assert!(err.contains("no usable platform root certificates"), "{err}");
+    }
+
+    /// NET-LAZY-TLS: a client is built without the platform roots: a `data:`, `blob:`, `file:`
+    /// or `about:` load (and plain http) never needs them, and on macOS the keychain read they
+    /// take fails now and then (batch 119: 2 of 7 rustkit-net runs, "no usable platform root
+    /// certificates (... failed to load user trust settings: I/O error)").
+    #[cfg(not(feature = "native-tls"))]
+    #[test]
+    fn a_client_is_built_without_loading_the_platform_roots() {
+        let probe = fail_platform_roots_on_this_thread("failed to load user trust settings: I/O error");
+        let built = Client::new();
+        assert!(built.is_ok(), "the client is built: {:?}", built.err().map(|e| e.to_string()));
+        assert_eq!(probe.loads(), 0, "building a client loads no roots");
+    }
+
+    /// A local TCP listener that accepts and holds `n` connections (no TLS spoken): enough for a
+    /// client to reach its TLS setup.
+    fn silent_listener(n: usize) -> u16 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listener");
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let mut held = Vec::new();
+            for stream in listener.incoming().take(n) {
+                held.push(stream);
+            }
+            std::thread::sleep(Duration::from_secs(5));
+        });
+        port
+    }
+
+    /// NET-LAZY-TLS: the first https request loads the roots; a failed load is the request's
+    /// error and says why. It is remembered for a moment (R1: K connections must not each pay
+    /// the retries), so a request right after fails at once without loading, and one after
+    /// that moment loads again.
+    #[cfg(not(feature = "native-tls"))]
+    #[test]
+    fn the_first_https_request_loads_the_roots_and_a_failure_is_not_kept() {
+        let probe = fail_platform_roots_on_this_thread("keychain busy");
+        let client = Client::new().expect("a client");
+        assert_eq!(probe.loads(), 0);
+        let port = silent_listener(3);
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let url = format!("https://127.0.0.1:{port}/");
+        let err = rt.block_on(client.get(&url)).err().expect("no roots, no handshake").to_string();
+        assert!(err.contains("no usable platform root certificates") && err.contains("keychain busy"), "{err}");
+        let first = probe.loads();
+        assert!(first >= 1, "the https request loaded the roots");
+        let err = rt.block_on(client.get(&url)).err().expect("still no roots").to_string();
+        assert!(err.contains("keychain busy"), "the remembered failure says why: {err}");
+        assert_eq!(probe.loads(), first, "a failure just seen is not loaded again at once");
+        std::thread::sleep(ROOT_LOAD_FAILURE_HOLD + Duration::from_millis(100));
+        let _ = rt.block_on(client.get(&url));
+        assert!(probe.loads() > first, "after a moment, a failed load is tried again");
+    }
+
+    /// NET-LAZY-TLS (R1 on #1413): K concurrent https requests on one current-thread runtime (the
+    /// content thread's) with the platform roots failing neither stop the runtime nor each pay
+    /// the retries: the load runs off the thread, once, and the others share its answer.
+    #[cfg(not(feature = "native-tls"))]
+    #[test]
+    fn concurrent_https_requests_with_failing_roots_do_not_stall_the_runtime() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        const K: usize = 8;
+        let probe = fail_platform_roots_on_this_thread("keychain busy");
+        let client = Client::new().expect("a client");
+        let port = silent_listener(K);
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let ticks = Arc::new(AtomicUsize::new(0));
+        let (elapsed, failed) = rt.block_on(async {
+            let ticker = {
+                let ticks = ticks.clone();
+                tokio::spawn(async move {
+                    loop {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                        ticks.fetch_add(1, Ordering::SeqCst);
+                    }
+                })
+            };
+            let started = std::time::Instant::now();
+            let url = format!("https://127.0.0.1:{port}/");
+            let gets: Vec<_> = (0..K)
+                .map(|_| {
+                    let (client, url) = (client.clone(), url.clone());
+                    tokio::spawn(async move { client.get(&url).await.is_err() })
+                })
+                .collect();
+            let mut failed = 0;
+            for get in gets {
+                failed += usize::from(get.await.unwrap());
+            }
+            ticker.abort();
+            (started.elapsed(), failed)
+        });
+        assert_eq!(failed, K, "no roots, no handshake");
+        assert!(
+            elapsed < Duration::from_millis(600),
+            "{K} requests took {elapsed:?}; each paying the retries in turn is {K} x 150 ms"
+        );
+        assert!(ticks.load(Ordering::SeqCst) >= 5, "the runtime kept running other tasks ({} ticks)", ticks.load(Ordering::SeqCst));
+        assert_eq!(probe.loads(), ROOT_LOAD_ATTEMPTS, "one load, its tries, for all {K} requests");
+    }
+
+    /// NET-LAZY-TLS: one load tries the platform again before it fails (the keychain read flakes
+    /// once in a while), and a store that loaded is kept for the process.
+    #[test]
+    fn a_failed_root_load_is_tried_again_before_it_fails() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let loads = Arc::new(AtomicUsize::new(0));
+        let counted = loads.clone();
+        let load: RootsLoad = Arc::new(move || {
+            if counted.fetch_add(1, Ordering::SeqCst) + 1 < 3 {
+                return (RootStore::empty(), "keychain busy".to_string());
+            }
+            (one_anchor(), String::new())
+        });
+        let cell = RootsCell::default();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let got = rt.block_on(cell.get(load, ROOT_LOAD_FAILURE_HOLD));
+        assert!(got.is_ok(), "the third try loads: {:?}", got.err().map(|e| e.to_string()));
+        assert_eq!(loads.load(Ordering::SeqCst), 3);
+        let kept: RootsLoad = Arc::new(|| unreachable!("kept"));
+        assert!(rt.block_on(cell.get(kept, ROOT_LOAD_FAILURE_HOLD)).is_ok());
     }
 
     #[test]
@@ -1562,6 +2008,44 @@ mod tests {
         let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
         std::io::Write::write_all(&mut enc, data).unwrap();
         enc.finish().unwrap()
+    }
+
+    /// HTTP/1.1 to a potentially trustworthy origin (loopback) sends the
+    /// profile's UA once, with its client hints; a caller's `User-Agent`
+    /// is not sent beside it.
+    #[test]
+    fn http1_sends_the_profile_ua_and_client_hints_once() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut buf = [0u8; 1024];
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                match stream.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => request.extend_from_slice(&buf[..n]),
+                }
+            }
+            tx.send(String::from_utf8_lossy(&request).to_string()).unwrap();
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").unwrap();
+        });
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let client = Client::builder().build().unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert("user-agent", HeaderValue::from_static("Spoof/1.0"));
+        rt.block_on(client.request(Method::GET, &format!("http://127.0.0.1:{port}/"), headers, None))
+            .unwrap();
+        let request = rx.recv().unwrap();
+        let lower = request.to_ascii_lowercase();
+        let ua = rustkit_common::identity::user_agent();
+        assert!(request.contains(&format!("\r\nUser-Agent: {ua}\r\n")), "{request}");
+        assert_eq!(lower.matches("\r\nuser-agent:").count(), 1, "{request}");
+        assert!(request.contains(&format!("\r\nsec-ch-ua: {}\r\n", rustkit_common::identity::sec_ch_ua())), "{request}");
+        assert!(request.contains("\r\nsec-ch-ua-mobile: ?0\r\n"), "{request}");
+        assert!(lower.contains("\r\nsec-ch-ua-platform: \""), "{request}");
     }
 
     #[test]
@@ -1786,10 +2270,11 @@ mod tests {
     #[test]
     fn test_default_config() {
         let config = ClientConfig2::default();
-        assert!(config.user_agent.starts_with("Mozilla/5.0 ("));
-        assert!(config.user_agent.contains("HiWave/1.0"));
-        assert!(config.user_agent.contains("RustKit/1.0"));
-        assert!(!config.user_agent.contains("Chrome"), "never Chrome\'s UA");
+        // The one network identity (docs/NETWORK_IDENTITY.md), never a
+        // Safari claim.
+        assert_eq!(config.user_agent, rustkit_common::identity::user_agent());
+        assert!(!config.user_agent.contains("Version/17"));
+        assert!(!config.user_agent.contains("605.1.15"));
         assert_eq!(config.timeout, Duration::from_secs(30));
         assert_eq!(config.max_redirects, 10);
         assert!(config.follow_redirects);
@@ -1951,5 +2436,131 @@ mod governed_tests {
         let (p, _) = serve(ok.as_bytes().to_vec()).await;
         let r = small.get(&format!("http://127.0.0.1:{p}/")).await.unwrap();
         assert_eq!(r.text().unwrap(), "hello");
+    }
+}
+
+/// H2-WINDOW-SIZE: the h2 client's advertised flow-control windows, checked from
+/// the server side of a loopback h2 connection (prior-knowledge h2 over plain TCP,
+/// straight into `send_request_h2`). No wall-clock assertions: the timeouts below
+/// are hang guards only.
+#[cfg(test)]
+mod h2_window_tests {
+    use super::*;
+    use std::future::poll_fn;
+    use tokio::net::{TcpListener, TcpStream};
+
+    const TWO_MB: usize = 2 * 1024 * 1024;
+
+    /// One h2 connection on a loopback listener. For the single request it
+    /// reserves `body_len` of send capacity and reports the capacity the client
+    /// granted BEFORE any byte of body is sent (so before the client could
+    /// release anything), then sends the body in capacity-sized pieces.
+    async fn serve_h2_once(
+        body_len: usize,
+    ) -> (u16, tokio::sync::oneshot::Receiver<usize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (granted_tx, granted_rx) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let (sock, _) = listener.accept().await.unwrap();
+            // The server's own send buffer (h2 default 400 KiB) would cap the
+            // capacity it can report; lift it so only the client's windows limit.
+            let mut conn = h2::server::Builder::new()
+                .max_send_buffer_size(4 * TWO_MB)
+                .handshake::<_, Bytes>(sock)
+                .await
+                .unwrap();
+            let mut granted_tx = Some(granted_tx);
+            while let Some(req) = conn.accept().await {
+                let (_req, mut respond) = req.unwrap();
+                let granted_tx = granted_tx.take();
+                tokio::spawn(async move {
+                    let response = http::Response::builder().status(200).body(()).unwrap();
+                    let mut send = respond.send_response(response, false).unwrap();
+
+                    // Capacity the client's windows allow without any release:
+                    // min(stream window, connection window, body_len). Wait for it
+                    // to stop growing (the connection WINDOW_UPDATE may trail the
+                    // request HEADERS); a stall at the default 65,535 ends the wait.
+                    send.reserve_capacity(body_len.min(TWO_MB));
+                    loop {
+                        if send.capacity() >= body_len.min(TWO_MB) {
+                            break;
+                        }
+                        let grew = tokio::time::timeout(
+                            Duration::from_secs(2),
+                            poll_fn(|cx| send.poll_capacity(cx)),
+                        )
+                        .await;
+                        if !matches!(grew, Ok(Some(Ok(_)))) {
+                            break;
+                        }
+                    }
+                    if let Some(tx) = granted_tx {
+                        let _ = tx.send(send.capacity());
+                    }
+
+                    // Send the whole body, only as fast as the client's window
+                    // allows: completes only if the client releases capacity.
+                    let mut left = body_len;
+                    while left > 0 {
+                        send.reserve_capacity(left);
+                        let cap = match send.capacity() {
+                            0 => match poll_fn(|cx| send.poll_capacity(cx)).await {
+                                Some(Ok(n)) => n,
+                                _ => return,
+                            },
+                            n => n,
+                        };
+                        let n = cap.min(left);
+                        send.send_data(Bytes::from(vec![b'x'; n]), n == left).unwrap();
+                        left -= n;
+                    }
+                });
+            }
+        });
+        (port, granted_rx)
+    }
+
+    async fn fetch(port: u16) -> RawResponse {
+        let client = Client::new().unwrap();
+        let url = Url::parse(&format!("http://127.0.0.1:{port}/big")).unwrap();
+        let tcp = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(120),
+            client.send_request_h2(tcp, &Method::GET, &url, &HeaderMap::new(), &None),
+        )
+        .await
+        .expect("h2 fetch hung (capacity never released?)")
+        .unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_client_grants_a_2mb_body_in_one_window() {
+        // Default h2 windows are 65,535 bytes per stream and per connection:
+        // a 2 MB body then needs ~32 WINDOW_UPDATE round trips. The client
+        // must advertise enough window that the server can send all of it
+        // before the client hands any capacity back.
+        let (port, granted) = serve_h2_once(TWO_MB).await;
+        let raw = fetch(port).await;
+        assert_eq!(raw.body.len(), TWO_MB);
+        let granted = granted.await.unwrap();
+        assert!(
+            granted >= TWO_MB,
+            "client granted only {granted} bytes up front; a 2 MB body needs one window, not {} round trips",
+            TWO_MB.div_ceil(granted.max(1))
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_body_far_larger_than_the_window_still_completes() {
+        // 40 MB is larger than both windows, so this only finishes if the
+        // client keeps releasing capacity as chunks arrive.
+        let len = 40 * 1024 * 1024;
+        let (port, _granted) = serve_h2_once(len).await;
+        let raw = fetch(port).await;
+        assert_eq!(raw.body.len(), len);
+        assert_eq!(raw.encoded_len, len as u64);
+        assert!(raw.body.iter().all(|&b| b == b'x'));
     }
 }

@@ -25,7 +25,11 @@ Full shas, licences and build notes are in `pins.json`.
   page it serves (the checkout on disk is not edited, and `run.py` refuses a
   checkout that is dirty or off its pin). It wraps the suite's own client
   callbacks and POSTs progress, errors and the result to the serving origin.
-- `report.py`: median, min-max and N per suite, and base vs candidate.
+- `report.py`: median, min-max and N per suite, and base vs candidate;
+  `--paired` and `--make-control` for paired sessions.
+- `paired.py`: one paired session (base and candidate interleaved by round).
+- `controls/`: base-vs-base controls, one per suite, engine and machine.
+- `census2x.py`: the fourth suite, our own pages (below).
 
 ## Commands
 
@@ -50,6 +54,40 @@ python3 tools/stress/report.py                          # median, min-max, N
 python3 tools/stress/report.py --subs                   # with per-subtest medians
 python3 tools/stress/report.py --compare develop cand   # exit 1 on a regression
 ```
+
+Paired sessions (perf-measurement track, Step 4): base and candidate interleaved
+by round, judged on the per-round paired difference against a base-vs-base
+control from the same machine:
+
+```bash
+# one session: 5 rounds, base first in odd rounds, candidate first in even ones
+python3 tools/stress/paired.py --suite speedometer --engine hiwave-headless \
+    --base base/parity-capture --cand cand/parity-capture --pairs 5 --session b167 --out runs -- --env HIWAVE_NESTED_CONTEXTS=1
+# the verdict: score regression below -max(1%, the control's score range);
+# a workload is a mover only outside the control's per-round range
+python3 tools/stress/report.py --paired base-b167 cand-b167 \
+    --control tools/stress/controls/speedometer-hiwave-headless-aftermath.json runs
+# a control: one binary under two labels, interleaved (10 rounds), on the machine that will use it
+python3 tools/stress/report.py --make-control ctlA ctlB --host-name aftermath \
+    --control-out tools/stress/controls/<suite>-<engine>-<host>.json <runs>
+```
+
+`controls/` holds the committed controls. A control applies only on the machine
+it was made on: run.py records `host.hw_id`, an HMAC-sha256 of the platform id
+keyed with a random salt made once per machine and kept only on it
+(`~/.config/hiwave/hwid-salt`, mode 600; never copy or commit it; a salt file
+with another mode or not 64 hex digits is not used, and the run records no
+`hw_id` and says why in `hw_id_problem`), so the same
+machine keeps its id and the id cannot be linked to the platform id elsewhere.
+The report refuses another machine's control; an OS update
+since the control is a warning. Records older than `hw_id` match on the model
+(cores, architecture) with a warning. paired.py labels each session
+`base-<session>` / `cand-<session>`, and the report refuses a label whose round
+was recorded twice or an arm run with two binaries (two sessions mixed). The
+Speedometer control on Aftermath (2026-12-02, develop a6500714, 10 pairs): score
+per round -0.45..+0.47%; most workloads within +-1.5%, Angular -3.2..+6.2% and
+ES6-Webpack -7.8..+3.9%. MotionMark and JetStream controls accumulate from the
+nightly's head-vs-head control run (`~/periodic/control.jsonl` on Aftermath).
 
 Finding where a suite stops:
 
@@ -144,8 +182,9 @@ at the suite without it) and under the offline checks' own settings.
 | suite | variable | why |
 |---|---|---|
 | motionmark | `HIWAVE_NESTED_CONTEXTS=1` | MotionMark's runner loads each test in an iframe and waits for its `load` event. The engine issues no request for a frame unless nested browsing contexts are on (off by default), so without the flag the suite never starts. |
+| speedometer | `HIWAVE_NESTED_CONTEXTS=1` | The same: Speedometer 3.1 runs every workload in an iframe. Without the flag a headless run reports `client-ready` and then idles until its timeout (a Linux lane machine, 2026-11-30; the batch gate passed the flag itself, so the Mac never hit it). |
 
-The other suites get none.
+JetStream and the control page get none. Speedometer scores are comparable across the change: the batch gate's runs always passed the flag, and a direct `run.py` Speedometer run without it never produced a score (it idled to its timeout), so no earlier record needs rebasing.
 
 `status`: `ok` (a score was read), `invalid` (the run was not offline), `failed` (the suite itself reported a
 failure), `hung` (nothing from the page for `--stall` seconds), `timeout`,
@@ -233,12 +272,44 @@ wake on it), so headless load-to-script latencies (`scripts/diagnose.py`,
 `tools/parity_oracle/img_load_log.mjs`) can move by up to one 50 ms tick
 against earlier runs.
 
+**No timer horizon (TOPLEVEL-CLOCK-REAL).** Before #1637 the engine ran a
+page's timers ahead after `load` on a virtual clock up to `--timer-horizon-ms`
+(5 s by default, the app's too): at top level, 2.5 s of a page's timed work
+after `load` ran in 1-2 ms of real time, and `performance.now()` jumped with it
+(`docs/diagnostics/2026-12-03/toplevel_clock_real/findings.txt`). An iframe
+had no such pass. Since #1637 a live page (the app's content views,
+`parity-capture --live-ms`) has no horizon; a capture without `--live-ms`
+keeps the 5 s as its settle. `run.py` starts the headless engine with
+`--timer-horizon-ms 0`, so every timer and frame waits for real time, and
+records it (`timer_horizon_ms`). `report.py` labels a headless record without
+the field `<label> (pre-fix clock)` and never compares it with a later one.
+A paired session (`--paired`, `--make-control`) keeps its labels as recorded,
+so a session taken before the fix still pairs within itself; arms from both
+sides of the fix are NOT ONE SESSION. A control says which clock its runs had
+(`clock`; the committed controls predate the field and count as `pre-fix`),
+and a session held to a control from the other clock gets a warning to remake
+it.
+The app's webview runs on the engine's live horizon (`LIVE_TIMER_HORIZON_MS`,
+0 since #1637), so the app and a headless run keep the same clock after
+`load`. App records carry `timer_horizon_ms` too (`run.APP_TIMER_HORIZON_MS`),
+and an app record without it is labelled pre-fix the same way: that is every
+app run before #1637, and also any app run taken between #1637 and the change
+that added the field (CLOCK-FOLLOWUP).
+
+Figures taken before #1637 (scores, timings and latencies after `load` in
+this file's history, the committed controls, and the diagnostics they cite)
+are pre-fix-clock figures: a page's timers and frames after `load` ran ahead
+of real time, so anything a page timed across them read short. They stand
+as receipts of their date; compare new runs only with runs taken since.
+
 ## Raising the live-turn watchdog (blocker hunts only)
 
-The engine stops one turn's JavaScript after 5000 ms (`EngineConfig::live_turn_budget_ms`). Chrome has
-no such stop, and a suite with a long computation in one turn dies at it: MotionMark 1.3.2's end-of-test
-analysis (2500 bootstrap iterations) takes 3-8 s on a Windows release build, and the stop ends the
-animation loop and every later test. To list everything that stops a suite in one run:
+Since 2026-11-21 (Pete) a running live script is stopped at 30 s (`rustkit_engine::LIVE_SCRIPT_STOP_MS`,
+`EngineConfig::live_script_stop_ms`; the app and parity-capture with `--interrupt-scripts`), apart from
+the turn's 5000 ms allowance of script time (`EngineConfig::live_turn_budget_ms`), which only decides
+whether another callback starts in the turn (frame pacing). Until then the allowance was also the stop:
+MotionMark 1.3.2's end-of-test analysis (2500 bootstrap iterations, 3-8 s) died at it, and the stop ended
+the animation loop and every later test. Chrome has no stop at all. To raise both for a blocker hunt:
 
     HIWAVE_STRESS_TURN_BUDGET_MS=60000 python3 tools/stress/run.py --suite motionmark --engine hiwave-headless --binary <parity-capture>
 
@@ -248,12 +319,13 @@ animation loop and every later test. To list everything that stops a suite in on
   without a raised budget starts the app with the variable removed, whatever the shell had. The app
   honours it only beside `HIWAVE_CONSOLE_LOG` (which this harness always sets and a normal launch does
   not have) and only up to 300000 ms; run.py refuses more for the app, and refuses the variable in
-  `--env` (it would not be recorded). An app started any other way is unchanged: 5000 ms.
+  `--env` (it would not be recorded). An app started any other way is unchanged: 5000 ms allowance,
+  30 s stop.
 - Off unless set; the engine's default does not change. Whole milliseconds, 1 to 3600000; above the run's
   wall limit it is clamped to that limit.
-- It raises more than the stop: the same number is the turn's whole allowance of script time
-  (`lib.rs`, the live turn's `install_script_js`), so a raised run paces frames differently even when no
-  single callback runs long. Fine for finding blockers; not a measurement of the default engine.
+- It raises the allowance, and the stop with it (the stop is never below the allowance), so a raised run
+  paces frames differently even when no single callback runs long. Fine for finding blockers; not a
+  measurement of the default engine.
 - Said loudly at the start and in the closing line (run.py and parity-capture both print it), and recorded
   as `live_turn_budget_ms` in the run record (`null` for a normal run). `report.py` leaves such runs out,
   and never mixes them with default runs; `report.py --raised-budget` reports them on their own.
@@ -279,3 +351,51 @@ Real-window runs check that the seat is idle (HID idle >= 180 s) when they
 take the lock, waiting for it if need be, and once more immediately before
 the app starts, after the load wait. There is no time-of-day rule: the
 owner removed the evening no-window rule on 2026-11-16.
+
+## Census2x: our own pages, 2x the heaviest site
+
+The design is `docs/design/CENSUS2X_BENCH.md`. The pages are generated, not pinned:
+`tests/stress/census2x/generate.js` (node) writes them from `targets.json` and its seed under
+`$STRESS_SUITES/census2x/<page-set sha>/`, and the page-set sha stands in for the pin. The pages
+time themselves (`bench.js`, performance.now(), phase by phase) and post each run's record to this
+server as progress (`c2x-run`); `census2x.py` turns the records into the result.
+The result carries the page set's sha (`page_set`) and the git tree of `tests/stress/census2x` it
+came from (`page_set_tree`, `+dirty` for uncommitted changes), and the verdict line prints both
+(`pages <sha> (tree <tree>)`). When they differ between two results the pages changed, so a score
+move between them is not an engine move.
+
+```bash
+python3 tools/stress/run.py --suite census2x --engine chrome --binary "<CfT 148>" --quick
+python3 tools/stress/run.py --suite census2x --engine hiwave-headless --binary target/parity/parity-capture \
+    --quick --chrome-ref <chrome census2x result>.json
+python3 tools/stress/run.py --suite census2x --engine hiwave-headless --binary <parity-capture> --counters
+python3 tools/stress/run.py --suite census2x --engine hiwave-headless --ab <base> <head> --chrome-ref <chrome>.json
+```
+
+- `--quick` (the default): 1x and 2x, 3 iterations. `--full`: every scale, 10 iterations.
+  `--counters` (HiWave): 1x once, each page top-level with `HIWAVE_BENCH_HOOKS=1`; a counter pass,
+  never scored. `--only svg-inline` (or a page file stem) runs part of the set.
+- The result opens with a flat `summary` block whose keys are a contract (`census2x.py` lists them;
+  the Aftermath c2x job reads them): `score`, `totals`, `cold`, `status`, `broken`, `flags`, the
+  build, page set, mode and machine. The detail follows under `census2x`.
+- `score` = 100 x geomean over the 2x pages of (Chrome warm ms / this engine's), pages broken on
+  either side left out and listed. It needs `--chrome-ref`, which is refused (exit 2) when that
+  result ran another page set.
+- An engine launch runs at most five runs of one page file: HiWave allows a page 500
+  script-initiated requests in its life (rustkit-net `FetchLimits`), shared with its frames, and a
+  run posts about 50 times. Warm times leave out a launch's first run. A page that posts nothing
+  for 60 s is a HANG in its last phase, an engine that exits a CRASH; the next launch goes on from
+  the next run, and a page file that loses two launches is left (NOT RUN, `census2x_abandoned`).
+  A script-mode page that breaks is retried at half the size, one launch each, until one passes
+  (`last_passed_n`, `first_broke_n`).
+- Clock check: the page posts right before and right after each timed span, each post carrying the
+  page clock as it went and as the post before it returned, and the server stamps every arrival on
+  its own clock. A post arrives between its going and its return, so if the page clock keeps time,
+  the server's gap between a span's two posts lies inside the range the page clock gives (start
+  post back to end post going, at least; start post going to end post back, at most). A slow post
+  widens the range; a page clock running fast or slow falls outside it. Per phase (scroll steps
+  summed), a gap outside the range by more than max(5%, 2 ms) is CLOCK SUSPECT, and the run's
+  score is void (`score_void`, `clock_suspect`). `Date.now()` rides along for diagnosis only.
+- Exit code: 0 the set ran (broken pages are in the summary), 1 the run failed (hung, crashed or
+  timed out past the relaunches), 2 it could not start.
+

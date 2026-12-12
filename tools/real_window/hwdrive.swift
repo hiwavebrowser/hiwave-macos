@@ -12,6 +12,7 @@
 //   hwdrive window   <pid>
 //   hwdrive windows  <pid>                  (every ordinary window, on screen or not)
 //   hwdrive find     <pid> <text>|role:<AXRole>  (elements by their accessible text or role)
+//   hwdrive focused  <pid>                  (the app's AXFocusedUIElement: role, title, box)
 //   hwdrive activate <pid>
 //   hwdrive move     <pid> <x> <y>
 //   hwdrive click    <pid> <x> <y>
@@ -24,7 +25,8 @@
 //   hwdrive menus    <pid>                  (the process's on-screen windows above layer 0)
 //   hwdrive cursor                          (which AppKit cursor is showing)
 //   hwdrive scroll   <pid> <x> <y> <dx> <dy> (pixels; dy < 0 moves the page down)
-//   hwdrive key      <pid> <keycode> [cmd|shift|alt|ctrl ...]
+//   hwdrive key      <pid> <keycode> [cmd|shift|alt|ctrl ...]  (req_epoch: wall time of the
+//                                        key-down; post_ms: posting both events)
 //   hwdrive menu     <pid> <menu title> <item title>   (press a menu bar item)
 //   hwdrive type     <pid> <text>
 //   hwdrive resize   <pid> <w> <h>      (returns once the window server shows the size: ack_ms,
@@ -327,6 +329,41 @@ case "find":
     }
     emit(role == nil ? describe(hits[0]) : ["found": hits.prefix(50).map(describe)])
 
+case "focused":
+    // The element the keyboard focus is on, as Accessibility reports it
+    // (the app's AXFocusedUIElement): its role, title (or description),
+    // value and box in the main window's coordinates. Reads only.
+    if !AXIsProcessTrusted() {
+        emit(["error": "no Accessibility grant (System Settings > Privacy & Security > Accessibility)"], code: 3)
+    }
+    func attr(_ e: AXUIElement, _ name: String) -> CFTypeRef? {
+        var v: CFTypeRef?
+        return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil
+    }
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    var focusedEl: AXUIElement?
+    for _ in 0..<10 {
+        if let v = attr(app, kAXFocusedUIElementAttribute as String), CFGetTypeID(v) == AXUIElementGetTypeID() {
+            focusedEl = (v as! AXUIElement)
+            break
+        }
+        usleep(100_000)
+    }
+    guard let el = focusedEl else { emit(["error": "no focused element"], code: 2) }
+    let origin = requireWindow(pid).frame.origin
+    var pos = CGPoint.zero, size = CGSize.zero
+    if let v = attr(el, kAXPositionAttribute as String) { AXValueGetValue(v as! AXValue, .cgPoint, &pos) }
+    if let v = attr(el, kAXSizeAttribute as String) { AXValueGetValue(v as! AXValue, .cgSize, &size) }
+    var out: [String: Any] = [
+        "role": (attr(el, kAXRoleAttribute as String) as? String) ?? "",
+        "title": (attr(el, kAXTitleAttribute as String) as? String)
+            ?? (attr(el, kAXDescriptionAttribute as String) as? String) ?? "",
+        "box": [pos.x - origin.x, pos.y - origin.y, size.width, size.height],
+    ]
+    if let n = attr(el, kAXValueAttribute as String) as? NSNumber { out["value"] = n.intValue }
+    emit(out)
+
 case "activate":
     requireInput()
     let ok = NSRunningApplication(processIdentifier: pid)?.activate(options: [.activateAllWindows]) ?? false
@@ -416,12 +453,20 @@ case "key":
         default: emit(["error": "unknown modifier \(m)"], code: 2)
         }
     }
+    // req_epoch is the wall-clock time (Unix seconds, the clock the app
+    // log's UTC stamps use) just before the key-down is posted, so a caller
+    // times the app's answer from its own stamped log line rather than from
+    // before this process was spawned (T37: the spawn, the two 30 ms post
+    // sleeps and the caller's log poll are not the app's).
+    let reqEpoch = Date().timeIntervalSince1970
+    let t0 = DispatchTime.now().uptimeNanoseconds
     for down in [true, false] {
         let e = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)
         e?.flags = (bareUp && !down) ? [] : flags
         post(e)
     }
-    emit(["key": Int(code)])
+    let postMs = (Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e4).rounded() / 100
+    emit(["key": Int(code), "req_epoch": reqEpoch, "post_ms": postMs])
 
 case "type":
     requireInput()

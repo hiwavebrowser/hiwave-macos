@@ -372,7 +372,8 @@ fn handle_close_tab(state: &Arc<Mutex<AppState>>, id: &str) -> IpcResponse {
     let workspace_id = state.shell.get_tab(tab_id)
         .map(|tab| tab.workspace_id.0.to_string());
 
-    match state.shell.close_tab(tab_id) {
+    let was_visible = state.shell.get_active_tab().map(|tab| tab.id) == Some(tab_id);
+    match state.close_tab(tab_id) {
         Ok(_) => {
             info!("Closed tab: {:?}", tab_id);
 
@@ -384,7 +385,13 @@ fn handle_close_tab(state: &Arc<Mutex<AppState>>, id: &str) -> IpcResponse {
             if let Err(e) = state.save_workspace_state() {
                 warn!("Failed to persist workspace state: {}", e);
             }
-            IpcResponse::success(serde_json::json!({ "closed": true }))
+            let next_tab = if was_visible {
+                state.tab_to_show = state.shell.get_active_tab().map(|tab| tab.id);
+                state.tab_to_show.map(|id| id.0)
+            } else {
+                None
+            };
+            IpcResponse::success(serde_json::json!({ "closed": true, "next_tab": next_tab }))
         }
         Err(e) => IpcResponse::error(format!("Failed to close tab: {}", e)),
     }
@@ -398,16 +405,19 @@ fn handle_activate_tab(state: &Arc<Mutex<AppState>>, id: &str) -> IpcResponse {
         Err(_) => return IpcResponse::error("Invalid tab ID"),
     };
 
+    let changed = state.shell.get_active_tab().map(|tab| tab.id) != Some(tab_id);
     match state.shell.set_active_tab(tab_id) {
         Ok(Some(tab)) => {
             let url = tab.url.to_string();
             info!("Activated tab: {:?}, navigating to {}", tab_id, crate::page_url_for_log(&url));
             crate::tab_shortcuts::activation_landed(&mut state, tab_id);
-            if let Err(e) = state.save_workspace_state() {
-                warn!("Failed to persist workspace state: {}", e);
+            if changed {
+                state.tab_to_show = Some(tab_id);
             }
+            state.tab_selection_save_pending.set(Some(tab_id));
             IpcResponse::success(serde_json::json!({
                 "activated": true,
+                "next_tab": changed.then_some(tab_id.0),
                 "url": url,
                 "tab_id": id
             }))
@@ -527,7 +537,13 @@ fn handle_delete_workspace(state: &Arc<Mutex<AppState>>, id: &str) -> IpcRespons
         .get_workspace(workspace_id)
         .map(|ws| ws.name.clone());
 
-    match state.shell.delete_workspace(workspace_id) {
+    // #1839 R2: the workspace's tabs close with it, and their sessionStorage.
+    let closing: Vec<u64> = state.shell.list_tabs(Some(workspace_id)).iter().map(|t| t.id.0).collect();
+    let deleted = state.shell.delete_workspace(workspace_id);
+    if deleted.is_ok() {
+        closing.into_iter().for_each(crate::tab_storage_closed);
+    }
+    match deleted {
         Ok(_) => {
             info!("Deleted workspace: {:?}", workspace_id);
             if let Some(name) = workspace_name {
@@ -863,17 +879,18 @@ fn handle_execute_command(state: &Arc<Mutex<AppState>>, id: &str) -> IpcResponse
 
     // Return action to be performed by main event loop
     let action = match id {
-        // The new tab page, not about:blank (an empty page, as in Chrome).
-        "new_tab" => Some(serde_json::json!({
-            "action": "navigate",
-            "url": "hiwave://newtab"
-        })),
+        // A new tab on the new tab page, as Cmd+T (#1790 R1): the app syncs
+        // the strip and runs its new-tab arm, which focuses the address bar.
+        "new_tab" => match handle_create_tab(state, None) {
+            IpcResponse::Success { .. } => Some(serde_json::json!({ "action": "new_tab" })),
+            _ => None,
+        },
         "close_tab" => {
             // Close the active tab
             let mut state = state.lock().unwrap();
             if let Some(tab) = state.shell.get_active_tab() {
                 let tab_id = tab.id;
-                let _ = state.shell.close_tab(tab_id);
+                let _ = state.close_tab(tab_id);
                 if let Err(e) = state.save_workspace_state() {
                     warn!("Failed to persist workspace state: {}", e);
                 }
@@ -911,7 +928,7 @@ fn handle_execute_command(state: &Arc<Mutex<AppState>>, id: &str) -> IpcResponse
         "toggle_shield" => {
             let mut state = state.lock().unwrap();
             let new_state = !state.shield.is_enabled();
-            state.shield.set_enabled(new_state);
+            state.set_shield(new_state);
             Some(serde_json::json!({
                 "action": "shield_toggled",
                 "enabled": new_state
@@ -968,7 +985,7 @@ fn handle_get_shield_stats(state: &Arc<Mutex<AppState>>) -> IpcResponse {
 
 fn handle_toggle_shield(state: &Arc<Mutex<AppState>>, enabled: bool) -> IpcResponse {
     let mut state = state.lock().unwrap();
-    state.shield.set_enabled(enabled);
+    state.set_shield(enabled);
     info!("Shield toggled: {}", enabled);
     IpcResponse::success(serde_json::json!({ "enabled": enabled }))
 }
@@ -1002,7 +1019,7 @@ fn handle_block_and_close(state: &Arc<Mutex<AppState>>, id: &str) -> IpcResponse
     }
 
     // Close the tab
-    match state.shell.close_tab(tab_id) {
+    match state.close_tab(tab_id) {
         Ok(_) => {
             info!("Blocked domain {} and closed tab {:?}", domain, tab_id);
             if let Err(e) = state.save_workspace_state() {
@@ -2001,6 +2018,59 @@ fn handle_reset_analytics_data(state: &Arc<Mutex<AppState>>) -> IpcResponse {
 }
 
 #[cfg(test)]
+mod tab_navigation_tests {
+    use super::*;
+
+    fn success(response: IpcResponse) -> serde_json::Value {
+        match response {
+            IpcResponse::Success { data } => data,
+            other => panic!("tab command failed: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn selecting_and_closing_tabs_only_loads_a_new_visible_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = crate::state::AppConfig {
+            data_dir: dir.path().to_path_buf(),
+            download_dir: dir.path().join("downloads"),
+            ..Default::default()
+        };
+        let state = Arc::new(Mutex::new(AppState::new(config.clone()).unwrap()));
+        let create = |url| {
+            success(handle_create_tab(&state, Some(url)))["tab_id"].as_str().unwrap().to_owned()
+        };
+        let first = create("http://127.0.0.1/first");
+        let second = create("http://127.0.0.1/second");
+        let third = create("http://127.0.0.1/third");
+        let path = dir.path().join("workspace_state.json");
+        let before = std::fs::read(&path).unwrap();
+        let first_id = first.parse::<u64>().unwrap();
+        assert_eq!(success(handle_activate_tab(&state, &first))["next_tab"], first_id);
+        let second_id = second.parse::<u64>().unwrap();
+        assert_eq!(success(handle_activate_tab(&state, &second))["next_tab"], second_id);
+        assert_eq!(success(handle_activate_tab(&state, &first))["next_tab"], first_id);
+        assert!(success(handle_activate_tab(&state, &first))["next_tab"].is_null());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        {
+            let mut s = state.lock().unwrap();
+            assert!(s.take_selected_tab_url(second_id).is_none());
+            assert_eq!(s.take_selected_tab_url(first_id).as_deref(), Some("http://127.0.0.1/first"));
+            assert!(s.take_selected_tab_url(first_id).is_none());
+            assert_eq!(s.tab_selection_save_pending.get(), Some(TabId(first_id)));
+            s.save_workspace_state().unwrap();
+            assert!(s.tab_selection_save_pending.get().is_none());
+        }
+        let mut restored = AppState::new(config).unwrap();
+        assert!(restored.load_workspace_state().unwrap());
+        assert_eq!(restored.shell.get_active_tab().unwrap().url.as_str(), "http://127.0.0.1/first");
+        assert!(success(handle_close_tab(&state, &second))["next_tab"].is_null());
+        assert_eq!(success(handle_close_tab(&state, &first))["next_tab"], third.parse::<u64>().unwrap());
+        assert!(success(handle_close_tab(&state, &third))["next_tab"].is_null());
+    }
+}
+
+#[cfg(test)]
 mod sidebar_switch_tests {
     use super::sidebar_open_at_startup;
 
@@ -2020,5 +2090,60 @@ mod sidebar_switch_tests {
         assert!(sidebar_open_at_startup(true, None));
         assert!(!sidebar_open_at_startup(false, None));
         assert!(sidebar_open_at_startup(true, Some("")));
+    }
+}
+
+/// #1814 R2: every shield toggle (the toolbar button, the command palette, as well as
+/// Settings and import in state.rs) writes the switch the content view's interceptor reads,
+/// the app's blocker the toolbar shows, and the saved setting, together. The toolbar and the
+/// palette wrote only the app's blocker, so after Settings turned the shield off the toolbar
+/// could say "on" while every request was allowed.
+#[cfg(test)]
+mod shield_toggle_tests {
+    use super::*;
+    use std::sync::atomic::Ordering;
+
+    /// (interceptor switch, app blocker, saved setting, saved setting after a restart).
+    fn shield(state: &Arc<Mutex<AppState>>, config: &crate::state::AppConfig) -> (bool, bool, bool, bool) {
+        let s = state.lock().unwrap();
+        let restarted = AppState::new(config.clone()).unwrap();
+        (
+            s.shield_switch().load(Ordering::Relaxed),
+            s.shield.is_enabled(),
+            s.user_settings.shield_enabled,
+            restarted.user_settings.shield_enabled,
+        )
+    }
+
+    fn off_in_settings() -> (tempfile::TempDir, crate::state::AppConfig, Arc<Mutex<AppState>>) {
+        let dir = tempfile::tempdir().unwrap();
+        let config = crate::state::AppConfig {
+            data_dir: dir.path().to_path_buf(),
+            download_dir: dir.path().join("downloads"),
+            ..Default::default()
+        };
+        let mut s = AppState::new(config.clone()).unwrap();
+        let off = crate::state::UserSettings { shield_enabled: false, ..Default::default() };
+        s.update_settings(off).unwrap();
+        (dir, config, Arc::new(Mutex::new(s)))
+    }
+
+    #[test]
+    fn the_toolbar_toggle_after_settings_turned_the_shield_off_turns_all_of_it_on() {
+        let (_dir, config, state) = off_in_settings();
+        assert_eq!(shield(&state, &config), (false, false, false, false));
+        let _ = handle_toggle_shield(&state, true);
+        assert_eq!(shield(&state, &config), (true, true, true, true), "toolbar on");
+        let _ = handle_toggle_shield(&state, false);
+        assert_eq!(shield(&state, &config), (false, false, false, false), "toolbar off");
+    }
+
+    #[test]
+    fn the_palette_toggle_after_settings_turned_the_shield_off_turns_all_of_it_on() {
+        let (_dir, config, state) = off_in_settings();
+        let _ = handle_execute_command(&state, "toggle_shield");
+        assert_eq!(shield(&state, &config), (true, true, true, true), "palette on");
+        let _ = handle_execute_command(&state, "toggle_shield");
+        assert_eq!(shield(&state, &config), (false, false, false, false), "palette off");
     }
 }

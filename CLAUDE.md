@@ -192,7 +192,8 @@ strings. Logs carry shapes (command name, kind, size), never bodies.
 5. **Prove it where it runs.** A unit test is not proof for app behaviour;
    use the real-window driver for anything that goes through the event loop.
 6. **Open a draft PR on `develop`.** State what was measured, what was not
-   run, and what is left. Keep at most 16 PRs open across the fleet.
+   run, and what is left. Keep at most 20 PRs open across the fleet, not
+   counting PRs in the running batch or PRs labelled `no-check` (below).
 7. **Independent review (R1).** Someone who did not write it reviews it on
    GitHub: CLEAR, CLEAR WITH NITS, or HOLD. The review body on GitHub is the
    record. A new head needs a delta review. Take the nits or backlog them
@@ -215,9 +216,10 @@ A batch merges the cleared PRs with `--no-ff`, compiling after each merge
 5. the parity campaign (`scripts/parity_test.py` cases vs Chrome)
 6. the chrome board, both arms (develop and candidate)
 7. the 19-site A/B (develop vs candidate; movers are rerun with arms swapped)
-8. the WPT Tier-1 reftests (`scripts/wpt_tier1.py`)
-9. the real-site board
-10. two full real-window runs (`tools/real_window/driver.py`)
+8. the animation leg (`scripts/gate/anim.py`: `fixtures/anim_gate/` with `--animations`, both arms)
+9. the WPT Tier-1 reftests (`scripts/wpt_tier1.py`)
+10. the real-site board
+11. two full real-window runs (`tools/real_window/driver.py`)
 
 Rules of the gate:
 
@@ -232,7 +234,7 @@ Rules of the gate:
 ### Real-window runs
 
 The driver takes over the screen. Run it only while holding the real-window
-lock and with the machine idle (no keyboard or mouse input for 10 minutes),
+lock and with the machine idle (no keyboard or mouse input for 3 minutes),
 checked before every run. Any job that puts a headed browser in front takes
 the same lock. Kill only processes your own run started.
 
@@ -252,6 +254,75 @@ the same lock. Kill only processes your own run started.
 - **Honesty:** report what failed with its output, what was skipped, and
   what you did not check. Never claim a run you did not make.
 - **No timeline promises.** Give order and dependencies, not dates.
+
+## Working rules (added 2026-11-25, from batches 125-131)
+
+Each of these cost a batch re-cut, a regression or a lost day in the week of
+2026-11-23.
+
+1. **Test-module lines go in alphabetical order, one per PR.** Register a new
+   `mod foo_tests;` in `crates/rustkit-engine/src/lib.rs` (and any other
+   module list) at its alphabetical place, never appended after the newest
+   line. Appending at the same spot made three batches need hand-written
+   conflict resolvers.
+2. **Base every PR on `develop`; never stack.** A PR based on another PR's
+   branch is closed by GitHub when that branch is deleted at landing. If work
+   depends on an open PR, wait for it to land, then branch from `develop`.
+3. **A change that switches on a property or flips a default needs a
+   real-site check beyond the 19-site A/B.** Run `scripts/realsite_board.py`
+   (at least the sites the change plausibly touches) against `develop` and the
+   branch, and put both in the PR. #1442 (`inline-size` now applied) blanked
+   GitHub's home page and the layout-memo default flip changed walmart's
+   header; neither site is in the A/B.
+4. **Speed claims need a full-suite run.** Speedometer and JetStream numbers
+   in a PR come from the whole suite (median of 3, base and branch
+   interleaved), not one workload alone: per-document costs only show after
+   the earlier workloads have run (#1440 measured 1-3% alone and 6-9% in the
+   full suite). Micro-benchmarks are welcome as extra evidence, not instead.
+5. **Prune `target/debug/deps/*.o` in any checkout reused across tasks**
+   (`find target/debug/deps -maxdepth 1 -name '*.o' -delete` when no cargo
+   job of yours is running). Above a few hundred thousand files, a fresh test
+   binary's first text shaping indexes that directory and timed waits fail
+   (CTENV; 838k files stalled two gate stages on 11-24).
+6. **No heavy builds or full suites on the Mac while a batch is gating.** Use
+   your own machine, or wait for the lead's `BATCH n LANDED` line. Static
+   review and single-crate checks are fine.
+7. **Wall-clock assertions carry margin for hosted runners.** A test that
+   compares timings (ratios, budgets) must pass on a loaded GitHub runner:
+   bound it with room between the healthy value and the failure it guards
+   against, or keep it out of the hosted suites. A x6 bound on a ~x4 ratio
+   reddened `develop` on 11-25 (#1474).
+
+## Process rules (added 2026-11-29, from batches 132-144)
+
+In the week of 2026-11-23 most lost time was waiting and rework, not
+computing: a clean batch takes about 3.5 h of Mac time, but PRs spent most of
+their life between handoffs.
+
+8. **One assigned reviewer per PR.** The lead names the R1 reviewer when a PR
+   is ready; that reviewer also does every delta R1 on later heads. Other
+   seats don't review it unless asked. (#1514 got two R1s and three delta R1s
+   for one reviewer's job.)
+9. **Design questions get an answer by the next check, or the default goes
+   ahead.** A seat that asks the lead to choose states its default; if no
+   answer arrives by the lead's next check, the seat proceeds with the
+   default and says so. (A question on #1495 sat 36 h.)
+10. **The author marks a PR ready.** Once R1 is CLEAR and R2 passes, the
+    author takes it out of draft without being asked.
+11. **Gate by risk.** Test-only, tooling and docs PRs take the light gate
+    (gate 0, counts, the suites, the campaign) and batch together in any
+    number. PRs that change engine behaviour take the full gate (adds the
+    board, the 19-site A/B, WPT, test262 and the real window) in batches of
+    2-3. A red in a light batch is bisected; a red in a full batch drops the
+    member.
+12. **Settle board movers on replay first.** A live-site mover is replayed
+    offline before anyone spends time on it; live captures only confirm.
+13. **Every new test names what runs it.** The PR says which suite or gate
+    stage runs the test; a test nothing runs does not count as evidence.
+14. **Harnesses make the product's setup calls.** A test harness that hosts
+    the engine (JS runtime, capture tool, benchmark runner) sets the same
+    stack budget, clocks, fonts and flags a real host does. Three of the
+    week's hunts were harness bugs (#1505, #1511).
 
 ## Pull requests labelled `no-check`
 

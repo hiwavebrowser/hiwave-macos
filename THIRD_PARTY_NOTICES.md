@@ -17,8 +17,8 @@ checked is in section 7 and in `docs/GATES.md`.
 
 1. Licences with source or file-level obligations (MPL-2.0)
 2. Works that are not Cargo crates (Chart.js, Unicode CLDR data, SQLite, the Rust standard library)
-3. Vendored and modified source (`third_party/`: Boa, with code ported from V8 and atoi_simd)
-4. Rust crates in the dependency closure of the `hiwave` binary (388 crates), by licence, with each licence text once
+3. Vendored and modified source (`third_party/`: Boa, with code ported from V8 and atoi_simd; regress)
+4. Rust crates in the dependency closure of the `hiwave` binary (401 crates), by licence, with each licence text once
 5. Crates under more than one licence at once, and licence files reproduced in full
 6. What is in the repository but does not ship
 7. How this file was made, and what was not verified
@@ -152,14 +152,14 @@ reproduced here.
 
 ## 3. Vendored and modified source
 
-`third_party/boa_engine`, `third_party/boa_parser` and `third_party/boa_ast`
-started as the crates.io 0.22.0 releases of the Boa JavaScript engine (upstream
+`third_party/boa_engine`, `third_party/boa_parser`, `third_party/boa_ast` and
+`third_party/boa_gc` started as the crates.io 0.22.0 releases of the Boa JavaScript engine (upstream
 `boa-dev/boa` at `337a3668`) and are wired in through `[patch.crates-io]`.
 
-**All three are modified by HiWave.** The changes are marked `HIWAVE PATCH (...)`
+**All four are modified by HiWave.** The changes are marked `HIWAVE PATCH (...)`
 in the source and each patch is described in
 `third_party/boa_engine/PATCHES.md` (which also covers the `boa_parser` and
-`boa_ast` changes): a cross-thread interrupt and its follow-ups, recursion
+`boa_ast` changes) and `third_party/boa_gc/PATCHES.md`: a cross-thread interrupt and its follow-ups, recursion
 and native-stack limits, V8's sort order, evaluation-order and
 temporal-dead-zone fixes, interpreter statistics and performance paths, among
 others. They are not the software Boa published; do not report their
@@ -172,6 +172,16 @@ published crates contain no licence file, so the notice is given here:
 
 (from `LICENSE-MIT` in <https://github.com/boa-dev/boa> at `337a3668`). The
 crates are listed again with the other MIT crates in section 4.
+
+### regress
+
+`third_party/regress` started as the crates.io 0.12.0 release of regress (upstream
+`ridiculousfish/regress`), Boa's regular expression engine, and is wired in through
+`[patch.crates-io]`. **It is modified by HiWave**: the changes are marked `HIWAVE PATCH (...)`
+and described in `third_party/regress/PATCHES.md` (a start-anchored shortcut under the `utf16`
+feature, one-position matching for sticky regexes). Upstream licenses it `MIT OR Apache-2.0`;
+the crate's `LICENSE-MIT` and `LICENSE-APACHE` are kept in the directory, and it is listed
+again in section 4.
 
 ### Code ported from V8 into the vendored Boa
 
@@ -212,7 +222,7 @@ in section 4.
 
 Every crate `cargo tree -p hiwave-app -e normal` reports for
 `aarch64-apple-darwin` and `x86_64-apple-darwin`, HiWave's own crates left out.
-363 of them are compiled and linked into the binary. The other 25 are
+375 of them are compiled and linked into the binary. The other 26 are
 procedural macros (marked in their entries): they run at build time and are
 not linked, but the code they generate is, so they are listed too.
 
@@ -223,7 +233,7 @@ copied from the licence files inside each published crate; where a crate ships
 none, the entry says so and gives the `authors` field of its `Cargo.toml`
 instead.
 
-### MIT License (`MIT`): 337 crates
+### MIT License (`MIT`): 349 crates
 
 - **addr 0.15.6** (declared `MIT/Apache-2.0`). Copyright (c) 2016 Rushmore Mushambi. <https://github.com/addr-rs/addr>
 - **addr2line 0.25.1** (declared `Apache-2.0 OR MIT`). Copyright (c) 2016-2018 The gimli Developers. <https://github.com/gimli-rs/addr2line>
@@ -253,7 +263,7 @@ instead.
 - **block2 0.6.2** (declared `MIT`). No copyright line in the published crate; Cargo.toml authors: Mads Marquart. <https://github.com/madsmtm/objc2>
 - **boa_ast 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa> [vendored in `third_party/boa_ast` and modified by HiWave, see section 3]
 - **boa_engine 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa> [vendored in `third_party/boa_engine` and modified by HiWave, see section 3]
-- **boa_gc 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa>
+- **boa_gc 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa> [vendored in `third_party/boa_gc` and modified by HiWave, see section 3]
 - **boa_interner 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa>
 - **boa_macros 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
 - **boa_parser 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa> [vendored in `third_party/boa_parser` and modified by HiWave, see section 3]
@@ -283,6 +293,7 @@ instead.
 - **core-graphics-types 0.1.3** (declared `MIT OR Apache-2.0`). Copyright (c) 2012-2013 Mozilla Foundation. <https://github.com/servo/core-foundation-rs>
 - **core-graphics-types 0.2.0** (declared `MIT OR Apache-2.0`). Copyright (c) 2012-2013 Mozilla Foundation. <https://github.com/servo/core-foundation-rs>
 - **core-text 20.1.0** (declared `MIT OR Apache-2.0`). Copyright (c) 2012-2013 Mozilla Foundation. <https://github.com/servo/core-foundation-rs>
+- **core_detect 1.0.0** (declared `MIT/Apache-2.0`). Copyright (c) 2017-2020 The Rust Project Developers. <https://github.com/thomcc/core_detect> [x86_64 builds only]
 - **core_maths 0.1.1** (declared `MIT`). Copyright (c) 2024 Robert Bastian. <https://github.com/robertbastian/core_maths>
 - **cow-utils 0.1.3** (declared `MIT`). Copyright (c) 2020 Ingvar Stepanyan. <https://github.com/RReverser/cow-utils-rs>
 - **cpufeatures 0.2.17** (declared `MIT OR Apache-2.0`). Copyright (c) 2020-2025 The RustCrypto Project Developers. <https://github.com/RustCrypto/utils>
@@ -388,6 +399,7 @@ instead.
 - **miniz_oxide 0.8.9** (declared `MIT OR Zlib OR Apache-2.0`). Copyright 2013-2014 RAD Game Tools and Valve Software; Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC; Copyright (c) 2017 Frommi; Copyright (c) 2017-2024 oyvindln; Copyright (c) 2020 Frommi. <https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide>
 - **mio 1.1.1** (declared `MIT`). Copyright (c) 2014 Carl Lerche and other MIO contributors. <https://github.com/tokio-rs/mio>
 - **muda 0.15.3** (declared `Apache-2.0 OR MIT`). Copyright (c) 2022-2022 Tauri Programme within The Commons Conservancy. <https://github.com/amrbashir/muda>
+- **multiversion_no_op 1.0.0** (declared `Apache-2.0 OR MIT`). Copyright Mozilla Foundation. <https://github.com/hsivonen/multiversion_no_op> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
 - **naga 23.1.0** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: gfx-rs developers. <https://github.com/gfx-rs/wgpu/tree/trunk/naga>
 - **naga 24.0.0** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: gfx-rs developers. <https://github.com/gfx-rs/wgpu/tree/trunk/naga>
 - **new_debug_unreachable 1.0.6** (declared `MIT`). Copyright (c) 2015 Jonathan Reem. <https://github.com/mbrubeck/rust-debug-unreachable>
@@ -406,7 +418,9 @@ instead.
 - **objc2 0.6.3** (declared `MIT`). No copyright line in the published crate; Cargo.toml authors: Mads Marquart. <https://github.com/madsmtm/objc2>
 - **objc2-app-kit 0.2.2** (declared `MIT`). No copyright line and no authors field in the published crate. <https://github.com/madsmtm/objc2>
 - **objc2-app-kit 0.3.2** (declared `Zlib OR Apache-2.0 OR MIT`). No copyright line and no authors field in the published crate. <https://github.com/madsmtm/objc2>
+- **objc2-audio-toolbox 0.3.2** (declared `Zlib OR Apache-2.0 OR MIT`). No copyright line and no authors field in the published crate. <https://github.com/madsmtm/objc2>
 - **objc2-av-foundation 0.3.2** (declared `Zlib OR Apache-2.0 OR MIT`). No copyright line and no authors field in the published crate. <https://github.com/madsmtm/objc2>
+- **objc2-core-audio-types 0.3.2** (declared `Zlib OR Apache-2.0 OR MIT`). No copyright line and no authors field in the published crate. <https://github.com/madsmtm/objc2>
 - **objc2-core-foundation 0.3.2** (declared `Zlib OR Apache-2.0 OR MIT`). No copyright line and no authors field in the published crate. <https://github.com/madsmtm/objc2>
 - **objc2-core-media 0.3.2** (declared `Zlib OR Apache-2.0 OR MIT`). No copyright line and no authors field in the published crate. <https://github.com/madsmtm/objc2>
 - **objc2-core-video 0.3.2** (declared `Zlib OR Apache-2.0 OR MIT`). No copyright line and no authors field in the published crate. <https://github.com/madsmtm/objc2>
@@ -414,6 +428,7 @@ instead.
 - **objc2-exception-helper 0.1.1** (declared `Zlib OR Apache-2.0 OR MIT`). No copyright line in the published crate; Cargo.toml authors: Mads Marquart. <https://github.com/madsmtm/objc2>
 - **objc2-foundation 0.2.2** (declared `MIT`). No copyright line and no authors field in the published crate. <https://github.com/madsmtm/objc2>
 - **objc2-foundation 0.3.2** (declared `MIT`). No copyright line and no authors field in the published crate. <https://github.com/madsmtm/objc2>
+- **objc2-video-toolbox 0.3.2** (declared `Zlib OR Apache-2.0 OR MIT`). No copyright line and no authors field in the published crate. <https://github.com/madsmtm/objc2>
 - **objc2-web-kit 0.3.2** (declared `Zlib OR Apache-2.0 OR MIT`). No copyright line and no authors field in the published crate. <https://github.com/madsmtm/objc2>
 - **object 0.37.3** (declared `Apache-2.0 OR MIT`). Copyright (c) 2015 The Gimli Developers. <https://github.com/gimli-rs/object>
 - **once_cell 1.21.4** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: Aleksey Kladov. <https://github.com/matklad/once_cell>
@@ -460,7 +475,7 @@ instead.
 - **regex 1.12.2** (declared `MIT OR Apache-2.0`). Copyright (c) 2014 The Rust Project Developers. <https://github.com/rust-lang/regex>
 - **regex-automata 0.4.13** (declared `MIT OR Apache-2.0`). Copyright (c) 2014 The Rust Project Developers. <https://github.com/rust-lang/regex>
 - **regex-syntax 0.8.8** (declared `MIT OR Apache-2.0`). Copyright (c) 2014 The Rust Project Developers. <https://github.com/rust-lang/regex> [a further licence file inside the crate is reproduced in section 5]
-- **regress 0.12.0** (declared `MIT OR Apache-2.0`). Copyright 2020 ridiculous_fish; Copyright (c) 2020 ridiculous_fish. <https://github.com/ridiculousfish/regress>
+- **regress 0.12.0** (declared `MIT OR Apache-2.0`). Copyright 2020 ridiculous_fish; Copyright (c) 2020 ridiculous_fish. <https://github.com/ridiculousfish/regress> [vendored in `third_party/regress` and modified by HiWave, see section 3]
 - **reqwest 0.12.28** (declared `MIT OR Apache-2.0`). Copyright 2016 Sean McArthur; Copyright (c) 2016-2025 Sean McArthur. <https://github.com/seanmonstar/reqwest>
 - **rfd 0.15.4** (declared `MIT`). Copyright (c) 2022 Bartłomiej Maryńczak. <https://github.com/PolyMeilex/rfd>
 - **rmp 0.8.14** (declared `MIT`). Copyright (c) 2017 Evgeny Safronov. <https://github.com/3Hren/msgpack-rust>
@@ -485,11 +500,13 @@ instead.
 - **sha2 0.10.9** (declared `MIT OR Apache-2.0`). Copyright (c) 2006-2009 Graydon Hoare; Copyright (c) 2009-2013 Mozilla Foundation; Copyright (c) 2016 Artyom Pavlov. <https://github.com/RustCrypto/hashes>
 - **sharded-slab 0.1.7** (declared `MIT`). Copyright (c) 2019 Eliza Weisman. <https://github.com/hawkw/sharded-slab>
 - **simd-adler32 0.3.8** (declared `MIT`). Copyright (c) [2021] [Marvin Countryman]. <https://github.com/mcountryman/simd-adler32>
+- **simdutf8 0.1.5** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: Hans Kratz. <https://github.com/rusticstuff/simdutf8>
 - **siphasher 1.0.1** (declared `MIT/Apache-2.0`). Copyright 2012-2016 The Rust Project Developers; Copyright 2016-2024 Frank Denis. <https://github.com/jedisct1/rust-siphash>
 - **slab 0.4.11** (declared `MIT`). Copyright (c) 2019 Carl Lerche. <https://github.com/tokio-rs/slab>
 - **small_btree 0.1.0** (declared `Unlicense OR MIT`). No copyright line in the published crate; Cargo.toml authors: boa-dev. <https://github.com/boa-dev/boa>
 - **smallvec 1.15.1** (declared `MIT OR Apache-2.0`). Copyright (c) 2018 The Servo Project Developers. <https://github.com/servo/rust-smallvec>
 - **socket2 0.6.1** (declared `MIT OR Apache-2.0`). Copyright (c) 2014 Alex Crichton. <https://github.com/rust-lang/socket2>
+- **spin 0.9.9** (declared `MIT`). Copyright (c) 2014 Mathijs van de Nes. <https://github.com/mvdnes/spin-rs.git>
 - **stable_deref_trait 1.2.1** (declared `MIT OR Apache-2.0`). Copyright (c) 2017 Robert Grosse. <https://github.com/storyyeller/stable_deref_trait>
 - **static_assertions 1.1.0** (declared `MIT OR Apache-2.0`). Copyright (c) 2017 Nikolai Vazquez. <https://github.com/nvzqz/static-assertions-rs>
 - **strict-num 0.1.1** (declared `MIT`). Copyright (c) 2022 Yevhenii Reizner. <https://github.com/RazrFalcon/strict-num>
@@ -546,6 +563,11 @@ instead.
 - **utf16_iter 1.0.5** (declared `Apache-2.0 OR MIT`). Copyright Mozilla Foundation. <https://github.com/hsivonen/utf16_iter>
 - **utf8_iter 1.0.4** (declared `Apache-2.0 OR MIT`). Copyright Mozilla Foundation. <https://github.com/hsivonen/utf8_iter>
 - **want 0.3.1** (declared `MIT`). Copyright (c) 2018-2019 Sean McArthur. <https://github.com/seanmonstar/want>
+- **wasmi 2.0.0** (declared `MIT/Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: Robin Freyler. <https://github.com/wasmi-labs/wasmi>
+- **wasmi_collections 2.0.0** (declared `MIT/Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: Robin Freyler. <https://github.com/wasmi-labs/wasmi>
+- **wasmi_core 2.0.0** (declared `MIT/Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: Robin Freyler. <https://github.com/wasmi-labs/wasmi>
+- **wasmi_ir 2.0.0** (declared `MIT/Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: Robin Freyler. <https://github.com/wasmi-labs/wasmi>
+- **wasmparser 0.228.0** (declared `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT`). No copyright line in the published crate; Cargo.toml authors: Yury Delendik. <https://github.com/bytecodealliance/wasm-tools/tree/main/crates/wasmparser>
 - **weezl 0.1.12** (declared `MIT OR Apache-2.0`). Copyright (c) HeroicKatora 2020. <https://github.com/image-rs/weezl>
 - **wgpu 23.0.1** (declared `MIT OR Apache-2.0`). Copyright (c) 2021 The gfx-rs developers. <https://github.com/gfx-rs/wgpu>
 - **wgpu 24.0.5** (declared `MIT OR Apache-2.0`). Copyright (c) 2021 The gfx-rs developers. <https://github.com/gfx-rs/wgpu>
@@ -1568,6 +1590,7 @@ the crate.
 - **aws-lc-rs 1.18.1** (declared `ISC AND (Apache-2.0 OR ISC)`). Copyright Amazon.com, Inc. or its affiliates, and the other holders named in its licence files, which are reproduced in full in section 5. <https://github.com/aws/aws-lc-rs>
 - **aws-lc-sys 0.45.0** (declared `ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)`). Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved, and the other holders named in its licence files, which are reproduced in full in section 5. <https://github.com/aws/aws-lc-rs> [a further licence file inside the crate is reproduced in section 5]
 - **dpi 0.1.2** (declared `Apache-2.0 AND MIT`). Copyright (c) 2018 Jorge Aparicio, and the other holders named in its licence files, which are reproduced in full in section 5. <https://github.com/rust-windowing/winit>
+- **encoding_rs 0.8.44** (declared `(Apache-2.0 OR MIT) AND BSD-3-Clause`). Copyright Mozilla Foundation; Copyright © WHATWG (Apple, Google, Mozilla, Microsoft). <https://github.com/hsivonen/encoding_rs>
 - **ring 0.17.14** (declared `Apache-2.0 AND ISC`). Copyright (c) 2009 The Go Authors. All rights reserved, and the other holders named in its licence files, which are reproduced in full in section 5. <https://github.com/briansmith/ring> [a further licence file inside the crate is reproduced in section 5]
 - **unicode-ident 1.0.22** (declared `(MIT OR Apache-2.0) AND Unicode-3.0`). Copyright © 1991-2023 Unicode, Inc. <https://github.com/dtolnay/unicode-ident>
 
@@ -3391,8 +3414,8 @@ does not repeat that search.
 
 Not verified:
 
-- Copyright lines are what each crate's own licence files say (300 crates).
-  81 crates ship no copyright line; their entries give the `authors` field
+- Copyright lines are what each crate's own licence files say (304 crates).
+  90 crates ship no copyright line; their entries give the `authors` field
   instead, which names authors, not necessarily copyright holders. Their
   upstream repositories were not read, except Boa's.
 - Licence expressions are the crates' own declarations. No crate's source was

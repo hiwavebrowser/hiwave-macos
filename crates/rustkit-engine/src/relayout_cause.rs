@@ -240,6 +240,9 @@ pub struct RelayoutStats {
     /// Animation frames painted without a relayout (LAT2): every value
     /// the frame moved was paint, copied onto the laid-out boxes.
     pub animation_frames_painted: u32,
+    /// Display lists built again over the same boxes for an element scroll,
+    /// a canvas that drew or a scrollbar's hover (`relist_after_element_scroll`).
+    pub relists: u32,
     /// Time spent in them: the restyle, the patch and the display list
     /// (the commit to the presenter is not counted).
     pub animation_paint_ms: f64,
@@ -252,6 +255,11 @@ pub struct RelayoutStats {
     /// LAT19: reads after a paint-only Web Animations write answered from
     /// an animation frame over the published boxes instead of a build.
     pub forced_frames: u64,
+    /// REBUILD-AUDIT-READS: reads of computed style alone after a write, answered from a
+    /// style-only build (the cascade, no layout pass) instead of a forced layout, and their
+    /// time in milliseconds. Not in `forced_layouts` or `forced_ms`.
+    pub forced_styles: u64,
+    pub forced_style_ms: f64,
     /// Their time in milliseconds (LAT7; LAT1's sizing input).
     pub forced_ms: f64,
     /// Time spent in them, layout and the paint it ends with.
@@ -422,6 +430,10 @@ pub(crate) struct StageTimer {
 }
 
 pub(crate) fn time_stage(stage: Stage) -> StageTimer {
+    // P4 work counters: every style build is timed as a build stage.
+    if matches!(stage, Stage::Build) {
+        crate::work_counters::count(|c| c.style_recalcs += 1);
+    }
     StageTimer {
         stage,
         started: std::time::Instant::now(),

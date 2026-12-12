@@ -1022,7 +1022,7 @@ fn length(l: &Length, none_for_auto: bool, font_px: f32, viewport: (f32, f32)) -
         Length::Px(p) => css_px(*p),
         Length::Percent(p) => format!("{}%", num(*p)),
         Length::FitContent => "fit-content".into(),
-        other => css_px(other.to_px_with_viewport(font_px, 16.0, 0.0, viewport.0, viewport.1)),
+        other => css_px(other.to_px_with_viewport(font_px, rustkit_css::root_font_px(), 0.0, viewport.0, viewport.1)),
     }
 }
 
@@ -1209,6 +1209,10 @@ fn style_record(
                 rustkit_css::FlexBasis::Content => "content".into(),
                 rustkit_css::FlexBasis::Length(px) => css_px(px),
                 rustkit_css::FlexBasis::Percent(pc) => format!("{}%", num(pc)),
+                rustkit_css::FlexBasis::Calc(c) => {
+                    let l = Length::Calc(Box::new(c));
+                    crate::computed_read::length(&l, font_px).unwrap_or_else(|| len(&l, false))
+                }
             }),
             "align-items" => Some(kw(&s.align_items)),
             "align-self" => Some(kw(&s.align_self)),
@@ -1337,7 +1341,7 @@ fn insets(
                 match specified[i] {
                     None | Some(Length::Auto) => None,
                     Some(Length::Percent(p)) => Some(p / 100.0 * sizes[i]),
-                    Some(l) => Some(l.to_px_with_viewport(font_px, 16.0, sizes[i], vp.0, vp.1)),
+                    Some(l) => Some(l.to_px_with_viewport(font_px, rustkit_css::root_font_px(), sizes[i], vp.0, vp.1)),
                 }
             };
             let mut out: [Option<String>; 4] = Default::default();

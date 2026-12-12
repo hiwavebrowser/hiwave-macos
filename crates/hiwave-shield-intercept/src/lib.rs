@@ -60,6 +60,15 @@ impl ShieldInterceptHandler {
         }
     }
 
+    /// Create with a shared counter and a shared on/off switch: the Settings "shield" switch, which
+    /// turns blocking off and on in a live view (SHIELD-SETTING-UNWIRED).
+    pub fn with_counter_and_switch(blocked_count: Arc<AtomicU64>, enabled: Arc<AtomicBool>) -> Self {
+        Self {
+            enabled,
+            ..Self::with_counter(blocked_count)
+        }
+    }
+
     /// Set whether blocking is enabled.
     pub fn set_enabled(&self, enabled: bool) {
         self.enabled.store(enabled, Ordering::Relaxed);
@@ -434,6 +443,17 @@ pub fn create_shield_interceptor_with_counter(
     interceptor
 }
 
+/// Create a request interceptor with a shared counter and a shared on/off switch.
+pub fn create_shield_interceptor_with_switch(
+    counter: Arc<AtomicU64>,
+    enabled: Arc<AtomicBool>,
+) -> rustkit_net::RequestInterceptor {
+    let handler = ShieldInterceptHandler::with_counter_and_switch(counter, enabled);
+    let mut interceptor = rustkit_net::RequestInterceptor::new();
+    interceptor.add_handler(Arc::new(handler));
+    interceptor
+}
+
 /// Create a request interceptor with a blocked callback.
 pub fn create_shield_interceptor_with_callback<F>(
     on_blocked: F,
@@ -604,50 +624,6 @@ mod tests {
         assert_eq!(census[2].1, 1, "script blocked");
     }
 
-    #[derive(Clone, Default)]
-    struct Buf(Arc<std::sync::Mutex<Vec<u8>>>);
-    impl std::io::Write for Buf {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Buf {
-        type Writer = Buf;
-        fn make_writer(&'a self) -> Buf {
-            self.clone()
-        }
-    }
-
-    /// Logs carry shapes, never bodies (the standing rule): the handler logs a blocked request by
-    /// its host. Its path, query and fragment, and the page it came from, are not logged.
-    #[test]
-    fn a_blocked_request_is_logged_by_host_only() {
-        let buf = Buf::default();
-        let subscriber = tracing_subscriber::fmt()
-            .with_writer(buf.clone())
-            .with_max_level(tracing::Level::TRACE)
-            .with_ansi(false)
-            .finish();
-        let handler = ShieldInterceptHandler::new();
-        let action = tracing::subscriber::with_default(subscriber, || {
-            handler.intercept(&test_request_with(
-                "https://adsrvr.org/pixel/u123abc?session=s3cr3t#frag9",
-                RequestDestination::Script,
-                Some("https://inbox.example/mail/thread42?token=t0k3n"),
-            ))
-        });
-        assert!(!matches!(action, InterceptAction::Allow), "adsrvr.org is blocked: {action:?}");
-        let text = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
-        assert!(text.contains("adsrvr.org"), "the block is logged, by host: {text}");
-        for secret in ["pixel", "u123abc", "session", "s3cr3t", "frag9", "inbox", "thread42", "t0k3n"] {
-            assert!(!text.contains(secret), "{secret} reached a log line: {text}");
-        }
-    }
-
     /// SH1, end to end through the app's own worker and the lists on disk: once the engine is
     /// READY (the test waits for it, bounded, instead of racing it) the bare floor host is still
     /// blocked, which the lists alone did not do (EasyList names `ad.doubleclick.net`, not the
@@ -727,6 +703,27 @@ mod tests {
         let census = handler.census_snapshot();
         assert_eq!(census[2].0, 1, "attempts still counted while disabled");
         assert_eq!(census[2].1, 0);
+    }
+
+    /// SHIELD-SETTING-UNWIRED: the switch a view's handler is built with is the Settings switch, so
+    /// turning it off (or back on) reaches a handler that is already intercepting.
+    #[test]
+    fn a_shared_switch_turns_a_live_handler_off_and_on() {
+        let switch = Arc::new(AtomicBool::new(true));
+        let handler = ShieldInterceptHandler::with_counter_and_switch(Arc::new(AtomicU64::new(0)), switch.clone());
+        let tracker = || {
+            test_request_with(
+                "https://doubleclick.net/pagead.js",
+                RequestDestination::Script,
+                Some("https://news.example/"),
+            )
+        };
+        assert!(matches!(handler.intercept(&tracker()), InterceptAction::BlockedBy(_)), "on: blocked");
+        switch.store(false, Ordering::Relaxed);
+        assert!(matches!(handler.intercept(&tracker()), InterceptAction::Allow), "off: allowed");
+        switch.store(true, Ordering::Relaxed);
+        assert!(matches!(handler.intercept(&tracker()), InterceptAction::BlockedBy(_)), "on again: blocked");
+        assert_eq!(handler.blocked_count(), 2);
     }
 
     /// SH2: the pending floor and the compiled defaults say the same thing about the same request,

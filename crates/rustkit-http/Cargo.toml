@@ -6,6 +6,10 @@ description = "HTTP client for RustKit browser engine"
 license = "AGPL-3.0-or-later"
 
 [dependencies]
+# The network identity profile (User-Agent, client hints): one source for
+# the header and navigator (docs/NETWORK_IDENTITY.md).
+rustkit-common = { path = "../rustkit-common" }
+
 # TLS: rustls with a browser-typical client profile (network lane,
 # 2026-09-28 diagnosis: every known-library ClientHello is default-denied by
 # Cloudflare/Akamai/DataDome at request one; native-tls sent no ALPN at all).
@@ -62,6 +66,9 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 
 [features]
 default = []
+# NET-LAZY-TLS test seam (`fail_platform_roots_on_this_thread`): for other crates' tests
+# (rustkit-net enables it in its dev-dependencies); never in a shipped build.
+test-hooks = []
 # One-release rollback switch (Atlas #535). When enabled, the client
 # handshakes through the platform native-tls stack exactly as before the
 # network-lane change; the rustls browser profile is the default.

@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <link rel="stylesheet" href="../../common/parity-reset.css">
+  <title>Percentage-height grids</title>
+  <!--
+    A grid container with height: 100% under a parent whose height is
+    indefinite has an auto height (CSS 2.1 §10.5): its rows are sized from
+    their content. The shape is eBay's search card (2026-12-02): a
+    `min-content` media row whose photo sits three levels down, then the
+    title block. RustKit sized the media row to the item's padding (12px)
+    and drew the title block over the photo. Under a definite parent the
+    percentage resolves and the leftover space goes to the auto row.
+  -->
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font: 16px/20px system-ui, sans-serif; padding: 20px; background: #f5f5f5; }
+    .row { display: flex; gap: 20px; align-items: flex-start; }
+    .cell { width: 220px; }
+    .card { display: grid; grid-template: "media" min-content "content" / minmax(120px, 300px);
+            width: 100%; height: 100%; background: #fff; border: 1px solid #333; }
+    .card.auto { grid-template: "media" auto "content" auto / minmax(120px, 300px); }
+    .media { box-sizing: content-box; padding-bottom: 12px; grid-area: media; }
+    .media * { box-sizing: border-box; }
+    .photo { height: 160px; background: #3498db; }
+    .content { grid-area: content; background: #fde; }
+    .content p { margin: 4px 8px; }
+  </style>
+</head>
+<body>
+  <div class="row">
+    <div class="cell" id="auto-parent">
+      <div class="card"><div class="media"><div><div><div class="photo"></div></div></div></div>
+        <div class="content"><p>Block parent, auto height</p><p>$12.99</p></div></div>
+    </div>
+    <div class="cell" id="flex-parent" style="display:flex">
+      <div class="card"><div class="media"><div><div><div class="photo"></div></div></div></div>
+        <div class="content"><p>Flex row, auto height</p><p>$8.50</p></div></div>
+    </div>
+    <div class="cell" id="calc-parent">
+      <div class="card auto" style="height:calc(100% - 10px)"><div class="media"><div><div><div class="photo"></div></div></div></div>
+        <div class="content"><p>calc(), auto rows</p><p>$3.00</p></div></div>
+    </div>
+  </div>
+  <div class="row" style="margin-top:20px">
+    <div class="cell" id="definite-parent" style="height:300px">
+      <div class="card"><div class="media"><div class="photo"></div></div>
+        <div class="content"><p>Definite 300px parent</p></div></div>
+    </div>
+    <div class="cell" id="definite-auto" style="height:300px">
+      <div class="card auto"><div class="media"><div class="photo"></div></div>
+        <div class="content"><p>Definite, auto rows</p></div></div>
+    </div>
+  </div>
+</body>
+</html>

@@ -350,6 +350,9 @@ thread_local! {
     /// Every outermost content-thread entry since the last hold summary
     /// line: its name and milliseconds (LAT1).
     static HOLD_SUMMARY: RefCell<Vec<(&'static str, f64)>> = const { RefCell::new(Vec::new()) };
+    /// Why the content thread's loop woke for each live turn since the last summary line
+    /// (IDLE-TURNS), counted by reason.
+    static WAKE_REASONS: RefCell<Vec<(&'static str, u32)>> = const { RefCell::new(Vec::new()) };
     /// The visit those entries belong to: its view id and hostname (LAT1b).
     static VISIT: RefCell<Option<(u64, String)>> = const { RefCell::new(None) };
     /// Whether this is the content thread, read once per thread.
@@ -598,6 +601,35 @@ impl Drop for WindowHold {
     }
 }
 
+/// IDLE-TURNS: the content thread's loop says why it woke for the live turn it is about to run
+/// (`timer`, `due`, `idle_cap`, `cap`, `notified`, `after_cmd`, `start`). The hold summary line
+/// counts them as `by_reason=`.
+pub(crate) fn note_wake(reason: &'static str) {
+    if !ON_CONTENT.with(|on| *on) {
+        return;
+    }
+    WAKE_REASONS.with(|reasons| {
+        let mut reasons = reasons.borrow_mut();
+        match reasons.iter_mut().find(|(name, _)| *name == reason) {
+            Some((_, n)) => *n += 1,
+            None => reasons.push((reason, 1)),
+        }
+    });
+}
+
+/// The `by_reason=` field for `reasons` (most first, ties by name), or `None` when there are none.
+pub(crate) fn wake_reasons_field(reasons: &[(&'static str, u32)]) -> Option<String> {
+    if reasons.is_empty() {
+        return None;
+    }
+    let mut sorted = reasons.to_vec();
+    sorted.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    Some(format!(
+        "by_reason={}",
+        sorted.iter().map(|(name, n)| format!("{name}:{n}")).collect::<Vec<_>>().join(",")
+    ))
+}
+
 /// A navigation of `view` to `host` on this thread (LAT1b): logs the
 /// visit before it, and the entries from here on are the new visit's.
 /// `host` is the URL's hostname, `None` for an HTML load.
@@ -625,6 +657,15 @@ pub(crate) fn flush_hold_summary(at: &str) {
         });
         summary.clear();
         line
+    });
+    let reasons = WAKE_REASONS.with(|r| std::mem::take(&mut *r.borrow_mut()));
+    let line = line.map(|line| match wake_reasons_field(&reasons) {
+        // Before ` at=`, which stays last.
+        Some(field) => match line.rfind(" at=") {
+            Some(at) => format!("{} {field}{}", &line[..at], &line[at..]),
+            None => format!("{line} {field}"),
+        },
+        None => line,
     });
     if let Some(line) = line {
         #[cfg(test)]
@@ -758,6 +799,8 @@ impl InputClass {
             InputKind::Key(_) | InputKind::KeyEquivalent { .. } | InputKind::Ime(_) => InputClass::Key,
             InputKind::Wheel(_) => InputClass::Wheel,
             InputKind::Edit(_) => InputClass::Edit,
+            // An assistive client's press is a click's release (CH3.A8).
+            InputKind::Accessibility(_) => InputClass::Up,
         }
     }
 
@@ -1207,6 +1250,35 @@ mod tests {
         assert!(line.contains(" by_entry=key:1:2.0,scroll:1:1.0 "), "{line}");
         // Entries before any navigation are no site's.
         assert!(line.starts_with("Content thread holds view=- host=- n=2 "), "{line}");
+    }
+
+    /// IDLE-TURNS: the summary line says why the content thread's loop woke for its live turns,
+    /// so an idle page that keeps turning shows whether a timer, the loop's 50 ms cap or a wake
+    /// is the reason (Pete's Aftermath log 12-05: about 100 turns a second on idle pages).
+    #[test]
+    fn the_hold_summary_counts_live_turns_by_wake_reason() {
+        on_page_thread(|| {
+            end_visits();
+            let _ = take_last_summary();
+            begin_visit(3, Some("a.example"));
+            for reason in ["idle_cap", "timer", "idle_cap", "idle_cap", "notified"] {
+                note_wake(reason);
+                let _h = hold("live_turn");
+            }
+            begin_visit(3, Some("b.example"));
+            let line = take_last_summary().expect("a navigation ends the visit");
+            assert!(
+                line.ends_with(" by_reason=idle_cap:3,notified:1,timer:1 at=navigation"),
+                "{line}"
+            );
+            // Reasons belong to the visit they were counted in.
+            {
+                let _h = hold("move");
+            }
+            begin_visit(3, None);
+            let line = take_last_summary().expect("a line");
+            assert!(!line.contains("by_reason="), "no live turn, no field: {line}");
+        });
     }
 
     /// Runs `f` on a thread named as the content thread is (`page`).

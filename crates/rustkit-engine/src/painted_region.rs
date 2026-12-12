@@ -173,6 +173,9 @@ fn surface_box(cmd: &DisplayCommand) -> Option<Rect> {
             visible(color.a).then(|| points_box(points, width.abs() / 2.0))??
         }
         C::FillPolygon { points, color } => visible(color.a).then(|| points_box(points, 0.0))??,
+        C::GradientPolygon { points, colors } => {
+            colors.iter().any(|c| visible(c.a)).then(|| points_box(points, 0.0))??
+        }
         C::BoxShadow { .. }
         | C::PushClip(_)
         | C::PushClipRounded { .. }
