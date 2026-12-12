@@ -5460,7 +5460,7 @@ impl LayoutBox {
     ) {
         layout_memo::bump_epoch();
         let fixed_before = FIXED_BOXES_PLACED.with(std::cell::Cell::get);
-        self.layout_with_collapse_in(containing_block, margin_context, float_context, None);
+        self.layout_flow_box(containing_block, margin_context, float_context, None, false);
         self.apply_relative_offsets(containing_block);
         // Only a tree that placed a fixed box has one to place again.
         if FIXED_BOXES_PLACED.with(std::cell::Cell::get) != fixed_before {
@@ -5484,6 +5484,19 @@ impl LayoutBox {
         float_context: &mut FloatContext,
         percent_height_base: Option<f32>,
     ) {
+        // Callers outside the single-pass block path (e.g. table cells,
+        // inline wrapping and float clearance) may measure this box again.
+        self.layout_flow_box(containing_block, margin_context, float_context, percent_height_base, true);
+    }
+
+    fn layout_flow_box(
+        &mut self,
+        containing_block: &Dimensions,
+        margin_context: &mut MarginCollapseContext,
+        float_context: &mut FloatContext,
+        percent_height_base: Option<f32>,
+        may_remeasure: bool,
+    ) {
         incremental::count_visit();
         count_layout_visit();
         self.children_laid_at = None;
@@ -5502,6 +5515,7 @@ impl LayoutBox {
                     margin_context,
                     float_context,
                     percent_height_base,
+                    may_remeasure,
                 );
             }
             BoxType::Inline => {
@@ -5640,6 +5654,7 @@ impl LayoutBox {
         margin_context: &mut MarginCollapseContext,
         float_context: &mut FloatContext,
         percent_height_base: Option<f32>,
+        may_remeasure: bool,
     ) {
         // Calculate width first (depends on containing block; a percentage
         // height's base matters only to an aspect-ratio width)
@@ -5794,12 +5809,24 @@ impl LayoutBox {
             self.dimensions.content.width = full_width;
             multicol::balance_columns(self, &cols);
         } else {
-            // Normal block layout
-            self.layout_block_children_with_collapse(
-                &mut child_margin_context,
-                float_context,
-                definite_for_children,
-            );
+            // A root block and its ordinary in-flow descendants run once.
+            // Snapshotting every subtree here repeatedly copies the same
+            // descendants at each depth, with no second visit to reuse them.
+            // Flex/grid prepasses above and their item passes still memoise.
+            if may_remeasure {
+                self.layout_block_children_with_collapse(
+                    &mut child_margin_context,
+                    float_context,
+                    definite_for_children,
+                );
+            } else {
+                self.layout_block_children_with_collapse_run(
+                    &mut child_margin_context,
+                    float_context,
+                    definite_for_children,
+                    false,
+                );
+            }
             self.children_laid_at =
                 definite_for_children.map(|h| (self.dimensions.content.width, h));
         }
@@ -8695,6 +8722,7 @@ impl LayoutBox {
         margin_context: &mut MarginCollapseContext,
         float_context: &mut FloatContext,
         definite_height: Option<f32>,
+        may_remeasure: bool,
     ) {
         if self.style.display.is_table() {
             return table::layout_table_contents(self);
@@ -9327,11 +9355,12 @@ impl LayoutBox {
                         let t = t.clone();
                         child.layout_text_with_zero_wrap(t, &cb, true);
                     }
-                    _ => child.layout_with_collapse_in(
+                    _ => child.layout_flow_box(
                         &cb,
                         margin_context,
                         float_context,
                         definite_height,
+                        may_remeasure || (shared.is_some() && child.clear != Clear::None && !floats.is_empty()),
                     ),
                 }
                 // A cleared block that shares the floats is laid out again
